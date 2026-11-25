@@ -714,7 +714,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
             for (req.schema.subs) |x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.kind}), .kind = K.class, .detail = x.doc });
         },
-        .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off]),
+        .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?)) {
             for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         },
@@ -747,7 +747,7 @@ fn subOf(sc: *const schemam.Schema, tag: []const u8) ?*const schemam.Sub {
 
 /// `typed`: the attribute name before the point. After `in:` the items are the kinds of the
 /// `static` directive, after `in:css|` its modifiers (D3); else the directives and events.
-fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: []const u8) !void {
+fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: []const u8, off: u32) !void {
     const a = an.a;
     const sc = an.req.schema;
     if (tag.len > 0 and std.ascii.isUpper(tag[0])) {
@@ -772,14 +772,49 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
             try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, x.name }), .kind = K.constant, .detail = x.doc });
         return;
     };
-    // The directives of the schema: a `bind` entry gives one item per bound name.
-    for (sc.directives) |d| switch (d.form) {
+    // The directives of the schema: a `bind` entry gives one item per bound name. A directive
+    // with `place = each_item_root` (D5) only in the start tag of a keyed each item's root.
+    const root = itemRootAt(a, an.req, off);
+    for (sc.directives) |d| if (d.place != .each_item_root or root) switch (d.form) {
         .bind => for (sc.bind) |b| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc }),
         .hole, .class_join => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
         .static => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = try std.fmt.allocPrint(a, "{s} ({s})", .{ d.doc, d.call }) }),
     };
     for (sc.events) |e|
         try out.append(a, .{ .label = try std.fmt.allocPrint(a, "on{s}", .{e}), .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
+}
+
+/// The start tag at `off` is that of the root element of a keyed each item (the place of a
+/// directive with `place = each_item_root`, gen.zig `checkMods`): the last element that
+/// opens before the point is the one element of a keyed each's body.
+fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
+    const t = treeAt(a, req.text, req.good, off) orelse return false;
+    var best: struct { open: u32 = 0, root: bool = false } = .{};
+    const W = struct {
+        fn walk(src: []const u8, nodes: []const parse.Node, items: bool, at: u32, b: anytype) void {
+            const root = if (items) gen.itemRoot(src, nodes) else null;
+            for (nodes, 0..) |n, k| switch (n) {
+                .element => |el| {
+                    if (el.open >= at) return;
+                    b.* = .{ .open = el.open, .root = root == k };
+                    walk(src, el.kids, false, at, b);
+                },
+                .if_ => |x| {
+                    for (x.arms) |arm| walk(src, arm.body, false, at, b);
+                    if (x.else_) |e| walk(src, e, false, at, b);
+                },
+                .each => |x| {
+                    walk(src, x.body, x.key != null, at, b);
+                    if (x.else_) |e| walk(src, e, false, at, b);
+                },
+                .key => |x| walk(src, x.body, false, at, b),
+                .snippet => |x| walk(src, x.body, false, at, b),
+                .text, .expr, .const_, .render => {},
+            };
+        }
+    };
+    W.walk(t.src, t.file.nodes, false, t.off, &best);
+    return best.root;
 }
 
 fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8) !void {
@@ -1445,6 +1480,32 @@ test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the 
     const oh = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = osrc, .position = pointAfter(osrc, "<p fx:w"), .schema = &other })).?;
     try testing.expect(std.mem.indexOf(u8, oh.contents.value, "Fx.on(Fx.wobble({}).slower())") != null);
     try testing.expect(std.mem.indexOf(u8, oh.contents.value, "it wobbles") != null);
+}
+
+test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's root; its kind and modifier" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { xs : List(Str) }\n</script>\n<main>\n\t<p >x</p>\n\t{#each xs as x (x)}\n\t\t<li ><b >{x}</b></li>\n\t{/each}\n\t{#each xs as x}\n\t\t<dt >{x}</dt>\n\t{/each}\n\t{#each xs as x (x)}\n\t\t<dd animate:flip| >{x}</dd>\n\t{/each}\n</main>\n";
+    const at = struct {
+        fn labels(al: Allocator, s: []const u8, after: []const u8) ![]const Item {
+            return complete(al, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = s, .position = pointAfter(s, after) });
+        }
+    };
+    // The item root of a keyed each: `animate:` with the others.
+    const root = try at.labels(a, src, "<li ");
+    try testing.expect(hasLabel(root, "animate:") and hasLabel(root, "in:") and hasLabel(root, "onclick"));
+    // Not on another element, inside the root, or in an each without a key.
+    for ([_][]const u8{ "<p ", "<b ", "<dt " }) |w| {
+        const items = try at.labels(a, src, w);
+        try testing.expect(hasLabel(items, "in:") and !hasLabel(items, "animate:"));
+    }
+    // Its kinds and modifiers from the schema.
+    const kinds = try at.labels(a, src, "<dd animate:");
+    try testing.expect(hasLabel(kinds, "animate:flip"));
+    for (kinds) |it| try testing.expect(std.mem.startsWith(u8, it.label, "animate:"));
+    const mods = try at.labels(a, src, "animate:flip|");
+    try testing.expect(hasLabel(mods, "animate:flip|always") and !hasLabel(mods, "animate:flip|global"));
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

@@ -9,6 +9,8 @@
 //!   INTRO first, last | LEAVE block handle, first, last (docs/ANIMATION_DESIGN.md 4.6:
 //!   the block's intro, or its outro: JS calls `boink_left(handle)` when it ended)
 //!   REVIVE first, last (4.4: a leaving block came back; JS reverses its outro)
+//!   FLIP anchor (4.5: an each with `animate` is about to insert, remove or move items; JS
+//!   records the places of the marked items before the anchor and plays the moves after the ops)
 
 const lib = @import("hostlib");
 const mem = lib.mem;
@@ -28,6 +30,7 @@ pub const UNSUB: u32 = 11;
 pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
+pub const FLIP: u32 = 15;
 
 pub var CMDS = wordbuf.WordBuf{};
 var COUNT: u32 = 0;
@@ -42,7 +45,7 @@ pub fn reset() void {
     GEN +%= 1;
 }
 
-/// DOM ops since the last reset. TEMPLATE, SUB, UNSUB, INTRO, LEAVE and REVIVE are not DOM ops.
+/// DOM ops since the last reset. TEMPLATE, SUB, UNSUB, INTRO, LEAVE, REVIVE and FLIP are not DOM ops.
 pub fn count() u32 {
     return COUNT;
 }

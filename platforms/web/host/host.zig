@@ -261,6 +261,12 @@ const Web = struct {
         ops.op(ops.REVIVE);
         pushRange(i);
     }
+    /// FLIP (4.5): an each with `animate` is about to insert, remove or move items; JS records
+    /// the places of the marked items before `anchor` and plays their moves after the ops.
+    pub inline fn flip(anchor: u32) void {
+        ops.op(ops.FLIP);
+        ops.push(anchor);
+    }
 
     pub inline fn onFree(_: u32) void {}
     /// A handler's block owns the tasks it starts (5.1). A reply or a task write

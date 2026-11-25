@@ -156,6 +156,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
 | `transition`, `intro`, `outro` | `Anim -> Attr(s)`, aliases of `Anim.transition`, `Anim.intro`, `Anim.outro` (core, since D3 of docs/BOINK_SCHEMA.md): the static attribute `data-boink-t`, `data-boink-in`, `data-boink-out` with the spec (`Anim.css({})`, `.global()`). The `.boink` form is `transition:css`, `in:css\|global`, `out:css`. The block of the element plays an intro when a refresh mounts it and leaves (its nodes stay, frozen, until the outro ended) when it goes (docs/ANIMATION_DESIGN.md 4.2, 8.3). Kinds: `Anim.css({})` (the app's CSS), and the built-ins `Anim.fade`, `fly`, `slide`, `scale`, `blur` of an options record with defaults (`fade({})`, `fly({ y: 20 })`; `.boink`: `in:fade={{ duration: 200 }}`), which the host plays as keyframes, instant under reduced motion unless `.always()` (`.boink`: `in:fade\|always`) (8.5), and `Anim.custom({ duration, css: \|t, u\| style })`, your own keyframes sampled when the view is built (`.boink`: `in:custom={spin}`). An easing can be `linear(...)` with stops (8.5.7) | Svelte `transition:` |
+| `animate` | `Anim -> Attr(s)`, alias of `Anim.animate` (core): the static attribute `data-boink-animate`. With `Anim.flip({ duration, delay, easing })` (defaults 400 ms, 0, cubic out; `.always()` plays under reduced motion) on the root element of a keyed `each` item, the items that the list inserts, removes or moves slide from their old places to their new ones, and a leaving item leaves the flow at its place (docs/ANIMATION_DESIGN.md 4.5, 8.6). The `.boink` form is `animate:flip`, `animate:flip\|always={{ duration: 200 }}`, only on the root element of a keyed `{#each}` item | Svelte `animate:flip` |
 
 Locations in `packages/html/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:146`, `on_at` `:156`, `on_input_at` `:160`, `on_click_at` `:164`, `on_shape` `:171`, `on_click_shape` `:175`, `on_select` `:180`, `on_click_select` `:183`, `focus` `:187`, `focus_keyed` `:191`, `each` `:195`, `each_sel` `:214`, `show` `:247`, `switch` `:252`, `focus_try` `:256`, `every` `:275`, `on_file` `:307`, `render` `:316`.
 
@@ -517,9 +518,10 @@ start                -> roc_view -> ops -> compile.zig -> templates -> mount roo
 dispatch(block, handler, data), fire(block, sub, data), reply_*(id, payload)
   -> call the boxed act or reply ({ model, env, ev, block }) = model'   in place, model stays unique
   -> refresh from the root (4.6)                                       hole calls, cell compares
-  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB, INTRO, LEAVE, REVIVE
+  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB, INTRO, LEAVE, REVIVE, FLIP
 boink_left(block)    -> the outro of a leaving block ended: REMOVE, free (docs/ANIMATION_DESIGN.md 4.2)
                         (false after REVIVE: a refresh brought the leaving block back, 4.4)
+FLIP(anchor)         -> before an each with `animate` inserts, removes or moves items (4.5, 8.6)
 runtime.js applies ops by node handle; check mode: render law, promises, nesting; then the effect queue
 ```
 

@@ -478,6 +478,11 @@ Html :: [].{
 	outro : Anim -> Attr(s)
 	outro = |a| Anim.outro(a)
 
+	## The FLIP mark of a keyed `each` item: `Anim.animate`. `Html.animate(Anim.flip({}))` on the
+	## root element of the item.
+	animate : Anim -> Attr(s)
+	animate = |a| Anim.animate(a)
+
 	## Static backend: the reference meaning of a view (`View.render`).
 	render : View(s), s -> Str
 	render = |view, model| View.render(view, model)

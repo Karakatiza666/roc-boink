@@ -1,0 +1,11 @@
+<script lang="roc">
+Item : { id : Str }
+
+Model : { items : List(Item) }
+</script>
+
+<ul>
+	{#each items as t (t.id)}
+		<li><span animate:flip>{t.id}</span></li>
+	{/each}
+</ul>

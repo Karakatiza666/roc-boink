@@ -42,6 +42,11 @@
 //!   same `show` part, `switch` branch and key, or `each` key). It is live again and its
 //!   holes are up to date; the host reverses its outro to the enter phase from the current
 //!   value. A host without `revive` mounts a new block, as before.
+//!   `flip(anchor)` (optional; 4.5, step A8): a refresh of an `each` whose item template
+//!   has the `ANIM_FLIP` mark is about to insert, remove or move items. It comes before the
+//!   first such op of the each; `anchor` is the each's anchor node. The host records the
+//!   places of the marked items before the anchor, and after the batch plays each moved
+//!   item from its old place to its new one. A host without `flip` gets no such call.
 //! - Hooks: `lowered(t)` (a lowered template, which the host may keep), `onFree(i)` (a
 //!   block is about to be freed), `onWriteFrom(handle)` (the block of a write),
 //!   `gateReady()` (the model before this write is kept), `increfBefore()` and
@@ -96,6 +101,8 @@ pub fn Engine(comptime H: type) type {
         const ANIM_GLOBAL = compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT;
         /// Revival (docs/ANIMATION_DESIGN.md 4.4): a host with leaving blocks and the hook `revive`.
         const REVIVE = ANIM and @hasDecl(H, "revive");
+        /// FLIP (docs/ANIMATION_DESIGN.md 4.5): a host with the hook `flip`.
+        const FLIP = @hasDecl(H, "flip");
         pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
@@ -651,6 +658,20 @@ pub fn Engine(comptime H: type) type {
             const id = mountBlock(ti, parent, kind, key, index, before);
             if (ANIM and (tmpl(ti).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
             return id;
+        }
+
+        /// FLIP (docs/ANIMATION_DESIGN.md 4.5, step A8): the each in slot `sl` of block `i` is
+        /// about to insert, remove or move items. When its item template has the mark, the
+        /// host records the places of the marked items before its anchor (`H.flip`).
+        fn flipFirst(i: u32, sl: *const Slot) void {
+            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) H.flip(anchorOf(i, sl));
+        }
+
+        /// The plan inserts, removes or moves an item.
+        fn reorders(p: keyed.Plan) bool {
+            for (p.used) |u| if (!u) return true;
+            for (p.m4n, p.stay) |m, st| if (m == keyed.NO_MATCH or !st) return true;
+            return false;
         }
 
         // -------------------------------------------------------------------
@@ -1233,6 +1254,8 @@ pub fn Engine(comptime H: type) type {
             } else null;
             defer if (mask) |m| m.decref(H.roc_host);
 
+            // FLIP: the places before the first insert, removal or move.
+            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0 and reorders(plan)) flipFirst(i, sl);
             for (old, 0..) |o, j| {
                 if (!plan.used[j]) removeIn(i, si, o);
             }
@@ -1412,6 +1435,16 @@ pub fn Engine(comptime H: type) type {
         /// reconciles in full, from the blocks as they are now.
         fn applyEdits(i: u32, si: u32, sl: *const Slot) bool {
             EDIT_UPDATED.clearRetainingCapacity();
+            // FLIP: the places before the first report that inserts, removes or moves.
+            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) {
+                var p: usize = 0;
+                while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
+                    if (@as(EditOp, @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])))) != .update) {
+                        flipFirst(i, sl);
+                        break;
+                    }
+                }
+            }
             defer {
                 // The indexes of the items are their places again.
                 for (blk(i).slots[si].kids.items, 0..) |id, n| blk(id).index = @intCast(n);
@@ -1599,6 +1632,7 @@ pub fn Engine(comptime H: type) type {
                 blk(id).index -= 1;
             }
             kids.items.len -= 1;
+            flipFirst(l, sl);
             removeIn(l, @intCast(si), it);
         }
 

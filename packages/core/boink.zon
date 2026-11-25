@@ -51,6 +51,21 @@
             },
             .doc = "the outro of the element: out:kind|global={options}",
         },
+        // FLIP (docs/ANIMATION_DESIGN.md 4.5, 8.6): `<li animate:flip>` lowers to
+        // `Anim.animate(Anim.flip({}))`. Only on the root element of a keyed `{#each}` item.
+        .{
+            .prefix = "animate",
+            .form = .static,
+            .call = "Anim.animate",
+            .arg = "Anim.{arg}",
+            .module = "core.Anim",
+            .arg_set = "animate",
+            .mods = .{
+                .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
+            },
+            .place = .each_item_root,
+            .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
+        },
     },
     // The kinds of Anim.roc that the language server completes (a kind is a Roc function
     // of an options record; `roc check` finds a wrong one). The built-ins are those of
@@ -64,6 +79,9 @@
             .{ .name = "scale", .doc = "Anim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (cubic out)" },
             .{ .name = "blur", .doc = "Anim.blur: from blur(amount) and opacity; options amount (px, 5), opacity (0), duration (400), delay, easing (cubic in-out)" },
             .{ .name = "custom", .doc = "Anim.custom: your own keyframes; options css (t, u -> a style, required), duration (400), delay, easing (linear)" },
+        } },
+        .{ .name = "animate", .args = .{
+            .{ .name = "flip", .doc = "Anim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (cubic out)" },
         } },
     },
     .subs = .{

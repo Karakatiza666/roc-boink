@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### FLIP of keyed list items: `animate:flip` (docs/ANIMATION_DESIGN.md A8 = docs/BOINK_SCHEMA.md D5, shared part)
+
+- Core (`packages/core/Anim.roc`): `Anim.flip({ duration, delay, easing })` (defaults 400 ms, 0, cubic out) and `Anim.animate(anim)`, the static attribute `data-boink-animate`. Put it on the root element of a keyed `each` item: `el("li", [Html.animate(Anim.flip({})), ...], ...)`. `Html.animate` is an alias. `.always()` makes it play under reduced motion.
+- Engine (`hostlib/engine`): optional host hook `flip(anchor)`. Before an each whose item template has the mark inserts, removes or moves items (a reconcile, an edit report other than `update`, a drop-self handler), the host gets the each's anchor node. Hole updates and the first mount send nothing. A host without the hook gets the same ops as before (DVUI, and the desktop until its half is built).
+- Web: op `FLIP(15) anchor`. `runtime.js` reads the places of the marked items before the anchor, applies the ops, then plays each moved item from its old place to its new one (a translate added to its own transform). A leaving item (an outro) leaves the flow at its place, so the others move at once; a revived one goes back into the flow and slides to its new place. Under reduced motion the items move at once, unless `always`.
+- Boink: the directive `animate:flip`, `animate:flip|always`, `animate:flip={{ duration: 200 }}` (a core schema entry with `place = each_item_root`). It is allowed only on the root element of a keyed `{#each}` item; anywhere else it is the error `PLACE`. The language server offers `animate:` only there.
+- Tests: 5 engine tests (`hostlib/engine/engine_anim_test.zig`); Roc expects; goldens `tests/boink/anim_flip` and `tests/boink/err_animate_place`; `tests/boink/err_directive_unknown/messages.txt` (the list now has `animate:`); the parity scripts `tests/parity/flip/` (5 scripts) (web; `flip_desktop.roc` is the desktop draft) in `scripts/parity-web.sh`; `tests/e2e/parity.mjs` step `expect rect`.
+- Sizes: the web release host grows by 387 to 390 B per app (+422 B of code); `runtime.js` 76,792 -> 81,025 B (source).
+- Not done: the desktop half (contract in docs/ANIMATION_DESIGN.md 8.6.4).
+
 ### Custom transitions, `|always` and `linear()` easings (docs/ANIMATION_DESIGN.md 8.5.7, docs/BOINK_SCHEMA.md D4b)
 
 - Core (`packages/core/Anim.roc`): `Anim.custom({ duration, delay, easing, css })` makes your own transition. `css(t, u)` gives the style at `t` (0 is the closed state, 1 the open state; `u = 1 - t`), for example `Anim.custom({ duration: 300, css: |t, _u| "transform: scale(${t.to_str()})" })`. Roc calls it 26 times when the view is built, and the spec carries the keyframes. There is no Roc call at run time.

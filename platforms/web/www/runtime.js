@@ -7,7 +7,7 @@
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
-//   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last
+//   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last | FLIP(15) anchor
 // A name is an sref (interned, as in the Joy runtime). A value is inline:
 // its byte length, then the bytes in little-endian words.
 //
@@ -93,6 +93,13 @@
 // progress. Under reduced motion a built-in does not play unless its spec says `always`. A
 // kind the runtime does not know plays as `css`. Each value of a spec is percent-encoded (8.5.7);
 // `custom` carries its keyframes as one `frames=` value (a `@keyframes` body).
+// FLIP (A8, 4.5, 8.6): before an each with `animate` inserts, removes or moves items, the engine
+// sends FLIP with the each's anchor. The rects of the marked elements (`data-boink-animate`)
+// before the anchor are kept (the first per element in an update). After the ops, a leaving
+// one leaves the flow at its place (`position: absolute`, Svelte's `fix_position`; a REVIVE
+// puts it back), then each other one that moved plays a translate from its old place to zero
+// (`composite: add`, so it adds to the element's own transform and motions). Under reduced
+// motion there is no move unless the spec says `always`.
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -112,6 +119,7 @@ const UNSUB = 11;
 const INTRO = 12;
 const LEAVE = 13;
 const REVIVE = 14;
+const FLIP = 15;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -352,6 +360,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     painting = true;
     try {
       runOps(w, mode);
+      if (flips.size > 0) flipPlay();
       if (entering.length + leaving.length + motions.length > 0) phases();
     } finally {
       painting = false;
@@ -398,9 +407,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Spec text -> parsed spec; `registered` counts the parses (one per spec, `app.keyframes()`).
   const specs = new Map();
   let registered = 0;
-  function spec(text) {
-    let k = specs.get(text);
-    if (k) return k;
+  // The kind and the fields of a spec text (`kind name=value ... [always] [global]`).
+  function fields(text) {
     const [kind, ...toks] = text.split(' ');
     const f = {};
     for (const t of toks) {
@@ -408,6 +416,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       if (e > 0) f[t.slice(0, e)] = decode(t.slice(e + 1));
       else f[t] = true;
     }
+    return [kind, f];
+  }
+  function spec(text) {
+    let k = specs.get(text);
+    if (k) return k;
+    const [kind, f] = fields(text);
     if (!KINDS[kind]) k = { css: true };
     else {
       registered++;
@@ -480,6 +494,76 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         },
         () => {},
       );
+  }
+
+  // ---- FLIP (A8) ----
+
+  // Element -> its rect before this update's ops (FLIP), the first one recorded.
+  const flips = new Map();
+  // `data-boink-animate` spec text -> { duration, delay, easing, always }. Any kind plays as `flip`.
+  const flipSpecs = new Map();
+  function flipSpec(text) {
+    let k = flipSpecs.get(text);
+    if (!k) {
+      const [, f] = fields(text);
+      k = { duration: f.duration === undefined ? 400 : +f.duration, delay: +(f.delay ?? 0), easing: f.easing ?? 'cubic-bezier(0.33,1,0.68,1)', always: !!f.always };
+      flipSpecs.set(text, k);
+    }
+    return k;
+  }
+
+  // A leaving element leaves the flow where it is (rect `a`), so its siblings move at once. Its
+  // style attribute before is kept for `unfix`.
+  function fix(el, a) {
+    el.__boinkFlip?.cancel();
+    el.__boinkFlip = null;
+    const cs = getComputedStyle(el);
+    if (cs.position === 'absolute' || cs.position === 'fixed') return;
+    const keep = el.getAttribute('style');
+    const { width, height } = cs;
+    el.style.position = 'absolute';
+    el.style.width = width;
+    el.style.height = height;
+    const b = el.getBoundingClientRect();
+    const c = getComputedStyle(el);
+    el.style.left = `${parseFloat(c.left) + a.left - b.left}px`;
+    el.style.top = `${parseFloat(c.top) + a.top - b.top}px`;
+    el.__boinkFixed = { keep, now: el.getAttribute('style') };
+  }
+
+  // A REVIVE: the element goes back into the flow. A style write since `fix` stays.
+  function unfix(el) {
+    const x = el.__boinkFixed;
+    if (!x) return;
+    el.__boinkFixed = null;
+    if (el.getAttribute('style') !== x.now) return;
+    if (x.keep === null) el.removeAttribute('style');
+    else el.setAttribute('style', x.keep);
+  }
+
+  // After the ops: fix the leaving elements, then play each moved one from its old place.
+  function flipPlay() {
+    const recs = [...flips];
+    flips.clear();
+    for (const [el, r] of recs) if (el.isConnected && !el.__boinkFixed && inLeave(el)) fix(el, r);
+    const moving = [];
+    for (const [el, first] of recs) {
+      if (!el.isConnected || inLeave(el)) continue;
+      el.__boinkFlip?.cancel();
+      el.__boinkFlip = null;
+      moving.push([el, first]);
+    }
+    // All the new places first (one layout), then the animations.
+    for (const m of moving) m.push(m[0].getBoundingClientRect());
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const [el, first, last] of moving) {
+      const dx = first.left - last.left;
+      const dy = first.top - last.top;
+      const k = flipSpec(el.getAttribute('data-boink-animate') ?? '');
+      if ((dx === 0 && dy === 0) || (reduce && !k.always)) continue;
+      const a = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
+      el.__boinkFlip = a;
+    }
   }
 
   // The nodes of a clone of a template with marks know their clone: the elements of a
@@ -738,7 +822,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             if (!marks || marks.length) n.__boinkLeaving = marks;
             else {
               n.__boinkLeaving = null;
-              if (n.nodeType === 1) n.inert = false;
+              if (n.nodeType === 1) {
+                n.inert = false;
+                unfix(n);
+              }
             }
           }
           const els = [];
@@ -755,6 +842,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           }
           // `phases` takes `data-closed` away after the flush: the transitions reverse.
           entering.push(...els);
+          break;
+        }
+        case FLIP: {
+          // The places of the marked elements before the anchor, before the ops move them.
+          for (let n = nodes[w[i++]].previousSibling; n; n = n.previousSibling)
+            if (n.nodeType === 1 && !flips.has(n) && n.hasAttribute('data-boink-animate')) flips.set(n, n.getBoundingClientRect());
           break;
         }
         default:
@@ -800,6 +893,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         return i + 2;
       case MOVE:
         return i + 3;
+      case FLIP:
+        return i + 1;
       case REMOVE:
       case UNSUB:
       case INTRO:

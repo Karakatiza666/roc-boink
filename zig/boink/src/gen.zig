@@ -50,9 +50,12 @@ fn modeOf(at: parse.Attr, src: []const u8) Mode {
 
 /// The modifier checks of every attribute, in source order: one mode word, `|shape` or
 /// `|full`, on a handler only. Runs first, as the parser did before D1. Then the prefix of
-/// a directive: the schema must know it (a directive or a pass prefix).
-fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
-    for (nodes) |n| switch (n) {
+/// a directive: the schema must know it (a directive or a pass prefix). Then its place
+/// (D5): a `static` directive with `place = each_item_root` only on the root element of a
+/// keyed `{#each}` item. `items`: the nodes are the body of a keyed each.
+fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const parse.Node, items: bool, diag: *Diag) E!void {
+    const root = if (items) itemRoot(src, nodes) else null;
+    for (nodes, 0..) |n, k| switch (n) {
         .element => |el| {
             for (el.attrs) |at| {
                 try checkMod(sc, a, src, at, diag);
@@ -61,21 +64,39 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                     for (sc.directives) |d| try names.append(a, d.prefix);
                     return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":") });
                 }
+                if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and root != k)
+                    return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
             }
-            try checkMods(sc, a, src, el.kids, diag);
+            try checkMods(sc, a, src, el.kids, false, diag);
         },
         .if_ => |x| {
-            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, diag);
+            for (x.arms) |arm| try checkMods(sc, a, src, arm.body, false, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, false, diag);
         },
         .each => |x| {
-            try checkMods(sc, a, src, x.body, diag);
-            if (x.else_) |e| try checkMods(sc, a, src, e, diag);
+            try checkMods(sc, a, src, x.body, x.key != null, diag);
+            if (x.else_) |e| try checkMods(sc, a, src, e, false, diag);
         },
-        .key => |x| try checkMods(sc, a, src, x.body, diag),
-        .snippet => |x| try checkMods(sc, a, src, x.body, diag),
+        .key => |x| try checkMods(sc, a, src, x.body, false, diag),
+        .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// The index of the root element of an item body: its one element, with only white space
+/// text and `{@const}` lines next to it. Null when the body has another node.
+pub fn itemRoot(src: []const u8, nodes: []const parse.Node) ?usize {
+    var root: ?usize = null;
+    for (nodes, 0..) |n, k| switch (n) {
+        .element => {
+            if (root != null) return null;
+            root = k;
+        },
+        .text => |t| if (std.mem.trim(u8, t.text(src), " \t\r\n").len != 0) return null,
+        .const_ => {},
+        else => return null,
+    };
+    return root;
 }
 
 fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
@@ -3706,7 +3727,7 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag, .schema = opts.schema };
     const file = try ps.parseFile();
-    try checkMods(opts.schema, a, src, file.nodes, diag);
+    try checkMods(opts.schema, a, src, file.nodes, false, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -3846,7 +3867,7 @@ test "directives from the schema (D2): an unknown prefix is an error at its plac
     const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\n</script>\n";
     const Case = struct { body: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        .{ .body = "<main><b class=\"a\" fade:in={n}>x</b></main>", .text = "`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:`, `style:`, `transition:`, `in:` and `out:`.", .at = "fade:in" },
+        .{ .body = "<main><b class=\"a\" fade:in={n}>x</b></main>", .text = "`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:`, `style:`, `transition:`, `in:`, `out:`", .at = "fade:in" },
         .{ .body = "<main><b on:click=\"y\">x</b></main>", .text = "`on:click`: there is no directive `on:`.", .at = "on:click" },
         .{ .body = "<main>{#if c}<b :odd=\"1\">x</b>{/if}<b in:fade>y</b></main>", .text = "`:odd`: there is no directive `:`.", .at = ":odd" },
     };
@@ -3858,6 +3879,10 @@ test "directives from the schema (D2): an unknown prefix is an error at its plac
         try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", m.title);
         try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+        // Every directive of the schema is in the list (by name: the list can grow).
+        if (std.mem.indexOf(u8, c.text, "The directives are") != null) for (schemam.current.directives) |x| {
+            try std.testing.expect(std.mem.indexOf(u8, m.body, try std.fmt.allocPrint(a, "`{s}:`", .{x.prefix})) != null);
+        };
     }
     // The pass prefixes stay plain attributes.
     const ok = try std.mem.concat(a, u8, &.{ head, "<main><svg xmlns:x=\"y\"><use xlink:href=\"#a\" xml:lang=\"en\" /></svg></main>" });
@@ -3916,7 +3941,14 @@ test "static directives (D3): the errors, at their places" {
         .{ .body = "<main><p in:>x</p></main>", .title = "DIRECTIVE", .text = "`in:` needs a kind: `in:name`.", .at = "in:" },
         .{ .body = "<main><p in:css=\"fast\">x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes its options in braces", .at = "in:css" },
         .{ .body = "<main><Counter state=n:css /></main>", .title = "COMPONENT", .text = "`state={path}` takes a path in braces.", .at = "state=n" },
-        .{ .body = "<main><p animate:flip>x</p></main>", .title = "UNKNOWN DIRECTIVE", .text = "`animate:flip`: there is no directive `animate:`.", .at = "animate:flip" },
+        // D5: `animate:` only on the root element of a keyed each item.
+        .{ .body = "<main><p animate:flip>x</p></main>", .title = "PLACE", .text = "`animate:flip` goes only on the root element of a keyed `{#each}` item", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x}<p animate:flip>y</p>{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x (x)}<p><b animate:flip>y</b></p>{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x (x)}<p>y</p><p animate:flip>z</p>{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x (x)}{#if c}<p animate:flip>y</p>{/if}{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x (x)}<p>y</p>{:else}<p animate:flip>z</p>{/each}</main>", .title = "PLACE", .text = "`animate:flip` goes only", .at = "animate:flip" },
+        .{ .body = "<main>{#each xs as x (x)}<p animate:flip|global>y</p>{/each}</main>", .title = "MODIFIER", .text = "Unknown modifier `|global`: the modifiers of `animate:` are `|always`.", .at = "|global" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });

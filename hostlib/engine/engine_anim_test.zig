@@ -4,7 +4,8 @@
 //! parent is removed, the debug check, `devSwap` and `devDeinit` with a leaving block; and
 //! revival (4.4, step A5): a leaving `show` part, `switch` branch or `each` item that a
 //! refresh mounts again comes back (live, refreshed, `revive`), all under the leak-checking
-//! allocator. A fake host: a function is a number, a string is a
+//! allocator. FLIP (4.5, step A8): one `flip` with the each's anchor before the first insert,
+//! removal or move of an each with the mark, with leaving and revived items, and `devSwap`. A fake host: a function is a number, a string is a
 //! slice of the test allocator; the ops it gets are a log.
 
 const std = @import("std");
@@ -61,10 +62,10 @@ const F_INNER = 5;
 const F_KEY = 6;
 
 /// One op the host got: its kind and its words.
-const Kind = enum { clone, remove, leave, intro, unsub, revive, move, sub, write };
+const Kind = enum { clone, remove, leave, intro, unsub, revive, move, sub, write, flip };
 const Got = struct { kind: Kind, a: u32 = 0, b: u32 = 0, c: u32 = 0 };
 
-/// A fake host with animation (`intro`, `leave`, `revive`); `id` gives each test its own
+/// A fake host with animation (`intro`, `leave`, `revive`, `flip`); `id` gives each test its own
 /// engine; `with_sets` builds it with read and write sets.
 fn Fake(comptime id: u32, comptime with_sets: bool) type {
     return struct {
@@ -199,6 +200,9 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             }
             pub fn revive(i: u32) void {
                 log(.{ .kind = .revive, .a = E.firstNode(i), .b = E.lastNode(i), .c = i });
+            }
+            pub fn flip(anchor: u32) void {
+                log(.{ .kind = .flip, .a = anchor });
             }
             pub fn onFree(_: u32) void {}
             pub fn onWriteFrom(_: u32) void {}
@@ -924,5 +928,219 @@ test "revival by a quiet write: the revived part still reconciles its each (a fu
     try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
     try tt.expectEqual(@as(usize, 1), F.count(.revive));
     try tt.expectEqual(@as(usize, 3), F.kids(part, 0).len);
+    try F.stop(view);
+}
+
+// ---------------------------------------------------------------------------
+// FLIP (docs/ANIMATION_DESIGN.md 4.5, step A8)
+// ---------------------------------------------------------------------------
+
+/// <div> {#each F_KEYS} <li data-boink-animate="flip ...">{F_ITEM}</li> {/each}
+/// {#each F_KEYS} <b>{F_ITEM}</b> {/each} </div>: the first each has the mark, the second not.
+const FLIP_VIEW = [_]TOp{
+    .{ .code = compile.EL, .n = 2, .a = .{ .s = "div" } },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-animate" }, .b = .{ .s = "flip duration=200 delay=0 easing=linear" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "b" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+};
+
+/// <div> {#each F_KEYS} <li data-boink-animate="flip" data-boink-out="css">{F_ITEM}</li> {/each} </div>
+const FLIP_OUT_VIEW = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-animate" }, .b = .{ .s = "flip" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-out" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+};
+
+/// The anchor node of slot `si` of the root block.
+fn anchorOf(comptime F: type, si: usize) u32 {
+    return F.E.blk(0).base + F.E.tmpl(F.E.blk(0).tmpl).slots[si].ref;
+}
+
+/// The index in the log of the first op of kind `k`, or null.
+fn firstAt(comptime F: type, k: Kind) ?usize {
+    for (F.LOG[0..F.NLOG], 0..) |g, n| if (g.kind == k) return n;
+    return null;
+}
+
+/// The keys of the each: `ks`, one letter each.
+fn setKeys(comptime F: type, ks: []const u8) void {
+    const L = [_][]const u8{ "a", "b", "c", "d" };
+    for (ks, 0..) |k, n| F.KEYS[n] = .{ .s = L[k - 'a'] };
+    F.NKEYS = ks.len;
+}
+
+test "FLIP: a reorder, an insert and a removal emit one flip with the each's anchor, before the first such op; only for the each with the mark" {
+    const F = Fake(40, false);
+    const E = F.E;
+    setKeys(F, "abc");
+    F.ITEM = "x";
+    const view = try F.start(&FLIP_VIEW);
+    // The first mount: no flip.
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    try tt.expect(E.tmpl(E.blk(F.kids(0, 0)[0]).tmpl).anim & compile.ANIM_FLIP != 0);
+    try tt.expectEqual(@as(u8, 0), E.tmpl(E.blk(F.kids(0, 1)[0]).tmpl).anim);
+
+    // The same list, and a new item text: holes only, no flip.
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    F.ITEM = "y";
+    try F.refresh();
+    try tt.expect(F.count(.write) > 0);
+    try tt.expectEqual(@as(usize, 0), F.count(.flip) + F.count(.move));
+
+    // A reorder: both eaches move items; one flip, for the marked each, before every move.
+    setKeys(F, "cab");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(anchorOf(F, 0), F.first(.flip).?.a);
+    try tt.expectEqual(@as(usize, 2), F.count(.move));
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .move).?);
+
+    // An insert: one flip, before the clone.
+    setKeys(F, "cadb");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(anchorOf(F, 0), F.first(.flip).?.a);
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .clone).?);
+
+    // A removal (no outro): one flip, before the remove.
+    setKeys(F, "cdb");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .remove).?);
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+    F.ITEM = "x";
+    try F.stop(view);
+}
+
+test "FLIP: no flip without the mark (a reorder, an insert and a removal of an each without it)" {
+    const F = Fake(41, false);
+    F.SHOW = true;
+    setKeys(F, "abc");
+    const view = try F.start(&VIEW);
+    setKeys(F, "cab");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.move));
+    setKeys(F, "cabd");
+    try F.refresh();
+    setKeys(F, "cd");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+    try F.stop(view);
+}
+
+test "FLIP with a leaving sibling: the flip comes before the leave; a reorder while it leaves flips again; its end does not" {
+    const F = Fake(42, false);
+    const E = F.E;
+    setKeys(F, "abc");
+    F.ITEM = "x";
+    const view = try F.start(&FLIP_OUT_VIEW);
+    const b = F.kids(0, 0)[1];
+    const hb = E.handleOf(b);
+
+    // b goes: one flip, then its leave (no REMOVE).
+    setKeys(F, "ac");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(anchorOf(F, 0), F.first(.flip).?.a);
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqual(@as(usize, 0), F.count(.remove));
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .leave).?);
+    try tt.expectEqualSlices(u32, &.{b}, F.gone(0, 0));
+
+    // A reorder while b leaves: one flip before the move; b stays leaving where it is.
+    setKeys(F, "ca");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(@as(usize, 1), F.count(.move));
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .move).?);
+    for (F.LOG[0..F.NLOG]) |g| if (g.kind == .move) try tt.expect(g.a != b);
+    try tt.expectEqualSlices(u32, &.{b}, F.gone(0, 0));
+    try tt.expectEqual(@as(u32, 1), E.LEAVING);
+
+    // Its outro ends: REMOVE, no flip (the host took it out of the flow when it left).
+    F.NLOG = 0;
+    try tt.expect(E.left(hb));
+    try tt.expectEqual(@as(usize, 1), F.count(.remove));
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    // A text update while nothing moves: no flip.
+    F.ITEM = "z";
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+    F.ITEM = "x";
+    try F.stop(view);
+}
+
+test "FLIP after a revival: the flip comes before the revived item's move and revive; a later reorder flips it as any item" {
+    const F = Fake(43, false);
+    const E = F.E;
+    setKeys(F, "abc");
+    F.ITEM = "x";
+    const view = try F.start(&FLIP_OUT_VIEW);
+    const a = F.kids(0, 0)[0];
+    const b = F.kids(0, 0)[1];
+    const c = F.kids(0, 0)[2];
+    setKeys(F, "ac");
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{b}, F.gone(0, 0));
+
+    // b comes back first, while it leaves: one flip, then its move to the front, then its revive.
+    setKeys(F, "bac");
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{ b, a, c }, F.kids(0, 0));
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(@as(usize, 0), F.count(.clone));
+    // The fake logs a move with the block in `a`.
+    const mv = for (F.LOG[0..F.NLOG], 0..) |g, n| {
+        if (g.kind == .move and g.a == b) break n;
+    } else return error.NoMove;
+    try tt.expect(firstAt(F, .flip).? < mv);
+    try tt.expect(mv < firstAt(F, .revive).?);
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+
+    // A later reorder: one flip, b moves as a live item.
+    setKeys(F, "cba");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expect(firstAt(F, .flip).? < firstAt(F, .move).?);
+    try tt.expectEqualSlices(u32, &.{ c, b, a }, F.kids(0, 0));
+    // The late end of b's first outro: no op.
+    F.NLOG = 0;
+    try tt.expect(!E.left(E.handleOf(b)));
+    try tt.expectEqual(@as(usize, 0), F.NLOG);
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+    try F.stop(view);
+}
+
+test "FLIP and devSwap: a swap with a leaving marked item emits no flip, and nothing leaks" {
+    const F = Fake(44, false);
+    const E = F.E;
+    setKeys(F, "abc");
+    F.ITEM = "x";
+    const view = try F.start(&FLIP_OUT_VIEW);
+    const hb = E.handleOf(F.kids(0, 0)[1]);
+    setKeys(F, "ca");
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.flip));
+    try tt.expectEqual(@as(u32, 1), E.LEAVING);
+    const BASE = "B6;1,1,0,0,3,0;div4,0,0,0,0,0;1,1,0,0,2,0;li10,0,0,0,18,4;data-boink-animateflip10,0,0,0,14,3;data-boink-outcss3,0,0,0,0,0;";
+    const NEW = "N2;1,1,0,0,3,0;div2,0,0,0,2,0;hi";
+    F.NLOG = 0;
+    try tt.expect(E.devSwap(BASE ++ NEW, try dupView(&FLIP_OUT_VIEW)));
+    try tt.expectEqual(@as(usize, 0), F.count(.flip));
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try tt.expectEqual(@as(u32, 1), E.LIVE);
+    try tt.expect(!E.left(hb));
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
     try F.stop(view);
 }

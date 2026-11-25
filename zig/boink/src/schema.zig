@@ -47,8 +47,9 @@ pub const Arg = struct { name: []const u8, doc: []const u8 = "" };
 pub const ArgSet = struct { name: []const u8, args: []const Arg = &.{} };
 
 /// Where a `static` directive may stand. `any`: on any element (not on a component or a
-/// `<boink:*>` node). D5 adds `each_item_root` (`animate:`).
-pub const Place = enum { any };
+/// `<boink:*>` node). `each_item_root` (D5, `animate:`): only on the root element of a keyed
+/// `{#each}` item, the one element of the item's body; elsewhere it is a boink error.
+pub const Place = enum { any, each_item_root };
 
 pub const Directive = struct {
     prefix: []const u8,
@@ -324,13 +325,24 @@ test "schema: the static directives of core (D3), in every frontend" {
         try std.testing.expect(d.mod("quiet") == null);
         try std.testing.expectEqualStrings("css", s.argsOf(d)[0].name);
     };
-    // `animate:` is step D5.
-    try std.testing.expect(html.directive("animate") == null);
-    // The frontend's own directives first, then core's.
-    var names: [6][]const u8 = undefined;
-    for (html.directives, 0..) |d, k| names[k] = d.prefix;
-    try std.testing.expectEqual(@as(usize, 6), html.directives.len);
-    for ([_][]const u8{ "bind", "class", "style", "transition", "in", "out" }, names) |w, n| try std.testing.expectEqualStrings(w, n);
+    // `animate:` (D5): only on the root element of a keyed each item; `|always`, no `|global`.
+    const an = html.directive("animate").?;
+    try std.testing.expect(an.form == .static and an.place == .each_item_root);
+    try std.testing.expectEqualStrings("Anim.animate", an.call);
+    try std.testing.expectEqualStrings("always", an.mod("always").?.method);
+    try std.testing.expect(an.mod("global") == null);
+    try std.testing.expectEqualStrings("flip", html.argsOf(an)[0].name);
+    // The frontend's own directives first, then core's (checked by name: a new core entry
+    // goes after these).
+    const order = [_][]const u8{ "bind", "class", "style", "transition", "in", "out", "animate" };
+    var last: usize = 0;
+    for (order) |w| {
+        const k = for (html.directives, 0..) |d, k| {
+            if (eql(d.prefix, w)) break k;
+        } else return error.MissingDirective;
+        try std.testing.expect(k >= last);
+        last = k;
+    }
     const parts = splitArg("Anim.{arg}");
     try std.testing.expectEqualStrings("Anim.", parts.pre);
     try std.testing.expectEqualStrings("", parts.post);

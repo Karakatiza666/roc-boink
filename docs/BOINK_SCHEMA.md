@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -192,7 +192,7 @@ pub const Schema = struct {
 | D3 (= A6) | The `static` form: lowering of 2.3, `boink_static_spec`, the static-value rule, modifiers, `boink explain` line. Core: `Anim.intro/outro/transition`, `Anim.global`, `Anim.css({})`; Html aliases. Core schema entries `transition`, `in`, `out`. LSP completes `prefix:` and the modifiers from the schema, and hovers a directive with its `doc` and Roc function | `gen.zig`, `lsp_analyze.zig`, `packages/core/{Anim.roc,boink.zon}`, `packages/html/Html.roc`, 3 tests that use `Anim.css` | gen +120, lsp +60, Roc +30 | new golden `tests/boink/anim_directives` and an L3 twin: decoded op streams equal (`scripts/boink-ops-diff.mjs`); check-map cases: wrong value and wrong kind at the `.boink` column; `err_directive_reads_model`, `err_directive_mod`; all older goldens and wasm byte-identical; each new test fails with its change reverted | A7, A8 boink part | done (2026-11-25, section 12) |
 | D4 (= A7) | Built-in kinds and `Anim.custom` in `Anim.roc`, host work as planned | `packages/core/Anim.roc`, hosts | as A7 | A7's gates, and `git diff --stat zig/boink` empty for the step | A10 | shared part done (2026-11-25, docs/ANIMATION_DESIGN.md 8.5: the five built-ins, `.always()`, web host; `git diff zig/boink` empty); desktop half open; `Anim.custom` in D4b |
 | D4b (A7 rest) | The modifier `\|always` (one `mods` entry per anim directive, method `always`); `Anim.custom` (`css(t, u)` sampled 26 times, one percent-encoded `frames=` token) and the kind `custom` in the `anim` arg set; every spec value percent-encoded, so `linear()` easings work; web host | `packages/core/{Anim.roc,boink.zon}`, `runtime.js`, tests | Roc +100, `.zon` +4, `runtime.js` +1 KB | Roc expects (the encoding); new golden `tests/boink/anim_always` (`\|always` in both orders with `\|global`, `in:custom={spin}`); `err_directive_mod/messages.txt` made again (the modifier list); `tests/parity/builtin/` scripts; mutants; `git diff zig/boink` empty | desktop half | done (2026-11-25, docs/ANIMATION_DESIGN.md 8.5.7); the LSP tests that list the modifiers or kinds exactly need an update by their owner (8.5.7.5) |
-| D5 (A8 boink part) | `animate` entry with `place = each_item_root` (one generic placement check) | `packages/core/boink.zon`, `gen.zig` +30 | small | `err_animate_place`; ops equal to the L3 form | A8 engine | open |
+| D5 (A8 boink part) | `animate` entry with `place = each_item_root` (one generic placement check) | `packages/core/boink.zon`, `gen.zig` +30 | small | `err_animate_place`; ops equal to the L3 form | A8 engine | done (2026-11-25, section 14 and docs/ANIMATION_DESIGN.md 8.6): `animate:flip` and `\|always`, the placement check (error `PLACE`), golden `anim_flip`, completion only on a keyed item root |
 
 Order changes:
 
@@ -416,7 +416,7 @@ Lowering rule: `call(` + `arg` with the arg + `(` value or `{}` + `)` + one `.me
 | Point | Design | Code | Why |
 |---|---|---|---|
 | Fields | `arg`, `value`, `mods`, `reads`, `place`, `doc` | no `value` and `reads` fields; added `module` and `arg_set` | the value is always optional and must not read the model (O4) in version 1; the generated module needs the import; kinds are Roc functions, so the server gets its completion list from the schema |
-| `place` | `any` or `each_item_root` | `any` only | `each_item_root` is D5. A directive on a component is already an error (`COMPONENT`, `err_directive_component`) |
+| `place` | `any` or `each_item_root` | `any` only (D5 adds `each_item_root`, section 14) | `each_item_root` is D5. A directive on a component is already an error (`COMPONENT`, `err_directive_component`) |
 | Directive order | included lists first | a frontend's own directives first, then core's | messages and completion keep `bind:`, `class:`, `style:` first |
 | Errors | `roc check` reports a wrong kind or value once | two times, at the same `.boink` place | the call is in the view and in the op list; both copies are mapped (`check_map_anim/report.txt`) |
 | Callers of `Anim.css` (O2) | 3 test files change | not changed by D3 | the five callers (`tests/desktop/queue/{leave,guard,revive}.roc`, `tests/parity/dialog/dialog_{web,desktop}.roc`) are owned by another session; each needs `Anim.css` to become `Anim.css({})`. Until then they do not compile |
@@ -500,3 +500,23 @@ Before this fix, boink read `{ }` in a `<style>` as holes, and the Roc compiler 
 | `zig build boink-test` | pass (80 PASS lines, with `raw_content`) |
 | `zig build e2e-templates` | pass |
 | `zig build boink-lsp-test` | pass (after the dedupe fix, 13.2): all unit tests, also "static directives (D3)", which now checks the kinds after `out:` by label (`out:css` is in the list, `out:nope` is not), not by an exact count; `tests/lsp/run.sh`: 0 failed in both server modes |
+
+## 14. D5 result (2026-11-25)
+
+`animate:` and the placement rule. The engine, web host and Roc parts are step A8 (docs/ANIMATION_DESIGN.md 8.6).
+
+| File | Change |
+|---|---|
+| `packages/core/boink.zon` | entry `animate` (`static`, `call = "Anim.animate"`, `arg = "Anim.{arg}"`, arg set `animate` with `flip`, modifier `\|always`, `place = .each_item_root`) |
+| `zig/boink/src/schema.zig` | `Place` is `any` or `each_item_root` |
+| `zig/boink/src/gen.zig` | `checkMods` knows whether its nodes are the body of a keyed each; `itemRoot` gives the one element of such a body (white space text and `{@const}` lines next to it are allowed). A `static` directive whose entry has `place = each_item_root` on any other element is the error `PLACE` at the attribute. No animation name in gen |
+| `zig/boink/src/lsp_analyze.zig` | completion offers a directive with `place = each_item_root` only in the start tag of a keyed each item's root (`itemRootAt`: the last element that opens before the point, with `gen.itemRoot`) |
+
+`place` in one line: the schema says where a `static` directive may stand; `any` is every element, `each_item_root` is the root element of a keyed `{#each}` item, which is what FLIP needs (the engine marks the item template, and the host measures the item roots, which are the siblings before the each's anchor).
+
+| Gate | Result |
+|---|---|
+| Lowering | `<li animate:flip={{ duration: 200, easing: "linear" }} out:fade>` is `Anim.animate(Anim.flip({ duration: 200, easing: "linear" }))` and `Anim.outro(Anim.fade({}))`; `animate:flip\|always` is `Anim.animate(Anim.flip({}).always())` (golden `tests/boink/anim_flip`, its `roc test`: the static ops equal the L3 twin's) |
+| Errors | golden `tests/boink/err_animate_place`; gen unit cases: no each, an each without a key, inside the item root, a second element, in an `{#if}` of the item, in `{:else}`; `\|global` is an unknown modifier of `animate:` |
+| Ops of a `.boink` app and its L3 twin | decoded op streams over 6 clicks (reverse, drop, back, reverse, reset, reverse) on the check host: 73 lines each, byte-identical, 12 `FLIP` ops (`.tmp/d5/twin.sh`) |
+| Exact lists | `err_directive_unknown/messages.txt` now lists `animate:`; the gen unit test of that message checks every directive by name |

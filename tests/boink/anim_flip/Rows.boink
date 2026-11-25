@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+Item : { id : Str }
+
+Model : { items : List(Item) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { items: [{ id: "a" }, { id: "b" }, { id: "c" }] }
+</script>
+
+<main>
+	<button onclick={items = items.rev()}>rev</button>
+	<ul>
+		{#each items as t (t.id)}
+			<li id={t.id} animate:flip={{ duration: 200, easing: "linear" }} out:fade>{t.id}</li>
+		{/each}
+	</ul>
+	<ol>
+		{#each items as t (t.id)}
+			{@const n = t.id}
+			<li animate:flip|always>{n}</li>
+		{/each}
+	</ol>
+</main>

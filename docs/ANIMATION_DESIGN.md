@@ -262,7 +262,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5. **Shared part done** (2026-11-25, 8.4): engine revival for `show`, `switch` and keyed `each` (also the mounts of edit reports), op `REVIVE(14)` and its `runtime.js` phase; `dialog_revive.txt` passes on the web (one element, 0.5 then 0.75 after 50 ms, 1 after 150 ms); the release host grows by 850 B per app. **Desktop half done** (2026-11-25, 8.4.4, `1bd4f2f`): adapter `revive` and `REVIVE(14)`; the Blitz applier drops the leave, removes its inert and leaving marks, and moves its elements to the enter phase; `dialog_revive` passes on the desktop with the web's values |
 | A6 | L4 boink, lsp | shared | Now steps D3 (`transition:`, `in:`, `out:`, `\|local`/`\|global` as core schema entries; `boink explain`) and D5 (`animate:`, placement check) of docs/BOINK_SCHEMA.md, after T5 (D1, D2). No directive name in the parser | Goldens; the same ops as the L3 form (BOINK_SCHEMA.md section 7). **D3 done** (2026-11-25, BOINK_SCHEMA.md 12); D5 (`animate:`) open |
 | A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. **D4b done** (2026-11-25, 8.5.7): `Anim.custom`, the `.boink` modifier `\|always`, `linear()` easings, every spec value percent-encoded; web host and `tests/parity/builtin/` scripts. **Desktop half done** (2026-11-25, 8.5.8): the seven `builtin_*` scripts pass on the desktop with the web's values; Stylo patch 0009 |
-| A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
+| A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops. **Shared part done** (2026-11-25, 8.6): engine hook `flip(anchor)` and op `FLIP(15)`, `runtime.js` (first rects at the op, leaving items out of the flow, a translate to zero after the ops, reduced motion unless `always`), `Anim.flip`, `Anim.animate`, `Html.animate`; `.boink` `animate:` with `place = each_item_root` (D5); `tests/parity/flip/` passes on the web; TodoMVC ops byte-identical; the release host grows by 387 to 390 B per app. **Desktop half**: open, contract 8.6.5 |
 | A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
 
@@ -652,6 +652,98 @@ checks and the gates: `docs/gpu/blitz-design.md` 12, "D4: built-in kinds".
 | Stylo patch 0009 | Stylo kept a `<time>` as f32 seconds (`200ms` = 0.2000000029 s), so a transition or animation still ran at its end time, and the scripts' checks at exact end times failed (`builtin_reduce`; the leave of `#def` in `builtin_motion`). The times are now read at the value the style gave. Patch rule: a bug against the spec |
 | Tests | the seven `tests/parity/builtin/builtin_*` scripts on the desktop with the web's values (`scripts/desktop.sh ui`); unit tests of the parser, the decoding, the `custom` rules, the registration at TEMPLATE and mixed kinds; 15 revert checks, all killed |
 | Window | a probe: 1 frame by the host after the animations ended, then idle (0 host frames) |
+
+## 8.6 D5/A8 shared part (2026-11-25)
+
+FLIP for keyed `each` items (4.5, 4.6): the engine hook and op, the web host, `Anim.flip` and `Anim.animate` in core, and the `.boink` directive `animate:` with its placement rule (step D5 of docs/BOINK_SCHEMA.md). The desktop half follows the contract in 8.6.5.
+
+### 8.6.1 What was built
+
+| Part | Result |
+|---|---|
+| Template bit | No change: `data-boink-animate` sets `ANIM_FLIP` since A4 (`hostlib/engine/compile.zig` `animBits`), and the marked element gets a ref |
+| Engine hook (`hostlib/engine/engine.zig`) | Optional `H.flip(anchor: u32) void` (`FLIP = @hasDecl(H, "flip")`). `flipFirst`: when the item template of an each has `ANIM_FLIP`, the host gets `flip(anchor)` with the each's anchor node handle (`anchorOf`). A host without `flip` gets no call and the same ops as before |
+| Where | `reconcile`: after the plan, when it removes, inserts or moves an item (`reorders`: an old item not kept, a new key, or a kept item off the LIS), before the first such op (the removals, then the mounts and moves). `applyEdits`: before the first report that is not `update`. `dropSelf`: before the writer's item goes. Pure hole updates, quiet writes, gated-equal lists and the first mount emit nothing |
+| With A4 and A5 | A leaving item is in the slot's `gone`, not in the plan; its LEAVE comes after the FLIP. A revived item (A5) is a new key of the plan, so the FLIP comes before its MOVE and REVIVE. `left` and `devSwap` emit no FLIP |
+| Web op | `FLIP(15) anchor` (`platforms/web/host/ops.zig`, `host.zig` `flip`); not a DOM op (`ops.count`) |
+| `runtime.js` | FLIP: the rects (`getBoundingClientRect`) of the elements with `data-boink-animate` among the anchor's previous siblings; the first rect of an element in an update is kept. After the ops (`flipPlay`, before `phases`): a recorded element that leaves gets `position: absolute`, its width and height, and `left`/`top` so that its box stays where it was (Svelte's `fix_position`; its style attribute before is kept); each other recorded element loses its running FLIP, then all new rects are read, then each element whose place changed plays `translate(dx, dy)` to `translate(0, 0)`, `dx = first.left - last.left`, `dy = first.top - last.top`, with the spec's duration, delay and easing, `fill: backwards`, `composite: add` (it adds to the element's own transform and to a running motion). REVIVE: an element that `fix` took out of the flow gets its style attribute back (unless a write changed it since). A rect read during a running FLIP includes its translate, so a reorder in flight starts each item where it is |
+| Reduced motion | `matchMedia('(prefers-reduced-motion: reduce)')` at play time: no FLIP unless the spec has `always`; the items take their places at once. A leaving item still leaves the flow |
+| Core (`packages/core/Anim.roc`) | `Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "cubic-bezier(0.33, 1, 0.68, 1)" }`, `flip : Flip -> Anim`, `animate : Anim -> Attr(s)` (`Static("data-boink-animate", spec)`). `Html.animate` is an alias |
+| boink | core schema entry `animate` (`static`, `call = "Anim.animate"`, arg set `animate` with `flip`, modifier `\|always`, `place = each_item_root`); `zig/boink/src/schema.zig` `Place.each_item_root`; `zig/boink/src/gen.zig` `checkMods` and `itemRoot` (8.6.3). Gen has no animation name |
+| Language server | completion offers `animate:` only in the start tag of a keyed each item's root (`lsp_analyze.zig` `itemRootAt`, the same `gen.itemRoot` rule); after `animate:` the arg set (`animate:flip`), after `animate:flip\|` the modifier `animate:flip\|always` |
+| Not built | The windowed-each exception of 4.7 (the engine cannot tell an `each_window`; as A4). A scale part of FLIP (Svelte also scales a changed size): only the translate. A distance-based default duration (Svelte: `sqrt(d) * 120` ms): a fixed 400 ms. The FLIP of `applyEdits` has no test of its own (the same `flipFirst`; `dropSelf` is tested by `flip_remove`) |
+
+### 8.6.2 Spec
+
+| Kind | Fields (default) | Spec of `flip({})` |
+|---|---|---|
+| `flip` | `duration` (400), `delay` (0), `easing` (`cubic-bezier(0.33, 1, 0.68, 1)`, Svelte's cubic out) | `flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)` |
+
+The grammar and the encoding are those of 8.5.2 and 8.5.7 (`timing`: the easing without the spaces next to `,` `(` `)`, every value percent-encoded); `.always()` adds `always`. The attribute is `data-boink-animate`. A host plays any kind of a `data-boink-animate` spec as `flip` and reads only `duration`, `delay`, `easing` and `always`.
+
+### 8.6.3 Placement (`place = each_item_root`)
+
+| Case | Result |
+|---|---|
+| `{#each xs as x (x.id)}<li animate:flip>...</li>{/each}` | allowed: the one element of the item body (white space text and `{@const}` lines next to it are allowed) |
+| On an element inside the item root, in an `{#if}` of the item, in the `{:else}` body, outside any each, or in an each without a key | boink error `PLACE` at the attribute: "`animate:flip` goes only on the root element of a keyed `{#each}` item: ..." |
+| A body with two elements | the existing error `ONE ROOT` of the each |
+
+Golden `tests/boink/err_animate_place` (on a `<span>` in the item root); 6 more cases in the gen unit test "static directives (D3): the errors, at their places".
+
+### 8.6.4 Gate
+
+| Gate | Result |
+|---|---|
+| Zig engine tests (`hostlib/engine/engine_anim_test.zig`, testing allocator, no leak) | 5 new: a reorder, an insert and a removal give one `flip` with the anchor of the marked each, before its first such op, none for the each without the mark in the same view, none for a hole update or an equal list; no flip without the mark; a leaving sibling (the flip before its LEAVE, a reorder while it leaves flips again, its `left` does not); after a revival (the flip before the revived item's MOVE and REVIVE, a later reorder flips it as a live item); `devSwap` with a leaving marked item (no flip, nothing leaks) |
+| TodoMVC ops | decoded op streams over the 12 steps (A4 method, check host, `.tmp/d5/ops-todo.sh`): `todomvc` 157 lines and `todomvc_tpl` 121 lines, byte-identical to 18fd263 |
+| Web parity (`tests/parity/flip/`, `scripts/parity-web.sh`, `PARITY_FLIP_DIR`) | `flip_reorder` (33 checks), `flip_leave` (28), `flip_revive` (25), `flip_reduce` (13), `flip_remove` (11): pass. Mid-way transforms at fixed times, the exact end rects, a reorder in flight, a reorder during a leave, a revival during the outro, reduced motion with and without `always`, the drop-self path, `expect animating false` and the render law at the end |
+| `.boink` and L3 ops | 8.6.3 and docs/BOINK_SCHEMA.md 14: 73 lines each, byte-identical, 12 FLIP ops |
+| Release wasm, 78 apps (`-Dboink-release`, worktrees at 18fd263 with and without D5) | the 38 reference apps byte-identical; the 40 boink apps +387 to +390 B (counter 78,062 -> 78,449; todomvc 160,607 -> 160,994; widgets 483,054 -> 483,441; `parts_tpl` 136,324 -> 136,711, the host only): the host |
+| Web release host (`targets/release/wasm32/host.wasm`) | object 108,228 -> 108,783 B (+555); code section 63,536 -> 63,958 B (+422) |
+| `runtime.js` (source) | 76,792 -> 81,025 B (+4,233, about half of it comments) |
+| Suites (worktree at 956e9a0 + D5, each capped: 16 GB, 600 s; desktop-test 1500 s) | `zig build test` (165 s), `scripts/roc-test.sh` on `packages/core/main.roc` (86 passed), `boink-test` (87 PASS, `anim_flip` and `err_animate_place` among them), `boink-lsp-test` (`tests/lsp/run.sh`: 0 failed; the `client.py` lists do not change: `animate:` is not offered after `<p ` there), `e2e-templates` 19/0, `e2e-web-1` 26/26, `e2e-web-2` 26/26, `l3-sets` 21/0, `parity-web` (all scripts, the 5 `flip_*` among them), `dvui-check`, `desktop-test` (the host built with the new engine; 679 s): pass |
+
+Mutants (`.tmp/d5/mutants.py`, `.tmp/d5/one.sh`, in the worktree; each run has a time limit: 500 s for a Zig test, 150 s for a parity run, 300 s for `roc test`). All 19 fail a test:
+
+| Mutant | Killed by |
+|---|---|
+| engine: no `flip` call | 2 engine tests |
+| engine: a flip also when nothing moves | 2 engine tests |
+| engine: no check of the mark | 2 engine tests (no flip without the mark) |
+| engine: the flip after the removals | 2 engine tests (order) |
+| engine: no flip in `dropSelf` | parity `flip_remove` 3 |
+| host: no inverse (the translate starts at 0) | parity, `flip_leave` 9 and more |
+| host: the rects in the wrong order (`last - first`) | parity, `flip_leave` 8 and more |
+| host: reduced motion ignored | `flip_reduce` 5 |
+| host: no fix of a leaving item | `flip_leave` 9 |
+| host: no unfix at REVIVE | `flip_revive` 16 |
+| host: a running FLIP not stopped before the new rects | `flip_reorder` 2, `flip_leave` 1 |
+| host: no rects recorded at the FLIP op | `flip_leave` 11 and more |
+| boink: the placement rule bypassed | gen unit test (errors at their places) |
+| boink: the `animate` entry with `place = any` | gen and schema unit tests |
+| boink: `itemRoot` takes the last of two elements | gen unit test (`PLACE` expected) |
+| lsp: `animate:` offered everywhere | 2 lsp unit tests |
+| Roc: `delay` and `duration` swapped | 5 Roc expects |
+| Roc: the easing not made tight and encoded | 4 Roc expects |
+| Roc: attribute `data-boink-flip` | 1 Roc expect |
+
+### 8.6.5 Desktop half (contract)
+
+The same app and scripts must pass on the desktop: `tests/parity/flip/flip_desktop.roc` (only the platform line and the header comment differ from `flip_web.roc`) with `flip_reorder.txt`, `flip_leave.txt`, `flip_revive.txt`, `flip_reduce.txt`, `flip_remove.txt`. INTRO, LEAVE and REVIVE are as in 8.3.3 and 8.4.3.
+
+| Item | Contract |
+|---|---|
+| Adapter (`platforms/desktop/engine/engine.zig`, `ops.zig`) | Add `pub fn flip(anchor: u32) void` to `Native`: emit `FLIP(15) a=anchor` (the other words 0). FLIP is then on. No new export |
+| Op reader (`host/src/engine.rs`) | `Op::Flip { anchor }` |
+| Record (at the op, in op order) | for each element sibling before the anchor node (walk back to the first child) with the attribute `data-boink-animate`, not yet recorded in this batch: its first rect = its border box in client px plus the translation of its current computed transform (the web's `getBoundingClientRect` includes the running FLIP translate; Blitz's client rect does not). Keep the first record of an element in a batch |
+| After the batch (before the A4 phases) | 1. Fix: a recorded element under a leave mark (its block or a block around it leaves) and not fixed already: stop its running FLIP; if its computed `position` is not `absolute` or `fixed`: keep its `style` attribute, set inline `position: absolute`, its computed `width` and `height`, then `left` and `top` so that its border box is at its first rect (the web reads the used `left`/`top` after the change and adds the difference of the rects). 2. For each other recorded element that is still in the document: stop its running FLIP (remove its inline FLIP transform and transition), then read all new rects, then for each with `dx = first.x - last.x`, `dy = first.y - last.y` not both 0 and not (reduced motion and no `always`): play the translate from `(dx, dy)` to `(0, 0)` over `duration` ms after `delay` ms with the easing |
+| Play (5.3: an inline transform and a transition) | set inline `transform: translate(dxpx, dypx)` and `transition: none`, a style pass, then `transition: transform <duration>ms <easing> <delay>ms` and `transform: translate(0px, 0px)` (or none), a style pass; at its end remove both inline properties. During the delay the element stays at its first place (the web's `fill: backwards`). The computed `transform` at time t of a linear 200 ms FLIP from `(0, -60)` is `matrix(1, 0, 0, 1, 0, -60 * (1 - t / 200))`; at the end `none`. An element with a transform of its own: the web adds the translate to it (`composite: add`); the desktop may override it while the FLIP runs (to be noted as a deviation) |
+| REVIVE | a fixed element of the revived range's top nodes, when no other leave marks it: its `style` attribute as before the fix, unless a write changed the attribute since |
+| End | `expect animating` is true while a FLIP runs (a Stylo transition). A FLIP does not hold a leave: a leaving element has no FLIP |
+| Reduced motion | the OS setting and harness `motion reduce`: no FLIP unless the spec has `always`; the fix of a leaving element still applies |
+| Values to match | `flip_reorder`: at a reverse of `a b c d` (20 px items from y 80), `#a` `matrix(1, 0, 0, 1, 0, -60)`, `#b` -20, `#c` 20, `#d` 60, at +100 ms half; a reverse again at 100 ms starts at `#a` 30, `#b` 10, `#d` -30, then 15 at +100 ms; at the end `none` and `expect rect #a 0 80 100 20`. `flip_leave`: `#b` leaves (fade 200 ms): `position: absolute`, rect `0 100 100 20`; `#c`, `#d` from 20; `#c2` from 40 (`#b2` went and `#b` left the flow above it); a reverse at 100 ms: `#c` 10, `#d` 50, `#a` -40; `#b` gone at 200 ms. `flip_revive`: `#b` back first at 100 ms of its outro: `position: static`, no `style` attribute, opacity 0.5, transform from 20, `#a` -20, `#c` and `#d` -10. `flip_reduce`: `#list` moves at once, `#list2` (`always`) from -60; after a drop under reduced motion `#a2` from 40. `flip_remove`: `#c` removes itself (`Html.on_click_remove`, the drop-self path): `position: absolute` at `0 120 100 20`, `#d` from 20, gone at 200 ms |
+| Tests | add `parity/flip/flip_reorder`, `flip_leave`, `flip_revive`, `flip_reduce`, `flip_remove` with `tests/parity/flip/flip_desktop.roc` to `scripts/desktop.sh`; the harness has `expect rect` already. The scripts click `#c>.rm` (a child selector) |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

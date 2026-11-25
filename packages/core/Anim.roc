@@ -76,6 +76,18 @@ Anim :: { spec : Str }.{
 	custom : Custom -> Anim
 	custom = |o| { spec: "custom ${timing(o.duration, o.delay, o.easing)} frames=${encode(frames(o.css))}" }
 
+	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "cubic-bezier(0.33, 1, 0.68, 1)" }
+
+	## FLIP (docs/ANIMATION_DESIGN.md 4.5, 8.6): for `Anim.animate` on the root element of a keyed
+	## `each` item. When the list inserts, removes or moves items, each item that changed its place
+	## slides from its old place to its new one (a transform, `duration` and `delay` in ms, a CSS
+	## `easing`); a leaving item leaves the flow at its old place. The spec is
+	## `flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)`. Under reduced motion the
+	## items move at once, except after `.always()`. Svelte's default duration depends on the
+	## distance; here it is a fixed 400 ms, as for the other built-ins.
+	flip : Flip -> Anim
+	flip = |o| { spec: "flip ${timing(o.duration, o.delay, o.easing)}" }
+
 	## The `@keyframes` body of `custom`: `0%{css(0, 1)}4%{css(0.04, 0.96)}...100%{css(1, 0)}`.
 	frames : (Dec, Dec -> Str) -> Str
 	frames = |style| {
@@ -186,6 +198,13 @@ Anim :: { spec : Str }.{
 	## The outro only (`data-boink-out`); `.boink`: `out:css`.
 	outro : Anim -> Attr(s)
 	outro = |a| Static("data-boink-out", a.text())
+
+	## The FLIP mark of a keyed `each` item (`data-boink-animate`, docs/ANIMATION_DESIGN.md 4.5):
+	## put it on the root element of the item, `Anim.animate(Anim.flip({}))`. The engine tells
+	## the host before the list inserts, removes or moves items; the host plays the moves. The
+	## `.boink` form is `animate:flip`, allowed only on the root element of a keyed `{#each}` item.
+	animate : Anim -> Attr(s)
+	animate = |a| Static("data-boink-animate", a.text())
 }
 
 expect Anim.css({}).text() == "css"
@@ -225,3 +244,14 @@ expect Anim.custom({ css: |t, _u| "opacity: ${t.to_str()}" }).text().ends_with("
 expect Anim.frames(|t, u| "a: ${t.to_str()}; b: ${u.to_str()}").split_on("}").len() == 27
 expect Anim.decode(Anim.custom({ duration: 200, delay: 10, easing: "ease-in", css: |_t, u| "transform: translateX(${u.to_str()}px)" }).text()).contains("custom duration=200 delay=10 easing=ease-in frames=0%{transform: translateX(1.0px)}4%{transform: translateX(0.96px)}")
 expect Anim.custom({ css: |_t, _u| "x: 1" }).global().always().text().ends_with("100%25{x:%201} always global")
+
+# D5 (8.6): the FLIP kind and its mark.
+expect Anim.flip({}).text() == "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+expect Anim.flip({ duration: 200, delay: 50, easing: "linear" }).text() == "flip duration=200 delay=50 easing=linear"
+expect Anim.flip({ easing: "linear(0, 0.25 50%, 1)" }).text() == "flip duration=400 delay=0 easing=linear(0,0.25%2050%25,1)"
+expect Anim.flip({ duration: 200 }).always().text() == "flip duration=200 delay=0 easing=cubic-bezier(0.33,1,0.68,1) always"
+expect
+	match Anim.animate(Anim.flip({ duration: 300 })) {
+		Static(n, v) => n == "data-boink-animate" and v == "flip duration=300 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+		_ => Bool.False
+	}

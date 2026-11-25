@@ -5,7 +5,8 @@
 # the shared anim_*.txt scripts of tests/parity/anim/ in headless Chromium, then the dialog
 # scripts of tests/parity/dialog/ (step A4) against their app, then the nest scripts of
 # tests/parity/nest/ (A5 follow-up) against theirs, then the builtin scripts of
-# tests/parity/builtin/ (A7) against theirs, then the media scripts of
+# tests/parity/builtin/ (A7) against theirs, then the flip scripts of tests/parity/flip/ (A8)
+# against theirs, then the media scripts of
 # tests/parity/media/ against examples/scheme.roc.
 # Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
 # host). Builds into build/parity-<opt>/.
@@ -49,6 +50,15 @@ out=build/parity-$opt/builtin.wasm
 scripts/roc-build-app.sh "$roc" "$opt" "$builtin_dir/builtin_web.roc" "$out" || exit 1
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${builtin[@]}" || exit 1
+# The flip scripts of step A8 (docs/ANIMATION_DESIGN.md 8.6) against their own app.
+# PARITY_FLIP_DIR: another directory with flip_web.roc and flip_*.txt (drafts).
+flip_dir=${PARITY_FLIP_DIR:-tests/parity/flip}
+flip=("$flip_dir"/flip_*.txt)
+[ -f "${flip[0]}" ] && [ -f "$flip_dir/flip_web.roc" ] || { echo "parity web: no flip app and scripts in $flip_dir" >&2; exit 1; }
+out=build/parity-$opt/flip.wasm
+scripts/roc-build-app.sh "$roc" "$opt" "$flip_dir/flip_web.roc" "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${flip[@]}" || exit 1
 # The media scripts (docs/COLOR_SCHEME_DESIGN.md 8) against examples/scheme.roc.
 # PARITY_MEDIA_DIR: another directory of media_*.txt (drafts).
 media_dir=${PARITY_MEDIA_DIR:-tests/parity/media}
