@@ -48,3 +48,4 @@
 0048-Paint-a-box-whose-outline-or-shadow-alone-is-in-view.patch
 0049-Hit-test-clip-path.patch
 0050-Focus-only-an-element-that-is-being-rendered-and-is-.patch
+0051-Paint-the-viewport-s-overlay-scrollbars.patch

@@ -514,6 +514,37 @@ mod tests {
         }
     }
 
+    /// Q3h: the host enables Blitz's `scrollbars`. A wheel step over the list shows the
+    /// list's overlay thumb, one over the long document the viewport's (Blitz patch 0051):
+    /// the frame right after the step and the one after the fade differ only at the right
+    /// edge. Then the document needs no more frames.
+    #[test]
+    fn scrollbars_show_on_scroll_and_fade() {
+        use super::frame::*;
+        use blitz_traits::events::{BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons, UiEvent};
+        for shape in [Shape::List, Shape::Doc] {
+            let (mut d, _) = build_frame_doc(shape, 200);
+            let v = d.b.main();
+            let (x, y) = (100.0, 300.0);
+            pointer_move(v, x, y);
+            let before = v.doc.viewport_scroll();
+            let c = coords(v, x, y);
+            send(v, UiEvent::Wheel(BlitzWheelEvent { delta: BlitzWheelDelta::Pixels(0.0, -48.0), phase: Default::default(), source: Default::default(), coords: c, buttons: MouseEventButtons::empty(), mods: Default::default(), element: Default::default() }));
+            assert_eq!(shape == Shape::Doc, v.doc.viewport_scroll() != before, "{shape:?}: the viewport scrolls only for the document");
+            // Hover follows the scroll one resolve late: settle it before the first paint.
+            v.resolve();
+            let (shown, w, _) = crate::ui::paint_cpu(v);
+            assert!(v.is_animating(), "{shape:?}: a shown thumb asks for frames");
+            std::thread::sleep(std::time::Duration::from_millis(750));
+            v.resolve();
+            assert!(!v.is_animating(), "{shape:?}: no frames after the fade");
+            let (faded, _, _) = crate::ui::paint_cpu(v);
+            let xs: Vec<u32> = (0..shown.len() / 4).filter(|&i| shown[i * 4..i * 4 + 4] != faded[i * 4..i * 4 + 4]).map(|i| i as u32 % w).collect();
+            assert!(xs.len() > 100, "{shape:?}: the wheel step shows a thumb ({} pixels differ)", xs.len());
+            assert!(xs.iter().all(|&x| x >= w - 14), "{shape:?}: only the thumb at the right edge differs: x from {:?}", xs.iter().min());
+        }
+    }
+
     /// D1's regression test: on 10,000 rows (100 groups of 100, about 52,000 nodes) a
     /// resolve with no change visits no node in layout and rounding, and one after a change
     /// of one row visits the nodes on its path and their siblings (a few hundred), not the

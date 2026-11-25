@@ -1,0 +1,910 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Wed, 25 Nov 2026 04:05:47 +0200
+Subject: [PATCH] Paint the viewport's overlay scrollbars
+
+CSS Overflow 3, overflow: for scroll, "If the user agent uses a
+scrolling mechanism that is visible on the screen (such as a scroll bar
+or a panner), that mechanism should be displayed whether or not any of
+its content is clipped"; for auto, "if the user agent uses a scrolling
+mechanism that is visible on the screen (such as a scroll bar or a
+panner), that mechanism will only be displayed if there is overflow".
+The viewport takes the overflow applied to it ("overflow viewport
+propagation"). CSS Scrollbars 1: "User agents must apply the
+scrollbar-color value set on the root element to the viewport", and the
+same for scrollbar-width. With the scrollbars feature Blitz paints
+overlay thumbs on scroll containers, but none on the viewport.
+
+The thumb math moves to free functions (thumb_rect, drag_ratio) that
+Node and the viewport share. BaseDocument::viewport_wants_scrollbar
+and viewport_scrollbar_thumb give the viewport's thumbs from its
+scroll range, its overflow and the root's scrollbar-width. A
+ScrollbarRef of the root element names them (the root's used overflow
+is visible, so it has no thumbs of its own): scrollbar_activity,
+hover, drag and opacity work as for a box. A viewport scroll shows
+them. hit_with_scrollbar tests them over everything; a drag scrolls
+the viewport and reads the pointer in client coordinates, as the
+viewport moves under it. paint_scene draws them after the root,
+unscrolled, with draw_overlay_scrollbars (the old draw_scrollbars
+body, now also used by boxes).
+
+fragment_link_uses_auto_scroll_behavior_from_root_style checked
+is_animating to tell an instant scroll from a smooth one; a viewport
+scroll now also starts the thumb's fade, so it checks that the offset
+moved at once.
+---
+ packages/blitz-dom/src/document.rs            |   5 +
+ packages/blitz-dom/src/events/pointer.rs      |  15 +-
+ packages/blitz-dom/src/node/scrollbar.rs      | 267 ++++++++++++-----
+ packages/blitz-dom/src/scrolling.rs           |   1 +
+ packages/blitz-paint/src/render.rs            | 270 ++++++++++--------
+ tests/blitz-tests/tests/all.rs                |   1 +
+ .../blitz-tests/tests/fragment_navigation.rs  |   2 +-
+ .../blitz-tests/tests/viewport_scrollbars.rs  | 164 +++++++++++
+ 8 files changed, 535 insertions(+), 190 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/viewport_scrollbars.rs
+
+diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
+index 064f817c..627cec13 100644
+--- a/packages/blitz-dom/src/document.rs
++++ b/packages/blitz-dom/src/document.rs
+@@ -2194,6 +2194,11 @@ impl BaseDocument {
+             &mut crate::node::HitClips::new(root.id, x, y),
+             false,
+         );
++        // The viewport's thumbs are painted over everything.
++        let scroll = self.viewport_scroll();
++        if let Some(thumb) = self.viewport_scrollbar_at(x as f64 - scroll.x, y as f64 - scroll.y) {
++            scrollbar = Some(thumb);
++        }
+         (hit, scrollbar)
+     }
+ 
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 63ccd773..60e22764 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -277,18 +277,18 @@ pub(crate) fn handle_pointermove(
+         return has_changed;
+     }
+ 
++    let drag_pos = doc
++        .scrollbar_drag_target()
++        .map(|scrollbar| doc.scrollbar_pointer_pos(scrollbar, x, y));
+     if let DragMode::ScrollbarDrag(state) = &mut doc.drag_mode {
+         let ScrollbarRef { node_id, axis } = state.scrollbar;
+-        let pos = match axis {
+-            AbsoluteAxis::Horizontal => x,
+-            AbsoluteAxis::Vertical => y,
+-        };
++        let pos = drag_pos.unwrap_or_default();
+         let delta_px = (pos - state.last_pos) as f64;
+         state.last_pos = pos;
+ 
+         // Thumb px -> content px. scroll_by uses wheel-delta semantics
+         // (positive delta decreases the offset), so negate.
+-        let ratio = doc.nodes[node_id].scrollbar_drag_ratio(axis);
++        let ratio = doc.scrollbar_drag_ratio(ScrollbarRef { node_id, axis });
+         let (dx, dy) = match axis {
+             AbsoluteAxis::Horizontal => (-delta_px * ratio, 0.0),
+             AbsoluteAxis::Vertical => (0.0, -delta_px * ratio),
+@@ -428,10 +428,7 @@ pub(crate) fn handle_pointerdown(
+         {
+             doc.drag_mode = DragMode::ScrollbarDrag(ScrollbarDragState {
+                 scrollbar,
+-                last_pos: match scrollbar.axis {
+-                    AbsoluteAxis::Horizontal => x,
+-                    AbsoluteAxis::Vertical => y,
+-                },
++                last_pos: doc.scrollbar_pointer_pos(scrollbar, x, y),
+             });
+             doc.shell_provider.request_redraw();
+             return;
+diff --git a/packages/blitz-dom/src/node/scrollbar.rs b/packages/blitz-dom/src/node/scrollbar.rs
+index 64026c42..8c06b953 100644
+--- a/packages/blitz-dom/src/node/scrollbar.rs
++++ b/packages/blitz-dom/src/node/scrollbar.rs
+@@ -9,6 +9,8 @@ use taffy::AbsoluteAxis;
+ use web_time::Duration;
+ 
+ use super::Node;
++use crate::BaseDocument;
++use crate::scrolling::ScrollTarget;
+ 
+ /// How long overlay scrollbars stay fully opaque after their last activity
+ /// (a scroll, or the pointer leaving the thumb), and how long the fade-out
+@@ -48,6 +50,75 @@ pub enum ScrollbarColor {
+     },
+ }
+ 
++/// Geometry of an overlay scrollbar thumb along `axis` of the scrollport
++/// `port`, in the port's coordinates: `scroll_extent` is the scroll range,
++/// `progress` the scroll offset from its start. `None` without a range.
++fn thumb_rect(
++    port: KurboRect,
++    axis: AbsoluteAxis,
++    scroll_extent: f64,
++    progress: f64,
++    width: ScrollbarWidth,
++) -> Option<KurboRect> {
++    // Matches Chromium's overlay thumb in its interactive state.
++    const THUMB_THICKNESS: f64 = 10.0;
++    const THIN_THUMB_THICKNESS: f64 = 6.0;
++    const THUMB_MARGIN: f64 = 2.0;
++    const MIN_THUMB_LENGTH: f64 = 32.0;
++
++    if scroll_extent <= 0.5 {
++        return None;
++    }
++
++    let thickness = match width {
++        ScrollbarWidth::Thin => THIN_THUMB_THICKNESS,
++        _ => THUMB_THICKNESS,
++    };
++
++    let viewport_len = match axis {
++        AbsoluteAxis::Horizontal => port.width(),
++        AbsoluteAxis::Vertical => port.height(),
++    };
++    let thumb_len = (viewport_len * viewport_len / (viewport_len + scroll_extent))
++        .max(MIN_THUMB_LENGTH)
++        .min(viewport_len);
++    let progress = (progress / scroll_extent).clamp(0.0, 1.0);
++    // Round a sub-pixel displacement up to a whole pixel so any nonzero
++    // scroll visibly moves the thumb off the origin.
++    let thumb_start = match progress * (viewport_len - thumb_len) {
++        start if start > 0.0 && start < 1.0 => 1.0,
++        start => start,
++    };
++
++    Some(match axis {
++        AbsoluteAxis::Horizontal => KurboRect::new(
++            port.x0 + thumb_start,
++            port.y1 - THUMB_MARGIN - thickness,
++            port.x0 + thumb_start + thumb_len,
++            port.y1 - THUMB_MARGIN,
++        ),
++        AbsoluteAxis::Vertical => KurboRect::new(
++            port.x1 - THUMB_MARGIN - thickness,
++            port.y0 + thumb_start,
++            port.x1 - THUMB_MARGIN,
++            port.y0 + thumb_start + thumb_len,
++        ),
++    })
++}
++
++/// Content px scrolled per thumb px dragged along `axis` of `port`.
++fn drag_ratio(port: KurboRect, thumb: KurboRect, axis: AbsoluteAxis, scroll_extent: f64) -> f64 {
++    let (viewport_len, thumb_len) = match axis {
++        AbsoluteAxis::Horizontal => (port.width(), thumb.width()),
++        AbsoluteAxis::Vertical => (port.height(), thumb.height()),
++    };
++    let track_play = viewport_len - thumb_len;
++    if track_play <= 0.0 {
++        return 0.0;
++    }
++    scroll_extent / track_play
++}
++
+ impl Node {
+     /// The node's computed `scrollbar-width`.
+     pub fn scrollbar_width(&self) -> ScrollbarWidth {
+@@ -120,56 +191,18 @@ impl Node {
+     /// (unscaled) CSS px relative to the node's border-box origin. `None`
+     /// if there is no scrollable overflow in that axis.
+     pub fn scrollbar_thumb(&self, axis: AbsoluteAxis) -> Option<KurboRect> {
+-        // Matches Chromium's overlay thumb in its interactive state.
+-        const THUMB_THICKNESS: f64 = 10.0;
+-        const THIN_THUMB_THICKNESS: f64 = 6.0;
+-        const THUMB_MARGIN: f64 = 2.0;
+-        const MIN_THUMB_LENGTH: f64 = 32.0;
+-
+         let (min, max) = self.scroll_range();
+-        let (scroll_extent, scroll_min) = match axis {
+-            AbsoluteAxis::Horizontal => (max.x - min.x, min.x),
+-            AbsoluteAxis::Vertical => (max.y - min.y, min.y),
+-        };
+-        if scroll_extent <= 0.5 {
+-            return None;
+-        }
+-
+-        let thickness = match self.scrollbar_width() {
+-            ScrollbarWidth::Thin => THIN_THUMB_THICKNESS,
+-            _ => THUMB_THICKNESS,
++        let (scroll_extent, scroll_min, scroll_offset) = match axis {
++            AbsoluteAxis::Horizontal => (max.x - min.x, min.x, self.scroll_offset().x),
++            AbsoluteAxis::Vertical => (max.y - min.y, min.y, self.scroll_offset().y),
+         };
+-
+-        let port = self.scrollport();
+-        let (viewport_len, scroll_offset) = match axis {
+-            AbsoluteAxis::Horizontal => (port.width(), self.scroll_offset().x),
+-            AbsoluteAxis::Vertical => (port.height(), self.scroll_offset().y),
+-        };
+-        let thumb_len = (viewport_len * viewport_len / (viewport_len + scroll_extent))
+-            .max(MIN_THUMB_LENGTH)
+-            .min(viewport_len);
+-        let progress = ((scroll_offset - scroll_min) / scroll_extent).clamp(0.0, 1.0);
+-        // Round a sub-pixel displacement up to a whole pixel so any nonzero
+-        // scroll visibly moves the thumb off the origin.
+-        let thumb_start = match progress * (viewport_len - thumb_len) {
+-            start if start > 0.0 && start < 1.0 => 1.0,
+-            start => start,
+-        };
+-
+-        Some(match axis {
+-            AbsoluteAxis::Horizontal => KurboRect::new(
+-                port.x0 + thumb_start,
+-                port.y1 - THUMB_MARGIN - thickness,
+-                port.x0 + thumb_start + thumb_len,
+-                port.y1 - THUMB_MARGIN,
+-            ),
+-            AbsoluteAxis::Vertical => KurboRect::new(
+-                port.x1 - THUMB_MARGIN - thickness,
+-                port.y0 + thumb_start,
+-                port.x1 - THUMB_MARGIN,
+-                port.y0 + thumb_start + thumb_len,
+-            ),
+-        })
++        thumb_rect(
++            self.scrollport(),
++            axis,
++            scroll_extent,
++            scroll_offset - scroll_min,
++            self.scrollbar_width(),
++        )
+     }
+ 
+     /// Content px scrolled per thumb px dragged, for the given axis.
+@@ -177,24 +210,11 @@ impl Node {
+         let Some(thumb) = self.scrollbar_thumb(axis) else {
+             return 0.0;
+         };
+-        let port = self.scrollport();
+-        let (scroll_extent, viewport_len, thumb_len) = match axis {
+-            AbsoluteAxis::Horizontal => (
+-                (self.scroll_width() - self.client_width()) as f64,
+-                port.width(),
+-                thumb.width(),
+-            ),
+-            AbsoluteAxis::Vertical => (
+-                (self.scroll_height() - self.client_height()) as f64,
+-                port.height(),
+-                thumb.height(),
+-            ),
++        let scroll_extent = match axis {
++            AbsoluteAxis::Horizontal => (self.scroll_width() - self.client_width()) as f64,
++            AbsoluteAxis::Vertical => (self.scroll_height() - self.client_height()) as f64,
+         };
+-        let track_play = viewport_len - thumb_len;
+-        if track_play <= 0.0 {
+-            return 0.0;
+-        }
+-        scroll_extent / track_play
++        drag_ratio(self.scrollport(), thumb, axis, scroll_extent)
+     }
+ 
+     /// The scrollbar thumb containing the given point (in this node's
+@@ -222,6 +242,123 @@ impl Node {
+     }
+ }
+ 
++/// The viewport's overlay scrollbars (CSS Overflow 3: the viewport scrolls with the
++/// `overflow` applied to it; CSS Scrollbars 1: the root element's `scrollbar-width` and
++/// `scrollbar-color` apply to the viewport). A [`ScrollbarRef`] of the root element names
++/// them: the root's own used `overflow` is `visible`, so it has none of its own.
++impl BaseDocument {
++    /// The viewport's scrollport in client CSS px.
++    fn viewport_port(&self) -> KurboRect {
++        let scale = self.viewport.scale() as f64;
++        let (width, height) = self.viewport.window_size;
++        KurboRect::new(0.0, 0.0, width as f64 / scale, height as f64 / scale)
++    }
++
++    /// The viewport's scroll range on `axis` for user scrolls.
++    fn viewport_scroll_extent(&self, axis: AbsoluteAxis) -> f64 {
++        let (_, min, max) = self.scroll_state(ScrollTarget::Viewport, false);
++        match axis {
++            AbsoluteAxis::Horizontal => max.x - min.x,
++            AbsoluteAxis::Vertical => max.y - min.y,
++        }
++    }
++
++    /// Whether the viewport shows an overlay scrollbar on `axis`: as
++    /// [`Node::wants_scrollbar`], with the overflow applied to the viewport.
++    pub fn viewport_wants_scrollbar(&self, axis: AbsoluteAxis) -> bool {
++        use style::values::computed::Overflow;
++        let Some(root) = self.try_root_element() else {
++            return false;
++        };
++        if root.scrollbar_width() == ScrollbarWidth::None {
++            return false;
++        }
++        let (overflow_x, overflow_y) = self.viewport_overflow();
++        let overflow = match axis {
++            AbsoluteAxis::Horizontal => overflow_x,
++            AbsoluteAxis::Vertical => overflow_y,
++        };
++        match overflow {
++            Overflow::Scroll => true,
++            Overflow::Auto => self.viewport_scroll_extent(axis) > 0.5,
++            _ => false,
++        }
++    }
++
++    /// Geometry of the viewport's overlay scrollbar thumb on `axis`, in client CSS px.
++    pub fn viewport_scrollbar_thumb(&self, axis: AbsoluteAxis) -> Option<KurboRect> {
++        let root = self.try_root_element()?;
++        let scroll = self.viewport_scroll();
++        let offset = match axis {
++            AbsoluteAxis::Horizontal => scroll.x,
++            AbsoluteAxis::Vertical => scroll.y,
++        };
++        thumb_rect(
++            self.viewport_port(),
++            axis,
++            self.viewport_scroll_extent(axis),
++            offset,
++            root.scrollbar_width(),
++        )
++    }
++
++    /// Whether `scrollbar` is one of the viewport's.
++    pub fn is_viewport_scrollbar(&self, scrollbar: ScrollbarRef) -> bool {
++        self.try_root_element()
++            .is_some_and(|root| root.id == scrollbar.node_id)
++    }
++
++    /// The viewport's scrollbar thumb at client point (x, y), if any.
++    pub(crate) fn viewport_scrollbar_at(&self, x: f64, y: f64) -> Option<ScrollbarRef> {
++        if !cfg!(feature = "scrollbars") {
++            return None;
++        }
++        let root = self.try_root_element()?;
++        for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
++            if self.viewport_wants_scrollbar(axis)
++                && let Some(thumb) = self.viewport_scrollbar_thumb(axis)
++                && thumb.contains(kurbo::Point::new(x, y))
++            {
++                return Some(ScrollbarRef {
++                    node_id: root.id,
++                    axis,
++                });
++            }
++        }
++        None
++    }
++
++    /// Content px scrolled per thumb px dragged, for `scrollbar`.
++    pub fn scrollbar_drag_ratio(&self, scrollbar: ScrollbarRef) -> f64 {
++        let axis = scrollbar.axis;
++        if !self.is_viewport_scrollbar(scrollbar) {
++            return self.nodes[scrollbar.node_id].scrollbar_drag_ratio(axis);
++        }
++        let Some(thumb) = self.viewport_scrollbar_thumb(axis) else {
++            return 0.0;
++        };
++        drag_ratio(
++            self.viewport_port(),
++            thumb,
++            axis,
++            self.viewport_scroll_extent(axis),
++        )
++    }
++
++    /// The pointer's position along `scrollbar`'s axis for a thumb drag: page
++    /// coordinates (x, y), made client ones for the viewport, which moves under the pointer.
++    pub(crate) fn scrollbar_pointer_pos(&self, scrollbar: ScrollbarRef, x: f32, y: f32) -> f32 {
++        let scroll = match self.is_viewport_scrollbar(scrollbar) {
++            true => self.viewport_scroll(),
++            false => crate::Point::ZERO,
++        };
++        match scrollbar.axis {
++            AbsoluteAxis::Horizontal => x - scroll.x as f32,
++            AbsoluteAxis::Vertical => y - scroll.y as f32,
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/packages/blitz-dom/src/scrolling.rs b/packages/blitz-dom/src/scrolling.rs
+index 19adc6d7..9e884e80 100644
+--- a/packages/blitz-dom/src/scrolling.rs
++++ b/packages/blitz-dom/src/scrolling.rs
+@@ -435,6 +435,7 @@ impl BaseDocument {
+                         client_height: (self.viewport.window_size.1 as f64 / scale) as i32,
+                     };
+                     self.queue_ua_event(root_id, DomEventData::Scroll(event));
++                    self.show_scrollbars(root_id);
+                 }
+ 
+                 self.shell_provider.request_redraw();
+diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
+index f1ace04c..4c424b35 100644
+--- a/packages/blitz-paint/src/render.rs
++++ b/packages/blitz-paint/src/render.rs
+@@ -265,6 +265,24 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         );
+         self.clips.clear(scene, &self.layer_manager);
+ 
++        // The viewport's overlay scrollbars, unscrolled, over the document.
++        #[cfg(feature = "scrollbars")]
++        {
++            let dom = self.dom.as_ref();
++            let (width, height) = dom.viewport().window_size;
++            self.draw_overlay_scrollbars(
++                scene,
++                root_element,
++                Affine::translate((self.initial_x, self.initial_y)),
++                Rect::new(0.0, 0.0, width as f64, height as f64),
++                |axis| {
++                    dom.viewport_wants_scrollbar(axis)
++                        .then(|| dom.viewport_scrollbar_thumb(axis))
++                        .flatten()
++                },
++            );
++        }
++
+         // Render debug overlay
+         if self.dom.devtools().highlight_hover {
+             if let Some(node_id) = self.dom.as_ref().get_hover_node_id() {
+@@ -298,6 +316,131 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         }
+     }
+ 
++    /// The thumbs (and author tracks) of `node`'s overlay scrollbars, or the viewport's
++    /// for the root element: `thumb` gives each axis's thumb in CSS px of `transform`'s
++    /// space, `track_box` is in device px.
++    #[cfg(feature = "scrollbars")]
++    fn draw_overlay_scrollbars(
++        &self,
++        scene: &mut impl PaintScene,
++        node: &Node,
++        transform: Affine,
++        track_box: Rect,
++        thumb: impl Fn(taffy::AbsoluteAxis) -> Option<kurbo::Rect>,
++    ) {
++        // css-scrollbars-1 scrollbar-color: author thumb/track colors
++        use blitz_dom::node::{ScrollbarColor, ScrollbarRef};
++        use taffy::AbsoluteAxis;
++        let (custom_thumb, custom_track) = match node.scrollbar_color() {
++            ScrollbarColor::Auto => (None, None),
++            ScrollbarColor::Colors { thumb, track } => {
++                (Some(thumb.as_srgb_color()), Some(track.as_srgb_color()))
++            }
++        };
++
++        let drag_target = self.scrollbar_drag_target;
++        let hovered_thumb = self.hovered_scrollbar;
++
++        // scrollbar-color doesn't affect overlay visibility: persistence is
++        // UA policy, not author styling.
++        let node_id = node.id;
++        let opacity = self.dom.scrollbar_opacity(node_id);
++        if opacity == 0.0 {
++            return;
++        }
++
++        // Default thumb palette for the used color scheme; thumbs paint as
++        // fill plus a thin contrast stroke so they read over same-colored
++        // content.
++        let dark_scheme =
++            self.dom.viewport().color_scheme == blitz_traits::shell::ColorScheme::Dark;
++        let (thumb_rest, thumb_hover, thumb_active, stroke_color) = if dark_scheme {
++            (
++                Color::from_rgba8(214, 214, 214, 178),
++                Color::from_rgba8(190, 190, 190, 222),
++                Color::from_rgba8(172, 172, 172, 255),
++                Color::from_rgba8(0, 0, 0, 102),
++            )
++        } else {
++            (
++                Color::from_rgba8(128, 128, 128, 178),
++                Color::from_rgba8(152, 152, 152, 222),
++                Color::from_rgba8(170, 170, 170, 255),
++                Color::from_rgba8(255, 255, 255, 102),
++            )
++        };
++
++        // Chromium's hovered/pressed scrollbar contrast ratios.
++        const HOVER_CONTRAST: f32 = 1.8;
++        const ACTIVE_CONTRAST: f32 = 1.3;
++
++        for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
++            let Some(thumb) = thumb(axis) else {
++                continue;
++            };
++
++            let rect = thumb.scale_from_origin(self.scale);
++
++            // Track (only when the author specified a track color)
++            if let Some(track_color) = custom_track {
++                let track_rect = match axis {
++                    AbsoluteAxis::Horizontal => {
++                        Rect::new(track_box.x0, rect.y0, track_box.x1, rect.y1)
++                    }
++                    AbsoluteAxis::Vertical => {
++                        Rect::new(rect.x0, track_box.y0, rect.x1, track_box.y1)
++                    }
++                };
++                scene.fill(
++                    Fill::NonZero,
++                    transform,
++                    track_color.multiply_alpha(opacity),
++                    None,
++                    &track_rect,
++                    AntiAliasing::Enabled,
++                );
++            }
++
++            let this = ScrollbarRef { node_id, axis };
++            let is_active = drag_target == Some(this);
++            let is_hovered = hovered_thumb == Some(this);
++            let color = match custom_thumb {
++                Some(base) if is_active => crate::color::blend_for_contrast(base, ACTIVE_CONTRAST),
++                Some(base) if is_hovered => crate::color::blend_for_contrast(base, HOVER_CONTRAST),
++                Some(base) => base,
++                None if is_active => thumb_active,
++                None if is_hovered => thumb_hover,
++                None => thumb_rest,
++            };
++            let radius = match axis {
++                AbsoluteAxis::Horizontal => rect.height() / 2.0,
++                AbsoluteAxis::Vertical => rect.width() / 2.0,
++            };
++            scene.fill(
++                Fill::NonZero,
++                transform,
++                color.multiply_alpha(opacity),
++                None,
++                &rect.to_rounded_rect(radius),
++                AntiAliasing::Enabled,
++            );
++            // Contrast stroke, default thumbs only: an author-specified
++            // scrollbar-color is rendered exactly as given.
++            if custom_thumb.is_none() {
++                let stroke_width = self.scale;
++                let stroke_rect = rect.inset(-stroke_width / 2.0);
++                scene.stroke(
++                    &Stroke::new(stroke_width),
++                    transform,
++                    stroke_color.multiply_alpha(opacity),
++                    None,
++                    &stroke_rect.to_rounded_rect(radius - stroke_width / 2.0),
++                    AntiAliasing::Enabled,
++                );
++            }
++        }
++    }
++
+     fn node_transform(&self, node: &Node, parent: Affine) -> Affine {
+         let location = node.final_layout().location;
+         parent
+@@ -1161,121 +1304,18 @@ impl ElementCx<'_, '_> {
+     /// thumb-drag hit testing in blitz-dom.
+     #[cfg(feature = "scrollbars")]
+     fn draw_scrollbars(&self, scene: &mut impl PaintScene) {
+-        // css-scrollbars-1 scrollbar-color: author thumb/track colors
+-        use blitz_dom::node::{ScrollbarColor, ScrollbarRef};
+-        use taffy::AbsoluteAxis;
+-        let (custom_thumb, custom_track) = match self.node.scrollbar_color() {
+-            ScrollbarColor::Auto => (None, None),
+-            ScrollbarColor::Colors { thumb, track } => {
+-                (Some(thumb.as_srgb_color()), Some(track.as_srgb_color()))
+-            }
+-        };
+-
+-        let drag_target = self.context.scrollbar_drag_target;
+-        let hovered_thumb = self.context.hovered_scrollbar;
+-
+-        // scrollbar-color doesn't affect overlay visibility: persistence is
+-        // UA policy, not author styling.
+-        let node_id = self.node.id;
+-        let opacity = self.context.dom.scrollbar_opacity(node_id);
+-        if opacity == 0.0 {
+-            return;
+-        }
+-
+-        // Default thumb palette for the used color scheme; thumbs paint as
+-        // fill plus a thin contrast stroke so they read over same-colored
+-        // content.
+-        let dark_scheme =
+-            self.context.dom.viewport().color_scheme == blitz_traits::shell::ColorScheme::Dark;
+-        let (thumb_rest, thumb_hover, thumb_active, stroke_color) = if dark_scheme {
+-            (
+-                Color::from_rgba8(214, 214, 214, 178),
+-                Color::from_rgba8(190, 190, 190, 222),
+-                Color::from_rgba8(172, 172, 172, 255),
+-                Color::from_rgba8(0, 0, 0, 102),
+-            )
+-        } else {
+-            (
+-                Color::from_rgba8(128, 128, 128, 178),
+-                Color::from_rgba8(152, 152, 152, 222),
+-                Color::from_rgba8(170, 170, 170, 255),
+-                Color::from_rgba8(255, 255, 255, 102),
+-            )
+-        };
+-
+-        // Chromium's hovered/pressed scrollbar contrast ratios.
+-        const HOVER_CONTRAST: f32 = 1.8;
+-        const ACTIVE_CONTRAST: f32 = 1.3;
+-
+-        for axis in [AbsoluteAxis::Vertical, AbsoluteAxis::Horizontal] {
+-            if !self.node.wants_scrollbar(axis) {
+-                continue;
+-            }
+-            let Some(thumb) = self.node.scrollbar_thumb(axis) else {
+-                continue;
+-            };
+-
+-            let rect = thumb.scale_from_origin(self.scale);
+-
+-            // Track (only when the author specified a track color)
+-            if let Some(track_color) = custom_track {
+-                let padding_box = self.frame.padding_box();
+-                let track_rect = match axis {
+-                    AbsoluteAxis::Horizontal => {
+-                        Rect::new(padding_box.x0, rect.y0, padding_box.x1, rect.y1)
+-                    }
+-                    AbsoluteAxis::Vertical => {
+-                        Rect::new(rect.x0, padding_box.y0, rect.x1, padding_box.y1)
+-                    }
+-                };
+-                scene.fill(
+-                    Fill::NonZero,
+-                    self.transform,
+-                    track_color.multiply_alpha(opacity),
+-                    None,
+-                    &track_rect,
+-                    AntiAliasing::Enabled,
+-                );
+-            }
+-
+-            let this = ScrollbarRef { node_id, axis };
+-            let is_active = drag_target == Some(this);
+-            let is_hovered = hovered_thumb == Some(this);
+-            let color = match custom_thumb {
+-                Some(base) if is_active => crate::color::blend_for_contrast(base, ACTIVE_CONTRAST),
+-                Some(base) if is_hovered => crate::color::blend_for_contrast(base, HOVER_CONTRAST),
+-                Some(base) => base,
+-                None if is_active => thumb_active,
+-                None if is_hovered => thumb_hover,
+-                None => thumb_rest,
+-            };
+-            let radius = match axis {
+-                AbsoluteAxis::Horizontal => rect.height() / 2.0,
+-                AbsoluteAxis::Vertical => rect.width() / 2.0,
+-            };
+-            scene.fill(
+-                Fill::NonZero,
+-                self.transform,
+-                color.multiply_alpha(opacity),
+-                None,
+-                &rect.to_rounded_rect(radius),
+-                AntiAliasing::Enabled,
+-            );
+-            // Contrast stroke, default thumbs only: an author-specified
+-            // scrollbar-color is rendered exactly as given.
+-            if custom_thumb.is_none() {
+-                let stroke_width = self.scale;
+-                let stroke_rect = rect.inset(-stroke_width / 2.0);
+-                scene.stroke(
+-                    &Stroke::new(stroke_width),
+-                    self.transform,
+-                    stroke_color.multiply_alpha(opacity),
+-                    None,
+-                    &stroke_rect.to_rounded_rect(radius - stroke_width / 2.0),
+-                    AntiAliasing::Enabled,
+-                );
+-            }
+-        }
++        self.context.draw_overlay_scrollbars(
++            scene,
++            self.node,
++            self.transform,
++            self.frame.padding_box(),
++            |axis| {
++                self.node
++                    .wants_scrollbar(axis)
++                    .then(|| self.node.scrollbar_thumb(axis))
++                    .flatten()
++            },
++        );
+     }
+ 
+     fn draw_inline_layout(&self, scene: &mut impl PaintScene, pos: Point) {
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index c3dc529f..e6a34b73 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -129,3 +129,4 @@ mod inline_rects_dropped_nodes;
+ mod outset_ink;
+ mod clip_path_hit;
+ mod focus_rendered_inert;
++mod viewport_scrollbars;
+diff --git a/tests/blitz-tests/tests/fragment_navigation.rs b/tests/blitz-tests/tests/fragment_navigation.rs
+index 486a8fa3..254b9e65 100644
+--- a/tests/blitz-tests/tests/fragment_navigation.rs
++++ b/tests/blitz-tests/tests/fragment_navigation.rs
+@@ -290,7 +290,7 @@ fn fragment_link_uses_auto_scroll_behavior_from_root_style() {
+     );
+ 
+     click(&mut doc, 5.0, 5.0);
+-    assert!(!doc.is_animating());
++    // Moved at once, so not smooth (`is_animating` also covers the viewport thumb's fade).
+     assert!(doc.viewport_scroll().y > 0.0);
+ }
+ 
+diff --git a/tests/blitz-tests/tests/viewport_scrollbars.rs b/tests/blitz-tests/tests/viewport_scrollbars.rs
+new file mode 100644
+index 00000000..e7b89ce0
+--- /dev/null
++++ b/tests/blitz-tests/tests/viewport_scrollbars.rs
+@@ -0,0 +1,164 @@
++//! The viewport paints overlay scrollbars as scroll containers do (CSS Overflow 3: a
++//! scrolling mechanism for the viewport's `auto` and `scroll`), styled by the root
++//! element's `scrollbar-width` and `scrollbar-color` (CSS Scrollbars 1), and its thumb can
++//! be dragged.
++
++use anyrender::render_to_buffer;
++use anyrender_vello_cpu::VelloCpuImageRenderer;
++use blitz_dom::{DocumentConfig, EventDriver, NoopEventHandler, ScrollBehavior};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_paint::paint_scene;
++use blitz_traits::events::{
++    BlitzPointerEvent, BlitzPointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
++    PointerDetails, UiEvent,
++};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::sync::Arc;
++
++const BLUE: [u8; 3] = [0, 0, 255];
++
++/// A 100x100 viewport over a 1000px tall blue page; `root_style` goes on `html`.
++fn page(root_style: &str) -> HtmlDocument {
++    let mut doc = HtmlDocument::from_html(
++        &format!(
++            r#"<html style="{root_style}"><body style="margin:0">
++                <div style="height:1000px; background:#0000ff;"></div>
++            </body></html>"#
++        ),
++        DocumentConfig {
++            viewport: Some(Viewport::new(100, 100, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    doc
++}
++
++/// Scrolls the viewport down by `dy` through the scroll API (scrollbar activity).
++fn scroll_down(doc: &mut HtmlDocument, dy: f64) {
++    let root = doc.query_selector("html").unwrap().unwrap();
++    doc.scroll_by(root, 0.0, dy, ScrollBehavior::Instant);
++}
++
++fn render(doc: &mut HtmlDocument) -> Vec<u8> {
++    render_to_buffer::<VelloCpuImageRenderer, _>(
++        |scene| paint_scene(scene, doc.as_mut(), 1.0, 100, 100, 0, 0),
++        100,
++        100,
++    )
++}
++
++fn pixel(buffer: &[u8], x: usize, y: usize) -> [u8; 3] {
++    let idx = (y * 100 + x) * 4;
++    [buffer[idx], buffer[idx + 1], buffer[idx + 2]]
++}
++
++/// The pixel at client (x, y) after scrolling the page of `root_style` by `dy`.
++fn scrolled_pixel(root_style: &str, dy: f64, x: usize, y: usize) -> [u8; 3] {
++    let mut doc = page(root_style);
++    scroll_down(&mut doc, dy);
++    pixel(&render(&mut doc), x, y)
++}
++
++/// A pointer event at client (x, y) with the viewport scrolled by `scroll_y`.
++fn pointer_event(x: f32, y: f32, scroll_y: f32, buttons: MouseEventButtons) -> BlitzPointerEvent {
++    BlitzPointerEvent {
++        id: BlitzPointerId::Mouse,
++        is_primary: true,
++        coords: PointerCoords {
++            page_x: x,
++            page_y: y + scroll_y,
++            screen_x: x,
++            screen_y: y,
++            client_x: x,
++            client_y: y,
++        },
++        button: MouseEventButton::Main,
++        buttons,
++        mods: Default::default(),
++        details: PointerDetails::default(),
++        element: Point::default(),
++        active_pointers: Default::default(),
++    }
++}
++
++fn send(doc: &mut HtmlDocument, event: UiEvent) {
++    EventDriver::new(doc, NoopEventHandler).handle_ui_event(event);
++}
++
++fn scroll_y(doc: &HtmlDocument) -> f64 {
++    doc.viewport_scroll().y
++}
++
++#[test]
++fn scrolled_viewport_paints_a_thumb() {
++    // Scrolled to 450 of 900: the 32px thumb is at y 36 to 68, x 88 to 98.
++    assert_ne!(scrolled_pixel("", 450.0, 93, 50), BLUE, "expected a viewport thumb");
++}
++
++#[test]
++fn unscrolled_viewport_paints_no_thumb() {
++    let mut doc = page("");
++    assert_eq!(pixel(&render(&mut doc), 93, 10), BLUE, "hidden at rest");
++}
++
++#[test]
++fn viewport_overflow_hidden_paints_no_thumb() {
++    // A programmatic scroll moves an `overflow: hidden` viewport, which has no scrollbar.
++    assert_eq!(scrolled_pixel("overflow:hidden", 450.0, 93, 50), BLUE);
++}
++
++#[test]
++fn root_scrollbar_color_styles_the_viewport() {
++    let style = "scrollbar-color:#ff0000 #00ff00";
++    let thumb = scrolled_pixel(style, 450.0, 93, 50);
++    assert!(thumb[0] > 200 && thumb[2] < 100, "thumb should be red, got {thumb:?}");
++    let track = scrolled_pixel(style, 450.0, 93, 90);
++    assert!(track[1] > 200 && track[2] < 100, "track should be green, got {track:?}");
++}
++
++#[test]
++fn root_scrollbar_width_styles_the_viewport() {
++    // A thin thumb is 6px wide: x 92 to 98.
++    assert_eq!(scrolled_pixel("scrollbar-width:thin", 450.0, 90, 50), BLUE);
++    assert_ne!(scrolled_pixel("scrollbar-width:thin", 450.0, 95, 50), BLUE);
++    assert_eq!(scrolled_pixel("scrollbar-width:none", 450.0, 95, 50), BLUE);
++}
++
++#[test]
++fn dragging_the_viewport_thumb_scrolls_the_viewport() {
++    let mut doc = page("");
++    scroll_down(&mut doc, 450.0);
++    send(&mut doc, UiEvent::PointerDown(pointer_event(93.0, 50.0, 450.0, MouseEventButtons::Primary)));
++    assert!(doc.scrollbar_drag_target().is_some(), "the viewport thumb takes the drag");
++    // -34 thumb px * (900 scroll range / 68 track play) = -450 content px.
++    send(&mut doc, UiEvent::PointerMove(pointer_event(93.0, 16.0, 450.0, MouseEventButtons::Primary)));
++    send(&mut doc, UiEvent::PointerUp(pointer_event(93.0, 16.0, 0.0, MouseEventButtons::None)));
++    assert!(scroll_y(&doc).abs() < 1.0, "expected ~0, got {}", scroll_y(&doc));
++}
++
++#[test]
++fn viewport_thumb_drag_follows_the_pointer_in_client_coordinates() {
++    let mut doc = page("");
++    scroll_down(&mut doc, 450.0);
++    send(&mut doc, UiEvent::PointerDown(pointer_event(93.0, 50.0, 450.0, MouseEventButtons::Primary)));
++    send(&mut doc, UiEvent::PointerMove(pointer_event(93.0, 60.0, 450.0, MouseEventButtons::Primary)));
++    let moved = scroll_y(&doc);
++    assert!((moved - (450.0 + 10.0 * 900.0 / 68.0)).abs() < 1.0, "got {moved}");
++    // The pointer stays put while the page moved under it: no further scroll.
++    let page_scroll = moved as f32;
++    send(&mut doc, UiEvent::PointerMove(pointer_event(93.0, 60.0, page_scroll, MouseEventButtons::Primary)));
++    assert!((scroll_y(&doc) - moved).abs() < 0.5, "expected {moved}, got {}", scroll_y(&doc));
++}
++
++#[test]
++fn viewport_thumb_fade_ends() {
++    let mut doc = page("");
++    scroll_down(&mut doc, 450.0);
++    assert!(doc.is_animating(), "a shown thumb needs frames until it fades");
++    std::thread::sleep(std::time::Duration::from_millis(750));
++    doc.resolve(0.0);
++    assert!(!doc.is_animating(), "no frames after the fade");
++    assert_eq!(pixel(&render(&mut doc), 93, 50), BLUE, "faded out");
++}

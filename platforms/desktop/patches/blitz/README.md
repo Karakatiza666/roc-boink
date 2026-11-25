@@ -105,6 +105,13 @@ new tests of `outset_ink`, `clip_path_hit` and `focus_rendered_inert`; `cargo te
 `cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
 `writing-mode,resolve-stats`), `blitz-paint`, `blitz-shell`, `dioxus-native-dom`,
 `blitz-vibey-script` with no code warnings.
+0051 (desktop work queue Q3h, `docs/gpu/blitz-design.md` 12), the same way: `cargo test -p
+blitz-tests --test all` 507 passed and the same 2 failed (`inline_svg_restyle`), with the 8
+new tests of `viewport_scrollbars`; `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility` 131 passed and the same 1 failed (also with `scrollbars`);
+`cargo test -p blitz-paint` 12 passed; `cargo check` of `blitz-dom` (with
+`writing-mode,resolve-stats`), `blitz-paint` (with `scrollbars`), `blitz-shell`,
+`dioxus-native-dom`, `blitz-vibey-script` with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -148,6 +155,8 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 `hit_inner`; 0050 edits 0031's `set_focus_to`, 0032's `run_focus_fixup`, 0003's
 `focus_on_pointerdown`, 0031's Focus action line and the start of `resolve_stylist`.
 0048–0050 each add a line to `tests/blitz-tests/tests/all.rs`, in that order.
+0051 adds one after them; it moves the code of upstream's `scrollbars` feature
+(`node/scrollbar.rs`, `draw_scrollbars` in `render.rs`), which no earlier patch touches.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -195,6 +204,7 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 | 0048 | outline or shadow alone in view painted; a backdrop-filter box's outset takes its opacity | Q3g | blitz-tests `outset_ink` (measured) | medium |
 | 0049 | `clip-path` hit-tested | Q3g | blitz-tests `clip_path_hit` (measured) | medium |
 | 0050 | focus only a rendered element that is not inert; inert not hit | Q3g | blitz-tests `focus_rendered_inert` (measured); `queue/focus`, `m3/tabbing`, `m5/ui-dialog` | medium |
+| 0051 | the viewport's overlay scrollbars | Q3h | blitz-tests `viewport_scrollbars` (measured); host `perf::tests::scrollbars_show_on_scroll_and_fade` (measured) | medium |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1802,6 +1812,61 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   resources load no style pass runs, so the rendering conditions wait for the fixup after
   the first `resolve`.
 
+### 0051 Paint the viewport's overlay scrollbars
+
+- **File:** `0051-Paint-the-viewport-s-overlay-scrollbars.patch` (+535 −190, 8 files; the
+  code +369 −189, of which about 180 lines move: the thumb math in `node/scrollbar.rs`, the
+  body of `draw_scrollbars` in `render.rs`; the test +165).
+- **Milestone:** desktop work queue Q3h. **Patch rule:** missing feature (of Blitz's opt-in
+  `scrollbars` feature, which the host enables since Q3h).
+- **What / why:** [CSS Overflow 3](https://drafts.csswg.org/css-overflow-3/#overflow-properties),
+  `scroll`: "if the user agent uses a scrolling mechanism that is visible on the screen
+  (such as a scroll bar or a panner), that mechanism should be displayed whether or not any
+  of its content is clipped"; `auto`: "that mechanism will only be displayed if there is
+  overflow". The viewport takes the `overflow` applied to it ("overflow viewport
+  propagation"; 0029). [CSS Scrollbars 1](https://drafts.csswg.org/css-scrollbars-1/):
+  "User agents must apply the scrollbar-color value set on the root element to the
+  viewport", and the same for `scrollbar-width`. With `scrollbars` Blitz paints overlay
+  thumbs on scroll containers (they show on scroll and fade out; hover, drag,
+  `scrollbar-width`, `scrollbar-color`), but none on the viewport. The thumb math moves to
+  free functions (`thumb_rect`, `drag_ratio`) that `Node` and the viewport share. New
+  `BaseDocument::viewport_wants_scrollbar`, `viewport_scrollbar_thumb`,
+  `is_viewport_scrollbar`, `scrollbar_drag_ratio(ScrollbarRef)`. A `ScrollbarRef` of the
+  root element names the viewport's thumbs: the root's used `overflow` is `visible`, so it
+  has none of its own, and `scrollbar_activity`, hover, drag and opacity work as for a box.
+  A viewport scroll shows them (`write_scroll_offset`). `hit_with_scrollbar` tests them
+  after the tree, so they win over a box's thumb below. A drag scrolls the viewport and
+  reads the pointer in client coordinates (`scrollbar_pointer_pos`): the viewport moves
+  under the pointer, so page coordinates would feed the scroll back into the drag.
+  `paint_scene` draws them after the root, unscrolled, with `draw_overlay_scrollbars` (the
+  old `draw_scrollbars` body, now shared with boxes).
+- **Without it:** with `scrollbars` on, a scroll container shows a thumb when it scrolls,
+  the window's page shows none.
+- **Touches:** `blitz-dom/src/node/scrollbar.rs` (`thumb_rect`, `drag_ratio`; `impl
+  BaseDocument` for the viewport). `blitz-dom/src/document.rs` (`hit_with_scrollbar`).
+  `blitz-dom/src/scrolling.rs` (`write_scroll_offset`). `blitz-dom/src/events/pointer.rs`
+  (the thumb drag in `handle_pointermove` and its start in `handle_pointerdown`).
+  `blitz-paint/src/render.rs` (`paint_scene`; `draw_overlay_scrollbars`, `draw_scrollbars`).
+  `tests/blitz-tests/tests/viewport_scrollbars.rs` (new), `all.rs`;
+  `fragment_navigation.rs` (`fragment_link_uses_auto_scroll_behavior_from_root_style` told
+  an instant scroll by `!is_animating()`, which the thumb's fade now makes true for 700 ms;
+  it checks that the offset moved at once).
+- **Covered by:** blitz-tests `viewport_scrollbars` (8 tests; 6 fail without it, measured
+  2026-11-25; 2 guard what must stay unpainted: at rest, `overflow: hidden`). With only
+  `scrollbar_pointer_pos` reverted to page coordinates,
+  `viewport_thumb_drag_follows_the_pointer_in_client_coordinates` fails (900, not 582). The host's
+  `perf::tests::scrollbars_show_on_scroll_and_fade` (its `Doc` case fails without it,
+  measured; its `List` case fails without the host's `scrollbars` feature).
+- **Rebase risk:** medium (the moved code: upstream edits to the thumb math or to
+  `draw_scrollbars` must be moved with it).
+- **Drop when:** upstream paints the viewport's scrollbars.
+- **Look for:** `viewport` in `node/scrollbar.rs`, or scrollbars drawn in `paint_scene`.
+- **Limits:** what Blitz's overlay thumbs do, the viewport does too: no thumb at rest (they
+  show on scroll, also for `overflow: scroll`), no track click, no arrow buttons, no
+  keyboard or AccessKit scrollbar (Blitz exposes none for boxes either). `scrollbar-gutter`
+  is not parsed by Stylo for Servo (Gecko only); for overlay scrollbars CSS Overflow 3 says
+  "Overlay scrollbars do not consume space", so it would change nothing here.
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -1815,14 +1880,13 @@ See `docs/gpu/blitz-design.md` 12, M3.
   descendant clipped by `clip`: a bug, left for now as large (see
   `docs/gpu/blitz-design.md` 12, "Q2e to Q3c"). `clip-path` (a stacking context, which
   adopts such boxes since 0019) clips them, as specified. No app here uses `clip`.
-- **Viewport scrollbars** (desktop work queue Q3g item 5, now Q3h): CSS Overflow 3 asks for
-  a scrolling mechanism for an `auto` or `scroll` viewport, and for `scroll` "if the user
-  agent uses a scrolling mechanism that is visible on the screen ... that mechanism should
-  be displayed". The viewport scrolls by wheel, keys and touch. Blitz's visible mechanism,
-  overlay thumbs per scroll container, is behind its `scrollbars` feature ("off by default
-  while the feature matures"), which the host does not enable, so no box shows one either.
-  A missing feature of that feature; design and size in `docs/gpu/blitz-design.md` 12
-  ("Q3g").
+- **Scrollbar style preferences** (desktop work queue Q3h): Blitz's overlay thumbs show on
+  scroll and fade after 700 ms, also for `overflow: scroll`; they have no track click or
+  arrow buttons, and they are not in the AccessKit tree. CSS Overflow 3 lets the UA choose
+  its scrolling mechanism ("if the user agent uses a scrolling mechanism that is visible
+  on the screen"), so these are Blitz's choices, accepted (0051 gives the viewport the same
+  thumbs). `scrollbar-gutter` is a Gecko-only property in Stylo; with overlay scrollbars it
+  has no effect ("Overlay scrollbars do not consume space").
 - **Resolve costs left after 0016–0018** (performance pass): a change still costs one pass over
   the children of every element on its path (Taffy's block, flex or grid algorithm over their
   cached layouts, the style traversal, damage propagation, construction, transforms, the paint

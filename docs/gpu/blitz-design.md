@@ -1812,7 +1812,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3c | The remove-the-patch checks of anyrender 0001/0002 ran before `patched_crate` touched files, so a removed patch may not have rebuilt; run them again | The coverage claims of the anyrender README | "Q2a, Q2d and Q3" notes. **Done** (2026-11-23, no patch): without 0002, and without both, the crate was rebuilt and the host failed to build; the claims stand (anyrender README); see "Q2e to Q3c" below |
 | Q3f | The `clip` property does not clip fixed or z-indexed descendants of a box that is no stacking context (a bug against CSS Masking 1 and WPT `clip-fixed-pos-transform-descendant-001`). Fix: make `clip` part of the clip chain of 0025/0026 (about 150-200 lines). Deferred (2026-11-23): `clip` is deprecated and no app uses it; do it when one does | One render law | "Q2e to Q3c" notes |
 | Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes. **Done** (2026-11-24): focusability (Blitz patch 0050: HTML focusable area, "not inert", "being rendered"; CSS Display 4 `visibility`), the backdrop-filter outset and the shadow-only cull (0048: CSS Color 4 `opacity`; a cull must not hide what paints), `clip-path` hit testing (0049: CSS Masking 1 "Clipping does affect hit testing"). **Dropped:** the root's `overflow` change (measured: the body is laid out again without a patch; 0029's note was wrong). **Left:** viewport scrollbars, row Q3h. See "Q3g" below |
-| Q3h | The viewport draws no scrollbars. Blitz's overlay scrollbars (per scroll container) are behind its `scrollbars` feature, off by default and not enabled by the host, so no box shows one either. Design and size in "Q3g" below (about 200 lines of code and 120 of tests, over the 300-line limit of the sweep) | A missing feature of an opt-in Blitz feature; take it with a decision to enable `scrollbars` in the host | "Q3g" notes |
+| Q3h | The viewport draws no scrollbars. Blitz's overlay scrollbars (per scroll container) are behind its `scrollbars` feature, off by default and not enabled by the host, so no box shows one either. Design and size in "Q3g" below (about 200 lines of code and 120 of tests, over the 300-line limit of the sweep) | A missing feature of an opt-in Blitz feature; take it with a decision to enable `scrollbars` in the host | "Q3g" notes. **Done** (2026-11-25): the host enables `scrollbars` (Blitz's choices accepted), and Blitz patch 0051 paints the viewport's thumbs (CSS Overflow 3 "scrolling mechanism"; CSS Scrollbars 1: the root's `scrollbar-width` and `scrollbar-color` apply to the viewport). See "Q3h" below |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/boink-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
@@ -3766,6 +3766,62 @@ CI (`CI_TIMEOUT=1500`, one step at a time in the shared lock, times from ci.sh i
 | D4e | `run.sh --selftest-keep-tpl` runs `boink dev --host=desktop` on a copy of `examples/desktop/todomvc_tpl` (boink stages `keep`: `on .../ops_keep_dev.roc`). Build 1 types 3 todos, 500x400. A markup edit (the h1 and the "All" link's handler, `filter = "completed"`) is level 2: no build, the 3 todos stay, the new handler runs. A code edit of `new_todo` (which `add_key` calls) is a build: `model kept`, 500x400, a new todo is "new!". `next_id` renamed: `model not kept` and the notice. The "D4e on the desktop" entry above is the history |
 | Revert check | A boink whose `keep.zig` adds no `keep` (the copy builds on `ops_dev`): the test fails (see the D4e row of `docs/DEV-MODEL-KEEP.md` 8) |
 | SDK | `bin/boink-build` (`platforms/desktop/sdk/boink-build`) adds `keep` only with `BOINK_DEV_KEEP=1`; the release smoke builds todos both ways (kept over a restart; plain: `model not saved: no keep`) |
+
+### Q3h: scrollbars (2026-11-25)
+
+Desktop work queue item Q3h. The host enables blitz-paint's `scrollbars` feature
+(`platforms/desktop/host/Cargo.toml`), and Blitz patch 0051 adds the viewport's thumbs.
+
+**Decision.** Enabling `scrollbars` accepts Blitz's own implementation: allowed by the patch
+rule. What it does, checked against the specs (Blitz `6636442`, `node/scrollbar.rs`,
+`render.rs` `draw_scrollbars`):
+
+| Part | Blitz with `scrollbars` | Spec | Decision |
+|---|---|---|---|
+| Boxes | overlay thumbs for `scroll` and overflowing `auto`; none for `hidden`, `clip` | CSS Overflow 3 `overflow` ("if the user agent uses a scrolling mechanism that is visible on the screen ...") | accept |
+| Viewport | no thumbs (it scrolls by wheel, keys, touch) | CSS Overflow 3: the viewport takes the propagated `overflow` and its scrolling mechanism | missing feature: 0051 |
+| Painting | rounded thumb 10 px (6 px `thin`), 2 px margin, contrast stroke, light and dark palettes; a track only with `scrollbar-color` | UA choice | accept |
+| Visibility | shown on scroll, held 500 ms, faded in 200 ms; hover and drag hold it; none at rest, also for `scroll` | "should be displayed" for `scroll`: the UA picks its mechanism (overlay UIs hide at rest) | accept (Blitz's choice) |
+| Hit and drag | thumb drag, hover state; a faded thumb takes no input; no track click, no arrows | UA choice | accept |
+| `scrollbar-width` | `auto`, `thin`, `none` | CSS Scrollbars 1; on the root it applies to the viewport | boxes: as is; viewport: 0051 |
+| `scrollbar-color` | thumb and track colors | CSS Scrollbars 1; on the root it applies to the viewport | boxes: as is; viewport: 0051 |
+| `scrollbar-gutter` | not parsed (Gecko only in Stylo) | CSS Overflow 3: "Overlay scrollbars do not consume space" | no effect for overlay thumbs: nothing to do |
+| Accessibility | no scrollbar nodes in the AccessKit tree | no requirement (the ARIA `scrollbar` role is for author widgets) | accept |
+| Frames | `is_animating` while a fade runs (700 ms); `resolve` drops finished entries | Q16: no frames while idle | measured below |
+
+**0051** (patches README): `thumb_rect` and `drag_ratio` shared by boxes and the viewport;
+`BaseDocument::viewport_wants_scrollbar`, `viewport_scrollbar_thumb`; a `ScrollbarRef` of the
+root element names the viewport's thumbs (the root's used `overflow` is `visible`); a
+viewport scroll shows them; `hit_with_scrollbar` tests them over the tree; a drag reads the
+pointer in client coordinates; `paint_scene` draws them after the root. Code +369 −189
+(about 180 lines moved), test +165.
+
+| Check | Result |
+|---|---|
+| Remove the fix: 0051's code reversed (dev checkout, tests kept) | blitz-tests `viewport_scrollbars`: 6 of 8 fail (thumb painted, root `scrollbar-color`, root `scrollbar-width`, drag, client-coordinate drag, fade); 2 guards pass (at rest, `overflow: hidden`) |
+| Only `scrollbar_pointer_pos` back to page coordinates | `viewport_thumb_drag_follows_the_pointer_in_client_coordinates` fails (scrolled to 900, not 582) |
+| Host test `perf::tests::scrollbars_show_on_scroll_and_fade` without the host feature | fails (`List`: no thumb, no frames asked) |
+| The same test without 0051's code in `blitz-src` | fails (`Doc`: no viewport thumb) |
+| Goldens | none changed: thumbs are not painted at rest, and the harness waits for the fade after a scroll step (`finish_blitz_animations`), so its screenshots never show one |
+| Q16 idle | the CI window checks: 0 host frames (below) |
+| Fade end | after the fade `is_animating` is false (blitz-tests `viewport_thumb_fade_ends`, the host test): the window loop stops asking for frames |
+| Frame bench (`perf::tests::frame_bench`, 15 steps, release) | `Scroll` frames record 2 more paint commands (the thumb's fill and stroke), for example List 10,000 72 to 74, Doc 10,000 67 to 69; other cases the same count. Paint medians before and after within noise: List 10,000 Scroll 0.744 and 0.618 ms, Doc 10,000 Scroll 0.769 and 0.690 ms, Table 10,000 Scroll 2.467 and 2.209 ms; Idle frames List 10,000 0.802 and 0.634 ms |
+
+- **Upstream checks** (patches README): blitz-tests 507 passed and the same 2 failed
+  (`inline_svg_restyle`); `fragment_link_uses_auto_scroll_behavior_from_root_style` now
+  checks the instant scroll by its offset, as `is_animating` also covers the thumb's fade;
+  blitz-dom 131 passed and the same 1 failed (`hover_styles_apply_and_clear`), also with
+  `scrollbars`; blitz-paint 12 passed; `cargo check` with no code warnings.
+- **Harness cost.** After a scroll step the harness waits about 700 ms of real time for the
+  fade (`finish_blitz_animations`, as for a smooth scroll); `m5/biglist` has 13 such steps.
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in the work tree; step
+  times from ci.sh): desktop-test 425 s (no golden changed), desktop-window 41 s (todos idle
+  3 s: 0 ms CPU, 0 host frames), desktop-windows 7 s, desktop-dev-window 80 s, desktop-a11y
+  17 s (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows 19), desktop-cross 108 s (4
+  built), desktop-release-smoke 335 s: all pass.
+- **Deviations.** (1) No golden changed (see the table): no golden to review. (2) The
+  harness cannot show a thumb (it waits for the fade), so the host side is a unit test,
+  not a pixel golden. (3) One upstream test line changed in 0051 (`fragment_navigation.rs`).
 
 ## 13. Risks
 
