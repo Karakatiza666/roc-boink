@@ -228,9 +228,9 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | H0a | Allocator bug (H0 finding 1): on both web hosts an op list of more than about 1,450 ops loses its tail (wide1k mounted 199 of 1,000 places; `roc test` has all 7,312 ops). Turning off in-place growth of large blocks (`hostlib/alloc.zig:744`, `largeGrowInPlace` at `:614`) hides it. Find the fault, fix it, add a test that fails without the fix | `hostlib/alloc.zig` and its tests | A unit test with a large growing block; the wide1k H0 shape mounts 1,000 places without the probe patch; render law; web sizes stated; desktop; DVUI. **Done** (2026-11-25): the fault was a stale pointer, not the growth. `hostRealloc` kept `r = U(u)` (a pointer into the unit table) across `largeGrowInPlace(.., at_top)`, which can call `poolGrow`, which moves the unit tables up. So `r.hw = end_` went to the old table place, the block kept its old requested end, and the next realloc that moved it copied only the bytes up to that old end. Fix: `largeGrowInPlace` sets `hw` itself, after the grow. Test: `top_growth_then_move` in `hostlib/test/alloc_driver.zig` (`tests/alloc/alloc_test.mjs`), fails without the fix (code 1, content). wide1k without the probe patch: 1,000 places, law `ok 101`, 99,699 calls (as with the probe). e2e-web-1 and 2 (26/26 each), parity-web, boink-test, `scripts/desktop.sh test`, dvui-test-engine pass. Release wasm, 78 apps: the 40 Boink apps +14 B, Joy and calculator +6 to +15 B. Desktop and DVUI do not compile `alloc.zig` (they use only `hostlib/engine`), so they are not affected | H0; now (no held file) |
 | H0b | Host code that does a `u128` multiply (for example `std.StringHashMap`) makes the wasm app import `__multi3`; runtime.js does not supply it, so the app does not load (H0 finding 2). Make the web host build supply it (compiler-rt) or fail at build time | `platforms/web/host/build`, `build.zig` | A build check; web | After A10 (web host held) |
 | H0c | wide10k (10,000 places) does not build: the Roc compiler ran 1,500 s and reached 10.4 GB (H0). Record as a compiler-scale finding; H3 measures with models and the 1,000 shapes until a smaller form exists | notes | - | - |
-| H1 [E] | H-lite (5.1): uncapped write table, write sets as `u32` set ids in the `u64` ABI, root fields kept first, nearest kept prefix, bit 63 only for overlapping overflow paths | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`; `platforms/web/host/host.zig` (set id) | Calls on every example identical; synthetic calls recorded per shape; unit tests: a write past 63 paths is not all, a late read path gets its prefix bit; sizes at most +300 B; allocs; web; desktop; DVUI | H0 |
+| H1 [E] | Design in section 12. H-lite (5.1): uncapped write table, write sets as `u32` set ids in the `u64` ABI, root fields kept first, nearest kept prefix, bit 63 only for overlapping overflow paths | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`; `platforms/web/host/host.zig` (set id) | Calls on every example identical; synthetic calls recorded per shape; unit tests: a write past 63 paths is not all, a late read path gets its prefix bit; sizes at most +300 B; allocs; web; desktop; DVUI | H0 |
 | H2 | boink: past 64 paths in one file, a label scope with the exact paths around the op, in place of the fold to the root field or all (F2) | `zig/boink/src/gen.zig`, goldens | New golden with 70 paths in one file: no fold; `boink explain` shows the scopes; HTML goldens and examples byte-identical (no example has more than 30 paths) | H1 |
-| H3 [E] | Region bits (5.1), only when H1 leaves more than 5 % extra calls on a synthetic shape | `hostlib/engine/compile.zig`, `engine.zig`, `engine_dev_test.zig` | Synthetic calls: 0 extra per shape; example calls equal or lower; unit tests: 64 paths in one region, a late branch, `devSwap`, nested eaches with edit reports (the `EDITS` depth); sizes at most +800 B net of H1 per app; allocs; web; desktop; DVUI | H1, H2 |
+| H3 [E] | Design in section 12. Region bits (5.1), only when H1 leaves more than 5 % extra calls on a synthetic shape | `hostlib/engine/compile.zig`, `engine.zig`, `engine_dev_test.zig` | Synthetic calls: 0 extra per shape; example calls equal or lower; unit tests: 64 paths in one region, a late branch, `devSwap`, nested eaches with edit reports (the `EDITS` depth); sizes at most +800 B net of H1 per app; allocs; web; desktop; DVUI | H1, H2 |
 
 ## 7. Decisions recorded (were the open questions of revision 1)
 
@@ -950,3 +950,185 @@ Changes to K1 to K4 (they replace 10.6):
 | K2 | `View.computed` and `Html.computed` (the child form). The child is in a label scope of the derive's place. Engine: the L3 child, compiled once from the first table; a remount when the shape changes. Gate: L3 TodoMVC with one computed at most +2,900 B (L5: +2,830) before size work; then the K2 size work |
 | K3 | boink: `{@derived name : T = e}` emits the derive function and its reader table (`experiments/k0b/mk_o5.py` is the shape); reader holes get the (derive, reader) mark and the place bit. No change to `Model`. DERIVED (a name that is a field of `Model`, or no type) and DERIVED CYCLE stay; DERIVED WRITTEN and DERIVED MODEL are not needed. A derived list can feed `{#each}`: its keys hole and its item holes are readers too. Gate: template TodoMVC at most +2,100 B with one derive (T5: +2,067) |
 | K4 | No change |
+
+## 12. H1 and H3 design
+
+Design only (2026-11-25), read against the tree at `f525d6c`. No source changed. Model: `experiments/h3-design/model.py` (it extends `experiments/h0-places/analyze.py`; its `today` model gives the measured 99,699 and 99,751 calls of 9.13 again). Output: `.tmp/h3/model.jsonl`. Line numbers are of `f525d6c`; A4 to A10 move them.
+
+### 12.1 Summary
+
+| Item | Decision |
+|---|---|
+| H1 | The write half of H-lite only: an uncapped path table and write sets as `u32` set ids in today's `u64`. No write is "all" because of a table limit |
+| H1b (the read half of H-lite: root fields first, nearest kept prefix) | Not built. H3 replaces the global read bits, so H1b would be removed one step later. Kept here only as a fallback (12.9) |
+| H3 | Region bits, where a region is a "read page": 63 local read bits, filled in compile order, for any template. A hole or slot keeps its page number and a local mask. The engine makes the mask of a page from the write set at the first test in a refresh, and keeps it in the page |
+| Region name | Not (template, innermost label scope). A page has no name: it is the next free page at compile time. Reason: 12.4 |
+| Where | `hostlib/engine/compile.zig` at load (and at a late compile). Nothing in boink, nothing in the hosts |
+| ABI | None. A write set stays an opaque `u64` (0 nothing, `ALL` all, else a set id + 1) on web, desktop (C ABI and Rust) and DVUI |
+| Result on H0 | 0 extra hole calls on wide1k, deep1k and wide10k (model) |
+
+### 12.2 Data layout
+
+```
+ compile time (compile.zig)                         run time (engine.zig)
+ --------------------------                         ---------------------
+ PATHS  [id] -> "c7.f3"        (H1, uncapped)       DEPS    = write set id (or ALL, 0)
+ WSETS  [set] -> {off, len}    (H1)                 WPATHS  = handler write set id (or 0)
+ WIDS   [..] -> path id        (H1, flat)           EDITS   = edit set id (or 0)
+ PAGES  [pg] -> Page           (H3)                        |
+ PIDS   [..] -> path id        (H3, flat)           pageMask(h.page) --> u64 local read bits
+                                                           |
+ Hole { deps: u64 local, page: u16 }  ------------> h.deps & pageMask(h.page) == 0 : skip
+ Slot { deps, keys_deps: u64 local, page: u16 }
+ Handler { deps, reply, edits: write set ids }
+```
+
+| Table | Type | Content | Today |
+|---|---|---|---|
+| `PATHS` | `ArrayList([]u8)` | Every path, read or write, once. Id = index (`u32`) | `PATH: [63][]u8`, `compile.zig:489` |
+| `WSETS`, `WIDS` | `ArrayList(struct { off: u32, len: u32 })`, `ArrayList(u32)` | A write set: its path ids. Not shared: each set made at compile time is a new id (no search) | A `u64` of path bits |
+| `PAGES`, `PIDS` | `ArrayList(Page)`, `ArrayList(u32)` | A page: up to 63 read path ids, its local bits 0 to 62. Only the last page takes new paths, so `PIDS` is flat | `BIT: [63]u8`, `NREAD`, `compile.zig:491-495` |
+
+`Page` (H3, about 56 B):
+
+| Field | Type | Use |
+|---|---|---|
+| `off`, `n` | `u32`, `u8` | Its read paths: `PIDS[off..off+n]` |
+| `seen` | `u8` | `n` when the masks were made (the last page can grow during a refresh: a late branch) |
+| `wset`, `wpaths` | `u64`, `u64` | `DEPS` and `WPATHS` when the masks were made: the cache key |
+| `mask` | `u64` | Local bits that `DEPS` wakes, with bit 63 when `DEPS` is not 0 |
+| `kmask` | `u64` | Local bits that wake the keys of a stored each (`keysMask`, W6) |
+| `eset`, `emask` | `u64`, `u64` | `EDITS` (when not 0) and its local bits |
+
+Bit 63 of a page: the "always" bit. Every mask of a write that is not 0 has it, as today (`compile.zig:537`). A hole with no labels has `ALL`, so it wakes on every write. A labelled hole gets bit 63 only when its own read set is larger than 63 paths (12.3), which no app has.
+
+### 12.3 How the compiler fills the tables
+
+| Function (today) | H1 | H3 |
+|---|---|---|
+| `pathSet(s, read)` (`compile.zig:507`) | Find or add `s` in `PATHS` (linear search). A write: add its id to `c.acc` and give bit 0 (a mark, not a bit). A read: as today | A read: find the id in the last page (at most 63 compares), else add it. A full page: set `c.spill` and give bit 63 |
+| `setOf`, `underScope`, `labelsSet`, `editsSet`, `pathsOf`, `sideSets` (`:579-680`) | No change: they still OR `u64` results. `ALL` stays `ALL` | No change |
+| A write set at its site (handler `deps`, `reply`, `edits`, sub `deps`, `:1058`, `:1151`, `:1167`) | `writeSet(m)`: `m == ALL` gives `ALL`; an empty `c.acc` gives 0; else a new set of `c.acc` (id + 1). `c.acc` is cleared before each set | No change |
+| `h.deps \|= ...` (`:1167`, the acts of one event) | `joinSets(a, b)`: `ALL` if one is `ALL`; the other if one is 0; else a new set with both lists | No change |
+| A read set at its site (holes `:976`, `:980`, `:1121`, `:1136`; slots `:1004`, `:1029-1045`) | No change | `readSet`: compute; if `c.spill`, open a new page and compute again (one time). The hole or slot keeps `page = PAGES.len - 1`. A slot computes `deps` and `keys_deps` in one `readSet`, so both are in one page |
+
+The second computation is safe: the set functions only add paths (the paths of the first try stay in the old page, unused). A read set of more than 63 paths spills again and keeps bit 63: wider, never wrong.
+
+The page does not depend on the template. A child template compiled in the middle of its parent (`compile.zig:758`) takes the last page; when the parent goes on, it takes the last page too. So templates compiled one after the other share pages, and an item template shares the page of the text around it.
+
+### 12.4 Why pages, not (template, innermost label scope)
+
+Model of H0 (`model.py`, `scopes` against `pages`):
+
+| Shape | Regions: scopes | Regions: pages | Compares per write (both) | Tables: scopes, 5.1 estimate | Tables: scopes, flat | Tables: pages |
+|---|---|---|---|---|---|---|
+| wide1k | 1,002 | 16 | 1,002 | 280,560 B | 60,120 B | 4,904 B |
+| deep1k | 1,002 | 16 | 1,002 | 280,560 B | 60,120 B | 4,904 B |
+| wide10k | 10,002 | 159 | 10,002 | 2,800,560 B | 600,120 B | 48,912 B |
+
+| Point | Scopes | Pages |
+|---|---|---|
+| Exact | Only while a label scope has 63 read paths or fewer (a template without label scopes and 70 fields is not) | For every read set of 63 paths or fewer |
+| Compile | Needs a region per label scope change and a return to the outer region at its end (a stack) | One counter. No change at the scope code (`compile.zig:905-948`) |
+| Cache per region | 1 per label scope: 12 to 60 times more cache tests per refresh | 1 per 63 read paths |
+| Work per write | The same overlap compares: each read path one time per write | The same |
+
+### 12.5 How the engine tests a hole
+
+| Site (today) | Today | H3 |
+|---|---|---|
+| `runHole` (`engine.zig:830`) | `h.deps & DEPS == 0` | `h.deps & pageMask(h.page) == 0` |
+| `refreshSlot`, show and switch (`:987`) | `sl.deps & DEPS` | `sl.deps & pageMask(sl.page)` |
+| `watchChanged` (`:1125`) | `sl.deps & DEPS` | `sl.deps & pageMask(sl.page)` |
+| `reconcile` keys (`:1177`, `:1183`) | `sl.keys_deps & keysDeps(sl)`, `& DEPS` | `keysDeps(sl)` gives `kmask` or `mask` of `sl.page` |
+| `editsApply`, `nestsEdits` (`:1397`, `:1405`) | `sl.keys_deps & EDITS` | `sl.keys_deps & editMask(sl.page)`; `EDITS == 0` gives 0 with no cache test |
+| `DEPS`, `KDEPS`, `EDITS` (`:1097`, `:1110`, `:1350`) | Read bits | `DEPS`, `EDITS`: write set ids. `KDEPS` goes (the page has `kmask`) |
+| `runActs` (`:1302`, `:1316`), the hosts (web `host.zig:1087`, desktop `engine.zig:567`, DVUI `engine.zig:349`) | `DEPS = writeMask(set)` | No change in the text: `writeMask` now only gives the set back (0, `ALL` or the id). So no host file changes |
+| `refreshAll` (`:1650`) | `KDEPS = keysMask(WPATHS)` | Removed (the page does it) |
+
+`pageMask(p)` (about 20 lines, in `compile.zig` beside `maskOf`):
+
+```
+if DEPS == ALL: return ALL          (revive, a reply without sets, a task: as today)
+if DEPS == 0:   return 0
+pg = PAGES[p]
+if pg.wset != DEPS or pg.wpaths != WPATHS or pg.seen != pg.n:
+    pg.mask  = OVERFLOW | bits of PIDS[pg] that a path of set DEPS overlaps
+    pg.kmask = (WPATHS == 0) ? pg.mask : the same less keepsList (W6, today's maskOf(.., true))
+    pg.wset, pg.wpaths, pg.seen = DEPS, WPATHS, pg.n
+return pg.mask
+```
+
+The key is the set id and `n`, not the refresh `EPOCH`: a set id never changes its paths, and a page only grows. So a test that sets `DEPS` and calls `refreshBlock` with no `refreshAll` (`engine_anim_test.zig:241`) is correct too. Every refresh has a new write, so the cache works inside one refresh only; that is the purpose (1,011 holes, 16 page masks).
+
+### 12.6 How it composes
+
+| With | Effect |
+|---|---|
+| H1 write sets | H3 keeps them as they are. A write set holds paths, so the masks made at refresh time also wake read paths that came after the handler (W1, W2) |
+| Labels, label scopes, pair scopes `@local`/`@shared` | No change: they make paths (`underScope`, `compile.zig:656`); the page only gives them bits |
+| `each`, keyed items | An item template is compiled one time; all its items share its pages and the page masks. The hot item, the fan and the item label rule (W6) are unchanged |
+| `switch` branches, late templates | A new branch takes the last page or new pages. A page that grew has `seen != n`, so its masks are made again |
+| `devSwap` (`engine.zig:1999`) | After `freeAllTemplates` no hole points into a page: `Compiler.dropPages()` clears `PAGES` and `PIDS`. `PATHS` and write sets stay: a pending reply keeps its set id |
+| Edit reports (kind 10) | `EDITS` is the edit set id or 0. `reconcile` puts 0 for the inner eaches and back after (`engine.zig:1156-1158`): the value is the only switch. The page caches `emask` for the one id of this refresh. The "suspension depth" of 5.1 is not needed |
+| Check host read-set check (`verify`, `engine.zig:1816`) | No change in logic. The `.items` message (`:1779`) lists the paths of set `WPATHS` (its ids) in place of `@ctz` over bits. A wrong page mask makes a skipped hole stale, and `verify` reports it: this is the main gate |
+| Render law | No change: exact masks only remove calls whose value is the same; a false skip fails the law and `verify` |
+| K1 (derive place bit, 11.2) | The `\|` of the derive's place into the write becomes `joinSets` (H1). If K1 lands first, H1 changes that line |
+| Gates (DVUI) | No change: they act after the read set test |
+| Stats (`engine.zig:381-383`) | `writeMask(x) == ALL` still means "all" |
+
+### 12.7 Size and memory (web release host)
+
+Code [inferred: from the W6 and W7 size work on the same functions; measure at each step]:
+
+| Step | Added | Removed | Net per app |
+|---|---|---|---|
+| H1 | `ArrayList` paths and sets, `writeSet`, `joinSets`, set loops in `maskOf`, `hasItems`, `pathAt` users | The fixed arrays and the `OVERFLOW` write case | +200 to +300 B (row budget +300 B) |
+| H3 | `Page`, `readSet` and the spill retry, `pageMask`, `editMask`, `dropPages`, the page field | `KDEPS`, `keysMask` call in `refreshAll`, global `BIT`/`NREAD` | +400 to +700 B (row budget +800 B net of H1) |
+
+Memory at load, model counts (H3 after H1):
+
+| Shape | Paths (`PATHS`, about 14 B each + allocator round) | Write sets (8 B + 4 B per path) | Pages | Holes, slots | Total [inferred] |
+|---|---|---|---|---|---|
+| Example apps (30 paths or fewer) | under 1 KB | under 1 KB | 1 page, 56 + 120 B | `page: u16` in the padding of `Hole` (wasm32 layout) [inferred; a unit test prints `@sizeOf`] | about 2 KB |
+| wide1k, deep1k | 1,053 paths, about 25 KB | 1,051 sets, about 13 KB | 16 pages, 4,904 B | 0 | about 43 KB |
+| wide10k | about 250 KB | about 130 KB | 159 pages, 48,912 B | 0 | about 430 KB |
+
+The 5.1 estimate (0.3 MB and 2.8 MB) is for regions per label scope with fixed tables; pages need about 7 times less.
+
+### 12.8 Hole calls per H0 shape (model, 100 writes)
+
+| Shape | Ideal | Today | H1 (writes only) | H1 + bit 63 only on overlap | H-lite (H1 + H1b) | H3 pages |
+|---|---|---|---|---|---|---|
+| wide1k | 385 | 99,699 | 93,940 | 75,160 | 1,694 (77 % extra) | 385 (0 extra) |
+| deep1k | 1,585 | 99,751 | 94,041 | 76,200 | 8,162 (81 %) | 1,585 (0) |
+| wide10k | 385 | 1,000,035 | 993,915 | 844,830 | 657,215 (99.9 %) | 385 (0) |
+
+H1 alone removes only the "write of all" (wide1k: 940 to 959 calls per write instead of 1,011). This is expected: H1 is the base that H3 needs. The win is in H3.
+
+Work per write in H3: one overlap compare per read path in the visited pages (wide1k 1,002, wide10k 10,002), and one cache test per hole. Today each hole has one `AND`; the engine already visits all 1,011 holes.
+
+### 12.9 Steps and gates
+
+| Step | Work | Gate (fails without the change) |
+|---|---|---|
+| H1.1 [E] | `PATHS` uncapped; `writeSet`, `joinSets`; `writeMask` gives the set back after it makes the read mask as today (63 global read bits still); `hasItems`, `verify` message over set ids; `freePaths` frees all | New unit test in `compile_html_test.zig`: a template with 70 write paths; `writeMask` of path 70 is not `ALL` and wakes only its reader (today: `ALL`). Mutant: `pathSet` returns `OVERFLOW` past 63 again: the test fails |
+| H1.2 | Measure | Calls on every example identical (`scripts/boink-ops-diff.sh`, `scripts/l3-sets.sh`, e2e hole counts, DVUI `expect calls`, desktop `SCHED_CALLS`); H0 wide1k and deep1k give 93,940 and 94,041 (H0 README, clean worktree, never wide10k); sizes at most +300 B; allocs (load can add a few `ArrayList` growths: state them); web; desktop; DVUI; render law |
+| H2 | boink, as row H2 (no engine change: H1 takes any number of paths) | As row H2 |
+| H3.1 [E] | `PAGES`, `PIDS`, `readSet` with the spill retry, `page` in `Hole` and `Slot`, `pageMask`, `editMask`, `dropPages` in `devSwap`; `DEPS` is a set id; `KDEPS` goes | Unit tests (each fails on H1.2): (a) 70 holes with one read path each in one template: a write of path 70 calls 1 hole (H1: the 7 holes past 63 read bits share bit 63, so 7 calls); (b) a hole whose read set does not fit in the rest of a page: it goes to a new page and is exact (mutant: no retry); (c) a late `switch` branch whose read path lands in the last page after a set was made: the reply wakes it (mutant: no `seen` key); (d) `devSwap` then a write: calls exact (`engine_dev_test.zig`); (e) nested eaches, outer stored list with edit reports, the outer each and the inner each in different pages: the reports apply to the outer list only (mutant: `editMask` ignores `EDITS == 0`); (f) `@sizeOf(Hole)` equal to H1.2 on wasm32 |
+| H3.2 | Measure | H0 wide1k 385 and deep1k 1,585 calls (0 extra), law `ok 101`, check host with `verify` on; calls on every example equal or lower; sizes at most +800 B net of H1; 78-app release wasm compare (`-Dboink-release`, `--opt=speed`, as 9.7); allocs; web; desktop; DVUI |
+| H3.3 | Docs | `docs/BOINK_WRITES.md` (read bits: pages), `hostlib/engine/README.md`, this section's numbers measured |
+
+Fallback H1b (only if H3 cannot be built): in `pathSet`, a read path with no free global bit gets the bit of its longest kept prefix; root fields are kept first. In compile order that needs a reserve of bits for root fields not seen yet; the model's 1,694 and 8,162 assume all root fields first, which load-time compile cannot know. Not built while H3 is planned.
+
+### 12.10 Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Linear search in `PATHS` at load | O(N^2) compares: about 0.55 M for wide1k, 55 M for wide10k | Measure the load time of wide1k in H1.2. If too slow: a small open hash with 32-bit FNV (no `u128` multiply, so no `__multi3`, H0b) |
+| A code path that reads `DEPS` as bits | A wrong skip | The sites are in 12.5; a search for `DEPS` and `deps &` in `hostlib/engine` and `platforms/*/engine` at H3.1; `verify` on the check host catches the rest |
+| A host or Rust code that makes a write set from bits | A set id read as bits | Today only `ALL` and 0 are made outside the engine (`platforms/desktop/host/src/engine.rs:229`, `ALL_WRITES`); keep that rule in the H1 docs |
+| K1 adds a `\|` of write sets before H1 | A wrong set | `joinSets` in H1; review K1's diff at H1.1 |
+| Allocation counts at load | `alloc_limits.txt` lines change | Lists sized once per compile where possible; state the new lines |
+| A read set of more than 63 paths | Bit 63: it wakes on every write | Wider, not wrong; no app has it (boink folds at 64 per file) |
+| Lower calls change test counts | e2e `expect` lines lower | A lower count is the expected result; each changed line explained |
