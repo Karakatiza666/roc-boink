@@ -1,0 +1,143 @@
+// The DVUI boink schema (docs/BOINK_SCHEMA.md 17, docs/TEMPLATE_TARGETS.md T6): the
+// vocabulary of `Dvui.roc` for `.boink` templates. boink embeds it at build time
+// (build.zig addSchemas). The names are those of the DVUI host: the tags of
+// platforms/dvui/host/tree.zig (`tag_kinds`), the props of platforms/dvui/host/props.zig
+// (`apply`) and the events and subscriptions that the host sends.
+.{
+    .name = "dvui",
+    // Target selection: an app whose platform file is in this directory. No release yet.
+    .platforms = .{"platforms/dvui"},
+    .include = .{"core"},
+    // `View.node`: no HTML rule (no `tbody` in a `table`).
+    .builder = .{ .call = "View.node" },
+    // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
+    // boink error at its place, not a check line of the host at run time.
+    .closed = true,
+    // Each element of the host. `attrs`: its live state attributes, besides `attributes`.
+    .elements = .{
+        .{ .name = "window" },
+        .{ .name = "column" },
+        .{ .name = "row" },
+        .{ .name = "flow" },
+        .{ .name = "stack" },
+        .{ .name = "grid" },
+        .{ .name = "scroll" },
+        .{ .name = "spacer" },
+        .{ .name = "separator" },
+        .{ .name = "label" },
+        .{ .name = "button" },
+        .{ .name = "text_input", .attrs = .{"value"} },
+        .{ .name = "text_area", .attrs = .{"value"} },
+        .{ .name = "checkbox", .attrs = .{"checked"} },
+        .{ .name = "slider", .attrs = .{"value"} },
+        .{ .name = "select", .attrs = .{"selected"} },
+        .{ .name = "option" },
+        .{ .name = "image" },
+        .{ .name = "icon" },
+        .{ .name = "dialog" },
+        .{ .name = "popover" },
+        .{ .name = "overlay_body" },
+        .{ .name = "expander" },
+        .{ .name = "menu_bar" },
+        .{ .name = "menu" },
+        .{ .name = "menu_item" },
+        .{ .name = "context_menu" },
+        .{ .name = "tabs", .attrs = .{"selected"} },
+        .{ .name = "tab" },
+        .{ .name = "split", .attrs = .{"value"} },
+        .{ .name = "span" },
+        .{ .name = "text_link" },
+        .{ .name = "radio_group", .attrs = .{"selected"} },
+        .{ .name = "progress" },
+        .{ .name = "table" },
+        .{ .name = "table_head" },
+        .{ .name = "th" },
+        .{ .name = "tr" },
+        .{ .name = "canvas" },
+        .{ .name = "plot" },
+        .{ .name = "reorder" },
+        .{ .name = "toasts" },
+        .{ .name = "field" },
+        .{ .name = "tree_view" },
+        .{ .name = "tree_row" },
+        .{ .name = "color_picker", .attrs = .{"value"} },
+        .{ .name = "range", .attrs = .{"value"} },
+        .{ .name = "toggle", .attrs = .{"checked"} },
+        .{ .name = "animate" },
+    },
+    // The props of every element (the host's prop table), the `disabled` flag and the packed
+    // `style` hole (`Dvui.style_of`).
+    .attributes = .{
+        "id",          "class",      "css",        "stylesheet", "width",      "height",
+        "min_width",   "min_height", "max_width",  "max_height", "pad",        "gap",
+        "align",       "align_self", "justify",    "equal",      "anchor",     "cols",
+        "axis",        "bg",         "fg",         "border",     "radius",     "shadow",
+        "opacity",     "font",       "font_size",  "weight",     "italic",     "wrap",
+        "selectable",  "tooltip",    "placeholder", "password",  "tab_index",  "autofocus",
+        "min",         "max",        "step",       "src",        "name",       "key",
+        "title",       "size",       "min_size",   "theme",      "font_face",  "theme_dark",
+        "text_align",  "cursor",     "col_sizes",  "shapes",     "series",     "a11y",
+        "caption",     "fit",        "line_height", "suggest",   "transition", "motion",
+        "depth",       "branch",     "expanded",   "indent",     "alpha",      "col_align",
+        "resizable",   "col_widths", "open",       "placement",  "accel",      "fraction",
+        "layout",      "disabled",   "style",
+    },
+    // Hole kinds of a plain attribute with an expression, as in `Dvui.roc`: any prop 11, a
+    // live value 12 (`value_of`, `selected_of`), a flag 13 (`checked_of`, `disabled_of`).
+    .holes = .{ .attr = 11, .live = 12, .flag = 13 },
+    .flag_attrs = .{ "checked", "disabled" },
+    // The host keeps these in the node's value cell (tree.zig `attr`, props.zig `isState`).
+    .live_value = .{
+        .{ .tag = "text_input", .attr = "value" },
+        .{ .tag = "text_area", .attr = "value" },
+        .{ .tag = "slider", .attr = "value" },
+        .{ .tag = "split", .attr = "value" },
+        .{ .tag = "color_picker", .attr = "value" },
+        .{ .tag = "range", .attr = "value" },
+        .{ .tag = "select", .attr = "selected" },
+        .{ .tag = "radio_group", .attr = "selected" },
+        .{ .tag = "tabs", .attr = "selected" },
+    },
+    // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
+    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "suggest", "reorder" },
+    // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an
+    // element that does not send the event is an error. The handler writes `decode` of the
+    // event text `{ev}` (empty: the text).
+    .bind = .{
+        .{ .name = "value", .tag = "text_input", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "text_area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0", .doc = "two-way: the value (F64) and a change handler" },
+        .{ .name = "checked", .tag = "checkbox", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
+        .{ .name = "checked", .tag = "toggle", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
+        .{ .name = "selected", .tag = "select", .hole = 12, .event = "change", .doc = "two-way: the key of the selected option and a change handler" },
+        .{ .name = "selected", .tag = "radio_group", .hole = 12, .event = "change", .doc = "two-way: the key of the selected option and a change handler" },
+        .{ .name = "selected", .tag = "tabs", .hole = 12, .event = "change", .doc = "two-way: the key of the selected tab and a change handler" },
+    },
+    // `bind:` is built in (its table is above). `class:` joins with `class` as in HTML (the
+    // host's stylesheet hooks). No `style:`: the host has no CSS property holes (kind 14).
+    .directives = .{
+        .{ .prefix = "bind", .form = .bind },
+        .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
+    },
+    // State props (`hover:bg="@accent"`): plain attributes of the host.
+    .pass_prefixes = .{ "hover", "pressed", "focused", "disabled" },
+    // `<boink:window event="..." on={...} />`: the window events of the host. port, every
+    // and task come from core.
+    .subs = .{
+        .{
+            .kind = "window",
+            .order = 3,
+            .arg = "event",
+            .check = .words,
+            .event = .arg,
+            .words = .{
+                .{ .name = "files", .values = .{} },
+                .{ .name = "scheme", .values = .{} },
+                .{ .name = "focus", .values = .{} },
+                .{ .name = "appearance", .values = .{} },
+                .{ .name = "quit", .values = .{} },
+            },
+            .doc = "a window event (files, scheme, focus, appearance, quit): event, on",
+        },
+    },
+}

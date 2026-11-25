@@ -99,8 +99,8 @@ pub const Parser = struct {
     src: []const u8,
     gpa: std.mem.Allocator,
     diag: *Diag,
-    /// The void elements come from the frontend schema.
-    schema: *const schemam.Schema = schemam.current,
+    /// The void and raw elements come from the frontend schema (the target's).
+    schema: *const schemam.Schema = &schemam.html,
     p: usize = 0,
     scripts: std.ArrayList(Script) = .empty,
 
@@ -225,7 +225,7 @@ pub const Parser = struct {
         const src = ps.src;
         const open = ps.p;
         var q = ps.p + 1;
-        while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':')) q += 1;
+        while (q < src.len and schemam.isTagChar(src[q])) q += 1;
         const tag: Span = .{ .start = @intCast(ps.p + 1), .end = @intCast(q) };
         ps.p = q;
         var attrs: std.ArrayList(Attr) = .empty;
@@ -707,6 +707,22 @@ test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCH
     }
     try std.testing.expectEqualStrings("in:fade|global|x", at[0].name.text(src));
     try std.testing.expect(at[0].value == .expr);
+}
+
+test "tag names: `_` in a tag (DVUI `text_input`), self-closed and with an end tag" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<column><text_input id=\"n\" /><menu_item>Open</menu_item></column>";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const kids = file.nodes[0].element.kids;
+    try std.testing.expectEqual(@as(usize, 2), kids.len);
+    try std.testing.expectEqualStrings("text_input", kids[0].element.tag.text(src));
+    try std.testing.expectEqual(@as(usize, 1), kids[0].element.attrs.len);
+    try std.testing.expectEqualStrings("id", kids[0].element.attrs[0].name.text(src));
+    try std.testing.expectEqualStrings("menu_item", kids[1].element.tag.text(src));
+    try std.testing.expectEqualStrings("Open", kids[1].element.kids[0].text.text(src));
 }
 
 test "raw content: `{`, `<` and `</styles>` inside `<style>` are text (the schema's raw_content)" {

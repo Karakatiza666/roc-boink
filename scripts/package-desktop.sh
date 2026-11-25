@@ -87,8 +87,8 @@ dist_host() {
 boink_dist() {
 	rm -rf "$REL/boink"
 	mkdir -p "$REL/boink/bin"
-	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink \
-		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" \
+	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink --dep dvui_boink \
+		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" \
 		-femit-bin="$REL/boink/bin/boink" --cache-dir "$REL/boink-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" >&2 \
 		|| { echo "package-desktop: boink did not build" >&2; return 1; }
 	strip "$REL/boink/bin/boink"

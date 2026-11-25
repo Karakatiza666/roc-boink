@@ -39,7 +39,7 @@ pub const Request = struct {
     position: Position = .{ .line = 0, .character = 0 },
     open: []const Doc = &.{},
     /// The frontend schema: the elements, attributes, directives and events to complete.
-    schema: *const schemam.Schema = schemam.current,
+    schema: *const schemam.Schema = &schemam.html,
 };
 
 // ---- positions ----
@@ -103,12 +103,12 @@ pub const Diagnosed = struct {
 
 /// The messages `boink emit` gives for this text, as diagnostics.
 pub fn diagnose(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Diagnosed {
-    return (try diagnoseText(a, path, src)).r;
+    return (try diagnoseText(a, &schemam.html, path, src)).r;
 }
 
 const Compiled = struct { r: Diagnosed, file: ?parse.File, compiled: bool };
 
-fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error!Compiled {
+fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: []const u8) Allocator.Error!Compiled {
     const base = std.fs.path.basename(path);
     const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var out: std.ArrayList(Diagnostic) = .empty;
@@ -116,13 +116,13 @@ fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error
         try out.append(a, .{ .range = rangeOf(src, 0, 0), .severity = 1, .code = "FILE NAME", .message = why });
     }
     var d0: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d0 };
+    var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = &d0, .schema = sc };
     const file: ?parse.File = ps.parseFile() catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => null,
     };
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module }, &d)) |_| true else |e| switch (e) {
+    const compiled = if (gen.compile(a, src, .{ .file = base, .module = module, .schema = sc }, &d)) |_| true else |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => false,
     };
@@ -135,7 +135,7 @@ fn diagnoseText(a: Allocator, path: []const u8, src: []const u8) Allocator.Error
 /// from its open buffer, else its file. These change with the component, so the server
 /// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
-    const c = try diagnoseText(a, req.path, req.text);
+    const c = try diagnoseText(a, req.schema, req.path, req.text);
     var r = c.r;
     const file = c.file orelse return r;
     const uses = try scopem.componentsUsed(a, req.text, file.nodes);
@@ -158,7 +158,7 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
     if (!c.compiled) return r;
     var out: std.ArrayList(Diagnostic) = .empty;
     try out.appendSlice(a, r.diagnostics);
-    for (try scopem.checkUses(a, req.text, file.nodes, comps.items)) |x| try out.append(a, .{
+    for (try scopem.checkUses(a, req.schema, req.text, file.nodes, comps.items)) |x| try out.append(a, .{
         .range = rangeOf(req.text, x.start, x.end),
         .severity = switch (x.severity) {
             .err => 1,
@@ -272,7 +272,7 @@ fn scanTag(sc: *const schemam.Schema, src: []const u8, open: usize, off: usize) 
     const closing = src[open + 1] == '/';
     const ns = open + 1 + @intFromBool(closing);
     var q = ns;
-    while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':' or src[q] == '.')) q += 1;
+    while (q < src.len and (schemam.isTagChar(src[q]) or src[q] == '.')) q += 1;
     if (off <= q) return .{ .inside = .{ .tag_name = .{ .start = @intCast(ns), .closing = closing } } };
     const tag = src[ns..q];
     var i = q;
@@ -948,7 +948,7 @@ fn innermostOpen(sc: *const schemam.Schema, src: []const u8, off: usize, what: e
             if (closing or opening) {
                 const ns = i + 1 + @as(usize, if (what == .tag and opening) 0 else 1);
                 var q = ns;
-                while (q < src.len and (std.ascii.isAlphanumeric(src[q]) or src[q] == '-' or src[q] == ':')) q += 1;
+                while (q < src.len and schemam.isTagChar(src[q])) q += 1;
                 const name = src[ns..q];
                 // A close counts once it is written out (`{/each}`), not the one typed at the point.
                 if (closing and (q >= off or q >= src.len or src[q] != (if (what == .tag) @as(u8, '>') else '}'))) {
@@ -1239,7 +1239,7 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
     const base = std.fs.path.basename(req.path);
     const module = if (std.mem.endsWith(u8, base, ".boink")) base[0 .. base.len - ".boink".len] else base;
     var d: diagm.Diag = .{ .gpa = a, .file = base, .src = src };
-    const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json }, &d) catch |e| switch (e) {
+    const out = gen.compile(a, src, .{ .file = base, .module = module, .explain = .json, .schema = req.schema }, &d) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.Reported => return null, // boink rejects the text: its diagnostic says why
     };
@@ -1378,19 +1378,24 @@ test "lsp_analyze: diagnostics are boink's messages, with a range" {
 
 test "lsp_analyze: the context of a point, from the text alone" {
     const src = "<script lang=\"roc\">x = 1</script>\n<p class:a={b.c} title=\"t {d}\">{e.f</p>";
-    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
-    const in_attr = contextAt(schemam.current, src, std.mem.indexOf(u8, src, "b.c").? + 2);
+    try testing.expect(contextAt(&schemam.html, src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
+    const in_attr = contextAt(&schemam.html, src, std.mem.indexOf(u8, src, "b.c").? + 2);
     try testing.expectEqualStrings("class:a", in_attr.expr.word);
     try testing.expectEqual(Owner.attr, in_attr.expr.owner);
-    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "{d}").? + 1).expr.owner == .attr);
+    try testing.expect(contextAt(&schemam.html, src, std.mem.indexOf(u8, src, "{d}").? + 1).expr.owner == .attr);
     // An unclosed hole: the rest of the text is in it.
-    try testing.expect(contextAt(schemam.current, src, src.len).expr.owner == .hole);
-    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "<p").? + 2) == .tag_name);
-    try testing.expect(contextAt(schemam.current, "{#ea", 4) == .block_word);
+    try testing.expect(contextAt(&schemam.html, src, src.len).expr.owner == .hole);
+    try testing.expect(contextAt(&schemam.html, src, std.mem.indexOf(u8, src, "<p").? + 2) == .tag_name);
+    try testing.expect(contextAt(&schemam.html, "{#ea", 4) == .block_word);
     // Raw content (the schema's `raw_content`): no hole in `<style>`, a hole after it.
     const css = "<div><style>a { color: red }</style>{x}</div>";
-    try testing.expect(contextAt(schemam.current, css, std.mem.indexOf(u8, css, "color").?) == .none);
-    try testing.expect(contextAt(schemam.current, css, std.mem.indexOf(u8, css, "x}").? + 1) == .expr);
+    try testing.expect(contextAt(&schemam.html, css, std.mem.indexOf(u8, css, "color").?) == .none);
+    try testing.expect(contextAt(&schemam.html, css, std.mem.indexOf(u8, css, "x}").? + 1) == .expr);
+    // `_` in a tag (T6, DVUI `text_input`): the whole name, in both scanners.
+    const dv = "<column><menu_item><text_input value={v} ";
+    try testing.expectEqualStrings("text_input", contextAt(&schemam.dvui, dv, dv.len).attr_name.tag);
+    try testing.expectEqualStrings("text_input", contextAt(&schemam.dvui, dv, std.mem.indexOf(u8, dv, "{v}").? + 1).expr.tag);
+    try testing.expectEqualStrings("menu_item", innermostOpen(&schemam.dvui, dv, std.mem.indexOf(u8, dv, "<text_input").?, .tag).?);
 }
 
 test "lsp_analyze: completion of fields, names in scope, and while typing" {
@@ -1432,7 +1437,7 @@ test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of
     const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion }\n</script>\n<main>\n\t{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}\n\t<boink:media feature=\"prefers-color-scheme\" on={bar = bar.to(1)} />\n\t<p onclick={bar = bar.to(0)}>{bar.value()}</p>\n</main>\n";
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "<boink:f") });
     try testing.expect(hasLabel(tags, "boink:frame"));
-    for (tags) |it| if (std.mem.eql(u8, it.label, "boink:frame")) try testing.expectEqualStrings(schemam.current.sub("frame").?.doc, it.detail);
+    for (tags) |it| if (std.mem.eql(u8, it.label, "boink:frame")) try testing.expectEqualStrings(schemam.html.sub("frame").?.doc, it.detail);
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "<boink:frame ") });
     try testing.expectEqual(@as(usize, 1), attrs.len);
     try testing.expectEqualStrings("on", attrs[0].label);
@@ -1471,7 +1476,7 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
         if (k < want_tags.len and std.mem.eql(u8, want_tags[k], it.label)) k += 1;
     };
     try testing.expectEqual(want_tags.len, k);
-    try testing.expectEqual(schemam.current.subs.len, n);
+    try testing.expectEqual(schemam.html.subs.len, n);
     // Another schema gives other lists: nothing is fixed in the language server.
     const other: schemam.Schema = comptime schemam.resolve(.{
         .name = "test",
@@ -1504,7 +1509,7 @@ test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the 
     for (kinds) |it| try testing.expect(std.mem.startsWith(u8, it.label, "out:"));
     const mods = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "in:css|") });
     // The modifiers of the `in` entry of the schema, in its order; the set can grow (D4b: `always`).
-    try testing.expectEqual(schemam.current.directive("in").?.mods.len, mods.len);
+    try testing.expectEqual(schemam.html.directive("in").?.mods.len, mods.len);
     try testing.expectEqualStrings("in:css|local", mods[0].label);
     for ([_][]const u8{ "in:css|local", "in:css|global", "in:css|always" }) |l| try testing.expect(hasLabel(mods, l));
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });

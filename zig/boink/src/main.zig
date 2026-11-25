@@ -8,6 +8,10 @@
 //!   boink gen [--check] <dir or .boink>...     write Foo.roc and Foo.roc.map next to each Foo.boink
 //!                                           (--check: fail on a stale file, write nothing)
 //!   boink emit <file.boink>                    print the generated Roc to stdout
+//!   --target=<name> (gen, emit, explain, check, build, test, run): the frontend schema
+//!       (`html`, `dvui`); without it, the platform line of the app picks it (schema.zig
+//!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
+//!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
 //!   boink dev [dev options] [build options] app.roc   build and reload on the web or desktop host (dev.zig, 12.1)
 
@@ -19,15 +23,16 @@ const scopem = @import("scope.zig");
 const keepm = @import("keep.zig");
 const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
+const schemam = @import("schema.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
 
 const usage =
-    \\usage: boink check|build|test|run [--roc=<roc>] [roc options] [app.roc] [app args]
-    \\       boink gen [--check] <dir or .boink>...
-    \\       boink emit <file.boink>
-    \\       boink explain [--json] <file.boink>
+    \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
+    \\       boink gen [--check] [--target=<target>] <dir or .boink>...
+    \\       boink emit [--target=<target>] <file.boink>
+    \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink lsp
     \\       boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
     \\       boink flavor --pick|--list --platform=web|desktop [--axes=...]
@@ -40,6 +45,8 @@ const Ctx = struct {
     io: Io,
     env: *std.process.Environ.Map,
     err: std.ArrayList(u8) = .empty,
+    /// `--target=<name>`; null: the platform line of the app (schema.zig `forFile`, `forApp`).
+    target: ?*const schemam.Schema = null,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -67,16 +74,41 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         return 2;
     }
     const cmd = args[1];
+    if (std.mem.eql(u8, cmd, "emit") or std.mem.eql(u8, cmd, "explain") or std.mem.eql(u8, cmd, "gen")) {
+        // `--target=<name>` anywhere after the command; the other words as before.
+        var rest: std.ArrayList([:0]const u8) = .empty;
+        try rest.appendSlice(ctx.a, args[0..2]);
+        for (args[2..]) |x| {
+            if (!std.mem.startsWith(u8, x, "--target=")) {
+                try rest.append(ctx.a, x);
+                continue;
+            }
+            ctx.target = schemam.named(x["--target=".len..]) orelse {
+                try ctx.err.print(ctx.a, "boink: no target `{s}`: the targets are {s}\n", .{ x["--target=".len..], try schemam.targetNames(ctx.a) });
+                return 2;
+            };
+        }
+        return fileCmd(ctx, cmd, rest.items);
+    }
+    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
+        if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
+    }
+    if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
+    // Platform flavors (docs/BUILD_FLAVORS.md).
+    if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
+    if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
+    try ctx.err.appendSlice(ctx.a, usage);
+    return 2;
+}
+
+/// emit, explain and gen, after `--target`.
+fn fileCmd(ctx: *Ctx, cmd: []const u8, args: []const [:0]const u8) !u8 {
     if (std.mem.eql(u8, cmd, "emit") and args.len == 3) {
         const r = try compileFile(ctx, args[2]) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.roc);
         return 0;
     }
     if (std.mem.eql(u8, cmd, "gen")) return genCmd(ctx, args[2..]);
-    if (std.mem.eql(u8, cmd, "lsp")) return @import("lsp.zig").main(ctx.io, ctx.env, args[2..]);
-    // Platform flavors (docs/BUILD_FLAVORS.md).
-    if (std.mem.eql(u8, cmd, "flavor")) return @import("flavor.zig").main(ctx.a, ctx.io, args[2..]);
-    if (std.mem.eql(u8, cmd, "dev")) return @import("dev.zig").main(ctx.a, ctx.io, ctx.env, args[2..]);
     // The read and write labels of each part (docs/BOINK_WRITES.md W3); `--json`
     // gives them as data (the language server's hover).
     if (std.mem.eql(u8, cmd, "explain") and (args.len == 3 or (args.len == 4 and std.mem.eql(u8, args[2], "--json")))) {
@@ -84,9 +116,6 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         const r = try compileFileWith(ctx, args[args.len - 1], if (json) .json else .text) orelse return 1;
         try Io.File.stdout().writeStreamingAll(ctx.io, r.explain);
         return 0;
-    }
-    for ([_][]const u8{ "check", "build", "test", "run" }) |sub| {
-        if (std.mem.eql(u8, cmd, sub)) return rocCmd(ctx, sub, args[2..]);
     }
     try ctx.err.appendSlice(ctx.a, usage);
     return 2;
@@ -175,6 +204,7 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
     const base = std.fs.path.basename(path);
     const module = base[0 .. base.len - ".boink".len];
     var d: diagm.Diag = .{ .gpa = ctx.a, .file = path, .src = src };
+    const sc = ctx.target orelse try schemam.forFile(ctx.a, ctx.io, path);
     if (module.len == 0 or !std.ascii.isUpper(module[0])) {
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name and must start with a capital letter\n", .{path});
         return null;
@@ -183,14 +213,14 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{path});
         return null;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;
         },
         else => return e,
     };
-    try checkUses(ctx, path, src, &d);
+    try checkUses(ctx, sc, path, src, &d);
     if (d.out.items.len > 0) try ctx.err.appendSlice(ctx.a, d.out.items);
     if (d.errors > 0) return null;
     return r;
@@ -199,9 +229,9 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
 /// Each use of a sibling component (`Tag.boink` in the template's directory) checked
 /// against its `Props` (scope.zig `checkUses`): a missing prop is an error (the build
 /// stops, roc would report it at the generated code), an unknown one a warning.
-fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
+fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
     var dd: diagm.Diag = .{ .gpa = ctx.a, .file = "", .src = src };
-    var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd };
+    var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd, .schema = sc };
     const file = ps.parseFile() catch |e| switch (e) {
         error.Reported => return,
         else => return e,
@@ -218,7 +248,7 @@ fn checkUses(ctx: *Ctx, path: []const u8, src: []const u8, d: *diagm.Diag) !void
             try comps.append(ctx.a, .{ .name = u.name, .props = props });
         }
     }
-    for (try scopem.checkUses(ctx.a, src, file.nodes, comps.items)) |x| switch (x.severity) {
+    for (try scopem.checkUses(ctx.a, sc, src, file.nodes, comps.items)) |x| switch (x.severity) {
         .warning => try d.warn(x.start, x.title, "{s}", .{x.message}),
         .err => switch (d.report(x.start, x.title, "{s}", .{x.message})) {
             error.Reported => {},
@@ -402,6 +432,11 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
             dev_keep = true;
             continue;
         }
+        // A boink target; any other `--target=` is roc's (`x64glibc`).
+        if (std.mem.startsWith(u8, x, "--target=")) if (schemam.named(x["--target=".len..])) |t| {
+            ctx.target = t;
+            continue;
+        };
         if (std.mem.eql(u8, x, "--replace-dep") and k + 2 < args.len) {
             try pass.appendSlice(ctx.a, &.{ x, args[k + 1], args[k + 2] });
             k += 2;
@@ -438,6 +473,10 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
         return spawnInherit(ctx, argv.items);
     }
 
+    // The target: `--target=`, else the platform line of the app.
+    if (ctx.target == null) if (Io.Dir.cwd().readFileAlloc(ctx.io, app, ctx.a, .limited(64 << 20))) |app_src| {
+        ctx.target = schemam.forApp(app_src);
+    } else |_| {};
     var kp: ?KeepPlan = if (dev_keep) try keepPlan(ctx, app, app_dir, pass.items) else null;
     var st = try stage(ctx, app_dir, std.fs.path.stem(app), boinks.items, if (kp) |*p| p else null) orelse return 1;
     flushErr(ctx);

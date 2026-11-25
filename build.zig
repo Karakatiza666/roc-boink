@@ -1262,6 +1262,7 @@ fn boinkTargets(debug: bool) []const u8 {
 fn addSchemas(b: *std.Build, m: *std.Build.Module) void {
     m.addAnonymousImport("core_boink", .{ .root_source_file = b.path("packages/core/boink.zon") });
     m.addAnonymousImport("html_boink", .{ .root_source_file = b.path("packages/html/boink.zon") });
+    m.addAnonymousImport("dvui_boink", .{ .root_source_file = b.path("packages/dvui/boink.zon") });
 }
 
 /// A web flavor of the platform: main.roc text `src` with the edits of `axes`

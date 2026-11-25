@@ -61,6 +61,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     const root = if (items) itemRoot(src, nodes) else null;
     for (nodes, 0..) |n, k| switch (n) {
         .element => |el| {
+            try checkVocab(sc, a, src, &el, diag);
             for (el.attrs) |at| {
                 try checkMod(sc, a, src, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
@@ -85,6 +86,69 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
         .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// A closed vocabulary (DVUI, docs/BOINK_SCHEMA.md 17): the element, each plain attribute
+/// (a pass prefix's arg too: `hover:bg`) and each `on<event>` must be in the schema. Not on a
+/// component or a `<boink:*>` node, whose names are their own.
+fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, diag: *Diag) E!void {
+    if (!sc.closed) return;
+    const tag = el.tag.text(src);
+    if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
+    const e = sc.element(tag) orelse {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (sc.elements) |x| try names.append(a, x.name);
+        return diag.report(el.tag.start, "UNKNOWN ELEMENT", "`<{s}>`: the {s} target has no element `{s}`.{s}", .{ tag, sc.name, tag, try didYouMean(a, names.items, tag, "<", ">") });
+    };
+    for (el.attrs) |at| {
+        const name = switch (at.form) {
+            .on => {
+                const ev = at.arg.text(src);
+                if (ev.len == 0 or sc.isEvent(ev)) continue;
+                return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target sends no event `{s}`. The events are {s}.", .{ at.name.text(src), sc.name, ev, try schemam.listText(a, sc.events, "on", "") });
+            },
+            .plain => at.name.text(src),
+            .directive => if (sc.isPass(at.prefix)) at.arg.text(src) else continue,
+        };
+        if (sc.isAttr(tag, name)) continue;
+        var names: std.ArrayList([]const u8) = .empty;
+        try names.appendSlice(a, sc.attributes);
+        try names.appendSlice(a, e.attrs);
+        return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target.{s}", .{ at.name.text(src), tag, sc.name, try didYouMean(a, names.items, name, "", "") });
+    }
+}
+
+/// ` Did you mean `x`?`: the name of `names` nearest to `word` (at most 2 edits, and fewer
+/// than half its letters), else "".
+fn didYouMean(a: Allocator, names: []const []const u8, word: []const u8, pre: []const u8, post: []const u8) ![]const u8 {
+    var best: ?[]const u8 = null;
+    var best_d: usize = @min(3, (word.len + 1) / 2);
+    for (names) |n| {
+        const d = editDistance(n, word);
+        if (d < best_d) {
+            best = n;
+            best_d = d;
+        }
+    }
+    const n = best orelse return "";
+    return std.fmt.allocPrint(a, " Did you mean `{s}{s}{s}`?", .{ pre, n, post });
+}
+
+/// The number of one-letter edits from `x` to `y` (names up to 64 letters; longer: their length).
+fn editDistance(x: []const u8, y: []const u8) usize {
+    if (x.len > 64 or y.len > 64) return @max(x.len, y.len);
+    var row: [65]usize = undefined;
+    for (0..y.len + 1) |j| row[j] = j;
+    for (x, 1..) |cx, i| {
+        var diag_v = row[0];
+        row[0] = i;
+        for (y, 1..) |cy, j| {
+            const up = row[j];
+            row[j] = @min(@min(row[j] + 1, row[j - 1] + 1), diag_v + @intFromBool(cx != cy));
+            diag_v = up;
+        }
+    }
+    return row[y.len];
 }
 
 /// The index of the root element of an item body: its one element, with only white space
@@ -390,7 +454,7 @@ pub const Options = struct {
     /// `boink explain` (W3): also give the read and write labels of each part.
     explain: enum { none, text, json } = .none,
     /// The frontend schema: elements, attributes, directives, subscriptions.
-    schema: *const Schema = schemam.current,
+    schema: *const Schema = &schemam.html,
 };
 
 /// `explain`: with `Options.explain`, the report of `boink explain`.
@@ -2794,7 +2858,7 @@ pub const Gen = struct {
         if (isFlat(n)) return g.flat(o, n);
         switch (n) {
             .el => |el| {
-                try o.f(g.a, "View.el(\n\t\"{s}\",\n\t[", .{el.tag});
+                try o.f(g.a, "{s}(\n\t\"{s}\",\n\t[", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "],\n\t[\n");
                 for (el.kids) |kid| {
@@ -2876,7 +2940,7 @@ pub const Gen = struct {
     fn flat(g: *Gen, o: *Buf, n: VNode) E!void {
         switch (n) {
             .el => |el| {
-                try o.f(g.a, "View.el(\"{s}\", [", .{el.tag});
+                try o.f(g.a, "{s}(\"{s}\", [", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "], [");
                 for (el.kids, 0..) |kid, i| {
@@ -3337,11 +3401,11 @@ pub const Gen = struct {
         return g.setsLit(&.{g.texts.items[idx].deps});
     }
 
-    fn isRowNode(n: VNode) bool {
+    fn isRowNode(n: VNode, row: []const u8) bool {
         return switch (n) {
-            .el => |el| std.mem.eql(u8, el.tag, "tr"),
-            .each => |e| isRowNode(e.kid.*),
-            .show => |x| isRowNode(x.kid.*),
+            .el => |el| std.mem.eql(u8, el.tag, row),
+            .each => |e| isRowNode(e.kid.*, row),
+            .show => |x| isRowNode(x.kid.*, row),
             else => false,
         };
     }
@@ -3354,19 +3418,22 @@ pub const Gen = struct {
         };
     }
 
-    /// The children of a `table` as `View.el` makes them: runs of rows go in a `tbody`.
-    fn tableKids(g: *Gen, kids: []VNode) ![]VNode {
+    /// The children of `el` as the schema's builder makes them: with a `rows` rule (HTML's
+    /// `View.el`), the runs of rows of a `table` go in a `tbody`.
+    fn builtKids(g: *Gen, el: anytype) ![]VNode {
+        const rows = g.opts.schema.builder.rows orelse return el.kids;
+        if (!std.mem.eql(u8, el.tag, rows.parent)) return el.kids;
         var out: std.ArrayList(VNode) = .empty;
         var run: std.ArrayList(VNode) = .empty;
-        for (kids) |k| {
-            if (isRowNode(k) or (run.items.len > 0 and isBlankNode(k))) {
+        for (el.kids) |k| {
+            if (isRowNode(k, rows.row) or (run.items.len > 0 and isBlankNode(k))) {
                 try run.append(g.a, k);
             } else {
-                if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = "tbody", .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
+                if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = rows.group, .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
                 try out.append(g.a, k);
             }
         }
-        if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = "tbody", .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
+        if (run.items.len > 0) try out.append(g.a, .{ .el = .{ .tag = rows.group, .attrs = &.{}, .kids = try run.toOwnedSlice(g.a) } });
         return out.toOwnedSlice(g.a);
     }
 
@@ -3376,7 +3443,7 @@ pub const Gen = struct {
         const e = "\"\"";
         switch (n) {
             .el => |el| {
-                const kids = if (std.mem.eql(u8, el.tag, "table")) try g.tableKids(el.kids) else el.kids;
+                const kids = try g.builtKids(el);
                 try out.append(g.a, try g.spec(1, kids.len, try g.print("\"{s}\"", .{el.tag}), e, 0, 0));
                 for (el.attrs) |at| try out.append(g.a, switch (at) {
                     .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
@@ -3925,7 +3992,7 @@ test "directives from the schema (D2): an unknown prefix is an error at its plac
         try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
         // Every directive of the schema is in the list (by name: the list can grow).
-        if (std.mem.indexOf(u8, c.text, "The directives are") != null) for (schemam.current.directives) |x| {
+        if (std.mem.indexOf(u8, c.text, "The directives are") != null) for (schemam.html.directives) |x| {
             try std.testing.expect(std.mem.indexOf(u8, m.body, try std.fmt.allocPrint(a, "`{s}:`", .{x.prefix})) != null);
         };
     }
@@ -4153,4 +4220,85 @@ test "subscriptions (A9): the schema's `value` gives the handler's `event`; anot
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
     try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M" }, &d3));
     try std.testing.expectEqualStrings("SUBSCRIPTION", d3.items.items[0].title);
+}
+
+test "targets (T6): the dvui schema gives View.node, kind 12 live values and its binds; html keeps View.el and tbody" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : Str, p : Str, f : F64, on : Bool }\n</script>\n";
+    const src = head ++ "<window><column><text_input value={n} oninput={n = event} /><select selected={p} onchange={p = event}><option key=\"a\">A</option></select><label>{p}</label><slider bind:value={f} /><checkbox bind:checked={on} disabled={on}>x</checkbox><table><tr><th>h</th></tr></table></column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    for ([_][]const u8{
+        "View.node(\"text_input\", [Hole(12, \"value\", boink_t(0)), boink_on(\"input\", 0, 0)], [])",
+        // `selected` is a live value: `boink_str`, so `{p}` is the same hole (T2: 2 holes, not 3).
+        "Hole(12, \"selected\", boink_t(1))",
+        "TextOf(boink_t(1))",
+        "Hole(12, \"value\", boink_t(2)), boink_on(\"change\"",
+        "{ ..m, f: F64.from_str(event) ?? 0 }",
+        "Hole(13, \"checked\"",
+        "Hole(13, \"disabled\"",
+        "{ ..m, on: event == \"true\" }",
+        // No `tbody`: `View.node` has no HTML rule, and the op spec agrees.
+        "View.node(\"table\", [], [View.node(\"tr\", [], [View.node(\"th\", [], [View.text(\"h\")])])])",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    for ([_][]const u8{ "View.el", "tbody", "boink_flag(p)" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
+    // HTML: `View.el`, and the op spec puts the rows in a `tbody` as `View.el` does.
+    const hs = head ++ "<main><table><tr><td>h</td></tr></table><select value={p}></select></main>";
+    var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
+    const oh = try compile(a, hs, .{ .file = "M.boink", .module = "M" }, &dh);
+    for ([_][]const u8{ "View.el(\"table\"", "\"tbody\"", "Hole(12, \"value\"" }) |n|
+        if (std.mem.indexOf(u8, oh.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, oh.roc });
+            return error.TestUnexpectedResult;
+        };
+    try std.testing.expect(std.mem.indexOf(u8, oh.roc, "View.node") == null);
+}
+
+test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str }\n</script>\n";
+    const cases = [_]struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8, html: bool = true }{
+        .{ .body = "<window><colum pad=\"1\"></colum></window>", .title = "UNKNOWN ELEMENT", .text = "`<colum>`: the dvui target has no element `colum`. Did you mean `<column>`?", .at = "colum pad" },
+        .{ .body = "<window><div></div></window>", .title = "UNKNOWN ELEMENT", .text = "`<div>`: the dvui target has no element `div`.", .at = "div>" },
+        .{ .body = "<window><label font_siz=\"24\">{n}</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?", .at = "font_siz" },
+        .{ .body = "<window><label value={s}>x</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`value` is not an attribute of `<label>` in the dvui target.", .at = "value" },
+        .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
+        .{ .body = "<window><button onkeyup={n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onkeyup" },
+        .{ .body = "<window><label style:color={s}>x</label></window>", .title = "UNKNOWN DIRECTIVE", .text = "`style:color`: there is no directive `style:`.", .at = "style:", .html = false },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings(c.title, m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+        // HTML is open: the same names pass (no `<window>` rule in HTML). `hover:` and
+        // `style:` are a DVUI pass prefix and an HTML directive.
+        if (c.html) {
+            var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+            _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dh);
+        }
+    }
+    // Known names pass: state props, a component, a subscription, the core directives.
+    const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0} in:fade>x</button><boink:window event=\"files\" on={s = event} /><boink:every ms=\"10\" on={n = n + 1} /></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    // A window event that the host does not send.
+    const bad = head ++ "<window><boink:window event=\"resize\" on={s = event} /></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
+    try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+    try std.testing.expectEqualStrings("SUBSCRIPTION", d2.items.items[0].title);
 }

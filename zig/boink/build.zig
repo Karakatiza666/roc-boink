@@ -9,6 +9,7 @@ pub fn build(b: *std.Build) void {
     // The frontend schemas (src/schema.zig), as addSchemas in the root build.zig does.
     mod.addAnonymousImport("core_boink", .{ .root_source_file = b.path("../../packages/core/boink.zon") });
     mod.addAnonymousImport("html_boink", .{ .root_source_file = b.path("../../packages/html/boink.zon") });
+    mod.addAnonymousImport("dvui_boink", .{ .root_source_file = b.path("../../packages/dvui/boink.zon") });
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
     const unit = b.addTest(.{ .root_module = mod });

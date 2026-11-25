@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -662,3 +662,126 @@ Each ran `zig build boink-test` (the last one `boink-lsp-test`) in a 16 GB scope
 | gen: `joinHole` without the plain attribute | gen: bind and hole entries (16) |
 | gen: a pattern does not mark `boink_flag` as used | golden `check_map` (the report differs) |
 | lsp: no one-item-per-name rule for `bind:` | lsp: the lists come from the schema (D2) |
+
+## 17. Targets and the DVUI schema (T6, 2026-11-26)
+
+Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI schema `packages/dvui/boink.zon`, from the "T6 schema needs" table of `experiments/boink-targets/dvui-counter/RESULTS.md` section 4. Typed encoders (A+) and allowed words are T7. Target selection in the language server is T9; the server can call the same functions (17.1).
+
+### 17.1 Target selection
+
+| Step | Rule | Code |
+|---|---|---|
+| 1 | `--target=<name>` (gen, emit, explain, check, build, test, run) gives the schema of that name. For check, build, test and run, a value that is not a boink target is roc's and goes to roc (`--target=x64glibc`). For gen, emit and explain, an unknown name is an error that lists the targets | `zig/boink/src/main.zig` `run`, `rocCmd`; `schema.zig` `named` |
+| 2 | Else, the platform string of the app header (`pf: platform "<it>"`). For check, build, test and run, the app is the `.roc` file of the command. For gen, emit and explain, it is `app.roc` in the directory of the template, else in the nearest parent directory that has one, up to a directory with `.git` | `schema.zig` `platformOf`, `forApp`, `forFile` |
+| 3 | A path: the target whose `platforms` has the directory of the platform file (`../../platforms/dvui/main.roc` is in `platforms/dvui`; a flavor such as `platforms/web/ops.roc` too). A URL: the target whose `releases` has a part of the URL path or the bundle's name before its first `.` | `schema.zig` `forPlatform` |
+| 4 | No match (no app, a test platform, a bundle named by its hash): the first target, HTML | `schema.zig` `targets` |
+
+| Platform string | Target |
+|---|---|
+| `../../../platforms/dvui/main.roc` | dvui |
+| `../platforms/web/release.roc`, `../../platforms/desktop/main.roc` | html |
+| `./pf/main.roc`, `https://.../<hash>.tar.zst`, no `app.roc` | html (no match) |
+| `https://.../boink-signals.tar.zst` | html (release name) |
+
+The schema API for the language server (T9): `schema.forFile(a, io, path)` for a template file, `schema.forApp(src)` for an app text, `schema.named(name)` for an override, `schema.targets` for the list.
+
+### 17.2 Schema format additions
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | text | - | also the target name of `--target=` |
+| `platforms` | text list | empty | platform directories (`platforms/dvui`); was free text (`"web"`) |
+| `releases` | text list | empty | release names of those platforms (`boink-signals`) |
+| `builder` | `.{ .call, .rows }` | `.{ .call = "View.node" }` | the Roc call that makes an element; `rows = .{ .parent, .row, .group }`: the `row` runs of a `parent` go in a `group` element, as the call does it (HTML: `View.el`, `table`, `tr`, `tbody`) |
+| `closed` | bool | false | a closed vocabulary: an element, an attribute or an `on<event>` not in the schema is a boink error |
+| `elements` | `.{ .name, .attrs, .doc }` list | empty | the elements; `attrs`: the attributes of that element besides `attributes` |
+| `attributes` | text list | empty | the attributes of every element |
+
+`include` merges `elements` and `attributes` (the included first). `builder`, `closed`, `platforms` and `releases` are the schema's own. Compile errors (`resolve`): two elements with one name; a tag name with a character that is not a tag character; a `rows` rule with an empty name; in a closed schema, no `elements`, or a live value, flag, `bind:` entry or void or raw element that is not in its vocabulary, or a `bind:` event that is not in `events`.
+
+The HTML schema gets `platforms = .{ "platforms/web", "platforms/desktop" }`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
+
+### 17.3 Code changes
+
+| Item | Before | After |
+|---|---|---|
+| Tag characters | letters, digits, `-`, `:` | also `_`, for every schema (`schema.isTagChar`; parse.zig `element`, lsp_analyze.zig `scanTag`, `innermostOpen`). No HTML tag has `_` |
+| Element call | `View.el` fixed in gen | `builder.call` |
+| Row rule | `table` and `tr` in gen (`tableKids`) | `builder.rows` (`builtKids`); none for DVUI |
+| Closed vocabulary | none | `checkVocab` in the pre-pass of gen (`checkMods`); not on a component or a `<boink:*>` node |
+| Schema of a compile | `schema.current` (HTML) | `Options.schema` from the target; `scope.checkUses` and the parser take it too; `schema.current` is gone |
+| Language server | HTML | unchanged default (HTML); `diagnoseUses`, the explain hover and `checkUses` use `Request.schema` |
+
+Messages of a closed vocabulary (golden `tests/boink/err_target_prop`, gen unit test "targets (T6): a closed vocabulary"):
+
+| Case | Title | Message |
+|---|---|---|
+| `<colum>` | `UNKNOWN ELEMENT` | `` `<colum>`: the dvui target has no element `colum`. Did you mean `<column>`? `` |
+| `font_siz="24"` on `label` | `UNKNOWN ATTRIBUTE` | `` `font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`? `` |
+| `hover:bgg` | `UNKNOWN ATTRIBUTE` | the arg of a pass prefix must be an attribute: `` Did you mean `bg`? `` |
+| `onkeyup` | `UNKNOWN EVENT` | `` `onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`, ... `` |
+| `style:color` | `UNKNOWN DIRECTIVE` | as before (DVUI has no `style:` entry) |
+
+The hint names the nearest known name, at most 2 edits away and fewer than half the letters of the word.
+
+### 17.4 The DVUI schema
+
+| Need (RESULTS.md 4) | Data in `packages/dvui/boink.zon` |
+|---|---|
+| 1, 2: `selected`, `value` are live values (kind 12, `boink_str`) | `live_value`: `value` on `text_input`, `text_area`, `slider`, `split`, `color_picker`, `range`; `selected` on `select`, `radio_group`, `tabs`. `flag_attrs`: `checked`, `disabled` only |
+| 3: `_` in tags | code (17.3) |
+| 4a: unknown element or attribute | `closed = true`; 49 `elements` (the tags of `platforms/dvui/host/tree.zig`); 75 `attributes` (the prop table of `props.zig`, `disabled`, the packed `style` hole); per element: `value`, `selected` or `checked` |
+| 5, 6: the bind table | one entry per element: `bind:value` on `text_input`, `text_area` (`input`); on `slider` (`change`, `decode = "F64.from_str({ev}) ?? 0"`); `bind:checked` on `checkbox`, `toggle` (13, `change`, `{ev} == "true"`); `bind:selected` on `select`, `radio_group`, `tabs` (12, `change`) |
+| 7: `View.node`, no `tbody` | `builder = .{ .call = "View.node" }` |
+| 8: no HTML void, raw or `style:` entries | left out. `class:` joins with `class` as in HTML (the host's stylesheet hooks) |
+| 9: events | `click`, `input`, `change`, `submit`, `focus`, `hover`, `close`, `dismiss`, `open`, `pointer`, `files`, `suggest`, `reorder` (`keydown` is a `key` subscription in DVUI, not an element event) |
+| 10: subscriptions | `window` with `check = .words`: `files`, `scheme`, `focus`, `appearance`, `quit`; `port`, `every`, `task` from core |
+| 11: target selection | code (17.1); build.zig `addSchemas` adds the module `dvui_boink` |
+| pass prefixes | `hover`, `pressed`, `focused`, `disabled`: the state props (`hover:bg="@accent"`) |
+
+T2 against T6 (`tests/boink/target_dvui/Form.roc` against `experiments/boink-targets/dvui-counter/t2/Form.roc`):
+
+| Difference | Why |
+|---|---|
+| 2 holes, not 3: `selected={pick}` and `{pick}` are hole 1 | kind 12 has the code `boink_str(pick)`, the same as the text hole, and `addArm` merges equal code (RESULTS.md 3.3) |
+| no `boink_flag` helper | no flag hole |
+| `View.node`, not `View.el` | the DVUI builder |
+| columns after `text_input` in the comments shift by 1 | the hand module came from `textinput` |
+
+### 17.5 Gates
+
+| Gate | Result |
+|---|---|
+| `tests/boink/target_dvui` (`run.sh`): the app's platform line gives `Form.roc` and `Form.roc.map`; no app gives HTML; `--target=dvui` with no app gives the same files; `--target=html` overrides the app; explain; `roc check` | pass; with the boink of `5993961` it fails [measured] |
+| `tests/boink/err_target_prop` (`run.sh`): `Prop.boink` and `Element.boink` fail with exactly `prop.txt` and `element.txt`; with `--target=html` both compile | pass; with the boink of `5993961` it fails |
+| `zig build dvui-test -Dapp=tests/boink/target_dvui/app.roc -Dscript=tests/boink/target_dvui/form.txt` | `PASS`, 3 events, law after each |
+| DVUI counter probe (`experiments/boink-targets/dvui-counter/RESULTS.md` 6): `boink build`, `boink gen`, `zig build dvui-test` with `counter.txt` | `PASS`, 7 events, the same dumps as before |
+| HTML output: emit, explain, explain `--json`, gen (`.roc`, `.roc.map`) of every `.boink` in `tests/` and `examples/`, boink of `5993961` against T6 (`.tmp/t6/snap.sh`) | byte-identical, except the two new DVUI cases. So the release wasm of the HTML apps does not change. No HTML golden changes |
+| Unit tests | new: parse "tag names: `_` in a tag"; schema "target selection from the platform line (D6)", "dvui is closed; ..."; gen "targets (T6): ..." (2); lsp context with `_` tags |
+| Suites (each in a 16 GB, 600 s scope) | `zig build test`, `boink-test`, `boink-lsp-test` (`tests/lsp/client.py`: no list changes), `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2`, `l3-sets` (21 passed), `dvui-check`, `dvui-test` (`examples/dvui/search.roc`): pass |
+
+### 17.6 Mutants
+
+Each mutant ran the boink unit tests, the lsp unit tests and the two T6 cases, in a 16 GB scope with time limits (`.tmp/t6/mutant-one.sh`).
+
+| Mutant | Killed by |
+|---|---|
+| schema: a platform path matches no target (`forPlatform`) | boink unit, lsp unit, `target_dvui`, `err_target_prop` |
+| main: `--target=` ignored for gen, emit, explain | `target_dvui`, `err_target_prop` |
+| parse: `_` is not a tag character | boink unit, lsp unit, `target_dvui` |
+| gen: the closed check off (`checkVocab`) | boink unit, lsp unit, `err_target_prop` |
+| dvui: no live value `selected` on `select` (kind 12 entry) | boink unit, lsp unit, `target_dvui` |
+| dvui: `bind:value` on `slider` without its F64 `decode` | boink unit, lsp unit |
+| dvui: builder `View.el` | boink unit, lsp unit, `target_dvui` |
+| lsp: `_` is not a tag character in `scanTag` | lsp unit |
+| html: no `rows` rule (`tbody`) | boink unit, lsp unit |
+
+### 17.7 Open points
+
+| # | Point | For |
+|---|---|---|
+| 1 | The core directives (`in:`, `out:`, `transition:`, `animate:`) are in every schema through `include`. On DVUI they give `data-boink-*` static attributes, and the DVUI host reports each as a check line (`unknown prop`). A schema cannot leave out an included entry yet | T8 or T18 |
+| 2 | `boink gen`, `emit` and `explain` find only an app file named `app.roc`; for another name, use `--target` | - |
+| 3 | A bundle URL is named by its content hash (`scripts/release.sh`), so `releases` matches only a URL with the name in its path. DVUI has no release | a release of DVUI |
+| 4 | The language server uses the HTML schema; `schema.forFile` is ready for it | T9 |
+| 5 | The props of a closed schema are per element only for the live state (`value`, `selected`, `checked`); the other props are on every element, as in the host's prop table. `Dvui.roc` limits them per widget with capabilities | T7 if wanted |

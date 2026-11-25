@@ -1,0 +1,19 @@
+<script lang="roc">
+# T6 (docs/TEMPLATE_TARGETS.md 5): the T2 form of experiments/boink-targets/dvui-counter,
+# made by boink for the DVUI target (the platform line of app.roc). `value` on `text_input`
+# and `selected` are live values (kind 12, `boink_str`), so `selected={pick}` and `{pick}`
+# are one hole: 2 holes, where the hand-edited T2 module has 3.
+Model : { name : Str, pick : Str }
+</script>
+
+<window title="Form">
+	<column pad="16" gap="8">
+		<text_input id="name" value={name} oninput={name = event} />
+		<label>{name}</label>
+		<select id="fruit" selected={pick} onchange={pick = event}>
+			<option key="apple">Apple</option>
+			<option key="kiwi">Kiwi</option>
+		</select>
+		<label>{pick}</label>
+	</column>
+</window>

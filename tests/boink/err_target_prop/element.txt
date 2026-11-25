@@ -1,0 +1,7 @@
+── ● UNKNOWN ELEMENT ── Element.boink:7:3
+
+7 | 	<colum pad="16">
+    	 ^
+
+`<colum>`: the dvui target has no element `colum`. Did you mean `<column>`?
+

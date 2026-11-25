@@ -1,0 +1,10 @@
+<script lang="roc">
+# T6: an unknown element of the DVUI target is a boink error at its line.
+Model : { count : I64 }
+</script>
+
+<window title="Typo">
+	<colum pad="16">
+		<label font_size="24">{count}</label>
+	</colum>
+</window>

@@ -834,8 +834,8 @@ boink_bin() {
 	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
 	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
 	mkdir -p "$OUT/boink/bin" || return 1
-	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
-		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
+	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink --dep dvui_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
+		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
 		--cache-dir "$OUT/boink/cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
 	echo "$OUT/boink/bin/boink"
 }

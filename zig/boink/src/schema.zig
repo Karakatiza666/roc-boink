@@ -122,10 +122,40 @@ pub const Sub = struct {
     doc: []const u8 = "",
 };
 
-pub const Schema = struct {
+/// An element of a closed vocabulary (docs/BOINK_SCHEMA.md 17).
+pub const Element = struct {
     name: []const u8,
+    /// Its attributes besides the schema's `attributes` (which every element has).
+    attrs: []const []const u8 = &.{},
+    doc: []const u8 = "",
+};
+
+/// `row` children of a `parent` element go in a `group` element, as the builder does it
+/// (HTML: `View.el` puts the `tr` runs of a `table` in a `tbody`); the op spec does the same.
+pub const Rows = struct { parent: []const u8, row: []const u8, group: []const u8 };
+
+/// The Roc call that makes an element node (`View.el` or `View.node`), and its row rule.
+pub const Builder = struct {
+    call: []const u8 = "View.node",
+    rows: ?Rows = null,
+};
+
+pub const Schema = struct {
+    /// The target name (`--target=<name>`).
+    name: []const u8,
+    /// The platform directories of the target (`platforms/dvui`): an app whose platform
+    /// path is a file in one of them gets this schema (docs/BOINK_SCHEMA.md 17.1).
     platforms: []const []const u8 = &.{},
+    /// The release names of those platforms (`boink-signals`), for a platform URL.
+    releases: []const []const u8 = &.{},
     include: []const []const u8 = &.{},
+    builder: Builder = .{},
+    /// A closed vocabulary: an element, an attribute or an `on<event>` that the schema does
+    /// not list is a boink error. Open (HTML): any name passes, as in HTML.
+    closed: bool = false,
+    elements: []const Element = &.{},
+    /// The attributes of every element (closed vocabulary).
+    attributes: []const []const u8 = &.{},
     void_elements: []const []const u8 = &.{},
     /// Elements whose text keeps its white space (`pre`).
     raw_text: []const []const u8 = &.{},
@@ -160,6 +190,20 @@ pub const Schema = struct {
     pub fn isLive(s: *const Schema, tag: []const u8, attr: []const u8) bool {
         for (s.live_value) |l| if (eql(l.tag, tag) and eql(l.attr, attr)) return true;
         return false;
+    }
+    pub fn element(s: *const Schema, tag: []const u8) ?*const Element {
+        for (s.elements) |*e| if (eql(e.name, tag)) return e;
+        return null;
+    }
+    /// `name` is an attribute of `tag`: one of the schema's or of the element's. Open: any name.
+    pub fn isAttr(s: *const Schema, tag: []const u8, name: []const u8) bool {
+        if (!s.closed or has(s.attributes, name)) return true;
+        const e = s.element(tag) orelse return false;
+        return has(e.attrs, name);
+    }
+    /// `on<event>` is known. Open: any event.
+    pub fn isEvent(s: *const Schema, event: []const u8) bool {
+        return !s.closed or has(s.events, event);
     }
     pub fn isPass(s: *const Schema, prefix: []const u8) bool {
         return has(s.pass_prefixes, prefix);
@@ -207,20 +251,21 @@ fn has(list: []const []const u8, name: []const u8) bool {
 
 const core_file: Schema = @import("core_boink");
 const html_file: Schema = @import("html_boink");
+const dvui_file: Schema = @import("dvui_boink");
 
 /// The schemas that an `include` can name.
 const files = [_]struct { name: []const u8, s: Schema }{
     .{ .name = "core", .s = core_file },
     .{ .name = "html", .s = html_file },
+    .{ .name = "dvui", .s = dvui_file },
 };
 
 /// The core schema, alone (every frontend includes it).
 pub const core: Schema = resolve(core_file);
-/// The HTML schema with core.
+/// The HTML schema with core: the web and the Blitz desktop.
 pub const html: Schema = resolve(html_file);
-
-/// The schema of the target. T6 adds target selection; today there is one frontend.
-pub const current: *const Schema = &html;
+/// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
+pub const dvui: Schema = resolve(dvui_file);
 
 /// `s` with its includes: the lists of the included schemas first, then its own; the
 /// subscriptions sorted by `order`. Duplicate names are a compile error.
@@ -232,6 +277,8 @@ pub fn resolve(comptime s: Schema) Schema {
         const f = for (files) |x| {
             if (eql(x.name, inc)) break resolve(x.s);
         } else @compileError("boink schema `" ++ s.name ++ "`: no schema `" ++ inc ++ "` to include");
+        r.elements = f.elements ++ r.elements;
+        r.attributes = f.attributes ++ r.attributes;
         r.void_elements = f.void_elements ++ r.void_elements;
         r.raw_text = f.raw_text ++ r.raw_text;
         r.raw_content = f.raw_content ++ r.raw_content;
@@ -279,7 +326,108 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ b.tag ++ "`");
         if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
     }
+    if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
+    for (r.elements, 0..) |e, i| {
+        for (r.elements[0..i]) |x| if (eql(e.name, x.name)) @compileError("boink schema `" ++ s.name ++ "`: two elements `" ++ e.name ++ "`");
+        for (e.name) |c| if (!isTagChar(c) or c == ':') @compileError("boink schema `" ++ s.name ++ "`: `" ++ e.name ++ "` is not a tag name");
+    }
+    // A closed vocabulary names each element and attribute that its other lists use.
+    if (r.closed) {
+        if (r.elements.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a closed schema needs `elements`");
+        for (r.live_value) |l| if (!r.isAttr(l.tag, l.attr)) @compileError("boink schema `" ++ s.name ++ "`: the live value `" ++ l.attr ++ "` of `" ++ l.tag ++ "` is not an attribute of it");
+        for (r.flag_attrs) |f| {
+            if (has(r.attributes, f)) continue;
+            for (r.elements) |e| {
+                if (has(e.attrs, f)) break;
+            } else @compileError("boink schema `" ++ s.name ++ "`: the flag `" ++ f ++ "` is not an attribute");
+        }
+        for (r.bind) |b| {
+            if (b.tag.len > 0 and !r.isAttr(b.tag, b.name)) @compileError("boink schema `" ++ s.name ++ "`: `bind:" ++ b.name ++ "` of `" ++ b.tag ++ "` is not an attribute of it");
+            if (!has(r.events, b.event)) @compileError("boink schema `" ++ s.name ++ "`: the event `" ++ b.event ++ "` of `bind:" ++ b.name ++ "` is not in `events`");
+        }
+        for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
+    }
     return r;
+}
+
+/// A character of a tag name: `text_input`, `my-el`, `boink:port` (every schema; no HTML
+/// tag has `_`, DVUI's have).
+pub fn isTagChar(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or c == '-' or c == ':' or c == '_';
+}
+
+// ---- target selection (decision D6 of docs/TEMPLATE_TARGETS.md; docs/BOINK_SCHEMA.md 17.1) ----
+
+/// The targets. An app whose platform no target claims gets the first, HTML.
+pub const targets = [_]*const Schema{ &html, &dvui };
+
+/// The target named `name` (`--target=dvui`).
+pub fn named(name: []const u8) ?*const Schema {
+    for (targets) |t| if (eql(t.name, name)) return t;
+    return null;
+}
+
+/// The names of the targets, for a message: `` `html` and `dvui` ``.
+pub fn targetNames(a: std.mem.Allocator) ![]const u8 {
+    var names: [targets.len][]const u8 = undefined;
+    for (targets, &names) |t, *n| n.* = t.name;
+    return listText(a, &names, "", "");
+}
+
+/// The text of the platform string of an app header (`pf: platform "<it>"`).
+pub fn platformOf(app_src: []const u8) ?[]const u8 {
+    const key = "platform \"";
+    const at = std.mem.indexOf(u8, app_src, key) orelse return null;
+    const start = at + key.len;
+    const end = std.mem.indexOfScalarPos(u8, app_src, start, '"') orelse return null;
+    return app_src[start..end];
+}
+
+/// The target of a platform string. A path: the target that lists its directory
+/// (`../../platforms/dvui/main.roc` is in `platforms/dvui`). A URL: the target that lists a
+/// release name that is a part of the URL path or the bundle's name before its first `.`
+/// (a bundle named by its hash has no name: use `--target`). No match: HTML.
+pub fn forPlatform(platform: []const u8) *const Schema {
+    const url = std.mem.indexOf(u8, platform, "://") != null;
+    for (targets) |t| {
+        if (url) {
+            for (t.releases) |name| if (inUrl(platform, name)) return t;
+        } else {
+            const dir = std.fs.path.dirnamePosix(platform) orelse continue;
+            for (t.platforms) |p| if (eql(dir, p) or (std.mem.endsWith(u8, dir, p) and dir[dir.len - p.len - 1] == '/')) return t;
+        }
+    }
+    return targets[0];
+}
+
+fn inUrl(url: []const u8, name: []const u8) bool {
+    var it = std.mem.splitScalar(u8, url[std.mem.indexOf(u8, url, "://").? + 3 ..], '/');
+    var last: []const u8 = "";
+    while (it.next()) |seg| {
+        if (eql(seg, name)) return true;
+        last = seg;
+    }
+    return eql(last[0 .. std.mem.indexOfScalar(u8, last, '.') orelse last.len], name);
+}
+
+/// The target of an app (the text of its `.roc` file).
+pub fn forApp(app_src: []const u8) *const Schema {
+    return forPlatform(platformOf(app_src) orelse "");
+}
+
+/// The target of a template file: from `app.roc` in its directory, else in the nearest
+/// parent directory that has one, up to a directory with `.git`. No app: HTML.
+pub fn forFile(a: std.mem.Allocator, io: std.Io, boink_path: []const u8) !*const Schema {
+    const cwd = std.Io.Dir.cwd();
+    const here = try std.process.currentPathAlloc(io, a);
+    var dir: []const u8 = try std.fs.path.resolveAlloc(a, &.{ here, std.fs.path.dirname(boink_path) orelse "." });
+    while (true) {
+        const app = try std.fs.path.join(a, &.{ dir, "app.roc" });
+        if (cwd.readFileAlloc(io, app, a, .limited(1 << 20))) |src| return forApp(src) else |_| {}
+        if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, ".git" }), .{})) |_| break else |_| {}
+        dir = std.fs.path.dirname(dir) orelse break;
+    }
+    return targets[0];
 }
 
 /// `a`, `b` and `c`: the names of a list for a message, each in backticks with `pre` and `post`.
@@ -408,4 +556,67 @@ test "schema: listText" {
     defer arena.deinit();
     try std.testing.expectEqualStrings("`a:`, `b:` and `c:`", try listText(arena.allocator(), &.{ "a", "b", "c" }, "", ":"));
     try std.testing.expectEqualStrings("`<x>`", try listText(arena.allocator(), &.{"x"}, "<", ">"));
+}
+
+test "schema: target selection from the platform line (D6)" {
+    const app = "app [Model, init!, view] {\n\tpf: platform \"../../../platforms/dvui/main.roc\",\n\tcore: \"../../../packages/core/main.roc\",\n}\n";
+    try std.testing.expectEqualStrings("../../../platforms/dvui/main.roc", platformOf(app).?);
+    try std.testing.expectEqualStrings("dvui", forApp(app).name);
+    // A path: the directory of the platform file.
+    try std.testing.expectEqualStrings("dvui", forPlatform("platforms/dvui/main.roc").name);
+    try std.testing.expectEqualStrings("dvui", forPlatform("/abs/x/platforms/dvui/ops.roc").name);
+    try std.testing.expectEqualStrings("html", forPlatform("../platforms/web/release.roc").name);
+    try std.testing.expectEqualStrings("html", forPlatform("../../platforms/desktop/main.roc").name);
+    // No match: HTML (a test platform, a file in another directory, no header).
+    try std.testing.expectEqualStrings("html", forPlatform("./pf/main.roc").name);
+    try std.testing.expectEqualStrings("html", forPlatform("../xplatforms/dvui/main.roc").name);
+    try std.testing.expectEqualStrings("html", forPlatform("platforms/dvui").name);
+    try std.testing.expectEqualStrings("html", forApp("module []\n").name);
+    // A URL: a release name as a part of its path or as the bundle's name.
+    try std.testing.expectEqualStrings("html", forPlatform("https://h/r/download/0.1/boink-signals.tar.zst").name);
+    try std.testing.expect(inUrl("https://h/boink-signals/0.1/x.tar.zst", "boink-signals"));
+    try std.testing.expect(!inUrl("https://h/r/download/0.1/EBNZjRm.tar.zst", "boink-signals"));
+    // `--target=<name>`.
+    try std.testing.expect(named("dvui") == &dvui and named("html") == &html);
+    try std.testing.expect(named("core") == null and named("x64glibc") == null);
+    try std.testing.expect(targets[0] == &html);
+}
+
+test "schema: dvui is closed; its live values, flags, binds and builder" {
+    const s = &dvui;
+    try std.testing.expect(s.closed and !html.closed);
+    try std.testing.expectEqualStrings("View.node", s.builder.call);
+    try std.testing.expect(s.builder.rows == null);
+    try std.testing.expectEqualStrings("View.el", html.builder.call);
+    try std.testing.expectEqualStrings("tbody", html.builder.rows.?.group);
+    // Elements with `_` (break 3), and no HTML element.
+    try std.testing.expect(s.element("text_input") != null and s.element("menu_item") != null);
+    try std.testing.expect(s.element("div") == null and s.element("tbody") == null);
+    // Attributes: global, per element, unknown (break 4). HTML is open.
+    try std.testing.expect(s.isAttr("label", "font_size") and !s.isAttr("label", "font_siz"));
+    try std.testing.expect(s.isAttr("text_input", "value") and !s.isAttr("label", "value"));
+    try std.testing.expect(s.isAttr("select", "selected") and !s.isAttr("column", "selected"));
+    try std.testing.expect(html.isAttr("div", "font_siz") and html.isEvent("anything"));
+    try std.testing.expect(s.isEvent("click") and s.isEvent("reorder") and !s.isEvent("keyup"));
+    // Breaks 1 and 2: `selected` and `value` are live values (kind 12), not flags.
+    try std.testing.expect(s.isLive("select", "selected") and s.isLive("text_input", "value") and s.isLive("slider", "value"));
+    try std.testing.expect(!s.isFlag("selected") and s.isFlag("checked") and s.isFlag("disabled"));
+    try std.testing.expectEqual(@as(u8, 12), s.holes.live);
+    // No HTML void, raw or style entries.
+    try std.testing.expect(s.void_elements.len == 0 and s.raw_text.len == 0 and s.raw_content.len == 0);
+    try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.directive("in") != null);
+    // The bind table: `slider` sends `change` with an F64.
+    const sl = s.bindOf("slider", "value").?;
+    try std.testing.expectEqualStrings("change", sl.event);
+    try std.testing.expectEqualStrings("F64.from_str({ev}) ?? 0", sl.decode);
+    try std.testing.expectEqualStrings("input", s.bindOf("text_input", "value").?.event);
+    const sel = s.bindOf("select", "selected").?;
+    try std.testing.expect(sel.hole == 12 and eql(sel.event, "change") and sel.decode.len == 0);
+    try std.testing.expectEqualStrings("{ev} == \"true\"", s.bindOf("checkbox", "checked").?.decode);
+    try std.testing.expect(s.bindOf("label", "value") == null);
+    // The window subscription: its events; port, every and task from core; no HTML kinds.
+    const w = s.sub("window").?;
+    try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
+    try std.testing.expect(s.sub("every") != null and s.sub("task").?.task and s.sub("url") == null and s.sub("media") == null and s.sub("frame") == null);
+    try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
 }

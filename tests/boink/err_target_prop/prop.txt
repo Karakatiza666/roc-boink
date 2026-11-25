@@ -1,0 +1,7 @@
+── ● UNKNOWN ATTRIBUTE ── Prop.boink:9:10
+
+9 | 		<label font_siz="24" weight="700">{count}</label>
+    		       ^
+
+`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?
+

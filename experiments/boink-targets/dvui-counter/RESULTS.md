@@ -140,3 +140,23 @@ Summary: breaks 1 and 2 are data only (break 2 has no visible fault on DVUI toda
 | 2 | The DVUI tree stores `value` and `selected` by name, not by hole kind [source: platforms/dvui/host/props.zig:788-793; tree.zig:398-423]. A kind 13 hole named `selected` is the check line `unknown flag selected` [source: tree.zig:404-408]. |
 | 3 | The working tree at the start had changes to `packages/dvui/Dvui.roc` and `packages/dvui/Prop.roc` (the `.quiet()` hint removed) and to three `packages/core` files. They are not mine (another session). The builds above used them as they were. |
 | 4 | The shared lock was busy for most of the run (CI and other sessions): about 1 h of wall time for about 5 min of jobs. |
+
+## 6. T6: the probe with the DVUI schema (2026-11-26)
+
+boink now picks the DVUI schema (`packages/dvui/boink.zon`) from the platform line of `app.roc` (docs/BOINK_SCHEMA.md 17). No file of this directory changed for it. The same commands as in section 1, with the T6 boink (`zig/boink`, `zig build`):
+
+| Check | Result [measured] |
+|---|---|
+| `boink build ... --target=x64glibc ... app.roc` (roc's `--target` passes through) | `0 errors and 0 warnings` |
+| `boink gen experiments/boink-targets/dvui-counter` | `Counter.roc` with `View.node` (6 elements) in place of `View.el`; the holes, handlers and spec rows are as before |
+| `zig build dvui-test -Dapp=.../app.roc -Dscript=.../counter.txt` | `PASS`, 7 events, law after each; the same step lines and dumps as in section 2 |
+| `tests/boink/target_dvui` (the T2 form with `<text_input>`), `zig build dvui-test -Dscript=tests/boink/target_dvui/form.txt` | `PASS`, 3 events (type, pick); 2 holes (section 3.3) |
+
+The probes of section 2.2 with the T6 boink:
+
+| Probe | Before (section 2.2) | Now |
+|---|---|---|
+| `probes/input_bind`, `probes/input_value` | `unknown tag <text>` at run time | compile: `text_input` is one tag; `value` is kind 12 |
+| `probes/pick` | `roc check`: `boink_flag` needs `Bool` | compile: `selected` is kind 12 (`boink_str`) |
+| `probes/typo` | check lines at run time | boink: `UNKNOWN ELEMENT` at `Typo.boink:6:3`: `` `<colum>`: the dvui target has no element `colum`. Did you mean `<column>`? `` |
+| `t2/src/Form.boink` (`textinput`) | compiled (HTML) | boink: `UNKNOWN ELEMENT` (`t2/app.roc` is a DVUI app). `t2/src/FormInput.boink` and `FormHtml.boink` (`<input>`): the same. These were T2 stand-ins; the T6 form is `tests/boink/target_dvui/Form.boink` |

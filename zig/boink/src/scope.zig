@@ -182,7 +182,7 @@ pub const UseDiag = struct {
 /// a name not in `comps` is not checked (not a template component, or its `Props` is
 /// not known). `state` is the place, not a prop; handlers, `bind:`, `class:` and `style:`
 /// on a use have their own messages in the generator.
-pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps: []const Component) Allocator.Error![]const UseDiag {
+pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []const parse.Node, comps: []const Component) Allocator.Error![]const UseDiag {
     var out: std.ArrayList(UseDiag) = .empty;
     for (try componentsUsed(a, src, nodes)) |u| {
         const c = for (comps) |c| {
@@ -193,7 +193,7 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
         for (c.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
         const declared = if (c.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{c.name}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ c.name, list.items });
         for (el.attrs) |at| {
-            if (gen.kindOf(schemam.current, at) != .plain) continue;
+            if (gen.kindOf(sc, at) != .plain) continue;
             const name = at.name.text(src);
             if (std.mem.eql(u8, name, "state")) continue;
             for (c.props) |p| {
@@ -209,7 +209,7 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
         }
         for (c.props) |p| {
             for (el.attrs) |at| {
-                if (gen.kindOf(schemam.current, at) == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
+                if (gen.kindOf(sc, at) == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
             } else try out.append(a, .{
                 .use = u,
                 .severity = .err,
@@ -374,7 +374,7 @@ test "checkUses: a missing prop is an error at the tag, an unknown one a warning
     try std.testing.expectEqual(@as(usize, 3), uses.len);
     try std.testing.expectEqualStrings("Counter", uses[1].el.tag.text(src));
     try std.testing.expectEqual(uses[1].at, uses[1].el.tag.start);
-    const ds = try checkUses(a, src, file.nodes, &.{.{ .name = "Counter", .props = props }});
+    const ds = try checkUses(a, &schemam.html, src, file.nodes, &.{.{ .name = "Counter", .props = props }});
     try std.testing.expectEqual(@as(usize, 2), ds.len);
     try std.testing.expect(ds[0].severity == .warning);
     try std.testing.expectEqualStrings("colour", ds[0].prop);

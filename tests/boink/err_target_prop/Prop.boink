@@ -1,0 +1,11 @@
+<script lang="roc">
+# T6: an unknown prop of the DVUI target is a boink error at its line (break 4 of
+# docs/TEMPLATE_TARGETS.md 1.3; the T1 probe `typo`). HTML is open: there it passes.
+Model : { count : I64 }
+</script>
+
+<window title="Typo">
+	<column pad="16">
+		<label font_siz="24" weight="700">{count}</label>
+	</column>
+</window>
