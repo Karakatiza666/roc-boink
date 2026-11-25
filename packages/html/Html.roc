@@ -8,6 +8,7 @@ import core.Io
 import core.Remote
 import core.TestHost
 import core.Anim
+import core.Motion
 
 ## The HTML frontend (layer 3): element, attribute and event names over the
 ## core IR (`View`). A namespace of functions, so the `View` type and its
@@ -417,6 +418,14 @@ Html :: [].{
 	every : U64, (I64, s -> s) -> View(s)
 	every = |ms, k| Sub("every", ms.to_str(), On("every", 0, Pure(|s, _, _, ev| k(I64.from_str(ev) ?? 0, s))))
 
+	## Run `k` once on each frame of the host while this node is mounted (docs/ANIMATION_DESIGN.md
+	## 3.4, 5.4, 8.7). `k` gets the frame time in ms of the host clock (`requestAnimationFrame` on
+	## the web; the virtual clock in a test). Mount it only while something moves, so the host is
+	## idle when it settled: `Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))`
+	## (`core.Motion`). Put it in a `scope` of what it writes, so a frame refreshes only the holes that read it.
+	on_frame : (F64, s -> s) -> View(s)
+	on_frame = |k| Sub("frame", "", On("frame", 0, Pure(|s, _, _, ev| k(F64.from_str(ev) ?? 0.0, s))))
+
 	## Listen to `event` on the window while this node is mounted. `k` gets the key name of a key event, else "".
 	on_window : Str, (Str, s -> s) -> View(s)
 	on_window = |event, k| Sub("window", event, On(event, 0, Pure(|s, _, _, ev| k(ev, s))))
@@ -563,6 +572,37 @@ expect {
 		}
 	[arg(Html.on_scheme(|_, m| m)), arg(Html.on_reduced_motion(|_, m| m))]
 	== ["media|prefers-color-scheme\ndark\nlight|media", "media|prefers-reduced-motion\nreduce\nno-preference|media"]
+}
+
+# The wire of the frame kind (docs/ANIMATION_DESIGN.md 8.7): no argument, the event is the kind.
+expect {
+	arg = |v|
+		match v {
+			Sub(kind, a, On(e, 0, Pure(_))) => "${kind}|${a}|${e}"
+			_ => "other"
+		}
+	arg(Html.on_frame(|_, m| m)) == "frame||frame"
+}
+
+# A frame gets the time in ms (the event data) and steps a `Motion`; the subscription is
+# mounted only while the value moves.
+expect {
+	view : View({ bar : Motion })
+	view = Html.el(
+		"p",
+		[],
+		[
+			Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) })),
+			View.text_of(|m| m.bar.value().to_str()),
+		],
+	)
+	h0 = TestHost.start(view, { bar: Motion.tween({ duration: 200 }).to(1.0) })
+	h1 = TestHost.fire_on(h0, "frame", 0, "frame", "1000")
+	h2 = TestHost.fire_on(h1, "frame", 0, "frame", "1050")
+	h3 = TestHost.fire_on(h2, "frame", 0, "frame", "1100.0")
+	h4 = TestHost.fire_on(h3, "frame", 0, "frame", "1250")
+	[h0, h1, h2, h3, h4].map(|h| TestHost.html(h)) == ["<p>0</p>", "<p>0</p>", "<p>0.25</p>", "<p>0.5</p>", "<p>1</p>"]
+	and [h0, h3, h4].map(|h| TestHost.count(h, "frame")) == [1, 1, 0]
 }
 
 expect file_info("3\t79\ttext/plain\tnotes.txt") == { id: 3, size: 79, mime: "text/plain", name: "notes.txt" }

@@ -1,0 +1,24 @@
+size 200 300
+# Step A9 (docs/ANIMATION_DESIGN.md 8.7): a critically damped spring (stiffness 100, damping
+# 20) from 0 to 100: 100 (1 - (1 + 10 s) e^(-10 s)) at s seconds after the first frame. A
+# frame calls the 2 holes that read `spring`. It settles (distance and velocity under 0.01)
+# at its own time; then the subscription goes and the host is idle.
+click #kick
+expect subs 1
+advance 0
+expect text #spring "0"
+expect calls 2
+advance 100
+expect text #spring "26424"
+expect calls 2
+advance 100
+expect text #spring "59399"
+advance 100
+expect text #spring "80085"
+advance 100
+expect text #spring "90842"
+expect text #bar "0"
+until 2000 expect subs 0
+expect text #spring "100000"
+expect animating false
+expect law

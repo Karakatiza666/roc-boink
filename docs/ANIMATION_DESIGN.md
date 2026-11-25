@@ -263,7 +263,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A6 | L4 boink, lsp | shared | Now steps D3 (`transition:`, `in:`, `out:`, `\|local`/`\|global` as core schema entries; `boink explain`) and D5 (`animate:`, placement check) of docs/BOINK_SCHEMA.md, after T5 (D1, D2). No directive name in the parser | Goldens; the same ops as the L3 form (BOINK_SCHEMA.md section 7). **D3 done** (2026-11-25, BOINK_SCHEMA.md 12); D5 (`animate:`) open |
 | A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. **D4b done** (2026-11-25, 8.5.7): `Anim.custom`, the `.boink` modifier `\|always`, `linear()` easings, every spec value percent-encoded; web host and `tests/parity/builtin/` scripts. **Desktop half done** (2026-11-25, 8.5.8): the seven `builtin_*` scripts pass on the desktop with the web's values; Stylo patch 0009 |
 | A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops. **Shared part done** (2026-11-25, 8.6): engine hook `flip(anchor)` and op `FLIP(15)`, `runtime.js` (first rects at the op, leaving items out of the flow, a translate to zero after the ops, reduced motion unless `always`), `Anim.flip`, `Anim.animate`, `Html.animate`; `.boink` `animate:` with `place = each_item_root` (D5); `tests/parity/flip/` passes on the web; TodoMVC ops byte-identical; the release host grows by 387 to 390 B per app. **Desktop half**: open, contract 8.6.5 |
-| A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
+| A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled. **Shared part done** (2026-11-25, 8.7): core `Motion` (tween, spring; deterministic in `t`), `Html.on_frame` (kind `frame`, the frame time in ms as an `F64`), `<boink:frame>` (a schema entry; its `value` gives `event`), the web host on `requestAnimationFrame`; `tests/parity/frame/` passes on the web with exact values at virtual times, 3 and 2 hole calls per frame (the readers), no frame after the value settled; the `.boink` and L3 ops byte-identical; the 78 release apps and the host byte-identical; `runtime.js` +604 B. **Desktop half**: open, contract 8.7.5 |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
 
 ## 8.1 Decisions (2026-11-23)
@@ -761,6 +761,87 @@ the revert checks and the gates: `docs/gpu/blitz-design.md` 12, "D5: FLIP".
 | Deviations | an element with a transform of its own: the transition goes from the translate to its own transform (no `composite: add`); Blitz fires `transitionrun`, `transitionstart` and `transitioncancel` for a desktop FLIP |
 | Patches | none |
 | Window | a probe: the animations ended, then 0 frames by the host (idle) |
+
+## 8.7 A9 shared part (2026-11-25)
+
+Values that move (3.4, 2 row E): core `Motion`, the frame subscription `Html.on_frame` (kind `frame`), its `.boink` form `<boink:frame>`, and the web host. The desktop half follows the contract in 8.7.5.
+
+### 8.7.1 What was built
+
+| Part | Result |
+|---|---|
+| Core (`packages/core/Motion.roc`) | One opaque type `Motion` (names `Motion.Tween` and `Motion.Spring` for the model's type). `tween({ value ?? 0, duration ?? 400, easing ?? Linear })`, easings `Linear`, `QuadIn`, `QuadOut`, `QuadInOut`, `CubicIn`, `CubicOut`, `CubicInOut`, `SineIn`, `SineOut`, `SineInOut` (`svelte/easing`). `spring({ value ?? 0, stiffness ?? 170, damping ?? 26, precision ?? 0.01 })`: mass 1, time in seconds, the exact solution of the damped spring (under, critically and over damped), so the value at a time does not depend on the frames before. Methods: `to(x)`, `set(x)` (jump, settled), `step(t)`, `moving()`, `value()`, `target()`, `velocity()`; `is_eq` derived |
+| Time rule | `to(x)` marks the motion pending; the first `step(t)` after it is the start (that frame gives the value it had). A new target while it moves starts from its value, and a spring keeps its velocity. A time before the start counts as the start. A tween settles at `t >= start + duration`, a spring when the distance and the velocity (per second) are both below `precision`; then `value()` is the target and `moving()` is false |
+| L3 (`packages/html/Html.roc`) | `on_frame : (F64, s -> s) -> View(s)` = `Sub("frame", "", On("frame", 0, Pure(...)))`; the handler gets `F64.from_str(ev) ?? 0`. In a `scope` of the field it writes, a frame calls only the holes that read that field (labels, `docs/BOINK_WRITES.md` 3.1) |
+| Schema (`packages/html/boink.zon`) | sub entry `frame` (order 7, no argument, `event = .kind`). New `Sub` fields (`zig/boink/src/schema.zig`): `value`, a Roc expression of the event text `{ev}` that the handler's `event` is (`F64.from_str({ev}) ?? 0`), and `value_type` (`F64`) for the language server. Default: the text, `Str`. In html, not core: a host with HTML frames gives it (web, desktop) |
+| boink (`zig/boink/src/gen.zig`) | data only: `BindKind.event` carries the schema `value`; the handler's prelude writes `event = F64.from_str(ev) ?? 0`. No kind name in gen. `<boink:frame on={bar = bar.step(event)} />` in `{#if bar.moving()}` lowers to the same `Sub` as `Html.on_frame`, with its write set above the mode bits (E2) |
+| Language server (`zig/boink/src/lsp_analyze.zig`) | `boink:frame` after `<` (schema list, its `doc`); after `<boink:frame ` only `on`; `event` in its handler completes with "F64, the event of <boink:frame>: ..." and hovers as `event : F64` (`eventDetail`, from `value_type` and `doc`; other handlers keep "Str, the event data") |
+| Web host (`runtime.js` `startSub`) | case `frame`: `requestAnimationFrame`; each callback fires the handler with `String(t)` (the rAF time stamp, ms), then asks for the next frame only if the subscription is still on. Its stop sets it off and cancels the pending frame, so an UNSUB in the update of its own frame or between two frames ends it: no rAF callback, no turn after it |
+| Engine, host wasm, ops | no change: `SUB`/`UNSUB` (ops 10, 11) carry the kind as text |
+| Parity runner (`tests/e2e/parity.mjs`) | the page's `requestAnimationFrame` is the virtual clock's: its callbacks run only at `advance` (one frame for each, after the animation seek; `advance 0` is a frame at the same time) with the virtual time. New steps `expect calls N` (`app.stats.calls`: hole calls of the last update) and `expect frames N` (frame callbacks run since the start); `expect animating` is also true while a frame callback is pending |
+| Not built | A `delay` of a tween; a value other than an `F64` (a record or a colour: step several motions); several frame subscriptions in one turn (each is its own turn, in SUB order); `Html.on_frame` in a `.writes(...)` form (use `Html.scope`) |
+
+### 8.7.2 Payload
+
+| Item | Value |
+|---|---|
+| Op | `SUB block index "frame" ""`; `UNSUB block index` |
+| Event data | the frame time in ms of the host clock as decimal text: the rAF time stamp on the web (`"16.7"` style, fractional), the virtual time in a test (`"150"`) |
+| Handler | `On("frame", mode, ...)`; L3 mode 0, boink its mode and write set |
+| `event` in `.boink` | `F64.from_str(ev) ?? 0` |
+
+### 8.7.3 Gate
+
+| Gate | Result |
+|---|---|
+| Roc (`roc test`) | `packages/core/main.roc` 100 expects (14 new in `Motion.roc`: tween values at fixed times, deterministic in `t`, `moving` false at and after the end, a settled motion unchanged by `step` and by the same target, a time before the start, a retarget mid-way (0.5, then 0.25, then 0 at 100 ms steps), `set`, the easings, a critically damped spring against `1 - 2 e^-1`, an underdamped one that overshoots and settles, an overdamped one, a spring retarget that keeps its velocity, the settle threshold); `packages/html/main.roc` 107 (2 new: the wire `frame\|\|frame`; a `show` on `moving()` with `on_frame` on the test host: `0 0 0.25 0.5 1`, the subscription mounted, then gone) |
+| Values at virtual times (`tests/parity/frame/`, `scripts/parity-web.sh`, `PARITY_FRAME_DIR`) | `frame_tween` (26 checks), `frame_stop` (13), `frame_spring` (13): pass on the web. The values in thousandths at fixed virtual times are exact (`250`, `500`, `750`, `375` of the tween; `26424`, `59399`, `80085`, `90842` of the spring, which are 100 (1 - (1 + 10 s) e^(-10 s))) |
+| Hole calls per frame equal the readers | `expect calls 3` on each tween frame (the readers of `bar`: its show, `#bar`, `#barbox`) and `expect calls 2` on each spring frame (its show, `#spring`), in an app of 6 holes; the frame of the `.boink` twin calls the same counts (below) |
+| Idle when settled | after the settling frame: `expect subs 0`, `expect animating false` (no pending rAF callback), `expect frames 7` before and after `advance 1000`; a click that stops the motion between two frames cancels its pending frame (`frame_stop`) |
+| `.boink` and L3 ops (D3 method, `.tmp/a9/twin.sh`) | `tests/boink/frame/Frame.boink` and its L3 twin on the check host, 45 batches over 3 clicks of `#go`/`#back`, a `#stop`, `#kick`, 46 virtual frames and `#inc`: 115 op lines each, byte-identical, 3 `SUB` and 3 `UNSUB` of kind `frame`; no law failure, no pending frame and no subscription at the end. Hole calls are the same on each frame batch (3, or 2 for the spring); a click calls fewer holes in the `.boink` app (its handler writes one field; the L3 `on_click` at the root writes all) |
+| Golden | `tests/boink/frame` (`Frame.roc` with `event = F64.from_str(ev) ?? 0`; `app.roc`: `roc check`, 126 `roc test` expects with the twin's HTML and `Sub` ops) |
+| Release wasm, 78 apps (`-Dboink-release`, worktrees at 9a10246 with and without A9) | all 78 apps and the release host byte-identical (79 files). A first build differed in `parts_tpl` by a 12-byte reorder (same size): the cause was only a doc comment change in `packages/core/View.roc` and `TestHost.roc` (the list of sub kinds), found by bisection (`.tmp/a9/x1` to `x6`); those two comments are not changed |
+| Web release host (`targets/release/wasm32/host.wasm`) | no change |
+| `runtime.js` (source) | 81,025 -> 81,629 B (+604) |
+| Suites (worktree at 9a10246 + A9, each capped: 16 GB, 600 s; desktop 1500 s) | `zig build test` (119 s), `scripts/roc-test.sh` on `packages/core/main.roc` (100 passed), `boink-test` (90 PASS, `frame` among them), `e2e-templates` 19/0, `e2e-web-1` 26/26, `e2e-web-2` 26/26, `l3-sets` 21/0, `parity-web` (all 23 scripts, the 3 `frame_*` among them), `dvui-check`, the desktop host build (143 s) and `desktop-test` (532 s): pass. `boink-lsp-test`: the Zig unit tests pass; `tests/lsp/client.py` fails one check only, "complete: schema order of boink:* tags after <" (8.7.4) |
+
+Mutants (`.tmp/a9/mutants.py`, `.tmp/a9/one.sh`, in the worktree; each run has a time limit: 300 s for `roc test`, 150 s for a parity run, 500 s for a Zig unit test). All 13 fail a test:
+
+| Mutant | Killed by |
+|---|---|
+| Motion: the tween's progress is half (`elapsed / (duration * 2)`) | 3 Roc expects |
+| Motion: a tween moves at its end time (`>` for `>=`) | 2 Roc expects |
+| Motion: a spring settles when the distance or the velocity is small (`or`) | 5 Roc expects |
+| Motion: the spring's segment starts from the last velocity, not the velocity at the start (not deterministic in `t`) | 1 Roc expect |
+| Motion: the first step after `to` is not the start | 4 Roc expects |
+| host: the stop keeps the rAF loop (no `cancelAnimationFrame`, not off) | `frame_stop` 5, `frame_spring` 1 (`animating` true, frames go on) |
+| host: the payload is `Date.now()`, not the frame time | `frame_spring` 4, and more |
+| L3: the frame subscription writes all (`Lift.scope("/", ...)` around it), not its scope's labels | `frame_tween` 4, `frame_spring` 2 (`calls` 6 for 3 and 2) |
+| L3: the handler gets 0, not the time | `frame_spring` 7, and more |
+| schema: the `frame` entry without `value` (`event` is the text) | gen and schema unit tests |
+| schema: the kind is `frames` | schema and lsp unit tests |
+| gen: the schema's `value` ignored | gen unit test |
+| lsp: `event` is "Str" in `<boink:frame>` | lsp unit test |
+
+### 8.7.4 Language server lists
+
+`<` in a `.boink` file now lists `boink:port`, `boink:every`, `boink:window`, `boink:url`, `boink:task`, `boink:media`, `boink:frame` (schema order). `tests/lsp/client.py` ("complete: schema order of boink:* tags after <") checks the old list of six and must add `boink:frame` (not changed here). The Zig unit tests check the list by label.
+
+### 8.7.5 Desktop half (contract)
+
+The same app and scripts must pass on the desktop: `tests/parity/frame/frame_desktop.roc` (only the platform line and the header comment differ from `frame_web.roc`) with `frame_tween.txt`, `frame_stop.txt`, `frame_spring.txt`. Roc code (`Motion`, `Html.on_frame`) is shared; only the host part is new.
+
+| Item | Contract |
+|---|---|
+| Sub kind | the host's subscription table gets kind `frame` (argument ""). No engine, adapter or ABI change: it arrives as `SUB` with the kind text, as `every` and `media` do |
+| Window run | while at least one `frame` subscription is mounted, the loop runs at the frame rate (redraw each frame, as while `is_animating()`). On each frame, before the resolve, fire each mounted `frame` subscription once, in SUB order, with the host clock (5.3: ms since the start `Instant`, the clock that Stylo gets) as decimal text. A subscription that a fire mounts waits for the next frame. With no `frame` subscription and nothing animating, the loop waits (idle) |
+| Stop | an UNSUB stops it at once, also one in the update that its own fire made: no fire after it |
+| Harness `advance MS` | move the virtual clock by MS, then fire each mounted `frame` subscription once with the virtual time in ms (an integer as text, `"150"`), in SUB order, then the resolve and the leave checks as now. `advance 0` fires one frame at the same time. `click` fires no frame |
+| `expect animating` | also true while a `frame` subscription is mounted (6: "frame subscriptions") |
+| New harness steps | `expect calls N`: the engine's hole calls of the last dispatch (`STAT_CALLS`, as the web's `stat_calls`); `expect frames N`: the number of `frame` fires since the start; `expect subs N` (if missing): the mounted subscriptions |
+| Values to match | `frame_tween`: after `#go` and `advance 0`, `#bar` `0`, then `250` (width `25px`), `500`, `750` each 50 ms; `#back` at 0.75, `advance 0`, then `375` and `0` each 100 ms; 3 hole calls per frame; `expect frames 7`, `subs 0`, `animating false`, and still 7 after `advance 1000`. `frame_stop`: `#stop` at `250`: `subs 0`, no frame after it; `#go` again: `625` after 100 ms, `1000` after 200 ms, 5 frames in all. `frame_spring`: `#kick`, `advance 0` then each 100 ms `26424`, `59399`, `80085`, `90842` (thousandths of 100 (1 - (1 + 10 s) e^(-10 s))); 2 hole calls per frame; settled (`subs 0`, `100000`) within 2000 ms of 16 ms steps |
+| Numbers | the values are Roc's (`F64` sums, `pow`, `round_to_i64_try` of thousandths) on both hosts. Native and wasm IEEE results of `+ - * /` and `sqrt` are the same; `pow`, `sin`, `cos` come from Roc's builtins on both. A difference in the last bit could change a thousandth only at a half; the scripts' values are not near one |
+| Tests | add `parity/frame/frame_tween`, `frame_stop`, `frame_spring` with `tests/parity/frame/frame_desktop.roc` to `scripts/desktop.sh`; a window probe: the frame counter stops when the value settled |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

@@ -102,6 +102,11 @@ pub const Sub = struct {
     event: enum { kind, arg } = .kind,
     /// The built-in task node (`key={e}`, a `Ctx` handler, the argument is optional).
     task: bool = false,
+    /// The handler's `event`: a Roc expression of the event text `{ev}` (A9, `<boink:frame>`:
+    /// `F64.from_str({ev}) ?? 0`, the time in ms); empty: the text itself.
+    value: []const u8 = "",
+    /// The type of `event`, for the language server.
+    value_type: []const u8 = "Str",
     doc: []const u8 = "",
 };
 
@@ -295,11 +300,13 @@ test "schema: html includes core; the lookups" {
 }
 
 test "schema: the subscriptions, core and html, in their order" {
-    var kinds: [6][]const u8 = undefined;
-    for (html.subs, 0..) |x, k| kinds[k] = x.kind;
-    try std.testing.expectEqual(@as(usize, 6), html.subs.len);
-    const want = [_][]const u8{ "port", "every", "window", "url", "task", "media" };
-    for (want, kinds) |w, k| try std.testing.expectEqualStrings(w, k);
+    // By label, in the order of the schema; the list can grow (A9: `frame`).
+    const want = [_][]const u8{ "port", "every", "window", "url", "task", "media", "frame" };
+    var k: usize = 0;
+    for (html.subs) |x| if (k < want.len and eql(x.kind, want[k])) {
+        k += 1;
+    };
+    try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
     try std.testing.expectEqual(@as(usize, 3), core.subs.len);
     try std.testing.expect(core.sub("window") == null and core.sub("task").?.task);
@@ -310,6 +317,13 @@ test "schema: the subscriptions, core and html, in their order" {
     const media = html.sub("media").?;
     try std.testing.expect(media.check == .words and eql(media.words[0].name, "prefers-color-scheme"));
     try std.testing.expectEqualStrings("light", media.words[0].values[1]);
+    // A9: the frame clock; its `event` is the time in ms, an F64 (not in core: an HTML host's).
+    const frame = html.sub("frame").?;
+    try std.testing.expect(frame.arg == null and frame.event == .kind and core.sub("frame") == null);
+    try std.testing.expectEqualStrings("F64.from_str({ev}) ?? 0", frame.value);
+    try std.testing.expectEqualStrings("F64", frame.value_type);
+    try std.testing.expectEqualStrings("", every.value);
+    try std.testing.expectEqualStrings("Str", every.value_type);
 }
 
 test "schema: the static directives of core (D3), in every frontend" {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Values that move and the frame clock (docs/ANIMATION_DESIGN.md A9, shared part)
+
+- Core: `Motion` (`packages/core/Motion.roc`), a value held in the model: `Motion.tween({ value, duration, easing })` (the `svelte/easing` curves) and `Motion.spring({ value, stiffness, damping, precision })` (the exact solution of a damped spring). `to(x)`, `set(x)`, `step(t)`, `moving()`, `value()`, `target()`, `velocity()`. It is deterministic in the time `t`: the first `step` after `to` is the start, and a new target mid-way starts from the value it has (a spring keeps its velocity).
+- L3: `Html.on_frame : (F64, s -> s) -> View(s)`, the frame subscription (kind `frame`): the handler runs once on each frame while the node is mounted, with the frame time in ms. Mount it in `Html.show(|m| m.bar.moving(), ...)` so the host is idle when the value settled, and in `Html.scope("bar", ...)` so a frame calls only the holes that read `bar`.
+- `.boink`: `{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}`, where `event` is an `F64`. The schema entry is data (`packages/html/boink.zon`): the new `Sub` fields `value` (`F64.from_str({ev}) ?? 0`) and `value_type` give the handler's `event` and its type in completion and hover. `<` now lists `boink:frame` after `boink:media`.
+- Web: `runtime.js` runs the subscription on `requestAnimationFrame` (`String(t)` of the rAF time stamp) and cancels the pending frame at its UNSUB. No engine, host wasm or op change.
+- Tests: Motion expects (values at fixed times, settling, retarget, springs, easings); `Html.on_frame` expects; the golden `tests/boink/frame` with its L3 twin; gen, schema and language server unit tests; the parity scripts `tests/parity/frame/frame_tween.txt`, `frame_stop.txt`, `frame_spring.txt` (web; the desktop app `frame_desktop.roc` is a draft). `tests/e2e/parity.mjs` drives `requestAnimationFrame` from its virtual clock and has the new steps `expect calls N` and `expect frames N`; `scripts/parity-web.sh` runs the frame scripts (`PARITY_FRAME_DIR`).
+- Size: the 78 release apps and the web release host are byte-identical (the code of `Motion` and `on_frame` is only in apps that use it); `runtime.js` source 81,025 -> 81,629 B (+604).
+
 ### FLIP of keyed list items on the desktop (docs/ANIMATION_DESIGN.md A8 = docs/BOINK_SCHEMA.md D5, desktop half)
 
 - Desktop adapter (`platforms/desktop/engine`): the engine hook `flip(anchor)` sends the op `FLIP(15) anchor`, so the desktop gets FLIP from the shared engine.
@@ -17,7 +26,7 @@
 - Boink: the directive `animate:flip`, `animate:flip|always`, `animate:flip={{ duration: 200 }}` (a core schema entry with `place = each_item_root`). It is allowed only on the root element of a keyed `{#each}` item; anywhere else it is the error `PLACE`. The language server offers `animate:` only there.
 - Tests: 5 engine tests (`hostlib/engine/engine_anim_test.zig`); Roc expects; goldens `tests/boink/anim_flip` and `tests/boink/err_animate_place`; `tests/boink/err_directive_unknown/messages.txt` (the list now has `animate:`); the parity scripts `tests/parity/flip/` (5 scripts) (web; `flip_desktop.roc` is the desktop draft) in `scripts/parity-web.sh`; `tests/e2e/parity.mjs` step `expect rect`.
 - Sizes: the web release host grows by 387 to 390 B per app (+422 B of code); `runtime.js` 76,792 -> 81,025 B (source).
-- Not done: the desktop half (contract in docs/ANIMATION_DESIGN.md 8.6.4).
+- The desktop half is in the entry above (d953443; contract in docs/ANIMATION_DESIGN.md 8.6.5 and 8.6.6).
 
 ### Custom transitions, `|always` and `linear()` easings (docs/ANIMATION_DESIGN.md 8.5.7, docs/BOINK_SCHEMA.md D4b)
 
@@ -26,7 +35,7 @@
 - Boink: the modifier `|always` on `transition:`, `in:` and `out:` (`in:fade|always` is `Anim.intro(Anim.fade({}).always())`). `|always|global` and `|global|always` give the same spec. The kind `custom` is in the completion list: `in:custom={spin}` (with `spin : Anim.Custom` in the `<script>`) or `out:custom={{ css: |t, u| ... }}`. No change to boink itself.
 - Web (`runtime.js`): decodes every spec value; plays `custom` with the same rules as the built-ins (parsed once, restart at the current progress, instant under reduced motion unless `always`). The outro plays the keyframes back.
 - Tests: Roc expects for the encoding, `custom` and the order of `always` and `global`; golden `tests/boink/anim_always`; `tests/boink/err_directive_mod/messages.txt` (the modifier list now has `|always`); `tests/parity/builtin/` scripts `builtin_custom`, `builtin_custom_revive`, `builtin_always`.
-- Not done: the desktop half (contract in docs/ANIMATION_DESIGN.md 8.5.5 and 8.5.7.3). The language server tests that list the modifiers after `in:css|` (and the kinds after `in:`) exactly need an update by their owner.
+- The desktop half is in its own entry (956e9a0; docs/ANIMATION_DESIGN.md 8.5.5, 8.5.7.3 and 8.5.8). The language server lists were updated in the same commit.
 
 ### Built-in transition kinds on the desktop (docs/ANIMATION_DESIGN.md A7 = D4 and D4b, desktop half)
 
@@ -42,7 +51,7 @@
 - Boink: `in:fade`, `out:slide`, `transition:fly|global={{ y: 20 }}` work with no change to boink (only new entries in the `anim` arg set of `packages/core/boink.zon`, for completion and hover). A wrong option type is a `roc check` error at the `.boink` line.
 - Web (`runtime.js`): a built-in element plays a web animation from its closed state to its own style (intro) and back (outro), `fill: both`, with no phase attributes. A spec is parsed once, when its template arrives (`app.keyframes()` counts them). An element shown again while its outro runs (or hidden during its intro) starts the other side at the progress it had reached. Under `prefers-reduced-motion: reduce` a built-in is instant unless it has `always`. A kind the runtime does not know plays as `css`.
 - Tests: `tests/parity/builtin/` (the same app for both hosts; values at fixed times, revival, reduced motion, the registration counter) in `scripts/parity-web.sh`; `tests/boink/check_map_builtin`; Roc expects for each kind's spec; `parity.mjs` step `expect keyframes N`.
-- Not built: `Anim.custom` (its keyframe encoding is an open question), the `.boink` modifier `|always`, the desktop half (contract in docs/ANIMATION_DESIGN.md 8.5.4).
+- Not built in this step: `Anim.custom` and the `.boink` modifier `|always` (both came in D4b); the desktop half (in its own entry, 956e9a0).
 
 - `boink check`: a `roc check` error in a static directive value (D3) is shown one time, not two times. The call is in the view and in the op list, so roc gave two equal reports at one `.boink` place. `translate` (`zig/boink/src/main.zig`) now drops a report block equal to an earlier one (`dedupe`) and writes the summary count again at the same width (`recount`). Reports with different text at one place stay. Golden `tests/boink/check_map_anim/report.txt`: 2 blocks, `2 errors` (was 4). See docs/BOINK_SCHEMA.md 13.2.
 - Language server unit test "static directives (D3)" (`zig/boink/src/lsp_analyze.zig`): the kinds after `out:c` are checked by label (`out:css` is in the list, `out:nope` is not, each label starts with `out:`), not by an exact count, so new kinds in `packages/core/boink.zon` do not break it.

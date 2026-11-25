@@ -46,5 +46,14 @@
             },
             .doc = "a media feature (prefers-color-scheme, ...): feature, on",
         },
+        // The frame clock (docs/ANIMATION_DESIGN.md 3.4, 5.4, 8.7; `Html.on_frame`): the handler
+        // runs on each frame while the node is mounted; `event` is the frame time in ms.
+        .{
+            .kind = "frame",
+            .order = 7,
+            .value = "F64.from_str({ev}) ?? 0",
+            .value_type = "F64",
+            .doc = "each frame while mounted: on (event: the time in ms, F64)",
+        },
     },
 }

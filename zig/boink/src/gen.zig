@@ -223,7 +223,8 @@ const BindKind = union(enum) {
     item: u32, // each id
     index: u32, // each id
     selected: u32, // each id with `select=`
-    event,
+    /// The handler's `event`: a Roc expression of `ev` (`{ev}` in a schema `value`), or "" for `ev`.
+    event: []const u8,
     /// The handler's `Ctx`: of the root (null) or zoomed to the item of an each.
     ctx: ?u32,
     prop: []const u8, // component prop
@@ -1027,7 +1028,7 @@ pub const Gen = struct {
                             try g.checkHandlerValue(at);
                             if (g.attrKind(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
                             const before = g.scope.items.len;
-                            try g.scope.append(g.a, .{ .name = "event", .kind = .event });
+                            try g.scope.append(g.a, .{ .name = "event", .kind = .{ .event = "" } });
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
                             const stmts = try g.handlerStmts(at);
                             if (try g.needsCtx(stmts)) {
@@ -1342,7 +1343,7 @@ pub const Gen = struct {
         try g.checkHandlerValue(at);
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
-        const h = try g.handler(at, event, true);
+        const h = try g.handler(at, event, sub.value);
         if (sub.task) {
             if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{ctx.run!(...)}}`.", .{tag});
             const name = arg orelse "";
@@ -1470,9 +1471,9 @@ pub const Gen = struct {
                     g.markEnv();
                     try line.f(g.a, "boink_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
                 },
-                .event => {
+                .event => |v| {
                     g.uses_ev[@intFromEnum(g.table)] = true;
-                    try line.s(g.a, "ev");
+                    try line.s(g.a, if (v.len == 0) "ev" else try std.mem.replaceOwned(u8, g.a, v, "{ev}", "ev"));
                 },
                 .prop => |name| {
                     g.markProps();
@@ -2086,9 +2087,12 @@ pub const Gen = struct {
     }
 
     /// `sub`: the handler of a subscription (its op has no labels; no edit reports).
-    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8, sub: bool) E!HRef {
+    /// `value`: a subscription's `event` expression (schema `Sub.value`), or null for an
+    /// element's handler.
+    fn handler(g: *Gen, at: *const parse.Attr, event: []const u8, value: ?[]const u8) E!HRef {
+        const sub = value != null;
         const before = g.scope.items.len;
-        try g.scope.append(g.a, .{ .name = "event", .kind = .event });
+        try g.scope.append(g.a, .{ .name = "event", .kind = .{ .event = value orelse "" } });
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const stmts = try g.handlerStmts(at);
@@ -2367,7 +2371,7 @@ pub const Gen = struct {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
-                    try out.append(g.a, .{ .on = try g.handler(at, at.arg.text(g.src), false) });
+                    try out.append(g.a, .{ .on = try g.handler(at, at.arg.text(g.src), null) });
                 },
                 .bind => {
                     try g.checkHandlerValue(at);
@@ -2379,7 +2383,7 @@ pub const Gen = struct {
                         .flag => "boink_flag",
                     }, e);
                     try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.name, .idx = h } });
-                    try out.append(g.a, .{ .on = try g.handler(at, b.event, false) });
+                    try out.append(g.a, .{ .on = try g.handler(at, b.event, null) });
                 },
                 .hole => {
                     const d = sc.directive(at.prefix).?;
@@ -4017,4 +4021,33 @@ test "directives from the schema (D2): another schema gives other prefixes, hole
     var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s3 };
     try std.testing.expectError(error.Reported, compile(a, s3, .{ .file = "M.boink", .module = "M", .schema = &other }, &d4));
     try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", d4.items.items[0].title);
+}
+
+test "subscriptions (A9): the schema's `value` gives the handler's `event`; another schema, another value" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}<boink:url on={s = event} /><p>{bar.value()}</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "event = F64.from_str(ev) ?? 0\n", "event = ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.roc, "F64.from_str"));
+    // Nothing is fixed in gen: another schema's kind with its own value.
+    const other: Schema = comptime schemam.resolve(.{
+        .name = "test",
+        .subs = &.{.{ .kind = "tick", .order = 1, .value = "Num.parse({ev}, 7)", .value_type = "U8" }},
+    });
+    const s2 = "<script lang=\"roc\">\nModel : { n : U8 }\n</script>\n<main><boink:tick on={n = event} /></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+    const out2 = try compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &other }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "event = Num.parse(ev, 7)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "Sub(\"tick\", \"\", ") != null);
+    // The html schema has no `tick`.
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+    try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M" }, &d3));
+    try std.testing.expectEqualStrings("SUBSCRIPTION", d3.items.items[0].title);
 }

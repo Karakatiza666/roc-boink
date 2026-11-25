@@ -351,7 +351,7 @@ def check_complete(srv):
     expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
     expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
-                 ["boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media"], lambda l: l.startswith("boink:"))
+                 ["boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media", "boink:frame"], lambda l: l.startswith("boink:"))
     srv.edit(feat, (ln, col), (ln, col + 2), "<boink:task ", 9)
     expect_order("complete: task node attributes", srv.at("textDocument/completion", feat, ln, col + 12), ["name", "key", "on"])
     # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).

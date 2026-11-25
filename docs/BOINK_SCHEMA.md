@@ -520,3 +520,23 @@ Before this fix, boink read `{ }` in a `<style>` as holes, and the Roc compiler 
 | Errors | golden `tests/boink/err_animate_place`; gen unit cases: no each, an each without a key, inside the item root, a second element, in an `{#if}` of the item, in `{:else}`; `\|global` is an unknown modifier of `animate:` |
 | Ops of a `.boink` app and its L3 twin | decoded op streams over 6 clicks (reverse, drop, back, reverse, reset, reverse) on the check host: 73 lines each, byte-identical, 12 `FLIP` ops (`.tmp/d5/twin.sh`) |
 | Exact lists | `err_directive_unknown/messages.txt` now lists `animate:`; the gen unit test of that message checks every directive by name |
+
+## 15. A9: `<boink:frame>` (2026-11-25)
+
+The frame clock of step A9 (docs/ANIMATION_DESIGN.md 8.7) is one more `subs` entry of `packages/html/boink.zon`. Its `event` is a number, so the `Sub` entry has two new fields. gen and the language server read them; no kind name is in their code.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `value` | `""` (the text) | a Roc expression of the event text `{ev}` that the handler's `event` is: `frame` has `F64.from_str({ev}) ?? 0` |
+| `value_type` | `"Str"` | the type of `event`, for completion and hover |
+
+```zig
+.{ .kind = "frame", .order = 7, .value = "F64.from_str({ev}) ?? 0", .value_type = "F64", .doc = "each frame while mounted: on (event: the time in ms, F64)" },
+```
+
+| Gate | Result |
+|---|---|
+| Golden | `tests/boink/frame`: `Frame.boink`, its `Frame.roc` (`event = F64.from_str(ev) ?? 0`), and `app.roc` with the L3 twin: the same HTML after the same events, the same `Sub` ops (`(8, 0, "frame", "")` twice), `Frame.ops` equal to `Template.lower` |
+| Unit | gen: the `value` of the schema gives `event`, another schema gives another value, an unknown kind is `SUBSCRIPTION`; schema: the subscriptions by label, the `frame` entry; lsp: the tag, its attributes, `event : F64` |
+| Exact lists | the Zig unit tests check the `boink:*` list by label; `tests/lsp/client.py` still checks the six of before (8.7.4 of the animation design) |
+

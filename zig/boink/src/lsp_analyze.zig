@@ -734,9 +734,16 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
             else => {},
         },
-        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word),
+        .expr => |x| try exprItems(&an, &out, x.start, off, x.owner, x.word, x.tag),
     }
     return out.items;
+}
+
+/// The type and meaning of `event` in a handler on `tag`: a subscription's own (schema
+/// `value_type` and `doc`, A9: `F64` in `<boink:frame>`), else the event data text.
+fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8) ![]const u8 {
+    if (subOf(sc, tag)) |x| if (x.value.len > 0) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
+    return "Str, the event data";
 }
 
 /// The schema entry of a `<boink:kind>` tag.
@@ -817,7 +824,7 @@ fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
     return best.root;
 }
 
-fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8) !void {
+fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, owner: Owner, word: []const u8, tag: []const u8) !void {
     const a = an.a;
     const src = an.req.text;
     const before = pathBefore(a, src, start, off);
@@ -850,7 +857,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     if (!self.component and !scope.at.in_snippet) try out.append(a, .{ .label = "model", .kind = K.variable, .detail = self.model });
     const handler = owner == .attr and std.mem.startsWith(u8, word, "on");
     if (handler) {
-        try out.append(a, .{ .label = "event", .kind = K.variable, .detail = "Str, the event data" });
+        try out.append(a, .{ .label = "event", .kind = K.variable, .detail = try eventDetail(a, an.req.schema, tag) });
         if (!self.component) try out.append(a, .{ .label = "ctx", .kind = K.variable, .detail = "the Ctx of the handler (effects)" });
         if (scope.at.in_select) try out.append(a, .{ .label = "select", .kind = K.keyword, .detail = "select this item" });
         for (scope.at.names) |b| if (b.kind == .item) {
@@ -1150,7 +1157,12 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     while (we < src.len and isWord(src[we])) we += 1;
     const word = src[ws..we];
     const ctx = contextAt(req.schema, src, off);
-    if (ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
+    // `event` in a subscription's handler: its type from the schema (A9).
+    if (ctx == .expr and ctx.expr.owner == .attr and std.mem.eql(u8, word, "event") and pathBefore(a, src, ctx.expr.start, ws).path.len == 0) if (subOf(req.schema, ctx.expr.tag)) |x| {
+        try md.print(a, "```roc\nevent : {s}\n```\n{s}\n", .{ x.value_type, try eventDetail(a, req.schema, ctx.expr.tag) });
+        range = rangeOf(src, ws, we);
+    };
+    if (md.items.len == 0 and ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
         const x = ctx.expr;
         const before = pathBefore(a, src, x.start, ws);
         const tree = treeAt(a, src, req.good, off);
@@ -1408,6 +1420,32 @@ test "lsp_analyze: completion of `<boink:media>`, its attributes and its feature
     try testing.expectEqual(@as(usize, 0), other.len);
 }
 
+test "lsp_analyze: `<boink:frame>` (A9): the tag, its one attribute, the type of `event`" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion }\n</script>\n<main>\n\t{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}\n\t<boink:media feature=\"prefers-color-scheme\" on={bar = bar.to(1)} />\n\t<p onclick={bar = bar.to(0)}>{bar.value()}</p>\n</main>\n";
+    const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "<boink:f") });
+    try testing.expect(hasLabel(tags, "boink:frame"));
+    for (tags) |it| if (std.mem.eql(u8, it.label, "boink:frame")) try testing.expectEqualStrings(schemam.current.sub("frame").?.doc, it.detail);
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "<boink:frame ") });
+    try testing.expectEqual(@as(usize, 1), attrs.len);
+    try testing.expectEqualStrings("on", attrs[0].label);
+    // `event` in its handler is the time, an F64; in another subscription's or an element's, the text.
+    const detail = struct {
+        fn of(items: []const Item) []const u8 {
+            for (items) |it| if (std.mem.eql(u8, it.label, "event")) return it.detail;
+            return "none";
+        }
+    }.of;
+    const in_frame = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.step(ev") });
+    try testing.expect(std.mem.startsWith(u8, detail(in_frame), "F64, the event of <boink:frame>"));
+    const in_media = try complete(a, testing.io, .{ .op = "complete", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "on={bar = bar.to(") });
+    try testing.expectEqualStrings("Str, the event data", detail(in_media));
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/F.boink", .text = src, .position = pointAfter(src, "bar.step(ev") })).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "event : F64") != null);
+}
+
 test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -1419,13 +1457,16 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     try testing.expectEqual(want.len, attrs.len);
     for (want, attrs) |w, it| try testing.expectEqualStrings(w, it.label);
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
-    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media" };
+    // By label, in the schema's order; the list can grow (A9: `boink:frame`).
+    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media", "boink:frame" };
     var k: usize = 0;
+    var n: usize = 0;
     for (tags) |it| if (std.mem.startsWith(u8, it.label, "boink:")) {
-        try testing.expectEqualStrings(want_tags[k], it.label);
-        k += 1;
+        n += 1;
+        if (k < want_tags.len and std.mem.eql(u8, want_tags[k], it.label)) k += 1;
     };
     try testing.expectEqual(want_tags.len, k);
+    try testing.expectEqual(schemam.current.subs.len, n);
     // Another schema gives other lists: nothing is fixed in the language server.
     const other: schemam.Schema = comptime schemam.resolve(.{
         .name = "test",

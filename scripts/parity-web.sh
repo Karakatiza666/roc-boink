@@ -6,7 +6,8 @@
 # scripts of tests/parity/dialog/ (step A4) against their app, then the nest scripts of
 # tests/parity/nest/ (A5 follow-up) against theirs, then the builtin scripts of
 # tests/parity/builtin/ (A7) against theirs, then the flip scripts of tests/parity/flip/ (A8)
-# against theirs, then the media scripts of
+# against theirs, then the frame scripts of tests/parity/frame/ (A9) against theirs, then the
+# media scripts of
 # tests/parity/media/ against examples/scheme.roc.
 # Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
 # host). Builds into build/parity-<opt>/.
@@ -59,6 +60,15 @@ out=build/parity-$opt/flip.wasm
 scripts/roc-build-app.sh "$roc" "$opt" "$flip_dir/flip_web.roc" "$out" || exit 1
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${flip[@]}" || exit 1
+# The frame scripts of step A9 (docs/ANIMATION_DESIGN.md 8.7) against their own app.
+# PARITY_FRAME_DIR: another directory with frame_web.roc and frame_*.txt (drafts).
+frame_dir=${PARITY_FRAME_DIR:-tests/parity/frame}
+frame=("$frame_dir"/frame_*.txt)
+[ -f "${frame[0]}" ] && [ -f "$frame_dir/frame_web.roc" ] || { echo "parity web: no frame app and scripts in $frame_dir" >&2; exit 1; }
+out=build/parity-$opt/frame.wasm
+scripts/roc-build-app.sh "$roc" "$opt" "$frame_dir/frame_web.roc" "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${frame[@]}" || exit 1
 # The media scripts (docs/COLOR_SCHEME_DESIGN.md 8) against examples/scheme.roc.
 # PARITY_MEDIA_DIR: another directory of media_*.txt (drafts).
 media_dir=${PARITY_MEDIA_DIR:-tests/parity/media}

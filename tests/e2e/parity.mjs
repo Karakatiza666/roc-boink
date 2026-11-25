@@ -34,6 +34,14 @@
 // against flip_web.roc: `expect rect SEL X Y W H` is the element's border box
 // (`getBoundingClientRect`, to 0.5 px), as on the desktop.
 //
+// The frame scripts (step A9, docs/ANIMATION_DESIGN.md 8.7; tests/parity/frame/frame_*.txt) run
+// against frame_web.roc. The page's requestAnimationFrame is the virtual clock's: its callbacks
+// run only at an `advance` (one frame for each, after the seek; `advance 0` is a frame at the same
+// time), with the virtual time as the time stamp, so a frame handler gets the exact time.
+// `expect calls N` is the number of hole calls of the last update (`app.stats.calls`), `expect
+// frames N` the number of frame callbacks run since the start; `expect animating` is also true
+// while a frame callback is pending.
+//
 // The test serves its three files itself (Playwright routing, no port): its own page
 // (no page style, as the desktop window has none, so scroll offsets match), runtime.js
 // and the wasm.
@@ -89,8 +97,15 @@ const clockJs = `(() => {
       if (t >= end) a.finish(); else a.currentTime = t;
     }
   };
-  C.advance = (ms) => { C.sync(); C.vt += ms; C.seek(); };
-  C.animating = () => document.getAnimations().some((a) => a.playState !== 'finished');
+  // The frame clock (A9): the callbacks asked for before a frame run in it, in order.
+  const raf = new Map();
+  let rafId = 0;
+  C.frames = 0;
+  window.requestAnimationFrame = (f) => { raf.set(++rafId, f); return rafId; };
+  window.cancelAnimationFrame = (id) => { raf.delete(id); };
+  C.frame = () => { const fs = [...raf.values()]; raf.clear(); for (const f of fs) { C.frames++; f(C.vt); } };
+  C.advance = (ms) => { C.sync(); C.vt += ms; C.seek(); C.frame(); };
+  C.animating = () => raf.size > 0 || document.getAnimations().some((a) => a.playState !== 'finished');
   C.count = (sel, subtree) => document.querySelector(sel).getAnimations({ subtree }).length;
 })();`;
 
@@ -186,6 +201,8 @@ async function runScript(browser, path) {
     if ((m = /^expect scroll viewport (\d+) (\d+)$/.exec(step))) return { want: `${m[1]} ${m[2]}`, got: await page.evaluate(() => `${Math.round(scrollX)} ${Math.round(scrollY)}`) };
     if ((m = /^expect keyframes (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.keyframes())) };
     if ((m = /^expect subs (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.subs())) };
+    if ((m = /^expect calls (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.stats.calls)) };
+    if ((m = /^expect frames (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => window.__a3w.frames)) };
     if ((m = /^expect count (\S+) (\d+)$/.exec(step))) return { want: m[2], got: String(await page.evaluate((s) => document.querySelectorAll(s).length, m[1])) };
     if ((m = /^expect attr (\S+) (\S+) "(.*)"$/.exec(step))) return { want: m[3], got: String(await page.evaluate(([s, a]) => document.querySelector(s)?.getAttribute(a), [m[1], m[2]])) };
     if ((m = /^expect noattr (\S+) (\S+)$/.exec(step))) return { want: 'none', got: await page.evaluate(([s, a]) => { const el = document.querySelector(s); return !el ? 'NO ELEMENT' : el.hasAttribute(a) ? `"${el.getAttribute(a)}"` : 'none'; }, [m[1], m[2]]) };

@@ -1062,6 +1062,22 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         mounted.push([`${block}:${index}`, stop, send]);
         return stop;
       }
+      // The frame clock (`Html.on_frame`, docs/ANIMATION_DESIGN.md 5.4, 8.7): on each animation
+      // frame while the node is mounted, the frame time in ms (the rAF time stamp). After its
+      // UNSUB (also one in the update that this frame's handler makes) no frame is asked for.
+      case 'frame': {
+        let on = true;
+        let h;
+        const tick = (t) => {
+          go(String(t));
+          if (on) h = requestAnimationFrame(tick);
+        };
+        h = requestAnimationFrame(tick);
+        return () => {
+          on = false;
+          cancelAnimationFrame(h);
+        };
+      }
       default:
         console.error(`boink: unknown subscription ${kind}`);
         return () => {};
