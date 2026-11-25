@@ -20,6 +20,10 @@
   --ui-pad: 6px;
   --ui-track: #d4d4da;
   --ui-thumb: 16px;
+  --ui-in: 150ms;
+  --ui-out: 100ms;
+  --ui-ease-in: ease-out;
+  --ui-ease-out: ease-in;
 }
 
 .ui-select, .ui-menu { position: relative; display: inline-block; font-size: var(--ui-font-size); color: var(--ui-fg); }
@@ -111,3 +115,49 @@
 .ui-col-resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; border-right: 1px solid var(--ui-border); box-sizing: border-box; }
 .ui-td { padding: 0 var(--ui-pad); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .ui-table-body { overflow-y: auto; height: 200px; overflow-anchor: none; }
+
+/* The toasts: a column in the bottom right corner of the window, the newest at the bottom. */
+.ui-toasts {
+  position: fixed; right: 12px; bottom: 12px; z-index: 25; display: flex; flex-direction: column;
+  align-items: flex-end; gap: 8px; font-size: var(--ui-font-size);
+}
+.ui-toast {
+  display: flex; align-items: center; gap: 8px; min-width: 180px; max-width: 320px; box-sizing: border-box;
+  padding: 8px 8px 8px 12px; background: var(--ui-bg); color: var(--ui-fg);
+  border: 1px solid var(--ui-border); border-radius: var(--ui-radius); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+.ui-toast-text { flex: 1; }
+/* The close button's cross is two CSS bars (no glyph: the desktop's bundled font has none). */
+.ui-toast-close {
+  position: relative; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--ui-radius);
+  background: transparent; color: var(--ui-muted);
+}
+.ui-toast-close:hover { background: var(--ui-subtle); }
+.ui-toast-close::before, .ui-toast-close::after {
+  content: ""; position: absolute; top: 9px; left: 4px; width: 12px; height: 2px; background: currentColor;
+}
+.ui-toast-close::before { transform: rotate(45deg); }
+.ui-toast-close::after { transform: rotate(-45deg); }
+
+/* Motion (docs/ANIMATION_DESIGN.md 3, 5.1). The popups, the dialog and its backdrop, and the
+ * toasts have `Html.transition(Anim.css({}))`: the host sets Headless UI v2's phase attributes.
+ * `data-closed` is there before the enter and during the leave, `data-enter` while it enters,
+ * `data-leave` while it leaves. The rules are what these Tailwind classes give:
+ * `transition data-closed:opacity-0 data-closed:scale-95 data-enter:ease-out data-leave:ease-in
+ * motion-reduce:transition-none`. Restyle with the `--ui-in`/`--ui-out` times and
+ * `--ui-ease-in`/`--ui-ease-out` easings, or with rules on the phase attributes. */
+.ui-listbox, .ui-menu-list, .ui-layer > .ui-dim, .ui-dialog, .ui-toast {
+  transition-property: opacity, transform; transition-duration: var(--ui-in); transition-timing-function: var(--ui-ease-in);
+}
+.ui-listbox[data-leave], .ui-menu-list[data-leave], .ui-layer > .ui-dim[data-leave], .ui-dialog[data-leave], .ui-toast[data-leave] {
+  transition-duration: var(--ui-out); transition-timing-function: var(--ui-ease-out);
+}
+.ui-listbox, .ui-menu-list { transform-origin: top; }
+.ui-listbox[data-closed], .ui-menu-list[data-closed] { opacity: 0; transform: scale(0.95); }
+.ui-layer > .ui-dim[data-closed] { opacity: 0; }
+.ui-dialog[data-closed] { opacity: 0; transform: translate(-50%, -50%) scale(0.95); }
+.ui-toast[data-closed] { opacity: 0; }
+.ui-toast[data-closed][data-enter] { transform: translateY(8px); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-listbox, .ui-menu-list, .ui-layer > .ui-dim, .ui-dialog, .ui-toast { transition: none; }
+}

@@ -2,6 +2,9 @@ size 640 720
 # Milestone M5, packages/ui: `Ui.select` (Blitz has no <select>), the WAI-ARIA select-only
 # combobox (examples/widgets/desktop.roc). The focus stays on the combobox; the open list's
 # highlight is `aria-activedescendant`. Keyboard, pointer, the outside click, Escape.
+# The keys and the focus, not the motion: under reduced motion Ui.css has no transition,
+# so a closed popup goes at once (the motion: tests/parity/ui, step A10).
+motion reduce
 expect attr #fruit-button role "combobox"
 expect attr #fruit-button aria-expanded "false"
 expect text #fruit-button "Pear"

@@ -225,6 +225,19 @@ async function runScript(browser, path) {
       await frames(page);
       continue;
     }
+    // As the desktop harness: type text into an element (it gets the focus), press a key on the focused element.
+    if ((m = /^type (\S+) "(.*)"$/.exec(step))) {
+      await page.locator(m[1]).pressSequentially(m[2]);
+      await page.evaluate(() => window.__a3w.sync());
+      await frames(page);
+      continue;
+    }
+    if ((m = /^key (\S+)$/.exec(step))) {
+      await page.keyboard.press(m[1]);
+      await page.evaluate(() => window.__a3w.sync());
+      await frames(page);
+      continue;
+    }
     if ((m = /^motion (reduce|no-preference)$/.exec(step))) { await page.emulateMedia({ reducedMotion: m[1] }); await frames(page); continue; }
     if ((m = /^scheme (light|dark)$/.exec(step))) { await page.emulateMedia({ colorScheme: m[1] }); await frames(page); continue; }
     if (step === 'resub') {

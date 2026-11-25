@@ -1,0 +1,38 @@
+> start
+> size 200 300
+> expect count .ui-toast 0
+> click #notify
+  click "" (6 ops)
+> expect count .ui-toast 1
+> expect attr #toasts-0 data-enter ""
+> expect css #toasts-0 opacity "0"
+> expect css #toasts-0 transform "matrix(1, 0, 0, 1, 0, 8)"
+> advance 100
+> expect css #toasts-0 opacity "0.5"
+> expect css #toasts-0 transform "matrix(1, 0, 0, 1, 0, 4)"
+> advance 100
+> expect css #toasts-0 opacity "1"
+> expect css #toasts-0 transform "none"
+> expect noattr #toasts-0 data-enter
+> expect animating false
+> expect law
+> click #notify
+  click "" (5 ops)
+> advance 200
+> expect count .ui-toast 2
+> expect css #toasts-1 opacity "1"
+> click #toasts-0>.ui-toast-close
+  click "" (1 ops)
+> expect count .ui-toast 2
+> expect attr #toasts-0 data-leave ""
+> expect css #toasts-0 transform "none"
+> advance 50
+> expect css #toasts-0 opacity "0.5"
+> advance 50
+  outro ended (1 ops)
+> expect count .ui-toast 1
+> expect count #toasts-0 0
+> expect css #toasts-1 opacity "1"
+> expect animating false
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0

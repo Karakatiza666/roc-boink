@@ -1,6 +1,6 @@
 ## Boink UI (milestone M5 of the desktop platform, docs/gpu/blitz-design.md 8.3): a
 ## `packages/html` companion with the controls Blitz does not have or that every app
-## writes again: select, dialog, menu, table, tree view, colour picker, slider. Roc views
+## writes again: select, dialog, menu, toasts, table, tree view, colour picker, slider. Roc views
 ## and plain CSS (`Ui.css`, custom properties `--ui-*` that Tailwind or an app restyles),
 ## the same on the web and on the desktop. Each has keyboard access and ARIA roles.
 ## Release name `boink-ui`; apps import it as `ui`.

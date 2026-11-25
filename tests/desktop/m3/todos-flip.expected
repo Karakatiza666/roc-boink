@@ -1,0 +1,48 @@
+> start
+  sub media "light" (0 ops)
+> type #new "milk"
+  input "m" (1 ops)
+  input "mi" (1 ops)
+  input "mil" (1 ops)
+  input "milk" (1 ops)
+> key Enter
+  submit "milk" (13 ops)
+> type #new "eggs"
+  input "e" (1 ops)
+  input "eg" (1 ops)
+  input "egg" (1 ops)
+  input "eggs" (1 ops)
+> key Enter
+  submit "eggs" (12 ops)
+> type #new "bread"
+  input "b" (1 ops)
+  input "br" (1 ops)
+  input "bre" (1 ops)
+  input "brea" (1 ops)
+  input "bread" (1 ops)
+> key Enter
+  submit "bread" (12 ops)
+> expect count "#list > div" 3
+> expect attr "#list > div" data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+> expect animating false
+> expect rect "#list > div" 16 94 448 32 @1
+> expect rect "#list > div" 16 130 448 32 @2
+> click "#list button.remove" @0
+  click "" (4 ops)
+> expect count "#list > div" 2
+> expect css "#list > div" transform "matrix(1, 0, 0, 1, 0, 36)" @0
+> expect css "#list > div" transform "matrix(1, 0, 0, 1, 0, 36)" @1
+> expect animating true
+> advance 400
+> expect animating false
+> expect css "#list > div" transform "none" @0
+> expect css "#list > div" transform "none" @1
+> expect rect "#list > div" 16 58 448 32 @0
+> expect rect "#list > div" 16 94 448 32 @1
+> expect law
+> click "#list button.remove" @1
+  click "" (4 ops)
+> expect count "#list > div" 1
+> expect animating false
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0

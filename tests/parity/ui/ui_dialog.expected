@@ -1,0 +1,42 @@
+> start
+> size 200 300
+> expect count #dlg 0
+> click #open
+  click "" (8 ops)
+> expect count #dlg 1
+> expect attr #dlg data-enter ""
+> expect css #dlg opacity "0"
+> expect css .ui-dim opacity "0"
+> advance 100
+> expect css #dlg opacity "0.5"
+> expect css .ui-dim opacity "0.5"
+> advance 100
+> expect css #dlg opacity "1"
+> expect css .ui-dim opacity "1"
+> expect noattr #dlg data-enter
+> expect noattr .ui-dim data-enter
+> expect animating false
+> expect law
+> click #dlg-cancel
+  click "" (1 ops)
+> expect count #dlg 1
+> expect attr #dlg data-leave ""
+> expect attr .ui-dim data-leave ""
+> advance 50
+> expect css #dlg opacity "0.5"
+> expect css .ui-dim opacity "0.5"
+> advance 60
+  outro ended (1 ops)
+> expect count #dlg 0
+> expect count .ui-layer 0
+> expect animating false
+> expect law
+> click #open
+  click "" (7 ops)
+> advance 100
+> expect css #dlg opacity "0.5"
+> advance 100
+> expect css #dlg opacity "1"
+> expect animating false
+> expect law
+> exit: blocks 2, live Roc allocations after deinit 0

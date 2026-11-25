@@ -9,14 +9,14 @@
   input "mil" (1 ops)
   input "milk" (1 ops)
 > key Enter
-  submit "milk" (12 ops)
+  submit "milk" (13 ops)
 > type #new "eggs"
   input "e" (1 ops)
   input "eg" (1 ops)
   input "egg" (1 ops)
   input "eggs" (1 ops)
 > key Enter
-  submit "eggs" (11 ops)
+  submit "eggs" (12 ops)
 > click #theme
   click "" (2 ops)
 > click #theme
@@ -28,7 +28,7 @@
   input "brea" (1 ops)
   input "bread" (1 ops)
 > key Enter
-  submit "bread" (11 ops)
+  submit "bread" (12 ops)
 > expect count "#list > div" 3
 > expect value #new ""
 > expect text #list "milkxeggsxbreadx"
@@ -47,7 +47,7 @@
 > click #theme
   click "" (2 ops)
 > click "#list > div:nth-child(3) .remove"
-  click "" (3 ops)
+  click "" (4 ops)
 > expect count "#list > div" 2
 > expect text #left "1 left"
 > expect law

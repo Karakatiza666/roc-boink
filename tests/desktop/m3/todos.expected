@@ -10,7 +10,7 @@
   input "milk" (1 ops)
 > expect attr #new value "milk"
 > key Enter
-  submit "milk" (12 ops)
+  submit "milk" (13 ops)
 > expect count "#list > div" 1
 > expect value #new ""
 > type #new "eggs"
@@ -19,7 +19,7 @@
   input "egg" (1 ops)
   input "eggs" (1 ops)
 > submit #new
-  submit "eggs" (11 ops)
+  submit "eggs" (12 ops)
 > type #new "bread"
   input "b" (1 ops)
   input "br" (1 ops)
@@ -27,7 +27,7 @@
   input "brea" (1 ops)
   input "bread" (1 ops)
 > key Enter
-  submit "bread" (11 ops)
+  submit "bread" (12 ops)
 > allocs add
 > type #new "  "
   input " " (1 ops)
@@ -52,13 +52,13 @@
 > expect rects goldens/todos.rects
 > hover "#list > div" @1
 > click "#list button.remove" @1
-  click "" (3 ops)
+  click "" (4 ops)
 > allocs remove
 > expect count "#list > div" 2
 > expect texts "#list span" "milk" "bread"
 > hover "#list > div" @0
 > click "#list button.remove" @0
-  click "" (3 ops)
+  click "" (4 ops)
 > expect count "#list > div" 1
 > expect checked "#list input" true
 > type #new "tea"
@@ -66,9 +66,10 @@
   input "  te" (1 ops)
   input "  tea" (1 ops)
 > key Enter
-  submit "  tea" (11 ops)
+  submit "  tea" (12 ops)
 > expect texts "#list span" "bread" "tea"
 > expect title "Todos (1)"
+> advance 400
 > expect rects goldens/todos-removed.rects
 > expect law
 > exit: blocks 3, live Roc allocations after deinit 0

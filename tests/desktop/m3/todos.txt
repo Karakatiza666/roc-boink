@@ -44,5 +44,7 @@ type #new "tea"
 key Enter
 expect texts "#list span" "bread" "tea"
 expect title "Todos (1)"
+# The removes slide the todos after them up (FLIP, 400 ms, step A10): the rects after the motion.
+advance 400
 expect rects goldens/todos-removed.rects
 expect law

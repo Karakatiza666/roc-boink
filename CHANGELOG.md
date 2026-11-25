@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Motion in packages/ui and the todos (docs/ANIMATION_DESIGN.md A10)
+
+- `packages/ui`: the select's list, the menu's list, the dialog and its dimmed backdrop enter and leave with `Html.transition(Anim.css({}))`. `Ui.css` has the rules that the Tailwind classes `transition data-closed:opacity-0 data-closed:scale-95 data-enter:ease-out data-leave:ease-in motion-reduce:transition-none` give (Headless UI v2's phase attributes). A closed popup or dialog stays, inert, until its fade ended; opened again during its fade, it comes back from where it is. Restyle the motion with the new `--ui-in` (150 ms), `--ui-out` (100 ms), `--ui-ease-in` (`ease-out`) and `--ui-ease-out` (`ease-in`) properties. Under reduced motion there is no transition. The API of the components does not change.
+- `packages/ui`: new toasts (Headless UI's notification): `Ui.Toasts`, `Ui.toasts_state`, `Ui.toast(state, message)`, `Ui.toast_drop(state)` (the oldest goes; call it from `Html.every` for toasts that close after a time) and the view `Ui.toasts(id, lens)`, a `role=status` live region in the bottom right corner. A toast fades in and moves up 8 px, and fades out when its close button removes it.
+- Examples: `examples/widgets` shows a toast when the menu's Save is chosen. The L3 todos (`examples/todomvc/app.roc` on the web, `examples/desktop/todos.roc` on the desktop) have `Html.animate(Anim.flip({}))` on each todo: a remove slides the todos after it to their places. The TodoMVC template does not get `animate:flip`, because a level-2 markup swap of `boink dev` does not accept a template with a static directive (see the A10 notes).
+- Tests: `tests/parity/ui/` (`ui_popups`, `ui_dialog`, `ui_toast`, `ui_reduce`: values at fixed times, the same on both hosts) and `tests/parity/todos/todos_flip.txt` (web) in `scripts/parity-web.sh`; `tests/desktop/m3/todos-flip.txt` (desktop); `tests/e2e/parity.mjs` steps `type SEL "text"` and `key K`; Roc expects in `Ui.roc` (toasts, the transition marks). The m5 keyboard scripts run under `motion reduce`; `ui-look` and `m3/todos` take their goldens after `advance`, and the pictures are the same as before. Expected outputs have one more op where a popup opens (INTRO), a closed popup is removed (REMOVE after its outro) or a todo is added or removed (FLIP); the three widgets rect goldens have one more line, the empty toast region.
+- Sizes (release wasm, `-Dboink-release`, base and change both at 7bd2e80): 77 of 79 files byte-identical, the release host too; `todomvc` 160,994 -> 161,248 B (+254), `widgets` 483,441 -> 500,440 B (+16,999: the toasts and their CSS).
+
 ### compiler-rt in the web host (docs/BOINK_CONSOLIDATE.md H0b), and api-check copies imported files
 
 - Web host (`build.zig`): each web host object (check, release, nosets-release, dev) has compiler-rt in it (`bundle_compiler_rt`). Before, host code with a `u128` multiply (for example `std.StringHashMap`, Wyhash) made the app import `__multi3`; the Roc link does not add compiler-rt and `runtime.js` does not give it, so the app did not start ("boink: no import __multi3"). The final link keeps only the compiler-rt functions that the app calls.
@@ -15,6 +23,12 @@
 | Boink release apps (40) | same size, or 1 B smaller (edits, jsbench, jsbench_tpl, stress, stress_tpl); the order of some host data items changes |
 | Web host objects (not shipped) | release 108,783 to 327,470 B |
 | `runtime.js` | no change |
+
+### The frame clock on the desktop (docs/ANIMATION_DESIGN.md A9, desktop half)
+
+- Desktop host (`platforms/desktop/host/src/view.rs`, `ui.rs`, `window.rs`): the sub kind `frame` (`Html.on_frame`, `<boink:frame>`). While a frame subscription is mounted, the window draws at the frame rate. After each frame, each subscription fires once in SUB order with the host clock in ms. One that a fire or an event mounts waits for the next frame. An UNSUB stops it at once, also one in the update of its own fire. With none mounted the loop is idle again. No engine, adapter or ABI change.
+- Harness (`uiscript.rs`): `advance MS` is one frame (the subscriptions fire with the virtual time); `until` moves in frames of 16 ms while one is mounted, as the web runner does; `expect animating` is also true while one is mounted; new steps `expect calls N` (hole calls of the last update) and `expect frames N`.
+- Tests: `tests/parity/frame/` runs on the desktop with the web's values (`scripts/desktop.sh ui parity/frame/frame_tween`, `_stop`, `_spring`); `queue/frames` (order, an UNSUB from an earlier fire of the same frame, a mount by a fire); unit test `frame_order_and_mount_frame`; the window check `frame_window_check` (`tests/desktop/queue/frame.roc`: frames while the subscription is mounted, idle after it). See docs/gpu/blitz-design.md 12, "A9: frame subscriptions".
 
 ### Values that move and the frame clock (docs/ANIMATION_DESIGN.md A9, shared part)
 

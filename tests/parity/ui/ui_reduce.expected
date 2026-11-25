@@ -1,0 +1,44 @@
+> start
+> size 200 300
+> motion reduce
+> click #fruit-button
+  click "" (31 ops)
+> expect count #fruit-list 1
+> expect css #fruit-list opacity "1"
+> expect animating false
+> click #fruit-opt-plum
+  mouseenter "" (3 ops)
+  click "" (4 ops)
+  click "" (4 ops)
+  outro ended (1 ops)
+> expect count #fruit-list 0
+> expect text #fruit-button "Plum"
+> click #file-button
+  click "" (15 ops)
+> expect css #file-list opacity "1"
+> click #file-item-0
+  mouseenter "" (0 ops)
+  click "" (4 ops)
+  outro ended (1 ops)
+> expect count #file-list 0
+> expect text #log "new"
+> click #open
+  click "" (8 ops)
+> expect css #dlg opacity "1"
+> expect css .ui-dim opacity "1"
+> expect animating false
+> click #dlg-cancel
+  click "" (1 ops)
+  outro ended (1 ops)
+> expect count #dlg 0
+> click #notify
+  click "" (6 ops)
+> expect css #toasts-0 opacity "1"
+> expect css #toasts-0 transform "none"
+> click #toasts-0>.ui-toast-close
+  click "" (1 ops)
+  outro ended (1 ops)
+> expect count .ui-toast 0
+> expect animating false
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

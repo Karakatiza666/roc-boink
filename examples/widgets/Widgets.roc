@@ -5,7 +5,9 @@ import core.Lens
 
 ## The `packages/ui` components in one page, shared by the web app (app.roc,
 ## tests/e2e/widgets_test.roc) and the desktop app (desktop.roc, tests/desktop/m5/ui-*.txt):
-## a select, a menu, a dialog, a slider, a colour picker, a tree view and a table.
+## a select, a menu, a dialog, toasts (the menu's Save shows one), a slider, a colour picker,
+## a tree view and a table. The popups, the dialog and the toasts have enter and leave
+## transitions (`Ui.css`; tests/parity/ui).
 Widgets :: [].{
 	Person : { id : U64, name : Str, age : U64, city : Str }
 
@@ -13,6 +15,7 @@ Widgets :: [].{
 		fruit : Ui.Select,
 		menu : Ui.Menu,
 		dialog : Ui.Dialog,
+		toasts : Ui.Toasts,
 		volume : Ui.Slider,
 		color : Ui.Color,
 		tree : Ui.Tree,
@@ -28,6 +31,7 @@ Widgets :: [].{
 		fruit: Ui.select_state("pear"),
 		menu: Ui.menu_state,
 		dialog: Ui.dialog_state,
+		toasts: Ui.toasts_state,
 		volume: Ui.slider_state(40),
 		color: Ui.color_state("#3366cc"),
 		tree: Ui.tree_state,
@@ -81,6 +85,7 @@ Widgets :: [].{
 						),
 					],
 				),
+				Ui.toasts("toasts", toasts_lens),
 			],
 		)
 }
@@ -117,7 +122,7 @@ menu_items : List(Ui.MenuItem(Widgets.Model))
 menu_items = [
 	{ label: "New", act: |m| { ..m, log: "new" } },
 	{ label: "Open", act: |m| { ..m, log: "open" } },
-	{ label: "Save", act: |m| { ..m, log: "save" } },
+	{ label: "Save", act: |m| { ..m, log: "save", toasts: Ui.toast(m.toasts, "Saved") } },
 	{ label: "Close", act: |m| { ..m, log: "close" } },
 ]
 
@@ -164,6 +169,9 @@ menu_lens = Lens.new(|m| m.menu, |m, f| { ..m, menu: f(m.menu) })
 
 dialog_lens : Lens(Widgets.Model, Ui.Dialog)
 dialog_lens = Lens.new(|m| m.dialog, |m, f| { ..m, dialog: f(m.dialog) })
+
+toasts_lens : Lens(Widgets.Model, Ui.Toasts)
+toasts_lens = Lens.new(|m| m.toasts, |m, f| { ..m, toasts: f(m.toasts) })
 
 volume_lens : Lens(Widgets.Model, Ui.Slider)
 volume_lens = Lens.new(|m| m.volume, |m, f| { ..m, volume: f(m.volume) })

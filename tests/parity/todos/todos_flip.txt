@@ -1,0 +1,36 @@
+size 200 300
+# Step A10 (docs/ANIMATION_DESIGN.md 8.8): the L3 TodoMVC (examples/todomvc) has
+# `Html.animate(Anim.flip({}))` on the root of each todo. A remove slides the todos after it
+# up to their places (400 ms, Svelte's cubic out). The web half: the desktop's L3 todos
+# (examples/desktop/todos.roc) has its own script, tests/desktop/m3/todos-flip.txt. The page
+# has no stylesheet and the row heights come from the font, so the script reads the motion
+# (animations, `expect animating`) and the end (no transform), not the distances.
+type .new-todo "a"
+key Enter
+type .new-todo "b"
+key Enter
+type .new-todo "c"
+key Enter
+expect count .todo-list>li 3
+expect attr .todo-list>li data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+# An add at the end moves no todo.
+expect animating false
+# A remove of the first todo: the two others slide up.
+click .todo-list>li:first-child>.view>.destroy
+expect count .todo-list>li 2
+expect animating true
+expect animations .todo-list>li:first-child 1
+expect animations .todo-list>li:last-child 1
+advance 200
+expect animating true
+advance 200
+expect animating false
+expect animations .todo-list>li:first-child 0
+expect css .todo-list>li:first-child transform "none"
+expect css .todo-list>li:last-child transform "none"
+expect law
+# A remove of the last todo moves nothing.
+click .todo-list>li:last-child>.view>.destroy
+expect count .todo-list>li 1
+expect animating false
+expect law

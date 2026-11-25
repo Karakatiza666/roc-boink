@@ -4,21 +4,27 @@
 > expect pixels goldens/ui-closed.png
 > screenshot .tmp/screens/blitz-m5/ui-closed.png
 > click #fruit-button
-  click "" (44 ops)
+  click "" (45 ops)
 > key ArrowDown
   keydown "ArrowDown" (3 ops)
+> advance 200
 > expect pixels goldens/ui-select.png
 > screenshot .tmp/screens/blitz-m5/ui-select.png
 > key Escape
   keydown "Escape" (4 ops)
+> advance 200
+  outro ended (1 ops)
 > click #file-button
-  click "" (20 ops)
+  click "" (21 ops)
 > key ArrowDown
   keydown "ArrowDown" (3 ops)
+> advance 200
 > expect pixels goldens/ui-menu.png
 > screenshot .tmp/screens/blitz-m5/ui-menu.png
 > key Escape
   keydown "Escape" (3 ops)
+> advance 200
+  outro ended (1 ops)
 > click #files-node-src
   click "" (4 ops)
 > key ArrowRight
@@ -36,7 +42,7 @@
 > expect pixels goldens/ui-tree-table.png
 > screenshot .tmp/screens/blitz-m5/ui-tree-table.png
 > click #open-dialog
-  click "" (10 ops)
+  click "" (11 ops)
 > type #dlg-name "Report"
   keydown "R" (0 ops)
   input "R" (1 ops)
@@ -50,6 +56,7 @@
   input "Repor" (1 ops)
   keydown "t" (0 ops)
   input "Report" (1 ops)
+> advance 200
 > expect rects goldens/ui-dialog.rects
 > expect pixels goldens/ui-dialog.png
 > screenshot .tmp/screens/blitz-m5/ui-dialog.png

@@ -3,6 +3,7 @@ import core.View
 import core.Lens
 import core.Ctx
 import core.Attr
+import core.Anim
 import core.TestHost
 import "ui.css" as ui_css : Str
 
@@ -13,6 +14,13 @@ import "ui.css" as ui_css : Str
 ## (combobox, menu button, dialog, tree, slider, column header). Popups are layers in the
 ## page (a transparent backdrop closes them on an outside click); focus moves with
 ## `Ctx.focus!`. Ids: each component takes an id and names its parts `ID-...`.
+##
+## Motion (docs/ANIMATION_DESIGN.md 3, 5.1): the select's and the menu's popups, the dialog
+## and the toasts enter and leave with `Html.transition(Anim.css({}))`. The host sets Headless
+## UI v2's phase attributes (`data-closed`, `data-enter`, `data-leave`, `data-transition`) and
+## `Ui.css` does the motion; a closed popup stays until its fade ended. Times and easings are
+## the `--ui-in`, `--ui-out`, `--ui-ease-in` and `--ui-ease-out` properties. Under reduced
+## motion (`prefers-reduced-motion: reduce`) there is no transition.
 ##
 ## Restyle with the `--ui-*` custom properties (`Ui.css`, `:root`), or with your own rules
 ## on the `ui-*` classes. Tailwind: `@theme` or plain CSS after `Ui.css`.
@@ -93,6 +101,7 @@ Ui :: [].{
 						[
 							attr("id", "${id}-list"),
 							class("ui-listbox"),
+							Html.transition(Anim.css({})),
 							attr("role", "listbox"),
 							attr("tabindex", "-1"),
 							# After an option's click (it chose): close, focus back on the combobox.
@@ -203,6 +212,7 @@ Ui :: [].{
 						[
 							attr("id", "${id}-list"),
 							class("ui-menu-list"),
+							Html.transition(Anim.css({})),
 							attr("role", "menu"),
 							attr("tabindex", "-1"),
 							attr("aria-labelledby", "${id}-button"),
@@ -272,12 +282,13 @@ Ui :: [].{
 				"div",
 				[class("ui-layer")],
 				[
-					el("div", [class("ui-backdrop ui-dim"), Html.on_click_with(|m, ctx| dialog_close!(lens, m, ctx))], []),
+					el("div", [class("ui-backdrop ui-dim"), Html.transition(Anim.css({})), Html.on_click_with(|m, ctx| dialog_close!(lens, m, ctx))], []),
 					el(
 						"div",
 						[
 							attr("id", id),
 							class("ui-dialog"),
+							Html.transition(Anim.css({})),
 							attr("role", "dialog"),
 							attr("aria-modal", "true"),
 							attr("aria-labelledby", "${id}-title"),
@@ -293,6 +304,39 @@ Ui :: [].{
 					),
 				],
 			),
+		)
+	}
+
+	# ---------------------------------------------------------------- toasts
+
+	## A toast: its number (it names the element, `ID-N`) and its message.
+	Toast : { id : U64, text : Str }
+
+	## The toasts on screen, the oldest first, and the number of the next one.
+	Toasts : { items : List(Ui.Toast), next : U64 }
+
+	toasts_state : Ui.Toasts
+	toasts_state = { items: [], next: 0 }
+
+	## Show a new toast with this message, after the others.
+	toast : Ui.Toasts, Str -> Ui.Toasts
+	toast = |t, msg| { items: t.items.append({ id: t.next, text: msg }), next: t.next + 1 }
+
+	## Close the oldest toast. For toasts that close after a time, call it from a timer:
+	## `Html.show(|m| !m.toasts.items.is_empty(), Html.every(4000, |_, m| { ..m, toasts: Ui.toast_drop(m.toasts) }))`.
+	toast_drop : Ui.Toasts -> Ui.Toasts
+	toast_drop = |t| { ..t, items: t.items.drop_first(1) }
+
+	## The toasts (Headless UI's notification): a `role=status` live region in the bottom
+	## right corner of the window, so a screen reader reads a new message. Each toast has a
+	## close button. A toast fades and moves up when it comes, and fades when it goes.
+	toasts : Str, Lens(s, Ui.Toasts) -> View(s)
+	toasts = |id, lens| {
+		items = Lens.new(|m| lens.read(m).items, |m, f| lens.modify(m, |t| { ..t, items: f(t.items) }))
+		el(
+			"div",
+			[attr("id", id), class("ui-toasts"), attr("role", "status"), attr("aria-live", "polite")],
+			[Html.each(items, |t| t.id.to_str(), toast_view(id))],
 		)
 	}
 
@@ -698,6 +742,18 @@ dialog_close! = |lens, m, ctx| {
 	lens.modify(m, |d| { ..d, open: Bool.False })
 }
 
+# A toast of `Ui.toasts`: its message and a close button (the item removes itself).
+toast_view : Str -> View(Ui.Toast)
+toast_view = |id|
+	el(
+		"div",
+		[Html.attr_of("id", |t| "${id}-${t.id.to_str()}"), class("ui-toast"), Html.transition(Anim.css({}))],
+		[
+			el("span", [class("ui-toast-text")], [text_of(|t| t.text)]),
+			el("button", [attr("type", "button"), class("ui-toast-close"), attr("aria-label", "Close"), Html.on_click_remove({})], []),
+		],
+	)
+
 # A full-window layer during a drag: it gets the pointer's moves and its release, wherever
 # the pointer is (no pointer capture on the desktop).
 drag_layer : Str, (Str, s -> s), (s -> s) -> View(s)
@@ -1063,4 +1119,34 @@ expect {
 	h1.model().s.open and h1.model().s.active == "b" and h2.model().s.active == "c" and h3.model().s == { value: "c", open: Bool.False, active: "c" }
 	and h4.model().s.value == "c" and !h4.model().s.open
 	and [h0, h1, h2, h3, h4].all(|h| h.lawful())
+}
+
+# Toasts (step A10): a new toast comes after the others; its close button removes it, and
+# `toast_drop` the oldest. Each toast has the transition mark.
+expect {
+	TModel : { t : Ui.Toasts }
+	lens : Lens(TModel, Ui.Toasts)
+	lens = Lens.new(|m| m.t, |m, f| { t: f(m.t) })
+	h0 = TestHost.start(Ui.toasts("n", lens), { t: Ui.toast(Ui.toast(Ui.toasts_state, "a"), "b") })
+	h1 = TestHost.fire_on(h0, "#n-0 .ui-toast-close", 0, "click", "")
+	h0.count(".ui-toast") == 2 and h1.count(".ui-toast") == 1 and h1.model().t.items == [{ id: 1, text: "b" }]
+	and Ui.toast_drop(h0.model().t).items == [{ id: 1, text: "b" }] and h0.model().t.next == 2
+	and h0.html().split_on("data-boink-t=\"css\"").len() == 3
+	and h0.lawful() and h1.lawful()
+}
+
+# The popups and the dialog (step A10): the select's list, the menu's list, the dialog and its
+# backdrop have the transition mark of `Anim.css` (Ui.css gives the motion).
+expect {
+	PModel : { d : Ui.Dialog, s : Ui.Select, m : Ui.Menu }
+	dl : Lens(PModel, Ui.Dialog)
+	dl = Lens.new(|m| m.d, |m, f| { ..m, d: f(m.d) })
+	sl : Lens(PModel, Ui.Select)
+	sl = Lens.new(|m| m.s, |m, f| { ..m, s: f(m.s) })
+	ml : Lens(PModel, Ui.Menu)
+	ml = Lens.new(|m| m.m, |m, f| { ..m, m: f(m.m) })
+	view = el("div", [], [Ui.dialog("d", dl, "T", []), Ui.select("s|s", "s", sl, |_| []), Ui.menu("m", "M", ml, [])])
+	html = Html.render(view, { d: { open: Bool.True, back: "" }, s: { value: "", open: Bool.True, active: "" }, m: { open: Bool.True, active: 0 } })
+	closed = Html.render(view, { d: Ui.dialog_state, s: Ui.select_state(""), m: Ui.menu_state })
+	html.split_on("data-boink-t=\"css\"").len() == 5 and !closed.contains("data-boink-t")
 }

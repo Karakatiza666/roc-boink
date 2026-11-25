@@ -1,7 +1,8 @@
 > start
 > size 640 720
+> motion reduce
 > click #open-dialog
-  click "" (10 ops)
+  click "" (11 ops)
 > expect attr #dlg role "dialog"
 > expect attr #dlg aria-modal "true"
 > expect text #dlg-title "Rename"
@@ -34,26 +35,30 @@
 > expect focus #dlg-cancel
 > key Escape
   keydown "Escape" (1 ops)
+  outro ended (1 ops)
 > expect count #dlg 0
 > expect focus #open-dialog
 > key Enter
-  click "" (9 ops)
+  click "" (10 ops)
 > expect focus #dlg-name
 > expect value #dlg-name "bob"
 > click #dlg-ok
   click "" (2 ops)
+  outro ended (1 ops)
 > expect count #dlg 0
 > expect focus #open-dialog
 > expect text #status "fruit pear; volume 40; color #3366cc; file ; renamed bob"
 > click #open-dialog
-  click "" (9 ops)
+  click "" (10 ops)
 > pointer #status 0.5 0.5
   click "" (1 ops)
+  outro ended (1 ops)
 > expect count #dlg 0
 > expect focus #open-dialog
 > click #open-dialog
-  click "" (9 ops)
+  click "" (10 ops)
 > click #dlg-cancel
   click "" (1 ops)
+  outro ended (1 ops)
 > expect count #dlg 0
 > exit: blocks 27, live Roc allocations after deinit 0

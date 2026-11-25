@@ -1,0 +1,43 @@
+size 200 300
+# Step A10 (docs/ANIMATION_DESIGN.md 8.8): the dialog of packages/ui and its dimmed backdrop
+# fade in 200 ms and out in 100 ms (this app's times, linear). The dialog also scales from
+# 0.95 (its transform depends on its size, so the script reads only the opacity).
+expect count #dlg 0
+click #open
+expect count #dlg 1
+expect attr #dlg data-enter ""
+expect css #dlg opacity "0"
+expect css .ui-dim opacity "0"
+advance 100
+expect css #dlg opacity "0.5"
+expect css .ui-dim opacity "0.5"
+advance 100
+expect css #dlg opacity "1"
+expect css .ui-dim opacity "1"
+expect noattr #dlg data-enter
+expect noattr .ui-dim data-enter
+expect animating false
+expect law
+# Cancel closes it: the layer stays, inert, until both fades ended.
+click #dlg-cancel
+expect count #dlg 1
+expect attr #dlg data-leave ""
+expect attr .ui-dim data-leave ""
+advance 50
+expect css #dlg opacity "0.5"
+expect css .ui-dim opacity "0.5"
+# Gone after the end (10 ms after it, as in tests/parity/dialog: the desktop ends a transition
+# that started at 200 ms with 100 ms one step late, since 0.2 + 0.1 is not 0.3 in f64).
+advance 60
+expect count #dlg 0
+expect count .ui-layer 0
+expect animating false
+expect law
+# The opener opens it again with the full intro.
+click #open
+advance 100
+expect css #dlg opacity "0.5"
+advance 100
+expect css #dlg opacity "1"
+expect animating false
+expect law

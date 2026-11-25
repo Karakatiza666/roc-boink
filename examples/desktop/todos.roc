@@ -8,6 +8,7 @@ import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
 import core.Lens
+import core.Anim
 import "tw.css" as tw : Str
 
 # The todo list styled with Tailwind v4 on the desktop platform (milestone M2,
@@ -118,7 +119,8 @@ item : View(Todo)
 item =
 	el(
 		"div",
-		[class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak dark:hover:bg-slate-700"), Html.attr_of("data-id", |t| t.id)],
+		# FLIP (docs/ANIMATION_DESIGN.md A10): a remove slides the todos after it up to their places.
+		[Html.animate(Anim.flip({})), class("group flex items-center gap-2 px-2 py-1 rounded hover:bg-primary-weak dark:hover:bg-slate-700"), Html.attr_of("data-id", |t| t.id)],
 		[
 			el("input", [attr("type", "checkbox"), class("accent-primary"), Html.attr_of("aria-label", |t| t.title), Html.bool_of("checked", |t| t.done), Html.on("change", |v, t| { ..t, done: v == "true" }).writes("[].done")], []),
 			el("span", [Html.class_of(|t| if (t.done) "flex-1 line-through text-muted" else "flex-1 text-text")], [text_of(|t| t.title)]),

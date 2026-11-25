@@ -8,6 +8,7 @@ import html.Html
 import core.View
 import core.Lens
 import core.Ctx
+import core.Anim
 
 # TodoMVC on the block host. The view is the one in tests/unit/TodoMvc.roc,
 # where the test backend checks it, with one change: the checkboxes listen to
@@ -204,7 +205,8 @@ todo_item : View(Todo)
 todo_item =
 	Html.el(
 		"li",
-		[Html.class_of(item_class)],
+		# FLIP (docs/ANIMATION_DESIGN.md A10): a remove or a filter slides the other todos to their places.
+		[Html.animate(Anim.flip({})), Html.class_of(item_class)],
 		[
 			Html.el(
 				"div",

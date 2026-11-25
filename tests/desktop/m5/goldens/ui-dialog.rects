@@ -109,3 +109,4 @@ div#widgets 0,0 640x550
           button#dlg-cancel 166,374.8 57.6x23 "Cancel"
           button#dlg-ok 235.6,374.8 33.6x23 "OK"
       span.ui-focus-guard 166,407.8 0x0
+  div#toasts.ui-toasts 628,708 0x0

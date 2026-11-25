@@ -2,6 +2,9 @@ size 640 720
 # Milestone M5, packages/ui: `Ui.dialog`, a modal dialog in the window (examples/widgets):
 # the opener focuses its first field, Tab and Shift+Tab stay inside (focus guards wrap),
 # Escape, Cancel, OK and the backdrop close it, and the focus goes back to the opener.
+# The keys and the focus, not the motion: under reduced motion Ui.css has no transition,
+# so a closed popup goes at once (the motion: tests/parity/ui, step A10).
+motion reduce
 click #open-dialog
 expect attr #dlg role "dialog"
 expect attr #dlg aria-modal "true"

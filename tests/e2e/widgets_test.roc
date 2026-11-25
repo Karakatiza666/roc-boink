@@ -2,8 +2,10 @@
 # platform, the same intents as tests/desktop/m5/ui-*.txt): the select (combobox) with keys,
 # pointer and an outside click; the menu button; the modal dialog with its focus trap,
 # Escape and the focus given back; the slider and the colour picker with pointer drags and
-# keys; the tree view's keys; the table's sorting, column resizing and culled body. Real
-# keyboard and mouse input (Playwright); the render law holds after every update.
+# keys; the tree view's keys; the table's sorting, column resizing and culled body; a toast.
+# Real keyboard and mouse input (Playwright); the render law holds after every update. A
+# closed popup, dialog or toast stays until its fade ended (step A10), so the checks that
+# it is gone wait for it.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -37,7 +39,7 @@ main! = |_args| {
 	key!(ArrowDown)?
 	key!(Enter)?
 	wait_eq!(page, text_js("#fruit-button"), "Cherry", SelectChose, 40)?
-	expect_eq!(page, count_js("#fruit-list"), "0", SelectClosed)?
+	wait_eq!(page, count_js("#fruit-list"), "0", SelectClosed, 40)?
 	key!(ArrowDown)?
 	key!(KeyB)?
 	key!(Space)?
@@ -67,6 +69,14 @@ main! = |_args| {
 	wait_eq!(page, focus_js, "file-list", MenuDown, 40)?
 	key!(Escape)?
 	wait_eq!(page, js_and(focus_js, count_js("#file-list")), "file-button 0", MenuEscape, 40)?
+
+	# Toast: the menu's Save shows one; its close button removes it after its fade.
+	page.find("#file-button").click!()?
+	wait_eq!(page, focus_js, "file-list", ToastMenu, 40)?
+	page.find("#file-item-2").click!()?
+	wait_eq!(page, js_and(text_js("#toasts-0"), attr_js("toasts", "role")), "Saved status", ToastShown, 40)?
+	page.find("#toasts-0 .ui-toast-close").click!()?
+	wait_eq!(page, count_js(".ui-toast"), "0", ToastClosed, 40)?
 
 	# Dialog: the first field gets the focus; Tab and Shift+Tab wrap inside; Escape closes and
 	# gives the focus back; OK acts.

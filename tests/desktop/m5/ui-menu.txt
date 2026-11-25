@@ -2,6 +2,9 @@ size 640 720
 # Milestone M5, packages/ui: `Ui.menu`, the WAI-ARIA menu button with a dropdown menu
 # (examples/widgets/desktop.roc). Opening moves the focus to the `role=menu` list; choosing
 # or Escape gives it back to the button.
+# The keys and the focus, not the motion: under reduced motion Ui.css has no transition,
+# so a closed popup goes at once (the motion: tests/parity/ui, step A10).
+motion reduce
 expect attr #file-button aria-haspopup "menu"
 click #file-button
 expect focus #file-list
@@ -35,6 +38,8 @@ click #file-item-2
 expect count #file-list 0
 expect focus #file-button
 expect text #status "fruit pear; volume 40; color #3366cc; file ; save"
+# Save also shows a toast.
+expect text #toasts-0 "Saved"
 click #file-button
 pointer #status 0.5 0.5
 expect count #file-list 0

@@ -92,3 +92,4 @@ div#widgets 0,0 640x550
         div.ui-td 189,625.5 80x19 "40"
         div.ui-td 269,625.5 120x19 "Oslo"
       div.boink-spacer 9,649 460x27692
+  div#toasts.ui-toasts 628,708 0x0

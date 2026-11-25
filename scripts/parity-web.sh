@@ -7,7 +7,8 @@
 # tests/parity/nest/ (A5 follow-up) against theirs, then the builtin scripts of
 # tests/parity/builtin/ (A7) against theirs, then the flip scripts of tests/parity/flip/ (A8)
 # against theirs, then the frame scripts of tests/parity/frame/ (A9) against theirs, then the
-# media scripts of
+# ui scripts of tests/parity/ui/ (A10) against theirs, then the todos scripts of
+# tests/parity/todos/ (A10) against examples/todomvc, then the media scripts of
 # tests/parity/media/ against examples/scheme.roc.
 # Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
 # host). Builds into build/parity-<opt>/.
@@ -69,6 +70,24 @@ out=build/parity-$opt/frame.wasm
 scripts/roc-build-app.sh "$roc" "$opt" "$frame_dir/frame_web.roc" "$out" || exit 1
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${frame[@]}" || exit 1
+# The ui scripts of step A10 (docs/ANIMATION_DESIGN.md 8.8): the motion of packages/ui.
+# PARITY_UI_DIR: another directory with ui_web.roc and ui_*.txt (drafts).
+ui_dir=${PARITY_UI_DIR:-tests/parity/ui}
+ui=("$ui_dir"/ui_*.txt)
+[ -f "${ui[0]}" ] && [ -f "$ui_dir/ui_web.roc" ] || { echo "parity web: no ui app and scripts in $ui_dir" >&2; exit 1; }
+out=build/parity-$opt/ui.wasm
+scripts/roc-build-app.sh "$roc" "$opt" "$ui_dir/ui_web.roc" "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${ui[@]}" || exit 1
+# The todos scripts of step A10 against the L3 TodoMVC (`Html.animate(Anim.flip({}))` on its todos).
+# PARITY_TODOS_DIR: another directory of todos_*.txt (drafts).
+todos_dir=${PARITY_TODOS_DIR:-tests/parity/todos}
+todos=("$todos_dir"/todos_*.txt)
+[ -f "${todos[0]}" ] || { echo "parity web: no todos scripts in $todos_dir" >&2; exit 1; }
+out=build/parity-$opt/todos.wasm
+scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc/app.roc "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${todos[@]}" || exit 1
 # The media scripts (docs/COLOR_SCHEME_DESIGN.md 8) against examples/scheme.roc.
 # PARITY_MEDIA_DIR: another directory of media_*.txt (drafts).
 media_dir=${PARITY_MEDIA_DIR:-tests/parity/media}

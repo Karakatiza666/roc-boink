@@ -1,10 +1,11 @@
 > start
 > size 640 720
+> motion reduce
 > expect attr #fruit-button role "combobox"
 > expect attr #fruit-button aria-expanded "false"
 > expect text #fruit-button "Pear"
 > click #fruit-button
-  click "" (44 ops)
+  click "" (45 ops)
 > expect focus #fruit-button
 > expect attr #fruit-button aria-expanded "true"
 > expect attr #fruit-list role "listbox"
@@ -26,12 +27,13 @@
   keydown "ArrowDown" (3 ops)
 > key Enter
   keydown "Enter" (7 ops)
+  outro ended (1 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Cherry"
 > expect text #status "fruit cherry; volume 40; color #3366cc; file ; "
 > expect focus #fruit-button
 > key ArrowDown
-  keydown "ArrowDown" (41 ops)
+  keydown "ArrowDown" (42 ops)
 > expect attr #fruit-button aria-activedescendant "fruit-opt-cherry"
 > key b
   keydown "b" (3 ops)
@@ -43,17 +45,19 @@
 > expect attr #fruit-button aria-activedescendant "fruit-opt-plum"
 > key Escape
   keydown "Escape" (4 ops)
+  outro ended (1 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Cherry"
 > key " "
-  keydown " " (41 ops)
+  keydown " " (42 ops)
 > key End
   keydown "End" (3 ops)
 > key " "
   keydown " " (7 ops)
+  outro ended (1 ops)
 > expect text #fruit-button "Plum"
 > click #fruit-button
-  click "" (41 ops)
+  click "" (42 ops)
 > hover #fruit-opt-banana
   mouseenter "" (3 ops)
 > expect attr #fruit-button aria-activedescendant "fruit-opt-banana"
@@ -61,14 +65,16 @@
   mouseenter "" (3 ops)
   click "" (5 ops)
   click "" (4 ops)
+  outro ended (1 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Apple"
 > expect focus #fruit-button
 > click #fruit-button
-  click "" (41 ops)
+  click "" (42 ops)
 > expect count #fruit-list 1
 > pointer #status 0.5 0.5
   click "" (4 ops)
+  outro ended (1 ops)
 > expect count #fruit-list 0
 > expect text #fruit-button "Apple"
 > exit: blocks 27, live Roc allocations after deinit 0
