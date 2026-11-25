@@ -783,8 +783,13 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     // with `place = each_item_root` (D5) only in the start tag of a keyed each item's root.
     const root = itemRootAt(a, an.req, off);
     for (sc.directives) |d| if (d.place != .each_item_root or root) switch (d.form) {
-        .bind => for (sc.bind) |b| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc }),
-        .hole, .class_join => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
+        // One item per name: a name with entries for some tags (DVUI `slider`) once.
+        .bind => for (sc.bind, 0..) |b, k| {
+            for (sc.bind[0..k]) |c| {
+                if (std.mem.eql(u8, c.name, b.name)) break;
+            } else try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc });
+        },
+        .hole => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
         .static => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = try std.fmt.allocPrint(a, "{s} ({s})", .{ d.doc, d.call }) }),
     };
     for (sc.events) |e|
@@ -1471,13 +1476,16 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     const other: schemam.Schema = comptime schemam.resolve(.{
         .name = "test",
         .events = &.{"tap"},
-        .directives = &.{.{ .prefix = "fx", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "fx:x={e}" }},
+        // `bind:value` twice (any element, and `slider`, section 16): one completion item.
+        .bind = &.{ .{ .name = "value", .hole = 12, .event = "input" }, .{ .name = "value", .tag = "slider", .hole = 12, .event = "change" } },
+        .directives = &.{ .{ .prefix = "two", .form = .bind }, .{ .prefix = "fx", .form = .hole, .hole = 14, .doc = "fx:x={e}" } },
         .subs = &.{.{ .kind = "beep", .order = 1, .arg = "tone", .doc = "a beep" }},
     });
     const o_attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p "), .schema = &other });
-    try testing.expectEqual(@as(usize, 2), o_attrs.len);
-    try testing.expectEqualStrings("fx:", o_attrs[0].label);
-    try testing.expectEqualStrings("ontap", o_attrs[1].label);
+    try testing.expectEqual(@as(usize, 3), o_attrs.len);
+    try testing.expectEqualStrings("two:value", o_attrs[0].label);
+    try testing.expectEqualStrings("fx:", o_attrs[1].label);
+    try testing.expectEqualStrings("ontap", o_attrs[2].label);
     const o_tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b"), .schema = &other });
     try testing.expect(hasLabel(o_tags, "boink:beep") and !hasLabel(o_tags, "boink:port"));
     const o_args = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<boink:beep "), .schema = &other });

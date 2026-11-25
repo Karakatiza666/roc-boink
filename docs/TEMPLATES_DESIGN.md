@@ -130,18 +130,26 @@ M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (
 
 ### 4.3 Blocks and directives
 
-Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning of each prefix comes from the frontend schema (docs/BOINK_SCHEMA.md).
+Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning of each prefix comes from the frontend schema (docs/BOINK_SCHEMA.md). gen knows three directive forms and no directive name (docs/BOINK_SCHEMA.md 16):
+
+| Form | Directives (HTML schema) | Lowering | Schema data |
+|---|---|---|---|
+| `hole` | `class:`, `style:` | one hole: kind `hole`, attribute `name`, Roc expression `value`; with `join`, one hole for all parts of that attribute name on the element | `hole`, `name`, `value`, `join` |
+| `static` | `transition:`, `in:`, `out:`, `animate:` (core) | a Roc call that gives a `Static` | `call`, `arg`, `module`, `mods`, `place` |
+| `bind` (built in) | `bind:` | a hole and a handler; the path is read and written | the `bind` table: `name`, `tag`, `hole`, `value`, `event`, `decode` |
+
+`on<event>` is not a directive: it is the built-in handler grammar.
 
 | Template | Core value | Version |
 |---|---|---|
 | `{e}` | `TextOf(hole)`, hole `boink_str(e)` | 1 |
 | `a="x {e} y"` | `Hole(11, "a", ...)`, the parts joined | 1 |
-| `class="a b" class:c={e}` | one `Hole(11, "class", boink_join([...]))`; `Static` when nothing is dynamic | 1 |
+| `class="a b" class:c={e}` | one `Hole(11, "class", boink_join([...]))`; each `class:c={e}` is the part `if (e) "c" else ""` (the `value` of the `class` entry, `join = true`); `Static` when nothing is dynamic | 1 |
 | `style:color={e}` | `Hole(14, "color", ...)` | 1 |
 | `transition:css`, `in:css\|global`, `out:css={opts}` (core schema, `static` form) | the call the schema entry names: `Anim.intro(Anim.css({}).global())`, a `Static`; in the op list `boink_static_spec(...)`, the same op as the L3 form. The value is a constant: it reads no name of the template (docs/BOINK_SCHEMA.md 12) | D3 |
 | `checked={e}`, `disabled={e}`, other boolean attributes (fixed list) | `Hole(13, ...)`, `boink_flag(e)` | 1 |
-| `bind:value={p}` | `Hole(12, "value", ...)` and an `input` handler `p = event` | 1 |
-| `bind:checked={p}` | `Hole(13, "checked", ...)` and a `change` handler `p = event == "true"` | 1 |
+| `bind:value={p}` | `Hole(12, "value", boink_str(p))` and an `input` handler `p = event` (HTML `bind` table) | 1 |
+| `bind:checked={p}` | `Hole(13, "checked", boink_flag(p))` and a `change` handler `p = event == "true"` (HTML `bind` table: `decode = {ev} == "true"`) | 1 |
 | `onclick={stmts}`, any `on<event>` | `On(event, mode, Pure(...))` (5.6) | 1 |
 | `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since boink 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | one branch: `Show`; more: `Switch` on "0", "1", ... with one key hole | 1 |

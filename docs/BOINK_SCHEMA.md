@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -13,7 +13,7 @@ Labels: [source: file:line] read in the code or doc; [measured] run in a probe h
 | # | Answer |
 |---|---|
 | 1 | The parser knows one grammar: `prefix:arg|mod|mod[=value]`, plus the `on<ev>` form. A schema entry maps a prefix to a Roc function that returns `Attr(s)`. `in:fade|global={{duration: 200}}` lowers to `Anim.intro(Anim.fade({ duration: 200 }).global())`. In the op list boink wraps it in a generated `boink_static_spec(...)`, so the engine sees the same `STATIC` op as the L3 form, by construction |
-| 2 | Schema entries: `style:`, the A6 directives, the `<boink:*>` kinds port, every, window, url, media, frame. Built-in grammar with schema data or a schema switch: `on<ev>`, `bind:`, `class:`, `<boink:task>`. `use:` does not exist |
+| 2 | Schema entries: `style:`, `class:` (section 16), the A6 directives, the `<boink:*>` kinds port, every, window, url, media, frame. Built-in form with schema data: `on<ev>`, `bind:` (its table, section 16), `<boink:task>`. `use:` does not exist |
 | 3 | `.zon`, as decided in D5, with two changes: the HTML schema is also a `.zon` (`packages/html/boink.zon`), and a core schema `packages/core/boink.zon` holds the shared entries. Zig reads `.zon` with `@import` at build time, so there is no reader to write [inferred] |
 | 4 | `Anim` and its directives go in core (`packages/core/Anim.roc`, `packages/core/boink.zon`). Every frontend schema includes core. The `data-boink-*` names are an engine contract, not HTML |
 | 5 | Gates: goldens and 78 release wasm byte-identical after the move; LSP completion from the schema; `foo:bar` with an unknown prefix is a boink error at its position |
@@ -129,7 +129,7 @@ The L3 functions give `Static`, so the value must be known when the op list is b
 |---|---|---|
 | `on<ev>={stmts}`, `|shape`, `|full` | a handler: statements, write sets, modes, `Ctx` [source: gen.zig:2192-2195, 905-915] | built-in grammar. Schema data: the event names per element (LSP, and an error on non-HTML targets) |
 | `bind:x={p}` | a hole and a handler; `p` is read and written; the payload rule [source: gen.zig:629-640, 905-915, 2197-2210] | built-in grammar. Schema data: the bind table (name, hole kind, event, payload `text` or `flag`). DVUI and macOS use the same events [source: docs/TEMPLATE_TARGETS.md:32] |
-| `class:x={c}` | joins with `class` into one hole; reads every condition [source: gen.zig:2271-2320] | built-in grammar, schema switch only (`class_join = true`) |
+| `class:x={c}` | joins with `class` into one hole; reads every condition [source: gen.zig:2271-2320] | built-in grammar, schema switch only (`class_join = true`). Changed by section 16: a `hole` entry with `join` |
 | `style:x={e}` | one hole, kind 14 [source: gen.zig:2211-2218] | schema entry, `hole` form. Byte-identical: same hole, same `boink_str` |
 | boolean attributes, `value` kind 12 | hole kind and wrapper [source: gen.zig:241-246, 2233] | schema data (attributes table, T5) |
 | `<boink:port|every|window|url|media>` | `Sub(kind, arg, On)`; checks on the argument [source: gen.zig:1120-1186] | schema entry: `{ kind, arg, check: any | int | words }`. port, every in core; window, url, media in HTML; `media` words from the schema (now gen.zig:15-21) |
@@ -139,7 +139,7 @@ The L3 functions give `Static`, so the value must be known when the op list is b
 | `animate:` (A8) | none in boink; FLIP bit in the engine | core schema entry, `static` form, `place = each_item_root` |
 | `use:` | not present | not proposed. A Svelte action runs host code on mount; boink has no host code per element |
 
-Rule: a directive is a schema entry when its lowering is "one call or one hole, from the value". It needs a compiler hook when it makes a handler, joins with another attribute, or changes a block (bind, class, on, task).
+Rule: a directive is a schema entry when its lowering is "one call or one hole, from the value". It needs a compiler hook when it makes a handler, joins with another attribute, or changes a block (bind, class, on, task). Section 16 replaces this rule: for each directive, the cleaner of the two; `class:` is now a schema entry.
 
 ## 4. Format and location (question 3)
 
@@ -540,3 +540,125 @@ The frame clock of step A9 (docs/ANIMATION_DESIGN.md 8.7) is one more `subs` ent
 | Unit | gen: the `value` of the schema gives `event`, another schema gives another value, an unknown kind is `SUBSCRIPTION`; schema: the subscriptions by label, the `frame` entry; lsp: the tag, its attributes, `event : F64` |
 | Exact lists | the Zig unit tests check the `boink:*` list by label; `tests/lsp/client.py` still checks the six of before (8.7.4 of the animation design) |
 
+
+## 16. bind and class as schema entries (2026-11-25)
+
+User requirement: "Make bind: and class: schema entries too. [...] noone cares about byte-identical from change to change, just keep the overall cleaner solution." Then: "If it's convenient or clean to use schema for that - then use it; my concern was simply not having to use a data-driven (schema) approach for a directive when it may be better implemented without one."
+
+Rule (replaces the rule of section 3): for each directive, take the cleaner implementation. A schema entry when the lowering is data (a hole or a call). Built-in code when a data form would be forced, and keep its per-frontend names and values as schema data.
+
+### 16.1 The choice for each directive
+
+| Directive | Choice | Reason |
+|---|---|---|
+| `class:x={c}` | schema entry, `hole` form with `join` | Its lowering is one Roc expression per part (`if (c) "x" else ""`) in the hole of one attribute. Only "parts of one attribute name are one hole" is code, and that rule names no directive. Not engine reactivity: the engine sees one `Hole(11, "class", ...)`, as before |
+| `style:x={e}` | schema entry, `hole` form | one hole from the value (as since D2); now with the same `name` and `value` fields as `class:` |
+| `transition:`, `in:`, `out:`, `animate:` | schema entries, `static` form | a Roc call that gives a `Static` (sections 12, 14) |
+| `bind:x={p}` | built-in form `bind`, its table is schema data | It is a hole and a handler, and the path is read and written: the read set, the write set, the labels and the mode inference must see it. A data form for "a handler with a write" would be a second handler grammar. Every planned frontend (HTML, DVUI, macOS) has it. The table gives what differs per frontend (16.3) |
+| `on<event>` | built in (not a directive) | the handler grammar: statements, write sets, modes, `Ctx`. The schema gives only the event names for completion |
+| `<boink:task>` | built in (`task = true` on a `subs` entry) | a task node under a `Switch` with a `Ctx` handler (section 11.3) |
+
+### 16.2 What gen still knows
+
+| Item | Before (D2) | After |
+|---|---|---|
+| Directive forms | `hole`, `bind`, `class_join`, `static` | `hole`, `bind`, `static` |
+| Directive names in gen | none (the forms are switched by the schema) | none |
+| `class_join` code | `classHole`: the prefix's plain attribute `attr`, the part `if (c) "x" else ""` written in Zig | `joinHole`: any `hole` entry with `join`; the part is the entry's `value` |
+| hole form value | `wrap(e)`, `wrap` only `boink_str` or `boink_flag` | the entry's `value`, a Roc expression with `{value}` (the attribute's expression, mapped) and `{arg}` |
+| hole form attribute name | the arg | the entry's `name`, default `{arg}` (`class:` has `class`) |
+| `bind:` hole value | `boink_str` or `boink_flag` from `payload` | the entry's `value` (default `boink_str({value})`) |
+| `bind:` write | `p = event` or `p = event == "true"` from `payload` | `p = ` the entry's `decode` with `{ev}` = `event` (empty: `event`), as `Sub.value` (section 15) |
+| `bind:` lookup | by name | by tag and name: an entry with a `tag` wins over the entry without one |
+| Generated helpers | `boink_str`, `boink_flag` marked by the wrap name | marked when a schema pattern names them (`boink_str(`, `boink_flag(`) |
+
+### 16.3 The schema entries, before and after
+
+```zig
+// before (packages/html/boink.zon, D2)
+.bind = .{
+    .{ .name = "value", .hole = 12, .event = "input", .payload = .text, .doc = "..." },
+    .{ .name = "checked", .hole = 13, .event = "change", .payload = .flag, .doc = "..." },
+},
+.directives = .{
+    .{ .prefix = "bind", .form = .bind },
+    .{ .prefix = "class", .form = .class_join, .attr = "class", .doc = "class:name={cond}" },
+    .{ .prefix = "style", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "style:property={expr}" },
+},
+// after
+.bind = .{
+    .{ .name = "value", .hole = 12, .event = "input", .doc = "..." },
+    .{ .name = "checked", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "..." },
+},
+.directives = .{
+    .{ .prefix = "bind", .form = .bind },
+    .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
+    .{ .prefix = "style", .form = .hole, .hole = 14, .doc = "style:property={expr}" },
+},
+```
+
+| Field | Form | Default | Meaning |
+|---|---|---|---|
+| `hole` | `hole` | 0 | the hole kind |
+| `name` | `hole` | `{arg}` | the attribute name of the hole |
+| `value` | `hole` | `boink_str({value})` | the Roc expression of the hole (one `{value}`; checked at comptime) |
+| `join` | `hole` | false | the parts of this attribute name on one element, with the plain attribute of that name, are one hole: `boink_join([...])` (spaces, empty parts dropped) |
+| `Bind.tag` | `bind` | `""` (any element) | the element of the entry |
+| `Bind.value` | `bind` | `boink_str({value})` | the hole's Roc expression of the bound path |
+| `Bind.decode` | `bind` | `""` (the event text) | the written value, a Roc expression of the event text `{ev}` |
+
+Removed: `Payload`, `Directive.wrap`, `Directive.attr`, `Form.class_join`, `Schema.classJoin`.
+
+### 16.4 DVUI (findings of the T1 and T2 probe, `experiments/boink-targets/dvui-counter/RESULTS.md` 4)
+
+| Need | Data in a DVUI schema |
+|---|---|
+| `bind:selected` (kind 12, `change`, `boink_str`) | `.{ .name = "selected", .hole = 12, .event = "change" }` |
+| `bind:checked`, `bind:value` as in HTML | the two HTML entries |
+| `bind:value` on `slider`: `change`, an F64 | `.{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0" }`; `boink_str` gives the text of an F64 (`to_str`) |
+
+The gen unit test "bind and hole entries (16)" compiles a template with these three entries: `{ ..m, f: F64.from_str(event) ?? 0 }`, `Hole(12, "selected", boink_str(s))`, and the message for a name the tag does not have lists only that tag's names.
+
+### 16.5 Output
+
+| Check | Result |
+|---|---|
+| emit, explain, explain --json and gen (`.roc`, `.roc.map`) of every `.boink` in `tests/` and `examples/` and the 43 probes of `.tmp/sd3/probes`, `7bd2e80` against the change (682 files, `.tmp/bc/snap.sh`) | byte-identical for `tests/` and `examples/`: the HTML entries give the same Roc text as the old Zig code. 5 probes differ, in one message each (16.6) |
+| Goldens (`tests/boink/`) | no change |
+| Release wasm of the 78 apps (`-Dboink-release`), against `7bd2e80` | 78 of 78 byte-identical |
+| Hole calls (`l3-sets`, the allocation limits of `desktop-test`) | no change: the same generated code |
+
+### 16.6 Messages that changed
+
+| Probe | Before | After |
+|---|---|---|
+| `<p class:on>` | `` `class:on` needs a condition: `class:on={c}`. `` | `` `class:on` needs an expression in braces: `class:name={cond}`. `` |
+| `<p class:b="x">` | `` `class:b` takes an expression in braces. `` | `` `class:b` needs an expression in braces: `class:name={cond}`. `` |
+| `<p style:color>`, `<p style:color="red">` | `` `style:color` needs an expression: `style:color={e}`. `` | `` `style:color` needs an expression in braces: `style:property={expr}`. `` |
+| `<p class="a {note}" class:b={c}>` | ``Use `class="a b"` with `class:x={c}` directives, not holes in the class text.`` | ``Use `class="a b"` with the directives that join with it, not holes in the class text.`` |
+
+The hint comes from the entry's `doc`, so a frontend gives its own.
+
+### 16.7 Gates
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass (90 PASS lines; unit tests with the new "bind and hole entries (16)" and "schema: bind entries by tag") |
+| `zig build boink-lsp-test` | pass (`tests/lsp/run.sh`: 0 failed; the exact lists of `tests/lsp/client.py` do not change) |
+| `scripts/ci.sh --only test,e2e-web-1,e2e-web-2,l3-sets,parity-web,desktop-test` | all pass (`desktop-test` builds the desktop host) |
+| `zig build e2e-templates` (roc shim of `ci.sh`) | 19 passed, 0 failed |
+| `scripts/roc-test.sh` of `packages/html/main.roc` | pass |
+
+### 16.8 Mutants
+
+Each ran `zig build boink-test` (the last one `boink-lsp-test`) in a 16 GB scope with a 600 s limit.
+
+| Mutant | Killed by |
+|---|---|
+| html: `bind:checked` without `decode` | schema: lookups |
+| html: `class:` without `join` | gen: bind and hole entries (16) |
+| schema: `bindOf` does not prefer the tag's entry | gen: bind and hole entries (16) |
+| gen: the bind's `decode` not used | gen: bind and hole entries (16) |
+| gen: `joinHole` without the plain attribute | gen: bind and hole entries (16) |
+| gen: a pattern does not mark `boink_flag` as used | golden `check_map` (the report differs) |
+| lsp: no one-item-per-name rule for `bind:` | lsp: the lists come from the schema (D2) |

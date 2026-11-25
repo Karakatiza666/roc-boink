@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### `class:` as a schema entry, the `bind:` table as data (docs/BOINK_SCHEMA.md 16)
+
+- Rule: for each directive, the cleaner implementation. A schema entry when the lowering is data; built-in code when a data form would be forced. `class:`, `style:` and the animation directives are schema entries; `bind:` and `on<event>` are built-in forms, and the `bind:` table is schema data.
+- Schema (`zig/boink/src/schema.zig`): the `hole` form has the fields `name` (default `{arg}`), `value` (a Roc expression with `{value}`, default `boink_str({value})`) and `join`. The form `class_join`, `Directive.wrap`, `Directive.attr` and `Schema.classJoin` are gone. A `bind` entry has `tag` (an entry for one element wins over the entry for any element), `value` (the hole's Roc expression) and `decode` (the written value, a Roc expression of the event text `{ev}`); `Payload` is gone. `bindOf` takes the tag.
+- HTML schema (`packages/html/boink.zon`): `class:` is `.{ .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true }`; `style:` is `.{ .form = .hole, .hole = 14 }`; `bind:checked` has `.value = "boink_flag({value})"` and `.decode = "{ev} == \"true\""`.
+- gen (`zig/boink/src/gen.zig`): three directive forms (`hole`, `bind`, `static`), no directive name. `joinHole` makes one hole of the parts of any `join` entry and the plain attribute of the same name. The `bind:` write is the entry's `decode`. The generated helpers that a schema pattern names are emitted.
+- DVUI (T6, not done here): `bind:selected` (kind 12, `change`, `boink_str`) and `bind:value` on `slider` (`change`, `F64.from_str({ev}) ?? 0`) are data. The gen unit test "bind and hole entries (16)" compiles them.
+- Messages: `class:x` without a value: "`class:x` needs an expression in braces: `class:name={cond}`." (was "needs a condition"); a `bind:` name that the element does not have lists the names of that element.
+- Language server: one `bind:` completion item per name (a name with an entry per tag is one item). The completion lists do not change.
+- Output: the generated `.roc`, `.roc.map` and explain files of every template in `tests/` and `examples/` are byte-identical; no golden changes. Gates: `boink-test`, `boink-lsp-test`, `test`, `e2e-templates`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `desktop-test` pass; 7 mutants killed.
+- Size: the 78 release apps are byte-identical.
+
 ### Motion in packages/ui and the todos (docs/ANIMATION_DESIGN.md A10)
 
 - `packages/ui`: the select's list, the menu's list, the dialog and its dimmed backdrop enter and leave with `Html.transition(Anim.css({}))`. `Ui.css` has the rules that the Tailwind classes `transition data-closed:opacity-0 data-closed:scale-95 data-enter:ease-out data-leave:ease-in motion-reduce:transition-none` give (Headless UI v2's phase attributes). A closed popup or dialog stays, inert, until its fade ended; opened again during its fade, it comes back from where it is. Restyle the motion with the new `--ui-in` (150 ms), `--ui-out` (100 ms), `--ui-ease-in` (`ease-out`) and `--ui-ease-out` (`ease-in`) properties. Under reduced motion there is no transition. The API of the components does not change.

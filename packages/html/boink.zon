@@ -20,14 +20,22 @@
     },
     // `on<event>`: the events the language server completes.
     .events = .{ "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick" },
+    // `bind:<name>={path}`: a hole of kind `hole` with the Roc expression `value` of the path,
+    // and a handler on `event` that writes `decode` of the event text `{ev}` (empty: the text).
+    // An entry can name a `tag`; it wins over the entry without one.
     .bind = .{
-        .{ .name = "value", .hole = 12, .event = "input", .payload = .text, .doc = "two-way: the value and an input handler" },
-        .{ .name = "checked", .hole = 13, .event = "change", .payload = .flag, .doc = "two-way: checked and a change handler" },
+        .{ .name = "value", .hole = 12, .event = "input", .doc = "two-way: the value and an input handler" },
+        .{ .name = "checked", .hole = 13, .value = "boink_flag({value})", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked and a change handler" },
     },
+    // `bind:` is part of the reactivity system (a hole, a handler, reads and writes): its form
+    // is built in, its names are the table above. `class:` and `style:` are `hole` entries:
+    // a hole of kind `hole` on the attribute `name` (`{arg}`: the arg), Roc expression `value`
+    // (`{value}`: the attribute's expression). `join`: `class="a"` and every `class:x={c}` of
+    // the element are one hole, the parts joined by spaces.
     .directives = .{
         .{ .prefix = "bind", .form = .bind },
-        .{ .prefix = "class", .form = .class_join, .attr = "class", .doc = "class:name={cond}" },
-        .{ .prefix = "style", .form = .hole, .hole = 14, .wrap = "boink_str", .doc = "style:property={expr}" },
+        .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
+        .{ .prefix = "style", .form = .hole, .hole = 14, .doc = "style:property={expr}" },
     },
     // SVG namespaces: plain attributes, not directives.
     .pass_prefixes = .{ "xlink", "xml", "xmlns" },

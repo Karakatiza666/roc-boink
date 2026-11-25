@@ -8,27 +8,34 @@
 
 const std = @import("std");
 
-/// The payload of a two-way binding: the hole's wrapper and the handler's statement.
-pub const Payload = enum {
-    text, // `boink_str(e)`, `p = event`
-    flag, // `boink_flag(e)`, `p = event == "true"`
-};
-
-/// `bind:<name>={p}`: a hole of kind `hole` and a handler on `event`.
+/// `bind:<name>={p}` on an element: a hole and a handler (docs/BOINK_SCHEMA.md 16). `bind:`
+/// is part of the reactivity system (it reads and writes `p`), so its form is built into gen;
+/// the table is schema data. An entry with a `tag` is for that element only and wins over
+/// the entry without a tag (DVUI: `bind:value` on `slider` sends `change` with an F64).
 pub const Bind = struct {
     name: []const u8,
+    /// The element; empty: any element.
+    tag: []const u8 = "",
     hole: u8,
+    /// The hole's Roc expression; `{value}` is the bound path: `boink_str({value})`,
+    /// `boink_flag({value})`.
+    value: []const u8 = "boink_str({value})",
     event: []const u8,
-    payload: Payload,
+    /// What the handler writes to the path: a Roc expression of the event text `{ev}` (as
+    /// `Sub.value`): `{ev} == "true"`, `F64.from_str({ev}) ?? 0`. Empty: the text itself.
+    decode: []const u8 = "",
     doc: []const u8 = "",
 };
 
-/// What a directive prefix does. `hole` is the generic form; the others are compiler
-/// hooks that the schema switches on and names (docs/BOINK_SCHEMA.md 3, the rule).
+/// What a directive prefix does. `bind` is the built-in reactive form (a hole and a handler);
+/// `hole` and `static` are generic forms whose lowering is all schema data
+/// (docs/BOINK_SCHEMA.md 3, the rule, and 16).
 pub const Form = enum {
-    hole, // `style:x={e}`: one hole of kind `hole`, the value wrapped in `wrap`
-    bind, // `bind:x={p}`: the `bind` table
-    class_join, // `class:x={c}`: joins with the plain attribute `attr` into one hole
+    /// `style:x={e}`, `class:x={c}`: one hole of kind `hole`, attribute `name`, Roc
+    /// expression `value`. With `join`, the holes of one element with the same attribute
+    /// name and the plain attribute of that name are one hole, the parts joined by spaces.
+    hole,
+    bind, // `bind:x={p}`: the `bind` table (built in: reactivity)
     /// `in:css|global={v}`: a static attribute from a Roc call, `call(arg(v).method())`
     /// (docs/BOINK_SCHEMA.md 2.3 and 12). The value must not read the model (O4).
     static,
@@ -55,8 +62,13 @@ pub const Directive = struct {
     prefix: []const u8,
     form: Form,
     hole: u8 = 0, // hole form: the hole kind
-    wrap: []const u8 = "", // hole form: `boink_str` or `boink_flag`
-    attr: []const u8 = "", // class_join form: the plain attribute it joins with
+    /// hole form: the attribute name; `{arg}` is the arg (`style:color` gives `color`).
+    name: []const u8 = "{arg}",
+    /// hole form: the Roc expression of the hole; `{value}` is the attribute's expression
+    /// (mapped to the `.boink` text), `{arg}` the arg: `if ({value}) "{arg}" else ""`.
+    value: []const u8 = "boink_str({value})",
+    /// hole form: join with the other parts of the same attribute name (`class`).
+    join: bool = false,
     /// static form: the Roc function `T -> Attr(s)` (`Anim.intro`); it must give `Static`.
     call: []const u8 = "",
     /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name
@@ -78,7 +90,7 @@ pub const Directive = struct {
 
 /// The kinds of the holes of plain attributes with an expression.
 pub const Holes = struct {
-    attr: u8 = 0, // any attribute (`boink_str`), and the joined class
+    attr: u8 = 0, // any attribute (`boink_str`)
     live: u8 = 0, // a `live_value` attribute (`boink_str`)
     flag: u8 = 0, // a `flag_attrs` attribute (`boink_flag`)
 };
@@ -156,14 +168,14 @@ pub const Schema = struct {
         for (s.directives) |*d| if (eql(d.prefix, prefix)) return d;
         return null;
     }
-    /// The `class_join` directive, if the schema has one.
-    pub fn classJoin(s: *const Schema) ?*const Directive {
-        for (s.directives) |*d| if (d.form == .class_join) return d;
-        return null;
-    }
-    pub fn bindOf(s: *const Schema, name: []const u8) ?*const Bind {
-        for (s.bind) |*b| if (eql(b.name, name)) return b;
-        return null;
+    /// The `bind:` entry of `name` on `tag`: the entry for the tag, else the one for any element.
+    pub fn bindOf(s: *const Schema, tag: []const u8, name: []const u8) ?*const Bind {
+        var any: ?*const Bind = null;
+        for (s.bind) |*b| if (eql(b.name, name)) {
+            if (eql(b.tag, tag)) return b;
+            if (b.tag.len == 0) any = b;
+        };
+        return any;
     }
     pub fn sub(s: *const Schema, kind: []const u8) ?*const Sub {
         for (s.subs) |*x| if (eql(x.kind, kind)) return x;
@@ -248,7 +260,7 @@ pub fn resolve(comptime s: Schema) Schema {
     for (r.directives, 0..) |d, i| {
         for (r.directives[0..i]) |e| if (eql(d.prefix, e.prefix)) @compileError("boink schema `" ++ s.name ++ "`: two directives `" ++ d.prefix ++ ":`");
         if (has(r.pass_prefixes, d.prefix)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` is a directive and a pass prefix");
-        if (d.form == .hole and !eql(d.wrap, "boink_str") and !eql(d.wrap, "boink_flag")) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` wraps in `boink_str` or `boink_flag`");
+        if (d.form == .hole and std.mem.count(u8, d.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `" ++ d.prefix ++ ":` needs `{value}` one time");
         if (d.form == .static) {
             if (d.call.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` needs a `call`");
             if (std.mem.indexOf(u8, d.arg, "{arg}") == null) @compileError("boink schema `" ++ s.name ++ "`: the `arg` of `" ++ d.prefix ++ ":` needs `{arg}`");
@@ -258,11 +270,15 @@ pub fn resolve(comptime s: Schema) Schema {
             for (d.mods, 0..) |m, k| for (d.mods[0..k]) |n| if (eql(m.name, n.name)) @compileError("boink schema `" ++ s.name ++ "`: two modifiers `|" ++ m.name ++ "` of `" ++ d.prefix ++ ":`");
         } else if (d.mods.len > 0 or d.call.len > 0) @compileError("boink schema `" ++ s.name ++ "`: only a `static` directive has `call` and `mods`");
     }
+    for (r.directives) |d| if (d.join and d.form != .hole) @compileError("boink schema `" ++ s.name ++ "`: only a `hole` directive has `join`");
     for (r.subs, 0..) |x, i| for (r.subs[0..i]) |y| {
         if (eql(x.kind, y.kind)) @compileError("boink schema `" ++ s.name ++ "`: two subscriptions `" ++ x.kind ++ "`");
         if (x.order == y.order) @compileError("boink schema `" ++ s.name ++ "`: `" ++ x.kind ++ "` and `" ++ y.kind ++ "` have the same order");
     };
-    for (r.bind, 0..) |b, i| for (r.bind[0..i]) |c| if (eql(b.name, c.name)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "`");
+    for (r.bind, 0..) |b, i| {
+        for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ b.tag ++ "`");
+        if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
+    }
     return r;
 }
 
@@ -287,15 +303,22 @@ test "schema: html includes core; the lookups" {
     try std.testing.expectEqual(@as(u8, 12), s.holes.live);
     try std.testing.expectEqual(@as(u8, 13), s.holes.flag);
     const st = s.directive("style").?;
-    try std.testing.expect(st.form == .hole and st.hole == 14 and eql(st.wrap, "boink_str"));
+    try std.testing.expect(st.form == .hole and st.hole == 14 and !st.join);
+    try std.testing.expectEqualStrings("{arg}", st.name);
+    try std.testing.expectEqualStrings("boink_str({value})", st.value);
     try std.testing.expect(s.directive("bind").?.form == .bind);
-    try std.testing.expect(eql(s.classJoin().?.attr, "class"));
+    // `class:` is a hole entry (16): attribute `class`, joined, kind 11.
+    const cl = s.directive("class").?;
+    try std.testing.expect(cl.form == .hole and cl.join and cl.hole == 11);
+    try std.testing.expectEqualStrings("class", cl.name);
+    try std.testing.expectEqualStrings("if ({value}) \"{arg}\" else \"\"", cl.value);
     try std.testing.expect(s.directive("fade") == null and s.directive("xlink") == null);
-    const v = s.bindOf("value").?;
-    try std.testing.expect(v.hole == 12 and eql(v.event, "input") and v.payload == .text);
-    const c = s.bindOf("checked").?;
-    try std.testing.expect(c.hole == 13 and eql(c.event, "change") and c.payload == .flag);
-    try std.testing.expect(s.bindOf("group") == null);
+    const v = s.bindOf("input", "value").?;
+    try std.testing.expect(v.hole == 12 and eql(v.event, "input") and eql(v.value, "boink_str({value})") and v.decode.len == 0);
+    const c = s.bindOf("input", "checked").?;
+    try std.testing.expect(c.hole == 13 and eql(c.event, "change") and eql(c.value, "boink_flag({value})"));
+    try std.testing.expectEqualStrings("{ev} == \"true\"", c.decode);
+    try std.testing.expect(s.bindOf("input", "group") == null);
     try std.testing.expectEqual(@as(usize, 9), s.events.len);
 }
 
@@ -360,6 +383,23 @@ test "schema: the static directives of core (D3), in every frontend" {
     const parts = splitArg("Anim.{arg}");
     try std.testing.expectEqualStrings("Anim.", parts.pre);
     try std.testing.expectEqualStrings("", parts.post);
+}
+
+test "schema: bind entries by tag (DVUI: `slider` sends `change` with an F64)" {
+    const t: Schema = comptime resolve(.{
+        .name = "test",
+        .bind = &.{
+            .{ .name = "value", .hole = 12, .event = "input" },
+            .{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0" },
+            .{ .name = "selected", .hole = 12, .event = "change" },
+        },
+    });
+    try std.testing.expectEqualStrings("input", t.bindOf("text_input", "value").?.event);
+    const sl = t.bindOf("slider", "value").?;
+    try std.testing.expectEqualStrings("change", sl.event);
+    try std.testing.expectEqualStrings("F64.from_str({ev}) ?? 0", sl.decode);
+    try std.testing.expectEqualStrings("boink_str({value})", t.bindOf("select", "selected").?.value);
+    try std.testing.expect(t.bindOf("slider", "checked") == null);
 }
 
 test "schema: listText" {
