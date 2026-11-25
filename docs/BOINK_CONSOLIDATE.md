@@ -222,7 +222,10 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | X1 [C] | `View.effect`, `Html.effect` (4.2); `Html.task_of` goes; `View.task_of` is `View.effect`; `View.load` on `effect`; the 6 desktop sched apps move to `Html.effect`. Also (C4b finding, 2026-11-25): a `load`/`task_of` task node in a `switch` branch has no label scope around it, so its writes stay all (DVUI search typing stays at 5 calls); the effect branch takes the label scope of its parent | `packages/core/View.roc`, `packages/html/Html.roc`, `tests/desktop/sched/apps/*.roc` | X0 passes; desktop sched seeds 0 to 20 and `SCHED_CALLS`; DVUI search script unchanged; sizes: at most +200 B per app that uses `effect`, others equal; web; desktop | X0 |
 | X2 | boink `<boink:effect key=... writes=...>` replaces `<boink:task key=...>`; the key's read set from boink; the check host checks `writes=` | `zig/boink/src/gen.zig`, `parse.zig`, goldens; `lsp_analyze.zig` | Goldens `m3`; a mutant with a wrong `writes=` fails on the check host; boink-lsp-test; `stress_tpl` calls equal or lower | X1 |
 | X3 | Docs: README "Limits of place tracking" rows; signals doc E4 note | docs | - | K3, X2 |
-| H0 | The synthetic app generator: wide 1,000, deep 1,000, wide 10,000 places (L3 nested scopes), a script of 100 writes each; today's calls | `experiments/h0-places/` | Calls recorded per shape | X3 |
+| H0 | The synthetic app generator: wide 1,000, deep 1,000, wide 10,000 places (L3 nested scopes), a script of 100 writes each; today's calls | `experiments/h0-places/` | Calls recorded per shape. **Done early** (2026-11-25, 9.13: it touches no shared file); wide 10,000 did not build in 1,500 s | X3 |
+| H0a | Allocator bug (H0 finding 1): on both web hosts an op list of more than about 1,450 ops loses its tail (wide1k mounted 199 of 1,000 places; `roc test` has all 7,312 ops). Turning off in-place growth of large blocks (`hostlib/alloc.zig:744`, `largeGrowInPlace` at `:614`) hides it. Find the fault, fix it, add a test that fails without the fix | `hostlib/alloc.zig` and its tests | A unit test with a large growing block; the wide1k H0 shape mounts 1,000 places without the probe patch; render law; web sizes stated; desktop; DVUI | H0; now (no held file) |
+| H0b | Host code that does a `u128` multiply (for example `std.StringHashMap`) makes the wasm app import `__multi3`; runtime.js does not supply it, so the app does not load (H0 finding 2). Make the web host build supply it (compiler-rt) or fail at build time | `platforms/web/host/build`, `build.zig` | A build check; web | After A10 (web host held) |
+| H0c | wide10k (10,000 places) does not build: the Roc compiler ran 1,500 s and reached 10.4 GB (H0). Record as a compiler-scale finding; H3 measures with models and the 1,000 shapes until a smaller form exists | notes | - | - |
 | H1 [E] | H-lite (5.1): uncapped write table, write sets as `u32` set ids in the `u64` ABI, root fields kept first, nearest kept prefix, bit 63 only for overlapping overflow paths | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`; `platforms/web/host/host.zig` (set id) | Calls on every example identical; synthetic calls recorded per shape; unit tests: a write past 63 paths is not all, a late read path gets its prefix bit; sizes at most +300 B; allocs; web; desktop; DVUI | H0 |
 | H2 | boink: past 64 paths in one file, a label scope with the exact paths around the op, in place of the fold to the root field or all (F2) | `zig/boink/src/gen.zig`, goldens | New golden with 70 paths in one file: no fold; `boink explain` shows the scopes; HTML goldens and examples byte-identical (no example has more than 30 paths) | H1 |
 | H3 [E] | Region bits (5.1), only when H1 leaves more than 5 % extra calls on a synthetic shape | `hostlib/engine/compile.zig`, `engine.zig`, `engine_dev_test.zig` | Synthetic calls: 0 extra per shape; example calls equal or lower; unit tests: 64 paths in one region, a late branch, `devSwap`, nested eaches with edit reports (the `EDITS` depth); sizes at most +800 B net of H1 per app; allocs; web; desktop; DVUI | H1, H2 |
@@ -595,6 +598,60 @@ Decision: keep the gate engine and the `Lift` gated forms for now. DVUI still ne
 Measure again (C4d again) when the unlabelled DVUI apps of this table have labels and X1 is done. If "off, labels" is then equal on every script, write the removal step: the gate engine in `hostlib/engine/compile.zig` and `engine.zig`, the `Lift` gated forms (`each_eq`, `each_eq_computed`, `focus_eq`, `each_policy`, `memo`, `each_with_eq`, `each_shared_eq`), `View.Gate`, `Template.gates`, the DVUI adapter's `gates`, `tests/dvui/apps/gates.roc`; it touches `hostlib/engine` and `packages/core`, so it goes after A10.
 
 The no-sets path: DVUI does not use it since C4b (`sets = true`). Its users are the test-only web `release-nosets` host (the baseline of `scripts/boink-ops-diff.sh`), `BOINK_ENGINE_SETS=0` in `platforms/desktop/host/build.rs:50` and the engine unit tests with `sets = false`. It is not unused, so C4d does not remove it; the 3 row "review after C4b" stays open for its owner.
+
+### 9.13 H0 result
+
+Measured 2026-11-25 in a clean worktree at `326d8c4` (`.tmp/wt-h0`) with `experiments/h0-places/probe.patch` (a read path probe, and the allocator change of the finding below), check host, headless Chromium. Generator, driver, models and how to run: `experiments/h0-places/README.md`. Logs and results: `.tmp/h0/` (`run-<shape>.jsonl`, `result-<shape>.json`, `time-<shape>.txt`). Command: `experiments/h0-places/run.sh .tmp/wt-h0 8939 wide1k deep1k`, then `... 8940 wide10k`.
+
+Shapes (L3, `scope("c7", focus(lens, comp))` around a shared view, one text hole per place in `scope("f3", ...)`, as `examples/stress.roc`; plus a list `rows` of 10 items). "Deep" is depth 3 with fan-out 10, not 1,000 levels (Roc issue 11698).
+
+| | wide1k | deep1k | wide10k |
+|---|---|---|---|
+| Model | 50 components x 20 fields | 10 roots x 10 groups x 10 fields | 500 components x 20 fields |
+| Read paths | `c7.f3` | `r3.m7.f2` | `c7.f3` |
+| Holes (places, rows, keys) | 1,011 | 1,011 | 10,011 |
+| Ops in the op list | 7,312 | 7,272 | - |
+| Build (`--opt=speed`, wasm) | 85.4 s, 1.51 GB peak | 281.4 s, 2.15 GB peak | killed by the 1,500 s timeout, 10.4 GB at 23 min (under the 16 GB cap); shape stopped |
+| Wasm | 880,942 B | 909,613 B | - |
+
+The script: 100 writes, seed 7: 70 field writes (the "+" of one place), 15 item writes (`[].n` of one row), 15 root field writes (the "0" of a component or root: `c7`, `r3`). Ideal: the holes whose read path overlaps the written path (1, 1, and 20 or 100).
+
+Hole calls (`app.stats.calls` after each write; "H-lite" and wide10k "today" are the models of `analyze.py`; the today model gives the measured calls of every write of both 1,000 shapes exactly, and the probe's counts):
+
+| Shape | Ideal | Today: total | Today: per write min / median / max | Today: extra | H-lite: total | H-lite: per write min / median / max | H-lite: extra | Region bits: extra |
+|---|---|---|---|---|---|---|---|---|
+| wide1k | 385 | 99,699 | 940 / 1,011 / 1,011 | 99,314 | 1,694 | 1 / 20 / 20 | 1,309 (77 % of its calls; 3.4 x ideal) | 0 |
+| deep1k | 1,585 | 99,751 | 940 / 1,011 / 1,011 | 98,166 | 8,162 | 1 / 100 / 100 | 6,577 (81 %; 4.1 x ideal) | 0 |
+| wide10k (models) | 385 | 1,000,035 | 9,940 / 10,011 / 10,011 | 999,650 | 657,215 | 1 / 8,760 / 8,760 | 656,830 (99.9 %) | 0 |
+
+Per kind of write (ideal / today / H-lite):
+
+| Shape | 70 field writes | 15 item writes | 15 root field writes |
+|---|---|---|---|
+| wide1k | 70 / 70,486 / 1,379 | 15 / 14,100 / 15 | 300 / 15,113 / 300 |
+| deep1k | 70 / 70,486 / 6,647 | 15 / 14,100 / 15 | 1,500 / 15,165 / 1,500 |
+| wide10k (models) | 70 / 700,770 / 534,540 | 15 / 149,100 / 15 | 300 / 150,165 / 122,660 |
+
+Read paths today (probe `h0_probe`, at load):
+
+| Shape | Distinct read paths | With bit 63 | Kept paths (read and write) | Write paths that are all |
+|---|---|---|---|---|
+| wide1k | 1,002 | 939 | 63 | 989 of 1,051 |
+| deep1k | 1,002 | 939 | 63 | 949 of 1,011 |
+| wide10k (model) | 10,002 | 9,939 | 63 | 10,439 of 10,501 |
+
+What it says:
+
+| Item | Result |
+|---|---|
+| Today | Every write calls 940 to 1,011 holes of 1,011 (wide10k: about 10,000): a write past the 63 kept paths is all, and every other write wakes the 939 read paths on bit 63. An item write calls its row and the 939. Only the first 2 components and most of the third (deep: the first 6 groups of `r0`) have exact bits |
+| H-lite (H1) | Exact for item and root field writes. A field write wakes its siblings under the kept root (19 in wide, 99 in deep); the next 12 (wide) or 52 (deep) read paths in compile order keep exact bits, so a few field writes are exact. Wide10k: 438 of 500 roots get no bit, so a field write there wakes all 8,760 holes on bit 63. Extra calls 77 %, 81 %, 99.9 %: far over the 5 % rule of 5.2 on every shape, also the two the paper said H-lite would pass |
+| Region bits (H3) | 0 extra by design; each place here is its own region (innermost label scope) with 1 read path, so no region is near 63. Regions: about 1,000 or 10,000, at 252 + 28 B each [inferred from 5.1]: about 0.3 MB or 2.8 MB of engine state |
+| Decision input | By 5.2, H3 is needed: H-lite alone fails every shape. H-lite still removes 98 % and 92 % of today's calls on the 1,000 shapes (99,699 to 1,694; 99,751 to 8,162) and 34 % on wide10k |
+
+Finding (not H): with today's allocator, an op list of more than about 1,450 ops loses its tail on both web hosts (check and release). In wide1k at `326d8c4` the root template used 1,501 of 7,312 ops (from op 1,458 every op reads code 0, `n` 0), mounted 199 of 1,000 places, and the render law failed at load; deep1k mounted 88. The same view lowered natively (`roc test`, an `expect` on `Template.ops_of(Template.lower(view, ...))`) has 7,312 ops and none with code 0. With the in-place growth of large blocks off (`hostRealloc`, `hostlib/alloc.zig:744`, `largeGrowInPlace` at `:614`; `H0_GROW = false` in the probe patch) the root template used all 7,312 ops, mounted 1,000 places and the law held (`ok 101`). So a realloc that grows a large block in place loses data [inferred: the exact fault in `largeGrowInPlace` is not found]. The largest example app is far below 1,450 ops, so no test sees it. It needs its own step (owner: `hostlib/alloc.zig`), with a test that grows a list past 64 KB through `roc_realloc`.
+
+Finding: the probe's first version used `std.StringHashMap` (Wyhash), whose 128-bit multiply made the app import `__multi3`, which `platforms/web/www/runtime.js` does not give ("boink: no import __multi3"); any host code with a `u128` multiply has the same limit.
 
 ## 10. K0: where `computed` lives
 

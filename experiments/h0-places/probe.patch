@@ -1,0 +1,153 @@
+diff --git a/hostlib/alloc.zig b/hostlib/alloc.zig
+index 47e89b9..d234099 100644
+--- a/hostlib/alloc.zig
++++ b/hostlib/alloc.zig
+@@ -719,6 +719,8 @@ pub fn hostDealloc(ptr: usize) void {
+     release(u, ptr);
+ }
+ 
++/// H0 experiment (scratch worktree): false turns off the in-place growth of large blocks.
++const H0_GROW = false;
+ pub fn hostRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
+     if (ptr == 0) return hostAlloc(new_length, alignment);
+     const u = blockUnit(ptr);
+@@ -741,7 +743,7 @@ pub fn hostRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
+         used = @as(usize, r.hw) -| off;
+         // A large block grows in place when the units after it are free.
+         const m = (end_ + CH - 1) >> CH_SHIFT;
+-        if (largeGrowInPlace(u, m, false) or (runFind(m) == 0 and largeGrowInPlace(u, m, true))) {
++        if (H0_GROW and (largeGrowInPlace(u, m, false) or (runFind(m) == 0 and largeGrowInPlace(u, m, true)))) {
+             r.hw = @intCast(end_);
+             if (TRACK_LIVE) LIVE_BYTES +%= (m << CH_SHIFT) - b.cap;
+             if (HDR) seal(b.start, m << CH_SHIFT, end_);
+diff --git a/hostlib/engine/compile.zig b/hostlib/engine/compile.zig
+index 620c9af..7349467 100644
+--- a/hostlib/engine/compile.zig
++++ b/hostlib/engine/compile.zig
+@@ -472,7 +472,58 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime
+         /// A new path is kept, and a new read path gets the next read bit. No overlap work
+         /// here: `writeMask` does it, so a read path compiled later wakes older writes.
+         /// Out of memory traps, as elsewhere in the host: no error union in the walk.
++        /// H0 probe (experiments/h0-places, scratch worktree only): distinct read paths
++        /// (value 1 when a request of it got bit 63) and distinct write paths that were all.
++        /// FNV-1a, not Wyhash: Wyhash's 128-bit multiply needs `__multi3`, which the web
++        /// runtime does not import.
++        const H0Ctx = struct {
++            pub fn hash(_: H0Ctx, k: []const u8) u64 {
++                return std.hash.Fnv1a_64.hash(k);
++            }
++            pub fn eql(_: H0Ctx, a: []const u8, b: []const u8) bool {
++                return std.mem.eql(u8, a, b);
++            }
++        };
++        const H0Map = std.HashMapUnmanaged([]const u8, u8, H0Ctx, 80);
++        pub var H0_RD: H0Map = .empty;
++        pub var H0_PEND: u32 = 0;
++        pub var H0_HOLES: u32 = 0;
++        pub var H0_HTML: u32 = 0;
++        pub var H0_WO: H0Map = .empty;
+         noinline fn pathSet(gpa: Allocator, s: []const u8, read: bool) u64 {
++            const r = pathSet0(gpa, s, read);
++            const mp = if (read) &H0_RD else &H0_WO;
++            if (read or r == OVERFLOW) {
++                const e = mp.getOrPut(gpa, s) catch @trap();
++                if (!e.found_existing) {
++                    const q = gpa.alloc(u8, s.len) catch @trap();
++                    @memcpy(q, s);
++                    e.key_ptr.* = q;
++                    e.value_ptr.* = 0;
++                }
++                if (r == OVERFLOW) e.value_ptr.* = 1;
++            }
++            return r;
++        }
++        pub fn h0Probe(k: u32) u32 {
++            var n: u32 = 0;
++            switch (k) {
++                0 => return H0_RD.count(),
++                1 => {
++                    var it = H0_RD.valueIterator();
++                    while (it.next()) |v| n += v.*;
++                    return n;
++                },
++                2 => return NREAD,
++                3 => return NPATHS,
++                4 => return H0_WO.count(),
++                6 => return H0_PEND,
++                7 => return H0_HOLES,
++                8 => return H0_HTML,
++                else => return 0,
++            }
++        }
++        noinline fn pathSet0(gpa: Allocator, s: []const u8, read: bool) u64 {
+             var k: u32 = 0;
+             while (k < NPATHS and !(PATH[k].len == s.len and sameUpTo(PATH[k], s))) k += 1;
+             if (k == NPATHS and k < MAXP) {
+@@ -729,7 +780,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime
+             var b = Builder{};
+             defer b.path.deinit(gpa);
+             var w = Walk{};
++            const p0 = p.*;
+             try c.node(&b, &w, p);
++            if (p0 == 0 and H0_PEND == 0) {
++                H0_PEND = @intCast(p.*);
++                H0_HOLES = @intCast(b.holes.items.len);
++                H0_HTML = @intCast(b.html.items.len);
++            }
+             // A template has at least one top-level node, so a block always has a DOM range.
+             const count = if (w.n == 0) blk: {
+                 try b.html.appendSlice(gpa, ANCHOR);
+diff --git a/hostlib/engine/engine.zig b/hostlib/engine/engine.zig
+index 00d8326..28b978a 100644
+--- a/hostlib/engine/engine.zig
++++ b/hostlib/engine/engine.zig
+@@ -129,9 +129,16 @@ pub fn Engine(comptime H: type) type {
+         }
+ 
+         /// Compile lowered ops. Returns the index of the root template.
++        /// H0 probe: the op count of the first op list.
++        pub var H0_NOPS: u32 = 0;
++        pub var H0_OPS: []const H.Op = &.{};
+         pub fn addTemplates(t: RocTemplate) u32 {
+             H.lowered(t);
+             const items = t.ops.items();
++            if (H0_NOPS == 0) {
++                H0_NOPS = @intCast(items.len);
++                H0_OPS = items;
++            }
+             if (items.len == 0) H.fail("engine: a template without ops");
+             return (if (H.output == .html)
+                 Compiler.compile(gpa, items, t.gates.items(), &TMPLS, addTemplate)
+diff --git a/platforms/web/host/host.zig b/platforms/web/host/host.zig
+index 4394c2c..3be739a 100644
+--- a/platforms/web/host/host.zig
++++ b/platforms/web/host/host.zig
+@@ -1161,6 +1161,15 @@ export fn cmd_ptr() usize {
+ export fn cmd_len() usize {
+     return ops.CMDS.len;
+ }
++/// H0 probe (experiments/h0-places, scratch worktree only).
++export fn h0_probe(k: u32) u32 {
++    if (k == 5) return E.H0_NOPS;
++    if (k >= 1000) {
++        const o = &E.H0_OPS[k - 1000];
++        return (@as(u32, o.code) << 24) | (o.n & 0xFFFFFF);
++    }
++    return if (SETS) E.Compiler.h0Probe(k) else 0;
++}
+ /// Holes called in the last start or dispatch.
+ export fn stat_calls() u32 {
+     return E.STAT_CALLS;
+diff --git a/platforms/web/main.roc b/platforms/web/main.roc
+index b4abb6a..d80286a 100644
+--- a/platforms/web/main.roc
++++ b/platforms/web/main.roc
+@@ -56,7 +56,7 @@ platform ""
+ 		wasm32: {
+ 			inputs: ["host.wasm", app],
+ 			output: Shared,
+-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
++			exports: ["h0_probe", "debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks"],
+ 		},
+ 	}
+ 
