@@ -1,0 +1,46 @@
+size 200 300
+# Step A5 (docs/ANIMATION_DESIGN.md 4.4): revival. The part is shown again while it leaves:
+# the leaving part comes back (no second part), and both transitions reverse from their
+# current value. CSS Transitions 1 shortens a reversed transition to the part already
+# run, so the way back from 0.5 to 1 takes 100 ms.
+click #toggle
+advance 250
+expect css #dlg opacity "1"
+expect animating false
+# Leave, then at 50 % show again.
+click #toggle
+advance 100
+expect count #dlg 1
+expect css #dlg opacity "0.5"
+click #toggle
+# One element of each, not a leaving one and a new one; the opacity goes back up from 0.5.
+expect count #dlg 1
+expect count #tw 1
+expect count #box 1
+expect css #dlg opacity "0.5"
+expect css #tw opacity "0.5"
+web: expect noattr #dlg data-leave
+web: expect noattr #dlg data-closed
+web: expect attr #dlg data-enter ""
+advance 50
+expect css #dlg opacity "0.75"
+expect css #tw opacity "0.75"
+advance 100
+expect css #dlg opacity "1"
+expect css #tw opacity "1"
+expect count #dlg 1
+# The enter phase ended, the cancelled leave freed nothing.
+web: expect noattr #dlg data-enter
+web: expect noattr #dlg data-transition
+expect animating false
+expect law
+# The revived part is not inert: its own button closes it, with a full outro.
+click #close
+advance 100
+expect count #dlg 1
+expect css #dlg opacity "0.5"
+advance 150
+expect count #dlg 0
+expect count #box 0
+expect animating false
+expect law

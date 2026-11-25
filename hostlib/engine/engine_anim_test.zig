@@ -1,8 +1,10 @@
 //! Tests of leaving blocks and intros in the shared engine (docs/ANIMATION_DESIGN.md 4.2,
 //! 4.3, step A4): a removed block with an outro leaves (removed from the live tree at once,
 //! frozen, its nodes kept until the host calls `left`), nested leaves, a leaving block whose
-//! parent is removed, the debug check, `devSwap` and `devDeinit` with a leaving block, all
-//! under the leak-checking allocator. A fake host: a function is a number, a string is a
+//! parent is removed, the debug check, `devSwap` and `devDeinit` with a leaving block; and
+//! revival (4.4, step A5): a leaving `show` part, `switch` branch or `each` item that a
+//! refresh mounts again comes back (live, refreshed, `revive`), all under the leak-checking
+//! allocator. A fake host: a function is a number, a string is a
 //! slice of the test allocator; the ops it gets are a log.
 
 const std = @import("std");
@@ -50,28 +52,37 @@ const TOp = struct { code: u8, n: u32 = 0, a: TS = .{}, b: TS = .{}, text: u32 =
 const TTemplate = struct { ops: List(TOp), gates: List(u32) = .{} };
 
 /// Function numbers: the flag of the outer show, the keys of the each, an item's text,
-/// the part's text, the flag of the inner show (global view).
+/// the part's text, the flag of the inner show (global view), the key of a switch.
 const F_SHOW = 1;
 const F_KEYS = 2;
 const F_ITEM = 3;
 const F_TEXT = 4;
 const F_INNER = 5;
+const F_KEY = 6;
 
 /// One op the host got: its kind and its words.
-const Kind = enum { clone, remove, leave, intro, unsub };
+const Kind = enum { clone, remove, leave, intro, unsub, revive, move, sub, write };
 const Got = struct { kind: Kind, a: u32 = 0, b: u32 = 0, c: u32 = 0 };
 
-/// A fake host with animation (`intro`, `leave`); `id` gives each test its own engine.
-fn Fake(comptime id: u32) type {
+/// A fake host with animation (`intro`, `leave`, `revive`); `id` gives each test its own
+/// engine; `with_sets` builds it with read and write sets.
+fn Fake(comptime id: u32, comptime with_sets: bool) type {
     return struct {
         pub var SHOW: bool = true;
         pub var INNER: bool = true;
         pub var KEYS: [4]TS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
         pub var NKEYS: usize = 2;
-        pub var LOG: [64]Got = undefined;
+        /// The values of the part's text, of an item's text and of the switch key.
+        pub var TEXT: []const u8 = "t";
+        pub var ITEM: []const u8 = "x";
+        pub var KEY: []const u8 = "p";
+        pub var LOG: [128]Got = undefined;
         pub var NLOG: usize = 0;
         /// Hole calls by function.
         pub var CALLS: [8]u32 = @splat(0);
+        /// The last text written at each node handle.
+        pub var SHOWN: [256][8]u8 = undefined;
+        pub var SHOWN_LEN: [256]usize = @splat(0);
 
         fn log(g: Got) void {
             LOG[NLOG] = g;
@@ -96,7 +107,7 @@ fn Fake(comptime id: u32) type {
 
             pub const output = compile.Output.html;
             pub const gates = false;
-            pub const sets = false;
+            pub const sets = with_sets;
             pub const debug = true;
             pub const dev = true;
             pub const check_default = true;
@@ -123,17 +134,25 @@ fn Fake(comptime id: u32) type {
                 if (s.own) A.free(s.s);
             }
             pub fn dropKeys(_: KeyList) void {}
-            pub fn callErased(f: u32, out: anytype, _: anytype) void {
+            pub fn callErased(f: u32, out: anytype, arg: anytype) void {
                 if (f < CALLS.len) CALLS[f] += 1;
-                if (@TypeOf(out) == *KeyList) {
+                if (@TypeOf(out) == *TTemplate) {
+                    // A switch branch: the callee consumes the key.
+                    const key = arg.*;
+                    defer dropStr(key);
+                    const ops: []const TOp = if (std.mem.eql(u8, key.s, "q")) &BRANCH_Q else if (std.mem.eql(u8, key.s, "r")) &BRANCH_R else &BRANCH_P;
+                    const own = A.dupe(TOp, ops) catch oom();
+                    out.* = .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
+                } else if (@TypeOf(out) == *KeyList) {
                     if (f != F_KEYS) unused();
                     out.* = .{ .elements_ptr = &KEYS, .length = NKEYS, .capacity_or_alloc_ptr = NKEYS };
                 } else if (@TypeOf(out) == *TS) {
                     out.* = rocStr(switch (f) {
                         F_SHOW => if (SHOW) "1" else "",
                         F_INNER => if (INNER) "1" else "",
-                        F_ITEM => "x",
-                        F_TEXT => "t",
+                        F_ITEM => ITEM,
+                        F_TEXT => TEXT,
+                        F_KEY => KEY,
                         else => unused(),
                     });
                 } else unused();
@@ -153,14 +172,22 @@ fn Fake(comptime id: u32) type {
             pub fn clone(ti: u32, base: u32, _: u32) void {
                 log(.{ .kind = .clone, .a = ti, .b = base });
             }
-            pub fn writeHole(_: u32, _: anytype, _: []const u8, _: bool) void {}
+            pub fn writeHole(node: u32, _: anytype, value: []const u8, _: bool) void {
+                @memcpy(SHOWN[node][0..value.len], value);
+                SHOWN_LEN[node] = value.len;
+                log(.{ .kind = .write, .a = node });
+            }
             pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
             pub fn on(_: u32, _: anytype, _: u32) void {}
-            pub fn sub(_: u32, _: anytype, _: u32) void {}
+            pub fn sub(i: u32, _: anytype, k: u32) void {
+                log(.{ .kind = .sub, .a = i, .b = k });
+            }
             pub fn unsub(i: u32, k: u32) void {
                 log(.{ .kind = .unsub, .a = i, .b = k });
             }
-            pub fn move(_: u32, _: u32) void {}
+            pub fn move(i: u32, before: u32) void {
+                log(.{ .kind = .move, .a = i, .b = before });
+            }
             pub fn remove(i: u32) void {
                 log(.{ .kind = .remove, .a = E.firstNode(i), .b = E.lastNode(i), .c = i });
             }
@@ -169,6 +196,9 @@ fn Fake(comptime id: u32) type {
             }
             pub fn leave(i: u32) void {
                 log(.{ .kind = .leave, .a = E.handleOf(i), .b = E.firstNode(i), .c = i });
+            }
+            pub fn revive(i: u32) void {
+                log(.{ .kind = .revive, .a = E.firstNode(i), .b = E.lastNode(i), .c = i });
             }
             pub fn onFree(_: u32) void {}
             pub fn onWriteFrom(_: u32) void {}
@@ -201,8 +231,14 @@ fn Fake(comptime id: u32) type {
         /// the debug check over the whole tree: no broken promise. A leaving block still
         /// in its slot's kids would be told (the flag of a show, the item count of an each).
         pub fn refresh() !void {
+            try refreshDeps(compile.ALL);
+        }
+
+        /// `refresh` after a write of the fields of read bits `deps` (a host with sets).
+        pub fn refreshDeps(deps: u64) !void {
             NLOG = 0;
             E.writeFrom(0);
+            E.DEPS = deps;
             E.refreshAll(.full);
             const n = NLOG;
             E.writeFrom(0);
@@ -223,6 +259,12 @@ fn Fake(comptime id: u32) type {
             return null;
         }
 
+        /// The text shown at the node of hole `hi` of block `i`.
+        pub fn shown(i: u32, hi: usize) []const u8 {
+            const node = E.blk(i).base + E.tmpl(E.blk(i).tmpl).holes[hi].ref;
+            return SHOWN[node][0..SHOWN_LEN[node]];
+        }
+
         /// The kids and the leaving blocks of slot `si` of block `i`.
         pub fn kids(i: u32, si: usize) []const u32 {
             return E.blk(i).slots[si].kids.items;
@@ -236,6 +278,8 @@ fn Fake(comptime id: u32) type {
             E.removeRoot();
             try tt.expectEqual(@as(u32, 0), E.LIVE);
             try tt.expectEqual(@as(u32, 0), E.LEAVING);
+            // The Roc op lists of the switch branches are the host's.
+            for (E.SWITCH.items) |e| if (e.child != NONE) H.dropLowered(e.lowered);
             E.devDeinit();
             A.free(view.ops.items());
             E.BLOCKS.deinit(A);
@@ -248,6 +292,22 @@ fn Fake(comptime id: u32) type {
         }
     };
 }
+
+/// The branches of a switch: <p data-boink-t="css">{F_TEXT}</p> (key "p" and any other),
+/// <i data-boink-t="css"/> (key "q"), <b data-boink-t="css"/> (key "r").
+const BRANCH_P = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_TEXT },
+};
+const BRANCH_Q = [_]TOp{
+    .{ .code = compile.EL, .n = 0, .a = .{ .s = "i" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+};
+const BRANCH_R = [_]TOp{
+    .{ .code = compile.EL, .n = 0, .a = .{ .s = "b" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+};
 
 /// <div> {#show F_SHOW} <p data-boink-t="css"> {F_TEXT} every {#each F_KEYS}
 /// <li data-boink-out="css">{F_ITEM}</li> {/each} </p> {/show} </div>
@@ -275,7 +335,7 @@ test "compile: the animation bits of a template are those of its own elements" {
     try tt.expectEqual(compile.ANIM_IN, compile.animBits("data-boink-in", "global fly"));
     try tt.expectEqual(compile.ANIM_IN, compile.animBits("data-boink-in", "css xglobal"));
     try tt.expectEqual(compile.ANIM_IN | compile.ANIM_OUT | compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT, compile.animBits("data-boink-t", "global"));
-    const F = Fake(10);
+    const F = Fake(10, false);
     const view = try F.start(&VIEW);
     // The root template has no mark; the part (`p`) intro and outro; the item (`li`) an outro.
     const part = F.kids(0, 0)[0];
@@ -287,7 +347,7 @@ test "compile: the animation bits of a template are those of its own elements" {
 }
 
 test "a leaving block: removed from the live tree at once, frozen, kept until left; its handles not reused before" {
-    const F = Fake(11);
+    const F = Fake(11, false);
     const E = F.E;
     F.SHOW = true;
     F.NKEYS = 2;
@@ -296,7 +356,6 @@ test "a leaving block: removed from the live tree at once, frozen, kept until le
     try tt.expectEqual(@as(usize, 0), F.count(.intro));
     const part = F.kids(0, 0)[0];
     const handle = E.handleOf(part);
-    const base = E.blk(part).base;
     try tt.expectEqual(@as(u32, 4), E.LIVE);
 
     // Hide: the part leaves. No REMOVE, one LEAVE with its handle; its subscription stops.
@@ -319,16 +378,6 @@ test "a leaving block: removed from the live tree at once, frozen, kept until le
     try tt.expectEqual(@as(u32, 0), F.CALLS[F_TEXT] + F.CALLS[F_ITEM] + F.CALLS[F_KEYS]);
     try tt.expectEqual(@as(usize, 0), F.count(.leave) + F.count(.remove));
 
-    // Show again before the outro ended: a new part with new handles (A5 revives instead), and its intro.
-    F.SHOW = true;
-    try F.refresh();
-    const part2 = F.kids(0, 0)[0];
-    try tt.expect(part2 != part);
-    try tt.expect(E.blk(part2).base != base);
-    try tt.expectEqual(@as(usize, 1), F.count(.intro));
-    try tt.expectEqual(part2, F.first(.intro).?.c);
-    try tt.expectEqual(@as(u32, 4), E.LIVE);
-
     // The host says the outro ended: REMOVE of its range, freed. A second `left` is a no-op.
     F.NLOG = 0;
     try tt.expect(E.left(handle));
@@ -338,6 +387,15 @@ test "a leaving block: removed from the live tree at once, frozen, kept until le
     try tt.expectEqual(@as(u32, 0), E.LEAVING);
     try tt.expectEqual(@as(usize, 0), F.gone(0, 0).len);
     try tt.expect(!E.left(handle));
+
+    // Show again after the outro ended: a new part (nothing to revive), and its intro.
+    F.SHOW = true;
+    try F.refresh();
+    const part2 = F.kids(0, 0)[0];
+    try tt.expectEqual(@as(usize, 1), F.count(.intro));
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+    try tt.expectEqual(part2, F.first(.intro).?.c);
+    try tt.expectEqual(@as(u32, 4), E.LIVE);
     // A live block's handle is not a leaving block.
     try tt.expect(!E.left(E.handleOf(part2)));
     try F.stop(view);
@@ -345,7 +403,7 @@ test "a leaving block: removed from the live tree at once, frozen, kept until le
 
 test "nested leaves: an item leaves, then its part; either outro can end first" {
     inline for (.{ false, true }) |part_first| {
-        const F = Fake(if (part_first) 13 else 12);
+        const F = Fake(if (part_first) 13 else 12, false);
         const E = F.E;
         F.SHOW = true;
         F.NKEYS = 2;
@@ -406,7 +464,7 @@ const PLAIN = [_]TOp{
 };
 
 test "a leaving block whose parent is removed: its nodes go first, then the parent's, at once" {
-    const F = Fake(14);
+    const F = Fake(14, false);
     const E = F.E;
     F.SHOW = true;
     F.NKEYS = 2;
@@ -448,7 +506,7 @@ const GLOBAL = [_]TOp{
 };
 
 test "global: a part without marks leaves and intros for a global mark under it; a local one does not" {
-    const F = Fake(15);
+    const F = Fake(15, false);
     const E = F.E;
     F.SHOW = true;
     F.INNER = true;
@@ -459,7 +517,8 @@ test "global: a part without marks leaves and intros for a global mark under it;
     try F.refresh();
     try tt.expectEqual(@as(usize, 1), F.count(.leave));
     try tt.expectEqual(part, F.first(.leave).?.c);
-    // Shown again: the new part's intro (the global `b` under it), one INTRO for the whole mount.
+    // Shown again after the outro: the new part's intro (the global `b` under it), one INTRO for the whole mount.
+    try tt.expect(E.left(E.handleOf(part)));
     F.SHOW = true;
     try F.refresh();
     try tt.expectEqual(@as(usize, 1), F.count(.intro));
@@ -467,7 +526,7 @@ test "global: a part without marks leaves and intros for a global mark under it;
     try F.stop(view);
 
     // The same view with a local mark: the part goes at once.
-    const G = Fake(16);
+    const G = Fake(16, false);
     var local = GLOBAL;
     local[5].b = .{ .s = "css" };
     local[6].b = .{ .s = "css" };
@@ -485,7 +544,7 @@ test "global: a part without marks leaves and intros for a global mark under it;
 }
 
 test "devSwap and devDeinit with a leaving block: it goes with the old view, nothing leaks" {
-    const F = Fake(17);
+    const F = Fake(17, false);
     const E = F.E;
     F.SHOW = true;
     F.NKEYS = 2;
@@ -513,4 +572,357 @@ test "devSwap and devDeinit with a leaving block: it goes with the old view, not
 fn dupView(ops: []const TOp) !TTemplate {
     const own = try A.dupe(TOp, ops);
     return .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
+}
+
+// ---------------------------------------------------------------------------
+// Revival (docs/ANIMATION_DESIGN.md 4.4, step A5)
+// ---------------------------------------------------------------------------
+
+/// The index in the log of the first op of kind `k` for block `i` (field `c`), or null.
+fn at(comptime F: type, k: Kind, i: u32) ?usize {
+    for (F.LOG[0..F.NLOG], 0..) |g, n| if (g.kind == k and g.c == i) return n;
+    return null;
+}
+
+/// Show revival on a host with or without sets: the same part comes back, live, with its
+/// subscription, its holes refreshed to the current model (every hole called, whatever
+/// the write set), its each reconciled; one `revive` after its writes, no clone, no intro.
+fn showRevival(comptime F: type, comptime with_sets: bool) !void {
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    F.TEXT = "t";
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    const handle = E.handleOf(part);
+    // With sets: the flag of the show reads bit 1, the part's text bit 0, the keys bit 2.
+    if (with_sets) {
+        E.TMPLS.items[E.blk(0).tmpl].t.slots[0].deps = 2;
+        E.TMPLS.items[E.blk(part).tmpl].t.holes[0].deps = 1;
+        E.TMPLS.items[E.blk(part).tmpl].t.slots[0].keys_deps = 4;
+    }
+
+    F.SHOW = false;
+    try F.refreshDeps(2);
+    try tt.expectEqualSlices(u32, &.{part}, F.gone(0, 0));
+    // Writes while it leaves: a new text and a third item. The frozen part does not see them.
+    F.TEXT = "u";
+    F.NKEYS = 3;
+    try F.refreshDeps(1 | 4);
+    try tt.expectEqualStrings("t", F.shown(part, 0));
+
+    // Shown again at 50 %: the leaving part comes back. Only the flag was written.
+    F.SHOW = true;
+    try F.refreshDeps(2);
+    try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
+    try tt.expectEqual(@as(usize, 0), F.gone(0, 0).len);
+    try tt.expectEqual(handle, E.handleOf(part));
+    try tt.expectEqual(@as(?u32, part), E.liveBlock(handle));
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(part, F.first(.revive).?.c);
+    try tt.expectEqual(E.firstNode(part), F.first(.revive).?.a);
+    try tt.expectEqual(E.lastNode(part), F.first(.revive).?.b);
+    try tt.expectEqual(@as(usize, 0), F.count(.intro));
+    try tt.expectEqual(@as(usize, 0), F.count(.leave) + F.count(.remove));
+    // Its subscription runs again.
+    try tt.expectEqual(@as(usize, 1), F.count(.sub));
+    try tt.expectEqual(part, F.first(.sub).?.a);
+    // The current model: the new text, and the third item (one clone: the item, not the part).
+    try tt.expectEqualStrings("u", F.shown(part, 0));
+    try tt.expectEqual(@as(usize, 3), F.kids(part, 0).len);
+    try tt.expectEqual(@as(usize, 1), F.count(.clone));
+    // The host gets `revive` after the writes of the part.
+    try tt.expectEqual(F.NLOG - 1, at(F, .revive, part).?);
+    try tt.expectEqual(@as(u32, 5), E.LIVE);
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try F.stop(view);
+}
+
+test "revival, show: the leaving part comes back, refreshed, with one revive and no clone" {
+    try showRevival(Fake(20, false), false);
+}
+
+test "revival, show, with sets: every hole of the revived part is called, whatever the write set" {
+    try showRevival(Fake(21, true), true);
+}
+
+/// <div> {#switch F_KEY} </div>; `once`: a switch whose branch does not read the key (one template).
+fn switchView(comptime once: bool) [2]TOp {
+    return .{
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+        .{ .code = compile.SWITCH, .n = if (once) 1 else 0, .text = F_KEY, .branch = 7 },
+    };
+}
+
+test "revival, switch: the same branch comes back; a different branch mounts and does not revive" {
+    const F = Fake(22, false);
+    const E = F.E;
+    F.KEY = "p";
+    F.TEXT = "t";
+    var ops = switchView(false);
+    const view = try F.start(&ops);
+    const p = F.kids(0, 0)[0];
+    const hp = E.handleOf(p);
+
+    // Branch q: p leaves, q mounts with its intro.
+    F.KEY = "q";
+    try F.refresh();
+    const q = F.kids(0, 0)[0];
+    try tt.expect(q != p);
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqual(@as(usize, 1), F.count(.intro));
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+    try tt.expectEqualSlices(u32, &.{p}, F.gone(0, 0));
+
+    // Back to p while it leaves (a new text meanwhile): p comes back, q leaves.
+    F.TEXT = "u";
+    F.KEY = "p";
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{p}, F.kids(0, 0));
+    try tt.expectEqualSlices(u32, &.{q}, F.gone(0, 0));
+    try tt.expectEqual(hp, E.handleOf(p));
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(p, F.first(.revive).?.c);
+    try tt.expectEqual(@as(usize, 0), F.count(.clone) + F.count(.intro));
+    try tt.expectEqualStrings("u", F.shown(p, 0));
+
+    // Branch r, which is not leaving: p leaves, r mounts (a clone and an intro), nothing revives.
+    F.KEY = "r";
+    try F.refresh();
+    const r = F.kids(0, 0)[0];
+    try tt.expect(r != p and r != q);
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+    try tt.expectEqual(@as(usize, 1), F.count(.clone));
+    try tt.expectEqual(@as(usize, 1), F.count(.intro));
+    try tt.expectEqual(@as(usize, 2), F.gone(0, 0).len);
+    try tt.expectEqual(@as(u32, 2), E.LIVE);
+    try tt.expectEqual(@as(u32, 2), E.LEAVING);
+
+    // The outros of p and q end: both go.
+    F.NLOG = 0;
+    try tt.expect(E.left(hp));
+    try tt.expect(E.left(E.handleOf(q)));
+    try tt.expectEqual(@as(usize, 2), F.count(.remove));
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    F.KEY = "p";
+    F.TEXT = "t";
+    try F.stop(view);
+}
+
+test "revival, switch with one template for all keys: a branch comes back only for its own key" {
+    const F = Fake(23, false);
+    const E = F.E;
+    F.KEY = "p";
+    var ops = switchView(true);
+    const view = try F.start(&ops);
+    const p = F.kids(0, 0)[0];
+    // Key q: p leaves, a new block of the same template mounts.
+    F.KEY = "q";
+    try F.refresh();
+    const q = F.kids(0, 0)[0];
+    try tt.expect(q != p);
+    try tt.expectEqual(E.blk(p).tmpl, E.blk(q).tmpl);
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+    // Key p: p comes back (not q, which has the same template).
+    F.KEY = "p";
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{p}, F.kids(0, 0));
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(p, F.first(.revive).?.c);
+    // Key r: p leaves; nothing revives (q is leaving, but its key is q).
+    F.KEY = "r";
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+    try tt.expectEqual(@as(usize, 1), F.count(.clone));
+    try tt.expectEqual(@as(usize, 2), F.gone(0, 0).len);
+    F.KEY = "p";
+    try F.stop(view);
+}
+
+test "revival, keyed each with a reorder: the leaving item comes back at its new place; its handles were not reused" {
+    const F = Fake(24, false);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 3;
+    F.ITEM = "x";
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    const a = F.kids(part, 0)[0];
+    const b = F.kids(part, 0)[1];
+    const c = F.kids(part, 0)[2];
+    const hb = E.handleOf(b);
+
+    // Keys a c: b leaves.
+    F.KEYS[1] = .{ .s = "c" };
+    F.NKEYS = 2;
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{b}, F.gone(part, 0));
+    try tt.expectEqualSlices(u32, &.{ a, c }, F.kids(part, 0));
+    // Keys a c d: d mounts while b leaves; it does not take b's node handles.
+    F.KEYS[2] = .{ .s = "d" };
+    F.NKEYS = 3;
+    try F.refresh();
+    const d = F.kids(part, 0)[2];
+    try tt.expect(E.blk(d).base != E.blk(b).base);
+    try tt.expectEqual(@as(usize, 0), F.count(.revive));
+
+    // Keys b d a (a new item text meanwhile): b comes back first, c leaves, d and a move.
+    F.ITEM = "y";
+    F.KEYS[0] = .{ .s = "b" };
+    F.KEYS[1] = .{ .s = "d" };
+    F.KEYS[2] = .{ .s = "a" };
+    try F.refresh();
+    try tt.expectEqualSlices(u32, &.{ b, d, a }, F.kids(part, 0));
+    try tt.expectEqualSlices(u32, &.{c}, F.gone(part, 0));
+    try tt.expectEqual(hb, E.handleOf(b));
+    try tt.expectEqual(@as(u32, 0), E.blk(b).index);
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(b, F.first(.revive).?.c);
+    try tt.expectEqual(@as(usize, 0), F.count(.clone));
+    // b moves before d, its new next sibling.
+    var moved_b = false;
+    for (F.LOG[0..F.NLOG]) |g| if (g.kind == .move and g.a == b) {
+        try tt.expectEqual(E.firstNode(d), g.b);
+        moved_b = true;
+    };
+    try tt.expect(moved_b);
+    try tt.expectEqualStrings("y", F.shown(b, 0));
+    try tt.expectEqual(@as(u32, 5), E.LIVE);
+    try tt.expectEqual(@as(u32, 1), E.LEAVING);
+    // The late end of b's outro: no op.
+    F.NLOG = 0;
+    try tt.expect(!E.left(hb));
+    try tt.expectEqual(@as(usize, 0), F.NLOG);
+    try tt.expect(E.left(E.handleOf(c)));
+    F.KEYS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+    F.ITEM = "x";
+    try F.stop(view);
+}
+
+test "revival, left after it: a no-op that returns false; the block can leave again" {
+    const F = Fake(25, false);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    const handle = E.handleOf(part);
+    F.SHOW = false;
+    try F.refresh();
+    F.SHOW = true;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+
+    // The cancelled outro's end comes late: false, no op, the part stays.
+    F.NLOG = 0;
+    try tt.expect(!E.left(handle));
+    try tt.expectEqual(@as(usize, 0), F.NLOG);
+    try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
+    try tt.expectEqual(@as(u32, 4), E.LIVE);
+
+    // It leaves again with the same handle, and goes at `left`.
+    F.SHOW = false;
+    try F.refresh();
+    try tt.expectEqual(handle, F.first(.leave).?.a);
+    F.NLOG = 0;
+    try tt.expect(E.left(handle));
+    try tt.expectEqual(@as(usize, 1), F.count(.remove));
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try F.stop(view);
+}
+
+test "revival, nested: a leaving item inside a leaving part comes back with it; an item whose outro ended mounts again" {
+    inline for (.{ false, true }) |inner_ended| {
+        const F = Fake(if (inner_ended) 27 else 26, false);
+        const E = F.E;
+        F.SHOW = true;
+        F.NKEYS = 2;
+        const view = try F.start(&VIEW);
+        const part = F.kids(0, 0)[0];
+        const a = F.kids(part, 0)[0];
+        const b = F.kids(part, 0)[1];
+        // Item b leaves, then the part (with a frozen in it and b leaving in it).
+        F.NKEYS = 1;
+        try F.refresh();
+        F.SHOW = false;
+        try F.refresh();
+        try tt.expectEqual(@as(u32, 1), E.LIVE);
+        try tt.expectEqual(@as(u32, 3), E.LEAVING);
+        if (inner_ended) {
+            try tt.expect(E.left(E.handleOf(b)));
+            try tt.expectEqual(@as(u32, 2), E.LEAVING);
+        }
+
+        // Shown again with both keys.
+        F.SHOW = true;
+        F.NKEYS = 2;
+        try F.refresh();
+        try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
+        try tt.expectEqual(a, F.kids(part, 0)[0]);
+        try tt.expectEqual(@as(u32, 4), E.LIVE);
+        try tt.expectEqual(@as(u32, 0), E.LEAVING);
+        try tt.expectEqual(@as(usize, 0), F.gone(part, 0).len);
+        if (inner_ended) {
+            // b went: a new item mounts in the revived part.
+            try tt.expectEqual(@as(usize, 1), F.count(.revive));
+            try tt.expectEqual(@as(usize, 1), F.count(.clone));
+        } else {
+            // b comes back too, before the part's own revive.
+            try tt.expectEqual(b, F.kids(part, 0)[1]);
+            try tt.expectEqual(@as(usize, 2), F.count(.revive));
+            try tt.expect(at(F, .revive, b).? < at(F, .revive, part).?);
+            try tt.expectEqual(@as(usize, 0), F.count(.clone));
+        }
+        try F.stop(view);
+    }
+}
+
+test "revival, devSwap with a revived block: it goes with the old view, nothing leaks" {
+    const F = Fake(28, false);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    const hp = E.handleOf(part);
+    F.SHOW = false;
+    try F.refresh();
+    F.SHOW = true;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    const BASE = "B10;1,1,0,0,3,0;div5,0,0,0,0,0;1,3,0,0,1,0;p10,0,0,0,12,3;data-boink-tcss3,0,0,0,0,0;8,0,0,0,5,2;every104,0,0,0,0,0;1,1,0,0,2,0;li10,0,0,0,14,3;data-boink-outcss3,0,0,0,0,0;";
+    const NEW = "N2;1,1,0,0,3,0;div2,0,0,0,2,0;hi";
+    F.NLOG = 0;
+    try tt.expect(E.devSwap(BASE ++ NEW, try dupView(&VIEW)));
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try tt.expectEqual(@as(u32, 1), E.LIVE);
+    // One REMOVE: the old root's range holds the revived part.
+    try tt.expectEqual(@as(usize, 1), F.count(.remove));
+    // Its subscription stops with it.
+    try tt.expectEqual(@as(usize, 1), F.count(.unsub));
+    try tt.expect(!E.left(hp));
+    try F.stop(view);
+}
+
+test "revival by a quiet write: the revived part still reconciles its each (a full refresh of it)" {
+    const F = Fake(29, false);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    F.SHOW = false;
+    try F.refresh();
+    // A third item while it leaves, then a quiet write shows it again.
+    F.NKEYS = 3;
+    F.SHOW = true;
+    F.NLOG = 0;
+    E.writeFrom(0);
+    E.refreshAll(.quiet);
+    try tt.expectEqualStrings("", E.REPORT.items);
+    try tt.expectEqualSlices(u32, &.{part}, F.kids(0, 0));
+    try tt.expectEqual(@as(usize, 1), F.count(.revive));
+    try tt.expectEqual(@as(usize, 3), F.kids(part, 0).len);
+    try F.stop(view);
 }

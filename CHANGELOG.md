@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Revival of leaving blocks (docs/ANIMATION_DESIGN.md A5, shared part)
+
+- Engine (`hostlib/engine`): when a refresh mounts a block while the same block is still leaving (the same `show` part, the same `switch` branch and key, the same keyed `each` key), the leaving block comes back instead of a new clone. It goes back to the live tree, its subscriptions start again, every hole and slot under it is called (so it shows the current model), an item moves to its new place, and the host gets the optional hook `revive(i)`. A later `left(handle)` for it is a no-op that returns false. A host without `revive` mounts a new block as before; DVUI is unchanged.
+- Web: op `REVIVE(14) first last`. `runtime.js` cancels the range's pending leave wait (no `boink_left`), makes its nodes take events again, and moves its elements to the enter phase (`data-enter data-transition`, no `data-leave data-closed`), so the CSS transitions reverse from their current value.
+- Tests: 9 new tests in `hostlib/engine/engine_anim_test.zig` (show, show with sets, switch, switch with one template, keyed each with a reorder, `left` after a revival, nested, `devSwap`, a quiet write; no leak); the dialog parity script `tests/parity/dialog/dialog_revive.txt` (a toggle at 50 %: one element, opacity 0.5, 0.75, 1).
+- The web release host grows by 850 B per app (+943 B of code).
+
 ### Leaving blocks and the `css` transition on the desktop (docs/ANIMATION_DESIGN.md A4, desktop half)
 
 - Desktop engine adapter: the hooks `intro`, `leave` and `onLeave` (the tasks of a frozen block are canceled as it leaves), ops `INTRO(12)` and `LEAVE(13)` with the base handle of the block's clone, the export `boink_engine_left`.

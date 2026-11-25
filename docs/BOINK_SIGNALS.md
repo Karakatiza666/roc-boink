@@ -517,8 +517,9 @@ start                -> roc_view -> ops -> compile.zig -> templates -> mount roo
 dispatch(block, handler, data), fire(block, sub, data), reply_*(id, payload)
   -> call the boxed act or reply ({ model, env, ev, block }) = model'   in place, model stays unique
   -> refresh from the root (4.6)                                       hole calls, cell compares
-  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB, INTRO, LEAVE
+  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB, INTRO, LEAVE, REVIVE
 boink_left(block)    -> the outro of a leaving block ended: REMOVE, free (docs/ANIMATION_DESIGN.md 4.2)
+                        (false after REVIVE: a refresh brought the leaving block back, 4.4)
 runtime.js applies ops by node handle; check mode: render law, promises, nesting; then the effect queue
 ```
 

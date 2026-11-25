@@ -245,7 +245,7 @@ const Web = struct {
         pushRange(i);
     }
 
-    /// Animation (docs/ANIMATION_DESIGN.md 4.2, 4.3): JS runs the phases of the marked
+    /// Animation (docs/ANIMATION_DESIGN.md 4.2 to 4.4): JS runs the phases of the marked
     /// elements of the range and calls `boink_left` when an outro ended.
     pub inline fn intro(i: u32) void {
         ops.op(ops.INTRO);
@@ -254,6 +254,11 @@ const Web = struct {
     pub inline fn leave(i: u32) void {
         ops.op(ops.LEAVE);
         ops.push(handleOf(i));
+        pushRange(i);
+    }
+    /// Revival (4.4): leaving block `i` came back; JS cancels its leave and reverses it to the enter phase.
+    pub inline fn revive(i: u32) void {
+        ops.op(ops.REVIVE);
         pushRange(i);
     }
 

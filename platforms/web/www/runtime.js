@@ -7,7 +7,7 @@
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
-//   INTRO(12) first last | LEAVE(13) block first last
+//   INTRO(12) first last | LEAVE(13) block first last | REVIVE(14) first last
 // A name is an sref (interned, as in the Joy runtime). A value is inline:
 // its byte length, then the bytes in little-endian words.
 //
@@ -81,7 +81,10 @@
 // `data-leave data-transition` (no `data-enter`), a flush, `data-closed`; the range is
 // inert (its events are dropped) and, when no animation runs under it, the host frees it
 // (`boink_left`). A spec of another kind runs as `css` until the built-ins (A7). The
-// render law skips leaving nodes and the four phase attributes.
+// render law skips leaving nodes and the four phase attributes. REVIVE (4.4): a leaving
+// range came back; its leave wait ends without `boink_left`, its nodes take events again,
+// and its leaving elements go to the enter phase (no `data-leave data-closed`,
+// `data-enter`), so their transitions reverse from the current value.
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -100,6 +103,7 @@ const SUB = 10;
 const UNSUB = 11;
 const INTRO = 12;
 const LEAVE = 13;
+const REVIVE = 14;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -346,7 +350,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
   }
 
-  // ---- animation (INTRO, LEAVE) ----
+  // ---- animation (INTRO, LEAVE, REVIVE) ----
 
   // Elements of this update's INTRO and LEAVE ops; `phases` starts them after the ops.
   const entering = [];
@@ -382,7 +386,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (const el of ins) getComputedStyle(el).opacity;
     for (const [, els] of outs) for (const el of els) getComputedStyle(el).opacity;
     for (const el of ins) el.removeAttribute('data-closed');
-    for (const [, els] of outs) for (const el of els) el.setAttribute('data-closed', '');
+    for (const [, els, , leave] of outs) if (!leave.off) for (const el of els) el.setAttribute('data-closed', '');
     for (const el of ins)
       settle([el], () => {
         if (el.__boinkPhase !== 'in') return;
@@ -390,9 +394,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         el.removeAttribute('data-enter');
         el.removeAttribute('data-transition');
       });
-    for (const [block, , list] of outs)
+    for (const [block, , list, leave] of outs)
       settle(list, () => {
-        if (guarded(() => x.boink_left(block))) apply();
+        if (!leave.off && guarded(() => x.boink_left(block))) apply();
       });
   }
 
@@ -563,13 +567,36 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             el.setAttribute('data-leave', '');
             el.setAttribute('data-transition', '');
           }
-          // Inert: the browser sends it no input, and `onEvent` drops its events.
+          // Inert: the browser sends it no input, and `onEvent` drops its events. The
+          // nodes keep their leave, which a REVIVE ends (`off`).
           const list = range(first, last);
+          const leave = { els, off: false };
           for (const n of list) {
-            n.__boinkLeaving = true;
+            n.__boinkLeaving = leave;
             if (n.nodeType === 1) n.inert = true;
           }
-          leaving.push([block, els, list]);
+          leaving.push([block, els, list, leave]);
+          break;
+        }
+        case REVIVE: {
+          const list = range(w[i++], w[i++]);
+          const leave = list[list.length - 1].__boinkLeaving;
+          if (!leave) break;
+          leave.off = true;
+          // Only the nodes of this leave: a leaving block under it keeps its own.
+          for (const n of list)
+            if (n.__boinkLeaving === leave) {
+              n.__boinkLeaving = null;
+              if (n.nodeType === 1) n.inert = false;
+            }
+          for (const el of leave.els) {
+            el.__boinkPhase = 'in';
+            el.removeAttribute('data-leave');
+            el.setAttribute('data-enter', '');
+            el.setAttribute('data-transition', '');
+          }
+          // `phases` takes `data-closed` away after the flush: the transitions reverse.
+          entering.push(...leave.els);
           break;
         }
         default:
@@ -618,6 +645,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case REMOVE:
       case UNSUB:
       case INTRO:
+      case REVIVE:
         return i + 2;
       case LEAVE:
         return i + 3;

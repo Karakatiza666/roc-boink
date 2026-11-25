@@ -38,6 +38,10 @@
 //!   `i` was removed, but it has an outro: it is frozen and its nodes stay until the host
 //!   calls `left(handle)`. `onLeave(i)` (optional): each block of a leaving subtree, as it
 //!   freezes. A host without `leave` (the DVUI host) removes every block at once.
+//!   `revive(i)` (optional; 4.4, step A5): a refresh mounted leaving block `i` again (the
+//!   same `show` part, `switch` branch and key, or `each` key). It is live again and its
+//!   holes are up to date; the host reverses its outro to the enter phase from the current
+//!   value. A host without `revive` mounts a new block, as before.
 //! - Hooks: `lowered(t)` (a lowered template, which the host may keep), `onFree(i)` (a
 //!   block is about to be freed), `onWriteFrom(handle)` (the block of a write),
 //!   `gateReady()` (the model before this write is kept), `increfBefore()` and
@@ -90,6 +94,8 @@ pub fn Engine(comptime H: type) type {
         const ANIM_IN = compile.ANIM_IN;
         const ANIM_OUT = compile.ANIM_OUT;
         const ANIM_GLOBAL = compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT;
+        /// Revival (docs/ANIMATION_DESIGN.md 4.4): a host with leaving blocks and the hook `revive`.
+        const REVIVE = ANIM and @hasDecl(H, "revive");
         pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
@@ -630,13 +636,75 @@ pub fn Engine(comptime H: type) type {
             return false;
         }
 
-        /// A refresh mounts a block (`refreshSlot`, `reconcile`, an edit report): it plays
-        /// its intro (4.3), or one of the global intros under it. A mount in a new
-        /// parent (`mountSlot`) and the first mount play none.
-        fn mountNew(ti: u32, parent: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
+        /// A refresh mounts a block in slot `si` of `parent` (`refreshSlot`, `reconcile`, an
+        /// edit report): it plays its intro (4.3), or one of the global intros under it. A
+        /// mount in a new parent (`mountSlot`) and the first mount play none. With revival
+        /// (4.4), a leaving block of the slot with the same template and key comes back instead.
+        fn mountNew(ti: u32, parent: u32, si: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
+            if (REVIVE and LEAVING > 0) if (takeGone(parent, si, ti, key)) |id| {
+                blk(id).index = index;
+                // An item goes to its new place; a part's nodes are before the anchor already.
+                if (kind == .item) H.move(id, before);
+                revive(id);
+                return id;
+            };
             const id = mountBlock(ti, parent, kind, key, index, before);
             if (ANIM and (tmpl(ti).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
             return id;
+        }
+
+        // -------------------------------------------------------------------
+        // Revival (docs/ANIMATION_DESIGN.md 4.4, step A5). A refresh mounts a block while
+        // the same block is still leaving: the same `show` part, the same `switch` branch
+        // and key (a switch part keeps its key), or the same `each` key. The leaving block
+        // comes back instead of a new clone: out of `gone`, live again with its
+        // subscriptions, its holes and slots refreshed with every hole called (it missed
+        // the writes while frozen), then `H.revive`: the host reverses the outro. A later
+        // `left` for it is a no-op (it is live).
+        // -------------------------------------------------------------------
+
+        /// Take the leaving block of template `ti` and key `key` out of slot `si` of block `i`.
+        fn takeGone(i: u32, si: u32, ti: u32, key: []const u8) ?u32 {
+            const g = &blk(i).slots[si].gone;
+            for (g.items, 0..) |id, n| if (blk(id).tmpl == ti and std.mem.eql(u8, blk(id).key.items, key)) {
+                _ = g.swapRemove(n);
+                return id;
+            };
+            return null;
+        }
+
+        /// Bring leaving block `i` back (the caller put it in the kids).
+        fn revive(i: u32) void {
+            thaw(i);
+            // A refresh of everything: no read set, gate, quiet or shape skip, no edit report.
+            const deps = DEPS;
+            const kdeps = KDEPS;
+            const edits = EDITS;
+            const write = WRITE;
+            DEPS = compile.ALL;
+            KDEPS = compile.ALL;
+            EDITS = 0;
+            WRITE = .full;
+            if (GATES) GATE_OFF += 1;
+            refreshBlock(i, null);
+            if (GATES) GATE_OFF -= 1;
+            DEPS = deps;
+            KDEPS = kdeps;
+            EDITS = edits;
+            WRITE = write;
+            // As a mount: this refresh does not visit it again.
+            blk(i).epoch = EPOCH;
+            H.revive(i);
+        }
+
+        /// Undo `freeze` on the subtree of block `i` (not on the leaving blocks under it).
+        fn thaw(i: u32) void {
+            const b = blk(i);
+            b.live = true;
+            LIVE += 1;
+            LEAVING -= 1;
+            for (tmpl(b.tmpl).subs, 0..) |*sb, k| H.sub(i, sb, @intCast(k));
+            for (b.slots) |s| for (s.kids.items) |k| thaw(k);
         }
 
         /// The live root block, or null (none mounted, or the host removed it). The root is
@@ -851,7 +919,8 @@ pub fn Engine(comptime H: type) type {
                     blk(i).slots[si].key.appendSlice(gpa, key) catch H.oom();
                     const ct = branchTemplate(ti, si, key);
                     H.dropStr(s);
-                    appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchor));
+                    // With revival a switch part keeps its key (`mountNew`).
+                    appendKid(i, si, mountBlock(ct, i, .part, if (REVIVE) blk(i).slots[si].key.items else "", 0, anchor));
                 },
                 SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
                 else => {},
@@ -930,7 +999,7 @@ pub fn Engine(comptime H: type) type {
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
-                        appendKid(i, si, mountNew(sl.child, i, .part, "", 0, anchorOf(i, sl)));
+                        appendKid(i, si, mountNew(sl.child, i, si, .part, "", 0, anchorOf(i, sl)));
                     } else if (kids.len > 0) {
                         const kid = kids[0];
                         blk(i).slots[si].kids.clearRetainingCapacity();
@@ -951,7 +1020,8 @@ pub fn Engine(comptime H: type) type {
                         st2.key.clearRetainingCapacity();
                         st2.key.appendSlice(gpa, key) catch H.oom();
                         const ct = branchTemplate(ti, si, key);
-                        appendKid(i, si, mountNew(ct, i, .part, "", 0, anchorOf(i, sl)));
+                        // With revival a switch part keeps its key: a branch comes back only for its own key.
+                        appendKid(i, si, mountNew(ct, i, si, .part, if (REVIVE) key else "", 0, anchorOf(i, sl)));
                     }
                     H.dropStr(s);
                 },
@@ -1179,7 +1249,7 @@ pub fn Engine(comptime H: type) type {
                 var at: u32 = @intCast(k);
                 _ = splitKey(slice(&ks[k]), &at);
                 if (m == keyed.NO_MATCH) {
-                    id = mountNew(ct, i, .item, new_keys[k], at, before);
+                    id = mountNew(ct, i, si, .item, new_keys[k], at, before);
                 } else {
                     id = old[m];
                     if (GATES and blk(id).index != at) blk(id).moved = EPOCH;
@@ -1430,7 +1500,7 @@ pub fn Engine(comptime H: type) type {
             for (ks, 0..) |*key, n| {
                 var idx: u32 = @intCast(pos + n);
                 const kk = splitKey(slice(key), &idx);
-                ids[n] = mountNew(sl.child, i, .item, kk, idx, before);
+                ids[n] = mountNew(sl.child, i, si, .item, kk, idx, before);
             }
             // Insert at `pos`: append, then move the items after `pos` up `k` places. Plain
             // loops: `insertSlice` brings `addManyAt`, about 0.5 KB of wasm (W6).
