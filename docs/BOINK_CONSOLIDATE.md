@@ -208,7 +208,9 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | C4a | DVUI baseline: hole calls of every DVUI script and app, recorded | `.tmp/c4/` | A table in this doc. **Done** (2026-11-25, 9.10) | C0 |
 | C4b | DVUI labels: `sets` in the DVUI host, `Dvui.scope` and `.writes` (`Prop.writes`), labels in the DVUI apps | `platforms/dvui/host/engine/engine.zig`, `packages/dvui/Dvui.roc`, `Prop.roc`, `examples/dvui/`, `tests/dvui/` | DVUI; hole calls per script equal or lower than C4a; DVUI host size growth stated; nothing outside DVUI changes. **Done** (2026-11-25, 9.11) | C4a |
 | C4c [E][C] | Remove `.quiet()`, `Prop.quiet`, `Attr.quiet`, the quiet bit outside `on_select` (the select mode), `hint_quiet` | `packages/dvui/Prop.roc`, the 5 DVUI files, `packages/core/Attr.roc`, `Template.roc`, `TestHost.roc`, `hostlib/engine/compile.zig`, `engine.zig`; desktop and DVUI adapters (hint strings) | DVUI hole calls as after C4b; web and desktop sizes equal or smaller; calls equal; web; desktop | C4b; before A4 or after A10 |
-| C4d | Measure DVUI with labels, gates on and off; decide the gate engine (if DVUI no longer needs it: a step to remove it, the `Lift` gated forms and the nosets host) | `.tmp/c4/` | A table and a decision in this doc | C4b |
+| C4d | Measure DVUI with labels, gates on and off; decide the gate engine (if DVUI no longer needs it: a step to remove it, the `Lift` gated forms and the nosets host) | `.tmp/c4/` | A table and a decision in this doc. **Done** (2026-11-25, 9.12: keep the gates; DVUI's unlabelled apps need them; measure again after their labels and X1) | C4b |
+| C4e | Labels in the 8 unlabelled DVUI apps (widgets3, css, extras, rules, uploads, checks, ticker, scopes) and in cull, flexgrid, lists (`.keeps_items()` as in the 9.12 probe); the desktop sched `search` app gets labels and the desktop script driver gets `expect calls` (6cc68e4 note: desktop search still makes 5 calls per input, DVUI 2) | `examples/dvui/`, `tests/dvui/`, `tests/desktop/sched/`, `platforms/desktop/host/src/script.rs` | DVUI and desktop hole calls equal or lower; render law; 0 live allocations | C4b, X1 |
+| C4f | Run C4d again; if DVUI no longer needs the gates, remove the gate engine and the `Lift` gated forms (9.12 lists the scope) | as 9.12 | as C4d, then the removal gates | C4e; after A10 |
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree | C1 to C4 |
 | K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision. **Done** (2026-11-25, section 10; probes in `.tmp/k0/`) | C0 |
 | K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI | K0 |
@@ -543,6 +545,55 @@ Typing in the query of search stays 5: the load's task node is in a `switch` bra
 | Size | Headless release host (`zig build dvui-release`, stripped `libhost.a`) 3,528,508 -> 3,555,484 B (+26,976 B: the engine's set code, now compiled in) |
 | Outside DVUI | No file outside `platforms/dvui`, `packages/dvui`, `examples/dvui`, `tests/dvui`, this doc and the CHANGELOG changed: the web and desktop builds, their sizes and allocations are those of `3bffa81` |
 | `tests/dvui/real/run.sh` | The TERM trap now exits after the clean-up (as `tests/desktop/real/run.sh` since `0b2fc36`) |
+
+### 9.12 C4d result: DVUI with labels, gates on and off
+
+Measured 2026-11-25 in clean worktrees at `24d52e3` (C4b included). Scripts and logs: `.tmp/c4d/` (`measure.sh`, `step.sh`, `calls.py`, `sums.py`; `*-on.log`, `*-off2.log`, `walk-off3.log`, `engine-off4.log`; the probe diff `off.patch`). Every build ran capped (16 GB, no swap) in the shared lock.
+
+| Variant | Where | What changed (probe copy only) |
+|---|---|---|
+| On | `.tmp/wt-c4d` | Nothing (HEAD). Its calls equal 9.11 on every engine and sched run (`cmp.py` both ways) |
+| Off | `.tmp/c4d/wt-off` | `gates = false` in the DVUI adapter (`platforms/dvui/host/engine/engine.zig:113`); `Dvui.roc` on the plain forms: `each`, `each_computed` -> `Lift.each_computed`; `focus` -> `Lift.focus`; `memo` -> `Lift.focus` with a read-only lens; `each_with`, `each_shared` -> `Lift.each_with`; `table`, `reorder`, `toasts`, `tree_view` -> `Lift.each` (`each_policy` kept: no plain form, no DVUI user). `expect calls` lines removed and the sched runner prints the seed-0 output, so every script runs to its end |
+| Off, labels | Off, plus | `cull`: `.keeps_items()` on insert, remove, last first; `flexgrid`: the list in `Dvui.scope("items")`, `widen` with `.writes("wide")`; `lists`: `.keeps_items()` on the 4 moves and the 3 filter buttons |
+
+Hole calls, sum over the events of each script (mount equal in every variant; "-" is not run):
+
+| App (script) | Labels at HEAD | On | Off | Off, labels | Where off costs more |
+|---|---|---|---|---|---|
+| counter, todos, signup, pages (engine); todos-look, todos-css, todos-full, todos-tw, tailwind, textsync, layout, styled, windows, overlays, controls (walk); chat, dashboard, mirrors, notes, search, signup (sched); search (`search.test.txt`) | todos, signup, search: yes; others: no write that misses a list | as 9.11 | equal | - | nowhere |
+| lists (engine, walk) | yes | 89 | 197 | 107 | moves and filters (fixed by `.keeps_items()`); 4 task writes, +18: the item's `row` task (2 -> 5, 3 times) and the `task_of` write in a `switch` branch (6 -> 15, X1) |
+| gates (engine, walk) | no (the gate engine's own test) | 14 | 51 | - | every event: it tests the gates |
+| cull (walk, 100,000 rows) | no | 11 | 800,017 | 11 | insert (2 times), remove and last first refresh every row |
+| flexgrid (walk, 10,000 rows) | no | 1 | 10,002 | 1 | `widen` refreshes every row |
+| widgets3 (walk) | no | 1,397 | 7,575 | - | 5 clicks in the 1,226-row tree, the column drag (12 -> 80) |
+| css (walk) | no | 10,056 | 20,093 | - | `nosib` after `more` (5 -> 10,006) |
+| extras (walk) | no | 1,009 | 1,988 | - | 3 events at 303 (from 3), table and list pages |
+| rules (sched) | no | 169 | 374 | - | every root click 7 -> 18 |
+| uploads, checks, ticker, scopes, crash (sched) | no | 6, 24, 32, 18, 13 | 35, 49, 50, 36, 28 | - | writes outside the list refresh it |
+| lists (sched) | yes | 29 | 56 | - | moves (as the engine script) |
+
+| Measure | On | Off | Source |
+|---|---|---|---|
+| Live Roc allocations at the end | 0 in every engine, walk, sched and runner script | 0 in every script (also "off, labels") | `passed: ... live 0` lines |
+| Render law | holds after every event | holds after every event (also "off, labels") | the drivers' `law after each` |
+| Check host (`CHECK`, every DVUI build) | no broken read set | no broken read set, also with the new probe labels | the logs (no `check:` line) |
+| dvui-test-real, dvui-test (search, seeds 0 to 20) | pass | pass | `real-*.log`, `dvuitest-*.log` |
+| dvui-check | pass | 1 fail: `tests/unit/dvui/Todos.roc:124` (the `TestHost` evals of the plain `Dvui.each`: the unit test expects the gated counts) | `check-off.log` |
+| Headless release host (stripped `libhost.a`) | 3,555,484 B | 3,546,620 B (-8,864 B) | `size-on.txt`, `size-off.txt` |
+
+Decision: keep the gate engine and the `Lift` gated forms for now. DVUI still needs them.
+
+| App or case | Why it needs a gate now | What would make the gate unnecessary |
+|---|---|---|
+| cull, flexgrid | no labels and no shape hints: a write outside the list, or a list change that keeps its items, refreshes all 100,000 or 10,000 rows | measured: `.keeps_items()` and one scope give the same calls with no gate (11 and 1) |
+| widgets3, css, extras, rules, uploads, checks, ticker, scopes (also the crash script) | no labels: every handler and task writes all | labels in these apps, as in C4b [inferred from cull and flexgrid] |
+| lists, a task node in an item (`Dvui.task("row", ...)`) | its write refreshes every visible item; the gate sees them equal | an item task write that keeps the item's origin [inferred; not measured] |
+| lists, a task node in a `switch` branch (`task_of`) | its write is all (9.11; search has no gated list, so its calls are equal off) | X1 (the effect branch takes its parent's label scope) |
+| gates (`tests/dvui/apps/gates.roc`) | it is the test of the gate engine | it goes with the gate engine |
+
+Measure again (C4d again) when the unlabelled DVUI apps of this table have labels and X1 is done. If "off, labels" is then equal on every script, write the removal step: the gate engine in `hostlib/engine/compile.zig` and `engine.zig`, the `Lift` gated forms (`each_eq`, `each_eq_computed`, `focus_eq`, `each_policy`, `memo`, `each_with_eq`, `each_shared_eq`), `View.Gate`, `Template.gates`, the DVUI adapter's `gates`, `tests/dvui/apps/gates.roc`; it touches `hostlib/engine` and `packages/core`, so it goes after A10.
+
+The no-sets path: DVUI does not use it since C4b (`sets = true`). Its users are the test-only web `release-nosets` host (the baseline of `scripts/boink-ops-diff.sh`), `BOINK_ENGINE_SETS=0` in `platforms/desktop/host/build.rs:50` and the engine unit tests with `sets = false`. It is not unused, so C4d does not remove it; the 3 row "review after C4b" stays open for its owner.
 
 ## 10. K0: where `computed` lives
 
