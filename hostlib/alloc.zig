@@ -611,7 +611,9 @@ fn largeRelease(s: usize) void {
 }
 
 /// Grow the large block at unit `s` in place to `m` units: take the low end of the free run after it.
-fn largeGrowInPlace(s: usize, m: usize, at_top: bool) bool {
+/// `hw`: its new requested end. The grow can move the unit tables (poolGrow), so the
+/// caller must not keep a pointer to a unit record across this call.
+fn largeGrowInPlace(s: usize, m: usize, hw: usize, at_top: bool) bool {
     const n: usize = U(s).units;
     const e = s + n;
     if (at_top) {
@@ -623,7 +625,9 @@ fn largeGrowInPlace(s: usize, m: usize, at_top: bool) bool {
     if (e >= POOL_HI or !isFree(e) or U(e).units < m - n) return false;
     _ = runTake(e, m - n, true);
     setKind(e, s + m - e, KIND_BODY);
-    U(s).units = @intCast(m);
+    const r = U(s);
+    r.units = @intCast(m);
+    r.hw = @intCast(hw);
     return true;
 }
 
@@ -741,8 +745,8 @@ pub fn hostRealloc(ptr: usize, new_length: usize, alignment: usize) usize {
         used = @as(usize, r.hw) -| off;
         // A large block grows in place when the units after it are free.
         const m = (end_ + CH - 1) >> CH_SHIFT;
-        if (largeGrowInPlace(u, m, false) or (runFind(m) == 0 and largeGrowInPlace(u, m, true))) {
-            r.hw = @intCast(end_);
+        // Not `r` after this: a growth at the top grows memory, and that moves the unit tables.
+        if (largeGrowInPlace(u, m, end_, false) or (runFind(m) == 0 and largeGrowInPlace(u, m, end_, true))) {
             if (TRACK_LIVE) LIVE_BYTES +%= (m << CH_SHIFT) - b.cap;
             if (HDR) seal(b.start, m << CH_SHIFT, end_);
             return ptr;

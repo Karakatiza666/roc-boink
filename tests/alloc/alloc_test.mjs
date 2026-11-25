@@ -47,6 +47,11 @@ for (const name of ['alloc_driver_hdr', 'alloc_driver']) {
     assert.equal(x.top_growth(), 0);
   });
 
+  test(`${name}: a block grown in place at the top, then moved, keeps all its bytes`, async () => {
+    const x = await driver(name);
+    assert.equal(x.top_growth_then_move(), 0);
+  });
+
   test(`${name}: memory grown by other code`, async () => {
     const x = await driver(name);
     x.seed(4);

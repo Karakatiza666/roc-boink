@@ -208,6 +208,36 @@ export fn top_growth() u32 {
     return if (c != 0) 100 + c else 0;
 }
 
+/// H0a: a block at the top grows in place, so memory grows and the segment tables
+/// move up. Then a block after it makes the next realloc move it. The move must copy
+/// all the bytes of the grown block, not only the bytes before the in-place growth.
+export fn top_growth_then_move() u32 {
+    const p = alloc.hostAlloc(1 << 20, 16);
+    if (p == 0) return 3;
+    var n: usize = 1 << 20;
+    fill(p, n, 13);
+    for (0..3) |_| {
+        const q = alloc.hostRealloc(p, n * 2, 16);
+        if (q == 0) return 3;
+        if (q != p) return 4;
+        n *= 2;
+        fill(q, n, 13);
+        if (!headerOk(q, n)) return 2;
+    }
+    // A large block after it: the next growth cannot be in place.
+    const after = alloc.hostAlloc(64 << 10, 16);
+    if (after == 0) return 3;
+    if (after < p + n) return 4;
+    const q = alloc.hostRealloc(p, n * 2, 16);
+    if (q == 0) return 3;
+    if (q == p) return 4;
+    if (!same(q, n, 13)) return 1;
+    alloc.hostDealloc(q);
+    alloc.hostDealloc(after);
+    const c = alloc.checkTables();
+    return if (c != 0) 100 + c else 0;
+}
+
 /// Memory grown by other code (as Roc's boxy runtime does) between allocations.
 export fn foreign_growth() u32 {
     var k: usize = 0;
