@@ -1,0 +1,35 @@
+size 200 300
+# Step D4b (docs/ANIMATION_DESIGN.md 8.5.7): revival of `Anim.custom`. Shown again at 100 ms of
+# its outro (t = 0.5), the intro starts at the progress the outro had reached.
+click #toggle3
+advance 400
+expect animating false
+click #toggle3
+advance 100
+expect css #cust opacity "0.5"
+click #toggle3
+expect count #cust 1
+expect css #cust opacity "0.5"
+expect css #cust transform "matrix(1, 0, 0, 1, 20, 0)"
+advance 50
+expect css #cust opacity "0.75"
+expect css #cust transform "matrix(1, 0, 0, 1, 10, 0)"
+advance 50
+expect css #cust opacity "1"
+expect css #cust transform "none"
+expect count #cust 1
+expect animating false
+# Hidden during the intro (at 50 ms, t = 0.25): the outro goes back down from there.
+click #toggle3
+advance 400
+click #toggle3
+advance 50
+expect css #cust opacity "0.25"
+click #toggle3
+expect css #cust opacity "0.25"
+advance 25
+expect css #cust opacity "0.125"
+advance 50
+expect count #box3 0
+expect animating false
+expect law

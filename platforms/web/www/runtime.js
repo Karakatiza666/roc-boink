@@ -91,7 +91,8 @@
 // an outro to it. A spec is parsed once (`specs`, at its TEMPLATE op). An element whose motion
 // of the other side runs (a REVIVE, a LEAVE during an intro) starts the new one at the current
 // progress. Under reduced motion a built-in does not play unless its spec says `always`. A
-// kind the runtime does not know plays as `css`.
+// kind the runtime does not know plays as `css`. Each value of a spec is percent-encoded (8.5.7);
+// `custom` carries its keyframes as one `frames=` value (a `@keyframes` body).
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -373,6 +374,25 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     scale: (f) => ({ transform: `scale(${f.start})`, opacity: f.opacity }),
     blur: (f) => ({ filter: `blur(${f.amount}px)`, opacity: f.opacity }),
     slide: () => null,
+    // `0%{opacity: 0}50%{...}`: WAAPI keyframes (the intro's order; the outro plays them back).
+    custom: (f) =>
+      [...f.frames.matchAll(/([\d.]+)%\{([^}]*)\}/g)].map(([, at, body]) => {
+        const k = { offset: at / 100 };
+        for (const d of body.split(';')) {
+          const c = d.indexOf(':');
+          const n = d.slice(0, c).trim();
+          if (c > 0) k[n.startsWith('--') ? n : n.replace(/-([a-z])/g, (_, x) => x.toUpperCase())] = d.slice(c + 1).trim();
+        }
+        return k;
+      }),
+  };
+  // A value of a spec, percent-encoded (8.5.7: a space is %20, a % is %25).
+  const decode = (v) => {
+    try {
+      return decodeURIComponent(v);
+    } catch {
+      return v;
+    }
   };
   const SLIDE = { y: ['height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth'], x: ['width', 'paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'borderLeftWidth', 'borderRightWidth'] };
   // Spec text -> parsed spec; `registered` counts the parses (one per spec, `app.keyframes()`).
@@ -385,7 +405,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const f = {};
     for (const t of toks) {
       const e = t.indexOf('=');
-      if (e > 0) f[t.slice(0, e)] = t.slice(e + 1);
+      if (e > 0) f[t.slice(0, e)] = decode(t.slice(e + 1));
       else f[t] = true;
     }
     if (!KINDS[kind]) k = { css: true };
@@ -440,7 +460,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         open[p] = cs[p];
       }
     }
-    const frames = side === 'in' ? [{ ...closed, offset: 0 }, { ...open, offset: 1 }] : [{ ...open, offset: 0 }, { ...closed, offset: 1 }];
+    const frames = Array.isArray(closed)
+      ? side === 'in'
+        ? closed
+        : closed.map((f) => ({ ...f, offset: 1 - f.offset })).reverse()
+      : side === 'in'
+        ? [{ ...closed, offset: 0 }, { ...open, offset: 1 }]
+        : [{ ...open, offset: 0 }, { ...closed, offset: 1 }];
     const a = el.animate(frames.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
     const m = (el.__boinkMotion = { a, side });
     // An intro that ended leaves no fill behind.

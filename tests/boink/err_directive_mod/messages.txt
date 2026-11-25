@@ -3,5 +3,5 @@
 7 | 		<p transition:css|glbal>a</p>
     		                 ^
 
-Unknown modifier `|glbal`: the modifiers of `transition:` are `|local` and `|global`.
+Unknown modifier `|glbal`: the modifiers of `transition:` are `|local`, `|global` and `|always`.
 

@@ -356,9 +356,9 @@ def check_complete(srv):
     expect_order("complete: task node attributes", srv.at("textDocument/completion", feat, ln, col + 12), ["name", "key", "on"])
     # After `in:` the kinds of the static directive, after `in:css|` its modifiers in schema order (D3).
     srv.edit(feat, (ln, col), (ln, col + 12), "<p in:", 10)
-    expect_order("complete: the kinds after in:", srv.at("textDocument/completion", feat, ln, col + 6), ["in:css", "in:fade", "in:fly", "in:slide", "in:scale", "in:blur"])
+    expect_order("complete: the kinds after in:", srv.at("textDocument/completion", feat, ln, col + 6), ["in:css", "in:fade", "in:fly", "in:slide", "in:scale", "in:blur", "in:custom"])
     srv.edit(feat, (ln, col), (ln, col + 6), "<p in:css|", 11)
-    expect_order("complete: the modifiers after in:css|", srv.at("textDocument/completion", feat, ln, col + 10), ["in:css|local", "in:css|global"])
+    expect_order("complete: the modifiers after in:css|", srv.at("textDocument/completion", feat, ln, col + 10), ["in:css|local", "in:css|global", "in:css|always"])
     srv.edit(feat, (ln, col), (ln, col + 10), "<p in:css|global>x</p>", 12)
     expect_hover("hover: a static directive shows the Roc call", srv.at("textDocument/hover", feat, ln, col + 4), ["Anim.intro(Anim.css({}).global())"])
     srv.close(feat)

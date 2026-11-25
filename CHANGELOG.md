@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Custom transitions, `|always` and `linear()` easings (docs/ANIMATION_DESIGN.md 8.5.7, docs/BOINK_SCHEMA.md D4b)
+
+- Core (`packages/core/Anim.roc`): `Anim.custom({ duration, delay, easing, css })` makes your own transition. `css(t, u)` gives the style at `t` (0 is the closed state, 1 the open state; `u = 1 - t`), for example `Anim.custom({ duration: 300, css: |t, _u| "transform: scale(${t.to_str()})" })`. Roc calls it 26 times when the view is built, and the spec carries the keyframes. There is no Roc call at run time.
+- Core: every value of a spec is percent-encoded (a space is `%20`, a `%` is `%25`). So an easing can be `linear(0, 0.25 50%, 1)` for every kind. The specs of D4 do not change.
+- Boink: the modifier `|always` on `transition:`, `in:` and `out:` (`in:fade|always` is `Anim.intro(Anim.fade({}).always())`). `|always|global` and `|global|always` give the same spec. The kind `custom` is in the completion list: `in:custom={spin}` (with `spin : Anim.Custom` in the `<script>`) or `out:custom={{ css: |t, u| ... }}`. No change to boink itself.
+- Web (`runtime.js`): decodes every spec value; plays `custom` with the same rules as the built-ins (parsed once, restart at the current progress, instant under reduced motion unless `always`). The outro plays the keyframes back.
+- Tests: Roc expects for the encoding, `custom` and the order of `always` and `global`; golden `tests/boink/anim_always`; `tests/boink/err_directive_mod/messages.txt` (the modifier list now has `|always`); `tests/parity/builtin/` scripts `builtin_custom`, `builtin_custom_revive`, `builtin_always`.
+- Not done: the desktop half (contract in docs/ANIMATION_DESIGN.md 8.5.5 and 8.5.7.3). The language server tests that list the modifiers after `in:css|` (and the kinds after `in:`) exactly need an update by their owner.
+
 ### Built-in transition kinds (docs/ANIMATION_DESIGN.md A7 = docs/BOINK_SCHEMA.md D4, shared part)
 
 - Core (`packages/core/Anim.roc`): the kinds `Anim.fade`, `Anim.fly`, `Anim.slide`, `Anim.scale` and `Anim.blur`. Each takes an options record whose fields all have a default (Svelte's), so `Anim.fade({})` and `Anim.fly({ y: 20, duration: 300 })` both work. Common fields: `duration`, `delay` (ms) and `easing` (a CSS easing). `Anim.always` makes a built-in play under reduced motion too.

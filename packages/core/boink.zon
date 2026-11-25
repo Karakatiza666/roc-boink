@@ -6,7 +6,8 @@
     // Animation directives (docs/ANIMATION_DESIGN.md 3.2, docs/BOINK_SCHEMA.md 12): each is a
     // static attribute from a call of Anim.roc. `in:css|global={v}` lowers to
     // `Anim.intro(Anim.css(v).global())`, no value to `Anim.css({})`. The value must not
-    // read the model.
+    // read the model. `|always` lowers to `.always()`; `always` and `global` give the same spec
+    // in either order (Anim.roc puts `always` before `global`).
     .directives = .{
         .{
             .prefix = "transition",
@@ -18,6 +19,7 @@
             .mods = .{
                 .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
                 .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
             },
             .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
         },
@@ -31,6 +33,7 @@
             .mods = .{
                 .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
                 .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
             },
             .doc = "the intro of the element: in:kind|global={options}",
         },
@@ -44,6 +47,7 @@
             .mods = .{
                 .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
                 .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
             },
             .doc = "the outro of the element: out:kind|global={options}",
         },
@@ -59,6 +63,7 @@
             .{ .name = "slide", .doc = "Anim.slide: from size 0 on the axis; options axis (Y or X), duration (400), delay, easing (cubic out)" },
             .{ .name = "scale", .doc = "Anim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (cubic out)" },
             .{ .name = "blur", .doc = "Anim.blur: from blur(amount) and opacity; options amount (px, 5), opacity (0), duration (400), delay, easing (cubic in-out)" },
+            .{ .name = "custom", .doc = "Anim.custom: your own keyframes; options css (t, u -> a style, required), duration (400), delay, easing (linear)" },
         } },
     },
     .subs = .{

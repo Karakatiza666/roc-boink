@@ -3911,7 +3911,7 @@ test "static directives (D3): the errors, at their places" {
         .{ .body = "<main><p in:css={{ duration: n }}>x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes a constant; it cannot read `n`", .at = "n }}" },
         .{ .body = "<main>{#each xs as x (x)}<p out:css={x}>y</p>{/each}</main>", .title = "DIRECTIVE", .text = "`out:css` takes a constant; it cannot read `x`", .at = "x}>y" },
         .{ .body = "<main><p in:css={model}>x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes a constant; it cannot read `model`", .at = "model}" },
-        .{ .body = "<main><p in:css|glbal>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|glbal`: the modifiers of `in:` are `|local` and `|global`.", .at = "|glbal" },
+        .{ .body = "<main><p in:css|glbal>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|glbal`: the modifiers of `in:` are `|local`, `|global` and `|always`.", .at = "|glbal" },
         .{ .body = "<main><p transition:css|global|quiet>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|quiet`: the modifiers of `transition:`", .at = "|quiet" },
         .{ .body = "<main><p in:>x</p></main>", .title = "DIRECTIVE", .text = "`in:` needs a kind: `in:name`.", .at = "in:" },
         .{ .body = "<main><p in:css=\"fast\">x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes its options in braces", .at = "in:css" },

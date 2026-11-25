@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import core.Anim
+
+Model : { open : Bool }
+
+# The options of a custom kind: a constant of the script (docs/ANIMATION_DESIGN.md 8.5.7).
+spin : Anim.Custom
+spin = { duration: 300, css: |t, _u| "transform: rotate(${(t * 90).to_str()}deg)" }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: Bool.False }
+</script>
+
+<main>
+	<button onclick={open = !open}>toggle</button>
+	{#if open}
+		<div id="box">
+			<p id="a" in:fade|always out:fly|global|always={{ y: 20 }}>a</p>
+			<p id="b" transition:scale|always|global>b</p>
+			<p id="c" in:custom={spin} out:css|always>c</p>
+			<p id="d" out:custom|always={{ duration: 200, css: |t, u| "opacity: ${t.to_str()}; scale: ${u.to_str()}" }}>d</p>
+		</div>
+	{/if}
+</main>

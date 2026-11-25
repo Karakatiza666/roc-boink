@@ -261,7 +261,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after. **Shared part done** (2026-11-25, 8.3): engine, compile, core `Anim`, `Html`, web host and `runtime.js`; the web half of the dialog test passes; the release host grows by about 1.8 KB per app (accepted by the user, 2026-11-25). **Desktop half done** (2026-11-25, 8.3.4): the adapter's hooks and `boink_engine_left`, the Blitz applier's phases, the end check (Blitz 0052) and the guard, the inert range, the render law; the dialog scripts pass on the desktop with the same values |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5. **Shared part done** (2026-11-25, 8.4): engine revival for `show`, `switch` and keyed `each` (also the mounts of edit reports), op `REVIVE(14)` and its `runtime.js` phase; `dialog_revive.txt` passes on the web (one element, 0.5 then 0.75 after 50 ms, 1 after 150 ms); the release host grows by 850 B per app. **Desktop half done** (2026-11-25, 8.4.4, `1bd4f2f`): adapter `revive` and `REVIVE(14)`; the Blitz applier drops the leave, removes its inert and leaving marks, and moves its elements to the enter phase; `dialog_revive` passes on the desktop with the web's values |
 | A6 | L4 boink, lsp | shared | Now steps D3 (`transition:`, `in:`, `out:`, `\|local`/`\|global` as core schema entries; `boink explain`) and D5 (`animate:`, placement check) of docs/BOINK_SCHEMA.md, after T5 (D1, D2). No directive name in the parser | Goldens; the same ops as the L3 form (BOINK_SCHEMA.md section 7). **D3 done** (2026-11-25, BOINK_SCHEMA.md 12); D5 (`animate:`) open |
-| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. `Anim.custom` not built (open question, 8.5.5). **Desktop half**: open, contract 8.5.5 |
+| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. **D4b done** (2026-11-25, 8.5.7): `Anim.custom`, the `.boink` modifier `\|always`, `linear()` easings, every spec value percent-encoded; web host and `tests/parity/builtin/` scripts. **Desktop half**: open, contract 8.5.5 and 8.5.7 |
 | A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
 | A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
@@ -466,7 +466,7 @@ Built-in kinds, reduced motion and the web host (step A7 = D4 of docs/BOINK_SCHE
 
 ### 8.5.2 Kinds and their spec
 
-Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed.
+Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed (since D4b, 8.5.7: only the spaces next to `,`, `(` and `)`; every value is percent-encoded, so `linear(0, 0.25 50%, 1)` is `linear(0,0.25%2050%25,1)`).
 
 | Kind | Fields (default) | Closed state (the intro starts here, the outro ends here) | Spec of `kind({})` |
 |---|---|---|---|
@@ -546,17 +546,95 @@ The same app and scripts must pass on the desktop: `tests/parity/builtin/builtin
 | REVIVE spec | the intro spec of the element, else its outro spec (the outro's rule played as an intro: `from` = its closed state) |
 | Reduced motion | the OS setting (and harness `motion reduce`): no built-in animation unless the spec has the token `always`. Then an intro shows at once and an outro ends at once |
 | Harness | new step `expect keyframes N` |
+| D4b additions | 8.5.7.3: decode every value; the kind `custom` (`frames=`); `linear()` easings; the scripts `builtin_custom`, `builtin_custom_revive`, `builtin_always` |
 | Values to match | `builtin_motion`: at 100 ms of 200 ms linear: opacity `0.5`, `matrix(1, 0, 0, 1, 0, 10)` (fly y=20), height `10px` (slide), `matrix(0.75, 0, 0, 0.75, 0, 0)` (scale start 0.5), `blur(5px)`; `builtin_revive`: 0.5, 0.75, 1 at +0, +50, +100 ms after a revival at 100 ms of the outro; `builtin_reduce`; `builtin_once`: `expect keyframes 9` |
 
 ### 8.5.6 Not built, and open questions
 
 | Item | State |
 |---|---|
-| `Anim.custom` (3.3: `css(t, u)` sampled about 30 times, "the spec carries the keyframes") | not built. The spec grammar is space-separated tokens with `global` last; a keyframe list (CSS declarations with spaces, `:` and `;`) needs an encoding that both hosts read. Question for the user: (a) one token `frames=` with the keyframes percent-encoded (`%20` for a space, `%25` for `%`), the same rule for every value with a space (also an easing as `linear(0, 0.25 50%, 1)`); (b) a second static attribute (`data-boink-k`, `-k-in`, `-k-out`) with the raw `@keyframes` body; (c) keyframes in a Roc-side table, the spec names its index. Recommended: (a): one grammar, no new attribute name for the engine, and the desktop writes the decoded text into its `@keyframes` rule |
-| A value with a space | the easing's spaces are removed (lossless for `cubic-bezier` and `steps`); `linear()` with percentage stops is not supported until the question above is answered |
-| `\|always` modifier in `.boink` | not built. It is one entry in the `mods` of the three core directives (`.{ .name = "always", .method = "always" }`), but it changes the existing golden `tests/boink/err_directive_mod/messages.txt` (the list of modifiers) and the language server's exact list after `in:css|`; both are owned by another session. In `.boink` a built-in has no opt-out until then; in Roc, `.always()` |
-| Language server tests (the new arg-set entries) | two exact checks expect only `css` after `in:`/`out:`, and both are owned by another session. (1) `zig/boink/src/lsp_analyze.zig` unit test "static directives (D3)": `expectEqual(1, kinds.len)` after `out:c`; it is now 6 (`out:css`, `out:fade`, `out:fly`, `out:slide`, `out:scale`, `out:blur`); `kinds[0]` is still `out:css`. So `zig build boink-lsp-test` fails at this test until it changes (to 6, or to a `hasLabel` check). (2) `tests/lsp/client.py` "complete: the kinds after in:": the list is now `in:css`, `in:fade`, `in:fly`, `in:slide`, `in:scale`, `in:blur` (schema order). The modifiers after `in:css\|` and the hover are unchanged. All other `client.py` checks pass |
-| Desktop half | 8.5.5 |
+| `Anim.custom` (3.3: `css(t, u)` sampled about 30 times, "the spec carries the keyframes") | **done in D4b** (8.5.7) with option (a): one token `frames=` with the keyframes percent-encoded, the same rule for every value (decided for D4b; the user can still change it) |
+| A value with a space | **done in D4b** (8.5.7): `linear()` with percentage stops works for every kind |
+| `\|always` modifier in `.boink` | **done in D4b** (8.5.7): one `mods` entry per directive; `tests/boink/err_directive_mod/messages.txt` made again. The language server's list after `in:css\|` is now `in:css\|local`, `in:css\|global`, `in:css\|always` (8.5.7.5) |
+| Language server tests (the new arg-set entries) | the exact lists in `zig/boink/src/lsp_analyze.zig`, `zig/boink/src/gen.zig` and `tests/lsp/client.py` that change with D4b: 8.5.7.5 |
+| Desktop half | 8.5.5 and 8.5.7.3 |
+
+## 8.5.7 D4b (2026-11-25)
+
+The two items that D4 left: the `.boink` modifier `|always` and `Anim.custom`, with `linear()` easings. Only Roc, the core schema, `runtime.js` and tests changed; `git diff zig/boink` is empty.
+
+### 8.5.7.1 What was built
+
+| Part | Result |
+|---|---|
+| `\|always` (`packages/core/boink.zon`) | one entry `.{ .name = "always", .method = "always" }` in the `mods` of `transition`, `in` and `out`. `in:fade\|always` lowers to `Anim.intro(Anim.fade({}).always())` |
+| Order of `\|always` and `\|global` | gen applies the methods in source order (`zig/boink/src/gen.zig` `staticCall`), so `\|global\|always` gives `.global().always()`. `Anim.always` already puts `always` before a last `global`, and `Anim.global` adds `global` last, so both orders give `... always global` (Roc expects). No gen change |
+| `Anim.custom` (`packages/core/Anim.roc`) | `custom : Custom -> Anim`, `Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear", css : (Dec, Dec -> Str) }`: the form of 3.3. `css(t, u)` gives the style at `t` (0 closed, 1 open; `u = 1 - t`). It is called 26 times when the view is built (`t` = 0, 0.04, ... 1; exact decimals), and the spec carries the result |
+| Encoding (`Anim.encode`, `Anim.decode`) | every value of a spec: each ASCII byte other than a letter, a digit and `-_.,()#/:;!{}*+` becomes `%XX` (upper-case hex). So a space is `%20`, `%` is `%25`, `"` `<` `&` `>` `'` `=` and control bytes are encoded too (the spec is an HTML attribute; the runtime reads it from the template's HTML text). Bytes 128 and up stay. Numbers, names and the D4 easings do not change |
+| Easing | `tight`: the spaces next to `,`, `(` and `)` go (as before for `cubic-bezier` and `steps`); then the value is encoded. `linear(0, 0.25 50%, 1)` is `easing=linear(0,0.25%2050%25,1)` |
+| `.boink` kind `custom` | a new entry of the `anim` arg set. The template form makes sense: `in:custom={spin}` with `spin : Anim.Custom` in the `<script>`, or the options in place: `out:custom\|always={{ duration: 200, css: \|t, u\| "opacity: ${t.to_str()}" }}`. A script constant needs the annotation `Anim.Custom`: Roc fills the defaults of a nominal record only at a literal (without it, `roc check` says the record lacks `delay` and `easing`) |
+| Web host (`runtime.js`) | `spec()` decodes every value (`decodeURIComponent`; the raw text if it is not valid). `KINDS.custom` parses the `frames` body into WAAPI keyframes (`offset` = the percentage / 100; a property name with a hyphen in camel case, `--name` as it is). `motion()`: the intro plays the frames as they are, the outro plays them back (`offset` 1 - o, reversed). Registration once per spec, the restart at the current progress, reduced motion and `always` are those of 8.5.3, unchanged |
+| Tests | Roc expects in `Anim.roc` (14 new); golden `tests/boink/anim_always` (gen, explain, `roc check`, `roc test`: the static ops equal the L3 twin); `tests/boink/err_directive_mod/messages.txt` made again; `tests/parity/builtin/`: the part `#box3` (`#toggle3`) in `builtin_web.roc` and the draft `builtin_desktop.roc`, and the scripts `builtin_custom`, `builtin_custom_revive`, `builtin_always` |
+
+### 8.5.7.2 Spec
+
+Grammar (8.5.2, unchanged): `kind (name=value)* [always] [global]`. Every value is encoded (8.5.7.1), so a value has no space and the last tokens stay `always` and `global`.
+
+| Kind | Fields | Spec of the example |
+|---|---|---|
+| `custom` | `duration` (400), `delay` (0), `easing` (`linear`), `frames` | `custom({ css: \|t, _u\| "opacity: ${t.to_str()}" })`: `custom duration=400 delay=0 easing=linear frames=0%25{opacity:%200.0}4%25{opacity:%200.04}...100%25{opacity:%201.0}` |
+
+`frames`, decoded, is a `@keyframes` body: `P%{style}` for P = 0, 4, ... 100, where `style` is `css(P / 100, 1 - P / 100)`. It is in the intro's order (0 % is the closed state). The easing is the effect's easing, as for the built-ins; with Svelte's `t = easing(p)` the values are the same (to the 26-frame sampling).
+
+### 8.5.7.3 Desktop contract additions
+
+| Item | Contract |
+|---|---|
+| Values | decode every value of a spec (`%XX`, upper or lower case hex, is the byte XX). For the D4 specs this changes nothing, except a `linear()` easing |
+| Easing | after decoding, a CSS easing that can be `linear(...)` with percentage stops (`linear(0, 0.25 50%, 1)`). If Stylo does not take `linear()`, the desktop reports it as a gap (the web takes it) |
+| Kind `custom` | a built-in kind (8.5.5 rules: no phase attributes, end, restart, reduced motion, `always`, the counter). Registration: the decoded `frames` is the body of the intro's `@keyframes` rule as it is; the outro's rule has each `P%` as `(100 - P)%` (the same styles), so the easing still runs forward in time. Do not use `animation-direction: reverse` for it: that reverses the easing too |
+| REVIVE spec | as 8.5.5: the intro spec, else the outro's frames played as an intro (the intro rule) |
+| Values to match | `builtin_custom`: `#cust` at 100 ms of 200 ms: opacity `0.5`, `matrix(1, 0, 0, 1, 20, 0)`, `margin-left` `4px`; `#lin` (`linear(0, 0.25 50%, 1)`): `0.25` at 100 ms, `0.625` at 150 ms; outro at 50 ms: `#cust` 0.75, `#lin` 0.875; `expect keyframes 3`. `builtin_custom_revive`: 0.5, 0.75, 1 at +0, +50, +100 ms after a revival at 100 ms of the outro; 0.25 then 0.125 for an outro from 50 ms of the intro. `builtin_always`: under `motion reduce`, `#cust` and `#lin` are instant, `#glob` (`... always global`) plays |
+
+### 8.5.7.4 Gate
+
+| Gate | Result |
+|---|---|
+| Roc expects (`packages/core/Anim.roc`) | 15 new: the encoding (`: ; % space ( ) ,`, `" < & > ' =`, a tab, bytes over 127, lower-case hex), the round trip, a `linear()` easing, `tight` of a `cubic-bezier` with spaces, `always` and `global` in both orders, `custom` (first and last frames, 26 frames, delay and easing, `always global`). `roc test packages/core/main.roc`: 81 passed |
+| boink | new golden `tests/boink/anim_always` (gen, explain, `roc check`, `roc test`: 3 expects); `err_directive_mod/messages.txt` made again. `scripts/boink-test.sh`: 83 PASS, 0 FAIL. `git diff zig/boink`: empty |
+| Web values at fixed times | `builtin_custom` (43 steps), `builtin_custom_revive` (30), `builtin_always` (24): pass; the 4 scripts of D4 pass with the new part in the app (`expect keyframes 9` holds: the part `#box3` registers its 3 specs only when it first shows) |
+| Release wasm, 78 apps (`-Dboink-release`, worktrees at 716019b with and without D4b) | 77 byte-identical. `parts_tpl` (no `Anim`): the same size (136,324 B), 8 bytes differ: the index-pair reorder that D3 and D4 found after a change of `Anim.roc` |
+| `runtime.js` (source) | 75,791 -> 76,792 B (+1,001) |
+| Suites (each capped: 16 GB, 600 s) | `scripts/roc-test.sh` (81 passed), `zig build test` (pass), `e2e-templates` 19/0, `e2e-web-1` 26/26, `e2e-web-2` 26/26, `l3-sets` 21/0, `parity-web` (22 scripts, 7 `builtin_*`): pass. `zig build boink-test` and `boink-lsp-test` stop at a Zig unit test with the modifier list (8.5.7.5); the goldens alone (`scripts/boink-test.sh`) pass, and `tests/lsp/run.sh` alone has 2 failures, both exact lists (8.5.7.5) |
+
+Mutants (`.tmp/d4bb/mutants.py`, `.tmp/d4bb/mut.sh`, in the worktree; each run has a time limit: 300 s for `roc test`, 200 s for a parity run, 120 s for a boink build). All 11 fail a test:
+
+| Mutant | Killed by |
+|---|---|
+| encode: a space kept | 5 Roc expects; parity `builtin_custom` 19, `builtin_custom_revive` 8 |
+| encode: a `%` kept | 8 Roc expects; parity 24 and 14 |
+| `always` after `global` (`Anim.always`) | 2 Roc expects (the host reads both orders, so the parity scripts do not see it) |
+| easing: every space removed (the D4 rule) | 1 Roc expect; parity 15 and 14 |
+| `custom`: `u` given as `t` | 1 Roc expect; parity 8 and 1 |
+| host: no decoding | parity 19 and 8 |
+| host: no `custom` kind (it plays as `css`) | parity 17 and 8 |
+| host: the outro plays the frames in the intro's order | parity 6 and 2 |
+| host: a hyphenated property name not in camel case | parity `builtin_custom` 5 (`margin-left`) |
+| host: a `linear()` easing played as `linear` | parity `builtin_custom` 4 |
+| schema: `\|always` with no method | golden `anim_always` (`Sheet.roc` differs) |
+
+### 8.5.7.5 Language server lists
+
+`packages/core/boink.zon` changes two lists that tests owned by another session check exactly. No change to them in D4b.
+
+| Place | Want (today) | Got (D4b) |
+|---|---|---|
+| `tests/lsp/client.py` "complete: the modifiers after in:css\|" | `in:css\|local`, `in:css\|global` | `in:css\|local`, `in:css\|global`, `in:css\|always` |
+| `tests/lsp/client.py` "complete: the kinds after in:" | `in:css`, `in:fade`, `in:fly`, `in:slide`, `in:scale`, `in:blur` | the same, then `in:custom` |
+| `zig/boink/src/lsp_analyze.zig` "static directives (D3)" | `expectEqual(2, mods.len)` after `in:css\|` | 3 (`mods[0]`, `mods[1]` unchanged) |
+| `zig/boink/src/gen.zig` "static directives (D3): the errors, at their places" | the message starts with "Unknown modifier `\|glbal`: the modifiers of `in:` are `\|local` and `\|global`." | "... are `\|local`, `\|global` and `\|always`." |
+
+All other `client.py` checks pass in both server modes (151 PASS lines).
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

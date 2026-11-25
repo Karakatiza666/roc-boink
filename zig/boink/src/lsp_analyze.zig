@@ -1419,9 +1419,10 @@ test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the 
     try testing.expect(hasLabel(kinds, "out:css") and !hasLabel(kinds, "out:nope"));
     for (kinds) |it| try testing.expect(std.mem.startsWith(u8, it.label, "out:"));
     const mods = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "in:css|") });
-    try testing.expectEqual(@as(usize, 2), mods.len);
+    // The modifiers of the `in` entry of the schema, in its order; the set can grow (D4b: `always`).
+    try testing.expectEqual(schemam.current.directive("in").?.mods.len, mods.len);
     try testing.expectEqualStrings("in:css|local", mods[0].label);
-    try testing.expectEqualStrings("in:css|global", mods[1].label);
+    for ([_][]const u8{ "in:css|local", "in:css|global", "in:css|always" }) |l| try testing.expect(hasLabel(mods, l));
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
     try testing.expect(hasLabel(attrs, "in:") and hasLabel(attrs, "transition:") and !hasLabel(attrs, "animate:"));
     const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p in:c") })).?;

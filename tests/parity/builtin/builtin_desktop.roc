@@ -20,10 +20,15 @@ import core.Anim
 # intro with a delay), `#def` (`fade({})`: the defaults, 400 ms linear) and `#css` (the `css`
 # kind next to the built-ins). `#always` plays under reduced motion too. The part `#part2`
 # (`#toggle2`) has one fade with the spec of `#fade`.
-Model : { open : Bool, open2 : Bool }
+#
+# Step D4b (8.5.7): the part `#box3` (`#toggle3`) has `#cust` (`Anim.custom`: opacity `t`,
+# `translateX(u * 40px)` and `margin-left: u * 8px`, 200 ms linear), `#lin` (a fade with the easing
+# `linear(0, 0.25 50%, 1)`) and `#glob` (the spec that `transition:fade|global|always={{...}}`
+# lowers to: `.global().always()`). They are not in `#box`, so the scripts of A7 keep their values.
+Model : { open : Bool, open2 : Bool, open3 : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { open: Bool.False, open2: Bool.False }
+init! = |_args, _ctx| { open: Bool.False, open2: Bool.False, open3: Bool.False }
 
 css : Str
 css =
@@ -63,5 +68,18 @@ view =
 				),
 			),
 			show(|m| m.open2, el("div", [attr("id", "part2")], [box("p2", [Html.transition(Anim.fade({ duration: 200, easing: "linear" }))])])),
+			el("button", [attr("id", "toggle3"), on_click(|m| { ..m, open3: !m.open3 })], [text("toggle3")]),
+			show(
+				|m| m.open3,
+				el(
+					"div",
+					[attr("id", "box3")],
+					[
+						box("cust", [Html.transition(Anim.custom({ duration: 200, css: |t, u| "opacity: ${t.to_str()}; transform: translateX(${(u * 40).to_str()}px); margin-left: ${(u * 8).to_str()}px" }))]),
+						box("lin", [Html.transition(Anim.fade({ duration: 200, easing: "linear(0, 0.25 50%, 1)" }))]),
+						box("glob", [Html.transition(Anim.fade({ duration: 200, easing: "linear" }).global().always())]),
+					],
+				),
+			),
 		],
 	)
