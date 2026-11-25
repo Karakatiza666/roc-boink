@@ -3,7 +3,8 @@
 # builds tests/parity/anim/anim_web.roc on the check host and runs tests/e2e/parity.mjs, which
 # serves the page, runtime.js and the wasm itself (Playwright routing, no port) and steps
 # the shared anim_*.txt scripts of tests/parity/anim/ in headless Chromium, then the dialog
-# scripts of tests/parity/dialog/ (step A4) against their app, then the media scripts of
+# scripts of tests/parity/dialog/ (step A4) against their app, then the nest scripts of
+# tests/parity/nest/ (A5 follow-up) against theirs, then the media scripts of
 # tests/parity/media/ against examples/scheme.roc.
 # Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
 # host). Builds into build/parity-<opt>/.
@@ -29,6 +30,15 @@ out=build/parity-$opt/dialog.wasm
 scripts/roc-build-app.sh "$roc" "$opt" "$dialog_dir/dialog_web.roc" "$out" || exit 1
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${dialog[@]}" || exit 1
+# The nest scripts of the A5 follow-up (docs/ANIMATION_DESIGN.md 8.4) against their own app.
+# PARITY_NEST_DIR: another directory with nest_web.roc and nest_*.txt (drafts).
+nest_dir=${PARITY_NEST_DIR:-tests/parity/nest}
+nest=("$nest_dir"/nest_*.txt)
+[ -f "${nest[0]}" ] && [ -f "$nest_dir/nest_web.roc" ] || { echo "parity web: no nest app and scripts in $nest_dir" >&2; exit 1; }
+out=build/parity-$opt/nest.wasm
+scripts/roc-build-app.sh "$roc" "$opt" "$nest_dir/nest_web.roc" "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${nest[@]}" || exit 1
 # The media scripts (docs/COLOR_SCHEME_DESIGN.md 8) against examples/scheme.roc.
 # PARITY_MEDIA_DIR: another directory of media_*.txt (drafts).
 media_dir=${PARITY_MEDIA_DIR:-tests/parity/media}

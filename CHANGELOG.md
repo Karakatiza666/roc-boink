@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Nested leaves on the web (docs/ANIMATION_DESIGN.md A5, web follow-up)
+
+- Web (`platforms/web/www/runtime.js`): an item that leaves inside a `show` part that leaves and comes back keeps its own leave. A node keeps one leave record per leave, and a REVIVE removes only its own record (the node stays inert while another leave marks it). A LEAVE does not play an element that is already in another leave, so the part's REVIVE does not reverse the item's fade. This matches the desktop fix of 1e47e3b.
+- A LEAVE and its REVIVE in one batch of ops (two task writes in one turn) end with no `boink_left` and no inert node (tested; no change necessary).
+- Tests: the parity scripts `nest_tops.txt` with the apps `nest_web.roc` and `nest_desktop.roc` (5 cases, the values of `tests/desktop/queue/nest.txt`); `scripts/parity-web.sh` runs them (`tests/parity/nest`, override `PARITY_NEST_DIR`); `tests/e2e/parity.mjs` has the step `wait N` (real time, then the animation clock), as the desktop harness.
+- `runtime.js` grows by 863 B of source (69,846 -> 70,709 B; 289 B without comment lines).
+
 ### boink: animation directives from the core schema (docs/BOINK_SCHEMA.md D3, ANIMATION_DESIGN A6)
 
 - New directive form `static` in `zig/boink/src/schema.zig`: an entry names a Roc function that gives a `Static` attribute (`call`), the Roc expression of its argument with `{arg}` (`arg`), the module to import (`module`), the modifiers and their methods (`mods`), a placement rule (`place`, `any` for now) and a set of known args for the language server (`arg_set`, `arg_sets`). gen has no animation name: every name comes from the `.zon`.

@@ -22,6 +22,10 @@
 // their outro ended), `expect attr SEL NAME "V"` and `expect noattr SEL NAME` read an
 // attribute (the phase attributes of the host).
 //
+// The nest scripts (A5 follow-up, docs/ANIMATION_DESIGN.md 8.4.4; tests/parity/nest/nest_*.txt)
+// run against nest_web.roc. `wait N` is N ms of real time (a task runs), then `advance N`, as
+// the desktop harness does.
+//
 // The test serves its three files itself (Playwright routing, no port): its own page
 // (no page style, as the desktop window has none, so scroll offsets match), runtime.js
 // and the wasm.
@@ -180,6 +184,8 @@ async function runScript(browser, path) {
     out.push(`> ${step}`);
     let m;
     if ((m = /^advance (\d+)$/.exec(step))) { await advance(Number(m[1])); continue; }
+    // As the desktop harness: real time for a task, then the animation clock.
+    if ((m = /^wait (\d+)$/.exec(step))) { await page.waitForTimeout(Number(m[1])); await advance(Number(m[1])); continue; }
     if ((m = /^click (\S+)$/.exec(step))) {
       await page.locator(m[1]).click();
       await page.evaluate(() => window.__a3w.sync());

@@ -81,8 +81,10 @@
 // `data-leave data-transition` (no `data-enter`), a flush, `data-closed`; the range is
 // inert (its events are dropped) and, when no animation runs under it, the host frees it
 // (`boink_left`). A spec of another kind runs as `css` until the built-ins (A7). The
-// render law skips leaving nodes and the four phase attributes. REVIVE (4.4): a leaving
-// range came back; its leave wait ends without `boink_left`, its nodes take events again,
+// render law skips leaving nodes and the four phase attributes. A node has one mark per
+// leave (an item that leaves in a part that leaves), and the elements of a leave in the range
+// do not play again. REVIVE (4.4): a leaving range came back; its leave wait ends without
+// `boink_left`, its marks go (a node stays inert while another leave marks it),
 // and its leaving elements go to the enter phase (no `data-leave data-closed`,
 // `data-enter`), so their transitions reverse from the current value.
 //
@@ -379,6 +381,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return out;
   }
 
+  // `n` or a node above it has the mark of a leave.
+  function inLeave(n) {
+    for (; n; n = n.parentNode) if (n.__boinkLeaving) return true;
+    return false;
+  }
+
   // After the ops: one style flush gives the before-change style, then the second step of each phase.
   function phases() {
     const ins = entering.splice(0);
@@ -560,19 +568,22 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const block = w[i++];
           const first = w[i++];
           const last = w[i++];
-          const els = playing(first, last, 'out');
+          // Not the elements of a block that already leaves in the range (an item that left
+          // first): they stay in their own leave, also when this block comes back.
+          const els = playing(first, last, 'out').filter((el) => !inLeave(el));
           for (const el of els) {
             el.__boinkPhase = 'out';
             el.removeAttribute('data-enter');
             el.setAttribute('data-leave', '');
             el.setAttribute('data-transition', '');
           }
-          // Inert: the browser sends it no input, and `onEvent` drops its events. The
-          // nodes keep their leave, which a REVIVE ends (`off`).
+          // Inert: the browser sends it no input, and `onEvent` drops its events. Each node
+          // keeps one mark per leave (a top node can be in the ranges of two leaves), and a
+          // REVIVE ends its own (`off`).
           const list = range(first, last);
           const leave = { els, off: false };
           for (const n of list) {
-            n.__boinkLeaving = leave;
+            (n.__boinkLeaving ??= []).push(leave);
             if (n.nodeType === 1) n.inert = true;
           }
           leaving.push([block, els, list, leave]);
@@ -580,15 +591,19 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         }
         case REVIVE: {
           const list = range(w[i++], w[i++]);
-          const leave = list[list.length - 1].__boinkLeaving;
+          // The newest leave of the range: a leave in it (an item) came before it.
+          const leave = list[list.length - 1].__boinkLeaving?.at(-1);
           if (!leave) break;
           leave.off = true;
-          // Only the nodes of this leave: a leaving block under it keeps its own.
-          for (const n of list)
-            if (n.__boinkLeaving === leave) {
+          // Only the marks of this leave: a node stays inert while another leave marks it.
+          for (const n of list) {
+            const marks = n.__boinkLeaving?.filter((l) => l !== leave);
+            if (!marks || marks.length) n.__boinkLeaving = marks;
+            else {
               n.__boinkLeaving = null;
               if (n.nodeType === 1) n.inert = false;
             }
+          }
           for (const el of leave.els) {
             el.__boinkPhase = 'in';
             el.removeAttribute('data-leave');
