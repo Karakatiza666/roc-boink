@@ -1,0 +1,33 @@
+size 200 300
+# Step A7 (docs/ANIMATION_DESIGN.md 8.5, decision 4 of 8.1): under reduced motion a built-in is
+# instant; `.always()` (#always) still plays. The `css` kind follows the app's CSS.
+motion reduce
+click #toggle
+expect css #fade opacity "1"
+expect animations #fade 0
+expect css #fly transform "none"
+expect css #slide height "20px"
+expect css #always opacity "0"
+advance 100
+expect css #always opacity "0.5"
+expect css #fade opacity "1"
+advance 100
+expect animating false
+# A part with only a built-in goes at once.
+click #toggle2
+expect count #p2 1
+expect css #p2 opacity "1"
+expect animating false
+click #toggle2
+expect count #p2 0
+expect count #part2 0
+# The leave of #box waits for #always only.
+click #toggle
+advance 100
+expect count #fade 1
+expect css #fade opacity "1"
+expect css #always opacity "0.5"
+advance 100
+expect count #box 0
+expect animating false
+expect law

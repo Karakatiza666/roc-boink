@@ -1,0 +1,22 @@
+size 200 300
+# Step A7 (docs/ANIMATION_DESIGN.md 8.5): the host registers the keyframes of a spec once, when
+# its template arrives, not at each play. The app has 9 built-in specs (#p2 has the spec of
+# #fade).
+click #toggle
+click #toggle2
+advance 400
+expect keyframes 9
+click #toggle
+click #toggle2
+advance 400
+# Open, hide during the intro (the outro starts at its progress), open again.
+click #toggle
+advance 100
+click #toggle
+advance 400
+expect count #box 0
+click #toggle
+advance 400
+expect count #box 1
+expect keyframes 9
+expect law

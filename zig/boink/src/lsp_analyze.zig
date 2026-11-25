@@ -1415,8 +1415,9 @@ test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the 
     const a = arena.allocator();
     const src = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main>{#if open}<p in:css|global out:c>x</p>{/if}</main>\n";
     const kinds = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "out:c") });
-    try testing.expectEqual(@as(usize, 1), kinds.len);
-    try testing.expectEqualStrings("out:css", kinds[0].label);
+    // The kinds of the `anim` arg set; the set can grow, so no exact count.
+    try testing.expect(hasLabel(kinds, "out:css") and !hasLabel(kinds, "out:nope"));
+    for (kinds) |it| try testing.expect(std.mem.startsWith(u8, it.label, "out:"));
     const mods = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "in:css|") });
     try testing.expectEqual(@as(usize, 2), mods.len);
     try testing.expectEqualStrings("in:css|local", mods[0].label);

@@ -49,10 +49,16 @@
         },
     },
     // The kinds of Anim.roc that the language server completes (a kind is a Roc function
-    // of an options record; `roc check` finds a wrong one).
+    // of an options record; `roc check` finds a wrong one). The built-ins are those of
+    // docs/ANIMATION_DESIGN.md 8.5; under reduced motion they are instant.
     .arg_sets = .{
         .{ .name = "anim", .args = .{
             .{ .name = "css", .doc = "Anim.css: the app's CSS does the motion (Headless UI phase attributes: data-closed, data-enter, data-leave)" },
+            .{ .name = "fade", .doc = "Anim.fade: opacity from 0; options duration (400), delay (0), easing (linear)" },
+            .{ .name = "fly", .doc = "Anim.fly: from translate(x, y) and opacity; options x, y (px, 0), opacity (0), duration (400), delay, easing (cubic out)" },
+            .{ .name = "slide", .doc = "Anim.slide: from size 0 on the axis; options axis (Y or X), duration (400), delay, easing (cubic out)" },
+            .{ .name = "scale", .doc = "Anim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (cubic out)" },
+            .{ .name = "blur", .doc = "Anim.blur: from blur(amount) and opacity; options amount (px, 5), opacity (0), duration (400), delay, easing (cubic in-out)" },
         } },
     },
     .subs = .{

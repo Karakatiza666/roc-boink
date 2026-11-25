@@ -4,7 +4,8 @@
 # serves the page, runtime.js and the wasm itself (Playwright routing, no port) and steps
 # the shared anim_*.txt scripts of tests/parity/anim/ in headless Chromium, then the dialog
 # scripts of tests/parity/dialog/ (step A4) against their app, then the nest scripts of
-# tests/parity/nest/ (A5 follow-up) against theirs, then the media scripts of
+# tests/parity/nest/ (A5 follow-up) against theirs, then the builtin scripts of
+# tests/parity/builtin/ (A7) against theirs, then the media scripts of
 # tests/parity/media/ against examples/scheme.roc.
 # Usage: parity-web.sh <roc> <opt>. Run from the repo root after zig build (the platform
 # host). Builds into build/parity-<opt>/.
@@ -39,6 +40,15 @@ out=build/parity-$opt/nest.wasm
 scripts/roc-build-app.sh "$roc" "$opt" "$nest_dir/nest_web.roc" "$out" || exit 1
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
   PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${nest[@]}" || exit 1
+# The builtin scripts of step A7 (docs/ANIMATION_DESIGN.md 8.5) against their own app.
+# PARITY_BUILTIN_DIR: another directory with builtin_web.roc and builtin_*.txt (drafts).
+builtin_dir=${PARITY_BUILTIN_DIR:-tests/parity/builtin}
+builtin=("$builtin_dir"/builtin_*.txt)
+[ -f "${builtin[0]}" ] && [ -f "$builtin_dir/builtin_web.roc" ] || { echo "parity web: no builtin app and scripts in $builtin_dir" >&2; exit 1; }
+out=build/parity-$opt/builtin.wasm
+scripts/roc-build-app.sh "$roc" "$opt" "$builtin_dir/builtin_web.roc" "$out" || exit 1
+BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
+  PARITY_LIMIT_MS=120000 timeout 150 node tests/e2e/parity.mjs "$out" "${builtin[@]}" || exit 1
 # The media scripts (docs/COLOR_SCHEME_DESIGN.md 8) against examples/scheme.roc.
 # PARITY_MEDIA_DIR: another directory of media_*.txt (drafts).
 media_dir=${PARITY_MEDIA_DIR:-tests/parity/media}

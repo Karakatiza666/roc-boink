@@ -1,0 +1,12 @@
+── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:15:19
+
+This string literal is being used where a non-string type is needed.
+
+<p in:fly={{ y: "up" }}>b</p>
+                ^^^^
+
+The type was determined to be:
+
+    Dec
+
+── 1 error and 0 warnings ────────────────────────────────────────────── app.roc

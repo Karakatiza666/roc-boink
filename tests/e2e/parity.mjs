@@ -26,6 +26,10 @@
 // run against nest_web.roc. `wait N` is N ms of real time (a task runs), then `advance N`, as
 // the desktop harness does.
 //
+// The builtin scripts (step A7, docs/ANIMATION_DESIGN.md 8.5; tests/parity/builtin/builtin_*.txt)
+// run against builtin_web.roc: `expect keyframes N` is the number of built-in specs the host
+// registered (`app.keyframes()`; one per spec text, not one per play).
+//
 // The test serves its three files itself (Playwright routing, no port): its own page
 // (no page style, as the desktop window has none, so scroll offsets match), runtime.js
 // and the wasm.
@@ -170,6 +174,7 @@ async function runScript(browser, path) {
     if ((m = /^expect animating (true|false)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => window.__a3w.animating())) };
     if ((m = /^expect animations (\S+) (\d+)( subtree)?$/.exec(step))) return { want: m[2], got: String(await page.evaluate(([s, sub]) => window.__a3w.count(s, sub), [m[1], !!m[3]])) };
     if ((m = /^expect scroll viewport (\d+) (\d+)$/.exec(step))) return { want: `${m[1]} ${m[2]}`, got: await page.evaluate(() => `${Math.round(scrollX)} ${Math.round(scrollY)}`) };
+    if ((m = /^expect keyframes (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.keyframes())) };
     if ((m = /^expect subs (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.subs())) };
     if ((m = /^expect count (\S+) (\d+)$/.exec(step))) return { want: m[2], got: String(await page.evaluate((s) => document.querySelectorAll(s).length, m[1])) };
     if ((m = /^expect attr (\S+) (\S+) "(.*)"$/.exec(step))) return { want: m[3], got: String(await page.evaluate(([s, a]) => document.querySelector(s)?.getAttribute(a), [m[1], m[2]])) };

@@ -261,7 +261,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after. **Shared part done** (2026-11-25, 8.3): engine, compile, core `Anim`, `Html`, web host and `runtime.js`; the web half of the dialog test passes; the release host grows by about 1.8 KB per app (accepted by the user, 2026-11-25). **Desktop half done** (2026-11-25, 8.3.4): the adapter's hooks and `boink_engine_left`, the Blitz applier's phases, the end check (Blitz 0052) and the guard, the inert range, the render law; the dialog scripts pass on the desktop with the same values |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5. **Shared part done** (2026-11-25, 8.4): engine revival for `show`, `switch` and keyed `each` (also the mounts of edit reports), op `REVIVE(14)` and its `runtime.js` phase; `dialog_revive.txt` passes on the web (one element, 0.5 then 0.75 after 50 ms, 1 after 150 ms); the release host grows by 850 B per app. **Desktop half done** (2026-11-25, 8.4.4, `1bd4f2f`): adapter `revive` and `REVIVE(14)`; the Blitz applier drops the leave, removes its inert and leaving marks, and moves its elements to the enter phase; `dialog_revive` passes on the desktop with the web's values |
 | A6 | L4 boink, lsp | shared | Now steps D3 (`transition:`, `in:`, `out:`, `\|local`/`\|global` as core schema entries; `boink explain`) and D5 (`animate:`, placement check) of docs/BOINK_SCHEMA.md, after T5 (D1, D2). No directive name in the parser | Goldens; the same ops as the L3 form (BOINK_SCHEMA.md section 7). **D3 done** (2026-11-25, BOINK_SCHEMA.md 12); D5 (`animate:`) open |
-| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty |
+| A7 | core `Anim`; both hosts | shared, then desktop | Now step D4 of docs/BOINK_SCHEMA.md: built-ins, `Anim.custom`, reduced motion; Roc and hosts only, no boink change | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter); `git diff --stat zig/boink` empty. **Shared part done** (2026-11-25, 8.5): `fade`, `fly`, `slide`, `scale`, `blur` and `.always()` in core, the `anim` arg set entries, the web host (keyframes from the spec, registered once per spec, restart at the current progress on revival, reduced motion instant); `tests/parity/builtin/` passes on the web with style values at fixed times; `git diff zig/boink` empty. `Anim.custom` not built (open question, 8.5.5). **Desktop half**: open, contract 8.5.5 |
 | A8 | engine, both hosts | shared, then desktop | `animate:flip`, leaving items fixed in place | Mid-reorder goldens; an each without the mark has identical ops |
 | A9 | core `Motion`, L3 `Html.on_frame`, `<boink:frame>`, both hosts | shared, then desktop | Values and the frame subscription | Values at virtual times; hole calls per frame equal the readers; idle when settled |
 | A10 | `packages/ui`, examples | shared | Dialog, menu, select and toast with `Anim.css` and Tailwind; todos with `animate:flip` | Their goldens on both hosts |
@@ -446,8 +446,117 @@ Revival (4.4) in the engine, the web host and `runtime.js`. The desktop half fol
 | Applier | The leave is found by the clone's base handle (`Leave::base`) and dropped. Its top nodes lose this block's `LEAVING` mark, and `inert` when no other leave marks them. Its playing elements (`Leave::els`) lose `data-leave`, get `data-enter data-transition`, and go from `fresh_out` to `fresh_in`, so `phases` takes `data-closed` away after the first style pass. No Blitz patch: Stylo reverses the transition with the shortened duration |
 | Tests | `parity/dialog/dialog_revive` (attribute steps shared); `queue/revive` (A4 leftover: tasks stop at `onLeave` and do not restart, the task node restarts); `guard_window_check` (A4 leftover: the loop wakes at the 10 s guard, the outro ended at 10,300 ms) |
 | Revert checks | 9 mutants, all killed (`docs/gpu/blitz-design.md` §12 A5) |
-| Follow-up | `queue/nest`: an item that leaves in a part that leaves and comes back keeps its own leave (fixes in the Blitz applier and the text DOM); a REVIVE can come in the batch of its LEAVE (two task writes in one turn); the text DOM's REVIVE arm is live code. The web host has the nested fault (`docs/gpu/blitz-design.md` §12, A5 follow-up) |
-| Web follow-up | `runtime.js` matches the desktop: a node keeps one leave record per leave (`__boinkLeaving` is a list), a REVIVE takes the newest record of the range's last node and removes only that one (a node stays inert while another leave marks it), and a LEAVE does not play an element that is already under a leave's mark. A LEAVE and its REVIVE in one batch: no `boink_left`, no inert node (no change necessary). Test: `nest_tops.txt` (the 5 cases of `queue/nest`, same values; `parity.mjs` step `wait N` as on the desktop), 14 FAIL before, pass after; 3 mutants killed. `runtime.js` 69,846 -> 70,709 B (+863) |
+| Follow-up | `parity/nest/nest_tops`: an item that leaves in a part that leaves and comes back keeps its own leave (fixes in the Blitz applier and the text DOM); a REVIVE can come in the batch of its LEAVE (two task writes in one turn); the text DOM's REVIVE arm is live code. The web host has the nested fault (`docs/gpu/blitz-design.md` §12, A5 follow-up) |
+| Web follow-up | `runtime.js` matches the desktop: a node keeps one leave record per leave (`__boinkLeaving` is a list), a REVIVE takes the newest record of the range's last node and removes only that one (a node stays inert while another leave marks it), and a LEAVE does not play an element that is already under a leave's mark. A LEAVE and its REVIVE in one batch: no `boink_left`, no inert node (no change necessary). Test: `nest_tops.txt` (the 5 cases of `parity/nest/nest_tops`, same values; `parity.mjs` step `wait N` as on the desktop), 14 FAIL before, pass after; 3 mutants killed. `runtime.js` 69,846 -> 70,709 B (+863) |
+
+## 8.5 D4/A7 shared part (2026-11-25)
+
+Built-in kinds, reduced motion and the web host (step A7 = D4 of docs/BOINK_SCHEMA.md). Only Roc, the core schema and `runtime.js` changed; `git diff zig/boink` is empty. The desktop half follows the contract in 8.5.5. `Anim.custom` is not built: its wire format is an open question (8.5.6).
+
+### 8.5.1 What was built
+
+| Part | Result |
+|---|---|
+| Kinds (`packages/core/Anim.roc`) | `fade`, `fly`, `slide`, `scale`, `blur` (the set of 3.2). Each is a function of a nominal options record whose fields all have a default (`Fade := { duration : U64 ?? 400, ... }`), so `fade({})`, `fade({ duration: 200 })` and the `.boink` forms `in:fade` and `in:fade={{ duration: 200 }}` work |
+| `always` | `Anim.always : Anim -> Anim`: the built-in also plays under reduced motion (decision 4 of 8.1). The token `always` goes before `global` (the engine reads `global` as the last token). No effect on `css` |
+| Core schema (`packages/core/boink.zon`) | the five kinds are new entries of the `anim` arg set (completion and hover). No new directive, modifier or form |
+| Web host (`platforms/web/www/runtime.js`) | the kind dispatch, the keyframes, the registration once per spec, the restart at the current progress, reduced motion (8.5.3). A kind the runtime does not know plays as `css`, as before |
+| Test runner (`tests/e2e/parity.mjs`) | step `expect keyframes N` (`app.keyframes()`) |
+| Tests | `tests/parity/builtin/` (`builtin_web.roc`, `builtin_desktop.roc` draft, 4 scripts) in `scripts/parity-web.sh` (`PARITY_BUILTIN_DIR`); `tests/boink/check_map_builtin` (a wrong field type of `fly` at its `.boink` column) |
+
+### 8.5.2 Kinds and their spec
+
+Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed.
+
+| Kind | Fields (default) | Closed state (the intro starts here, the outro ends here) | Spec of `kind({})` |
+|---|---|---|---|
+| `fade` | `duration` (400), `delay` (0), `easing` (`linear`) | `opacity: 0` | `fade duration=400 delay=0 easing=linear` |
+| `fly` | common (easing `cubic-bezier(0.33, 1, 0.68, 1)`), `x` (0), `y` (0), `opacity` (0) | `transform: translate(Xpx, Ypx); opacity: O` | `fly duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) x=0 y=0 opacity=0` |
+| `slide` | common (cubic out), `axis` (`Y`; or `X`) | size 0 on the axis: `height` (or `width`), its two paddings, margins and border widths `0px`; `overflow: hidden` | `slide duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) axis=y` |
+| `scale` | common (cubic out), `start` (0), `opacity` (0) | `transform: scale(S); opacity: O` | `scale duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) start=0 opacity=0` |
+| `blur` | common (easing `cubic-bezier(0.65, 0, 0.35, 1)`), `amount` (5), `opacity` (0) | `filter: blur(Apx); opacity: O` | `blur duration=400 delay=0 easing=cubic-bezier(0.65,0,0.35,1) amount=5 opacity=0` |
+
+Spec grammar: `kind (name=value)* [always] [global]`, one space between tokens. A number is Roc's `Dec.to_str` without a trailing `.0` (`20`, `0.5`, `-12.5`). The defaults are Svelte's (`svelte/transition`), with its easings as CSS `cubic-bezier` (cubic out, cubic in-out).
+
+| Point | Svelte | Here | Why |
+|---|---|---|---|
+| Open state | the element's computed opacity and transform, read when it plays | the element's own style: the other end of the keyframes is implicit (WAAPI) or the underlying value (`@keyframes` with one end) | no measure except for `slide`; the same on both hosts. A `fly` from opacity 0 to an element with `opacity: 0.5` ends at 0.5 in both |
+| Easing | a JS function applied to `t` | a CSS easing of the effect (two keyframes, so per-keyframe and per-effect easing are the same) | the desktop has no JS; `@keyframes` takes `animation-timing-function` |
+| `fly` units | number or string | number (px) | the spec has no unit token |
+
+### 8.5.3 Web host
+
+| Item | Result |
+|---|---|
+| Dispatch | `spec(text)`: the first token is the kind. `fade`, `fly`, `slide`, `scale`, `blur`: a motion. Any other kind: the `css` path of 8.3 (phase attributes) |
+| Registration | a spec text is parsed once, into `specs` (a `Map`): at the TEMPLATE op that carries it (each ` data-boink-t\|in\|out="..."` of the template's HTML), or at its first play (a spec from an attribute hole). `registered` counts the parses; `app.keyframes()` gives it |
+| Play | INTRO, LEAVE and REVIVE put the built-in elements in `motions`; `phases` starts them after the ops: `el.animate(frames, { duration, delay, easing, fill: 'both' })`. Intro: `[closed (offset 0), open (offset 1)]`, outro: `[open, closed]`, where `open` is empty (implicit keyframe) except for `slide` (the measured size, paddings, margins and borders, and `overflow: hidden`). A built-in element gets no phase attribute |
+| End | the outro: the leave's end check of 8.3 (the motion is an animation under the range). The intro: when it finished, the motion is cancelled, so no fill stays |
+| Restart at the current progress | when an element has a running motion of the other side (a REVIVE during the outro, a LEAVE during the intro), that motion's progress `p` (0 to 1 of its active time) is read, it is cancelled, and the new one starts with `delay = -(1 - p) * duration`. So a fade at opacity 0.5 comes back from 0.5 (linear easing gives the same value; another easing gives the same progress) |
+| REVIVE spec | the element's intro spec (`data-boink-in`, else `data-boink-t`), else its outro spec played back |
+| Kinds mixed | a `css` phase that takes over from a motion cancels the motion; a motion that takes over removes the four phase attributes |
+| Reduced motion | at play time, `matchMedia('(prefers-reduced-motion: reduce)')`: no motion unless the spec has `always`. An intro shows the open state at once; an outro ends at once (no animation under the range, so `boink_left` comes in the same turn) |
+| Size | `runtime.js` 70,709 -> 75,791 B (source, +5,082) |
+
+### 8.5.4 Gate
+
+| Gate | Result |
+|---|---|
+| Roc expects (`packages/core/Anim.roc`) | 14 new: each kind with `{}` and with fields, the easing without spaces, `always` before `global` and once, no effect on `css`. `roc test packages/core/main.roc`: 66 passed |
+| `roc check` at the `.boink` line | `tests/boink/check_map_builtin` (new golden): `in:fade={{ duration: 200 }}` and `out:slide` pass; `in:fly={{ y: "up" }}` is `type mismatch` at `Sheet.boink:15:19` (the value), two times (the view and the op list, as 12.3). With the `Anim.roc` of 424133b the report differs (`does not exist`) |
+| No boink change | `git diff --stat zig/boink` in the D4 worktree (424133b + D4): empty. `boink gen` of the twin template with the boink of 424133b and with the main tree's: identical output, with `Anim.intro(Anim.fade({ duration: 200 }))`, `Anim.outro(Anim.slide({}))` |
+| Directive ops equal the L3 ops | `.tmp/d4/twin/` (boink: `in:fade={{ duration: 200 }} out:slide`, `transition:scale\|global={{...}}`, `in:blur={{...}} out:fly\|global={{...}}`, `transition:fade`; and its L3 twin), decoded op streams over 3 toggles (the D3 method): 12 lines each, byte-identical (TEMPLATE with the specs, CLONE, INTRO, LEAVE, REVIVE) |
+| Web values at fixed times (`tests/parity/builtin/`, `parity.mjs` style values) | `builtin_motion` (52 steps), `builtin_revive` (40), `builtin_reduce` (28), `builtin_once` (17): all pass. Mid-way values listed in 8.5.5 |
+| Keyframes registered once | `builtin_once`: `expect keyframes 9` after the first plays and after 4 more toggles (one with an interrupted intro) |
+| Release wasm, 78 apps (`-Dboink-release`, worktrees at 424133b with and without D4) | 77 byte-identical. `parts_tpl` (no `Anim`): the same size (136,324 B), 8 bytes differ: two index pairs in another order, the effect of a changed `Anim.roc` that 12.3 found for D3 |
+| `runtime.js` (source) | 70,709 -> 75,791 B (+5,082) |
+| Suites (D4 worktree, each capped: 16 GB, 600 s) | `scripts/roc-test.sh` on `packages/core/main.roc` (66 passed), `zig build test` (Zig and node tests 0 fail, `roc test` steps pass), `boink-test` (77 PASS, `check_map_builtin` among them), `e2e-templates` 19/0, `e2e-web-1` 26/26, `e2e-web-2` 26/26, `l3-sets` 21/0, `parity-web` (19 scripts, the 4 `builtin_*` among them): pass. `boink-lsp-test`: fails at one `lsp_analyze.zig` unit test (8.5.6); `tests/lsp/run.sh` alone with the `client.py` of 424133b: pass; with the `client.py` of 68475e4 (its D3 checks): one check fails in both server modes, the exact list after `in:` (8.5.6) |
+
+Mutants (`.tmp/d4/mutants.py`, in a worktree; each test run has a time limit: 150 s for a parity run, 300 s for `roc test`). All 13 fail a test:
+
+| Mutant | Killed by |
+|---|---|
+| `fade`: delay written as the duration | 5 Roc expects |
+| `fly`: `x` and `y` swapped | 1 Roc expect |
+| `slide`: `X` written as `y` | 1 Roc expect |
+| `scale`: `start` written as `opacity` | 1 Roc expect |
+| `blur`: default `amount` 4 | 1 Roc expect |
+| `always` appended after `global` | 1 Roc expect |
+| host: every kind plays as `css` (dispatch) | motion 24, revive 15, reduce 3, once 2 checks fail |
+| host: reduced motion ignored | reduce: 9 |
+| host: no cache of a spec (registration at each play) | once: 2 |
+| host: revival starts at 0, not at the current progress | revive: 20 |
+| host: `fly` keyframes with `x` and `y` swapped | motion 3, revive 2 |
+| host: `slide` open size not measured | motion 2, revive 2 |
+| host: the intro's fill kept after its end | motion 3, revive 1 |
+
+### 8.5.5 Desktop half (contract)
+
+The same app and scripts must pass on the desktop: `tests/parity/builtin/builtin_desktop.roc` (only the platform line differs from `builtin_web.roc`) with `builtin_motion.txt`, `builtin_revive.txt`, `builtin_reduce.txt`, `builtin_once.txt`. No engine, op or ABI change: INTRO, LEAVE and REVIVE stay as in 8.3.3 and 8.4.3.
+
+| Item | Contract |
+|---|---|
+| Kind | the first token of the spec (`data-boink-in`/`-out`, else `data-boink-t`). `fade`, `fly`, `slide`, `scale`, `blur`: built-in. Any other: the `css` phases of 8.3.4 (unchanged) |
+| Spec | 8.5.2: `kind name=value ... [always] [global]`. Fields: `duration`, `delay` (ms), `easing` (a CSS easing, no spaces), then the kind's fields. Every field is present |
+| Registration | at the TEMPLATE op: for each spec of a built-in kind in the template's HTML (not yet registered), write its `@keyframes` rules into the host `<style>` element (5.3): one for the intro (`from` = the closed state of 8.5.2) and one for the outro (`to` = the closed state). The other end is absent, so Stylo uses the element's own value. Key the rules by the spec text, so a spec is registered once for all templates; a spec that arrives only at play (an attribute hole) is registered then, once. A counter of registrations gives the harness step `expect keyframes N` (the web counts the same: one per distinct spec text of a built-in kind) |
+| `slide` | the open size is measured when it plays (after layout): set the measured values as custom properties on the element (for example `--boink-size`, `--boink-p1`, `--boink-p2`, `--boink-m1`, `--boink-m2`, `--boink-b1`, `--boink-b2`), and the registered rule uses `var(...)` at the open end and `0px` at the closed end, with `overflow: hidden` at both ends; `axis=y`: `height`, `padding-top/bottom`, `margin-top/bottom`, `border-top/bottom-width`; `axis=x`: the `width` and left/right ones. If Stylo does not take `var()` in keyframes, write one rule per measured size (and count only the spec registration) |
+| Play | after the batch (`phases`), on each playing element: inline `animation: <rule> <duration>ms <easing> <delay>ms 1 both`. No phase attributes for a built-in element. A css phase that takes over from a built-in removes the inline animation; a built-in that takes over removes the four phase attributes |
+| End | outro: the leave's end check (8.3.4: no unfinished animation under the range). Intro: when its animation ended, remove the inline `animation`, so no fill stays |
+| Restart | an element whose built-in of the other side runs (REVIVE during an outro, LEAVE during an intro): read its progress `p` = elapsed active time / duration (0 to 1), remove it, and start the new one with `animation-delay: -(1 - p) * duration` ms (no spec delay) |
+| REVIVE spec | the intro spec of the element, else its outro spec (the outro's rule played as an intro: `from` = its closed state) |
+| Reduced motion | the OS setting (and harness `motion reduce`): no built-in animation unless the spec has the token `always`. Then an intro shows at once and an outro ends at once |
+| Harness | new step `expect keyframes N` |
+| Values to match | `builtin_motion`: at 100 ms of 200 ms linear: opacity `0.5`, `matrix(1, 0, 0, 1, 0, 10)` (fly y=20), height `10px` (slide), `matrix(0.75, 0, 0, 0.75, 0, 0)` (scale start 0.5), `blur(5px)`; `builtin_revive`: 0.5, 0.75, 1 at +0, +50, +100 ms after a revival at 100 ms of the outro; `builtin_reduce`; `builtin_once`: `expect keyframes 9` |
+
+### 8.5.6 Not built, and open questions
+
+| Item | State |
+|---|---|
+| `Anim.custom` (3.3: `css(t, u)` sampled about 30 times, "the spec carries the keyframes") | not built. The spec grammar is space-separated tokens with `global` last; a keyframe list (CSS declarations with spaces, `:` and `;`) needs an encoding that both hosts read. Question for the user: (a) one token `frames=` with the keyframes percent-encoded (`%20` for a space, `%25` for `%`), the same rule for every value with a space (also an easing as `linear(0, 0.25 50%, 1)`); (b) a second static attribute (`data-boink-k`, `-k-in`, `-k-out`) with the raw `@keyframes` body; (c) keyframes in a Roc-side table, the spec names its index. Recommended: (a): one grammar, no new attribute name for the engine, and the desktop writes the decoded text into its `@keyframes` rule |
+| A value with a space | the easing's spaces are removed (lossless for `cubic-bezier` and `steps`); `linear()` with percentage stops is not supported until the question above is answered |
+| `\|always` modifier in `.boink` | not built. It is one entry in the `mods` of the three core directives (`.{ .name = "always", .method = "always" }`), but it changes the existing golden `tests/boink/err_directive_mod/messages.txt` (the list of modifiers) and the language server's exact list after `in:css|`; both are owned by another session. In `.boink` a built-in has no opt-out until then; in Roc, `.always()` |
+| Language server tests (the new arg-set entries) | two exact checks expect only `css` after `in:`/`out:`, and both are owned by another session. (1) `zig/boink/src/lsp_analyze.zig` unit test "static directives (D3)": `expectEqual(1, kinds.len)` after `out:c`; it is now 6 (`out:css`, `out:fade`, `out:fly`, `out:slide`, `out:scale`, `out:blur`); `kinds[0]` is still `out:css`. So `zig build boink-lsp-test` fails at this test until it changes (to 6, or to a `hasLabel` check). (2) `tests/lsp/client.py` "complete: the kinds after in:": the list is now `in:css`, `in:fade`, `in:fly`, `in:slide`, `in:scale`, `in:blur` (schema order). The modifiers after `in:css\|` and the hover are unchanged. All other `client.py` checks pass |
+| Desktop half | 8.5.5 |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

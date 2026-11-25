@@ -80,13 +80,18 @@
 // `data-closed`; when their animations end, no `data-enter data-transition`. Leave:
 // `data-leave data-transition` (no `data-enter`), a flush, `data-closed`; the range is
 // inert (its events are dropped) and, when no animation runs under it, the host frees it
-// (`boink_left`). A spec of another kind runs as `css` until the built-ins (A7). The
-// render law skips leaving nodes and the four phase attributes. A node has one mark per
+// (`boink_left`). The render law skips leaving nodes and the four phase attributes. A node has one mark per
 // leave (an item that leaves in a part that leaves), and the elements of a leave in the range
 // do not play again. REVIVE (4.4): a leaving range came back; its leave wait ends without
 // `boink_left`, its marks go (a node stays inert while another leave marks it),
 // and its leaving elements go to the enter phase (no `data-leave data-closed`,
 // `data-enter`), so their transitions reverse from the current value.
+// Built-in kinds (A7, 8.5: `fade`, `fly`, `slide`, `scale`, `blur`): no phase attributes; the
+// element plays a web animation from the spec's closed state (`fill: both`): an intro from it,
+// an outro to it. A spec is parsed once (`specs`, at its TEMPLATE op). An element whose motion
+// of the other side runs (a REVIVE, a LEAVE during an intro) starts the new one at the current
+// progress. Under reduced motion a built-in does not play unless its spec says `always`. A
+// kind the runtime does not know plays as `css`.
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -346,7 +351,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     painting = true;
     try {
       runOps(w, mode);
-      if (entering.length + leaving.length > 0) phases();
+      if (entering.length + leaving.length + motions.length > 0) phases();
     } finally {
       painting = false;
     }
@@ -357,7 +362,99 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Elements of this update's INTRO and LEAVE ops; `phases` starts them after the ops.
   const entering = [];
   const leaving = [];
+  // [element, spec, side] of the built-in kinds.
+  const motions = [];
   let clones = 0;
+
+  // Built-in kinds (8.5): the closed state of each, from the spec's fields `f`.
+  const KINDS = {
+    fade: () => ({ opacity: 0 }),
+    fly: (f) => ({ transform: `translate(${f.x}px, ${f.y}px)`, opacity: f.opacity }),
+    scale: (f) => ({ transform: `scale(${f.start})`, opacity: f.opacity }),
+    blur: (f) => ({ filter: `blur(${f.amount}px)`, opacity: f.opacity }),
+    slide: () => null,
+  };
+  const SLIDE = { y: ['height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth'], x: ['width', 'paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'borderLeftWidth', 'borderRightWidth'] };
+  // Spec text -> parsed spec; `registered` counts the parses (one per spec, `app.keyframes()`).
+  const specs = new Map();
+  let registered = 0;
+  function spec(text) {
+    let k = specs.get(text);
+    if (k) return k;
+    const [kind, ...toks] = text.split(' ');
+    const f = {};
+    for (const t of toks) {
+      const e = t.indexOf('=');
+      if (e > 0) f[t.slice(0, e)] = t.slice(e + 1);
+      else f[t] = true;
+    }
+    if (!KINDS[kind]) k = { css: true };
+    else {
+      registered++;
+      k = { kind, closed: KINDS[kind](f), axis: f.axis, always: !!f.always, duration: +f.duration, delay: +f.delay, easing: f.easing };
+    }
+    specs.set(text, k);
+    return k;
+  }
+
+  // The spec of `el` on side `side`; a REVIVE plays the outro's spec back when there is no intro.
+  function specOf(el, side) {
+    return spec(el.getAttribute(`data-boink-${side}`) ?? el.getAttribute('data-boink-t') ?? el.getAttribute('data-boink-out') ?? 'css');
+  }
+
+  // A `css` phase takes over from a built-in motion.
+  function stop(el) {
+    el.__boinkMotion?.a.cancel();
+    el.__boinkMotion = null;
+    return el;
+  }
+
+  // The progress of a motion (0..1 of its active time).
+  function progress(a) {
+    const t = a.effect?.getComputedTiming();
+    if (!t || t.localTime == null || !(t.duration > 0)) return 1;
+    return Math.min(1, Math.max(0, (t.localTime - t.delay) / t.duration));
+  }
+
+  // Play built-in `k` on `el`: an intro from the closed state, an outro to it. A motion of the
+  // other side stops; the new one starts at the progress it had reached.
+  function motion(el, k, side) {
+    el.__boinkPhase = null;
+    for (const p of ['data-closed', 'data-enter', 'data-leave', 'data-transition']) el.removeAttribute(p);
+    const old = el.__boinkMotion;
+    let delay = k.delay;
+    if (old) {
+      if (old.side !== side) delay = -(1 - progress(old.a)) * k.duration;
+      old.a.cancel();
+      el.__boinkMotion = null;
+    }
+    if (!k.always && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let closed = k.closed;
+    let open = {};
+    if (!closed) {
+      const cs = getComputedStyle(el);
+      closed = { overflow: 'hidden' };
+      open = { overflow: 'hidden' };
+      for (const p of SLIDE[k.axis === 'x' ? 'x' : 'y']) {
+        closed[p] = '0px';
+        open[p] = cs[p];
+      }
+    }
+    const frames = side === 'in' ? [{ ...closed, offset: 0 }, { ...open, offset: 1 }] : [{ ...open, offset: 0 }, { ...closed, offset: 1 }];
+    const a = el.animate(frames.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
+    const m = (el.__boinkMotion = { a, side });
+    // An intro that ended leaves no fill behind.
+    if (side === 'in')
+      a.finished.then(
+        () => {
+          if (el.__boinkMotion === m) {
+            el.__boinkMotion = null;
+            a.cancel();
+          }
+        },
+        () => {},
+      );
+  }
 
   // The nodes of a clone of a template with marks know their clone: the elements of a
   // range that play are those of its own clone.
@@ -391,6 +488,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function phases() {
     const ins = entering.splice(0);
     const outs = leaving.splice(0);
+    for (const [el, k, side] of motions.splice(0)) if (el.isConnected) motion(el, k, side);
     for (const el of ins) getComputedStyle(el).opacity;
     for (const [, els] of outs) for (const el of els) getComputedStyle(el).opacity;
     for (const el of ins) el.removeAttribute('data-closed');
@@ -451,6 +549,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           if (mode === ADOPTED) break;
           // `frags`: one fragment for each namespace the template is cloned in.
           templates[id] = { html, refs, frags: new Map(), anim: html.includes(' data-boink-') };
+          // The specs of its marks are parsed once, when the template arrives (8.5).
+          if (templates[id].anim) for (const m of html.matchAll(/ data-boink-(?:t|in|out)="([^"]*)"/g)) spec(m[1]);
           break;
         }
         case CLONE: {
@@ -556,7 +656,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           break;
         }
         case INTRO: {
-          const els = playing(w[i++], w[i++], 'in');
+          const els = [];
+          for (const el of playing(w[i++], w[i++], 'in')) {
+            const k = specOf(el, 'in');
+            if (k.css) els.push(stop(el));
+            else motions.push([el, k, 'in']);
+          }
           for (const el of els) {
             el.__boinkPhase = 'in';
             for (const a of ['data-closed', 'data-enter', 'data-transition']) el.setAttribute(a, '');
@@ -571,7 +676,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // Not the elements of a block that already leaves in the range (an item that left
           // first): they stay in their own leave, also when this block comes back.
           const els = playing(first, last, 'out').filter((el) => !inLeave(el));
+          const css = [];
           for (const el of els) {
+            const k = specOf(el, 'out');
+            if (k.css) css.push(stop(el));
+            else motions.push([el, k, 'out']);
+          }
+          for (const el of css) {
             el.__boinkPhase = 'out';
             el.removeAttribute('data-enter');
             el.setAttribute('data-leave', '');
@@ -586,7 +697,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             (n.__boinkLeaving ??= []).push(leave);
             if (n.nodeType === 1) n.inert = true;
           }
-          leaving.push([block, els, list, leave]);
+          leaving.push([block, css, list, leave]);
           break;
         }
         case REVIVE: {
@@ -604,14 +715,20 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
               if (n.nodeType === 1) n.inert = false;
             }
           }
+          const els = [];
           for (const el of leave.els) {
+            const k = specOf(el, 'in');
+            if (k.css) els.push(stop(el));
+            else motions.push([el, k, 'in']);
+          }
+          for (const el of els) {
             el.__boinkPhase = 'in';
             el.removeAttribute('data-leave');
             el.setAttribute('data-enter', '');
             el.setAttribute('data-transition', '');
           }
           // `phases` takes `data-closed` away after the flush: the transitions reverse.
-          entering.push(...leave.els);
+          entering.push(...els);
           break;
         }
         default:
@@ -1767,6 +1884,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     liveBlocks: () => x.live_blocks(),
     dropped: () => x.stat_dropped(),
     subs: () => subs.size,
+    // The specs of built-in kinds parsed so far: one per spec text (8.5).
+    keyframes: () => registered,
     tasks: () => pendingTasks,
     taskErrors,
     taskFailures,

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Built-in transition kinds (docs/ANIMATION_DESIGN.md A7 = docs/BOINK_SCHEMA.md D4, shared part)
+
+- Core (`packages/core/Anim.roc`): the kinds `Anim.fade`, `Anim.fly`, `Anim.slide`, `Anim.scale` and `Anim.blur`. Each takes an options record whose fields all have a default (Svelte's), so `Anim.fade({})` and `Anim.fly({ y: 20, duration: 300 })` both work. Common fields: `duration`, `delay` (ms) and `easing` (a CSS easing). `Anim.always` makes a built-in play under reduced motion too.
+- Boink: `in:fade`, `out:slide`, `transition:fly|global={{ y: 20 }}` work with no change to boink (only new entries in the `anim` arg set of `packages/core/boink.zon`, for completion and hover). A wrong option type is a `roc check` error at the `.boink` line.
+- Web (`runtime.js`): a built-in element plays a web animation from its closed state to its own style (intro) and back (outro), `fill: both`, with no phase attributes. A spec is parsed once, when its template arrives (`app.keyframes()` counts them). An element shown again while its outro runs (or hidden during its intro) starts the other side at the progress it had reached. Under `prefers-reduced-motion: reduce` a built-in is instant unless it has `always`. A kind the runtime does not know plays as `css`.
+- Tests: `tests/parity/builtin/` (the same app for both hosts; values at fixed times, revival, reduced motion, the registration counter) in `scripts/parity-web.sh`; `tests/boink/check_map_builtin`; Roc expects for each kind's spec; `parity.mjs` step `expect keyframes N`.
+- Not built: `Anim.custom` (its keyframe encoding is an open question), the `.boink` modifier `|always`, the desktop half (contract in docs/ANIMATION_DESIGN.md 8.5.4).
+
+- `boink check`: a `roc check` error in a static directive value (D3) is shown one time, not two times. The call is in the view and in the op list, so roc gave two equal reports at one `.boink` place. `translate` (`zig/boink/src/main.zig`) now drops a report block equal to an earlier one (`dedupe`) and writes the summary count again at the same width (`recount`). Reports with different text at one place stay. Golden `tests/boink/check_map_anim/report.txt`: 2 blocks, `2 errors` (was 4). See docs/BOINK_SCHEMA.md 13.2.
+- Language server unit test "static directives (D3)" (`zig/boink/src/lsp_analyze.zig`): the kinds after `out:c` are checked by label (`out:css` is in the list, `out:nope` is not, each label starts with `out:`), not by an exact count, so new kinds in `packages/core/boink.zon` do not break it.
+- Golden `tests/boink/check_map_builtin/report.txt` made again with the dedupe: 1 block and `1 error` (was 2).
+
 ### boink: raw `<style>` and `<script>` contents (docs/BOINK_SCHEMA.md 13)
 
 - Fix: the contents of a `<style>` are raw text, as in HTML. Before, boink read `{ }` in CSS as holes, and the Roc compiler then stopped with a segfault.

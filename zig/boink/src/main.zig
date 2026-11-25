@@ -897,7 +897,7 @@ fn translate(ctx: *Ctx, st: *const Stage, text: []const u8) ![]u8 {
             try o.print(ctx.a, "\n\n{s}", .{ex.items});
         }
     }
-    return o.toOwnedSlice(ctx.a);
+    return dedupe(ctx.a, try o.toOwnedSlice(ctx.a));
 }
 
 /// The `# Foo.boink:L:C what` comment above line `n` of a generated module, in
@@ -921,6 +921,75 @@ fn wroteFor(gen_src: []const u8, n: u32) ?struct { line: u32, col: u32, what: []
         if (l.len > 0 and l[0] != ' ' and l[0] != '\t') return null;
     }
     return null;
+}
+
+/// The translated report with each report at most once: a call that boink writes two
+/// times (a directive value in the view and in the op list) gives two equal reports at
+/// one template place. The summary line counts the reports that stay.
+fn dedupe(a: std.mem.Allocator, text: []const u8) ![]u8 {
+    const head = dash ++ dash ++ " "; // a report header or the summary line (file names may be .boink)
+    var blocks: std.ArrayList([]const u8) = .empty; // from a head line to the next one
+    var start: usize = 0;
+    var p: usize = 0;
+    while (p < text.len) {
+        const e = std.mem.indexOfScalarPos(u8, text, p, '\n') orelse text.len;
+        if (p > start and std.mem.startsWith(u8, text[p..e], head)) {
+            try blocks.append(a, text[start..p]);
+            start = p;
+        }
+        p = e + 1;
+    }
+    try blocks.append(a, text[start..]);
+    var o: std.ArrayList(u8) = .empty;
+    var errors: u32 = 0;
+    var warnings: u32 = 0;
+    outer: for (blocks.items, 0..) |b, i| {
+        const first = b[0 .. std.mem.indexOfScalar(u8, b, '\n') orelse b.len];
+        if (!std.mem.startsWith(u8, first, head)) {
+            try o.appendSlice(a, b);
+            continue;
+        }
+        if (errors + warnings > 0) if (try recount(a, first, errors, warnings)) |line| {
+            try o.appendSlice(a, line);
+            try o.appendSlice(a, b[first.len..]);
+            continue;
+        };
+        for (blocks.items[0..i]) |prev| if (std.mem.eql(u8, prev, b)) {
+            if (std.mem.indexOf(u8, first, "\u{2717}") != null) errors += 1 else warnings += 1;
+            continue :outer;
+        };
+        try o.appendSlice(a, b);
+    }
+    return o.toOwnedSlice(a);
+}
+
+/// The summary line `── 4 errors and 0 warnings ──── app.roc` with `less_e` errors and
+/// `less_w` warnings less, of the same width; null when it is not a summary.
+fn recount(a: std.mem.Allocator, line: []const u8, less_e: u32, less_w: u32) !?[]u8 {
+    const lead = dash ++ dash ++ " ";
+    var it = std.mem.tokenizeScalar(u8, line[lead.len..], ' ');
+    const ne = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    const we = it.next() orelse return null;
+    if (!std.mem.startsWith(u8, we, "error")) return null;
+    if (!std.mem.eql(u8, it.next() orelse return null, "and")) return null;
+    const nw = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+    const ww = it.next() orelse return null;
+    if (!std.mem.startsWith(u8, ww, "warning")) return null;
+    const old_end = @intFromPtr(ww.ptr) - @intFromPtr(line.ptr) + ww.len;
+    const e = ne -| less_e;
+    const w = nw -| less_w;
+    const words = try std.fmt.allocPrint(a, "{s}{d} error{s} and {d} warning{s}", .{ lead, e, if (e == 1) "" else "s", w, if (w == 1) "" else "s" });
+    // The dashes after the words: as many more or less as the words are shorter or longer.
+    var q = old_end + 1;
+    var n: usize = 0;
+    while (std.mem.startsWith(u8, line[q..], dash)) : (n += 1) q += dash.len;
+    const want: usize = @intCast(@max(2, @as(i64, @intCast(n)) + @as(i64, @intCast(old_end)) - @as(i64, @intCast(words.len))));
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, words);
+    try o.append(a, ' ');
+    for (0..want) |_| try o.appendSlice(a, dash);
+    try o.appendSlice(a, line[q..]);
+    return try o.toOwnedSlice(a);
 }
 
 /// A line that names a file of the copy names the user's file.
@@ -990,6 +1059,21 @@ test "header and reheader keep the width" {
     try std.testing.expect(std.mem.endsWith(u8, r2, "── a/very/long/path/to/the/template/file/TodoMvc.boink:77:52"));
     const s = header("── 1 error and 0 warnings ──── ex/.boink/app/app.roc").?;
     try std.testing.expect(s.line == null);
+}
+
+test "dedupe: equal reports once, the summary recounted at its width" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = "── ✗ does not exist ──── S.boink:14:9\n\nAnim.fdae does not exist.\n\n";
+    const other = "── ✗ does not exist ──── S.boink:14:9\n\nAnim.fade2 does not exist.\n\n";
+    const sum = "── 4 errors and 0 warnings ──────── app.roc\n";
+    const got = try dedupe(a, "intro\n" ++ one ++ one ++ other ++ one ++ sum);
+    try std.testing.expectEqualStrings("intro\n" ++ one ++ other ++ "── 2 errors and 0 warnings ──────── app.roc\n", got);
+    const got1 = try dedupe(a, one ++ one ++ "── 2 errors and 0 warnings ──────── app.roc");
+    try std.testing.expectEqualStrings(one ++ "── 1 error and 0 warnings ───────── app.roc", got1);
+    // Nothing equal: the text as it was.
+    try std.testing.expectEqualStrings(one ++ other ++ sum, try dedupe(a, one ++ other ++ sum));
 }
 
 test {

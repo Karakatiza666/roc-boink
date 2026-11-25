@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: Bool.False }
+</script>
+
+<main>
+	{#if open}
+		<p in:fade={{ duration: 200 }} out:slide>a</p>
+		<p in:fly={{ y: "up" }}>b</p>
+	{/if}
+</main>

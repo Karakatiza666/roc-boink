@@ -7,15 +7,6 @@ core.Anim.fdae does not exist.
 
 core.Anim is in scope, but it has no associated fdae.
 
-── ✗ does not exist ─────────────────────────────────────────── Sheet.boink:14:9
-
-core.Anim.fdae does not exist.
-
-<p in:fdae|global>a</p>
-      ^^^^
-
-core.Anim is in scope, but it has no associated fdae.
-
 ── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:15:15
 
 The first argument being passed to this function has the wrong type.
@@ -32,20 +23,4 @@ But the function needs the first argument to be:
 
     {}
 
-── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:15:15
-
-The first argument being passed to this function has the wrong type.
-
-<p out:css={{ duration: 200 }}>b</p>
-            ^^^^^^^^^^^^^^^^^
-
-This argument has the type:
-
-    { duration: e }
-      where [e.from_numeral : Numeral -> Try(e, [InvalidNumeral(Str)])]
-
-But the function needs the first argument to be:
-
-    {}
-
-── 4 errors and 0 warnings ───────────────────────────────────────────── app.roc
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc
