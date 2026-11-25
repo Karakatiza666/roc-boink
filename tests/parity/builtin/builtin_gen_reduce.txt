@@ -1,0 +1,29 @@
+size 200 300
+# Step E1 (docs/ANIMATION_ENGINES.md 3.5): under reduced motion the `keyframes` kind is instant
+# (builtin_reduce.txt, flip_reduce.txt); `always` (the intro of the items) still plays.
+motion reduce
+click #toggle4
+expect css #gfade opacity "1"
+expect animations #gfade 0
+expect css #gslide height "20px"
+expect css #ga opacity "0"
+advance 100
+expect css #ga opacity "0.5"
+expect css #gfade opacity "1"
+advance 100
+expect animating false
+# The FLIP has no `always`: the items move at once.
+click #grev
+expect css #ga transform "none"
+expect css #gd transform "none"
+expect animating false
+# The outro of #gb is instant.
+click #gdrop
+expect count #gb 0
+expect css #ga transform "none"
+expect animating false
+click #toggle4
+expect count #gen 0
+expect animating false
+expect law
+motion no-preference

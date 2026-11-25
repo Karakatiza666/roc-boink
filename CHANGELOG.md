@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Animation engines E1: the generic `keyframes` kind on the web (docs/ANIMATION_ENGINES.md 3.1, 12)
+
+- Web host (`platforms/web/www/runtime.js`): a new wire kind `keyframes duration=D delay=D easing=E frames=F [always] [global]`, next to the old kinds (they stay and play as before). On `data-boink-t`, `-in` and `-out` it plays the decoded `@keyframes` body `F` as `custom` does: the intro as given, the outro played back. A frame value `var(--boink-m-PROP)` gets the element's computed PROP before the play.
+- On `data-boink-animate`, `keyframes` is a FLIP play: the host puts `--boink-dx`, `--boink-dy` (`Npx`) and `--boink-sx`, `--boink-sy` (old size / new size) in the frames and plays them once (`composite: add`, `fill: backwards`). It plays on a move or on a change of size. Any other kind on `data-boink-animate` plays as `flip`, as before.
+- The generic machinery applies to `keyframes` as to the built-ins: one parse per spec text when its template arrives (`app.keyframes()`, now also for a `keyframes` spec on `data-boink-animate`), revival at the current progress, reduced motion and `always`, `global`, the end check, a leaving FLIP item leaves the flow at its place.
+- Tests: `tests/parity/builtin/` has the part `#gen` (`#toggle4`; the same part in `builtin_desktop.roc`) with a `keyframes` fade, a measured `keyframes` slide and a `keyframes` FLIP as literal spec text, and 6 scripts `builtin_gen*` that hold them to the values of the old `fade`, `slide` and `flip` at fixed times (`builtin_motion`, `builtin_revive`, `builtin_reduce`, `flip_reorder`, `flip_leave`, `flip_revive`). The desktop runs them at step E2.
+- `runtime.js`: 81,629 B to 83,219 B (source).
+
 ### boink targets: target selection and the DVUI schema (docs/TEMPLATE_TARGETS.md T6, docs/BOINK_SCHEMA.md 17)
 
 - Target selection (decision D6): boink picks the frontend schema from the platform line of the app. `boink check|build|test|run` read the app's `.roc` file; `boink gen|emit|explain` read `app.roc` in the template's directory, else in the nearest parent directory that has one (up to a directory with `.git`). A platform file in `platforms/dvui` gives the `dvui` schema; `platforms/web` and `platforms/desktop` give `html`; anything else (no app, a test platform, a bundle URL named by its hash) gives `html`. `--target=<name>` overrides it (`html`, `dvui`). For check, build, test and run, a `--target=` value that is not a boink target goes to roc as before (`--target=x64glibc`).

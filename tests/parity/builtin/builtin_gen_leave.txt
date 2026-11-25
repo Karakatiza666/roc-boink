@@ -1,0 +1,32 @@
+size 200 300
+# Step E1 (docs/ANIMATION_ENGINES.md 3.5): a `keyframes` FLIP with a leaving item, with the
+# values of flip_leave.txt. #gb leaves with the `keyframes` fade (200 ms); it leaves the flow at
+# its place, so #gc and #gd slide up at once. A reverse at 100 ms: d c a.
+click #toggle4
+advance 200
+expect animating false
+click #gdrop
+expect count #gb 1
+expect css #gb position "absolute"
+expect css #gb opacity "1"
+expect css #ga transform "none"
+expect css #gc transform "matrix(1, 0, 0, 1, 0, 20)"
+expect css #gd transform "matrix(1, 0, 0, 1, 0, 20)"
+advance 100
+expect css #gb opacity "0.5"
+expect css #gc transform "matrix(1, 0, 0, 1, 0, 10)"
+click #grev
+expect count #gb 1
+expect css #gb opacity "0.5"
+expect css #gc transform "matrix(1, 0, 0, 1, 0, 10)"
+expect css #gd transform "matrix(1, 0, 0, 1, 0, 50)"
+expect css #ga transform "matrix(1, 0, 0, 1, 0, -40)"
+advance 100
+expect count #gb 0
+expect css #gd transform "matrix(1, 0, 0, 1, 0, 25)"
+expect css #ga transform "matrix(1, 0, 0, 1, 0, -20)"
+advance 100
+expect css #ga transform "none"
+expect css #gd transform "none"
+expect animating false
+expect law

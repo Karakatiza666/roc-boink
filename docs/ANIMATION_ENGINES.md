@@ -1,6 +1,6 @@
 # Animation engines: user functions, built-ins in Roc, one engine per platform
 
-Status: design, 2026-11-26, against master 58b6f33. Nothing is built. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
+Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
 ## 0. Summary
 
@@ -76,6 +76,16 @@ The platform line selects the schema (TEMPLATE_TARGETS D6), so web and desktop b
 | `keyframes` | animate | the FLIP record; for each moved element it binds `--boink-dx`, `--boink-dy` (px), `--boink-sx`, `--boink-sy` (old size / new size), plays `frames` once, `composite: add` on the web | `flip` |
 
 Grammar: `keyframes duration=D delay=D easing=E frames=F [always] [global]`. `F` is a `@keyframes` body, encoded. A missing `0%` or `100%` is the element's own style (implicit keyframe; the two hosts already do this for the built-ins [source] runtime.js:483, motion.rs:193).
+
+E1 change (the rules the design left open; built so on the web, section 12):
+
+| Rule | As built |
+|---|---|
+| Bound values | `--boink-dx`, `--boink-dy`: a length with `px` (`-60px`), so `calc(var(--boink-dx) * 0.5)` is valid. `--boink-sx`, `--boink-sy`: a number with no unit (`1`). `--boink-m-PROP`: the computed value of PROP (`getPropertyValue`, the hyphen form: `--boink-m-padding-top`). Another `var(--boink-NAME)` stays as it is |
+| When `m-` is measured | at the play, after the element's running motion is cancelled: a revival measures the element's own style, not the animated one |
+| FLIP skip | a `keyframes` FLIP plays when the element moved (`dx` or `dy` not 0) or changed its size (`sx` or `sy` not 1). The old `flip` kind plays only on a move |
+| FLIP fill | `fill: backwards` (for the delay), `composite: add`, as the old `flip`. t, in and out: `fill: both`, an intro that ended is cancelled (as the built-ins) |
+| The counter | a `keyframes` spec on `data-boink-animate` is parsed when its template arrives and counts in `expect keyframes` (one per distinct spec text, shared with t, in and out). The old `flip` kind does not count |
 
 ### 3.2 Exact or sampled
 
@@ -261,7 +271,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | Step | Work | Owner | Depends | Gate |
 |---|---|---|---|---|
 | E0 | Agreement: D accepts `core/AnimSpec.roc`, the removal of the core directive entries and `core/Anim.roc` at E6 | S asks D | - | written yes |
-| E1 | Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
+| E1 | Done 2026-11-26 (web, section 12). Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
 | E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
 | E3 | `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `measured`; the built-ins on them; `custom` kept | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; all parity suites on both hosts with unchanged expected values; `roc check` of a user `Anim.move` |
 | E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
@@ -294,3 +304,49 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | Affinity of Svelte's built-ins | [inferred]; E3 checks the values against the current parity expectations, which match Svelte's 2-keyframe plays |
 | Desktop FLIP rewrite (transition to keyframes) | the main risk: its stop and the exact end at an integer ms (8.6.6) must be kept |
 | `slide` spec size (about 330 B) | accepted, or a short variable name (`--m-height`) |
+
+## 12. E1 result (web, 2026-11-26)
+
+### 12.1 Wire as built
+
+| Attribute | Spec | Web host (`platforms/web/www/runtime.js`) |
+|---|---|---|
+| `data-boink-t`, `-in`, `-out` | `keyframes duration=D delay=D easing=E frames=F [always] [global]` | `KINDS.keyframes` is the `custom` parser: decoded `F`, each `P%{n:v;n:v}` is a WAAPI keyframe at offset `P/100`. The intro plays the frames, the outro plays them back (offset `1 - o`, reversed). `fill: both` |
+| same, `F` names `var(--boink-m-PROP)` | as above | at the play, after the element's old motion is cancelled: `getComputedStyle(el).getPropertyValue(PROP)` is put in the text of each frame value |
+| `data-boink-animate` | `keyframes ...` (same grammar) | the FLIP record as for `flip`; for each moved element: `dx = old.left - new.left`, `dy = old.top - new.top` (text `Npx`), `sx = old.width / new.width`, `sy = old.height / new.height` (text `N`; `1` if the new size is 0), put in the frames, then one play: `fill: backwards`, `composite: add` |
+| any other kind on `data-boink-animate` | as before | plays as `flip` |
+
+Examples (the `#gen` part, all 200 ms linear):
+
+| Element | Spec |
+|---|---|
+| `#gfade` (`fade`) | `keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}` |
+| `#gslide` (`slide`, y) | `keyframes duration=200 delay=0 easing=linear frames=0%25{height:0px;padding-top:0px;padding-bottom:0px;margin-top:0px;margin-bottom:0px;border-top-width:0px;border-bottom-width:0px;overflow:hidden}100%25{height:var(--boink-m-height);padding-top:var(--boink-m-padding-top);...;border-bottom-width:var(--boink-m-border-bottom-width);overflow:hidden}` (517 B; fade 67 B, this FLIP 151 B) |
+| `#ga` to `#gd` FLIP | `keyframes duration=200 delay=0 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}` |
+| `#ga` to `#gd` intro | the `#gfade` spec plus ` always global` |
+| `#ga` to `#gd` outro | the `#gfade` spec |
+
+Generic machinery: the same code as for the old kinds (`specs` and the counter, `motion` revival at the current progress, reduced motion and `always`, `settle` end check, `playing` and `global`, `fix` and `unfix` of a leaving item).
+
+### 12.2 Gate
+
+| Script (`tests/parity/builtin/`) | Holds the `keyframes` kind to | Values |
+|---|---|---|
+| `builtin_gen` | `builtin_motion` (#fade, #slide) | intro at 0, 100, 200 ms: opacity 0, 0.5, 1; height 10px, 20px; overflow hidden, visible. Outro at 100, 150 ms: 0.5, 0.25; 10px, 5px. Items (`always global` intro): 0.5 at 100 ms; no outro (not global). `expect keyframes 0`, then 4, still 4 after a second show |
+| `builtin_gen_revive` | `builtin_revive` | shown again at 100 ms of the outro: 0.5, 0.75, 1 and 10px, 15px, 20px at +0, +50, +100 ms |
+| `builtin_gen_reduce` | `builtin_reduce`, `flip_reduce` | instant fade and slide; the `always global` intro plays (0.5 at 100 ms); the FLIP and the outro are instant |
+| `builtin_gen_flip` | `flip_reorder` | reverse: -60, -20, 20, 60 px; half at 100 ms; a second reverse from there: 30, 10, -30, then 15, -15; `none` at the end |
+| `builtin_gen_leave` | `flip_leave` | `#gb` leaves: `position: absolute`, opacity 1, 0.5; `#gc`, `#gd` 20 then 10; reverse at 100 ms: 10, 50, -40, then 25, -20 |
+| `builtin_gen_back` | `flip_revive` | `#gb` back at 100 ms of its outro: static, no style, opacity 0.5 to 1, transform 20 to 10; `#ga` -20 to -10, `#gc` and `#gd` -10 |
+
+The part `#gen` (`#toggle4`) registers its specs only when it shows, so the old scripts keep their counts (`builtin_once` 9, `builtin_custom` 3).
+
+### 12.3 For E2 (desktop)
+
+| Item | Contract |
+|---|---|
+| Scripts | add the 6 `builtin_gen*` scripts to `scripts/desktop.sh` (they are not in its list yet). `builtin_desktop.roc` has the same `#gen` part |
+| Frames | the decoded `frames` is the intro rule's body; the outro rule has each `P%` as `(100 - P)%` (as `custom`, 8.5.7.3) |
+| `--boink-m-PROP` | set the inline custom property `--boink-m-PROP` to the computed PROP before the play; find the names in the frames text (`var(--boink-m-` ...`)`) |
+| FLIP | set `--boink-dx: Npx`, `--boink-dy: Npx`, `--boink-sx: N`, `--boink-sy: N` inline, play the rule once (additive to the element's own transform); keep the 8.6.6 stop and exact-end rules |
+| Counter | one registration per distinct `keyframes` spec text, also on `data-boink-animate`: `builtin_gen` expects 4 |

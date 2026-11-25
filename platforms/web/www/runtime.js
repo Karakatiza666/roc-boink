@@ -92,7 +92,10 @@
 // of the other side runs (a REVIVE, a LEAVE during an intro) starts the new one at the current
 // progress. Under reduced motion a built-in does not play unless its spec says `always`. A
 // kind the runtime does not know plays as `css`. Each value of a spec is percent-encoded (8.5.7);
-// `custom` carries its keyframes as one `frames=` value (a `@keyframes` body).
+// `custom` carries its keyframes as one `frames=` value (a `@keyframes` body). The generic
+// `keyframes` kind (docs/ANIMATION_ENGINES.md 3.1) plays its `frames=` the same way; the host
+// binds `var(--boink-m-PROP)` to the element's computed PROP before the play, and on
+// `data-boink-animate` `var(--boink-dx|dy)` (px) and `var(--boink-sx|sy)` (old size / new size).
 // FLIP (A8, 4.5, 8.6): before an each with `animate` inserts, removes or moves items, the engine
 // sends FLIP with the each's anchor. The rects of the marked elements (`data-boink-animate`)
 // before the anchor are kept (the first per element in an update). After the ops, a leaving
@@ -395,6 +398,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         return k;
       }),
   };
+  // The generic kind (docs/ANIMATION_ENGINES.md 3.1): the same frames as `custom`; `var(--boink-*)` is bound at play time.
+  KINDS.keyframes = KINDS.custom;
   // A value of a spec, percent-encoded (8.5.7: a space is %20, a % is %25).
   const decode = (v) => {
     try {
@@ -425,11 +430,14 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (!KINDS[kind]) k = { css: true };
     else {
       registered++;
-      k = { kind, closed: KINDS[kind](f), axis: f.axis, always: !!f.always, duration: +f.duration, delay: +f.delay, easing: f.easing };
+      k = { kind, closed: KINDS[kind](f), axis: f.axis, always: !!f.always, duration: +f.duration, delay: +f.delay, easing: f.easing, vars: /var\(--boink-/.test(f.frames) };
     }
     specs.set(text, k);
     return k;
   }
+
+  // Frames with each `var(--boink-NAME)` replaced by `get(NAME)` (no `var()` in WAAPI); undefined keeps it.
+  const bind = (frames, get) => frames.map((f) => Object.fromEntries(Object.entries(f).map(([n, v]) => [n, typeof v === 'string' ? v.replace(/var\(--boink-([\w-]+)\)/g, (s, m) => get(m) ?? s) : v])));
 
   // The spec of `el` on side `side`; a REVIVE plays the outro's spec back when there is no intro.
   function specOf(el, side) {
@@ -463,7 +471,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       el.__boinkMotion = null;
     }
     if (!k.always && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let closed = k.closed;
+    // `--boink-m-PROP`: the computed PROP of the element before the play.
+    const cs = k.vars && getComputedStyle(el);
+    let closed = k.vars ? bind(k.closed, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.closed;
     let open = {};
     if (!closed) {
       const cs = getComputedStyle(el);
@@ -559,9 +569,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (const [el, first, last] of moving) {
       const dx = first.left - last.left;
       const dy = first.top - last.top;
-      const k = flipSpec(el.getAttribute('data-boink-animate') ?? '');
-      if ((dx === 0 && dy === 0) || (reduce && !k.always)) continue;
-      const a = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }], { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
+      const text = el.getAttribute('data-boink-animate') ?? '';
+      const g = spec(text);
+      // `keyframes` (docs/ANIMATION_ENGINES.md 3.1): its frames with the delta bound; any other kind plays as `flip`.
+      const kf = g.kind === 'keyframes';
+      const k = kf ? g : flipSpec(text);
+      const sx = last.width ? first.width / last.width : 1;
+      const sy = last.height ? first.height / last.height : 1;
+      if ((dx === 0 && dy === 0 && (!kf || (sx === 1 && sy === 1))) || (reduce && !k.always)) continue;
+      const d = { dx: `${dx}px`, dy: `${dy}px`, sx: `${sx}`, sy: `${sy}` };
+      const frames = kf ? bind(k.closed, (n) => d[n]).filter((f) => Object.keys(f).length > 1) : [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }];
+      const a = el.animate(frames, { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
       el.__boinkFlip = a;
     }
   }
@@ -660,7 +678,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // `frags`: one fragment for each namespace the template is cloned in.
           templates[id] = { html, refs, frags: new Map(), anim: html.includes(' data-boink-') };
           // The specs of its marks are parsed once, when the template arrives (8.5).
-          if (templates[id].anim) for (const m of html.matchAll(/ data-boink-(?:t|in|out)="([^"]*)"/g)) spec(m[1]);
+          if (templates[id].anim) for (const m of html.matchAll(/ data-boink-(?:t|in|out|animate)="([^"]*)"/g)) spec(m[1]);
           break;
         }
         case CLONE: {

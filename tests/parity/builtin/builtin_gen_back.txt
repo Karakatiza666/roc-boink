@@ -1,0 +1,34 @@
+size 200 300
+# Step E1 (docs/ANIMATION_ENGINES.md 3.5): a `keyframes` FLIP after a revival, with the values of
+# flip_revive.txt. #gb leaves and comes back first at 100 ms of its outro: it goes back into the
+# flow and slides 20 px up; its opacity goes back up from 0.5 (its intro, `always global`).
+click #toggle4
+advance 200
+expect animating false
+click #gdrop
+advance 100
+expect css #gb opacity "0.5"
+expect css #gb position "absolute"
+click #gback
+expect count #gb 1
+expect css #gb position "static"
+expect noattr #gb style
+expect css #gb opacity "0.5"
+expect css #gb transform "matrix(1, 0, 0, 1, 0, 20)"
+expect css #ga transform "matrix(1, 0, 0, 1, 0, -20)"
+expect css #gc transform "matrix(1, 0, 0, 1, 0, -10)"
+expect css #gd transform "matrix(1, 0, 0, 1, 0, -10)"
+advance 100
+expect css #gb transform "matrix(1, 0, 0, 1, 0, 10)"
+expect css #gb opacity "1"
+expect css #ga transform "matrix(1, 0, 0, 1, 0, -10)"
+advance 100
+expect css #gb transform "none"
+expect animating false
+expect law
+# It can leave again, with a full outro.
+click #gdrop
+advance 200
+expect count #gb 0
+expect animating false
+expect law
