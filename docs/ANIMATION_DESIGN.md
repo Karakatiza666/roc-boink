@@ -745,6 +745,23 @@ The same app and scripts must pass on the desktop: `tests/parity/flip/flip_deskt
 | Values to match | `flip_reorder`: at a reverse of `a b c d` (20 px items from y 80), `#a` `matrix(1, 0, 0, 1, 0, -60)`, `#b` -20, `#c` 20, `#d` 60, at +100 ms half; a reverse again at 100 ms starts at `#a` 30, `#b` 10, `#d` -30, then 15 at +100 ms; at the end `none` and `expect rect #a 0 80 100 20`. `flip_leave`: `#b` leaves (fade 200 ms): `position: absolute`, rect `0 100 100 20`; `#c`, `#d` from 20; `#c2` from 40 (`#b2` went and `#b` left the flow above it); a reverse at 100 ms: `#c` 10, `#d` 50, `#a` -40; `#b` gone at 200 ms. `flip_revive`: `#b` back first at 100 ms of its outro: `position: static`, no `style` attribute, opacity 0.5, transform from 20, `#a` -20, `#c` and `#d` -10. `flip_reduce`: `#list` moves at once, `#list2` (`always`) from -60; after a drop under reduced motion `#a2` from 40. `flip_remove`: `#c` removes itself (`Html.on_click_remove`, the drop-self path): `position: absolute` at `0 120 100 20`, `#d` from 20, gone at 200 ms |
 | Tests | add `parity/flip/flip_reorder`, `flip_leave`, `flip_revive`, `flip_reduce`, `flip_remove` with `tests/parity/flip/flip_desktop.roc` to `scripts/desktop.sh`; the harness has `expect rect` already. The scripts click `#c>.rm` (a child selector) |
 
+### 8.6.6 Desktop half (done 2026-11-25)
+
+The contract of 8.6.5: the adapter's `flip` hook and the op `FLIP(15)`, no ABI change. Details,
+the revert checks and the gates: `docs/gpu/blitz-design.md` 12, "D5: FLIP".
+
+| Item | Result |
+|---|---|
+| Adapter, op reader | `platforms/desktop/engine/engine.zig` `Native.flip`, `ops.zig` `FLIP`; `host/src/engine.rs` `Op::Flip { anchor }` |
+| Record | as 8.6.5, from a style pass before the batch's first op. Blitz's client rect has the transform (Blitz patch 0021), so the rect alone is the place with the running FLIP's translate; no translation is added |
+| Fix, play, REVIVE | as 8.6.5 (`blitzview.rs` `flip_play`). The fix sets `left: 0px` and `top: 0px`, a style pass, then moves the box to its first rect |
+| Stop | a running FLIP gets `transition: none` and an identity translate, which cancels it. Only removing its `transition` does not: a transition whose end value does not change runs on (CSS Transitions 1, 3) |
+| End | on the host clock in ms; the transition is cancelled there (`transition: none`, a style pass), then the element has no inline FLIP value. Stylo alone ends a FLIP that started at 100 ms with 200 ms after 300 ms (the f64 sum 0.30000000000000004 s) |
+| Values | the five `tests/parity/flip/flip_*` scripts pass on the desktop with the web's values (`scripts/desktop.sh ui`) |
+| Deviations | an element with a transform of its own: the transition goes from the translate to its own transform (no `composite: add`); Blitz fires `transitionrun`, `transitionstart` and `transitioncancel` for a desktop FLIP |
+| Patches | none |
+| Window | a probe: the animations ended, then 0 frames by the host (idle) |
+
 ## 9. Questions for the user (as asked; decided in 8.1)
 
 1. **Main syntax.** (a) S3: Svelte directive names, with `transition:css` driving Headless UI v2 phase attributes, plus the built-ins. (b) Svelte built-ins only. (c) Headless UI v1 class lists. Recommended: (a).

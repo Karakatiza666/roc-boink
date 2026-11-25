@@ -207,6 +207,41 @@ impl Spec {
     }
 }
 
+/// The spec of a `data-boink-animate` attribute (docs/ANIMATION_DESIGN.md 8.6.2): any kind
+/// plays as `flip`, and only these fields count. Defaults as `Anim.flip({})`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlipSpec {
+    /// ms.
+    pub duration: f64,
+    /// ms.
+    pub delay: f64,
+    /// A CSS easing.
+    pub easing: String,
+    /// Plays also under reduced motion (`Anim.always`).
+    pub always: bool,
+}
+
+impl FlipSpec {
+    pub fn parse(text: &str) -> FlipSpec {
+        let mut s = FlipSpec { duration: 400.0, delay: 0.0, easing: "cubic-bezier(0.33,1,0.68,1)".into(), always: false };
+        for t in text.split(' ').skip(1).filter(|t| !t.is_empty()) {
+            match t.split_once('=') {
+                Some(("duration", v)) => s.duration = value(v).parse::<f64>().ok().filter(|d| d.is_finite() && *d >= 0.0).unwrap_or(400.0),
+                Some(("delay", v)) => s.delay = value(v).parse::<f64>().ok().filter(|d| d.is_finite()).unwrap_or(0.0),
+                Some(("easing", v)) if !v.is_empty() => s.easing = value(v),
+                None if t == "always" => s.always = true,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    /// The inline `transition` of a play.
+    pub fn transition(&self) -> String {
+        format!("transform {}ms {} {}ms", num_css(self.duration), self.easing, num_css(self.delay))
+    }
+}
+
 /// The specs in a template's HTML: the values of its ` data-boink-t|in|out="..."`
 /// attributes (`runtime.js` does the same scan at TEMPLATE), with the entities the
 /// engine writes in attribute values decoded.
@@ -233,6 +268,18 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flip_spec() {
+        let s = FlipSpec::parse("flip duration=200 delay=0 easing=linear always");
+        assert_eq!((s.duration, s.delay, s.easing.as_str(), s.always), (200.0, 0.0, "linear", true));
+        assert_eq!(s.transition(), "transform 200ms linear 0ms");
+        let d = FlipSpec::parse("flip duration=400 delay=0 easing=cubic-bezier%280.33%2C1%2C0.68%2C1%29");
+        assert_eq!((d.duration, d.easing.as_str(), d.always), (400.0, "cubic-bezier(0.33,1,0.68,1)", false));
+        // Any kind plays as flip; a bad number gets the default.
+        let k = FlipSpec::parse("crossfade duration=x delay=50");
+        assert_eq!((k.duration, k.delay, k.easing.as_str()), (400.0, 50.0, "cubic-bezier(0.33,1,0.68,1)"));
+    }
 
     #[test]
     fn parse_kinds_and_flags() {

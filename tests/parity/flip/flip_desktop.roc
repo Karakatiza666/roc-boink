@@ -12,8 +12,8 @@ import core.Anim
 
 # Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP of keyed `each` items. One app on two hosts,
 # held to the same values by the flip_*.txt scripts of this directory. This is the desktop
-# copy (a draft until the desktop half); flip_web.roc is the same app on the other host (only
-# the platform line differs).
+# copy (scripts/desktop.sh ui); flip_web.roc is the same app on the other host (only the
+# platform line differs).
 #
 # `#list` has the items `#a` to `#d` (20 px high, one under the other), each with
 # `Anim.flip` (200 ms, linear) and a fade outro (200 ms, linear), so the values at fixed times

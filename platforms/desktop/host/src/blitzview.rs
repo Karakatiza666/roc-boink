@@ -73,6 +73,17 @@
 //!   loses its inline animation (`finished_leaves`), so no fill stays; an outro is part of
 //!   its leave's end check.
 //!
+//! - FLIP (docs/ANIMATION_DESIGN.md 8.6, step D5; `animate:`, `Anim.flip`): at a FLIP op the
+//!   border boxes (client px, with a running FLIP's translate) of the `data-boink-animate`
+//!   elements before the anchor are kept, from a style pass made before the batch's first op.
+//!   After the batch, before `phases` (`flip_play`): a kept element that leaves leaves the flow
+//!   at its place (inline `position: absolute`, width, height, `left`, `top`; a REVIVE takes
+//!   them away); each other one that moved gets an inline translate from its old place and a
+//!   `transform` transition to its own transform. A FLIP that ends on the host clock is
+//!   cancelled (`transition: none`, a style pass) and loses its inline values. Under reduced
+//!   motion no element moves unless its spec says `always`. All inline values go through
+//!   `set_style_property`, so no attribute changes and the render law does not see them.
+//!
 //! The render law compares `canon()` of the main `<body>` with the static render; a
 //! secondary window's element gets its document's `<body>` as its content there, so the
 //! law sees the view the engine made, whatever window each part is shown in. Leaving nodes
@@ -80,7 +91,7 @@
 
 use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
-use crate::motion::{SLIDE_VARS, Side, Spec};
+use crate::motion::{FlipSpec, SLIDE_VARS, Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
 use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
@@ -169,6 +180,17 @@ impl Motion {
     }
 }
 
+/// A FLIP that plays (docs/ANIMATION_DESIGN.md 8.6): its element's inline `transition`
+/// goes at its end.
+struct FlipPlay {
+    k: usize,
+    el: NodeId,
+    /// The animation clock when it started (s).
+    start: f64,
+    /// Its delay and duration (ms).
+    end_ms: f64,
+}
+
 /// A built-in to start in this batch's `phases`: (window, element, side, spec number, spec).
 type Fresh = (usize, NodeId, Side, usize, Rc<Spec>);
 
@@ -194,11 +216,18 @@ struct Anim {
     fresh_motion: Vec<Fresh>,
     /// The built-ins that play (or ended and keep their fill: outros, until their leave ends).
     motions: Vec<Motion>,
+    /// The marked elements this batch's FLIP ops recorded (8.6): (window, element, x, y),
+    /// their first place in client px, the first record of each.
+    first: Vec<(usize, NodeId, f64, f64)>,
+    /// The FLIPs that play.
+    flips: Vec<FlipPlay>,
+    /// The leaving elements that left the flow (8.6) -> their `style` attribute before.
+    fixed: HashMap<(usize, NodeId), Option<String>>,
 }
 
 impl Anim {
     fn any(&self) -> bool {
-        !(self.fresh_in.is_empty() && self.fresh_out.is_empty() && self.entering.is_empty() && self.leaves.is_empty() && self.fresh_motion.is_empty() && self.motions.is_empty())
+        !(self.fresh_in.is_empty() && self.fresh_out.is_empty() && self.entering.is_empty() && self.leaves.is_empty() && self.fresh_motion.is_empty() && self.motions.is_empty() && self.first.is_empty() && self.flips.is_empty() && self.fixed.is_empty())
     }
 
     /// The parsed spec of `text` when its kind is a built-in, registered (its rules added)
@@ -248,7 +277,41 @@ impl Anim {
         self.leaves.retain(|l| !gone(l.k, l.nodes[0]));
         self.fresh_motion.retain(|f| !gone(f.0, f.1));
         self.motions.retain(|p| !gone(p.k, p.el));
+        self.first.retain(|f| !gone(f.0, f.1));
+        self.flips.retain(|f| !gone(f.k, f.el));
+        self.fixed.retain(|&(w, n), _| !gone(w, n));
     }
+}
+
+/// The inline properties of a FLIP and of a fix (8.6).
+const FIX: [&str; 5] = ["position", "width", "height", "left", "top"];
+
+/// Stop the FLIP of `el` when one plays (true). Without its inline transition the transition
+/// would run on (CSS Transitions 3: its end value, the element's own transform, does not
+/// change), so the element gets `transition: none` and an inline identity translate, which
+/// cancels it; the caller removes both after the next style pass.
+fn stop_flip(m: &mut DocumentMutator, flips: &mut Vec<FlipPlay>, k: usize, el: NodeId) -> bool {
+    let Some(at) = flips.iter().position(|f| (f.k, f.el) == (k, el)) else { return false };
+    flips.remove(at);
+    m.set_style_property(el, "transition", "none");
+    m.set_style_property(el, "transform", "translate(0px, 0px)");
+    true
+}
+
+/// A REVIVE: a fixed element goes back into the flow (`runtime.js` `unfix`). Its own inline
+/// values of the fix's properties come back from its `style` attribute.
+fn unfix(m: &mut DocumentMutator, el: NodeId, keep: Option<String>) {
+    for p in FIX {
+        m.remove_style_property(el, p);
+    }
+    if let Some(s) = keep.filter(|s| FIX.iter().any(|p| s.contains(p))) {
+        m.set_attribute(el, attr_name("style"), &s);
+    }
+}
+
+/// The value of attribute `name` of element `el`.
+fn attr_of(doc: &BaseDocument, el: NodeId, name: &str) -> Option<String> {
+    doc.get_node(el)?.element_data()?.attrs().iter().find(|a| &*a.name.local == name).map(|a| a.value.clone())
 }
 
 /// Remove a built-in's inline animation (and `slide`'s measured values) from `el`.
@@ -693,6 +756,7 @@ fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
         Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
         Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } => Some(doc(*h)),
         Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } | Op::Revive { first, .. } => Some(doc(*first)),
+        Op::Flip { anchor } => Some(doc(*anchor)),
     }
 }
 
@@ -730,7 +794,7 @@ impl Blitz {
     /// Any open document has a running transition or animation, or a leaving block waits
     /// for the end of its outro.
     pub fn is_animating(&self) -> bool {
-        self.wins.iter().flatten().any(|w| w.is_animating()) || !self.anim.leaves.is_empty()
+        self.wins.iter().flatten().any(|w| w.is_animating()) || !self.anim.leaves.is_empty() || !self.anim.flips.is_empty()
     }
 
     /// The second step of this batch's INTRO and LEAVE ops (`runtime.js` `phases`): a style
@@ -813,16 +877,155 @@ impl Blitz {
         self.anim.entering.extend(ins);
     }
 
+    /// FLIP after the batch's ops, before `phases` (docs/ANIMATION_DESIGN.md 8.6, `runtime.js`
+    /// `flipPlay`). 1: a recorded element that leaves leaves the flow at its first place
+    /// (Svelte's `fix_position`): inline `position: absolute`, its width and height, and
+    /// `left`/`top` from a style pass at 0. 2: each other recorded element loses its running
+    /// FLIP; after that style pass all new places are read; each element that moved gets an
+    /// inline translate to its first place (`transition: none`), a style pass, then the
+    /// transition and no inline transform, a style pass, which starts the transition.
+    /// Under reduced motion no element moves unless its spec says `always`.
+    fn flip_play(&mut self) {
+        let recs = std::mem::take(&mut self.anim.first);
+        let mut docs: Vec<usize> = recs.iter().map(|r| r.0).collect();
+        docs.sort();
+        docs.dedup();
+        let now = crate::anim::now();
+        for k in docs {
+            let Blitz { wins, anim, .. } = self;
+            let Some(v) = wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
+            // (element, first x, first y, its style attribute)
+            let mut fixing: Vec<(NodeId, f64, f64, Option<String>)> = Vec::new();
+            let mut moving: Vec<(NodeId, f64, f64)> = Vec::new();
+            // The elements whose running FLIP stopped: they lose the inline values of the stop.
+            let mut stopped: Vec<NodeId> = Vec::new();
+            {
+                let BlitzView { doc, listeners, .. } = &mut *v;
+                let mut m = doc.mutate();
+                for &(_, el, x, y) in recs.iter().filter(|r| r.0 == k) {
+                    if !m.doc.get_node(el).is_some_and(|n| n.flags.is_in_document()) {
+                        continue;
+                    }
+                    if in_leave(m.doc, listeners, el) {
+                        if anim.fixed.contains_key(&(k, el)) {
+                            continue;
+                        }
+                        if stop_flip(&mut m, &mut anim.flips, k, el) {
+                            stopped.push(el);
+                        }
+                        let pos = m.doc.resolved_style_value(el, "position");
+                        if pos == "absolute" || pos == "fixed" {
+                            continue;
+                        }
+                        let (w, h) = (m.doc.resolved_style_value(el, "width"), m.doc.resolved_style_value(el, "height"));
+                        let keep = attr_of(m.doc, el, "style");
+                        for (p, val) in FIX.iter().zip([String::from("absolute"), w, h, "0px".into(), "0px".into()]) {
+                            m.set_style_property(el, p, &val);
+                        }
+                        fixing.push((el, x, y, keep));
+                    } else {
+                        if stop_flip(&mut m, &mut anim.flips, k, el) {
+                            stopped.push(el);
+                        }
+                        moving.push((el, x, y));
+                    }
+                }
+            }
+            if fixing.is_empty() && moving.is_empty() {
+                continue;
+            }
+            v.dirty = true;
+            v.resolve();
+            let reduced = v.doc.viewport().reduced_motion;
+            let mut plays: Vec<(NodeId, FlipSpec)> = Vec::new();
+            {
+                let mut m = v.doc.mutate();
+                for (el, x, y, keep) in fixing {
+                    if let Some(b) = m.doc.get_client_bounding_rect(el) {
+                        m.set_style_property(el, "left", &format!("{}px", x - b.x));
+                        m.set_style_property(el, "top", &format!("{}px", y - b.y));
+                    }
+                    anim.fixed.insert((k, el), keep);
+                }
+                // All the new places first (one layout), then the moves.
+                let lasts: Vec<Option<(f64, f64)>> = moving.iter().map(|&(el, _, _)| m.doc.get_client_bounding_rect(el).map(|r| (r.x, r.y))).collect();
+                for (&(el, x, y), last) in moving.iter().zip(lasts) {
+                    let Some((lx, ly)) = last else { continue };
+                    let (dx, dy) = (x - lx, y - ly);
+                    let spec = FlipSpec::parse(&attr_of(m.doc, el, "data-boink-animate").unwrap_or_default());
+                    if (dx.abs() < 1e-3 && dy.abs() < 1e-3) || (reduced && !spec.always) {
+                        continue;
+                    }
+                    m.set_style_property(el, "transition", "none");
+                    m.set_style_property(el, "transform", &format!("translate({dx}px, {dy}px)"));
+                    plays.push((el, spec));
+                }
+            }
+            v.resolve();
+            stopped.retain(|el| !plays.iter().any(|p| p.0 == *el));
+            if plays.is_empty() && stopped.is_empty() {
+                continue;
+            }
+            let mut m = v.doc.mutate();
+            for el in stopped {
+                m.remove_style_property(el, "transition");
+                m.remove_style_property(el, "transform");
+            }
+            for (el, spec) in plays {
+                m.set_style_property(el, "transition", &spec.transition());
+                m.remove_style_property(el, "transform");
+                anim.flips.push(FlipPlay { k, el, start: now, end_ms: spec.delay + spec.duration });
+            }
+            drop(m);
+            v.resolve();
+        }
+    }
+
     /// The leaving blocks whose outro ended (no animation that is not finished runs under
     /// their range, an infinite one aside) or that passed `GUARD_S`, in LEAVE order: the
     /// host calls the engine's `left` for each. The intros that ended lose `data-enter` and
     /// `data-transition`. Reads the animation state of the last style pass.
     pub fn finished_leaves(&mut self) -> Vec<u32> {
-        if self.anim.entering.is_empty() && self.anim.leaves.is_empty() && self.anim.motions.is_empty() {
+        if self.anim.entering.is_empty() && self.anim.leaves.is_empty() && self.anim.motions.is_empty() && self.anim.flips.is_empty() {
             return Vec::new();
         }
-        // The built-in intros that ended lose their inline animation (no fill stays).
         let now = crate::anim::now();
+        // The FLIPs that ended (on the host's clock in ms) lose their inline transition (8.6).
+        // Stylo's own end can be a rounding step later (100 ms + 200 ms in f64 seconds is after
+        // 300 ms), and a transition whose end value does not change runs on without its
+        // `transition`; so `transition: none` cancels it first, then a style pass, then the
+        // element has no inline FLIP value.
+        let mut ended: Vec<(usize, NodeId)> = Vec::new();
+        for f in std::mem::take(&mut self.anim.flips) {
+            let Some(v) = self.wins.get_mut(f.k).and_then(|w| w.as_mut()) else { continue };
+            if v.doc.get_node(f.el).is_none() {
+                continue;
+            }
+            if (now - f.start) * 1000.0 + 1e-6 < f.end_ms {
+                self.anim.flips.push(f);
+                continue;
+            }
+            let mut m = v.doc.mutate();
+            m.set_style_property(f.el, "transition", "none");
+            m.remove_style_property(f.el, "transform");
+            drop(m);
+            v.dirty = true;
+            ended.push((f.k, f.el));
+        }
+        if !ended.is_empty() {
+            let mut docs: Vec<usize> = ended.iter().map(|e| e.0).collect();
+            docs.sort();
+            docs.dedup();
+            for k in docs {
+                let Some(v) = self.wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
+                v.resolve();
+                let mut m = v.doc.mutate();
+                for &(_, el) in ended.iter().filter(|e| e.0 == k) {
+                    m.remove_style_property(el, "transition");
+                }
+            }
+        }
+        // The built-in intros that ended lose their inline animation (no fill stays).
         for p in std::mem::take(&mut self.anim.motions) {
             let Some(v) = self.wins.get_mut(p.k).and_then(|w| w.as_mut()) else { continue };
             if v.doc.get_node(p.el).is_none() {
@@ -957,6 +1160,16 @@ impl Blitz {
         if ops.is_empty() {
             return;
         }
+        // FLIP (8.6): the first places come from a layout at the animation clock now, before
+        // any op of the batch (a running FLIP's translate is part of a place).
+        let mut flip_docs: Vec<usize> = ops.iter().filter_map(|op| if let Op::Flip { anchor } = op { self.node_of(*anchor).map(|(k, _)| k) } else { None }).collect();
+        flip_docs.sort();
+        flip_docs.dedup();
+        for k in flip_docs {
+            if let Some(v) = self.win(k) {
+                v.resolve();
+            }
+        }
         let mut i = 0;
         let mut touched: Vec<usize> = Vec::new();
         while i < ops.len() {
@@ -1003,6 +1216,9 @@ impl Blitz {
             }
         }
         self.sync_keyframes();
+        if !self.anim.first.is_empty() {
+            self.flip_play();
+        }
         if !(self.anim.fresh_in.is_empty() && self.anim.fresh_out.is_empty() && self.anim.fresh_motion.is_empty()) {
             self.phases();
         }
@@ -1130,6 +1346,10 @@ impl Blitz {
                 Op::Attr { h, name, value } => {
                     let n = node(handles, *h);
                     m.set_attribute(n, attr_name(name), value);
+                    // A write of the style attribute replaces a fix (8.6): a REVIVE keeps it.
+                    if name == "style" && !anim.fixed.is_empty() {
+                        anim.fixed.remove(&(k, n));
+                    }
                     if let Some(&w) = win_of_el.get(&(k, n)) {
                         changed.push(w);
                     }
@@ -1250,6 +1470,10 @@ impl Blitz {
                         };
                         if !still && m.element_name(n).is_some() {
                             m.clear_attribute(n, attr_name("inert"));
+                            // Back into the flow (8.6).
+                            if let Some(keep) = anim.fixed.remove(&(k, n)) {
+                                unfix(&mut m, n, keep);
+                            }
                         }
                     }
                     // Its elements go to the enter phase; `phases` takes `data-closed` away
@@ -1268,6 +1492,22 @@ impl Blitz {
                         m.set_attribute(el, attr_name("data-transition"), "");
                         anim.fresh_out.retain(|&e| e != (k, el));
                         anim.fresh_in.push((k, el));
+                    }
+                }
+                Op::Flip { anchor } => {
+                    // The places of the marked elements before the anchor, before the ops move
+                    // them; the first record of an element in the batch counts (8.6).
+                    let a = node(handles, *anchor);
+                    let Some(p) = m.doc.get_node(a).and_then(|x| x.parent) else { continue };
+                    let kids = m.doc.get_node(p).unwrap().children.clone();
+                    let at = kids.iter().position(|&c| c == a).unwrap_or(0);
+                    for &n in kids[..at].iter().rev() {
+                        if attr_of(m.doc, n, "data-boink-animate").is_none() || anim.first.iter().any(|f| (f.0, f.1) == (k, n)) {
+                            continue;
+                        }
+                        if let Some(r) = m.doc.get_client_bounding_rect(n) {
+                            anim.first.push((k, n, r.x, r.y));
+                        }
                     }
                 }
             }
@@ -1553,6 +1793,32 @@ mod tests {
         assert_eq!(v.main().attr(p, "data-enter").as_deref(), Some(""), "the css intro again");
         v.main().resolve();
         assert_eq!(v.main().doc.resolved_style_value(p, "animation-name"), "none");
+    }
+
+    /// FLIP (docs/ANIMATION_DESIGN.md 8.6): the first places come from a layout made before
+    /// the batch, also when the batch before had no style pass after it (two batches in one
+    /// turn): the item moved up starts 20 px lower, the other one 20 px higher.
+    #[test]
+    fn flip_reads_places_after_the_batch_before() {
+        let mut v = view();
+        let item = "<p class=\"it\" data-boink-animate=\"flip duration=1000000 delay=0 easing=linear\"></p>";
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<style>.it{display:block;height:20px;margin:0}</style><div><!----></div>".into(), refs: vec![vec![1, 0]] },
+            Op::Template { id: 1, html: item.into(), refs: vec![vec![0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 1, before: 0 },
+            Op::Clone { tmpl: 1, base: 2, before: 0 },
+        ]);
+        v.apply_all(&[Op::Flip { anchor: 0 }, Op::Move { first: 2, last: 2, before: 1 }]);
+        assert_eq!(v.anim.flips.len(), 2, "both items moved");
+        let ty = |v: &mut Blitz, h: u32| -> f64 {
+            let (_, n) = v.node_of(h).unwrap();
+            v.main().resolve();
+            let t = v.main().doc.resolved_style_value(n, "transform");
+            t.trim_end_matches(')').rsplit(", ").next().and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("transform {t:?}"))
+        };
+        assert!((ty(&mut v, 2) - 20.0).abs() < 0.1, "the moved item starts at its old place");
+        assert!((ty(&mut v, 1) + 20.0).abs() < 0.1, "the other item starts at its old place");
     }
 
     /// The built-in specs (docs/ANIMATION_DESIGN.md 8.5) are registered when their template

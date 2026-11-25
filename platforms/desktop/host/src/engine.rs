@@ -77,6 +77,7 @@ pub const UNSUB: u32 = 11;
 pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
+pub const FLIP: u32 = 15;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
@@ -103,6 +104,10 @@ pub enum Op {
     /// A leaving block came back (4.4): its leave ends without `left`, and its elements
     /// reverse to the enter phase. Its range after the refresh, and its clone's base handle.
     Revive { first: u32, last: u32, base: u32 },
+    /// An each with `animate` is about to insert, remove or move items (4.5, 8.6): the host
+    /// records the places of the marked elements before `anchor`, and plays their moves after
+    /// the batch.
+    Flip { anchor: u32 },
 }
 
 fn before_text(b: u32) -> String {
@@ -130,6 +135,7 @@ impl fmt::Display for Op {
             Op::Intro { first, last, base } => write!(f, "INTRO #{first}..#{last} base=#{base}"),
             Op::Leave { block, first, last, base } => write!(f, "LEAVE block={block} #{first}..#{last} base=#{base}"),
             Op::Revive { first, last, base } => write!(f, "REVIVE #{first}..#{last} base=#{base}"),
+            Op::Flip { anchor } => write!(f, "FLIP #{anchor}"),
         }
     }
 }
@@ -166,6 +172,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         INTRO => Op::Intro { first: o.a, last: o.b, base: o.c },
         LEAVE => Op::Leave { block: o.a, first: o.b, last: o.c, base: o.d },
         REVIVE => Op::Revive { first: o.a, last: o.b, base: o.c },
+        FLIP => Op::Flip { anchor: o.a },
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
 }

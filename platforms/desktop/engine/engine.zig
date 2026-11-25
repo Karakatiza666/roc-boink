@@ -290,6 +290,12 @@ const Native = struct {
     pub fn revive(i: u32) void {
         emit(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), E.blk(i).base, 0 }, .{}, .{});
     }
+    /// FLIP (docs/ANIMATION_DESIGN.md 4.5, 8.6): an each with `animate` is about to insert,
+    /// remove or move items. The host records the places of the marked items before
+    /// `anchor`, and after the batch plays each moved item from its old place.
+    pub fn flip(anchor: u32) void {
+        emit(ops.FLIP, .{ anchor, 0, 0, 0 }, .{}, .{});
+    }
     /// A block of a leaving subtree freezes: the host cancels its tasks now, as `onFree`
     /// does (the block is still live here). Its `onFree` at `left` then has nothing to do.
     pub fn onLeave(i: u32) void {

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### FLIP of keyed list items on the desktop (docs/ANIMATION_DESIGN.md A8 = docs/BOINK_SCHEMA.md D5, desktop half)
+
+- Desktop adapter (`platforms/desktop/engine`): the engine hook `flip(anchor)` sends the op `FLIP(15) anchor`, so the desktop gets FLIP from the shared engine.
+- Desktop host (`platforms/desktop/host/src/blitzview.rs`, `motion.rs`, `engine.rs`): at a FLIP op the host keeps the places of the `data-boink-animate` items before the anchor (from a style pass before the batch, with a running FLIP's translate). After the batch, before the transitions of A4: a leaving item leaves the flow at its place (inline `position: absolute`, its width, height, `left`, `top`; a revival takes them away); each item that moved slides from its old place with an inline translate and a `transform` transition. A FLIP that is stopped by a new one, or that ends on the host clock, is cancelled with `transition: none`. Under reduced motion the items move at once, unless `always`. No attribute changes, so the render law does not see it.
+- Tests: `tests/parity/flip/` runs on the desktop with the web's values (`scripts/desktop.sh ui parity/flip/flip_reorder`, `_leave`, `_revive`, `_reduce`, `_remove`); unit tests `flip_spec` and `flip_reads_places_after_the_batch_before`. See docs/gpu/blitz-design.md 12, "D5: FLIP".
+- Deviations: an item with a transform of its own slides to it from the translate (the web adds the translate to it); the desktop FLIP fires `transitionrun`, `transitionstart` and `transitioncancel` at the item. No Blitz or Stylo patch.
+
 ### FLIP of keyed list items: `animate:flip` (docs/ANIMATION_DESIGN.md A8 = docs/BOINK_SCHEMA.md D5, shared part)
 
 - Core (`packages/core/Anim.roc`): `Anim.flip({ duration, delay, easing })` (defaults 400 ms, 0, cubic out) and `Anim.animate(anim)`, the static attribute `data-boink-animate`. Put it on the root element of a keyed `each` item: `el("li", [Html.animate(Anim.flip({})), ...], ...)`. `Html.animate` is an alias. `.always()` makes it play under reduced motion.

@@ -25,6 +25,9 @@
 //!            outro; the host calls `boink_engine_left(block)` when the outro ended)
 //!   REVIVE   a=first, b=last, c=base handle (4.4, 8.4: a leaving block came back; the
 //!            host cancels its leave and reverses it to the enter phase)
+//!   FLIP     a=anchor (4.5, 8.6: an each with `animate` is about to insert, remove or move
+//!            items; the host records the places of the marked items before the anchor and
+//!            plays their moves after the batch)
 const std = @import("std");
 
 pub const TEMPLATE: u32 = 1;
@@ -41,6 +44,7 @@ pub const UNSUB: u32 = 11;
 pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
 pub const REVIVE: u32 = 14;
+pub const FLIP: u32 = 15;
 
 /// One op. 36 bytes, align 4; `host/src/engine.rs` has the same layout.
 pub const Op = extern struct {

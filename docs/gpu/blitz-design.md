@@ -4032,6 +4032,95 @@ give the same output with it.
   sends built-in specs as static attributes in these apps); a `css` intro after a built-in
   outro on one element; two windows (a new window gets the rules at creation, no script).
 
+### D5: FLIP (2026-11-25)
+
+Step D5 (= A8) of `docs/ANIMATION_DESIGN.md`, the desktop half (the contract is 8.6.5; the
+shared part is 8.6, 9a10246). One new op, no ABI change.
+
+| Part | Where | What |
+|---|---|---|
+| Adapter | `engine/engine.zig` `Native.flip`, `engine/ops.zig` | `FLIP(15) a=anchor`, the other words 0. The hook turns FLIP on in the shared engine. Not a DOM op (`domOps`) |
+| Op reader | `host/src/engine.rs` | `Op::Flip { anchor }`, text form `FLIP #anchor`; the text DOM (`opdom.rs`) ignores it |
+| Record | `blitzview.rs` `apply_all`, `apply_run` | a batch with a FLIP op first resolves the anchor's document at the animation clock, before any op of the batch. At the op: each element before the anchor (back to the first child) with `data-boink-animate`, not yet kept in this batch, keeps its client rect (`get_client_bounding_rect`) |
+| Fix | `flip_play` | a kept element under a leave mark, not fixed yet: its running FLIP stops; unless its `position` is `absolute` or `fixed`, it gets inline `position: absolute`, its resolved `width` and `height`, `left: 0px` and `top: 0px`; after a style pass, `left` and `top` move its border box to its kept rect. Its `style` attribute is kept |
+| Play | `flip_play` | each other kept element in the document: its running FLIP stops; a style pass; all new rects; each one with `dx`, `dy` not both 0 (and not reduced motion without `always`) gets inline `transition: none` and `transform: translate(dxpx, dypx)`, a style pass, then `transition: transform <duration>ms <easing> <delay>ms` and no inline `transform`, a style pass, which starts the transition |
+| Stop | `stop_flip` | inline `transition: none` and `transform: translate(0px, 0px)` (this cancels the transition), removed after the next style pass when the element does not play again |
+| End | `finished_leaves` | a FLIP whose end passed on the host clock (ms): inline `transition: none`, no inline `transform`, a style pass (the transition is cancelled at its end value), then no inline `transition` |
+| REVIVE | `apply_run` | a fixed top node of the revived range that no other leave marks loses the five inline values of the fix; when its `style` attribute set one of them, the attribute is applied again. A write of the `style` attribute (ATTR) forgets the fix |
+| Frames | `Blitz::is_animating` | true while a FLIP is in the list, so the loop draws until `finished_leaves` ends it |
+| Spec | `host/src/motion.rs` `FlipSpec` | any kind plays as `flip`; `duration` (400), `delay` (0), `easing` (cubic out), `always`; every value decoded |
+
+Findings (no Blitz or Stylo patch):
+
+- **The client rect has the transform.** Blitz's `get_client_bounding_rect` maps the border
+  box through the element's transform and those of its containing blocks (our patch 0021),
+  from the transform of the last style pass. So the record needs no added translation (8.6.5
+  said Blitz's rect does not include it): the pass before the batch gives the place with the
+  running FLIP's translate (`flip_reorder`: the reverse at 100 ms starts `#a` at 30).
+- **No transition stops when its `transition` goes.** Without the inline `transition`, the
+  element has `transition: all 0s`, and a running transition whose end value (the element's
+  own transform) does not change runs on (CSS Transitions 1, 3: it is cancelled only when no
+  `transition-property` matches or the end value changes). Stylo does what the spec says. The
+  host stops a FLIP with `transition: none` (no matching property) and an identity translate.
+  Revert check: `flip_reorder` and `flip_leave` fail (the second reverse starts at 60, not 30).
+- **A transition ends a rounding step after its end time.** A FLIP that started at 100 ms
+  with 200 ms ends in Stylo at 0.1 + 0.2 = 0.30000000000000004 s, after the clock's 0.3 s, so
+  at 300 ms it was still running at `matrix(1, 0, 0, 1, 0, 0)` and `expect animating` was true.
+  The host ends a FLIP on its own clock in ms (as `Motion::ended`) and cancels the transition
+  there. No Stylo patch: patch 0009 reads the times as the style gave them; the f64 sum of two
+  exact times is a property of the clock, not a spec bug, and the host can end its own FLIPs.
+
+Deviations from the web (8.6.5 allows the first):
+
+- An element with a transform of its own: the transition runs from the translate to its own
+  transform (the web adds the translate to it, `composite: add`), so its own transform is not
+  there at the start.
+- The FLIP is a CSS transition, so Blitz fires `transitionrun`, `transitionstart` and, at the
+  host's end, `transitioncancel` at the element (the web's Web Animation fires none of them).
+- The places come from a style pass before the batch's first op. When an op of the same batch
+  before the FLIP op changes the layout (not seen in the engine's op order for one each), the
+  web reads the place after that op.
+
+| Revert check (`.tmp/d5d/mutants.py`, in the work tree; each run: host build, the five scripts, `cargo test -- flip`, time limits 900, 600 and 600 s) | What fails |
+|---|---|
+| Adapter: no `flip` hook (the engine sends no FLIP) | all five scripts: `#a` transform none, not `matrix(1, 0, 0, 1, 0, -60)` |
+| No record at the FLIP op | all five scripts, the same |
+| The walk goes after the anchor, not before it | all five scripts, the same |
+| No style pass before the batch | unit test `flip_reads_places_after_the_batch_before` (the scripts pass: the harness resolved before each step) |
+| No fix of a leaving element | `flip_leave`, `flip_revive`, `flip_remove`: `#b` rect `0 80 100 20`, not `0 100 100 20` |
+| Fix without `left`/`top` | the same |
+| No unfix at REVIVE | `flip_revive`: `#b` position absolute, not static; transform none, not 20 |
+| A running FLIP not stopped | `flip_reorder`, `flip_leave`, `flip_revive`: `#a` 60, not 30, after the second reverse |
+| A FLIP stopped by removing its inline values (no cancel) | the same |
+| The rects in the wrong order (`last - first`) | all: `#a` 60, not -60 |
+| No inverse (a translate from 0) | all: `#a` `matrix(1, 0, 0, 1, 0, 0)`; the unit test |
+| Reduced motion ignored | `flip_reduce`: `#a` -60, not none |
+| `always` not read | `flip_reduce`: `#a2` none, not -60; unit test `flip_spec` |
+| Delay and duration swapped in the transition | all five: `#a` -60 at 100 ms, not -30; unit test `flip_spec` |
+| No cancel at the end (only the inline values removed) | `flip_reorder`, `flip_leave`, `flip_revive`: `matrix(1, 0, 0, 1, 0, 0)` at the end, not none; `animating: true` |
+| A FLIP never ends | all five: `matrix(1, 0, 0, 1, 0, 0)` at the end, not none |
+
+16 revert checks, all killed. Not killed by a script (no case in the shared app): the ATTR
+write that forgets a fix (a leaving block gets no writes), `is_animating` with the FLIP list
+(the Stylo transition keeps the window drawing until the host's end in these cases).
+
+- **Window.** A probe (`flip_desktop.roc` with a task: a reverse at 300 ms, `b` dropped at
+  700 ms and back at 800 ms; not committed; `--boink-exit-after 3000`): 92 frames, the
+  animations ended 1015 ms after the first frame, 0 frames after their end (0 by the host),
+  idle after.
+- **Tests:** `parity/flip/flip_reorder`, `flip_leave`, `flip_revive`, `flip_reduce`,
+  `flip_remove` (42, 35, 34, 22, 16 steps; 33, 28, 25, 13, 11 checks, the web's values) in
+  `scripts/desktop.sh ui` with `tests/parity/flip/flip_desktop.roc`; unit tests `flip_spec`
+  (`motion.rs`) and `flip_reads_places_after_the_batch_before` (`blitzview.rs`).
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree at
+  9a10246 with this change): desktop-test 682 s (`ui` 82 of 82 with the five
+  `parity/flip/flip_*`; the host's unit tests 63 passed), desktop-window 55 s (anim window: 1
+  frame after the end; guard window: woke at 10,301 ms), desktop-windows 6 s,
+  desktop-dev-window 47 s, desktop-a11y 17 s, parity-web 24 s, `zig build boink-test` (87
+  PASS): all pass.
+- **Not tested:** a FLIP in a secondary window (the code is per document); an element with
+  a transform of its own; a `delay` (the scripts use 0).
+
 ## 13. Risks
 
 | Risk | Mitigation |
