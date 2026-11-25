@@ -97,6 +97,32 @@ pub const MODE_SHAPE: u8 = 4;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
+/// Animation bits of a template (docs/ANIMATION_DESIGN.md 4.1; the HTML output), from the static
+/// attributes of its own elements (not of its parts and items): `data-boink-t` (intro and
+/// outro), `data-boink-in`, `data-boink-out`, `data-boink-animate`, and attribute holes
+/// with these names. A static spec whose last token is `global` sets the global bit of its
+/// side too: it plays also when a block around its block mounts or goes.
+pub const ANIM_IN: u8 = 1;
+pub const ANIM_OUT: u8 = 2;
+pub const ANIM_GLOBAL_IN: u8 = 4;
+pub const ANIM_GLOBAL_OUT: u8 = 8;
+pub const ANIM_FLIP: u8 = 16;
+
+/// The animation bits of attribute `name` with static value `value` (null: a hole). A spec
+/// is global when its last token is `global` (`Anim` puts it last). Plain loops and no
+/// `std.mem.eql`: a small web host.
+pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
+    const sides = [_][]const u8{ "data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate" };
+    const all = [_]u8{ ANIM_IN | ANIM_OUT, ANIM_IN, ANIM_OUT, ANIM_FLIP };
+    for (sides, all) |side, bits| {
+        if (name.len != side.len or !sameUpTo(name, side)) continue;
+        const v = value orelse return bits;
+        const g = v.len >= 6 and sameUpTo(v[v.len - 6 ..], "global") and (v.len == 6 or v[v.len - 7] == ' ');
+        return if (g) bits | (bits & (ANIM_IN | ANIM_OUT)) << 2 else bits;
+    }
+    return 0;
+}
+
 /// Read and write sets (docs/TEMPLATES_DESIGN.md 5.11, docs/BOINK_WRITES.md 3.1). The
 /// `b` of a hole, each, switch or handler op is a list of tokens split by a space, one
 /// for each set (an `each`: its keys, then its watched hole). A token that starts with a
@@ -361,6 +387,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: []F,
             slots: []Slot,
             subs: []Sub,
+            /// ANIM_* bits of its own elements (4.1 of docs/ANIMATION_DESIGN.md).
+            anim: u8 = 0,
 
             /// For a native host that frees everything at exit (the desktop engine).
             pub fn deinit(t: *const @This(), gpa: Allocator) void {
@@ -379,6 +407,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: []F,
             slots: []Slot,
             subs: []Sub,
+            /// Always 0: no tree host has leaving blocks (the bits are of the HTML output).
+            anim: u8 = 0,
 
             pub fn nrefs(t: *const @This()) u32 {
                 return @intCast(t.protos.len);
@@ -411,6 +441,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             path: std.ArrayList(u32) = .empty,
             /// Inside a raw text element (`style`, `script`): text is written as it is.
             raw: bool = false,
+            anim: u8 = 0,
         } else struct {
             protos: std.ArrayList(Proto) = .empty,
             attrs: std.ArrayList(Attr) = .empty,
@@ -419,6 +450,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: std.ArrayList(F) = .empty,
             slots: std.ArrayList(Slot) = .empty,
             subs: std.ArrayList(Sub) = .empty,
+            anim: u8 = 0,
         };
 
         // HTML: DOM nodes so far in a child list, and whether the last one is static
@@ -756,6 +788,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 .acts = try b.acts.toOwnedSlice(gpa),
                 .slots = try b.slots.toOwnedSlice(gpa),
                 .subs = try b.subs.toOwnedSlice(gpa),
+                .anim = b.anim,
             });
         }
 
@@ -790,6 +823,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 .acts = try b.acts.toOwnedSlice(gpa),
                 .slots = try b.slots.toOwnedSlice(gpa),
                 .subs = try b.subs.toOwnedSlice(gpa),
+                .anim = b.anim,
             });
         }
 
@@ -1040,22 +1074,34 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const start = p.*;
             while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
             const attrs = .{ .start = start, .end = p.* };
-            // HTML: an element without holes or handlers needs no ref.
+            // HTML: an element without holes, handlers or animation marks needs no ref.
             var dynamic = !html;
             const r = if (html) r: {
                 try b.html.append(gpa, '<');
                 try b.html.appendSlice(gpa, tag);
+                // The animation marks (4.1; only the HTML output, the hosts with leaving
+                // blocks). A marked element has a ref: the hosts find a block's marked
+                // elements by its node handles.
+                var bits: u8 = 0;
                 for (attrs.start..attrs.end) |k| {
                     const a = &c.ops[k];
+                    const name = c.str(k, "a");
                     if (a.code == STATIC) {
+                        const value = c.str(k, "b");
+                        bits |= animBits(name, value);
                         try b.html.append(gpa, ' ');
-                        try b.html.appendSlice(gpa, c.str(k, "a"));
+                        try b.html.appendSlice(gpa, name);
                         try b.html.appendSlice(gpa, "=\"");
-                        try escape(gpa, &b.html, c.str(k, "b"), true);
+                        try escape(gpa, &b.html, value, true);
                         try b.html.append(gpa, '"');
-                    } else dynamic = true;
+                    } else {
+                        if (a.code == ATTR) bits |= animBits(name, null);
+                        dynamic = true;
+                    }
                 }
                 try b.html.append(gpa, '>');
+                b.anim |= bits;
+                if (bits != 0) dynamic = true;
                 break :r if (dynamic) try c.here(b, w) else 0;
             } else try c.proto(b, .{ .kind = .element, .parent = w.parent, .name = &c.ops[i].a, .arg = c.empty, .attr_off = @intCast(b.attrs.items.len) });
             if (dynamic) {

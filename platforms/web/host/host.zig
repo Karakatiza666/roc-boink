@@ -242,8 +242,19 @@ const Web = struct {
     }
     pub inline fn remove(i: u32) void {
         ops.op(ops.REMOVE);
-        ops.push(E.firstNode(i));
-        ops.push(E.lastNode(i));
+        pushRange(i);
+    }
+
+    /// Animation (docs/ANIMATION_DESIGN.md 4.2, 4.3): JS runs the phases of the marked
+    /// elements of the range and calls `boink_left` when an outro ended.
+    pub inline fn intro(i: u32) void {
+        ops.op(ops.INTRO);
+        pushRange(i);
+    }
+    pub inline fn leave(i: u32) void {
+        ops.op(ops.LEAVE);
+        ops.push(handleOf(i));
+        pushRange(i);
     }
 
     pub inline fn onFree(_: u32) void {}
@@ -282,6 +293,12 @@ const Web = struct {
         if (DEBUG and E.CHECK) dbgCapture();
     }
 };
+
+/// The node range of block `i`: its first and last node.
+noinline fn pushRange(i: u32) void {
+    ops.push(E.firstNode(i));
+    ops.push(E.lastNode(i));
+}
 
 pub const E = lib.engine.Engine(Web);
 const blk = E.blk;
@@ -385,6 +402,16 @@ export fn dispatch(bh: u32, hi: u32, ptr: usize, len: usize) u32 {
 /// Run subscription `si` of block handle `bh`, as `dispatch` runs a handler.
 export fn fire(bh: u32, si: u32, ptr: usize, len: usize) u32 {
     return runAct(bh, si, ptr, len, true);
+}
+
+/// The outro of leaving block handle `bh` ended (JS, after a LEAVE op; docs/ANIMATION_DESIGN.md
+/// 4.2): its nodes go and the engine frees it. Returns 1 when there are ops to apply (0: the
+/// block is gone already, with a block around it).
+export fn boink_left(bh: u32) u32 {
+    if (!E.left(bh)) return 0;
+    E.STAT_CALLS = 0;
+    STAT_OPS = ops.count();
+    return 1;
 }
 
 fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {

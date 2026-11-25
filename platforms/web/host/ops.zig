@@ -6,6 +6,8 @@
 //!   ON h, event, block handle, handler index
 //!   MOVE first, last, before | REMOVE first, last
 //!   SUB block handle, sub index, kind, arg | UNSUB block handle, sub index
+//!   INTRO first, last | LEAVE block handle, first, last (docs/ANIMATION_DESIGN.md 4.6:
+//!   the block's intro, or its outro: JS calls `boink_left(handle)` when it ended)
 
 const lib = @import("hostlib");
 const mem = lib.mem;
@@ -22,6 +24,8 @@ pub const MOVE: u32 = 8;
 pub const REMOVE: u32 = 9;
 pub const SUB: u32 = 10;
 pub const UNSUB: u32 = 11;
+pub const INTRO: u32 = 12;
+pub const LEAVE: u32 = 13;
 
 pub var CMDS = wordbuf.WordBuf{};
 var COUNT: u32 = 0;
@@ -36,7 +40,7 @@ pub fn reset() void {
     GEN +%= 1;
 }
 
-/// DOM ops since the last reset. TEMPLATE, SUB and UNSUB are not DOM ops.
+/// DOM ops since the last reset. TEMPLATE, SUB, UNSUB, INTRO and LEAVE are not DOM ops.
 pub fn count() u32 {
     return COUNT;
 }

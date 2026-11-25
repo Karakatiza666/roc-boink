@@ -16,6 +16,12 @@
 // id twice: the engine never gives an id again (a handle has a generation), so only this
 // step reaches the `mounted` check of runtime.js for an entry replaced under the same id.
 //
+// The dialog scripts (docs/ANIMATION_DESIGN.md 8, step A4; tests/parity/dialog/dialog_*.txt)
+// run against tests/parity/dialog/dialog_web.roc: a `show` part with `Html.transition(Anim.css)`;
+// `expect count SEL N` is the number of elements that match (the leaving nodes stay until
+// their outro ended), `expect attr SEL NAME "V"` and `expect noattr SEL NAME` read an
+// attribute (the phase attributes of the host).
+//
 // The test serves its three files itself (Playwright routing, no port): its own page
 // (no page style, as the desktop window has none, so scroll offsets match), runtime.js
 // and the wasm.
@@ -161,6 +167,9 @@ async function runScript(browser, path) {
     if ((m = /^expect animations (\S+) (\d+)( subtree)?$/.exec(step))) return { want: m[2], got: String(await page.evaluate(([s, sub]) => window.__a3w.count(s, sub), [m[1], !!m[3]])) };
     if ((m = /^expect scroll viewport (\d+) (\d+)$/.exec(step))) return { want: `${m[1]} ${m[2]}`, got: await page.evaluate(() => `${Math.round(scrollX)} ${Math.round(scrollY)}`) };
     if ((m = /^expect subs (\d+)$/.exec(step))) return { want: m[1], got: String(await page.evaluate(() => app.subs())) };
+    if ((m = /^expect count (\S+) (\d+)$/.exec(step))) return { want: m[2], got: String(await page.evaluate((s) => document.querySelectorAll(s).length, m[1])) };
+    if ((m = /^expect attr (\S+) (\S+) "(.*)"$/.exec(step))) return { want: m[3], got: String(await page.evaluate(([s, a]) => document.querySelector(s)?.getAttribute(a), [m[1], m[2]])) };
+    if ((m = /^expect noattr (\S+) (\S+)$/.exec(step))) return { want: 'none', got: await page.evaluate(([s, a]) => { const el = document.querySelector(s); return !el ? 'NO ELEMENT' : el.hasAttribute(a) ? `"${el.getAttribute(a)}"` : 'none'; }, [m[1], m[2]]) };
     if (step === 'expect law') return { want: 'ok', got: await page.evaluate(() => (app.promises.length ? 'promises: ' + app.promises.join(' | ') : app.law.fails === 0 ? 'ok' : JSON.stringify(app.law.first))) };
     return null;
   };

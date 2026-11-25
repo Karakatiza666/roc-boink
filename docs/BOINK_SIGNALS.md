@@ -155,6 +155,7 @@ A zoom is a lens plus how many env entries it uses (`step`: 0 for `focus`, 1 for
 | Subscriptions | `every`, `on_window`, `keyboard`, `on_key_down`, `on_port`, `on_port_with`, `on_url_change`, `on_scheme`, `on_reduced_motion` (5.2) | |
 | `on_file`, `on_file_with` | File input change: `FileInfo` (`id`, `name`, `size`, `mime`). JS keeps the `File` | |
 | `on_click_await(task!)` | Experimental direct-style task (5.3) | |
+| `transition`, `intro`, `outro` | `Anim -> Attr(s)`: the static attribute `data-boink-t`, `data-boink-in`, `data-boink-out` with the spec (`Anim.css`). The block of the element plays an intro when a refresh mounts it and leaves (its nodes stay, frozen, until the outro ended) when it goes (docs/ANIMATION_DESIGN.md 4.2, 8.3) | Svelte `transition:` |
 
 Locations in `packages/html/Html.roc`: `el` `:61`, `text_of` `:73`, `on_list` `:146`, `on_at` `:156`, `on_input_at` `:160`, `on_click_at` `:164`, `on_shape` `:171`, `on_click_shape` `:175`, `on_select` `:180`, `on_click_select` `:183`, `focus` `:187`, `focus_keyed` `:191`, `each` `:195`, `each_sel` `:214`, `show` `:247`, `switch` `:252`, `focus_try` `:256`, `every` `:275`, `on_file` `:307`, `render` `:316`.
 
@@ -516,7 +517,8 @@ start                -> roc_view -> ops -> compile.zig -> templates -> mount roo
 dispatch(block, handler, data), fire(block, sub, data), reply_*(id, payload)
   -> call the boxed act or reply ({ model, env, ev, block }) = model'   in place, model stays unique
   -> refresh from the root (4.6)                                       hole calls, cell compares
-  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB
+  -> ops                                                               TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB, INTRO, LEAVE
+boink_left(block)    -> the outro of a leaving block ended: REMOVE, free (docs/ANIMATION_DESIGN.md 4.2)
 runtime.js applies ops by node handle; check mode: render law, promises, nesting; then the effect queue
 ```
 

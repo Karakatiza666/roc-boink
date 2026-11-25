@@ -1,0 +1,516 @@
+//! Tests of leaving blocks and intros in the shared engine (docs/ANIMATION_DESIGN.md 4.2,
+//! 4.3, step A4): a removed block with an outro leaves (removed from the live tree at once,
+//! frozen, its nodes kept until the host calls `left`), nested leaves, a leaving block whose
+//! parent is removed, the debug check, `devSwap` and `devDeinit` with a leaving block, all
+//! under the leak-checking allocator. A fake host: a function is a number, a string is a
+//! slice of the test allocator; the ops it gets are a log.
+
+const std = @import("std");
+const compile = @import("compile.zig");
+const Engine = @import("engine.zig").Engine;
+
+const tt = std.testing;
+const A = tt.allocator;
+const NONE = compile.NONE;
+
+fn unused() noreturn {
+    @panic("anim test: a path the test does not use");
+}
+
+const TS = struct {
+    s: []const u8 = "",
+    own: bool = false,
+    pub fn len(t: TS) usize {
+        return t.s.len;
+    }
+};
+
+fn List(comptime T: type) type {
+    return struct {
+        elements_ptr: ?[*]T = null,
+        length: usize = 0,
+        capacity_or_alloc_ptr: usize = 0,
+        const L = @This();
+        pub fn items(l: L) []T {
+            return if (l.elements_ptr) |p| p[0..l.length] else &.{};
+        }
+        pub fn len(l: L) usize {
+            return l.length;
+        }
+        /// The env of an item: a view of the engine's slice, owned by the engine.
+        pub fn fromSlice(s: []const T, _: anytype) L {
+            return .{ .elements_ptr = @constCast(s.ptr), .length = s.len, .capacity_or_alloc_ptr = s.len };
+        }
+        pub fn incref(_: L, _: usize) void {}
+        pub fn decref(_: L, _: anytype) void {}
+    };
+}
+
+const TOp = struct { code: u8, n: u32 = 0, a: TS = .{}, b: TS = .{}, text: u32 = 0, keys: u32 = 0, act: u32 = 0, branch: u32 = 0 };
+const TTemplate = struct { ops: List(TOp), gates: List(u32) = .{} };
+
+/// Function numbers: the flag of the outer show, the keys of the each, an item's text,
+/// the part's text, the flag of the inner show (global view).
+const F_SHOW = 1;
+const F_KEYS = 2;
+const F_ITEM = 3;
+const F_TEXT = 4;
+const F_INNER = 5;
+
+/// One op the host got: its kind and its words.
+const Kind = enum { clone, remove, leave, intro, unsub };
+const Got = struct { kind: Kind, a: u32 = 0, b: u32 = 0, c: u32 = 0 };
+
+/// A fake host with animation (`intro`, `leave`); `id` gives each test its own engine.
+fn Fake(comptime id: u32) type {
+    return struct {
+        pub var SHOW: bool = true;
+        pub var INNER: bool = true;
+        pub var KEYS: [4]TS = .{ .{ .s = "a" }, .{ .s = "b" }, .{ .s = "c" }, .{ .s = "d" } };
+        pub var NKEYS: usize = 2;
+        pub var LOG: [64]Got = undefined;
+        pub var NLOG: usize = 0;
+        /// Hole calls by function.
+        pub var CALLS: [8]u32 = @splat(0);
+
+        fn log(g: Got) void {
+            LOG[NLOG] = g;
+            NLOG += 1;
+        }
+
+        pub const H = struct {
+            pub const RocStr = TS;
+            pub const Callable = u32;
+            pub const EnvList = List(u64);
+            pub const KeyList = List(TS);
+            pub const BoolList = List(bool);
+            pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+            pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
+            pub const RocTemplate = TTemplate;
+            pub const Op = TOp;
+            pub const Model = usize;
+            pub const no_model: usize = 0;
+            pub const no_ev = TS{};
+            pub const roc_host: u8 = id;
+            pub const gpa = A;
+
+            pub const output = compile.Output.html;
+            pub const gates = false;
+            pub const sets = false;
+            pub const debug = true;
+            pub const dev = true;
+            pub const check_default = true;
+            pub const style_groups = true;
+            pub const mount_writes_false = false;
+            pub const hint_quiet = "";
+            pub const hint_shape = "";
+            pub const hint_gate = "";
+
+            pub fn box(m: usize) usize {
+                return m;
+            }
+            pub fn increfModel(_: usize) void {}
+            pub fn slice(s: *const TS) []const u8 {
+                return s.s;
+            }
+            pub fn strOf(s: *const TS) []const u8 {
+                return s.s;
+            }
+            pub fn rocStr(key: []const u8) TS {
+                return .{ .s = A.dupe(u8, key) catch oom(), .own = true };
+            }
+            pub fn dropStr(s: TS) void {
+                if (s.own) A.free(s.s);
+            }
+            pub fn dropKeys(_: KeyList) void {}
+            pub fn callErased(f: u32, out: anytype, _: anytype) void {
+                if (f < CALLS.len) CALLS[f] += 1;
+                if (@TypeOf(out) == *KeyList) {
+                    if (f != F_KEYS) unused();
+                    out.* = .{ .elements_ptr = &KEYS, .length = NKEYS, .capacity_or_alloc_ptr = NKEYS };
+                } else if (@TypeOf(out) == *TS) {
+                    out.* = rocStr(switch (f) {
+                        F_SHOW => if (SHOW) "1" else "",
+                        F_INNER => if (INNER) "1" else "",
+                        F_ITEM => "x",
+                        F_TEXT => "t",
+                        else => unused(),
+                    });
+                } else unused();
+            }
+            pub fn oom() noreturn {
+                @panic("anim test: out of memory");
+            }
+            pub fn fail(comptime msg: []const u8) noreturn {
+                @panic(msg);
+            }
+
+            pub fn lowered(_: TTemplate) void {}
+            pub fn dropLowered(t: TTemplate) void {
+                A.free(t.ops.items());
+            }
+            pub fn sendTemplate(_: u32, _: anytype) void {}
+            pub fn clone(ti: u32, base: u32, _: u32) void {
+                log(.{ .kind = .clone, .a = ti, .b = base });
+            }
+            pub fn writeHole(_: u32, _: anytype, _: []const u8, _: bool) void {}
+            pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
+            pub fn on(_: u32, _: anytype, _: u32) void {}
+            pub fn sub(_: u32, _: anytype, _: u32) void {}
+            pub fn unsub(i: u32, k: u32) void {
+                log(.{ .kind = .unsub, .a = i, .b = k });
+            }
+            pub fn move(_: u32, _: u32) void {}
+            pub fn remove(i: u32) void {
+                log(.{ .kind = .remove, .a = E.firstNode(i), .b = E.lastNode(i), .c = i });
+            }
+            pub fn intro(i: u32) void {
+                log(.{ .kind = .intro, .a = E.firstNode(i), .b = E.lastNode(i), .c = i });
+            }
+            pub fn leave(i: u32) void {
+                log(.{ .kind = .leave, .a = E.handleOf(i), .b = E.firstNode(i), .c = i });
+            }
+            pub fn onFree(_: u32) void {}
+            pub fn onWriteFrom(_: u32) void {}
+            pub fn gateReady() bool {
+                return false;
+            }
+            pub fn increfBefore() void {}
+            pub fn beforeModel() usize {
+                return 0;
+            }
+            pub fn actStart(_: u32, _: anytype) u32 {
+                return 0;
+            }
+            pub fn actEnd(_: u32) void {}
+            pub fn refreshed() void {}
+            pub fn checked() void {}
+        };
+        pub const E = Engine(H);
+
+        /// Mount `ops` (copied to the test heap, as the root op list of a build).
+        pub fn start(ops: []const TOp) !TTemplate {
+            const own = try A.dupe(TOp, ops);
+            const view: TTemplate = .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
+            const root = E.addTemplates(view);
+            try tt.expectEqual(@as(u32, 0), E.mountBlock(root, NONE, .root, "", 0, NONE));
+            return view;
+        }
+
+        /// A refresh after a root write, then a quiet one (nothing changed), which runs
+        /// the debug check over the whole tree: no broken promise. A leaving block still
+        /// in its slot's kids would be told (the flag of a show, the item count of an each).
+        pub fn refresh() !void {
+            NLOG = 0;
+            E.writeFrom(0);
+            E.refreshAll(.full);
+            const n = NLOG;
+            E.writeFrom(0);
+            E.refreshAll(.quiet);
+            try tt.expectEqual(n, NLOG);
+            try tt.expectEqualStrings("", E.REPORT.items);
+        }
+
+        pub fn count(k: Kind) usize {
+            var n: usize = 0;
+            for (LOG[0..NLOG]) |g| n += @intFromBool(g.kind == k);
+            return n;
+        }
+
+        /// The first op of kind `k` in the log.
+        pub fn first(k: Kind) ?Got {
+            for (LOG[0..NLOG]) |g| if (g.kind == k) return g;
+            return null;
+        }
+
+        /// The kids and the leaving blocks of slot `si` of block `i`.
+        pub fn kids(i: u32, si: usize) []const u32 {
+            return E.blk(i).slots[si].kids.items;
+        }
+        pub fn gone(i: u32, si: usize) []const u32 {
+            return E.blk(i).slots[si].gone.items;
+        }
+
+        /// The host's exit: unmount, free the templates and the engine's lists; nothing leaks.
+        pub fn stop(view: TTemplate) !void {
+            E.removeRoot();
+            try tt.expectEqual(@as(u32, 0), E.LIVE);
+            try tt.expectEqual(@as(u32, 0), E.LEAVING);
+            E.devDeinit();
+            A.free(view.ops.items());
+            E.BLOCKS.deinit(A);
+            E.FREE_BLOCKS.deinit(A);
+            E.ENV.deinit(A);
+            E.STEPS.deinit(A);
+            E.STEP_BYTES.deinit(A);
+            E.SEL_OLD.deinit(A);
+            E.REPORT.deinit(A);
+        }
+    };
+}
+
+/// <div> {#show F_SHOW} <p data-boink-t="css"> {F_TEXT} every {#each F_KEYS}
+/// <li data-boink-out="css">{F_ITEM}</li> {/each} </p> {/show} </div>
+const VIEW = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.SHOW, .text = F_SHOW },
+    .{ .code = compile.EL, .n = 3, .a = .{ .s = "p" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-t" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_TEXT },
+    .{ .code = compile.SUB, .a = .{ .s = "every" }, .b = .{ .s = "10" }, .act = 9 },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-out" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+};
+
+test "compile: the animation bits of a template are those of its own elements" {
+    try tt.expectEqual(compile.ANIM_IN | compile.ANIM_OUT, compile.animBits("data-boink-t", "css"));
+    try tt.expectEqual(compile.ANIM_OUT | compile.ANIM_GLOBAL_OUT, compile.animBits("data-boink-out", "fade duration=300 global"));
+    try tt.expectEqual(compile.ANIM_IN, compile.animBits("data-boink-in", null));
+    try tt.expectEqual(compile.ANIM_FLIP, compile.animBits("data-boink-animate", "flip"));
+    try tt.expectEqual(@as(u8, 0), compile.animBits("data-boink-tx", "css"));
+    try tt.expectEqual(@as(u8, 0), compile.animBits("data-closed", ""));
+    // `global` is the last token of a spec.
+    try tt.expectEqual(compile.ANIM_IN, compile.animBits("data-boink-in", "global fly"));
+    try tt.expectEqual(compile.ANIM_IN, compile.animBits("data-boink-in", "css xglobal"));
+    try tt.expectEqual(compile.ANIM_IN | compile.ANIM_OUT | compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT, compile.animBits("data-boink-t", "global"));
+    const F = Fake(10);
+    const view = try F.start(&VIEW);
+    // The root template has no mark; the part (`p`) intro and outro; the item (`li`) an outro.
+    const part = F.kids(0, 0)[0];
+    const item = F.kids(part, 0)[0];
+    try tt.expectEqual(@as(u8, 0), F.E.tmpl(F.E.blk(0).tmpl).anim);
+    try tt.expectEqual(compile.ANIM_IN | compile.ANIM_OUT, F.E.tmpl(F.E.blk(part).tmpl).anim);
+    try tt.expectEqual(compile.ANIM_OUT, F.E.tmpl(F.E.blk(item).tmpl).anim);
+    try F.stop(view);
+}
+
+test "a leaving block: removed from the live tree at once, frozen, kept until left; its handles not reused before" {
+    const F = Fake(11);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&VIEW);
+    // The first mount plays no intro.
+    try tt.expectEqual(@as(usize, 0), F.count(.intro));
+    const part = F.kids(0, 0)[0];
+    const handle = E.handleOf(part);
+    const base = E.blk(part).base;
+    try tt.expectEqual(@as(u32, 4), E.LIVE);
+
+    // Hide: the part leaves. No REMOVE, one LEAVE with its handle; its subscription stops.
+    F.SHOW = false;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqual(@as(usize, 0), F.count(.remove));
+    try tt.expectEqual(handle, F.first(.leave).?.a);
+    try tt.expectEqual(@as(usize, 1), F.count(.unsub));
+    try tt.expectEqual(@as(usize, 0), F.kids(0, 0).len);
+    try tt.expectEqualSlices(u32, &.{part}, F.gone(0, 0));
+    // Not live: the part and its two items. A late event or reply for it is dropped.
+    try tt.expectEqual(@as(u32, 1), E.LIVE);
+    try tt.expectEqual(@as(u32, 3), E.LEAVING);
+    try tt.expectEqual(@as(?u32, null), E.liveBlock(handle));
+
+    // A refresh calls no hole of the leaving block (frozen), and the debug check is quiet.
+    F.CALLS = @splat(0);
+    try F.refresh();
+    try tt.expectEqual(@as(u32, 0), F.CALLS[F_TEXT] + F.CALLS[F_ITEM] + F.CALLS[F_KEYS]);
+    try tt.expectEqual(@as(usize, 0), F.count(.leave) + F.count(.remove));
+
+    // Show again before the outro ended: a new part with new handles (A5 revives instead), and its intro.
+    F.SHOW = true;
+    try F.refresh();
+    const part2 = F.kids(0, 0)[0];
+    try tt.expect(part2 != part);
+    try tt.expect(E.blk(part2).base != base);
+    try tt.expectEqual(@as(usize, 1), F.count(.intro));
+    try tt.expectEqual(part2, F.first(.intro).?.c);
+    try tt.expectEqual(@as(u32, 4), E.LIVE);
+
+    // The host says the outro ended: REMOVE of its range, freed. A second `left` is a no-op.
+    F.NLOG = 0;
+    try tt.expect(E.left(handle));
+    try tt.expectEqual(@as(usize, 1), F.count(.remove));
+    try tt.expectEqual(part, F.first(.remove).?.c);
+    try tt.expectEqual(@as(usize, 0), F.count(.unsub));
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try tt.expectEqual(@as(usize, 0), F.gone(0, 0).len);
+    try tt.expect(!E.left(handle));
+    // A live block's handle is not a leaving block.
+    try tt.expect(!E.left(E.handleOf(part2)));
+    try F.stop(view);
+}
+
+test "nested leaves: an item leaves, then its part; either outro can end first" {
+    inline for (.{ false, true }) |part_first| {
+        const F = Fake(if (part_first) 13 else 12);
+        const E = F.E;
+        F.SHOW = true;
+        F.NKEYS = 2;
+        const view = try F.start(&VIEW);
+        const part = F.kids(0, 0)[0];
+        const item_b = F.kids(part, 0)[1];
+        const hb = E.handleOf(item_b);
+
+        // Item "b" goes: it leaves (its template has an outro).
+        F.NKEYS = 1;
+        try F.refresh();
+        try tt.expectEqual(@as(usize, 1), F.count(.leave));
+        try tt.expectEqual(hb, F.first(.leave).?.a);
+        try tt.expectEqualSlices(u32, &.{item_b}, F.gone(part, 0));
+        try tt.expectEqual(@as(u32, 3), E.LIVE);
+
+        // The part goes too: it leaves with its leaving item inside.
+        const hp = E.handleOf(part);
+        F.SHOW = false;
+        try F.refresh();
+        try tt.expectEqual(@as(usize, 1), F.count(.leave));
+        try tt.expectEqual(hp, F.first(.leave).?.a);
+        try tt.expectEqual(@as(u32, 1), E.LIVE);
+        try tt.expectEqual(@as(u32, 3), E.LEAVING);
+
+        F.NLOG = 0;
+        if (part_first) {
+            // The part's outro ends first: the item's nodes go first, then the part's.
+            try tt.expect(E.left(hp));
+            try tt.expectEqual(@as(usize, 2), F.count(.remove));
+            try tt.expectEqual(item_b, F.LOG[0].c);
+            try tt.expectEqual(part, F.LOG[1].c);
+            try tt.expect(!E.left(hb));
+        } else {
+            try tt.expect(E.left(hb));
+            try tt.expectEqual(@as(usize, 1), F.count(.remove));
+            try tt.expectEqual(@as(usize, 0), F.gone(part, 0).len);
+            try tt.expect(E.left(hp));
+            try tt.expectEqual(@as(usize, 2), F.count(.remove));
+        }
+        try tt.expectEqual(@as(u32, 0), E.LEAVING);
+        try tt.expectEqual(@as(u32, 1), E.LIVE);
+        try F.stop(view);
+    }
+}
+
+/// <div> {#show F_SHOW} <section> {F_TEXT} {#each F_KEYS} <li data-boink-out="css">{F_ITEM}</li> {/each} </section> {/show} </div>:
+/// the part has no outro.
+const PLAIN = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.SHOW, .text = F_SHOW },
+    .{ .code = compile.EL, .n = 2, .a = .{ .s = "section" } },
+    .{ .code = compile.TEXT_OF, .text = F_TEXT },
+    .{ .code = compile.EACH, .keys = F_KEYS },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "li" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-out" }, .b = .{ .s = "css" } },
+    .{ .code = compile.TEXT_OF, .text = F_ITEM },
+};
+
+test "a leaving block whose parent is removed: its nodes go first, then the parent's, at once" {
+    const F = Fake(14);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&PLAIN);
+    const part = F.kids(0, 0)[0];
+    const item_a = F.kids(part, 0)[0];
+    const ha = E.handleOf(item_a);
+    // The first item leaves (its local outro). The part, which has none, then goes at once.
+    F.NKEYS = 1;
+    @memcpy(F.KEYS[0..1], &[_]TS{.{ .s = "b" }});
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqualSlices(u32, &.{item_a}, F.gone(part, 0));
+    F.SHOW = false;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 0), F.count(.leave));
+    try tt.expectEqual(@as(usize, 2), F.count(.remove));
+    try tt.expectEqual(item_a, F.LOG[0].c);
+    try tt.expectEqual(part, F.LOG[1].c);
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try tt.expectEqual(@as(u32, 1), E.LIVE);
+    // Its outro's end comes late: the block is gone, no op.
+    F.NLOG = 0;
+    try tt.expect(!E.left(ha));
+    try tt.expectEqual(@as(usize, 0), F.NLOG);
+    F.KEYS[0] = .{ .s = "a" };
+    try F.stop(view);
+}
+
+/// <div> {#show F_SHOW} <section> {#show F_INNER} <b data-boink-out="css global"/> {/show} </section> {/show} </div>
+const GLOBAL = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.SHOW, .text = F_SHOW },
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "section" } },
+    .{ .code = compile.SHOW, .text = F_INNER },
+    .{ .code = compile.EL, .n = 0, .a = .{ .s = "b" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-in" }, .b = .{ .s = "css global" } },
+    .{ .code = compile.STATIC, .a = .{ .s = "data-boink-out" }, .b = .{ .s = "css global" } },
+};
+
+test "global: a part without marks leaves and intros for a global mark under it; a local one does not" {
+    const F = Fake(15);
+    const E = F.E;
+    F.SHOW = true;
+    F.INNER = true;
+    const view = try F.start(&GLOBAL);
+    const part = F.kids(0, 0)[0];
+    try tt.expectEqual(@as(u8, 0), E.tmpl(E.blk(part).tmpl).anim);
+    F.SHOW = false;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.leave));
+    try tt.expectEqual(part, F.first(.leave).?.c);
+    // Shown again: the new part's intro (the global `b` under it), one INTRO for the whole mount.
+    F.SHOW = true;
+    try F.refresh();
+    try tt.expectEqual(@as(usize, 1), F.count(.intro));
+    try tt.expectEqual(F.kids(0, 0)[0], F.first(.intro).?.c);
+    try F.stop(view);
+
+    // The same view with a local mark: the part goes at once.
+    const G = Fake(16);
+    var local = GLOBAL;
+    local[5].b = .{ .s = "css" };
+    local[6].b = .{ .s = "css" };
+    G.SHOW = true;
+    G.INNER = true;
+    const v2 = try G.start(&local);
+    G.SHOW = false;
+    try G.refresh();
+    try tt.expectEqual(@as(usize, 0), G.count(.leave));
+    try tt.expectEqual(@as(usize, 1), G.count(.remove));
+    G.SHOW = true;
+    try G.refresh();
+    try tt.expectEqual(@as(usize, 0), G.count(.intro));
+    try G.stop(v2);
+}
+
+test "devSwap and devDeinit with a leaving block: it goes with the old view, nothing leaks" {
+    const F = Fake(17);
+    const E = F.E;
+    F.SHOW = true;
+    F.NKEYS = 2;
+    const view = try F.start(&VIEW);
+    const part = F.kids(0, 0)[0];
+    const hp = E.handleOf(part);
+    F.SHOW = false;
+    try F.refresh();
+    try tt.expectEqual(@as(u32, 3), E.LEAVING);
+    // A level-2 swap to <div>hi</div>: the old root and its leaving part go.
+    const BASE = "B10;1,1,0,0,3,0;div5,0,0,0,0,0;1,3,0,0,1,0;p10,0,0,0,12,3;data-boink-tcss3,0,0,0,0,0;8,0,0,0,5,2;every104,0,0,0,0,0;1,1,0,0,2,0;li10,0,0,0,14,3;data-boink-outcss3,0,0,0,0,0;";
+    const NEW = "N2;1,1,0,0,3,0;div2,0,0,0,2,0;hi";
+    F.NLOG = 0;
+    const swapped = E.devSwap(BASE ++ NEW, try dupView(&VIEW));
+    try tt.expect(swapped);
+    try tt.expectEqual(@as(u32, 0), E.LEAVING);
+    try tt.expectEqual(@as(u32, 1), E.LIVE);
+    // The leaving part's nodes went before the old root's.
+    try tt.expectEqual(part, F.first(.remove).?.c);
+    // Its outro ends later: no op.
+    try tt.expect(!E.left(hp));
+    try F.stop(view);
+}
+
+fn dupView(ops: []const TOp) !TTemplate {
+    const own = try A.dupe(TOp, ops);
+    return .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
+}

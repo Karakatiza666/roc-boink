@@ -7,6 +7,7 @@
 //   PROP(5) h name value | BOOL(6) h name flag | ON(7) h event block handler
 //   MOVE(8) first last before | REMOVE(9) first last
 //   SUB(10) block index kind arg | UNSUB(11) block index
+//   INTRO(12) first last | LEAVE(13) block first last
 // A name is an sref (interned, as in the Joy runtime). A value is inline:
 // its byte length, then the bytes in little-endian words.
 //
@@ -70,6 +71,18 @@
 // 100 more times is abandoned. A task node (a "task" subscription) starts after the
 // update that mounted it.
 //
+// Animation (docs/ANIMATION_DESIGN.md 4.2, 4.3, 5.1, 5.2; the `css` kind of `Html.transition`,
+// `intro`, `outro`): INTRO and LEAVE name the range of a block that the engine mounted or
+// removed in a refresh. The elements that play are its marked ones (`data-boink-t`,
+// `data-boink-in`, `data-boink-out`) of its own template (the clone that made the
+// range's last node: `stamp`), and those whose spec says `global`. Enter: Headless UI v2's
+// `data-closed data-enter data-transition`, a style flush after the ops, then no
+// `data-closed`; when their animations end, no `data-enter data-transition`. Leave:
+// `data-leave data-transition` (no `data-enter`), a flush, `data-closed`; the range is
+// inert (its events are dropped) and, when no animation runs under it, the host frees it
+// (`boink_left`). A spec of another kind runs as `css` until the built-ins (A7). The
+// render law skips leaving nodes and the four phase attributes.
+//
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
 // (platforms/web/host/host.zig, "Effects"); a result goes back through the
@@ -85,6 +98,8 @@ const MOVE = 8;
 const REMOVE = 9;
 const SUB = 10;
 const UNSUB = 11;
+const INTRO = 12;
+const LEAVE = 13;
 const NONE = 0xffffffff;
 
 const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -98,6 +113,8 @@ const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
 const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
 const TAG = /<([^\s>]+)/y;
 const ATTRIBUTE = /\s+([^\s=>]+)(?:="([^"]*)")?/y;
+// The phase attributes of an animation, which the render law ignores.
+const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition']);
 
 // Elements whose children are HTML again, as the HTML parser has it:
 // HTML integration points of SVG, text integration points of MathML.
@@ -323,9 +340,81 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     painting = true;
     try {
       runOps(w, mode);
+      if (entering.length + leaving.length > 0) phases();
     } finally {
       painting = false;
     }
+  }
+
+  // ---- animation (INTRO, LEAVE) ----
+
+  // Elements of this update's INTRO and LEAVE ops; `phases` starts them after the ops.
+  const entering = [];
+  const leaving = [];
+  let clones = 0;
+
+  // The nodes of a clone of a template with marks know their clone: the elements of a
+  // range that play are those of its own clone.
+  function stamp(t, base) {
+    const id = ++clones;
+    for (let r = 0; r < t.refs.length; r++) if (nodes[base + r]) nodes[base + r].__boinkClone = id;
+  }
+
+  // The marked elements of the range that play on side `side` ('in' or 'out').
+  function playing(first, last, side) {
+    const own = nodes[last].__boinkClone;
+    const sel = `[data-boink-t],[data-boink-${side}]`;
+    const out = [];
+    for (const n of range(first, last)) {
+      if (n.nodeType !== 1) continue;
+      for (const el of [n, ...n.querySelectorAll(sel)]) {
+        const spec = el.getAttribute(`data-boink-${side}`) ?? el.getAttribute('data-boink-t');
+        if (spec !== null && (el.__boinkClone === own || /(^| )global( |$)/.test(spec))) out.push(el);
+      }
+    }
+    return out;
+  }
+
+  // After the ops: one style flush gives the before-change style, then the second step of each phase.
+  function phases() {
+    const ins = entering.splice(0);
+    const outs = leaving.splice(0);
+    for (const el of ins) getComputedStyle(el).opacity;
+    for (const [, els] of outs) for (const el of els) getComputedStyle(el).opacity;
+    for (const el of ins) el.removeAttribute('data-closed');
+    for (const [, els] of outs) for (const el of els) el.setAttribute('data-closed', '');
+    for (const el of ins)
+      settle([el], () => {
+        if (el.__boinkPhase !== 'in') return;
+        el.__boinkPhase = null;
+        el.removeAttribute('data-enter');
+        el.removeAttribute('data-transition');
+      });
+    for (const [block, , list] of outs)
+      settle(list, () => {
+        if (guarded(() => x.boink_left(block))) apply();
+      });
+  }
+
+  // Call `done` once no animation runs under `els` (5.2): neither running nor pending, an
+  // infinite one aside. A guard timer ends a stuck one after 10 s. Never during the ops.
+  function settle(els, done) {
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(guard);
+      done();
+    };
+    const guard = setTimeout(end, 10000);
+    const step = () => {
+      if (over) return;
+      const as = [];
+      for (const e of els) if (e.nodeType === 1 && e.isConnected) for (const a of e.getAnimations({ subtree: true })) if (a.playState !== 'finished' && a.effect?.getComputedTiming().endTime !== Infinity) as.push(a);
+      if (as.length === 0) end();
+      else Promise.allSettled(as.map((a) => a.finished)).then(step);
+    };
+    queueMicrotask(step);
   }
 
   function runOps(w, mode) {
@@ -349,7 +438,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           }
           if (mode === ADOPTED) break;
           // `frags`: one fragment for each namespace the template is cloned in.
-          templates[id] = { html, refs, frags: new Map() };
+          templates[id] = { html, refs, frags: new Map(), anim: html.includes(' data-boink-') };
           break;
         }
         case CLONE: {
@@ -364,6 +453,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             for (const ix of t.refs[r]) n = n.childNodes[ix];
             nodes[base + r] = n;
           }
+          if (t.anim) stamp(t, base);
           insert(frag, before);
           break;
         }
@@ -378,6 +468,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // A text hole starts as a comment in the template.
           if (n.nodeType === 8) {
             const t = document.createTextNode(s);
+            t.__boinkClone = n.__boinkClone;
             n.replaceWith(t);
             nodes[h] = t;
           } else n.data = s;
@@ -452,6 +543,35 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           subs.delete(id);
           break;
         }
+        case INTRO: {
+          const els = playing(w[i++], w[i++], 'in');
+          for (const el of els) {
+            el.__boinkPhase = 'in';
+            for (const a of ['data-closed', 'data-enter', 'data-transition']) el.setAttribute(a, '');
+          }
+          entering.push(...els);
+          break;
+        }
+        case LEAVE: {
+          const block = w[i++];
+          const first = w[i++];
+          const last = w[i++];
+          const els = playing(first, last, 'out');
+          for (const el of els) {
+            el.__boinkPhase = 'out';
+            el.removeAttribute('data-enter');
+            el.setAttribute('data-leave', '');
+            el.setAttribute('data-transition', '');
+          }
+          // Inert: the browser sends it no input, and `onEvent` drops its events.
+          const list = range(first, last);
+          for (const n of list) {
+            n.__boinkLeaving = true;
+            if (n.nodeType === 1) n.inert = true;
+          }
+          leaving.push([block, els, list]);
+          break;
+        }
         default:
           throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
       }
@@ -497,7 +617,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         return i + 3;
       case REMOVE:
       case UNSUB:
+      case INTRO:
         return i + 2;
+      case LEAVE:
+        return i + 3;
       case SUB:
         i += 2;
         skipName();
@@ -543,6 +666,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     t.byPath ??= new Map(t.refs.map((p, r) => [p.join(','), r]));
     const top = fragOf(t, childNs(parent)).childNodes;
     for (let k = 0; k < top.length; k++) cur = adoptNode(top[k], [k], c.base, t, parent, cur, kids, texts);
+    if (t.anim) stamp(t, c.base);
     return cur;
   }
 
@@ -1423,6 +1547,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const type = e.type;
     const found = [];
     for (let n = e.target; n; n = n.parentNode) {
+      // A leaving block is inert: its events reach no handler.
+      if (n.__boinkLeaving) return;
       const h = n.__boink && n.__boink[type];
       if (h) found.push(h);
       // An event that does not bubble (blur, focus, mouseenter) is only for its target.
@@ -1488,11 +1614,14 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
 
-  // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags.
+  // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
+// before SVG and MathML tags; without leaving nodes and the phase attributes of an animation.
   function canon(node) {
     let out = '';
     let text = '';
     for (const c of node.childNodes) {
+      // A leaving block's nodes are not the view's any more.
+      if (c.__boinkLeaving) continue;
       if (c.nodeType === 3) {
         text += c.data;
         continue;
@@ -1500,7 +1629,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       if (c.nodeType !== 1) continue;
       out += esc(text);
       text = '';
-      const attrs = [...c.attributes].map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
+      const attrs = [...c.attributes].filter((a) => !PHASE.has(a.name)).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
       const tag = (c.namespaceURI === SVG_NS ? 'svg:' : c.namespaceURI === MATH_NS ? 'math:' : '') + c.localName;
       out += `<${[tag, ...attrs].join(' ')}>${canon(c.content ?? c)}</${tag}>`;
     }

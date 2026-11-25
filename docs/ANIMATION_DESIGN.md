@@ -258,7 +258,7 @@ Owner areas: **shared** (engine, core, boink, web) and **desktop** (Rust host, B
 | A2 | Stylo, Blitz | desktop | B2 | A new element with `@starting-style` reads 0.5 at 500 ms; Tailwind v4 `starting:` works. Fails without the patch. **Done** (2026-11-23, desktop queue Q8) |
 | A3 | Blitz, host | desktop | B3, then B4 and the event routing | Blitz unit tests; an `ontransitionend` handler test. **Done** (2026-11-23, desktop queue Q8) |
 | A3w | Web host, tests | shared (tests/e2e, runtime.js) after a desktop probe | Parity check, asked by the user 2026-11-24: animation is part of the HTML frontend, so the same app must animate the same way in the browser and on the desktop. Port `tests/desktop/queue/anim.roc` (CSS and Tailwind 4 transitions, `@keyframes`, `motion-safe:`/`motion-reduce:`, `starting:`, `::before`, transition plus `animate-*`, the eight transition and animation events reaching app handlers) to the web platform and check it with Playwright at fixed virtual times (`page.clock`, `emulateMedia({ reducedMotion })`, `getAnimations` seek), comparing values and event logs with the desktop expectations. Gaps found (for example `runtime.js` not delegating animation events) go to their owner | The same values and event logs on both hosts, within stated tolerances; each gap fixed or queued. **Done** (2026-11-24, 8.2): 62 of 66 checks the same, no web gap; the 4 differences and an event-order difference are desktop deviations, queued as Q8e and Q8f |
-| A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after |
+| A4 | L1 engine, compile, web runtime, desktop opdom; L3 | shared, then desktop | Template bits, leaving blocks, `boink_left`, `INTRO`/`LEAVE`, the `css` kind, render law and debug check, `Html.transition/intro/outro`, `Anim.css` | Zig tests of 4.2; TodoMVC ops byte-identical; web release host growth stated and accepted; a dialog test on both hosts: values mid-way, nodes present at 100 ms and gone after 200 ms, `expect animating false` after. **Shared part done** (2026-11-25, 8.3): engine, compile, core `Anim`, `Html`, web host and `runtime.js`; the web half of the dialog test passes; the release host grows by about 1.8 KB per app (for the user to accept). The desktop half (opdom, Blitz, the dialog scripts on the desktop) is open |
 | A5 | L1 engine | shared | Revival for `show` and `switch`, then keyed `each` | A toggle at 50 %: one element, its opacity goes back up from about 0.5 |
 | A6 | L4 boink, lsp | shared | `transition:`, `in:`, `out:`, `animate:`, `\|local`/`\|global`; `boink explain` | Goldens; the same ops as the L3 form |
 | A7 | core `Anim`; both hosts | shared, then desktop | Built-ins, `Anim.custom`, reduced motion | Pixel goldens at fixed times on both hosts; keyframes registered once per template (a counter) |
@@ -346,6 +346,53 @@ The step in which an event shows differs, and this is a test artefact: the deskt
 | Desktop queue | Q8e: Blitz 0037 `get_animations`, spec semantics (no pseudo-elements without `subtree`; finished animations that fill are relevant), and the harness's `expect animations` gains a count of the animations that are not finished. Q8f: Blitz 0037 event order (scheduled time, then transitions before animations, then tree order with pseudo-elements, then transition generation and property name). **Done** (2026-11-24): Blitz 0045 and Stylo 0008 (Q8e: `expect animations` counts the relevant ones, as `getAnimations().length` on the web; the host's own check counts only pending and running ones), Blitz 0046 (Q8f) |
 | Effect on A4 to A10 | The web end check `Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished))` sees pseudo-elements and resolves at once for an ended `forwards` animation. The desktop end check must count the animations that are not finished: after Q8e, `get_animations` also returns finished ones. The web seek hook of section 6 needs no hook in `runtime.js`: a test init script is enough. `page.clock` does not drive CSS, so the hook is necessary. roc-playwright 0.15.1 has no `emulateMedia`, clock, init script or wheel, so the web parity runner uses Node Playwright from `tools/playwright` |
 | Permanent test | Web half done (0885c66): `tests/e2e/parity.mjs` + `scripts/parity-web.sh`, CI step `parity-web` after `l3-sets`; the shared scripts are in `tests/parity/anim/` (Q14: one set of `anim_*.txt` for both hosts, the app as `anim_desktop.roc` and `anim_web.roc`; the desktop runs them as `parity/anim/anim_*` in `desktop-test`) |
+
+## 8.3 A4 shared part (2026-11-25)
+
+The engine, compile, core, `Html`, web host and `runtime.js` parts of step A4. The desktop half follows the contract in 8.3.3 (work in 8.3.4).
+
+### 8.3.1 What was built
+
+| Part | Result |
+|---|---|
+| Template bits (4.1) | `hostlib/engine/compile.zig` `animBits`: `data-boink-t` sets `ANIM_IN` and `ANIM_OUT`, `data-boink-in` `ANIM_IN`, `data-boink-out` `ANIM_OUT`, `data-boink-animate` `ANIM_FLIP` (for A8). A static spec whose last token is `global` also sets `ANIM_GLOBAL_IN`/`ANIM_GLOBAL_OUT` of its side; an attribute hole with these names sets the side bits only. HTML output only (`Template.anim`); a marked element gets a ref |
+| Leaving blocks (4.2) | `hostlib/engine/engine.zig`: `removeIn` (all removals from a slot: `show`, `switch`, `reconcile`, edit reports, drop self) makes a block leave when its template has `ANIM_OUT` or a block under it has `ANIM_GLOBAL_OUT`: `H.leave(i)`, then `freeze` (the subtree is not live, its subscriptions stop, optional `H.onLeave` per block), and it moves to the slot's `gone`. `left(handle)` frees it with `REMOVE`. `removeBlock` first removes and frees the leaving blocks under a block (`removeGone`). `LIVE` counts live blocks only, `LEAVING` the frozen ones |
+| Intros (4.3) | `mountNew` (the mounts of a refresh) calls `H.intro(i)` after the whole mount when the template has `ANIM_IN` or a block under it `ANIM_GLOBAL_IN`. The first mount, `devSwap` and a mount in a new parent play none |
+| Not built | Revival (A5), FLIP (A8), built-ins (A7; a spec of another kind runs as `css`), the windowed-each exception of 4.7 (the engine cannot tell an `each_window`) |
+| Core and L3 | `packages/core/Anim.roc` (`Anim.css`, `text`); `Html.transition`, `Html.intro`, `Html.outro` (static attributes) |
+| Web host | Ops `INTRO` (12) and `LEAVE` (13), export `boink_left` (`platforms/web/host/host.zig`, `ops.zig`, `main.roc` exports) |
+| `runtime.js` | 5.1 and 5.2 for the `css` kind. The elements that play: the marked ones of the block's own clone (a stamp per clone of a template with marks; the clone of the range's last node) and those whose spec ends in `global`. Leaving nodes are `inert` and `onEvent` drops their events. End: no running or pending animation under the range, infinite ones aside, or the 10 s guard. The render law skips leaving nodes and the four phase attributes |
+| Debug check | `verify` walks `kids` only, so a leaving block is not checked; a test fails when a leaving block stays counted live |
+
+### 8.3.2 Gate
+
+| Gate | Result |
+|---|---|
+| Zig tests of 4.2 | `hostlib/engine/engine_anim_test.zig`, 6 tests, testing allocator (no leak): bits; a leaving block (no `REMOVE`, `LEAVE` with its handle, 1 `UNSUB`, not live, no hole call, debug check quiet, new handles on re-show, `REMOVE` at `left`, a second `left` is a no-op); nested leaves in both orders; a leaving item whose part (no outro) goes; global marks; `devSwap` and `devDeinit` with a leaving block |
+| Revert checks, engine | 9 mutants, all fail the tests: no leave, still counted live, kept in kids, no `removeGone`, no intro, no global, no `UNSUB` at leave, no bits (`.tmp/a4/zig-mutants.sh`) |
+| TodoMVC ops | Decoded op streams over the 12 steps of `scripts/boink-ops-diff.mjs` (check host): `todomvc` 157 lines and `todomvc_tpl` 121 lines, byte-identical to 3bffa81 |
+| Release wasm, 78 apps (`-Dboink-release`, `--opt=speed`) | The 38 reference apps byte-identical; the 40 boink apps +1,811 to +1,820 B (counter 75,386 -> 77,198; todomvc 157,932 -> 159,743; widgets 480,379 -> 482,190): the host. With the new host in both builds, the new packages (`Anim`, `Html`) give 78 of 78 byte-identical apps |
+| Web release host (`targets/release/wasm32/host.wasm`) | Object 103,554 -> 106,913 B; code 60,400 -> 62,241 B (+1,841): `boink_left` 316, `removeIn` 239, `removeGone` 211, `animBits` 209, `hasAnim` 193 (global only), `freeze` 187, `stopSubs` 154, `mountNew` 125, the rest 207. Check host object 131,782 -> 135,015 B. `runtime.js` 62,917 -> 68,498 B (source) |
+| Web dialog test | Draft `.tmp/a4p/dialog/` (for `tests/parity/dialog/`): `dialog_web.roc`, `dialog_desktop.roc`, `dialog_tw.css`, `dialog_open.txt`, `dialog_motion.txt`. Opacity 0, 0.5 at 100 ms, 1 at 250 ms on enter; on leave the nodes are present with 0.5 at 100 ms and gone at 250 ms; `expect animating false` and the render law after; under reduced motion no animation. `scripts/parity-web.sh` runs them (`PARITY_DIALOG_DIR`) |
+| Revert checks, web | 4 mutants of `runtime.js` fail the dialog scripts: leave at once, law sees leaving nodes, law sees phase attributes, no `data-closed` at intro (`.tmp/a4/web-mutants.sh`). `Html.transition` with another name fails the `Html` expect |
+
+### 8.3.3 Op encoding and host contract (both hosts)
+
+| Item | Contract |
+|---|---|
+| `INTRO first last` | Block mounted by a refresh. After the batch: the marked elements of the range (own clone, or spec ending in `global`) get `data-closed data-enter data-transition`, a style flush, no `data-closed`; when their animations end, no `data-enter data-transition` |
+| `LEAVE block first last` | `block` is the block handle. The marked elements get `data-leave data-transition` (no `data-enter`), a flush, `data-closed`. The range is inert. When no unfinished animation runs under the range (infinite ones aside; 10 s guard), the host calls the left entry with `block`; the engine then emits `REMOVE first last` |
+| Engine hooks (`H`) | `intro(i: u32) void`, `leave(i: u32) void` (both required together: `ANIM = @hasDecl(H, "leave")`), optional `onLeave(i: u32) void` per frozen block. A host without them removes every block at once (DVUI) |
+| Engine entry | `E.left(handle: u32) bool`: true when it freed a leaving block (ops to apply); false for a live, stale or inner handle. `E.LEAVING` counts frozen blocks |
+| Web ABI | Export `boink_left(handle: u32) u32` (1: ops to apply), in every web flavor |
+| Ownership | A marked element always has a node ref. A host finds the elements of the block's own template by its clone (web: a stamp on the nodes of each clone of a template with marks; the clone of `lastNode`) |
+
+### 8.3.4 Desktop half
+
+| Item | Work |
+|---|---|
+| Adapter (`platforms/desktop/engine/engine.zig`) | Add `intro` and `leave` to `Native` (emit the two ops above), optional `onLeave` (cancel the tasks of a frozen block, as `onFree` does), and an export such as `boink_engine_left(bh: u32) u32` calling `E.left` under `IN_ENGINE`. It compiles unchanged without them |
+| Host | 5.1 and 5.3 for the `css` kind with the A3 animation query (unfinished ones), the render law as on the web, `expect animating` true while a leave waits; then run the dialog scripts and move `.tmp/a4p/dialog/` to `tests/parity/dialog/` |
 
 ## 9. Questions for the user (as asked; decided in 8.1)
 

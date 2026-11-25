@@ -1,0 +1,4 @@
+/* Tailwind input of the A4 dialog test (docs/ANIMATION_DESIGN.md 8): only the utilities and
+   the theme it uses. */
+@import "tailwindcss" source(none);
+@source "./dialog_web.roc";

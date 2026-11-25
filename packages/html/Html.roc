@@ -7,6 +7,7 @@ import core.Await
 import core.Io
 import core.Remote
 import core.TestHost
+import core.Anim
 
 ## The HTML frontend (layer 3): element, attribute and event names over the
 ## core IR (`View`). A namespace of functions, so the `View` type and its
@@ -463,6 +464,24 @@ Html :: [].{
 	on_file_with : (Html.FileInfo, s, Ctx(s) => s) -> Attr(s)
 	on_file_with = |h!| On("change", 0, With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
 
+	## The intro and the outro of an element (docs/ANIMATION_DESIGN.md 3.3): the intro
+	## plays when the element's own block (its `show` part, `switch` branch or `each`
+	## item) mounts after the first render, the outro when that block goes; the host
+	## keeps the block's nodes, frozen, until the outro ended. With `Anim.css` the app's
+	## CSS does the motion: `el("div", [Html.transition(Anim.css), class("transition
+	## duration-200 data-closed:opacity-0")], kids)`. A static attribute
+	## (`data-boink-t`), so the static render and the render law see it.
+	transition : Anim -> Attr(s)
+	transition = |a| Static("data-boink-t", a.text())
+
+	## The intro only (`data-boink-in`).
+	intro : Anim -> Attr(s)
+	intro = |a| Static("data-boink-in", a.text())
+
+	## The outro only (`data-boink-out`).
+	outro : Anim -> Attr(s)
+	outro = |a| Static("data-boink-out", a.text())
+
 	## Static backend: the reference meaning of a view (`View.render`).
 	render : View(s), s -> Str
 	render = |view, model| View.render(view, model)
@@ -501,6 +520,9 @@ file_info = |ev| {
 expect Html.render(Html.el("p", [Html.class("a")], [Html.text("x < y & \"z\"")]), {}) == "<p class=\"a\">x &lt; y &amp; \"z\"</p>"
 
 expect Html.render(Html.el("input", [Html.attr_of("value", |m| m), Html.bool_of("checked", |_| Bool.True)], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
+
+# A transition is a static attribute: the static render keeps it (docs/ANIMATION_DESIGN.md 3.3).
+expect Html.render(Html.el("p", [Html.transition(Anim.css), Html.intro(Anim.css), Html.outro(Anim.css)], []), {}) == "<p data-boink-t=\"css\" data-boink-in=\"css\" data-boink-out=\"css\"></p>"
 
 expect {
 	e = key_event("a\tKeyA\t18")

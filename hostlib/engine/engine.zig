@@ -32,6 +32,12 @@
 //!   `on(i, handler, k)`, `sub(i, sub, k)`, `unsub(i, k)`, `move(i, before)` and
 //!   `remove(i)` (the node range `firstNode(i)`..`lastNode(i)`). `before` NONE is the end
 //!   of the root.
+//! - Animation (optional; docs/ANIMATION_DESIGN.md 4.2, 4.3): a host with `leave` has
+//!   leaving blocks. `intro(i)`: block `i` was mounted by a refresh and plays its intro
+//!   (the range `firstNode(i)`..`lastNode(i)`, after its whole mount). `leave(i)`: block
+//!   `i` was removed, but it has an outro: it is frozen and its nodes stay until the host
+//!   calls `left(handle)`. `onLeave(i)` (optional): each block of a leaving subtree, as it
+//!   freezes. A host without `leave` (the DVUI host) removes every block at once.
 //! - Hooks: `lowered(t)` (a lowered template, which the host may keep), `onFree(i)` (a
 //!   block is about to be freed), `onWriteFrom(handle)` (the block of a write),
 //!   `gateReady()` (the model before this write is kept), `increfBefore()` and
@@ -79,6 +85,11 @@ pub fn Engine(comptime H: type) type {
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
+        /// Leaving blocks and intros (docs/ANIMATION_DESIGN.md 4.2, 4.3): a host with the hooks `intro` and `leave`.
+        const ANIM = @hasDecl(H, "leave");
+        const ANIM_IN = compile.ANIM_IN;
+        const ANIM_OUT = compile.ANIM_OUT;
+        const ANIM_GLOBAL = compile.ANIM_GLOBAL_IN | compile.ANIM_GLOBAL_OUT;
         pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
@@ -116,6 +127,7 @@ pub fn Engine(comptime H: type) type {
             if (GATES) for (t.slots) |sl| {
                 HAS_GATE = HAS_GATE or sl.gated;
             };
+            if (ANIM) GLOBAL_ANIM |= t.anim & ANIM_GLOBAL;
             const p = try gpa.create(Tmpl);
             p.* = t;
             const ti: u32 = if (FREE_TMPLS.pop()) |f| f else blk: {
@@ -392,6 +404,7 @@ pub fn Engine(comptime H: type) type {
             BUCKETS = &.{};
             FREE_BASES.clearAndFree(gpa);
             N_UNUSED = 0;
+            if (ANIM) GLOBAL_ANIM = 0;
             STYLE_BUF.clearAndFree(gpa);
             // The paths of the read and write sets (W1), and the edit report lists (W5).
             if (SETS) {
@@ -412,10 +425,15 @@ pub fn Engine(comptime H: type) type {
 
         const Cell = struct { text: std.ArrayList(u8) = .empty, flag: bool = false };
 
+        const Gone = if (ANIM) std.ArrayList(u32) else void;
+
         const SlotState = struct {
             kids: std.ArrayList(u32) = .empty,
             /// The current key of a switch, or the selected key of an each with a selection.
             key: std.ArrayList(u8) = .empty,
+            /// Leaving blocks of the slot (4.2): removed from `kids`, their nodes still in
+            /// place (in no order).
+            gone: Gone = if (ANIM) .empty else {},
         };
 
         pub const Block = struct {
@@ -498,11 +516,15 @@ pub fn Engine(comptime H: type) type {
         fn freeBlock(i: u32) void {
             H.onFree(i);
             const b = blk(i);
-            for (0..tmpl(b.tmpl).subs.len) |si| H.unsub(i, @intCast(si));
+            // A leaving block stopped its subscriptions when it left.
+            const live = b.live;
+            if (!ANIM or live) stopSubs(i);
             for (b.slots) |*s| {
                 for (s.kids.items) |k| freeBlock(k);
                 s.kids.deinit(gpa);
                 s.key.deinit(gpa);
+                // Empty: `removeBlock` removed and freed the leaving blocks first.
+                if (ANIM) s.gone.deinit(gpa);
             }
             for (b.cells) |*c| c.text.deinit(gpa);
             gpa.free(b.cells);
@@ -512,14 +534,109 @@ pub fn Engine(comptime H: type) type {
             useTemplate(b.tmpl, false);
             const gen = (b.gen + 1) & (NONE >> GEN_SHIFT);
             b.* = .{ .gen = gen };
-            LIVE -= 1;
+            if (!ANIM or live) LIVE -= 1 else LEAVING -= 1;
             // A slot whose generation wraps is not used again, so an old handle never names a new block.
             if (gen != 0) FREE_BLOCKS.append(gpa, i) catch H.oom();
         }
 
+        noinline fn stopSubs(i: u32) void {
+            for (0..tmpl(blk(i).tmpl).subs.len) |si| H.unsub(i, @intCast(si));
+        }
+
+        /// Remove block `i` and its nodes now, with the leaving blocks under it.
         pub fn removeBlock(i: u32) void {
+            if (ANIM and LEAVING > 0) removeGone(i);
             H.remove(i);
             freeBlock(i);
+        }
+
+        // -------------------------------------------------------------------
+        // Leaving blocks (docs/ANIMATION_DESIGN.md 4.2). A removed block whose template
+        // has an outro (or that holds a block with a global outro) leaves: the host
+        // gets `leave`, the block and its children are frozen (not live: no refresh, no
+        // handler, no reply; their subscriptions stop), and it moves from its slot's
+        // `kids` to its `gone`. Its handles stay reserved. When the host says the outro
+        // ended (`left`), its nodes go and it is freed. A block removed while blocks
+        // under it are leaving removes their nodes first (a leaving block's nodes can lie
+        // before the block's range, in a slot at its start), then frees them with it.
+        // -------------------------------------------------------------------
+
+        /// Blocks in leaving subtrees (frozen, not counted in LIVE).
+        pub var LEAVING: u32 = 0;
+        /// The ANIM_GLOBAL_* bits of all templates: a mount or a removal then looks at its subtree.
+        var GLOBAL_ANIM: u8 = 0;
+
+        /// Some block of the live subtree of `i` has a template with animation bit `bit`.
+        fn hasAnim(i: u32, bit: u8) bool {
+            const b = blk(i);
+            if (tmpl(b.tmpl).anim & bit != 0) return true;
+            for (b.slots) |s| for (s.kids.items) |k| if (hasAnim(k, bit)) return true;
+            return false;
+        }
+
+        /// Removed block `i` plays an outro: its own, or a global one under it.
+        fn hasOutro(i: u32) bool {
+            return tmpl(blk(i).tmpl).anim & ANIM_OUT != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_OUT != 0 and hasAnim(i, compile.ANIM_GLOBAL_OUT));
+        }
+
+        /// Remove child `kid` of slot `si` of block `i` (the caller took it out of the
+        /// kids): with an outro it leaves, else its nodes go now.
+        fn removeIn(i: u32, si: u32, kid: u32) void {
+            if (ANIM and hasOutro(kid)) {
+                H.leave(kid);
+                freeze(kid);
+                blk(i).slots[si].gone.append(gpa, kid) catch H.oom();
+                return;
+            }
+            removeBlock(kid);
+        }
+
+        /// Freeze the subtree of leaving block `i`: not live, its subscriptions stopped.
+        fn freeze(i: u32) void {
+            if (@hasDecl(H, "onLeave")) H.onLeave(i);
+            stopSubs(i);
+            const b = blk(i);
+            b.live = false;
+            LIVE -= 1;
+            LEAVING += 1;
+            for (b.slots) |s| for (s.kids.items) |k| freeze(k);
+        }
+
+        /// Remove the nodes of the leaving blocks under block `i` and free them.
+        fn removeGone(i: u32) void {
+            for (blk(i).slots) |*s| {
+                for (s.kids.items) |k| removeGone(k);
+                for (s.gone.items) |g| {
+                    removeGone(g);
+                    H.remove(g);
+                    freeBlock(g);
+                }
+                s.gone.clearRetainingCapacity();
+            }
+        }
+
+        /// The host's outro of leaving block `bh` ended: its nodes go and it is freed.
+        /// False (and no op) for any other handle: a live block, a block under a
+        /// leaving one, or a block freed already (with a block around it).
+        pub fn left(bh: u32) bool {
+            if (!ANIM) @compileError("left: a host without `leave`");
+            const i = bh & IDX_MASK;
+            if (i >= BLOCKS.items.len or handleOf(i) != bh or blk(i).live or blk(i).parent == NONE) return false;
+            for (blk(blk(i).parent).slots) |*s| for (s.gone.items, 0..) |g, n| if (g == i) {
+                _ = s.gone.swapRemove(n);
+                removeBlock(i);
+                return true;
+            };
+            return false;
+        }
+
+        /// A refresh mounts a block (`refreshSlot`, `reconcile`, an edit report): it plays
+        /// its intro (4.3), or one of the global intros under it. A mount in a new
+        /// parent (`mountSlot`) and the first mount play none.
+        fn mountNew(ti: u32, parent: u32, kind: Kind, key: []const u8, index: u32, before: u32) u32 {
+            const id = mountBlock(ti, parent, kind, key, index, before);
+            if (ANIM and (tmpl(ti).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
+            return id;
         }
 
         /// The live root block, or null (none mounted, or the host removed it). The root is
@@ -813,10 +930,11 @@ pub fn Engine(comptime H: type) type {
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
-                        appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchorOf(i, sl)));
+                        appendKid(i, si, mountNew(sl.child, i, .part, "", 0, anchorOf(i, sl)));
                     } else if (kids.len > 0) {
-                        removeBlock(kids[0]);
+                        const kid = kids[0];
                         blk(i).slots[si].kids.clearRetainingCapacity();
+                        removeIn(i, si, kid);
                     }
                 },
                 SLOT_SWITCH => {
@@ -826,13 +944,14 @@ pub fn Engine(comptime H: type) type {
                     if (std.mem.eql(u8, st.key.items, key)) {
                         if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], on);
                     } else {
-                        if (st.kids.items.len > 0) removeBlock(st.kids.items[0]);
+                        const old: ?u32 = if (st.kids.items.len > 0) st.kids.items[0] else null;
+                        st.kids.clearRetainingCapacity();
+                        if (old) |kid| removeIn(i, si, kid);
                         const st2 = &blk(i).slots[si];
-                        st2.kids.clearRetainingCapacity();
                         st2.key.clearRetainingCapacity();
                         st2.key.appendSlice(gpa, key) catch H.oom();
                         const ct = branchTemplate(ti, si, key);
-                        appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchorOf(i, sl)));
+                        appendKid(i, si, mountNew(ct, i, .part, "", 0, anchorOf(i, sl)));
                     }
                     H.dropStr(s);
                 },
@@ -1045,7 +1164,7 @@ pub fn Engine(comptime H: type) type {
             defer if (mask) |m| m.decref(H.roc_host);
 
             for (old, 0..) |o, j| {
-                if (!plan.used[j]) removeBlock(o);
+                if (!plan.used[j]) removeIn(i, si, o);
             }
             const kids = gpa.alloc(u32, ks.len) catch H.oom();
             defer gpa.free(kids);
@@ -1060,7 +1179,7 @@ pub fn Engine(comptime H: type) type {
                 var at: u32 = @intCast(k);
                 _ = splitKey(slice(&ks[k]), &at);
                 if (m == keyed.NO_MATCH) {
-                    id = mountBlock(ct, i, .item, new_keys[k], at, before);
+                    id = mountNew(ct, i, .item, new_keys[k], at, before);
                 } else {
                     id = old[m];
                     if (GATES and blk(id).index != at) blk(id).moved = EPOCH;
@@ -1264,7 +1383,7 @@ pub fn Engine(comptime H: type) type {
                             const id = kids.items[x];
                             shiftKid(kids.items, x, kids.items.len - 1);
                             kids.items.len -= 1;
-                            removeBlock(id);
+                            removeIn(i, si, id);
                         }
                     },
                     .swap => {
@@ -1281,7 +1400,7 @@ pub fn Engine(comptime H: type) type {
                         for (nums) |x| EDIT_UPDATED.append(gpa, kids.items[@intCast(x)]) catch H.oom();
                     },
                     .clear => {
-                        for (kids.items) |id| removeBlock(id);
+                        for (kids.items) |id| removeIn(i, si, id);
                         kids.clearRetainingCapacity();
                     },
                 }
@@ -1311,7 +1430,7 @@ pub fn Engine(comptime H: type) type {
             for (ks, 0..) |*key, n| {
                 var idx: u32 = @intCast(pos + n);
                 const kk = splitKey(slice(key), &idx);
-                ids[n] = mountBlock(sl.child, i, .item, kk, idx, before);
+                ids[n] = mountNew(sl.child, i, .item, kk, idx, before);
             }
             // Insert at `pos`: append, then move the items after `pos` up `k` places. Plain
             // loops: `insertSlice` brings `addManyAt`, about 0.5 KB of wasm (W6).
@@ -1410,7 +1529,7 @@ pub fn Engine(comptime H: type) type {
                 blk(id).index -= 1;
             }
             kids.items.len -= 1;
-            removeBlock(it);
+            removeIn(l, @intCast(si), it);
         }
 
         /// Set the env of block `i` and the origin of the write, before a handler, a
@@ -1921,4 +2040,5 @@ test "splitKey: an indexed key gives its source index; Lift's filler keys stay p
 test {
     _ = @import("engine_scope_test.zig");
     _ = @import("engine_each_with_test.zig");
+    _ = @import("engine_anim_test.zig");
 }

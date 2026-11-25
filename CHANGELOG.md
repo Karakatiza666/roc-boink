@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Leaving blocks and the `css` transition (docs/ANIMATION_DESIGN.md A4, shared part)
+
+- `Html.transition`, `Html.intro`, `Html.outro : Anim -> Attr(s)` and the new core module `Anim` with `Anim.css`. They are static attributes (`data-boink-t`, `data-boink-in`, `data-boink-out` with the spec `"css"`), so the static render and the render law see them. An app that does not use them gets no extra bytes.
+- Engine (`hostlib/engine`): `compile.zig` sets the animation bits of a template from the marked elements of its own (`ANIM_IN`, `ANIM_OUT`, the global bits when the last token of a spec is `global`, `ANIM_FLIP` for A8); a marked element gets a ref. A block that a refresh removes and that has an outro (its own, or a global one under it) leaves: the host gets `LEAVE`, the block and its children are frozen (not live: no refresh, no handler, no reply, their subscriptions stop) and move to the slot's `gone` list, and the nodes stay until the host calls `left(handle)`. A block that a refresh mounts plays its intro (`INTRO`); the first mount and a mount in a new parent play none (a global one plays with its outer block). A block removed while blocks under it are leaving removes their nodes first. A host without the `leave` hook (DVUI) is as before.
+- Web: ops `INTRO(12) first last` and `LEAVE(13) block first last`, the export `boink_left(block) -> u32`. `runtime.js` runs Headless UI v2's phase attributes (`data-closed`, `data-enter`, `data-leave`, `data-transition`) on the marked elements of the block's own template and the global ones, makes a leaving range inert (its events reach no handler), waits for `getAnimations({ subtree: true })` (infinite ones aside; a 10 s guard), then calls `boink_left`. The render law skips leaving nodes and the four phase attributes. Reduced motion follows the app's CSS.
+- Tests: `hostlib/engine/engine_anim_test.zig` (leaving blocks, nested leaves, a parent removed, global, the debug check, `devSwap`/`devDeinit`, no leak); the dialog parity scripts `dialog_open.txt` and `dialog_motion.txt` (values mid-way, nodes present at 100 ms and gone after 250 ms, reduced motion); `tests/e2e/parity.mjs` gets `expect count`, `expect attr`, `expect noattr`.
+- The web release host grows by about 1.9 KB of code (measured in docs/ANIMATION_DESIGN.md 8.3).
+
 ### DVUI labels: read and write sets on the DVUI host (docs/BOINK_CONSOLIDATE.md C4b)
 
 - The DVUI host reads the read and write sets (`sets` in `platforms/dvui/host/engine/engine.zig`): a write skips the holes whose labels it misses, as on the web and desktop hosts. An unlabelled hole or handler is all, so an app without labels calls the same holes as before; the quiet bit stays only on `on_select` (`.quiet()` now changes nothing; C4c removes it).
