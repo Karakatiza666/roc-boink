@@ -125,9 +125,11 @@ view =
 			Dvui.column(
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
-					Dvui.each(fields_lens, |f| f.name, field_view),
-					Dvui.button([Dvui.on_click_with(on_submit!)], [Dvui.text("Submit")]),
-					Dvui.text_of(|m| Str.inspect(m.submit)),
+					# Labels: each part names the fields it reads and writes. A row's handlers
+					# and its check task write the scope of the list.
+					Dvui.scope("fields", Dvui.each(fields_lens, |f| f.name, field_view)),
+					Dvui.scope("fields submit", Dvui.button([Dvui.on_click_with(on_submit!)], [Dvui.text("Submit")])),
+					Dvui.scope("submit", Dvui.text_of(|m| Str.inspect(m.submit))),
 				],
 			),
 		],

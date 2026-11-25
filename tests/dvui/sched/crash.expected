@@ -88,7 +88,7 @@ ok 45: advance 30
   @100 t9 write
   @100 t9 end
 ok 46: expect text #log "spin defer|await aba"
-ok 49: click #jobs (1 hole calls, 14 tree ops)
+ok 49: click #jobs (0 hole calls, 14 tree ops)
   @110 t12 start [job]
   @110 t13 start [job]
   @110 t14 start [job]

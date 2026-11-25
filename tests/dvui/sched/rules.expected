@@ -3,7 +3,7 @@ ok 3: sim
   @0 t1 start [watch]
   @0 t1 when: park
 ok 5: expect running 1
-ok 7: click #tick (7 hole calls, 3 tree ops)
+ok 7: click #tick (2 hole calls, 3 tree ops)
   @0 t2 start [ticker]
   @0 t1 when: park
   @0 t2 sleep 100
@@ -15,7 +15,7 @@ ok 8: advance 250
   @200 t2 sleep 100
   @200 t1 when: park
 ok 9: expect text #ticks "2"
-ok 10: click #tick (7 hole calls, 2 tree ops)
+ok 10: click #tick (1 hole calls, 2 tree ops)
   @250 t2 cancel (node gone)
   @250 t2 sleep: canceled
   @250 t2 write dropped (canceled)
@@ -24,14 +24,14 @@ ok 10: click #tick (7 hole calls, 2 tree ops)
 ok 11: advance 300
 ok 12: expect text #ticks "2"
 ok 13: expect running 1
-ok 15: click #restart (7 hole calls, 1 tree ops)
+ok 15: click #restart (1 hole calls, 1 tree ops)
   @550 cancel key timer
   @550 t3 start [on click]
   @550 t3 take key timer
   @550 t3 sleep 200
   @550 t1 when: park
 ok 16: advance 100
-ok 17: click #restart (7 hole calls, 0 tree ops)
+ok 17: click #restart (1 hole calls, 0 tree ops)
   @650 cancel key timer
   @650 t3 cancel (key)
   @650 t4 start [on click]
@@ -49,14 +49,14 @@ ok 20: advance 50
   @850 t4 end
   @850 t1 when: park
 ok 21: expect text #timer "fired"
-ok 22: click #restart (7 hole calls, 1 tree ops)
+ok 22: click #restart (1 hole calls, 1 tree ops)
   @850 cancel key timer
   @850 t5 start [on click]
   @850 t5 take key timer
   @850 t5 sleep 200
   @850 t1 when: park
 ok 23: advance 100
-ok 24: click #stop (7 hole calls, 1 tree ops)
+ok 24: click #stop (1 hole calls, 1 tree ops)
   @950 cancel key timer
   @950 t5 cancel (key)
   @950 t5 sleep: canceled
@@ -65,7 +65,7 @@ ok 24: click #stop (7 hole calls, 1 tree ops)
   @950 t1 when: park
 ok 25: advance 300
 ok 26: expect text #timer "stopped"
-ok 28: click #restart (7 hole calls, 1 tree ops)
+ok 28: click #restart (1 hole calls, 1 tree ops)
   @1250 cancel key timer
   @1250 t6 start [on click]
   @1250 t6 take key timer
@@ -155,21 +155,21 @@ ok 54: click #compute (7 hole calls, 1 tree ops)
   @2510 t14 end
   @2510 t1 when: park
 ok 55: expect text #sum "19900"
-ok 57: click #press (7 hole calls, 0 tree ops)
+ok 57: click #press (0 hole calls, 0 tree ops)
   @2510 t1 when: park
-ok 58: click #press (7 hole calls, 0 tree ops)
+ok 58: click #press (0 hole calls, 0 tree ops)
   @2510 t1 when: park
 ok 59: expect text #reached "no"
-ok 60: click #press (7 hole calls, 1 tree ops)
+ok 60: click #press (1 hole calls, 1 tree ops)
   @2510 t1 write
   @2510 t1 write
   @2510 t1 end
 ok 61: expect text #reached "yes at 3"
 ok 62: expect running 0
-ok 64: click "row.item button.start" @0 (7 hole calls, 0 tree ops)
+ok 64: click "row.item button.start" @0 (0 hole calls, 0 tree ops)
   @2510 t15 start [on click]
   @2510 t15 sleep 100
-ok 65: click "row.item button.start" @1 (7 hole calls, 0 tree ops)
+ok 65: click "row.item button.start" @1 (0 hole calls, 0 tree ops)
   @2510 t16 start [on click]
   @2510 t16 sleep 100
 ok 66: advance 100
@@ -178,7 +178,7 @@ ok 66: advance 100
   @2610 t16 write
   @2610 t16 sleep 100
 ok 67: expect texts "row.item label.count" "1" "1"
-ok 68: click "row.item button.remove" @0 (8 hole calls, 1 tree ops)
+ok 68: click "row.item button.remove" @0 (1 hole calls, 1 tree ops)
   @2610 t15 cancel (block gone)
   @2610 t15 sleep: canceled
   @2610 t15 write dropped (canceled)
@@ -188,7 +188,7 @@ ok 69: advance 200
   @2710 t16 write
   @2710 t16 end
 ok 70: expect texts "row.item label.count" "2"
-ok 72: click "row.item button.go" @0 (7 hole calls, 4 tree ops)
+ok 72: click "row.item button.go" @0 (0 hole calls, 4 tree ops)
   @2810 t17 start [#rows job]
   @2810 t17 sleep 50
 ok 73: advance 100
@@ -201,12 +201,12 @@ ok 73: advance 100
   @2860 t17 end (canceled)
 ok 74: expect texts "row.item label.status" "done"
 ok 75: expect texts "row.item label.note" ""
-ok 77: click #add (13 hole calls, 9 tree ops)
-ok 78: click "row.item button.watch" @1 (7 hole calls, 0 tree ops)
+ok 77: click #add (6 hole calls, 9 tree ops)
+ok 78: click "row.item button.watch" @1 (0 hole calls, 0 tree ops)
   @2910 t18 start [on click]
   @2910 t18 sleep 1000
 ok 79: advance 10
-ok 80: click "row.item button.remove" @1 (8 hole calls, 1 tree ops)
+ok 80: click "row.item button.remove" @1 (1 hole calls, 1 tree ops)
   @2920 t18 cancel (block gone)
   @2920 t18 sleep: canceled
   @2920 t18 failed: ReadAfterCancel("row 3")

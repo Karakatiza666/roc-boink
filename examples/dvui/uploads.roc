@@ -133,16 +133,20 @@ view =
 			Dvui.column(
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
-					Dvui.task("slots", slots!),
-					Dvui.row(
-						[Dvui.gap(8)],
-						[
-							Dvui.button([Dvui.id("add"), Dvui.on_click(add)], [Dvui.text("Add file")]),
-							Dvui.button([Dvui.id("cancel"), Dvui.on_click(cancel_all)], [Dvui.text("Cancel all")]),
-							Dvui.button([Dvui.on_click(clear)], [Dvui.text("Clear")]),
-						],
+					# Labels: every part reads and writes the items; `add` also writes `next`.
+					Dvui.scope("items", Dvui.task("slots", slots!)),
+					Dvui.scope(
+						"items",
+						Dvui.row(
+							[Dvui.gap(8)],
+							[
+								Dvui.button([Dvui.id("add"), Dvui.on_click(add).writes("items /next")], [Dvui.text("Add file")]),
+								Dvui.button([Dvui.id("cancel"), Dvui.on_click(cancel_all)], [Dvui.text("Cancel all")]),
+								Dvui.button([Dvui.on_click(clear)], [Dvui.text("Clear")]),
+							],
+						),
 					),
-					Dvui.each(items_lens, |it| it.url, row),
+					Dvui.scope("items", Dvui.each(items_lens, |it| it.url, row)),
 				],
 			),
 		],

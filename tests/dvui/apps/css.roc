@@ -44,40 +44,48 @@ base =
 
 view : View(Model)
 view =
-	Dvui.window(
-		[Dvui.stylesheet(base), Dvui.stylesheet_of(|m| m.extra), Dvui.stylesheet_of(|m| if m.sib "#chk:checked + .after { color: #cc0000; text-decoration: underline }" else ""), Dvui.title("CSS"), Dvui.size(480, 640), Dvui.theme(Theme.light)],
-		[
-			Dvui.column(
-				[Dvui.id("page"), Dvui.class_of(|m| m.page)],
-				[
-					Dvui.label([Dvui.id("title"), Dvui.class("title")], [Dvui.text("Title")]),
-					Dvui.row(
-						[Dvui.id("bar"), Dvui.class("bar")],
-						[
-							Dvui.button([Dvui.id("swap"), Dvui.on_click(|m| { ..m, extra: if m.extra == "" ".card { padding: 16px }" else "" })], [Dvui.text("swap")]),
-							Dvui.button([Dvui.id("dark"), Dvui.on_click(|m| { ..m, page: if m.page == "" "page-dark" else "" })], [Dvui.text("dark")]),
-							Dvui.button([Dvui.id("more"), Dvui.on_click(|m| { ..m, rows: many(10000) })], [Dvui.text("more")]),
-							Dvui.button([Dvui.id("nosib"), Dvui.on_click(|m| { ..m, sib: False })], [Dvui.text("nosib")]),
-							Dvui.button([Dvui.id("bad"), Dvui.on_click(|m| { ..m, bad: !m.bad })], [Dvui.text("bad")]),
-							Dvui.checkbox([Dvui.id("chk"), Dvui.checked_of(|m| m.checked), Dvui.on_toggle(|b, m| { ..m, checked: b })], []),
-							Dvui.label([Dvui.id("after"), Dvui.class("after")], [Dvui.text("checked?")]),
-						],
-					),
-					Dvui.label([Dvui.id("gone"), Dvui.class("gone")], [Dvui.text("gone")]),
-					Dvui.label([Dvui.id("ghost"), Dvui.style("visibility: hidden")], [Dvui.text("ghost")]),
-					Dvui.row([Dvui.id("card"), Dvui.class("card")], [Dvui.label([Dvui.class("cardtext")], [Dvui.text("card")])]),
+	# Labels: the window's sheets read `extra` and `sib`, the page's class `page`; every other
+	# part names its field from the root.
+	Dvui.scope(
+		"extra sib",
+		Dvui.window(
+			[Dvui.stylesheet(base), Dvui.stylesheet_of(|m| m.extra), Dvui.stylesheet_of(|m| if m.sib "#chk:checked + .after { color: #cc0000; text-decoration: underline }" else ""), Dvui.title("CSS"), Dvui.size(480, 640), Dvui.theme(Theme.light)],
+			[
+				Dvui.scope(
+					"/page",
 					Dvui.column(
-						[Dvui.id("vars"), Dvui.class("vars")],
+						[Dvui.id("page"), Dvui.class_of(|m| m.page)],
 						[
-							Dvui.label([Dvui.id("accent"), Dvui.style("color: var(--accent, red)")], [Dvui.text("accent")]),
-							Dvui.label([Dvui.id("fallback"), Dvui.style("color: var(--nope, var(--boink-danger))")], [Dvui.text("fallback")]),
+							Dvui.label([Dvui.id("title"), Dvui.class("title")], [Dvui.text("Title")]),
+							Dvui.row(
+								[Dvui.id("bar"), Dvui.class("bar")],
+								[
+									Dvui.button([Dvui.id("swap"), Dvui.on_click(|m| { ..m, extra: if m.extra == "" ".card { padding: 16px }" else "" }).writes("/extra")], [Dvui.text("swap")]),
+									Dvui.button([Dvui.id("dark"), Dvui.on_click(|m| { ..m, page: if m.page == "" "page-dark" else "" }).writes("/page")], [Dvui.text("dark")]),
+									Dvui.button([Dvui.id("more"), Dvui.on_click(|m| { ..m, rows: many(10000) }).writes("/rows")], [Dvui.text("more")]),
+									Dvui.button([Dvui.id("nosib"), Dvui.on_click(|m| { ..m, sib: False }).writes("/sib")], [Dvui.text("nosib")]),
+									Dvui.button([Dvui.id("bad"), Dvui.on_click(|m| { ..m, bad: !m.bad }).writes("/bad")], [Dvui.text("bad")]),
+									Dvui.scope("/checked", Dvui.checkbox([Dvui.id("chk"), Dvui.checked_of(|m| m.checked), Dvui.on_toggle(|b, m| { ..m, checked: b })], [])),
+									Dvui.label([Dvui.id("after"), Dvui.class("after")], [Dvui.text("checked?")]),
+								],
+							),
+							Dvui.label([Dvui.id("gone"), Dvui.class("gone")], [Dvui.text("gone")]),
+							Dvui.label([Dvui.id("ghost"), Dvui.style("visibility: hidden")], [Dvui.text("ghost")]),
+							Dvui.row([Dvui.id("card"), Dvui.class("card")], [Dvui.label([Dvui.class("cardtext")], [Dvui.text("card")])]),
+							Dvui.column(
+								[Dvui.id("vars"), Dvui.class("vars")],
+								[
+									Dvui.label([Dvui.id("accent"), Dvui.style("color: var(--accent, red)")], [Dvui.text("accent")]),
+									Dvui.label([Dvui.id("fallback"), Dvui.style("color: var(--nope, var(--boink-danger))")], [Dvui.text("fallback")]),
+								],
+							),
+							Dvui.scope("/bad", Dvui.show(|m| m.bad, Dvui.label([Dvui.id("badlabel"), Dvui.class("bad bg-teal-450")], [Dvui.text("bad")]))),
+							Dvui.scope("/rows", Dvui.scroll(Vertical, [Dvui.style("flex: 1")], [Dvui.column([Dvui.id("list"), Dvui.class("list")], [Dvui.each(rows_lens, |r| r, row)])])),
 						],
 					),
-					Dvui.show(|m| m.bad, Dvui.label([Dvui.id("badlabel"), Dvui.class("bad bg-teal-450")], [Dvui.text("bad")])),
-					Dvui.scroll(Vertical, [Dvui.style("flex: 1")], [Dvui.column([Dvui.id("list"), Dvui.class("list")], [Dvui.each(rows_lens, |r| r, row)])]),
-				],
-			),
-		],
+				),
+			],
+		),
 	)
 
 row : View(Str)

@@ -32,13 +32,13 @@ type #query ""
 expect text label ""
 # ctx.latest!: the second input restarts its keyed task; Stop cancels it.
 type input "ro" @1
-# Lines 35 and 36 keep the step numbers of the DVUI script (its `expect calls 2`, C4b labels; this app has no labels).
-expect running 1
+# Labels (C4e, as the DVUI script): the input's scope is `other other_hits`: its value hole and the hits label.
+expect calls 2
 advance 100
 type input "r" @1
 advance 300
-# The task that the second input started has ended.
-expect running 0
+# The task's 2 writes keep the scope of the handler: 2 holes each (10 with all; DVUI counts the last write).
+expect calls 4
 expect text label @1 "rust\nruby"
 type input "ro" @1
 advance 260

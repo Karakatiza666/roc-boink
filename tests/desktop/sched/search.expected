@@ -70,7 +70,7 @@ ok 34: type input "ro" @1 (1 ops)
   @990 t7 start [on input]
   @990 t7 take key search
   @990 t7 sleep 250
-ok 36: expect running 1
+ok 36: expect calls 2
 ok 37: advance 100
 ok 38: type input "r" @1 (1 ops)
   @1090 cancel key search
@@ -87,7 +87,7 @@ ok 39: advance 300
   @1380 t8 write
   @1380 t8 write
   @1380 t8 end
-ok 41: expect running 0
+ok 41: expect calls 4
 ok 42: expect text label @1 "rust\nruby"
 ok 43: type input "ro" @1 (1 ops)
   @1390 cancel key search

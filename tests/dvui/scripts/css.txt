@@ -8,6 +8,8 @@ cascade #card
 cascade #accent
 # A sheet from the model (`stylesheet_of`): parsed again, the window restyled.
 click #swap
+# Labels (C4e): `.writes("/extra")` wakes the two sheets of the window, not the page or the list (5 before).
+expect calls 2
 expect styles "../goldens/css-swap.styles"
 click #swap
 hover #title

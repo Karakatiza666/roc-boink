@@ -84,7 +84,7 @@ view =
 			Dvui.column(
 				[Dvui.id("page"), Dvui.class_of(|m| if m.wide "page wide" else "page")],
 				[
-					Dvui.button([Dvui.id("widen"), Dvui.on_click(|m| { ..m, wide: !m.wide })], [Dvui.text("Widen")]),
+					Dvui.button([Dvui.id("widen"), Dvui.on_click(|m| { ..m, wide: !m.wide }).writes("wide")], [Dvui.text("Widen")]),
 					Dvui.row([Dvui.id("grow"), Dvui.class("grow")], [box("a1", "g1"), box("a2", "g2"), box("a3", "fixed")]),
 					Dvui.row([Dvui.id("shrink"), Dvui.class("shrink")], [box("b1", "s1"), box("b2", "s3")]),
 					Dvui.row([Dvui.id("wrap"), Dvui.class("wrap")], [box("w1", "w"), box("w2", "w"), box("w3", "w"), box("w4", "w")]),
@@ -96,7 +96,7 @@ view =
 						[Dvui.id("texts"), Dvui.class("texts")],
 						[Dvui.label([Dvui.id("words"), Dvui.class("words"), Dvui.wrap(Words)], [Dvui.text("words wrap at spaces into several lines")]), cell("side2")],
 					),
-					Dvui.scroll(Vertical, [Dvui.id("list"), Dvui.class("list")], [Dvui.column([Dvui.id("rows"), Dvui.class("rows")], [Dvui.each(items_lens, |i| i.id, item)])]),
+					Dvui.scroll(Vertical, [Dvui.id("list"), Dvui.class("list")], [Dvui.column([Dvui.id("rows"), Dvui.class("rows")], [Dvui.scope("items", Dvui.each(items_lens, |i| i.id, item))])]),
 				],
 			),
 		],

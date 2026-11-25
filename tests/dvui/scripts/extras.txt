@@ -51,6 +51,8 @@ expect text #files "window /x"
 click name "Save document"
 expect text #saved "saved 1"
 type name "Email" "me@x"
+# Labels (C4e): the field is in `scope("/email")` in its branch: only its value hole runs (9 before).
+expect calls 1
 expect edit #email "me@x"
 expect law
 # A combo box: typing opens the suggestions; Down and Enter pick one.

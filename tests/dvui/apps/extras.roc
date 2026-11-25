@@ -84,7 +84,7 @@ toasts_lens : Lens(Model, List(Str))
 toasts_lens = Lens.new(|m| m.toasts, |m, f| { ..m, toasts: f(m.toasts) })
 
 go : Str, Str -> View(Model)
-go = |key, caption| Dvui.button([Dvui.id("go_${key}"), Dvui.on_click(|m| { ..m, page: key })], [Dvui.text(caption)])
+go = |key, caption| Dvui.button([Dvui.id("go_${key}"), Dvui.on_click(|m| { ..m, page: key }).writes("page")], [Dvui.text(caption)])
 
 selected : Style
 selected = Style.new.bg(Token(PrimaryWeak)).border(1, Token(Primary)).pad(4)
@@ -97,11 +97,14 @@ styles_page =
 	Dvui.column(
 		[Dvui.id("styles"), Dvui.gap(6)],
 		[
-			Dvui.row([Dvui.id("pick"), Dvui.style_if(|m| m.sel, selected, plain), Dvui.on_click(|m| { ..m, sel: !m.sel })], [Dvui.text("select me")]),
-			Dvui.row([Dvui.id("padded"), Dvui.style_of(|m| Style.new.pad(m.pad).bg(Token(SurfaceSubtle))), Dvui.on_click(|m| { ..m, pad: m.pad + 4 })], [Dvui.text("grow")]),
-			Dvui.button(
-				[Dvui.id("shade"), Dvui.styled_of(|m, st| Style.new.radius(if (st.hovered) 12 else 2).opacity(if (st.hovered) 60 else 100).bg(if (m.sel) Token(Danger) else Token(Primary)).fg(Token(PrimaryText)))],
-				[Dvui.text("shade")],
+			Dvui.scope("/sel", Dvui.row([Dvui.id("pick"), Dvui.style_if(|m| m.sel, selected, plain), Dvui.on_click(|m| { ..m, sel: !m.sel })], [Dvui.text("select me")])),
+			Dvui.scope("/pad", Dvui.row([Dvui.id("padded"), Dvui.style_of(|m| Style.new.pad(m.pad).bg(Token(SurfaceSubtle))), Dvui.on_click(|m| { ..m, pad: m.pad + 4 })], [Dvui.text("grow")])),
+			Dvui.scope(
+				"/sel",
+				Dvui.button(
+					[Dvui.id("shade"), Dvui.styled_of(|m, st| Style.new.radius(if (st.hovered) 12 else 2).opacity(if (st.hovered) 60 else 100).bg(if (m.sel) Token(Danger) else Token(Primary)).fg(Token(PrimaryText)))],
+					[Dvui.text("shade")],
+				),
 			),
 			Dvui.row([Dvui.gap(4)], [Dvui.button([Dvui.id("primary"), Dvui.styled(Style.primary)], [Dvui.text("Primary")]), Dvui.button([Dvui.styled(Style.danger)], [Dvui.text("Danger")]), Dvui.label([Dvui.style(Style.badge)], [Dvui.text("new")])]),
 			Dvui.row([Dvui.id("half"), Dvui.width(Pct(50)), Dvui.bg(Token(Control))], [Dvui.text("half")]),
@@ -135,16 +138,19 @@ table_page =
 	Dvui.column(
 		[Dvui.gap(4), Dvui.width(Fill), Dvui.height(Fill)],
 		[
-			Dvui.label([Dvui.id("sorted")], [Dvui.text_of(|m| m.sorted)]),
-			Dvui.table(
-				[Dvui.id("tbl"), Dvui.gap(4), Dvui.height(Px(300)), Dvui.on_sort(sort_rows)],
-				rows_lens,
-				|r| r.id.to_str(),
-				[
-					{ title: "Id", width: Px(40), cell: Dvui.text_of(|r| r.id.to_str()) },
-					{ title: "Name", width: Fill, cell: Dvui.label([Dvui.class("name")], [Dvui.text_of(|r| r.name)]) },
-					{ title: "Size", width: Fit, cell: Dvui.text_of(|r| r.size.to_str()) },
-				],
+			Dvui.scope("/sorted", Dvui.label([Dvui.id("sorted")], [Dvui.text_of(|m| m.sorted)])),
+			Dvui.scope(
+				"/rows /sorted",
+				Dvui.table(
+					[Dvui.id("tbl"), Dvui.gap(4), Dvui.height(Px(300)), Dvui.on_sort(sort_rows)],
+					rows_lens,
+					|r| r.id.to_str(),
+					[
+						{ title: "Id", width: Px(40), cell: Dvui.text_of(|r| r.id.to_str()) },
+						{ title: "Name", width: Fill, cell: Dvui.label([Dvui.class("name")], [Dvui.text_of(|r| r.name)]) },
+						{ title: "Size", width: Fit, cell: Dvui.text_of(|r| r.size.to_str()) },
+					],
+				),
 			),
 		],
 	)
@@ -166,19 +172,22 @@ draw_page =
 	Dvui.column(
 		[Dvui.gap(4)],
 		[
-			Dvui.canvas(
-				[Dvui.id("cv"), Dvui.width(Px(200)), Dvui.height(Px(120)), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_pointer(on_pointer)],
-				|m|
-					[
-						Rect({ x: 10, y: 10, w: 40, h: 20, fill: Token(Primary) }),
-						Frame({ x: 60, y: 10, w: 40, h: 20, width: 2, color: Token(Danger) }),
-						Line({ x1: 0, y1: 100, x2: 200, y2: 100, width: 1, color: Default }),
-						Label({ x: 110, y: 10, text: "hi", color: Token(Text) }),
-						Polyline({ points: m.points, width: 2, color: Token(Focus) }),
-					].concat(m.points.map(|(x, y)| Circle({ x, y, r: 3, fill: Token(Primary) }))),
+			Dvui.scope(
+				"/points /pointer",
+				Dvui.canvas(
+					[Dvui.id("cv"), Dvui.width(Px(200)), Dvui.height(Px(120)), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_pointer(on_pointer)],
+					|m|
+						[
+							Rect({ x: 10, y: 10, w: 40, h: 20, fill: Token(Primary) }),
+							Frame({ x: 60, y: 10, w: 40, h: 20, width: 2, color: Token(Danger) }),
+							Line({ x1: 0, y1: 100, x2: 200, y2: 100, width: 1, color: Default }),
+							Label({ x: 110, y: 10, text: "hi", color: Token(Text) }),
+							Polyline({ points: m.points, width: 2, color: Token(Focus) }),
+						].concat(m.points.map(|(x, y)| Circle({ x, y, r: 3, fill: Token(Primary) }))),
+				),
 			),
-			Dvui.label([Dvui.id("ptr")], [Dvui.text_of(|m| m.pointer)]),
-			Dvui.plot([Dvui.id("pl"), Dvui.width(Px(200)), Dvui.height(Px(100))], |m| [{ label: "pts", points: if (m.points.is_empty()) [(0, 0), (1, 1)] else m.points, color: Token(Primary) }]),
+			Dvui.scope("/pointer", Dvui.label([Dvui.id("ptr")], [Dvui.text_of(|m| m.pointer)])),
+			Dvui.scope("/points", Dvui.plot([Dvui.id("pl"), Dvui.width(Px(200)), Dvui.height(Px(100))], |m| [{ label: "pts", points: if (m.points.is_empty()) [(0, 0), (1, 1)] else m.points, color: Token(Primary) }])),
 		],
 	)
 
@@ -200,28 +209,31 @@ forms_page =
 	Dvui.column(
 		[Dvui.gap(6), Dvui.width(Fill)],
 		[
-			Dvui.column([Dvui.id("drop"), Dvui.pad(8), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_files(|fs, m| { ..m, files: Str.join_with(fs, ",") })], [Dvui.text("drop here")]),
+			Dvui.scope("/files", Dvui.column([Dvui.id("drop"), Dvui.pad(8), Dvui.bg(Token(SurfaceSubtle)), Dvui.on_files(|fs, m| { ..m, files: Str.join_with(fs, ",") })], [Dvui.text("drop here")])),
 			Dvui.label([Dvui.id("outside")], [Dvui.text("outside")]),
-			Dvui.label([Dvui.id("files")], [Dvui.text_of(|m| m.files)]),
-			Dvui.button([Dvui.a11y("Save document"), Dvui.on_click(|m| { ..m, saved: m.saved + 1 })], [Dvui.icon(Save, [])]),
-			Dvui.label([Dvui.id("saved")], [Dvui.text_of(|m| "saved ${m.saved.to_str()}")]),
-			Dvui.field("Email", Dvui.text_input([Dvui.id("email"), Dvui.value_of(|m| m.email), Dvui.on_input(|v, m| { ..m, email: v })])),
-			Dvui.text_input([
-				Dvui.id("fruit"),
-				Dvui.value_of(|m| m.fruit),
-				Dvui.on_input(|v, m| { ..m, fruit: v }),
-				Dvui.suggest_of(|m| ["apple", "apricot", "banana"].keep_if(|f| m.fruit != "" and f.starts_with(m.fruit))),
-				Dvui.on_suggest(|v, m| { ..m, picked: v }),
-			]),
-			Dvui.label([Dvui.id("picked")], [Dvui.text_of(|m| "picked ${m.picked}")]),
+			Dvui.scope("/files", Dvui.label([Dvui.id("files")], [Dvui.text_of(|m| m.files)])),
+			Dvui.scope("/saved", Dvui.button([Dvui.a11y("Save document"), Dvui.on_click(|m| { ..m, saved: m.saved + 1 })], [Dvui.icon(Save, [])])),
+			Dvui.scope("/saved", Dvui.label([Dvui.id("saved")], [Dvui.text_of(|m| "saved ${m.saved.to_str()}")])),
+			Dvui.scope("/email", Dvui.field("Email", Dvui.text_input([Dvui.id("email"), Dvui.value_of(|m| m.email), Dvui.on_input(|v, m| { ..m, email: v })]))),
+			Dvui.scope(
+				"/fruit /picked",
+				Dvui.text_input([
+					Dvui.id("fruit"),
+					Dvui.value_of(|m| m.fruit),
+					Dvui.on_input(|v, m| { ..m, fruit: v }),
+					Dvui.suggest_of(|m| ["apple", "apricot", "banana"].keep_if(|f| m.fruit != "" and f.starts_with(m.fruit))),
+					Dvui.on_suggest(|v, m| { ..m, picked: v }),
+				]),
+			),
+			Dvui.scope("/picked", Dvui.label([Dvui.id("picked")], [Dvui.text_of(|m| "picked ${m.picked}")])),
 			Dvui.image(dot, [Dvui.id("cover"), Dvui.width(Px(60)), Dvui.height(Px(20)), Dvui.fit(Cover)]),
-			Dvui.reorder([Dvui.id("order"), Dvui.width(Px(160))], order_lens, |s| s, Dvui.label([Dvui.class("ord")], [Dvui.text_of(|s| s)])),
-			Dvui.label([Dvui.id("orderis")], [Dvui.text_of(|m| Str.join_with(m.order, ""))]),
-			Dvui.button([Dvui.id("toast"), Dvui.on_click(|m| { ..m, toasts: m.toasts.append("saved ${m.toasts.len().to_str()}") })], [Dvui.text("Toast")]),
-			Dvui.toasts(toasts_lens, |t| t, Dvui.row([Dvui.class("toast"), Dvui.pad(8), Dvui.bg(Token(SurfaceInverse)), Dvui.fg(Token(TextInverse)), Dvui.on_click_remove({})], [Dvui.text_of(|t| t)])),
-			Dvui.label([Dvui.id("scheme")], [Dvui.text_of(|m| "scheme ${m.scheme}")]),
-			Dvui.on_scheme(|s, m| { ..m, scheme: if (s == Dark) "dark" else "light" }),
-			Dvui.on_files_dropped(|fs, m| { ..m, files: "window ${Str.join_with(fs, ",")}" }),
+			Dvui.scope("/order", Dvui.reorder([Dvui.id("order"), Dvui.width(Px(160))], order_lens, |s| s, Dvui.label([Dvui.class("ord")], [Dvui.text_of(|s| s)]))),
+			Dvui.scope("/order", Dvui.label([Dvui.id("orderis")], [Dvui.text_of(|m| Str.join_with(m.order, ""))])),
+			Dvui.scope("/toasts", Dvui.button([Dvui.id("toast"), Dvui.on_click(|m| { ..m, toasts: m.toasts.append("saved ${m.toasts.len().to_str()}") })], [Dvui.text("Toast")])),
+			Dvui.scope("/toasts", Dvui.toasts(toasts_lens, |t| t, Dvui.row([Dvui.class("toast"), Dvui.pad(8), Dvui.bg(Token(SurfaceInverse)), Dvui.fg(Token(TextInverse)), Dvui.on_click_remove({})], [Dvui.text_of(|t| t)]))),
+			Dvui.scope("/scheme", Dvui.label([Dvui.id("scheme")], [Dvui.text_of(|m| "scheme ${m.scheme}")])),
+			Dvui.scope("/scheme", Dvui.on_scheme(|s, m| { ..m, scheme: if (s == Dark) "dark" else "light" })),
+			Dvui.scope("/files", Dvui.on_files_dropped(|fs, m| { ..m, files: "window ${Str.join_with(fs, ",")}" })),
 		],
 	)
 
@@ -248,7 +260,7 @@ tab_page =
 		[Dvui.gap(4)],
 		[
 			Dvui.button([Dvui.id("first")], [Dvui.text("first")]),
-			Dvui.scroll(Vertical, [Dvui.id("tlist"), Dvui.height(Px(120)), Dvui.width(Px(200))], [Dvui.column([Dvui.gap(2)], [Dvui.each_any(tabs_lens, |s| s, tab_item)])]),
+			Dvui.scope("/tabbed", Dvui.scroll(Vertical, [Dvui.id("tlist"), Dvui.height(Px(120)), Dvui.width(Px(200))], [Dvui.column([Dvui.gap(2)], [Dvui.each_any(tabs_lens, |s| s, tab_item)])])),
 		],
 	)
 
@@ -260,18 +272,23 @@ view =
 			Dvui.column(
 				[Dvui.id("page"), Dvui.gap(6), Dvui.pad(4), Dvui.width(Fill), Dvui.height(Fill)],
 				[
+					# Labels: the tabs write `page`, the switch reads it. A branch has no scope around it,
+					# so its parts name their fields from the root (`/sel`).
 					Dvui.row([Dvui.gap(4)], [go("styles", "Styles"), go("grid", "Grid"), go("table", "Table"), go("draw", "Draw"), go("forms", "Forms"), go("tab", "Tab")]),
-					Dvui.switch(
-						|m| m.page,
-						|k|
-							match k {
-								"grid" => grid_page
-								"table" => table_page
-								"draw" => draw_page
-								"forms" => forms_page
-								"tab" => tab_page
-								_ => styles_page
-							},
+					Dvui.scope(
+						"page",
+						Dvui.switch(
+							|m| m.page,
+							|k|
+								match k {
+									"grid" => grid_page
+									"table" => table_page
+									"draw" => draw_page
+									"forms" => forms_page
+									"tab" => tab_page
+									_ => styles_page
+								},
+						),
 					),
 				],
 			),

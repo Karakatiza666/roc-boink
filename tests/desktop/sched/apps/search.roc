@@ -58,38 +58,47 @@ view =
 				"div",
 				[],
 				[
-					el("input", [attr("id", "query"), Html.prop_of("value", |m| m.query), Html.on_input(|s, m| { ..m, query: s })], []),
-					Html.load(|m| m.query, hits_lens, search!),
-					el("label", [], [text_of(|m| Str.join_with(show(m.hits), "\n"))]),
-					el(
-						"input",
-						[
-							Html.prop_of("value", |m| m.other),
-							Html.on_input_latest(
-								"search",
-								|s, m| { ..m, other: s },
-								|s, io| {
-									hits = search!(s, io)?
-									io.write!(|x| { ..x, other_hits: hits })
-									Ok({})
-								},
-							),
-						],
-						[],
+					# Labels (as examples/dvui/search.roc): each part names the fields it reads and
+					# writes, so a write skips the holes of the other parts. A task writes in the
+					# scope of what started it.
+					Html.scope("query", el("input", [attr("id", "query"), Html.prop_of("value", |m| m.query), Html.on_input(|s, m| { ..m, query: s })], [])),
+					Html.scope("query hits", Html.load(|m| m.query, hits_lens, search!)),
+					Html.scope("hits", el("label", [], [text_of(|m| Str.join_with(show(m.hits), "\n"))])),
+					Html.scope(
+						"other other_hits",
+						el(
+							"input",
+							[
+								Html.prop_of("value", |m| m.other),
+								Html.on_input_latest(
+									"search",
+									|s, m| { ..m, other: s },
+									|s, io| {
+										hits = search!(s, io)?
+										io.write!(|x| { ..x, other_hits: hits })
+										Ok({})
+									},
+								),
+							],
+							[],
+						),
 					),
-					el(
-						"button",
-						[
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.cancel!("search")
-									m
-								},
-							),
-						],
-						[text("Stop")],
+					Html.scope(
+						"other",
+						el(
+							"button",
+							[
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.cancel!("search")
+										m
+									},
+								),
+							],
+							[text("Stop")],
+						),
 					),
-					el("label", [], [text_of(|m| Str.join_with(m.other_hits, "\n"))]),
+					Html.scope("other_hits", el("label", [], [text_of(|m| Str.join_with(m.other_hits, "\n"))])),
 				],
 			),
 		],

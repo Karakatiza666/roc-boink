@@ -210,8 +210,9 @@ row =
 		[Dvui.class("exchange"), Dvui.gap(8)],
 		[
 			Dvui.text_of(|p| "${p.local.name}: ${p.local.status}"),
-			Dvui.button([Dvui.class("onoff"), Dvui.on_click(|p| { ..p, local: { ..p.local, on: !p.local.on } })], [Dvui.text("on/off")]),
-			Dvui.show(|p| p.local.on, Dvui.task("feed", feed!)),
+			# `@local`: the button and the feed write their row's side of the pair scope.
+			Dvui.scope("@local", Dvui.button([Dvui.class("onoff"), Dvui.on_click(|p| { ..p, local: { ..p.local, on: !p.local.on } })], [Dvui.text("on/off")])),
+			Dvui.scope("@local", Dvui.show(|p| p.local.on, Dvui.task("feed", feed!))),
 		],
 	)
 
@@ -226,17 +227,22 @@ view =
 			Dvui.column(
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
-					Dvui.text_of(|m| "live: ${m.exchanges.count_if(|e| e.status == "live").to_str()}/3"),
-					Dvui.each_with(exchanges_lens, |e| e.name, Lens.shared({}), row),
-					Dvui.row(
-						[Dvui.gap(8)],
-						[
-							Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|s, m| { ..m, draft: s }), Dvui.on_submit(|_, m| add(m))]),
-							Dvui.button([Dvui.on_click(add)], [Dvui.text("Add")]),
-						],
+					# Labels: each part names the fields it reads and writes; the rows are a
+					# pair scope (their exchange, and the shared symbols).
+					Dvui.scope("exchanges", Dvui.text_of(|m| "live: ${m.exchanges.count_if(|e| e.status == "live").to_str()}/3")),
+					Dvui.scope("exchanges|shared", Dvui.each_with(exchanges_lens, |e| e.name, Lens.shared({}), row)),
+					Dvui.scope(
+						"draft",
+						Dvui.row(
+							[Dvui.gap(8)],
+							[
+								Dvui.text_input([Dvui.value_of(|m| m.draft), Dvui.on_input(|s, m| { ..m, draft: s }), Dvui.on_submit(|_, m| add(m)).writes("draft /shared")]),
+								Dvui.button([Dvui.on_click(add).writes("draft /shared")], [Dvui.text("Add")]),
+							],
+						),
 					),
-					Dvui.lines(table),
-					Dvui.text_input([Dvui.placeholder("remove a symbol"), Dvui.on_submit(|sym, m| remove(m, sym.trim().with_ascii_uppercased()))]),
+					Dvui.scope("exchanges shared", Dvui.lines(table)),
+					Dvui.scope("exchanges shared", Dvui.text_input([Dvui.placeholder("remove a symbol"), Dvui.on_submit(|sym, m| remove(m, sym.trim().with_ascii_uppercased()))])),
 				],
 			),
 		],

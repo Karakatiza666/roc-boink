@@ -6,6 +6,8 @@ expect text #size "640x480"
 expect text #focus "+"
 expect text #look "light full 1"
 resize 800 500
+# Labels (C4e): `on_resize` is in `scope("size")`: only the size label runs (5 before).
+expect calls 1
 expect dispatched "resize window 800\t500"
 expect text #size "800x500"
 resize 800 500

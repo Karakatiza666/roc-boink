@@ -323,7 +323,7 @@ run_button = |id, task!|
 					ctx.run!(task!)
 					m
 				},
-			),
+			).writes("log"),
 		],
 		[Dvui.text(id)],
 	)
@@ -338,7 +338,7 @@ key_button = |id, task!|
 					ctx.latest!(id, task!)
 					m
 				},
-			),
+			).writes("log"),
 		],
 		[Dvui.text(id)],
 	)
@@ -353,7 +353,7 @@ stop_button = |id, key|
 					ctx.cancel!(key)
 					m
 				},
-			),
+			).writes("log"),
 		],
 		[Dvui.text(id)],
 	)
@@ -366,8 +366,9 @@ view =
 			Dvui.column(
 				[Dvui.gap(4)],
 				[
-					Dvui.label([Dvui.id("log")], [Dvui.text_of(|m| Str.join_with(m.log, "|"))]),
-					Dvui.button([Dvui.id("clear"), Dvui.on_click(|m| { ..m, log: [] })], [Dvui.text("Clear")]),
+					# Labels: the log, and the buttons whose tasks write it, are `log`; the jobs are `jobs`.
+					Dvui.scope("log", Dvui.label([Dvui.id("log")], [Dvui.text_of(|m| Str.join_with(m.log, "|"))])),
+					Dvui.button([Dvui.id("clear"), Dvui.on_click(|m| { ..m, log: [] }).writes("log")], [Dvui.text("Clear")]),
 					run_button("await", spawn_await!),
 					run_button("unawaited", unawaited!),
 					run_button("scoped", scoped!),
@@ -386,10 +387,10 @@ view =
 					stop_button("stop_stubborn", "stubborn"),
 					run_button("spin", spin!),
 					Dvui.button(
-						[Dvui.id("jobs"), Dvui.on_click(|m| { ..m, jobs: ["a", "bad", "c"].map(|name| { name, status: "running" }) })],
+						[Dvui.id("jobs"), Dvui.on_click(|m| { ..m, jobs: ["a", "bad", "c"].map(|name| { name, status: "running" }) }).writes("jobs")],
 						[Dvui.text("jobs")],
 					),
-					Dvui.each(jobs_lens, |j| j.name, job_view),
+					Dvui.scope("jobs", Dvui.each(jobs_lens, |j| j.name, job_view)),
 				],
 			),
 		],

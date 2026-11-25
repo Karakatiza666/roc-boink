@@ -52,9 +52,9 @@ view =
 					Dvui.row(
 						[Dvui.gap(4)],
 						[
-							Dvui.button([Dvui.id("ins"), Dvui.on_click(|m| { ..m, items: m.items.prepend({ id: "n${m.next.to_str()}", tall: Bool.True }), next: m.next + 1 })], [Dvui.text("Insert")]),
-							Dvui.button([Dvui.id("del"), Dvui.on_click(|m| { ..m, items: m.items.drop_first(1) })], [Dvui.text("Remove")]),
-							Dvui.button([Dvui.id("move"), Dvui.on_click(move_last)], [Dvui.text("Last first")]),
+							Dvui.button([Dvui.id("ins"), Dvui.on_click(|m| { ..m, items: m.items.prepend({ id: "n${m.next.to_str()}", tall: Bool.True }), next: m.next + 1 }).keeps_items()], [Dvui.text("Insert")]),
+							Dvui.button([Dvui.id("del"), Dvui.on_click(|m| { ..m, items: m.items.drop_first(1) }).keeps_items()], [Dvui.text("Remove")]),
+							Dvui.button([Dvui.id("move"), Dvui.on_click(move_last).keeps_items()], [Dvui.text("Last first")]),
 						],
 					),
 					Dvui.scroll(Vertical, [Dvui.id("list"), Dvui.height(Px(400)), Dvui.width(Fill)], [Dvui.column([Dvui.id("col"), Dvui.gap(2), Dvui.width(Fill)], [Dvui.each(items_lens, |i| i.id, item)])]),

@@ -95,10 +95,12 @@ view =
 			Dvui.column(
 				[Dvui.gap(4)],
 				[
-					Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())]),
-					Dvui.button([Dvui.id("tick"), Dvui.on_click(|m| { ..m, ticking: !m.ticking })], [Dvui.text("Tick")]),
-					Dvui.show(|m| m.ticking, Dvui.task("ticker", ticker!)),
-					Dvui.label([Dvui.id("timer")], [Dvui.text_of(|m| m.timer)]),
+					# Labels: each label names the field it reads; each button `.writes` what it and its
+					# tasks write (a task keeps the write set of its starter).
+					Dvui.scope("ticks", Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())])),
+					Dvui.button([Dvui.id("tick"), Dvui.on_click(|m| { ..m, ticking: !m.ticking }).writes("ticking")], [Dvui.text("Tick")]),
+					Dvui.scope("ticking ticks", Dvui.show(|m| m.ticking, Dvui.task("ticker", ticker!))),
+					Dvui.scope("timer", Dvui.label([Dvui.id("timer")], [Dvui.text_of(|m| m.timer)])),
 					Dvui.button(
 						[
 							Dvui.id("restart"),
@@ -114,7 +116,7 @@ view =
 									)
 									{ ..m, timer: "armed" }
 								},
-							),
+							).writes("timer"),
 						],
 						[Dvui.text("Restart")],
 					),
@@ -126,7 +128,7 @@ view =
 									ctx.cancel!("timer")
 									{ ..m, timer: "stopped" }
 								},
-							),
+							).writes("timer"),
 						],
 						[Dvui.text("Stop")],
 					),
@@ -152,7 +154,7 @@ view =
 									)
 									m
 								},
-							),
+							).writes("timer"),
 						],
 						[Dvui.text("Relay")],
 					),
@@ -176,7 +178,7 @@ view =
 									)
 									m
 								},
-							),
+							).writes("timer"),
 						],
 						[Dvui.text("Spawn")],
 					),
@@ -195,11 +197,11 @@ view =
 									)
 									{ ..m, flag: Bool.True }
 								},
-							),
+							).writes("flag saw"),
 						],
 						[Dvui.text("Flag")],
 					),
-					Dvui.label([Dvui.id("saw")], [Dvui.text_of(|m| m.saw)]),
+					Dvui.scope("saw", Dvui.label([Dvui.id("saw")], [Dvui.text_of(|m| m.saw)])),
 					# `defer!`: busy goes back to false however the task ends.
 					Dvui.button(
 						[
@@ -218,11 +220,11 @@ view =
 									)
 									m
 								},
-							),
+							).writes("busy sum"),
 						],
 						[Dvui.text("Busy")],
 					),
-					Dvui.label([Dvui.id("busyflag")], [Dvui.text_of(|m| if m.busy "busy" else "free")]),
+					Dvui.scope("busy", Dvui.label([Dvui.id("busyflag")], [Dvui.text_of(|m| if m.busy "busy" else "free")])),
 					Dvui.button(
 						[
 							Dvui.id("compute"),
@@ -231,16 +233,16 @@ view =
 									ctx.run!(compute!)
 									m
 								},
-							),
+							).writes("sum"),
 						],
 						[Dvui.text("Compute")],
 					),
-					Dvui.label([Dvui.id("sum")], [Dvui.text_of(|m| m.sum.to_str())]),
-					Dvui.task("watch", watch!),
-					Dvui.button([Dvui.id("press"), Dvui.on_click(|m| { ..m, presses: m.presses + 1 })], [Dvui.text("Press")]),
-					Dvui.label([Dvui.id("reached")], [Dvui.text_of(|m| m.reached)]),
-					Dvui.button([Dvui.id("add"), Dvui.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 })], [Dvui.text("Add")]),
-					Dvui.column([Dvui.id("rows")], [Dvui.each(rows_lens, |r| r.id, row)]),
+					Dvui.scope("sum", Dvui.label([Dvui.id("sum")], [Dvui.text_of(|m| m.sum.to_str())])),
+					Dvui.scope("presses reached", Dvui.task("watch", watch!)),
+					Dvui.button([Dvui.id("press"), Dvui.on_click(|m| { ..m, presses: m.presses + 1 }).writes("presses")], [Dvui.text("Press")]),
+					Dvui.scope("reached", Dvui.label([Dvui.id("reached")], [Dvui.text_of(|m| m.reached)])),
+					Dvui.button([Dvui.id("add"), Dvui.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 }).writes("rows next")], [Dvui.text("Add")]),
+					Dvui.scope("rows", Dvui.column([Dvui.id("rows")], [Dvui.each(rows_lens, |r| r.id, row)])),
 				],
 			),
 		],
