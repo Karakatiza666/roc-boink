@@ -143,7 +143,7 @@ pub const Parser = struct {
                     },
                     else => return ps.fail(start, "UNEXPECTED CLOSING TAG", "`</{s}>` has no open `<{s}>` in this block.", .{ name, name }),
                 }
-            } else if (ps.startsWith("<script")) {
+            } else if (ps.startsWith("<script") and !ps.rawScript(stop)) {
                 if (stop != .root) return ps.fail(ps.p, "SCRIPT", "A `<script>` goes at the top level of the file.", .{});
                 try ps.script();
             } else if (src[ps.p] == '<' and ps.p + 1 < src.len and std.ascii.isAlphabetic(src[ps.p + 1])) {
@@ -246,13 +246,44 @@ pub const Parser = struct {
         }
         const tag_text = tag.text(src);
         var kids: []Node = &.{};
-        if (!self_close and !ps.schema.isVoid(tag_text)) {
+        if (!self_close and ps.schema.isRawContent(tag_text)) {
+            kids = try ps.rawContent(open, tag_text);
+        } else if (!self_close and !ps.schema.isVoid(tag_text)) {
             const saved = ps.diag.open_hint;
             ps.diag.open_hint = @intCast(open);
             kids = try ps.nodesUntil(.{ .element = tag_text });
             ps.diag.open_hint = saved;
         }
         return .{ .tag = tag, .attrs = try attrs.toOwnedSlice(ps.gpa), .kids = kids, .open = @intCast(open) };
+    }
+
+    /// The contents of a raw-content element (the schema's `raw_content`): one text node up
+    /// to `</tag>`, with no holes and no markup. `ps.p` goes after the end tag.
+    fn rawContent(ps: *Parser, open: usize, tag: []const u8) ![]Node {
+        const src = ps.src;
+        var q = ps.p;
+        const end = while (std.mem.indexOfPos(u8, src, q, "</")) |e| {
+            const n = e + 2 + tag.len;
+            if (std.mem.startsWith(u8, src[e + 2 ..], tag) and n < src.len and (src[n] == '>' or std.ascii.isWhitespace(src[n]))) break e;
+            q = e + 2;
+        } else return ps.fail(open, "UNCLOSED TAG", "`<{s}>` has no `</{s}>`.", .{ tag, tag });
+        const start = ps.p;
+        const gt = std.mem.indexOfScalarPos(u8, src, end, '>') orelse return ps.fail(end, "UNCLOSED TAG", "`</{s}` has no `>`.", .{tag});
+        ps.p = gt + 1;
+        if (end == start) return &.{};
+        const kids = try ps.gpa.alloc(Node, 1);
+        kids[0] = .{ .text = .{ .start = @intCast(start), .end = @intCast(end) } };
+        return kids;
+    }
+
+    /// A `<script` in an element, with no `lang="roc"`, is markup when the schema has
+    /// `script` in `raw_content`. A top-level `<script>` is always Roc.
+    fn rawScript(ps: *Parser, stop: Stop) bool {
+        if (stop == .root or !ps.schema.isRawContent("script")) return false;
+        const n = ps.p + "<script".len;
+        if (n >= ps.src.len or !(ps.src[n] == '>' or ps.src[n] == '/' or std.ascii.isWhitespace(ps.src[n]))) return false;
+        const gt = std.mem.indexOfScalarPos(u8, ps.src, n, '>') orelse return false;
+        return std.mem.indexOf(u8, ps.src[n..gt], "lang=\"roc\"") == null;
     }
 
     fn attr(ps: *Parser) !Attr {
@@ -676,4 +707,17 @@ test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCH
     }
     try std.testing.expectEqualStrings("in:fade|global|x", at[0].name.text(src));
     try std.testing.expect(at[0].value == .expr);
+}
+
+test "raw content: `{`, `<` and `</styles>` inside `<style>` are text (the schema's raw_content)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<div><style>a > b { color: red } /* </styles> */</style><script>if (a < b) { f() }</script></div>";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const kids = file.nodes[0].element.kids;
+    try std.testing.expectEqual(@as(usize, 2), kids.len);
+    try std.testing.expectEqualStrings("a > b { color: red } /* </styles> */", kids[0].element.kids[0].text.text(src));
+    try std.testing.expectEqualStrings("if (a < b) { f() }", kids[1].element.kids[0].text.text(src));
 }

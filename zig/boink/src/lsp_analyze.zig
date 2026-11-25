@@ -229,7 +229,7 @@ const Scan = union(enum) { inside: Context, end: usize };
 
 /// Where `off` is, read from the text alone, so that it works on a buffer that
 /// does not parse (an unclosed hole while it is typed).
-fn contextAt(src: []const u8, off: usize) Context {
+fn contextAt(sc: *const schemam.Schema, src: []const u8, off: usize) Context {
     var i: usize = 0;
     while (i < off and i < src.len) {
         if (std.mem.startsWith(u8, src[i..], "<!--")) {
@@ -244,7 +244,7 @@ fn contextAt(src: []const u8, off: usize) Context {
             if (off < e + 9) return .none;
             i = e + 9;
         } else if (src[i] == '<' and i + 1 < src.len and (src[i + 1] == '/' or std.ascii.isAlphabetic(src[i + 1]))) {
-            switch (scanTag(src, i, off)) {
+            switch (scanTag(sc, src, i, off)) {
                 .inside => |c| return c,
                 .end => |e| i = e,
             }
@@ -268,7 +268,7 @@ fn contextAt(src: []const u8, off: usize) Context {
     return .none;
 }
 
-fn scanTag(src: []const u8, open: usize, off: usize) Scan {
+fn scanTag(sc: *const schemam.Schema, src: []const u8, open: usize, off: usize) Scan {
     const closing = src[open + 1] == '/';
     const ns = open + 1 + @intFromBool(closing);
     var q = ns;
@@ -280,7 +280,17 @@ fn scanTag(src: []const u8, open: usize, off: usize) Scan {
         while (i < src.len and std.ascii.isWhitespace(src[i])) i += 1;
         if (i >= off) return .{ .inside = .{ .attr_name = .{ .tag = tag, .start = @intCast(off) } } };
         if (i >= src.len) return .{ .end = i };
-        if (src[i] == '>') return .{ .end = i + 1 };
+        if (src[i] == '>') {
+            if (closing or !sc.isRawContent(tag)) return .{ .end = i + 1 };
+            // Raw content (`<style>`): no holes or tags up to `</tag`, so nothing to complete.
+            var q2 = i + 1;
+            const e = while (std.mem.indexOfPos(u8, src, q2, "</")) |e| {
+                if (std.mem.startsWith(u8, src[e + 2 ..], tag)) break e;
+                q2 = e + 2;
+            } else src.len;
+            if (off <= e) return .{ .inside = .none };
+            return .{ .end = e };
+        }
         if (std.mem.startsWith(u8, src[i..], "/>")) return .{ .end = i + 2 };
         if (src[i] == '<') return .{ .end = i }; // a new tag: this one was never closed
         const as = i;
@@ -694,7 +704,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
     const src = req.text;
     const off = offsetOf(src, req.position);
     var out: std.ArrayList(Item) = .empty;
-    switch (contextAt(src, off)) {
+    switch (contextAt(req.schema, src, off)) {
         .none, .script => {},
         .tag_name => |t| {
             if (t.closing) {
@@ -950,7 +960,7 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
     var we = off;
     while (we < src.len and isWord(src[we])) we += 1;
     const word = src[ws..we];
-    switch (contextAt(src, off)) {
+    switch (contextAt(req.schema, src, off)) {
         .tag_name => {
             var s = off;
             while (s > 0 and (isWord(src[s - 1]) or src[s - 1] == '.')) s -= 1;
@@ -1104,7 +1114,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     var we = off;
     while (we < src.len and isWord(src[we])) we += 1;
     const word = src[ws..we];
-    const ctx = contextAt(src, off);
+    const ctx = contextAt(req.schema, src, off);
     if (ctx == .expr and word.len > 0 and !std.ascii.isUpper(word[0])) {
         const x = ctx.expr;
         const before = pathBefore(a, src, x.start, ws);
@@ -1316,15 +1326,19 @@ test "lsp_analyze: diagnostics are boink's messages, with a range" {
 
 test "lsp_analyze: the context of a point, from the text alone" {
     const src = "<script lang=\"roc\">x = 1</script>\n<p class:a={b.c} title=\"t {d}\">{e.f</p>";
-    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
-    const in_attr = contextAt(src, std.mem.indexOf(u8, src, "b.c").? + 2);
+    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "x = 1").?) == .script);
+    const in_attr = contextAt(schemam.current, src, std.mem.indexOf(u8, src, "b.c").? + 2);
     try testing.expectEqualStrings("class:a", in_attr.expr.word);
     try testing.expectEqual(Owner.attr, in_attr.expr.owner);
-    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "{d}").? + 1).expr.owner == .attr);
+    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "{d}").? + 1).expr.owner == .attr);
     // An unclosed hole: the rest of the text is in it.
-    try testing.expect(contextAt(src, src.len).expr.owner == .hole);
-    try testing.expect(contextAt(src, std.mem.indexOf(u8, src, "<p").? + 2) == .tag_name);
-    try testing.expect(contextAt("{#ea", 4) == .block_word);
+    try testing.expect(contextAt(schemam.current, src, src.len).expr.owner == .hole);
+    try testing.expect(contextAt(schemam.current, src, std.mem.indexOf(u8, src, "<p").? + 2) == .tag_name);
+    try testing.expect(contextAt(schemam.current, "{#ea", 4) == .block_word);
+    // Raw content (the schema's `raw_content`): no hole in `<style>`, a hole after it.
+    const css = "<div><style>a { color: red }</style>{x}</div>";
+    try testing.expect(contextAt(schemam.current, css, std.mem.indexOf(u8, css, "color").?) == .none);
+    try testing.expect(contextAt(schemam.current, css, std.mem.indexOf(u8, css, "x}").? + 1) == .expr);
 }
 
 test "lsp_analyze: completion of fields, names in scope, and while typing" {

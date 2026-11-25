@@ -2501,6 +2501,13 @@ pub const Gen = struct {
         return std.mem.trim(u8, s, " \t\r\n").len == 0;
     }
 
+    /// The text of a raw-content element, static and verbatim: no entities, all white space.
+    fn rawKids(g: *Gen, nodes: []const parse.Node) E![]VNode {
+        var out: std.ArrayList(VNode) = .empty;
+        for (nodes) |n| try out.append(g.a, .{ .text = try g.strLit(n.text.text(g.src)) });
+        return out.toOwnedSlice(g.a);
+    }
+
     fn lower(g: *Gen, nodes: []const parse.Node, pre: bool) E![]VNode {
         var out: std.ArrayList(VNode) = .empty;
         const saved = g.scope.items.len;
@@ -2517,7 +2524,8 @@ pub const Gen = struct {
                     continue;
                 }
                 const attrs = try g.lowerAttrs(el);
-                const kids = try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
+                // Raw content (`<style>`): the parser gives one text node; it goes verbatim.
+                const kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids } });
             },
             .text => |t| {

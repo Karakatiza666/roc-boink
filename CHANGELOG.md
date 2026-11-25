@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### boink: raw `<style>` and `<script>` contents (docs/BOINK_SCHEMA.md 13)
+
+- Fix: the contents of a `<style>` are raw text, as in HTML. Before, boink read `{ }` in CSS as holes, and the Roc compiler then stopped with a segfault.
+- New schema field `raw_content` in `packages/html/boink.zon`: `style` and `script`. The parser and gen read it from the schema (`Schema.isRawContent`); no element name is in their code. The field `raw_text` (`pre`, `textarea`, white space kept) does not change.
+- The parser takes the contents up to `</style>` as one text node: a `{`, `<` or `</styles>` inside is text. gen gives it as static text, verbatim (no entity decode, no white-space collapse).
+- A `<script>` in an element with no `lang="roc"` is a raw-content element. A top-level `<script>` is the Roc script, as before.
+- Language server: no completion inside a raw-content element.
+- Golden: `tests/boink/raw_content` (a `<style>` with CSS braces, `>`, `{name}`, `&amp;`, `$` and `<b>`; a `<script type="module">`; an empty `<style>`), with `roc check` and `roc test` (the HTML of `TestHost`, the op list equals `Template.lower`).
+- No change for other templates: their emit, explain, gen `.roc` and `.roc.map` are byte-identical to `c03351d`.
+- Not done: the duplicate `boink check` report of a directive value (BOINK_SCHEMA 12.3). The fix is a dedupe in `zig/boink/src/main.zig` `translate`, outside the edit list of this step (13.2).
+
 ### Nested leaves on the web (docs/ANIMATION_DESIGN.md A5, web follow-up)
 
 - Web (`platforms/web/www/runtime.js`): an item that leaves inside a `show` part that leaves and comes back keeps its own leave. A node keeps one leave record per leave, and a REVIVE removes only its own record (the node stays inert while another leave marks it). A LEAVE does not play an element that is already in another leave, so the part's REVIVE does not reverse the item's fade. This matches the desktop fix of 1e47e3b.

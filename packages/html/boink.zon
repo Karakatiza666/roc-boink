@@ -7,6 +7,9 @@
     .void_elements = .{ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" },
     // The text of these elements keeps its white space.
     .raw_text = .{ "pre", "textarea" },
+    // The contents of these elements are raw text up to the end tag: no holes, no markup,
+    // no entities (as in HTML). A `<script>` in an element; a top-level one is Roc.
+    .raw_content = .{ "style", "script" },
     // Hole kinds of a plain attribute with an expression: any attribute, a live value, a flag.
     .holes = .{ .attr = 11, .live = 12, .flag = 13 },
     .flag_attrs = .{ "checked", "disabled", "selected", "hidden", "readonly", "required", "multiple", "autofocus", "open", "novalidate", "inert" },

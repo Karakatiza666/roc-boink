@@ -111,6 +111,9 @@ pub const Schema = struct {
     void_elements: []const []const u8 = &.{},
     /// Elements whose text keeps its white space (`pre`).
     raw_text: []const []const u8 = &.{},
+    /// Elements whose contents are raw text (`style`): no holes, no markup, no entities, up
+    /// to the end tag; the text goes through verbatim.
+    raw_content: []const []const u8 = &.{},
     holes: Holes = .{},
     flag_attrs: []const []const u8 = &.{},
     live_value: []const Live = &.{},
@@ -129,6 +132,9 @@ pub const Schema = struct {
     }
     pub fn isRawText(s: *const Schema, tag: []const u8) bool {
         return has(s.raw_text, tag);
+    }
+    pub fn isRawContent(s: *const Schema, tag: []const u8) bool {
+        return has(s.raw_content, tag);
     }
     pub fn isFlag(s: *const Schema, attr: []const u8) bool {
         return has(s.flag_attrs, attr);
@@ -210,6 +216,7 @@ pub fn resolve(comptime s: Schema) Schema {
         } else @compileError("boink schema `" ++ s.name ++ "`: no schema `" ++ inc ++ "` to include");
         r.void_elements = f.void_elements ++ r.void_elements;
         r.raw_text = f.raw_text ++ r.raw_text;
+        r.raw_content = f.raw_content ++ r.raw_content;
         r.flag_attrs = f.flag_attrs ++ r.flag_attrs;
         r.live_value = f.live_value ++ r.live_value;
         r.events = f.events ++ r.events;
@@ -266,6 +273,7 @@ test "schema: html includes core; the lookups" {
     const s = &html;
     try std.testing.expect(s.isVoid("br") and s.isVoid("input") and !s.isVoid("div"));
     try std.testing.expect(s.isRawText("pre") and s.isRawText("textarea") and !s.isRawText("p"));
+    try std.testing.expect(s.isRawContent("style") and s.isRawContent("script") and !s.isRawContent("pre"));
     try std.testing.expect(s.isFlag("checked") and s.isFlag("inert") and !s.isFlag("value"));
     try std.testing.expect(s.isLive("input", "value") and s.isLive("select", "value") and !s.isLive("div", "value"));
     try std.testing.expect(s.isPass("xlink") and s.isPass("xmlns") and !s.isPass("fade"));

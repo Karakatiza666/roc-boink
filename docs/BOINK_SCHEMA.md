@@ -447,3 +447,53 @@ Each mutant ran the boink and lsp unit tests (time limit 500 s each).
 | gen: the op not wrapped in `boink_static_spec` | gen: D3 lowering |
 | lsp: args from the HTML schema, not the request's | lsp: D3 |
 | lsp: hover from the HTML schema, not the request's | lsp: D3 |
+
+## 13. Fixes after D3 (2026-11-25)
+
+### 13.1 Raw content: `<style>` and `<script>`
+
+Before this fix, boink read `{ }` in a `<style>` as holes, and the Roc compiler then stopped with a segfault (in `boxy_lowering`).
+
+| Point | Rule |
+|---|---|
+| Schema field | `raw_content` in `packages/html/boink.zon`: `style`, `script`. Lookup `Schema.isRawContent` (`zig/boink/src/schema.zig`). `include` merges it as `raw_text` |
+| `raw_text` (not changed) | `pre`, `textarea`: the text keeps its white space; holes and markup are permitted |
+| Parser (`parse.zig` `rawContent`) | after the start tag, the contents up to `</tag>` (followed by `>` or white space) are one text node. A `{`, `<` or `</styles>` inside is text. No end tag: `UNCLOSED TAG` |
+| `<script>` | in an element, with no `lang="roc"`: a raw-content element (`parse.zig` `rawScript`). At the top level: always the Roc script, as before |
+| gen (`gen.zig` `rawKids`) | the text is static and verbatim: no entity decode, no white-space collapse. `$`, `"` and `\` are escaped in the Roc string as for all text |
+| Language server (`lsp_analyze.zig` `scanTag`) | no completion inside a raw-content element (context `none`) |
+| Render | `View.render` and `TestHost` already write `style` and `script` text without escapes (`View.is_raw_text`) |
+
+### 13.2 Duplicate check errors
+
+| Point | Result |
+|---|---|
+| Cause | a static directive call is in the view and in the op list; both copies have a map entry, so `boink check` shows each `roc check` error two times at one `.boink` place (12.3) |
+| Map one copy only (gen) | not usable: `translate` (`main.zig`) shows an unmapped error as code that boink wrote, or as a boink bug. It is a second report, not one report |
+| Dedupe in the check output | the correct fix, in `main.zig` `translate`. It is outside the edit list of this step, so it is not applied. The patch is ready (`dedupe` and `recount`, with a unit test) |
+| `check_map_anim/report.txt` | not changed |
+
+### 13.3 Gates
+
+| Check | Result |
+|---|---|
+| emit, explain, explain --json, gen of all templates in `tests/` and `examples/` and the 43 probes of `.tmp/sd3/probes`, boink of `c03351d` against the fix (`.tmp/bfix/snap.sh`) | byte-identical, except the new golden `raw_content` (`c03351d` gives `SCRIPT` for its `<script>` in an element) |
+| Golden `tests/boink/raw_content` | `<style>` with CSS braces, `>`, `{name}`, `&amp;`, `$`, `<b>`; `<script type="module">` with `{ }`, `<` and `${a}`; an empty `<style>`. All static (`View.text`, op code 2); `roc check` and `roc test` (the HTML of `TestHost`, the op list equals `Template.lower`) |
+
+### 13.4 Mutants
+
+| Mutant | Killed by |
+|---|---|
+| `packages/html/boink.zon`: no `style` in `raw_content` | unit: schema lookups, parse raw content; golden `raw_content/Raw.roc` |
+| gen: raw content lowered as plain text (decode, collapse) | golden `raw_content/Raw.roc` |
+| parse: no raw content | unit: parse raw content |
+| lsp: no raw-content skip | unit: lsp context of a point |
+
+### 13.5 Suites
+
+| Suite | Result |
+|---|---|
+| `zig build test` | pass |
+| `zig build boink-test` | pass (80 PASS lines, with `raw_content`) |
+| `zig build e2e-templates` | pass |
+| `zig build boink-lsp-test` | one unit test fails: `lsp_analyze` "static directives (D3)" wants 1 kind after `in:`, gets 6. The cause is the new kinds `fade`, `fly`, `slide`, `scale`, `blur` in `packages/core/boink.zon` (work in progress of another session, not this fix). `tests/lsp/run.sh` with the fix's boink: 153 checks pass; the one fail is the same kind list (`client.py`) |

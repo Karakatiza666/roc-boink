@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { name: "x" }
+</script>
+
+<main>
+	<style>
+		.card > p { color: red; }
+		.card::after { content: "{name} &amp; $x <b>"; }
+	</style>
+	<div>
+		<script type="module">if (a < b) { f(`${a}`) }</script>
+	</div>
+	<p class="card">{name}</p>
+	<style></style>
+</main>
