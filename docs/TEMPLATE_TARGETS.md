@@ -263,6 +263,14 @@ This is a new item after item 6 (animation) of the writes doc queue. Items 4 (D1
 
 Phase a: probes. Phase b: DVUI as the first target. Phase c: macOS. Phase d: acceptance here. Phase e: handoff. Phase f: after the Mac report.
 
+Changes from docs/BOINK_SCHEMA.md (decided 2026-11-25):
+
+| Step | Change |
+|---|---|
+| T5 | Comes before A6 now: T5 is steps D1 and D2 of BOINK_SCHEMA.md (the general parser, then the schema as `.zon` files, HTML and core). A6 is D3 after them. The "animation boink steps" need of T5 is gone. D1 is done |
+| T3 | The format question is closed: `.zon`, decision D5 (BOINK_SCHEMA.md section 4). T3 keeps only the A+ hand edit and may run any time |
+| T9 | The HTML part (completion of prefixes, modifiers and hover from the schema) moves to D2 and D3. T9 keeps target selection in the language server |
+
 | ID | Content | Gate | Owner | Needs |
 |---|---|---|---|---|
 | T1 | Probe: DVUI `Counter.boink`, no boink change. `experiments/boink-targets/dvui-counter/`: `window`, `column`, `label`, `button onclick`, `checkbox bind:checked`; `app.roc` has `view = Counter.view`. Also try `<text_input bind:value>` and `selected={e}` and record what fails | builds with `boink build` on the DVUI platform; a scripted DVUI run (clicks, toggle) gives the same tree dump as `examples/dvui/counter.roc` for the same steps; the two failures are recorded with their messages; app object size beside the `Dvui.roc` version [measured] | this session | - |

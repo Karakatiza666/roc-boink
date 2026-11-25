@@ -1,0 +1,269 @@
+# boink schema: directives from the frontend schema
+
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Step D1 done (section 10). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+
+Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
+
+User requirement: "I was hoping things like `in:`, `out:`, `animate:` etc. would be schema-defined, rather than hardcoded in the parser, so that the frontend system is more modular, and the parser is more general."
+
+Labels: [source: file:line] read in the code or doc; [measured] run in a probe here or in a committed golden; [inferred] reasoning, not checked.
+
+## 0. Summary
+
+| # | Answer |
+|---|---|
+| 1 | The parser knows one grammar: `prefix:arg|mod|mod[=value]`, plus the `on<ev>` form. A schema entry maps a prefix to a Roc function that returns `Attr(s)`. `in:fade|global={{duration: 200}}` lowers to `Anim.intro(Anim.fade({ duration: 200 }).global())`. In the op list boink wraps it in a generated `boink_static_spec(...)`, so the engine sees the same `STATIC` op as the L3 form, by construction |
+| 2 | Schema entries: `style:`, the A6 directives, the `<boink:*>` kinds port, every, window, url, media, frame. Built-in grammar with schema data or a schema switch: `on<ev>`, `bind:`, `class:`, `<boink:task>`. `use:` does not exist |
+| 3 | `.zon`, as decided in D5, with two changes: the HTML schema is also a `.zon` (`packages/html/boink.zon`), and a core schema `packages/core/boink.zon` holds the shared entries. Zig reads `.zon` with `@import` at build time, so there is no reader to write [inferred] |
+| 4 | `Anim` and its directives go in core (`packages/core/Anim.roc`, `packages/core/boink.zon`). Every frontend schema includes core. The `data-boink-*` names are an engine contract, not HTML |
+| 5 | Gates: goldens and 78 release wasm byte-identical after the move; LSP completion from the schema; `foo:bar` with an unknown prefix is a boink error at its position |
+| 6 | Steps D1 to D5 (section 6). The schema move (T5) comes before the animation directives. A6 becomes D3 (with D5 for `animate:`). A7 becomes D4 and changes only Roc and hosts |
+
+## 1. Today: where directives live
+
+| Item | Where | Note |
+|---|---|---|
+| Attribute kinds `plain, bind, class, style, on` | [source: zig/boink/src/parse.zig:60] | a closed enum in the parser |
+| One modifier only, `|shape` or `|full`; `|quiet` is an error | [source: parse.zig:304-310] | `|a|b` gives "Unknown modifier `|a|b`" |
+| Prefix match `bind:`, `class:`, `style:`, `on` + lower case | [source: parse.zig:311-326] | any other `x:y` is a plain attribute |
+| A modifier on a non-handler is an error | [source: parse.zig:327] | |
+| Void elements | [source: parse.zig:91-95, 247] | |
+| Tag characters (no `_`) | [source: parse.zig:226] | DVUI break 3 |
+| Boolean attributes (kind 13) | [source: zig/boink/src/gen.zig:241-246] | |
+| `value` on input, textarea, select is kind 12 | [source: gen.zig:2233] | |
+| `bind:value` / `bind:checked`: hole 12 + `input`, hole 13 + `change`, statement `p = event` or `p = event == "true"` | [source: gen.zig:2197-2210, 629-640, 642-645] | only 2 names in version 1 |
+| `bind:` value noted as a read; handler analysed with `event`, `ctx` | [source: gen.zig:905-915] | changes the read and write sets |
+| `style:x={e}` is `Hole(14, x, boink_str(e))` | [source: gen.zig:2211-2218] | a plain hole |
+| `class` + `class:x={c}` join into one hole | [source: gen.zig:2219-2226, 2271-2320] | reads every condition |
+| Sub kinds and their argument names | [source: gen.zig:1120, 1133] | |
+| `<boink:every ms>` integer, `<boink:media feature>` word list | [source: gen.zig:1153-1162; 15-21] | |
+| `<boink:task>`: `key` under a `Switch`, a `Ctx` handler | [source: gen.zig:1176-1184] | |
+| Static attribute in the op list: `{ c: 10, a: "name", b: lit }` | [source: gen.zig:3044-3046, 3122] | `b` is any Roc `Str` expression to Roc, a literal today |
+| Upper-case tag is a component | [source: zig/boink/src/scope.zig:245-247] | not target data |
+| LSP tags, sub arguments, 4 directives, 9 DOM events | [source: zig/boink/src/lsp_analyze.zig:698-700, 722-729, 731-768] | fixed lists |
+| LSP hover: names in expressions only, no attribute hover | [source: lsp_analyze.zig:1093-1130] | |
+| `Html.transition/intro/outro : Anim -> Attr(s)` = `Static("data-boink-t" / "-in" / "-out", a.text())` | [source: packages/html/Html.roc:474-483] | |
+| `Anim :: { spec : Str }`, `Anim.css`, `text` | [source: packages/core/Anim.roc:7-23] | |
+| Engine reads the names: `animBits`, global = last token `global` | [source: hostlib/engine/compile.zig:114-125] | `.html` output only [source: compile.zig:1086-1098] |
+| `use:` | no match in zig/boink/src [measured: grep] | not a directive today |
+
+Prefix use in the 139 `.boink` files of the tree (`.tmp` excluded): `class:` 89, `bind:` 58, `style:` 3, no other prefix [measured: grep]. So a strict "unknown prefix is an error" rule breaks no tracked template.
+
+## 2. The general directive model (question 1)
+
+### 2.1 What the parser knows
+
+Grammar only. The parser does not know a prefix name.
+
+```
+attr      = on_attr | directive | plain
+on_attr   = "on" [lower ident] mods [ "=" value ]          (built-in, as today)
+directive = prefix ":" arg mods [ "=" value ]
+mods      = { "|" ident }
+plain     = name [ "=" value ]                             (no ":" and no "|")
+```
+
+`parse.Attr` gets `prefix: []const u8`, `arg: Span`, `mods: []Span` in place of `kind` and `mode`. The check "only a handler takes a mode", the `|quiet` error and the mode words move to gen, with the same message text (golden `err_quiet` stays byte-identical). Done in D1; see section 10 for the one added field (`form`).
+
+### 2.2 What a schema entry gives
+
+Two entry forms. A frontend schema has a list of them; each prefix has one entry.
+
+| Field | `static` form (A6 directives) | `hole` form (`style:`) |
+|---|---|---|
+| `prefix` | `"in"` | `"style"` |
+| `call` | Roc function `T -> Attr(s)`, must give `Static` (`"Anim.intro"`) | none |
+| `arg` | how the arg becomes `T`: `"Anim.{arg}"` applied to the value | the attribute name: `"{arg}"` |
+| `value` | `optional`: no value gives `({})` | `required` |
+| `mods` | name and method: `global` -> `.global()`; `local` -> nothing | none |
+| `hole_kind`, `wrap` | none | `14`, `"boink_str"` |
+| `reads` | `none`: a value that reads a template name is a boink error (2.4) | `any`: an ordinary hole with read sets |
+| `place` | `any`, or `each_item_root` (`animate:`) | `any` |
+| `doc` | text for LSP completion and hover | the same |
+
+### 2.3 Lowering
+
+| `.boink` | View (`boink_view`) | Op list (`boink_spec_N`) |
+|---|---|---|
+| `<p in:fade>` | `Anim.intro(Anim.fade({}))` | `boink_static_spec(Anim.intro(Anim.fade({})))` |
+| `<p in:fade|global={{duration: 200}}>` | `Anim.intro(Anim.fade({ duration: 200 }).global())` | the same, wrapped |
+| `<div transition:css>` | `Anim.transition(Anim.css({}))` | wrapped |
+| `<p in:custom={spin}>` (`spin` from `<script>`) | `Anim.intro(Anim.custom(spin))` | wrapped |
+| `<li animate:flip>` (D5 step) | `Anim.animate(Anim.flip({}))` | wrapped |
+| `style:color={c}` | `Hole(14, "color", ...)` as today | `{ c: 14, a: "color", ... }` as today |
+
+`boink_static_spec : Attr(s) -> { c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }` is a generated helper, emitted only when a template uses a `static` directive (as `used_join` does for `boink_join` [source: gen.zig:2276]). It matches `Static(name, value)` and crashes on any other variant.
+
+Why this form:
+
+| Need | How it is met |
+|---|---|
+| Same ops as L3 | boink calls the same Roc function as the L3 author; it does not know `data-boink-in`. [measured: Probe2.roc, `roc test` passes: a top-level spec list with `boink_static_spec(Kinds.intro(Kinds.global(Kinds.fade({ duration: 200 }))))` gives `{ c: 10, a: "data-boink-in", b: "fade duration=200 delay=0 global" }`] |
+| One source of truth | the attribute name and the spec text live only in `Anim.roc`; the schema names the function |
+| `roc check` types the value at the `.boink` line (A+) | the value text is copied with a mapped run [source: gen.zig:23-43, 532-534]. [measured: Probe.roc, repo roc: a wrong field type inside a call in a top-level spec list is reported at the value's column, `Probe.roc:14:58`]. The committed golden shows the map for a value inside a generated call: `bind:checked={job.title}` -> error at `Jobs.boink:16:58` [measured: tests/boink/check_map/report.txt] |
+| A wrong kind is found at its line | Roc reports `Anim.fdae does not exist` with the span of the whole `Anim.fdae`, which starts on the synthesized `Anim.` [measured: Probe3, section 9]. So D3 adds one map entry that maps the generated `Anim.` + arg to the arg's span (a run copy of `fdae` alone is not enough) |
+| Defaults with no value | kind functions take a record with optional fields (`{ duration ?: U64, delay ?: U64, easing ?: Str }`). [measured: Probe.roc, repo roc: `fade({})` and `fade({ duration: 300 })` pass; `fade({ duration: "x" })` fails at the value] |
+| Modifiers stay typed | `|global` lowers to `.global()`, an `Anim -> Anim` method that puts `global` last (the rule of compile.zig:114-125). An unknown modifier is a boink error from the entry's list |
+
+Alternative considered: a tag argument (`Anim.intro(x, Global)`, as in the brief). It needs every L3 call to pass `Local`, and two modifiers need a list. The method form keeps `Html.intro(Anim.css)` style calls short. Open question O5.
+
+### 2.4 Static values only (version 1)
+
+The L3 functions give `Static`, so the value must be known when the op list is built. A value that reads a model field, an item, an index or a `{@const}` is a boink error ("DIRECTIVE: `in:fade` takes a constant; it cannot read `todo`"). boink already resolves names against its scope [source: gen.zig:905-915 and `usesName`]. Script names and literals are allowed. A later `hole` variant of the A6 entries can lift this if an app needs it (open question O4).
+
+### 2.5 Errors
+
+| Case | Who reports | Where |
+|---|---|---|
+| Unknown prefix (`fade:in`) | boink, "UNKNOWN DIRECTIVE", lists the schema's prefixes | the attribute name |
+| Pass-through prefixes (`xlink:`, `xml:`, `xmlns:` in SVG) | not an error: the HTML schema lists them as plain | - |
+| Unknown modifier (`in:fade|glbal`) | boink, lists the entry's modifiers | the modifier |
+| Value reads the model | boink (2.4) | the value |
+| `animate:` not on an item root | boink, from `place` | the attribute |
+| Unknown kind (`in:fdae`) | `roc check`, mapped by the extra map entry of 2.3 | the arg |
+| Wrong value type | `roc check`, mapped | the value [measured, above] |
+
+## 3. Each existing directive (question 2)
+
+| Directive | What it does to the analysis | Class |
+|---|---|---|
+| `on<ev>={stmts}`, `|shape`, `|full` | a handler: statements, write sets, modes, `Ctx` [source: gen.zig:2192-2195, 905-915] | built-in grammar. Schema data: the event names per element (LSP, and an error on non-HTML targets) |
+| `bind:x={p}` | a hole and a handler; `p` is read and written; the payload rule [source: gen.zig:629-640, 905-915, 2197-2210] | built-in grammar. Schema data: the bind table (name, hole kind, event, payload `text` or `flag`). DVUI and macOS use the same events [source: docs/TEMPLATE_TARGETS.md:32] |
+| `class:x={c}` | joins with `class` into one hole; reads every condition [source: gen.zig:2271-2320] | built-in grammar, schema switch only (`class_join = true`) |
+| `style:x={e}` | one hole, kind 14 [source: gen.zig:2211-2218] | schema entry, `hole` form. Byte-identical: same hole, same `boink_str` |
+| boolean attributes, `value` kind 12 | hole kind and wrapper [source: gen.zig:241-246, 2233] | schema data (attributes table, T5) |
+| `<boink:port|every|window|url|media>` | `Sub(kind, arg, On)`; checks on the argument [source: gen.zig:1120-1186] | schema entry: `{ kind, arg, check: any | int | words }`. port, every in core; window, url, media in HTML; `media` words from the schema (now gen.zig:15-21) |
+| `<boink:task>` | a task node, `key` under a `Switch`, needs a `Ctx` handler [source: gen.zig:1176-1184] | built-in (core); the schema only lists that the host has tasks |
+| `<boink:frame>` (A9) | a sub with labels of the motion field (animation doc 4.7) | core schema entry when A9 lands, no parser change |
+| `transition:`, `in:`, `out:` (A6) | none: no read set, no handler (animation doc 4.7) | core schema entries, `static` form |
+| `animate:` (A8) | none in boink; FLIP bit in the engine | core schema entry, `static` form, `place = each_item_root` |
+| `use:` | not present | not proposed. A Svelte action runs host code on mount; boink has no host code per element |
+
+Rule: a directive is a schema entry when its lowering is "one call or one hole, from the value". It needs a compiler hook when it makes a handler, joins with another attribute, or changes a block (bind, class, on, task).
+
+## 4. Format and location (question 3)
+
+Decision (O1): keep decision D5 of docs/TEMPLATE_TARGETS.md section 2 (`.zon`), and extend it. In this section and in section 6, "D5 today" and "D5's reason" name that decision, not step D5 of this plan.
+
+| Choice | One source of truth with Roc | boink reads without Roc | LSP reads it | Verdict |
+|---|---|---|---|---|
+| `.zon` next to the Roc package (`packages/core/boink.zon`, `packages/html/boink.zon`, later `packages/dvui/boink.zon`) | names the Roc functions; a schema golden that uses every entry and runs `roc check` finds a renamed function | Zig `@import("x.zon")` with a typed result: no reader code [inferred; D1 checks] | the LSP is in the same binary (`boink lsp`) | take |
+| Fixed-form Roc module (`packages/html/boink.roc`) | one file with the functions | needs a scanner of a Roc subset that must follow Roc syntax across nightlies | same scanner | no: D5's reason [source: docs/TEMPLATE_TARGETS.md:245] |
+| Zig value inside boink (D5 for HTML) | far from `Anim.roc` and `Html.roc` | yes | yes | no: the HTML and core entries then live in zig/boink, against the user's aim |
+
+Changes to D5 (the user decides, O1):
+
+| D5 today | Proposed |
+|---|---|
+| HTML schema is a Zig value in boink | `packages/html/boink.zon`, like the others |
+| no core schema | `packages/core/boink.zon`: A6 entries, `port`, `every`, `task`, later `frame` |
+| each schema stands alone | `include = .{ "core" }` in each frontend schema; the include is resolved at build time |
+| embedded at build time | the same. Run-time load from the package folder is open (O3) |
+
+Schema type sketch (`zig/boink/src/schema.zig`, new):
+
+```zig
+pub const Schema = struct {
+    name: []const u8, platforms: []const []const u8, include: []const []const u8 = &.{},
+    void_elements: []const []const u8 = &.{}, flag_attrs: []const []const u8 = &.{},
+    live_value: []const struct { tag: []const u8, attr: []const u8 } = &.{},
+    events: []const []const u8 = &.{}, bind: []const Bind = &.{}, class_join: bool = false,
+    pass_prefixes: []const []const u8 = &.{}, directives: []const Directive = &.{},
+    subs: []const Sub = &.{},
+};
+```
+
+## 5. Where `Anim` lives (question 4)
+
+| Part | Place | Why |
+|---|---|---|
+| `Anim` type, kinds (`css`, then A7 `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `global` | `packages/core/Anim.roc` (there now) | the spec text is host-neutral; the engine part (leave, intro, revive, FLIP) is shared [source: docs/TEMPLATE_TARGETS.md:81] |
+| `Anim.transition`, `Anim.intro`, `Anim.outro`, `Anim.animate : Anim -> Attr(s)` | move into `Anim.roc`; `Html.transition` etc. stay as one-line aliases [source: Html.roc:474-483] | the `data-boink-*` names are an engine contract [source: compile.zig:114-125], not HTML; DVUI and macOS need the same calls |
+| directive entries `transition`, `in`, `out`, `animate` | `packages/core/boink.zon` | each frontend gets them through `include` |
+| a kind a host cannot play (`css` on macOS) | the host plays a default (O6) | a schema kind allow-list is possible, but kinds are Roc functions and A7 should not touch a schema |
+| engine bits in `.tree` output | not now: `animBits` runs only in `.html` output [source: compile.zig:1086-1098] | T18 (Core Animation) adds them |
+
+## 6. Step plan (question 6)
+
+| ID | Content | Files | Size [inferred] | Gate | Unblocks | Status |
+|---|---|---|---|---|---|---|
+| D1 | Parser: the general grammar of 2.1. `Attr` gets `prefix`, `arg`, `mods`; mode checks move to gen with the same messages | `zig/boink/src/parse.zig`, `gen.zig`, `lsp_analyze.zig` (field rename) | parse +40/-25, gen +20 | `zig build boink-test`: every golden byte-identical, the error goldens (`err_quiet`, ...) the same text; a parse unit test for `in:fade|global|x={v}` | D2 | done (2026-11-25, section 10) |
+| D2 (= T5) | `schema.zig`; `packages/html/boink.zon` and `packages/core/boink.zon` with today's tables: void, flag attributes, live value, bind table, `class_join`, `style` (hole form), events, subs (task stays built-in), media words, pass prefixes. gen, parse and the LSP read them. Unknown prefix is an error | new `schema.zig`, 2 `.zon`, `build.zig` (2 imports), `parse.zig`, `gen.zig`, `lsp_analyze.zig` | Zig +250 to 400, -150; `.zon` about 120 lines | goldens byte-identical; 78 release wasm byte-identical (as A4's method [source: docs/ANIMATION_DESIGN.md:374]); `boink-lsp-test` unchanged; new `tests/boink/err_directive_unknown` (revert check: it passes as a plain attribute without the change); schema lookup unit tests | D3, T6 | open |
+| D3 (= A6) | The `static` form: lowering of 2.3, `boink_static_spec`, the static-value rule, modifiers, `boink explain` line. Core: `Anim.intro/outro/transition`, `Anim.global`, `Anim.css({})`; Html aliases. Core schema entries `transition`, `in`, `out`. LSP completes `prefix:` and the modifiers from the schema, and hovers a directive with its `doc` and Roc function | `gen.zig`, `lsp_analyze.zig`, `packages/core/{Anim.roc,boink.zon}`, `packages/html/Html.roc`, 3 tests that use `Anim.css` | gen +120, lsp +60, Roc +30 | new golden `tests/boink/anim_directives` and an L3 twin: decoded op streams equal (`scripts/boink-ops-diff.mjs`); check-map cases: wrong value and wrong kind at the `.boink` column; `err_directive_reads_model`, `err_directive_mod`; all older goldens and wasm byte-identical; each new test fails with its change reverted | A7, A8 boink part | open |
+| D4 (= A7) | Built-in kinds and `Anim.custom` in `Anim.roc`, host work as planned | `packages/core/Anim.roc`, hosts | as A7 | A7's gates, and `git diff --stat zig/boink` empty for the step | A10 | open |
+| D5 (A8 boink part) | `animate` entry with `place = each_item_root` (one generic placement check) | `packages/core/boink.zon`, `gen.zig` +30 | small | `err_animate_place`; ops equal to the L3 form | A8 engine | open |
+
+Order changes:
+
+| Document | Today | New |
+|---|---|---|
+| TEMPLATE_TARGETS 5.1 | T5 to T7 wait for the animation boink steps [source: docs/TEMPLATE_TARGETS.md:256] | reversed: T5 (= D1 + D2) comes first, then A6 (= D3) |
+| TEMPLATE_TARGETS T3 | probe `.zon` versus Roc module | the format part is closed by D5; D2 records the `@import` result. T3 keeps the A+ hand edit for DVUI and may run any time |
+| TEMPLATE_TARGETS T5 | HTML schema as a Zig value | `.zon` files (section 4); gate unchanged |
+| TEMPLATE_TARGETS T6 | DVUI schema | after D2; it includes core, so DVUI gets the A6 directives as text (the DVUI host plays none, no `intro` hook [source: docs/ANIMATION_DESIGN.md:385]) |
+| TEMPLATE_TARGETS T9 | LSP from schema, after T6 | the HTML part moves into D2 and D3; T9 keeps target selection in the LSP |
+| ANIMATION_DESIGN A6 | parser and generator directives | "A6 = D3, after T5 (D1, D2)"; A7 and A8 need no parser change |
+
+## 7. Gates (question 5)
+
+| Gate | Step | How |
+|---|---|---|
+| All current goldens byte-identical | D1, D2, D3 | `zig build boink-test` (goldens, map files, explain files) |
+| Release wasm byte-identical | D2, D3 | the 78-app build of A4 (`-Dboink-release`, `--opt=speed`) |
+| Directive ops equal L3 ops | D3, D5 | decoded op streams of a `.boink` app and its L3 twin |
+| LSP completion and hover from the schema | D2, D3 | `zig build boink-lsp-test`: new checks for `in:`, `|global` and a hover; a revert of the schema read fails them |
+| Unknown directive is a boink error at its position | D2 | `tests/boink/err_directive_unknown` |
+| Typed values and wrong kinds at the `.boink` line | D3 | check-map cases, as `tests/boink/check_map`; the wrong-kind case fails without the extra map entry |
+| A7 needs no boink change | D4 | empty `git diff --stat zig/boink` |
+
+## 8. Decisions
+
+The user can still change a decision. Each row is "decided (recommended form, 2026-11-25)".
+
+| # | Question | Decision | State |
+|---|---|---|---|
+| O1 | Change D5: HTML schema as `packages/html/boink.zon` (not a Zig value), plus a core schema that frontends include? | yes: it puts the HTML and animation entries next to their Roc functions, which is the aim of the requirement | decided (recommended form, 2026-11-25) |
+| O2 | Kinds as functions of an options record, so `Anim.css` becomes `Anim.css({})` (3 test files and the `Html` expect change; no app uses it [measured: grep])? | yes: one rule for every kind (`in:fade` and `in:fade={{...}}`); the other way needs two names per kind | decided (recommended form, 2026-11-25) |
+| O3 | Schemas embedded at build time (D5), or loaded at run time from the package folder, so a third-party frontend needs no boink rebuild? | embedded now (stable goldens, no file search); run-time load later, with the same `Schema` type, if a package outside this repository needs it | decided (recommended form, 2026-11-25) |
+| O4 | Directive values that read the model: an error (L3 parity), or a hole with only the side bits (the global bit is lost, compile.zig:114-125)? | an error in version 1 | decided (recommended form, 2026-11-25) |
+| O5 | Modifier lowering: method (`.global()`) or tag argument (`Anim.intro(x, Global)`)? | method | decided (recommended form, 2026-11-25) |
+| O6 | A kind a host cannot play (`css` on macOS): a schema allow-list error, or a host default (a short fade)? | host default, decided at T18; keeps A7 free of schema edits | decided (recommended form, 2026-11-25) |
+| O7 | Keep Svelte's names (`transition:`, `in:`, `out:`, `animate:`) in core for every frontend? | yes (decision 1 of animation doc 8.1); a frontend cannot rename a core prefix | decided (recommended form, 2026-11-25) |
+
+## 9. Probes (design, 2026-11-25)
+
+| File | Command | Result |
+|---|---|---|
+| `Probe.roc` | `roc check` (tools/roc/roc, capped) | `fade({})` passes; `fade({ duration: "x" })` in a top-level spec list fails at `14:58`, the value [measured] |
+| `Probe2.roc` | `roc test` | an `Attr`-like nominal with a free type parameter converts to a spec record in a top-level list; the expect passes [measured] |
+| `Probe3.roc` | `roc check` with the roc-syntax MCP compiler (the repo run waited on `.tmp/heavy.lock`, held by another job, and was stopped) | `Kinds.fdae does not exist` at `9:10`: the span starts at `Kinds.`, not at `fdae` [measured, other roc build] |
+
+## 10. D1 result (2026-11-25)
+
+### 10.1 What changed
+
+| File | Change |
+|---|---|
+| `zig/boink/src/parse.zig:62-83` | `Form` (`plain`, `on`, `directive`); `Attr` has `form`, `prefix`, `arg`, `mods` in place of `kind`, `base`, `mode` |
+| `zig/boink/src/parse.zig:307-342` | `splitName`: grammar only. `on` + a lower-case letter (or `on` alone) is the `on` form, else the first `:` makes a directive, else a plain name. `|` starts the modifiers |
+| `zig/boink/src/gen.zig:23-73` | `kindOf` (the prefixes `bind`, `class`, `style`; any other prefix is a plain attribute, as before), `modeOf`, `checkMods` (the moved checks, same titles and texts) |
+| `zig/boink/src/gen.zig:3556` | `checkMods` runs right after the parse, before the model checks, in source order |
+| `zig/boink/src/scope.zig:195, 211` | `gen.kindOf(at)` in place of `at.kind` |
+| `zig/boink/src/lsp_analyze.zig` | no change: it reads no attribute kind |
+
+### 10.2 Where the code differs from 2.1
+
+| Point | Design | Code | Why |
+|---|---|---|---|
+| `form` field | `prefix`, `arg`, `mods` only | also `form` | `onclick` (the built-in form) and `on:click` (a directive with prefix `on`, a plain attribute today) need different meanings, and the prefix text `on` is the same |
+| `on` form precedence | `on_attr` takes `on` + an identifier | `on` + any lower-case letter wins over a `:` (`onx:y` is the `on` form with arg `x:y`) | the same result as before D1 |
+| Error order | not stated | a file with a modifier error and a later syntax error now reports the syntax error | the parser reads to the end before gen checks the modifiers. No golden has two errors; probe `mod_then_syntax` shows it |
+
+### 10.3 Gate
+
+| Check | Result |
+|---|---|
+| `boink emit`, `boink explain`, `boink explain --json` and `boink gen` (`.roc`, `.roc.map`) of the 39 templates in `tests/` and `examples/`, `b4ab9e3` against D1 | byte-identical (462 files compared) |
+| The same for 24 probe templates (modifier errors in elements, blocks, snippets, components and subscriptions; `on:click`, `xlink:href`, `:odd`, `once:x`, `onfoo:bar`; `bind`, `class`, `style` errors) | byte-identical, except `mod_then_syntax` (10.2) |
+| Unit tests | parse: `prefix`, `arg`, `mods` of 8 names; gen: the 4 moved messages, their places, the first in source order, valid modes |
+| Mutants of the new fields (5) | all killed by the unit tests |

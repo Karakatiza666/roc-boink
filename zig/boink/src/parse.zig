@@ -57,8 +57,13 @@ pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32
 pub const Render = struct { e: Expr, open: u32 };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
 
-pub const AttrKind = enum { plain, bind, class, style, on };
-pub const Mode = enum { none, shape, full };
+/// The grammar form of an attribute name (docs/BOINK_SCHEMA.md 2.1). The parser knows no
+/// directive name: gen gives a meaning to each prefix.
+pub const Form = enum {
+    plain, // `name`
+    on, // `on<ev>` (built in): `onclick`, `on` alone
+    directive, // `prefix:arg`
+};
 
 pub const Part = union(enum) { text: Span, expr: Expr };
 pub const Value = union(enum) {
@@ -70,9 +75,10 @@ pub const Value = union(enum) {
 
 pub const Attr = struct {
     name: Span, // the whole name (`class:completed`, `onkeydown|shape`)
-    kind: AttrKind,
-    base: []const u8, // `completed` of `class:completed`, `keydown` of `onkeydown`, `value` of `bind:value`
-    mode: Mode,
+    form: Form,
+    prefix: []const u8, // `class` of `class:completed`, `on` of `onkeydown`; empty for a plain name
+    arg: Span, // `completed` of `class:completed`, `keydown` of `onkeydown`; a plain name without its modifiers
+    mods: []Span, // the words after each `|` (`shape` of `onkeydown|shape`), without the bar
     value: Value,
 };
 
@@ -298,34 +304,40 @@ pub const Parser = struct {
                 value = .{ .text = .{ .start = @intCast(q0), .end = @intCast(ps.p) } };
             }
         }
-        // Kind, base name and mode.
-        var full = name.text(src);
-        var mode: Mode = .none;
-        if (std.mem.indexOfScalar(u8, full, '|')) |bar| {
-            const m = full[bar + 1 ..];
-            // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
-            if (std.mem.eql(u8, m, "quiet")) return ps.fail(start + bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
-            mode = if (std.mem.eql(u8, m, "shape")) .shape else if (std.mem.eql(u8, m, "full")) .full else return ps.fail(start + bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
-            full = full[0..bar];
+        const n = splitName(name, src);
+        return .{ .name = name, .form = n.form, .prefix = n.prefix, .arg = n.arg, .mods = try n.mods(ps.gpa, src), .value = value };
+    }
+
+    /// `prefix:arg|mod|mod` or `on<ev>|mod` or `name|mod`: grammar only, no name is known.
+    /// The modifiers and their checks are gen's (gen.zig `checkMods`).
+    fn splitName(name: Span, src: []const u8) struct {
+        form: Form,
+        prefix: []const u8,
+        arg: Span,
+        bars: Span, // `|a|b`, empty when there is no `|`
+        fn mods(n: @This(), gpa: std.mem.Allocator, s: []const u8) ![]Span {
+            if (n.bars.start == n.bars.end) return &.{};
+            var out: std.ArrayList(Span) = .empty;
+            var p = n.bars.start + 1;
+            while (true) {
+                const e: u32 = if (std.mem.indexOfScalarPos(u8, s[0..n.bars.end], p, '|')) |q| @intCast(q) else n.bars.end;
+                try out.append(gpa, .{ .start = p, .end = e });
+                if (e == n.bars.end) break;
+                p = e + 1;
+            }
+            return out.toOwnedSlice(gpa);
         }
-        var kind: AttrKind = .plain;
-        var base = full;
-        if (std.mem.startsWith(u8, full, "bind:")) {
-            kind = .bind;
-            base = full[5..];
-        } else if (std.mem.startsWith(u8, full, "class:")) {
-            kind = .class;
-            base = full[6..];
-        } else if (std.mem.startsWith(u8, full, "style:")) {
-            kind = .style;
-            base = full[6..];
-        } else if (std.mem.startsWith(u8, full, "on") and (full.len == 2 or std.ascii.isLower(full[2]))) {
-            // `on={...}` alone: the handler of a `<boink:...>` subscription.
-            kind = .on;
-            base = full[2..];
-        }
-        if (mode != .none and kind != .on) return ps.fail(start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
-        return .{ .name = name, .kind = kind, .base = base, .mode = mode, .value = value };
+    } {
+        const full = name.text(src);
+        const bar: u32 = @intCast(std.mem.indexOfScalar(u8, full, '|') orelse full.len);
+        const head = full[0..bar];
+        const bars: Span = .{ .start = name.start + bar, .end = name.end };
+        // `on` + a lower-case letter, or `on` alone (the handler of a `<boink:...>` subscription).
+        if (std.mem.startsWith(u8, head, "on") and (head.len == 2 or std.ascii.isLower(head[2])))
+            return .{ .form = .on, .prefix = head[0..2], .arg = .{ .start = name.start + 2, .end = name.start + bar }, .bars = bars };
+        if (std.mem.indexOfScalar(u8, head, ':')) |c|
+            return .{ .form = .directive, .prefix = head[0..c], .arg = .{ .start = name.start + @as(u32, @intCast(c)) + 1, .end = name.start + bar }, .bars = bars };
+        return .{ .form = .plain, .prefix = "", .arg = .{ .start = name.start, .end = name.start + bar }, .bars = bars };
     }
 
     /// The word after `{#`, `{:`, `{/`, `{@` at `ps.p`, with `ps.p` moved past it.
@@ -637,4 +649,35 @@ test "record fields" {
     try std.testing.expectEqualStrings("List(Todo)", f[0].ty);
     try std.testing.expectEqualStrings("(Str, U64)", f[1].ty);
     try std.testing.expectEqualStrings("{ a : Str }", f[2].ty);
+}
+
+test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCHEMA.md 2.1)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const src = "<p in:fade|global|x={v} onkeydown|shape={a} on={b} class:done={c} on:click=\"y\" title onx:y={d} :odd|={e} />";
+    var d: Diag = .{ .gpa = arena.allocator(), .file = "", .src = src };
+    var ps: Parser = .{ .src = src, .gpa = arena.allocator(), .diag = &d };
+    const file = try ps.parseFile();
+    const at = file.nodes[0].element.attrs;
+    const Want = struct { form: Form, prefix: []const u8, arg: []const u8, mods: []const []const u8 };
+    const want = [_]Want{
+        .{ .form = .directive, .prefix = "in", .arg = "fade", .mods = &.{ "global", "x" } },
+        .{ .form = .on, .prefix = "on", .arg = "keydown", .mods = &.{"shape"} },
+        .{ .form = .on, .prefix = "on", .arg = "", .mods = &.{} },
+        .{ .form = .directive, .prefix = "class", .arg = "done", .mods = &.{} },
+        .{ .form = .directive, .prefix = "on", .arg = "click", .mods = &.{} },
+        .{ .form = .plain, .prefix = "", .arg = "title", .mods = &.{} },
+        .{ .form = .on, .prefix = "on", .arg = "x:y", .mods = &.{} },
+        .{ .form = .directive, .prefix = "", .arg = "odd", .mods = &.{""} },
+    };
+    try std.testing.expectEqual(want.len, at.len);
+    for (want, at) |w, a| {
+        try std.testing.expectEqual(w.form, a.form);
+        try std.testing.expectEqualStrings(w.prefix, a.prefix);
+        try std.testing.expectEqualStrings(w.arg, a.arg.text(src));
+        try std.testing.expectEqual(w.mods.len, a.mods.len);
+        for (w.mods, a.mods) |wm, am| try std.testing.expectEqualStrings(wm, am.text(src));
+    }
+    try std.testing.expectEqualStrings("in:fade|global|x", at[0].name.text(src));
+    try std.testing.expect(at[0].value == .expr);
 }

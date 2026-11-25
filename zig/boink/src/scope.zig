@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const parse = @import("parse.zig");
+const gen = @import("gen.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Kind = enum { item, index, selected, constant, key, param };
@@ -191,7 +192,7 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
         for (c.props, 0..) |p, k| try list.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p.name });
         const declared = if (c.props.len == 0) try std.fmt.allocPrint(a, "`{s}` has no props", .{c.name}) else try std.fmt.allocPrint(a, "the props of `{s}` are {s}", .{ c.name, list.items });
         for (el.attrs) |at| {
-            if (at.kind != .plain) continue;
+            if (gen.kindOf(at) != .plain) continue;
             const name = at.name.text(src);
             if (std.mem.eql(u8, name, "state")) continue;
             for (c.props) |p| {
@@ -207,7 +208,7 @@ pub fn checkUses(a: Allocator, src: []const u8, nodes: []const parse.Node, comps
         }
         for (c.props) |p| {
             for (el.attrs) |at| {
-                if (at.kind == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
+                if (gen.kindOf(at) == .plain and std.mem.eql(u8, at.name.text(src), p.name)) break;
             } else try out.append(a, .{
                 .use = u,
                 .severity = .err,

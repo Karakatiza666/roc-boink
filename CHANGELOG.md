@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A general attribute grammar in the boink parser (docs/BOINK_SCHEMA.md D1)
+
+- `zig/boink/src/parse.zig`: the parser knows no directive name. An attribute name is `prefix:arg|mod|mod`, the built-in `on<ev>|mod` form, or a plain `name`. `parse.Attr` has `form`, `prefix`, `arg` and `mods` in place of `kind`, `base` and `mode`.
+- `zig/boink/src/gen.zig`: gen gives each prefix its meaning (`bind`, `class`, `style`; any other prefix stays a plain attribute, as before) and does the modifier checks (`|quiet`, an unknown modifier, a modifier on a non-handler) with the same titles, texts and places. The checks run first, before the checks of the model.
+- No change in output: the generated Roc, line maps, `boink explain` and every message of the `.boink` files in `tests/` and `examples/` are byte-identical. One edge: a file with a modifier error and a later syntax error now reports the syntax error (the parser reads to the end before the modifier check).
+- Tests: a parser unit test of `prefix`, `arg` and `mods`; a gen unit test of the moved checks (titles, texts, places, the first in source order).
+- Docs: docs/BOINK_SCHEMA.md (directives from the frontend schema; decisions O1 to O7; steps D1 to D5). TEMPLATE_TARGETS 5.2: T5 before A6, T3's format question closed, the HTML part of T9 in D2 and D3. ANIMATION_DESIGN: A6 is D3 and D5, A7 is D4.
+
 ### Revival of leaving blocks (docs/ANIMATION_DESIGN.md A5, shared part)
 
 - Engine (`hostlib/engine`): when a refresh mounts a block while the same block is still leaving (the same `show` part, the same `switch` branch and key, the same keyed `each` key), the leaving block comes back instead of a new clone. It goes back to the live tree, its subscriptions start again, every hole and slot under it is called (so it shows the current model), an item moves to its new place, and the host gets the optional hook `revive(i)`. A later `left(handle)` for it is a no-op that returns false. A host without `revive` mounts a new block as before; DVUI is unchanged.

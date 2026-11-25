@@ -130,6 +130,8 @@ M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (
 
 ### 4.3 Blocks and directives
 
+Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning of each prefix comes from the frontend schema (docs/BOINK_SCHEMA.md).
+
 | Template | Core value | Version |
 |---|---|---|
 | `{e}` | `TextOf(hole)`, hole `boink_str(e)` | 1 |

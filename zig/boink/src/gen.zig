@@ -20,6 +20,57 @@ pub const media_features = [_]struct { name: []const u8, values: []const []const
     .{ .name = "prefers-reduced-motion", .values = &.{ "reduce", "no-preference" } },
 };
 
+// ---- attribute kinds and modifiers (docs/BOINK_SCHEMA.md 2.1, step D1) ----
+
+/// What gen makes of an attribute. The parser gives only the form, prefix, arg and
+/// modifiers; the prefixes are known here (D2 reads them from the schema).
+pub const AttrKind = enum { plain, bind, class, style, on };
+pub const Mode = enum { none, shape, full };
+
+pub fn kindOf(at: parse.Attr) AttrKind {
+    return switch (at.form) {
+        .plain => .plain,
+        .on => .on,
+        // An unknown prefix (`xlink:href`, `on:click`) passes as a plain attribute.
+        .directive => if (std.mem.eql(u8, at.prefix, "bind")) .bind else if (std.mem.eql(u8, at.prefix, "class")) .class else if (std.mem.eql(u8, at.prefix, "style")) .style else .plain,
+    };
+}
+
+/// The mode of a handler; `checkMods` has accepted the modifiers.
+fn modeOf(at: parse.Attr, src: []const u8) Mode {
+    if (at.mods.len == 0) return .none;
+    return if (std.mem.eql(u8, at.mods[0].text(src), "shape")) .shape else .full;
+}
+
+/// The modifier checks of every attribute, in source order: one mode word, `|shape` or
+/// `|full`, on a handler only. Runs first, as the parser did before D1.
+fn checkMods(src: []const u8, nodes: []const parse.Node, diag: *Diag) E!void {
+    for (nodes) |n| switch (n) {
+        .element => |el| {
+            for (el.attrs) |at| if (at.mods.len > 0) {
+                const bar = at.mods[0].start - 1;
+                const m = src[bar + 1 .. at.name.end];
+                // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
+                if (std.mem.eql(u8, m, "quiet")) return diag.report(bar, "QUIET IS GONE", "`|quiet` is gone (boink 0.14.0): the labels say what the handler writes (an item field is `xs[].f`), and the mode is inferred. Remove `|quiet` (docs/BOINK_WRITES.md 3.7).", .{});
+                if (!std.mem.eql(u8, m, "shape") and !std.mem.eql(u8, m, "full")) return diag.report(bar, "MODIFIER", "Unknown modifier `|{s}`: use `|shape` or `|full`.", .{m});
+                if (kindOf(at) != .on) return diag.report(at.name.start, "MODIFIER", "Only a handler (`on...`) takes a mode modifier.", .{});
+            };
+            try checkMods(src, el.kids, diag);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try checkMods(src, arm.body, diag);
+            if (x.else_) |e| try checkMods(src, e, diag);
+        },
+        .each => |x| {
+            try checkMods(src, x.body, diag);
+            if (x.else_) |e| try checkMods(src, e, diag);
+        },
+        .key => |x| try checkMods(src, x.body, diag),
+        .snippet => |x| try checkMods(src, x.body, diag),
+        .text, .expr, .const_, .render => {},
+    };
+}
+
 // ---- text with a line map ----
 
 const Run = struct { at: u32, src: u32, len: u32 };
@@ -627,9 +678,9 @@ pub const Gen = struct {
 
     /// The statements of a handler attribute (`on...` or `bind:`).
     fn handlerStmts(g: *Gen, at: *const parse.Attr) E![]Stmt {
-        if (at.kind == .bind) {
+        if (kindOf(at.*) == .bind) {
             const e = at.value.expr;
-            const rhs = if (std.mem.eql(u8, at.base, "checked")) "event == \"true\"" else "event";
+            const rhs = if (std.mem.eql(u8, at.arg.text(g.src), "checked")) "event == \"true\"" else "event";
             const t = try g.target(g.src, e.toks, true, e.span.start);
             const stmts = try g.a.alloc(Stmt, 1);
             stmts[0] = .{ .write = .{ .target = t, .rhs = try g.synth(rhs) } };
@@ -641,8 +692,8 @@ pub const Gen = struct {
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr) E!void {
         if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{...}}`.", .{ at.name.text(g.src), at.name.text(g.src) });
-        if (at.kind == .bind and !std.mem.eql(u8, at.base, "value") and !std.mem.eql(u8, at.base, "checked"))
-            return g.fail(at.name.start, "BIND", "`bind:{s}`: version 1 has `bind:value` and `bind:checked`.", .{at.base});
+        if (kindOf(at.*) == .bind and !std.mem.eql(u8, at.arg.text(g.src), "value") and !std.mem.eql(u8, at.arg.text(g.src), "checked"))
+            return g.fail(at.name.start, "BIND", "`bind:{s}`: version 1 has `bind:value` and `bind:checked`.", .{at.arg.text(g.src)});
     }
 
     /// A handler that gets a `Ctx`: an effect statement, or a use of `ctx`.
@@ -909,10 +960,10 @@ pub const Gen = struct {
                     continue;
                 }
                 for (el.attrs) |*at| {
-                    switch (at.kind) {
+                    switch (kindOf(at.*)) {
                         .on, .bind => {
                             try g.checkHandlerValue(at);
-                            if (at.kind == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
+                            if (kindOf(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
                             const before = g.scope.items.len;
                             try g.scope.append(g.a, .{ .name = "event", .kind = .event });
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
@@ -992,7 +1043,7 @@ pub const Gen = struct {
     }
 
     fn componentState(g: *Gen, el: *const parse.Element) E!?Place {
-        for (el.attrs) |at| if (at.kind == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
+        for (el.attrs) |at| if (kindOf(at) == .plain and std.mem.eql(u8, at.name.text(g.src), "state")) {
             const e = switch (at.value) {
                 .expr => |e| e,
                 else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
@@ -1008,7 +1059,7 @@ pub const Gen = struct {
             if (k != .text or !isWs(k.text.text(g.src))) return g.fail(el.open, "COMPONENT", "A component has no children in version 2: give it data with `state` and props.", .{});
         };
         for (el.attrs) |at| {
-            if (at.kind != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
+            if (kindOf(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
             const name = at.name.text(g.src);
             if (std.mem.eql(u8, name, "state")) {
                 const e = at.value.expr;
@@ -1133,14 +1184,14 @@ pub const Gen = struct {
         const arg_name: ?[]const u8 = if (std.mem.eql(u8, kind, "port")) "name" else if (std.mem.eql(u8, kind, "every")) "ms" else if (std.mem.eql(u8, kind, "window")) "event" else if (std.mem.eql(u8, kind, "task")) "name" else if (std.mem.eql(u8, kind, "media")) "feature" else null;
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
-            if (at.kind == .on and at.base.len == 0) {
+            if (kindOf(at.*) == .on and at.arg.text(g.src).len == 0) {
                 on = at;
-            } else if (at.kind == .plain and std.mem.eql(u8, kind, "task") and std.mem.eql(u8, name, "key")) {
+            } else if (kindOf(at.*) == .plain and std.mem.eql(u8, kind, "task") and std.mem.eql(u8, name, "key")) {
                 key = switch (at.value) {
                     .expr => |e| e,
                     else => return g.fail(at.name.start, "SUBSCRIPTION", "`key={{e}}` takes an expression: the task restarts when it changes.", .{}),
                 };
-            } else if (at.kind == .plain and arg_name != null and std.mem.eql(u8, name, arg_name.?)) {
+            } else if (kindOf(at.*) == .plain and arg_name != null and std.mem.eql(u8, name, arg_name.?)) {
                 arg = switch (at.value) {
                     .text => |t| t.text(g.src),
                     else => return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name }),
@@ -1941,22 +1992,22 @@ pub const Gen = struct {
         const blk = try g.renderStmts(stmts, "m");
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
-        const directive = if (at.kind == .bind) try g.print("bind:{s} ({s})", .{ at.base, event }) else event;
-        switch (at.mode) {
+        const directive = if (kindOf(at.*) == .bind) try g.print("bind:{s} ({s})", .{ at.arg.text(g.src), event }) else event;
+        switch (modeOf(at.*, g.src)) {
             .none => {
                 const mi = try g.inferMode(stmts, at.value.expr.span.start);
                 mode = mi.mode;
                 what = try g.print("{s}, {s}", .{ directive, mi.word });
             },
             .shape, .full => {
-                mode = switch (at.mode) {
+                mode = switch (modeOf(at.*, g.src)) {
                     .shape => 4,
                     else => 0,
                 };
-                what = try g.print("{s}|{s}", .{ directive, @tagName(at.mode) });
+                what = try g.print("{s}|{s}", .{ directive, @tagName(modeOf(at.*, g.src)) });
             },
         }
-        const drop_self = at.mode == .none and g.onlyDropsSelf(stmts);
+        const drop_self = modeOf(at.*, g.src) == .none and g.onlyDropsSelf(stmts);
         if (drop_self) what = try g.print("{s}, drop self", .{what});
         // The event with its labels: `click =rows next_id seed`.
         var ev = event;
@@ -2183,22 +2234,22 @@ pub const Gen = struct {
         const tag = el.tag.text(g.src);
         var class_done = false;
         var has_class_dir = false;
-        for (el.attrs) |at| if (at.kind == .class) {
+        for (el.attrs) |at| if (kindOf(at) == .class) {
             has_class_dir = true;
         };
         for (el.attrs) |*at| {
             const name = at.name.text(g.src);
-            switch (at.kind) {
+            switch (kindOf(at.*)) {
                 .on => {
-                    if (at.base.len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
+                    if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at);
-                    try out.append(g.a, .{ .on = try g.handler(at, at.base, false) });
+                    try out.append(g.a, .{ .on = try g.handler(at, at.arg.text(g.src), false) });
                 },
                 .bind => {
                     try g.checkHandlerValue(at);
                     const e = at.value.expr;
-                    const what = try g.print("bind:{s}", .{at.base});
-                    if (std.mem.eql(u8, at.base, "value")) {
+                    const what = try g.print("bind:{s}", .{at.arg.text(g.src)});
+                    if (std.mem.eql(u8, at.arg.text(g.src), "value")) {
                         const h = try g.simpleHole(e.span.start, what, "boink_str", e);
                         try out.append(g.a, .{ .hole = .{ .kind = 12, .name = "value", .idx = h } });
                         try out.append(g.a, .{ .on = try g.handler(at, "input", false) });
@@ -2211,13 +2262,13 @@ pub const Gen = struct {
                 .style => {
                     const e = switch (at.value) {
                         .expr => |e| e,
-                        else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.base, at.base }),
+                        else => return g.fail(at.name.start, "STYLE", "`style:{s}` needs an expression: `style:{s}={{e}}`.", .{ at.arg.text(g.src), at.arg.text(g.src) }),
                     };
                     const h = try g.simpleHole(e.span.start, name, "boink_str", e);
-                    try out.append(g.a, .{ .hole = .{ .kind = 14, .name = at.base, .idx = h } });
+                    try out.append(g.a, .{ .hole = .{ .kind = 14, .name = at.arg.text(g.src), .idx = h } });
                 },
                 .class, .plain => {
-                    const is_class = at.kind == .class or std.mem.eql(u8, name, "class");
+                    const is_class = kindOf(at.*) == .class or std.mem.eql(u8, name, "class");
                     if (is_class and has_class_dir) {
                         if (class_done) continue;
                         class_done = true;
@@ -2278,23 +2329,23 @@ pub const Gen = struct {
         var first = true;
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
-            const is_plain_class = at.kind == .plain and std.mem.eql(u8, name, "class");
-            if (at.kind != .class and !is_plain_class) continue;
+            const is_plain_class = kindOf(at) == .plain and std.mem.eql(u8, name, "class");
+            if (kindOf(at) != .class and !is_plain_class) continue;
             if (!first) try r.s(g.a, ", ");
             first = false;
             var at_loc: u32 = at.name.start;
-            if (at.kind == .class) {
+            if (kindOf(at) == .class) {
                 const e = switch (at.value) {
                     .expr => |e| e,
-                    .none => return g.fail(at.name.start, "CLASS", "`class:{s}` needs a condition: `class:{s}={{c}}`.", .{ at.base, at.base }),
-                    else => return g.fail(at.name.start, "CLASS", "`class:{s}` takes an expression in braces.", .{at.base}),
+                    .none => return g.fail(at.name.start, "CLASS", "`class:{s}` needs a condition: `class:{s}={{c}}`.", .{ at.arg.text(g.src), at.arg.text(g.src) }),
+                    else => return g.fail(at.name.start, "CLASS", "`class:{s}` takes an expression in braces.", .{at.arg.text(g.src)}),
                 };
                 at_loc = e.span.start;
                 const c = g.exprCode(e);
                 try codes.append(g.a, c);
                 try r.s(g.a, "if (");
                 try r.buf(g.a, try g.codeBuf(c));
-                try r.f(g.a, ") {s} else \"\"", .{try g.strLit(at.base)});
+                try r.f(g.a, ") {s} else \"\"", .{try g.strLit(at.arg.text(g.src))});
             } else switch (at.value) {
                 .none => try r.s(g.a, "\"\""),
                 .text => |t| {
@@ -3502,6 +3553,7 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
 pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Output {
     var ps: parse.Parser = .{ .src = src, .gpa = a, .diag = diag };
     const file = try ps.parseFile();
+    try checkMods(src, file.nodes, diag);
     var g: Gen = .{ .a = a, .src = src, .opts = opts, .diag = diag };
     var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     var private: ?usize = null;
@@ -3599,4 +3651,37 @@ fn jsonStr(a: Allocator, o: *std.ArrayList(u8), s: []const u8) !void {
         else => try o.append(a, ch),
     };
     try o.append(a, '"');
+}
+
+test "modifier checks moved from the parser (D1): the same titles, texts and places" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\n</script>\n";
+    const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<main><b onclick|quiet={n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
+        .{ .body = "<main><b onclick|a|b={n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a|b`: use `|shape` or `|full`.", .at = "|a|b" },
+        .{ .body = "<main><b class:x|shape={c}>x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
+        .{ .body = "<main><b on:click|full=\"y\">x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "on:click" },
+        // The first in source order, inside a block, before the checks of the model.
+        .{ .body = "<main>{#if c}<b onclick|x={n = 1}>x</b>{/if}<b onclick|y={n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`", .at = "|x" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d));
+        try std.testing.expectEqual(@as(usize, 1), d.items.items.len);
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings(c.title, m.title);
+        try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // Valid modes give the handler mode; a plain `xlink:href` passes.
+    const ok = try std.mem.concat(a, u8, &.{ head, "<main><b onclick|shape={n = 1} xlink:href=\"#a\">x</b><i onclick|full={n = 2}>y</i></main>" });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|shape") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|full") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "xlink:href") != null);
 }
