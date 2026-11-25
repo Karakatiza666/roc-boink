@@ -6,6 +6,9 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const mod = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize });
+    // The frontend schemas (src/schema.zig), as addSchemas in the root build.zig does.
+    mod.addAnonymousImport("core_boink", .{ .root_source_file = b.path("../../packages/core/boink.zon") });
+    mod.addAnonymousImport("html_boink", .{ .root_source_file = b.path("../../packages/html/boink.zon") });
     const exe = b.addExecutable(.{ .name = "boink", .root_module = mod });
     b.installArtifact(exe);
     const unit = b.addTest(.{ .root_module = mod });

@@ -464,23 +464,19 @@ Html :: [].{
 	on_file_with : (Html.FileInfo, s, Ctx(s) => s) -> Attr(s)
 	on_file_with = |h!| On("change", 0, With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
 
-	## The intro and the outro of an element (docs/ANIMATION_DESIGN.md 3.3): the intro
-	## plays when the element's own block (its `show` part, `switch` branch or `each`
-	## item) mounts after the first render, the outro when that block goes; the host
-	## keeps the block's nodes, frozen, until the outro ended. With `Anim.css` the app's
-	## CSS does the motion: `el("div", [Html.transition(Anim.css), class("transition
-	## duration-200 data-closed:opacity-0")], kids)`. A static attribute
-	## (`data-boink-t`), so the static render and the render law see it.
+	## The intro and the outro of an element: `Anim.transition` (in core, the engine
+	## contract), kept here as an alias. `el("div", [Html.transition(Anim.css({})),
+	## class("transition duration-200 data-closed:opacity-0")], kids)`.
 	transition : Anim -> Attr(s)
-	transition = |a| Static("data-boink-t", a.text())
+	transition = |a| Anim.transition(a)
 
-	## The intro only (`data-boink-in`).
+	## The intro only: `Anim.intro`.
 	intro : Anim -> Attr(s)
-	intro = |a| Static("data-boink-in", a.text())
+	intro = |a| Anim.intro(a)
 
-	## The outro only (`data-boink-out`).
+	## The outro only: `Anim.outro`.
 	outro : Anim -> Attr(s)
-	outro = |a| Static("data-boink-out", a.text())
+	outro = |a| Anim.outro(a)
 
 	## Static backend: the reference meaning of a view (`View.render`).
 	render : View(s), s -> Str
@@ -522,7 +518,7 @@ expect Html.render(Html.el("p", [Html.class("a")], [Html.text("x < y & \"z\"")])
 expect Html.render(Html.el("input", [Html.attr_of("value", |m| m), Html.bool_of("checked", |_| Bool.True)], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
 
 # A transition is a static attribute: the static render keeps it (docs/ANIMATION_DESIGN.md 3.3).
-expect Html.render(Html.el("p", [Html.transition(Anim.css), Html.intro(Anim.css), Html.outro(Anim.css)], []), {}) == "<p data-boink-t=\"css\" data-boink-in=\"css\" data-boink-out=\"css\"></p>"
+expect Html.render(Html.el("p", [Html.transition(Anim.css({})), Html.intro(Anim.css({})), Html.outro(Anim.css({}).global())], []), {}) == "<p data-boink-t=\"css\" data-boink-in=\"css\" data-boink-out=\"css global\"></p>"
 
 expect {
 	e = key_event("a\tKeyA\t18")

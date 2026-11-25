@@ -3,5 +3,5 @@
 7 | 	<p class:shown={shown} fade:in={n}>{n}</p>
     	                       ^
 
-`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:` and `style:`.
+`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:`, `style:`, `transition:`, `in:` and `out:`.
 

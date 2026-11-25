@@ -138,6 +138,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `a="x {e} y"` | `Hole(11, "a", ...)`, the parts joined | 1 |
 | `class="a b" class:c={e}` | one `Hole(11, "class", boink_join([...]))`; `Static` when nothing is dynamic | 1 |
 | `style:color={e}` | `Hole(14, "color", ...)` | 1 |
+| `transition:css`, `in:css\|global`, `out:css={opts}` (core schema, `static` form) | the call the schema entry names: `Anim.intro(Anim.css({}).global())`, a `Static`; in the op list `boink_static_spec(...)`, the same op as the L3 form. The value is a constant: it reads no name of the template (docs/BOINK_SCHEMA.md 12) | D3 |
 | `checked={e}`, `disabled={e}`, other boolean attributes (fixed list) | `Hole(13, ...)`, `boink_flag(e)` | 1 |
 | `bind:value={p}` | `Hole(12, "value", ...)` and an `input` handler `p = event` | 1 |
 | `bind:checked={p}` | `Hole(13, "checked", ...)` and a `change` handler `p = event == "true"` | 1 |

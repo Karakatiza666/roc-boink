@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1 and D2 done (sections 10 and 11). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -189,7 +189,7 @@ pub const Schema = struct {
 |---|---|---|---|---|---|---|
 | D1 | Parser: the general grammar of 2.1. `Attr` gets `prefix`, `arg`, `mods`; mode checks move to gen with the same messages | `zig/boink/src/parse.zig`, `gen.zig`, `lsp_analyze.zig` (field rename) | parse +40/-25, gen +20 | `zig build boink-test`: every golden byte-identical, the error goldens (`err_quiet`, ...) the same text; a parse unit test for `in:fade|global|x={v}` | D2 | done (2026-11-25, section 10) |
 | D2 (= T5) | `schema.zig`; `packages/html/boink.zon` and `packages/core/boink.zon` with today's tables: void, flag attributes, live value, bind table, `class_join`, `style` (hole form), events, subs (task stays built-in), media words, pass prefixes. gen, parse and the LSP read them. Unknown prefix is an error | new `schema.zig`, 2 `.zon`, `build.zig` (2 imports), `parse.zig`, `gen.zig`, `lsp_analyze.zig` | Zig +250 to 400, -150; `.zon` about 120 lines | goldens byte-identical; 78 release wasm byte-identical (as A4's method [source: docs/ANIMATION_DESIGN.md:374]); `boink-lsp-test` unchanged; new `tests/boink/err_directive_unknown` (revert check: it passes as a plain attribute without the change); schema lookup unit tests | D3, T6 | done (2026-11-25, section 11) |
-| D3 (= A6) | The `static` form: lowering of 2.3, `boink_static_spec`, the static-value rule, modifiers, `boink explain` line. Core: `Anim.intro/outro/transition`, `Anim.global`, `Anim.css({})`; Html aliases. Core schema entries `transition`, `in`, `out`. LSP completes `prefix:` and the modifiers from the schema, and hovers a directive with its `doc` and Roc function | `gen.zig`, `lsp_analyze.zig`, `packages/core/{Anim.roc,boink.zon}`, `packages/html/Html.roc`, 3 tests that use `Anim.css` | gen +120, lsp +60, Roc +30 | new golden `tests/boink/anim_directives` and an L3 twin: decoded op streams equal (`scripts/boink-ops-diff.mjs`); check-map cases: wrong value and wrong kind at the `.boink` column; `err_directive_reads_model`, `err_directive_mod`; all older goldens and wasm byte-identical; each new test fails with its change reverted | A7, A8 boink part | open |
+| D3 (= A6) | The `static` form: lowering of 2.3, `boink_static_spec`, the static-value rule, modifiers, `boink explain` line. Core: `Anim.intro/outro/transition`, `Anim.global`, `Anim.css({})`; Html aliases. Core schema entries `transition`, `in`, `out`. LSP completes `prefix:` and the modifiers from the schema, and hovers a directive with its `doc` and Roc function | `gen.zig`, `lsp_analyze.zig`, `packages/core/{Anim.roc,boink.zon}`, `packages/html/Html.roc`, 3 tests that use `Anim.css` | gen +120, lsp +60, Roc +30 | new golden `tests/boink/anim_directives` and an L3 twin: decoded op streams equal (`scripts/boink-ops-diff.mjs`); check-map cases: wrong value and wrong kind at the `.boink` column; `err_directive_reads_model`, `err_directive_mod`; all older goldens and wasm byte-identical; each new test fails with its change reverted | A7, A8 boink part | done (2026-11-25, section 12) |
 | D4 (= A7) | Built-in kinds and `Anim.custom` in `Anim.roc`, host work as planned | `packages/core/Anim.roc`, hosts | as A7 | A7's gates, and `git diff --stat zig/boink` empty for the step | A10 | open |
 | D5 (A8 boink part) | `animate` entry with `place = each_item_root` (one generic placement check) | `packages/core/boink.zon`, `gen.zig` +30 | small | `err_animate_place`; ops equal to the L3 form | A8 engine | open |
 
@@ -366,3 +366,84 @@ Each mutant ran the boink and lsp unit tests (time limit 500 s each).
 | lsp: events from the HTML schema, not `Request.schema` | lsp: lists from the schema |
 | gen: hole kind of the `hole` form fixed at 14 | gen: another schema |
 
+
+## 12. D3 result (2026-11-25)
+
+### 12.1 What changed
+
+| File | Change |
+|---|---|
+| `zig/boink/src/schema.zig` | form `static`; `Mod`, `Arg`, `ArgSet`, `Place` (`any`); `Directive` fields `call`, `arg`, `module`, `arg_set`, `mods`, `place`; `Schema.arg_sets`; `splitArg`, `argsOf`, `Directive.mod`; compile errors for a static entry without `call` or `{arg}`, an unknown arg set, two modifiers with one name. A frontend's own directives come before the included ones |
+| `packages/core/boink.zon` | entries `transition`, `in`, `out` (`static`), each with `|local` and `|global`; arg set `anim` with `css` |
+| `zig/boink/src/gen.zig` | `AttrKind.static`; `checkMod` checks the entry's modifiers; `checkStatic` (the value rule, O4); `staticCall` (the call, with one map entry at the arg); `AttrIR.call`; the op `boink_static_spec(...)` with its runs (`spec_bufs`); helper `boink_static_spec`; the import of the entry's `module`; explain rows `static`. Also: `state=x` without braces on a component is an error, not a panic (found by the lsp cut-out sweep on the new golden; the panic is in `eb61650` too) |
+| `zig/boink/src/lsp_analyze.zig` | completion of the static prefixes, of the args after `in:`, of the modifiers after `in:css|`; hover of a directive name (`directiveHover`); explain rows `static` are not shown as parts |
+| `zig/boink/build.zig` | the two schema modules, so `cd zig/boink && zig build` works (broken since D2) |
+| `packages/core/Anim.roc` | `css : {} -> Anim` (O2), `global : Anim -> Anim` (idempotent), `transition`, `intro`, `outro : Anim -> Attr(s)`; 3 expects |
+| `packages/html/Html.roc` | `transition`, `intro`, `outro` are aliases of the `Anim` calls; the expect uses `Anim.css({})` and `.global()` |
+| `tests/boink/` | new: `anim_directives` (golden, explain, `roc test` against an L3 twin), `check_map_anim`, `err_directive_reads_model`, `err_directive_mod`, `err_directive_component`. Changed: `err_directive_unknown/messages.txt` (the list of directives) |
+
+### 12.2 The static entry
+
+```zig
+.{
+    .prefix = "in",
+    .form = .static,
+    .call = "Anim.intro",       // T -> Attr(s); it must give Static
+    .arg = "Anim.{arg}",        // the expression of T; {arg} is the attribute's arg
+    .module = "core.Anim",      // gen adds `import core.Anim`
+    .arg_set = "anim",          // the args the language server completes
+    .mods = .{
+        .{ .name = "local", .doc = "..." },                     // no method
+        .{ .name = "global", .method = "global", .doc = "..." }, // `.global()`
+    },
+    // .place = .any (the default): any element, not a component or `<boink:*>`
+    .doc = "the intro of the element: in:kind|global={options}",
+},
+.arg_sets = .{ .{ .name = "anim", .args = .{ .{ .name = "css", .doc = "..." } } } },
+```
+
+| `.boink` | View | Op list |
+|---|---|---|
+| `<div transition:css>` | `Anim.transition(Anim.css({}))` | `boink_static_spec(Anim.transition(Anim.css({})))` |
+| `<p in:css|global>` | `Anim.intro(Anim.css({}).global())` | the same, wrapped |
+| `<p out:css|local={quiet}>` (`quiet` from `<script>`) | `Anim.outro(Anim.css(quiet))` | the same, wrapped |
+
+Lowering rule: `call(` + `arg` with the arg + `(` value or `{}` + `)` + one `.method()` per modifier that has one, in source order + `)`.
+
+### 12.3 Where the code differs from the design
+
+| Point | Design | Code | Why |
+|---|---|---|---|
+| Fields | `arg`, `value`, `mods`, `reads`, `place`, `doc` | no `value` and `reads` fields; added `module` and `arg_set` | the value is always optional and must not read the model (O4) in version 1; the generated module needs the import; kinds are Roc functions, so the server gets its completion list from the schema |
+| `place` | `any` or `each_item_root` | `any` only | `each_item_root` is D5. A directive on a component is already an error (`COMPONENT`, `err_directive_component`) |
+| Directive order | included lists first | a frontend's own directives first, then core's | messages and completion keep `bind:`, `class:`, `style:` first |
+| Errors | `roc check` reports a wrong kind or value once | two times, at the same `.boink` place | the call is in the view and in the op list; both copies are mapped (`check_map_anim/report.txt`) |
+| Callers of `Anim.css` (O2) | 3 test files change | not changed by D3 | the five callers (`tests/desktop/queue/{leave,guard,revive}.roc`, `tests/parity/dialog/dialog_{web,desktop}.roc`) are owned by another session; each needs `Anim.css` to become `Anim.css({})`. Until then they do not compile |
+| Release wasm | all 78 byte-identical | 77 of 78; `parts_tpl` has the same size (136,324 B) and 8 bytes in a different order | the Roc compiler orders two index pairs differently when `Anim.roc` imports `Attr` (a build of `Anim.roc` without the import and the three calls is byte-identical). `parts_tpl` does not use `Anim` |
+| Language server | completion of `prefix:` and modifiers | also the args (`in:css`) and a hover of the directive name | from `arg_sets`; the explain row of a directive has no part to show |
+
+### 12.4 Gates
+
+| Check | Result |
+|---|---|
+| emit, explain, explain --json, gen of the 40 templates in `tests/` and `examples/` and 43 probes, `eb61650` against D3 (`.tmp/sd3/snap.sh`) | byte-identical, except the `UNKNOWN DIRECTIVE` text (it lists `transition:`, `in:`, `out:`) in `err_directive_unknown` and 6 probes, and the probe `in:fade`, which compiles now |
+| Op identity: `tests/boink/anim_directives/Dialog.boink` and its L3 twin, decoded op streams over 3 toggles (check host, the A5 `ops-log.mjs` method) | 15 lines, byte-identical (`TEMPLATE` with the `data-boink-*` attributes, `INTRO`, `LEAVE`, `REMOVE`) |
+| `roc test` of `tests/boink/anim_directives/app.roc` | the static ops equal the L3 twin's; `Dialog.ops` has the codes and names of `Template.lower` of the twin |
+| Boink twin of the dialog parity app (`.tmp/sd3/dialogb/`), `tests/e2e/parity.mjs` with `dialog_motion`, `dialog_open`, `dialog_revive` | all pass; without `transition:css`, 24 checks fail |
+| Release wasm of 78 apps (worktrees at `eb61650` with and without D3) | 77 byte-identical; `parts_tpl` see 12.3 |
+| Suites | `zig build test`, `boink-test`, `e2e-templates`, `e2e-web-1`, `e2e-web-2`, `l3-sets`: pass. `parity-web`: pass with `PARITY_DIALOG_DIR` at a copy of `tests/parity/dialog` with `Anim.css({})`. `boink-lsp-test`: one check fails, the exact list of `tests/lsp/client.py` (it now has `transition:`, `in:`, `out:` after `style:`) |
+
+### 12.5 Mutants
+
+Each mutant ran the boink and lsp unit tests (time limit 500 s each).
+
+| Mutant | Killed by |
+|---|---|
+| core: no `in` entry | gen: D2 unknown prefix, D3 lowering; schema: static directives |
+| core: `Anim.intro` to `Anim.intra` | gen: D3 lowering; schema: static directives |
+| core: `|global` without its method | gen: D3 lowering; schema: static directives |
+| gen: the value rule off | gen: D3 errors |
+| gen: no map entry at the arg | gen: D3 lowering (the map) |
+| gen: the op not wrapped in `boink_static_spec` | gen: D3 lowering |
+| lsp: args from the HTML schema, not the request's | lsp: D3 |
+| lsp: hover from the HTML schema, not the request's | lsp: D3 |

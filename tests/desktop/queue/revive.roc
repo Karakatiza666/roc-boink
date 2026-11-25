@@ -56,7 +56,7 @@ view =
 				|m| m.open,
 				el(
 					"div",
-					[attr("id", "part"), Html.transition(Anim.css)],
+					[attr("id", "part"), Html.transition(Anim.css({}))],
 					[
 						el(
 							"button",

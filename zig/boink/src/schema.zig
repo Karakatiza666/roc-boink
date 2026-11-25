@@ -29,7 +29,26 @@ pub const Form = enum {
     hole, // `style:x={e}`: one hole of kind `hole`, the value wrapped in `wrap`
     bind, // `bind:x={p}`: the `bind` table
     class_join, // `class:x={c}`: joins with the plain attribute `attr` into one hole
+    /// `in:css|global={v}`: a static attribute from a Roc call, `call(arg(v).method())`
+    /// (docs/BOINK_SCHEMA.md 2.3 and 12). The value must not read the model (O4).
+    static,
 };
+
+/// A modifier of a `static` directive: `|global` adds `.global()`; no method: nothing.
+pub const Mod = struct {
+    name: []const u8,
+    method: []const u8 = "",
+    doc: []const u8 = "",
+};
+
+/// A known arg of a `static` directive (`css` of `in:css`), for the language server. The
+/// arg is a Roc name: `roc check` finds a wrong one, so the list does not limit it.
+pub const Arg = struct { name: []const u8, doc: []const u8 = "" };
+pub const ArgSet = struct { name: []const u8, args: []const Arg = &.{} };
+
+/// Where a `static` directive may stand. `any`: on any element (not on a component or a
+/// `<boink:*>` node). D5 adds `each_item_root` (`animate:`).
+pub const Place = enum { any };
 
 pub const Directive = struct {
     prefix: []const u8,
@@ -37,7 +56,23 @@ pub const Directive = struct {
     hole: u8 = 0, // hole form: the hole kind
     wrap: []const u8 = "", // hole form: `boink_str` or `boink_flag`
     attr: []const u8 = "", // class_join form: the plain attribute it joins with
+    /// static form: the Roc function `T -> Attr(s)` (`Anim.intro`); it must give `Static`.
+    call: []const u8 = "",
+    /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name
+    /// (`Anim.{arg}`), applied to the value, or to `{}` when there is none.
+    arg: []const u8 = "",
+    /// static form: the module the generated code imports for `call` (`core.Anim`).
+    module: []const u8 = "",
+    /// static form: the name of the `arg_sets` entry the language server completes.
+    arg_set: []const u8 = "",
+    mods: []const Mod = &.{},
+    place: Place = .any,
     doc: []const u8 = "",
+
+    pub fn mod(d: *const Directive, name: []const u8) ?*const Mod {
+        for (d.mods) |*m| if (eql(m.name, name)) return m;
+        return null;
+    }
 };
 
 /// The kinds of the holes of plain attributes with an expression.
@@ -86,6 +121,8 @@ pub const Schema = struct {
     /// Prefixes that stay plain attributes (`xlink:href`); any other unknown prefix is an error.
     pass_prefixes: []const []const u8 = &.{},
     subs: []const Sub = &.{},
+    /// The known args of `static` directives, by set (`arg_set`).
+    arg_sets: []const ArgSet = &.{},
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -120,7 +157,18 @@ pub const Schema = struct {
         for (s.subs) |*x| if (eql(x.kind, kind)) return x;
         return null;
     }
+    /// The known args of a `static` directive (empty when it names no set).
+    pub fn argsOf(s: *const Schema, d: *const Directive) []const Arg {
+        for (s.arg_sets) |x| if (eql(x.name, d.arg_set)) return x.args;
+        return &.{};
+    }
 };
+
+/// `pattern` with `{arg}` replaced by `arg`: the text before, and after, the arg.
+pub fn splitArg(pattern: []const u8) struct { pre: []const u8, post: []const u8 } {
+    const k = std.mem.indexOf(u8, pattern, "{arg}") orelse return .{ .pre = pattern, .post = "" };
+    return .{ .pre = pattern[0..k], .post = pattern[k + "{arg}".len ..] };
+}
 
 fn eql(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
@@ -166,7 +214,10 @@ pub fn resolve(comptime s: Schema) Schema {
         r.live_value = f.live_value ++ r.live_value;
         r.events = f.events ++ r.events;
         r.bind = f.bind ++ r.bind;
-        r.directives = f.directives ++ r.directives;
+        // A frontend's own directives first, then the included (core) ones: the order of
+        // messages and completion.
+        r.directives = r.directives ++ f.directives;
+        r.arg_sets = f.arg_sets ++ r.arg_sets;
         r.pass_prefixes = f.pass_prefixes ++ r.pass_prefixes;
         r.subs = f.subs ++ r.subs;
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
@@ -185,6 +236,14 @@ pub fn resolve(comptime s: Schema) Schema {
         for (r.directives[0..i]) |e| if (eql(d.prefix, e.prefix)) @compileError("boink schema `" ++ s.name ++ "`: two directives `" ++ d.prefix ++ ":`");
         if (has(r.pass_prefixes, d.prefix)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` is a directive and a pass prefix");
         if (d.form == .hole and !eql(d.wrap, "boink_str") and !eql(d.wrap, "boink_flag")) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` wraps in `boink_str` or `boink_flag`");
+        if (d.form == .static) {
+            if (d.call.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` needs a `call`");
+            if (std.mem.indexOf(u8, d.arg, "{arg}") == null) @compileError("boink schema `" ++ s.name ++ "`: the `arg` of `" ++ d.prefix ++ ":` needs `{arg}`");
+            if (d.arg_set.len > 0) for (r.arg_sets) |x| {
+                if (eql(x.name, d.arg_set)) break;
+            } else @compileError("boink schema `" ++ s.name ++ "`: no arg set `" ++ d.arg_set ++ "`");
+            for (d.mods, 0..) |m, k| for (d.mods[0..k]) |n| if (eql(m.name, n.name)) @compileError("boink schema `" ++ s.name ++ "`: two modifiers `|" ++ m.name ++ "` of `" ++ d.prefix ++ ":`");
+        } else if (d.mods.len > 0 or d.call.len > 0) @compileError("boink schema `" ++ s.name ++ "`: only a `static` directive has `call` and `mods`");
     }
     for (r.subs, 0..) |x, i| for (r.subs[0..i]) |y| {
         if (eql(x.kind, y.kind)) @compileError("boink schema `" ++ s.name ++ "`: two subscriptions `" ++ x.kind ++ "`");
@@ -242,6 +301,31 @@ test "schema: the subscriptions, core and html, in their order" {
     const media = html.sub("media").?;
     try std.testing.expect(media.check == .words and eql(media.words[0].name, "prefers-color-scheme"));
     try std.testing.expectEqualStrings("light", media.words[0].values[1]);
+}
+
+test "schema: the static directives of core (D3), in every frontend" {
+    const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "" }, .{ "in", "Anim.intro", "" }, .{ "out", "Anim.outro", "" } };
+    for ([_]*const Schema{ &core, &html }) |s| for (want) |w| {
+        const d = s.directive(w[0]).?;
+        try std.testing.expect(d.form == .static and d.place == .any);
+        try std.testing.expectEqualStrings(w[1], d.call);
+        try std.testing.expectEqualStrings("Anim.{arg}", d.arg);
+        try std.testing.expectEqualStrings("core.Anim", d.module);
+        try std.testing.expectEqualStrings("global", d.mod("global").?.method);
+        try std.testing.expectEqualStrings("", d.mod("local").?.method);
+        try std.testing.expect(d.mod("quiet") == null);
+        try std.testing.expectEqualStrings("css", s.argsOf(d)[0].name);
+    };
+    // `animate:` is step D5.
+    try std.testing.expect(html.directive("animate") == null);
+    // The frontend's own directives first, then core's.
+    var names: [6][]const u8 = undefined;
+    for (html.directives, 0..) |d, k| names[k] = d.prefix;
+    try std.testing.expectEqual(@as(usize, 6), html.directives.len);
+    for ([_][]const u8{ "bind", "class", "style", "transition", "in", "out" }, names) |w, n| try std.testing.expectEqualStrings(w, n);
+    const parts = splitArg("Anim.{arg}");
+    try std.testing.expectEqualStrings("Anim.", parts.pre);
+    try std.testing.expectEqualStrings("", parts.post);
 }
 
 test "schema: listText" {

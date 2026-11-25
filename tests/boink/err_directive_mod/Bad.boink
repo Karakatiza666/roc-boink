@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { open : Bool }
+</script>
+
+<main>
+	{#if open}
+		<p transition:css|glbal>a</p>
+	{/if}
+</main>

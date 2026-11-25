@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { open : Bool, n : I64 }
+</script>
+
+<main>
+	{#if open}
+		<Counter state={n} in:css />
+	{/if}
+</main>

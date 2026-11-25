@@ -1,0 +1,7 @@
+Dialog.boink:16:19  handler  click, no list  writes open
+Dialog.boink:17:7  hole  {#if}  reads open
+Dialog.boink:19:18  static  transition:css = Anim.transition(Anim.css({}))  reads nothing
+Dialog.boink:20:14  static  in:css|global = Anim.intro(Anim.css({}).global())  reads nothing
+Dialog.boink:20:28  static  out:css|local = Anim.outro(Anim.css(quiet))  reads nothing
+Dialog.boink:21:14  static  in:css = Anim.intro(Anim.css({}))  reads nothing
+Dialog.boink:21:26  static  out:css|global|local = Anim.outro(Anim.css({}).global())  reads nothing

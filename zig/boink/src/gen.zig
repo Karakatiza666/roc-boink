@@ -18,7 +18,7 @@ const E = error{ Reported, OutOfMemory };
 
 /// What gen makes of an attribute. The parser gives only the form, prefix, arg and
 /// modifiers; the frontend schema (schema.zig) gives each prefix its meaning.
-pub const AttrKind = enum { plain, bind, class, hole, on };
+pub const AttrKind = enum { plain, bind, class, hole, on, static };
 pub const Mode = enum { none, shape, full };
 
 pub fn kindOf(sc: *const Schema, at: parse.Attr) AttrKind {
@@ -31,6 +31,7 @@ pub fn kindOf(sc: *const Schema, at: parse.Attr) AttrKind {
             .hole => .hole,
             .bind => .bind,
             .class_join => .class,
+            .static => .static,
         } else .plain,
     };
 }
@@ -54,7 +55,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     for (nodes) |n| switch (n) {
         .element => |el| {
             for (el.attrs) |at| {
-                try checkMod(sc, src, at, diag);
+                try checkMod(sc, a, src, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sc.directives) |d| try names.append(a, d.prefix);
@@ -77,8 +78,18 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     };
 }
 
-fn checkMod(sc: *const Schema, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
+fn checkMod(sc: *const Schema, a: Allocator, src: []const u8, at: parse.Attr, diag: *Diag) E!void {
     if (at.mods.len == 0) return;
+    // A `static` directive: each modifier is one of its entry's (`|global`).
+    if (kindOf(sc, at) == .static) {
+        const d = sc.directive(at.prefix).?;
+        for (at.mods) |m| if (d.mod(m.text(src)) == null) {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (d.mods) |x| try names.append(a, x.name);
+            return diag.report(m.start - 1, "MODIFIER", "Unknown modifier `|{s}`: the modifiers of `{s}:` are {s}.", .{ m.text(src), at.prefix, try schemam.listText(a, names.items, "|", "") });
+        };
+        return;
+    }
     const bar = at.mods[0].start - 1;
     const m = src[bar + 1 .. at.name.end];
     // `|quiet` warned in boink 0.13.0 and is an error since 0.14.0 (W7).
@@ -282,6 +293,8 @@ const AttrIR = union(enum) {
     static: struct { name: []const u8, lit: []const u8 }, // `lit`: a Roc string literal
     hole: struct { kind: u8, name: []const u8, idx: u32 },
     on: HRef,
+    /// A static directive: the Roc call that gives the `Static` (`Anim.intro(...)`).
+    call: Buf,
 };
 
 const VNode = union(enum) {
@@ -420,6 +433,12 @@ pub const Gen = struct {
     e_counter: u32 = 0,
     used_flag: bool = false,
     used_join: bool = false,
+    /// `boink_static_spec`: a static directive in the op list.
+    used_static: bool = false,
+    /// The op specs of static directives, with their runs (`staticSpec`).
+    spec_bufs: std.ArrayList(Buf) = .empty,
+    /// For `boink explain`: the static directives.
+    ex_statics: std.ArrayList(Explained) = .empty,
     // The op list (5.10): spec lists, switch branch tables, components and plain views in it.
     spec_lists: std.ArrayList([]const []const u8) = .empty,
     branch_tables: std.ArrayList(BranchT) = .empty,
@@ -996,6 +1015,7 @@ pub const Gen = struct {
                             try g.noteStmts(stmts, at.value.expr.span.start);
                             g.scope.shrinkRetainingCapacity(before);
                         },
+                        .static => try g.checkStatic(at),
                         else => switch (at.value) {
                             .expr => |e| try g.note(g.exprCode(e), e.span.start),
                             .mixed => |parts| for (parts) |p| if (p == .expr) try g.note(g.exprCode(p.expr), p.expr.span.start),
@@ -1058,6 +1078,53 @@ pub const Gen = struct {
         };
     }
 
+    // ---- static directives (docs/BOINK_SCHEMA.md 2.3, 2.4) ----
+
+    /// `in:css={v}`: an arg, and no value or a constant in braces. The L3 call gives a
+    /// `Static`, so the value must be known when the op list is built: it reads no name
+    /// of the template (O4); names of the `<script>` and literals are fine.
+    fn checkStatic(g: *Gen, at: *const parse.Attr) E!void {
+        const dn = at.name.text(g.src);
+        if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "DIRECTIVE", "`{s}` needs a kind: `{s}:name`.", .{ dn, at.prefix });
+        const what = g.src[at.name.start .. at.arg.end];
+        switch (at.value) {
+            .none => {},
+            .expr => |e| {
+                const c = g.exprCode(e);
+                for (try g.uses(c)) |u| {
+                    if (g.resolve(u.name) != null) return g.fail(u.start, "DIRECTIVE", "`{s}` takes a constant; it cannot read `{s}`, a name of the template. Use a literal or a name of the `<script>`.", .{ what, u.name });
+                    if (g.isReserved(u.name)) return g.fail(u.start, "RESERVED NAME", "`{s}` is a name of the generated code: it is not bound here.", .{u.name});
+                }
+            },
+            else => return g.fail(at.name.start, "DIRECTIVE", "`{s}` takes its options in braces: `{s}={{{{ ... }}}}`.", .{ dn, dn }),
+        }
+    }
+
+    /// The Roc call of a static directive, `Anim.intro(Anim.css({}).global())`: the
+    /// schema entry's `call`, its `arg` with the attribute's arg, the value (or `{}`),
+    /// and the method of each modifier. The value is mapped; the arg pattern (`Anim.css`)
+    /// has one map entry at the arg, so roc's "`Anim.fdae` does not exist" points there.
+    fn staticCall(g: *Gen, at: *const parse.Attr) E!Buf {
+        const d = g.opts.schema.directive(at.prefix).?;
+        if (d.module.len > 0) try g.addImport(try g.print("import {s}", .{d.module}));
+        const parts = schemam.splitArg(d.arg);
+        var b: Buf = .{};
+        try b.f(g.a, "{s}(", .{d.call});
+        try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at.arg.start, .len = at.arg.end - at.arg.start });
+        try b.f(g.a, "{s}{s}{s}(", .{ parts.pre, at.arg.text(g.src), parts.post });
+        switch (at.value) {
+            .expr => |e| try b.copy(g.a, g.src, e.span.start, e.span.end, true),
+            else => try b.s(g.a, "{}"),
+        }
+        try b.s(g.a, ")");
+        for (at.mods) |m| {
+            const x = d.mod(m.text(g.src)).?;
+            if (x.method.len > 0) try b.f(g.a, ".{s}()", .{x.method});
+        }
+        try b.s(g.a, ")");
+        return b;
+    }
+
     // ---- components (use site) ----
 
     fn isComponentTag(tag: []const u8) bool {
@@ -1084,7 +1151,10 @@ pub const Gen = struct {
             if (g.attrKind(at) != .plain) return g.fail(at.name.start, "COMPONENT", "`{s}` on a component: a component takes `state={{path}}` and props (`name=\"text\"`, `name={{expr}}`).", .{at.name.text(g.src)});
             const name = at.name.text(g.src);
             if (std.mem.eql(u8, name, "state")) {
-                const e = at.value.expr;
+                const e = switch (at.value) {
+                    .expr => |e| e,
+                    else => return g.fail(at.name.start, "COMPONENT", "`state={{path}}` takes a path in braces.", .{}),
+                };
                 const pp = try g.asPath(g.src, e.toks) orelse return g.fail(e.span.start, "COMPONENT", "`state` takes a path.", .{});
                 try g.noteName(pp.root, e.span.start, g.scope.items.len, 0);
             } else switch (at.value) {
@@ -1501,6 +1571,7 @@ pub const Gen = struct {
         }
         for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps });
+        for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
         std.mem.sort(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
                 return x.pos < y.pos;
@@ -2252,6 +2323,7 @@ pub const Gen = struct {
             .static => |x| g.print("Static(\"{s}\", {s})", .{ x.name, x.lit }),
             .hole => |x| g.print("Hole({d}, \"{s}\", {s})", .{ x.kind, x.name, try g.tRef(x.idx) }),
             .on => |h| g.hrefText(h),
+            .call => |b| b.text.items,
         };
     }
 
@@ -2296,6 +2368,14 @@ pub const Gen = struct {
                     };
                     const h = try g.simpleHole(e.span.start, name, d.wrap, e);
                     try out.append(g.a, .{ .hole = .{ .kind = d.hole, .name = at.arg.text(g.src), .idx = h } });
+                },
+                .static => {
+                    const b = try g.staticCall(at);
+                    var flat_what: std.ArrayList(u8) = .empty;
+                    for (b.text.items) |ch| if (ch != '\n' and ch != '\t') try flat_what.append(g.a, ch) else if (ch == '\n') try flat_what.append(g.a, ' ');
+                    try g.ex_statics.append(g.a, .{ .pos = at.name.start, .what = try g.print("{s} = {s}", .{ g.src[at.name.start..at.name.end], flat_what.items }), .deps = 0 });
+                    g.used_static = true;
+                    try out.append(g.a, .{ .call = b });
                 },
                 .class, .plain => {
                     const is_class = g.attrKind(at.*) == .class or (class_attr != null and std.mem.eql(u8, name, class_attr.?));
@@ -2715,7 +2795,7 @@ pub const Gen = struct {
     fn attrList(g: *Gen, o: *Buf, attrs: []const AttrIR) !void {
         for (attrs, 0..) |at, i| {
             if (i > 0) try o.s(g.a, ", ");
-            try o.s(g.a, try g.attrText(at));
+            if (at == .call) try o.buf(g.a, at.call) else try o.s(g.a, try g.attrText(at));
         }
     }
 
@@ -2854,7 +2934,7 @@ pub const Gen = struct {
         try o.ln(a, 0, "}");
 
         // Helpers.
-        if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list) {
+        if (g.used_str or g.used_flag or g.used_join or g.used_range or g.used_list or g.used_static) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- helpers (later: core.Gen) ----");
             var first = true;
@@ -2884,6 +2964,17 @@ pub const Gen = struct {
                 try o.ln(a, 1, "match (env.get(boink_at), env.get(boink_at + 1)) {");
                 try o.ln(a, 2, "(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })");
                 try o.ln(a, 2, "_ => boink_xs");
+                try o.ln(a, 1, "}");
+                first = false;
+            }
+            if (g.used_static) {
+                if (!first) try o.ln(a, 0, "");
+                try o.ln(a, 0, "# The op of a static directive (`in:css`): the call gives a `Static`, as in `Template.lower`.");
+                try o.ln(a, 0, "boink_static_spec : Attr(s) -> { c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }");
+                try o.ln(a, 0, "boink_static_spec = |boink_a|");
+                try o.ln(a, 1, "match boink_a {");
+                try o.ln(a, 2, "Static(boink_n, boink_v) => { c: 10, n: 0, a: boink_n, b: boink_v, i: 0, j: 0 }");
+                try o.ln(a, 2, try g.print("_ => crash \"boink: a static directive gave no Static attribute in {s}\"", .{g.opts.file}));
                 try o.ln(a, 1, "}");
                 first = false;
             }
@@ -3123,6 +3214,18 @@ pub const Gen = struct {
         return id;
     }
 
+    /// The op spec of a static directive: `boink_static_spec(call)`, the op `Template.lower`
+    /// makes of the `Static` the call gives. Its text keeps the runs of the call
+    /// (`spec_bufs`), so roc's errors in it map to the template too.
+    fn staticSpec(g: *Gen, cb: Buf) ![]const u8 {
+        var b: Buf = .{};
+        try b.s(g.a, "boink_static_spec(");
+        try b.buf(g.a, cb);
+        try b.s(g.a, ")");
+        try g.spec_bufs.append(g.a, b);
+        return b.text.items;
+    }
+
     /// One op spec: a plain record. `a` and `b` are Roc string literals.
     fn spec(g: *Gen, c: u32, n: u64, a: []const u8, b: []const u8, i: u64, j: u64) ![]const u8 {
         return g.print("{{ c: {d}, n: {d}, a: {s}, b: {s}, i: {d}, j: {d} }}", .{ c, n, a, b, i, j });
@@ -3205,6 +3308,7 @@ pub const Gen = struct {
                     .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
                     .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), try g.holeSets(x.idx), x.idx, 0),
                     .on => |h| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), try g.setsLit(&.{h.deps})),
+                    .call => |b| try g.staticSpec(b),
                 });
                 for (kids) |k| try g.specOf(out, k);
             },
@@ -3301,7 +3405,16 @@ pub const Gen = struct {
             try o.ln(a, 0, try g.print("boink_spec_{d} : {s}", .{ k, ty }));
             try o.ln(a, 0, try g.print("boink_spec_{d} = [", .{k}));
             if (labelled) try o.ln(a, 1, try g.print("{s},", .{table_spec}));
-            for (list) |sx| try o.ln(a, 1, try g.print("{s},", .{sx}));
+            for (list) |sx| {
+                const mapped = for (g.spec_bufs.items) |sb| {
+                    if (sb.text.items.ptr == sx.ptr) break sb;
+                } else null;
+                if (mapped) |sb| {
+                    var line = sb;
+                    try line.s(a, ",");
+                    try o.lines(a, 1, line);
+                } else try o.ln(a, 1, try g.print("{s},", .{sx}));
+            }
             try o.ln(a, 0, "]");
         }
         if (g.branch_tables.items.len > 0) {
@@ -3725,7 +3838,7 @@ test "directives from the schema (D2): an unknown prefix is an error at its plac
     const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\n</script>\n";
     const Case = struct { body: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        .{ .body = "<main><b class=\"a\" fade:in={n}>x</b></main>", .text = "`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:` and `style:`.", .at = "fade:in" },
+        .{ .body = "<main><b class=\"a\" fade:in={n}>x</b></main>", .text = "`fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:`, `style:`, `transition:`, `in:` and `out:`.", .at = "fade:in" },
         .{ .body = "<main><b on:click=\"y\">x</b></main>", .text = "`on:click`: there is no directive `on:`.", .at = "on:click" },
         .{ .body = "<main>{#if c}<b :odd=\"1\">x</b>{/if}<b in:fade>y</b></main>", .text = "`:odd`: there is no directive `:`.", .at = ":odd" },
     };
@@ -3743,6 +3856,88 @@ test "directives from the schema (D2): an unknown prefix is an error at its plac
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     const out = try compile(a, ok, .{ .file = "M.boink", .module = "M" }, &d);
     for ([_][]const u8{ "xmlns:x", "xlink:href", "xml:lang" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) != null);
+}
+
+test "static directives (D3): the call in the view and the op list, the modifiers, the import, the map" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { c : Bool }\nslow = { duration: 300 }\n</script>\n<main>{#if c}<p transition:css in:css|global={{ duration: 200 }} out:fade|local|global={slow}>x</p>{/if}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    const want = [_][]const u8{
+        "Anim.transition(Anim.css({}))",
+        "Anim.intro(Anim.css({ duration: 200 }).global())",
+        "Anim.outro(Anim.fade(slow).global())",
+        "boink_static_spec(Anim.transition(Anim.css({})))",
+        "boink_static_spec(Anim.intro(Anim.css({ duration: 200 }).global()))",
+        "boink_static_spec(Anim.outro(Anim.fade(slow).global()))",
+        "\nimport core.Anim\n",
+        "Static(boink_n, boink_v) => { c: 10, n: 0, a: boink_n, b: boink_v, i: 0, j: 0 }",
+    };
+    for (want) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+        std.debug.print("missing: {s}\n", .{w});
+        return error.TestUnexpectedResult;
+    };
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.roc, "Anim.intro("));
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "static  in:css|global = Anim.intro(Anim.css({ duration: 200 }).global())  reads nothing") != null);
+    // The map: `Anim.fade` (where roc puts "does not exist") maps to `fade`, length 4,
+    // in the view and in the op list.
+    const col_fade = std.mem.indexOf(u8, src, "fade|").? - std.mem.lastIndexOfScalar(u8, src[0..std.mem.indexOf(u8, src, "fade|").?], '\n').?;
+    const entry = try std.fmt.allocPrint(a, " 5 {d} 4\n", .{col_fade});
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.map, entry));
+    // No directive: no helper, no import.
+    const plain = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<main><p>x</p></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
+    const o2 = try compile(a, plain, .{ .file = "M.boink", .module = "M" }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "boink_static_spec") == null and std.mem.indexOf(u8, o2.roc, "core.Anim") == null);
+}
+
+test "static directives (D3): the errors, at their places" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool, xs : List(I64) }\n</script>\n";
+    const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "<main><p in:css={{ duration: n }}>x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes a constant; it cannot read `n`", .at = "n }}" },
+        .{ .body = "<main>{#each xs as x (x)}<p out:css={x}>y</p>{/each}</main>", .title = "DIRECTIVE", .text = "`out:css` takes a constant; it cannot read `x`", .at = "x}>y" },
+        .{ .body = "<main><p in:css={model}>x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes a constant; it cannot read `model`", .at = "model}" },
+        .{ .body = "<main><p in:css|glbal>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|glbal`: the modifiers of `in:` are `|local` and `|global`.", .at = "|glbal" },
+        .{ .body = "<main><p transition:css|global|quiet>x</p></main>", .title = "MODIFIER", .text = "Unknown modifier `|quiet`: the modifiers of `transition:`", .at = "|quiet" },
+        .{ .body = "<main><p in:>x</p></main>", .title = "DIRECTIVE", .text = "`in:` needs a kind: `in:name`.", .at = "in:" },
+        .{ .body = "<main><p in:css=\"fast\">x</p></main>", .title = "DIRECTIVE", .text = "`in:css` takes its options in braces", .at = "in:css" },
+        .{ .body = "<main><Counter state=n:css /></main>", .title = "COMPONENT", .text = "`state={path}` takes a path in braces.", .at = "state=n" },
+        .{ .body = "<main><p animate:flip>x</p></main>", .title = "UNKNOWN DIRECTIVE", .text = "`animate:flip`: there is no directive `animate:`.", .at = "animate:flip" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d));
+        const m = d.items.items[0];
+        std.testing.expectEqualStrings(c.title, m.title) catch |e| {
+            std.debug.print("case {s}: {s}\n", .{ c.body, m.body });
+            return e;
+        };
+        try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+}
+
+test "static directives (D3): another schema gives other calls, args and methods" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const other: schemam.Schema = comptime schemam.resolve(.{
+        .name = "other",
+        .directives = &.{.{ .prefix = "fx", .form = .static, .call = "Fx.attach", .arg = "Fx.kinds.{arg}!", .module = "ui.Fx", .mods = &.{.{ .name = "slow", .method = "slower" }} }},
+    });
+    const src = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<main><p fx:wobble|slow>x</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &other }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Fx.attach(Fx.kinds.wobble!({}).slower())") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\nimport ui.Fx\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Anim") == null);
 }
 
 test "directives from the schema (D2): another schema gives other prefixes, holes, binds and void elements" {

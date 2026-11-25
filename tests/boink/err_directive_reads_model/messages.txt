@@ -1,0 +1,7 @@
+── ● DIRECTIVE ── Bad.boink:7:33
+
+7 | 		<p in:css|global={{ duration: ms }}>a</p>
+    		                              ^
+
+`in:css` takes a constant; it cannot read `ms`, a name of the template. Use a literal or a name of the `<script>`.
+

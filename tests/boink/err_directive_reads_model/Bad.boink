@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { open : Bool, ms : U64 }
+</script>
+
+<main>
+	{#if open}
+		<p in:css|global={{ duration: ms }}>a</p>
+	{/if}
+</main>

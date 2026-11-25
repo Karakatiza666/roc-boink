@@ -704,7 +704,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
             for (req.schema.subs) |x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.kind}), .kind = K.class, .detail = x.doc });
         },
-        .attr_name => |t| try attrItems(&an, &out, t.tag),
+        .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off]),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?)) {
             for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
         },
@@ -735,7 +735,9 @@ fn subOf(sc: *const schemam.Schema, tag: []const u8) ?*const schemam.Sub {
     return sc.sub(tag["boink:".len..]);
 }
 
-fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
+/// `typed`: the attribute name before the point. After `in:` the items are the kinds of the
+/// `static` directive, after `in:css|` its modifiers (D3); else the directives and events.
+fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: []const u8) !void {
     const a = an.a;
     const sc = an.req.schema;
     if (tag.len > 0 and std.ascii.isUpper(tag[0])) {
@@ -753,10 +755,18 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8) !void {
         try out.append(a, .{ .label = "on", .kind = K.event });
         return;
     }
+    if (std.mem.indexOfScalar(u8, typed, ':')) |colon| if (sc.directive(typed[0..colon])) |d| if (d.form == .static) {
+        if (std.mem.lastIndexOfScalar(u8, typed, '|')) |bar| {
+            for (d.mods) |m| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}{s}", .{ typed[0 .. bar + 1], m.name }), .kind = K.keyword, .detail = m.doc });
+        } else for (sc.argsOf(d)) |x|
+            try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, x.name }), .kind = K.constant, .detail = x.doc });
+        return;
+    };
     // The directives of the schema: a `bind` entry gives one item per bound name.
     for (sc.directives) |d| switch (d.form) {
         .bind => for (sc.bind) |b| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, b.name }), .kind = K.keyword, .detail = b.doc }),
         .hole, .class_join => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = d.doc }),
+        .static => try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:", .{d.prefix}), .kind = K.keyword, .detail = try std.fmt.allocPrint(a, "{s} ({s})", .{ d.doc, d.call }) }),
     };
     for (sc.events) |e|
         try out.append(a, .{ .label = try std.fmt.allocPrint(a, "on{s}", .{e}), .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
@@ -1120,6 +1130,11 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
             }
         }
     }
+    // A static directive's name: its entry, its call, the kind and the modifiers (D3).
+    if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start)) |h| {
+        try md.appendSlice(a, h.md);
+        range = rangeOf(src, ctx.attr_name.start, h.end);
+    };
     // The read or write set of the hole, handler, keys or label scope around the point.
     if (try explainAt(a, req, src, off)) |text| {
         if (md.items.len > 0) try md.appendSlice(a, "\n---\n\n");
@@ -1127,6 +1142,34 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     }
     if (md.items.len == 0) return null;
     return .{ .contents = .{ .value = md.items }, .range = range };
+}
+
+/// The hover of the `static` directive whose name starts at `start` (`in:css|global`): the
+/// entry's doc, the Roc code boink writes, the kind's and the modifiers' docs.
+fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, start: u32) Allocator.Error!?struct { md: []const u8, end: u32 } {
+    var e: u32 = start;
+    while (e < src.len and !std.ascii.isWhitespace(src[e]) and src[e] != '=' and src[e] != '>' and !std.mem.startsWith(u8, src[e..], "/>")) e += 1;
+    const name = src[start..e];
+    const colon = std.mem.indexOfScalar(u8, name, ':') orelse return null;
+    const d = sc.directive(name[0..colon]) orelse return null;
+    if (d.form != .static) return null;
+    var it = std.mem.splitScalar(u8, name[colon + 1 ..], '|');
+    const arg = it.first();
+    const parts = schemam.splitArg(d.arg);
+    var md: std.ArrayList(u8) = .empty;
+    try md.print(a, "**`{s}:`** {s}\n\n```roc\n{s}({s}{s}{s}(", .{ d.prefix, d.doc, d.call, parts.pre, if (arg.len > 0) arg else "kind", parts.post });
+    try md.appendSlice(a, if (e < src.len and src[e] == '=') "options" else "{}");
+    try md.append(a, ')');
+    var mods: std.ArrayList(u8) = .empty;
+    while (it.next()) |m| if (d.mod(m)) |x| {
+        if (x.method.len > 0) try md.print(a, ".{s}()", .{x.method});
+        try mods.print(a, "`|{s}`: {s}\n\n", .{ x.name, x.doc });
+    } else try mods.print(a, "`|{s}`: not a modifier of `{s}:`\n\n", .{ m, d.prefix });
+    try md.appendSlice(a, ")\n```\n\n");
+    for (sc.argsOf(d)) |x| if (std.mem.eql(u8, x.name, arg)) try md.print(a, "`{s}`: {s}\n\n", .{ x.name, x.doc });
+    try md.appendSlice(a, mods.items);
+    try md.appendSlice(a, "a static attribute: its value reads no name of the template");
+    return .{ .md = md.items, .end = e };
 }
 
 /// The `boink explain` rows of the innermost part around `off`, as Markdown.
@@ -1142,6 +1185,8 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
     // The innermost part: the latest start before the point whose text holds it.
     var best: ?u32 = null;
     for (rows) |r| {
+        // A static directive has no part to show: its name has its own hover.
+        if (std.mem.eql(u8, r.kind, "static")) continue;
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
         if (start > off) continue;
         const end = partEnd(src, start) orelse continue;
@@ -1153,7 +1198,7 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (rows) |r| {
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
-        if (start != at) continue;
+        if (start != at or std.mem.eql(u8, r.kind, "static")) continue;
         const set = r.reads orelse r.writes orelse r.labels;
         const verb = if (r.writes != null or std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "reads and writes" else "reads";
         var line: std.ArrayList(u8) = .empty;
@@ -1319,9 +1364,9 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     defer arena.deinit();
     const a = arena.allocator();
     const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<main>\n\t<p >x</p>\n\t<boink:beep on={n = n + 1} />\n\t<b\n</main>\n";
-    // The html schema: the lists and their order, as before D2.
+    // The html schema: its own directives, then the core ones (D3), then the events.
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
-    const want = [_][]const u8{ "bind:value", "bind:checked", "class:", "style:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
+    const want = [_][]const u8{ "bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
     try testing.expectEqual(want.len, attrs.len);
     for (want, attrs) |w, it| try testing.expectEqualStrings(w, it.label);
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
@@ -1348,6 +1393,42 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     const o_args = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<boink:beep "), .schema = &other });
     try testing.expectEqual(@as(usize, 2), o_args.len);
     try testing.expectEqualStrings("tone", o_args[0].label);
+}
+
+test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the hover, from the schema" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { open : Bool }\n</script>\n<main>{#if open}<p in:css|global out:c>x</p>{/if}</main>\n";
+    const kinds = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "out:c") });
+    try testing.expectEqual(@as(usize, 1), kinds.len);
+    try testing.expectEqualStrings("out:css", kinds[0].label);
+    const mods = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "in:css|") });
+    try testing.expectEqual(@as(usize, 2), mods.len);
+    try testing.expectEqualStrings("in:css|local", mods[0].label);
+    try testing.expectEqualStrings("in:css|global", mods[1].label);
+    const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
+    try testing.expect(hasLabel(attrs, "in:") and hasLabel(attrs, "transition:") and !hasLabel(attrs, "animate:"));
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p in:c") })).?;
+    for ([_][]const u8{ "**`in:`** the intro", "Anim.intro(Anim.css({}).global())", "`css`: Anim.css", "`|global`: play also" }) |w| {
+        if (std.mem.indexOf(u8, h.contents.value, w) == null) {
+            std.debug.print("hover lacks {s}: {s}\n", .{ w, h.contents.value });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Another schema: other prefixes, kinds and methods; nothing is fixed in the server.
+    const other: schemam.Schema = comptime schemam.resolve(.{
+        .name = "test",
+        .directives = &.{.{ .prefix = "fx", .form = .static, .call = "Fx.on", .arg = "Fx.{arg}", .arg_set = "fx", .mods = &.{.{ .name = "slow", .method = "slower", .doc = "slower" }}, .doc = "an effect" }},
+        .arg_sets = &.{.{ .name = "fx", .args = &.{ .{ .name = "wobble", .doc = "it wobbles" }, .{ .name = "spin" } } }},
+    });
+    const osrc = "<main><p fx:wobble|slow fx:>x</p></main>\n";
+    const ok = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = osrc, .position = pointAfter(osrc, " fx:"), .schema = &other });
+    try testing.expectEqual(@as(usize, 2), ok.len);
+    try testing.expectEqualStrings("fx:wobble", ok[0].label);
+    const oh = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = osrc, .position = pointAfter(osrc, "<p fx:w"), .schema = &other })).?;
+    try testing.expect(std.mem.indexOf(u8, oh.contents.value, "Fx.on(Fx.wobble({}).slower())") != null);
+    try testing.expect(std.mem.indexOf(u8, oh.contents.value, "it wobbles") != null);
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

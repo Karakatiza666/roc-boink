@@ -51,8 +51,8 @@ view =
 				"div",
 				[attr("id", "outer"), Html.on("transitionend", |_, m| { ..m, ends: m.ends + 1 })],
 				[
-					show(|m| m.a, el("div", [attr("id", "pa"), Html.transition(Anim.css)], [el("div", [attr("id", "spin")], [])])),
-					show(|m| m.b, el("div", [attr("id", "pb"), Html.outro(Anim.css)], [])),
+					show(|m| m.a, el("div", [attr("id", "pa"), Html.transition(Anim.css({}))], [el("div", [attr("id", "spin")], [])])),
+					show(|m| m.b, el("div", [attr("id", "pb"), Html.outro(Anim.css({}))], [])),
 					show(
 						|m| m.g,
 						el("div", [attr("id", "pg")], [show(|_| Bool.True, el("div", [attr("id", "gin"), attr("data-boink-t", "css global")], []))]),

@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: Bool.False }
+</script>
+
+<main>
+	{#if open}
+		<p in:fdae|global>a</p>
+		<p out:css={{ duration: 200 }}>b</p>
+	{/if}
+</main>

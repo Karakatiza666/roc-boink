@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### boink: animation directives from the core schema (docs/BOINK_SCHEMA.md D3, ANIMATION_DESIGN A6)
+
+- New directive form `static` in `zig/boink/src/schema.zig`: an entry names a Roc function that gives a `Static` attribute (`call`), the Roc expression of its argument with `{arg}` (`arg`), the module to import (`module`), the modifiers and their methods (`mods`), a placement rule (`place`, `any` for now) and a set of known args for the language server (`arg_set`, `arg_sets`). gen has no animation name: every name comes from the `.zon`.
+- `packages/core/boink.zon`: the entries `transition:`, `in:` and `out:`, with `|local` (no method) and `|global` (`.global()`), and the known kind `css`. `<p in:css|global>` lowers to `Anim.intro(Anim.css({}).global())`; a value `in:css={{...}}` takes the place of `{}`. In the op list the call is wrapped in the generated `boink_static_spec(...)`, so the host gets the same op 10 as from the L3 form. `animate:` is step D5 and stays an unknown directive.
+- New errors: a directive value that reads a name of the template (a model field, an item, an index, a constant, `model`) is `DIRECTIVE` at the name (O4); an unknown modifier is `MODIFIER` and lists the entry's modifiers; `in:` without a kind and a text value are `DIRECTIVE`. A wrong kind (`in:fdae`) or a wrong value type is reported by `roc check` at the kind or the value in the `.boink` file (one extra line-map entry per directive).
+- `packages/core/Anim.roc`: `Anim.transition`, `Anim.intro`, `Anim.outro : Anim -> Attr(s)` and `Anim.global : Anim -> Anim` (core, the engine contract). `Anim.css` is a function of an options record: `Anim.css({})` (O2). `Html.transition`, `Html.intro` and `Html.outro` stay as aliases.
+- `boink explain` gives a `static` row for each directive: its call, reads nothing.
+- Language server: completion of `transition:`, `in:`, `out:`, of the kinds after `in:` and of the modifiers after `in:css|`; hover of a directive name with its doc, the Roc code boink writes, and the docs of the kind and the modifiers. All from the schema.
+- The core directives come after the frontend's own in messages and completion (`bind:`, `class:`, `style:`, `transition:`, `in:`, `out:`). The message of `err_directive_unknown` lists the new directives.
+- `zig/boink/build.zig` gives boink the two schema modules, so `cd zig/boink && zig build` works again (broken since D2).
+- Goldens: `tests/boink/anim_directives` (the three directives, `|global`, `|local`, a script name as value, an explain file, and `roc test` against the L3 twin), `check_map_anim`, `err_directive_reads_model`, `err_directive_mod`, `err_directive_component`.
+- No change for templates without these directives: their emit, explain, gen `.roc` and `.roc.map` are byte-identical.
+- Fix: `state=x` (no braces) on a component is a `COMPONENT` error, not a panic (in boink since before D1; found by the language server's cut-out sweep of the new golden).
+- To do outside D3: the five callers of `Anim.css` in `tests/desktop/queue/` and `tests/parity/dialog/` need `Anim.css({})`; `tests/lsp/client.py` needs the new completion list.
+
 ### boink: the frontend schema (docs/BOINK_SCHEMA.md D2, TEMPLATE_TARGETS T5)
 
 - The vocabulary of a frontend is data now, not code in the parser or the generator. `packages/html/boink.zon` holds the HTML tables: void elements, raw-text elements, the hole kinds of attributes, the flag attributes, the live `value` attributes, the `on<event>` names, the `bind:` table, the directives (`bind:`, `class:` with its `class` attribute, `style:` as a hole), the pass prefixes (`xlink`, `xml`, `xmlns`) and the subscriptions `window`, `url`, `media` (with the media features). `packages/core/boink.zon` holds `port`, `every` and `task`; every frontend schema includes it.

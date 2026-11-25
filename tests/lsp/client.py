@@ -346,7 +346,7 @@ def check_complete(srv):
     # The lists and their order come from the schemas (packages/core/boink.zon, packages/html/boink.zon).
     srv.edit(feat, (ln, col), (ln, col + 7), "<p ", 7)
     expect_order("complete: schema order of directives and events in a tag", srv.at("textDocument/completion", feat, ln, col + 3),
-                 ["bind:value", "bind:checked", "class:", "style:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick"])
+                 ["bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
     expect_order("complete: schema order of boink:* tags after <", srv.at("textDocument/completion", feat, ln, col + 1),
                  ["boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media"], lambda l: l.startswith("boink:"))

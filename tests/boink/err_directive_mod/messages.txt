@@ -1,0 +1,7 @@
+── ● MODIFIER ── Bad.boink:7:20
+
+7 | 		<p transition:css|glbal>a</p>
+    		                 ^
+
+Unknown modifier `|glbal`: the modifiers of `transition:` are `|local` and `|global`.
+

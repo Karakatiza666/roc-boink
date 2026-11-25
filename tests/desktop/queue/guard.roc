@@ -41,7 +41,7 @@ view =
 		[],
 		[
 			el("style", [], [text(css)]),
-			show(|m| m.b, el("div", [attr("id", "pb"), Html.outro(Anim.css)], [])),
+			show(|m| m.b, el("div", [attr("id", "pb"), Html.outro(Anim.css({}))], [])),
 			Html.task("hide", hide!),
 		],
 	)

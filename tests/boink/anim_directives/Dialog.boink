@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { open : Bool }
+
+# A script name may be a directive's value: it is a constant.
+quiet = {}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: Bool.False }
+</script>
+
+<main>
+	<button onclick={open = !open}>toggle</button>
+	{#if open}
+		<div id="box">
+			<div id="dlg" transition:css>dialog</div>
+			<p id="a" in:css|global out:css|local={quiet}>a</p>
+			<p id="b" in:css={{}} out:css|global|local>b</p>
+		</div>
+	{/if}
+</main>

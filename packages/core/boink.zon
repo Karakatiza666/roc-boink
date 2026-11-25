@@ -3,6 +3,58 @@
 .{
     .name = "core",
     // `<boink:...>` kinds that every host has. `order` is the place in lists.
+    // Animation directives (docs/ANIMATION_DESIGN.md 3.2, docs/BOINK_SCHEMA.md 12): each is a
+    // static attribute from a call of Anim.roc. `in:css|global={v}` lowers to
+    // `Anim.intro(Anim.css(v).global())`, no value to `Anim.css({})`. The value must not
+    // read the model.
+    .directives = .{
+        .{
+            .prefix = "transition",
+            .form = .static,
+            .call = "Anim.transition",
+            .arg = "Anim.{arg}",
+            .module = "core.Anim",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
+            },
+            .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
+        },
+        .{
+            .prefix = "in",
+            .form = .static,
+            .call = "Anim.intro",
+            .arg = "Anim.{arg}",
+            .module = "core.Anim",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
+            },
+            .doc = "the intro of the element: in:kind|global={options}",
+        },
+        .{
+            .prefix = "out",
+            .form = .static,
+            .call = "Anim.outro",
+            .arg = "Anim.{arg}",
+            .module = "core.Anim",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
+            },
+            .doc = "the outro of the element: out:kind|global={options}",
+        },
+    },
+    // The kinds of Anim.roc that the language server completes (a kind is a Roc function
+    // of an options record; `roc check` finds a wrong one).
+    .arg_sets = .{
+        .{ .name = "anim", .args = .{
+            .{ .name = "css", .doc = "Anim.css: the app's CSS does the motion (Headless UI phase attributes: data-closed, data-enter, data-leave)" },
+        } },
+    },
     .subs = .{
         .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
         .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
