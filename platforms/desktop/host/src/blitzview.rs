@@ -52,6 +52,13 @@
 //!   one aside; patch 0052), or after `GUARD_S`, `finished_leaves` gives the block to the
 //!   host, which calls the engine's `left`.
 //!
+//! - REVIVE (docs/ANIMATION_DESIGN.md 4.4, 8.4): a leaving block came back. Its leave (found
+//!   by the base handle of its clone) ends without `left`; its own nodes lose `inert` and
+//!   `LEAVING` (a leaving block under it keeps its own); its playing elements lose
+//!   `data-leave` and get `data-enter data-transition`, and `phases` takes `data-closed`
+//!   away after a style pass: the transitions reverse from their current value. They are
+//!   then entering elements.
+//!
 //! The render law compares `canon()` of the main `<body>` with the static render; a
 //! secondary window's element gets its document's `<body>` as its content there, so the
 //! law sees the view the engine made, whatever window each part is shown in. Leaving nodes
@@ -107,15 +114,19 @@ pub const GUARD_S: f64 = 10.0;
 /// A leaving block that waits for the end of its outro.
 struct Leave {
     block: u32,
+    /// The base handle of the block's clone: a REVIVE finds its leave by it.
+    base: u32,
     /// The window whose document holds its nodes.
     k: usize,
     /// The top nodes of its range.
     nodes: Vec<NodeId>,
+    /// Its playing elements: a REVIVE sends them to the enter phase.
+    els: Vec<NodeId>,
     /// The animation clock at its LEAVE (s).
     since: f64,
 }
 
-/// The state of INTRO and LEAVE (docs/ANIMATION_DESIGN.md 8.3).
+/// The state of INTRO, LEAVE and REVIVE (docs/ANIMATION_DESIGN.md 8.3, 8.4).
 #[derive(Default)]
 struct Anim {
     /// The base handle of a clone of a template with animation marks -> its number of refs
@@ -518,7 +529,7 @@ fn target(handles: &[Option<(usize, NodeId)>], op: &Op) -> Option<usize> {
         Op::Template { .. } | Op::Sub { .. } | Op::Unsub { .. } => None,
         Op::Clone { before, .. } | Op::Move { before, .. } => Some(if *before == NONE { 0 } else { doc(*before) }),
         Op::Text { h, .. } | Op::Attr { h, .. } | Op::Prop { h, .. } | Op::Bool { h, .. } | Op::On { h, .. } => Some(doc(*h)),
-        Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } => Some(doc(*first)),
+        Op::Remove { first, .. } | Op::Intro { first, .. } | Op::Leave { first, .. } | Op::Revive { first, .. } => Some(doc(*first)),
     }
 }
 
@@ -947,7 +958,8 @@ impl Blitz {
                 }
                 Op::Leave { block, first, last, base } => {
                     let list = range(m.doc, node(handles, *first), node(handles, *last));
-                    for el in playing(m.doc, handles, &anim.clones, k, *base, &list, "out") {
+                    let els = playing(m.doc, handles, &anim.clones, k, *base, &list, "out");
+                    for &el in &els {
                         m.clear_attribute(el, attr_name("data-enter"));
                         m.set_attribute(el, attr_name("data-leave"), "");
                         m.set_attribute(el, attr_name("data-transition"), "");
@@ -962,7 +974,40 @@ impl Blitz {
                         }
                         listeners.entry(n).or_default().push((LEAVING.to_string(), *block, 0));
                     }
-                    anim.leaves.push(Leave { block: *block, k, nodes: list, since: crate::anim::now() });
+                    anim.leaves.push(Leave { block: *block, base: *base, k, nodes: list, els, since: crate::anim::now() });
+                }
+                Op::Revive { base, .. } => {
+                    // The leave of this block (its clone's base) ends without `left`.
+                    let Some(at) = anim.leaves.iter().position(|l| l.k == k && l.base == *base) else { continue };
+                    let l = anim.leaves.remove(at);
+                    // Its own nodes take input again; a leaving block under it keeps its mark.
+                    for &n in &l.nodes {
+                        if m.doc.get_node(n).is_none() {
+                            continue;
+                        }
+                        let still = match listeners.get_mut(&n) {
+                            Some(ls) => {
+                                ls.retain(|(e, b, _)| !(e == LEAVING && *b == l.block));
+                                ls.iter().any(|(e, _, _)| e == LEAVING)
+                            }
+                            None => false,
+                        };
+                        if !still && m.element_name(n).is_some() {
+                            m.clear_attribute(n, attr_name("inert"));
+                        }
+                    }
+                    // Its elements go to the enter phase; `phases` takes `data-closed` away
+                    // after a style pass, so their transitions reverse from the current value.
+                    for &el in &l.els {
+                        if m.doc.get_node(el).is_none() {
+                            continue;
+                        }
+                        m.clear_attribute(el, attr_name("data-leave"));
+                        m.set_attribute(el, attr_name("data-enter"), "");
+                        m.set_attribute(el, attr_name("data-transition"), "");
+                        anim.fresh_out.retain(|&e| e != (k, el));
+                        anim.fresh_in.push((k, el));
+                    }
                 }
             }
         }

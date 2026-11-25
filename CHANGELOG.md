@@ -10,6 +10,12 @@
 - Tests: a parser unit test of `prefix`, `arg` and `mods`; a gen unit test of the moved checks (titles, texts, places, the first in source order).
 - Docs: docs/BOINK_SCHEMA.md (directives from the frontend schema; decisions O1 to O7; steps D1 to D5). TEMPLATE_TARGETS 5.2: T5 before A6, T3's format question closed, the HTML part of T9 in D2 and D3. ANIMATION_DESIGN: A6 is D3 and D5, A7 is D4.
 
+### Revival of leaving blocks on the desktop (docs/ANIMATION_DESIGN.md A5, desktop half)
+
+- Desktop engine adapter: the hook `revive`, op `REVIVE(14) a=first b=last c=base` (the base handle of the block's clone). Revival is now on for the desktop. A late `boink_engine_left` for a revived block gives 0.
+- Desktop host: at REVIVE the Blitz applier finds the block's leave by its clone's base handle and drops it (no `left`), takes `inert` and the router's leaving mark off its own nodes (a leaving block under it keeps its own), and moves its playing elements to the enter phase (`data-enter data-transition`, no `data-leave`; `data-closed` goes after a style pass), so the Stylo transitions reverse from their current value.
+- Tests: `tests/parity/dialog/dialog_revive.txt` runs on the desktop with the web's values (0.5, 0.75, 1; its attribute steps are now shared); `tests/desktop/queue/revive.txt` (the tasks of a block stop when it starts to leave and do not start again at its revival; its task node does); the window check `guard_window_check` (`scripts/desktop.sh window`: the loop wakes at the 10 s guard of a leave with no other input).
+
 ### Revival of leaving blocks (docs/ANIMATION_DESIGN.md A5, shared part)
 
 - Engine (`hostlib/engine`): when a refresh mounts a block while the same block is still leaving (the same `show` part, the same `switch` branch and key, the same keyed `each` key), the leaving block comes back instead of a new clone. It goes back to the live tree, its subscriptions start again, every hole and slot under it is called (so it shows the current model), an item moves to its new place, and the host gets the optional hook `revive(i)`. A later `left(handle)` for it is a no-op that returns false. A host without `revive` mounts a new block as before; DVUI is unchanged.

@@ -109,7 +109,8 @@
 #                                       tests/desktop/theme): todos against a fake desktop portal's
 #                                       colour scheme in a private D-Bus session, and the
 #                                       animation check (Q8): frames stop when a CSS
-#                                       animation ends
+#                                       animation ends, and the guard check (A5): the loop
+#                                       wakes at the 10 s guard of a leave
 #   scripts/desktop.sh windows          the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -279,6 +280,7 @@ UI=(
 	"queue/accent tests/desktop/queue/accent.roc"
 	"queue/scheme examples/desktop/todos.roc"
 	"queue/leave tests/desktop/queue/leave.roc"
+	"queue/revive tests/desktop/queue/revive.roc"
 	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
 	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"
@@ -287,6 +289,7 @@ UI=(
 	"parity/anim/anim_timing tests/parity/anim/anim_desktop.roc"
 	"parity/dialog/dialog_open tests/parity/dialog/dialog_desktop.roc"
 	"parity/dialog/dialog_motion tests/parity/dialog/dialog_desktop.roc"
+	"parity/dialog/dialog_revive tests/parity/dialog/dialog_desktop.roc"
 	"parity/media/media_mount examples/desktop/scheme.roc"
 	"parity/media/media_change examples/desktop/scheme.roc"
 	"parity/media/media_hide examples/desktop/scheme.roc"
@@ -1892,6 +1895,30 @@ anim_window_check() {
 	echo "desktop: anim window ok ($frames frames while the 1 s animation ran; it ended $ended ms after the first frame, $after frame(s) after its end, the last frame at $last ms; idle after)"
 }
 
+# Step A4 leftover, done in A5 (docs/ANIMATION_DESIGN.md 8.4): in a real window the loop
+# wakes at the 10 s guard of a leave with no other input. tests/desktop/queue/guard.roc
+# hides a part 300 ms after the start; its outro is a paused animation (no frames, no end),
+# so only the guard ends the leave, near 10 s after the first frame. Without the wake the
+# leave would end only at the exit (14 s). The window draws no frames while the leave
+# waits: at most GUARD_FRAMES frames by the host in the 14 s (the hide and the REMOVE
+# redraw once each). Nothing is injected.
+GUARD_FRAMES=2
+guard_window_check() {
+	local exe log=$OUT/guard-window.log code=0 at line host
+	exe=$(build_app tests/desktop/queue/guard.roc) || return 1
+	timeout 60 "$exe" --boink-check --boink-exit-after 14000 > "$log" 2>&1 || code=$?
+	[ $code -eq 0 ] || { cat "$log"; echo "desktop: FAIL guard window (exit $code)"; return 1; }
+	at=$(sed -n 's/.*window: 1 outro(s) ended \([0-9]*\) ms after the first frame.*/\1/p' "$log" | head -1)
+	line=$(grep 'idle 14000 ms after the first frame: ' "$log")
+	host=$(echo "$line" | sed -n 's/.* total), \([0-9]*\) by the host,.*/\1/p')
+	if [ -z "$at" ] || [ "$at" -lt 9000 ] || [ "$at" -gt 12000 ] || [ -z "$host" ] || [ "$host" -gt "$GUARD_FRAMES" ]; then
+		cat "$log"
+		echo "desktop: FAIL guard window: the outro ended ${at:-never} ms after the first frame (want 9000 to 12000), ${host:-?} frames by the host (want at most $GUARD_FRAMES)"
+		return 1
+	fi
+	echo "desktop: guard window ok (the loop woke at the guard: the outro ended $at ms after the first frame; $host frame(s) by the host in 14 s)"
+}
+
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/desktop/theme/run.sh): the todos window is dark, light or
 # follows a change as the portal says; Q6b M2: examples/desktop/scheme.roc, the values Roc
@@ -1947,7 +1974,7 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) flavors ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/desktop/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check; }; } ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check && guard_window_check; }; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

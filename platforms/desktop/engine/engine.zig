@@ -275,7 +275,7 @@ const Native = struct {
         emit(ops.REMOVE, .{ E.firstNode(i), E.lastNode(i), 0, 0 }, .{}, .{});
     }
 
-    /// Animation (docs/ANIMATION_DESIGN.md 4.2, 4.3, 8.3): the host runs the phases of the
+    /// Animation (docs/ANIMATION_DESIGN.md 4.2 to 4.4, 8.3, 8.4): the host runs the phases of the
     /// marked elements of the range (those of the clone at `base`, and the global ones) and
     /// calls `boink_engine_left` when an outro ended.
     pub fn intro(i: u32) void {
@@ -283,6 +283,12 @@ const Native = struct {
     }
     pub fn leave(i: u32) void {
         emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+    }
+    /// Revival (docs/ANIMATION_DESIGN.md 4.4, 8.4): a refresh mounted leaving block `i` again.
+    /// The host cancels its leave and reverses its elements to the enter phase. A late
+    /// `boink_engine_left` for it gives 0 (the block is live).
+    pub fn revive(i: u32) void {
+        emit(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), E.blk(i).base, 0 }, .{}, .{});
     }
     /// A block of a leaving subtree freezes: the host cancels its tasks now, as `onFree`
     /// does (the block is still live here). Its `onFree` at `left` then has nothing to do.

@@ -19,9 +19,9 @@ expect count #tw 1
 expect count #box 1
 expect css #dlg opacity "0.5"
 expect css #tw opacity "0.5"
-web: expect noattr #dlg data-leave
-web: expect noattr #dlg data-closed
-web: expect attr #dlg data-enter ""
+expect noattr #dlg data-leave
+expect noattr #dlg data-closed
+expect attr #dlg data-enter ""
 advance 50
 expect css #dlg opacity "0.75"
 expect css #tw opacity "0.75"
@@ -30,8 +30,8 @@ expect css #dlg opacity "1"
 expect css #tw opacity "1"
 expect count #dlg 1
 # The enter phase ended, the cancelled leave freed nothing.
-web: expect noattr #dlg data-enter
-web: expect noattr #dlg data-transition
+expect noattr #dlg data-enter
+expect noattr #dlg data-transition
 expect animating false
 expect law
 # The revived part is not inert: its own button closes it, with a full outro.

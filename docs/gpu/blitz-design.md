@@ -1464,11 +1464,11 @@ What the queue means for this host:
 - **Edit reports.** A handler that edits a list reports the edit through `Ctx.say!` kind 9
   while it runs (WRITES 3.4). The desktop host passes that kind to the engine before the
   refresh of the write (step W5). A host that drops it stays correct and does a shape refresh.
-- **Gates.** The desktop builds the engine with gates (`BOINK_ENGINE_GATES=0` in
-  `host/build.rs` builds it without), but its lists are not gated: `Html.each` has no gate,
-  and no desktop app or test uses `each_eq`, `focus_eq` or `memo`. (`each_eq` as the default
-  of the lists is DVUI's: `Dvui.each` is `Lift.each_eq_computed`.) The only gate a desktop
-  app meets is the `each_with` fingerprint of an unlabelled `each_with`. Q11 measured the
+- **Gates.** Since C3 (docs/BOINK_CONSOLIDATE.md) the desktop builds the engine without
+  gates (`BOINK_ENGINE_GATES=1` in `host/build.rs` builds it with them): `Html` has no gated
+  form (`each_eq`, `focus_eq`, `memo` and `each_policy` left it in C3). (`each_eq` as the default
+  of the lists is DVUI's: `Dvui.each` is `Lift.each_eq_computed`.) The `each_with`
+  fingerprint is gone too (C2). Q11 measured the
   desktop with gates off and `each_eq` against `each` with labels and reports (E3): see
   "Q11 and the Ui labels" below.
 - **Not covered.** D4 (one op for each style property) needs the engine to say which style
@@ -1529,6 +1529,7 @@ hosts"; labels and the label table are W1's, not done here), and dev mode level 
   check reports `focus_keyed: a write in scope "settings" skipped scope "settings.theme"`.
   `scripts/desktop.sh sets` reports this probe and does not fail on it; it passes once
   `compile.zig` treats op 7 with `n` other than 0 as a plain scope (W1; a shared file).
+  Since C1 `SLOT_KEYED` and the `.keyed` block are gone: op 7 with `n` 0 is a plain scope too.
 - **Dev mode level 1** (`host/src/dev.rs`). Off unless `BOINK_DEV_STATE` is set. Interface
   (agreed with the boink session, built as below):
 
@@ -3869,6 +3870,50 @@ of an inert subtree (0050), so inert needs no patch.
   attribute steps), `zig build boink-test` (68 PASS): all pass.
 - **Not tested:** `onLeave` (the tasks of a frozen block are canceled at its leave, not at
   its `left`) has no script; the window's guard wake has no window check.
+
+### A5: revival (2026-11-25)
+
+Step A5 of `docs/ANIMATION_DESIGN.md`, the desktop half (the contract is 8.4.3; the shared
+part is 8.4). No Blitz patch: Stylo already reverses an interrupted transition from its
+current value (CSS Transitions 1, the shortened reversed duration), so the web's values hold.
+
+| Part | Where | What |
+|---|---|---|
+| Adapter | `platforms/desktop/engine/engine.zig`, `ops.zig` | hook `revive`, op `REVIVE(14) a=first b=last c=base`; revival is on. A late `boink_engine_left` gives 0 (the engine's `left` is false for a live block) |
+| Op reader | `host/src/engine.rs` | `Op::Revive` |
+| Applier | `host/src/blitzview.rs` `apply_run` | the leave of the block is found by its clone's base handle (`Leave::base`) and dropped, so `finished_leaves` never calls `left` for it; its own top nodes lose the router's `LEAVING` mark of that block, and `inert` when no other leave marks them; its playing elements (`Leave::els`, recorded at LEAVE) lose `data-leave`, get `data-enter data-transition`, leave this batch's `fresh_out` and go to `fresh_in`, so `phases` takes `data-closed` away after its first style pass. They are then entering elements |
+| Text DOM | `host/src/opdom.rs` | the range is the view's again (no Blitz: every leave ended at once, so no REVIVE comes) |
+| Window | `host/src/ui.rs`, `window.rs` | `run_leaves` gives the number of freed blocks; with `--boink-exit-after` the window prints when an outro ended |
+
+| Test | What |
+|---|---|
+| `parity/dialog/dialog_revive` | the web's script, its attribute steps now shared: one element of each, 0.5, 0.75 after 50 ms, 1 after 150 ms, no phase attribute, the render law, then its own close button with a full outro |
+| `queue/revive` | A4 leftover: the task a handler of the part started stops when the part starts to leave (`onLeave`) and does not start again at the revival; the part's task node (a subscription) starts again |
+| `guard_window_check` (`scripts/desktop.sh window`) | A4 leftover: a task hides a part whose outro is a paused animation; with no other input the loop wakes at the 10 s guard: the outro ended 10,300 ms after the first frame, 1 host frame in 14 s |
+
+| Revert check (the change reversed in the work tree) | What fails |
+|---|---|
+| REVIVE ignored by the applier | `dialog_revive`: `data-leave`, `data-closed` stay; the render law (`inert`); `queue/revive` |
+| The leave not dropped | `dialog_revive`, `queue/revive`: the render law (the nodes stay leaving) |
+| The `LEAVING` mark kept | `dialog_revive`, `queue/revive` |
+| `inert` kept | `dialog_revive`, `queue/revive`: the render law |
+| `data-leave` kept | `dialog_revive`, `queue/revive`: `data-leave` of `#dlg` |
+| No enter phase (not in `fresh_in`) | `dialog_revive`: `data-closed` stays, opacity 0.25 in place of 0.75 |
+| No `revive` hook in the adapter | `dialog_revive`: 2 of `#dlg`, `#tw`, `#box` (a new block mounts) |
+| `onLeave` does nothing | `queue/revive`: 2 tasks run after the leave, `done 1` |
+| No guard wake in the window | `guard_window_check`: the outro ended at 14,000 ms (the exit) |
+
+- **Not tested:** a REVIVE in the same batch as its LEAVE (the elements leave `fresh_out`, so
+  `phases` sets no `data-closed`; the engine gives no such batch today), the text DOM's
+  REVIVE arm (no REVIVE comes without Blitz), and a leaving block under a revived one that
+  shares its top nodes (it keeps its own mark and `inert`).
+- **CI** (`CI_TIMEOUT=1500`, one step at a time in the shared lock, in a clean work tree):
+  desktop-test 428 s (`ui` 69 of 69 with `dialog_revive` and `queue/revive`; sched 14 of
+  14), desktop-window 60 s (todos idle 3 s: 0 host frames; anim window: 1 frame after the
+  end; guard window: woke at 10,300 ms), desktop-windows 7 s, desktop-dev-window 43 s,
+  desktop-a11y 17 s, parity-web 12 s (`dialog_revive` with the shared attribute steps),
+  `zig build boink-test` (68 PASS): all pass. Before the change, A4's adapter with the A5
+  engine (b4ab9e3): the full desktop-test passes (`ui` 67 of 67, sched 14 of 14).
 
 ## 13. Risks
 

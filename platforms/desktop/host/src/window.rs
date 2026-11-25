@@ -643,8 +643,13 @@ impl App {
         }
         // Transition and animation events the last frames' resolves queued (Q8).
         ui::run_queued_events(&mut self.log);
-        // The leaving blocks whose outro ended at the last frames (A4).
-        ui::run_leaves(&mut self.log);
+        // The leaving blocks whose outro ended at the last frames (A4). The idle check
+        // (`--boink-exit-after`) reports when (scripts/desktop.sh guard_window_check).
+        let left = ui::run_leaves(&mut self.log);
+        if left > 0 && self.opts.exit_after.is_some() {
+            let at = self.first_frame.map_or(0.0, |f| f.elapsed().as_secs_f64() * 1e3);
+            eprintln!("[host] window: {left} outro(s) ended {at:.0} ms after the first frame");
+        }
         let due = ui::due_timers(Instant::now());
         ui::run(0, due, &mut self.log);
         self.a11y_events();

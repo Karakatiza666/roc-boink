@@ -348,17 +348,21 @@ pub fn run_queued_events(log: &mut Vec<String>) {
 /// End the leaves whose outro ended (`Blitz::finished_leaves`; docs/ANIMATION_DESIGN.md 4.2):
 /// the engine frees each block, and its REMOVE ops are applied. A line per block in `log`.
 /// Reads the animation state of the last style pass (a frame's, or the harness's `advance`).
-pub fn run_leaves(log: &mut Vec<String>) {
+/// The number of blocks it freed.
+pub fn run_leaves(log: &mut Vec<String>) -> usize {
     view::flush();
-    let Some(b) = view::v().blitz.as_mut() else { return };
+    let Some(b) = view::v().blitz.as_mut() else { return 0 };
+    let mut n = 0;
     for block in b.finished_leaves() {
         let ops0 = view::v().applied;
         let freed = engine::left(block);
         view::flush();
         if freed {
+            n += 1;
             log.push(format!("  outro ended ({} ops)", view::v().applied - ops0));
         }
     }
+    n
 }
 
 /// When the guard of the first waiting leave ends (the window loop wakes then).

@@ -23,6 +23,8 @@
 //!            that a refresh mounted plays its intro)
 //!   LEAVE    a=block handle, b=first, c=last, d=base handle (4.2: a removed block with an
 //!            outro; the host calls `boink_engine_left(block)` when the outro ended)
+//!   REVIVE   a=first, b=last, c=base handle (4.4, 8.4: a leaving block came back; the
+//!            host cancels its leave and reverses it to the enter phase)
 const std = @import("std");
 
 pub const TEMPLATE: u32 = 1;
@@ -38,6 +40,7 @@ pub const SUB: u32 = 10;
 pub const UNSUB: u32 = 11;
 pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
+pub const REVIVE: u32 = 14;
 
 /// One op. 36 bytes, align 4; `host/src/engine.rs` has the same layout.
 pub const Op = extern struct {

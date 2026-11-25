@@ -76,6 +76,7 @@ pub const SUB: u32 = 10;
 pub const UNSUB: u32 = 11;
 pub const INTRO: u32 = 12;
 pub const LEAVE: u32 = 13;
+pub const REVIVE: u32 = 14;
 
 /// `before` for "the end of the root".
 pub const NONE: u32 = 0xFFFF_FFFF;
@@ -99,6 +100,9 @@ pub enum Op {
     Intro { first: u32, last: u32, base: u32 },
     /// A removed block with an outro (4.2): its nodes stay, frozen, until `left(block)`.
     Leave { block: u32, first: u32, last: u32, base: u32 },
+    /// A leaving block came back (4.4): its leave ends without `left`, and its elements
+    /// reverse to the enter phase. Its range after the refresh, and its clone's base handle.
+    Revive { first: u32, last: u32, base: u32 },
 }
 
 fn before_text(b: u32) -> String {
@@ -125,6 +129,7 @@ impl fmt::Display for Op {
             Op::Unsub { block, index } => write!(f, "UNSUB block={block} sub={index}"),
             Op::Intro { first, last, base } => write!(f, "INTRO #{first}..#{last} base=#{base}"),
             Op::Leave { block, first, last, base } => write!(f, "LEAVE block={block} #{first}..#{last} base=#{base}"),
+            Op::Revive { first, last, base } => write!(f, "REVIVE #{first}..#{last} base=#{base}"),
         }
     }
 }
@@ -160,6 +165,7 @@ fn decode(o: &RawOp, arena: &[u8]) -> Op {
         UNSUB => Op::Unsub { block: o.a, index: o.b },
         INTRO => Op::Intro { first: o.a, last: o.b, base: o.c },
         LEAVE => Op::Leave { block: o.a, first: o.b, last: o.c, base: o.d },
+        REVIVE => Op::Revive { first: o.a, last: o.b, base: o.c },
         c => roc::fatal(&format!("engine: unknown op code {c}")),
     }
 }

@@ -1,0 +1,36 @@
+> start
+> size 300 300
+> click #toggle
+  click "" (5 ops)
+> advance 250
+> wait 50
+> expect text #count "done 0, starts 1"
+> expect running 1
+> click #start
+  click "" (0 ops)
+> expect running 2
+> click #toggle
+  click "" (2 ops)
+> expect attr #part data-leave ""
+> expect running 0
+> expect subs 0
+> click #toggle
+  click "" (2 ops)
+> expect count #part 1
+> expect noattr #part data-leave
+> expect noattr #part inert
+> wait 50
+> expect running 1
+> expect subs 1
+> expect text #count "done 0, starts 2"
+> wait 400
+> expect text #count "done 0, starts 2"
+> expect running 1
+> expect animating false
+> expect law
+> click #start
+  click "" (0 ops)
+> wait 400
+> expect text #count "done 1, starts 2"
+> expect running 1
+> exit: blocks 2, live Roc allocations after deinit 0

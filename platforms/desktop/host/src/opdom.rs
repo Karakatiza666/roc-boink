@@ -8,7 +8,8 @@
 //!
 //! LEAVE (docs/ANIMATION_DESIGN.md 4.2): the nodes of a leaving block stay until the
 //! engine removes them; `canon` skips them, as `runtime.js` does. This DOM plays no
-//! phases: with no Blitz document the host ends every leave at once (`view::flush`).
+//! phases: with no Blitz document the host ends every leave at once (`view::flush`), so
+//! a REVIVE (4.4) does not come here; it would make its range the view's again.
 
 use crate::engine::{NONE, Op};
 use std::collections::{HashMap, HashSet};
@@ -315,6 +316,11 @@ impl Dom {
             Op::Leave { first, last, .. } => {
                 for n in self.range(*first, *last) {
                     self.leaving.insert(n);
+                }
+            }
+            Op::Revive { first, last, .. } => {
+                for n in self.range(*first, *last) {
+                    self.leaving.remove(&n);
                 }
             }
             Op::Sub { block, index, kind, arg } => {

@@ -1,0 +1,35 @@
+size 300 300
+# Step A5, the desktop half (docs/ANIMATION_DESIGN.md 8.4): revive.roc. A block's tasks stop
+# when it starts to leave (the adapter's `onLeave`) and do not start again when it comes
+# back; its task node is a subscription, so it starts again.
+click #toggle
+advance 250
+wait 50
+expect text #count "done 0, starts 1"
+expect running 1
+click #start
+expect running 2
+# The leave: both tasks stop at once.
+click #toggle
+expect attr #part data-leave ""
+expect running 0
+expect subs 0
+# The part comes back while it leaves: the task node starts again, the handler's task not.
+click #toggle
+expect count #part 1
+expect noattr #part data-leave
+expect noattr #part inert
+wait 50
+expect running 1
+expect subs 1
+expect text #count "done 0, starts 2"
+wait 400
+expect text #count "done 0, starts 2"
+expect running 1
+expect animating false
+expect law
+# A new task of the revived block runs to its end.
+click #start
+wait 400
+expect text #count "done 1, starts 2"
+expect running 1

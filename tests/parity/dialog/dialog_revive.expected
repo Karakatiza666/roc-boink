@@ -1,0 +1,45 @@
+> start
+> size 200 300
+> click #toggle
+  click "" (4 ops)
+> advance 250
+> expect css #dlg opacity "1"
+> expect animating false
+> click #toggle
+  click "" (1 ops)
+> advance 100
+> expect count #dlg 1
+> expect css #dlg opacity "0.5"
+> click #toggle
+  click "" (1 ops)
+> expect count #dlg 1
+> expect count #tw 1
+> expect count #box 1
+> expect css #dlg opacity "0.5"
+> expect css #tw opacity "0.5"
+> expect noattr #dlg data-leave
+> expect noattr #dlg data-closed
+> expect attr #dlg data-enter ""
+> advance 50
+> expect css #dlg opacity "0.75"
+> expect css #tw opacity "0.75"
+> advance 100
+> expect css #dlg opacity "1"
+> expect css #tw opacity "1"
+> expect count #dlg 1
+> expect noattr #dlg data-enter
+> expect noattr #dlg data-transition
+> expect animating false
+> expect law
+> click #close
+  click "" (1 ops)
+> advance 100
+> expect count #dlg 1
+> expect css #dlg opacity "0.5"
+> advance 150
+  outro ended (1 ops)
+> expect count #dlg 0
+> expect count #box 0
+> expect animating false
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0
