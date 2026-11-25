@@ -1,0 +1,296 @@
+# Animation engines: user functions, built-ins in Roc, one engine per platform
+
+Status: design, 2026-11-26, against master 58b6f33. Nothing is built. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
+
+## 0. Summary
+
+| # | Decision |
+|---|---|
+| 1 | An engine is a Roc module with its own nominal animation type. `Anim` (the CSS engine, the default) moves to `packages/html/Anim.roc`. DVUI gets `packages/dvui/Tween.roc` later, macOS `packages/macos/MacAnim.roc` (T18). The frontend schema names the engine module of its directives. No phantom parameter is needed |
+| 2 | The CSS engine has 3 wire kinds: `css` (phase attributes, as now), `keyframes` (exact keyframes, may name host variables), and the same `keyframes` on `data-boink-animate` (the host binds the FLIP delta variables). `fade`, `fly`, `slide`, `scale`, `blur`, `flip` become 3 to 6 lines of Roc each on top of `Anim.between`, `Anim.keyframes` and `Anim.move`. All of them are affine in `t`, so 2 exact keyframes replace the 26 samples |
+| 3 | A user `animate:` function is ordinary Roc, called once when the view is built, with a symbolic delta (`d.dx` is the CSS text `var(--boink-dx)`). The host binds the variables per element and plays. No Roc call at run time; decision 8.1 holds for the CSS engine |
+| 4 | `in:spin` resolves: a `<script>` name, then a name of an import (or `in:Spin.spin`), then the engine module of the target schema (`Anim.spin`). A kind is always a function of an options record. dev level 2 folds only the built-ins, from fold templates in the schema; markup.zig loses its `Anim` tables |
+| 5 | The engine check is a `roc check` type error at the `.boink` line (A+): `in:spin` with `spin : {} -> Anim` on a DVUI target lowers to `Tween.intro(spin({}))`, a type mismatch. A target with no engine has no animation directives: a boink error |
+| 6 | Hosts keep only generic machinery (phases, end detection, reduced motion, revival at the current progress, the FLIP record and the fix of leaving items, variable binding). Per-kind code leaves `runtime.js` and the Rust host |
+| 7 | It works out. Plan in section 9: 8 steps, about 2 to 3 days of this session plus one desktop step |
+
+## 1. Today: where per-kind code lives
+
+| Place | Per-kind code | Ref |
+|---|---|---|
+| `packages/core/Anim.roc` | each kind writes its own spec text (`fade duration=.. delay=.. easing=..`, then its own fields) | [source] Anim.roc:31-89 |
+| `runtime.js` `KINDS` | the closed state of each kind, the `custom` frames parser | [source] runtime.js:380-397 |
+| `runtime.js` `SLIDE`, `motion` | the 7 longhands of `slide`, the measure of the open state | [source] runtime.js:406, 455-494 |
+| `runtime.js` `flipSpec` | `data-boink-animate` plays as `flip`, any kind | [source] runtime.js:503-514, 545-567 |
+| `motion.rs` `Kind`, `parse`, `closed`, `open` | a kind enum, default easings per kind, closed states, `SLIDE_X/Y`, `SLIDE_VARS` | [source] motion.rs:14, 50-51, 102-176 |
+| `motion.rs` `FlipSpec` | FLIP fields; the play is an inline transform plus a transition | [source] motion.rs:214-245; blitzview.rs:902 |
+| `blitzview.rs` | `slide` measure before the play | [source] blitzview.rs:860-866 |
+| `markup.zig` `anim_attrs`, `anim_kinds`, `foldStatic` | Anim.roc's spec text again, in Zig, for dev level 2 | [source] markup.zig:261-283, 308-333 |
+| `packages/core/boink.zon` | the 4 directives point at `core.Anim`; arg sets list the 7 kinds | [source] boink.zon:11-86 |
+| `hostlib/engine` | none: INTRO, LEAVE, REVIVE, FLIP are generic hooks; `animBits` reads only the attribute name and a last `global` | [source] engine.zig:98-105, compile.zig:124-134 |
+
+The engine needs no change for this design [inferred from the row above].
+
+## 2. The model (answer 1)
+
+### 2.1 What an engine is
+
+| Part | CSS engine | DVUI engine (later) | macOS engine (T18) |
+|---|---|---|---|
+| Roc module, type | `html.Anim`, `Anim` | `dvui.Tween`, `Tween` | `macos.MacAnim`, `MacAnim` |
+| Property vocabulary in frames | CSS declarations | DVUI numbers: `alpha`, `dx`, `dy`, `scale` | layer key paths: `opacity`, `transform.translation.y` |
+| Easing | CSS easing text | none on the wire: Roc samples it (`Motion.ease`) | `c1x,c1y,c2x,c2y` (CAMediaTimingFunction) |
+| Host player | WAAPI (web), `@keyframes` rules (desktop) | linear interpolation per frame in Zig | `CAKeyframeAnimation` |
+| Wire grammar | `kind (name=value)* [always] [global]`, values encoded (8.5.7). Shared by all engines | same | same |
+
+One animation is a value of one engine's type, so it belongs to one engine. It is reusable on every platform whose frontend schema names that engine (web and desktop share `html`, so both get `Anim`).
+
+### 2.2 Distinct types, not `Anim(engine)`
+
+| Option | For | Against |
+|---|---|---|
+| A. A nominal type per engine module (`Anim`, `Tween`) | simple types and messages ("expected Tween, found Anim"); each module is self-contained | `.global()` and `.always()` are 2 lines in each engine module |
+| B. `Anim(e)` in core, `Anim(Css)` | one set of modifiers | a core module that every engine change touches (core is held by the desktop session); phantom parameters work in this Roc: the probe passes `Css.intro(Css.fade({}).global())` and rejects `Tween.intro(Css.fade({}))` with "has the type `Anim(Css)`, needs `Anim(Tween)`" at the argument [measured] `experiments/anim-engines/`; precedent `Prop(s, w)` [source] packages/dvui/Prop.roc:18 |
+
+Choice: A, because B puts the engine-neutral type in core, which every engine change then touches. Both check equally well; B is a valid fallback if the user prefers the `Anim(Css)` spelling. The shared Roc is Str-level helpers (encode, timing, sampling) in a small core module `AnimSpec.roc`, which engines import. Probe B: section 11.
+
+### 2.3 How a platform declares its engine
+
+Both places, from one fact (the frontend):
+
+| Where | What |
+|---|---|
+| Roc API (L3) | the vocabulary package aliases its engine: `Html.intro : Anim -> Attr(s)` (html), `Dvui.intro : Tween -> Attr(s)` (dvui). An L3 app cannot pass an `Anim` to DVUI's alias |
+| Frontend schema (boink) | the four directive entries move from `packages/core/boink.zon` to the frontend's `.zon`, with `call`, `arg` and `module` of its engine. `html`: `Anim.intro`, `Anim.{arg}`, `html.Anim`. A frontend without entries has no animation directives |
+
+The platform line selects the schema (TEMPLATE_TARGETS D6), so web and desktop both get `html`, and a DVUI app gets `dvui`.
+
+## 3. The CSS engine's primitives (answer 2)
+
+### 3.1 Wire kinds
+
+| Kind | Attribute | Host does | Replaces |
+|---|---|---|---|
+| `css` | t, in, out | phase attributes (8.3), unchanged | - |
+| `keyframes` | t, in, out | intro plays `frames`, outro plays them mirrored (`P%` to `100-P%`), `fill: both`. Variables `--boink-m-<prop>` in a frame: the host reads the computed `<prop>` of the element before the play and binds it | `fade`, `fly`, `slide`, `scale`, `blur`, `custom` |
+| `keyframes` | animate | the FLIP record; for each moved element it binds `--boink-dx`, `--boink-dy` (px), `--boink-sx`, `--boink-sy` (old size / new size), plays `frames` once, `composite: add` on the web | `flip` |
+
+Grammar: `keyframes duration=D delay=D easing=E frames=F [always] [global]`. `F` is a `@keyframes` body, encoded. A missing `0%` or `100%` is the element's own style (implicit keyframe; the two hosts already do this for the built-ins [source] runtime.js:483, motion.rs:193).
+
+### 3.2 Exact or sampled
+
+Svelte's built-ins are affine in `t` (fade `opacity: t*o`, fly `translate(u*x, u*y)`, scale `scale(1 - sd*u)`, blur `blur(u*a)`, slide `height: t*h` and its paddings, flip `translate(u*dx, u*dy)`) [inferred from svelte/transition and svelte/animate as remembered; check at step E1]. Interpolating two keyframes with the effect easing then gives Svelte's values exactly. Today's hosts already play 2 keyframes for them [source] runtime.js:479-483. So:
+
+| Constructor | Wire | Use |
+|---|---|---|
+| `Anim.between({ duration, delay, easing, closed : Str, open : Str ?? "" })` | 1 or 2 frames, exact | the built-ins, most user transitions |
+| `Anim.keyframes({ ..., frames : List((Dec, Str)) })` | the frames as given, exact | multi-step CSS (`0%`, `60%`, `100%`) |
+| `Anim.custom({ ..., css : (Dec, Dec -> Str) })` | 26 samples (as now) | Svelte's `css(t, u)` when it is not affine |
+| `Anim.move({ ..., css : (Dec, Dec, Delta -> Str) })` | 2 frames when `css` is affine, else 26 | `animate:` (section 4) |
+| `Anim.measured("height")` | `var(--boink-m-height)` | the open state of a size (slide) |
+
+Roc cannot see from a function whether it is affine, so the rule is by constructor: `between` and `keyframes` are exact, `custom` and `move` always sample 26 frames. `Anim.move_between({ closed })` is the exact form for `animate:`; the built-in `flip` uses it.
+
+### 3.3 Sizes
+
+| Spec | Today (B) | New (B) [inferred, counted by hand] |
+|---|---|---|
+| `fade({})` | 38 | 67: `keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}` |
+| `fly({ y: 20 })` | 79 | about 110 |
+| `slide({})` | 74 | about 330 (closed 7 longhands at `0px`, open 7 `var(--boink-m-...)`) |
+| `flip({})` | 50 | about 115 |
+
+Each spec text sits once in a template's HTML. A template app with fade and flip grows by about 100 B; `slide` is the large one. Accepted under "size matters a little"; the alternative (a host table) is exactly the per-kind code that R3 removes.
+
+### 3.4 The built-ins in Roc (R3)
+
+```roc
+fade = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: "opacity: 0" })
+fly = |o| between({ .., closed: "transform: translate(${num(o.x)}px, ${num(o.y)}px); opacity: ${num(o.opacity)}" })
+slide = |o| {
+	ps = match o.axis { X => ["width", "padding-left", ...], Y => ["height", "padding-top", ...] }
+	between({ .., closed: ps.map(|p| "${p}: 0px").join_with("; ").concat("; overflow: hidden"),
+		open: ps.map(|p| "${p}: ${measured(p)}").join_with("; ").concat("; overflow: hidden") })
+}
+flip = |o| move_between({ .., closed: "transform: translate(${dx}, ${dy})" })   # dx = "var(--boink-dx)"
+```
+
+A user's own transition uses the same calls. Nothing in a host knows `fade`.
+
+### 3.5 What stays in hosts, and why
+
+| Machinery | Why it cannot be Roc |
+|---|---|
+| Phases of `css` (Headless UI attributes, the style flush between them) | needs a style pass between two attribute writes, in one host turn |
+| Playing frames (WAAPI, `@keyframes` rules registered once per spec) | per frame work; decision 8.1 |
+| Binding variables: `--boink-m-*` (computed style before the play), `--boink-dx/dy/sx/sy` (rects) | layout values exist only in the host, after the ops |
+| FLIP record before the ops, the fix of a leaving item (`position: absolute` at its old rect), unfix at REVIVE | rects before and after one batch's layout |
+| End detection (no running animation under the range; 10 s guard), then `boink_left` | the host's animation sets |
+| Revival at the current progress (`delay = -(1 - p) * duration`) | needs the running animation's progress |
+| Reduced motion (`always` opt-out) | the OS or `matchMedia` setting at play time |
+| Inert leaving nodes, the render law | host events and checks |
+
+## 4. A user `animate:` function under CSS (answer 3)
+
+Svelte: `fn(node, { from, to }, params) => { delay, duration, easing, css(t, u) }`, called by JS at each FLIP with real rects.
+
+| Option | How | Cost | Verdict |
+|---|---|---|---|
+| a. Host calls Roc per FLIP batch with the rects; Roc returns frames | a new export that calls a function held by the template and returns text | a template holds only `Static` text today, so a function slot is a new `Attr` variant and op; a reentrant call between the ops and `phases`; Roc builds N frame lists per batch (10 items: about 10 KB of text, under 1 ms; 1,000 items: about 1 MB, a few ms) [inferred]; both hosts and the ABI change | no, for v1 |
+| b. Symbolic delta (chosen) | `css(t, u, d)` with `d.dx = "var(--boink-dx)"` etc. is called when the view is built; the result has `calc()` and `var()`; the host binds the variables per element | 0 Roc calls at run time; one host rule (bind 4 variables); the wire grows by the `calc()` text | yes |
+| c. Roc samples a grid of (dx, dy, t) | one frames list per grid point | size times the grid; values between grid points are wrong | no |
+
+Option b is a restriction of Svelte, not a new form: the user writes the same `css` function, but `dx` is CSS text, so arithmetic is `calc()`:
+
+```roc
+wobble : {} -> Anim
+wobble = |{}| Anim.move({ duration: 300, css: |t, u, d|
+	"transform: translate(calc(${d.dx} * ${num(u)}), calc(${d.dy} * ${num(u)})) rotate(${num(u * 10)}deg)" })
+```
+
+| Svelte gives | Here |
+|---|---|
+| `from`, `to` rects | `dx`, `dy`, `sx`, `sy` as CSS variables (the four that `svelte/animate` flip uses) |
+| arbitrary JS on numbers (`if dx > 100`) | no: the delta is not a Roc number. Only `calc()`, `min()`, `max()`, `clamp()` |
+| `duration` as a function of distance (`sqrt(d) * 120`) | no in v1 (open question 4) |
+| `tick(t, u)` | no (Svelte also discourages it); use `Motion` for values |
+| `css(t, u)` with easing | yes, the same contract |
+
+Hosts: the web substitutes the variables into the parsed frames text before `el.animate` (no reliance on `var()` in WAAPI) [inferred]. The desktop sets inline custom properties and uses the rule registered once per spec; Stylo already resolves `var()` in a registered `@keyframes` rule from inline custom properties: `slide` does so today, and its parity scripts pass on the desktop [source] motion.rs:51, 172; blitzview.rs:860-866; scripts/desktop.sh:298-299. The desktop FLIP then moves from "inline transform plus transition" (blitzview.rs:902) to a keyframes play; its stop and exact end rules (8.6.6) must be kept, so this is the riskiest host change (gate E3).
+
+## 5. R1: how boink resolves `in:spin` (answer 4)
+
+### 5.1 Search order
+
+| # | Where | `.boink` | Lowering |
+|---|---|---|---|
+| 1 | a top-level name of a `<script>` (`ScriptInfo.names` [source] parse.zig:569) | `in:spin` | `Anim.intro(spin({}))` |
+| 2 | an `import X exposing [spin]` line of a `<script>` (`ScriptInfo.imports` [source] parse.zig:567) | `in:spin` | `Anim.intro(spin({}))` |
+| 3 | a qualified arg (the parser already keeps `.` in the arg [source] parse.zig:290) | `in:Spin.spin` | `Anim.intro(Spin.spin({}))` |
+| 4 | the schema entry's `arg` pattern | `in:fade` | `Anim.intro(Anim.fade({}))` |
+
+A script name shadows a built-in of the same name (as a JS import does in Svelte). `boink explain` shows which one: `static in:fade = Anim.intro(fade({})) (script)`. The rest of the lowering (value or `{}`, modifiers, the map entry at the arg) is the code of `staticCall` with one branch for the arg [source] gen.zig:1136-1156. gen still names no animation.
+
+### 5.2 Value and arg forms
+
+| Form | Rule |
+|---|---|
+| `in:spin`, `in:spin={{ turns: 2 }}` | a kind is a function of an options record, as the built-ins. `spin : {} -> Anim` for no options; defaults need a nominal record (`Spin := { turns : Dec ?? 1 }`, the 8.5.7.1 rule) |
+| `in:custom={spin}` | still valid: `custom` is a built-in whose options are `Anim.Custom` |
+| D3 value rule | unchanged: the value reads no template name [source] gen.zig:1115-1130. A script function is a constant |
+| Modifiers | unchanged: `.global()`, `.always()` are methods of the engine type, so a user function's result takes them |
+
+### 5.3 dev level 2 (`markup.zig` `foldStatic`)
+
+Under R3 the built-in spec texts change, so the Zig copy must change too. Options:
+
+| Option | Result |
+|---|---|
+| i. Keep `anim_kinds` in Zig, new texts | per-kind code stays, in boink |
+| ii. Fold templates as schema data (chosen) | each arg-set entry gets `fold`, a spec text with typed holes: `keyframes duration={duration:int=400} delay={delay:int=0} easing={easing:css=linear} frames=0%{opacity:0}`. Each directive entry gets `attr` (`data-boink-in`). markup.zig expands a template; it names no kind. The test "foldStatic: Anim.roc's own expects" stays and reads the templates. `slide` with `axis: X` and every user name give null: level 1 with its reason, as a `<script>` name does now [source] markup.zig:451 |
+| iii. No fold | any edit of a directive value needs a build |
+
+## 6. R5 and R6: modules and the early check (answer 5)
+
+### 6.1 Layout
+
+| Module | Content | Owner today |
+|---|---|---|
+| `packages/core/AnimSpec.roc` (new, small) | `encode`, `decode`, `timing`, `tight`, `num`, `sample(css)`, `with_token` (for `always`, `global`); Str only | desktop session (core) |
+| `packages/html/Anim.roc` (moved from core) | `Anim` type; `css`, `between`, `keyframes`, `custom`, `move`, `measured`; `fade` ... `flip`; `transition`, `intro`, `outro`, `animate`; `global`, `always` | this session (html) |
+| `packages/html/boink.zon` | the 4 directive entries (`module = "html.Anim"`), arg sets with `fold` | this session |
+| `packages/core/boink.zon` | no animation entries | desktop session (one deletion) |
+| `packages/dvui/Tween.roc` (later) | `Tween` type, `between`, `alpha`/`dx`/`dy` frames, its own `fade`; easing sampled with `Motion.ease` | DVUI target work |
+| `packages/macos/MacAnim.roc` (T18) | `MacAnim` type, key path frames, CA timing | T18 |
+
+`Motion` stays in core: values are engine-free (row E of the animation doc).
+
+### 6.2 The check: type checker, through the schema (chosen)
+
+| Case | Who finds it | Where |
+|---|---|---|
+| `in:fade` on a DVUI target before it has an engine | boink: `UNKNOWN DIRECTIVE`, plus the hint "the dvui target has no animation engine" | the attribute |
+| `in:fade` on DVUI with `Tween` | `roc check`: `Tween.fade` does not exist (the map entry at the arg, as for `in:fdae` today) | the arg |
+| `in:spin` with `spin : {} -> Anim` on DVUI | `roc check`: `Tween.intro` expects `Tween`, finds `Anim` | the arg (mapped) |
+| an L3 DVUI app with `Dvui.intro(Anim.fade({}))` | `roc check` | the call |
+| a spec from an attribute hole (dynamic text) | no check; the host plays an unknown kind as nothing (instant) | run time |
+
+Why the type checker and not a boink allow-list: the user function is Roc, so only Roc knows its type; a boink list would only know the built-in names. The schema only selects the attach function; the types do the check. It needs no new boink code beyond moving the entries.
+
+### 6.3 DVUI fit (not built)
+
+| Need | Shape |
+|---|---|
+| Engine hooks | the DVUI adapter implements `leave`, `intro`, `revive`, `flip` (the engine already calls them when present [source] engine.zig:98-105) |
+| Player | each frame, for each playing node: `p = clamp((now - start - delay) / duration)`, then a linear interpolation between the two frames around `p`, written to the node's `alpha` and offset. About 150 lines of Zig [inferred] |
+| Spec | `tween duration=300 delay=0 frames=0%{alpha:0;dy:20}4%{...}...`: Roc samples the easing (`Motion.ease`) into 26 frames, so the host has no easing code |
+| Why not Roc per frame | a leaving block is frozen: no hole calls, no subscriptions [source] ANIMATION_DESIGN.md 4.2. A Roc-per-frame engine needs the host to call a pure function outside the model each frame (option a of section 4, per frame). Not needed: `Motion` with `<boink:frame>` already covers values in live blocks |
+
+### 6.4 macOS fit (T18)
+
+| Hook | Core Animation |
+|---|---|
+| INTRO, LEAVE | `CAKeyframeAnimation` per key path from `frames`, `keyTimes` from the offsets, `timingFunction` from `easing=c1x,c1y,c2x,c2y`; LEAVE then `shp_left` at its end; table rows: `removeRows(withAnimation:)` and `boink_left` at once |
+| REVIVE | restart from the presentation layer's value (the progress rule of 3.5) |
+| FLIP | frames before the batch; additive `CABasicAnimation` (`isAdditive`, the analogue of `composite: add`) with `--boink-dx/dy` substituted |
+| Reduced motion | `NSWorkspace.accessibilityDisplayShouldReduceMotion` |
+
+So T18 needs only generic players, and its built-ins are Roc in `MacAnim.roc`.
+
+## 7. Migration (answer 6)
+
+| Item | Change | Behaviour |
+|---|---|---|
+| `import core.Anim` (23 files in `packages/ui`, `examples`, `tests`) | `import html.Anim` | none |
+| `Anim.fade({})`, `fly`, `slide`, `scale`, `blur`, `flip`, `custom`, `css` | same names, same option records | same values (2-frame plays as today; `custom` still 26 samples) |
+| `Html.transition/intro/outro/animate` | aliases of `html.Anim` | none |
+| `.boink` templates | none (the schema now points at `html.Anim`) | goldens change in the import line and spec text only |
+| `tests/parity/builtin`, `flip`, `dialog`, `nest`, `ui`, `anim`, `frame` | none in the scripts | the expected values must hold on both hosts: the gate of E2 and E3 |
+| `expect keyframes N` | still one registration per spec text | same counts |
+| `packages/ui` (`Anim.css` plus `Ui.css` phase rules) | import only | `css` kind unchanged |
+| `tests/boink/check_map_builtin`, `anim_*` goldens | regenerated | the error columns stay |
+
+## 8. What does not change
+
+The engine, `compile.zig` `animBits`, the op set (INTRO 12, LEAVE 13, REVIVE 14, FLIP 15), the attribute names, `|local`/`|global`/`|always`, the `place = each_item_root` rule, `Motion`, `<boink:frame>`.
+
+## 9. Step plan (answer 7)
+
+Owners: S = this session (boink, html, web); D = the desktop session (Rust host, packages/ui, hostlib/engine, packages/core .roc). Core changes need D's agreement.
+
+| Step | Work | Owner | Depends | Gate |
+|---|---|---|---|---|
+| E0 | Agreement: D accepts `core/AnimSpec.roc`, the removal of the core directive entries and `core/Anim.roc` at E6 | S asks D | - | written yes |
+| E1 | Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
+| E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
+| E3 | `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `measured`; the built-ins on them; `custom` kept | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; all parity suites on both hosts with unchanged expected values; `roc check` of a user `Anim.move` |
+| E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
+| E5 | boink: the 4 entries move to `html/boink.zon` with `module = "html.Anim"`; R1 search order (5.1); `fold` and `attr` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a `Tween`-typed name on html fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
+| E6 | Migration of 7 and deletion of `core/Anim.roc` and the core entries | D (its files), S (examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
+| E7 | Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
+| E8 | Later: DVUI `Tween` engine (6.3); T18 macOS uses 6.4 | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times |
+
+## 10. Open questions (answer 8): decided 2026-11-26 as recommended; the user may override
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Where does the CSS `Anim` live: `packages/html` (CSS is the HTML frontend's) or stay in `packages/core`? | html. It also keeps most of the work out of core, which D holds |
+| 2 | Distinct type per engine, or `Anim(engine)` phantom? | distinct (2.2) |
+| 3 | `animate:` user functions: symbolic delta (b) or a Roc call per FLIP batch (a)? | b. Revisit only if an app needs numeric branching on the delta |
+| 4 | Distance-based FLIP duration (Svelte `sqrt(d) * 120`) | not in v1; later a `duration_per_px` field that hosts apply (generic, not per kind) |
+| 5 | May a `<script>` name shadow a built-in (`fade`)? | yes, as a Svelte import; `boink explain` shows the source |
+| 6 | dev level 2 for directives: fold templates in the schema, or drop folding? | templates (5.3 ii) |
+| 7 | Wire kind name `keyframes` (long, readable) or `kf` | `keyframes`; the size is per template, not per node |
+| 8 | Keep the 26-sample `custom` next to exact `keyframes`? | yes: it is the Svelte `css(t, u)` contract for curves that are not affine |
+| 9 | DVUI engine: host interpolation with Roc-sampled easing, or Roc per frame? | host interpolation (6.3) |
+
+## 11. Probes and risks
+
+| Item | State |
+|---|---|
+| Phantom `Anim(e)` with typed attach functions (`experiments/anim-engines/`) | [measured] `roc check`: good.roc no errors; bad.roc one type mismatch, `Anim(Css)` against `Anim(Tween)`, at the argument column |
+| `var()` in a registered `@keyframes` rule with inline custom properties on the desktop | works today for `slide` [source, parity scripts pass]; FLIP use is gate E2 |
+| WAAPI and `var()` | avoided: the web host substitutes the text |
+| Affinity of Svelte's built-ins | [inferred]; E3 checks the values against the current parity expectations, which match Svelte's 2-keyframe plays |
+| Desktop FLIP rewrite (transition to keyframes) | the main risk: its stop and the exact end at an integer ms (8.6.6) must be kept |
+| `slide` spec size (about 330 B) | accepted, or a short variable name (`--m-height`) |
