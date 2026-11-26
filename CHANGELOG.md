@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### boink check: definitions in type blocks (docs/BOINK_CONSOLIDATE.md L1b, docs/BOINK_WRITES.md 3.8, 3.9)
+
+- `boink check app.roc` also reads the definitions in a type block (`Mod :: [].{ view = ... }` or `Mod := [...].{ ... }`, to `}` at column 0) of the app and of its local modules, as in `examples/biglist/BigList.roc`. Their scope labels, `.writes(...)` labels, lenses and handler writes get the place of each use and are checked by the rules of L1 and L2. Before, a definition in a type block was not read, so a definition that only it used had no place and gave `NOT CHECKED` notes.
+- A use that names a definition in a type block: `name` in the same block (a definition of the block first, then one at the top level), `Mod.name` in the same file, and `Mod.name` from a file that imports `Mod` (the block with the name of the file; then the top level, as before). A type block inside a type block is not read.
+- A definition in a type block ends at the next line at the indent of the block that starts a name, or at a line with a smaller indent.
+- Examples: `examples/biglist/BigList.roc` has no notes now (the two handler writes of `row_view` are checked at the root and pass). No new error on `examples/**/*.roc` and `tests/e2e/*.roc`; `examples/promises.roc` and `examples/review.roc` keep their deliberate label errors.
+- Tests: goldens `tests/boink/l3_type_block` (a view in the type block of a sibling module and in a type block of the app; passes, then roc checks it) and `tests/boink/err_l3_type_block` (`UNKNOWN LABEL` and `WRITE OUTSIDE SCOPE` in type blocks, exit 1); their `run.sh` copies every `.roc` of the case. A unit test in `labels.zig`. 8 mutants (type block detection, the lookup in a block, in a module block, in a block of the same file, the two end rules of a block definition, the block in the lookup, the close of a block), each killed by the error golden or the unit test.
+
 ### boink check: L3 lenses and handler writes (docs/BOINK_CONSOLIDATE.md L2, docs/BOINK_WRITES.md 3.9)
 
 - `boink check app.roc` also reads two common shapes of hand-written L3, after the label check (L1) and before roc. Only `check` runs it; there is no new syntax, and boink makes no lenses or scopes for L3.

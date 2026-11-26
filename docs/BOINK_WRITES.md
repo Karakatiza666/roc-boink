@@ -394,9 +394,19 @@ The scope of a label is found in the source, with no type check:
 | Place | Scope |
 |---|---|
 | The provided `view` | the root |
-| A label in a definition | the label scopes around it in the definition, after the scope at each place that uses the definition (`each(lens, key, item)`, `Counter.view` of a local module) |
+| A label in a definition | the label scopes around it in the definition, after the scope at each place that uses the definition (`each(lens, key, item)`, `Counter.view` of a local module, `Mod.view` of a type block) |
 | A call `f(v)` of `f = \|..., x\| scope("lit", x)` | the scope `lit` around `v` |
 | A call of another function that makes a scope or a switch | not followed |
+
+The definitions that the check reads (L1b, 2026-11-26):
+
+| Definition | Where | A use that names it |
+|---|---|---|
+| `name = ...` at column 0 | the top level of the app or of a local module | `name` in the same file; `Mod.name` from a file that imports `Mod` |
+| `name = ...` at the indent of a type block (`Mod :: [].{` or `Mod := [...].{`, to `}` at column 0), as in `examples/biglist/BigList.roc` | a type block of the app or of a local module | `name` in the same type block (a definition of the block first, then one at the top level); `Mod.name` in the same file; `Mod.name` from a file that imports `Mod` (the block that has the name of the file) |
+| A definition in a type block inside a type block | not read | none |
+
+A definition in a type block ends at the next line at the indent of the block that starts a name, or at the next line at a smaller indent (the `}` of the block). A definition at the top level ends at the next line at column 0 that starts a name.
 
 Verdicts:
 
@@ -432,6 +442,7 @@ The place of a lens use or a write:
 
 | Case | Place |
 |---|---|
+| A definition in a type block | as a definition at the top level: the place of each use (3.8, L1b) |
 | A lens use | an argument at a view place: not in the body of a function, not a part of `compose` (`x.compose(y)`: the path of the whole is not the path of a part) |
 | A record update | of a parameter of a function that is a direct argument of the handler call; not in a function inside it that binds the same name; an update inside another update is not read again |
 | The labels | the label scope at the place (3.8), or the words of `.writes("...")` as in 3.8: `/x`, `=x`, `@local`, `@shared`; `*` and `/` are all paths |

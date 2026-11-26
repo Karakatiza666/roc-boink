@@ -50,6 +50,17 @@ pub fn checkApp(a: Allocator, loader: tw.Loader, app_path: []const u8) !Result {
     return c.report();
 }
 
+/// A line that starts a definition `name = ...` (not `==` or `=>`): the name, and the
+/// text from the `=`.
+fn defName(ln: []const u8) ?struct { name: []const u8, rest: []const u8 } {
+    if (ln.len == 0 or !(std.ascii.isLower(ln[0]) or ln[0] == '_')) return null;
+    var q: usize = 0;
+    while (q < ln.len and (std.ascii.isAlphanumeric(ln[q]) or ln[q] == '_' or ln[q] == '!')) q += 1;
+    const rest = std.mem.trimStart(u8, ln[q..], " ");
+    if (rest.len == 0 or rest[0] != '=' or (rest.len > 1 and (rest[1] == '=' or rest[1] == '>'))) return null;
+    return .{ .name = ln[0..q], .rest = rest };
+}
+
 /// The model type: the first type name the app provides (`app [Model, ...]`).
 fn modelName(src: []const u8) []const u8 {
     const h = tw.appHeader(src);
@@ -109,6 +120,9 @@ const Event = union(enum) {
 const Def = struct {
     file: u32,
     name: []const u8,
+    /// The type block it is in (`Mod :: [].{ name = ... }`), as `Mod.name`; empty: at
+    /// the top level.
+    block: []const u8 = "",
     toks: []const lex.Tok = &.{},
     events: []const Event = &.{},
     /// What a call of it adds: none, a scope, or a scope it does not follow.
@@ -222,30 +236,62 @@ const Check = struct {
             try c.files.items[k].mods.put(a, as, at);
         }
         // The definitions: `name =` at column 0, to the next line at column 0 that
-        // starts a name.
+        // starts a name; and in a type block (`Mod :: [].{` to `}` at column 0), `name =`
+        // at the indent of the block, to the next line at that indent that starts a name
+        // or the next line at a smaller indent.
         const first: u32 = @intCast(c.defs.items.len);
         var spans: std.ArrayList([2]usize) = .empty;
+        var block: ?struct { name: []const u8, indent: ?[]const u8 = null } = null;
         p = 0;
         while (p < src.len) {
             const nl = std.mem.indexOfScalarPos(u8, src, p, '\n') orelse src.len;
-            const ln = src[p..nl];
-            if (ln.len > 0 and (std.ascii.isLower(ln[0]) or ln[0] == '_')) {
-                var q: usize = 0;
-                while (q < ln.len and (std.ascii.isAlphanumeric(ln[q]) or ln[q] == '_' or ln[q] == '!')) q += 1;
-                const rest = std.mem.trimStart(u8, ln[q..], " ");
-                if (rest.len > 0 and rest[0] == '=' and !(rest.len > 1 and (rest[1] == '=' or rest[1] == '>'))) {
-                    const body = @intFromPtr(rest.ptr) - @intFromPtr(src.ptr) + 1;
-                    var e = nl;
-                    while (e < src.len) {
-                        const n2 = std.mem.indexOfScalarPos(u8, src, e + 1, '\n') orelse src.len;
-                        if (e + 1 < src.len and (std.ascii.isAlphabetic(src[e + 1]) or src[e + 1] == '_')) break;
-                        e = n2;
-                    }
-                    try c.defs.append(a, .{ .file = k, .name = ln[0..q] });
-                    try spans.append(a, .{ body, @min(e, src.len) });
-                }
-            }
+            const ln = std.mem.trimEnd(u8, src[p..nl], "\r");
             p = nl + 1;
+            if (block) |*bl| {
+                if (ln.len > 0 and ln[0] == '}') {
+                    block = null;
+                    continue;
+                }
+                if (std.mem.trim(u8, ln, " \t").len == 0) continue;
+                if (bl.indent == null) bl.indent = ln[0 .. ln.len - std.mem.trimStart(u8, ln, " \t").len];
+                const ind = bl.indent.?;
+                if (ind.len == 0 or !std.mem.startsWith(u8, ln, ind)) continue;
+                const q = defName(ln[ind.len..]) orelse continue;
+                const body = @intFromPtr(q.rest.ptr) - @intFromPtr(src.ptr) + 1;
+                var e = nl;
+                while (e < src.len) {
+                    const n2 = std.mem.indexOfScalarPos(u8, src, e + 1, '\n') orelse src.len;
+                    const l2 = std.mem.trimEnd(u8, src[e + 1 .. n2], "\r");
+                    if (std.mem.trim(u8, l2, " \t").len > 0) {
+                        if (!std.mem.startsWith(u8, l2, ind)) break;
+                        if (l2.len > ind.len and (std.ascii.isAlphabetic(l2[ind.len]) or l2[ind.len] == '_')) break;
+                    }
+                    e = n2;
+                }
+                try c.defs.append(a, .{ .file = k, .name = q.name, .block = bl.name });
+                try spans.append(a, .{ body, @min(e, src.len) });
+                continue;
+            }
+            if (ln.len > 0 and std.ascii.isUpper(ln[0])) {
+                if (std.mem.endsWith(u8, std.mem.trimEnd(u8, ln, " \t"), ".{") and
+                    (std.mem.indexOf(u8, ln, "::") != null or std.mem.indexOf(u8, ln, ":=") != null))
+                {
+                    var q: usize = 0;
+                    while (q < ln.len and (std.ascii.isAlphanumeric(ln[q]) or ln[q] == '_')) q += 1;
+                    block = .{ .name = ln[0..q] };
+                }
+                continue;
+            }
+            const q = defName(ln) orelse continue;
+            const body = @intFromPtr(q.rest.ptr) - @intFromPtr(src.ptr) + 1;
+            var e = nl;
+            while (e < src.len) {
+                const n2 = std.mem.indexOfScalarPos(u8, src, e + 1, '\n') orelse src.len;
+                if (e + 1 < src.len and (std.ascii.isAlphabetic(src[e + 1]) or src[e + 1] == '_')) break;
+                e = n2;
+            }
+            try c.defs.append(a, .{ .file = k, .name = q.name });
+            try spans.append(a, .{ body, @min(e, src.len) });
         }
         c.files.items[k].first_def = first;
         c.files.items[k].defs_end = @intCast(c.defs.items.len);
@@ -266,12 +312,30 @@ const Check = struct {
         }
     }
 
-    /// The def named `name` in file `k`, or `Mod.name` of its local module `Mod`.
-    fn defIn(c: *Check, k: u32, name: []const u8) ?u32 {
+    /// The def named `name` in the type block `block` of file `k` (empty: at the top level).
+    fn defIn(c: *Check, k: u32, block: []const u8, name: []const u8) ?u32 {
         const f = c.files.items[k];
         var d = f.first_def;
-        while (d < f.defs_end) : (d += 1) if (std.mem.eql(u8, c.defs.items[d].name, name)) return d;
+        while (d < f.defs_end) : (d += 1) if (std.mem.eql(u8, c.defs.items[d].block, block) and std.mem.eql(u8, c.defs.items[d].name, name)) return d;
         return null;
+    }
+
+    /// The def that a use `name` in def `di` names: in its type block, else at the top level.
+    fn defFrom(c: *Check, di: u32, name: []const u8) ?u32 {
+        const d = c.defs.items[di];
+        if (d.block.len > 0) if (c.defIn(d.file, d.block, name)) |x| return x;
+        return c.defIn(d.file, "", name);
+    }
+
+    /// The def that `Mod.name` in file `k` names: in a local module `Mod` (in its type
+    /// block, named as the file, else at its top level), or in the type block `Mod` of
+    /// file `k`.
+    fn defQualified(c: *Check, k: u32, mod: []const u8, name: []const u8) ?u32 {
+        if (c.files.items[k].mods.get(mod)) |m| {
+            const stem = std.fs.path.stem(c.files.items[m].path);
+            return c.defIn(m, stem, name) orelse c.defIn(m, "", name);
+        }
+        return c.defIn(k, mod, name);
     }
 
     fn scanDef(c: *Check, di: u32) ![]const Event {
@@ -353,9 +417,9 @@ const Check = struct {
             // A use of a definition: `name`, or `Mod.name` of a local module.
             var target: ?u32 = null;
             if (!after_dot) {
-                target = c.defIn(k, text);
+                target = c.defFrom(di, text);
             } else if (qualified) {
-                if (c.files.items[k].mods.get(src[toks[j - 2].start..toks[j - 2].end])) |m| target = c.defIn(m, text);
+                target = c.defQualified(k, src[toks[j - 2].start..toks[j - 2].end], text);
             }
             const d = target orelse continue;
             const view = !in_body[j] and !composePart(src, toks, j, j);
@@ -385,7 +449,7 @@ const Check = struct {
         if (std.mem.indexOfScalar(u8, h, '[')) |lb| {
             const rb = std.mem.indexOfScalarPos(u8, h, lb, ']') orelse h.len;
             var it = std.mem.tokenizeAny(u8, h[lb + 1 .. rb], ", \t\r\n");
-            while (it.next()) |n| if (c.defIn(0, n)) |d| try work.append(a, .{ .def = d, .ctx = .{} });
+            while (it.next()) |n| if (c.defIn(0, "", n)) |d| try work.append(a, .{ .def = d, .ctx = .{} });
         }
         while (work.pop()) |w| {
             const def = &c.defs.items[w.def];
@@ -1343,4 +1407,56 @@ test "labels L2: not checked: another lens form, a write it cannot place, an unk
     try testing.expect(std.mem.indexOf(u8, r.out, "This lens has another form") != null);
     try testing.expect(std.mem.indexOf(u8, r.out, "The handler writes `zzz`, and no path of `Model` ends with it") != null);
     try testing.expect(std.mem.indexOf(u8, r.out, "The handler is in a call of `wrap`") != null);
+}
+
+test "labels L1b: definitions in a type block get the place of their use" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const app =
+        "app [Model, init!, view] { pf: platform \"p/main.roc\" }\n" ++
+        "\n" ++
+        "import Pane\n" ++
+        "\n" ++
+        "Model : { left : Pane.Model, right : Pane.Model, title : Str }\n" ++
+        "\n" ++
+        "## Not `Local.head`: no use.\n" ++
+        "head = Html.scope(\"title\", Html.text(\"t\"))\n" ++
+        "\n" ++
+        "Local :: [].{\n" ++
+        "\tbar = Html.el(\"p\", [Html.on_input(|v, m| { ..m, title: v })], [])\n" ++
+        "\n" ++
+        "\t## A wrong label: `titel` for `title`.\n" ++
+        "\thead = Html.scope(\"titel\", Html.text(\"t\"))\n" ++
+        "}\n" ++
+        "\n" ++
+        "view = Html.el(\"div\", [], [Html.scope(\"left\", Pane.view), Html.scope(\"right\", Pane.view), Local.bar, Local.head])\n" ++
+        "\n"
+    ;
+    const pane =
+        "Pane :: [].{\n" ++
+        "\tModel : { count : I64, note : Str }\n" ++
+        "\n" ++
+        "\tview =\n" ++
+        "\t\tHtml.el(\n" ++
+        "\t\t\t\"b\",\n" ++
+        "\t\t\t[Html.on_click(|m| { ..m, count: m.count + 1 }).writes(\"count\")],\n" ++
+        "\t\t\t[Html.scope(\"cuont\", Html.text(\"c\")), row],\n" ++
+        "\t\t)\n" ++
+        "\n" ++
+        "\trow = Html.el(\"i\", [Html.on_input(|v, m| { ..m, note: v })], [])\n" ++
+        "}\n" ++
+        "\n" ++
+        "other = Html.scope(\"zzz\", Html.text(\"x\"))\n" ++
+        "\n"
+    ;
+    const r = try checkText(arena.allocator(), &.{ .{ "app.roc", app }, .{ "Pane.roc", pane } });
+    errdefer std.debug.print("{s}\n", .{r.out});
+    try testing.expectEqual(@as(u32, 2), r.errors);
+    try testing.expect(std.mem.indexOf(u8, r.out, "app.roc:14:21") != null);
+    try testing.expect(std.mem.indexOf(u8, r.out, "Did you mean `title`?") != null);
+    try testing.expect(std.mem.indexOf(u8, r.out, "Pane.roc:8:17") != null);
+    try testing.expect(std.mem.indexOf(u8, r.out, "Did you mean `count`?") != null);
+    // `row` (in the block, used as `row`) writes `note` under `left` and `right`;
+    // `head` and `other` (at the top level, no use) are notes.
+    try testing.expectEqual(@as(u32, 2), r.notes);
 }

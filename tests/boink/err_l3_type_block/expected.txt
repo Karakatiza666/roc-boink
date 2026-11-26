@@ -1,0 +1,21 @@
+── ● WRITE OUTSIDE SCOPE ── app.roc:19:84
+
+19 | 	title_view = scope("title", el("input", [on_input(|v, m| { ..m, left: { ..m.left, note: v } })], []))
+     	                                                                                  ^
+
+The handler writes `left.note`, which is not under the label scope around it (`title`), and the handler has no `.writes(...)`. Add a write label, or correct the scope label.
+
+── ● UNKNOWN LABEL ── Panel.roc:15:69
+
+15 | 				el("button", [on_click(|m| { ..m, count: m.count + 1 }).writes("cuont")], [text("+")]),
+     				                                                                ^
+
+The write label `cuont` (here `right.cuont`) is not a path of `Model`: `right` (`Panel.Model`) has no field `cuont`. Did you mean `count`?
+
+── ● WRITE OUTSIDE SCOPE ── Panel.roc:21:51
+
+21 | 	note_input = el("input", [on_input(|v, m| { ..m, count: v.count_utf8_bytes().to_i64_wrap() })], [])
+     	                                                 ^
+
+The handler writes `count`, which is not under the label scope around it (`right.note`), and the handler has no `.writes(...)`. Add a write label, or correct the scope label.
+
