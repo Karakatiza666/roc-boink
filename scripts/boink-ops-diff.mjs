@@ -1,6 +1,7 @@
 // The release-ops platform flavor against the release flavor (docs/TEMPLATES_DESIGN.md 5.10):
 // the same actions on both builds of each template app, then the DOM and the host
-// counters (`app.stats`: DOM ops, write bytes) must be equal after each step. Hole calls
+// counters (`app.stats`: DOM ops, write bytes, summed over the passes of the step) must be
+// equal after each step. Hole calls
 // may only fall: release-ops has the read and write sets of the template (5.11), so it
 // skips holes that read no written field. Prints the hole calls of both, summed.
 // Usage: node boink-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
@@ -9,7 +10,24 @@ const { chromium } = await import(process.env.BOINK_PLAYWRIGHT);
 
 const [relUrl, opsUrl] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const snap = (page) => page.evaluate(() => JSON.stringify([document.body.innerHTML, app.stats.ops, app.stats.write]));
+// Each pass sets `app.stats.ops` and `app.stats.write` to its own counts (runtime.js `apply`).
+// A step can run several passes (the replies of its effects), and their order is a race: in
+// stress, `slow` replies after 30 ms from its click and `fx`'s debounce and `nap` after 20 ms
+// from theirs, so a page that takes over 10 ms between the clicks gets them in another order.
+// So the counters are the step's totals: `count` adds each pass to `__step`, `snap` reads and
+// clears it. The DOM after the step does not depend on the order.
+const count = (page) => page.evaluate(() => {
+  window.__step = { ops: app.stats.ops, write: app.stats.write };
+  for (const k of ['ops', 'write']) {
+    let v = app.stats[k];
+    Object.defineProperty(app.stats, k, { get: () => v, set: (x) => ((v = x), (window.__step[k] += x)) });
+  }
+});
+const snap = (page) => page.evaluate(() => {
+  const s = window.__step;
+  window.__step = { ops: 0, write: 0 };
+  return JSON.stringify([document.body.innerHTML, s.ops, s.write]);
+});
 const calls = (page) => page.evaluate(() => app.stats.calls);
 
 // Each step is a function of a page; it runs on both pages, then they are compared.
@@ -66,6 +84,7 @@ for (const [name, [ready, steps]] of Object.entries(apps).filter(([n]) => only.l
     page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`));
     await page.goto(`${base}/${name}/`);
     await page.waitForSelector(ready);
+    await count(page);
     pages.push(page);
   }
   let fail = (await snap(pages[0])) !== (await snap(pages[1])) ? 'at load' : null;
