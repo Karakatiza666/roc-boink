@@ -59,7 +59,7 @@ view =
 						Dvui.scope("filter", Dvui.switch(|m| m.filter, |f| Dvui.label([Dvui.id("mode")], [Dvui.text("showing ${f}")]))),
 						Dvui.scope("/ticks", Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())])),
 						Dvui.scope("/ticks", Dvui.every(1000, |_, m| { ..m, ticks: m.ticks + 1 })),
-						Dvui.scope("/query", Dvui.task_of(|m| m.query, |_, _| Ok({}))),
+						Dvui.scope("/query", Dvui.effect(|m| m.query, |_, _| Ok({}))),
 						Dvui.scope("/sync", Dvui.show(|m| m.sync, Dvui.task("sync", |_| Ok({})))),
 					],
 				),

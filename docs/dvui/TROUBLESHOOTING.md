@@ -242,7 +242,7 @@ The view names an asset that the app did not hand to the platform. Images and fo
 ### A task does not run, or its writes do not show
 
 - **Is its node mounted?** A `Dvui.task` inside a hidden `show`, an inactive `switch` branch or a removed item does not run. In a test, `expect tasks "name key"` (script) or `TestHost.tasks(h)` (expect) lists the mounted task nodes.
-- **Was it canceled?** After a cancel, writes are dropped without an error. Run with `--boink-trace` (or a test script) to see `cancel (node gone)`, `write dropped (canceled)` and `end (canceled)`. A frequent cause: the task's own write hides its `show` or changes its `task_of` key (R7). That is intended when it is the last write.
+- **Was it canceled?** After a cancel, writes are dropped without an error. Run with `--boink-trace` (or a test script) to see `cancel (node gone)`, `write dropped (canceled)` and `end (canceled)`. A frequent cause: the task's own write hides its `show` or changes its `effect` key (R7). That is intended when it is the last write.
 - **`TestHost` runs no task**, and `Io.scripted` drops writes. Use `--boink-test` with `sim` to run tasks ([TESTING.md](TESTING.md)).
 - **A handler cannot wait.** `WebSocket.receive!` outside a task crashes with `WebSocket.receive! waits: call it in a task` (and `WebSocket.connect! waits: call it in a task`).
 - **A request goes nowhere in a test.** In `sim`, a request with no `route` line gets a network error.

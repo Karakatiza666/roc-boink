@@ -34,12 +34,12 @@ ok 9: click #all (22 ops)
   @0 t9 end
   @0 t10 write
   @0 t10 end
-ok 11: type #query "ro" (6 ops)
-  @0 t11 start [#main ro]
+ok 11: type #query "ro" (5 ops)
+  @0 t11 start [#main task]
   @0 t11 write
   @0 t11 end
-ok 12: type #query "roc" (6 ops)
-  @0 t12 start [#main roc]
+ok 12: type #query "roc" (5 ops)
+  @0 t12 start [#main task]
   @0 t12 write
   @0 t12 end
 ok 13: type #query "roc" (0 ops)

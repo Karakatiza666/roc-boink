@@ -26,12 +26,12 @@ Which tool to use for an effect:
 
 | You want | Use |
 |---|---|
-| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.task_of`, `Dvui.load` |
+| Work that follows the model (load while X, run while the status is `Running`) | a task node: `Dvui.task`, `Dvui.effect`, `Dvui.load` |
 | Work that the user starts | `Dvui.on_click_run`, `on_submit_run`, `on_click_latest`, `on_input_latest` |
 | A start that depends on the model, or a cancel | `Dvui.on_click_with(\|m, ctx\| ...)` with `ctx.run!`, `ctx.latest!`, `ctx.cancel!` |
 | Several things at once inside a task | `pf.Task`: `spawn!`/`await!`, `all!`, `race!`, `timeout!`, `scope!` |
 
-The first three rows are the same on the web: `Html.task`, `task_of`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments (README.md, "Tasks"). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
+The first three rows are the same on the web: `Html.task`, `effect`, `load`, the four `Html.on_*_run`/`on_*_latest` handlers and `Html.on_click_with` take the same arguments (README.md, "Tasks"). `pf.Task` and `pf.WebSocket` are on the web too, with the same API.
 
 ## Many requests at once, each shown as it arrives
 
@@ -98,7 +98,7 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					# A new round cancels the running one, requests and all.
-					Dvui.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),
+					Dvui.effect(|m| m.round.to_str(), |_, io| load_all!(io)),
 					Dvui.button([Dvui.on_click(|m| { ..m, round: m.round + 1 })], [Dvui.text("Reload")]),
 					Dvui.lines(|m| m.panels.map(|p| "${p.url}: ${p.text}")),
 					Dvui.text_of(|m| m.total),
@@ -110,7 +110,7 @@ view =
 
 - `Task.all!` runs its children at once and gives their results in order. **Its first error cancels the others.** For partial results, each child writes its own part and returns `Ok` even when it failed (`panel!` returns `Ok(0)`).
 - `Task.timeout!(io, ms, child!)` gives `Err(TimedOut)` after `ms`, and cancels the child and its request.
-- `task_of(|m| m.round.to_str(), ...)` restarts the task whenever the key changes. That is all "Reload" needs.
+- `effect(|m| m.round.to_str(), ...)` restarts the task whenever the key changes. That is all "Reload" needs.
 - To call a list of closures yourself, use `for` or `List.fold`, not `List.map` (a Roc miscompile on some nightlies, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md#roc-compiler-bugs)). Building the list with `map`, as here, is fine.
 - `Task.race!(io, [a!, b!])`: the first child to end wins, and the others are canceled (`mirrors.roc`).
 
@@ -405,7 +405,7 @@ field_view =
 				Dvui.on_focus(|focused, f| if (focused) f else ask(f)),
 			]),
 			Dvui.text_of(|f| Str.inspect(f.check)),
-			Dvui.show(|f| f.check == Checking, Dvui.task_of(|f| f.value, check!)),
+			Dvui.show(|f| f.check == Checking, Dvui.effect(|f| f.value, check!)),
 		],
 	)
 
@@ -429,7 +429,7 @@ view =
 	)
 ```
 
-- `Dvui.task_of(|f| f.value, check!)` in the row: a new value is a new key, so the old check is canceled by data. There is no key name to manage.
+- `Dvui.effect(|f| f.value, check!)` in the row: a new value is a new key, so the old check is canceled by data. There is no key name to manage.
 - `submit!` waits for the checks with `io.when!`, then posts. Its `defer!` puts the button back to `Idle` if the submit is canceled.
 - `on_click_with` + `ctx.run!` starts the task only in some states. Use `on_click_run` when every click starts it.
 
@@ -770,7 +770,7 @@ scripts/tailwind.sh -i examples/dvui/tailwind/app.css -o examples/dvui/tailwind/
 ./todos --live-css=examples/dvui/tailwind/tw.css
 ```
 
-The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compiled-in `tw` by default) and a task follows the file: `Dvui.task_of(|m| m.live_css, live_css!)`, where `live_css!` calls `File.follow_text!(io, path, |css, c| { c.write!(|m| { ..m, css }); Ok({}) })`. Every save of a `.roc` file makes Tailwind rewrite `tw.css`, and the window restyles: a parse and a cascade of the window, about a millisecond.
+The app keeps the sheet in its model (`Dvui.stylesheet_of(|m| m.css)`, the compiled-in `tw` by default) and a task follows the file: `Dvui.effect(|m| m.live_css, live_css!)`, where `live_css!` calls `File.follow_text!(io, path, |css, c| { c.write!(|m| { ..m, css }); Ok({}) })`. Every save of a `.roc` file makes Tailwind rewrite `tw.css`, and the window restyles: a parse and a cascade of the window, about a millisecond.
 
 **Dynamic classes.** Tailwind finds classes by scanning the source text, so it only sees whole class names. `"bg-${color}-500"` is never seen and gets no CSS. Write every name in full (a literal `if` or `match` that picks between complete strings), or list the family in `app.css`: `@source inline("bg-{red,green,amber}-500");` (brace expansion works). A class that looks like a Tailwind utility (`p-4`, `hover:bg-x`, anything with `:` or `[`) and is in no stylesheet of its window is a check line (`class "bg-teal-450" on <row#n12> is in no stylesheet`), so a missed name shows up in every test run. Plain hook classes (`todo`, `group`, `dark`) never do.
 
@@ -1080,7 +1080,7 @@ autosave! = |text, io| {
 }
 
 ## Follow the open file: read it, then reload it when another program changes it.
-## `Dvui.task_of(|m| m.path, ...)` runs it: a new path ends the old watch, no handle needed.
+## `Dvui.effect(|m| m.path, ...)` runs it: a new path ends the old watch, no handle needed.
 follow! : Str, Io(Model) => Try({}, NotesErr)
 follow! = |path, io| {
 	if path == "" {
@@ -1300,6 +1300,6 @@ tools/zig/zig build dvui-test -Dapp=examples/dvui/lookup.roc -Dscript=examples/d
 zig-out/dvui/lookup --boink-test examples/dvui/lookup.test.txt --boink-seeds 0..20
 ```
 
-- `TestHost.tasks()` lists the mounted task nodes as `"name key"` (a `task_of` or `load` has the name `""`). The test host runs no task.
+- `TestHost.tasks()` lists the mounted task nodes as `"name key"` (an `effect` or `load` has the name `""`). The test host runs no task.
 - In the script, `sim` makes time virtual. `route` answers requests, `advance` moves the clock, and `expect requests` lists every request made so far. "ro" was canceled in its sleep, so it never asked.
 - Without `-Ddvui` the test builds the headless host in seconds. All the verbs, seeds and the JSON report are in [TESTING.md](TESTING.md).

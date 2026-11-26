@@ -82,7 +82,7 @@ File :: [].{
 
 	## Watch a file or a directory: `on_change!` runs for every change, in
 	## order, until it fails or the task is canceled. The watch belongs to this
-	## call: it ends when `watch!` returns (put it in a `task_of` keyed by the
+	## call: it ends when `watch!` returns (put it in an `effect` keyed by the
 	## path, and a new path ends the old watch). A file is watched through its
 	## directory, so an editor's atomic save is one `Modified`.
 	watch! : Io(s), Str, (File.Change, Io(s) => Try({}, [Canceled, WatchErr(File.Err), ..e])) => Try({}, [Canceled, WatchErr(File.Err), ..e])

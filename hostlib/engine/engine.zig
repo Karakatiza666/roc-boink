@@ -274,6 +274,11 @@ pub fn Engine(comptime H: type) type {
             var arg = holeArg();
             arg.ev = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
+            // `View.effect` (op 6 with `n` 2): its task node writes in the scope of the switch.
+            if (SETS) Compiler.BRANCH_REPLY = sl.keys_deps;
+            defer if (SETS) {
+                Compiler.BRANCH_REPLY = compile.ALL;
+            };
             return addEntry(ti, si, key, lowered, 0);
         }
 

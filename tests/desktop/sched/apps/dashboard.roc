@@ -87,7 +87,7 @@ view =
 				[],
 				[
 					# Keyed by the round: a new round cancels the running load and starts one.
-					Html.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),
+					Html.effect(|m| m.round.to_str(), |_, io| load_all!(io)),
 					el("button", [attr("id", "reload"), Html.on_click(|m| { ..m, round: m.round + 1 })], [text("Reload")]),
 					el("label", [], [text_of(|m| Str.join_with(m.panels.map(line), "\n"))]),
 					text_of(|m| m.total),

@@ -469,6 +469,32 @@ test "a subscription without a set in its n writes the labels of its scope, or a
     try tt.expectEqual(compile.ALL, CS.writeMask(out.list.items[r2].subs[0].deps));
 }
 
+test "the task node of a `View.effect` branch (a switch of n 2) writes the label scope around the switch; of n 0 and 1, all (X1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    var sub = op(SUB, "task", " ", 5);
+    sub.n = 0;
+    for ([_]u32{ 0, 1, 2 }) |n| {
+        var sw = op(SWITCH, "", "", 3);
+        sw.n = n;
+        const r = try CS.compile(tt.allocator, &.{ el("div", 2), scopeOp("\x01total"), sw, op(TEXT_OF, "", "total", 1) }, &TGATES, &out, OutS.add);
+        const t = out.list.items[r];
+        try tt.expectEqual(n != 0, t.slots[0].once);
+        // The engine compiles the branch with the switch's `keys_deps` in `BRANCH_REPLY`.
+        CS.BRANCH_REPLY = t.slots[0].keys_deps;
+        const b = try CS.compile(tt.allocator, &.{sub}, &TGATES, &out, OutS.add);
+        CS.BRANCH_REPLY = compile.ALL;
+        const want = if (n == 2) t.holes[0].deps else compile.ALL;
+        try tt.expectEqual(want, wm(out.list.items[b].subs[0].deps));
+    }
+    // With no scope around the switch, all.
+    var sw = op(SWITCH, "", "", 3);
+    sw.n = 2;
+    const r = try CS.compile(tt.allocator, &.{ el("div", 1), sw }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, out.list.items[r].slots[0].keys_deps);
+}
+
 test "a handler's write labels follow its event after a space; the host gets the event alone; under a scope a handler without labels writes the scope (W2)" {
     var out = OutS{};
     defer out.deinit();

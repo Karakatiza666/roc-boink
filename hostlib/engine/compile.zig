@@ -379,8 +379,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// kind does not use hold a stub.
         /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
         /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
-        /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1): one
-        /// template for every key, remounted when the key changes.
+        /// A switch has no `keys`: in a switch slot `keys_deps` is the write set of the label
+        /// scope around a switch of `n` 2 (`View.effect`), else ALL (see `once`). A derive of
+        /// `n` 1 keeps its place there (a write set).
+        /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1 or 2):
+        /// one template for every key, remounted when the key changes. A switch of `n` 2
+        /// (`View.effect`) keeps in `keys_deps` the write set of the label scope around it:
+        /// the task node of its branch writes it (`BRANCH_REPLY`).
         /// `stored`: the each shows a stored list index for index (a stored mark before its
         /// op, W5): an edit report of a handler that names its list applies to it.
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
@@ -527,6 +532,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The ops are the child of a derive with `n` 0 (the engine sets it while it compiles
         /// one): a read outside any label scope is a read of DERIVE_PLACE, not of all.
         pub var IN_DERIVE: bool = false;
+        /// The write set of a task node at the root of the ops (the engine sets it while it
+        /// compiles the branch of a switch of `n` 2, `View.effect`): the label scope around
+        /// the switch, not all (docs/BOINK_CONSOLIDATE.md 4.2, step X1).
+        pub var BRANCH_REPLY: u64 = ALL;
 
         // ---- The paths of the app (sets, H1, docs/BOINK_CONSOLIDATE.md 12). Every path
         // that a set names is kept once. A read path gets the next of 63 read bits; past
@@ -1162,9 +1171,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .key = &o.a,
                         .branch = o.branch,
                         .diff = o.branch,
-                        .once = o.code == SWITCH and o.n == 1,
+                        .once = o.code == SWITCH and o.n != 0,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else if (o.code == SWITCH and o.n == 2) c.writeSet(c.sets("", 0, false)) else all_deps,
                         .stored = stored,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
@@ -1176,7 +1185,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const mode: u8 = selectMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: boink scopes a set that does not fit in `n`).
-                    const deps: Deps = if (use_sets) c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
+                    // At the root of the branch of a `View.effect`: the scope around its switch.
+                    const deps: Deps = if (use_sets) (if (o.n & 8 == 0 and c.scope.len == 0 and !c.opaque_) BRANCH_REPLY else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false))) else {};
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {

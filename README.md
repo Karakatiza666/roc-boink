@@ -129,7 +129,7 @@ A handler can start an `Io` task: direct-style code that waits in place (JSPI, `
 | `on_click_latest(key, pending, task!)` | The same, and a new click cancels the running task under `key` first |
 | `on_input_latest(key, pending, task!)` | Each input writes `pending` with the value and restarts the task: search as you type. An older response never overwrites a newer one |
 | `on_submit_run(pending, task!)` | The submit of a `form` (no page load), with the value of its first text field |
-| `task(name, task!)`, `task_of(key, task!)`, `load(key, lens, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes, a `Remote` kept loaded |
+| `task(name, task!)`, `effect(key, task!)`, `load(key, lens, load!)` | View nodes: a task that runs while the node is mounted, one restarted when `key(model)` changes (one template for all keys; it writes in the label scope around it), a `Remote` kept loaded |
 
 ```roc
 search! : Str, Io(Model) => Try({}, [Canceled])
@@ -210,7 +210,7 @@ For views, precompiled hole tracking gives the same update granularity as signal
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
 | `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived.roc](examples/derived.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](docs/BOINK_CONSOLIDATE.md)) |
-| No `effect` outside the view. An effect is a keyed task node in the view (`task_of`). Dirty state belongs to mounted template blocks | by design. `<boink:effect>` with writers for each place is designed, not built ([docs/BOINK_TASK_WRITES.md:74](docs/BOINK_TASK_WRITES.md)) |
+| No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. `<boink:effect>` with writers for each place is designed, not built ([docs/BOINK_TASK_WRITES.md:74](docs/BOINK_TASK_WRITES.md)) |
 
 ### Why it works
 

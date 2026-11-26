@@ -106,7 +106,7 @@ view =
 						),
 						Dvui.scope("todos", Dvui.label([Dvui.class("text-sm text-muted")], [Dvui.text_of(|m| "${left(m).to_str()} left")])),
 						# The key reads `live_css`; the task writes `css`.
-						Dvui.scope("/live_css /css", Dvui.task_of(|m| m.live_css, live_css!)),
+						Dvui.scope("/live_css /css", Dvui.effect(|m| m.live_css, live_css!)),
 					],
 				),
 			],

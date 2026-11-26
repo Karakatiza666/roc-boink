@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### X0, X1: `View.effect` and `Html.effect`, a keyed task node with one template (docs/BOINK_CONSOLIDATE.md 4.2, X0, X1)
+
+- `View.effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)`: a `Switch` of kind 2 over one task node (`Sub("task", " ", ...)`). The host keeps one template for every key and remounts it when the key changes (the old task is canceled, the new one starts); the act reads the key from the model at mount. `Html.effect` and `Dvui.effect` call it. `View.load` is built on it.
+- Removed with no alias: `View.task_of`, `Html.task_of`, `Dvui.task_of`. Callers moved: the 6 desktop sched apps (`checks`, `dashboard`, `lists`, `mirrors`, `notes`; `search` through `Html.load`), `examples/dvui/{checks,dashboard,mirrors,notes,tailwind/todos}.roc`, `tests/dvui/apps/lists.roc`, the core and html expects, the docs (README, `hostlib/engine/README.md`, `docs/dvui/` CONCEPTS, COOKBOOK, TROUBLESHOOTING).
+- Label scope (the C4b finding): a task node in a switch branch wrote all, because a branch compiles alone at the root. A switch of `n` 2 keeps the write set of the label scope around it in its slot (`keys_deps`), and the engine compiles its branch with that set in `Compiler.BRANCH_REPLY`, which a task node at the branch root takes (`hostlib/engine/compile.zig`, `engine.zig`). Kinds 0 and 1 (`switch`, `remount`, boink's `{#key}` and `<boink:task key>`) are unchanged.
+- Hole calls: DVUI search typing 5 to 3 per key (`tests/dvui/sched/search.expected`, `examples/dvui/search.test.expected`), lists query 6 to 2, checks blur 1 to 0; one tree op fewer per new key. Desktop sched goldens follow the DVUI ones (seeds 0 to 20; `SCHED_CALLS` ticker 202).
+- Visible changes: a task started by an effect is named `[task]` in traces (it was named by its key), and the hosts' `expect tasks`/`task_log` show `" "` for it. `TestHost.tasks()` still lists an effect as `" key"`.
+- Tests: `examples/effect.roc` and `tests/e2e/effect_test.roc` (part 1): the key changes 3 times, giving 3 starts with the key of each mount, 2 cancels and 1 compile (`stat_compiles`). On the old `task_of` it failed with `Compiles(3)`. A compiler unit test in `compile_html_test.zig` covers a task node in a branch of `n` 0, 1 and 2 under a scope, and of `n` 2 at the root.
+- Sizes: +113 B in every web app (`counter` 70,849 to 70,962 B; `widgets` +115 B; `jsbench_tpl` at speed +115 B), all engine code (the slot set and `BRANCH_REPLY`). That is over the X1 row's "others equal"; it was kept by the manager's decision (2026-11-27) for the drops in hole calls. Every app stays within its budget, and `perf/sizes.tsv` is updated with no budget changed (BM1r). The Roc side costs nothing in an app without `effect`. runtime.js is unchanged.
+- The slot field `keys_deps` has a second meaning in a switch slot (the scope's write set), stated where it is declared.
+
 ### E8e: FLIP on DVUI, `Dvui.animate_items` (docs/BOINK_CONSOLIDATE.md E8e; E8 complete)
 
 - Engine adapter (`engine/engine.zig`): the shared engine's optional hook `flip(anchor)` goes to the tree, so a refresh of a keyed each whose item template has `data-boink-animate` (`ANIM_FLIP`) calls it before its first insert, removal or move.

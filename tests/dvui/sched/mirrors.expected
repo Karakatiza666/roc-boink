@@ -8,40 +8,40 @@ ok 9: route GET http://a.test/a/dvui 200 "a30" 3000
 ok 10: route GET http://a.test/b/dvui 200 "b30" 3000
 ok 11: route GET http://a.test/notice 200 "hello" 10
 ok 12: sim
-  @0 t1 start [0]
+  @0 t1 start [task]
   @0 t1 write
   @0 t1 scope s2 open
-  @0 t2 start [0 > spawn]
-  @0 t3 start [0 > spawn]
+  @0 t2 start [task > spawn]
+  @0 t3 start [task > spawn]
   @0 t2 scope s4 open
-  @0 t4 start [0 > spawn > spawn]
-  @0 t5 start [0 > spawn > spawn]
-  @0 t6 start [0 > spawn > spawn]
+  @0 t4 start [task > spawn > spawn]
+  @0 t5 start [task > spawn > spawn]
+  @0 t6 start [task > spawn > spawn]
   @0 t3 scope s6 open
-  @0 t7 start [0 > spawn > spawn]
-  @0 t8 start [0 > spawn > spawn]
+  @0 t7 start [task > spawn > spawn]
+  @0 t8 start [task > spawn > spawn]
   @0 t4 scope s8 open
-  @0 t9 start [0 > spawn > spawn > spawn]
-  @0 t10 start [0 > spawn > spawn > spawn]
+  @0 t9 start [task > spawn > spawn > spawn]
+  @0 t10 start [task > spawn > spawn > spawn]
   @0 t5 scope s10 open
-  @0 t11 start [0 > spawn > spawn > spawn]
-  @0 t12 start [0 > spawn > spawn > spawn]
+  @0 t11 start [task > spawn > spawn > spawn]
+  @0 t12 start [task > spawn > spawn > spawn]
   @0 t6 scope s12 open
-  @0 t13 start [0 > spawn > spawn > spawn]
-  @0 t14 start [0 > spawn > spawn > spawn]
+  @0 t13 start [task > spawn > spawn > spawn]
+  @0 t14 start [task > spawn > spawn > spawn]
   @0 t7 request GET http://a.test/notice
   @0 t8 end
   @0 t9 scope s14 open
-  @0 t15 start [0 > spawn > spawn > spawn > spawn]
-  @0 t16 start [0 > spawn > spawn > spawn > spawn]
+  @0 t15 start [task > spawn > spawn > spawn > spawn]
+  @0 t16 start [task > spawn > spawn > spawn > spawn]
   @0 t10 sleep 2000
   @0 t11 scope s16 open
-  @0 t17 start [0 > spawn > spawn > spawn > spawn]
-  @0 t18 start [0 > spawn > spawn > spawn > spawn]
+  @0 t17 start [task > spawn > spawn > spawn > spawn]
+  @0 t18 start [task > spawn > spawn > spawn > spawn]
   @0 t12 sleep 2000
   @0 t13 scope s18 open
-  @0 t19 start [0 > spawn > spawn > spawn > spawn]
-  @0 t20 start [0 > spawn > spawn > spawn > spawn]
+  @0 t19 start [task > spawn > spawn > spawn > spawn]
+  @0 t20 start [task > spawn > spawn > spawn > spawn]
   @0 t14 sleep 2000
   @0 t3 first of 2: t8
   @0 t3 await t8: done
@@ -128,41 +128,41 @@ ok 19: advance 1900
   @2000 t1 end
 ok 20: expect text label "roc: b10\nzig: a20\ndvui: timed out"
 ok 21: expect running 0
-ok 23: click #reload (3 hole calls, 7 tree ops)
-  @2000 t21 start [1]
+ok 23: click #reload (3 hole calls, 6 tree ops)
+  @2000 t21 start [task]
   @2000 t21 write
   @2000 t21 scope s20 open
-  @2000 t22 start [1 > spawn]
-  @2000 t23 start [1 > spawn]
+  @2000 t22 start [task > spawn]
+  @2000 t23 start [task > spawn]
   @2000 t22 scope s22 open
-  @2000 t24 start [1 > spawn > spawn]
-  @2000 t25 start [1 > spawn > spawn]
-  @2000 t26 start [1 > spawn > spawn]
+  @2000 t24 start [task > spawn > spawn]
+  @2000 t25 start [task > spawn > spawn]
+  @2000 t26 start [task > spawn > spawn]
   @2000 t23 scope s24 open
-  @2000 t27 start [1 > spawn > spawn]
-  @2000 t28 start [1 > spawn > spawn]
+  @2000 t27 start [task > spawn > spawn]
+  @2000 t28 start [task > spawn > spawn]
   @2000 t24 scope s26 open
-  @2000 t29 start [1 > spawn > spawn > spawn]
-  @2000 t30 start [1 > spawn > spawn > spawn]
+  @2000 t29 start [task > spawn > spawn > spawn]
+  @2000 t30 start [task > spawn > spawn > spawn]
   @2000 t25 scope s28 open
-  @2000 t31 start [1 > spawn > spawn > spawn]
-  @2000 t32 start [1 > spawn > spawn > spawn]
+  @2000 t31 start [task > spawn > spawn > spawn]
+  @2000 t32 start [task > spawn > spawn > spawn]
   @2000 t26 scope s30 open
-  @2000 t33 start [1 > spawn > spawn > spawn]
-  @2000 t34 start [1 > spawn > spawn > spawn]
+  @2000 t33 start [task > spawn > spawn > spawn]
+  @2000 t34 start [task > spawn > spawn > spawn]
   @2000 t27 request GET http://a.test/notice
   @2000 t28 end
   @2000 t29 scope s32 open
-  @2000 t35 start [1 > spawn > spawn > spawn > spawn]
-  @2000 t36 start [1 > spawn > spawn > spawn > spawn]
+  @2000 t35 start [task > spawn > spawn > spawn > spawn]
+  @2000 t36 start [task > spawn > spawn > spawn > spawn]
   @2000 t30 sleep 2000
   @2000 t31 scope s34 open
-  @2000 t37 start [1 > spawn > spawn > spawn > spawn]
-  @2000 t38 start [1 > spawn > spawn > spawn > spawn]
+  @2000 t37 start [task > spawn > spawn > spawn > spawn]
+  @2000 t38 start [task > spawn > spawn > spawn > spawn]
   @2000 t32 sleep 2000
   @2000 t33 scope s36 open
-  @2000 t39 start [1 > spawn > spawn > spawn > spawn]
-  @2000 t40 start [1 > spawn > spawn > spawn > spawn]
+  @2000 t39 start [task > spawn > spawn > spawn > spawn]
+  @2000 t40 start [task > spawn > spawn > spawn > spawn]
   @2000 t34 sleep 2000
   @2000 t23 first of 2: t28
   @2000 t23 await t28: done
@@ -200,7 +200,7 @@ ok 24: advance 50
   @2020 t22 await t25: done
   @2050 t36 request GET http://a.test/b/roc
   @2050 t40 request GET http://a.test/b/dvui
-ok 25: click #reload (3 hole calls, 5 tree ops)
+ok 25: click #reload (3 hole calls, 4 tree ops)
   @2050 t35 cancel (parent canceled)
   @2050 t36 cancel (parent canceled)
   @2050 t29 cancel (parent canceled)
@@ -213,7 +213,7 @@ ok 25: click #reload (3 hole calls, 5 tree ops)
   @2050 t26 cancel (parent canceled)
   @2050 t22 cancel (parent canceled)
   @2050 t21 cancel (node gone)
-  @2050 t41 start [2]
+  @2050 t41 start [task]
   @2050 t35 response canceled
   @2050 t35 end (canceled)
   @2050 t36 response canceled
@@ -253,37 +253,37 @@ ok 25: click #reload (3 hole calls, 5 tree ops)
   @2050 t21 end (canceled)
   @2050 t41 write
   @2050 t41 scope s38 open
-  @2050 t42 start [2 > spawn]
-  @2050 t43 start [2 > spawn]
+  @2050 t42 start [task > spawn]
+  @2050 t43 start [task > spawn]
   @2050 t42 scope s40 open
-  @2050 t44 start [2 > spawn > spawn]
-  @2050 t45 start [2 > spawn > spawn]
-  @2050 t46 start [2 > spawn > spawn]
+  @2050 t44 start [task > spawn > spawn]
+  @2050 t45 start [task > spawn > spawn]
+  @2050 t46 start [task > spawn > spawn]
   @2050 t43 scope s42 open
-  @2050 t47 start [2 > spawn > spawn]
-  @2050 t48 start [2 > spawn > spawn]
+  @2050 t47 start [task > spawn > spawn]
+  @2050 t48 start [task > spawn > spawn]
   @2050 t44 scope s44 open
-  @2050 t49 start [2 > spawn > spawn > spawn]
-  @2050 t50 start [2 > spawn > spawn > spawn]
+  @2050 t49 start [task > spawn > spawn > spawn]
+  @2050 t50 start [task > spawn > spawn > spawn]
   @2050 t45 scope s46 open
-  @2050 t51 start [2 > spawn > spawn > spawn]
-  @2050 t52 start [2 > spawn > spawn > spawn]
+  @2050 t51 start [task > spawn > spawn > spawn]
+  @2050 t52 start [task > spawn > spawn > spawn]
   @2050 t46 scope s48 open
-  @2050 t53 start [2 > spawn > spawn > spawn]
-  @2050 t54 start [2 > spawn > spawn > spawn]
+  @2050 t53 start [task > spawn > spawn > spawn]
+  @2050 t54 start [task > spawn > spawn > spawn]
   @2050 t47 request GET http://a.test/notice
   @2050 t48 end
   @2050 t49 scope s50 open
-  @2050 t55 start [2 > spawn > spawn > spawn > spawn]
-  @2050 t56 start [2 > spawn > spawn > spawn > spawn]
+  @2050 t55 start [task > spawn > spawn > spawn > spawn]
+  @2050 t56 start [task > spawn > spawn > spawn > spawn]
   @2050 t50 sleep 2000
   @2050 t51 scope s52 open
-  @2050 t57 start [2 > spawn > spawn > spawn > spawn]
-  @2050 t58 start [2 > spawn > spawn > spawn > spawn]
+  @2050 t57 start [task > spawn > spawn > spawn > spawn]
+  @2050 t58 start [task > spawn > spawn > spawn > spawn]
   @2050 t52 sleep 2000
   @2050 t53 scope s54 open
-  @2050 t59 start [2 > spawn > spawn > spawn > spawn]
-  @2050 t60 start [2 > spawn > spawn > spawn > spawn]
+  @2050 t59 start [task > spawn > spawn > spawn > spawn]
+  @2050 t60 start [task > spawn > spawn > spawn > spawn]
   @2050 t54 sleep 2000
   @2050 t43 first of 2: t48
   @2050 t43 await t48: done

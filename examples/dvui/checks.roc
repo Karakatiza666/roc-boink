@@ -110,7 +110,7 @@ field_view =
 						Invalid(why) => why
 					},
 			),
-			Dvui.show(|f| f.check == Checking, Dvui.task_of(|f| f.value, check!)),
+			Dvui.show(|f| f.check == Checking, Dvui.effect(|f| f.value, check!)),
 		],
 	)
 

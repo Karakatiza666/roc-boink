@@ -44,20 +44,20 @@ click "row.item button.remove" @2
 expect texts "row.item label" "a" "b" "d" "e"
 expect attr window title "4 of 4"
 expect task_log "-row "
-# task_of: a new key frees the old task node and mounts a new one.
+# effect: a new key frees the old task node and mounts a new one (one template, "name key" " ").
 type #query "ro"
-# The query's scope (`/query`): its value hole and the task_of key (7 before the labels).
+# The query's scope (`/query`): its value hole and the effect key (7 before the labels).
 expect calls 2
-expect task_log "- " "+ ro"
+expect task_log "- " "+ "
 type #query "roc"
-expect task_log "- ro" "+ roc"
+expect task_log "- " "+ "
 type #query "roc"
 expect task_log
 # show: the sync task node mounts and goes with its part.
 click #sync
 # `.writes("/sync")`, a path from the root: only the show flag.
 expect calls 1
-expect tasks "row " "row " "row " "row " " roc" "sync "
+expect tasks "row " "row " "row " "row " " " "sync "
 expect task_log "+sync "
 click #sync
 expect task_log "-sync "
@@ -67,7 +67,7 @@ fire task task "" @0
 expect started 1
 expect task_log
 expect count task 5
-expect tasks "row " "row " "row " "row " " roc"
+expect tasks "row " "row " "row " "row " " "
 fire task task "" @4
 expect started 2
 # The timer subscription.

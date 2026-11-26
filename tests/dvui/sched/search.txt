@@ -8,9 +8,9 @@ route GET http://a.test/?q=ro 200 "roc\nrocket" 40
 route GET http://a.test/?q=roc 200 "roc-lang" 120
 route GET http://a.test/?q=x 503 "" 10
 expect tasks " "
-# Typing: each key restarts the load; only the last one reaches its request.
+# Typing: each key restarts the load (one task node "name key" " " for every key, `View.effect`); only the last one reaches its request.
 type #query "r"
-expect tasks " r"
+expect tasks " "
 advance 100
 type #query "ro"
 advance 100

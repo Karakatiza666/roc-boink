@@ -889,7 +889,7 @@ Dvui :: [].{
 	# ---- events ----
 	#
 	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
-	# `task_of`, `load`) for work that follows the model; `on_*_run` and
+	# `effect`, `load`) for work that follows the model; `on_*_run` and
 	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the general
 	# escape hatch. Write hints are methods: `.writes(labels)`, `.keeps_items()`.
 
@@ -1393,9 +1393,10 @@ Dvui :: [].{
 			},
 		)
 
-	## A task restarted when `key(model)` changes (`View.task_of`).
-	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task_of = |key, task!| View.task_of(key, task!)
+	## A keyed task node (`View.effect`): a task restarted when `key(model)` changes;
+	## one template serves every key, and the task writes in the label scope around it.
+	effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	effect = |key, task!| View.effect(key, task!)
 
 	## Keep a `Remote` loaded from `key(model)` (`View.load`).
 	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)

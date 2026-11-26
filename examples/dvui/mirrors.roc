@@ -96,7 +96,7 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					# Keyed by the round: "Reload" cancels the running load and starts one.
-					Dvui.task_of(|m| m.round.to_str(), |_, io| load!(io)),
+					Dvui.effect(|m| m.round.to_str(), |_, io| load!(io)),
 					Dvui.button([Dvui.id("reload"), Dvui.on_click(|m| { ..m, round: m.round + 1 })], [Dvui.text("Reload")]),
 					Dvui.label([Dvui.wrap(Words)], [Dvui.text_of(|m| m.sizes)]),
 					Dvui.text_of(|m| m.notice),

@@ -95,7 +95,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	lawful = |h| print(h.live) == View.render(h.view, h.model)
 
 	## The task nodes mounted now, in document order, as "name key" (a
-	## `task` has the key "", a `task_of` the name ""): which tasks this
+	## `task` has the key "", an `effect` the name ""): which tasks this
 	## model runs, and with which keys. The test host runs no task.
 	tasks : TestHost(s) -> List(Str)
 	tasks = |h| task_list(h.live)
@@ -784,6 +784,9 @@ task_list = |live|
 	match live {
 		LSub(_, "task", label, _) => [label]
 		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		# A keyed task node (`View.effect`): one template for all keys, so its node's name
+		# is " "; it shows the key it runs with, as "name key".
+		LSwitch(_, _, _, key, LSub(_, "task", " ", _)) => [" ${key}"]
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
@@ -980,7 +983,7 @@ refresh_all = |h, model, es| {
 # Task nodes: which tasks a model runs, and their keys after a write.
 expect {
 	view : View({ q : Str, on : Bool })
-	view = View.el("div", [], [View.task_of(|m| m.q, |_, _| Ok({})), View.show(|m| m.on, View.task("sock", |_| Ok({})))])
+	view = View.el("div", [], [View.effect(|m| m.q, |_, _| Ok({})), View.show(|m| m.on, View.task("sock", |_| Ok({})))])
 	h = TestHost.start(view, { q: "a", on: Bool.True })
 	h2 = h.write(|m| { ..m, q: "b", on: Bool.False })
 	h.tasks() == [" a", "sock "] and h2.tasks() == [" b"] and h2.lawful()

@@ -8,7 +8,7 @@ ok 9: route POST http://a.test/signup 201 "" 30
 ok 10: sim
 ok 12: type "div.field input" "al" @0 (1 ops)
 ok 13: fire "div.field input" focus "false" @0 (6 ops)
-  @0 t1 start [al]
+  @0 t1 start [task]
   @0 t1 request GET http://a.test/validate/username?v=al
 ok 14: expect texts div.field "checking..." "" ""
 ok 15: advance 50
@@ -20,8 +20,8 @@ ok 16: type "div.field input" "ali" @0 (4 ops)
 ok 17: expect texts div.field "" "" ""
 ok 18: expect running 0
 ok 19: advance 100
-ok 20: fire "div.field input" focus "false" @0 (5 ops)
-  @150 t2 start [ali]
+ok 20: fire "div.field input" focus "false" @0 (4 ops)
+  @150 t2 start [task]
   @150 t2 request GET http://a.test/validate/username?v=ali
 ok 21: advance 100
   @250 t2 response 200
@@ -39,10 +39,10 @@ ok 26: expect texts div.field "ok" "required" "required"
 ok 27: expect text main "okrequiredrequiredSubmitIdle"
 ok 29: type "div.field input" "a@b.c" @1 (2 ops)
 ok 30: type "div.field input" "x" @2 (2 ops)
-ok 31: click button (11 ops)
+ok 31: click button (9 ops)
   @250 t4 start [on click]
-  @250 t5 start [a@b.c]
-  @250 t6 start [x]
+  @250 t5 start [task]
+  @250 t6 start [task]
   @250 t4 when: park
   @250 t5 request GET http://a.test/validate/email?v=a@b.c
   @250 t6 request GET http://a.test/validate/invite?v=x

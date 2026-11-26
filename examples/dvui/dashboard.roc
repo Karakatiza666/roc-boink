@@ -83,7 +83,7 @@ view =
 				[Dvui.pad(16), Dvui.gap(8)],
 				[
 					# Keyed by the round: a new round cancels the running load and starts one.
-					Dvui.task_of(|m| m.round.to_str(), |_, io| load_all!(io)),
+					Dvui.effect(|m| m.round.to_str(), |_, io| load_all!(io)),
 					Dvui.button([Dvui.id("reload"), Dvui.on_click(|m| { ..m, round: m.round + 1 })], [Dvui.text("Reload")]),
 					Dvui.lines(|m| m.panels.map(line)),
 					Dvui.text_of(|m| m.total),

@@ -11,7 +11,7 @@ init! : Str, Ctx(Model) => Model     # the arguments, joined by newlines (`pf.Ar
 view : View(Model)                    # built once
 ```
 
-- **The view is a value.** It is built once, before the first frame. Holes (`text_of`, `value_of`, `checked_of`, `bg_of`, `show`, `switch`, the keys of `each`, the key of `task_of`) are functions of the model. The host calls them again only where a write can reach.
+- **The view is a value.** It is built once, before the first frame. Holes (`text_of`, `value_of`, `checked_of`, `bg_of`, `show`, `switch`, the keys of `each`, the key of `effect`) are functions of the model. The host calls them again only where a write can reach.
 - **A handler is a continuation**, `Model -> Model` (or `Item -> Item` inside an `each`, or `Part -> Part` inside a `focus`). It returns the next model. There is no message type and no `update`.
 - **A task is a direct-style function**, `Io(s) => Try({}, [Canceled, ..e])`, that runs on its own fiber on the UI thread. It waits in place and changes the model with `io.write!`.
 
@@ -32,7 +32,7 @@ Every task has an owner. When the owner goes, the task is canceled. Nothing outl
 | Started by | Owner | Ends when |
 |---|---|---|
 | `Dvui.task(name, t!)` in the view | its node | the node unmounts: its `show` hides, its `switch` branch changes, its `each` item is removed, its window closes |
-| `Dvui.task_of(key, t!)`, `Dvui.load(key, lens, t!)` | its node and the current key | as above, or `key(model)` changes (then a new task starts with the new key) |
+| `Dvui.effect(key, t!)`, `Dvui.load(key, lens, t!)` | its node and the current key (one template for every key; the task writes in the `scope` around the node) | as above, or `key(model)` changes (then a new task starts with the new key) |
 | `on_click_run`, `on_submit_run`, `ctx.run!` | the handler's block (its `each` item, `show` part, or the root) | that block goes |
 | `on_click_latest`, `on_input_latest`, `ctx.latest!(key, t!)` | the same, under `key` | as above, or another start with the same key, or `ctx.cancel!(key)` |
 | `io.run!(t!)`, `io.latest!(key, t!)` in a task | the owner of the starting task's tree: a **sibling**, not a child | as that owner; `latest!`/`cancel!` with the key |
@@ -48,7 +48,7 @@ Every task has an owner. When the owner goes, the task is canceled. Nothing outl
 
 - **Every wait is a cancellation point.** Once a task is canceled, its current wait and every later wait give `Err(Canceled)` at once, and `?` unwinds the task.
 - **A canceled task cannot change anything.** Its `write!`, `print!`, `eprint!`, `run!`, `latest!`, `spawn!` and `connect!` are dropped. `read!` and `defer!` still work. So a stale response can never land, and you need no request ids or "is this still current" checks.
-- **A write can cancel its own task.** If a task's write hides its `show`, changes its `task_of` key or removes its item, the task is canceled at that write. So `io.write!(|it| { ..it, status: Done })` as the last line is always safe.
+- **A write can cancel its own task.** If a task's write hides its `show`, changes its `effect` key or removes its item, the task is canceled at that write. So `io.write!(|it| { ..it, status: Done })` as the last line is always safe.
 - **Swallowing `Canceled` by accident is harmless.** The next wait gives it again, and writes are dropped anyway. Still, the usual arm is `Err(Canceled) => return Err(Canceled)`.
 - A canceled request is aborted on its worker. A canceled `read_line!` or `receive!` loses nothing: the line or message stays queued for the next reader.
 
@@ -75,7 +75,7 @@ The platform's guarantees (DESIGN.md 5.2), in plain words. The ones you will use
 | R4 | **Handler first.** A handler's own write applies before any task it starts runs. The task's first `read!` sees it (`on_click_run`'s `pending`) |
 | R5 | **Order.** Completions resume tasks in the order they complete. In the simulation host, same-time completions are ordered by a seed (`--boink-seeds` tries many) |
 | R6 | **Cancel** reaches the task and its descendants (spawned children, their children, its scopes' connections). Their waits give `Canceled`. Their writes, prints and starts are dropped. `read!` and `defer!` still work. Siblings started with `io.run!`/`io.latest!` are not descendants |
-| R7 | **A write that makes its own task stale cancels it at that write**: its `task_of` key changes, its `show` hides, or its item is removed |
+| R7 | **A write that makes its own task stale cancels it at that write**: its `effect` key changes, its `show` hides, or its item is removed |
 | R8 | **Defers** apply when their scope ends, however it ends, last first. A defer is dropped only when its part is gone |
 | R9 | **Stale reads.** A task whose block was freed reads the part as it was at that moment. It never crashes |
 | R10 | **`when!`** yields first (a cancellation point), then reads. While `f` gives `Err`, it sleeps until the next model write. A loop whose own write keeps its condition true runs once per frame and does not freeze the UI |
@@ -181,7 +181,7 @@ A component is a type module, `Counter.roc`: `Counter :: [].{ Model, init, actio
 | `ctx.latest!(key, t!)` | the same under `key`: the running task with that key is canceled first |
 | `ctx.cancel!(key)` | cancel the task with that key |
 
-`Ctx` also has callback effects (`ctx.get!`, `post!`, `after!`, `debounce!` and more). They exist for the web platform. On the desktop they run as tasks, but new code should use tasks: the web block platform runs `Io` tasks too, and `Html` has the same task handlers and task nodes (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`, `task`, `task_of`, `load`). `pf.Task` and `pf.WebSocket` run on the web too; the file, process and stdin kinds are desktop-only.
+`Ctx` also has callback effects (`ctx.get!`, `post!`, `after!`, `debounce!` and more). They exist for the web platform. On the desktop they run as tasks, but new code should use tasks: the web block platform runs `Io` tasks too, and `Html` has the same task handlers and task nodes (`on_click_run`, `on_click_latest`, `on_input_latest`, `on_submit_run`, `task`, `effect`, `load`). `pf.Task` and `pf.WebSocket` run on the web too; the file, process and stdin kinds are desktop-only.
 
 ## `pf.Task`
 

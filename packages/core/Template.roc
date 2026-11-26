@@ -387,11 +387,11 @@ expect {
 	codes(view) == [(1, 0, "p", ""), (20, 0, "click", ""), (24, 0, "keydown", ""), (10, 0, "id", "x")]
 }
 
-# A task node is a subscription of kind "task"; a `task_of` is a switch over one.
+# A task node is a subscription of kind "task"; an `effect` is a switch of kind 2 over one.
 expect {
 	view : View({ q : Str })
-	view = View.el("p", [], [View.task("sock", |_| Ok({})), View.task_of(|m| m.q, |_, _| Ok({})), View.text("x")])
-	codes(view) == [(1, 3, "p", ""), (8, 0, "task", "sock "), (6, 0, "", ""), (2, 0, "x", "")]
+	view = View.el("p", [], [View.task("sock", |_| Ok({})), View.effect(|m| m.q, |_, _| Ok({})), View.text("x")])
+	codes(view) == [(1, 3, "p", ""), (8, 0, "task", "sock "), (6, 2, "", ""), (2, 0, "x", "")]
 }
 
 # A label scope (W2) is a `Keyed` whose key is byte 1 then the labels: op 7, `n` 0. A

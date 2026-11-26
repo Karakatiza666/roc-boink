@@ -11,15 +11,15 @@ ok 7: route GET http://a.test/?q=ro 200 "roc\nrocket" 40
 ok 8: route GET http://a.test/?q=roc 200 "roc-lang" 120
 ok 9: route GET http://a.test/?q=x 503 "" 10
 ok 10: expect tasks " "
-ok 12: type #query "r" (7 ops)
-  @0 t2 start [r]
+ok 12: type #query "r" (6 ops)
+  @0 t2 start [task]
   @0 t2 write
   @0 t2 sleep 250
-ok 13: expect tasks " r"
+ok 13: expect tasks " "
 ok 14: advance 100
-ok 15: type #query "ro" (6 ops)
+ok 15: type #query "ro" (5 ops)
   @100 t2 cancel (node gone)
-  @100 t3 start [ro]
+  @100 t3 start [task]
   @100 t2 sleep: canceled
   @100 t2 write dropped (canceled)
   @100 t2 end (canceled)
@@ -29,9 +29,9 @@ ok 16: advance 100
 ok 17: expect text label "searching..."
 ok 19: advance 160
   @350 t3 request GET http://a.test/?q=ro
-ok 20: type #query "roc" (6 ops)
+ok 20: type #query "roc" (5 ops)
   @360 t3 cancel (node gone)
-  @360 t4 start [roc]
+  @360 t4 start [task]
   @360 t3 response canceled
   @360 t3 write dropped (canceled)
   @360 t3 end (canceled)
@@ -47,8 +47,8 @@ ok 24: advance 120
   @730 t4 write
   @730 t4 end
 ok 25: expect text label "roc-lang"
-ok 27: type #query "x" (7 ops)
-  @730 t5 start [x]
+ok 27: type #query "x" (6 ops)
+  @730 t5 start [task]
   @730 t5 write
   @730 t5 sleep 250
 ok 28: advance 260

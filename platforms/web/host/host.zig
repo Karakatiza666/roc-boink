@@ -709,7 +709,7 @@ inline fn waitEnd(w: *Wait) [2]u32 {
 // its owner (5.1): the block whose handler or task node started it (`CUR_OWNER`),
 // or, for a task a task starts (`io.run!`), the owner of that task. A task is
 // canceled when its owner is freed (a hidden `show`, a removed item, a new
-// `task_of` key) or when JS cancels it by key (`task_cancel`; the key tables are
+// `effect` key) or when JS cancels it by key (`task_cancel`; the key tables are
 // in JS, runtime.js; `task_ctl`). A canceled task's waits give status 2 at once, its writes
 // and starts are dropped (R6); a write that frees its own owner cancels it at
 // that write (R7). A read or a write is one host call (`roc_access` gives the

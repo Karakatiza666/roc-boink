@@ -97,7 +97,7 @@ No glitches (inferred from the design): one top-down pass after each write calls
 | No free-standing cells | by design | One model. A value lives in the model or in a hole's cell |
 | Dirty state belongs to mounted blocks | by design | A value that no mounted hole reads is not computed |
 | `computed` has no user constructor | engine built, API not built | K1 (`5eec6e2`) built the derive: op 16, its table and readers, the place joined into the write (`runDerives`, `joinWrite` in `engine.zig`; [examples/derived.roc](../../examples/derived.roc)). `View.computed` and `Html.computed` are step K2 ([docs/BOINK_CONSOLIDATE.md:224](../../docs/BOINK_CONSOLIDATE.md)) |
-| No general `effect` | not built yet | Early form: `task_of(key, task!)`, a keyed task node that cancels and restarts when the key changes (an effect with cleanup). A general form: a keyed root-level node |
+| No `effect` with writers | not built yet | `View.effect(key, task!)` (X1): a keyed task node that cancels and restarts when the key changes (an effect with cleanup), op 6 with `n` 2: one template for all keys, its task writes the label scope around the switch (`BRANCH_REPLY`). Writers per place are X2b ([docs/BOINK_TASK_WRITES.md](../../docs/BOINK_TASK_WRITES.md)) |
 
 ## The `H` interface
 

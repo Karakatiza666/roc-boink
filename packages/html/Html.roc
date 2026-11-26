@@ -174,7 +174,7 @@ Html :: [].{
 	#
 	# The same four as `Dvui`, with the same types, so a handler ports unchanged.
 	# The order to reach for: a pure handler (`on_click`); a task node (`task`,
-	# `task_of`, `load`) for work that follows the model; `on_*_run` and
+	# `effect`, `load`) for work that follows the model; `on_*_run` and
 	# `on_*_latest` for work the user starts; `on_*_with` + `Ctx` as the escape
 	# hatch. Tasks need JSPI in the browser (`WebAssembly.Suspending`).
 
@@ -246,10 +246,11 @@ Html :: [].{
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
 	task = |name, task!| View.task(name, task!)
 
-	## A task restarted when `key(model)` changes (`View.task_of`): the running one
-	## is canceled first.
-	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task_of = |key, task!| View.task_of(key, task!)
+	## A keyed task node (`View.effect`): a task restarted when `key(model)` changes;
+	## the running one is canceled first. One template serves every key. The task
+	## writes in the label scope around it (`Html.scope("hits", Html.effect(...))`).
+	effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	effect = |key, task!| View.effect(key, task!)
 
 	## Keep a `Remote` loaded from `key(model)` (`View.load`): `Loading` when the
 	## key changes, then `Ready` or `Failed`; a stale load never writes.
@@ -642,7 +643,7 @@ expect {
 	Html.render(view, "") == "<form><button>go</button></form>"
 }
 
-# Task nodes are core task nodes: a task, a task with a key, a load.
+# Task nodes are core task nodes: a task, a keyed task (`effect`), a load.
 expect {
 	view : View({ q : Str, r : Remote(Str, [Canceled]) })
 	view = Html.el(
@@ -650,7 +651,7 @@ expect {
 		[],
 		[
 			Html.task("clock", |_| Ok({})),
-			Html.task_of(|m| m.q, |_, _| Ok({})),
+			Html.effect(|m| m.q, |_, _| Ok({})),
 			Html.load(|m| "l${m.q}", Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) }), |_, _| Ok("x")),
 		],
 	)

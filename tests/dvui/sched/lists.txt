@@ -1,5 +1,5 @@
 # Task nodes of tests/dvui/apps/lists.roc in the simulation host (phase 10): each
-# mounted task node's starter runs once (a row per item, the task_of of the query,
+# mounted task node's starter runs once (a row per item, the effect of the query,
 # the shown sync node); the tasks end at once (`|_| Ok({})`).
 sim
 expect running 0
@@ -7,7 +7,7 @@ expect running 0
 toggle "row.item checkbox" @1
 click #done
 click #all
-# task_of: each new key starts a new task.
+# effect: each new key starts a new task.
 type #query "ro"
 type #query "roc"
 type #query "roc"

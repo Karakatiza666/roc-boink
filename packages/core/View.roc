@@ -35,7 +35,9 @@ View(s) := [
 	## Kind, key hole and the branch for each key. Kind 0: the host keeps one
 	## template for each key. Kind 1 (`View.remount`, `{#key e}` of a template):
 	## the branch does not read the key, so the host keeps one template and
-	## remounts it when the key changes. One variant for both, as `EachBy`.
+	## remounts it when the key changes. Kind 2 (`View.effect`): kind 1 whose branch
+	## is one task node; the task writes in the label scope around the switch (a
+	## branch of kind 0 or 1 compiles alone, at the root). One variant for all, as `EachBy`.
 	Switch(U8, Out.Text(s), (Str -> View(s))),
 
 	## A scope. A key that starts with byte 1 is a label scope (`Lift.scope`,
@@ -53,7 +55,7 @@ View(s) := [
 	## It runs while its block is mounted. The kinds are a contract between a
 	## frontend and a platform, not a core rule; the `Html` frontend and the
 	## block platform use "every", "window", "key", "port", "url", "media". Kind
-	## "task" is a task node (`task`, `task_of`): argument "name key", and a
+	## "task" is a task node (`task`, `effect`): argument "name key", and a
 	## `Ctx` handler that starts the task. A platform that runs tasks calls
 	## the handler when the node mounts and cancels the task when the node's
 	## block is freed (the desktop and the block platform both do).
@@ -89,20 +91,41 @@ View(s) := [
 	task : Str, (Io(s) => Try({}, [Canceled, ..e])) -> View(s)
 	task = |name, task!| task_node(name, "", task!)
 
-	## A task with a key from the model. When `key(model)` changes, the
-	## running task is canceled and a new one starts with the new key: a
-	## cancellation by data (search as you type, a reload round, a per-row check).
-	## It is a `switch` on the key over a task node, so a new key replaces the
-	## node: the old task's block is freed (canceling it), then the new one mounts.
-	task_of : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
-	task_of = |key, task!| Switch(0, View.str_fn(key), |k| task_node("", k, |io| task!(k, io)))
+	## A keyed task node (docs/BOINK_CONSOLIDATE.md 4.2): a task with a key from the
+	## model. When `key(model)` changes, the running task is canceled (it sees
+	## `Err(Canceled)`) and a new one starts with the new key: a cancellation by data
+	## (search as you type, a reload round, a per-row check). A new key remounts the
+	## node: the old task's block is freed (canceling it), then the new one mounts and
+	## its task reads the key from the model. The host keeps one template for all keys
+	## (a `switch` of kind 2). The task writes in the label scope around the node, so a
+	## `scope` around it names what it writes.
+	effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)
+	effect = |key, task!| Switch(
+		2,
+		View.str_fn(key),
+		|_| Sub(
+			"task",
+			" ",
+			On(
+				"task",
+				0,
+				With(
+					|s, _, _, _, ctx| {
+						k = key(s)
+						ctx.run!(|io| task!(k, io))
+						s
+					},
+				),
+			),
+		),
+	)
 
 	## Keep the part behind `lens` loaded from `key(model)`: `Loading` when the
 	## key changes, then `Ready` or `Failed`. A stale load is canceled, so it
 	## never writes.
 	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
 	load = |key, lens, load!|
-		View.task_of(
+		View.effect(
 			key,
 			|k, io| {
 				io.write!(|m| lens.modify(m, |_| Loading))

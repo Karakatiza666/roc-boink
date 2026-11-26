@@ -9,14 +9,14 @@ ok 7: sim
 ok 8: route GET http://a.test/?q=ro 200 "roc\nrocket" 40
 ok 9: route GET http://a.test/?q=roc 200 "roc-lang" 120
 ok 10: route GET http://a.test/?q=x 503 "" 10
-ok 13: type #query "ro" (5 hole calls, 7 tree ops)
-  @0 t2 start [ro]
+ok 13: type #query "ro" (3 hole calls, 6 tree ops)
+  @0 t2 start [task]
   @0 t2 write
   @0 t2 sleep 250
 ok 14: advance 100
-ok 15: type #query "roc" (5 hole calls, 6 tree ops)
+ok 15: type #query "roc" (3 hole calls, 5 tree ops)
   @100 t2 cancel (node gone)
-  @100 t3 start [roc]
+  @100 t3 start [task]
   @100 t2 sleep: canceled
   @100 t2 write dropped (canceled)
   @100 t2 end (canceled)
@@ -34,8 +34,8 @@ ok 19: expect text label @0 "roc-lang"
 ok 20: expect requests "GET http://a.test/?q=roc"
 ok 21: expect model "query: \"roc\""
 ok 22: expect model "hits: Ready([\"roc-lang\"])"
-ok 24: type #query "x" (5 hole calls, 7 tree ops)
-  @470 t4 start [x]
+ok 24: type #query "x" (3 hole calls, 6 tree ops)
+  @470 t4 start [task]
   @470 t4 write
   @470 t4 sleep 250
 ok 25: advance 260

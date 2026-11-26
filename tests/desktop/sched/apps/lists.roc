@@ -52,7 +52,7 @@ view =
 			Html.switch(|m| m.filter, |f| el("label", [attr("id", "mode")], [text("showing ${f}")])),
 			el("label", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())]),
 			Html.every(1000, |_, m| { ..m, ticks: m.ticks + 1 }),
-			Html.task_of(|m| m.query, |_, _| Ok({})),
+			Html.effect(|m| m.query, |_, _| Ok({})),
 			Html.show(|m| m.sync, Html.task("sync", |_| Ok({}))),
 		],
 	)

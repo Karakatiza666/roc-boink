@@ -117,7 +117,7 @@ field_view =
 						Invalid(why) => why
 					},
 			),
-			Html.show(|f| f.check == Checking, Html.task_of(|f| f.value, check!)),
+			Html.show(|f| f.check == Checking, Html.effect(|f| f.value, check!)),
 		],
 	)
 

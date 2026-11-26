@@ -166,7 +166,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
 | the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
-| `<boink:task name="n" on={\|_\| ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
+| `<boink:task name="n" on={\|_\| ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template) | 3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 ### 4.4 Names in expressions

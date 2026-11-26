@@ -24,7 +24,7 @@ import pf.Timer
 # - Open asks the system's file chooser; the file is read and watched by a task node.
 # - Typing autosaves 1 s after the last key (`on_input_latest`: the next key cancels the
 #   waiting save), with an atomic write.
-# - A watch on the open file (`task_of` keyed by the path: a new path ends the old
+# - A watch on the open file (`effect` keyed by the path: a new path ends the old
 #   watch) reloads it when another program changes it, unless there are unsaved edits.
 # - `Timer.every!` counts the seconds since the start without drift.
 # - Count runs `wc -w` on the text; Copy puts it on the clipboard, Paste appends the
@@ -223,7 +223,7 @@ view =
 							}
 						},
 					),
-					Html.task_of(|m| m.path, |p, io| reported(|c| follow!(p, c))(io)),
+					Html.effect(|m| m.path, |p, io| reported(|c| follow!(p, c))(io)),
 				],
 			),
 		],
