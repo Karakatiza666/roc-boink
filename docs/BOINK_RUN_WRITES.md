@@ -1,6 +1,6 @@
 # Boink: write sets from what a template handler did
 
-Status: design, 2026-11-26. No source is changed. It answers row 1 of section 9 of `docs/BOINK_VS_ROC_SIGNALS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
+Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. No source is changed. It answers row 1 of section 9 of `docs/BOINK_VS_ROC_SIGNALS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
 
 Evidence labels: [source] read at path:line; [measured] run here; [inferred] reasoning, not checked.
 
@@ -9,7 +9,7 @@ Evidence labels: [source] read at path:line; [measured] run here; [inferred] rea
 | # | Decision |
 |---|---|
 | 1 | boink gives each `if` arm of a template handler a write set, fixed at compile time. The generated code reports the arms that ran, through the edit report channel (`Ctx.say!` kind 10). The engine uses the union of the arms that ran, and the statements outside any arm, in place of the handler's static set |
-| 2 | Never wrong: the static set stays the upper bound. A handler act narrows only when its opening report (`run`) arrived. A missing, unknown or malformed report gives the static set of that act |
+| 2 | Never wrong: the static set stays the upper bound. A handler act narrows only when its opening report (the base report, `arm 1`) arrived. A missing, unknown or malformed report gives the static set of that act |
 | 3 | A write of an equal value counts as a write. No value compare in this phase (section 5) |
 | 4 | One mechanism with H1 and the task writes doc: an arm is a set id made at load. A run with one arm uses that id with no join |
 | 5 | L3 gets nothing new. Its handlers are opaque Roc; a user report would be a promise (section 6) |
@@ -61,38 +61,44 @@ Arms with no write report nothing: absence of an arm report is "this arm did not
 For the 4.1 keydown (`if event == "Enter" and !draft.is_empty() { todos = todos.append(...); next = next + 1; draft = "" }`):
 
 ```roc
-# act of `keydown`, sketch of the generated arm
-|boink_ctx, m, event| {
-	Ctx.edit!(boink_ctx, "run", "")
-	if event == "Enter" and !m.draft.is_empty() {
-		Ctx.edit!(boink_ctx, "arm", "0")
-		Ctx.edit!(boink_ctx, "append", "1")   # only when todos is a stored list (W5)
-		{ ..m, todos: m.todos.append(...), next: m.next + 1, draft: "" }
-	} else {
-		m
+# one act table per module; every act gets the Ctx (12.3); sketch of the keydown act
+boink_acts! = |boink_i, m, env, d, ev, boink_ctx|
+	match boink_i {
+		1 => {
+			Ctx.edit!(boink_ctx, "arm", "1")       # the base report: this act ran (bit 0)
+			if ev == "Enter" and !m.draft.is_empty() {
+				Ctx.edit!(boink_ctx, "arm", "2")   # arm 0 ran (bit 1)
+				Ctx.edit!(boink_ctx, "append", "1")   # only when todos is a stored list (W5)
+				{ ..m, todos: m.todos.append(...), next: m.next + 1, draft: "" }
+			} else {
+				m
+			}
+		}
+		...
 	}
-}
 ```
 
 | Op part | Content |
 |---|---|
-| `b` of the handler op (or the labels after the event when it has edits) | The base set tokens as today, then one `#` token for each arm in arm order: `#5` is an arm whose set is mask 5 over the label table. No `#` token: not a reporting act |
-| Generated act | `Ctx.edit!(boink_ctx, "run", "")` first, then `Ctx.edit!(boink_ctx, "arm", "<k>")` as the first line of each arm with a set. The act gets a `Ctx` (the `acts_with` table) |
+| `b` of the handler op (or the labels after the event when it has edits) | Token 0 is the static set, as today (a host or a tool that does not know `#` reads it and stays correct, 12.4). Then `#b<mask>`, the base set, then one `#<mask>` for each arm with a set, in arm order: `"7 #b0 #7"` is static 7, base empty, arm 0 mask 7. An empty base is `#b0` (an empty token means all). No `#b` token right after token 0: not a reporting act |
+| Generated act | `Ctx.edit!(boink_ctx, "arm", "1")` first (the base report), then `Ctx.edit!(boink_ctx, "arm", "<2^(k+1)>")` as the first line of arm k (`"2"`, `"4"`, ...). The reports of one act OR together. At most 58 arms with a set in one act, else no reports (the static set) |
+| Act table | One table per module, `boink_acts!`, and every act gets the `Ctx`: `boink_on` is `With`, the op builder makes `boink_cx(block)` for every act, no `acts_with` table and no `j` flag. An act that does not use its `Ctx` costs nothing for it (12.2, u0: +34 B for TodoMVC) |
 | `boink explain` | One line for each arm: `Demo.boink:39:55  arm 0  writes draft todos next`, and `rest  writes nothing` for the base |
 
-The strings are short literals (at most 3 bytes), so they are small strings with no heap use [inferred: writes doc 3.1 states the 11-byte limit on wasm32].
+The strings are short literals (at most 3 bytes for the masks of the first 9 arms), so they are small strings with no heap use [inferred: writes doc 3.1 states the 11-byte limit on wasm32].
 
 ### 3.3 What the engine does
 
 | Part | Change |
 |---|---|
-| `compile.zig`, handler token loop (`:1163-1166`) | A `#` token adds an arm set to a per-act table: `Arms { static, base, off, n }` and a flat list of arm sets. `h.deps` stays the OR of all, so a host or a path that ignores arms keeps today's set |
-| `engine.zig`, `runActs` | Before each act k: `ARMS = 0`, `RAN = false`. After it: if act k has arms and `RAN`, its part is `base_k` joined with the arm sets of the bits in `ARMS`; else its part is `static_k`. `DEPS` and `WPATHS` are the join of the parts. A handler with no reporting act takes today's path (no new work) |
-| `addEdit` word list (`:1388`) | Two more words: `run` sets `RAN`; `arm k` sets bit k of `ARMS`. `arm` with k past the act's arm count, or with no `run` before it, sets `RAN = false` (static set) |
+| `compile.zig`, handler token loop (`:1163-1166`) | Token 0 stays the static set: `h.deps` is computed as today. `#b<mask>` and the `#<mask>` tokens after it append the act's arm table to one list for the app, `ARMSETS` (a `u64` list, the type of `EDIT_NUMS`, so no new allocator code): `[count, base, arm 0, arm 1, ...]`. `Handler.arms` is 1 + the place of the handler's first count (0: no arms). A handler narrows only when each of its acts has a table; else its entries are dropped. An equal table already in the list is used instead (a switch branch compiles again each time it shows), so the list is bounded by the distinct tables of the app. No change to `Template` |
+| `engine.zig`, `runActs` | Before each act: `ARMS = 0`. After it, when the handler has arms: if bit 0 of `ARMS` is clear (no base report) or a bit is at or past the act's count, the whole event takes the static set; else the act's part is the OR of the entries of the set bits. After the acts: `DEPS = writeMask(part)`, `WPATHS = part`. No arms: today's path |
+| `addEdit` (`:1388`) | One word, before the `EDITS == 0` return: `arm <mask>` does `ARMS \|= mask`. A bad mask (empty, a non-digit, too large) sets bit 63, past every table: the static set |
 | Join, before H1 | Sets are path bit sets: the join is `\|` |
-| Join, with H1 | Arm sets are `u32` set ids made at load (`writeSet`). One arm and an empty base: `DEPS` is that id, no join. Several: `joinSets`, with a small memo per handler keyed by (act, `ARMS`), so a run makes no new set after the first run of that arm mix. Its size is bounded by the arm mixes the code reaches |
+| Join, with H1 | Arm sets are `u32` set ids made at load (`writeSet`). One arm and an empty base: `DEPS` is that id, no join. Several: `joinSets`, with a small memo per handler keyed by (act, `ARMS`); the entries of `ARMSETS` become set ids, so a run makes no new set after the first run of that arm mix. Its size is bounded by the arm mixes the code reaches |
 | `DEPS == 0` | Nothing wakes: `runHole` skips every hole (`h.deps & 0 == 0`), unlabelled holes too; keys calls are skipped (`keys_deps & DEPS`) [source] `engine.zig:851`. The walk runs, with no call |
-| Edits and drop self | Unchanged. An edit report still names its list; drop self still reads the key at the writer's index |
+| Edits and drop self | Unchanged. An edit report still names its list; drop self still reads the key at the writer's index. With V1: "no edit report" is trusted only when the base report arrived (3.4) |
+| A host that does not know `#` | It reads token 0, today's static set, and drops the `arm` word (`addEdit` returns at `EDITS == 0`; in a handler with edits, `arm` is an unknown word, so that list refreshes in full). Correct, as slow as today. Measured in 12.4 |
 | Replies and tasks a handler starts | Unchanged: they keep `ACT_DEPS`, the scope or the `ctx.at(...)` place of the task writes doc (3.4 there) |
 
 ### 3.4 The never-wrong rules
@@ -100,22 +106,23 @@ The strings are short literals (at most 3 bytes), so they are small strings with
 | Rule | Why it holds |
 |---|---|
 | The static set is the upper bound | The narrowed set is a subset of `base ∪ arms`, which is `h.deps` |
-| No `run`, no narrowing | A host that drops kind 10 (DVUI today, `TestHost`, a new target) never sends `run`, so it gets the static set: slower, never stale |
+| No base report, no narrowing | A host that drops kind 10 (DVUI today, `TestHost`, a new target) never delivers `arm 1`, so it gets the static set: slower, never stale |
+| A host that does not know `#` | Token 0 is the static set (12.4) |
 | An arm that ran always reports | boink writes the report as the first line of the arm, before any statement that can return early. Statements have no `return`; an effect call does not leave the act [inferred: `parseStmt` has no early exit form] |
 | `TestHost` ignores reports and refreshes in full | It stays the reference (writes doc 3.4) |
 | The check host checks it | `verify` calls the holes that a narrowed set skipped. A wrong arm set is a "read set" line, as for labels [source] `engine.zig:1692` |
 | A mutant fails | V2 gate: boink drops the report of one arm; the check host fails on the TodoMVC e2e |
 
-The `run` opener also fixes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change" [inferred from the DVUI row of section 2; V0 checks it]. Rule: the engine trusts "no edit report" only when `run` arrived in that act. A reporting act with edits always has `run`.
+The base report (the opener) also fixes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change" [inferred from the DVUI row of section 2; V0 checks it]. Rule: the engine trusts "no edit report" only when the base report arrived in that act. V2 gives every act with an edit statement the base report.
 
 ### 3.5 Cost
 
 | Item | Size or time |
 |---|---|
-| Per handler run | One `say!` for `run`, one for each arm that ran: a host call and a word compare of at most 8 short words. Below the cost of one hole call [inferred] |
-| Generated code | Per arm one call line; per reporting act the `run` line and the `Ctx` argument. About 30 to 60 B per arm in release wasm [inferred; V0 measures] |
-| Engine | The `Arms` table, `ARMS`, `RAN`, the two words, the join (and the memo after H1): about +150 to +300 B per app [inferred; V0 measures] |
-| Memory | One `Arms` entry per reporting act and one set per arm, at load. The memo after H1: one entry per arm mix reached |
+| Per handler run | One `say!` for the base report, one for each arm that ran: a host call, a 3-byte compare and a short number parse. Below the cost of one hole call [inferred] |
+| Generated code | 55 B per report line (the base report of a reporting act, and each arm), 43 B with a shared helper; about 4 B of op data per `#` token. One act table per module: +34 B for TodoMVC. The first report in an app with no edit statement links the engine's `addEdit`: +613 B [measured, 12.2] |
+| Engine | +769 B on the web release host (E2b of 12.3); `addEdit` +168 B more in an app that reports [measured, 12.3] |
+| Memory | Per handler with arms: 1 + base + arms `u64` per act in `ARMSETS`, at load, shared by equal tables. The memo after H1: one entry per arm mix reached |
 | Apps with no arm | Engine growth only. Op lists and calls unchanged |
 
 ## 4. Fit with set ids (H1) and task writes
@@ -123,7 +130,7 @@ The `run` opener also fixes a latent risk of edit reports: on DVUI an `=list` ha
 | Source of a write set | When fixed | Where kept | Run time |
 |---|---|---|---|
 | Handler, static (today) | Load | `Handler.deps` | `DEPS = writeMask(deps)` |
-| Handler arm (this doc) | Load | `Arms` list | `DEPS = arm id`, or the memo join |
+| Handler arm (this doc) | Load | `ARMSETS` (3.3) | `DEPS = arm id`, or the memo join |
 | Task write (task writes doc 3.4) | Mount of the place | `Reply.deps` | `DEPS = set id` |
 | Derive place (K1) | Load | the derive | `joinSets` into the write (consolidate doc 12.6) |
 
@@ -152,7 +159,10 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | A report per path through the act (one id for each mix of arms) | The paths grow as 2 to the power of sequential `if`s, and generated code is sequential, so a path has no single place to report from |
 | One report at the end with a bit mask built in a Roc variable | Needs a value threaded through every rendered statement; more generated code than one line per arm |
 | A new `say!` kind (11) for arms | Each platform needs a new hosted function and a branch in its `say!` (3 platforms). Kind 10 is already "a report while the handler runs, for the refresh after it", and web and desktop forward it |
-| Absence of any report means "nothing written" (no `run`) | Wrong on a host that drops kind 10: stale page |
+| Absence of any report means "nothing written" (no base report) | Wrong on a host that drops kind 10: stale page |
+| A second act table with a `Ctx` for the reporting acts (V0) | +1,097 B for the first act moved: LLVM inlines the moved act's helpers again in the new function (12.2) |
+| Acts that return `(Model, arm mask)`, one report per act from one wrapper (r3 of 12.2) | +1,942 B for TodoMVC against +1,088 B for per-arm lines in one table: the tuple table is a second table too |
+| The base set as token 0 (V0) | A host that does not know `#` read the base as the whole set and refreshed nothing (11.3) |
 | Host side event filter (`if event == "Enter"` becomes a key filter, no Roc call) | Covers one condition shape and needs event code on each target. Arms cover every condition; a filter can come later as an optimisation |
 | A handler that returns its write set (a new act ABI) | Changes the `Callable` layout of every handler on every host |
 | Arms for subscription statements (`<boink:every>`) now | Their set travels in the op's `n` bits, not in `b` (`gen.zig:3415-3419`). Q3 |
@@ -162,16 +172,17 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | Step | Work | Files | Owner | Gate | Depends on |
 |---|---|---|---|---|---|
 | V0 | Probe. (a) Hand-edit the generated Roc of `examples/todomvc_tpl` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
-| V1 [E] | Engine: `#` tokens, `Arms` table, `run` and `arm` words, `RAN` and `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after `run` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, arm 1 reported gives arm 1's set; no `run` gives the static set; `arm 5` of a 2-arm act gives the static set; `run` and no arm with an empty base gives 0 and 0 hole calls. Mutant: ignore `RAN`, the no-`run` test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes at most +300 B; allocs; web; desktop; DVUI | V0 |
-| V2 | boink: arm analysis, `#` tokens, `run` and `arm` lines, `boink explain` arm lines, LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens of handlers without `if` byte-identical; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
-| V3 | Apps and tests: template TodoMVC keydown as statements (4.1 form); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: TodoMVC template at most +300 B; allocs | V2 |
+| V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
+| V1 [E] | Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
+| V2 | boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
+| V3 | Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
 | V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
 ## 9. Open questions
 
 | # | Question | Default |
 |---|---|---|
-| Q1 | Rename `Ctx.edit!` and kind 10 to a general "write report" (`Ctx.report!`), since it now carries `run` and `arm`? | Yes, in V1; it is internal (generated code and `on_edit`) |
+| Q1 | Rename `Ctx.edit!` and kind 10 to a general "write report" (`Ctx.report!`), since it now carries `arm`? | Yes, in V1; it is internal (generated code and `on_edit`) |
 | Q2 | Skip equal values (5, B) for scalar fields only? | No. Count writes; measure after V3 if a profile shows re-click writes |
 | Q3 | Arms for `<boink:every>` statements? | Later, after V3; needs the sub's set in `b` |
 | Q4 | Order: before H1 (join is `\|`, H1 turns it into `joinSets` with the memo) or after H1? | Before H1, after the X steps (X2b also edits the `compile.zig` token loop) |
@@ -184,9 +195,9 @@ Rows for 6.2 (after the X3 row):
 
 ```
 | V0 | Probe for run-time write sets (docs/BOINK_RUN_WRITES.md): bytes per `if` arm report and engine bytes in a hand-edited TodoMVC template; does a DVUI template list with an edit statement update when DVUI drops kind 10 | `.tmp/v0/` | A table in docs/BOINK_RUN_WRITES.md | - |
-| V1 [E] | Engine: `#` arm tokens in handler ops, per-act `Arms` table, `run` and `arm` report words on kind 10, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after `run` (BOINK_RUN_WRITES 3.3, 3.4) | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig` | Unit tests of 8 V1; mutant (ignore `RAN`); calls on every example identical; sizes at most +300 B; allocs; web; desktop; DVUI | V0, X2b |
-| V2 | boink: arm sets, `#` tokens, `run` and `arm` lines in acts, `boink explain` arm lines, LSP hover (BOINK_RUN_WRITES 3.2). Owner: the boink session | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens | boink-test; boink-lsp-test; new `tests/boink/arms`; goldens without `if` byte-identical; mutant (one arm unreported) fails the check host | V1 |
-| V3 | Template TodoMVC keydown as statements; e2e `TODOMVC_KEY_CALLS` (a non-Enter key: 0 hole calls) | `examples/todomvc_tpl/`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh` | calls; render law; sizes (TodoMVC template at most +300 B); allocs | V2 |
+| V1 [E] | Engine: token 0 of a handler op stays the static set, `#b<mask>` the base set, `#<mask>` per arm; one app list `ARMSETS` of arm tables (equal tables shared); `arm <mask>` report word on kind 10; narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report (BOINK_RUN_WRITES 3.3, 3.4, 12) | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig` | Unit tests of 8 V1; mutants (ignore bit 0; no table compare); calls on every example identical; sizes per BOINK_RUN_WRITES 12.5 (default: engine at most +1,000 B); allocs; web; desktop; DVUI | V0f, X2b |
+| V2 | boink: arm sets, one act table per module with the `Ctx` for every act, `#b` and `#` tokens, `arm` lines in acts, `boink explain` arm lines, LSP hover (BOINK_RUN_WRITES 3.2, 12.3). Owner: the boink session | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens | boink-test; boink-lsp-test; new `tests/boink/arms`; sizes per BOINK_RUN_WRITES 12.5 (no reporting act: at most +50 B per module; at most 60 B per report line); mutant (one arm unreported) fails the check host | V1 |
+| V3 | Template TodoMVC keydowns as statements; e2e `TODOMVC_KEY_CALLS` (a non-Enter key: 0 hole calls) | `examples/todomvc_tpl/`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh` | calls; render law; sizes per BOINK_RUN_WRITES 12.5 (rewrite and arms as two lines); allocs | V2 |
 | V4 | Docs for V1 to V3: writes doc 3.4, 8, 10; TEMPLATES_DESIGN 4.5, 5.11; compare doc 1; CHANGELOG | docs | Links and line numbers checked | V3 |
 ```
 
@@ -272,6 +283,8 @@ The estimate of 3.5 (+150 to +300 B) is low by a factor of 4 to 5.
 
 ### 11.5 Changes to V1 to V3
 
+V0f (section 12) answers rows 1 to 3.
+
 | # | Change |
 |---|---|
 | 1 | Encoding: keep token 0 of `b` as the static set (today's meaning), and put the base set in its own token (for example `#b<mask>`), then the arm tokens. A host or a tool that does not know `#` then stays correct (11.3) |
@@ -279,3 +292,119 @@ The estimate of 3.5 (+150 to +300 B) is low by a factor of 4 to 5.
 | 3 | V3 size gate "TodoMVC template at most +300 B" is not reachable: the new-todo keydown alone is about +1.9 KB of generated code plus the engine growth. Options for V2: one act table with `Ctx` for all handlers of a module that has a reporting act (no second table and op branch), or a shared report helper |
 | 4 | The gain is as 1 says: a non-Enter key makes 0 hole calls (8 with statements, 11 today); the edit field's Escape goes from 11 to 9 only, because arm 0 (`todo = commit(todo)`) writes the whole item |
 | 5 | Q5 (DVUI forwards kind 10): not needed for V1 (11.4). It is needed before DVUI builds templates from `ops` or gets `on_edit`; add it to the "no edit report trusted only after `run`" rule of 3.4 then |
+
+## 12. V0f: where the bytes go, a smaller encoding, the `#b` token
+
+Design pass of 2026-11-26 on `aef4126`, in worktrees (`.tmp/wt-v0f` for the generated code, `.tmp/wt-v0f-eng` for the engine). Files: `.tmp/v0f/` (`variants.py` makes the variants from the V0 probe, `engine-e2.patch` and `engine-e2b.patch` the engine prototypes, `fdiff.py` and `odiff.py` the function size diffs, `smoke.sh`, `out/`). Sizes are release wasm built with `--debug` and less the `name` section, so each function has a name; that is the release code plus a constant 175 B (b0 and s1 check it), so every delta below is exact [measured]. It answers 11.5 rows 1 to 3 and row V0f of `docs/BOINK_CONSOLIDATE.md`.
+
+### 12.1 Where the V0 bytes went
+
+The keydown act moved to the `Ctx` table (k1 - s1, +1,928 B; the same parts in s0 to w1n to w1):
+
+| Part | Bytes | Why |
+|---|---|---|
+| The second act table | +930 (k1, with its 2 report lines); +1,097 (w1n, no report) | The new function is 1,297 B while the main table shrinks by 200 only: LLVM inlines the moved act's helpers (`trim`, `new_todo`, `boink_over_todos`) a second time. The `Ctx` itself is not the cost (12.2, u0) |
+| The `Ctx` goes live | +263 | The host's `start` +215 and 3 effect helpers +48: an act that uses its `Ctx` makes `ctx_for` live |
+| The first report in the app | +613 | The host's `roc_edit` (the engine's existing `addEdit`) is linked in. The template TodoMVC has no edit statement, so it was dead code until now. An app with an edit statement already has it |
+| Report lines | 55 each | (w3 - w3n) less `roc_edit` = 392 B for 7 lines |
+| Other sections | about +120 | Types, the element table, the `#` tokens in the op data |
+
+The engine sketch 1 (object files, by symbol; +1,727 B before the link, +1,281 B linked):
+
+| Function | Bytes | What |
+|---|---|---|
+| `Compiler.template` | +367 | The `arms` slice in both `Template` structs and its `toOwnedSlice` |
+| `Allocator.remap`, `alignedAlloc` (new instances) | +368 | The first owned `[]u64` slice in the compiler: new generic instances |
+| `Compiler.node` | +272 | The token loop |
+| `host.runAct` (`runActs` inlined) | +303 | The narrowing loop, `RAN`, `ARM_N` |
+| `roc_edit` (`addEdit`) | +274 | The `run` and `arm` words |
+| `freeEntry` | +59 | `deinit` of the new slice |
+| Other | +84 | Inlining ripple |
+
+So 80 % of the `compile.zig` part (+1,045 linked) was the new per-template list (template, allocator instances, deinit), not the loop.
+
+### 12.2 Encodings measured (generated code, TodoMVC, HEAD release host)
+
+All against s0 (97,512 B: both keydowns as statements, no report, the one pure act table of today):
+
+| Variant | What | Bytes | Delta vs s0 |
+|---|---|---|---|
+| u0 | All 14 acts in one table, every act gets the `Ctx` (`boink_acts!`, `boink_on` is `With`, the op builder passes `boink_cx(block)`), no report | 97,546 | +34 |
+| u3 | u0 with the 7 report lines (`arm <mask>`) and the `#b` encoding | 98,600 | +1,088 |
+| u3h | u3, the lines through one helper `boink_arm!(ctx, mask)` (`Ctx.edit!(ctx, "arm", mask.to_str())`) | 98,513 | +1,001 |
+| r3 | The 3 reporting acts in a second pure table that returns `(Model, arm mask)`; one boxed wrapper per module sends one report per act | 99,454 | +1,942 |
+| w3e | V0's w3 (a second `Ctx` table) with the `#b` encoding | 100,401 | +2,889 (w3 +23) |
+
+u3 less u0: the table +388 (7 lines, 55 B each), `roc_edit` linked +613, op data and types +53. u3h saves 12 B per line. r3 loses: its tuple table is a second table, and the same inlining repeats (8,772 + 6,732 B against 13,796 B). One table per module removes the whole fixed cost of 11.1 except `roc_edit`, which is the engine's own code.
+
+### 12.3 Engine prototypes (web release host)
+
+| Engine | TodoMVC b0 | Delta | Notes |
+|---|---|---|---|
+| Baseline (`aef4126`) | 95,434 | - | |
+| Sketch 1 of V0 | - | +1,281 | 11.2 |
+| E2: one app list `ARMSETS` (`u64`, the type of `EDIT_NUMS`: no new allocator instance), `Handler.arms` an offset, no `Template` change; `arm <mask>` the only word, bit 0 the base report | 96,021 | +587 | `node` +306, `runAct` +218, inlining ripple +52, data +11 |
+| E2b: E2, and a handler's entries are dropped when it does not narrow, and an equal table already in the list is used (bounded list) | 96,203 | +769 | The table compare +182 |
+| E2 in an app that reports (u3) | 99,356 | +756 vs u3 | `addEdit`'s `arm` word +168 |
+
+E2 alone grows `ARMSETS` each time a switch branch with arms compiles again (templates are freed and compiled again, `freeTemplate`), so V1 takes E2b. A size cap in place of the compare (about 10 B) also bounds memory, but a long-lived app would then stop narrowing after the cap: never wrong, silently slower. Not taken.
+
+The mask word: the reports of one act OR together, so per-arm lines (`"1"`, `"2"`, `"4"`) and a single report with the whole mask use the same engine. A bad mask sets bit 63, which is past every table (at most 63 entries), so the act takes the static set.
+
+### 12.4 Encoding fix and the old-host test
+
+Token 0 of `b` stays the static set; `#b<mask>` is the base set, before the arm tokens (3.2). The test: w3e and u3 (the w3 code and the one-table code, both with the new encoding) on today's check host (HEAD engine, no `#` support, `ops` flavor, render law and `verify` on), in Chromium with `.tmp/v0/smoke.mjs` (hole calls of one event):
+
+| Host, variant | Key `a` | Enter (adds) | Edit field key `x` | Escape | Rows after Enter, edit closed | Errors |
+|---|---|---|---|---|---|---|
+| HEAD, b0 (today's template) | 11 | 15 | 12 | 11 | 4, yes | 0 |
+| HEAD, s0 (statements, static set) | 8 | 12 | 12 | 11 | 4, yes | 0 |
+| HEAD, w3e (new encoding, reports) | 8 | 12 | 12 | 11 | 4, yes | 0 |
+| HEAD, u3 (new encoding, one table) | 8 | 12 | 12 | 11 | 4, yes | 0 |
+| E2, u3 | 0 | 12 | 0 | 9 | 4, yes | 0 |
+| E2b, u3 | 0 | 12 | 0 | 9 | 4, yes | 0 |
+
+A host that does not know `#` now gives exactly the static set's calls (w3e and u3 equal s0); V0's w3 on that host refreshed nothing (11.3). The engine prototypes give V0's gains.
+
+### 12.5 Size budgets (proposal; the user decides)
+
+The model, from 12.2 and 12.3 (release wasm, web):
+
+| Item | Bytes | Who pays |
+|---|---|---|
+| Engine (E2b) | 769 | Every app on a host with V1 |
+| `arm` word in `addEdit` | 168 | Every app that reports |
+| `addEdit` itself linked in | 613 | An app that reports and has no edit statement (existing engine code) |
+| One act table per module with the `Ctx` | 34 (TodoMVC) | Every template module, after V2 |
+| A report line (the base report of a reporting act, and each arm) | 55 (43 with the helper) | Per line |
+| Op data | about 5 per `#` token | Per reporting act and per arm |
+
+V1 (engine, web release, TodoMVC template with no `#` op):
+
+| Option | Gate | Basis |
+|---|---|---|
+| A | At most +800 B | E2b measured +769; no room for the "edit report only after the base report" rule or test hooks |
+| B (default) | At most +1,000 B; `addEdit` at most +200 B more in an app that reports | E2b plus the edits rule and `freePaths` of `ARMSETS`, with margin |
+| C | At most +650 B | E2 plus a cap (12.3): bounded memory, narrowing stops after the cap |
+
+V2 (generated code): a module with no reporting act at most +50 B (u0: +34); each report line at most 60 B; the helper if it measures smaller in boink's real output. Goldens change for the one table.
+
+V3 (TodoMVC template, against today's 95,259 B):
+
+| Option | Template change | Estimate | Gate | Gain |
+|---|---|---|---|---|
+| 1 | The new-todo keydown only as statements (s1 form), 2 report lines | +1,770 (s1 66, table 34, lines 110, data 10, `addEdit` 613 + 168, engine 769) [inferred from the parts] | At most +1,850 B | Key `a` 11 to 0 |
+| 2 (default) | Both keydowns as statements, 7 lines (u3 on E2b) | +4,100: the statement rewrite +2,078 (s0) and the arms +2,025 [measured parts] | Two lines: rewrite at most +2,100 B, arms at most +2,100 B on top of the same template without reports | Also edit field key 12 to 0, Escape 11 to 9 |
+| 3 | As 2, with the edit field arms written through script helpers (one `todo = cancel(todo)` in place of two record updates) | Rewrite not measured | Arms at most +2,100 B; rewrite measured first, then set | As 2 |
+
+Most of option 2 is the rewrite, not the arms: s0 inlines the edit field's record updates where b0 calls one script function. V3 measures the template without reports first.
+
+### 12.6 Not taken
+
+| Idea | Why not |
+|---|---|
+| A second act table, with or without a `Ctx` (V0, r3) | The inlining repeats in the second function: +1,097 B and more (12.1, 12.2) |
+| Fold `arm` into `addEdit`'s word loop and number parser | About -100 B [inferred], but it ties arms to the edit list state (`EDITS == 0` return, `EDIT_NUMS`); not prototyped |
+| A new `say!` kind so an app with no edit statement does not link `addEdit` | Rejected in 7: each platform needs a hosted function |
+| Drop the base report and report in an empty `else` instead | The same number of lines for an `if`/`else if` chain, and wrong for sequential `if`s |
+| A cap on `ARMSETS` in place of the table compare | 12.3 |
