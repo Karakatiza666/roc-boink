@@ -225,7 +225,7 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | X1 [C] | `View.effect`, `Html.effect` (4.2); `Html.task_of` goes; `View.task_of` is `View.effect`; `View.load` on `effect`; the 6 desktop sched apps move to `Html.effect`. Also (C4b finding, 2026-11-25): a `load`/`task_of` task node in a `switch` branch has no label scope around it, so its writes stay all (DVUI search typing stays at 5 calls); the effect branch takes the label scope of its parent | `packages/core/View.roc`, `packages/html/Html.roc`, `tests/desktop/sched/apps/*.roc` | X0 passes; desktop sched seeds 0 to 20 and `SCHED_CALLS`; DVUI search script unchanged; sizes: at most +200 B per app that uses `effect`, others equal; web; desktop | X0 |
 | X2 | boink `<boink:effect key=... writes=...>` replaces `<boink:task key=...>`; the key's read set from boink; the check host checks `writes=` | `zig/boink/src/gen.zig`, `parse.zig`, goldens; `lsp_analyze.zig` | Goldens `m3`; a mutant with a wrong `writes=` fails on the check host; boink-lsp-test; `stress_tpl` calls equal or lower | X1 |
 | X3 | Docs: README "Limits of place tracking" rows; signals doc E4 note | docs | - | K3, X2 |
-| L0 | (user, 2026-11-26; revised the same day) Compare two sources of the real Model path tree of an L3 `.roc` app for `boink check`: (a) boink's own parse, the P3 script scan (`docs/TEMPLATES_DESIGN.md:281`, `:307`; another module's alias per Q4, `:572`) extended to the full path tree (nested records, list item types, aliases, imported types); (b) `roc glue` with a throwaway platform and our own glue spec that prints the type tree (as roux does, `docs/DEV-MODEL-KEEP.md:34`). Compare: code size and complexity in zig/boink, what each cannot resolve (aliases across modules, opaque types, type variables, tags), time per `boink check`, extra moving parts (a temp platform, a glue spec, the nightly's glue ABI), robustness to compiler changes. Pick (a) unless (b) is clearly cleaner; record the reason | `experiments/l3-check/`, `.tmp/` (no held file) | A comparison table and the choice, with the reason | - |
+| L0 | (user, 2026-11-26; revised the same day) Compare two sources of the real Model path tree of an L3 `.roc` app for `boink check`: (a) boink's own parse, the P3 script scan (`docs/TEMPLATES_DESIGN.md:281`, `:307`; another module's alias per Q4, `:572`) extended to the full path tree (nested records, list item types, aliases, imported types); (b) `roc glue` with a throwaway platform and our own glue spec that prints the type tree (as roux does, `docs/DEV-MODEL-KEEP.md:34`). Compare: code size and complexity in zig/boink, what each cannot resolve (aliases across modules, opaque types, type variables, tags), time per `boink check`, extra moving parts (a temp platform, a glue spec, the nightly's glue ABI), robustness to compiler changes. Pick (a) unless (b) is clearly cleaner; record the reason | `experiments/l3-check/`, `.tmp/` (no held file) | A comparison table and the choice, with the reason. **Done** (2026-11-26, section 13: (a), the script scan) | - |
 | L1 | `boink check` (A): boink reads the real Model paths from the source L0 chose; every label in `Html.scope(...)` and `.writes(...)` of an L3 app must be a real path (a typo, or a stale label after a rename, is an error with the file and line) | `zig/boink/src/`, tests. Owner: the boink session (agreed 2026-11-26) | New error goldens; a mutant (rename a field) fails; TodoMVC and the L3 examples pass | L0 |
 | L2 | `boink check` (B): a syntax walk of the common shapes: the field of a `Lens.new(\|m\| m.f, \|m, g\| { ..m, f: ... })` getter and modifier agree and lie under the scope label; the fields of an inline handler's record update lie under its `.writes`. Code it cannot read is "not checked", not an error. Not wanted: generated lenses or scopes for L3, or new user syntax (the user: L3 is not a priority; templates are the tool for writing apps) | as L1. Owner: the boink session | Goldens for each shape and for "not checked"; no false error on the L3 examples | L1 |
 | H0 | The synthetic app generator: wide 1,000, deep 1,000, wide 10,000 places (L3 nested scopes), a script of 100 writes each; today's calls | `experiments/h0-places/` | Calls recorded per shape. **Done early** (2026-11-25, 9.13: it touches no shared file); wide 10,000 did not build in 1,500 s | X3 |
@@ -1137,3 +1137,77 @@ Fallback H1b (only if H3 cannot be built): in `pathSet`, a read path with no fre
 | Allocation counts at load | `alloc_limits.txt` lines change | Lists sized once per compile where possible; state the new lines |
 | A read set of more than 63 paths | Bit 63: it wakes on every write | Wider, not wrong; no app has it (boink folds at 64 per file) |
 | Lower calls change test counts | e2e `expect` lines lower | A lower count is the expected result; each changed line explained |
+
+## 13. L0 result
+
+Date 2026-11-26, roc `nightly-2026-11-15-f25da45`. Test case: the L3 TodoMVC Model (`examples/todomvc/app.roc:19-21`).
+
+### 13.1 Probe files
+
+| File | What it is |
+|---|---|
+| `experiments/l3-check/scan/tree.zig` | (a): 160 lines. It imports `zig/boink/src/parse.zig` (`scanScript`, `recordFields`) and walks the Model type text. Build line: the `build-exe` line of `scripts/dev-desktop.sh:56` with `--dep parse -Mparse=zig/boink/src/parse.zig`. Binary: `.tmp/l3-check/tree` |
+| `experiments/l3-check/scan/extra.roc` | (a): shapes that TodoMVC does not have (scan only, not built) |
+| `experiments/l3-check/glue/pf/main.roc`, `pf/Host.roc` | (b): the throwaway platform. `Host.roc` has the Model type lines, copied by hand from the app, and `dump! : Model => {}` |
+| `experiments/l3-check/glue/Tree.roc` | (b): the glue spec, 61 lines. It walks `TypeRepr` from the argument of each hosted function |
+| `experiments/l3-check/glue/run.sh` | (b): the glue run, cold (`--no-cache`) and warm |
+
+### 13.2 The tree
+
+Both give the same path set for TodoMVC. (a) keeps the source order; (b) gives the layout order (largest first, then by name).
+
+| (a) script scan | (b) glue |
+|---|---|
+| `todos : List(Todo)` | `next_id : U64` |
+| `todos[] : {...}` | `draft : Str` |
+| `todos[].id : Str` | `filter : Str` |
+| `todos[].title : Str` | `todos : List` |
+| `todos[].done : Bool` | `todos[] : {...}` |
+| `todos[].editing : Bool` | `todos[].draft : Str` |
+| `todos[].draft : Str` | `todos[].id : Str` |
+| `draft : Str` | `todos[].title : Str` |
+| `filter : Str` | `todos[].done : Bool` |
+| `next_id : U64` | `todos[].editing : Bool` |
+
+(a) also gives the right tree for `examples/shared/app.roc` (16 paths, with `shared.auth.user` from `Auth.State` in the type block of `Auth.roc`), `calculator_tpl` and `dvui/pages`.
+
+### 13.3 Shapes
+
+| Shape | (a) script scan | (b) glue |
+|---|---|---|
+| Nested records, `List(T)`, `List(List(T))` | Yes | Yes |
+| Alias in the app | Yes | Only if boink copies it into `Host.roc` |
+| Alias in a sibling module (`Auth.State`, in the `Auth :: [].{ ... }` block) | Yes, with a scan of one-tab lines in a type block (new: `scanScript` reads column 0 only) | Only if boink copies the module text into the temp platform |
+| Alias in a package module (`core.X`) | Yes: the package path from the app header | Only if the temp platform lists the package |
+| Optional field `left ?: U64` | Yes (path `left?`) | **No**: "host boundary forbids optional fields" (compile error). K0 (10.5) gives L3 this exact form for `computed` |
+| Default field `port : U16 ?? 8080` | Yes | Not tested |
+| Unboxed closure field | Leaf (text) | No: "Host-visible functions ... must be boxed" (2.3 of `docs/DEV-MODEL-KEEP.md`) |
+| Tag union, inline or nominal | Leaf with its text | Tags with payload type ids |
+| Nominal `:=` or opaque `::` | Leaf (the scan does not open it) | Opens it |
+| Type variable (`Pair(Str)` with `x : a`) | Paths right, type text not substituted | Substituted (it is the checked type) |
+| A typo in the Model | Not seen (no type check) | Compile error |
+
+### 13.4 Comparison
+
+| Item | (a) script scan | (b) roc glue |
+|---|---|---|
+| Code in zig/boink | About 100 to 150 lines. `lsp_analyze.zig:430-460` (`fieldsOf`, `itemType`, `Mod.Name` of a sibling) already does most of it. Add: package modules, type-block aliases, `?:` and `??`, the path walk | The same type collection as (a) (to write `Host.roc`), plus: write a temp platform, run `roc glue` as a child process, parse its output. About 250 lines in Zig and a Roc glue spec |
+| Time per `boink check` | Under 10 ms (measured 0.00 s, 624 KB) | 0.95 to 1.5 s, 290 to 310 MB per run, warm or cold (`--no-cache` 1.05 s) |
+| Moving parts | None new (boink's own parser) | A temp platform, a glue spec, the glue platform ABI of the nightly, the roc binary |
+| Robustness to compiler changes | Breaks only on a type syntax change (`:`, `{}`, `List(...)`, `?:`) | Breaks on a glue ABI change. It changed after D4: `TypeInfo` now has `rc` and `shape_id`; the D4 spec `.tmp/d4/layout/Dump.roc` was written for the older form |
+| Cannot resolve | Opaque and nominal types (leaf), type variable arguments (text only), types made by a function | Any Model with `?:` or an unboxed closure field: then no tree at all. Types in `app.roc` (it cannot be imported: boink must copy them) |
+| Error positions | Each path has its type text in a file, so a file and line are cheap | No source positions |
+
+### 13.5 Decision
+
+| Decision | Reason |
+|---|---|
+| L1 uses (a), the script scan | (b) is not cleaner. It still needs (a)'s type collection, because the Model type lives in `app.roc`, which a platform cannot import ("is not a platform file", `docs/DEV-MODEL-KEEP.md` 2.3), so boink must copy the types into the temp platform. On top it adds 1 s and 300 MB per check, a glue ABI that changes between nightlies, and a hard failure on `?:` fields, which K0 makes the L3 form of `computed` |
+
+What L1 does:
+
+| Step | Work |
+|---|---|
+| 1 | Move the walk of `tree.zig` into `zig/boink/src` beside `lsp_analyze.zig` `fieldsOf`, shared by the LSP and `boink check`. Add package modules (`pkg.Mod` from the app header), aliases in a type block (one tab), `?:` and `??` |
+| 2 | Find each `Html.scope("...")` and `.writes("...")` string in the app (and its local modules) with the P4 scanner; split the label into paths (`/` from the root, else under the scope) and check each against the path set |
+| 3 | A path that goes into a leaf that the scan does not open (opaque, nominal, tag) is "not checked", not an error. A path into a field that is not there is an error with the file and line |
