@@ -1,0 +1,346 @@
+# Boink: task write sets from the place where the task starts, and `{#await}`
+
+Status: design, revision 2, 2026-11-26. No source is changed. It answers the `X-hold` row of `docs/BOINK_CONSOLIDATE.md` (consolidate doc) section 6.2. Revision 1 was accepted with the defaults of its Q1, Q2, Q3, Q5 and Q6 (user, 2026-11-26). Revision 2 makes the write set per write, not per task (its Q4, decided the other way), adds the root writer as a first-class escape hatch (3.6), and adds promises to templates (section 4). Sketch: `.tmp/task-writes/sketch.roc`.
+
+Evidence labels: [source] read in the named file at path:line; [checked] `roc check` passed on the sketch; [inferred] reasoning, not checked or measured.
+
+## 1. The problem
+
+| # | Line |
+|---|---|
+| 1 | A task is direct-style code: it gets an `Io(s)` and writes with `io.write!(\|s\| ...)`, an opaque `s -> s` (`packages/core/Io.roc:83`) |
+| 2 | A task at the root writes "all": the engine cannot see into the function (writes doc 3.5) |
+| 3 | The planned fix, `writes="..."` on `<boink:effect>`, is a promise that only the check host checks (consolidate doc 4.2) |
+| 4 | Reading the task body "when it is in the same module" is rejected: a module boundary is not a rule for what is checked |
+| 5 | Goal: each write wakes only the fields it writes, known from construction, for full tasks (loops, retries, parallel work, timers), in plain direct style |
+
+### 1.1 What the code already does
+
+| Fact | Where |
+|---|---|
+| A handler under a lens gets `Ctx(a)`. `Ctx.zoom` lifts its replies and its task writes with the zoom of the lens, so a task it starts gets `Io(a)` and can only make an `a -> a` | [source] `packages/core/Ctx.roc:227-237` (`zoom`), `:239-248` (`lift_send`, `lift_reply`), `:251-266` (`start!`) |
+| `Io.focus` narrows an `Io` by a lens. Its `write!` passes the mode through, so a mode tag survives any later `focus`, `restrict` or child start | [source] `Io.roc:129-139` (`focus`), `:260-270` (`restrict`) |
+| A task keeps one write set from its start to its end: `Reply.deps`, taken from `E.ACT_DEPS` when the task is made | [source] `platforms/web/host/host.zig:480-487`, `:531` |
+| `ACT_DEPS` is the label scope of the handler (`Handler.reply`) or, for a task node, the scope of the node | [source] `hostlib/engine/engine.zig:1330-1332`, `hostlib/engine/compile.zig:1151` |
+| Each task write is one host call with a mode (0 now, 1 at scope end, 2 read). The host applies it with the task's set, then `writeMask(deps)` and a refresh | [source] `host.zig:814-840` (`roc_access`), `:1080-1095` (`applyReply`) |
+| boink puts no label scope around a template handler or task node, so a template task writes all | [source] `docs/TEMPLATES_DESIGN.md:467`, `:471` |
+| `Io` has no operation that changes the view. Its kinds are HTTP, time, stdio, files, processes, clipboard, notifications, sockets, model access and task control | [source] `Io.roc:333-349` (`allowed`) |
+
+So most of the mechanism exists. The gaps: the set is per task, L3 scope labels are not tied to the lens, and templates do not use it.
+
+## 2. Directions
+
+| Direction | How it works | Write set source | Sound in templates | Sound in L3 | User code | Size cost | Cannot express | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| A. Task at a place (lens and labels) | The start site is under a place. The task gets `Io(part)` from `Ctx.zoom`; the host keeps the place's set | The place, fixed at the start | Yes: boink makes the lens and the labels from one path | Promise: label and lens are written apart (`boink check` L1, L2) | `clock! : Io(I64) => ...` | 0 B engine [inferred] | A write narrower than the place | Take, as the one-writer case of C |
+| B. Record place: one `Io` of several paths | `Io({ hits, busy, error })` | Union of the paths, for every write | Yes | Promise | `io.write!(\|s\| { ..s, busy: Bool.False })` | One record lens per site [inferred] | Per-write sets: a write of `busy` wakes `hits` readers | Revision 1. Replaced by C (the user wants per-write sets) |
+| C. One writer per field, groups for one write of several fields | The task gets a record of writers; each writer is an `Io` with a fixed set id; a group writer writes several fields in one write | Each writer's set id, fixed at mount | Yes: boink makes each writer's lens and set from one path list | Promise (L3 builds writers by index) | `w.busy.write!(\|_\| Bool.False)` | 4 closures per writer per start; `Io` helpers per field type, shared by the app [inferred] | Nothing found: one-field writes and one-refresh multi-field writes are both there | Take (section 3) |
+| D. Typed write set in `Io` | A phantom place type: `Io(s, [Hits, Busy])` | The type | Yes | Yes | Every signature with `Io`, `Ctx`, `View` gets a second variable | 0 B [inferred]; every signature changes | Labels as strings; Roc has no macros | Reject: a new framework type in every user signature (writes doc 10) |
+| E. Model-only side effects | Other effects give values to the task and never change what a hole reads | - | Already true | Already true | - | 0 | - | A property, not a mechanism. Holes are functions of the model, so focus, scroll, dialogs and the URL cannot make a set unsound. The URL comes back through a subscription handler with its own set [source] `docs/TEMPLATES_DESIGN.md:264`; `Ctx.roc:20-22` |
+| F. boink's view of the start site | boink derives the sets from the start site (`ctx.at(...)`), never from the task body | The start site | Yes | n/a | As C | As C | As C | Take: the template side of C |
+| G. `writes=` on `<boink:effect>` | A promise; the check host verifies after each task write | User text | No (a promise) | n/a | `writes="results"` | Check host only | - | Replace with F |
+| H. boink reads the task body | Statically read the `io.write!` calls | Body analysis | Only in the same module | n/a | Unchanged | boink code | Anything across modules | Rejected by the user |
+| I. Names on lenses | `lens.named("hits")`; each write reports its lens's name | The lens | Yes | Yes | Unchanged | 14.9 KB in L3 TodoMVC [source] writes doc 3.1 | - | Rejected in W2 for size |
+| J. Diff the fields after each write | The record lens compares each field before and after (`==`) | Run time | Yes | Yes | As B | O(field size) per write, `is_eq` on every field type | - | Reject: run time cost, and not by construction |
+| K. Batch all writes of a turn | The host refreshes once at the task's next wait, with the union of the writes | Each writer | Yes | Promise | As C, with no groups | Engine only [inferred] | - | Reject: it breaks host rule R7 (a write that frees its own block cancels the task at that write) [source] `host.zig:715-716` |
+| L. Requests as data (outbox) | roc-signals `design.md:2587-2632` | The site | Yes | Yes | Reducers and outboxes | - | Plain tasks | Rejected by the user |
+
+## 3. Recommended design: writers
+
+### 3.1 The rule
+
+| Rule | Text |
+|---|---|
+| R1 | A task gets an effects `Io({})` and one writer per name of its place. It gets no other `Io`, so by its types it can write only through its writers. `Io({})` reads and writes nothing of the model |
+| R2 | A writer is an `Io(T)` made by a lens and tagged with an index. The host maps the index to a `u32` set id (H1), fixed when the handler or node is compiled. Every write through the writer has that set, and nothing else |
+| R3 | A group writer names several paths. It gives an `Io` of the record of those paths. One write through it is one host call and one refresh, and its set is the union of its paths, made at compile time (`joinSets` once, not per write) |
+| R4 | One path gives one writer, and the task gets it as its only `Io` (`Io(T)`, no `Io({})`) |
+| R5 | A child task (`io.run!`, `Task.all!`) and a narrowed writer (`Io.focus`, `Io.restrict`) keep the index of their writer, so the same set. A narrower `Io` never makes a wider set |
+| R6 | The root model is a writer too: `model` in `ctx.at(...)` gives `w.model : Io(Model)`, and each write through it is "all" for that write only. `ctx.run!` with no `.at` is the same with `model` as the only writer. Both are legal and listed by `boink explain` (3.6) |
+| R7 | The same mechanism serves a task that a handler starts (an async handler, X2b), a task node (`<boink:effect>`, `Html.effect_at`), and their replies (`.get!`, `.after!`): each carries its writer list, and the host keeps it with the task |
+
+R1 to R7 do not depend on where the task's code lives. boink reads the start site, never the task.
+
+### 3.2 Template syntax
+
+| Form | Meaning |
+|---|---|
+| `ctx.at(p)` | One writer: the task gets `Io(T)` of path `p` (a model path, or an item path in `{#each}`) |
+| `ctx.at(p1, p2)` | Several writers: the task gets `(io, w)`, `io : Io({})`, `w : { n1 : Io(T1), n2 : Io(T2) }`; `nk` is the last field name of `pk` |
+| `ctx.at(hits: search.results, ...)` | A name for a path (revision 1 Q2) |
+| `ctx.at(..., start: (busy, error))` | A group writer `start : Io({ busy : Bool, error : Str })` |
+| `ctx.at(..., model)` | The root writer `model : Io(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
+| `ctx.at(...).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | Start a task with these writers |
+| `<boink:effect key={e} on={ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
+| A path the task only reads (`ctx.at(presses, reached)`) | A writer that is never written costs no wake (revision 1 Q3 default, now free) |
+
+| boink check | Message |
+|---|---|
+| Two paths of one group overlap (`start: (feed, feed.items)`) | PLACE: overlapping paths |
+| Two writers get one name, or a name is `io` | PLACE: name clash, with the `name: path` hint |
+| A path is not a model or item path | the existing UNKNOWN NAME |
+
+What boink writes for `ctx.at(hits, busy, error, start: (busy, error))`: the generated wrapper `boink_search!` in the sketch [checked]. It builds `effects(io)` and the record of writers from the root `Io`; the root `Io` stays in generated code, so the user's task never sees it. Each writer is `Io.focus` with its index (the sketch's `writer` stands in for it, without the index). A one-path writer uses the existing `boink_over_<field>` lens, so a list grows in place.
+
+### 3.3 Engine, and H1 set ids
+
+| Part | Change |
+|---|---|
+| Writer list of a handler or node | Tokens `>path` in the handler's labels (after the event) or in a task node's `b`, one token per writer, in index order. A group is one token with `+`: `>busy+error`. `compile.zig` makes one set id per token (H1 `WSETS`; a group with `joinSets` at compile time) and keeps the list beside `Handler.reply` [inferred: one branch in the token loop at `compile.zig:1159`] |
+| `Io` | A writer's `write!` adds its index to the mode: `mode + 256 * (k + 1)`. Index 0 (no tag) is the root place. `Io.focus` with an index is a core function for boink (`Io.writer`); no new `Io` field [inferred] |
+| Host per task | The task keeps the handler's or node's writer list (an offset and a length into a `u32` table) in place of one `deps` |
+| Host per write | `roc_access(mode, f)`: `k = mode >> 8`; set id = `list[k - 1]`, or the task's root set for `k = 0`; `DEPS = setid`; `applyReply` as today. One shift and one load more than today; no join, no string [inferred] |
+| Defer | `w.busy.defer!(...)` keeps its writer's set id with the deferred write (`E_DEFER`), as `deps` today [source] `host.zig:828-831` |
+| Desktop, DVUI | The same mode rule in their `access` (`platforms/dvui/host/engine/engine.zig:338-343` keeps `actWrites` today) [inferred] |
+
+Cost per write against today [inferred, measured in Y0]: the same host call, plus `mode >> 8` and one table load. A write wakes fewer holes: the search's `busy` writes stop calling the `hits` readers. Size: the engine table and the token branch [inferred +150 to +300 B web host]. Roc side: one `Io` record (4 closures) per writer per task start, and the `Io` helpers per field type (`Io(Bool)`, `Io(Str)`), shared across the app, so fewer instances than revision 1's record places [inferred].
+
+### 3.4 L3 API
+
+| Name | Type | Note |
+|---|---|---|
+| `Html.effect` | `(s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)` | As in X1. One writer: the place around it (`Html.focus(lens, Html.scope(labels, ...))`) |
+| `Html.effect_at` | `(s -> Str), Str, Lens(s, a), (Str, Io(a) => Try({}, [Canceled, ..e])) -> View(s)` | One writer from a lens and its labels. Body: `View.switch(key, \|k\| Html.focus(lens, Html.scope(labels, Html.task("", \|io\| task!(k, io)))))` [checked] |
+| Several writers | `Html.effect_at(key, ">hits >busy >error >busy+error", Lens.id, \|k, io\| search!(k, Io.effects(io), { hits: io.writer(1, hits_l), ... }))` | The index and the label are written apart: a promise (Q2). Same engine path as templates |
+
+### 3.5 Examples
+
+The task code is in `.tmp/task-writes/sketch.roc` (section "revision 2"), with the wrappers boink would write; `roc check` passed [checked]. The template lines use the new syntax and are not checked. Model (root fields): `query, retry, hits, busy, error, source, feed : { items, progress, next }, uid, user, posts, now`.
+
+#### 3.5.1 Search with a loading flag, an error and retries
+
+```
+<input bind:value={query} />
+<button onclick={retry = retry + 1}>Retry</button>
+<boink:effect key={"${query}/${retry}"}
+	on={ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
+```
+
+```roc
+Search : { hits : Io(List(Str)), busy : Io(Bool), error : Io(Str), start : Io({ busy : Bool, error : Str }), shown : Io({ hits : List(Str), error : Str }) }
+
+search! : Str, Io({}), Search => Try({}, [Canceled])
+search! = |q, io, w| {
+	w.start.write!(|_| { busy: Bool.True, error: "" })
+	w.busy.defer!(|_| Bool.False)
+	var $tries = 0.U64
+	while $tries < 4 {
+		match io.get_text!("/search?q=${q}") {
+			Ok(body) => {
+				w.shown.write!(|_| { hits: body.split_on("\n"), error: "" })
+				return Ok({})
+			}
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => {
+				w.error.write!(|_| "try ${($tries + 1).to_str()}: ${Str.inspect(e)}")
+				io.sleep!(250 * ($tries + 1))?
+				$tries = $tries + 1
+			}
+		}
+	}
+	Ok({})
+}
+```
+
+| Write | Set |
+|---|---|
+| `w.start.write!` | `busy error` (one refresh) |
+| `w.error.write!` (each retry) | `error` |
+| `w.shown.write!` | `hits error` (one refresh) |
+| `w.busy.defer!` (at the end, or on cancel) | `busy` |
+| Key read set | `query retry`. A new key cancels the task; the defer clears `busy` |
+
+#### 3.5.2 A paginated load in a loop, with progress
+
+```
+<boink:effect key={source} on={ctx.at(items: feed.items, progress: feed.progress).run!(|io, w| load_feed!(source, io, w))} />
+```
+
+```roc
+load_feed! : Str, Io({}), { items : Io(List(Item)), progress : Io(Str) } => Try({}, [Canceled])
+load_feed! = |src, io, w| {
+	w.items.write!(|_| [])
+	var $page = 0.U64
+	var $more = Bool.True
+	while $more {
+		match io.get_text!("${src}?page=${$page.to_str()}") {
+			Ok("") => { $more = Bool.False }
+			Ok(body) => {
+				got = body.split_on("\n").map_with_index(|t, i| { id: $page * 100 + i, title: t })
+				w.items.write!(|xs| xs.concat(got))
+				$page = $page + 1
+				w.progress.write!(|_| "page ${$page.to_str()}")
+			}
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => {
+				w.progress.write!(|_| "stopped: ${Str.inspect(e)}")
+				$more = Bool.False
+			}
+		}
+	}
+	w.progress.write!(|_| "done")
+	Ok({})
+}
+```
+
+Sets: `w.items` writes `feed.items`, `w.progress` writes `feed.progress`. The two writes of a page are two refreshes, and the list grows in place (a one-path lens). A group `page: (feed.items, feed.progress)` makes one refresh, but its record lens shares the list with the model, so `concat` copies it [inferred; 3.7 row 1].
+
+#### 3.5.3 Two requests at once, writing two places
+
+```
+<boink:effect key={uid} on={ctx.at(user, posts).run!(|io, w| board!(uid, io, w))} />
+```
+
+```roc
+board! : Str, Io({}), { user : Io(Str), posts : Io(List(Str)) } => Try({}, [Canceled])
+board! = |uid, io, w| {
+	_ = Task.all!(io, [
+		|c| { u = c.get_text!("/user/${uid}") ?? "?"; w.user.write!(|_| u); Ok({}) },
+		|c| { p = c.get_text!("/posts/${uid}") ?? ""; w.posts.write!(|_| p.split_on("\n")); Ok({}) },
+	])?
+	Ok({})
+}
+```
+
+(Compressed here; `roc fmt` layout in the sketch [checked].) Sets: `user` for the first child's write, `posts` for the second. A child writes through the parent's writer, which is still canceled with the task (its owner) [inferred: the writer's `call!` is the parent's].
+
+#### 3.5.4 A timer, and a subscription
+
+```
+<boink:effect on={ctx.at(now).run!(clock!)} />
+```
+
+```roc
+clock! : Io(I64) => Try({}, [Canceled])
+clock! = |io| {
+	while io.read!(|t| t >= 0) {
+		t = io.now!()
+		io.write!(|_| t)
+		io.sleep!(1000)?
+	}
+	Ok({})
+}
+```
+
+Set: `now` (R4: one path, one `Io`). It stops when its block goes. A watcher that waits on `presses` and writes `reached`: `ctx.at(presses, reached)`; `w.presses.when!(...)` reads, `w.reached.write!` writes `reached` only.
+
+#### 3.5.5 An async handler (X2b)
+
+```
+<button onclick={busy = true; ctx.at(hits, busy, error, shown: (hits, error)).latest!("search", |io, w| search!(query, io, w))}>Go</button>
+```
+
+The handler's own write: `busy`. Its writer tokens: `>hits >busy >error >hits+error`. The task's writes have the sets of 3.5.1. `latest!` cancels the older task with the same key.
+
+### 3.6 The root model: an escape hatch, first-class
+
+The user's question: `io.write!` writes the place (R1 already), and a separate `io.write_global!` writes the root model.
+
+| Form | Types? | Rules | Result |
+|---|---|---|---|
+| `io.write_global!` on the same `Io(s)` | No. The field needs the root type, which `Io(s)` does not name. `Wr(s) := { ..., write_global! : (r -> r) => {} }` with a free `r`: roc gives "undeclared type variable r" [checked: `.tmp/task-writes/global/bad.roc`] | - | Not possible |
+| `Io(s, root)` | Yes: `Wr(s, r)` type-checks [checked: `.tmp/task-writes/global/two.roc`] | A second framework type parameter in every signature with `Io` (and `Ctx`, `View`, which build it) | Reject (writes doc 10) |
+| An erased root update (`write_global! : (a -> a) => {}`, any `a`) | No: roc gives "undeclared type variable a"; a record field cannot be generic, and Roc has no existential types [checked: `.tmp/task-writes/global/erased.roc`]; `Io.roc:16` says the same of `Io` | - | Reject |
+| A root writer at the start site: `ctx.at(hits, busy, model)` gives `w.model : Io(Model)` | Yes: an `Io` of the user's own `Model` [checked: `w.model` is a writer like the others in the sketch's `boink_user!`, which writes `Io(Model)`] | No new type; `Io(Model)` is in the user's code today | Take |
+
+Decision: the root writer `model` in `ctx.at(...)`. The task names it in its writer record, so a global write is visible in the task's signature (`{ hits : Io(List(Str)), model : Io(Model) }`) and at the start site.
+
+| Point | Rule |
+|---|---|
+| Per-write sets | `w.model.write!` is "all" for that write only (token `>/`, the root path of the label grammar, writes doc 3.1). Writes through the other writers keep their own sets. No task-level union |
+| boink code | The same writer the other names get, with the identity lens. No special case |
+| LSP | `model` completes inside `ctx.at(...)` as any root field does; no new resolution |
+| `boink explain` | Lists each writer with its set, and `model: all` with the start site's line |
+| L3 | `io.writer(k, Lens.new(\|m\| m, \|m, f\| f(m)))` with token `>/` |
+| Docs | A row in the template docs (4.5) and in `Html.scope`'s doc text, beside the per-place writers |
+
+### 3.7 Costs and limits
+
+| # | Limit | Effect | Mitigation |
+|---|---|---|---|
+| 1 | A group writer's record lens shares a list with the model, so an in-place change (`concat`) copies it [inferred] | O(n) per write for a list in a group | Write lists through one-path writers (3.5.2). Y0 measures it; later, boink may move the field out with a placeholder when it knows the type (Q3) |
+| 2 | One `Io` record per writer per task start [inferred] | A few small allocations per start, not per write | Y0 measures `stat_allocs` |
+| 3 | Effects through `Io({})`, writes through `w` | Two arguments for a task with several writers | R4 keeps one argument for one writer |
+| 4 | L3 indexes and labels are written apart | A wrong index or label is a broken promise | `boink check` L2 reads the literal `io.writer(k, ...)` and the token list (Q2); the check host |
+| 5 | `init!` gets `Ctx(Model)` | A task started in `init!` writes all | Start it from a root `<boink:effect>` (revision 1 Q6) |
+
+## 4. Promises in templates: `{#await}`
+
+### 4.1 Syntax
+
+```
+{#await |io| fetch_user!(id, io)}
+	<p>Loading...</p>
+{:then user}
+	<p>{user.name} has {count} items</p>
+	<button onclick={picked = user.id}>Pick</button>
+{:catch err}
+	<p class="error">{Str.inspect(err)}</p>
+{/await}
+```
+
+| Form | Meaning |
+|---|---|
+| `{#await t}` | `t : Io({}) => Try(v, [Canceled, ..e])`. The body up to `{:then}` is the pending part |
+| `{:then v}`, `{:catch e}` | The part for `Ok(v)`, and for `Err(e)` other than `Canceled`. Either may be left out (then nothing shows) |
+| `{#await t then v}` | No pending part |
+| `key={e}` on `{#await}` | Restart when `e` changes. Default: the model bindings that `t` reads (as a hole's read set) |
+
+### 4.2 Meaning in Boink terms
+
+| Question | Design |
+|---|---|
+| Where the state lives | In the block, as `computed` O5 (consolidate doc 11): the result is captured by the closures of the `{:then}` part's op table, which the block holds and drops. Not in the model |
+| Why not a boink-owned place (K0 O1) | O1 adds a field to the user's `Model`; the user rule allows a field only when no field-free option keeps the four rules (consolidate doc 11, user rule). O5 keeps them: one model (the value is never written and is not state of the app), handlers stay `s -> s`, no framework type (the user sees a plain `v`), no free cell (no name, no handle; it lives and dies with its block). A fetched value is not a function of the model, but it is a function of the key, and a remount fetches it again |
+| What re-runs it | A keyed switch, as `<boink:effect>`: its key hole has the read set of `key=` (default: the bindings of `t`). A new key frees the block, which cancels the task, and mounts the pending part with a new task |
+| Cancellation | The task's owner is the await block: a new key, a hidden `{#if}`, a removed item or a closed window cancels it. A canceled task settles nothing |
+| Write set | None. The task gets only `Io({})` (R1), so it cannot write the model. The settle wakes no hole outside the block |
+| Settle | When the task ends, the host replaces the block's part with the table that the end gives (the `{:then}` or `{:catch}` part lowered with `v` or `e` captured), and mounts it. Mount calls its holes once |
+| How `{:then v}` holes read `v` | boink emits one function per await: `boink_await_K(r)` gives the op table of the part with `v` captured (as `boink_dtexts_left` in O5). A hole may also read the model (`{count}`): its read set is its model bindings, so a later write of `count` refreshes it; `v` never changes inside one table |
+| Handlers in the parts | Plain `s -> s` handlers; they can use `v` (captured). `picked = user.id` writes `picked` |
+| Retry | Put a counter in the key: `key={"${id}/${retry}"}` and `<button onclick={retry = retry + 1}>` in `{:catch}` |
+| keep (D4), devSwap | Nothing to keep: after a reload the block mounts pending and fetches again |
+| Render law, static render | The static render shows the pending part (as Svelte SSR). The check host compares a settled block with the static render of its held table (the table carries a render closure on the check flavor only) [inferred; Q5] |
+
+### 4.3 Engine and core
+
+| Part | Change |
+|---|---|
+| Carrier | A `Ctx.Send` case for a task whose end gives a table: `Settle((Await => Template(s)))` [inferred: the import order of `Ctx` and `Template` decides where the type lives]. The host keeps it as a task with an owner, as `E_TASK` |
+| Engine | The await op: a switch slot (its key), a part slot, and a settle entry that swaps the part slot's table (`H.dropLowered(old)`), as O5's derive slot. It uses K1's branch call change (`Template.Op.branch` takes a `Call`) |
+| Hosts | One new reply kind (`settle`) in web, desktop and DVUI; the glue again for the new `Send` case [inferred] |
+| Cost | Roc side close to O5's +2,067 B for a first derive (T5) plus the task wrapper [inferred]; engine close to O5's derive slot [inferred, +700 to +1,100 B with O5, little more once O5 is in] |
+
+### 4.4 L3 form
+
+`Html.await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), (e -> View(s)) -> View(s)`: key, task, pending view, then view, catch view. Only `View` and `Io` in the signature. The then and catch views are functions of the value, as O5's L3 child form (`View.computed`). Not checked: it needs the new carrier. The task shape `fetch_user! : Str, Io({}) => Try(Str, [...])` is in the sketch [checked].
+
+## 5. Steps
+
+| Row | Change |
+|---|---|
+| X0 | None |
+| X1 | Add `Html.effect_at` (3.4). The C4b finding (a task node in a `switch` branch has no scope) is fixed by the writer tokens on the node itself |
+| Y0 (new, before X2b) | Probe: the sketch built in release. Measure (a) the size of one `Io(Model)` task against the writers form, (b) `stat_allocs` per task start (3.7 row 2), (c) `stat_alloc_bytes` of a group write of a list (3.7 row 1), (d) hole calls of the search script, per task set against per writer. Gate: a table here, and the per-write cost of 3.3 confirmed |
+| X2b | Core `Io.writer` and `Io.effects`; `compile.zig` `>path` and `>a+b` tokens to a writer list of set ids (H1); `roc_access` maps `mode >> 8` to a set id; the same in desktop and DVUI. The same code serves handlers and task nodes. Gate: an engine test: a `busy` write does not call a `hits` hole; a group write is one refresh; web, desktop, DVUI |
+| X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress_tpl` calls equal or lower; a mutant that writes outside its writers does not compile (a type error) |
+| X3 | Docs: README "Limits" row for a root task (R6), and `Html.scope` doc lines in `Html.roc:303-312` |
+| C4h | Becomes the DVUI part of R2: a task node takes its node's writer list when it mounts, also at init. Same gate |
+| `writes=` | Goes. It is never built |
+| AW0 (new) | Probe after K1: the `Settle` carrier, the settle swap, the render law of a settled block (Q5). Gate: a probe app type-checks and runs; sizes recorded |
+| AW1 | Core: `Ctx.Send` `Settle`, `View` and `Template` support, `Html.await` (4.4), `View.render` shows pending, `TestHost` settles from a script. Gate: L3 test app, render law, live 0 |
+| AW2 | Engine and hosts: the await op, the settle reply kind on web, desktop, DVUI; cancel on key change and block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free; no hole outside the block called at settle |
+| AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. Gate: goldens; an e2e test of search, error and retry |
+| AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README |
+
+## 6. Open questions
+
+| # | Question | Default |
+|---|---|---|
+| Q1 | Group syntax: `name: (a, b)` in `ctx.at`, or a separate `group(a, b)`? | `name: (a, b)` |
+| Q2 | L3 several writers: index and label written apart (`io.writer(1, lens)` and `">hits"`), or no multi-writer form in L3 (one `effect_at` per field)? | Keep the index form; `boink check` L2 checks literal indexes against the token list |
+| Q3 | A group with a list: accept the copy (3.7 row 1), or let boink move the field out with a placeholder (`[]`, `""`, `0`) when it knows the type? | Accept, and document one-path writers for lists; decide after Y0 |
+| Q4 | `{#await}` default key: the bindings `t` reads, or always an explicit `key=`? | The bindings; `key=` overrides |
+| Q5 | Render law for a settled `{#await}` block: compare with a render closure in the held table (check flavor only), or skip the block's subtree? | The render closure |
+| Q6 | Should `{:then}` keep the old value while a new key loads (Svelte shows pending again)? | Show pending again, as Svelte |
+| Q7 | The root writer's name in `ctx.at(...)`: `model` (the template name of the whole model), or a new word such as `root`? | `model` |
