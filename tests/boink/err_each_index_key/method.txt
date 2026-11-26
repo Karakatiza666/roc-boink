@@ -1,0 +1,7 @@
+── ● EACH KEY ── Method.boink:6:21
+
+6 | 	{#each hs as h, i (i.to_str())}
+    	                   ^
+
+The key reads the index `i`: a key by index follows the place, not the item, and the keys hole does not bind the index. Key by a field of the item (`(h.id)`).
+

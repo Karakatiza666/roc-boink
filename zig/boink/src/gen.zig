@@ -1176,6 +1176,11 @@ pub const Gen = struct {
             if (keep != null) return g.fail(ix.start, "EACH", "An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.", .{});
             try g.templateName(ix.text(g.src), ix.start, "index");
             info.index_name = ix.text(g.src);
+            // The keys hole maps the items only (`.map(|x| key)`): the index is not bound
+            // there, and a key by index gives each place, not each item, an identity.
+            for (try g.uses(g.exprCode(ea.key.?))) |u| {
+                if (std.mem.eql(u8, u.name, info.index_name.?)) return g.fail(u.start, "EACH KEY", "The key reads the index `{s}`: a key by index follows the place, not the item, and the keys hole does not bind the index. Key by a field of the item (`({s}.id)`).", .{ u.name, item_name });
+            }
         }
         if (ea.select) |se| {
             const pp = try g.asPath(g.src, se.toks) orelse return g.fail(se.span.start, "SELECT", "`select={{...}}` takes the field that holds the selected key.", .{});
@@ -5034,4 +5039,37 @@ test "targets (T11): macos; an item of an each in a list is one element; typed e
     var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = word };
     try std.testing.expectError(error.Reported, compile(a, word, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dw));
     try std.testing.expectEqualStrings("UNKNOWN VALUE", dw.items.items[0].title);
+}
+
+test "each key (4.4): a key that reads the index is an error at the use; a field named like the index is not" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { hs : List({ id : Str, i : U64 }), sel : Str }\n</script>\n";
+    const text = "The key reads the index `i`: a key by index follows the place, not the item, and the keys hole does not bind the index. Key by a field of the item (`(h.id)`).";
+    // `at`: the text just after the use of the index that the error points to.
+    const bad = [_]struct { key: []const u8, at: []const u8, sel: bool = false }{
+        .{ .key = "(i)", .at = "i)" },
+        .{ .key = "(i.to_str())", .at = "i.to_str" },
+        .{ .key = "(h.i + i)", .at = "i)" },
+        .{ .key = "(Str.concat(h.id, i.to_str()))", .at = "i.to_str" },
+        .{ .key = "(i)", .at = "i)", .sel = true },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<ul>{#each hs as h, i ", c.key, if (c.sel) " select={sel}" else "", "}<li>{h.id}</li>{/each}</ul>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("EACH KEY", m.title);
+        try std.testing.expectEqualStrings(text, m.body);
+        const key_at = std.mem.indexOf(u8, src, c.key).?;
+        try std.testing.expectEqual(key_at + std.mem.indexOf(u8, c.key, c.at).?, m.pos);
+    }
+    // Not the index: a field `h.i`, the item, the key with no index.
+    for ([_][]const u8{ "{#each hs as h, i (h.i)}", "{#each hs as h, i (h.id)}", "{#each hs as h (h.i)}" }) |open| {
+        const src = try std.mem.concat(a, u8, &.{ head, "<ul>", open, "<li>{h.id}</li>{/each}</ul>" });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str(i)") == null);
+    }
 }

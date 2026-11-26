@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### EACH KEY: a key that reads the index is a boink error (docs/TEMPLATES_DESIGN.md 4.4)
+
+- Bug (found by the desktop session): `{#each xs as h, i (i)}` was accepted, and the keys hole was `.map(|h| boink_str(i))` with `i` not bound. The pinned roc then crashed in `boxy_lowering`, in `roc check` too, with no message.
+- Now an `{#each}` key that reads its index anywhere (`(i)`, `(i.to_str())`, `(h.n + i)`) is the error `EACH KEY` at the use of the index: "The key reads the index `i`: a key by index follows the place, not the item, and the keys hole does not bind the index. Key by a field of the item (`(h.id)`)." A field of the item with the name of the index (`(h.i)`) is not the index and compiles. The language server shows the same error (it runs `gen.compile`).
+- Why: a key by index gives the identity of an each with no key, so it is not useful. The message names only the field fix: an `{#each}` with no key is already an error (`{#each}` needs a key).
+- An outer index in an inner key (`{#each hs as h, i (h.id)}{#each h.subs as s (s ++ i.to_str())}`) stays allowed: the keys hole binds it (`i = env.get(d) ?? 0`).
+- Tests: golden `tests/boink/err_each_index_key` (`run.sh`: `Bare.boink`, `Method.boink`, `Mixed.boink` fail with exactly `messages.txt`, `method.txt`, `mixed.txt`; `Field.boink` compiles; the language server checks `messages.txt` against `Bare.boink`); unit test gen "each key (4.4)" (5 bad keys with the title, text and place, one with `select=`; 3 good keys). A mutant without the check (16 GB, 600 s scope) fails both: the 3 bad forms of the golden exit 0, and the unit test.
+- Gates (worktree on master `b4aaf46`): `zig build boink-test` (with the boink unit tests; every other golden unchanged) and `boink-lsp-test` pass.
+
 ### T12: `platforms/macos/main.roc`, the macOS Roc platform (docs/TEMPLATE_TARGETS.md T12, docs/BOINK_MACOS_HANDOVER.md 1.6)
 
 - `platforms/macos/main.roc`: the Roc platform of the macOS target, on the op list from the start (decision D7). It requires `init!`, `ops` and `view`. `roc_view` is `ops(ctx_for)`, so the host never builds the `View` tree; `roc_render` (`View.render`) stays for the T13 replay; `roc_inspect` for test scripts; the drop functions of the desktop platform for the glue layouts. Target `arm64mac`: `libhost.a`, the app, libobjc and the AppKit, CoreFoundation, CoreGraphics, Foundation and QuartzCore stubs from the Mac's SDK (`platforms/macos/targets/`, git-ignored).

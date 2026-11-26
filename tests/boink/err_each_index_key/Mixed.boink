@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { hs : List({ id : Str, n : U64 }) }
+</script>
+
+<ul>
+	{#each hs as h, i (h.n + i)}
+		<li>{h.id} {i}</li>
+	{/each}
+</ul>
