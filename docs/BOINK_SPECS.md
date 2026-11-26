@@ -88,7 +88,7 @@ How each runner gets the steps:
 |---|---|
 | TestHost | `Spec.parse(text)` then `NativeRunner.run(steps, view, model)` in an `expect` or in a small runner app |
 | Web | `tests/spec/web.roc` (basic-cli, `roc-playwright`) imports `packages/spec`; built one time, it runs every spec given on the command line in one browser, one page per spec |
-| Desktop, DVUI | `tools/spec/emit.roc FILE.scm...` prints canonical step lines (one step per line, today's tokens: words, quoted strings, `@n`). `scripts/desktop.sh` and `build.zig` run it once per test run into `.tmp/spec/` and give the lines to `--boink-ui`, `--script` or `--boink-test` |
+| Desktop, DVUI | `tests/spec/emit.roc FILE.scm...` prints canonical step lines (one step per line, today's tokens: words, quoted strings, `@n`). `scripts/desktop.sh` and `build.zig` run it once per test run into `.tmp/spec/` and give the lines to `--boink-ui`, `--script` or `--boink-test` |
 
 The canonical lines are the union vocabulary of today's three dialects, with one name per step (SP3 renames the drivers' verbs where they differ). They are an interchange form, never written by hand.
 
@@ -135,7 +135,7 @@ DVUI renders `window`, `row`, `button`, `label`, not HTML. Role locators reach b
 |---|---|---|
 | 1 | The first spec: counter, on all four runners | - |
 | 2 | Parity scripts (53): already shared; convert mechanically | - |
-| 3 | DVUI scripts (56) and desktop task scripts: a converter `tools/spec/from_txt.roc` writes `.scm`; the `.txt` files go in the same commit | `--boink-seeds` goldens stay as data |
+| 3 | DVUI scripts (56) and desktop task scripts: a converter `tests/spec/from_txt.roc` writes `.scm`; the `.txt` files go in the same commit | `--boink-seeds` goldens stay as data |
 | 4 | Desktop harness scripts (m2 to m5, dev, sets): same converter; host steps go in `only` | Rect and pixel goldens stay as files the steps name |
 | 5 | Web e2e (53): one test at a time, each a spec beside its app | `jsbench_test`, `biglist_test` (timing), `stress_test` (heap cycles; becomes a soak spec in SP6), the alloc recording mode (`ALLOC_RECORD`) |
 
@@ -189,11 +189,11 @@ A seeded loop (`.tmp/specs-fuzz/keyed_model.zig`, 20,000 cases) against `keyed.z
 
 | Step | Work | Files | Owner | Gate | Depends on |
 |---|---|---|---|---|---|
-| SP0 | `packages/spec`: `Scm.roc` (section 3 grammar, errors with line and column), `Step.roc`, `Emit.roc`; `tools/spec/emit.roc` | `packages/spec/`, `tools/spec/` | desktop session | `roc test` of the parser: every step parses, 10 bad specs give their error; emitted lines round-trip | - |
+| SP0 | `packages/spec`: `Scm.roc` (section 3 grammar, errors with line and column), `Step.roc`, `Emit.roc`; `tests/spec/emit.roc` | `packages/spec/`, `tests/spec/` | desktop session | `roc test` of the parser: every step parses, 10 bad specs give their error; emitted lines round-trip | - |
 | SP1 | Native runner: `TestHost.dom`, `Dom.roc` (roles, names, visibility), input state, stubs, virtual time; the first spec `examples/counter/specs/counter.scm` | `packages/core/TestHost.roc`, `packages/spec/` | desktop session | The counter spec passes in `roc test`; a mutant (no `+1`) fails it | SP0 |
 | SP2 | Web runner `tests/spec/web.roc`, `Missing.roc`, manual timer mode in the check host | `tests/spec/`, `platforms/web/www/runtime.js` | desktop session | Counter spec passes; each locator kind checked once; verdict lines equal SP1's | SP1, after M1 (`runtime.js` held) |
 | SP3 | Desktop and DVUI read the canonical lines; one verb per step | `uiscript.rs`, `script.rs`, `platforms/dvui/host/script.zig`, `scripts/desktop.sh`, `build.zig` | desktop session | Counter spec on desktop and DVUI; the four verdict files equal (first gate); old `.txt` suites still pass | SP0 |
-| SP4 | Migrate parity, DVUI and desktop scripts (converter, then delete `.txt`); `parity.mjs` goes | `tests/parity`, `tests/dvui`, `tests/desktop`, `tools/spec/from_txt.roc` | desktop session | Same pass set; `expect calls` lines equal; desktop-test and DVUI time not over +10 % | SP3 |
+| SP4 | Migrate parity, DVUI and desktop scripts (converter, then delete `.txt`); `parity.mjs` goes | `tests/parity`, `tests/dvui`, `tests/desktop`, `tests/spec/from_txt.roc` | desktop session | Same pass set; `expect calls` lines equal; desktop-test and DVUI time not over +10 % | SP3 |
 | SP5 | Migrate the web e2e tests to specs beside their apps | `tests/e2e`, `examples/*/specs`, `tests/e2e/parts.txt` | desktop session | Same tests pass on web; e2e web time at most 300 s for both parts (today 562 s); native time of all specs under 60 s | SP2 |
 | SP6 | Walks (`--walk SEED STEPS`) on native, desktop, DVUI; soak spec for stress | runners, `scripts/ci.sh` | desktop session | Seeds 0 to 9 x 200 steps per app under 120 s total; a planted engine fault (skip one hole refresh) found | SP4, SP5 |
 | FZ1 | Keyed plan and LIS model loops (section 10) | `hostlib/engine/keyed_fuzz_test.zig`, `root.zig` | desktop session | The 3 mutants of section 11 killed; under 2 s | - |
@@ -215,7 +215,7 @@ A seeded loop (`.tmp/specs-fuzz/keyed_model.zig`, 20,000 cases) against `keyed.z
 Rows for 6.2 (paste after the E1 row):
 
 ```
-| SP0 | `.scm` parser in Roc (`packages/spec`: Scm, Step, Emit) and `tools/spec/emit.roc` (docs/BOINK_SPECS.md) | `packages/spec/`, `tools/spec/` | Parser tests; 10 bad specs give their errors; emitted lines round-trip | - |
+| SP0 | `.scm` parser in Roc (`packages/spec`: Scm, Step, Emit) and `tests/spec/emit.roc` (docs/BOINK_SPECS.md) | `packages/spec/`, `tests/spec/` | Parser tests; 10 bad specs give their errors; emitted lines round-trip | - |
 | SP1 [C] | Native runner on TestHost: `TestHost.dom`, roles and names, input state, stubs, virtual time; `examples/counter/specs/counter.scm` | `packages/core/TestHost.roc`, `packages/spec/` | Counter spec passes; a mutant fails it | SP0 |
 | SP2 | Web runner on `roc-playwright` (`tests/spec/web.roc`), `Missing.roc`, manual timer mode | `tests/spec/`, `platforms/web/www/runtime.js` | Verdict lines equal SP1's | SP1, M1 |
 | SP3 | Desktop and DVUI drivers read canonical step lines | `uiscript.rs`, `script.rs`, `platforms/dvui/host/script.zig`, `scripts/desktop.sh`, `build.zig` | Counter spec equal on all four runners | SP0 |

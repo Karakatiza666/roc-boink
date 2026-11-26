@@ -1,0 +1,402 @@
+import Scm
+import Step
+import "specs/every.scm" as every : Str
+
+## The canonical step lines (docs/BOINK_SPECS.md 4): the form the desktop
+## (Rust) and DVUI (Zig) drivers read with the tokenizer they have today.
+## An interchange form, never written by hand.
+##
+## One item per line, tokens separated by one space:
+##
+## - words: step names, locator kinds, roles, hosts, keywords such as `dark`,
+##   numbers and `true`/`false`;
+## - quoted strings for every text, with the escapes `\\`, `\"`, `\n`, `\t`
+##   and `\r`;
+## - `@n` after a locator whose `:nth` is `n`.
+##
+## The first line is `test "NAME"`, then one line per setup item, then one
+## per step. A step of an `only` block starts with `only HOST...`. Every
+## step reads positionally: its name fixes its arguments, a locator is its
+## kind and then one value (`role ROLE "NAME"`: two), an optional argument
+## is last, and nothing depends on whether a token was quoted. The step
+## names are the `.scm` names.
+Emit := [].{
+
+	## Every line of a spec, `only` blocks as prefixes.
+	lines : Step.Spec -> Str
+	lines = |spec| {
+		steps = spec.steps.map(
+			|p|
+				if p.only.is_empty() {
+					Emit.step(p.step)
+				} else {
+					"only ${Str.join_with(p.only.map(Step.host_name), " ")} ${Emit.step(p.step)}"
+				},
+		)
+		Emit.join(spec, steps)
+	}
+
+	## The lines one runner reads: the core steps and its `only` steps,
+	## without prefixes. A core step the runner cannot run is an error.
+	for_host : Step.Spec, Step.Host -> Try(Str, Scm.Problem)
+	for_host = |spec, host| {
+		placed = Step.for_host(spec, host)?
+		Ok(Emit.join(spec, placed.map(|p| Emit.step(p.step))))
+	}
+
+	join : Step.Spec, List(Str) -> Str
+	join = |spec, steps| {
+		head = ["test ${Emit.quote(spec.name)}"].concat(spec.setup.map(Emit.setup))
+		"${Str.join_with(head.concat(steps), "\n")}\n"
+	}
+
+	## A quoted string token.
+	quote : Str -> Str
+	quote = |s| {
+		escaped = s.replace_each("\\", "\\\\").replace_each("\"", "\\\"").replace_each("\n", "\\n").replace_each("\t", "\\t").replace_each("\r", "\\r")
+		"\"${escaped}\""
+	}
+
+	## A decimal without a trailing `.0`.
+	dec : Dec -> Str
+	dec = |d| {
+		s = d.to_str()
+		if (s.ends_with(".0")) s.drop_suffix(".0") else s
+	}
+
+	setup : Step.Setup -> Str
+	setup = |s|
+		match s {
+			App({ path, view }) => "app ${Emit.quote(path)} ${if (view == Dvui) "dvui" else "html"}"
+			Args(a) => "args ${Emit.quote(a)}"
+			Seed(n) => "seed ${n.to_str()}"
+			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
+			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+		}
+
+	## A locator's tokens, with its `@n`.
+	loc : Step.Loc -> Str
+	loc = |l| {
+		by = match l.by {
+			Role({ role, name }) => "role ${role} ${Emit.quote(name)}"
+			Label(v) => "label ${Emit.quote(v)}"
+			Text(v) => "text ${Emit.quote(v)}"
+			TestId(v) => "test-id ${Emit.quote(v)}"
+			Css(v) => "css ${Emit.quote(v)}"
+		}
+		match l.nth {
+			Unique => by
+			Nth(k) => "${by} @${k.to_str()}"
+		}
+	}
+
+	## A step's line, without an `only` prefix.
+	step : Step -> Str
+	step = |s| {
+		n = Step.name(s)
+		q = Emit.quote
+		args = match s {
+			Click(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
+			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) => [Emit.loc(l), q(t)]
+			Press({ target, chord }) =>
+				match target {
+					Focused => ["focused", q(Step.chord_text(chord))]
+					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
+				}
+			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
+			Back | Forward | ExpectLaw | DevSave | Labels => []
+			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
+			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
+			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
+			ExpectCount(l, k) => [Emit.loc(l), k.to_str()]
+			StubHttp({ label, url, status, body, headers }) => [q(label), q(url), status.to_str(), q(body)].concat(headers.join_map(|h| [q(h.name), q(h.value)]))
+			StubHttpReject({ label, kind, detail }) => [q(label), if (kind == Network) "network" else "timeout", q(detail)]
+			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | Advance(k) | Wait(k) => [k.to_str()]
+			EmitPort({ port, json }) => [q(port), q(json)]
+			AnswerPort({ occurrence, answer }) =>
+				[occurrence.to_str()].concat(
+					match answer {
+						Reply(j) => ["reply", q(j)]
+						Throw(m) => ["throw", q(m)]
+						TooLarge => ["too-large"]
+						Timeout => ["timeout"]
+					},
+				)
+			ExpectPortSent({ port, index, json }) => [q(port), index.to_str(), q(json)]
+			ExpectTasks(ks) => ks.map(q)
+			Until({ ms, check }) => [ms.to_str(), Emit.step(check)]
+			Size({ width, height, scale }) => [width.to_str(), height.to_str(), Emit.dec(scale)]
+			Scheme(sc) => [if (sc == Dark) "dark" else "light"]
+			Motion(m) => [if (m == Reduce) "reduce" else "no-preference"]
+			Ime(i) =>
+				match i {
+					Enable => ["enable"]
+					Disable => ["disable"]
+					Preedit({ text, cursor }) =>
+						match cursor {
+							AtEnd => ["preedit", q(text)]
+							At(k) => ["preedit", q(text), k.to_str()]
+						}
+					Commit(t) => ["commit", q(t)]
+				}
+			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
+			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]
+			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
+			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
+			BenchWheel({ target, dy, frames }) => ["wheel", Emit.loc(target), dy.to_str(), frames.to_str()]
+		}
+		Str.join_with([n].concat(args), " ")
+	}
+
+	# ------------------------------------------------------------ the reader
+
+	## Read step lines back into a spec. Blank lines and `# ` comments are
+	## skipped, as the drivers do.
+	read : Str -> Try(Step.Spec, Scm.Problem)
+	read = |text| {
+		var $name = Err(NoTest)
+		var $setup = []
+		var $steps = []
+		var $line_no = 0.U64
+		for raw in text.split_on("\n") {
+			$line_no = $line_no + 1
+			start = { line: $line_no, column: 1 }
+			(toks, nth) = Emit.tokenize(raw, $line_no)?
+			match toks {
+				[] => {}
+				[head, .. as rest] =>
+					match $name {
+						Err(NoTest) => {
+							match (head.text, rest) {
+								("test", [n]) => {
+									$name = Ok(n.text)
+								}
+								_ => return Err({ pos: head.pos, message: "the step lines start with test \"NAME\"" })
+							}
+						}
+						Ok(_) =>
+							if head.text == "only" {
+								(only_hosts, body) = Emit.hosts(rest, head.pos)?
+								$steps = $steps.append({ step: Step.line(body, nth, head.pos)?, only: only_hosts, pos: start })
+							} else if Step.is_setup_name(head.text) {
+								if !$steps.is_empty() {
+									return Err({ pos: head.pos, message: "the setup line ${head.text} comes after a step" })
+								}
+								$setup = $setup.append({ item: Step.setup_line(toks, head.pos)?, pos: start })
+							} else {
+								$steps = $steps.append({ step: Step.line(toks, nth, head.pos)?, only: [], pos: start })
+							}
+					}
+			}
+		}
+		test_name = match $name {
+			Ok(n) => n
+			Err(NoTest) => return Err({ pos: { line: 1, column: 1 }, message: "the step lines start with test \"NAME\"" })
+		}
+		if $steps.is_empty() {
+			return Err({ pos: { line: $line_no, column: 1 }, message: "the test has no steps" })
+		}
+		Step.finish({ name: test_name, setup: $setup, steps: $steps })
+	}
+
+	## The hosts of an `only` prefix and the step after them.
+	hosts : List(Step.Tok), Scm.Pos -> Try((List(Step.Host), List(Step.Tok)), Scm.Problem)
+	hosts = |toks, pos| {
+		var $out = []
+		var $i = 0.U64
+		while $i < toks.len() {
+			match toks.get($i) {
+				Ok(tok) =>
+					match Step.host_of(tok.text) {
+						Ok(h) => {
+							if $out.contains(h) {
+								return Err({ pos: tok.pos, message: "host ${tok.text} is named twice" })
+							}
+							$out = $out.append(h)
+							$i = $i + 1
+						}
+						Err(_) => break
+					}
+				Err(_) => break
+			}
+		}
+		if $out.is_empty() {
+			return Err({ pos, message: "only names at least one host: native, web, desktop or dvui" })
+		}
+		body = toks.drop_first($i)
+		match body.first() {
+			Err(_) => Err({ pos, message: "only holds at least one step" })
+			Ok(t) if t.text == "only" => Err({ pos: t.pos, message: "only blocks do not nest" })
+			Ok(_) => Ok(($out, body))
+		}
+	}
+
+	## The tokens of a line and its `@n`: words, quoted strings, `@n`; a `#`
+	## followed by a space or the line end starts a comment.
+	tokenize : Str, U64 -> Try((List(Step.Tok), [Unique, Nth(U64)]), Scm.Problem)
+	tokenize = |raw, line_no| {
+		bytes = raw.to_utf8()
+		var $i = 0.U64
+		var $col = 1.U64
+		var $toks = []
+		var $nth = Unique
+		at = |col| { line: line_no, column: col }
+		while $i < bytes.len() {
+			b = bytes.get($i) ?? 0
+			if b == ' ' or b == '\t' or b == '\r' {
+				$i = $i + 1
+				$col = $col + 1
+			} else if b == '#' and ((bytes.get($i + 1) ?? ' ') == ' ' or (bytes.get($i + 1) ?? ' ') == '\t') {
+				break
+			} else if b == '"' {
+				start = $col
+				$i = $i + 1
+				$col = $col + 1
+				var $out = []
+				var $closed = Bool.False
+				while $i < bytes.len() and !$closed {
+					d = bytes.get($i) ?? 0
+					if d == '"' {
+						$closed = Bool.True
+					} else if d == '\\' {
+						e = bytes.get($i + 1) ? |_| { pos: at(start), message: "unterminated string" }
+						decoded = match e {
+							'n' => '\n'
+							'r' => '\r'
+							't' => '\t'
+							'"' => '"'
+							'\\' => '\\'
+							_ => return Err({ pos: at($col), message: "unsupported string escape" })
+						}
+						$out = $out.append(decoded)
+						$i = $i + 1
+						$col = $col + 1
+					} else {
+						$out = $out.append(d)
+					}
+					$i = $i + 1
+					if d < 0x80 or d >= 0xC0 {
+						$col = $col + 1
+					}
+				}
+				if !$closed {
+					return Err({ pos: at(start), message: "unterminated string" })
+				}
+				s = Str.from_utf8($out) ? |_| { pos: at(start), message: "string is not valid UTF-8" }
+				$toks = $toks.append({ text: s, pos: at(start) })
+			} else {
+				start = $col
+				from = $i
+				while $i < bytes.len() and !((bytes.get($i) ?? ' ') == ' ' or (bytes.get($i) ?? ' ') == '\t' or (bytes.get($i) ?? ' ') == '\r') {
+					d = bytes.get($i) ?? 0
+					$i = $i + 1
+					if d < 0x80 or d >= 0xC0 {
+						$col = $col + 1
+					}
+				}
+				w = Str.from_utf8(bytes.sublist({ start: from, len: $i - from })) ? |_| { pos: at(start), message: "word is not valid UTF-8" }
+				if w.starts_with("@") and w != "@" {
+					k = U64.from_str(w.drop_prefix("@")) ? |_| { pos: at(start), message: "bad @n: ${w}" }
+					match $nth {
+						Nth(_) => return Err({ pos: at(start), message: "a line has one @n" })
+						Unique => {
+							$nth = Nth(k)
+						}
+					}
+				} else {
+					$toks = $toks.append({ text: w, pos: at(start) })
+				}
+			}
+		}
+		Ok(($toks, $nth))
+	}
+}
+
+# ------------------------------------------------------------------ tests
+
+expect {
+	match Step.parse(every) {
+		Ok(spec) => spec.steps.len() == 74 and spec.setup.len() == 5
+		Err(_) => Bool.False
+	}
+}
+
+## Round trip: parse, emit, read the lines: the same steps.
+expect {
+	match Step.parse(every) {
+		Ok(spec) => Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## Emitting again gives the same lines.
+expect {
+	match Step.parse(every) {
+		Ok(spec) => Emit.read(Emit.lines(spec)).map_ok(Emit.lines) == Ok(Emit.lines(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## The canonical lines of the design's example.
+expect {
+	text =
+		\\(test "Counter"
+		\\  (steps
+		\\    (click (role button :name "+"))
+		\\    (expect-text (label "count") "1")
+		\\    (click (css "li" :nth 2))
+		\\    (only desktop dvui (size 320 200))))
+	want =
+		\\test "Counter"
+		\\click role button "+"
+		\\expect-text label "count" "1"
+		\\click css "li" @2
+		\\only desktop dvui size 320 200 1
+		\\
+	Step.parse(text).map_ok(Emit.lines) == Ok(want)
+}
+
+## The lines of one host: no prefixes, the other hosts' steps gone.
+expect {
+	text =
+		\\(test "h" (setup (args "-v")) (steps (click (label "a")) (only web (back)) (only dvui (scheme dark))))
+	want =
+		\\test "h"
+		\\args "-v"
+		\\click label "a"
+		\\scheme dark
+		\\
+	(Step.parse(text) ?? { name: "", setup: [], steps: [] }) |> Emit.for_host(Dvui) == Ok(want)
+}
+
+## Every quoted text survives, whatever it holds.
+expect Emit.quote("a\"b\\c\nd\te\rf") == "\"a\\\"b\\\\c\\nd\\te\\rf\""
+expect Emit.dec(1) == "1" and Emit.dec(0.25) == "0.25" and Emit.dec(-0.5) == "-0.5"
+
+## The line reader: comments, blank lines, errors at their line and column.
+expect {
+	lines =
+		\\# a comment
+		\\test "t"
+		\\
+		\\click css "#a" @1  # trailing comment
+	Emit.read(lines).map_ok(|s| s.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) })])
+}
+
+read_problem : Str -> Str
+read_problem = |text|
+	match Emit.read(text) {
+		Ok(_) => "read"
+		Err(p) => Scm.describe(p)
+	}
+
+expect read_problem("click label \"a\"\n") == "1:1: the step lines start with test \"NAME\""
+expect read_problem("test \"t\"\nclick label \"a\" @1 @2\n") == "2:20: a line has one @n"
+expect read_problem("test \"t\"\nexpect-law @1\n") == "2:1: @1 without a locator"
+expect read_problem("test \"t\"\nclick label \"a\nb\n") == "2:13: unterminated string"
+expect read_problem("test \"t\"\nclick label \"a\" \"b\"\n") == "2:17: click has an extra argument b"
+expect read_problem("test \"t\"\nclick\n") == "2:1: click needs a locator"
+expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the setup line args comes after a step"
+expect read_problem("test \"t\"\nsize 1 2 1\n") == "2:1: size is a host step; put it in (only HOST ...)"
+expect read_problem("test \"t\"\nonly web only dvui labels\n") == "2:10: only blocks do not nest"
+expect read_problem("test \"t\"\nrun-effect 0\n") == "2:12: the effect occurrence is one-based"

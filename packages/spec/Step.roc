@@ -1,0 +1,1488 @@
+import Scm
+
+## The typed steps of a Boink spec (docs/BOINK_SPECS.md 3).
+##
+## ```scheme
+## (test "name"
+##   (setup ...)   ; optional: app, args, seed, initial-location, file
+##   (steps ...))  ; at least one step
+## ```
+##
+## `parse` reads a `.scm` file. A step outside `(only HOST... STEP...)` is a
+## core step that every runner runs; a host step (`size`, `drag`, ...) must
+## be in an `only` block. `for_host` gives the steps of one runner and
+## refuses, with the step's name, a core step that runner cannot run.
+##
+## Each step's grammar is written once, against a cursor that reads either
+## the arguments of a `.scm` form or the tokens of a canonical step line
+## (`Emit`), so both spellings mean the same steps.
+Step := [
+	Click(Loc),
+	Fill(Loc, Str),
+	Check(Loc),
+	Uncheck(Loc),
+	SelectOption(Loc, Str),
+	Press({ target : [Focused, At(Loc)], chord : Chord }),
+	Focus(Loc),
+	Blur(Loc),
+	Submit(Loc),
+	Navigate(Str),
+	Back,
+	Forward,
+	PointerMove(Loc),
+	PointerDown(Loc),
+	ExpectText(Loc, Str),
+	ExpectValue(Loc, Str),
+	ExpectVisible(Loc),
+	ExpectAbsent(Loc),
+	ExpectAttr({ target : Loc, name : Str, value : Str }),
+	ExpectNoAttr({ target : Loc, name : Str }),
+	ExpectChecked(Loc, Bool),
+	ExpectDisabled(Loc, Bool),
+	ExpectFocused(Loc),
+	ExpectLocation(Str),
+	ExpectTitle(Str),
+	ExpectCount(Loc, U64),
+	StubHttp({ label : Str, url : Str, status : U64, body : Str, headers : List({ name : Str, value : Str }) }),
+	StubHttpReject({ label : Str, kind : [Network, Timeout], detail : Str }),
+	RunEffect(U64),
+	ExpectPendingEffects(U64),
+	TickInterval(U64),
+	EmitPort({ port : Str, json : Str }),
+	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
+	ExpectPortSent({ port : Str, index : U64, json : Str }),
+	ExpectLaw,
+	ExpectCalls(U64),
+	ExpectWrites(U64),
+	ExpectAllocs(Str),
+	ExpectBlocks(U64),
+	ExpectSubs(U64),
+	ExpectTasks(List(Str)),
+	MarkNode(Loc, Str),
+	ExpectSameNode(Loc, Str),
+	Advance(U64),
+	Wait(U64),
+	DevSave,
+	DevError(Str),
+	Until({ ms : U64, check : Step }),
+	Size({ width : U64, height : U64, scale : Dec }),
+	Scheme([Light, Dark]),
+	Motion([Reduce, NoPreference]),
+	Ime([Enable, Disable, Preedit({ text : Str, cursor : [AtEnd, At(U64)] }), Commit(Str)]),
+	Wheel(Loc, I64),
+	Drag({ target : Loc, from_x : Dec, from_y : Dec, to_x : Dec, to_y : Dec }),
+	ExpectRect({ target : Loc, x : Dec, y : Dec, width : Dec, height : Dec }),
+	Screenshot(Str),
+	Mark(Str),
+	Delta({ mark : Str, field : Str, min : I64, max : I64 }),
+	BenchWheel({ target : Loc, dy : I64, frames : U64 }),
+	Labels,
+].{
+	is_eq : _
+
+	## An element of the page. `nth` is today's `@n`: zero-based, and
+	## `Unique` (no `:nth`) means the locator must match one element only.
+	Loc : { by : By, nth : [Unique, Nth(U64)] }
+
+	## `Role` matches an explicit or implicit ARIA role with its accessible
+	## name; `Label` an `aria-label` or a `<label>`; `Text` an element whose
+	## text is exactly the string; `TestId` its `data-testid`; `Css` a CSS
+	## selector of the app's vocabulary.
+	By : [Role({ role : Str, name : Str }), Label(Str), Text(Str), TestId(Str), Css(Str)]
+
+	## A key with its modifiers, from `"Control+Shift+a"`.
+	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, key : Str }
+
+	## The runners (docs/BOINK_SPECS.md 1).
+	Host : [Native, Web, Desktop, Dvui]
+
+	## The setup of a spec. `App` names the app and its view vocabulary.
+	Setup : [App({ path : Str, view : [Html, Dvui] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str })]
+
+	## A step, the hosts of its `only` block (empty: a core step) and where
+	## it was written.
+	Placed : { step : Step, only : List(Host), pos : Scm.Pos }
+
+	## A parsed spec.
+	Spec : { name : Str, setup : List(Setup), steps : List(Placed) }
+
+	## A spec without its positions, to compare two spellings of it.
+	Shape : { name : Str, setup : List(Setup), steps : List({ step : Step, only : List(Host) }) }
+
+	shape : Spec -> Shape
+	shape = |spec| { name: spec.name, setup: spec.setup, steps: spec.steps.map(|p| { step: p.step, only: p.only }) }
+
+	# ------------------------------------------------------------- the spec
+
+	## Parse one `.scm` spec file.
+	parse : Str -> Try(Spec, Scm.Problem)
+	parse = |source| {
+		root = Scm.read_one(source)?
+		(items, pos) = match root {
+			List(xs, p) => (xs, p)
+			other => return Err(Scm.bad(other, "a spec is one (test \"name\" ...) form"))
+		}
+		head = items.get(0) ?? return Err({ pos, message: "a spec is one (test \"name\" ...) form" })
+		if !Scm.is_sym(head, "test") {
+			return Err(Scm.bad(head, "a spec starts with `test`"))
+		}
+		test_name = match items.get(1) {
+			Ok(Str(s, _)) => s
+			Ok(other) => return Err(Scm.bad(other, "the test name must be a string"))
+			Err(_) => return Err({ pos, message: "the test needs a name" })
+		}
+		var $setup = []
+		var $steps = []
+		var $saw_setup = Bool.False
+		var $saw_steps = Bool.False
+		for section in items.drop_first(2) {
+			(sub, spos) = match section {
+				List(xs, p) => (xs, p)
+				other => return Err(Scm.bad(other, "expected a (setup ...) or (steps ...) section"))
+			}
+			first = sub.get(0) ?? return Err({ pos: spos, message: "empty section" })
+			if Scm.is_sym(first, "setup") {
+				if $saw_setup or $saw_steps {
+					return Err({ pos: spos, message: "setup must come once, before steps" })
+				}
+				$saw_setup = Bool.True
+				for f in sub.drop_first(1) {
+					$setup = $setup.append({ item: Step.setup_form(f)?, pos: Scm.pos_of(f) })
+				}
+			} else if Scm.is_sym(first, "steps") {
+				if $saw_steps {
+					return Err({ pos: spos, message: "steps must come once" })
+				}
+				$saw_steps = Bool.True
+				if sub.len() == 1 {
+					return Err({ pos: spos, message: "steps must hold at least one step" })
+				}
+				for f in sub.drop_first(1) {
+					$steps = $steps.concat(Step.top_form(f)?)
+				}
+			} else {
+				return Err(Scm.bad(first, "unknown section ${Scm.show(first)}; expected setup or steps"))
+			}
+		}
+		if !$saw_steps {
+			return Err({ pos, message: "the test has no (steps ...) section" })
+		}
+		Step.finish({ name: test_name, setup: $setup, steps: $steps })
+	}
+
+	## The checks both spellings share: each setup item once (files by name),
+	## and every host step in an `only` block.
+	finish : { name : Str, setup : List({ item : Setup, pos : Scm.Pos }), steps : List(Placed) } -> Try(Spec, Scm.Problem)
+	finish = |parts| {
+		var $seen = []
+		var $files = []
+		for s in parts.setup {
+			match s.item {
+				File(f) => {
+					if $files.contains(f.name) {
+						return Err({ pos: s.pos, message: "file \"${f.name}\" is given more than once" })
+					}
+					$files = $files.append(f.name)
+				}
+				other => {
+					n = Step.setup_name(other)
+					if $seen.contains(n) {
+						return Err({ pos: s.pos, message: "${n} is given more than once" })
+					}
+					$seen = $seen.append(n)
+				}
+			}
+		}
+		for p in parts.steps {
+			if p.only.is_empty() and Step.is_host(p.step) {
+				return Err({ pos: p.pos, message: "${Step.name(p.step)} is a host step; put it in (only HOST ...)" })
+			}
+		}
+		Ok({ name: parts.name, setup: parts.setup.map(|s| s.item), steps: parts.steps })
+	}
+
+	## A form of `(steps ...)`: one step, or an `only` block of steps.
+	top_form : Scm.Sx -> Try(List(Placed), Scm.Problem)
+	top_form = |sx|
+		match sx {
+			List([Sym("only", _), .. as rest], pos) => {
+				var $hosts = []
+				var $i = 0.U64
+				while $i < rest.len() {
+					match Scm.arg(rest, $i) {
+						Sym(h, hpos) => {
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop or dvui" }
+							if $hosts.contains(host) {
+								return Err({ pos: hpos, message: "host ${h} is named twice" })
+							}
+							$hosts = $hosts.append(host)
+							$i = $i + 1
+						}
+						_ => break
+					}
+				}
+				if $hosts.is_empty() {
+					return Err({ pos, message: "only names at least one host: native, web, desktop or dvui" })
+				}
+				sub = rest.drop_first($i)
+				if sub.is_empty() {
+					return Err({ pos, message: "only holds at least one step" })
+				}
+				var $out = []
+				for f in sub {
+					match f {
+						List([Sym("only", _), ..], p) => return Err({ pos: p, message: "only blocks do not nest" })
+						List(_, _) => {
+							$out = $out.append({ step: Step.form(f)?, only: $hosts, pos: Scm.pos_of(f) })
+						}
+						_ => return Err(Scm.bad(f, "only lists its hosts before its steps, got ${Scm.show(f)}"))
+					}
+				}
+				Ok($out)
+			}
+			_ => Ok([{ step: Step.form(sx)?, only: [], pos: Scm.pos_of(sx) }])
+		}
+
+	host_of : Str -> Try(Host, [NotAHost])
+	host_of = |h|
+		match h {
+			"native" => Ok(Native)
+			"web" => Ok(Web)
+			"desktop" => Ok(Desktop)
+			"dvui" => Ok(Dvui)
+			_ => Err(NotAHost)
+		}
+
+	host_name : Host -> Str
+	host_name = |h|
+		match h {
+			Native => "native"
+			Web => "web"
+			Desktop => "desktop"
+			Dvui => "dvui"
+		}
+
+	## The steps one runner runs: the core steps and those of its `only`
+	## blocks. A core step the runner cannot run refuses the spec with the
+	## step's name (docs/BOINK_SPECS.md 3.2: no silent skip).
+	for_host : Spec, Host -> Try(List(Placed), Scm.Problem)
+	for_host = |spec, host| {
+		var $out = []
+		for p in spec.steps {
+			if p.only.is_empty() {
+				match Step.refusal(p.step, host) {
+					Ok(why) => return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on ${Step.host_name(host)}: ${why}; put it in (only ...) for the other hosts" })
+					Err(_) => {}
+				}
+				$out = $out.append(p)
+			} else if p.only.contains(host) {
+				$out = $out.append(p)
+			}
+		}
+		Ok($out)
+	}
+
+	## Why a core step cannot run on a host (docs/BOINK_SPECS.md 5).
+	refusal : Step, Host -> Try(Str, [Runs])
+	refusal = |step, host|
+		match (host, step) {
+			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
+			(Native, ExpectPendingEffects(_)) => Ok("the native runner runs a task to its end when it starts")
+			(Native, Wait(_)) => Ok("the native runner has virtual time only")
+			(Native, Until(_)) => Ok("the native runner has virtual time only")
+			_ => Err(Runs)
+		}
+
+	# ------------------------------------------------------------- the steps
+
+	## The step's name, as written in a spec and in a step line.
+	name : Step -> Str
+	name = |step|
+		match step {
+			Click(_) => "click"
+			Fill(_, _) => "fill"
+			Check(_) => "check"
+			Uncheck(_) => "uncheck"
+			SelectOption(_, _) => "select-option"
+			Press(_) => "press"
+			Focus(_) => "focus"
+			Blur(_) => "blur"
+			Submit(_) => "submit"
+			Navigate(_) => "navigate"
+			Back => "back"
+			Forward => "forward"
+			PointerMove(_) => "pointer-move"
+			PointerDown(_) => "pointer-down"
+			ExpectText(_, _) => "expect-text"
+			ExpectValue(_, _) => "expect-value"
+			ExpectVisible(_) => "expect-visible"
+			ExpectAbsent(_) => "expect-absent"
+			ExpectAttr(_) => "expect-attr"
+			ExpectNoAttr(_) => "expect-no-attr"
+			ExpectChecked(_, _) => "expect-checked"
+			ExpectDisabled(_, _) => "expect-disabled"
+			ExpectFocused(_) => "expect-focused"
+			ExpectLocation(_) => "expect-current-location"
+			ExpectTitle(_) => "expect-document-title"
+			ExpectCount(_, _) => "expect-count"
+			StubHttp(_) => "stub-http"
+			StubHttpReject(_) => "stub-http-reject"
+			RunEffect(_) => "run-effect"
+			ExpectPendingEffects(_) => "expect-pending-effects"
+			TickInterval(_) => "tick-interval"
+			EmitPort(_) => "emit-port"
+			AnswerPort(_) => "answer-port"
+			ExpectPortSent(_) => "expect-port-sent"
+			ExpectLaw => "expect-law"
+			ExpectCalls(_) => "expect-calls"
+			ExpectWrites(_) => "expect-writes"
+			ExpectAllocs(_) => "expect-allocs"
+			ExpectBlocks(_) => "expect-blocks"
+			ExpectSubs(_) => "expect-subs"
+			ExpectTasks(_) => "expect-tasks"
+			MarkNode(_, _) => "mark-node"
+			ExpectSameNode(_, _) => "expect-same-node"
+			Advance(_) => "advance"
+			Wait(_) => "wait"
+			DevSave => "dev-save"
+			DevError(_) => "dev-error"
+			Until(_) => "until"
+			Size(_) => "size"
+			Scheme(_) => "scheme"
+			Motion(_) => "motion"
+			Ime(_) => "ime"
+			Wheel(_, _) => "wheel"
+			Drag(_) => "drag"
+			ExpectRect(_) => "expect-rect"
+			Screenshot(_) => "screenshot"
+			Mark(_) => "mark"
+			Delta(_) => "delta"
+			BenchWheel(_) => "bench"
+			Labels => "labels"
+		}
+
+	## A check: every check is named `expect-...`.
+	is_check : Step -> Bool
+	is_check = |step| Step.name(step).starts_with("expect-")
+
+	## A host step, which only an `only` block may hold.
+	is_host : Step -> Bool
+	is_host = |step|
+		match step {
+			Until({ check, .. }) => Step.is_host(check)
+			_ => Step.host_steps.contains(Step.name(step))
+		}
+
+	host_steps : List(Str)
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels"]
+
+	setup_name : Setup -> Str
+	setup_name = |s|
+		match s {
+			App(_) => "app"
+			Args(_) => "args"
+			Seed(_) => "seed"
+			InitialLocation(_) => "initial-location"
+			File(_) => "file"
+		}
+
+	# ------------------------------------------------------------ the cursor
+
+	## A token of a step line: its text (quotes removed) and position.
+	Tok : { text : Str, pos : Scm.Pos }
+
+	## The arguments a step reads: a form's or a line's.
+	Src : [Forms(List(Scm.Sx)), Toks(List(Tok))]
+
+	## The reader of one step's arguments. `nth` is the line's `@n`.
+	Cur : { src : Src, at : U64, name : Str, pos : Scm.Pos, nth : [Unique, Nth(U64)], used_nth : Bool }
+
+	Item : [F(Scm.Sx), T(Tok)]
+
+	item : Cur, Str -> Try((Item, Cur), Scm.Problem)
+	item = |c, what| {
+		next = { ..c, at: c.at + 1 }
+		missing = { pos: c.pos, message: "${c.name} needs ${what}" }
+		match c.src {
+			Forms(xs) =>
+				match xs.get(c.at) {
+					Ok(sx) => Ok((F(sx), next))
+					Err(_) => Err(missing)
+				}
+			Toks(ts) =>
+				match ts.get(c.at) {
+					Ok(t) => Ok((T(t), next))
+					Err(_) => Err(missing)
+				}
+		}
+	}
+
+	## The Sx a token means, for the number and boolean checks.
+	sx_of : Item -> Scm.Sx
+	sx_of = |i|
+		match i {
+			F(sx) => sx
+			T(t) => Scm.atom(t.text, t.pos)
+		}
+
+	has_more : Cur -> Bool
+	has_more = |c|
+		match c.src {
+			Forms(xs) => c.at < xs.len()
+			Toks(ts) => c.at < ts.len()
+		}
+
+	## No argument is left.
+	done : Cur -> Try({}, Scm.Problem)
+	done = |c|
+		match Step.item(c, "") {
+			Ok((F(sx), _)) => Err(Scm.bad(sx, "${c.name} has an extra argument ${Scm.show(sx)}"))
+			Ok((T(t), _)) => Err({ pos: t.pos, message: "${c.name} has an extra argument ${t.text}" })
+			Err(_) => Ok({})
+		}
+
+	text : Cur, Str -> Try((Str, Cur), Scm.Problem)
+	text = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		s = match i {
+			F(sx) => Scm.string(sx, what)?
+			T(t) => t.text
+		}
+		Ok((s, c1))
+	}
+
+	## A text that must not be empty.
+	name_text : Cur, Str -> Try((Str, Cur), Scm.Problem)
+	name_text = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		s = match i {
+			F(sx) => Scm.string(sx, what)?
+			T(t) => t.text
+		}
+		if s == "" {
+			return Err(Scm.bad(Step.sx_of(i), "${what} must not be empty"))
+		}
+		Ok((s, c1))
+	}
+
+	word : Cur, Str -> Try((Str, Cur), Scm.Problem)
+	word = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		s = match i {
+			F(sx) => Scm.symbol(sx, what)?
+			T(t) => t.text
+		}
+		Ok((s, c1))
+	}
+
+	## One of a few bare words.
+	choice : Cur, Str, List((Str, a)) -> Try((a, Cur), Scm.Problem)
+	choice = |c, what, options| {
+		(i, c1) = Step.item(c, what)?
+		w = match i {
+			F(sx) => Scm.symbol(sx, what)?
+			T(t) => t.text
+		}
+		match options.find_first(|(n, _)| n == w) {
+			Ok((_, v)) => Ok((v, c1))
+			Err(_) => {
+				names = options.map(|(n, _)| n)
+				Err(Scm.bad(Step.sx_of(i), "unknown ${what} ${w}; expected ${Step.or_list(names)}"))
+			}
+		}
+	}
+
+	## `a, b or c`.
+	or_list : List(Str) -> Str
+	or_list = |names|
+		match names {
+			[] => ""
+			[one] => one
+			_ => "${Str.join_with(names.drop_last(1), ", ")} or ${names.last() ?? ""}"
+		}
+
+	uint : Cur, Str -> Try((U64, Cur), Scm.Problem)
+	uint = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		Ok((Scm.unsigned(Step.sx_of(i), what)?, c1))
+	}
+
+	## A one-based ordinal.
+	ordinal : Cur, Str -> Try((U64, Cur), Scm.Problem)
+	ordinal = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		n = Scm.unsigned(Step.sx_of(i), what)?
+		if n == 0 {
+			return Err(Scm.bad(Step.sx_of(i), "${what} is one-based"))
+		}
+		Ok((n, c1))
+	}
+
+	int : Cur, Str -> Try((I64, Cur), Scm.Problem)
+	int = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		Ok((Scm.integer(Step.sx_of(i), what)?, c1))
+	}
+
+	dec : Cur, Str -> Try((Dec, Cur), Scm.Problem)
+	dec = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		Ok((Scm.decimal(Step.sx_of(i), what)?, c1))
+	}
+
+	boolean : Cur, Str -> Try((Bool, Cur), Scm.Problem)
+	boolean = |c, what| {
+		(i, c1) = Step.item(c, what)?
+		Ok((Scm.boolean(Step.sx_of(i), what)?, c1))
+	}
+
+	## The texts left, zero or more.
+	texts : Cur, Str -> Try((List(Str), Cur), Scm.Problem)
+	texts = |c, what| {
+		var $c = c
+		var $out = []
+		while Step.has_more($c) {
+			(s, next) = Step.text($c, what)?
+			$out = $out.append(s)
+			$c = next
+		}
+		Ok(($out, $c))
+	}
+
+	## A locator: a form `(label "x" :nth 2)`, or on a line the tokens
+	## `label "x"` with the line's `@n`.
+	loc : Cur -> Try((Loc, Cur), Scm.Problem)
+	loc = |c| {
+		(i, c1) = Step.item(c, "a locator")?
+		match i {
+			F(sx) => Ok((Step.locator(sx)?, c1))
+			T(t) => {
+				kind = t.text
+				(by, c2) = if kind == "role" {
+					(role, ca) = Step.word(c1, "the role")?
+					Step.check_role(role, t.pos)?
+					(n, cb) = Step.text(ca, "the accessible name")?
+					(Role({ role, name: n }), cb)
+				} else {
+					make = Step.loc_kind(kind) ? |_| { pos: t.pos, message: Step.unknown_kind(kind) }
+					(v, ca) = Step.text(c1, "the ${kind} value")?
+					(make(v), ca)
+				}
+				Ok(({ by, nth: c.nth }, { ..c2, used_nth: Bool.True }))
+			}
+		}
+	}
+
+	loc_kind : Str -> Try((Str -> By), [NotAKind])
+	loc_kind = |kind|
+		match kind {
+			"label" => Ok(|v| Label(v))
+			"text" => Ok(|v| Text(v))
+			"test-id" => Ok(|v| TestId(v))
+			"css" => Ok(|v| Css(v))
+			_ => Err(NotAKind)
+		}
+
+	unknown_kind : Str -> Str
+	unknown_kind = |kind| "unknown locator kind ${kind}; expected role, label, text, test-id or css"
+
+	## An ARIA role is lowercase letters.
+	check_role : Str, Scm.Pos -> Try({}, Scm.Problem)
+	check_role = |role, pos|
+		if role != "" and role.to_utf8().all(|b| b >= 'a' and b <= 'z') {
+			Ok({})
+		} else {
+			Err({ pos, message: "a role is a word of lowercase letters, got ${role}" })
+		}
+
+	## `(role ROLE :name "NAME")`, `(label "T")`, `(text "T")`,
+	## `(test-id "T")`, `(css "SEL")`, each with an optional `:nth K`.
+	locator : Scm.Sx -> Try(Loc, Scm.Problem)
+	locator = |sx| {
+		items = match sx {
+			List(xs, _) => xs
+			_ => return Err(Scm.bad(sx, "expected a locator such as (label \"Email\"), got ${Scm.show(sx)}"))
+		}
+		kind = match items.get(0) {
+			Ok(Sym(k, _)) => k
+			_ => return Err(Scm.bad(sx, "a locator starts with role, label, text, test-id or css"))
+		}
+		if kind == "role" {
+			role_shape = "a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
+			r = items.get(1) ? |_| Scm.bad(sx, role_shape)
+			role = match r {
+				Sym(s, _) => s
+				Str(s, _) => s
+				_ => return Err(Scm.bad(r, "a role is a bare word"))
+			}
+			Step.check_role(role, Scm.pos_of(r))?
+			fields = Scm.keywords(sx, items.drop_first(2))?
+			n = match fields.find_first(|f| f.key == ":name") {
+				Ok(f) => Scm.string(f.value, "the accessible name")?
+				Err(_) => return Err(Scm.bad(sx, role_shape))
+			}
+			nth = Step.nth_of(fields, 2)?
+			Ok({ by: Role({ role, name: n }), nth })
+		} else {
+			make = Step.loc_kind(kind) ? |_| Scm.bad(sx, Step.unknown_kind(kind))
+			v = match items.get(1) {
+				Ok(Str(s, _)) => s
+				_ => return Err(Scm.bad(sx, "a ${kind} locator is (${kind} \"VALUE\"), optionally with :nth K"))
+			}
+			fields = Scm.keywords(sx, items.drop_first(2))?
+			nth = Step.nth_of(fields, 1)?
+			Ok({ by: make(v), nth })
+		}
+	}
+
+	## `:nth K`, and no keyword but those the locator allows (`allowed`:
+	## 1 for `:nth`, 2 for `:name` and `:nth`).
+	nth_of : List({ key : Str, value : Scm.Sx }), U64 -> Try([Unique, Nth(U64)], Scm.Problem)
+	nth_of = |fields, allowed| {
+		for f in fields {
+			if f.key != ":nth" and !(allowed == 2 and f.key == ":name") {
+				return Err(Scm.bad(f.value, "unknown locator option ${f.key}; expected ${if (allowed == 2) ":name or :nth" else ":nth"}"))
+			}
+		}
+		match fields.find_first(|f| f.key == ":nth") {
+			Ok(f) => Ok(Nth(Scm.unsigned(f.value, ":nth")?))
+			Err(_) => Ok(Unique)
+		}
+	}
+
+	## A key chord: `Control+`, `Alt+`, `Shift+`, `Meta+` (each once), a key.
+	chord : Str, Scm.Pos -> Try(Chord, Scm.Problem)
+	chord = |text0, pos| {
+		var $rest = text0
+		var $mods = []
+		var $guard = 0.U64
+		while $guard < 8 {
+			$guard = $guard + 1
+			match ["Control", "Alt", "Shift", "Meta"].find_first(|m| $rest.starts_with("${m}+") and $rest != "${m}+") {
+				Err(_) => break
+				Ok(modifier) => {
+					if $mods.contains(modifier) {
+						return Err({ pos, message: "press repeats ${modifier}" })
+					}
+					$mods = $mods.append(modifier)
+					$rest = $rest.drop_prefix("${modifier}+")
+				}
+			}
+		}
+		if $rest == "" {
+			return Err({ pos, message: "press needs a key, got \"${text0}\"" })
+		}
+		Ok({ ctrl: $mods.contains("Control"), alt: $mods.contains("Alt"), shift: $mods.contains("Shift"), meta: $mods.contains("Meta"), key: $rest })
+	}
+
+	## The text of a chord: modifiers in the order Control, Alt, Shift, Meta.
+	chord_text : Chord -> Str
+	chord_text = |k| {
+		mods = [(k.ctrl, "Control+"), (k.alt, "Alt+"), (k.shift, "Shift+"), (k.meta, "Meta+")]
+		prefix = mods.keep_if(|(held, _)| held).map(|(_, s)| s)
+		"${Str.join_with(prefix, "")}${k.key}"
+	}
+
+	# ------------------------------------------------------------ the table
+
+	Arity : [Exactly(U64), Between(U64, U64), Any]
+
+	Form : { name : Str, arity : Arity, parse : Cur -> Try((Step, Cur), Scm.Problem) }
+
+	## One step from a `.scm` form.
+	form : Scm.Sx -> Try(Step, Scm.Problem)
+	form = |sx| {
+		(xs, pos) = match sx {
+			List(items, p) => (items, p)
+			_ => return Err(Scm.bad(sx, "a step is a (NAME ...) form, got ${Scm.show(sx)}"))
+		}
+		head = xs.get(0) ? |_| { pos, message: "a step is a (NAME ...) form, got ()" }
+		n = match head {
+			Sym(s, _) => s
+			_ => return Err(Scm.bad(head, "a step starts with its name, got ${Scm.show(head)}"))
+		}
+		if n == "only" {
+			return Err({ pos, message: "only blocks do not nest" })
+		}
+		entry = Step.forms.find_first(|f| f.name == n) ? |_| { pos, message: "unknown step ${n}" }
+		args = xs.drop_first(1)
+		Step.check_arity(sx, entry.arity, args.len())?
+		(step, c) = (entry.parse)({ src: Forms(args), at: 0, name: n, pos, nth: Unique, used_nth: Bool.False })?
+		Step.done(c)?
+		Ok(step)
+	}
+
+	check_arity : Scm.Sx, Arity, U64 -> Try({}, Scm.Problem)
+	check_arity = |sx, arity, got| {
+		n = Scm.head_of(sx)
+		match arity {
+			Exactly(k) if k != got => Err(Scm.bad(sx, "${n} takes ${k.to_str()} argument(s), got ${got.to_str()}"))
+			Between(lo, hi) if got < lo or got > hi => Err(Scm.bad(sx, "${n} takes ${lo.to_str()} to ${hi.to_str()} arguments, got ${got.to_str()}"))
+			_ => Ok({})
+		}
+	}
+
+	## One step from the tokens of a step line (after any `only` prefix):
+	## the name, its arguments and the line's `@n`.
+	line : List(Tok), [Unique, Nth(U64)], Scm.Pos -> Try(Step, Scm.Problem)
+	line = |toks, nth, pos| {
+		(step, c) = Step.line_cur(toks, nth, pos)?
+		Step.done(c)?
+		if !c.used_nth {
+			match nth {
+				Nth(k) => return Err({ pos, message: "@${k.to_str()} without a locator" })
+				Unique => {}
+			}
+		}
+		Ok(step)
+	}
+
+	line_cur : List(Tok), [Unique, Nth(U64)], Scm.Pos -> Try((Step, Cur), Scm.Problem)
+	line_cur = |toks, nth, pos| {
+		head = toks.first() ? |_| { pos, message: "an empty step line" }
+		entry = Step.forms.find_first(|f| f.name == head.text) ? |_| { pos: head.pos, message: "unknown step ${head.text}" }
+		(entry.parse)({ src: Toks(toks.drop_first(1)), at: 0, name: head.text, pos: head.pos, nth, used_nth: Bool.False })
+	}
+
+	## The nested check of `until`: the next form, or the rest of the line.
+	nested : Cur -> Try((Step, Cur), Scm.Problem)
+	nested = |c|
+		match c.src {
+			Forms(_) => {
+				(i, c1) = Step.item(c, "a check")?
+				sx = Step.sx_of(i)
+				match sx {
+					List([Sym("only", _), ..], p) => Err({ pos: p, message: "until repeats a check (an expect- step), got only" })
+					_ => Ok((Step.form(sx)?, c1))
+				}
+			}
+			Toks(ts) => {
+				rest = ts.drop_first(c.at)
+				(step, inner) = Step.line_cur(rest, c.nth, c.pos)?
+				Step.done(inner)?
+				Ok((step, { ..c, at: ts.len(), used_nth: c.used_nth or inner.used_nth }))
+			}
+		}
+
+	## A step of one locator.
+	on : (Loc -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
+	on = |make| |c| {
+		(l, c1) = Step.loc(c)?
+		Ok((make(l), c1))
+	}
+
+	## A step of a locator and a text.
+	on_text : (Loc, Str -> Step), Str -> (Cur -> Try((Step, Cur), Scm.Problem))
+	on_text = |make, what| |c| {
+		(l, c1) = Step.loc(c)?
+		(t, c2) = Step.text(c1, what)?
+		Ok((make(l, t), c2))
+	}
+
+	## A step of a locator and a boolean.
+	on_bool : (Loc, Bool -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
+	on_bool = |make| |c| {
+		(l, c1) = Step.loc(c)?
+		(b, c2) = Step.boolean(c1, "the expected value")?
+		Ok((make(l, b), c2))
+	}
+
+	## A step of a count.
+	count : (U64 -> Step), Str -> (Cur -> Try((Step, Cur), Scm.Problem))
+	count = |make, what| |c| {
+		(n, c1) = Step.uint(c, what)?
+		Ok((make(n), c1))
+	}
+
+	## A step of a text.
+	one_text : (Str -> Step), Str -> (Cur -> Try((Step, Cur), Scm.Problem))
+	one_text = |make, what| |c| {
+		(t, c1) = Step.text(c, what)?
+		Ok((make(t), c1))
+	}
+
+	## A step of no argument.
+	bare : Step -> (Cur -> Try((Step, Cur), Scm.Problem))
+	bare = |step| |c| Ok((step, c))
+
+	## A location: a path on the app's origin.
+	location : Cur -> Try((Str, Cur), Scm.Problem)
+	location = |c| {
+		(i, c1) = Step.item(c, "a location")?
+		s = match i {
+			F(sx) => Scm.string(sx, "a location")?
+			T(t) => t.text
+		}
+		if !s.starts_with("/") {
+			return Err(Scm.bad(Step.sx_of(i), "a location starts with /, got \"${s}\""))
+		}
+		Ok((s, c1))
+	}
+
+	## The period of an interval, 1 to 2147483647 ms.
+	period : Cur -> Try((U64, Cur), Scm.Problem)
+	period = |c| {
+		(i, c1) = Step.item(c, "the period")?
+		sx = Step.sx_of(i)
+		n = Scm.unsigned(sx, "the period")?
+		if n == 0 {
+			return Err(Scm.bad(sx, "the period must be at least 1 ms: no interval has a period of 0"))
+		}
+		if n > 2147483647 {
+			return Err(Scm.bad(sx, "the period must be at most 2147483647 ms, the longest an interval can have"))
+		}
+		Ok((n, c1))
+	}
+
+	## `(stub-http "label" :url "..." :status N :body "..." [:headers (("k" "v") ...)])`;
+	## on a line `stub-http "label" "url" N "body" ["k" "v"]...`.
+	stub_http : Cur -> Try((Step, Cur), Scm.Problem)
+	stub_http = |c| {
+		(label, c1) = Step.name_text(c, "the stub label")?
+		match c1.src {
+			Forms(xs) => {
+				whole = List([Sym(c.name, c.pos)].concat(xs), c.pos)
+				fields = Scm.keywords(whole, xs.drop_first(c1.at))?
+				url_sx = Scm.required(whole, fields, ":url")?
+				url = Scm.string(url_sx, ":url")?
+				if url == "" {
+					return Err(Scm.bad(url_sx, ":url must not be empty"))
+				}
+				status_sx = Scm.required(whole, fields, ":status")?
+				status = Scm.unsigned(status_sx, ":status")?
+				Step.check_status(status, status_sx)?
+				body = Scm.string(Scm.required(whole, fields, ":body")?, ":body")?
+				headers = match fields.find_first(|f| f.key == ":headers") {
+					Ok(f) => Step.header_list(f.value)?
+					Err(_) => []
+				}
+				expected = if (fields.any(|f| f.key == ":headers")) 4 else 3
+				if fields.len() != expected {
+					return Err(Scm.bad(whole, "stub-http takes :url, :status, :body and optionally :headers"))
+				}
+				Ok((StubHttp({ label, url, status, body, headers }), { ..c1, at: xs.len() }))
+			}
+			Toks(_) => {
+				(url, c2) = Step.name_text(c1, ":url")?
+				(i, c3) = Step.item(c2, ":status")?
+				status = Scm.unsigned(Step.sx_of(i), ":status")?
+				Step.check_status(status, Step.sx_of(i))?
+				(body, c4) = Step.text(c3, ":body")?
+				var $c = c4
+				var $headers = []
+				while Step.has_more($c) {
+					(k, ca) = Step.text($c, "a header name")?
+					(v, cb) = Step.text(ca, "the value of header ${k}")?
+					$headers = $headers.append({ name: k, value: v })
+					$c = cb
+				}
+				Ok((StubHttp({ label, url, status, body, headers: $headers }), $c))
+			}
+		}
+	}
+
+	check_status : U64, Scm.Sx -> Try({}, Scm.Problem)
+	check_status = |status, sx|
+		if status < 100 or status > 999 {
+			Err(Scm.bad(sx, ":status must be 100 to 999"))
+		} else {
+			Ok({})
+		}
+
+	## `(("name" "value") ...)`.
+	header_list : Scm.Sx -> Try(List({ name : Str, value : Str }), Scm.Problem)
+	header_list = |sx| {
+		pairs = match sx {
+			List(xs, _) => xs
+			_ => return Err(Scm.bad(sx, ":headers is a list of (\"name\" \"value\") pairs"))
+		}
+		var $out = []
+		for p in pairs {
+			match p {
+				List([Str(k, _), Str(v, _)], _) => {
+					$out = $out.append({ name: k, value: v })
+				}
+				_ => return Err(Scm.bad(p, "a header is (\"name\" \"value\")"))
+			}
+		}
+		Ok($out)
+	}
+
+	## `(stub-http-reject "label" :kind network|timeout :detail "...")`; on a
+	## line `stub-http-reject "label" KIND "detail"`.
+	stub_reject : Cur -> Try((Step, Cur), Scm.Problem)
+	stub_reject = |c| {
+		(label, c1) = Step.name_text(c, "the stub label")?
+		kinds = [("network", Network), ("timeout", Timeout)]
+		(kind, detail, detail_sx, c2) = match c1.src {
+			Forms(xs) => {
+				whole = List([Sym(c.name, c.pos)].concat(xs), c.pos)
+				fields = Scm.keywords(whole, xs.drop_first(c1.at))?
+				if fields.len() != 2 {
+					return Err(Scm.bad(whole, "stub-http-reject takes exactly :kind and :detail"))
+				}
+				kind_sx = Scm.required(whole, fields, ":kind")?
+				(k, _) = Step.choice({ ..c1, src: Forms([kind_sx]), at: 0 }, "reject kind", kinds)?
+				d_sx = Scm.required(whole, fields, ":detail")?
+				d = Scm.string(d_sx, ":detail")?
+				(k, d, d_sx, { ..c1, at: xs.len() })
+			}
+			Toks(_) => {
+				(k, ca) = Step.choice(c1, "reject kind", kinds)?
+				(i, cb) = Step.item(ca, ":detail")?
+				d = match i {
+					T(t) => t.text
+					F(sx) => Scm.string(sx, ":detail")?
+				}
+				(k, d, Step.sx_of(i), cb)
+			}
+		}
+		if kind == Timeout and detail != "" {
+			return Err(Scm.bad(detail_sx, "a timeout has an empty :detail"))
+		}
+		Ok((StubHttpReject({ label, kind, detail }), c2))
+	}
+
+	## `(answer-port N reply "json")`, `(answer-port N throw "message")`,
+	## `(answer-port N too-large)`, `(answer-port N timeout)`.
+	answer_port : Cur -> Try((Step, Cur), Scm.Problem)
+	answer_port = |c| {
+		(occurrence, c1) = Step.ordinal(c, "the effect occurrence")?
+		(how, c2) = Step.choice(c1, "answer", [("reply", 0.U8), ("throw", 1), ("too-large", 2), ("timeout", 3)])?
+		(answer, c3) = match how {
+			0 => {
+				(j, ca) = Step.text(c2, "the reply JSON")?
+				(Reply(j), ca)
+			}
+			1 => {
+				(m, ca) = Step.text(c2, "the thrown message")?
+				(Throw(m), ca)
+			}
+			2 => (TooLarge, c2)
+			_ => (Timeout, c2)
+		}
+		Ok((AnswerPort({ occurrence, answer }), c3))
+	}
+
+	## `(press "CHORD")` at the focus or `(press LOC "CHORD")`; on a line
+	## `press focused "CHORD"` or `press LOC "CHORD"`.
+	press : Cur -> Try((Step, Cur), Scm.Problem)
+	press = |c| {
+		(target, c1) = match c.src {
+			Forms(xs) =>
+				if xs.len() == 1 {
+					(Focused, c)
+				} else {
+					(l, ca) = Step.loc(c)?
+					(At(l), ca)
+				}
+			Toks(ts) =>
+				match ts.get(c.at) {
+					Ok(t) if t.text == "focused" => (Focused, { ..c, at: c.at + 1 })
+					_ => {
+						(l, ca) = Step.loc(c)?
+						(At(l), ca)
+					}
+				}
+		}
+		(i, c2) = Step.item(c1, "the chord")?
+		text0 = match i {
+			F(sx) => Scm.string(sx, "the chord")?
+			T(t) => t.text
+		}
+		k = Step.chord(text0, Scm.pos_of(Step.sx_of(i)))?
+		Ok((Press({ target, chord: k }), c2))
+	}
+
+	## `(until MS CHECK)`: the check is an `expect-` step.
+	until : Cur -> Try((Step, Cur), Scm.Problem)
+	until = |c| {
+		(ms, c1) = Step.uint(c, "the time limit in ms")?
+		at = match Step.item(c1, "a check") {
+			Ok((i, _)) => Scm.pos_of(Step.sx_of(i))
+			Err(_) => c.pos
+		}
+		(check, c2) = Step.nested(c1)?
+		if !Step.is_check(check) {
+			return Err({ pos: at, message: "until repeats a check (an expect- step), got ${Step.name(check)}" })
+		}
+		Ok((Until({ ms, check }), c2))
+	}
+
+	## `(size W H [SCALE])`: the viewport in logical px; the scale is 1 by default.
+	size : Cur -> Try((Step, Cur), Scm.Problem)
+	size = |c| {
+		(width, c1) = Step.uint(c, "the width")?
+		(height, c2) = Step.uint(c1, "the height")?
+		(scale, c3) = if (Step.has_more(c2)) Step.dec(c2, "the scale")? else (1, c2)
+		Ok((Size({ width, height, scale }), c3))
+	}
+
+	## `(ime enable)`, `(ime disable)`, `(ime preedit "TEXT" [CURSOR])`, `(ime commit "TEXT")`.
+	ime : Cur -> Try((Step, Cur), Scm.Problem)
+	ime = |c| {
+		(what, c1) = Step.choice(c, "ime action", [("enable", 0.U8), ("disable", 1), ("preedit", 2), ("commit", 3)])?
+		match what {
+			0 => Ok((Ime(Enable), c1))
+			1 => Ok((Ime(Disable), c1))
+			2 => {
+				(t, c2) = Step.text(c1, "the preedit text")?
+				(cursor, c3) = if Step.has_more(c2) {
+					(n, ca) = Step.uint(c2, "the cursor")?
+					(At(n), ca)
+				} else {
+					(AtEnd, c2)
+				}
+				Ok((Ime(Preedit({ text: t, cursor })), c3))
+			}
+			_ => {
+				(t, c2) = Step.text(c1, "the committed text")?
+				Ok((Ime(Commit(t)), c2))
+			}
+		}
+	}
+
+	## `(delta "MARK" FIELD MIN MAX)`: FIELD grew by MIN to MAX since `(mark "MARK")`.
+	delta : Cur -> Try((Step, Cur), Scm.Problem)
+	delta = |c| {
+		(mark, c1) = Step.name_text(c, "the mark")?
+		fields = ["tmpls", "compiles", "probes", "unused", "heap", "calls", "roc"]
+		(field, c2) = Step.choice(c1, "delta field", fields.map(|f| (f, f)))?
+		(min, c3) = Step.int(c2, "the least growth")?
+		(max, c4) = Step.int(c3, "the most growth")?
+		if min > max {
+			return Err({ pos: c.pos, message: "delta's least growth ${min.to_str()} is over its most ${max.to_str()}" })
+		}
+		Ok((Delta({ mark, field, min, max }), c4))
+	}
+
+	## Every step: its name, its argument count in a form and its grammar.
+	forms : List(Form)
+	forms = [
+		{ name: "click", arity: Exactly(1), parse: Step.on(|l| Click(l)) },
+		{ name: "fill", arity: Exactly(2), parse: Step.on_text(|l, t| Fill(l, t), "the text") },
+		{ name: "check", arity: Exactly(1), parse: Step.on(|l| Check(l)) },
+		{ name: "uncheck", arity: Exactly(1), parse: Step.on(|l| Uncheck(l)) },
+		{ name: "select-option", arity: Exactly(2), parse: Step.on_text(|l, t| SelectOption(l, t), "the option") },
+		{ name: "press", arity: Between(1, 2), parse: Step.press },
+		{ name: "focus", arity: Exactly(1), parse: Step.on(|l| Focus(l)) },
+		{ name: "blur", arity: Exactly(1), parse: Step.on(|l| Blur(l)) },
+		{ name: "submit", arity: Exactly(1), parse: Step.on(|l| Submit(l)) },
+		{
+			name: "navigate",
+			arity: Exactly(1),
+			parse: |c| {
+				(s, c1) = Step.location(c)?
+				Ok((Navigate(s), c1))
+			},
+		},
+		{ name: "back", arity: Exactly(0), parse: Step.bare(Back) },
+		{ name: "forward", arity: Exactly(0), parse: Step.bare(Forward) },
+		{ name: "pointer-move", arity: Exactly(1), parse: Step.on(|l| PointerMove(l)) },
+		{ name: "pointer-down", arity: Exactly(1), parse: Step.on(|l| PointerDown(l)) },
+		{ name: "expect-text", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectText(l, t), "the text") },
+		{ name: "expect-value", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectValue(l, t), "the value") },
+		{ name: "expect-visible", arity: Exactly(1), parse: Step.on(|l| ExpectVisible(l)) },
+		{ name: "expect-absent", arity: Exactly(1), parse: Step.on(|l| ExpectAbsent(l)) },
+		{
+			name: "expect-attr",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(n, c2) = Step.attr_name(c1)?
+				(value, c3) = Step.text(c2, "the attribute value")?
+				Ok((ExpectAttr({ target, name: n, value }), c3))
+			},
+		},
+		{
+			name: "expect-no-attr",
+			arity: Exactly(2),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(n, c2) = Step.attr_name(c1)?
+				Ok((ExpectNoAttr({ target, name: n }), c2))
+			},
+		},
+		{ name: "expect-checked", arity: Exactly(2), parse: Step.on_bool(|l, b| ExpectChecked(l, b)) },
+		{ name: "expect-disabled", arity: Exactly(2), parse: Step.on_bool(|l, b| ExpectDisabled(l, b)) },
+		{ name: "expect-focused", arity: Exactly(1), parse: Step.on(|l| ExpectFocused(l)) },
+		{ name: "expect-current-location", arity: Exactly(1), parse: Step.one_text(|t| ExpectLocation(t), "the location") },
+		{ name: "expect-document-title", arity: Exactly(1), parse: Step.one_text(|t| ExpectTitle(t), "the title") },
+		{
+			name: "expect-count",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(n, c2) = Step.uint(c1, "the count")?
+				Ok((ExpectCount(l, n), c2))
+			},
+		},
+		{ name: "stub-http", arity: Any, parse: Step.stub_http },
+		{ name: "stub-http-reject", arity: Any, parse: Step.stub_reject },
+		{
+			name: "run-effect",
+			arity: Exactly(1),
+			parse: |c| {
+				(n, c1) = Step.ordinal(c, "the effect occurrence")?
+				Ok((RunEffect(n), c1))
+			},
+		},
+		{ name: "expect-pending-effects", arity: Exactly(1), parse: Step.count(|n| ExpectPendingEffects(n), "the pending count") },
+		{
+			name: "tick-interval",
+			arity: Exactly(1),
+			parse: |c| {
+				(n, c1) = Step.period(c)?
+				Ok((TickInterval(n), c1))
+			},
+		},
+		{
+			name: "emit-port",
+			arity: Exactly(2),
+			parse: |c| {
+				(port, c1) = Step.name_text(c, "the port name")?
+				(json, c2) = Step.text(c1, "the message JSON")?
+				Ok((EmitPort({ port, json }), c2))
+			},
+		},
+		{ name: "answer-port", arity: Between(2, 3), parse: Step.answer_port },
+		{
+			name: "expect-port-sent",
+			arity: Exactly(3),
+			parse: |c| {
+				(port, c1) = Step.name_text(c, "the port name")?
+				(index, c2) = Step.ordinal(c1, "the command's place")?
+				(json, c3) = Step.text(c2, "the message JSON")?
+				Ok((ExpectPortSent({ port, index, json }), c3))
+			},
+		},
+		{ name: "expect-law", arity: Exactly(0), parse: Step.bare(ExpectLaw) },
+		{ name: "expect-calls", arity: Exactly(1), parse: Step.count(|n| ExpectCalls(n), "the call count") },
+		{ name: "expect-writes", arity: Exactly(1), parse: Step.count(|n| ExpectWrites(n), "the write count") },
+		{
+			name: "expect-allocs",
+			arity: Exactly(1),
+			parse: |c| {
+				(s, c1) = Step.name_text(c, "the scenario")?
+				Ok((ExpectAllocs(s), c1))
+			},
+		},
+		{ name: "expect-blocks", arity: Exactly(1), parse: Step.count(|n| ExpectBlocks(n), "the block count") },
+		{ name: "expect-subs", arity: Exactly(1), parse: Step.count(|n| ExpectSubs(n), "the subscription count") },
+		{
+			name: "expect-tasks",
+			arity: Any,
+			parse: |c| {
+				(ks, c1) = Step.texts(c, "a task key")?
+				Ok((ExpectTasks(ks), c1))
+			},
+		},
+		{
+			name: "mark-node",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(n, c2) = Step.name_text(c1, "the node name")?
+				Ok((MarkNode(l, n), c2))
+			},
+		},
+		{
+			name: "expect-same-node",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(n, c2) = Step.name_text(c1, "the node name")?
+				Ok((ExpectSameNode(l, n), c2))
+			},
+		},
+		{ name: "advance", arity: Exactly(1), parse: Step.count(|n| Advance(n), "the time in ms") },
+		{ name: "wait", arity: Exactly(1), parse: Step.count(|n| Wait(n), "the time in ms") },
+		{ name: "dev-save", arity: Exactly(0), parse: Step.bare(DevSave) },
+		{ name: "dev-error", arity: Exactly(1), parse: Step.one_text(|t| DevError(t), "the error text") },
+		{ name: "until", arity: Exactly(2), parse: Step.until },
+		{ name: "size", arity: Between(2, 3), parse: Step.size },
+		{
+			name: "scheme",
+			arity: Exactly(1),
+			parse: |c| {
+				(s, c1) = Step.choice(c, "scheme", [("light", Light), ("dark", Dark)])?
+				Ok((Scheme(s), c1))
+			},
+		},
+		{
+			name: "motion",
+			arity: Exactly(1),
+			parse: |c| {
+				(m, c1) = Step.choice(c, "motion preference", [("reduce", Reduce), ("no-preference", NoPreference)])?
+				Ok((Motion(m), c1))
+			},
+		},
+		{ name: "ime", arity: Between(1, 3), parse: Step.ime },
+		{
+			name: "wheel",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(dy, c2) = Step.int(c1, "the wheel delta")?
+				Ok((Wheel(l, dy), c2))
+			},
+		},
+		{
+			name: "drag",
+			arity: Exactly(5),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(from_x, c2) = Step.dec(c1, "the start x fraction")?
+				(from_y, c3) = Step.dec(c2, "the start y fraction")?
+				(to_x, c4) = Step.dec(c3, "the end x fraction")?
+				(to_y, c5) = Step.dec(c4, "the end y fraction")?
+				Ok((Drag({ target, from_x, from_y, to_x, to_y }), c5))
+			},
+		},
+		{
+			name: "expect-rect",
+			arity: Exactly(5),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(x, c2) = Step.dec(c1, "x")?
+				(y, c3) = Step.dec(c2, "y")?
+				(width, c4) = Step.dec(c3, "the width")?
+				(height, c5) = Step.dec(c4, "the height")?
+				Ok((ExpectRect({ target, x, y, width, height }), c5))
+			},
+		},
+		{
+			name: "screenshot",
+			arity: Exactly(1),
+			parse: |c| {
+				(p, c1) = Step.name_text(c, "the path")?
+				Ok((Screenshot(p), c1))
+			},
+		},
+		{
+			name: "mark",
+			arity: Exactly(1),
+			parse: |c| {
+				(m, c1) = Step.name_text(c, "the mark")?
+				Ok((Mark(m), c1))
+			},
+		},
+		{ name: "delta", arity: Exactly(4), parse: Step.delta },
+		{
+			name: "bench",
+			arity: Exactly(4),
+			parse: |c| {
+				(_, c1) = Step.choice(c, "bench", [("wheel", {})])?
+				(target, c2) = Step.loc(c1)?
+				(dy, c3) = Step.int(c2, "the wheel delta")?
+				(frames, c4) = Step.uint(c3, "the frame count")?
+				Ok((BenchWheel({ target, dy, frames }), c4))
+			},
+		},
+		{ name: "labels", arity: Exactly(0), parse: Step.bare(Labels) },
+	]
+
+	## An attribute name: a bare word or a string in a form.
+	attr_name : Cur -> Try((Str, Cur), Scm.Problem)
+	attr_name = |c| {
+		(i, c1) = Step.item(c, "the attribute name")?
+		n = match i {
+			F(Sym(s, _)) => s
+			F(Str(s, _)) => s
+			F(sx) => return Err(Scm.bad(sx, "an attribute name is a bare word or a string"))
+			T(t) => t.text
+		}
+		if n == "" {
+			return Err(Scm.bad(Step.sx_of(i), "the attribute name must not be empty"))
+		}
+		Ok((n, c1))
+	}
+
+	# ------------------------------------------------------------- the setup
+
+	SetupForm : { name : Str, arity : Arity, parse : Cur -> Try((Setup, Cur), Scm.Problem) }
+
+	setup_forms : List(SetupForm)
+	setup_forms = [
+		{
+			name: "app",
+			arity: Between(1, 2),
+			parse: |c| {
+				(path, c1) = Step.name_text(c, "the app's path")?
+				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui)])? else (Html, c1)
+				Ok((App({ path, view }), c2))
+			},
+		},
+		{
+			name: "args",
+			arity: Exactly(1),
+			parse: |c| {
+				(a, c1) = Step.text(c, "the arguments")?
+				Ok((Args(a), c1))
+			},
+		},
+		{
+			name: "seed",
+			arity: Exactly(1),
+			parse: |c| {
+				(n, c1) = Step.uint(c, "the seed")?
+				Ok((Seed(n), c1))
+			},
+		},
+		{
+			name: "initial-location",
+			arity: Exactly(1),
+			parse: |c| {
+				(s, c1) = Step.location(c)?
+				Ok((InitialLocation(s), c1))
+			},
+		},
+		{
+			name: "file",
+			arity: Exactly(3),
+			parse: |c| {
+				(i, c1) = Step.item(c, "the file name")?
+				n = match i {
+					F(sx) => Scm.string(sx, "the file name")?
+					T(t) => t.text
+				}
+				if n == "" or n.contains("/") or n == "." or n == ".." {
+					return Err(Scm.bad(Step.sx_of(i), "a file name must be a non-empty name without a directory"))
+				}
+				(mime, c2) = Step.name_text(c1, "the media type")?
+				(t, c3) = Step.text(c2, "the contents")?
+				Ok((File({ name: n, mime, text: t }), c3))
+			},
+		},
+	]
+
+	is_setup_name : Str -> Bool
+	is_setup_name = |n| Step.setup_forms.any(|f| f.name == n)
+
+	## One setup item from a `.scm` form.
+	setup_form : Scm.Sx -> Try(Setup, Scm.Problem)
+	setup_form = |sx| {
+		(xs, pos) = match sx {
+			List(items, p) => (items, p)
+			_ => return Err(Scm.bad(sx, "a setup item is a (NAME ...) form, got ${Scm.show(sx)}"))
+		}
+		n = match xs.get(0) {
+			Ok(Sym(s, _)) => s
+			_ => return Err({ pos, message: "a setup item starts with its name" })
+		}
+		entry = Step.setup_forms.find_first(|f| f.name == n) ? |_| { pos, message: "unknown setup form ${n}" }
+		args = xs.drop_first(1)
+		Step.check_arity(sx, entry.arity, args.len())?
+		(got, c) = (entry.parse)({ src: Forms(args), at: 0, name: n, pos, nth: Unique, used_nth: Bool.False })?
+		Step.done(c)?
+		Ok(got)
+	}
+
+	## One setup item from the tokens of a line.
+	setup_line : List(Tok), Scm.Pos -> Try(Setup, Scm.Problem)
+	setup_line = |toks, pos| {
+		head = toks.first() ? |_| { pos, message: "an empty setup line" }
+		entry = Step.setup_forms.find_first(|f| f.name == head.text) ? |_| { pos: head.pos, message: "unknown setup form ${head.text}" }
+		(got, c) = (entry.parse)({ src: Toks(toks.drop_first(1)), at: 0, name: head.text, pos: head.pos, nth: Unique, used_nth: Bool.False })?
+		Step.done(c)?
+		Ok(got)
+	}
+}
+
+# ------------------------------------------------------------------ tests
+
+## The message of a spec that does not parse, as `LINE:COLUMN: message`.
+problem_of : Str -> Str
+problem_of = |text|
+	match Step.parse(text) {
+		Ok(_) => "parsed"
+		Err(p) => Scm.describe(p)
+	}
+
+## The design's example (docs/BOINK_SPECS.md 3.3).
+counter : Str
+counter =
+	\\(test "Counter: two clicks up, one down"
+	\\  (steps
+	\\    (click (role button :name "+"))
+	\\    (expect-calls 1)
+	\\    (click (role button :name "+"))
+	\\    (click (role button :name "-"))
+	\\    (expect-text (label "count") "1")
+	\\    (expect-law)
+	\\    (only desktop dvui (size 320 200))))
+
+expect {
+	plus = { by: Role({ role: "button", name: "+" }), nth: Unique }
+	match Step.parse(counter) {
+		Ok(spec) =>
+			spec.name == "Counter: two clicks up, one down"
+				and spec.setup == []
+				and spec.steps.map(|p| p.step) == [Click(plus), ExpectCalls(1), Click(plus), Click({ by: Role({ role: "button", name: "-" }), nth: Unique }), ExpectText({ by: Label("count"), nth: Unique }, "1"), ExpectLaw, Size({ width: 320, height: 200, scale: 1 })]
+				and spec.steps.map(|p| p.only) == [[], [], [], [], [], [], [Desktop, Dvui]]
+				and spec.steps.map(|p| p.pos.line) == [3, 4, 5, 6, 7, 8, 9]
+		Err(_) => Bool.False
+	}
+}
+
+## Locators: every kind, `:nth`, a role as a string.
+expect {
+	text =
+		\\(test "l" (steps
+		\\  (click (css "#inc" :nth 2))
+		\\  (click (text "Hi"))
+		\\  (click (test-id "t" :nth 0))
+		\\  (click (role "link" :nth 1 :name "Home"))))
+	Step.parse(text).map_ok(|s| s.steps.map(|p| p.step))
+		== Ok([Click({ by: Css("#inc"), nth: Nth(2) }), Click({ by: Text("Hi"), nth: Unique }), Click({ by: TestId("t"), nth: Nth(0) }), Click({ by: Role({ role: "link", name: "Home" }), nth: Nth(1) })])
+}
+
+## The steps of a spec, or none.
+steps_of : Str -> List(Step)
+steps_of = |source| Step.parse(source).map_ok(|spec| spec.steps.map(|p| p.step)) ?? []
+
+## Setup, keyword steps and defaults.
+expect {
+	source = "(test \"s\" (setup (app \"examples/counter/main.roc\") (args \"--x\") (seed 7) (initial-location \"/a\") (file \"a.txt\" \"text/plain\" \"hi\")) (steps (expect-law)))"
+	Step.parse(source).map_ok(|spec| spec.setup) == Ok([App({ path: "examples/counter/main.roc", view: Html }), Args("--x"), Seed(7), InitialLocation("/a"), File({ name: "a.txt", mime: "text/plain", text: "hi" })])
+}
+expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }] })]
+expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
+expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, key: "a" } })]
+expect steps_of("(test \"s\" (steps (only desktop (ime preedit \"ka\"))))") == [Ime(Preedit({ text: "ka", cursor: AtEnd }))]
+expect steps_of("(test \"s\" (steps (only web (answer-port 1 too-large))))") == [AnswerPort({ occurrence: 1, answer: TooLarge })]
+
+## for_host: the core steps and the host's own; a step native cannot run.
+expect {
+	text =
+		\\(test "h" (steps (click (label "a")) (only desktop (labels)) (only web native (expect-law))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	desktop = Step.for_host(spec, Desktop).map_ok(|ps| ps.map(|p| p.step))
+	native = Step.for_host(spec, Native).map_ok(|ps| ps.map(|p| p.step))
+	desktop == Ok([Click({ by: Label("a"), nth: Unique }), Labels]) and native == Ok([Click({ by: Label("a"), nth: Unique }), ExpectLaw])
+}
+
+expect {
+	spec = Step.parse("(test \"a\" (steps\n  (expect-allocs \"add\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Native).map_err(Scm.describe) == Err("2:3: expect-allocs does not run on native: the native runner has no allocator; put it in (only ...) for the other hosts")
+}
+
+## Ten bad specs, each with its error at its line and column.
+expect problem_of("(test \"t\" (steps (fill (label \"a\") \"b)))") == "1:36: unterminated string"
+expect problem_of("(test \"t\" (steps (click (label \"a\")))))") == "1:39: expected exactly one top-level s-expression"
+expect problem_of("(test \"t\"\n  (steps\n    (click (label \"a\"))\n    (clik (label \"a\"))))") == "4:5: unknown step clik"
+expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") == "1:18: click takes 1 argument(s), got 2"
+expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
+expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
+expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop or dvui"
+expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
+expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
+expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"
+expect problem_of("(test \"t\" (setup (args \"a\") (args \"b\")) (steps (expect-law)))") == "1:29: args is given more than once"
+expect problem_of("(test \"t\" (steps (expect-checked (label \"a\") yes)))") == "1:46: the expected value must be true or false, got yes"
+expect problem_of("(test \"t\" (steps (run-effect 0)))") == "1:30: the effect occurrence is one-based"
+expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: press repeats Shift"
+expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
+expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
+expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
