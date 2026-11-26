@@ -187,7 +187,7 @@ No step touches `zig/boink` or `hostlib/engine`. `Bench.boink` is an example; it
 
 | # | Question | Default |
 |---|---|---|
-| Q1 | Submit `boink-keyed` to krausest/js-framework-benchmark? | No. Local runs only, until the user decides |
+| Q1 | Submit `boink-keyed` to krausest/js-framework-benchmark? | No. Local runs only. **User decision (2026-11-26): do not submit anything to krausest/js-framework-benchmark** |
 | Q2 | Budget at creation of `perf/sizes.tsv` | Recorded + 1 %, rounded up to 64 B; a step's CONSOLIDATE budget replaces it for that step |
 | Q3 | Headless or headed jfb runs | Headless (no display needed, works under the scope); recorded in the header |
 | Q4 | RS's adapter needs its `blueprint jfb` build. Spend time to build it here? | One bounded attempt in BM4 (one capped job); if it fails, compare with vanillajs only and say so |
