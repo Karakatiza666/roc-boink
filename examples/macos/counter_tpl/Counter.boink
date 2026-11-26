@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+# The counter of roc-native-macos (examples/counter): one number, three buttons.
+Model : { count : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Center}>
+	<text text-style={LargeTitle} design={MonospacedDigits}>{count}</text>
+	<hstack spacing={8}>
+		<button onclick={|_| count = count - 1}>-</button>
+		<button onclick={|_| count = 0}>Reset</button>
+		<button role={Default} onclick={|_| count = count + 1}>+</button>
+	</hstack>
+</vstack>

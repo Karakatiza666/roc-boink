@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### T12: `platforms/macos/main.roc`, the macOS Roc platform (docs/TEMPLATE_TARGETS.md T12, docs/BOINK_MACOS_HANDOVER.md 1.6)
+
+- `platforms/macos/main.roc`: the Roc platform of the macOS target, on the op list from the start (decision D7). It requires `init!`, `ops` and `view`. `roc_view` is `ops(ctx_for)`, so the host never builds the `View` tree; `roc_render` (`View.render`) stays for the T13 replay; `roc_inspect` for test scripts; the drop functions of the desktop platform for the glue layouts. Target `arm64mac`: `libhost.a`, the app, libobjc and the AppKit, CoreFoundation, CoreGraphics, Foundation and QuartzCore stubs from the Mac's SDK (`platforms/macos/targets/`, git-ignored).
+- `platforms/macos/Host.roc`: effects stage 1 in the web form (a reply is a boxed function, no fibers): `roc_timer`, `roc_cancel`, `roc_log`, `roc_edit` (W5 edit reports) and `roc_fail` (HTTP, digest and URL get a failed reply until effects stage 2, T17). `Task` and `Ctx.access!` crash with a message: no tasks before T4f and T17.
+- Examples: `examples/macos/counter_tpl` and `examples/macos/todos_tpl` (`.boink`; todos: add in a `form`, toggle with `bind:checked`, a `segmented` filter through `keep_if`, delete, a count, a keyed `{#each}` in a `list`), and `examples/macos/counter`, the L3 counter (`Mac.roc` builders, `ops = |c| Template.lower_checked(view, c)`, one `expect` of its render).
+- Tests: `scripts/boink-test.sh` also reads `examples/macos/*/`: `boink check` of the template apps, `roc check` and `roc test` of the L3 apps (a `roc_test` helper, shared with the golden cases). `tests/boink/target_macos` checks on `platforms/macos` (BOINK_SCHEMA 21.8 point 1) and has a new step: an app without `ops` fails `roc check` with the missing definition `ops`.
+- Mutants (each in a 16 GB, 600 s scope, each check with a time limit): no platform file (the L3 counter, `target_macos`, and both `boink check`s fail); the platform without `ops` (it lowers `view` again): every check passes except the new step of `target_macos`, which kills it.
+- Not checked on Linux: the link (`libhost.a` does not exist before T13 and T14; the Swift runtime stubs are not in the input list yet), that the host defines each hosted symbol, and any run.
+- Docs: TEMPLATE_TARGETS.md T12 done; BOINK_MACOS_HANDOVER.md 1.2 and the new 1.6 (the platform interface); BOINK_SCHEMA.md 21.8 point 1 done.
+- Gates: `zig build boink-test` passes (with the new checks). `scripts/perf-record.sh sizes` was not run: the permission was denied. T12 changes no web app, `packages/core`, engine or host file, so no recorded size can change [inferred].
+
 ### E8a: animation bits in the `.tree` output (docs/BOINK_CONSOLIDATE.md E8a)
 
 - `hostlib/engine/compile.zig`: the `.tree` output (the DVUI host; T18 macOS later) sets a template's `anim` bits as the HTML output does: a static `data-boink-t`, `-in`, `-out` or `-animate` attribute of its own elements (`animBits(name, value)`, a last token `global` sets the global bit of its side) and an attribute hole with one of these names (`animBits(name, null)`). Before, `anim` was always 0 there. The `dvui.Tween` attach functions (E8b) give these attributes; the DVUI tween player (E8c) reads the bits.

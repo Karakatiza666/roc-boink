@@ -16,6 +16,8 @@ platforms/web/targets/
 # The desktop host (scripts/desktop.sh host) and a cargo build without CARGO_TARGET_DIR
 platforms/desktop/targets/
 platforms/desktop/host/target/
+# The macOS host and the SDK stubs (scripts/macos.sh host on the Mac, T14)
+platforms/macos/targets/
 # The web platform flavors: zig build makes them (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md)
 platforms/web/release.roc
 platforms/web/release-ops.roc

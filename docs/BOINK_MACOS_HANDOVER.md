@@ -41,7 +41,7 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 | T4, T4w | recording-host probes: op stream of counter and todos; table form of `each_window` | yes |
 | T10 | import of the upstream Swift views, encoders, licence files, `platforms/macos/UPSTREAM.md` | copy only |
 | T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `boink.zon` | `roc test`, `roc check` |
-| T12 | `platforms/macos/main.roc` (Roc platform, `ops` path, target `arm64mac`) | `boink check` only |
+| T12 | `platforms/macos/main.roc` and `Host.roc` (Roc platform, `ops` path, target `arm64mac`); `examples/macos/counter_tpl`, `todos_tpl`, `counter` (L3) | `boink check`, `roc check`, `roc test`; no host, no link |
 | T13 | Zig engine adapter `platforms/macos/engine/`, `zig build macos-engine` | replay test; cross-build of `libboink_engine.a` |
 | T14 | Swift backend: `Applier.swift`, event routing, C header, timers; `scripts/macos.sh` | read only (no AppKit on Linux) |
 | T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
@@ -102,6 +102,27 @@ Line counts of the upstream host files [measured, `wc -l`]:
 | `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | for T18 only; do not start it in this PR unless 1.3 says A10 is done |
 | `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |
 | upstream `docs/architecture.adoc` | views, layout, lists, keys | how the views work |
+
+### 1.6 The Roc platform interface (T12)
+
+`platforms/macos/main.roc` and `platforms/macos/Host.roc` are the authority. The host (T13 adapter and T14 Swift) must define each hosted symbol and may call each provided symbol.
+
+| Kind | Symbol | Roc side | Note |
+|---|---|---|---|
+| requires | `init!`, `ops`, `view` | the app | `ops` is the op list (D7): `Foo.ops` of a `.boink` module, or `Template.lower_checked(view, c)` in an L3 app. An app without `ops` fails `roc check` |
+| provides | `roc_init` | `init!` of the app with the `Ctx` of block 0 | gives `Box(Model)` |
+| provides | `roc_view` | `ops(ctx_for)` | the template ops; the `View` tree is not built |
+| provides | `roc_render` | `View.render(view, model)` | the static markup, for the T13 replay and scripted runs |
+| provides | `roc_inspect` | `Str.inspect(model)` | for `expect model` in test scripts |
+| provides | `roc_drop_hole`, `roc_drop_diff`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_str` | no work | as on the desktop: their types make the glue emit the layouts of `Template.Call` and `Template.Pair` |
+| hosted | `roc_timer` | `Host.timer!(block, key, ms, reply)` | `ctx.after!`, `now!`, `debounce!`; a new timer with the same key replaces the old one |
+| hosted | `roc_cancel` | `Host.cancel!(key)` | `ctx.cancel!` |
+| hosted | `roc_log` | `Host.log!(text)` | `ctx.log!` |
+| hosted | `roc_edit` | `Host.edit!(name, numbers)` | the edit report of the running handler (W5), for the engine |
+| hosted | `roc_fail` | `Host.fail!(block, reply)` | HTTP, digest and URL effects in stage 1: the host calls the reply after the turn with status 0 |
+| target | `arm64mac` | `libhost.a`, the app, `libobjc.tbd`, `AppKit.tbd`, `CoreFoundation.tbd`, `CoreGraphics.tbd`, `Foundation.tbd`, `QuartzCore.tbd` | in `platforms/macos/targets/arm64mac/` (git-ignored); the Swift runtime stubs are not in the list yet: add them when the link first runs (T14, O3) |
+
+A reply is a boxed function, as on the web platform: the host calls it with `{ model, env, status, headers, body, time, value }` and keeps the model it gives. There are no fibers in stage 1: `Task` (`ctx.spawn!`, task nodes) and `Ctx.access!` crash with a message. Effects stage 2 (T17) adds hosted functions here.
 
 ## 2. Your role and working method
 

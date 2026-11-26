@@ -1,0 +1,57 @@
+<script lang="roc">
+import core.Ctx
+
+# The to-do list of roc-native-macos (examples/todos): add, toggle, filter, delete and
+# a count, over a keyed list in a table (`list`: each item is one row).
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, next_id : U64, filter : Str }
+
+# The filter of the segmented control: "All", "Active" or "Done".
+shows : Str, Todo -> Bool
+shows = |filter, t|
+	match filter {
+		"Active" => !t.done
+		"Done" => t.done
+		_ => Bool.True
+	}
+
+# The fields a hole reads are the fields it names (docs/TEMPLATES_DESIGN.md 5.11).
+
+left : List(Todo) -> U64
+left = |todos| todos.keep_if(|t| !t.done).len()
+
+add : Model -> Model
+add = |m| {
+	title = m.draft.trim()
+	if title.is_empty() {
+		m
+	} else {
+		{ ..m, todos: m.todos.append({ id: m.next_id, title, done: Bool.False }), draft: "", next_id: m.next_id + 1 }
+	}
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, filter: "All" }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
+	<form spacing={8} onsubmit={|_| model = add(model)}>
+		<text-field bind:value={draft} placeholder="What needs to be done?" width={Fill} />
+		<button submit role={Default}>Add</button>
+	</form>
+	<segmented choices={["All", "Active", "Done"]} bind:value={filter} />
+	<scroll opening-height={320} height={Fill}>
+		<list width={Fill}>
+			{#each todos.keep_if(|t| shows(filter, t)) as todo (todo.id)}
+				<row spacing={8} align={Center}>
+					<checkbox title={todo.title} bind:checked={todo.done} width={Fill} />
+					<button bezel={Borderless} icon={Symbol("trash")} title-display={Hidden} onclick={|_| todos = todos.drop_if(|t| t.id == todo.id)}>Delete</button>
+				</row>
+			{/each}
+		</list>
+	</scroll>
+	<text color={SecondaryLabel}>{left(todos)} left</text>
+</vstack>

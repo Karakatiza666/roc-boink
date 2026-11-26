@@ -1193,7 +1193,7 @@ Each mutant ran in a copy (`.tmp/t11/mutant.sh`): boink and its unit tests (`mai
 
 | # | Point | For |
 |---|---|---|
-| 1 | The macOS platform does not exist yet, so `tests/boink/target_macos/app.roc` checks on the web platform (its `Model`, `init!` and `view` are the same). After T12 it can use `platforms/macos/main.roc` | T12 |
+| 1 | Done (T12): `tests/boink/target_macos/app.roc` checks on `platforms/macos/main.roc` and exposes `ops`; before T12 it checked on the web platform | T12 |
 | 2 | The host part of 21.2 (match before AppKit, the text entry rule) and of the `key` event is for the applier | T14 |
 | 3 | A static `width`, `padding`, `color` or `keys` text is not checked (no word list fits the grammar), as 18.7 point 4 | if wanted |
 | 4 | `tabs` (a segmented control above a switch of pages), `busy` and `submit_button` have no element of their own: in a template they are `segmented` with `{#if}`, `<progress indeterminate>` and `<button submit role="default">`. `Mac.roc` has `busy` and `submit_button` as builders | if an example needs it |

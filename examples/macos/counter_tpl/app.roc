@@ -1,0 +1,25 @@
+app [Model, init!, ops, view] {
+	core: "../../../packages/core/main.roc",
+	macos: "../../../packages/macos/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Counter
+
+# The counter of roc-native-macos (examples/counter) as a .boink template on the macOS
+# platform (docs/BOINK_MACOS_HANDOVER.md 3.1). `boink build` compiles Counter.boink to
+# Counter.roc in a staged copy (.boink/), then builds the app.
+Model : Counter.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Counter.init!(args, ctx)
+
+view : View(Model)
+view = Counter.view
+
+# The view as template ops: the macOS platform takes them (decision D7).
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = Counter.ops

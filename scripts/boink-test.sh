@@ -13,7 +13,9 @@
 # scope rules of the language server (zig/boink/src/scope.zig) agree with the generator.
 #   run.sh: a script that runs boink itself (`boink dev` with dev_keep/), given boink,
 #   roc and a work directory; exit 0 passes.
-# Then `boink check` of each examples/<app>/ that has .boink files.
+# Then `boink check` of each examples/<app>/ and examples/macos/<app>/ that has .boink
+# files, and `roc check` and `roc test` of each examples/macos/<app>/ without them: the
+# L3 apps of the macOS platform, whose host does not build on Linux (docs/TEMPLATE_TARGETS.md T12).
 # Run from the repo root. Writes only under .tmp/boink-test/.
 set -u
 boink=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -36,6 +38,16 @@ roc_check() {
     echo "PASS roc check $1"
   else
     echo "FAIL roc check $1"; printf '%s\n' "$out" | head -40; fail=1
+  fi
+}
+# roc test of an app.roc with expects.
+roc_test() {
+  local out
+  grep -q '^expect' "$1" || return 0
+  if out=$(timeout 300 "$roc" test "$1" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
+    echo "PASS roc test $1"
+  else
+    echo "FAIL roc test $1"; printf '%s\n' "$out" | tail -40; fail=1
   fi
 }
 for case in tests/boink/*/; do
@@ -90,20 +102,17 @@ for case in tests/boink/*/; do
     # A case with an app.roc: the checked-in output compiles, and its expects pass.
     if [ -f "$case/app.roc" ]; then
       roc_check "$case/app.roc"
-      if grep -q '^expect' "$case/app.roc"; then
-        if out=$(timeout 300 "$roc" test "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then
-          echo "PASS roc test $case/app.roc"
-        else
-          echo "FAIL roc test $case/app.roc"; printf '%s\n' "$out" | tail -40; fail=1
-        fi
-      fi
+      roc_test "$case/app.roc"
     fi
   fi
   echo "PASS $name"
 done
 # The .boink examples compile: boink check stages each app and runs roc check on it.
-for dir in examples/*/; do
-  compgen -G "$dir*.boink" >/dev/null || continue
+for dir in examples/*/ examples/macos/*/; do
+  if ! compgen -G "$dir*.boink" >/dev/null; then
+    case $dir in examples/macos/*/) roc_check "${dir}app.roc"; roc_test "${dir}app.roc" ;; esac
+    continue
+  fi
   for f in "$dir"*.boink; do
     if ! scope=$(cd "$dir" && timeout 20 "$boink" explain "$(basename "$f")" 2>&1 >/dev/null); then
       echo "FAIL explain of $f (the scope check)"; printf '%s\n' "$scope" | head -12; fail=1

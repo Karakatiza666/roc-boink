@@ -1,16 +1,16 @@
-app [Model, init!, view] {
+app [Model, init!, ops, view] {
 	core: "../../../packages/core/main.roc",
 	macos: "../../../packages/macos/main.roc",
-	pf: platform "../../../platforms/web/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
 }
 
 import core.View
 import core.Ctx
+import core.Template
 import Gallery
 
 # T11: Gallery.roc is boink's module of Gallery.boink for the macOS target (run.sh gives
-# `--target=macos`: the macOS platform is step T12, so this app checks on the web platform,
-# whose `Model`, `init!` and `view` are the same).
+# `--target=macos`). T12: the app checks on the macOS platform, which takes the op list.
 Model : Gallery.Model
 
 init! : Str, Ctx(Model) => Model
@@ -18,3 +18,6 @@ init! = |_args, _ctx| { name: "", note: "", on: Bool.True, level: 50, pick: "Low
 
 view : View(Model)
 view = Gallery.view
+
+ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops = Gallery.ops
