@@ -409,6 +409,62 @@ Verdicts:
 
 The path set is behind one function, `typewalk.modelPaths`. Another source, such as a `roc glue` run (section 13 of `docs/BOINK_CONSOLIDATE.md`), can give the same `Paths` in its place.
 
+### 3.9 `boink check` of L3 lenses and handler writes (L2)
+
+Step L2 of `docs/BOINK_CONSOLIDATE.md` (2026-11-26). `boink check app.roc` also reads two common shapes of hand-written L3, with no type check. The code is in `zig/boink/src/labels.zig`, after the label check of 3.8. It uses the same label scopes (3.8) and the same path set (`typewalk.modelPaths`). Only `check` runs it. There is no new syntax, and boink makes no lenses or scopes for L3.
+
+The shapes:
+
+| Shape | What boink reads | Rule |
+|---|---|---|
+| `Lens.new(\|m\| m.a.b, \|m, f\| { ..m, a: { ..m.a, b: f(m.a.b) } })` | the getter path; the fields that the modifier writes; the value it gives `f` | The modifier writes only the getter path, and gives `f` the getter path |
+| A use of a lens: a definition `x = Lens.new(...)`, or `Lens.new(...)` in the view | the lens path; the label scope at the use (or the `.writes(...)` of the handler call that holds it) | The lens path is under the labels |
+| A handler call `on_x(..., \|v, m\| { ..m, f: ... }, ...)`, with an optional `.writes("...")` in the chain of calls after it | the fields that the record updates of a parameter write (`{ ..m, a: { ..m.a, b: x } }` writes `a.b`) | Each written field is under the `.writes(...)` labels; with no `.writes(...)`, under the label scope around the handler |
+
+The forms of a lens that boink reads:
+
+| Part | Forms |
+|---|---|
+| Getter | `\|m\| m` (the identity), `\|m\| m.a.b` |
+| Modifier | `\|m, f\| f(m)` (the identity), `\|m, f\| { ..m, a: f(m.a) }`, nested updates `{ ..m, a: { ..m.a, b: f(m.a.b) } }`, a whole new record `{ a: f(m.a) }` (a field `b: m.b` there is a copy) |
+
+The place of a lens use or a write:
+
+| Case | Place |
+|---|---|
+| A lens use | an argument at a view place: not in the body of a function, not a part of `compose` (`x.compose(y)`: the path of the whole is not the path of a part) |
+| A record update | of a parameter of a function that is a direct argument of the handler call; not in a function inside it that binds the same name; an update inside another update is not read again |
+| The labels | the label scope at the place (3.8), or the words of `.writes("...")` as in 3.8: `/x`, `=x`, `@local`, `@shared`; `*` and `/` are all paths |
+
+The part at the place (the model, an item, a pair) is not known. The rule for a path `p` (a lens path or a written path):
+
+| Step | Rule |
+|---|---|
+| 1 | Find each path of the model whose field names end with `p` (`rows[].n` ends with `n`). A leaf that boink does not open (3.8) also counts when its names end with the start of `p` |
+| 2 | In a pair scope (`a\|b`), `local.x` is `x` under the side `a`, and `shared.x` is `x` under the side `b` |
+| 3 | The path passes when one of these paths is a label or under a label |
+
+Verdicts:
+
+| Case | Verdict |
+|---|---|
+| The getter and the modifier name different fields, or the modifier gives `f` another path | `LENS MISMATCH`, an error at the field of the modifier |
+| No path of step 1 is under the labels | `LENS OUTSIDE SCOPE`, `LENS OUTSIDE LABELS`, `WRITE OUTSIDE SCOPE` or `WRITE OUTSIDE LABELS`, an error at the lens or at the written field. The check stops before roc, exit 1 |
+| A lens of another form; a record update that it cannot read | `NOT CHECKED`, a note |
+| A scope that it does not know (no use from the view, a call of a function that makes a scope it does not follow) | `NOT CHECKED`, a note |
+| No path of the model ends with `p` (a part that it cannot find) | `NOT CHECKED`, a note |
+| A whole value of a path whose parts the labels name (`{ ..m, rows: m.rows.map(...) }` with `.writes("rows[].n")`, 3.7) | `NOT CHECKED`, a note: boink cannot tell which parts change |
+| A label word that the label check (3.8) does not pass | no L2 verdict (3.8 gives the message) |
+| A handler that calls a function (`on_click(add)`, `\|m\| add(m)`) | not read, no note: it is not one of the shapes |
+| A definition with more than one place | as in 3.8: the best verdict of its places |
+
+Limits:
+
+| Limit | Effect |
+|---|---|
+| The rule of step 1 does not know the part | A wrong write can pass when another path ends with the same names (a root `title` in a scope `todos`, where `todos[].title` exists). It gives no false error |
+| A `Lens.new` in a package is not read | `Html.Sel.lens`, `Lens.shared` and others are not checked |
+
 ## 4. Layers
 
 The layer map of the layers doc (4.1) stays.

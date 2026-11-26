@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### boink check: L3 lenses and handler writes (docs/BOINK_CONSOLIDATE.md L2, docs/BOINK_WRITES.md 3.9)
+
+- `boink check app.roc` also reads two common shapes of hand-written L3, after the label check (L1) and before roc. Only `check` runs it; there is no new syntax, and boink makes no lenses or scopes for L3.
+- Lenses: in `Lens.new(|m| m.a.b, |m, f| { ..m, a: { ..m.a, b: f(m.a.b) } })` the modifier must write only the getter's path and give `f` that path (`LENS MISMATCH`, an error at the field of the modifier). Forms read: the identity, `m.a.b`, nested updates, a whole new record (`{ page: f(m.page) }`). At each use of a lens at a view place (a definition `x = Lens.new(...)` used as an argument, or an inline `Lens.new`), the lens path must be under the label scope there, or under the `.writes(...)` of the handler call that holds it (`LENS OUTSIDE SCOPE`, `LENS OUTSIDE LABELS`). A use in a function body, or a part of `compose`, is not checked.
+- Handler writes: in a handler call `on_x(..., |v, m| { ..m, f: ... }, ...)` (`on`, `on_*`, also `Html.` and `Dvui.`), every field that a record update of a parameter writes (`{ ..m, a: { ..m.a, b: x } }` writes `a.b`) must be under the handler's `.writes(...)` labels, or, with no labels, under the label scope around it (`WRITE OUTSIDE LABELS`, `WRITE OUTSIDE SCOPE`). In a pair scope, `local.x` and `shared.x` are `x` under that side.
+- The part at a place is not known: a path passes when some path of the model ends with its field names and lies under a label. So a wrong write can pass, but there is no false error.
+- `NOT CHECKED` notes: a lens of another form, a record update it cannot read, a scope it does not know, a written path that no model path ends with, and a whole value under labels of its parts (`{ ..m, rows: m.rows.map(...) }` with `.writes("rows[].n")`, 3.7). A handler that calls a function (`on_click(add)`) is not one of the shapes: no note.
+- Examples: no new error on `examples/**/*.roc` and `tests/e2e/*.roc`. New notes: `examples/scopes.roc` 1 (`#all` writes `rows` with the label `rows[].n`), `examples/biglist/BigList.roc` 2 (its `row_view` has no use the check finds: `view` is in a type block), `examples/promises.roc` 2 and `examples/review.roc` 2 (lenses in the deliberately wrong scopes `x`, `y`, `ra`, `rb`).
+- Tests: goldens `tests/boink/l3_lens`, `l3_writes`, `err_l3_lens`, `err_l3_lens_scope`, `err_l3_update`, `l3_shapes_not_checked`; unit tests in `labels.zig` (shapes that pass, nested updates and pair sides, mismatches, writes outside labels and scope, notes). 11 mutants, each killed by the unit tests.
+
 ### CI: every step within 600 s (docs/BOINK_CONSOLIDATE.md CI1)
 
 - `scripts/ci.sh`: `CI_TIMEOUT` (seconds per step) defaults to 600, the most one job may take on this machine (it was 1800). A larger value is clamped to 600 with a note; a value that is not a number of seconds exits 2. A step that needs longer is split into parts, as e2e-web-1 and e2e-web-2.

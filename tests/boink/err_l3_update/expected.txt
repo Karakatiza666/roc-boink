@@ -1,0 +1,7 @@
+── ● WRITE OUTSIDE LABELS ── app.roc:19:85
+
+19 | view = el("div", [], [el("input", [on_input(|v, m| { ..m, settings: { ..m.settings, size: v.count_utf8_bytes().to_i64() } }).writes("settings.lang")], [text("size")])])
+                                                                                         ^
+
+The handler writes `settings.size`, which is not under the write labels of the handler (`settings.lang`). Add the field to `.writes(...)`, or correct the field.
+

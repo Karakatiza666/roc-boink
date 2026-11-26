@@ -1,0 +1,7 @@
+── ● LENS MISMATCH ── app.roc:22:50
+
+22 | todos_lens = Lens.new(|m| m.todos, |m, f| { ..m, done: f(m.todos) })
+                                                      ^
+
+The lens reads `m.todos`, but its modifier writes `done`. The getter and the modifier of a lens must name the same field, else a write through the lens changes another place than the one it reads.
+
