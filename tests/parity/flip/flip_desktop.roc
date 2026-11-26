@@ -84,7 +84,7 @@ os_lens = Lens.new(|m| m.os, |m, f| { ..m, os: f(m.os) })
 css : Str
 css =
 	\\body { margin: 0; background: rgb(255, 255, 255); }
-	\\button { display: block; width: 100px; height: 20px; margin: 0; padding: 0; border: 0; }
+	\\button { display: block; height: 20px; margin: 0; padding: 0; border: 0; }
 	\\.list { position: relative; margin: 0; padding: 0; }
 	\\.it { width: 100px; height: 20px; margin: 0; padding: 0; background: rgb(0, 0, 255); }
 	\\.rm { width: 10px; height: 10px; }

@@ -50,3 +50,4 @@
 0050-Focus-only-an-element-that-is-being-rendered-and-is-.patch
 0051-Paint-the-viewport-s-overlay-scrollbars.patch
 0052-Give-the-end-time-of-each-entry-of-get_animations.patch
+0053-Use-a-button-s-auto-inline-size-as-fit-content-in-bl.patch

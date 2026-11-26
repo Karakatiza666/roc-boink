@@ -1814,7 +1814,7 @@ a test that fails before the fix, the desktop CI steps green, and a note here.
 | Q3f | The `clip` property does not clip fixed or z-indexed descendants of a box that is no stacking context (a bug against CSS Masking 1 and WPT `clip-fixed-pos-transform-descendant-001`). Fix: make `clip` part of the clip chain of 0025/0026 (about 150-200 lines). Deferred (2026-11-23): `clip` is deprecated and no app uses it; do it when one does | One render law | "Q2e to Q3c" notes |
 | Q3g | Smaller gaps left by 0028-0032: focusability ignores "being rendered" and `inert`; a box with `backdrop-filter` draws its outline and shadow outside the opacity layer; a box whose shadow alone is on screen is culled; a change of only the root's `overflow` does not damage the body's layout; the viewport draws no scrollbars; `clip-path` is not hit-tested | Bugs or missing features against the specs; take them when an app meets one, or in a later sweep | "Q2e to Q3c" notes. **Done** (2026-11-24): focusability (Blitz patch 0050: HTML focusable area, "not inert", "being rendered"; CSS Display 4 `visibility`), the backdrop-filter outset and the shadow-only cull (0048: CSS Color 4 `opacity`; a cull must not hide what paints), `clip-path` hit testing (0049: CSS Masking 1 "Clipping does affect hit testing"). **Dropped:** the root's `overflow` change (measured: the body is laid out again without a patch; 0029's note was wrong). **Left:** viewport scrollbars, row Q3h. See "Q3g" below |
 | Q3h | The viewport draws no scrollbars. Blitz's overlay scrollbars (per scroll container) are behind its `scrollbars` feature, off by default and not enabled by the host, so no box shows one either. Design and size in "Q3g" below (about 200 lines of code and 120 of tests, over the 300-line limit of the sweep) | A missing feature of an opt-in Blitz feature; take it with a decision to enable `scrollbars` in the host | "Q3g" notes. **Done** (2026-11-25): the host enables `scrollbars` (Blitz's choices accepted), and Blitz patch 0051 paints the viewport's thumbs (CSS Overflow 3 "scrolling mechanism"; CSS Scrollbars 1: the root's `scrollbar-width` and `scrollbar-color` apply to the viewport). See "Q3h" below |
-| Q3i | (found 2026-11-26 by the flip #size mirror, 4ed6030) A `<button>` with `display: block` and `width: auto` fills its container's width in Blitz (200 px in `tests/parity/flip`); Chromium sizes it to its content. HTML (Rendering, "The button element") says a button's used width with `auto` is fit-content, so this looks like a spec bug. Check the spec text, then patch Blitz if it holds; the flip apps work around it with `width: 100px` (both twins, so no script depends on it) | Bug against the HTML rendering rules, if confirmed | A desktop script with an auto-width block button whose rect equals the web's; the flip workaround can then go |
+| Q3i | (found 2026-11-26 by the flip #size mirror, 4ed6030) A `<button>` with `display: block` and `width: auto` fills its container's width in Blitz (200 px in `tests/parity/flip`); Chromium sizes it to its content. HTML (Rendering, "The button element") says a button's used width with `auto` is fit-content, so this looks like a spec bug. Check the spec text, then patch Blitz if it holds; the flip apps work around it with `width: 100px` (both twins, so no script depends on it) | Bug against the HTML rendering rules, if confirmed | A desktop script with an auto-width block button whose rect equals the web's; the flip workaround can then go. **Done** (2026-11-26, patch rule: bug against HTML 15.5.3 button layout, "If the computed value of 'inline-size' is 'auto', then the used value is the fit-content inline size", for `display: block` too): Blitz patch 0053 (block layout only; flex, grid and absolute buttons as Chromium), `tests/desktop/queue/buttons.txt`; the flip twins dropped `width: 100px`. See "Q3i" below |
 | Q3d | ~~Clicks on a disabled fieldset's own box~~ | **Dropped** (2026-11-23, patch rule): browsers differ (Firefox dispatches them), so Blitz's behaviour stands | "Q2a, Q2d and Q3" notes |
 | Q3e | The a11y step refuses a work directory over 80 bytes (the bus socket path), so it cannot run in a git worktree under `.tmp/`; put the private bus socket in a short directory (for example under `$XDG_RUNTIME_DIR` of the private session) | Clean-worktree verification of a11y changes | manager, 2026-11-23. **Done** (2026-11-23): the bus sockets go in a new `$XDG_RUNTIME_DIR/boink-a11y.XXXXXX` (0700, removed at the end); `desktop-a11y` and `dvui-test-window` pass in a worktree with a 128-byte path (work directories of 150 and 148 bytes); see "Q0, D4c-1 and Q3e" below |
 | Q4 | `accent-color` (Stylo ships it for Gecko only) | Tailwind `accent-*` does nothing on the desktop; apps must add a `color` | M3 notes; patches README "Not patched". **Done** (2026-11-23, patch rule: missing feature, CSS UI 4 §7.1 defines `accent-color` for all elements and "The UA should use the specified accent-color"): a new carried series `platforms/desktop/patches/stylo` (0001: the property built for Servo), Blitz patch 0033 (checkbox and radio accent), `tests/desktop/queue/accent.txt` (pixel golden, Tailwind `accent-primary` included); see "Q4 and Q6" below (follow-up: the tick's contrast on a light accent) |
@@ -4322,6 +4322,62 @@ with its old mtime looked older than the build).
   `scripts/package-desktop.sh` fix, "new markup swapped in with no build"), parity-web (58
   scripts, with `flip_delay` and `flip_own`), sizes (every size equals the record; the host is
   not in it): all pass.
+
+### Q3i: a block button fits its content (2026-11-26)
+
+Desktop work queue item Q3i. **The spec.** HTML, Rendering, [15.5.3 Button
+layout](https://html.spec.whatwg.org/multipage/rendering.html#button-layout) (fetched
+2026-11-26); 15.5.4: "The button element, when it generates a CSS box, is expected to depict
+a button and to use button layout." Button layout:
+
+> If the element is a button element, then the 'display' property is expected to act as
+> follows: If the computed value of 'display' is 'inline-grid', 'grid', 'inline-flex',
+> 'flex', 'none', or 'contents', then behave as the computed value. Otherwise, if the
+> computed value of 'display' is a value such that the outer display type is 'inline', then
+> behave as 'inline-block'. Otherwise, behave as 'flow-root'. [...] If the element is
+> absolutely-positioned, then for the purpose of the CSS visual formatting model, act as if
+> the element is a replaced element. If the computed value of 'inline-size' is 'auto', then
+> the used value is the fit-content inline size. For the purpose of the 'normal' keyword of
+> the 'align-self' property, act as if the element is a replaced element.
+
+15.1: "the term "expected" in this section has the same conformance implications as
+"must"". The fit-content rule has no `display` condition, so it holds for `display: block`
+(which acts as `flow-root`). It points to no other spec; fit-content is CSS Sizing 3's
+`fit-content` size, which Taffy implements. The rule is in the layout model (the computed
+value stays `auto`), not the UA stylesheet: a UA rule `button { width: fit-content }` would
+show in `getComputedStyle` and be undone by an author's `width: auto`. So the fix is in
+the Taffy glue.
+
+**Browsers** (Playwright's headless Chromium, measured 2026-11-26; a 300 px container,
+buttons with no padding or border around a 60 by 20 px block): a `display: block` button
+60 px, centred by `margin: 0 auto` (x 120); `width: 100%` 300 px; an item of a column
+flexbox or of a grid 300 px (stretched); a block button that is a row flex item 60 px; an
+absolutely positioned button with `left: 0; right: 0` **300 px**; an `input type=submit`
+with `display: block` its label's width. Firefox was not measured (no Gecko build here).
+
+**Decision.** Block layout: a bug, patched (0053). Flex and grid: Chromium stretches, Blitz
+already does; nothing to do. Absolute with both insets: the spec's "act as if ... replaced"
+would shrink it, Chromium stretches it, Blitz stretches it; browsers differ from the spec
+here, so Blitz's choice stands (patches README, "Not patched").
+
+**0053** (patches README): `stylo_taffy`'s `StyleFlags::AUTO_INLINE_SIZE_FITS_CONTENT` makes
+`size()` give `fit-content` for an `auto` inline size; blitz-dom sets it on a `button` or a
+button `input` in `get_block_child_style`. Taffy's block algorithm then resolves it as an
+author's `width: fit-content`.
+
+**Tests.** blitz-tests `button_fit_content` (2 of its 4 tests fail without 0053; a mutant that
+sets the flag for flex and grid items too fails the stretch guard). `queue/buttons`
+(`tests/desktop/queue/buttons.roc`): the Chromium rects above for the block, centred, 100%,
+column and grid buttons (the host was not run without 0053; blitz-tests measured 300 px for the same block button without it). The flip twins
+(`tests/parity/flip`) drop `width: 100px` from `button`; their scripts click buttons by
+their centres and read no button rect, and they pass on both hosts.
+
+**Gates** (worktree on master `b582e68`, then rebased onto `8a1750e`, which changes boink, DVUI and docs files only): the desktop host build (`scripts/desktop.sh host`,
+with 53 Blitz patches), then desktop-test-1 (`unit sched fiberpf scripted net real`),
+desktop-test-2 (`ui sets allocs`: ui 116 of 116, all flip scripts and every pixel golden
+unchanged) and desktop-test-3 (`dev`), each in one 16 GB, 600 s scope: all pass. The web half
+of the parity check (`zig build host boink`, then `scripts/parity-web.sh` with ci.sh's roc
+shim at `speed`, each capped the same way) passes, every flip script included.
 
 ## 13. Risks
 

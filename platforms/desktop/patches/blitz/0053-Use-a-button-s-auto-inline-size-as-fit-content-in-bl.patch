@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 26 Nov 2026 20:37:38 +0200
+Subject: [PATCH] Use a button's auto inline size as fit-content in block
+ layout
+
+HTML, button layout (15.5.3): "If the computed value of 'inline-size' is
+'auto', then the used value is the fit-content inline size." A block-level
+button took the stretch width of block layout and filled its container.
+stylo_taffy gets StyleFlags::AUTO_INLINE_SIZE_FITS_CONTENT, with which
+size() gives fit-content for an auto inline size; blitz-dom sets it on a
+button or a button input in get_block_child_style. Flex and grid items
+and absolutely positioned buttons keep their sizing, as in Chromium.
+---
+ packages/blitz-dom/src/layout/mod.rs          | 21 ++++-
+ packages/stylo_taffy/src/wrapper.rs           | 20 ++++-
+ tests/blitz-tests/tests/all.rs                |  1 +
+ tests/blitz-tests/tests/button_fit_content.rs | 85 +++++++++++++++++++
+ 4 files changed, 124 insertions(+), 3 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/button_fit_content.rs
+
+diff --git a/packages/blitz-dom/src/layout/mod.rs b/packages/blitz-dom/src/layout/mod.rs
+index f8a49756..a7ec9ac8 100644
+--- a/packages/blitz-dom/src/layout/mod.rs
++++ b/packages/blitz-dom/src/layout/mod.rs
+@@ -229,6 +229,25 @@ impl LayoutPassState<'_> {
+         }
+     }
+ 
++    /// The style of a box laid out by block layout. A button's computed `auto` inline size is
++    /// used as `fit-content` there (HTML, button layout), where it would otherwise fill the
++    /// containing block. In flex and grid layout the item's alignment sizes it, as for any
++    /// other box (browsers stretch buttons there too); an absolutely positioned button keeps
++    /// Taffy's sizing (Chromium stretches one with both insets set).
++    fn block_child_layout_style<'a>(
++        &self,
++        node: &'a Node,
++    ) -> stylo_taffy::TaffyStyloStyle<ComputedStyleRef<'a>> {
++        let mut style = self.child_layout_style(node);
++        if style
++            .flags
++            .intersects(stylo_taffy::StyleFlags::IS_BUTTON | stylo_taffy::StyleFlags::IS_BUTTON_INPUT)
++        {
++            style.flags |= stylo_taffy::StyleFlags::AUTO_INLINE_SIZE_FITS_CONTENT;
++        }
++        style
++    }
++
+     fn dispatch_child_layout(
+         &mut self,
+         node_id: NodeId,
+@@ -807,7 +826,7 @@ impl taffy::LayoutBlockContainer for LayoutPassState<'_> {
+     }
+ 
+     fn get_block_child_style(&self, child_node_id: NodeId) -> Self::BlockItemStyle<'_> {
+-        self.child_layout_style(self.node_from_id(child_node_id))
++        self.block_child_layout_style(self.node_from_id(child_node_id))
+     }
+ 
+     #[inline(always)]
+diff --git a/packages/stylo_taffy/src/wrapper.rs b/packages/stylo_taffy/src/wrapper.rs
+index 348cf88c..f124df42 100644
+--- a/packages/stylo_taffy/src/wrapper.rs
++++ b/packages/stylo_taffy/src/wrapper.rs
+@@ -37,6 +37,9 @@ bitflags! {
+         /// Whether the node's `overflow` is applied to the viewport (the root element, or the
+         /// `body` it propagates from), so its used `overflow` is `visible`
+         const OVERFLOW_PROPAGATED = 1 << 5;
++        /// Whether a computed `auto` inline size is used as `fit-content`: a button (HTML,
++        /// button layout) laid out by block layout
++        const AUTO_INLINE_SIZE_FITS_CONTENT = 1 << 6;
+     }
+ }
+ 
+@@ -259,10 +262,23 @@ impl<T: Deref<Target = ComputedValues>> taffy::CoreStyle for TaffyStyloStyle<T>
+     #[inline]
+     fn size(&self) -> taffy::Size<taffy::Dimension> {
+         let position_styles = self.style.get_position();
+-        self.size(taffy::Size {
++        let mut size = taffy::Size {
+             width: convert::dimension(&position_styles.width),
+             height: convert::dimension(&position_styles.height),
+-        })
++        };
++        // HTML, button layout: "If the computed value of 'inline-size' is 'auto', then the used
++        // value is the fit-content inline size." (In the box's own writing mode.)
++        if self.flags.contains(StyleFlags::AUTO_INLINE_SIZE_FITS_CONTENT) {
++            let inline_size = if self.style.writing_mode.is_horizontal() {
++                &mut size.width
++            } else {
++                &mut size.height
++            };
++            if inline_size.is_auto() {
++                *inline_size = taffy::Dimension::fit_content();
++            }
++        }
++        self.size(size)
+     }
+ 
+     #[inline]
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index e6a34b73..3fbfab26 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -130,3 +130,4 @@ mod outset_ink;
+ mod clip_path_hit;
+ mod focus_rendered_inert;
+ mod viewport_scrollbars;
++mod button_fit_content;
+diff --git a/tests/blitz-tests/tests/button_fit_content.rs b/tests/blitz-tests/tests/button_fit_content.rs
+new file mode 100644
+index 00000000..eff4287c
+--- /dev/null
++++ b/tests/blitz-tests/tests/button_fit_content.rs
+@@ -0,0 +1,85 @@
++//! HTML, button layout (https://html.spec.whatwg.org/multipage/rendering.html#button-layout):
++//! "If the computed value of 'inline-size' is 'auto', then the used value is the fit-content
++//! inline size." A `display: block` button with `width: auto` takes its content's width, not
++//! its containing block's (Chromium too); in flex and grid layout its alignment sizes it.
++
++use blitz_dom::{DocumentConfig, NodeId};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use std::sync::Arc;
++
++fn make_doc(body: &str) -> HtmlDocument {
++    let html = format!(
++        r#"<!DOCTYPE html><html><body style="margin:0;font-size:20px;line-height:1">
++        <style>button, input {{ margin: 0; padding: 0; border: 0; font: inherit; }}</style>
++        <div style="width:300px; position:relative">{body}</div></body></html>"#
++    );
++    let mut doc = HtmlDocument::from_html(
++        &html,
++        DocumentConfig {
++            viewport: Some(Viewport::new(400, 300, 1.0, ColorScheme::Light)),
++            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    doc
++}
++
++fn node_id(doc: &HtmlDocument, selector: &str) -> NodeId {
++    doc.query_selector(selector).unwrap().expect(selector)
++}
++
++/// (x, width) of the element's border box
++fn x_width(doc: &HtmlDocument, selector: &str) -> (f64, f64) {
++    let rect = doc
++        .get_client_bounding_rect(node_id(doc, selector))
++        .expect(selector);
++    (rect.x, rect.width)
++}
++
++#[test]
++fn block_button_takes_its_content_width() {
++    let doc = make_doc(
++        r#"<button id="inline">Press me</button>
++        <button id="block" style="display:block">Press me</button>
++        <input id="submit" type="submit" value="Press me" style="display:block">"#,
++    );
++    let (_, content) = x_width(&doc, "#inline");
++    assert!(content > 0.0 && content < 300.0, "content width {content}");
++    assert_eq!(x_width(&doc, "#block"), (0.0, content));
++    assert_eq!(x_width(&doc, "#submit"), (0.0, content));
++}
++
++#[test]
++fn block_button_with_auto_margins_is_centered() {
++    let doc = make_doc(
++        r#"<button id="inline">Press me</button>
++        <button id="block" style="display:block; margin:0 auto">Press me</button>"#,
++    );
++    let (_, content) = x_width(&doc, "#inline");
++    let (x, width) = x_width(&doc, "#block");
++    assert_eq!(width, content);
++    // Rounded to the device pixel grid
++    assert!((x - (300.0 - content) / 2.0).abs() < 0.5, "x {x}, content width {content}");
++}
++
++#[test]
++fn block_button_keeps_a_set_width() {
++    let doc = make_doc(
++        r#"<button id="px" style="display:block; width:120px">Press me</button>
++        <button id="pct" style="display:block; width:100%">Press me</button>"#,
++    );
++    assert_eq!(x_width(&doc, "#px"), (0.0, 120.0));
++    assert_eq!(x_width(&doc, "#pct"), (0.0, 300.0));
++}
++
++#[test]
++fn flex_column_and_grid_buttons_are_stretched() {
++    let doc = make_doc(
++        r#"<div style="display:flex; flex-direction:column"><button id="flex">Press me</button></div>
++        <div style="display:grid"><button id="grid">Press me</button></div>"#,
++    );
++    assert_eq!(x_width(&doc, "#flex"), (0.0, 300.0));
++    assert_eq!(x_width(&doc, "#grid"), (0.0, 300.0));
++}

@@ -115,6 +115,12 @@ svg,woff,accessibility` 131 passed and the same 1 failed (also with `scrollbars`
 0052 (step A4, `docs/ANIMATION_DESIGN.md` 8.3), the same way: `cargo test -p blitz-tests
 --test all` 508 passed and the same 2 failed (`inline_svg_restyle`), with the new test
 `get_animations_gives_the_end_time` (it fails with `end_time` 0, measured 2026-11-25).
+0053 (desktop work queue Q3i, `docs/gpu/blitz-design.md` 12), the same way: `cargo test -p
+blitz-tests --test all` 512 passed and the same 2 failed (`inline_svg_restyle`), with the 4 new
+tests of `button_fit_content` (2 fail without 0053, measured 2026-11-26); `cargo test -p
+blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed and the same 1
+failed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`) and `stylo_taffy`
+(with `writing-mode`) with no code warnings.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/desktop/blitz-dev` (a clone at the rev
@@ -211,6 +217,7 @@ and a class of `PAGE` to 0037's `animation_events.rs`.
 | 0050 | focus only a rendered element that is not inert; inert not hit | Q3g | blitz-tests `focus_rendered_inert` (measured); `queue/focus`, `m3/tabbing`, `m5/ui-dialog` | medium |
 | 0051 | the viewport's overlay scrollbars | Q3h | blitz-tests `viewport_scrollbars` (measured); host `perf::tests::scrollbars_show_on_scroll_and_fade` (measured) | medium |
 | 0052 | `get_animations`: the end time of each entry | A4 | blitz-tests `get_animations_gives_the_end_time` (measured); `queue/leave` (measured); host build | low |
+| 0053 | a button's `auto` width is fit-content in block layout | Q3i | blitz-tests `button_fit_content` (measured); `queue/buttons` (measured) | low |
 
 Harness scripts are `tests/desktop/NAME.txt`, run by `scripts/desktop.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/desktop/host` (and by `test`).
@@ -1897,6 +1904,45 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Rebase risk:** low. **Drop when:** upstream's animation query gives the end time.
 - **Look for:** `end_time` or `endTime` in blitz-dom's animation API.
 
+### 0053 Use a button's auto inline size as fit-content in block layout
+
+- **File:** `0053-Use-a-button-s-auto-inline-size-as-fit-content-in-bl.patch` (+124 −3, 4
+  files; the code +38 −3).
+- **Milestone:** desktop work queue Q3i. **Patch rule:** bug against the HTML rendering rules.
+- **What / why:** HTML, [button layout](https://html.spec.whatwg.org/multipage/rendering.html#button-layout)
+  (15.5.3; 15.5.4: the `button` element "is expected to depict a button and to use button
+  layout"; 15.5.12: so is an `input` in the Submit Button, Reset Button or Button state): "If
+  the computed value of 'inline-size' is 'auto', then the used value is the fit-content
+  inline size." ("expected" here has the force of "must", 15.1.) Its `display` rule maps
+  `block` to `flow-root`, so the rule holds for a `display: block` button. Blitz gave a
+  block-level button the stretch width of block layout, so it filled its container.
+  `stylo_taffy` gets the flag `AUTO_INLINE_SIZE_FITS_CONTENT`: with it, `size()` gives
+  `fit-content` for an `auto` inline size (the box's own writing mode), which Taffy's block
+  algorithm resolves as for an author's `width: fit-content`. blitz-dom sets it on a button
+  (`IS_BUTTON` or `IS_BUTTON_INPUT`) in `get_block_child_style` only
+  (`block_child_layout_style`). Flex and grid items keep `auto`: their alignment stretches
+  them, as Chromium does (a button in a column flexbox or a grid cell is 300 px in a 300 px
+  container). An absolutely positioned button keeps Taffy's sizing: the spec's "act as if
+  the element is a replaced element" would shrink one with `left: 0; right: 0`, but Chromium
+  stretches it (measured 2026-11-26), so browsers differ and Blitz's choice stands. An inline
+  button (`inline-block`) already shrinks to fit.
+- **Without it:** `<button style="display:block">` is as wide as its container; Chromium
+  makes it as wide as its label, and `margin: 0 auto` centres it.
+- **Touches:** `stylo_taffy/src/wrapper.rs` (`StyleFlags::AUTO_INLINE_SIZE_FITS_CONTENT`,
+  `CoreStyle::size`). `blitz-dom/src/layout/mod.rs` (new `block_child_layout_style`;
+  `get_block_child_style`). `tests/blitz-tests/tests/button_fit_content.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `button_fit_content` (4 tests; 2 fail without it, measured
+  2026-11-26: a block `button` and a block `input type=submit` at their inline twin's width,
+  auto margins centre one; 2 guard: a set width, and flex and grid items stretched; a
+  mutant that sets the flag for every child style fails the flex and grid guard). The host's
+  `queue/buttons` (Chromium gives the same rects).
+- **Rebase risk:** low. **Drop when:** upstream sizes a block-level button to fit its content.
+- **Look for:** `fit_content` near `IS_BUTTON` in `stylo_taffy`, or a button flag in
+  `get_block_child_style`.
+- **Limits:** a table cell or caption that is a button (`display: table-cell`) goes through
+  `to_taffy_style`, which reads no flags, so it is not changed. A float is already
+  shrink-to-fit.
+
 ## Not patched
 
 See `docs/gpu/blitz-design.md` 12, M3.
@@ -1910,6 +1956,11 @@ See `docs/gpu/blitz-design.md` 12, M3.
   descendant clipped by `clip`: a bug, left for now as large (see
   `docs/gpu/blitz-design.md` 12, "Q2e to Q3c"). `clip-path` (a stacking context, which
   adopts such boxes since 0019) clips them, as specified. No app here uses `clip`.
+- **An absolutely positioned button with both insets** (desktop work queue Q3i): HTML,
+  button layout, says to act as if the element is a replaced element and to use the
+  fit-content inline size, which would shrink `<button style="position:absolute; left:0;
+  right:0">` to its label. Chromium stretches it to the insets (measured 2026-11-26), so
+  browsers differ; Blitz stretches it too, accepted (0053 changes block layout only).
 - **Scrollbar style preferences** (desktop work queue Q3h): Blitz's overlay thumbs show on
   scroll and fade after 700 ms, also for `overflow: scroll`; they have no track click or
   arrow buttons, and they are not in the AccessKit tree. CSS Overflow 3 lets the UA choose

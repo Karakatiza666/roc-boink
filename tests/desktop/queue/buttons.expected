@@ -1,0 +1,14 @@
+> start
+> size 400 300
+> expect rect #block 0 0 60 20
+> expect rect #centred 120 20 60 20
+> expect rect #wide 0 40 300 20
+> expect rect #in-column 0 60 300 20
+> expect rect #in-grid 0 80 300 20
+> click #block
+  click "" (1 ops)
+> click #centred
+  click "" (1 ops)
+> expect text #log "block|centred"
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0
