@@ -470,3 +470,13 @@ SP1c may land before SP2: its verdict lines then wait for SP2 to be compared. It
 | Q4 | Check the writer of each task write natively (16.6), once X2b lands? | Record it now; a check step after X2 |
 | Q5 | A reply's env: the env at the send (TestHost today), or the block's env at reply time after a keyed move, as the web host? | The env at reply time: TestHost finds the block again by its item path (`Entry.path`) [inferred] |
 | Q6 | Is a third platform (test-only, about 80 lines of host) worth it, or do effect specs stay on the engine runners? | Take the spec platform: it gives the oracle for effects and keeps every spec on four runners **User decision (2026-11-26): yes, add the test-only `platforms/spec`; SP1c and SP1d go ahead in their plan order** |
+
+## User decision: the missing roc-playwright calls (2026-11-26, relayed by session 06)
+
+| Step | Calls |
+|---|---|
+| First roc-playwright PR (being opened) | `select_option!`, `focus!`, `blur!`, `is_focused` / `is_not_focused`, `page.clock()`, web storage |
+| Second PR, after the first lands | `Element.dispatch_event!`, `key_press!` by key text (open key names: F13, `"+"`, non-ASCII), a strict `Element.press!` |
+| Not proposed upstream | `Element.evaluate!` (it takes JS strings); its stopgap stays local |
+
+Until each lands, the stopgaps in `tests/spec/Missing.roc` stay; the web runner replaces each with the real call when it exists.
