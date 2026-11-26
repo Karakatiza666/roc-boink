@@ -26,12 +26,21 @@ import html.Anim
 # linear). `#mix` removes `x1` and reverses the y items in one update; `#unmix` puts `x1`
 # back and gives `y1 y2 y3`. The op of `#xlist` moves `#ylist` before the FLIP op of `#ylist`
 # comes, so the old places of the y items must be kept before the batch.
+#
+# The size part (flip_size.txt, `#size` at the right; web only until flip_desktop.roc has it): a FLIP
+# where an item does not move but changes its size (docs/ANIMATION_ENGINES.md 3.1, "FLIP skip").
+# `#slist` has `#s1` to `#s3` with `Anim.flip` (a `keyframes` FLIP, 200 ms, linear).
+# `#swap` makes the first item half as wide (class `half`, 50 px) and swaps the two others;
+# `#unswap` gives the first item its full width and the old order. The first item keeps its
+# place and plays a scale.
 Item : { id : Str }
 
-Model : { items : List(Item), xs : List(Item), ys : List(Item) }
+SizeItem : { id : Str, class : Str }
+
+Model : { items : List(Item), xs : List(Item), ys : List(Item), ss : List(SizeItem) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { items: all, xs: xs_all, ys: ys_all }
+init! = |_args, _ctx| { items: all, xs: xs_all, ys: ys_all, ss: ss_all }
 
 all : List(Item)
 all = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]
@@ -51,6 +60,15 @@ xs_lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
 ys_lens : Lens(Model, List(Item))
 ys_lens = Lens.new(|m| m.ys, |m, f| { ..m, ys: f(m.ys) })
 
+ss_all : List(SizeItem)
+ss_all = [{ id: "1", class: "it" }, { id: "2", class: "it" }, { id: "3", class: "it" }]
+
+ss_swapped : List(SizeItem)
+ss_swapped = [{ id: "1", class: "it half" }, { id: "3", class: "it" }, { id: "2", class: "it" }]
+
+ss_lens : Lens(Model, List(SizeItem))
+ss_lens = Lens.new(|m| m.ss, |m, f| { ..m, ss: f(m.ss) })
+
 css : Str
 css =
 	\\body { margin: 0; background: rgb(255, 255, 255); }
@@ -58,6 +76,8 @@ css =
 	\\.list { position: relative; margin: 0; padding: 0; }
 	\\.it { width: 100px; height: 20px; margin: 0; padding: 0; background: rgb(0, 0, 255); }
 	\\.rm { width: 10px; height: 10px; }
+	\\.half { width: 50px; }
+	\\#size { position: absolute; left: 100px; top: 0; }
 
 view : View(Model)
 view =
@@ -92,6 +112,21 @@ view =
 				"div",
 				[attr("id", "ylist"), attr("class", "list")],
 				[Html.each(ys_lens, |t| t.id, el("div", [Html.attr_of("id", |t| t.id), attr("class", "it"), Html.animate(Anim.flip({ duration: 200, easing: "linear" }))], []))],
+			),
+			# The size part, out of the flow at the right (x 100), so the places above stay and a
+			# click does not scroll: `#swap` at 0 px, `#s1` at 40 px.
+			el(
+				"div",
+				[attr("id", "size")],
+				[
+					el("button", [attr("id", "swap"), on_click(|m| { ..m, ss: ss_swapped })], [text("swap")]),
+					el("button", [attr("id", "unswap"), on_click(|m| { ..m, ss: ss_all })], [text("unswap")]),
+					el(
+						"div",
+						[attr("id", "slist"), attr("class", "list")],
+						[Html.each(ss_lens, |t| t.id, el("div", [Html.attr_of("id", |t| "s${t.id}"), Html.attr_of("class", |t| t.class), Html.animate(Anim.flip({ duration: 200, easing: "linear" }))], []))],
+					),
+				],
 			),
 		],
 	)

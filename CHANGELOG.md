@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Web FLIP: a test for the size-only rule (docs/ANIMATION_ENGINES.md 3.1, step E1)
+
+- New web parity script `tests/parity/flip/flip_size.txt`. It tests a FLIP where an item keeps its place but changes its size (`dx = dy = 0`, `sx` is not 1). The `keyframes` FLIP of html.Anim's `flip` plays a scale (`sx` 2, then 0.5). Before, no test covered this rule.
+- `tests/parity/flip/flip_web.roc` has a new part `#size`, out of the flow at x 100, so the places and the expected values of the other flip scripts do not change. `#slist` has the items `#s1` to `#s3` with `Anim.flip` (the file's `html.Anim`, 200 ms, linear). `#swap` makes the first item 50 px wide and swaps the two others. `#unswap` gives the old width and order.
+- The script is for the web only. `scripts/desktop.sh` does not run it until `flip_desktop.roc` has the same part.
+- Mutant: in `flipPlay` of `platforms/web/www/runtime.js`, skip a `keyframes` FLIP when `dx = dy = 0`. `flip_size.txt` fails (`#s1` transform `none`, not `matrix(2, 0, 0, 1, 0, 0)`). `runtime.js` does not change.
+- `scripts/parity-web.sh` passes: 56 scripts, with `flip_size.txt` (on 77e6014). The mutant fails only `flip_size.txt` (4 checks).
+
 ### Animation engines E6: `core.Anim` removed, every app on `html.Anim` (docs/ANIMATION_ENGINES.md 15, 16)
 
 - `packages/core/Anim.roc` is deleted and `core` no longer exposes `Anim`; the CSS engine is `html.Anim` (`import html.Anim`). `core.AnimSpec` stays: the spec text that every engine shares. A leftover `import core.Anim` fails `roc check` ("does not name a public module").
