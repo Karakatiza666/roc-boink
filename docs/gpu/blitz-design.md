@@ -4279,8 +4279,49 @@ keyframe; no patch. Two findings:
   600 s cap: parity-web 50 s (54 scripts, 13 `engines_*`), `scripts/desktop.sh ui` in three
   parts (37, 37, 35 passed). At 3533d86: `engines_glide` (29 checks) and `flip_batch` (32
   checks), each its own capped job: pass. All pass.
-- Not tested: a `keyframes` FLIP in a secondary window; a `delay` (the scripts use 0); a
-  frame of the FLIP rule other than 0% with the delta variables.
+- Not tested here: a `keyframes` FLIP in a secondary window; a `delay` (the scripts use 0);
+  a frame of the FLIP rule other than 0% with the delta variables. E4 (below) adds scripts for
+  the first two and for an element with its own transform.
+
+### E4: per-kind code removed (2026-11-26)
+
+Step E4 of `docs/ANIMATION_ENGINES.md`, the desktop half (section 18 there; the web half is
+section 17, e9cd67c). Host only: no engine, op, ABI, Blitz or Stylo change (patch 0010 stays).
+Since E6 every app sends `css` or a spec with `frames=` (`keyframes`, `custom`).
+
+| Part | Where | What |
+|---|---|---|
+| Spec | `motion.rs` `Spec::parse` | reads no kind name, as `runtime.js` `spec()`: a spec with `frames=` is a `Spec` (its rules: the intro the frames, the outro mirrored; `var(--boink-m-PROP)` measured); one with none is `css` on t, in and out and no FLIP on `data-boink-animate`. Gone: `Kind`, the per-kind easings and closed states, `SLIDE_*`, `open`, `FlipSpec` |
+| FLIP | `blitzview.rs` `flip_play`, `stop_flip`, `finished_leaves` | one play: the frames spec's intro rule as an inline `animation` with the four delta variables and `animation-composition: add`. Gone: the `flip` transition (inline translate, `transition: none` cancel and its extra style pass at a stop and at the end) |
+| Report | `motion::not_played`, `Anim::spec`, `Blitz::take_reports`; `uiscript.rs` `settle`, `window.rs` | a spec with no frames that is not `css` (an old `fade ...`) plays nothing; one line per spec text, which fails a harness script (`check: animation: spec ... has no frames= and is not css ...`) and is printed by a window (`[host] check: ...`) |
+
+Lines (code before `#[cfg(test)]`): `motion.rs` 318 to 198, `blitzview.rs` 1,857 to 1,794.
+
+| Revert check (`.tmp/e4/mutant.sh` in the work tree; each a host build and the three new scripts in one 16 GB, 600 s scope) | What fails |
+|---|---|
+| No `animation-composition: add` for the FLIP (`write_anim`) | `parity/flip/flip_own`: `#o1` `matrix3d(..., 0, -20, 0, 1)`, not `matrix(1, 0, 0, 1, 5, -20)`, at every step |
+| The FLIP ignores `delay` (`Spec::flip_animation` with 0 ms) | `parity/flip/flip_delay`: `#p1` -15 at 50 ms, not -20, and every later step |
+| The FLIP record names the main window (`Op::Flip`: window 0 for the element's window) | `queue/flip_window`: the host aborts (exit 134) at the reverse in `#side` |
+| A new window does not get the rules at its open (`open_window`'s `set_keyframes`) | none: `sync_keyframes` after the same batch writes the rules into every document whose host `<style>` is shorter than the rules, the new one too. An equivalent mutant; the line stays as the open's own guarantee |
+
+3 of the 4 killed by a script; the fourth is equivalent. The mutant script touches the file it
+puts back, so the next cargo build does not keep the mutant's `libhost.a` (a restored file
+with its old mtime looked older than the build).
+
+- Tests: `parity/flip/flip_delay`, `parity/flip/flip_own` (both hosts; part `#e4` of
+  `tests/parity/flip/flip_{web,desktop}.roc`, out of the flow at the right under the `#size`
+  part, so a click does not scroll the web runner's 300 px page; the 7 other flip scripts'
+  `.expected` change only in their exit line, 4 more blocks), `queue/flip_window` (desktop only,
+  `tests/desktop/queue/flip_window.roc`: a second document has one); unit tests
+  `frames_decide_not_kinds`, `parse_fields_and_flags` (`motion.rs`),
+  `frameless_specs_are_reported_not_played` (`blitzview.rs`).
+- Gates (work tree at 1603a45 with this change; each job one `scripts/ci.sh` step in a 16 GB,
+  600 s scope): desktop-host, desktop-test-1 (163 s; the host's unit tests 66 passed),
+  desktop-test-2 (`ui` 115 of 115, `sets`, `allocs`), desktop-test-3 (`dev`, 142 s),
+  desktop-window (63 s), desktop-release-smoke (382 s: also the dev specs tool of E6's
+  `scripts/package-desktop.sh` fix, "new markup swapped in with no build"), parity-web (58
+  scripts, with `flip_delay` and `flip_own`), sizes (every size equals the record; the host is
+  not in it): all pass.
 
 ## 13. Risks
 

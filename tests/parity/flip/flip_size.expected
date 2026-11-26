@@ -27,4 +27,4 @@
 > expect rect #s2 100 60 100 20
 > expect animating false
 > expect law
-> exit: blocks 17, live Roc allocations after deinit 0
+> exit: blocks 21, live Roc allocations after deinit 0

@@ -2,7 +2,7 @@
 
 Status: design, 2026-11-23. Work queue item 6 of `docs/BOINK_WRITES.md`. Steps A0 to A10 are built (section 8). The probes are throwaway, in `.tmp/anim/`.
 
-Read this first (2026-11-26): the animation API for users is in section 10 (animation engines). Since steps E1 to E6 of `docs/ANIMATION_ENGINES.md`, the CSS engine is `html.Anim` (`packages/html/Anim.roc`), and `packages/core/Anim.roc` does not exist. Sections 3 to 8 are the A design and its step log: where they name `packages/core/Anim.roc`, the core schema entries, the spec kinds `fade ...`, `fly ...`, `flip ...` or host code per kind (`runtime.js` `KINDS`, `SLIDE`, `flipSpec`; `motion.rs` `Kind`), that is history. Today every built-in is a `keyframes` spec, and the hosts have no code per kind (web since E4; desktop: E4 in progress).
+Read this first (2026-11-26): the animation API for users is in section 10 (animation engines). Since steps E1 to E6 of `docs/ANIMATION_ENGINES.md`, the CSS engine is `html.Anim` (`packages/html/Anim.roc`), and `packages/core/Anim.roc` does not exist. Sections 3 to 8 are the A design and its step log: where they name `packages/core/Anim.roc`, the core schema entries, the spec kinds `fade ...`, `fly ...`, `flip ...` or host code per kind (`runtime.js` `KINDS`, `SLIDE`, `flipSpec`; `motion.rs` `Kind`), that is history. Today every built-in is a `keyframes` spec, and the hosts have no code per kind (both since E4).
 
 Evidence labels: **[source]** read in the named code or doc. **[measured]** run in a probe. **[inferred]** reasoning, not checked. **[docs]** read in a vendor's documentation.
 
@@ -469,7 +469,7 @@ Built-in kinds, reduced motion and the web host (step A7 = D4 of docs/BOINK_SCHE
 
 ### 8.5.2 Kinds and their spec
 
-History: these kind specs were replaced by `keyframes` specs at E3 and E6, and the hosts lost their per-kind code at E4 (`docs/ANIMATION_ENGINES.md` 13, 17); the current texts are in section 10.2. Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed (since D4b, 8.5.7: only the spaces next to `,`, `(` and `)`; every value is percent-encoded, so `linear(0, 0.25 50%, 1)` is `linear(0,0.25%2050%25,1)`).
+History: these kind specs were replaced by `keyframes` specs at E3 and E6, and the hosts lost their per-kind code at E4 (`docs/ANIMATION_ENGINES.md` 13, 17, 18); the current texts are in section 10.2. Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed (since D4b, 8.5.7: only the spaces next to `,`, `(` and `)`; every value is percent-encoded, so `linear(0, 0.25 50%, 1)` is `linear(0,0.25%2050%25,1)`).
 
 | Kind | Fields (default) | Closed state (the intro starts here, the outro ends here) | Spec of `kind({})` |
 |---|---|---|---|
@@ -489,7 +489,7 @@ Spec grammar: `kind (name=value)* [always] [global]`, one space between tokens. 
 
 ### 8.5.3 Web host
 
-History: the kind dispatch and the closed states per kind below were removed at E4 (`docs/ANIMATION_ENGINES.md` 17.2). Registration, play, end, restart and reduced motion stay as written.
+History: the kind dispatch and the closed states per kind below were removed at E4 (`docs/ANIMATION_ENGINES.md` 17.2, 18.2). Registration, play, end, restart and reduced motion stay as written.
 
 | Item | Result |
 |---|---|
@@ -685,7 +685,7 @@ FLIP for keyed `each` items (4.5, 4.6): the engine hook and op, the web host, `A
 |---|---|---|
 | `flip` | `duration` (400), `delay` (0), `easing` (`cubic-bezier(0.33, 1, 0.68, 1)`, Svelte's cubic out) | `flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)` |
 
-The grammar and the encoding are those of 8.5.2 and 8.5.7 (`timing`: the easing without the spaces next to `,` `(` `)`, every value percent-encoded); `.always()` adds `always`. The attribute is `data-boink-animate`. A host plays any kind of a `data-boink-animate` spec as `flip` and reads only `duration`, `delay`, `easing` and `always`. History: since E3 and E6 `flip({})` is a `keyframes` spec with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))`, and since E4 (web) a host plays the frames of the spec, not a `flip` kind (section 10.3).
+The grammar and the encoding are those of 8.5.2 and 8.5.7 (`timing`: the easing without the spaces next to `,` `(` `)`, every value percent-encoded); `.always()` adds `always`. The attribute is `data-boink-animate`. A host plays any kind of a `data-boink-animate` spec as `flip` and reads only `duration`, `delay`, `easing` and `always`. History: since E3 and E6 `flip({})` is a `keyframes` spec with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))`, and since E4 a host plays the frames of the spec, not a `flip` kind (section 10.3; `docs/ANIMATION_ENGINES.md` 17, 18).
 
 ### 8.6.3 Placement (`place = each_item_root`)
 

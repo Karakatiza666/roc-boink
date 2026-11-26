@@ -1,0 +1,38 @@
+> start
+> size 200 300
+> expect windows 1
+> expect keyframes 1
+> click #mrev
+  click "" (2 ops)
+> expect css #m1 transform "matrix(1, 0, 0, 1, 0, -20)"
+> advance 200
+> expect css #m1 transform "none"
+> expect animating false
+> click #open
+  click "" (12 ops)
+  window 1 opened "Side" 200x200
+> expect windows 2
+> expect title #side "Side"
+> expect rect #w1 0 20 100 20
+> expect rect #w3 0 60 100 20
+> expect law
+> click #wrev
+  click "" (3 ops)
+> expect keyframes 1
+> expect css #w1 transform "matrix(1, 0, 0, 1, 0, -40)"
+> expect css #w2 transform "none"
+> expect css #w3 transform "matrix(1, 0, 0, 1, 0, 40)"
+> expect css #w1 animation-name "boink-k0-in"
+> expect css #m1 transform "none"
+> advance 100
+> expect css #w1 transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #w3 transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect animating true
+> advance 100
+> expect css #w1 transform "none"
+> expect css #w3 transform "none"
+> expect rect #w1 0 60 100 20
+> expect rect #w3 0 20 100 20
+> expect animating false
+> expect law
+> exit: blocks 9, live Roc allocations after deinit 0

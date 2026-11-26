@@ -91,9 +91,9 @@ step() { # seconds regex message
 # Build 1: 3 todos, then (step 2) the h1 of the markup swap; the model stays.
 printf '%s\n' 'expect count ".todo-list li" 0' 'type .new-todo "milk"' 'key Enter' 'type .new-todo "eggs"' 'key Enter' \
 	'type .new-todo "bread"' 'key Enter' 'expect count ".todo-list li" 3' 'expect text h1 "todos"' 'expect law' \
-	'expect attr ".todo-list li" data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"' 'mark ready1' \
+	'expect attr ".todo-list li" data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"' 'mark ready1' \
 	'until 20000 expect text h1 "my todos"' 'expect count ".todo-list li" 3' \
-	'expect attr ".todo-list li" data-boink-animate "flip duration=123 delay=0 easing=linear"' 'mark swapped1' 'wait 60000' >"$ka"
+	'expect attr ".todo-list li" data-boink-animate "keyframes duration=123 delay=0 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"' 'mark swapped1' 'wait 60000' >"$ka"
 t0=$(date +%s)
 timeout 500 "$boink" dev --host=desktop --roc="$roc" --max-builds=2 --max-seconds=400 ${hostbuild[@]+"${hostbuild[@]}"} "$app" \
 	-- --boink-check --boink-ui "$ka" >"$log" 2>&1 &

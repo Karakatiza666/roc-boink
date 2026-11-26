@@ -395,7 +395,7 @@ impl Run {
         }
         // A broken promise the debug check found (a stale cell: a wrong read set or item
         // label, an `on_select` or shape hint, a keyed scope, a gate) fails the script.
-        for line in engine::check_report() {
+        for line in engine::check_report().into_iter().chain(ui::all().take_reports()) {
             self.fail(&format!("check: {line}"));
         }
         if let Some((got, want)) = view::law() {

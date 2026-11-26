@@ -7,7 +7,7 @@ Read this first. This file is the design and the step log. For the API (the engi
 | E1, E2 | done: hosts play the generic `keyframes` kind (web, desktop) | 12, 12.4 |
 | E3 | done: `packages/html/Anim.roc`, `packages/core/AnimSpec.roc`, the built-ins on `between`, `keyframes`, `move`, `move_between`, `measured` | 13 |
 | E4 web | done: no per-kind code in `runtime.js` | 17 |
-| E4 desktop | open (in progress): per-kind code in `motion.rs` (`Kind`) | 9 |
+| E4 desktop | done: no per-kind code in `motion.rs` and `blitzview.rs`; a spec with no frames that is not `css` gives a check line | 18 |
 | E5 | done: boink entries in `packages/html/boink.zon`, `engine`, R1 search order, `fold` templates | 14 |
 | E6 | done: every app on `html.Anim`; `packages/core/Anim.roc` deleted | 15, 16 |
 | E7 | done: user docs | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0 |
@@ -287,7 +287,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E1 | Done 2026-11-26 (web, section 12). Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
 | E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
 | E3 | Done 2026-11-26 on the web (section 13): `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `move_between`, `measured`; the built-ins on them; `custom` kept. No app switched (E6) | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; new parity dir `tests/parity/engines/` on the web with the expected values of `builtin` and `flip`; `roc check` type probe; the desktop half waits for E2 (`engines_desktop.roc` draft) |
-| E4 | Web half done 2026-11-26 (section 17). Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
+| E4 | Done 2026-11-26: web half (section 17), desktop half (section 18). Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
 | E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Done 2026-11-26 (sections 15, 16). Migration of 7 and deletion of `core/Anim.roc` and the core entries. S part (15): `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; examples, tests/boink, `todos_flip.txt`. D part (16): `packages/ui`, the parity and desktop apps, the type probe on a second engine, the deletion | D (its files), S (html, examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
 | E7 | Done 2026-11-26 (`docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0, the table at the top of this file). Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
@@ -793,3 +793,47 @@ Acceptance: `grep -n 'fade\|slide\|flip' platforms/web/www/runtime.js` finds onl
 | `web/runtime.js.raw` | 84,098 | 82,122 | -1,976 |
 | `web/runtime.js.br` | 23,399 | 22,847 | -552 |
 | the 10 release wasm apps | - | - | no change (the host code is JavaScript) |
+
+## 18. E4 result, desktop half (2026-11-26)
+
+The desktop host (`platforms/desktop/host/src/motion.rs`, `blitzview.rs`) loses the per-kind code that E2 kept "playing as before", with the web's rule of 17.2: the host reads no kind name.
+
+### 18.1 Who still sent an old kind
+
+| Place | Old kind | Done |
+|---|---|---|
+| apps, `packages/*`, `examples/*`, `tests/**/*.roc`, `tests/boink`, the fold templates of `packages/html/boink.zon` | none (`git grep` of the old kind names before `duration=` and of literal `data-boink-*` texts) | - |
+| `scripts/dev-desktop.sh` (a manual dev-mode check, not a CI step) | expected `flip duration=400 ...` and `flip duration=123 ...` on the template TodoMVC (stale since E5) | the `html.Anim` `keyframes` texts; not run |
+| host unit tests (`blitzview.rs`: `builtin_takes_over_from_css_and_back`, `flip_reads_places_after_the_batch_before`, `builtin_specs_register_at_template`; `motion.rs`) | `fade ...`, `flip ...` | `keyframes` texts |
+| `hostlib/engine/engine_anim_test.zig` | `fade ...`, `flip ...` as opaque text (`animBits` reads only the attribute name and `global`) | unchanged (H1 holds hostlib) |
+
+No emitter had to move. A spec with no `frames=` that is not `css` (an app built before E5, a stale dev-specs file, a `keyframes` spec that lost its frames) does not play, as on the web, and the host reports it: `motion::not_played` names its kind, `Anim::spec` adds one line per spec text, `Blitz::take_reports` hands the lines out, and the harness fails on them as on the engine's check lines (`check: animation: spec "fade duration=200" of kind `fade` has no frames= and is not css: it does not play ...`); a window prints `[host] check: ...`. On t, in and out such a spec gets the `css` phases (no CSS of the app styles them); on `data-boink-animate` nothing moves (before, any kind there played as the `flip` transition). A spec with `frames=` plays whatever its kind (`keyframes`, `custom`, another name), as the web's `spec()`.
+
+### 18.2 What was removed
+
+| File | Removed | Lines (code before `#[cfg(test)]`; whole file) |
+|---|---|---|
+| `motion.rs` | `Kind` (7 kinds, the per-kind default easings), `SLIDE_X`, `SLIDE_Y`, `SLIDE_VARS`, `closed`, `open`, `slide_props`, `axis_x`, `num`, the per-kind field list, the `from`/`to` rules of the built-ins, `FlipSpec` and its `transition` | code 318 to 198; file 412 to 280 |
+| `blitzview.rs` | the `flip` transition FLIP: the inline translate, the `transition: none` cancel with its extra style pass at a stop and at the end, the `stopped` and `plays` lists, `FlipPlay.css: Option`; the `Kind::Keyframes` filter (a spec with frames on `data-boink-animate` is the one FLIP play) | code 1,857 to 1,794; file 2,191 to 2,157 |
+
+The `slide` measure is the generic `var(--boink-m-PROP)` measure of E2 (one path). Acceptance: `grep -n 'fade\|slide\|flip' motion.rs` finds comments, test strings and `flip_animation` (the FLIP play of a frames spec); no kind dispatch.
+
+### 18.3 New tests (the E2 follow-ups of `docs/gpu/blitz-design.md` 12, "E2")
+
+| Script | Hosts | Holds |
+|---|---|---|
+| `tests/parity/flip/flip_delay.txt` | both (part `#e4` of the flip app at the right, list `#plist`, button `#prev`) | a FLIP with `delay: 100`: the old place holds during the delay (-20 px at 0, 50, 100 ms), then -15, -10, -5 at 150, 200, 250 ms, `none` at 300 ms; a reverse back, then a reverse during its delay: nothing moves |
+| `tests/parity/flip/flip_own.txt` | both (part `#e4`, list `#olist`, button `#orev`) | items with their own `transform: translateX(5px)`: `matrix(1, 0, 0, 1, 5, -20)`, `5, -10`, then `5, 0`; a second reverse at 100 ms starts at `5, 10` |
+| `tests/desktop/queue/flip_window.txt` | desktop only (the web has one document; `tests/desktop/queue/flip_window.roc`) | a FLIP in a secondary window whose spec was registered in the main window before it opened: `#w1` -40, -20, `none`; `expect keyframes 1`; the main window's list does not move |
+
+### 18.4 Mutants and gates
+
+| Mutant (`.tmp/e4/mutant.sh`, the file is put back on exit) | Result |
+|---|---|
+| no `animation-composition: add` on the FLIP | `flip_own` fails |
+| the FLIP ignores `delay` | `flip_delay` fails |
+| the FLIP record names the main window | `queue/flip_window` fails (the host aborts) |
+| a new window does not get the rules at its open | equivalent: `sync_keyframes` writes them after the same batch |
+
+Gates (work tree at 1603a45 with the change; each job in a 16 GB, 600 s scope): desktop-host, desktop-test-1, -2 (`ui` 115 of 115), -3, desktop-window, desktop-release-smoke (with E6's `package-desktop.sh` dev specs fix), parity-web (58 scripts), the host's unit tests (66), sizes (equal to the record; host sizes are not recorded): all pass. Details: `docs/gpu/blitz-design.md` 12, "E4".
+

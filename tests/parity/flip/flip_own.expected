@@ -1,0 +1,23 @@
+> start
+> size 200 300
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, 0)"
+> expect animating false
+> click #orev
+  click "" (2 ops)
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, -20)"
+> expect css #o2 transform "matrix(1, 0, 0, 1, 5, 20)"
+> advance 100
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, -10)"
+> expect css #o2 transform "matrix(1, 0, 0, 1, 5, 10)"
+> click #orev
+  click "" (2 ops)
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, 10)"
+> expect css #o2 transform "matrix(1, 0, 0, 1, 5, -10)"
+> advance 100
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, 5)"
+> advance 100
+> expect css #o1 transform "matrix(1, 0, 0, 1, 5, 0)"
+> expect css #o2 transform "matrix(1, 0, 0, 1, 5, 0)"
+> expect animating false
+> expect law
+> exit: blocks 21, live Roc allocations after deinit 0

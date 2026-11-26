@@ -665,7 +665,7 @@ impl App {
         if let Some(m) = tasks::take_failure() {
             eprintln!("[host] {m}");
         }
-        for line in engine::check_report() {
+        for line in engine::check_report().into_iter().chain(ui::all().take_reports()) {
             eprintln!("[host] check: {line}");
         }
         self.print_log();
