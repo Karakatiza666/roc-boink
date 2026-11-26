@@ -1,6 +1,6 @@
 # Animation engines: user functions, built-ins in Roc, one engine per platform
 
-Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
+Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
 ## 0. Summary
 
@@ -273,7 +273,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E0 | Agreement: D accepts `core/AnimSpec.roc`, the removal of the core directive entries and `core/Anim.roc` at E6 | S asks D | - | written yes |
 | E1 | Done 2026-11-26 (web, section 12). Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
 | E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
-| E3 | `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `measured`; the built-ins on them; `custom` kept | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; all parity suites on both hosts with unchanged expected values; `roc check` of a user `Anim.move` |
+| E3 | Done 2026-11-26 on the web (section 13): `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `move_between`, `measured`; the built-ins on them; `custom` kept. No app switched (E6) | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; new parity dir `tests/parity/engines/` on the web with the expected values of `builtin` and `flip`; `roc check` type probe; the desktop half waits for E2 (`engines_desktop.roc` draft) |
 | E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
 | E5 | boink: the 4 entries move to `html/boink.zon` with `module = "html.Anim"`; R1 search order (5.1); `fold` and `attr` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a `Tween`-typed name on html fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Migration of 7 and deletion of `core/Anim.roc` and the core entries | D (its files), S (examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
@@ -350,3 +350,166 @@ The part `#gen` (`#toggle4`) registers its specs only when it shows, so the old 
 | `--boink-m-PROP` | set the inline custom property `--boink-m-PROP` to the computed PROP before the play; find the names in the frames text (`var(--boink-m-` ...`)`) |
 | FLIP | set `--boink-dx: Npx`, `--boink-dy: Npx`, `--boink-sx: N`, `--boink-sy: N` inline, play the rule once (additive to the element's own transform); keep the 8.6.6 stop and exact-end rules |
 | Counter | one registration per distinct `keyframes` spec text, also on `data-boink-animate`: `builtin_gen` expects 4 |
+
+## 13. E3 result (modules, web gate, 2026-11-26)
+
+### 13.1 Modules
+
+| Module | Content |
+|---|---|
+| `packages/core/AnimSpec.roc` (new) | `AnimSpec :: [].{}`, Str only, for every engine: `timing`, `tight`, `style` (declarations in the short form `name:value;...`), `frames` (a `@keyframes` body from `(t, text)` pairs), `sample` (26 samples of `css(t, u)`), `num`, `encode`, `decode`, `always`, `global` (the token rules on the spec text) |
+| `packages/html/Anim.roc` (new) | the CSS engine: the nominal type `Anim :: { spec : Str }` (option A of 2.2), distinct from `core.Anim` |
+| `packages/core/main.roc` | exposes `AnimSpec` (one line) |
+| `packages/html/main.roc` | exposes `Anim` |
+| `packages/core/Anim.roc`, `Html.roc` | not changed. `Html.transition`, `intro`, `outro`, `animate` still take `core.Anim` until E6 |
+
+### 13.2 API of `html.Anim` as built
+
+| Call | Type | Wire |
+|---|---|---|
+| `between` | `{ duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear", closed : Str, open : Str ?? "" } -> Anim` | `keyframes`, frame `0%` is `closed`, frame `100%` is `open` (no frame if `open` is empty) |
+| `keyframes` | `{ duration, delay, easing, frames : List((Dec, Str)) } -> Anim` | `keyframes`, the frames as given. `t` is 0 to 1 (`0.6` is `60%`), not a percent |
+| `move` | `{ duration, delay, easing, css : (Dec, Dec, Delta -> Str) } -> Anim` | `keyframes`, 26 samples of `css(t, u, delta)`; for `animate` |
+| `move_between` | `{ duration, delay, easing, closed : (Delta -> Str) } -> Anim` | `keyframes`, frame `0%` is `closed(delta)`; for `animate` |
+| `measured` | `Str -> Str` | `measured("height")` is `var(--boink-m-height)` |
+| `Delta`, `delta` | `{ dx : Str, dy : Str, sx : Str, sy : Str }` | `var(--boink-dx)`, `var(--boink-dy)`, `var(--boink-sx)`, `var(--boink-sy)` |
+| `custom` | `Custom -> Anim` (as core) | `custom ... frames=` with 26 samples; the same text as `core.Anim.custom` |
+| `css` | `{} -> Anim` | `css` |
+| `fade`, `fly`, `slide`, `scale`, `blur`, `flip` | the option records and defaults of `core.Anim` | see 13.3 |
+| `always`, `global`, `text` | `Anim -> Anim`, `Anim -> Str` | `always` before `global`, each once; `always` does not change `css` |
+| `transition`, `intro`, `outro`, `animate` | `Anim -> Attr(s)` | `data-boink-t`, `-in`, `-out`, `-animate` |
+
+Rules of the text:
+
+| Rule | As built |
+|---|---|
+| Declarations | `between`, `keyframes`, `move`, `move_between` write each frame body in the short form (`AnimSpec.style`): `"transform: translate(0px, 20px); opacity: 0"` is `transform:translate(0px,20px);opacity:0`. The split is on `;` and the first `:`, so a `;` in a CSS string value is not supported |
+| `custom` | not in the short form: its text is byte-equal to `core.Anim.custom`, so its parity values cannot change |
+| Easing | the easing of the whole play (WAAPI `easing`), as for the old kinds |
+| Names in this module | the module is `Anim` in `packages/html` (the design name). An app that imports both engines names one with `as`: `import html.Anim as CssAnim` (the temporary alias until E6; the type probe uses it) |
+
+The built-ins in Roc (`packages/html/Anim.roc`):
+
+| Built-in | Call |
+|---|---|
+| `fade` | `between({ .., closed: "opacity: 0" })` |
+| `fly` | `between({ .., closed: "transform: translate(${x}px, ${y}px); opacity: ${opacity}" })` |
+| `slide` | `between({ .., closed: 7 longhands at 0px and overflow hidden, open: the same 7 at measured(p) and overflow hidden })` |
+| `scale` | `between({ .., closed: "transform: scale(${start}); opacity: ${opacity}" })` |
+| `blur` | `between({ .., closed: "filter: blur(${amount}px); opacity: ${opacity}" })` |
+| `flip` | `move_between({ .., closed: \|d\| "transform: translate(${d.dx}, ${d.dy}) scale(${d.sx}, ${d.sy})" })` |
+
+### 13.3 Exact or sampled
+
+| Built-in | Svelte's curve in `t` (`u = 1 - t`) | Affine | Wire |
+|---|---|---|---|
+| `fade` | `opacity: t * o` | yes | exact, 1 frame |
+| `fly` | `translate(u * x, u * y)`, `opacity: target - od * u` | yes | exact, 1 frame |
+| `slide` | `height: t * h` and the paddings, margins, borders | yes | exact, 2 frames (open measured) |
+| `scale` | `scale(1 - sd * u)`, opacity as `fly` | yes | exact, 1 frame |
+| `blur` | `blur(u * amount)`, opacity as `fly` | yes | exact, 1 frame |
+| `flip` | `translate(u * dx, u * dy) scale(t + u * sx, t + u * sy)` | yes (each function argument) | exact, 1 frame |
+| `custom`, `move` | any | not known | sampled, 26 frames |
+
+No built-in is sampled. The check is the parity gate: the old kinds play 2 keyframes with the effect easing, and the new specs give the same values at every checked time (13.5). The old `flip` played a translate only; the new one also has `scale(sx, sy)` (Svelte's flip). With equal sizes (`sx = sy = 1`) the values are the same.
+
+### 13.4 Distinct types (`roc check` probe)
+
+| File (`tests/parity/engines/types/`) | Content | `roc check` [measured] |
+|---|---|---|
+| `good.roc` | both engines in one app (`import core.Anim`, `import html.Anim as CssAnim`), each attach function with its own engine's value | no errors |
+| `bad.roc` | `CssAnim.intro(Anim.fade({}))`, `Anim.outro(CssAnim.fly({ y: 20 }))`, `Html.transition(CssAnim.fade({}))` | 3 errors `type mismatch` at the columns 33, 60 and 101 of the argument |
+
+The message says "The type involved is: Anim. The difference is inside this type, but it is not visible in this display": the two types have the same name, so the message does not name the module. A distinct name per engine (`Tween`, `MacAnim`) gives a clear message; for two `Anim` types it is only the column.
+
+### 13.5 Parity gate (web)
+
+`tests/parity/engines/engines_web.roc` is the builtin app (without `#gen`) and the flip app in one page on `html.Anim`, with the same ids and the same layout (the flip lists first). `scripts/parity-web.sh` runs it after the flip part; `PARITY_ENGINES_DIR` sets another directory. `engines_desktop.roc` is the desktop draft (only the platform line differs); `scripts/desktop.sh` does not run it yet (E2).
+
+| Script | Copy of | Holds |
+|---|---|---|
+| `engines_motion` | `builtin_motion` | fade, fly, slide, scale, blur mid-way and at the end; intro with a delay; outro |
+| `engines_reduce` | `builtin_reduce` | reduced motion: instant built-ins, `always` plays |
+| `engines_revive` | `builtin_revive` | revival at 100 ms of the outro, all kinds |
+| `engines_always` | `builtin_always` | `global().always()` under reduced motion; `custom` instant |
+| `engines_custom`, `engines_custom_revive` | `builtin_custom`, `builtin_custom_revive` | `custom` (26 samples). The count is `expect keyframes 7`, not 3: the lists add 4 specs at the start |
+| `engines_flip_reorder`, `_leave`, `_revive`, `_reduce`, `_remove` | `flip_*` | FLIP reorder (half way, a second reverse), leave, revive, reduced motion with `always`, drop-self |
+| `engines_user` | new | `swish`, a user transition on `keyframes` (3 frames): opacity 0, 0.4, 0.8, 0.9, 1 and translateX 40, 25, 10, 5, 0 px at 0, 50, 100, 150, 200 ms; the outro back; revival at 100 ms; `expect keyframes 4`, then 5 |
+| `engines_glide` | new | `glide`, a user `animate:` function on `move`: `translate(calc(dx * u), calc(dy * u * 0.5))`. Reverse: -30, -10, 10, 30 px, then -15, -5, 15 at 100 ms; a leave; reduced motion instant |
+
+All the expected values of the copied scripts are unchanged; only the count of `engines_custom` differs.
+
+Finding (host, not E3): the web host records the old rects of a keyed list's items when the ops of that list start. On `#drop`, `#b2` has gone from `#list2` before the ops of `#ulist` start, so the delta of `#ulist`'s items has 20 px less than the move on the screen (they jump 20 px, then move the rest). `engines_glide` holds the values as they are; `#c2` of `flip_leave` (40 px) shows the same rule inside one list. A fix records all rects before the first op of the batch.
+
+### 13.6 Mutants
+
+Each mutant is one literal replacement, then the test with a time limit (`roc test` 300 s, a parity run 600 s), then the file back. Scripts: `.tmp/e3/mutants.sh` (Roc expects), `.tmp/e3/pmutants.sh` (parity, web).
+
+| Mutant | File | Change | Roc expects | Parity (web) |
+|---|---|---|---|---|
+| baseline | html/Anim.roc | a comment | pass | - |
+| fade-frames | html/Anim.roc | `fade` closed `opacity: 0.1` | 7 failed | `engines_motion` 9 failed |
+| easing-dropped | html/Anim.roc | `between` always `linear` | 10 failed | - (the scripts use `linear`) |
+| slide-measured-off | html/Anim.roc | `slide` with no open frame | 2 failed | `engines_motion` 1 failed (overflow) |
+| delta-text | html/Anim.roc | `delta.dx` is `var(--boink-x)` | 5 failed | (dx and dy swapped) `engines_flip_reorder` 13, `engines_glide` 12 failed |
+| flip-no-scale | html/Anim.roc | `flip` without `scale(sx, sy)` | 2 failed | - (equal sizes) |
+| between-open-dropped | html/Anim.roc | `between` drops `open` | 3 failed | - |
+| always-dropped | html/Anim.roc | `always` returns its argument | - | `engines_reduce` 3, `engines_flip_reduce` 3 failed |
+| encode-space | AnimSpec.roc | a space is kept | 3 failed | - |
+| encode-lowerhex | AnimSpec.roc | `%xx` in lower case | 2 failed | - |
+| always-after-global | AnimSpec.roc | `always` after `global` | 1 failed | - |
+| global-twice | AnimSpec.roc | `global` added again | 1 failed | - |
+| frames-offset | AnimSpec.roc | `t * 10` in place of `t * 100` | 3 failed | - |
+| style-not-tight | AnimSpec.roc | values not `tight` | 1 failed | - |
+| move-samples | AnimSpec.roc | 25 samples, not 26 | 2 failed | - |
+
+All 14 mutants fail a test; the baseline passes.
+
+### 13.7 Sizes
+
+Spec text per built-in, default options (B):
+
+| Spec | `core.Anim` | `html.Anim` | Change |
+|---|---|---|---|
+| `fade({})` | 39 | 67 | +28 |
+| `fly({})` | 77 | 117 | +40 |
+| `fly({ y: 20 })` | 78 | 118 | +40 |
+| `slide({})` | 68 | 538 | +470 |
+| `scale({})` | 79 | 107 | +28 |
+| `blur({})` | 79 | 105 | +26 |
+| `flip({})` | 60 | 172 | +112 |
+
+The new texts are the ones of the Roc expects in `packages/html/Anim.roc`. Each text is once per template (a static attribute), not once per node.
+
+Release wasm (`scripts/roc-build-app.sh <roc> size <app> <out> release`), information only [measured]:
+
+| App | Raw (B) | gzip -9 (B) |
+|---|---|---|
+| `engines_web.roc` on `html.Anim` | 88,924 | 36,767 |
+| the same app on `core.Anim` (`swish` as `custom`, `glide` as `flip`; a local probe, not in the tree) | 86,533 | 36,278 |
+| Change | +2,391 (+2.8 %) | +489 (+1.3 %) |
+
+An L3 app builds its view in the wasm, so the change is mostly the Roc code of `AnimSpec` (`style`, `tight`, `encode`, `sample`) and the longer spec texts. A template app gets its spec texts from the template module; E5 can make them constants.
+
+### 13.8 For the desktop session (E2 to E3)
+
+| Item | Contract |
+|---|---|
+| Parity | `tests/parity/engines/engines_desktop.roc` is a draft (only the platform line differs from the web copy). Add it and the 13 `engines_*.txt` scripts to `scripts/desktop.sh ui`; the values are the web's |
+| Wire | only `keyframes` (E1, E2) and `custom`, `css`; no new kind. `flip` is now `keyframes` with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))` |
+| `engines_glide` | the frames of a user `animate:` function have `calc(var(--boink-dy) * 0.52 * 0.5)` etc. in a transform: the host binds the variables inline and Stylo resolves the `calc()` |
+| `engines_glide` leave step | the web host records the old rects of `#ulist` after `#b2` went (13.5 finding); the desktop can differ there. If it records before the first op, the values are 20, 20, 30 px; then the web host is the one to fix |
+| `engines_custom` | `expect keyframes 7` counts the specs of `data-boink-animate` too (E2 counter rule) |
+| `core/AnimSpec.roc` | new core module (agreed at E0); no other core file changed. E6 moves the apps and deletes `core/Anim.roc` |
+
+### 13.9 Suites (worktree at c4792ca with the E3 files)
+
+| Suite | Result |
+|---|---|
+| `scripts/roc-test.sh` core (`packages/core/main.roc`) | pass |
+| `scripts/roc-test.sh` html (`packages/html/main.roc`) | pass, 170 tests |
+| `roc test packages/core/AnimSpec.roc` | pass, 27 tests |
+| `zig build test` | pass |
+| `scripts/parity-web.sh` | pass, 54 scripts (13 of them `engines_*`) |
+| `zig build e2e-web-1`, `e2e-web-2` | pass, 26 and 26 |
+| `roc fmt --check` (advisory) | the new files fail as the old ones do (`core/Anim.roc`, `html/main.roc` at HEAD): the formatter wants `if (cond)` and a multi-line `package` header |

@@ -1,0 +1,19 @@
+size 200 300
+# Step E3 (docs/ANIMATION_ENGINES.md 13): flip_remove.txt on html.Anim (the built-ins on the generic
+# keyframes kind); the expected values are copied unchanged. Its own notes follow.
+# Step A8 (docs/ANIMATION_DESIGN.md 8.6): an item removes itself (`Html.on_click_remove`, the
+# engine's drop-self path, not a reconcile). `#c` leaves the flow at its place; `#d` slides up.
+click #c>.rm
+expect count #c 1
+expect css #c position "absolute"
+expect rect #c 0 120 100 20
+expect css #d transform "matrix(1, 0, 0, 1, 0, 20)"
+expect css #a transform "none"
+advance 100
+expect css #d transform "matrix(1, 0, 0, 1, 0, 10)"
+advance 100
+expect count #c 0
+expect css #d transform "none"
+expect rect #d 0 120 100 20
+expect animating false
+expect law

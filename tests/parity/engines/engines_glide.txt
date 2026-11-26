@@ -1,0 +1,52 @@
+size 200 300
+# Step E3 (docs/ANIMATION_ENGINES.md 13): a user `animate:` function, `glide` of engines_web.roc,
+# written on `Anim.move` with the symbolic delta: `translate(calc(dx * u), calc(dy * u * 0.5))`,
+# 200 ms linear. The host binds `var(--boink-dx)` and `var(--boink-dy)` per item; the y move is
+# half the delta. The items of #ulist are 20 px high: #ua at 240, #ub 260, #uc 280, #ud 300.
+expect rect #ua 0 240 100 20
+expect rect #ud 0 300 100 20
+click #rev
+expect css #ua transform "matrix(1, 0, 0, 1, 0, -30)"
+expect css #ub transform "matrix(1, 0, 0, 1, 0, -10)"
+expect css #uc transform "matrix(1, 0, 0, 1, 0, 10)"
+expect css #ud transform "matrix(1, 0, 0, 1, 0, 30)"
+advance 100
+expect css #ua transform "matrix(1, 0, 0, 1, 0, -15)"
+expect css #ub transform "matrix(1, 0, 0, 1, 0, -5)"
+expect css #ud transform "matrix(1, 0, 0, 1, 0, 15)"
+advance 100
+expect css #ua transform "none"
+expect css #ud transform "none"
+expect rect #ua 0 300 100 20
+expect rect #ud 0 240 100 20
+expect animating false
+expect law
+# A leave: #b goes from the lists (in #list it leaves the flow, #b2 goes at once), so #ulist
+# starts 40 px higher and #ub goes: #ud 240 to 200, #uc 260 to 220, #ua 300 to 240. The web host
+# records the old rects of #ulist's items when its own ops start, after #b2 went from #list2, so
+# the delta has 20 px less (dy 20, 20, 40; y move 10, 10, 20). The same host rule as #c2 of
+# flip_leave.txt; not a rule of the engine module.
+click #drop
+expect count #ub 0
+expect css #ud transform "matrix(1, 0, 0, 1, 0, 10)"
+expect css #uc transform "matrix(1, 0, 0, 1, 0, 10)"
+expect css #ua transform "matrix(1, 0, 0, 1, 0, 20)"
+advance 100
+expect css #ud transform "matrix(1, 0, 0, 1, 0, 5)"
+expect css #ua transform "matrix(1, 0, 0, 1, 0, 10)"
+advance 100
+expect css #ua transform "none"
+expect rect #ua 0 240 100 20
+expect animating false
+expect law
+# Reduced motion: `glide` has no `.always()`, so the items move at once.
+click #reset
+advance 200
+motion reduce
+click #rev
+expect css #ua transform "none"
+expect css #ud transform "none"
+advance 200
+expect animating false
+expect law
+motion no-preference
