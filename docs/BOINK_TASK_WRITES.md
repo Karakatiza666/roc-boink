@@ -344,3 +344,123 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | Q5 | Render law for a settled `{#await}` block: compare with a render closure in the held table (check flavor only), or skip the block's subtree? | The render closure |
 | Q6 | Should `{:then}` keep the old value while a new key loads (Svelte shows pending again)? | Show pending again, as Svelte |
 | Q7 | The root writer's name in `ctx.at(...)`: `model` (the template name of the whole model), or a new word such as `root`? | `model` |
+
+## AW0 result: the settle carrier, the swap, the render law
+
+Measured 2026-11-26 at `5eec6e2` (K1), roc nightly in `tools/roc/roc`. No tracked file changed except this section and the AW0 row of the consolidate doc. Every build and run was capped (16 GB, no swap) in the shared lock. Files (untracked): `.tmp/aw0/`: `base/` and `pat/` are copies of `packages/core`, `packages/html` (from `git archive HEAD`) and `platforms/web` (with its built hosts); `pat/` has the patch below. `pat3/` to `pat7/` are the size variants of AW0.4; `cycle/` the cycle check of AW0.1. `probe/` is the patched core with `probe.roc`. Logs: `batch1b.log`, `batch2.log`, `probe.log`, `sizes1.log` to `sizes6.log`.
+
+### AW0.1 The carrier as written does not type-check
+
+| Check | Result |
+|---|---|
+| `Settle((Await => Template(s)))` as a `Ctx.Send` case (4.3) | `Ctx` cannot name `Template` (or `View`): `Template` imports `Ctx`, and `View` imports `Ctx` too (a handler gets a `Ctx`). With `import Template` in `Ctx.roc` (`.tmp/aw0/cycle/core`), `roc check` of the package crashes the compiler: "Segmentation fault (SIGSEGV)", while it type-checks module `Anim`. The unpatched core checks clean [checked] |
+| If the cycle compiled | `Ctx.zoom` lifts every `Send` case with `lift_send`. A `Template(a)` of a part cannot become a `Template(s)` of the root: its ops are boxed closures over the part's `Call`. So a `Settle` case could only be sent at the root, and the zoom would need a `crash` arm [inferred] |
+| An `Await` or a `View` in a type the host sees | Rejected by roc: "hosted function requires boxed lambda". `Await` is a record with the function `wait!`, and `View` holds functions; both fail as an argument and as a result of a boxed function inside `Template(Model)` (the path in the message: `field awaits -> payload -> payload -> argument 2 -> field wait!`, then `-> result -> element 1 -> element 3`). Each must be boxed itself [checked]. The design's `(Await => Template(s))` would meet the same rule for `Await` |
+
+### AW0.2 The carrier that works: a list in `Template`, as `gates`
+
+| Part | Patch (`.tmp/aw0/pat/`) |
+|---|---|
+| View | A variant `Await(Out.Text(s), View(s), (Str, Io({}) => Try(View(s), [Canceled])))`: key hole, pending part, task. The task gets the key and an `Io({})`, and gives the settled part already built (`then(v)` or `catch(e)`), so `v` and `e` are captured and the variant names only `s`. `View.await(key, task, pending, then, catch)` builds it (the L3 form of 4.4) |
+| Lift | One arm: the key hole and the pending part as usual; the task's result is lifted after it runs (the task gets no part, so it needs no zoom) |
+| Template | `Template(s) := { ops, gates, awaits : List(Template.Settle(s)) }` with `Settle(s) : Box((Template.Call(s), Box(Await) => Box(Try(View(s), [Canceled]))))`. Op 17: `text` the key hole, `n` the index in `awaits`, one child after it (the pending part, compiled with its template). `Template.settled(part, ctx, render)` gives the table of a settled part: op 0 is a text hole whose function is `render` (the render closure, made with the roots trick of K1, no concat), then the part. `Template.empty` is the table of a canceled settle |
+| Platform | One provided function, `roc_settle` (`settle_for_host!`): it calls the `Settle` box with the op's `Call` (`ev` the key, `env`, `block`) and `Box.box(await_for({}))`, then `Template.settled(part, ctx_for, \|m, env\| Law.render_in(part, m, env))`. It runs on the host's fiber, as `run_task`. The check flavor's `Law.render_in` is the static render; the release flavor's gives "" |
+| View.render | `Await` renders its pending part (as Svelte SSR). `View.render_in(view, model, env, law)` is new: the render at an env (a settled part in an item reads its env), and in `law` mode an await part is printed between the bytes 2 and 3 |
+| TestHost | Mounts the pending part, remounted on a new key (no settle: AW1) |
+| Ctx | No change. `Ctx.Send` keeps its two cases; no new hosted function |
+
+The task's `Io({})`: reads give `{}` with no host call (an `access!` that returns `({}, env)`), so it cannot read or write the model. A child task (`io.run!`, `io.latest!`) starts through the block's `Ctx` zoomed to `{}`, so it is owned by the await op's block, not by the await task: a new key does not cancel it until that block goes [inferred]. `Task.all!` children use `Host.spawn!`, a child of the running task, and are not affected.
+
+The patched core: `roc test` 130 passed (the 103 of K1 and the rest of the package; no new test). `roc check` passes for the four probe apps on the patched platform.
+
+### AW0.3 The swap and the law, run
+
+`probe/probe.roc` is a program (built with `roc build`, run as a binary) that imports the patched core modules. Its host walks the real op list of `Template.lower`, keeps one state per await op (key, generation, pending or the settled table), runs a task from `Template.awaits_of` with a scripted `Await` (an effectful function that prints each wait), lowers the settled part with `Template.settled` and the check flavor's law render, and swaps it in. The view: an input, an await on `id` (pending `Loading... (id)`, then `{name} has {count} items` and a Pick button whose handler writes the captured `u.id`, catch `Str.inspect(e)`), an await under `Lift.focus` on `prefs.lang`, and a footer.
+
+| Step | Live DOM (the await parts) | Law |
+|---|---|---|
+| 1 mount; 2 `count + 1` | `<p>Loading... (1)</p>`, `<i>...</i>`; the pending hole stays live | ok |
+| 3 settle block 0 (`/user/1` gives "Ada") | `<div id="user"><p>Ada has 1 items</p>...`; the table has 10 ops, op 0 the render closure; the pending part is dropped | ok |
+| 4 `count + 1` | `Ada has 2 items`: a hole of the settled part reads the model | ok |
+| 5 click Pick | `picked 1`: the settled handler captured `u` | ok |
+| 6 settle block 1 (under `focus`) | `<b>hello [en]</b>`: the lifted part reads its part | ok |
+| 7 `id` 1 -> 2 | Block 0: a new generation, the pending part again: `Loading... (2)` | ok |
+| 8 the task of generation 0 ends | Dropped: its block went | ok |
+| 9 the task of `id` 2 ends: 404 | The catch part: `<p class="error">Status(404)</p>` | ok |
+| 10 `id` 2 -> 3, `lang` en -> fr | Both blocks pending again | ok |
+| 11 the task of `id` 3 is canceled (status 2) | Nothing settles; the pending part stays | ok |
+| 12 settle block 1 (fr) | `<b>salut [fr]</b>` | ok |
+
+The law the probe checks, and the change it makes to Q5:
+
+| Part | Rule |
+|---|---|
+| Page | The static render in law mode prints each await part between bytes 2 and 3. On both sides, the part of each settled block becomes one marker (the live side prints the marker for a settled block; the static side replaces its k-th outermost await part, k in op order). Then the strings must be equal. A pending block is checked here, inside its markers |
+| Settled block | Its live DOM (inner await parts in law mode) must equal op 0 of its table at the current model and env |
+| Why the page needs the markers | The static render shows the pending part, the live page the settled one, so a page compare without them fails at every settle. Q5's "skip the subtree" needs the same markers; the render closure adds the block check |
+
+| Host (mutant) | Law failures over the 12 steps | Caught by the law |
+|---|---|---|
+| Correct | 0 | - |
+| `no_swap`: the settled table is kept but the pending DOM stays | 10 | Yes, at the settle |
+| `stale`: the settled part's holes are not refreshed after a write | 3 | Yes, at the next write it misses |
+| `accept_stale`: a canceled task of key 1 settles while the key is 2 | 0 | No |
+
+The last row is a limit of the law, not of the probe: the render closure is made from the same part as the table, and the value is not a function of the model, so no render law can tell a right settle from a stale one. AW2's gate (a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free) is the only guard; it must stay.
+
+### AW0.4 Wasm size (release, `--opt=size`)
+
+The apps in `.tmp/aw0/{base,pat,pat3}/examples/`, built with the release flavor of their platform copy (`--replace-dep ./platforms/web/main.roc ./platforms/web/release.roc`). Both copies use the same prebuilt release host, so the deltas are the Roc side only. `roc_settle` is added to the wasm exports of the patched platform, so the linker keeps it (in AW2 the host calls it); "Δ" is against B0.
+
+| Variant | App, tree | What | Size (B) | Δ |
+|---|---|---|---|---|
+| B0 | `aw_base`, base | Input, button, footer; no await; HEAD core and platform | 68,160 | 0 |
+| T0 | `aw_today`, base | The same load today: `View.load` into a `Remote` field, a `switch` on it | 94,574 | +26,414 |
+| P0 | `aw_base`, pat | B0 on the patched core and platform (`roc_settle` exported): no await in the app | 89,835 | +21,675 |
+| P1 | `aw_one`, pat | One await (a user load, then a hole and a handler in the settled part) | 103,319 | +35,159 (+13,484 over P0; +8,745 over T0) |
+| P2 | `aw_two`, pat | Two awaits (the second gives a list) | 105,252 | +37,092 (second: +1,933) |
+| P1c | `aw_one`, pat3 | P1, the render closure made with `View.render_in` in place of the release `Law` | 120,500 | +52,340 (+17,181 over P1) |
+
+Where the +21,675 B of an app with no await go (`aw_base`, each row one change less):
+
+| Variant | Change against the row above | Size (B) | Part |
+|---|---|---|---|
+| P0 | - | 89,835 | - |
+| P0e (pat5) | `roc_settle` gives `Template.empty` (no lowering, no render closure) | 89,350 | 485: the lowering and the law in `roc_settle` |
+| P0n (pat4) | `roc_settle` not exported (the linker drops it) | 88,935 | 415: `roc_settle` itself |
+| L6 (pat6) | The await task's child start is a no-op (no `Ctx.zoom`, no `Ctx.latest!`) | 84,985 | 3,950: child tasks through the block's `Ctx` |
+| L7 (pat7) | The `Settle` box never runs the task (no `Io.of_task`) | 79,233 | 5,752: the task's `Io({})` |
+| B0 | No patch | 68,160 | 11,073: the `View.Await` variant, its `Lift` arm, op 17 and the `awaits` field |
+
+| Fact | Value |
+|---|---|
+| Every L3 app, as patched | +21,675 B, with no await. Not acceptable as it is (K1 accepted +1,297 to +1,595 B). The 11,073 B of the variant, the lift arm and the field is about 40 times K1's `Derive` arm in a plain app (about 265 B, consolidate doc 14.4); the cause is not found here (no `--debug` build was made). Likely parts [inferred]: the `Lift` arm lifts the settled part inside an effectful closure, so a second copy of `lift` (consolidate doc 14.4 found the same for `lower_node`); the new `List(Box(...))` field in every `Template` record and its drop code; the boxed `Try(View(s), ...)` result |
+| The task's `Io({})` and child start | 9,702 B, in every app with the variant, because `lower_node` links `settle_box`. An app that already starts tasks has `Io.of_task` and `Ctx.latest!` already [inferred], so for it the cost is near the 11 KB row |
+| First await | +13,484 B (P1 - P0): `fetch_user!`, `get_text!` and the HTTP parts of `Io`, the three parts of the view |
+| Next await | +1,933 B |
+| Against today's form | P1 is 8,745 B over T0. T0 pays the task path too (+26,414 over B0) |
+| The render closure | Must come from the platform's `Law`: made from `View.render_in` it puts the static render in a release build, +17,181 B (P1c) |
+| `roc_settle` | Kept in the wasm: the export check on `out/pat-*.wasm` finds `roc_settle` (`wasm_exports.py`) |
+
+### AW0.5 Gate
+
+| Gate | Result |
+|---|---|
+| A probe app type-checks and runs | `probe/probe.roc` builds with `roc build` and runs as a binary (`probe.log`); the four apps `aw_base`, `aw_one`, `aw_two` (pat) and `aw_one` (pat3) pass `roc check` and build in release; the patched core passes `roc test` (130) |
+| The render law holds | 0 failures over 12 steps on the correct host; the law catches the `no_swap` and `stale` host mutants; it cannot catch a stale settle (AW0.3) |
+| Sizes recorded | AW0.4. The cost for an app with no await (+21,675 B) is a finding for AW1, not a pass |
+
+### AW0.6 Where the design does not work as written, and the fix
+
+| # | Design (4.2, 4.3, 4.4, Q5) | What AW0 found | Proposed fix |
+|---|---|---|---|
+| 1 | Carrier: a `Ctx.Send` case `Settle((Await => Template(s)))` | Not possible: `Ctx` cannot import `Template` or `View` (the cycle crashes roc), and a zoom cannot lift a table | The carrier is a list beside `gates`: `Template.awaits`, op 17 `n` its index; the host runs it through one provided function `roc_settle` (AW0.2). No `Ctx` change. AW1's row "`Ctx.Send` `Settle`" becomes "`Template.awaits`, op 17, `View.Await`, `Template.settled`" |
+| 2 | The task's end gives a table | A task that lowers its own part would need the law render in core, which pulls the static render into release builds (AW0.4, P1c) | The task gives the part as a `View` (boxed); the platform lowers it and adds the render closure from `Law` (check flavor only) |
+| 3 | `Await` passed to the settle | A host-visible type may not hold `Await` or `View` unboxed, also as an argument or result | `Box(Await)` in, `Box(Try(View(s), [Canceled]))` out |
+| 4 | Q5: compare a settled block with its render closure | Works per block (AW0.3), but the page law then fails at every settle unless the static render and the live serialization mark the await parts | Law mode: await parts between markers (check flavor: `Law.render` uses `View.render_in(..., law)`); the check host masks settled parts on both sides, then checks each settled block against op 0 of its table. Static render for SSR is unchanged |
+| 5 | Q5 (implied): the law guards a settled block | It cannot catch a stale settle (AW0.3, `accept_stale`) | State it in the docs; keep AW2's cancel gate as the guard |
+| 6 | 4.4: `catch : e -> View(s)` | Roc cannot take `Canceled` out of the open union, so `catch` gets `[Canceled, ..e]` and a `match` in it needs a `Canceled` arm (never taken) | Accept, and say so in the doc text of `Html.await`; or give `catch` a closed union the user names |
+| 7 | The await's children | A child started with `io.run!` / `io.latest!` in an await task goes through the block's `Ctx`, so a new key does not cancel it | AW1: give the await task's `Io` a host-side child start (the task's own scope, as `Host.spawn!`), not the block's `Ctx` |
+| 8 | boink | `gen.zig` writes `Template.{ ops: ..., gates: ... }` literals (7 sites); a new field breaks every template app | AW3 (or AW1) adds `awaits: []` there, and boink's `{#await}` emits op 17 and its `awaits` entry |
+| 9 | 4.3 cost: "Roc side close to O5's +2,067 B for a first derive" | +21,675 B for an L3 app with no await, +13,484 B for the first await (AW0.4) | AW1 gate: the cost for an app with no await, before the rest of AW1. Start with a `--debug` build of P0 and L7 (function names, as consolidate doc 14.4). Drop the child start through `Ctx` (row 7). If the variant cannot get near K1's arm cost, the await is not a core `View` variant for every app, and the design question goes back to the user |
+| 10 | Engine (AW2) [inferred] | A settled L3 part may change its shape with `v` (a list), so the engine compiles each settled table; boink's `{:then}` has one shape, so a template app can reuse one compiled part | AW2: compile per settle first; cache by op codes and static texts as K2's child does |

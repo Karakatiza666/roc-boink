@@ -21,14 +21,14 @@ export PLAYWRIGHT_BROWSERS_PATH=$wt/tools/ms-playwright BOINK_PLAYWRIGHT=$pw/pla
 node platforms/web/www/serve.mjs "$port" h0 >/dev/null 2>&1 &
 srv=$!
 trap 'kill $srv 2>/dev/null' EXIT
-cap=(flock "$repo/.tmp/heavy.lock" systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 1500)
+cap=(flock "$repo/.tmp/heavy.lock" systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600)
 for s in "${shapes[@]}"; do
   # Build time and peak memory of the build alone (the lock wait is not in it).
   "${cap[@]}" /usr/bin/time -f "build $s: %e s, %M KB peak" -o "$out/time-$s.txt" \
     scripts/roc-build-app.sh tools/roc/roc speed "h0/$s/app.roc" "build/h0/$s.wasm" >"$out/build-$s.log" 2>&1
   rc=$?
   if [ $rc -ne 0 ]; then
-    # 124: the 1,500 s timeout; 137: killed (the memory cap).
+    # 124: the 600 s timeout; 137: killed (the memory cap).
     echo "$s: build failed (exit $rc), see $out/build-$s.log"
     continue
   fi

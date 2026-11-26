@@ -49,7 +49,7 @@ git worktree add --detach .tmp/wt-h0 HEAD
 ln -s ../../tools .tmp/wt-h0/tools
 git -C .tmp/wt-h0 apply "$PWD/experiments/h0-places/probe.patch"   # needed: see the alloc note
 (cd .tmp/wt-h0 && flock ../heavy.lock systemd-run --user --scope --quiet -p MemoryMax=16G \
-  -p MemorySwapMax=0 timeout 1500 tools/zig/zig build host boink)
+  -p MemorySwapMax=0 timeout 600 tools/zig/zig build host boink)
 experiments/h0-places/run.sh .tmp/wt-h0 8931            # or: ... 8931 wide1k deep1k
 git worktree remove --force .tmp/wt-h0
 ```
@@ -57,7 +57,7 @@ git worktree remove --force .tmp/wt-h0
 `run.sh` puts its logs and results in `.tmp/h0/` (`time-<shape>.txt`: build time and peak
 memory; `run-<shape>.jsonl`: the driver line; `result-<shape>.json`: the table row). Each
 build and each driver run is in the shared lock and in a scope capped at 16 GB and
-1,500 s. A build that fails or hits its cap is logged and its shape stops. Do not raise
+600 s (the machine rule; wide1k builds in 85 s, deep1k in 281 s, wide10k needs more than 1,500 s). A build that fails or hits its cap is logged and its shape stops. Do not raise
 the caps.
 
 `analyze.py <script.json>` alone gives the two models with no run. Shape `tiny` (2
