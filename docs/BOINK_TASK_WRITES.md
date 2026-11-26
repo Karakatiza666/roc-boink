@@ -304,12 +304,18 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 
 ### 4.3 Engine and core
 
+Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` variant whose task code is all inside the closure that `View.await` makes, so an app that builds no await links none of it. No `View`, `Await` or `Io` is in a type the host sees, and `Template` and `Template.Op` keep their fields. Prototype: `.tmp/aw0b/C5/` (patch `.tmp/aw0b/c5.patch`).
+
 | Part | Change |
 |---|---|
-| Carrier | A `Ctx.Send` case for a task whose end gives a table: `Settle((Await => Template(s)))` [inferred: the import order of `Ctx` and `Template` decides where the type lives]. The host keeps it as a task with an owner, as `E_TASK` |
-| Engine | The await op: a switch slot (its key), a part slot, and a settle entry that swaps the part slot's table (`H.dropLowered(old)`), as O5's derive slot. It uses K1's branch call change (`Template.Op.branch` takes a `Call`) |
-| Hosts | One new reply kind (`settle`) in web, desktop and DVUI; the glue again for the new `Send` case [inferred] |
-| Cost | Roc side close to O5's +2,067 B for a first derive (T5) plus the task wrapper [inferred]; engine close to O5's derive slot [inferred, +700 to +1,100 B with O5, little more once O5 is in] |
+| View | `Await(Out.Text(s), View(s), (Str, Ctx(s), (View(s) => {}) => {}))`: the key hole, the pending part, and the start. `View.await(key, task!, pending, then, catch)` makes the start `\|k, ctx, settle!\| ...`: it zooms `ctx` to `{}` (reads give `{}`, writes change nothing), runs `task!(k, io)` with `Ctx.run!`, and calls `settle!(then(v))`, or `settle!(catch(e))` for an error other than `Canceled`. On `Canceled` it settles nothing. The static meaning is the pending part. `View.render_in(view, model, env, law)`: the render at an env; in law mode, each await part is printed between the bytes 2 and 3 |
+| Lift | `Await(k, p, t) => Await(lift_text(k, z), lift(p, z), \|key, cs, settle!\| t(key, Ctx.zoom(cs, z, 0), \|part\| settle!(lift(part, z))))`: the part's start gets the part's Ctx, and the part it settles is lifted |
+| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the pending part's block (the task's owner) and the key in `ev`, and it gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host |
+| Platform | One hosted function, `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), on web, desktop and DVUI. `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)`. `Law.settle_roots` in the check flavor is `[part, TextOf(\|m, env, _\| View.render_in(part, m, env, Bool.True))]`. Op 0 is the settled block's render closure (Q5). In the release flavor it is `[part, View.text("")]`, so a release build has no render hole. The release `Law` package gets the `core` dependency for it |
+| Engine | Op 17 is a slot, like a remount switch. Its key hole has the key's read set. At mount and at each key change, the host frees the old child block. Freeing it cancels the task and the task's `io.run!` children: that is the existing rule for tasks a block owns. The host then compiles and mounts the pending part and calls `act` with the new block and the key. `roc_settle(block, table)` comes from the running task of `block`. If `block` is not the live pending block of an await, the host drops the table; with a working cancel this cannot happen, and the check host reports it. Otherwise the host compiles the table, frees the pending block, and mounts the settled block from op 1. The check host keeps op 0 as the block's render closure. The settle is the task's last act: freeing its own block ends the task there, and does not cancel it again (as host rule R7). The host compiles each settled table (AW0.6 row 10) |
+| Write set | The await task's `Io({})` writes nothing. In X2b, a task that op 17 starts gets an empty write set |
+| Stale settle | The render law cannot catch one (AW0.3, AW0b.6). The only guard is that a key change or a block free cancels the task (AW2's gate) |
+| Cost | Measured (AW0b.3, AW0b.4), Roc side, for an app with no await: +224 to +356 B in plain L3 apps (K1's `Derive` arm: about +265 B), and +1.4 to +3.9 KB in apps with many lifts (the `Await` arm in each `View` match, the same cause as K1's +0.9 to +2.2 KB). The first await costs about +23 KB (HTTP, the `Io` parts, the three parts): `aw_one` is 3,146 B below today's `View.load` form. The engine is not measured yet (AW2); expect about K1's derive slot, about +1.3 to +1.6 KB, which cannot be stripped |
 
 ### 4.4 L3 form
 
@@ -327,11 +333,12 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | X3 | Docs: README "Limits" row for a root task (R6), and `Html.scope` doc lines in `Html.roc:303-312` |
 | C4h | Becomes the DVUI part of R2: a task node takes its node's writer list when it mounts, also at init. Same gate |
 | `writes=` | Goes. It is never built |
-| AW0 (new) | Probe after K1: the `Settle` carrier, the settle swap, the render law of a settled block (Q5). Gate: a probe app type-checks and runs; sizes recorded |
-| AW1 | Core: `Ctx.Send` `Settle`, `View` and `Template` support, `Html.await` (4.4), `View.render` shows pending, `TestHost` settles from a script. Gate: L3 test app, render law, live 0 |
-| AW2 | Engine and hosts: the await op, the settle reply kind on web, desktop, DVUI; cancel on key change and block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free; no hole outside the block called at settle |
-| AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. Gate: goldens; an e2e test of search, error and retry |
-| AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README |
+| AW0 (new) | Probe after K1: the `Settle` carrier, the settle swap, the render law of a settled block (Q5). Gate: a probe app type-checks and runs; sizes recorded. **Done** ("AW0 result"): the 4.3 carrier cannot be built; its replacement cost +21,675 B with no await |
+| AW0b (new) | Find the cause of AW0's cost and a carrier near K1's arm. **Done** ("AW0b result"): the cause was a `View` inside a type the host sees, plus task code in a box the host calls. Carrier C5 (4.3) costs +224 to +356 B in plain apps with no await |
+| AW1 | Core and the web platform (both flavors), as 4.3: `View.Await`, `View.await`, `View.render_in`, the `Lift` arm, op 17 and `Template.lower_await`, `Template.settled`, `Law.settle_roots`, `Html.await` (4.4), `Host.settle!` declared. `TestHost` mounts the pending part and settles from a script: it runs the start with a Ctx whose `send!` runs the task at once with `Await.scripted`, and the settle continues (as `.tmp/aw0b/probe/`). Gate: `roc test` of core; an L3 test app; the 12-step swap test with law failures 0, and `no_swap` (10) and `stale` (3) caught; `accept_stale` stays uncaught, as documented. No `View`, `Await` or `Io` in a host-visible type: `roc_platform_abi.zig` has no new layout except `Box(Template)` in `roc_settle`. Sizes against the commit before AW1, for apps with no await: `counter`, `jsbench` and `shared` at most +400 B each; `stress` at most +1.4 KB; `todomvc` at most +2.3 KB; `widgets` at most +3.9 KB. A larger growth is a finding. These go over the `todomvc` and `widgets` budgets in `perf/sizes.tsv`, so the user decides on raising them, as for K1. First await (`aw_one` against `aw_base`) at most +23.3 KB |
+| AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) |
+| AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B |
+| AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law |
 
 ## 6. Open questions
 
@@ -559,3 +566,117 @@ The writers make each write wake only its fields: 8 calls for the writes against
 | 7 | 3.3 "`mode + 256 * (k + 1)`" and "set id = `list[k - 1]`" use `k` for two things | Ambiguous | The probe: writer index `k` from 0, tag `k + 1` in the mode, set `list[tag - 1]`; tag 0 is the task's own set |
 
 The design's defaults Q1 to Q7 were taken. The probe does not measure the engine's size for X2b (the token branch and per-handler lists; 3.3 [inferred] +150 to +300 B): its host table is a fixed probe table.
+
+## AW0b result: where AW0's bytes went, and a carrier with no cost for an app with no await
+
+Measured 2026-11-26 at `1f98de3`, roc nightly in `tools/roc/roc`. The release host is the one the main tree built after K1 (`platforms/web/targets/release/`); no host code changed since K1. No tracked file changed except 4.3, the AW rows of section 5, this section and the AW0b row of the consolidate doc. Every build was capped (16 GB, no swap) in the shared lock. Files (untracked) are in `.tmp/aw0b/`. `base/` is `git archive HEAD` of core, html and the web platform; `pat/` is AW0's patch on it; `L4` to `L10` and `L7b` to `L7e` are the ladder; `C1` to `C6` are the carriers. `fb/` and `fc/` are the repo apps on HEAD and on C5. `probe/` is the swap test on C5. `c5.patch` is the C5 change. The logs are `sizes1.log` to `sizes9.log` and `probe.log`. Sizes are release, `--opt=size` (`sizes.sh`, `sizes_full.sh`). Function diffs use `--debug` builds with `.tmp/v0f/fdiff.py` and `py/cat.py`. Roc procedure names are hashes, so the ladder names them by what each step removes.
+
+### AW0b.1 AW0's +21,662 B (on HEAD), one change at a time (`aw_base`, no await)
+
+| Tree | Against the row below | Size (B) | Step |
+|---|---|---|---|
+| pat | `roc_settle` exported | 91,040 | +900 |
+| L4 | The child start through the block's `Ctx` (`Ctx.zoom`, `Ctx.latest!`) | 90,140 | +3,948 |
+| L6 | The settle box runs the task (`Io.of_task` of the host's `Await`) | 86,192 | +5,754 |
+| L7 | The `awaits` field, with a stub box (`Box((Call, Box(Await) => Box(Try(View(s), [Canceled]))))`) | 80,438 | +10,821 |
+| L8 | Op 17 with its key hole and pending child | 69,617 | +158 |
+| L9 | The real `Lift` arm (`aw_base` has no lift, so it is not linked) | 69,459 | 0 |
+| L10 | The `View.Await` variant and minimal arms | 69,459 | +81 |
+| base | HEAD | 69,378 | - |
+
+Which part of the field's type costs (the L7 stub, one type at a time):
+
+| Field element type | Size (B) | Over L8 |
+|---|---|---|
+| `Box((Call(s) -> Str))` (a type the glue already has) | 69,759 | +142 |
+| `Box((Call(s) => Template(s)))` | 69,759 | +142 |
+| `Box((Call(s), Box(Await) => Template(s)))` | 69,875 | +258 |
+| `Box((Call(s) => Box(Try(View(s), [Canceled]))))` | 80,339 | +10,722 |
+
+| Cause | Bytes | Evidence |
+|---|---|---|
+| A `View(s)` in a type the host sees (the result of the settle box, inside `Template`, which `roc_view` returns) | about 10.7 KB | L7d against L7b. The debug diff L8 to L7: Roc procedures +15.6 KB and host −6.7 KB (the lowering moves out of the host's `start`, where it was inlined), builtins +0.9 KB, RC +0.7 KB. The new code includes `native_callable.drivePending`, `roc_builtins_native_callable_call`, a procedure that calls `js_io` and `js_wait` (both become wasm imports), and the host's `eReply` and `eHeaders`. A `View` the host can hold makes the closures in `View`'s lambda sets callable from the host, so the `Io` code that the lift's await closure reaches is linked, though nothing calls it [inferred from the diff] |
+| Task code in a box the host calls | 5,754 + 3,948 B | A box in a host-visible field is reachable, so everything its body calls is compiled: `Io.of_task` with the host's `Await`, and `Ctx.zoom` with `Ctx.latest!` |
+| `roc_settle` and its lowering | 900 B | An export is always linked |
+
+### AW0b.2 Rules this found (measured, `aw_base`)
+
+| # | Rule | Evidence |
+|---|---|---|
+| 1 | No `View`, `Await` or `Io` in a type the host sees: the `Template` record, an op box, or a provided function | AW0b.1 |
+| 2 | A closure that always-run code builds is compiled, even when the only call to it is through a lambda set that is empty in this app. Passing the platform's settle function to the lowering, unused, cost +1,491 B (`C1h` against `C1g`). A closure only `View.await` builds costs nothing until an app builds an await | `C1g` 69,589; `C1h` 71,080 |
+| 3 | A new closure in a lambda set that is called everywhere costs at each call site. The settled table's render hole (`TextOf` of the law render) made in core cost about +1.4 KB in every app. Made only by the check flavor's `Law`, it costs nothing in release | `C3` 71,035 against `C5` 69,627 |
+| 4 | Lowering into a separate closure is not the cost, and moving it into the shared `part_box` made it worse (+330 B) | `C4` 71,365 |
+| 5 | Building the `Ctx({})` zoom in the always-run start box costs nothing in a plain app, but +531 B in `stress` | `C6` |
+
+### AW0b.3 The carriers tried (release, B; Δ against `base`, or against today's form for `aw_today`)
+
+| Carrier | What | `aw_base` (no await) | `aw_today` (a load task, no await) | `aw_one` | `aw_two` |
+|---|---|---|---|---|---|
+| base | HEAD | 69,378 | 95,782 | - | - |
+| AW0 (`pat`) | `Template.awaits`, `roc_settle` | +21,662 | - | 104,524 | 106,457 |
+| C1 | Start function in the variant; the platform's settle function passed to the lowering; render hole made in core | +1,740 | +1,922 | 93,742 | 96,653 |
+| C2 | C1 with one function of the block giving its `Ctx` and its settle | +1,823 | +2,429 | 94,076 | - |
+| C3 | C1 with the lowering in core; the platform only hands the table over | +1,657 | +1,827 | 94,620 | 97,538 |
+| C4 | C3 with the settle as a `part_box` branch box | +1,987 | +2,252 | 94,482 | 97,345 |
+| **C5** | C3 with the root `Ctx(s)` passed to the start (the zoom to `{}` inside `View.await`) and op 0 from `Law.settle_roots` (4.3) | **+249** | **+224** | **92,636** | **97,302** |
+| C6 | C5 with the `Ctx({})` built in the start box | +249 | - | - | - |
+
+C1 to C4 stand in for the hosted `settle!` with `Host.spawn!`, so the table goes through a real host symbol. The first C1 build declared `roc_settle` as a hosted function that the release host does not define. It linked with no error and no wasm import [observed], so AW2 must check that the host defines the symbol. For C5, the first await costs +23,009 B (`aw_one` against `aw_base`), which is 3,146 B less than today's form (T0, `aw_today`), and 11,888 B less than AW0's `aw_one`. Of `aw_two`'s second await, +4,666 B is its list and its `then` part.
+
+### AW0b.4 C5 on the repo apps (no await; `fb/` HEAD, `fc/` C5)
+
+| App | HEAD (B) | C5 (B) | Δ | K1's `Derive` arm (consolidate doc 14.4) |
+|---|---|---|---|---|
+| `counter` | 69,011 | 69,249 | +238 | about +265 (plain app) |
+| `jsbench` | 92,891 | 93,247 | +356 | |
+| `shared` | 95,449 | 95,797 | +348 | |
+| `stress` | 143,159 | 144,526 | +1,367 | +2,233 |
+| `todomvc` | 113,973 | 116,206 | +2,233 | +938 |
+| `widgets` | 323,909 | 327,802 | +3,893 | |
+
+| Fact | Value |
+|---|---|
+| Where the lift apps' bytes go | `widgets --debug`: four Roc procedures grow (+2,605, +887, +427 and +118 B). These are the `View` matches of the lift and the lowering, inlined into large functions. The host, builtins and RC code are unchanged |
+| The `Lift` arm's closure | Its body does not matter. With an empty settle, and with no closure at all (`fc5l`, `fc5m`), `todomvc`, `stress` and `widgets` are the same within ±205 B. The cost is the arm itself, as K1's `Derive` arm: Roc has no dead-variant pass (14.4) |
+| Budgets | `perf-record.sh` builds differ in absolute bytes from these builds (`todomvc` 115,100 there), so take only the Δ. Added to `perf/sizes.tsv`, the Δ goes over the `todomvc` budget (116,288) and the `widgets` budget (328,768). `stress` stays 114 B under its budget. `counter`, `jsbench` and `shared` stay under theirs. The user decides on a raise, as for K1 |
+| Not measured | Template apps (`release-ops`): they do not lower a `View`, and `Template` keeps its fields, so they should be +0 [inferred; AW3 gate] |
+
+### AW0b.5 What C5 changes against AW0's form
+
+| Point | AW0 | C5 |
+|---|---|---|
+| Carrier | `Template.awaits` (a list of boxes the host sees) and the export `roc_settle` | The start function in `View.Await`; the act box of op 17; one hosted `Host.settle!` |
+| Who runs the task | The host, through `roc_settle` on its fiber, with an `Await` it passes in | `Ctx.run!` of the pending block's `Ctx`: an ordinary block-owned task |
+| Task owner | The await op's block | The pending part's block, so a key change cancels the task and its `io.run!` children. This fixes AW0.6 row 7 with no host-side child start |
+| Lowering of the settled part | The platform (`Template.settled` in `roc_settle`) | Core, in the closure that only the start calls; the platform gives `roots` (op 0) and the hand-off |
+| Render closure (op 0) | The release `Law` gives a closure that returns "" | The release `Law` gives `Text("")`; only the check flavor has a closure |
+| `Template` fields | +1 (`awaits`; boink's 7 literal sites change) | None |
+| `Ctx` | No change | No change |
+
+### AW0b.6 The swap and the law, run on C5
+
+`probe/probe.roc` is AW0's probe on the C5 core. The await ops are found in op order and their start functions in the view in the same pre-order. The one under `Lift.focus` is lifted already. The host's `Ctx` runs a `Task` at once with the scripted `Await`. Roc has no mutable cell, so the settle function continues the script (continuation-passing). A task that the host cancelled (a new key or a freed block) never runs to its end, so the correct host does not start it again. The `accept_stale` mutant runs it anyway. Step 11's task gets status 2 (`Canceled`), and `View.await`'s closure settles nothing.
+
+| Run | Result |
+|---|---|
+| The 12 steps (`probe.log`) | The same live DOM as AW0.3 at every step: 10 ops in block 0's settled table and 4 in block 1's, both counting op 0 (the render closure); the catch part `Status(404)`; the part under `focus` reads its part |
+| Correct host | Law failures 0 |
+| `no_swap` | 10, caught |
+| `stale` | 3, caught |
+| `accept_stale` | 0, not caught. As in AW0.3, only AW2's cancel gate guards a stale settle |
+| Core | `roc test` of the C5 core: 130 passed. `roc check` of `aw_one` and `aw_two` on the check flavor (`main.roc`) and the release flavor: clean |
+
+### AW0b.7 Gate, and what is left to decide
+
+| Gate (AW0b row) | Result |
+|---|---|
+| A measured breakdown | AW0b.1 (the ladder and the field types), AW0b.2 (the rules) |
+| A carrier with its no-await cost | C5: +224 to +356 B in plain apps, about K1's arm. +1.4 to +3.9 KB in apps with many lifts (K1: +0.9 to +2.2 KB) |
+| AW1 gate set | Section 5, rows AW1 to AW4 |
+
+| Option for the lift-app cost | Effect | Status |
+|---|---|---|
+| Accept, as K1 was accepted | The `todomvc` and `widgets` budgets are raised by the Δ in AW1 | The default. The user decides (design session 06) |
+| `{#await}` as `{#key}` plus a two-field variant `Await(View(s), Start)`: the key and the remount come from the existing switch (kind 1), and the start reads the key from the model | One fewer field in each arm, and op 17 has no key logic | Not measured. The arm stays, so the saving is small at most [inferred] |
+| No new variant (an await built from `Switch`, `Derive` and a task node) | 0 B | Not possible: a task node's handler gets only a `Ctx(s)`, which cannot name `View` or `Template`, so it cannot settle; `Derive` is pure |
