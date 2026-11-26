@@ -1,0 +1,7 @@
+── ● UNKNOWN LABEL ── app.roc:25:59
+
+25 | item = el("li", [on_click(|t| { ..t, title: "" }).writes("[].titel")], [text_of(|t| t.title)])
+                                                               ^
+
+The write label `[].titel` (here `todos[].titel`) is not a path of `Model`: `todos[]` (`Todo`) has no field `titel`. Did you mean `title`?
+

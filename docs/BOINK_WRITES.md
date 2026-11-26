@@ -364,6 +364,51 @@ Size: the prototype adds 1,211 bytes to stress at `--opt=size` on release-ops (1
 | A dead item label: `[]` on a path that no stored each shows | The check host could print it with the "all" report at mount |
 | The 2 allocations of `stress.inc` that the tags scope adds when a branch compiles | Find them in `joinScope` and `pathSet`, or raise the limit to 136 |
 
+### 3.8 `boink check` of L3 labels (L1)
+
+Step L1 of `docs/BOINK_CONSOLIDATE.md` (2026-11-26). `boink check app.roc` reads the labels of hand-written L3 before it runs roc: each word of a `scope("...", view)` (`Html.scope`, `Dvui.scope`) and of a `.writes("...")` must name a path of the app's `Model`. The code is `zig/boink/src/labels.zig`. The paths come from `typewalk.zig` (the script scan, shared with the language server).
+
+The paths:
+
+| Type text | Paths |
+|---|---|
+| A record `{ a : T, b ?: U, c : V ?? d }` | `a`, `b`, `c` (optional and default fields by their names) |
+| `List(T)` | the list, its items `xs[]`, and the paths of `T` under `xs[]` |
+| An alias: in the app, in a sibling module (`Auth.State`, also in a type block `Auth :: [].{ State : ... }`), in a package module (`core.Mod`, the path from the app header), exposed by an import | the paths of its body |
+| `Str`, `Bool`, a number | a path with no fields |
+| A nominal or opaque type (`:=`, `::`), a tag union, a type variable, a tuple, a function, `Dict` and the other builtins, a type or module it cannot find | a leaf it does not open |
+
+The labels:
+
+| Rule | As in |
+|---|---|
+| A label of a list field names its items too: `rows.n` is `rows[].n`; `[]` must follow a list | 3.7 |
+| `/x` is from the root; `/` alone is the root | 3.1 |
+| Any other word is under the scope around it: joined to each scope label (`[].n` joins with no dot), or as it is when it names a scope label or a path under one | 3.1, `compile.zig` `underScope`, `scopeText` |
+| `a\|b` is a pair; `@local` and `@shared` are its sides; `@shared` with no pair is the field `shared` | 3.1 |
+| `=x` is checked as `x`; `*`, `=` and `@local` name no new path | 3.1, 3.3 |
+| The branches of a `switch` start at the root (they compile alone) | 3.2 |
+
+The scope of a label is found in the source, with no type check:
+
+| Place | Scope |
+|---|---|
+| The provided `view` | the root |
+| A label in a definition | the label scopes around it in the definition, after the scope at each place that uses the definition (`each(lens, key, item)`, `Counter.view` of a local module) |
+| A call `f(v)` of `f = \|..., x\| scope("lit", x)` | the scope `lit` around `v` |
+| A call of another function that makes a scope or a switch | not followed |
+
+Verdicts:
+
+| Case | Verdict |
+|---|---|
+| One of the joined paths is a path of the model | passes |
+| No joined path is a path: a field that is not there (with "Did you mean"), `[]` on a path that is not a list, a field of a scalar | `UNKNOWN LABEL`, an error at the word in the label. The check stops before roc, exit 1 |
+| Under a leaf the scan does not open; a label that is not a string literal; a scope it does not know (a definition no place uses, a scope label that does not check); in a call it does not follow | `NOT CHECKED`, a note (the `○` form). roc runs |
+| A definition with more than one place | each place is checked; the label passes if one place gives a path |
+
+The path set is behind one function, `typewalk.modelPaths`. Another source, such as a `roc glue` run (section 13 of `docs/BOINK_CONSOLIDATE.md`), can give the same `Paths` in its place.
+
 ## 4. Layers
 
 The layer map of the layers doc (4.1) stays.

@@ -153,7 +153,7 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
 
 /// ` Did you mean `x`?`: the name of `names` nearest to `word` (at most 2 edits, and fewer
 /// than half its letters), else "".
-fn didYouMean(a: Allocator, names: []const []const u8, word: []const u8, pre: []const u8, post: []const u8) ![]const u8 {
+pub fn didYouMean(a: Allocator, names: []const []const u8, word: []const u8, pre: []const u8, post: []const u8) ![]const u8 {
     var best: ?[]const u8 = null;
     var best_d: usize = @min(3, (word.len + 1) / 2);
     for (names) |n| {

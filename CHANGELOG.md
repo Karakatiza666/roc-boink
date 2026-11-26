@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### boink check: L3 labels against the model (docs/BOINK_CONSOLIDATE.md L1, docs/BOINK_WRITES.md 3.8)
+
+- `boink check app.roc` reads the labels of hand-written L3 before it runs roc: each word of a `scope("...", view)` (`Html.scope`, `Dvui.scope`) and of a `.writes("...")` must name a path of the app's `Model`. A word that is not a path is an error at its place in the label (`UNKNOWN LABEL`, with "Did you mean" or the list of fields), and the check stops before roc (exit 1). A label that boink cannot read is a note (`NOT CHECKED`): under an opaque or nominal type, a tag union, a type variable or another leaf; not a string literal; in a scope it does not know; in a call of a function that makes a scope it does not follow; in a definition the P4 lexer cannot read. Only `check` runs it; `build`, `test` and `run` do not change.
+- The rules follow `hostlib/engine/compile.zig`: `/x` from the root, `/` the root, any other word joined to each label of the scope around it (`[].n` with no dot) or kept when it names a scope label; pairs `a|b` with `@local` and `@shared`; `=x`; a list field names its items (`rows.n` is `rows[].n`); `switch` branches start at the root. The scope of a definition is the scope at each place that uses it (from `view`, through `each`, local modules, and `f = |x| scope("lit", x)` wrappers).
+- `zig/boink/src/typewalk.zig` (new): the type walk of the script scan, shared by the language server and `boink check`. It reads aliases at column 0 and in type blocks (`Auth :: [].{ State : ... }`), package modules (`core.Mod`, the path from the app header), names exposed by an import, optional and default fields (`left ?: U64`, `port : U16 ?? 8080`), records on many lines with comments. `modelPaths` gives the flat path set; it is the one place to change for another source (for example `roc glue`).
+- `zig/boink/src/labels.zig` (new): the label check, on the P4 lexer (`lex.zig`).
+- Language server: field completion and definition use the shared walk. New: fields of a package module's type, of an alias in a type block, and of a type an import exposes; an optional field completes as `left` (it was `left ?`). The other lists do not change (tests/lsp unchanged).
+- L3 examples: all check clean except `examples/promises.roc` (scopes `x`, `y`) and `examples/review.roc` (scopes `ra`, `rb`): both apps hold these wrong labels on purpose, as broken promises for the check host, so `boink check` of them now exits 1. `examples/stress.roc` has 2 notes (`.writes(labels)` in `button` and `edit_button`).
+- Tests: goldens `tests/boink/err_l3_scope`, `err_l3_writes`, `l3_nested`, `l3_not_checked`; unit tests in `typewalk.zig` (TodoMVC paths, package modules, type blocks, exposed names, optional and default fields, leaves, lookup) and `labels.zig` (correct labels of every form, wrong labels with hints, notes, a local module's view).
+
 ### Web host: FLIP records the old places before the batch (docs/ANIMATION_DESIGN.md 8.6.1, 8.6.5; docs/ANIMATION_ENGINES.md 13.5)
 
 - Fault: `platforms/web/www/runtime.js` recorded the old rects of a keyed list's items at that list's FLIP op. When an earlier op of the same batch changed the layout (an item of another list removed or inserted above), the old rects were already wrong: the items jumped part of the way at once and animated only the rest.

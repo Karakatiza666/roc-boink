@@ -22,6 +22,7 @@ const gen = @import("gen.zig");
 const schemam = @import("schema.zig");
 const diagm = @import("diag.zig");
 const scopem = @import("scope.zig");
+const tw = @import("typewalk.zig");
 
 pub const Position = struct { line: u32, character: u32 };
 pub const Range = struct { start: Position, end: Position };
@@ -371,7 +372,7 @@ fn stringEnd(src: []const u8, i: usize) ?usize {
 
 // ---- the template's model, scripts and siblings ----
 
-const FieldRef = struct { field: parse.Field, mod: *const Module };
+const FieldRef = tw.FieldRef;
 
 /// A template or Roc module: its text, its private script's type aliases and
 /// names.
@@ -386,9 +387,11 @@ const Module = struct {
     fields: []const parse.Field = &.{},
     props: []const parse.Field = &.{},
     boink: bool,
+    /// Its types for the type walk (typewalk.zig, shared with `boink check`).
+    types: tw.Mod = .{ .path = "", .src = "", .dir = "." },
 };
 
-const TypeRef = struct { text: []const u8, mod: *const Module };
+const TypeRef = tw.TypeRef;
 
 const Analyzer = struct {
     a: Allocator,
@@ -397,11 +400,34 @@ const Analyzer = struct {
     dir: []const u8,
     self: *Module,
     modules: std.StringHashMapUnmanaged(*Module) = .empty,
+    walker: tw.Walker,
 
     fn init(a: Allocator, io: Io, req: Request) !Analyzer {
         const self = try a.create(Module);
         self.* = try scanModule(a, req.path, req.text, true);
-        return .{ .a = a, .io = io, .req = req, .dir = std.fs.path.dirname(req.path) orelse ".", .self = self };
+        var an: Analyzer = .{ .a = a, .io = io, .req = req, .dir = std.fs.path.dirname(req.path) orelse ".", .self = self, .walker = .{ .a = a, .loader = .{ .ctx = undefined, .read = readFor, .sibling = siblingFor } } };
+        // A package module (`core.Mod`) of a template: the packages of its app.
+        if (an.read(try std.fmt.allocPrint(a, "{s}/app.roc", .{an.dir}))) |app| an.walker.packages = tw.appHeader(app);
+        return an;
+    }
+
+    /// The type walk, with this analyzer as its loader.
+    fn walk(an: *Analyzer) *tw.Walker {
+        an.walker.loader.ctx = an;
+        return &an.walker;
+    }
+
+    fn readFor(p: *anyopaque, path: []const u8) ?[]const u8 {
+        const an: *Analyzer = @ptrCast(@alignCast(p));
+        return an.read(path);
+    }
+
+    /// A sibling of the template: `Counter.boink`, else `Counter.roc` (`module`).
+    fn siblingFor(p: *anyopaque, dir: []const u8, name: []const u8) ?*const tw.Mod {
+        const an: *Analyzer = @ptrCast(@alignCast(p));
+        if (!std.mem.eql(u8, dir, an.dir)) return null;
+        const m = an.module(name) orelse return null;
+        return &m.types;
     }
 
     /// The text of `path`: an open buffer, else the file.
@@ -426,58 +452,33 @@ const Analyzer = struct {
         return m;
     }
 
-    /// The record fields of a type: an inline record, an alias of this module,
-    /// or `Mod.Name` of a sibling.
-    fn fieldsOf(an: *Analyzer, t: TypeRef, depth: u32) ?[]const FieldRef {
-        if (depth > 8) return null;
-        const text = std.mem.trim(u8, t.text, " \t\r\n");
-        if (text.len == 0) return null;
-        if (text[0] == '{') {
-            const fs = (parse.recordFields(an.a, text) catch return null) orelse return null;
-            const out = an.a.alloc(FieldRef, fs.len) catch return null;
-            for (fs, out) |f, *o| o.* = .{ .field = f, .mod = t.mod };
-            return out;
-        }
-        var name = text;
-        if (std.mem.indexOfScalar(u8, name, '(')) |p| name = name[0..p];
-        name = std.mem.trim(u8, name, " ");
-        var mod = t.mod;
-        if (std.mem.lastIndexOfScalar(u8, name, '.')) |dot| {
-            mod = an.module(name[0..dot]) orelse return null;
-            name = name[dot + 1 ..];
-        }
-        const al = aliasNamed(mod.aliases, name) orelse return null;
-        return an.fieldsOf(.{ .text = al.body, .mod = mod }, depth + 1);
+    /// The record fields of a type: an inline record, an alias of this module, of a
+    /// sibling (`Mod.Name`) or of a package module (typewalk.zig).
+    fn fieldsOf(an: *Analyzer, t: TypeRef) ?[]const FieldRef {
+        return an.walk().fieldsOf(t);
     }
 
     /// The type of the items of a `List(T)`.
     fn itemType(an: *Analyzer, t: TypeRef) ?TypeRef {
-        _ = an;
-        const text = std.mem.trim(u8, t.text, " \t\r\n");
-        if (!std.mem.startsWith(u8, text, "List(") or text[text.len - 1] != ')') return null;
-        return .{ .text = text[5 .. text.len - 1], .mod = t.mod };
+        return an.walk().itemType(t);
     }
 };
 
-fn aliasNamed(aliases: []const parse.Alias, name: []const u8) ?parse.Alias {
-    for (aliases) |al| {
-        if (std.mem.eql(u8, al.name, name)) return al;
-        if (al.name.len > name.len and std.mem.startsWith(u8, al.name, name) and al.name[name.len] == '(') return al;
-    }
-    return null;
-}
+const aliasNamed = tw.aliasNamed;
 
 /// The scripts of a template: boink's parser on the text up to the end of the
 /// last `</script>`, so a broken markup after them still gives the model.
 fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Module {
     var m: Module = .{ .path = path, .src = src, .boink = boink };
     if (!boink) {
-        // A Roc module: its column-0 aliases and names.
+        // A Roc module: its aliases (column 0 and in type blocks) and column-0 names.
         const info = try parse.scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
-        m.aliases = info.aliases;
+        m.types = try tw.scanMod(a, path, src, "");
+        m.aliases = m.types.aliases;
         m.names = info.names;
         return m;
     }
+    m.types = .{ .path = path, .src = src, .dir = std.fs.path.dirname(path) orelse "." };
     const last = std.mem.lastIndexOf(u8, src, "</script>") orelse return m;
     const head = src[0 .. last + "</script>".len];
     var d: diagm.Diag = .{ .gpa = a, .file = "", .src = head };
@@ -489,9 +490,11 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     m.scripts = file.scripts;
     var names: std.ArrayList(parse.Span) = .empty;
     var aliases: std.ArrayList(parse.Alias) = .empty;
+    var imports: std.ArrayList([]const u8) = .empty;
     for (file.scripts) |s| {
         const info = try parse.scanScript(a, src, s.body);
         try names.appendSlice(a, info.names);
+        try imports.appendSlice(a, info.imports);
         if (!s.module) {
             m.model = s.model;
             m.component = s.component;
@@ -500,6 +503,8 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     }
     m.names = names.items;
     m.aliases = aliases.items;
+    m.types.aliases = aliases.items;
+    m.types.imports = imports.items;
     if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
     if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
         m.props = (try parse.recordFields(a, al.body)) orelse &.{};
@@ -611,7 +616,7 @@ const Scope = struct {
         if (path.len == 0) return null;
         var t = s.typeOfName(path[0], limit) orelse return null;
         for (path[1..]) |seg| {
-            const fs = s.an.fieldsOf(t, 0) orelse return null;
+            const fs = s.an.fieldsOf(t) orelse return null;
             const f = for (fs) |f| {
                 if (std.mem.eql(u8, f.field.name, seg)) break f;
             } else return null;
@@ -627,9 +632,9 @@ const Scope = struct {
             k -= 1;
             if (std.mem.eql(u8, s.at.names[k].name, name)) return s.typeAt(k);
         }
-        if (std.mem.eql(u8, name, "model") and !self.component) return .{ .text = self.model, .mod = self };
-        for (self.fields) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
-        for (self.props) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = self };
+        if (std.mem.eql(u8, name, "model") and !self.component) return .{ .text = self.model, .mod = &self.types };
+        for (self.fields) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = &self.types };
+        for (self.props) |f| if (std.mem.eql(u8, f.name, name)) return .{ .text = f.ty, .mod = &self.types };
         return null;
     }
 };
@@ -848,7 +853,7 @@ fn exprItems(an: *Analyzer, out: *std.ArrayList(Item), start: u32, off: u32, own
     if (before.path.len > 0) {
         if (before.path[0].len == 0) return; // after a call: Roc's business
         const t = scope.typeOfPath(before.path) orelse return;
-        const fs = an.fieldsOf(t, 0) orelse return;
+        const fs = an.fieldsOf(t) orelse return;
         for (fs) |f| try out.append(a, .{ .label = f.field.name, .kind = K.field, .detail = f.field.ty });
         return;
     }
@@ -1048,7 +1053,7 @@ pub fn define(a: Allocator, io: Io, req: Request) Allocator.Error![]const Locati
             if (before.path.len > 0) {
                 if (before.path[0].len == 0) return out.items;
                 const t = scope.typeOfPath(before.path) orelse return out.items;
-                const fs = an.fieldsOf(t, 0) orelse return out.items;
+                const fs = an.fieldsOf(t) orelse return out.items;
                 for (fs) |f| if (std.mem.eql(u8, f.field.name, word)) {
                     if (offsetIn(f.mod.src, f.field.name)) |o| try out.append(a, locAt(f.mod, o, word.len));
                 };
@@ -1100,7 +1105,7 @@ fn definedInScript(an: *Analyzer, out: *std.ArrayList(Location), word: []const u
     };
 }
 
-fn locAt(m: *const Module, off: u32, len: usize) Location {
+fn locAt(m: anytype, off: u32, len: usize) Location {
     return .{ .path = m.path, .range = rangeOf(m.src, off, off + len) };
 }
 

@@ -24,6 +24,7 @@ const keepm = @import("keep.zig");
 const devm = @import("dev.zig");
 const flavorm = @import("flavor.zig");
 const schemam = @import("schema.zig");
+const labelsm = @import("labels.zig");
 
 pub const lex = @import("lex.zig");
 pub const parse = @import("parse.zig");
@@ -463,6 +464,15 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     const app = pass.items[app_at.?];
     const app_dir = std.fs.path.dirname(app) orelse ".";
 
+    // The labels of hand-written L3 (labels.zig): a label that is not a path of the
+    // model stops the check before roc; a label it cannot read is a note.
+    if (std.mem.eql(u8, sub, "check")) {
+        var files: FileLoader = .{ .a = ctx.a, .io = ctx.io };
+        const r = try labelsm.checkApp(ctx.a, .{ .ctx = &files, .read = FileLoader.read }, app);
+        try Io.File.stderr().writeStreamingAll(ctx.io, r.out);
+        if (r.errors > 0) return 1;
+    }
+
     const boinks = try boinkFiles(ctx, app_dir) orelse return 2;
     if (boinks.items.len == 0 and !dev_keep) {
         // No templates: plain roc, with the terminal.
@@ -524,6 +534,16 @@ fn rocCmd(ctx: *Ctx, sub: []const u8, args: []const [:0]const u8) !u8 {
     try run_argv.appendSlice(ctx.a, tail);
     return spawnInherit(ctx, run_argv.items);
 }
+
+/// Files from the disk for the type walk (typewalk.zig `Loader`).
+const FileLoader = struct {
+    a: std.mem.Allocator,
+    io: Io,
+    fn read(p: *anyopaque, path: []const u8) ?[]const u8 {
+        const f: *FileLoader = @ptrCast(@alignCast(p));
+        return Io.Dir.cwd().readFileAlloc(f.io, path, f.a, .limited(16 << 20)) catch null;
+    }
+};
 
 /// roc `first` (`sub`, or `check` for `run`) on the copy; null: roc did not run.
 fn runRoc(ctx: *Ctx, roc: []const u8, first: []const u8, sub: []const u8, pass: []const []const u8) !?std.process.RunResult {
@@ -1125,4 +1145,6 @@ test {
     _ = @import("dev.zig");
     _ = @import("flavor.zig");
     _ = keepm;
+    _ = @import("typewalk.zig");
+    _ = labelsm;
 }
