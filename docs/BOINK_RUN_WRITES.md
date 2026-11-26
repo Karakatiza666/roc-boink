@@ -481,3 +481,5 @@ V3 options with these costs (the user picks; 12.5 gates beside them):
 | 3a (u3a) | +2,692 (rewrite 695, arms and engine 1,997) | Not set | Key `a` and edit key `x` to 0; Escape stays 11 |
 | 3b (u3b) | +2,532 (rewrite 570, arms and engine 1,962) | Not set | As 3a |
 | 2 with a fused lowering (u2f) | +2,717, needs a boink change in V2 | Not set | As 2 |
+
+**User decision (2026-11-26, relayed by 06): option 2f.** V3 uses option 2's template form (s2, two field statements), and V2 lowers two field writes to one list item as one item update while keeping their field write set. Gate for V3 on TodoMVC, from the measured u2f size: rewrite at most +720 B, arms and engine at most +2,040 B, total at most +2,750 B (u2f: 697, 2,020, 2,717). Before V3 is built, re-measure the hole calls (key `a` 0, edit key `x` 0, Escape 9) in a capped run, since the smoke run above predates the capped-wrapper rule.
