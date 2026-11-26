@@ -50,10 +50,14 @@
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
-#   desktop-test-1     scripts/desktop.sh test in two parts (one step took 514 s, and up to
-#   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job): part 1 runs
-#                      the sub-commands unit sched fiberpf scripted net real, part 2 ui sets
-#                      allocs dev; a part runs every sub-command even after a failure.
+#   desktop-host       scripts/desktop.sh host: the patched Blitz sources and the cargo build
+#                      of the Rust host (with the Zig engine), so the test parts start warm (a
+#                      cold host build takes about 2 min 12 s; CI2)
+#   desktop-test-1     scripts/desktop.sh test in three parts (one step took 514 s, and up to
+#   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
+#   desktop-test-3     part 1 runs the sub-commands unit sched fiberpf scripted net real,
+#                      part 2 ui sets allocs, part 3 dev; a part runs every sub-command even
+#                      after a failure.
 #                      Together `test`: the Blitz desktop platform (platforms/desktop,
 #                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
@@ -147,7 +151,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test-1 desktop-test-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -324,8 +328,12 @@ fi
 capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
 # The desktop platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
 if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
+	# The host first, in its own step: every sub-command below builds it when it is stale,
+	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
+	capped desktop-host env ROC="$ROC" scripts/desktop.sh host
 	desktop_part desktop-test-1 unit sched fiberpf scripted net real
-	desktop_part desktop-test-2 ui sets allocs dev
+	desktop_part desktop-test-2 ui sets allocs
+	desktop_part desktop-test-3 dev
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
 		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
 	else
@@ -375,8 +383,10 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	fi
 	capped desktop-release-smoke env ROC="$ROC" scripts/package-desktop.sh smoke
 else
+	skip desktop-host "no cargo (rustup installs it)"
 	skip desktop-test-1 "no cargo (rustup installs it)"
 	skip desktop-test-2 "no cargo (rustup installs it)"
+	skip desktop-test-3 "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
 	skip desktop-windows "no cargo (rustup installs it)"
 	skip desktop-dev-window "no cargo (rustup installs it)"

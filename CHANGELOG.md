@@ -31,6 +31,12 @@
 - Examples: no new error on `examples/**/*.roc` and `tests/e2e/*.roc`. New notes: `examples/scopes.roc` 1 (`#all` writes `rows` with the label `rows[].n`), `examples/biglist/BigList.roc` 2 (its `row_view` has no use the check finds: `view` is in a type block), `examples/promises.roc` 2 and `examples/review.roc` 2 (lenses in the deliberately wrong scopes `x`, `y`, `ra`, `rb`).
 - Tests: goldens `tests/boink/l3_lens`, `l3_writes`, `err_l3_lens`, `err_l3_lens_scope`, `err_l3_update`, `l3_shapes_not_checked`; unit tests in `labels.zig` (shapes that pass, nested updates and pair sides, mismatches, writes outside labels and scope, notes). 11 mutants, each killed by the unit tests.
 
+### CI: the desktop steps within 600 s from a cold worktree (docs/BOINK_CONSOLIDATE.md CI2)
+
+- `scripts/ci.sh`: a new first desktop step `desktop-host` (`scripts/desktop.sh host`: the patched Blitz sources and the cargo build of the host), so the test parts start with a built host. Before, the cold host build (about 2 min 12 s) ran inside a test part and could take it over the 600 s cap.
+- `dev` moves from `desktop-test-2` to its own step `desktop-test-3`. The desktop steps are now `desktop-host`, `desktop-test-1` (`unit sched fiberpf scripted net real`), `desktop-test-2` (`ui sets allocs`) and `desktop-test-3` (`dev`); `ci.sh --list` names them.
+- Measured in a fresh worktree with an empty cargo target dir, run in order: `desktop-host` 131 s, `desktop-test-1` 268 s (it still builds the Rust unit tests of the host and the scheduler), `desktop-test-2` 141 s (ui 111 of 111), `desktop-test-3` 129 s. All pass.
+
 ### CI: every step within 600 s (docs/BOINK_CONSOLIDATE.md CI1)
 
 - `scripts/ci.sh`: `CI_TIMEOUT` (seconds per step) defaults to 600, the most one job may take on this machine (it was 1800). A larger value is clamped to 600 with a note; a value that is not a number of seconds exits 2. A step that needs longer is split into parts, as e2e-web-1 and e2e-web-2.
