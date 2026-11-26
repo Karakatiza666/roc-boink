@@ -399,6 +399,9 @@ V3 (TodoMVC template, against today's 95,259 B):
 
 Most of option 2 is the rewrite, not the arms: s0 inlines the edit field's record updates where b0 calls one script function. V3 measures the template without reports first.
 
+
+User decisions (2026-11-26, relayed by session 06): V1 and V2 use the defaults above (V1 option B: engine at most +1,000 B and `addEdit` at most +200 B more in an app that reports; V2 at most +50 B per module with no reporting act and 60 B per report line) unless the user says otherwise. V3: probe V3p measures option 3 (script helpers to shrink the rewritten keydown) and reports the TodoMVC delta beside options 1 and 2; the user then picks the V3 budget.
+
 ### 12.6 Not taken
 
 | Idea | Why not |

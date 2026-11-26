@@ -443,4 +443,4 @@ SP1c may land before SP2: its verdict lines then wait for SP2 to be compared. It
 | Q3 | Does `sleep!` in a task advance the virtual clock? | No: it returns at once, as `Await.scripted` |
 | Q4 | Check the writer of each task write natively (16.6), once X2b lands? | Record it now; a check step after X2 |
 | Q5 | A reply's env: the env at the send (TestHost today), or the block's env at reply time after a keyed move, as the web host? | The env at reply time: TestHost finds the block again by its item path (`Entry.path`) [inferred] |
-| Q6 | Is a third platform (test-only, about 80 lines of host) worth it, or do effect specs stay on the engine runners? | Take the spec platform: it gives the oracle for effects and keeps every spec on four runners |
+| Q6 | Is a third platform (test-only, about 80 lines of host) worth it, or do effect specs stay on the engine runners? | Take the spec platform: it gives the oracle for effects and keeps every spec on four runners **User decision (2026-11-26): yes, add the test-only `platforms/spec`; SP1c and SP1d go ahead in their plan order** |
