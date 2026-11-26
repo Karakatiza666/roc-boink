@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# The record of sizes and times (docs/BOINK_BENCHMARKS.md 3 and 4, steps BM0 and BM1).
+#
+#   scripts/perf-record.sh sizes [--update] [--hosts]
+#
+# sizes: builds the release wasm of the apps below and measures runtime.js, then checks
+# each against perf/sizes.tsv (lines `<key>\t<bytes>\t<budget>`, after a `# key: value`
+# header of the conditions: commit, date, machine, flavor, tools).
+#   web/size/<app>.wasm    release flavor (release-ops for a template app), --opt=size:
+#                          counter, jsbench, todomvc, stress, shared, outer_tpl, widgets
+#                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl
+#   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
+#   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib)
+#   desktop/libhost-<profile>.a, dvui/headless/libhost.a   host bytes, recorded only
+#                          (budget "-"): only --hosts measures them (zig build dvui-release,
+#                          and scripts/package-desktop.sh sizes, which reads the last cargo
+#                          build of the desktop host and does not build it)
+# The check (exit 1 on a FAIL):
+#   size > budget                       FAIL "over budget"; --update refuses to write it.
+#                                       Raise the budget by hand in a commit that says why.
+#   size != recorded, size <= budget    pass, with a line that asks for --update
+#   a key with no line, a line with no key   FAIL
+# --update writes perf/sizes.tsv: the new sizes, the kept budgets, and for a new key the
+# budget recorded + 1 %, rounded up to 64 B (BOINK_BENCHMARKS Q2). Host lines and their
+# header line are kept unless --hosts measured them.
+#
+# Run from anywhere; it works in the repo it lives in. It runs `zig build host boink` first
+# (the hosts, the platform flavors and boink). Every build is its own capped job
+# (PERF_MEM, default 16G, no swap; PERF_TIMEOUT seconds per build, default and at most 600),
+# one at a time. So do not run the script itself in one scope with a time limit: the whole
+# run takes longer than one job may. Work files: .tmp/perf/ (TMPDIR=.tmp/tmp). ROC: the compiler (default tools/roc/roc).
+# The other kinds of BOINK_BENCHMARKS (web, jfb, desktop, dvui) come with BM2 and BM5.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT" || exit 2
+export TMPDIR=$ROOT/.tmp/tmp
+mkdir -p "$TMPDIR"
+ROC=${ROC:-tools/roc/roc}
+case $ROC in /*) ;; *) ROC=$ROOT/$ROC ;; esac
+ZIG=$ROOT/tools/zig/zig
+MEM=${PERF_MEM:-16G}
+TMO=${PERF_TIMEOUT:-600}
+[ "$TMO" -le 600 ] 2>/dev/null || TMO=600 # the machine rule: no job runs longer than 600 s
+RECORD=$ROOT/perf/sizes.tsv
+WORK=$ROOT/.tmp/perf
+
+kind=${1:-}
+[ $# -gt 0 ] && shift
+UPDATE=0
+HOSTS=0
+for a in "$@"; do
+	case $a in
+	--update) UPDATE=1 ;;
+	--hosts) HOSTS=1 ;;
+	*) echo "perf-record.sh: unknown argument $a" >&2; exit 2 ;;
+	esac
+done
+case $kind in
+sizes) ;;
+web | jfb | desktop | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK_BENCHMARKS.md 10, BM2 to BM5)" >&2; exit 2 ;;
+*) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+
+cap() { systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TMO" "$@"; }
+
+# key  opt  source  (all release flavor; roc-build-app.sh makes a template app release-ops)
+APPS="web/size/counter.wasm size examples/counter.roc
+web/size/jsbench.wasm size examples/jsbench.roc
+web/size/todomvc.wasm size examples/todomvc/app.roc
+web/size/stress.wasm size examples/stress.roc
+web/size/shared.wasm size examples/shared/app.roc
+web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
+web/size/widgets.wasm size examples/widgets/app.roc
+web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
+web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
+web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc"
+
+t0=$(date +%s)
+rm -rf "$WORK"
+mkdir -p "$WORK/wasm"
+MEASURED=$WORK/measured.tsv # key bytes
+: > "$MEASURED"
+fails=0
+
+echo "[perf] zig build host boink"
+if ! cap "$ZIG" build -Droc="$ROC" host boink > "$WORK/zig-build.log" 2>&1; then
+	tail -n 20 "$WORK/zig-build.log" >&2
+	echo "[perf] FAIL zig build host boink (log .tmp/perf/zig-build.log)" >&2
+	exit 1
+fi
+export BOINK=$ROOT/zig-out/bin/boink
+
+while read -r key opt src; do
+	out=$WORK/wasm/$(echo "$key" | tr / _)
+	s=$(date +%s)
+	if cap scripts/roc-build-app.sh "$ROC" "$opt" "$src" "$out" release > "$WORK/build.log" 2>&1 && [ -f "$out" ]; then
+		bytes=$(stat -c %s "$out")
+		printf '%s\t%s\n' "$key" "$bytes" >> "$MEASURED"
+		echo "[perf] $key $bytes B ($(($(date +%s) - s)) s)"
+	else
+		tail -n 20 "$WORK/build.log" >&2
+		echo "[perf] FAIL $key: the build of $src failed (exit or cap; MemoryMax=$MEM, timeout ${TMO}s)" >&2
+		fails=$((fails + 1))
+	fi
+done <<< "$APPS"
+
+rt=platforms/web/www/runtime.js
+printf '%s\t%s\n' web/runtime.js.raw "$(stat -c %s "$rt")" >> "$MEASURED"
+br=$(node -e 'const z=require("zlib"),fs=require("fs");const b=fs.readFileSync(process.argv[1]);process.stdout.write(String(z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}).length))' "$rt")
+printf '%s\t%s\n' web/runtime.js.br "$br" >> "$MEASURED"
+echo "[perf] runtime.js $(stat -c %s "$rt") B raw, $br B Brotli 11"
+
+# Host bytes (recorded only).
+HOSTS_LINE=""
+if [ $HOSTS -eq 1 ]; then
+	if cap "$ZIG" build -Droc="$ROC" dvui-release > "$WORK/dvui-release.log" 2>&1; then
+		printf '%s\t%s\n' dvui/headless/libhost.a "$(stat -c %s zig-out/dvui-release/headless/libhost.a)" >> "$MEASURED"
+	else
+		echo "[perf] note: zig build dvui-release failed (log .tmp/perf/dvui-release.log); DVUI host not measured" >&2
+	fi
+	if cap scripts/package-desktop.sh sizes > "$WORK/desktop-sizes.log" 2>&1; then
+		sed -n 's/^libhost.a (\([a-z]*\), debug info stripped): \([0-9]*\) bytes$/desktop\/libhost-\1.a\t\2/p' "$WORK/desktop-sizes.log" >> "$MEASURED"
+	fi
+	grep -q '^desktop/' "$MEASURED" || echo "[perf] note: no desktop libhost.a (build it first: scripts/package-desktop.sh sdk or scripts/desktop.sh); not measured" >&2
+	HOSTS_LINE="# hosts: measured with --hosts at the commit above; desktop from the last cargo build in .tmp/desktop/target (stripped of debug info), DVUI by zig build dvui-release"
+fi
+
+# ---------------------------------------------------------------- check against the record
+recorded() { [ -f "$RECORD" ] && awk -F'\t' -v k="$1" '!/^#/ && $1 == k { print $2 "\t" $3; exit }' "$RECORD"; }
+stale=0
+over=0
+if [ ! -f "$RECORD" ]; then
+	echo "[perf] no perf/sizes.tsv yet"
+	[ $UPDATE -eq 1 ] || fails=$((fails + 1))
+fi
+while IFS=$'\t' read -r key bytes; do
+	line=$(recorded "$key")
+	if [ -z "$line" ]; then
+		if [ $UPDATE -eq 1 ]; then
+			echo "[perf] $key: a new line ($bytes B)"
+		else
+			[ -f "$RECORD" ] && echo "[perf] FAIL $key: no line in perf/sizes.tsv"
+			fails=$((fails + 1))
+		fi
+		continue
+	fi
+	rec=${line%%$'\t'*}
+	bud=${line#*$'\t'}
+	if [ "$bud" != - ] && [ "$bytes" -gt "$bud" ]; then
+		echo "[perf] FAIL $key: $bytes B is over its budget $bud B (recorded $rec B, $((bytes - rec)) B more). Make it smaller, or raise the budget by hand in a commit that says why"
+		over=$((over + 1))
+	elif [ "$bytes" != "$rec" ]; then
+		echo "[perf] $key: $bytes B, recorded $rec B ($((bytes - rec)) B), budget $bud B"
+		stale=$((stale + 1))
+	fi
+done < "$MEASURED"
+# A line with no key: a key that the script no longer measures (host lines only with --hosts).
+if [ -f "$RECORD" ]; then
+	while IFS=$'\t' read -r key _; do
+		case $key in desktop/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; esac
+		if ! awk -F'\t' -v k="$key" '$1 == k { f = 1 } END { exit !f }' "$MEASURED"; then
+			if [ $UPDATE -eq 1 ]; then
+				echo "[perf] $key: no longer measured; its line goes"
+			else
+				echo "[perf] FAIL $key: a line in perf/sizes.tsv, but no such key is measured (or its build failed)"
+				fails=$((fails + 1))
+			fi
+		fi
+	done < <(grep -v '^#' "$RECORD")
+fi
+fails=$((fails + over))
+
+# ---------------------------------------------------------------- update
+if [ $UPDATE -eq 1 ]; then
+	if [ $over -ne 0 ] || [ $fails -ne 0 ]; then
+		echo "[perf] --update refused: $over size(s) over budget, $((fails - over)) other failure(s); perf/sizes.tsv not changed"
+		exit 1
+	fi
+	commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+	[ -n "$(git status --porcelain 2>/dev/null)" ] && commit="$commit dirty"
+	cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1)
+	ram=$(awk '/^MemTotal/ { printf "%.0f GiB", $2 / 1048576 }' /proc/meminfo)
+	gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo unknown)
+	load=$(cut -d' ' -f1-3 /proc/loadavg)
+	new=$WORK/sizes.tsv
+	{
+		echo "# perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why"
+		echo "# columns: key, bytes, budget (\"-\": recorded, not gated)"
+		echo "# commit: $commit"
+		echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+		echo "# machine: $cpu, $(nproc) threads, $ram, kernel $(uname -r), governor $gov, load $load"
+		echo "# browser: - (no browser: sizes only)"
+		echo "# driver: -"
+		echo "# flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib"
+		echo "# tools: roc $(tr -d '\n' < .roc-version), zig $("$ZIG" version), node $(node --version), boink $(sed -n 's/^pub const version = "\(.*\)";/\1/p' zig/boink/src/gen.zig)"
+		if [ -n "$HOSTS_LINE" ]; then echo "$HOSTS_LINE"; elif [ -f "$RECORD" ]; then grep '^# hosts:' "$RECORD"; fi
+		while IFS=$'\t' read -r key bytes; do
+			line=$(recorded "$key")
+			case $key in
+			desktop/* | dvui/*) bud=- ;;
+			*)
+				if [ -n "$line" ]; then
+					bud=${line#*$'\t'}
+				else
+					bud=$(((bytes * 101 + 99) / 100))
+					bud=$(((bud + 63) / 64 * 64))
+				fi
+				;;
+			esac
+			printf '%s\t%s\t%s\n' "$key" "$bytes" "$bud"
+		done < "$MEASURED"
+		# Host lines not measured this time are kept.
+		[ $HOSTS -eq 1 ] || { [ -f "$RECORD" ] && grep -E '^(desktop|dvui)/' "$RECORD"; }
+	} > "$new"
+	mkdir -p "$(dirname "$RECORD")"
+	mv "$new" "$RECORD"
+	echo "[perf] perf/sizes.tsv written ($(grep -vc '^#' "$RECORD") lines, $(($(date +%s) - t0)) s)"
+	exit 0
+fi
+
+echo "[perf] $(wc -l < "$MEASURED") sizes in $(($(date +%s) - t0)) s"
+if [ $fails -ne 0 ]; then
+	echo "[perf] FAIL: $over over budget, $((fails - over)) other failure(s)"
+	exit 1
+fi
+if [ $stale -ne 0 ]; then
+	echo "[perf] pass: no size over its budget. $stale size(s) differ from the record: update it with scripts/perf-record.sh sizes --update and say why in the commit"
+else
+	echo "[perf] pass: every size equals the record"
+fi
+exit 0

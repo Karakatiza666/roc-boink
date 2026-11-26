@@ -30,6 +30,10 @@
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
 #   release            zig build release        (dist/<version>/, gitignored)
+#   sizes              scripts/perf-record.sh sizes: the release wasm sizes and runtime.js
+#                      against perf/sizes.tsv (docs/BOINK_BENCHMARKS.md 3); fails only when a
+#                      size is over its budget; a size that differs from the record passes and
+#                      prints the line that asks for `scripts/perf-record.sh sizes --update`
 #   dvui-check         zig build dvui-check  (roc check/test/build of the DVUI Roc side)
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
@@ -132,7 +136,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -265,6 +269,23 @@ else
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release
+# Not in one capped scope: perf-record.sh runs each build as its own capped job (600 s at
+# most), and the whole run is longer than one job may be.
+if wanted sizes; then
+	t0=$(date +%s)
+	echo "[ci] sizes: scripts/perf-record.sh sizes" > "$OUT/sizes.log"
+	env ROC="$ROC" PERF_MEM="$MEM" scripts/perf-record.sh sizes >> "$OUT/sizes.log" 2>&1
+	code=$?
+	secs=$(($(date +%s) - t0))
+	if [ $code -eq 0 ]; then
+		record sizes pass "$secs" "$(tail -n 1 "$OUT/sizes.log" | sed 's/^\[perf\] //')"
+		# Sizes that differ from the record (under budget): show them.
+		grep -hE ', recorded [0-9]+ B \(' "$OUT/sizes.log" | sed 's/^/[ci]   /'
+	else
+		record sizes fail "$secs" "exit $code; log .tmp/ci/sizes.log"
+		grep -h 'FAIL' "$OUT/sizes.log" | sed 's/^/[ci]   /'
+	fi
+fi
 capped dvui-check "${Z[@]}" dvui-check
 capped dvui-smoke "${Z[@]}" dvui-smoke
 capped dvui-test-fiber "${Z[@]}" dvui-test-fiber
