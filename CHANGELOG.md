@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Animation engines E4, web half: no per-kind code in the web host (docs/ANIMATION_ENGINES.md 17)
+
+- `platforms/web/www/runtime.js` knows no kind name. A spec with a `frames=` value (`keyframes`, `custom`) plays its frames; a spec with no `frames=` (`css`) has the Headless UI phases. `KINDS`, `SLIDE`, `fields`, `flipSpec` and the slide branch of `motion()` are removed. `html.Anim` sends only `keyframes`, `custom` and `css` since E6.
+- FLIP: `data-boink-animate` plays the frames of its spec with `--boink-dx`, `--boink-dy`, `--boink-sx`, `--boink-sy` bound, when the element moved or changed its size. A `data-boink-animate` spec with no frames does not move (before, any kind played as the old `flip` translate).
+- No behaviour change for apps on `html.Anim`: the parity scripts (56 on the web, with the new `flip_size`), `e2e-web-1`, `e2e-web-2`, `e2e-templates`, dev-web and `boink-test` pass with their old expected values. A mutant that ignores `frames=` fails 120 parity checks.
+- Sizes (`scripts/perf-record.sh sizes`, record updated): `web/runtime.js.raw` 84,098 to 82,122 B (-1,976 B), `web/runtime.js.br` 23,399 to 22,847 B (-552 B); the release wasm sizes do not change.
+
 ### Web FLIP: a test for the size-only rule (docs/ANIMATION_ENGINES.md 3.1, step E1)
 
 - New web parity script `tests/parity/flip/flip_size.txt`. It tests a FLIP where an item keeps its place but changes its size (`dx = dy = 0`, `sx` is not 1). The `keyframes` FLIP of html.Anim's `flip` plays a scale (`sx` 2, then 0.5). Before, no test covered this rule.

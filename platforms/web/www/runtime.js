@@ -86,25 +86,24 @@
 // `boink_left`, its marks go (a node stays inert while another leave marks it),
 // and its leaving elements go to the enter phase (no `data-leave data-closed`,
 // `data-enter`), so their transitions reverse from the current value.
-// Built-in kinds (A7, 8.5: `fade`, `fly`, `slide`, `scale`, `blur`): no phase attributes; the
-// element plays a web animation from the spec's closed state (`fill: both`): an intro from it,
-// an outro to it. A spec is parsed once (`specs`, at its TEMPLATE op). An element whose motion
-// of the other side runs (a REVIVE, a LEAVE during an intro) starts the new one at the current
-// progress. Under reduced motion a built-in does not play unless its spec says `always`. A
-// kind the runtime does not know plays as `css`. Each value of a spec is percent-encoded (8.5.7);
-// `custom` carries its keyframes as one `frames=` value (a `@keyframes` body). The generic
-// `keyframes` kind (docs/ANIMATION_ENGINES.md 3.1) plays its `frames=` the same way; the host
-// binds `var(--boink-m-PROP)` to the element's computed PROP before the play, and on
-// `data-boink-animate` `var(--boink-dx|dy)` (px) and `var(--boink-sx|sy)` (old size / new size).
+// Frames (docs/ANIMATION_ENGINES.md 3.1; `html.Anim` built-ins and user specs): a spec with a
+// `frames=` value (a `@keyframes` body, percent-encoded as each value, 8.5.7) has no phase
+// attributes; the element plays the frames as a web animation (`fill: both`): an intro in order,
+// an outro mirrored. The host knows no kind name: a spec with no `frames=` plays as `css`. A spec
+// is parsed once (`specs`, at its TEMPLATE op). An element whose motion of the other side runs
+// (a REVIVE, a LEAVE during an intro) starts the new one at the current progress. Under reduced
+// motion frames do not play unless the spec says `always`. The host binds `var(--boink-m-PROP)`
+// to the element's computed PROP before the play, and on `data-boink-animate`
+// `var(--boink-dx|dy)` (px) and `var(--boink-sx|sy)` (old size / new size).
 // FLIP (A8, 4.5, 8.6): before an each with `animate` inserts, removes or moves items, the engine
 // sends FLIP with the each's anchor. Before the first op of the batch, a pre-pass finds the
 // FLIP ops and keeps the rects of the marked elements (`data-boink-animate`) before each
 // anchor (one per element), so an op earlier in the batch (an item of another list that
 // goes above) does not change them. After the ops, a leaving
 // one leaves the flow at its place (`position: absolute`, Svelte's `fix_position`; a REVIVE
-// puts it back), then each other one that moved plays a translate from its old place to zero
-// (`composite: add`, so it adds to the element's own transform and motions). Under reduced
-// motion there is no move unless the spec says `always`.
+// puts it back), then each other one that moved or changed its size plays its spec's frames with
+// the delta bound (`composite: add`, so it adds to the element's own transform and motions). Under
+// reduced motion there is no move unless the spec says `always`.
 //
 // Subscriptions (SUB, UNSUB) start and stop with their block. A source fires
 // with `fire(block, index, data)`. Effects come from the host's effect queue
@@ -378,31 +377,21 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Elements of this update's INTRO and LEAVE ops; `phases` starts them after the ops.
   const entering = [];
   const leaving = [];
-  // [element, spec, side] of the built-in kinds.
+  // [element, spec, side] of the frames specs.
   const motions = [];
   let clones = 0;
 
-  // Built-in kinds (8.5): the closed state of each, from the spec's fields `f`.
-  const KINDS = {
-    fade: () => ({ opacity: 0 }),
-    fly: (f) => ({ transform: `translate(${f.x}px, ${f.y}px)`, opacity: f.opacity }),
-    scale: (f) => ({ transform: `scale(${f.start})`, opacity: f.opacity }),
-    blur: (f) => ({ filter: `blur(${f.amount}px)`, opacity: f.opacity }),
-    slide: () => null,
-    // `0%{opacity: 0}50%{...}`: WAAPI keyframes (the intro's order; the outro plays them back).
-    custom: (f) =>
-      [...f.frames.matchAll(/([\d.]+)%\{([^}]*)\}/g)].map(([, at, body]) => {
-        const k = { offset: at / 100 };
-        for (const d of body.split(';')) {
-          const c = d.indexOf(':');
-          const n = d.slice(0, c).trim();
-          if (c > 0) k[n.startsWith('--') ? n : n.replace(/-([a-z])/g, (_, x) => x.toUpperCase())] = d.slice(c + 1).trim();
-        }
-        return k;
-      }),
-  };
-  // The generic kind (docs/ANIMATION_ENGINES.md 3.1): the same frames as `custom`; `var(--boink-*)` is bound at play time.
-  KINDS.keyframes = KINDS.custom;
+  // A `@keyframes` body (`0%{opacity:0}60%{...}`) as WAAPI keyframes, in the intro's order.
+  const keyframes = (body) =>
+    [...body.matchAll(/([\d.]+)%\{([^}]*)\}/g)].map(([, at, decls]) => {
+      const k = { offset: at / 100 };
+      for (const d of decls.split(';')) {
+        const c = d.indexOf(':');
+        const n = d.slice(0, c).trim();
+        if (c > 0) k[n.startsWith('--') ? n : n.replace(/-([a-z])/g, (_, x) => x.toUpperCase())] = d.slice(c + 1).trim();
+      }
+      return k;
+    });
   // A value of a spec, percent-encoded (8.5.7: a space is %20, a % is %25).
   const decode = (v) => {
     try {
@@ -411,29 +400,24 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       return v;
     }
   };
-  const SLIDE = { y: ['height', 'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'borderTopWidth', 'borderBottomWidth'], x: ['width', 'paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'borderLeftWidth', 'borderRightWidth'] };
   // Spec text -> parsed spec; `registered` counts the parses (one per spec, `app.keyframes()`).
   const specs = new Map();
   let registered = 0;
-  // The kind and the fields of a spec text (`kind name=value ... [always] [global]`).
-  function fields(text) {
-    const [kind, ...toks] = text.split(' ');
+  // A spec text is `kind name=value ... [always] [global]`. The host reads no kind name: a spec
+  // with `frames=` (`keyframes`, `custom`) plays its frames, any other (`css`) has phases.
+  function spec(text) {
+    let k = specs.get(text);
+    if (k) return k;
     const f = {};
-    for (const t of toks) {
+    for (const t of text.split(' ').slice(1)) {
       const e = t.indexOf('=');
       if (e > 0) f[t.slice(0, e)] = decode(t.slice(e + 1));
       else f[t] = true;
     }
-    return [kind, f];
-  }
-  function spec(text) {
-    let k = specs.get(text);
-    if (k) return k;
-    const [kind, f] = fields(text);
-    if (!KINDS[kind]) k = { css: true };
+    if (f.frames === undefined) k = { css: true };
     else {
       registered++;
-      k = { kind, closed: KINDS[kind](f), axis: f.axis, always: !!f.always, duration: +f.duration, delay: +f.delay, easing: f.easing, vars: /var\(--boink-/.test(f.frames) };
+      k = { frames: keyframes(f.frames), always: !!f.always, duration: +f.duration, delay: +f.delay, easing: f.easing, vars: /var\(--boink-/.test(f.frames) };
     }
     specs.set(text, k);
     return k;
@@ -447,7 +431,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return spec(el.getAttribute(`data-boink-${side}`) ?? el.getAttribute('data-boink-t') ?? el.getAttribute('data-boink-out') ?? 'css');
   }
 
-  // A `css` phase takes over from a built-in motion.
+  // A `css` phase takes over from a frames motion.
   function stop(el) {
     el.__boinkMotion?.a.cancel();
     el.__boinkMotion = null;
@@ -461,8 +445,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     return Math.min(1, Math.max(0, (t.localTime - t.delay) / t.duration));
   }
 
-  // Play built-in `k` on `el`: an intro from the closed state, an outro to it. A motion of the
-  // other side stops; the new one starts at the progress it had reached.
+  // Play the frames of `k` on `el`: an intro in order, an outro mirrored (`P%` at `100-P%`). A
+  // motion of the other side stops; the new one starts at the progress it had reached.
   function motion(el, k, side) {
     el.__boinkPhase = null;
     for (const p of ['data-closed', 'data-enter', 'data-leave', 'data-transition']) el.removeAttribute(p);
@@ -476,25 +460,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (!k.always && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // `--boink-m-PROP`: the computed PROP of the element before the play.
     const cs = k.vars && getComputedStyle(el);
-    let closed = k.vars ? bind(k.closed, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.closed;
-    let open = {};
-    if (!closed) {
-      const cs = getComputedStyle(el);
-      closed = { overflow: 'hidden' };
-      open = { overflow: 'hidden' };
-      for (const p of SLIDE[k.axis === 'x' ? 'x' : 'y']) {
-        closed[p] = '0px';
-        open[p] = cs[p];
-      }
-    }
-    const frames = Array.isArray(closed)
-      ? side === 'in'
-        ? closed
-        : closed.map((f) => ({ ...f, offset: 1 - f.offset })).reverse()
-      : side === 'in'
-        ? [{ ...closed, offset: 0 }, { ...open, offset: 1 }]
-        : [{ ...open, offset: 0 }, { ...closed, offset: 1 }];
-    const a = el.animate(frames.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
+    const frames = k.vars ? bind(k.frames, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.frames;
+    const play = side === 'in' ? frames : frames.map((f) => ({ ...f, offset: 1 - f.offset })).reverse();
+    const a = el.animate(play.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
     const m = (el.__boinkMotion = { a, side });
     // An intro that ended leaves no fill behind.
     if (side === 'in')
@@ -528,18 +496,6 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       i = skipOp(w, i, op);
     }
   }
-  // `data-boink-animate` spec text -> { duration, delay, easing, always }. Any kind plays as `flip`.
-  const flipSpecs = new Map();
-  function flipSpec(text) {
-    let k = flipSpecs.get(text);
-    if (!k) {
-      const [, f] = fields(text);
-      k = { duration: f.duration === undefined ? 400 : +f.duration, delay: +(f.delay ?? 0), easing: f.easing ?? 'cubic-bezier(0.33,1,0.68,1)', always: !!f.always };
-      flipSpecs.set(text, k);
-    }
-    return k;
-  }
-
   // A leaving element leaves the flow where it is (rect `a`), so its siblings move at once. Its
   // style attribute before is kept for `unfix`.
   function fix(el, a) {
@@ -585,19 +541,16 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (const m of moving) m.push(m[0].getBoundingClientRect());
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (const [el, first, last] of moving) {
+      const k = spec(el.getAttribute('data-boink-animate') ?? '');
       const dx = first.left - last.left;
       const dy = first.top - last.top;
-      const text = el.getAttribute('data-boink-animate') ?? '';
-      const g = spec(text);
-      // `keyframes` (docs/ANIMATION_ENGINES.md 3.1): its frames with the delta bound; any other kind plays as `flip`.
-      const kf = g.kind === 'keyframes';
-      const k = kf ? g : flipSpec(text);
       const sx = last.width ? first.width / last.width : 1;
       const sy = last.height ? first.height / last.height : 1;
-      if ((dx === 0 && dy === 0 && (!kf || (sx === 1 && sy === 1))) || (reduce && !k.always)) continue;
+      // A spec with no frames (`css`) does not move; no move or size change, or reduced motion without `always`, neither.
+      if (k.css || (dx === 0 && dy === 0 && sx === 1 && sy === 1) || (reduce && !k.always)) continue;
+      // The frames with the delta bound: `dx`, `dy` in px, `sx`, `sy` the old size over the new.
       const d = { dx: `${dx}px`, dy: `${dy}px`, sx: `${sx}`, sy: `${sy}` };
-      const frames = kf ? bind(k.closed, (n) => d[n]).filter((f) => Object.keys(f).length > 1) : [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }];
-      const a = el.animate(frames, { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
+      const a = el.animate(bind(k.frames, (n) => d[n]).filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
       el.__boinkFlip = a;
     }
   }

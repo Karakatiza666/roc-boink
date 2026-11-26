@@ -274,7 +274,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E1 | Done 2026-11-26 (web, section 12). Hosts accept the generic kind, old kinds stay. Web: `keyframes` on t/in/out and animate, `--boink-m-*` measure, `--boink-dx/dy/sx/sy` binding | S | - | new parity part `tests/parity/builtin/` `#gen` (a `keyframes` fade, a `measured` slide, a `keyframes` flip) gives the same values as the old kinds at fixed times on the web; each new rule fails with it reverted |
 | E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
 | E3 | Done 2026-11-26 on the web (section 13): `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `move_between`, `measured`; the built-ins on them; `custom` kept. No app switched (E6) | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; new parity dir `tests/parity/engines/` on the web with the expected values of `builtin` and `flip`; `roc check` type probe; the desktop half waits for E2 (`engines_desktop.roc` draft) |
-| E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
+| E4 | Web half done 2026-11-26 (section 17). Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
 | E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Done 2026-11-26 (sections 15, 16). Migration of 7 and deletion of `core/Anim.roc` and the core entries. S part (15): `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; examples, tests/boink, `todos_flip.txt`. D part (16): `packages/ui`, the parity and desktop apps, the type probe on a second engine, the deletion | D (its files), S (html, examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
 | E7 | Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
@@ -727,3 +727,56 @@ Worktree at `6a6e678` with the S part (`boink.patch`) and the D part; each job o
 | `e2e-web-1`, `e2e-web-2` (with `examples/widgets` on `packages/ui`) | pass |
 | `parity-web` (all scripts, both TodoMVC apps with the exact `flip` text), `l3-sets` | pass |
 | `scripts/perf-record.sh sizes` | pass. Against the base `6a6e678` measured the same way: `web/size/todomvc.wasm` 113,973 to 114,086 B (+113 B, the `html.Anim` flip text, 15.5); `widgets.wasm` 323,909 B and the other 10 do not change. The record was older than the base (115,100 and 327,289 B: EW1 and the commits before it made both smaller without `--update`); `--update` writes the measured values |
+
+## 17. E4 result, web half (2026-11-26)
+
+Since E6 every app uses `html.Anim`. Its specs have the kinds `keyframes`, `custom` and `css` only. The web host had code for kinds that no app sends. E4 removes it from `platforms/web/www/runtime.js`. The desktop half (`motion.rs`) is the D session's work.
+
+### 17.1 Kinds that an app or a test can send
+
+| Source | Kinds |
+|---|---|
+| `packages/html/Anim.roc` | `css` (`Anim.css`), `custom` (`Anim.custom`, 26 samples), `keyframes` (all other constructors and built-ins, also `move` and `move_between`) |
+| `packages/html/boink.zon` fold templates | `keyframes` (`fade`, `fly`, `slide`, `scale`, `blur`, `flip`); `custom` has no template |
+| `tests/parity/**` literal texts | `keyframes` (`builtin_*.roc` `gen_fade`, `gen_slide`, `gen_flip`), `css global` (`nest_*.roc`) |
+| `packages/core/AnimSpec.roc` | none: the `"fade"` texts of its expects are test strings of `always` and `global` |
+| `hostlib/engine` tests, `platforms/desktop/**` tests | old texts (`fade duration=...`, `flip ...`), but no web host reads them: `animBits` reads only the attribute name and a last `global`; the desktop texts are the D session's |
+
+### 17.2 What changed in `runtime.js`
+
+| Before | After |
+|---|---|
+| `KINDS`: closed states of `fade`, `fly`, `scale`, `blur`, `slide`, the `custom` parser, `KINDS.keyframes = KINDS.custom` | `keyframes(body)`: the one parser of a `frames=` body to WAAPI keyframes |
+| `spec()`: a kind in `KINDS` plays, any other kind is `css` | `spec()` reads no kind name: a spec with `frames=` plays its frames, a spec with no `frames=` is `css` |
+| `SLIDE` and the slide branch of `motion()` (7 longhands, measure of the open state) | removed: `slide` is `keyframes` with `var(--boink-m-*)` |
+| `motion()`: an object closed state (2 frames) or a frames list | a frames list only: the intro in order, the outro mirrored |
+| `fields()`, `flipSpec()`, `flipSpecs`: `data-boink-animate` of any kind plays as `flip` (a translate) | removed. `flipPlay()` plays the frames of the spec with `dx`, `dy`, `sx`, `sy` bound. A spec with no frames (`css`) does not move |
+| FLIP skip: the old kinds on a move only, `keyframes` on a move or a size change | one rule: a move or a size change |
+
+Unchanged: `bind` (`var(--boink-*)`), the `--boink-m-PROP` measure, reduced motion and `always`, revival at the current progress, `fill: both` (t, in, out), `fill: backwards` with `composite: add` (FLIP), the counter (one per distinct frames spec), `css` phases, leaving blocks (`fix`, `unfix`, `settle`, `boink_left`).
+
+Acceptance: `grep -n 'fade\|slide\|flip' platforms/web/www/runtime.js` finds only the FLIP op machinery (`flips`, `flipping`, `flipFirst`, `flipPlay`) and no kind name.
+
+### 17.3 Gates (worktree at `77e6014` with the change, parity again at `9643601`; each job in a 16 GB, 600 s scope)
+
+| Gate | Result |
+|---|---|
+| `zig build e2e-web-1`, `e2e-web-2` | pass |
+| `scripts/parity-web.sh` (all parts) | pass, 55 scripts at `77e6014`; 56 at `9643601` (with the new `flip_size`, the size-only FLIP rule) |
+| `zig build e2e-templates` | pass, 19 |
+| dev-web (`zig build host boink`, then `scripts/dev-web.sh`) | pass |
+| `zig build boink-test` | pass |
+
+### 17.4 Mutant
+
+| Mutant | Change | Result (`scripts/parity-web.sh`, 16 GB, 600 s; `.tmp/e4/mutant.sh`, the file is put back on exit) |
+|---|---|---|
+| frames ignored | `spec()`: `frames: keyframes("")` for `frames: keyframes(f.frames)` | fail: 120 checks in the builtin part (`builtin_motion` 23, `builtin_custom` 20, `builtin_revive` 15, `builtin_gen_flip` 12, `builtin_gen` 11 and others) |
+
+### 17.5 Sizes (`scripts/perf-record.sh sizes`, on `b63d331` with the change; record updated)
+
+| Key | Before (B) | After (B) | Change |
+|---|---|---|---|
+| `web/runtime.js.raw` | 84,098 | 82,122 | -1,976 |
+| `web/runtime.js.br` | 23,399 | 22,847 | -552 |
+| the 10 release wasm apps | - | - | no change (the host code is JavaScript) |
