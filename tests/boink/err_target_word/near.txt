@@ -1,0 +1,7 @@
+── ● UNKNOWN VALUE ── Near.boink:7:19
+
+7 | 	<column justify="evently">
+    	                 ^
+
+`justify="evently"`: the dvui target has no `justify` value `evently`. Did you mean `evenly`? Or a typed value in braces: `justify={...}` (Style.Justify: Start, Center, End, Between, Evenly).
+

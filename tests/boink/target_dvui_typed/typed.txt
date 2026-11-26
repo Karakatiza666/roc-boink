@@ -1,0 +1,14 @@
+# T7 scripted run (zig build dvui-test -Dapp=tests/boink/target_dvui_typed/app.roc -Dscript=tests/boink/target_dvui_typed/typed.txt): the host parses each encoder's value (a value it cannot parse is a check line).
+expect attr column width "320"
+expect attr column height "fit"
+expect attr column pad "8 4 8 4"
+expect attr column align "center"
+expect attr column justify "between"
+expect attr label weight "700"
+expect attr label fg "@text_muted"
+expect attr row bg "#2864dcff"
+expect attr row width "fill"
+expect attr button hover:bg "@primary_hover"
+expect attr expander open "true"
+expect attr tree_row branch "false"
+expect law

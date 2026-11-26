@@ -119,6 +119,43 @@
         .{ .prefix = "bind", .form = .bind },
         .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
     },
+    // Typed attributes (A+, T7; docs/BOINK_SCHEMA.md 18). `value`: the hole of `name={e}`,
+    // an encoder of packages/dvui (`Style.*_wire`, `Color.to_wire`) or a number type of
+    // Prop.roc, so `roc check` types `e` at its `.boink` line. `words`: the static values that
+    // the host parses (platforms/dvui/host/props.zig `apply`); another word is a boink error.
+    // A pass prefix takes its arg's entry (`hover:bg={c}` is a Color).
+    .typed = .{
+        .{ .name = "width", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
+        .{ .name = "height", .value = "Style.size_wire({value})", .module = "dvui.Style", .doc = "Style.Size: Px(n), Fill, Fit, Pct(n)" },
+        .{ .name = "pad", .value = "Style.edges_wire({value})", .module = "dvui.Style", .doc = "Style.Edges: Same(n), Xy(x, y), Each(l, t, r, b)" },
+        .{ .name = "align", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
+        .{ .name = "align_self", .value = "Style.align_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "stretch" }, .doc = "Style.Align: Start, Center, End, Stretch" },
+        .{ .name = "justify", .value = "Style.justify_wire({value})", .module = "dvui.Style", .words = .{ "start", "center", "end", "between", "evenly" }, .doc = "Style.Justify: Start, Center, End, Between, Evenly" },
+        .{ .name = "weight", .value = "Style.weight_wire({value})", .module = "dvui.Style", .words = .{ "400", "700" }, .doc = "Style.Weight: Regular (400), Bold (700)" },
+        .{ .name = "bg", .value = "Color.to_wire({value})", .module = "dvui.Color", .doc = "Color: 0xrrggbb, Token(role), Default" },
+        .{ .name = "fg", .value = "Color.to_wire({value})", .module = "dvui.Color", .doc = "Color: 0xrrggbb, Token(role), Default" },
+        .{ .name = "gap", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "radius", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "font_size", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "min_width", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "max_width", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "min_height", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "max_height", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "opacity", .value = "U8.to_str({value})", .doc = "U8, 0 to 100" },
+        .{ .name = "tab_index", .value = "U16.to_str({value})", .doc = "U16" },
+        .{ .name = "transition", .value = "U32.to_str({value})", .doc = "U32, milliseconds" },
+        .{ .name = "indent", .value = "U32.to_str({value})", .doc = "U32, pixels" },
+        .{ .name = "wrap", .words = .{ "clip", "ellipsis", "words" } },
+        .{ .name = "axis", .words = .{ "y", "x", "xy" } },
+        .{ .name = "text_align", .words = .{ "left", "center", "right" } },
+        .{ .name = "cursor", .words = .{ "default", "pointer", "text", "move", "not_allowed", "wait", "crosshair" } },
+        .{ .name = "fit", .words = .{ "contain", "cover", "fill", "none" } },
+        .{ .name = "motion", .words = .{ "fade", "vertical", "horizontal" } },
+        .{ .name = "placement", .words = .{ "below", "above", "start", "end" } },
+        .{ .name = "layout", .words = .{ "auto", "css", "dvui" } },
+        .{ .name = "branch", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        .{ .name = "open", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+    },
     // State props (`hover:bg="@accent"`): plain attributes of the host.
     .pass_prefixes = .{ "hover", "pressed", "focused", "disabled" },
     // `<boink:window event="..." on={...} />`: the window events of the host. port, every

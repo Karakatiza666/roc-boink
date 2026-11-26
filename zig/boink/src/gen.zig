@@ -64,6 +64,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
             try checkVocab(sc, a, src, &el, diag);
             for (el.attrs) |at| {
                 try checkMod(sc, a, src, at, diag);
+                try checkWord(sc, a, src, &el, at, diag);
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sc.directives) |d| try names.append(a, d.prefix);
@@ -116,6 +117,38 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
         try names.appendSlice(a, e.attrs);
         return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target.{s}", .{ at.name.text(src), tag, sc.name, try didYouMean(a, names.items, name, "", "") });
     }
+}
+
+/// The name of a plain attribute for its schema entries: the arg of a pass prefix (`bg` of
+/// `hover:bg`), else the name.
+pub fn plainName(sc: *const Schema, at: parse.Attr, src: []const u8) []const u8 {
+    return if (at.form == .directive and sc.isPass(at.prefix)) at.arg.text(src) else at.name.text(src);
+}
+
+/// A+ (T7): the static value of a typed attribute with `words` must be one of them
+/// (`weight="bold"` in DVUI is an error; `weight="700"` passes). Not on a component or a
+/// `<boink:*>` node, whose attributes are their own.
+fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, at: parse.Attr, diag: *Diag) E!void {
+    if (kindOf(sc, at) != .plain) return;
+    const tag = el.tag.text(src);
+    if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
+    const name = plainName(sc, at, src);
+    const t = sc.typedOf(name) orelse return;
+    if (t.words.len == 0) return;
+    var word: []const u8 = "";
+    var pos: u32 = at.name.start;
+    switch (at.value) {
+        .none => {},
+        .text => |x| {
+            word = try decode(a, x.text(src));
+            pos = x.start;
+        },
+        .expr, .mixed => return,
+    }
+    if (has(t.words, word)) return;
+    const hint = try didYouMean(a, t.words, word, "", "");
+    const tail = if (hint.len > 0) hint else try std.fmt.allocPrint(a, " The values are {s}.", .{try schemam.listText(a, t.words, "", "")});
+    return diag.report(pos, "UNKNOWN VALUE", "`{s}=\"{s}\"`: the {s} target has no `{s}` value `{s}`.{s}{s}", .{ at.name.text(src), word, sc.name, name, word, tail, if (std.mem.eql(u8, t.value, "boink_str({value})")) "" else try std.fmt.allocPrint(a, " Or a typed value in braces: `{s}={{...}}` ({s}).", .{ at.name.text(src), t.doc }) });
 }
 
 /// ` Did you mean `x`?`: the name of `names` nearest to `word` (at most 2 edits, and fewer
@@ -2493,6 +2526,13 @@ pub const Gen = struct {
                             } else if (sc.isFlag(name)) {
                                 kind = sc.holes.flag;
                                 w = "boink_flag";
+                            } else if (sc.typedOf(plainName(sc, at.*, g.src))) |t| {
+                                // A+ (T7): the entry's encoder, `Style.size_wire(e)`, with `e` mapped.
+                                if (t.module.len > 0) try g.addImport(try g.print("import {s}", .{t.module}));
+                                const c = g.exprCode(e);
+                                const h = try g.textHole(e.span.start, name, &.{c}, try g.pattern(t.value, "", c));
+                                try out.append(g.a, .{ .hole = .{ .kind = kind, .name = name, .idx = h } });
+                                continue;
                             }
                             const h = try g.simpleHole(e.span.start, name, w, e);
                             try out.append(g.a, .{ .hole = .{ .kind = kind, .name = name, .idx = h } });
@@ -4301,4 +4341,61 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
     try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
     try std.testing.expectEqualStrings("SUBSCRIPTION", d2.items.items[0].title);
+}
+
+test "typed attributes (T7): an encoder hole with its import and map entry; the words of a static value" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str }\n</script>\n";
+    const src = head ++ "<window><column width={Fill} gap={8} align=\"center\"><button hover:bg={Token(Primary)} weight=\"700\" open={n > 0}>x</button></column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    for ([_][]const u8{ "\nimport dvui.Style\n", "\nimport dvui.Color\n", "Style.size_wire(Fill)", "U32.to_str(8)", "Color.to_wire(Token(Primary))", "if (n > 0) \"true\" else \"false\"", "Hole(11, \"width\", boink_t(", "Hole(11, \"hover:bg\", boink_t(", "Static(\"align\", \"center\")" }) |w| {
+        if (std.mem.indexOf(u8, out.roc, w) == null) {
+            std.debug.print("missing: {s}\n", .{w});
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "boink_str") == null);
+    // The value is mapped: the map has an entry from `Fill` in the call to `Fill` in the source.
+    const gl = std.mem.count(u8, out.roc[0..std.mem.indexOf(u8, out.roc, "Style.size_wire(Fill)").?], "\n") + 1;
+    const line = out.roc[std.mem.lastIndexOfScalar(u8, out.roc[0..std.mem.indexOf(u8, out.roc, "Style.size_wire(Fill)").?], '\n').? + 1 ..];
+    const gc = std.mem.indexOf(u8, line, "Fill)").? + 1;
+    const sp = diagm.lineCol(src, @intCast(std.mem.indexOf(u8, src, "Fill}").?));
+    const entry = try std.fmt.allocPrint(a, "\n{d} {d} {d} {d} 4\n", .{ gl, gc, sp.line, sp.col });
+    if (std.mem.indexOf(u8, out.map, entry) == null) {
+        std.debug.print("no map entry {s} in:\n{s}\n", .{ entry, out.map });
+        return error.TestUnexpectedResult;
+    }
+    // HTML has no typed attributes: the same names are plain `boink_str` holes.
+    // (`hover:` is a DVUI pass prefix, not an HTML one.)
+    const hsrc = head ++ "<window><column width={Fill} gap={8} align=\"center\"><button weight=\"700\" open={n > 0}>x</button></column></window>";
+    var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hsrc };
+    const oh = try compile(a, hsrc, .{ .file = "M.boink", .module = "M" }, &dh);
+    try std.testing.expect(std.mem.indexOf(u8, oh.roc, "boink_str(Fill)") != null and std.mem.indexOf(u8, oh.roc, "import dvui") == null);
+    // A static value not in the words: an error at the value, with a hint or the list.
+    const cases = [_]struct { body: []const u8, text: []const u8, at: []const u8, html: bool = true }{
+        .{ .body = "<window><label weight=\"bold\">x</label></window>", .text = "`weight=\"bold\"`: the dvui target has no `weight` value `bold`. The values are `400` and `700`. Or a typed value in braces", .at = "bold" },
+        .{ .body = "<window><column align=\"centre\"></column></window>", .text = "`align=\"centre\"`: the dvui target has no `align` value `centre`. Did you mean `center`?", .at = "centre" },
+        .{ .body = "<window><label wrap>x</label></window>", .text = "`wrap=\"\"`: the dvui target has no `wrap` value ``. The values are `clip`, `ellipsis` and `words`.", .at = "wrap" },
+        .{ .body = "<window><button hover:cursor=\"hand\">x</button></window>", .text = "`hover:cursor=\"hand\"`: the dvui target has no `cursor` value `hand`.", .at = "hand", .html = false },
+    };
+    for (cases) |c| {
+        const s2 = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+        try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+        const m = d2.items.items[0];
+        try std.testing.expectEqualStrings("UNKNOWN VALUE", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, s2, c.at).?, m.pos);
+        // HTML: the same text passes.
+        if (c.html) {
+            var dh2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+            _ = try compile(a, s2, .{ .file = "M.boink", .module = "M" }, &dh2);
+        }
+    }
 }

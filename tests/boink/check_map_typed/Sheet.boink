@@ -1,0 +1,11 @@
+<script lang="roc">
+# T7 (docs/BOINK_SCHEMA.md 18): a typed DVUI attribute lowers to its encoder, so a value of
+# the wrong type is a roc check error at its .boink line.
+Model : { size : Str }
+</script>
+
+<window title="Sheet">
+	<column width={320} gap={8}>
+		<label font_size={size}>{size}</label>
+	</column>
+</window>

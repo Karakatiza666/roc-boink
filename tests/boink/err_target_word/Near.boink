@@ -1,0 +1,10 @@
+<script lang="roc">
+# T7: a near word gets a hint.
+Model : { count : I64 }
+</script>
+
+<window title="Near">
+	<column justify="evently">
+		<label>{count}</label>
+	</column>
+</window>

@@ -1,0 +1,7 @@
+── ● UNKNOWN VALUE ── Word.boink:9:33
+
+9 | 		<label font_size="24" weight="bold">{count}</label>
+    		                              ^
+
+`weight="bold"`: the dvui target has no `weight` value `bold`. The values are `400` and `700`. Or a typed value in braces: `weight={...}` (Style.Weight: Regular (400), Bold (700)).
+

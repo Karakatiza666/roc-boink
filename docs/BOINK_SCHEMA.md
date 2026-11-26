@@ -785,3 +785,101 @@ Each mutant ran the boink unit tests, the lsp unit tests and the two T6 cases, i
 | 3 | A bundle URL is named by its content hash (`scripts/release.sh`), so `releases` matches only a URL with the name in its path. DVUI has no release | a release of DVUI |
 | 4 | The language server uses the HTML schema; `schema.forFile` is ready for it | T9 |
 | 5 | The props of a closed schema are per element only for the live state (`value`, `selected`, `checked`); the other props are on every element, as in the host's prop table. `Dvui.roc` limits them per widget with capabilities | T7 if wanted |
+
+## 18. Encoders and words (T7, 2026-11-26)
+
+Step T7 of docs/TEMPLATE_TARGETS.md: A+ (a typed attribute names a Roc encoder) and the allowed words of a static value. Option A+ of TEMPLATE_TARGETS.md 2 and needs 4b and 4c of `experiments/boink-targets/dvui-counter/RESULTS.md` 4.
+
+### 18.1 The form
+
+An encoder is a hole pattern, as the `value` of a `hole` directive (16.3): a Roc expression with one `{value}`. So an encoder is schema data, and gen has no new form.
+
+| `.boink` (DVUI) | Hole code | Wrong value |
+|---|---|---|
+| `<column width={Fill}>` | `Style.size_wire(Fill)` | `width={320}`: `roc check`, type mismatch at the value's `.boink` line |
+| `<label font_size={size}>` | `U32.to_str(size)` | `size : Str`: the same |
+| `<button hover:bg={Token(PrimaryHover)}>` | `Color.to_wire(Token(PrimaryHover))` (a pass prefix takes its arg's entry) | - |
+| `<expander open={o}>` | `if (o) "true" else "false"` | `o : Str`: the same |
+| `<column align="center">` (static) | `Static("align", "center")`, checked against the words | `align="centre"`: boink, `UNKNOWN VALUE`, "Did you mean `center`?" |
+| `<label weight="bold">` (static) | - | boink, `UNKNOWN VALUE`: "The values are `400` and `700`. Or a typed value in braces: ..." |
+
+### 18.2 Schema field `typed`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | - | the attribute (the arg of a pass prefix: `bg` for `hover:bg`) |
+| `value` | `boink_str({value})` | the hole's Roc expression, one `{value}` (the attribute's expression, mapped to the `.boink` text) |
+| `module` | `""` | the module the generated code imports when `value` is used (`dvui.Style`), as `Directive.module` (12) |
+| `words` | empty (any text) | the allowed static values; `name` with no value is the word `""` |
+| `doc` | `""` | the value type, for the message and for completion |
+
+`include` merges `typed` (the included first). Compile errors (`resolve`): two entries with one name; `value` without one `{value}`; an entry for a flag or a live value (they have their own holes); in a closed schema, a name that is not in `attributes`.
+
+The lookup order of a plain attribute with an expression: a live value (kind 12), a flag (kind 13), a typed entry (kind 11 with its `value`), else `boink_str` (kind 11). A text with holes (`width="{w}px"`) is not typed (open point 18.7).
+
+### 18.3 The DVUI entries (`packages/dvui/boink.zon`)
+
+| Attributes | `value` | `words` (from `props.zig` `apply`) |
+|---|---|---|
+| `width`, `height` | `Style.size_wire({value})` | - (a number, `fill`, `fit`, `n%`) |
+| `pad` | `Style.edges_wire({value})` | - |
+| `align`, `align_self` | `Style.align_wire({value})` | `start center end stretch` |
+| `justify` | `Style.justify_wire({value})` | `start center end between evenly` |
+| `weight` | `Style.weight_wire({value})` | `400 700` |
+| `bg`, `fg` | `Color.to_wire({value})` | - |
+| `gap`, `radius`, `font_size`, `min_width`, `max_width`, `min_height`, `max_height`, `transition`, `indent` | `U32.to_str({value})` (the type of `Prop.roc` and `Dvui.roc`) | - |
+| `opacity` | `U8.to_str({value})` | - |
+| `tab_index` | `U16.to_str({value})` | - |
+| `open`, `branch` | `if ({value}) "true" else "false"` (as `Dvui.open_of`) | `true false` |
+| `wrap`, `axis`, `text_align`, `cursor`, `fit`, `motion`, `placement`, `layout` | `boink_str` (no encoder is exposed: the matches are inline in `Dvui.roc`) | the host's enum names |
+
+Not typed: `border` and `shadow` (their encoders take 2 and 4 arguments), `style` (the packed hole), the text props.
+
+Nothing new is exposed in `packages/dvui`: `Style` and `Color` are in the package's export list, and `size_wire`, `edges_wire`, `align_wire`, `justify_wire`, `weight_wire` and `to_wire` are methods of those nominal types, so `Style.size_wire(x)` works from an app module that imports `dvui.Style` [measured: `tests/boink/target_dvui_typed`, `roc check`]. The generated module imports `dvui.Style` and `dvui.Color`, so the app needs the package alias `dvui` (as the core directives need `core`).
+
+### 18.4 Code changes
+
+| File | Change |
+|---|---|
+| `zig/boink/src/schema.zig` | `Typed`, `Schema.typed`, `typedOf`; the `include` merge and the compile errors of 18.2 |
+| `zig/boink/src/gen.zig` | the plain hole: a typed entry gives `pattern(value)` and its import; `checkWord` in the pre-pass (`checkMods`): `UNKNOWN VALUE` at the value, with the hint of T6 (`didYouMean`) or the list; `plainName` (the arg of a pass prefix) |
+| `zig/boink/src/lsp_analyze.zig` | in a quoted value, the words of the attribute's typed entry (pass prefixes too); the detail is the entry's `doc` |
+| `packages/dvui/boink.zon` | the `typed` list of 18.3 |
+
+HTML has no `typed` entry: its output does not change.
+
+### 18.5 Gates
+
+| Gate | Result |
+|---|---|
+| `tests/boink/check_map_typed` (`report.txt`): `width={320}` and `font_size={size}` (`size : Str`) fail `roc check`, mapped to `Sheet.boink:8:17` and `Sheet.boink:9:21` | pass; with the boink of `72bd06c`, `boink check` gives 0 errors (2 warnings), so the case fails [measured] |
+| `tests/boink/err_target_word` (`run.sh`): `weight="bold"` (the list) and `justify="evently"` (the hint) are `UNKNOWN VALUE` at the value; with `--target=html` both compile | pass; with the boink of `72bd06c` both compile, so the case fails |
+| `tests/boink/target_dvui_typed` (`run.sh`): every encoder, `Typed.roc` and `Typed.roc.map`, explain, `roc check` | pass; with the boink of `72bd06c` it fails (the generated files have `boink_str` in place of the encoders) |
+| `zig build dvui-test -Dapp=tests/boink/target_dvui_typed/app.roc -Dscript=.../typed.txt` | `PASS`: the host parses each encoder's value (12 `expect attr`, law) |
+| `tests/boink/target_dvui` (golden and `form.txt` run) | pass, no golden change (`pad="16" gap="8"` are static values) |
+| DVUI counter probe: `boink gen`, `zig build dvui-test` with `counter.txt` | `PASS`, 7 events; `Counter.roc` does not change (static values only) |
+| HTML | no `typed` entry; no HTML golden changed; `tests/lsp/client.py` lists unchanged |
+| Suites (each in a 16 GB, 600 s scope, worktree at `72bd06c`) | `zig build boink-test`, `boink-lsp-test`, `test`, `e2e-templates` (19 passed), `e2e-web-1` (26 passed), `e2e-web-2` (26 passed), `dvui-check`, `dvui-test` (`examples/dvui/search.roc`): pass |
+
+### 18.6 Mutants
+
+Each mutant ran the boink unit tests, the lsp unit tests (that binary also runs the gen tests) and the three T7 cases, in a 16 GB scope with time limits (`.tmp/t7/mutant.sh`). A baseline run with a comment edit fails nothing.
+
+| Mutant | Killed by |
+|---|---|
+| dvui: `width` without its encoder | boink unit, lsp unit, `target_dvui_typed`, `check_map_typed` |
+| gen: the word check off (`checkWord` not called) | boink unit, lsp unit, `err_target_word` |
+| dvui: wrong word list (`weight`: `400`, `800`) | boink unit, lsp unit, `err_target_word`, `target_dvui_typed` |
+| gen: no map entry for the typed value (`mapped = false`) | boink unit, lsp unit, `target_dvui_typed` (the map), `check_map_typed` (the error is no longer at the `.boink` line) |
+| lsp: no word completion | lsp unit |
+| gen: a pass prefix does not take its arg's entry | boink unit, lsp unit, `target_dvui_typed` |
+| gen: the encoder's import not added | boink unit, lsp unit, `target_dvui_typed`, `check_map_typed` |
+
+### 18.7 Open points
+
+| # | Point | For |
+|---|---|---|
+| 1 | A text with holes in a typed attribute (`width="{w}px"`) is a `boink_str` hole with no type check. It could be an error ("use `width={Px(w)}`") | T8 if an example needs it |
+| 2 | `wrap`, `cursor`, `fit`, `text_align`, `placement`, `motion`, `axis`, `layout` have words but no encoder: their matches are inline in `Dvui.roc`, which K1 owns. An exposed `*_wire` for each gives them typed holes with one schema line each | after K1 |
+| 3 | The language server uses the HTML schema until T9; the word completion is in place for the DVUI schema (unit test) | T9 |
+| 4 | A static `width`, `pad` or number prop is not checked (no word list fits a number). A `check = .int`-like kind per entry could do it | if wanted |

@@ -130,6 +130,21 @@ pub const Element = struct {
     doc: []const u8 = "",
 };
 
+/// A typed attribute (A+, T7; docs/BOINK_SCHEMA.md 18): the hole and the static words of
+/// a plain attribute. `width={Fill}` lowers to `value` with `{value}` the expression (an
+/// encoder call, `Style.size_wire(Fill)`), so `roc check` types the value at its `.boink`
+/// line. A static `weight="bold"` must be one of `words` (empty: any text).
+pub const Typed = struct {
+    name: []const u8,
+    /// The hole's Roc expression, one `{value}`: `Style.size_wire({value})`.
+    value: []const u8 = "boink_str({value})",
+    /// The module the generated code imports for `value` (`dvui.Style`).
+    module: []const u8 = "",
+    /// The allowed static values; empty: any text.
+    words: []const []const u8 = &.{},
+    doc: []const u8 = "",
+};
+
 /// `row` children of a `parent` element go in a `group` element, as the builder does it
 /// (HTML: `View.el` puts the `tr` runs of a `table` in a `tbody`); the op spec does the same.
 pub const Rows = struct { parent: []const u8, row: []const u8, group: []const u8 };
@@ -174,6 +189,8 @@ pub const Schema = struct {
     subs: []const Sub = &.{},
     /// The known args of `static` directives, by set (`arg_set`).
     arg_sets: []const ArgSet = &.{},
+    /// Typed attributes (A+, T7): the encoder of a hole and the words of a static value.
+    typed: []const Typed = &.{},
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -220,6 +237,11 @@ pub const Schema = struct {
             if (b.tag.len == 0) any = b;
         };
         return any;
+    }
+    /// The typed entry of attribute `name` (the arg of a pass prefix: `bg` of `hover:bg`).
+    pub fn typedOf(s: *const Schema, name: []const u8) ?*const Typed {
+        for (s.typed) |*t| if (eql(t.name, name)) return t;
+        return null;
     }
     pub fn sub(s: *const Schema, kind: []const u8) ?*const Sub {
         for (s.subs) |*x| if (eql(x.kind, kind)) return x;
@@ -292,6 +314,7 @@ pub fn resolve(comptime s: Schema) Schema {
         r.arg_sets = f.arg_sets ++ r.arg_sets;
         r.pass_prefixes = f.pass_prefixes ++ r.pass_prefixes;
         r.subs = f.subs ++ r.subs;
+        r.typed = f.typed ++ r.typed;
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;
@@ -325,6 +348,13 @@ pub fn resolve(comptime s: Schema) Schema {
     for (r.bind, 0..) |b, i| {
         for (r.bind[0..i]) |c| if (eql(b.name, c.name) and eql(b.tag, c.tag)) @compileError("boink schema `" ++ s.name ++ "`: two `bind:" ++ b.name ++ "` for `" ++ b.tag ++ "`");
         if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
+    }
+    for (r.typed, 0..) |t, i| {
+        for (r.typed[0..i]) |x| if (eql(t.name, x.name)) @compileError("boink schema `" ++ s.name ++ "`: two typed attributes `" ++ t.name ++ "`");
+        if (std.mem.count(u8, t.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of the typed attribute `" ++ t.name ++ "` needs `{value}` one time");
+        if (has(r.flag_attrs, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a flag; a flag has its own hole");
+        for (r.live_value) |l| if (eql(l.attr, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a live value; a live value has its own hole");
+        if (r.closed and !has(r.attributes, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not in `attributes`");
     }
     if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
     for (r.elements, 0..) |e, i| {

@@ -715,8 +715,12 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             for (req.schema.subs) |x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.kind}), .kind = K.class, .detail = x.doc });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
-        .attr_value => |v| if (subOf(req.schema, v.tag)) |x| if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?)) {
-            for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
+        .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
+            if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?))
+                for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
+        } else if (req.schema.typedOf(passArg(req.schema, v.name))) |t| {
+            // A+ (T7): the allowed words of a typed attribute.
+            for (t.words) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = t.doc });
         },
         .block_word => |b| switch (b.sigil) {
             '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
@@ -744,6 +748,12 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
 fn eventDetail(a: Allocator, sc: *const schemam.Schema, tag: []const u8) ![]const u8 {
     if (subOf(sc, tag)) |x| if (x.value.len > 0) return std.fmt.allocPrint(a, "{s}, the event of <{s}>: {s}", .{ x.value_type, tag, x.doc });
     return "Str, the event data";
+}
+
+/// The arg of a pass prefix (`bg` of `hover:bg`), else the name.
+fn passArg(sc: *const schemam.Schema, name: []const u8) []const u8 {
+    const colon = std.mem.indexOfScalar(u8, name, ':') orelse return name;
+    return if (sc.isPass(name[0..colon])) name[colon + 1 ..] else name;
 }
 
 /// The schema entry of a `<boink:kind>` tag.
@@ -1560,6 +1570,31 @@ test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's ro
     for (kinds) |it| try testing.expect(std.mem.startsWith(u8, it.label, "animate:"));
     const mods = try at.labels(a, src, "animate:flip|");
     try testing.expect(hasLabel(mods, "animate:flip|always") and !hasLabel(mods, "animate:flip|global"));
+}
+
+test "lsp_analyze: the allowed words of a typed attribute (T7), from the schema" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<window>\n\t<label weight=\"\" wrap=\"w\" hover:align=\"\" font=\"\">{n}</label>\n</window>\n";
+    const req = Request{ .op = "complete", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "weight=\""), .schema = &schemam.dvui };
+    const weight = try complete(a, testing.io, req);
+    try testing.expectEqual(@as(usize, 2), weight.len);
+    try testing.expectEqualStrings("400", weight[0].label);
+    try testing.expectEqualStrings("700", weight[1].label);
+    var r2 = req;
+    r2.position = pointAfter(src, "wrap=\"w");
+    const wrap = try complete(a, testing.io, r2);
+    try testing.expect(wrap.len == 3 and hasLabel(wrap, "ellipsis"));
+    // A pass prefix takes its arg's words; an attribute with no words gets nothing.
+    r2.position = pointAfter(src, "hover:align=\"");
+    try testing.expect(hasLabel(try complete(a, testing.io, r2), "stretch"));
+    r2.position = pointAfter(src, "font=\"");
+    try testing.expectEqual(@as(usize, 0), (try complete(a, testing.io, r2)).len);
+    // The html schema has no typed attributes.
+    var r3 = req;
+    r3.schema = &schemam.html;
+    try testing.expectEqual(@as(usize, 0), (try complete(a, testing.io, r3)).len);
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

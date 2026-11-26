@@ -1,0 +1,21 @@
+<script lang="roc">
+import dvui.Style
+
+# T7 (docs/BOINK_SCHEMA.md 18): every typed attribute of the DVUI schema with a typed value
+# (an encoder of packages/dvui or a number type, so roc check types it here) and the static
+# words. A renamed encoder or a wrong type in the schema fails roc check of this case.
+Model : { wide : Bool, w : Style.Size, open : Bool }
+</script>
+
+<window title="Typed">
+	<column width={if wide Fill else Px(320)} height={Fit} pad={Xy(8, 4)} gap={8} align={Center} justify={Between} min_width={100} max_width={900} min_height={50} max_height={700}>
+		<label align_self={Stretch} weight={Bold} font_size={18} fg={Token(TextMuted)} opacity={80}>Title</label>
+		<row bg={0x2864dc} radius={6} width={w} align="center" justify="evenly" tab_index={1}>
+			<button hover:bg={Token(PrimaryHover)} weight="700" cursor="pointer" transition={150}>Go</button>
+		</row>
+		<label wrap="words" text_align="right" align_self="end">Text</label>
+		<expander open={open} indent={12} placement="above">More</expander>
+		<animate motion="vertical" axis="xy" />
+		<tree_row branch={wide} />
+	</column>
+</window>

@@ -1,0 +1,11 @@
+<script lang="roc">
+# T7 (docs/BOINK_SCHEMA.md 18): a static value of a DVUI attribute with allowed words must
+# be one of them (the host parses only those). HTML is open: there it passes.
+Model : { count : I64 }
+</script>
+
+<window title="Word">
+	<column pad="16" align="center">
+		<label font_size="24" weight="bold">{count}</label>
+	</column>
+</window>

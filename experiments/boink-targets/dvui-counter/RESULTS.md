@@ -160,3 +160,14 @@ The probes of section 2.2 with the T6 boink:
 | `probes/pick` | `roc check`: `boink_flag` needs `Bool` | compile: `selected` is kind 12 (`boink_str`) |
 | `probes/typo` | check lines at run time | boink: `UNKNOWN ELEMENT` at `Typo.boink:6:3`: `` `<colum>`: the dvui target has no element `colum`. Did you mean `<column>`? `` |
 | `t2/src/Form.boink` (`textinput`) | compiled (HTML) | boink: `UNKNOWN ELEMENT` (`t2/app.roc` is a DVUI app). `t2/src/FormInput.boink` and `FormHtml.boink` (`<input>`): the same. These were T2 stand-ins; the T6 form is `tests/boink/target_dvui/Form.boink` |
+
+## 7. T7: typed values and allowed words (2026-11-26)
+
+Needs 4b and 4c of section 4 are done (docs/BOINK_SCHEMA.md 18). No file of this directory changed for it.
+
+| Check | Result [measured] |
+|---|---|
+| `Counter.boink` (`pad="16" gap="8" align="center"`, `font_size="24" weight="700"`) | the same `Counter.roc`: static values give `Static(...)` as before; `align="center"` and `weight="700"` are allowed words |
+| `zig build dvui-test` with `counter.txt` | `PASS`, 7 events, law after each |
+| `probes/typo` (`<colum>`, `font_siz=`, `weight="bold"`) | the first error is still `UNKNOWN ELEMENT`; `weight="bold"` alone is now `UNKNOWN VALUE`: "The values are `400` and `700`" (golden `tests/boink/err_target_word`) |
+| need 4b, `width={Fill}` | `Style.size_wire(Fill)`; `width={320}` is a `roc check` type mismatch at the `.boink` line (golden `tests/boink/check_map_typed`) |

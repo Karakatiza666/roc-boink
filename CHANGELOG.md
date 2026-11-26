@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### boink targets: typed attribute values and allowed words (docs/TEMPLATE_TARGETS.md T7, docs/BOINK_SCHEMA.md 18)
+
+- Schema field `typed` (A+): an entry gives an attribute a hole pattern `value` (a Roc expression with one `{value}`, the same form as the `hole` directives) and the `module` to import, and a list of allowed static `words`. A pass prefix takes its arg's entry (`hover:bg`). No new gen form.
+- DVUI schema (`packages/dvui/boink.zon`): `width={Fill}` lowers to `Style.size_wire(Fill)`, so `roc check` types the value at its `.boink` line (`width={320}`: a type mismatch at the value). Encoders: `width`, `height` (`Style.size_wire`), `pad` (`Style.edges_wire`), `align`, `align_self` (`Style.align_wire`), `justify` (`Style.justify_wire`), `weight` (`Style.weight_wire`), `bg`, `fg` (`Color.to_wire`), `gap`, `radius`, `font_size`, `min_width`, `max_width`, `min_height`, `max_height`, `transition`, `indent` (`U32`), `opacity` (`U8`), `tab_index` (`U16`), `open`, `branch` (`Bool`, `"true"`/`"false"`). The generated module imports `dvui.Style` and `dvui.Color` when it uses them: a DVUI app with typed holes needs the package alias `dvui`.
+- Allowed words: a static value that the DVUI host does not parse is a boink error at the value (`UNKNOWN VALUE`): `` `weight="bold"`: the dvui target has no `weight` value `bold`. The values are `400` and `700`. Or a typed value in braces: ... ``; a near word gets "Did you mean `center`?". Words for `align`, `align_self`, `justify`, `weight`, `wrap`, `axis`, `text_align`, `cursor`, `fit`, `motion`, `placement`, `layout`, `open`, `branch` (from `platforms/dvui/host/props.zig`).
+- Language server: in a quoted value, completion of the attribute's allowed words (detail: the value type). The server uses the HTML schema until T9; HTML has no `typed` entry, so its lists do not change.
+- `packages/dvui`: no change to the Roc code or its exports; `Style` and `Color` are exported and the encoders are their methods.
+- HTML: no `typed` entry; the generated code does not change.
+- Tests: new cases `tests/boink/check_map_typed` (two wrong typed values, reported by `boink check` at `Sheet.boink:8:17` and `9:21`), `tests/boink/err_target_word` (`weight="bold"`, `justify="evently"`), `tests/boink/target_dvui_typed` (every encoder, `roc check`, and the scripted DVUI run `typed.txt`: the host parses each value); unit tests: gen "typed attributes (T7)" (the hole, its import, its map entry, the word messages) and lsp_analyze "the allowed words of a typed attribute (T7)".
+
 ### Animation engines E1: the generic `keyframes` kind on the web (docs/ANIMATION_ENGINES.md 3.1, 12)
 
 - Web host (`platforms/web/www/runtime.js`): a new wire kind `keyframes duration=D delay=D easing=E frames=F [always] [global]`, next to the old kinds (they stay and play as before). On `data-boink-t`, `-in` and `-out` it plays the decoded `@keyframes` body `F` as `custom` does: the intro as given, the outro played back. A frame value `var(--boink-m-PROP)` gets the element's computed PROP before the play.

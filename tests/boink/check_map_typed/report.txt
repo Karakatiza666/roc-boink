@@ -1,0 +1,27 @@
+── ✗ type mismatch ──────────────────────────────────────────── Sheet.boink:8:17
+
+This number is being used where a non-number type is needed.
+
+<column width={320} gap={8}>
+               ^^^
+
+Other code expects this to have the type:
+
+    [Fill, Fit, Pct(U8), Px(U32)]
+
+── ✗ type mismatch ──────────────────────────────────────────── Sheet.boink:9:21
+
+The first argument being passed to this function has the wrong type.
+
+<label font_size={size}>{size}</label>
+                  ^^^^
+
+This argument has the type:
+
+    Str
+
+But the function needs the first argument to be:
+
+    U32
+
+── 2 errors and 0 warnings ───────────────────────────────────────────── app.roc

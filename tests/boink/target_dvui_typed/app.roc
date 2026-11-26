@@ -1,0 +1,18 @@
+app [Model, init!, view] {
+	pf: platform "../../../platforms/dvui/main.roc",
+	core: "../../../packages/core/main.roc",
+	dvui: "../../../packages/dvui/main.roc",
+}
+
+import core.View
+import core.Ctx
+import Typed
+
+# T7: Typed.roc is boink's module of Typed.boink for the DVUI target (run.sh).
+Model : Typed.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { wide: Bool.False, w: Fill, open: Bool.True }
+
+view : View(Model)
+view = Typed.view
