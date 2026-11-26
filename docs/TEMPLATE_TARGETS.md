@@ -200,6 +200,8 @@ boink selects the schema per app (one app, one target; D1), by the rule of D6.
 | fixes that the probes T1 and T2 show the host needs for templates | the renderer, motion, accessibility gaps |
 | labels in the view lowering (step DL): the line `.lowering = .view` of the schema; boink writes the scopes into `view` | - |
 
+**Widened 2026-11-26 (user decision, relayed by session 06; step E8.0):** E8, animation on DVUI, is in scope as a proof of the architecture: that the `html.Anim` model and the engine's animation bits carry to a host that is neither the web nor Blitz. Scope: `dvui.Tween` (packages/dvui/Tween.roc), the schema's `.engine = "dvui.Tween"`, the engine animation bits for the `.tree` output, a host tween player (outro, revival, reduced motion), FLIP, and the `expect tween` / `expect leaving` test verbs (design .tmp/design/e8-dvui-tween.md, BOINK_CONSOLIDATE rows E8a to E8e). Parity scripts stay proportionate to a proof: each Anim kind, revival and FLIP once. Everything else in the freeze note stays frozen.
+
 ### 3.5 macOS target
 
 ```
