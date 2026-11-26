@@ -2,7 +2,9 @@
 // Joy. Run from the repo root: node platforms/web/www/serve.mjs <port> <opt>
 // Each app is under its own prefix, for example /counter/. The wasm comes
 // from build/<opt>/<app>.wasm. A page
-// with the marker <!--ssr--> gets build/<opt>/<app>.html there.
+// with the marker <!--ssr--> gets build/<opt>/<app>.html there. A page URL with
+// `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
+// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -20,6 +22,8 @@ function routeFor(app, rest) {
       return { files: [`${ex}/www/style.css`], type: 'text/css' };
     case '/runtime.js':
       return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
+    case '/test-clock.js':
+      return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
@@ -204,7 +208,8 @@ function onMessage(c, op, data) {
 
 http
   .createServer(async (req, res) => {
-    const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    const url = new URL(req.url, 'http://localhost');
+    const path = decodeURIComponent(url.pathname);
     if (api(req, res, path)) return;
     const at = path.indexOf('/', 1);
     if (at < 0 && path.length > 1) {
@@ -220,6 +225,10 @@ http
         if (route.type === 'text/html' && body.includes('<!--ssr-->')) {
           const ssr = await readFile(`build/${opt}/${app}.html`, 'utf8').catch(() => '');
           body = body.toString().replace('<!--ssr-->', () => ssr);
+        }
+        // The test clock, before any script of the page (a classic script runs before a module).
+        if (route.type === 'text/html' && url.searchParams.has('manual-time')) {
+          body = body.toString().replace('<script', '<script src="test-clock.js"></script>\n  <script');
         }
         res.writeHead(200, headers(route.type));
         return res.end(body);

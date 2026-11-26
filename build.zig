@@ -338,7 +338,7 @@ pub fn build(b: *std.Build) void {
     }
     {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
-        // equal the native runner's for each spec, and its mutant fails. The Boink port, so
+        // equal the native runner's for each spec, and its two mutants fail. The Boink port, so
         // never at the same time as e2e-web.
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;

@@ -9,7 +9,8 @@
 # `(setup (app PATH))`: `DIR/NAME.roc` or `DIR/NAME/app.roc`, built to
 # build/OPT/NAME.wasm and served at `$JOY_E2E_URL/NAME/` (platforms/web/www/serve.mjs,
 # the check host), opened with
-# `?manual-time` (the test clock of runtime.js). Locators search `#app`. The exit
+# `?manual-time`, so serve.mjs puts the test clock (platforms/web/www/test-clock.js,
+# `window.testClock`) in the page. Locators search `#app`. The exit
 # status is 1 when a spec failed, 2 on a bad command line.
 # scripts/spec-web.sh builds the apps, starts the server and runs this.
 app [main!] {
@@ -123,6 +124,15 @@ run! = |page, base, source| {
 	{ ok: $failed == 0, lines: $lines.append(last) }
 }
 
+## Call the test clock (platforms/web/www/test-clock.js): `testClock.CALL`, as a string.
+clock! = |page, call| {
+	got = page.evaluate!("window.testClock ? 'ok ' + String(testClock.${call}) : 'none'").map_err(Str.inspect)?
+	match got.split_on(" ") {
+		["ok", n] => Ok(n)
+		_ => Err("the page has no test clock (serve.mjs gives it to a page URL with manual-time)")
+	}
+}
+
 ## The app's name on the dev server: NAME for `DIR/NAME.roc` and `DIR/NAME/app.roc`
 ## (the server serves `build/OPT/NAME.wasm` at `/NAME/`).
 app_of : List(Step.Setup) -> Try(Str, Str)
@@ -140,13 +150,13 @@ app_of = |setup| {
 	}
 }
 
-## Load the app's page and wait for the mount and its test clock. Until the
+## Load the app's page and wait for the mount. Until the
 ## mount ends, `window.app` is the `<div id="app">` (a named element), so the
 ## wait looks for `app.stats`. Then set the location the spec starts at (no
 ## `popstate`: the native runner fires no `url` subscription at the start either).
 open! = |page, url, location| {
 	page.navigate!(url).map_err(Str.inspect)?
-	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; if (!app.advance) return 'the page has no test clock (manual-time on the check host)'; history.replaceState(null, '', ${js_str(location)}); return '' })()"
+	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; history.replaceState(null, '', ${js_str(location)}); return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -262,7 +272,7 @@ step! = |page, st, s|
 		# Every match, as the native runner: `:nth` does not narrow a count.
 		ExpectCount(loc, want) => claim!(st, page.find_all(all_of(loc.by)).has_count(want))
 		TickInterval(period) => {
-			n = page.evaluate!("String(app.tick(${period.to_str()}))").map_err(Str.inspect)?
+			n = clock!(page, "tick(${period.to_str()})")?
 			if (n != "0") Ok(st) else Err("no interval of ${period.to_str()} ms is mounted")
 		}
 		# The Boink checks read the check host (runtime.js): engine state, not the DOM.
@@ -276,7 +286,7 @@ step! = |page, st, s|
 		ExpectSubs(want) => stat!(page, st, "app.subs()", want)
 		MarkNode(loc, name) => Missing.mark!(page, selector(loc), name).map_ok(|_| st)
 		ExpectSameNode(loc, name) => Missing.same!(page, selector(loc), name).map_ok(|_| st)
-		Advance(ms) => page.evaluate!("String(app.advance(${ms.to_str()}))").map_err(Str.inspect).map_ok(|_| st)
+		Advance(ms) => clock!(page, "advance(${ms.to_str()})").map_ok(|_| st)
 		Wait(ms) => {
 			_ = Sleep.millis!(ms)
 			Ok(st)

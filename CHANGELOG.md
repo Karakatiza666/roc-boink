@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### SP2c: the test clock out of the release runtime.js (docs/BOINK_SPECS.md 6.1)
+
+- Rule: test-only code costs a release build nothing, as `platforms/spec` does. The SP2 test clock (`manual-time`, `app.advance`, `app.tick`) is no longer in `platforms/web/www/runtime.js`; that file is again byte-equal to its state before SP2, with no hook for a clock.
+- New test-only script `platforms/web/www/test-clock.js`. `serve.mjs` (the dev server of the check host) puts `<script src="test-clock.js">` before the first script of the page only when the page URL has `manual-time`; no release page loads it. It replaces the page's `setInterval` and `clearInterval`: an `every` source waits for `testClock.advance(ms)`, which ticks each interval at the multiples of its period on a clock that starts at 0. In a tick, the first `Date.now()` gives the clock's time (the data of the source, as the native runner). `testClock.tick(ms)` is `tick-interval`.
+- `tests/spec/web.roc`: `advance` and `tick-interval` call `testClock`; a page with no test clock fails these steps (not the page load).
+- `scripts/spec-web.sh`: a second mutant, a page URL with no `manual-time` (so no test clock), must fail the compare of `tests/spec/specs/locators.scm`.
+- Size: runtime.js 83,672 -> 82,122 B raw (-1,550), 23,306 -> 22,847 B Brotli (-459), the sizes before SP2; wasm unchanged. `test-clock.js` (2,092 B raw, 865 B Brotli) is not in a release build.
+- Tests: `zig build spec-web` gives byte-equal verdict lines, native and web, on `counter.scm` (11 steps), `locators.scm` (16) and `steps.scm` (18). Both mutants are killed: no `#app` scope (fail at step 1 of counter), no test clock (fail at step 9 of locators, `advance 250`). `e2e-web-1` (26/26), `e2e-web-2` (27/27) and `scripts/parity-web.sh` pass.
+
 ### SP2: the web spec runner (docs/BOINK_SPECS.md 6.1)
 
 - `tests/spec/web.roc` (basic-cli, roc-playwright 0.15.1, `packages/spec`): `web FILE.scm...` runs each spec against the web build of its app (`(setup (app "DIR/NAME.roc"))`, served at `/NAME/` on the check host) in one headless Chromium, one page load for each spec, and prints the verdict lines of BOINK_SPECS 3.4. Locators search `#app`: `role=R[name="N"s]`, `internal:label` (aria-label, aria-labelledby, `<label>`), `internal:text`, `internal:testid`, `css=`; `:nth K` is `nth=K`, else one match only. `navigate` is an in-app move (`history.pushState`, then `popstate`); `back` and `forward` stay inside the moves the spec made. The Boink checks read the check host (`app.law`, `app.promises`, `app.stats`, `app.liveBlocks()`, `app.subs()`). Not run on the web yet, refused with an `error` line as `Step.for_host` refuses: HTTP stubs, ports, `expect-allocs`, `expect-tasks`, dev mode (SP5).

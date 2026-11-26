@@ -109,10 +109,6 @@
 // with `fire(block, index, data)`. Effects come from the host's effect queue
 // (platforms/web/host/host.zig, "Effects"); a result goes back through the
 // `reply_*` export of its payload type.
-// Test clock (check host, a page URL with `manual-time`; docs/BOINK_SPECS.md 6.1): the
-// `every` sources wait for `app.advance(ms)`, which ticks each at the multiples of its
-// period on a clock that starts at 0 (the time is the data), as the native spec runner.
-// `app.tick(ms)` fires the sources of that period once, at the clock's time.
 const TEMPLATE = 1;
 const CLONE = 2;
 const TEXT = 3;
@@ -274,8 +270,6 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // write: bytes Roc allocated in the handler or reply of the last update (copies show here).
   // keys: keys the keys holes gave (a full keys call: the list; a drop self: 1). Check hosts only.
   const stats = { calls: 0, keys: 0, ops: 0, ms: 0, write: 0 };
-  // The test clock: its time and the `every` sources, "block:index" -> [period, go].
-  const clock = check && /[?&]manual-time\b/.test(location.search) ? { now: 0, every: new Map() } : null;
   // Adopt the server DOM on the first update. `hydrated`: true when it matched.
   let hydrating = hydrate && root.firstChild !== null;
   // True after a level-2 markup change of `boink dev` (`devApply`): no render law check then.
@@ -1015,11 +1009,6 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const go = (data) => fire(block, index, data);
     switch (kind) {
       case 'every': {
-        if (clock) {
-          const id = `${block}:${index}`;
-          clock.every.set(id, [Number(arg), go]);
-          return () => clock.every.delete(id);
-        }
         const h = setInterval(() => go(String(Date.now())), Number(arg));
         return () => clearInterval(h);
       }
@@ -2040,22 +2029,6 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     waiting: () => x.task_waiting(),
     saved: () => x.task_saved(),
     sendPort,
-    // The test clock (null without `manual-time`). A source an earlier tick stopped does not fire.
-    advance: clock && ((ms) => {
-      const stop = clock.now + ms;
-      for (let n = 0; clock.now < stop; n++) {
-        if (n > 100000) throw new Error('boink: more than 100000 ticks in one advance');
-        const ps = [...clock.every.values()].map(([p]) => p).filter((p) => p > 0);
-        clock.now = Math.min(stop, ...ps.map((p) => (Math.floor(clock.now / p) + 1) * p));
-        for (const [id, e] of [...clock.every]) if (e[0] > 0 && clock.now % e[0] === 0 && clock.every.get(id) === e) e[1](String(clock.now));
-      }
-      return clock.now;
-    }),
-    tick: clock && ((ms) => {
-      const es = [...clock.every.values()].filter(([p]) => p === ms);
-      es.forEach(([, go]) => go(String(clock.now)));
-      return es.length;
-    }),
     onPort: (name, f) => outPorts.set(name, f),
     onPortCall: (name, f) => portCalls.set(name, f),
     // `boink dev` level 2 (dev-client.js): `f(exports)` calls `dev_specs`, then its ops are

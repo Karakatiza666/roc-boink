@@ -3,8 +3,9 @@
 # native runner (TestHost, `roc test` of its app) and on the web runner (tests/spec/web.roc,
 # headless Chromium on the check host), and the two lists of verdict lines must be equal up to
 # each line's ` # ` (BOINK_SPECS 3.4: the reason after it is the runner's own words).
-# Then the mutant: the web runner without the `#app` scope of its locators must fail the
-# same compare (the counter's `css "div"` then also matches `<div id="app">`).
+# Then two mutants must fail the same compare: the web runner without the `#app` scope of its
+# locators (the counter's `css "div"` then also matches `<div id="app">`), and the web runner
+# without the test clock (platforms/web/www/test-clock.js; the `advance` steps then fail).
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant]. Run from the repo root after
 # `zig build host` (zig build spec-web does both). Work files: .tmp/spec-web/.
@@ -126,28 +127,35 @@ for s in "${specs[@]}"; do
 done
 [ $bad = 0 ] && [ $rc = 0 ] || { echo "spec-web: FAIL" >&2; exit 1; }
 
-# The mutant: no `#app` scope in the web runner's locators. It must fail.
-if [ $mutant = 1 ]; then
-	m=$work/mutant
+# The mutants: a copy of the web runner with one change must fail the compare of one spec.
+# mutant NAME OLD NEW SPEC: NAME for the messages, OLD to NEW in web.roc (once).
+mutant() {
+	local what=$1 old=$2 new=$3 spec=$4 name m=$work/mutant-$5
 	mkdir -p "$m/tests/spec"
 	ln -s "$root/packages" "$m/packages"
 	cp tests/spec/web.roc tests/spec/Missing.roc "$m/tests/spec/"
-	python3 -I - "$m/tests/spec/web.roc" <<-'PY' || exit 1
+	python3 -I - "$m/tests/spec/web.roc" "$old" "$new" <<-'PY' || exit 1
 		import sys
-		p = sys.argv[1]
+		p, old, new = sys.argv[1:]
 		s = open(p).read()
-		old = 'Css(s) => "#app >> css=${s}"'
-		assert s.count(old) == 1, "the mutant does not apply (web.roc changed)"
-		open(p, "w").write(s.replace(old, 'Css(s) => "css=${s}"'))
+		assert s.count(old) == 1, "the mutant does not apply (web.roc changed): " + old
+		open(p, "w").write(s.replace(old, new))
 	PY
-	web "$m/tests/spec" "$work/out/mutant"
-	[ $? -le 1 ] || { cat "$work/out/mutant.err" >&2; echo "spec-web: the mutant runner did not run" >&2; exit 1; }
-	name=$(basename "${specs[0]}" .scm)
-	part "$(head -1 "$work/out/$name.native")" "$work/out/mutant" >"$work/out/$name.mutant"
-	if same "$name" "$work/out/$name.mutant" >/dev/null; then
-		echo "spec-web: the mutant (no #app scope) was not killed" >&2
+	web "$m/tests/spec" "$work/out/mutant-$5"
+	[ $? -le 1 ] || { cat "$work/out/mutant-$5.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
+	name=$(basename "$spec" .scm)
+	part "$(head -1 "$work/out/$name.native")" "$work/out/mutant-$5" >"$work/out/$name.mutant-$5"
+	if same "$name" "$work/out/$name.mutant-$5" >/dev/null; then
+		echo "spec-web: the mutant ($what) was not killed" >&2
 		exit 1
 	fi
-	echo "spec-web: mutant (no #app scope) killed: $(grep -m1 '^fail ' "$work/out/$name.mutant" | sed 's/ # .*//')"
+	echo "spec-web: mutant ($what) killed: $(grep -m1 '^fail ' "$work/out/$name.mutant-$5" | sed 's/ # .*//')"
+}
+if [ $mutant = 1 ]; then
+	# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
+	mutant 'no #app scope' 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
+	# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
+	# test-clock.js in the page, and the `advance` steps of locators.scm fail.
+	mutant 'no test clock' '/?manual-time"' '/"' tests/spec/specs/locators.scm clock
 fi
 echo "spec-web: ok"
