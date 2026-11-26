@@ -15,4 +15,5 @@ test {
     _ = keyed;
     _ = lis;
     _ = @import("engine_dev_test.zig");
+    _ = @import("keyed_fuzz_test.zig");
 }
