@@ -201,3 +201,81 @@ Line for 12.6 (how it composes):
 ```
 | V1 (arm sets, BOINK_RUN_WRITES 3.3) | The `\|` of arm sets in `runActs` becomes `joinSets` with a per-handler memo keyed by (act, arm bits); one arm and an empty base use the arm's set id with no join |
 ```
+
+## 11. V0 result
+
+Probe of 2026-11-26 on `2328ada`, in a worktree. Files: `.tmp/v0/` (`probe/` the variants, `arms_edit.py` the hand edit, `engine-sketch.patch` and `engine-sketch-slim.patch` the engine sketches, `smoke.mjs`, `out/` the wasm files). All sizes are release wasm (`roc-build-app.sh ... size ... release-ops`), host and app linked together [measured].
+
+### 11.1 Generated code (baseline host)
+
+| Variant | What changes | Bytes | Delta |
+|---|---|---|---|
+| b0 | Today's `TodoMvc.boink` (boink output; equal to `boink build`, `cmp`) | 95,259 | - |
+| s1 | New-todo keydown as statements (4.1 form), no report | 95,325 | +66 vs b0 |
+| k1 | s1, that act in the `Ctx` table, `run`, `arm 0`, op `b` `"0 #7"` | 97,253 | +1,928 vs s1 |
+| s0 | Both keydowns as statements (also the edit field: `if Enter {..} else if Escape {..}`), no report | 97,337 | +2,078 vs b0 |
+| w1n | s0, the new-todo act moved to the `Ctx` table, no report | 98,764 | +1,427 vs s0 |
+| w1 | w1n with `run`, `arm 0` and `#` token | 99,538 | +774 vs w1n |
+| w3n | s0, 3 acts moved to the `Ctx` table, no report | 99,140 | +1,803 vs s0 |
+| w3 | w3n with 3 `run` and 4 `arm` reports and `#` tokens | 100,203 | +1,063 vs w3n |
+
+| Cost item | Bytes | From |
+|---|---|---|
+| The `Ctx` table (`boink_acts_with!`, `boink_on_with`, the op builder branch) and the first act in it | about 1,430 | w1n - s0 |
+| Each next act moved to the `Ctx` table | about 190 | (w3n - w1n) / 2 |
+| The first report in an app (the first `Ctx.edit!` instance) | about 660 | w1 - w1n less one report line |
+| Each report line (`run` or `arm k`), with its `#` token | about 58 | (w3 - w3n) - (w1 - w1n) = 2 runs + 3 arms = 289 |
+
+The 30 to 60 B per arm of 3.5 holds. The fixed cost does not: an app with no `Ctx` handler today (the template TodoMVC) pays about 2.1 KB for its first reporting act.
+
+### 11.2 Engine (web release host)
+
+| Engine | b0 | w3 | Delta b0 | Delta w3 |
+|---|---|---|---|---|
+| Baseline | 95,259 | 100,203 | - | - |
+| Sketch 1: `act_arms` and `arms` slices in `Template`, `RAN`, `ARMS`, `run` and `arm` words, narrowed `DEPS` and `WPATHS` | 96,540 | 101,703 | +1,281 | +1,500 |
+| Sketch 1, `compile.zig` part only | 96,304 | - | +1,045 | - |
+| Sketch 2: one `arms` slice, an offset in `Handler` | 96,702 | 101,868 | +1,443 | +1,665 |
+
+| Where (sketch 1, function sizes) | Bytes |
+|---|---|
+| The handler compile function (token loop, `setOf` calls) | +583 |
+| 3 new functions (growth of the new lists) | +340 |
+| `runActs` with dispatch | +246 |
+| Other | +112 |
+
+The estimate of 3.5 (+150 to +300 B) is low by a factor of 4 to 5.
+
+### 11.3 Smoke (check host with sketch 1, then sketch 2; Chromium; hole calls of one event)
+
+| Event | b0 today | s0 (statements, no report) | w3 (reports) | k1 (new-todo act only) |
+|---|---|---|---|---|
+| Key `a` in the new-todo input | 11 | 8 | 0 | 0 |
+| Enter in the new-todo input (adds a todo) | 15 | 12 | 12 | 12 |
+| Key `x` in an edit field | 12 | 12 | 0 | 12 |
+| Escape in an edit field | 11 | 11 | 9 | 11 |
+| Render law and `verify` errors | - | 0 | 0 | 0 |
+
+| Check | Result |
+|---|---|
+| w3 Roc on the baseline host (a host that does not know `#`) | Broken: Enter adds no row on the page and Escape does not close the edit field. Cause: the baseline host reads token 0 (`"0"`, the base set) as the whole write set, so `DEPS` is 0 and nothing refreshes. 3.3 says "a host that ignores arms keeps today's set"; that is true only for `h.deps` in a host that parses `#` |
+
+### 11.4 DVUI and edit statements
+
+| Item | Result |
+|---|---|
+| Probe | `.tmp/v0/probe/dvui/` (`Edits.boink`: `{#each xs as x (x)}`, `xs = xs.append(...)` and `xs = []`), `zig build dvui-test` (headless) with `edits.txt` |
+| Result | PASS: the list updates after `append` (1, 2, 3 labels) and after `clear` (0 labels); render law after each event |
+| Cause | DVUI lowers boink's `view` (`Template.lower_checked`), not `ops`. In the view, the event has its labels (`"click =xs"`, so `EDITS` is set), but no `{#each}` has the stored mark (op 7 `"="` is only in the op spec of `ops`). No slot is `stored`, so `editsApply` is false and the each does a full keys call (`DEPS` has `xs`) |
+| Bug today | None |
+| Latent risk | Stale list on DVUI if (a) DVUI builds templates from `ops` (stored marks) or (b) DVUI gets an `on_edit` with an L3 `Lift.each` (stored mark), while its `say!` still drops kind 10 |
+
+### 11.5 Changes to V1 to V3
+
+| # | Change |
+|---|---|
+| 1 | Encoding: keep token 0 of `b` as the static set (today's meaning), and put the base set in its own token (for example `#b<mask>`), then the arm tokens. A host or a tool that does not know `#` then stays correct (11.3) |
+| 2 | V1 size gate "+300 B" is not reachable with these sketches (+1.3 to +1.5 KB). Do a size pass first (the token loop and the new lists are 80 % of it), then set the gate from the result |
+| 3 | V3 size gate "TodoMVC template at most +300 B" is not reachable: the new-todo keydown alone is about +1.9 KB of generated code plus the engine growth. Options for V2: one act table with `Ctx` for all handlers of a module that has a reporting act (no second table and op branch), or a shared report helper |
+| 4 | The gain is as 1 says: a non-Enter key makes 0 hole calls (8 with statements, 11 today); the edit field's Escape goes from 11 to 9 only, because arm 0 (`todo = commit(todo)`) writes the whole item |
+| 5 | Q5 (DVUI forwards kind 10): not needed for V1 (11.4). It is needed before DVUI builds templates from `ops` or gets `on_edit`; add it to the "no edit report trusted only after `run`" rule of 3.4 then |
