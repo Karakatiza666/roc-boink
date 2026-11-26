@@ -483,3 +483,121 @@ V3 options with these costs (the user picks; 12.5 gates beside them):
 | 2 with a fused lowering (u2f) | +2,717, needs a boink change in V2 | Not set | As 2 |
 
 **User decision (2026-11-26, relayed by 06): option 2f.** V3 uses option 2's template form (s2, two field statements), and V2 lowers two field writes to one list item as one item update while keeping their field write set. Gate for V3 on TodoMVC, from the measured u2f size: rewrite at most +720 B, arms and engine at most +2,040 B, total at most +2,750 B (u2f: 697, 2,020, 2,717). Before V3 is built, re-measure the hole calls (key `a` 0, edit key `x` 0, Escape 9) in a capped run, since the smoke run above predates the capped-wrapper rule.
+
+## 13. V3cp: a second app, the keyboard calculator
+
+Probe of 2026-11-26 on master `c47d12f`, in a worktree (`.tmp/wt-v3cp`: the app, then the E2b engine of 12.3 copied from `.tmp/wt-v3p-eng`). Plan row V3c of `docs/BOINK_CONSOLIDATE.md`. Files: `.tmp/v3cp/` (`make_src.py` makes the variants, `build_one.sh`, `queue.sh`, `smoke.sh`, `smoke.mjs`, `engine-e2b.patch`, `out/`). Sizes are release wasm (`roc build --opt=size`, `release-ops`), host and app linked together. Every build and the smoke ran as capped jobs (`flock`, `MemoryMax=16G`, `timeout 600`) [measured].
+
+### 13.1 The app
+
+`examples/calc_tpl/Calc.boink`, a flat model: `display : Str, acc : I64, op : [None, Add, Sub, Mul, Div], fresh : Bool, memory : I64, error : Str, history : List({ expr : Str, result : I64 })`. Holes: the display (text, and `class:fresh`), the op sign, the `M` mark (`{#if memory != 0}`), the error banner (`{#if}` and its text), the keypad (18 buttons, `class:active={op == X}` on the 4 op buttons), the history count and the history list keyed by `h.expr`.
+
+One keydown handler on the root, an `if` chain on the key (13.3 says why it is not a `match`):
+
+| Arm | Key | Writes | Mask |
+|---|---|---|---|
+| 0 | a digit | `display fresh` | 3 |
+| 1 | `+ - * /` | `acc op fresh` | 14 |
+| 2 | `=` or Enter, dividing by zero | `error` | 16 |
+| 3 | `=` or Enter | `history acc display op fresh` | 47 |
+| 4 | Backspace | `display` | 1 |
+| 5 | Escape | `display acc op fresh error` (all but `history` and `memory`) | 31 |
+| 6 | `m` | `memory` | 64 |
+| - | any other key (Shift, arrows) | nothing | - |
+
+Static set 127 (all 7 fields). `=` also writes `fresh`, so a digit after a result starts a new number. Each keypad button has its own `onclick` with the statements of its arm (the control); the `=` button is an `if`/`else` with arms 16 and 47. History entries are numbered (`expr` is `"<n>: <acc> <op> <display>"`) so that `h.expr` is a unique key.
+
+Variants (`.tmp/wt-v3cp/probe_v3c/`):
+
+| Variant | What |
+|---|---|
+| b0 | The keydown as `model = press(e, model)`, `press` a script function with a `match` on the key: the only way to write a `match` on the key today. Static set all, no arms possible |
+| s | `Calc.boink` as written (the `if` chain), `boink emit` |
+| u0 | s with V2's one act table per module (every act gets the `Ctx`, 3.2), no report |
+| u | u0 with the V reports and tokens of 3.2 written by hand (V2 is not built): `arm 1` first in the keydown act and in the `=` click act, `arm <2^(k+1)>` first in each arm that writes (7 in the keydown, 2 in the `=` click: 11 lines), op `b` `"127 #b0 #3 #14 #16 #47 #1 #31 #64"` and `"63 #b0 #16 #47"` |
+
+### 13.2 Results
+
+Hole calls of one event (check host, `ops` flavor, render law and `verify` on; Chromium; `.tmp/v3cp/smoke.mjs`; keys sent to the root, in this order, then the same steps as clicks):
+
+| Event | b0, HEAD | s, HEAD (static) | u, HEAD (no `#` support) | s, E2b | u, E2b (V) | Click, static | Click, V |
+|---|---|---|---|---|---|---|---|
+| Digit `7` | 11 | 11 | 11 | 11 | 2 | 2 | 2 |
+| `+` | 11 | 11 | 11 | 11 | 6 | 6 | 6 |
+| Digit `8` | 11 | 11 | 11 | 11 | 2 | 2 | 2 |
+| `=` (7 + 8, 1st history row) | 13 | 13 | 13 | 13 | 11 | 16 (3rd row) | 15 |
+| `/` | 13 | 13 | 13 | 13 | 6 | 6 | 6 |
+| Digit `0` | 13 | 13 | 13 | 13 | 2 | 2 | 2 |
+| `=` dividing by zero | 14 | 14 | 14 | 14 | 2 | 17 | 2 |
+| Backspace | 14 | 14 | 14 | 14 | 1 | 1 | 1 |
+| Escape | 13 | 13 | 13 | 13 | 8 | 8 | 8 |
+| Digit `5` | 13 | 13 | 13 | 13 | 2 | 2 | 2 |
+| `m` | 13 | 13 | 13 | 13 | 1 | 2 | 2 |
+| Shift | 13 | 13 | 13 | 13 | 0 | - | - |
+| ArrowLeft | 13 | 13 | 13 | 13 | 0 | - | - |
+| Enter (5 = 5, 2nd row) | 15 | 15 | 15 | 15 | 13 | - | - |
+| Render law (checks/fails), promises, page errors | 25/0, 0, 0 | 25/0, 0, 0 | 25/0, 0, 0 | 25/0, 0, 0 | 25/0, 0, 0 | | |
+
+Every run ends in the same page state (display, op sign, `M`, error, history rows, active buttons are read after each event and match). With V the keydown makes the calls of the click with the same statements, except `=` dividing by zero, which is narrower than today's click (the click's `if` has arms too in u: 17 to 2). A digit wakes only the `display` text and `class:fresh` (2); Shift and the arrows wake nothing (0). A host that does not know `#` (u on HEAD) gives exactly the static calls (12.4 holds).
+
+Bytes:
+
+| Variant | HEAD host | E2b host |
+|---|---|---|
+| b0 (`match` in a script function) | 84,593 | 85,356 |
+| s (the `if` chain) | 84,213 | 84,976 |
+| u0 (one act table) | 84,214 | 84,977 |
+| u (reports) | 86,138 | 87,079 |
+
+| Part | Bytes |
+|---|---|
+| The `if` chain against the script `match` (s - b0) | -380 |
+| One act table with the `Ctx` (u0 - s) | +1 |
+| Reports and tokens, 11 lines (u - u0, HEAD host) | +1,924 |
+| E2b on an app with no `#` op (E2b b0 - HEAD b0) | +763 |
+| E2b with the `arm` word (E2b u - HEAD u) | +941 |
+| **Without V (s, HEAD) to with V (u, E2b)** | **84,213 to 87,079: +2,866** |
+| Today's `match` form (b0, HEAD) to with V | +2,486 |
+
+The engine numbers equal 12.7 (+763, +941). The report lines do not: the app has no edit statement (13.4 row 3), so the first report links `addEdit` and makes the `Ctx` live, about 770 B (12.7); that leaves about 1,150 B for 11 lines, about 105 B per line, against 55 to 65 B in TodoMVC. Over V2's gate of 60 B per line (12.5). Not split by function here; V2 measures it with the shared helper `boink_arm!` (12.2 u3h).
+
+### 13.3 `match` arms: not labelled (finding for V1 and V2)
+
+The V design labels only `if` arms: 3.1 defines an arm as "the `then` or the `else` block of one `if`", and section 2 says "There is no `match` statement" [source]. boink agrees: `Stmt` is `write`, `model`, `drop`, `select`, `effect`, `if_` (`zig/boink/src/gen.zig:320-327`), `parseStmt` knows `if` and no other block (`:868-905`), and the grammar of `docs/TEMPLATES_DESIGN.md` 4.5 has no `match`. A `match` on the key can go only into an expression:
+
+| Form | Write set |
+|---|---|
+| `model = press(e, model)`, `press` a script `match` (b0) | All fields, every key. V cannot narrow it: it is one statement with no arm |
+| `display = match e { ... }` | The left side, in every branch |
+| An `if`/`else if` chain on the key (s, u) | One arm set per branch: this is how the app is written |
+
+So the plan row's "one match keydown handler" is written as an `if` chain. The engine needs nothing new: E2b reads masks and does not know which statement made an arm. What V2 (and 3.1) would need for a `match` statement:
+
+| # | Missing | Where |
+|---|---|---|
+| 1 | A statement form: `match expr { pattern (if guard)? => { stmts } ... }`, the patterns and guards Roc text up to the top-level `=>` | `TEMPLATES_DESIGN.md` 4.5 grammar; `gen.zig` `Stmt` (a `match_` with the scrutinee and the branches) and `parseStmt` |
+| 2 | Names bound by a pattern (`Digit(d) =>`) in scope in that branch's statements, with the clash rules of the handler parameter | `scope.zig` (the `.if_` cases at `:100`, `:258`, `:277`), `gen.zig` bindings |
+| 3 | Lowering: `boink_c = { prelude; scrutinee }` as for an `if` condition, then `match boink_c { pat => { arm report; stmts } ... }` | `gen.zig` `renderStmt` (`.if_` at `:2270`) |
+| 4 | Exhaustiveness: Roc requires it, and a `Str` key needs `_`. Either boink requires a `_` branch and gets an empty body (`_ => {}`; today an empty statement list is the error "This handler has no statement"), or boink adds `_ => m` when the user wrote none (a `_` after an exhaustive tag match may then be redundant: not checked) | `gen.zig` `parseStmts`, `renderStmt` |
+| 5 | Every walk over statements handles the new form: `writeSet`/`written`, `needsCtx`, the edit statement checks, explain and LSP | `gen.zig` `.if_` cases at `:78`, `:1030`, `:1088`, `:1314`, `:2316`, `:2490`, `:2606`, `:3010`, `:4229`, `:4324`; `lsp_analyze.zig:874`, `:975` |
+| 6 | 3.1: an arm is also each branch body of a `match`, numbered with the `if` arms in source order; the limit of 63 counts both; `boink explain` gives one line per branch | This doc 3.1, 3.2 |
+
+The `if` chain costs nothing in calls against a `match`, and its bytes are lower here (-380 B against the script `match`); a `match` statement would read better for a key table. Whether to add it is a V2 (or later) decision; V1 is unchanged by it.
+
+### 13.4 What V and 2f do not narrow
+
+| # | Event | Calls with V | Why |
+|---|---|---|---|
+| 1 | Escape | 8 | It writes `op` (5 readers: the sign and 4 `class:active`) and `error` even when they already hold `None` and `""`. Equal values count as writes (decision 3, section 5) |
+| 2 | Digit | 2 | `fresh = Bool.False` on every digit, also when it is already false: the `class:fresh` hole runs. Same rule |
+| 3 | `=` | 11 (13 static) | It writes `history`, so the count and every history row run again, with a keys call. The append reads `history.len()` for the entry number, so boink does not make it an edit statement (W5); `history = history.append(e)` with an `e` that does not read `history` is one (an earlier form of the app had `edits history` in `boink explain`). Not V: V removes only the `error` and `memory` readers here |
+| 4 | Operator | 6 | Correct: `op` has 5 readers, `fresh` 1, `acc` none |
+| 5 | Any | - | 2f has nothing to do here: the model is flat, and no arm writes two fields of one list item. Every arm set is already a set of whole fields |
+
+### 13.5 Other findings
+
+| # | Finding | For |
+|---|---|---|
+| 1 | `{#each history as h, i (i)}` (the index as the key) passes boink, but the keys function is emitted as `boink_range(m.history, env, d).map(\|h\| boink_str(i))` with `i` unbound. Roc then crashes (SIGSEGV in `boxy_lowering`, `roc check` too) with no diagnostic, in place of an "unknown name" error. boink should bind the index in the keys function or reject an index key with an error | boink session |
+| 2 | The report line cost in an app with no edit statement is about 105 B, over the 60 B gate of V2 (13.2) | V2 |
+| 3 | V2 must put a report line in an `else` block that writes (the `=` click: `if` then 16, `else` 47) as well as in the `then` block; 3.2 says "the first line of arm k", which covers it | V2 |
