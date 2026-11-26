@@ -157,12 +157,7 @@ pub fn Engine(comptime H: type) type {
         /// Compile lowered ops. Returns the index of the root template.
         pub fn addTemplates(t: RocTemplate) u32 {
             H.lowered(t);
-            const items = t.ops.items();
-            if (items.len == 0) H.fail("engine: a template without ops");
-            return (if (H.output == .html)
-                Compiler.compile(gpa, items, t.gates.items(), &TMPLS, addTemplate)
-            else
-                Compiler.compile(gpa, items, t.gates.items(), H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
+            return compileOps(t.ops.items(), t.gates.items());
         }
 
         /// Dev mode: compile ops that are not a Roc op list (`devSwap`).
@@ -279,9 +274,18 @@ pub fn Engine(comptime H: type) type {
             var arg = holeArg();
             arg.ev = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
+            return addEntry(ti, si, key, lowered, 0);
+        }
+
+        /// A new entry for slot `si` of template `ti` and `key`: the templates of the ops of
+        /// `lowered` from op `from` on (a derive's child: from 1, after its next derive).
+        fn addEntry(ti: u32, si: u32, key: []const u8, lowered: RocTemplate, from: usize) u32 {
             var made: std.ArrayList(u32) = .empty;
             CREATED = &made;
-            const child = addTemplates(lowered);
+            H.lowered(lowered);
+            if (SETS) Compiler.IN_DERIVE = from > 0;
+            const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
+            if (SETS) Compiler.IN_DERIVE = false;
             CREATED = null;
             STAT_COMPILES += 1;
             const id: u32 = FREE_ENTRIES.pop() orelse blk: {
@@ -543,8 +547,8 @@ pub fn Engine(comptime H: type) type {
             // A leaving block stopped its subscriptions when it left.
             const live = b.live;
             if (!ANIM or live) stopSubs(i);
-            // The first slots are the derives; each keeps its table in `key` (`tableOf`).
-            for (b.slots[0..tmpl(b.tmpl).nderives]) |*s| if (s.key.items.len > 0) dropTable(tableOf(s));
+            // A derive keeps its table in `key` (`tableOf`).
+            for (b.slots, tmpl(b.tmpl).slots) |*s, *sl| if (sl.kind == compile.DERIVE and s.key.items.len > 0) dropTable(tableOf(s));
             for (b.slots) |*s| {
                 for (s.kids.items) |k| freeBlock(k);
                 s.kids.deinit(gpa);
@@ -607,6 +611,22 @@ pub fn Engine(comptime H: type) type {
 
         /// Remove child `kid` of slot `si` of block `i` (the caller took it out of the
         /// kids): with an outro it leaves, else its nodes go now.
+        /// The part of slot `si` of block `i` (a `show`, `switch` or derive child) leaves, if
+        /// it has one.
+        noinline fn dropPart(i: u32, si: u32) void {
+            const kids = &blk(i).slots[si].kids;
+            if (kids.items.len == 0) return;
+            const kid = kids.items[0];
+            kids.clearRetainingCapacity();
+            removeIn(i, si, kid);
+        }
+
+        /// At a refresh, slot `si` of block `i` (template slot `sl`) gets a new part of
+        /// template `ct` at its anchor.
+        noinline fn mountPart(i: u32, si: u32, sl: *const Slot, ct: u32, key: []const u8) void {
+            appendKid(i, si, mountNew(ct, i, si, .part, key, 0, anchorOf(i, sl)));
+        }
+
         fn removeIn(i: u32, si: u32, kid: u32) void {
             if (ANIM and hasOutro(kid)) {
                 H.leave(kid);
@@ -710,7 +730,13 @@ pub fn Engine(comptime H: type) type {
         /// Bring leaving block `i` back (the caller put it in the kids).
         fn revive(i: u32) void {
             thaw(i);
-            // A refresh of everything: no read set, gate, select or shape skip, no edit report.
+            refreshEvery(i);
+            H.revive(i);
+        }
+
+        /// A refresh of block `i` with everything called: no read set, gate, select or shape
+        /// skip, no edit report (a revived block; the child of a derive whose value changed).
+        noinline fn refreshEvery(i: u32) void {
             const deps = DEPS;
             const kdeps = KDEPS;
             const edits = EDITS;
@@ -728,7 +754,6 @@ pub fn Engine(comptime H: type) type {
             WRITE = write;
             // As a mount: this refresh does not visit it again.
             blk(i).epoch = EPOCH;
-            H.revive(i);
         }
 
         /// Undo `freeze` on the subtree of block `i` (not on the leaving blocks under it).
@@ -959,6 +984,8 @@ pub fn Engine(comptime H: type) type {
                     appendKid(i, si, mountBlock(ct, i, .part, if (REVIVE) blk(i).slots[si].key.items else "", 0, anchor));
                 },
                 SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
+                // The child form of a derive (`n` 0): its first table, and its child from it.
+                compile.DERIVE => if (si >= tmpl(ti).nderives) deriveChild(i, si, null, true),
                 else => {},
             }
         }
@@ -1012,19 +1039,11 @@ pub fn Engine(comptime H: type) type {
         noinline fn runDerives(i: u32, t: *const Tmpl, mount: bool) void {
             for (t.slots[0..t.nderives], 0..) |*d, si| {
                 if (!mount and SETS and d.deps & DEPS == 0) {
-                    // The check host calls it again after the refresh (`verifyDerives`).
+                    // The check host calls it again after the refresh (`verifyDerive`).
                     if (DEBUG) DBG_SKIP = true;
                     continue;
                 }
-                const nt = callTable(if (mount) d.branch else tableOf(&blk(i).slots[si]).ops.items()[0].branch);
-                if (!mount and nt.ops.items().len == 0) {
-                    dropTable(nt);
-                    continue;
-                }
-                // A table that is not `[]` starts with the next derive.
-                if (nt.ops.items().len == 0 or nt.ops.items()[0].code != compile.DERIVE) badDerive();
-                if (!mount) dropTable(tableOf(&blk(i).slots[si]));
-                setTable(&blk(i).slots[si], nt);
+                if (!nextTable(&blk(i).slots[si], d, mount)) continue;
                 if (SETS and !mount) joinWrite(d.keys_deps);
             }
         }
@@ -1043,12 +1062,15 @@ pub fn Engine(comptime H: type) type {
         /// `name` is the `a` of its op (`Hole.name`, `Slot.key`): the op's `n` is the mark.
         inline fn holeFn(i: u32, f: Callable, name: *const RocStr) Callable {
             const n = @as(*const H.Op, @alignCast(@fieldParentPtr("a", name))).n;
-            return if (n < compile.READER_MIN) f else readerFn(i, @truncate(n));
+            return if (n < compile.READER_MIN) f else readerFn(i, n, name);
         }
 
-        /// Reader `rd` (`n` = (derive + 1) x 256 + reader) in block `i`: the text of op
-        /// `reader` of the table of that derive, in the nearest block at or above `i` with derives.
-        noinline fn readerFn(i: u32, rd: u16) Callable {
+        /// Reader `n` in block `i`. CHILD_READER: a hole of the child of a derive (`childFn`).
+        /// Else `n` = (derive + 1) x 256 + reader: the text of op `reader` of the table of that
+        /// derive, in the nearest block at or above `i` with derives.
+        noinline fn readerFn(i: u32, n: u32, name: *const RocStr) Callable {
+            if (n == compile.CHILD_READER) return childFn(i, name);
+            const rd: u16 = @truncate(n);
             var at = i;
             while (tmpl(blk(at).tmpl).nderives == 0) : (at = blk(at).parent) {
                 if (blk(at).parent == NONE) badDerive();
@@ -1062,6 +1084,100 @@ pub fn Engine(comptime H: type) type {
             return ops[j].text;
         }
 
+        // The child form (`View.computed`, op DERIVE with `n` 0, step K2). The derive is a slot;
+        // its child is the ops of its table after op 0, compiled at run time as a switch
+        // branch is, into an entry of the slot (`childTemplate`): at the mount of the slot,
+        // and for a table with a new shape. The engine marks the reader ops of the table it
+        // compiles from (CHILD_READER), so a hole of the child calls the same op of the
+        // current table (`childFn`), and the child of a later table with the same shape
+        // (`sameShape`) keeps its nodes. A changed value refreshes the child with every hole
+        // called (`refreshEvery`); its holes that name no labels read DERIVE_PLACE, so a write
+        // that does not change the value calls none of them. A new shape mounts the child again.
+
+        /// The next table of derive slot `sl` with state `st`: at its mount its first table;
+        /// at a refresh the table that op 0 of the current one gives, `[]` (false: the old
+        /// table stays) or a new one, which replaces the old. A table that is not `[]` has op
+        /// 0 the next derive, then its readers (`n` 1) or child (`n` 0). The one place both
+        /// derive forms step their table (`runDerives`, `deriveChild`).
+        noinline fn nextTable(st: *SlotState, sl: *const Slot, mount: bool) bool {
+            const nt = callTable(if (mount) sl.branch else tableOf(st).ops.items()[0].branch);
+            const ops = nt.ops.items();
+            if (!mount and ops.len == 0) {
+                dropTable(nt);
+                return false;
+            }
+            if (ops.len < 2 or ops[0].code != compile.DERIVE) badDerive();
+            if (!mount) dropTable(tableOf(st));
+            setTable(st, nt);
+            return true;
+        }
+
+        /// The child of table `y` keeps the template compiled from table `x` (`childTemplate`):
+        /// the same ops after op 0 (code, `a`, `b`, and `n` but for a reader op marked in `x`),
+        /// and each one an element, a text, a hole, a `show` flag or a scope, whose functions
+        /// `childFn` looks up in the current table. A list, switch, handler, subscription or
+        /// derive keeps functions of the table it was compiled from: a new table mounts it again.
+        fn sameShape(x: []const H.Op, y: []const H.Op) bool {
+            if (x.len != y.len) return false;
+            for (x[1..], y[1..]) |*p, *q| {
+                const c = q.code;
+                if (!keepsShape(c)) return false;
+                if (p.code != c or (p.n != q.n and p.n != compile.CHILD_READER) or !compile.sameStr(slice(&p.a), slice(&q.a)) or !compile.sameStr(slice(&p.b), slice(&q.b))) return false;
+            }
+            return true;
+        }
+
+        /// The template of the child of table `t` (ops 1..) of derive slot `si` of template
+        /// `ti`: a new entry, which keeps a reference to `t`. Its reader ops get the mark
+        /// CHILD_READER, so a hole calls the same op of the current table (`childFn`).
+        noinline fn childTemplate(ti: u32, si: u32, t: RocTemplate) u32 {
+            evict();
+            for (t.ops.items()) |*o| {
+                if (isChildReader(o.code)) @constCast(o).n = compile.CHILD_READER;
+            }
+            if (@hasDecl(RocTemplate, "incref")) t.incref(1);
+            return addEntry(ti, si, "", t, 1);
+        }
+
+        /// The function of reader op `name` of a derive child, for block `i` of the child: the
+        /// same op of the current table of its derive. The root block of the child is the one
+        /// whose template is an entry of a derive slot; the derive is in the block above it.
+        noinline fn childFn(i: u32, name: *const RocStr) Callable {
+            var at = i;
+            while (true) : (at = blk(at).parent) {
+                const id = TMPLS.items[blk(at).tmpl].entry;
+                if (id != NONE and tmpl(SWITCH.items[id].tmpl).slots[SWITCH.items[id].slot].kind == compile.DERIVE) break;
+                if (blk(at).parent == NONE) badDerive();
+            }
+            const e = &SWITCH.items[TMPLS.items[blk(at).tmpl].entry];
+            const op: *const H.Op = @alignCast(@fieldParentPtr("a", name));
+            const j = (@intFromPtr(op) - @intFromPtr(e.lowered.ops.items().ptr)) / @sizeOf(H.Op);
+            const ops = tableOf(&blk(blk(at).parent).slots[e.slot]).ops.items();
+            if (j >= ops.len) badDerive();
+            return ops[j].text;
+        }
+
+        /// The child form of derive slot `si` of block `i`: at its mount (`mount`), its first
+        /// table and its child; at a refresh whose write met its read set, the same value
+        /// refreshes the child as any part, and a new value gives the new table and its child:
+        /// with every hole called when it has the same shape, else mounted again.
+        noinline fn deriveChild(i: u32, si: u32, on: ?u32, mount: bool) void {
+            const ti = blk(i).tmpl;
+            const sl = &tmpl(ti).slots[si];
+            // The slot states of a block are their own allocation: a mount does not move them.
+            const st = &blk(i).slots[si];
+            if (!nextTable(st, sl, mount)) return refreshBlock(st.kids.items[0], on);
+            const nt = tableOf(st);
+            if (!mount) {
+                const kid = st.kids.items[0];
+                // The same shape: the child keeps its nodes, and its holes call the new table.
+                if (sameShape(SWITCH.items[TMPLS.items[blk(kid).tmpl].entry].lowered.ops.items(), nt.ops.items())) return refreshEvery(kid);
+                dropPart(i, si);
+            }
+            const ct = childTemplate(ti, si, nt);
+            if (mount) appendKid(i, si, mountBlock(ct, i, .part, "", 0, anchorOf(i, sl))) else mountPart(i, si, sl, ct, "");
+        }
+
         /// Load error on the check host: a derive reads the place of a later derive (they run
         /// in op order). A release host trusts the order (boink sorts them, K3).
         noinline fn deriveOrder(ds: []const Slot) void {
@@ -1071,19 +1187,17 @@ pub fn Engine(comptime H: type) type {
             };
         }
 
-        /// Check host: a derive of block `i` with a new value after the refresh missed the write.
-        noinline fn verifyDerives(i: u32) void {
-            for (blk(i).slots[0..tmpl(blk(i).tmpl).nderives], 0..) |*st, k| {
-                const n = callTable(tableOf(st).ops.items()[0].branch);
-                const changed = n.ops.items().len != 0;
-                dropTable(n);
-                if (!changed or !begin()) continue;
-                say("derived: after the ");
-                sayQ(DBG_EVENT);
-                say(" write, derive ");
-                sayNum(k);
-                say(" has a new value, but the write missed its read set: its labels must name each field it reads\n");
-            }
+        /// Check host: derive slot `k` (state `st`) has a new value after the refresh: the write missed it.
+        noinline fn verifyDerive(st: *const SlotState, k: usize) void {
+            const n = callTable(tableOf(st).ops.items()[0].branch);
+            const changed = n.ops.items().len != 0;
+            dropTable(n);
+            if (!changed or !begin()) return;
+            say("derived: after the ");
+            sayQ(DBG_EVENT);
+            say(" write, derive ");
+            sayNum(k);
+            say(" has a new value, but the write missed its read set: its labels must name each field it reads\n");
         }
 
         // -------------------------------------------------------------------
@@ -1145,8 +1259,8 @@ pub fn Engine(comptime H: type) type {
         fn refreshSlot(i: u32, si: u32, on: ?u32) void {
             const ti = blk(i).tmpl;
             const sl = &tmpl(ti).slots[si];
-            if (SETS and (sl.kind == SLOT_SHOW or sl.kind == SLOT_SWITCH) and sl.deps & DEPS == 0) {
-                // The flag or key reads no written field: the part or branch stays as it is.
+            if (SETS and (sl.kind == SLOT_SHOW or sl.kind == SLOT_SWITCH or sl.kind == compile.DERIVE) and sl.deps & DEPS == 0) {
+                // The flag, key or derive reads no written field: the part, branch or value stays as it is.
                 if (DEBUG) DBG_SKIP = true;
                 const kids = blk(i).slots[si].kids.items;
                 if (kids.len > 0) refreshBlock(kids[0], on);
@@ -1160,12 +1274,8 @@ pub fn Engine(comptime H: type) type {
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
-                        appendKid(i, si, mountNew(sl.child, i, si, .part, "", 0, anchorOf(i, sl)));
-                    } else if (kids.len > 0) {
-                        const kid = kids[0];
-                        blk(i).slots[si].kids.clearRetainingCapacity();
-                        removeIn(i, si, kid);
-                    }
+                        mountPart(i, si, sl, sl.child, "");
+                    } else dropPart(i, si);
                 },
                 SLOT_SWITCH => {
                     const s = callText(sl.text);
@@ -1174,15 +1284,13 @@ pub fn Engine(comptime H: type) type {
                     if (std.mem.eql(u8, st.key.items, key)) {
                         if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], on);
                     } else {
-                        const old: ?u32 = if (st.kids.items.len > 0) st.kids.items[0] else null;
-                        st.kids.clearRetainingCapacity();
-                        if (old) |kid| removeIn(i, si, kid);
+                        dropPart(i, si);
                         const st2 = &blk(i).slots[si];
                         st2.key.clearRetainingCapacity();
                         st2.key.appendSlice(gpa, key) catch H.oom();
                         const ct = branchTemplate(ti, si, key);
                         // With revival a switch part keeps its key: a branch comes back only for its own key.
-                        appendKid(i, si, mountNew(ct, i, si, .part, if (REVIVE) key else "", 0, anchorOf(i, sl)));
+                        mountPart(i, si, sl, ct, if (REVIVE) key else "");
                     }
                     H.dropStr(s);
                 },
@@ -1194,6 +1302,7 @@ pub fn Engine(comptime H: type) type {
                     }
                     refreshBlock(kid, on);
                 },
+                compile.DERIVE => if (si >= tmpl(ti).nderives) deriveChild(i, si, on, false),
                 else => {},
             }
         }
@@ -1529,7 +1638,7 @@ pub fn Engine(comptime H: type) type {
                     EDITS = 0; // not understood: the lists refresh in full
                     return;
                 }
-                if (nm.len == op.len and compile.sameUpTo(op, nm)) break;
+                if (compile.sameStr(op, nm)) break;
             }
             const off = EDIT_NUMS.items.len;
             EDIT_NUMS.append(gpa, kind) catch H.oom();
@@ -1994,7 +2103,6 @@ pub fn Engine(comptime H: type) type {
             const item = blk(i).kind == .item;
             if (item) envPush(blk(i).index);
             defer if (item) envPop();
-            if (t.nderives > 0) verifyDerives(i);
             for (t.holes, 0..) |*h, hi| {
                 const cell = &blk(i).cells[hi];
                 if (h.kind == HOLE_BOOL) {
@@ -2077,6 +2185,10 @@ pub fn Engine(comptime H: type) type {
                     if (same and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 SLOT_GATE => if (GATES) verifyBlock(st.kids.items[0], on, why),
+                compile.DERIVE => {
+                    verifyDerive(st, si);
+                    if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+                },
                 else => {},
             }
         }
@@ -2282,6 +2394,33 @@ test "splitKey: an indexed key gives its source index; Lift's filler keys stay p
     }
 }
 
+
+// The derive child form (K2), by op code. Below DERIVE a list, switch, subscription or select
+// list keeps the functions of the table it was compiled from, so a child with one cannot keep
+// its nodes for a new table; nor can one with a derive or a handler (DERIVE and up). Its
+// reader ops are its holes and `show` flags. One bit per code: smaller wasm than a chain of
+// compares.
+const NEW_SHAPE: u16 = 1 << compile.EACH | 1 << compile.SWITCH | 1 << compile.SUB | 1 << compile.EACH_SEL;
+const CHILD_READERS: u16 = 1 << compile.TEXT_OF | 1 << compile.SHOW | 1 << compile.ATTR | 1 << compile.PROP | 1 << compile.BOOL | 1 << compile.STYLE;
+
+fn keepsShape(c: u8) bool {
+    return c < compile.DERIVE and NEW_SHAPE >> @as(u4, @intCast(c)) & 1 == 0;
+}
+
+fn isChildReader(c: u8) bool {
+    return c < compile.DERIVE and CHILD_READERS >> @as(u4, @intCast(c)) & 1 != 0;
+}
+
+test "derive child form: the ops that keep its shape for a new table, and its reader ops (K2)" {
+    for (0..256) |k| {
+        const c: u8 = @intCast(k);
+        const keeps = c < compile.DERIVE and c != compile.EACH and c != compile.SWITCH and c != compile.SUB and c != compile.EACH_SEL;
+        try std.testing.expectEqual(keeps, keepsShape(c));
+        const reader = c == compile.TEXT_OF or c == compile.SHOW or (c >= compile.ATTR and c <= compile.STYLE);
+        try std.testing.expectEqual(reader, isChildReader(c));
+    }
+    try std.testing.expect(!keepsShape(compile.DERIVE) and !keepsShape(compile.ON) and !keepsShape(compile.SWITCH));
+}
 test {
     _ = @import("engine_scope_test.zig");
     _ = @import("engine_each_with_test.zig");

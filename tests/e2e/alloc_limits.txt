@@ -24,9 +24,15 @@
 # joined labels `rows[].tags` and interns that read path (2 calls; without the scope the
 # inc is 133 calls, 28,401 bytes). The `[]` labels of "+tag", "+10", "+" and "open" cost
 # their event strings and save the quiet `on_click_at` and its lens.
+# K2 (2026-11-26): L3 TodoMVC's count is `Html.computed` (docs/BOINK_CONSOLIDATE.md 11.8,
+# 15): a changed count makes a new derive table (the child view as of the value, lowered:
+# its op list and one closure per hole), 12 calls and 1,736 bytes: todomvc.toggle 7 328 ->
+# 19 2064. The first add shows the footer, whose derive mounts its first table and the
+# child (13 calls): todomvc.add 5 224 -> 18 2048. An update that keeps the count allocates
+# nothing more. All L3 builds (speed, size, l3-sets).
 
-speed/todomvc.add 5 224
-speed/todomvc.toggle 7 328
+speed/todomvc.add 18 2048
+speed/todomvc.toggle 19 2064
 speed/jsbench.select 10 384
 speed/jsbench.swap 1 48
 speed/jsbench.append 5004 266156
@@ -34,8 +40,8 @@ speed/outer.note 11 166074
 speed/stress.add 20 1288
 speed/stress.inc 135 29864
 
-size/todomvc.add 5 224
-size/todomvc.toggle 7 328
+size/todomvc.add 18 2048
+size/todomvc.toggle 19 2064
 size/jsbench.select 10 384
 size/jsbench.swap 1 48
 size/jsbench.append 5004 266156
@@ -79,16 +85,16 @@ boink-check-ops-size/outer.note 1 44
 boink-check-ops-size/stress.add 25 1024
 boink-check-ops-size/stress.inc 9 328
 
-l3-sets-speed/todomvc.add 5 224
-l3-sets-speed/todomvc.toggle 7 328
+l3-sets-speed/todomvc.add 18 2048
+l3-sets-speed/todomvc.toggle 19 2064
 l3-sets-speed/stress.add 20 1288
 l3-sets-speed/stress.inc 135 29864
 l3-sets-speed/jsbench.select 10 384
 l3-sets-speed/jsbench.swap 1 48
 l3-sets-speed/jsbench.append 5004 266156
 
-l3-sets-size/todomvc.add 5 224
-l3-sets-size/todomvc.toggle 7 328
+l3-sets-size/todomvc.add 18 2048
+l3-sets-size/todomvc.toggle 19 2064
 l3-sets-size/stress.add 20 1288
 l3-sets-size/stress.inc 135 29864
 l3-sets-size/jsbench.select 10 384

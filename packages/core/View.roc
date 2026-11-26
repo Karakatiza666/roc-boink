@@ -62,9 +62,7 @@ View(s) := [
 	## A derived value (docs/BOINK_CONSOLIDATE.md 11.2). The function runs the derive
 	## on the model: `Err(Same)` when the value is equal to the one it holds, else the
 	## child as of the new value and the next derive (a `Derive` that holds it). The
-	## static meaning is the child of the value from nothing. Step K2 gives the
-	## constructor (`View.computed`) and the engine part that mounts the child; until
-	## then a host rejects its op (16 with `n` 0).
+	## static meaning is the child of the value from nothing. `View.computed` makes it.
 	Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same]))),
 ].{
 
@@ -130,6 +128,19 @@ View(s) := [
 	## serves every key (a `switch` keeps one template for each key it saw).
 	remount : (s -> Str), View(s) -> View(s)
 	remount = |f, child| Switch(1, View.str_fn(f), |_| child)
+
+	## A value computed from the model, kept by this node: `child` gets it. `f` runs
+	## at mount and after a write that reaches the node (the labels of the scope
+	## around it, as a hole); when its value is equal (`==`) to the one it holds,
+	## nothing in `child` runs. When it changed, every hole in `child` runs again
+	## with the new value; a write that does not change it calls none of them. So
+	## the holes of `child` read only the value: a hole there that also reads the
+	## model says so with a scope (`scope`, its labels from the root, as in a
+	## switch branch). The value is not in the model: a handler that needs it
+	## calls `f`. The host keeps the nodes of `child` when its shape (tags, static
+	## text, attributes) stays the same, and mounts it again when it changes.
+	computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	computed = |f, child| derive_of(f, child, Err(None))
 
 	## Pick a branch by a value with `==`, typically a tag of a union:
 	## `switch_on(|m| m.page, [Home, Counters, About], page_view)`. A typo in
@@ -245,6 +256,19 @@ is_row = |node|
 		Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Gate(_, c) => is_row(c)
 		_ => Bool.False
 	}
+
+# The derive of `computed`: `old` is the value it holds (`Err(None)` before the first call).
+derive_of : (s -> k), (k -> View(s)), Try(k, [None]) -> View(s) where [k.is_eq : k, k -> Bool]
+derive_of = |f, child, old|
+	Derive(
+		|m, _, _| {
+			v = f(m)
+			match old {
+				Ok(o) if o == v => Err(Same)
+				_ => Ok((child(v), derive_of(f, child, Ok(v))))
+			}
+		},
+	)
 
 # A task node: a subscription of kind "task" whose handler starts the task.
 # No new `View` variant, so lifting, lowering and rendering it cost no code.
@@ -408,4 +432,23 @@ expect {
 	d : View(Str)
 	d = Derive(|m, _, _| Ok((View.text("${m}!"), View.text(""))))
 	View.render(View.el("p", [], [d]), "a") == "<p>a!</p>"
+}
+
+# `computed`: the static render is the child of the value; the derive gives `Same` for an equal value.
+expect {
+	view : View({ a : U64, b : Str })
+	view = View.computed(|m| m.a // 2, |h| View.text_of(|_| h.to_str()))
+	same = match view {
+		Derive(g) =>
+			match g({ a: 4, b: "x" }, [], 0) {
+				Ok((_, Derive(next))) =>
+					match (next({ a: 5, b: "y" }, [], 0), next({ a: 6, b: "y" }, [], 0)) {
+						(Err(Same), Ok(_)) => Bool.True
+						_ => Bool.False
+					}
+				_ => Bool.False
+			}
+		_ => Bool.False
+	}
+	View.render(View.el("p", [], [view]), { a: 7, b: "" }) == "<p>3</p>" and same
 }

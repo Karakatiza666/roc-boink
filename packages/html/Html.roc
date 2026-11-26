@@ -394,6 +394,16 @@ Html :: [].{
 	show : (s -> Bool), View(s) -> View(s)
 	show = |f, child| View.show(f, child)
 
+	## A value computed from the model, kept by this node: `child` gets it
+	## (`View.computed`). `f` runs when a write reaches the node; when the value is
+	## equal to the last one, no hole in `child` runs. The holes of `child` read the
+	## value only: one that also reads the model says so with a `scope` inside.
+	## `computed(left, |n| text_of(|_| "${n.to_str()} left"))`. A static text
+	## that uses the value (`text("${n.to_str()}")`) changes the shape of `child`:
+	## each new value mounts it again.
+	computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]
+	computed = |f, child| View.computed(f, child)
+
 	## Pick a branch by key. `branch` runs one time for each key.
 	switch : (s -> Str), (Str -> View(s)) -> View(s)
 	switch = |f, branch| View.switch(f, branch)

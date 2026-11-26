@@ -95,15 +95,21 @@ view =
 						"footer",
 						[Html.class("footer")],
 						[
+							# `left` runs when the todos change; the count holes read only its value,
+							# so a write that keeps the count calls neither.
 							Html.scope(
 								"todos",
-								Html.el(
-									"span",
-									[Html.class("todo-count")],
-									[
-										Html.el("strong", [], [Html.text_of(|m| left(m).to_str())]),
-										Html.text_of(|m| if (left(m) == 1) " item left" else " items left"),
-									],
+								Html.computed(
+									left,
+									|n|
+										Html.el(
+											"span",
+											[Html.class("todo-count")],
+											[
+												Html.el("strong", [], [Html.text_of(|_| n.to_str())]),
+												Html.text_of(|_| if (n == 1) " item left" else " items left"),
+											],
+										),
 								),
 							),
 							Html.el(

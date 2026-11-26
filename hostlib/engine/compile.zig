@@ -50,12 +50,23 @@ pub const BOOL: u8 = 13;
 pub const STYLE: u8 = 14;
 /// A derived value (docs/BOINK_CONSOLIDATE.md 11.2, step K1): its `branch` gives its table
 /// (`[]` when the value did not change, else op 16, the next derive, then the readers).
-/// A node (an anchor and a slot of kind DERIVE, no child op), before any other slot op of
-/// its template, so slot k is derive k. `n` 1 (boink): `b` is its read
-/// set, `a` its place (a write set); its readers are holes and `show` flags of its template
-/// and the templates under it whose `n` is READER_MIN or more. `n` 0 (the child form of
-/// `View.Derive`, step K2, mounted at the anchor) is not compiled yet: a malformed template.
+/// A node (an anchor and a slot of kind DERIVE, no child op). `n` 1 (boink): before any
+/// other slot op of its template, so slot k is derive k; `b` is its read set, `a` its place
+/// (a write set); its readers are holes and `show` flags of its template and the templates
+/// under it whose `n` is READER_MIN or more. `n` 0 (`View.computed`, step K2): a slot like
+/// any other, after the derives of `n` 1; `b` its read set (the scope's); the ops of its
+/// table after op 0 are its child, which the engine compiles at run time (`DERIVE_PLACE`)
+/// and mounts at the anchor.
 pub const DERIVE: u8 = 16;
+/// The place of the child of a derive with `n` 0: the read path of a hole of the child
+/// that names no labels (it reads the value only). No handler writes it; the engine wakes
+/// the holes of the child when the value changes (a write of all wakes them too).
+pub const DERIVE_PLACE = "\x02";
+/// A hole or `show` op of the child of a derive with `n` 0 whose function the engine takes
+/// from the same op of the derive's current table. The engine sets this `n` on the ops of
+/// the table it compiles the child from (the child of a later table with the same shape
+/// keeps the nodes and calls the new functions).
+pub const CHILD_READER: u32 = 0xFFFF_FFFF;
 /// A hole or `show` op with this `n` or more reads a derive: `n` = (derive + 1) x 256 +
 /// reader, and the engine calls the `text` of op `reader` of that derive's table. The engine
 /// reads the mark from the op (through the hole's `name`, which points into the op), so
@@ -129,7 +140,7 @@ pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
     const sides = [_][]const u8{ "data-boink-t", "data-boink-in", "data-boink-out", "data-boink-animate" };
     const all = [_]u8{ ANIM_IN | ANIM_OUT, ANIM_IN, ANIM_OUT, ANIM_FLIP };
     for (sides, all) |side, bits| {
-        if (name.len != side.len or !sameUpTo(name, side)) continue;
+        if (!sameStr(name, side)) continue;
         const v = value orelse return bits;
         const g = v.len >= 6 and sameUpTo(v[v.len - 6 ..], "global") and (v.len == 6 or v[v.len - 7] == ' ');
         return if (g) bits | (bits & (ANIM_IN | ANIM_OUT)) << 2 else bits;
@@ -177,6 +188,11 @@ pub fn tokenOf(b: []const u8, k: usize) []const u8 {
         start = at + 1;
     };
     return if (n == k) b[start..] else "";
+}
+
+/// Bytes `x` and `y` are equal (one body for every such check: small in wasm).
+pub fn sameStr(x: []const u8, y: []const u8) bool {
+    return x.len == y.len and sameUpTo(x, y);
 }
 
 /// Bytes `x` and `y` are equal for `y.len` bytes (a plain loop, small in wasm).
@@ -508,6 +524,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         const Self = @This();
 
+        /// The ops are the child of a derive with `n` 0 (the engine sets it while it compiles
+        /// one): a read outside any label scope is a read of DERIVE_PLACE, not of all.
+        pub var IN_DERIVE: bool = false;
+
         // ---- The paths of the app (sets, H1, docs/BOINK_CONSOLIDATE.md 12). Every path
         // that a set names is kept once. A read path gets the next of 63 read bits; past
         // them read paths share bit 63 (OVERFLOW), which every write of something wakes. A
@@ -546,7 +566,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// traps, as elsewhere in the host: no error union in the walk.
         noinline fn pathSet(gpa: Allocator, s: []const u8, read: bool) u64 {
             var k: u32 = 0;
-            while (k < PTEXT.items.len and !(pathAt(k).len == s.len and sameUpTo(pathAt(k), s))) k = nextPath(k);
+            while (k < PTEXT.items.len and !sameStr(pathAt(k), s)) k = nextPath(k);
             if (k == PTEXT.items.len) {
                 if (s.len > 0xFFFF) return ALL;
                 PTEXT.appendSlice(gpa, &.{ NO_BIT, @truncate(s.len), @truncate(s.len >> 8) }) catch @trap();
@@ -757,7 +777,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (std.mem.eql(u8, name, "@shared")) return if (c.pair[1].len > 0) c.pathsOf(c.pair[1], read) else c.underScope("shared", read);
             // `/path`: a path from the root, whatever the scope (`/` alone: all).
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
-            if (c.scope.len == 0) return if (name.len == 0) ALL else pathSet(c.gpa, name, read);
+            if (c.scope.len == 0) return if (name.len > 0) pathSet(c.gpa, name, read) else if (read and IN_DERIVE) pathSet(c.gpa, DERIVE_PLACE, true) else ALL;
             if (name.len == 0) return c.pathsOf(c.scope, read);
             if (inScope(c.scope, name)) return pathSet(c.gpa, name, read);
             var buf: [256]u8 = undefined;
@@ -1083,10 +1103,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
                 EACH, EACH_SEL, SHOW, SWITCH, DERIVE => {
-                    // The child form of a derive (`n` 0, `View.Derive`) is step K2: the host traps on it.
-                    // Derives are the first slots of their template (slot k is derive k): one before
-                    // another slot is a malformed template, as is the child form.
-                    if (o.code == DERIVE and (o.n != 1 or b.slots.items.len != b.nderives)) return error.OutOfMemory;
+                    // The derives of `n` 1 are the first slots of their template (slot k is derive k):
+                    // one after another slot is a malformed template. `n` 0 (the child form) is any slot.
+                    if (o.code == DERIVE and (o.n > 1 or (o.n == 1 and b.slots.items.len != b.nderives))) return error.OutOfMemory;
                     const r = if (html) r: {
                         const r = try c.here(b, w);
                         try b.html.appendSlice(gpa, ANCHOR);
@@ -1145,10 +1164,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
                     });
-                    b.nderives += @intFromBool(o.code == DERIVE);
+                    b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a

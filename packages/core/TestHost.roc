@@ -996,7 +996,7 @@ expect {
 	h.html() == "<div><button></button><p>1</p></div>" and h.lawful()
 }
 
-# A derive of the count of `n` digits, as `View.computed` (K2) will make it; its child
+# A derive of the count of `n` digits, as `View.computed` makes it; its child
 # shows the value.
 test_derive : Try(U64, [None]) -> View({ n : U64 })
 test_derive = |old|

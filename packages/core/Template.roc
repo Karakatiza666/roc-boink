@@ -409,7 +409,7 @@ expect {
 call_ev : Str -> Template.Call(Str)
 call_ev = |key| { model: Box.box(""), env: [], ev: key, block: 0 }
 
-# A derive of the byte count of the model, as `View.computed` (K2) will make it.
+# A derive of the byte count of the model, as `View.computed` makes it.
 test_derive : Try(U64, [None]) -> View(Str)
 test_derive = |old|
 	Derive(

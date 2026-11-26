@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### K2: `View.computed` and `Html.computed`, the child form of a derived value (docs/BOINK_CONSOLIDATE.md K2, 11.8)
+
+- `View.computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]` and `Html.computed` (the same): the value is visible in the child only; the user declares no field and gives no lens. A new value that is equal to the old (`is_eq`) gives `[]`, so no hole of the child is called.
+- Engine (`engine.zig`): op DERIVE with `n` 0 is a slot like any other (its child is the ops of its table after op 0), compiled once from the first table into a switch entry of the slot (`childTemplate`); its reader ops get the mark `CHILD_READER`, so a hole calls the same op of the current table (`childFn`). A new value with the same shape (`sameShape`) keeps the nodes and calls every hole of the child (`refreshEvery`); a new shape mounts the child again. Holes of the child that name no labels read `DERIVE_PLACE`, so a write that keeps the value calls none of them. Both derive forms step their table in one place (`nextTable`); `show`, `switch` and the child drop and mount their part through `dropPart` and `mountPart`. The check host verifies the child's derive (`verifyDerive`) and its block.
+- `compile.zig`: the child form is no longer a malformed template; `IN_DERIVE` (a read outside any label scope is a read of `DERIVE_PLACE`); one `sameStr`.
+- L3 TodoMVC's count (`left`) is `Html.computed`: hole calls 159 to 157 over the C0 steps (law `ok 16`); `tests/e2e/alloc_limits.txt` raised for the derive table (`todomvc.add` 5 to 18 allocations, `todomvc.toggle` 7 to 19).
+- Tests: `examples/computed.roc` with `tests/e2e/computed_test.roc` (in `tests/e2e/parts.txt`); 2 engine unit tests in `engine_derive_test.zig` (compiled once, same shape keeps nodes, a new shape remounts; the check host's "derived" line); the mask test in `engine.zig` (the ops that keep the shape, the reader ops), 2 mutants killed.
+- Size: +1,371 to +1,449 B per web app with no `computed` (all host engine code; the Roc side is unchanged in such an app), TodoMVC +2,890 B against the +2,900 B row gate. Size work (plain reductions only, user decision 2026-11-26): shared `nextTable` -216 B, `dropPart`/`mountPart` -103 B, bit masks -21 B, one `sameStr` -19 B. User decision (2026-11-27): the K2 sizes are accepted; 9 `perf/sizes.tsv` budgets raised.
+
 ### R1 (boink 0.16.0): a handler body is a Roc block (docs/BOINK_HANDLER_BODIES.md 3)
 
 - A handler body is now a Roc block. Roc parses all of its control flow: `if`/`else if`/`else` (no `else` needed), `match` with guards and patterns, `for`, `while`, locals, `var`, `dbg`, `expect`, effect calls. boink does not parse them. It rewrites only the leaves, the forms that Roc does not have: a write `path = e`, `model = e`, `drop(x)`, `select`. Their syntax does not change.
