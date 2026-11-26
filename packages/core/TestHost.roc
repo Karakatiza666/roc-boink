@@ -12,8 +12,9 @@ import Await
 # One step of a scope path: an `each` item by key.
 Step : [Item(Str)]
 
-# Counters: holes called, DOM writes made.
-Stats : { evals : U64, writes : U64 }
+# Counters: holes called, DOM writes made; and the identity the next mounted element gets
+# (`next`: it goes on from step to step, so an element keeps its identity while it stays).
+Stats : { evals : U64, writes : U64, next : U64 }
 
 # The kind of a write (4.6). `Select` (`on_select`, mode 3) writes only the selection:
 # it changes no list an `each` shows. `Shape` changes no item that stays in a list.
@@ -49,7 +50,8 @@ LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
 Live(s) := [
 	LText(Str),
 	LHole(Out.Text(s), Str),
-	LEl(Str, List(LAttr(s)), List(Live(s))),
+	## Identity, tag, attributes, children.
+	LEl(U64, Str, List(LAttr(s)), List(Live(s))),
 
 	## Keys hole, item template, live items by key, selection.
 	LEach(Out.Keys(s), View(s), List((Str, Live(s))), LSel(s)),
@@ -62,14 +64,14 @@ Live(s) := [
 
 	## A gate and its live child (a list, or the part of a `focus_eq`).
 	LGate(Out.Diff(s), Live(s)),
-	LSub(Str, Str, Attr(s)),
+	LSub(U64, Str, Str, Attr(s)),
 
 	## A derive: the next derive (it holds the value) and the live child of the value.
 	LDerive(View(s), Live(s)),
 ]
 
-# A mounted element, as a selector sees it.
-Elem : { tag : Str, id : Str, classes : List(Str) }
+# A mounted element, as a selector sees it, with its identity (`node`).
+Elem : { node : U64, tag : Str, id : Str, classes : List(Str) }
 
 ## A mounted view with its model and the cost of the last step.
 TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
@@ -77,7 +79,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## Mount `view` on `m`.
 	start : View(s), s -> TestHost(s)
 	start = |view, m| {
-		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0 })
+		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0 })
 		{ view, model: m, live, stats }
 	}
 
@@ -144,7 +146,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	write : TestHost(s), (s -> s) -> TestHost(s)
 	write = |h, f| {
 		next = f(h.model)
-		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, { evals: 0, writes: 0 })
+		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, { evals: 0, writes: 0, next: h.stats.next })
 		{ view: h.view, model: next, live, stats }
 	}
 
@@ -171,13 +173,85 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 		sel = parse_selector(selector)
 		elems(h.live, []).keep_if(|chain| matches(sel, chain)).len()
 	}
+
+	## A mounted node, as the spec runner's DOM sees it (docs/BOINK_SPECS.md 5):
+	## an element with its identity (`node`, kept while the element stays
+	## mounted), tag, attributes (a boolean attribute has the value ""), style
+	## properties and children; a text; or a subscription with its identity,
+	## kind and argument (as `View.Sub`).
+	Node := [
+		El({ node : U64, tag : Str, attrs : List((Str, Str)), styles : List((Str, Str)), children : List(TestHost.Node) }),
+		Text(Str),
+		Sub({ node : U64, kind : Str, arg : Str }),
+	]
+
+	## The live DOM as a tree: the top nodes of the view, in document order.
+	dom : TestHost(s) -> List(TestHost.Node)
+	dom = |h| dom_of(h.live)
+
+	## Dispatch `event` with data `ev` at the element or subscription `node`, as
+	## the web host does (`runtime.js` `onEvent`): the handlers of the element
+	## and of its ancestors, nearest first, each with its own refresh, so the
+	## stats are those of the last. An event that does not bubble (`focus`,
+	## `blur`, `mouseenter`, `mouseleave`) reaches the element only. With no
+	## handler the host is unchanged. A handler that takes a Ctx cannot run in
+	## a pure step (`NeedsCtx`), and TestHost does not run the list modes
+	## (`remove_if`, `on_list`, `on_select`: `NotModeled`); then nothing runs.
+	dispatch : TestHost(s), U64, Str, Str -> Try(TestHost(s), [NeedsCtx, NotModeled, NoNode])
+	dispatch = |h, node, event, ev| {
+		chain = elems(h.live, []).find_first(|c| node_of(c) == node) ? |_| NoNode
+		bubbles = !["focus", "blur", "mouseenter", "mouseleave"].contains(event)
+		hops = if (bubbles) chain.map(|e| e.node).rev() else [node]
+		all = entries(h.live).keep_if(|e| e.event == event)
+		groups = hops.map(|n| all.keep_if(|e| node_of(e.chain) == n)).keep_if(|g| !g.is_empty())
+		for g in groups {
+			for e in g {
+				match e.act {
+					Pure(_) => {}
+					WithCtx(_) => return Err(NeedsCtx)
+					Noop => return Err(NotModeled)
+				}
+			}
+		}
+		Ok(groups.fold(h, |h1, g| apply(h1, g, ev)))
+	}
 }
+
+# The identity of the last element of a chain.
+node_of : List(Elem) -> U64
+node_of = |chain|
+	match chain.last() {
+		Ok(e) => e.node
+		Err(_) => U64.highest
+	}
+
+dom_of : Live(s) -> List(TestHost.Node)
+dom_of = |live|
+	match live {
+		LText(t) | LHole(_, t) => [Text(t)]
+		LEl(node, tag, las, lcs) => {
+			(attrs, styles) = resolved(las).fold(
+				([], []),
+				|(xs, ss), r|
+					match r {
+						Pair(n, v) => (xs.append((n, v)), ss)
+						Bare(n) => (xs.append((n, "")), ss)
+						Style(n, v) => (xs, ss.append((n, v)))
+					},
+			)
+			[El({ node, tag, attrs, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
+		}
+		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li)))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => dom_of(lc)
+		LSub(node, kind, arg, _) => [Sub({ node, kind, arg })]
+	}
 
 # ---- mount ----
 
 mount_attr : Attr(s), s, List(U64), Stats -> (LAttr(s), Stats)
 mount_attr = |a, model, env, st| {
-	hole = { evals: st.evals + 1, writes: st.writes + 1 }
+	hole = { ..st, evals: st.evals + 1, writes: st.writes + 1 }
 	match a {
 		Static(n, v) => (LStatic(n, v), st)
 		Hole(k, n, f) =>
@@ -219,17 +293,17 @@ mount : View(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
 mount = |node, model, env, path, st|
 	match node {
 		Text(t) => (LText(t), { ..st, writes: st.writes + 1 })
-		TextOf(f) => (LHole(f, Out.str(f, model, env)), { evals: st.evals + 1, writes: st.writes + 1 })
+		TextOf(f) => (LHole(f, Out.str(f, model, env)), { ..st, evals: st.evals + 1, writes: st.writes + 1 })
 		El(tag, attrs, cs) => {
 			(las, st1) = attrs.fold(
-				([], { ..st, writes: st.writes + 1 }),
+				([], { ..st, writes: st.writes + 1, next: st.next + 1 }),
 				|(acc, s1), a| {
 					(la, s2) = mount_attr(a, model, env, s1)
 					(acc.append(la), s2)
 				},
 			)
 			(lcs, st2) = mount_list(cs, model, env, path, st1)
-			(LEl(tag, las, lcs), st2)
+			(LEl(st.next, tag, las, lcs), st2)
 		}
 		Each(keys, item) => mount_each(keys, item, NoSel, model, env, path, st)
 		EachBy(1, keys, _, item) => mount_each(keys, item, AllItems, model, env, path, st)
@@ -258,7 +332,7 @@ mount = |node, model, env, path, st|
 			(lc, st1) = mount(c, model, env, path, st)
 			(LGate(d, lc), st1)
 		}
-		Sub(kind, arg, k) => (LSub(kind, arg, k), st)
+		Sub(kind, arg, k) => (LSub(st.next, kind, arg, k), { ..st, next: st.next + 1 })
 		# A derive mounts its child as of the model (its first call always gives one).
 		Derive(g) =>
 			match g(model, env, 0) {
@@ -287,7 +361,7 @@ mount_each = |keys, item, lsel, model, env, path, st| {
 
 # Call a hole again. Write the DOM only when the value changed.
 again : Stats, Bool -> Stats
-again = |st, same| { evals: st.evals + 1, writes: if (same) st.writes else st.writes + 1 }
+again = |st, same| { ..st, evals: st.evals + 1, writes: if (same) st.writes else st.writes + 1 }
 
 refresh_attr : LAttr(s), s, List(U64), Stats -> (LAttr(s), Stats)
 refresh_attr = |a, model, env, st|
@@ -326,12 +400,12 @@ next_step = |path, origin| {
 refresh : Live(s), s, List(U64), List(Step), List(Step), Write, Gating(s), Stats -> (Live(s), Stats)
 refresh = |live, model, env, path, origin, w, g, st|
 	match live {
-		LText(_) | LSub(_, _, _) => (live, st)
+		LText(_) | LSub(_, _, _, _) => (live, st)
 		LHole(f, old) => {
 			v = Out.str(f, model, env)
 			(LHole(f, v), again(st, v == old))
 		}
-		LEl(tag, las, lcs) => {
+		LEl(id, tag, las, lcs) => {
 			(las2, st1) = las.fold(
 				([], st),
 				|(acc, s1), a| {
@@ -346,7 +420,7 @@ refresh = |live, model, env, path, origin, w, g, st|
 					(acc.append(lc), s2)
 				},
 			)
-			(LEl(tag, las2, lcs2), st2)
+			(LEl(id, tag, las2, lcs2), st2)
 		}
 		LEach(keys, item, olds, lsel) => {
 			# Only the item that holds the write can have changed. Other items read only their own item.
@@ -569,7 +643,7 @@ print : Live(s) -> Str
 print = |live|
 	match live {
 		LText(t) | LHole(_, t) => View.escape_text(t)
-		LEl(tag, las, lcs) => {
+		LEl(_, tag, las, lcs) => {
 			raw = View.is_raw_text(tag)
 			inner = lcs.fold(
 				"",
@@ -587,15 +661,15 @@ print = |live|
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => print(lc)
-		LSub(_, _, _) => ""
+		LSub(_, _, _, _) => ""
 	}
 
 task_list : Live(s) -> List(Str)
 task_list = |live|
 	match live {
-		LSub("task", label, _) => [label]
-		LText(_) | LHole(_, _) | LSub(_, _, _) => []
-		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
+		LSub(_, "task", label, _) => [label]
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => task_list(lc)
@@ -615,10 +689,10 @@ is_pure = |act|
 		_ => Bool.False
 	}
 
-elem_of : Str, List(LAttr(s)) -> Elem
-elem_of = |tag, las|
+elem_of : U64, Str, List(LAttr(s)) -> Elem
+elem_of = |node, tag, las|
 	resolved(las).fold(
-		{ tag, id: "", classes: [] },
+		{ node, tag, id: "", classes: [] },
 		|e, r|
 			match r {
 				Pair("id", v) => { ..e, id: v }
@@ -636,8 +710,8 @@ walk : Live(s), List(U64), List(Step), List(Elem), Walk(s) -> Walk(s)
 walk = |live, env, path, chain, acc|
 	match live {
 		LText(_) | LHole(_, _) => acc
-		LEl(tag, las, lcs) => {
-			me = chain.append(elem_of(tag, las))
+		LEl(node, tag, las, lcs) => {
+			me = chain.append(elem_of(node, tag, las))
 			own = las.keep_oks(
 				|a|
 					match a {
@@ -654,9 +728,9 @@ walk = |live, env, path, chain, acc|
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => walk(lc, env, path, chain, acc)
-		LSub(kind, arg, a) => {
+		LSub(node, kind, arg, a) => {
 			event = if (kind == "window") arg else kind
-			me = chain.append({ tag: kind, id: "", classes: [] })
+			me = chain.append({ node, tag: kind, id: "", classes: [] })
 			act = match a {
 				On(_, _, Pure(k)) => Pure(k)
 				On(_, _, With(k)) => WithCtx(k)
@@ -671,14 +745,14 @@ elems : Live(s), List(Elem) -> List(List(Elem))
 elems = |live, chain|
 	match live {
 		LText(_) | LHole(_, _) => []
-		LEl(tag, las, lcs) => {
-			me = chain.append(elem_of(tag, las))
+		LEl(node, tag, las, lcs) => {
+			me = chain.append(elem_of(node, tag, las))
 			lcs.fold([me], |acc, c| acc.concat(elems(c, me)))
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => elems(lc, chain)
-		LSub(kind, _, _) => [chain.append({ tag: kind, id: "", classes: [] })]
+		LSub(node, kind, _, _) => [chain.append({ node, tag: kind, id: "", classes: [] })]
 	}
 
 Compound : { tag : Str, id : Str, classes : List(Str) }
@@ -777,7 +851,7 @@ refresh_all = |h, model, es| {
 	# Select (shape) only when all handlers are selects (shape) and write at the same scope.
 	same = |w| es.all(|e| e.write == w and e.path == origin)
 	w = if (same(Select)) Select else if (same(Shape)) Shape else Full
-	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, { evals: 0, writes: 0 })
+	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, { evals: 0, writes: 0, next: h.stats.next })
 	{ view: h.view, model, live, stats }
 }
 

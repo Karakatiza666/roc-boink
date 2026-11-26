@@ -290,6 +290,13 @@ Step := [
 			(Native, ExpectPendingEffects(_)) => Ok("the native runner runs a task to its end when it starts")
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
 			(Native, Until(_)) => Ok("the native runner has virtual time only")
+			(Native, RunEffect(_)) => Ok("the native runner starts no effect: a handler with a Ctx cannot run in a pure step")
+			(Native, AnswerPort(_)) => Ok("the native runner starts no task, so no port call waits")
+			(Native, ExpectPortSent(_)) => Ok("the native runner sees no port send: it goes through a Ctx")
+			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
+			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
+			(Native, DevSave) => Ok("TestHost has no dev mode")
+			(Native, DevError(_)) => Ok("TestHost has no dev mode")
 			_ => Err(Runs)
 		}
 

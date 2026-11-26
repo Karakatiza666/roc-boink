@@ -75,6 +75,30 @@ Rule: a step outside `only` is a core step. Every runner implements every core s
     (only desktop dvui (size 320 200))))
 ```
 
+### 3.4 Verdict lines
+
+Every runner prints the same lines for a spec (SP1 defines them, `packages/spec/Native.roc`; SP2 and SP3 print equal ones). One line per step of the runner (`Step.for_host`), numbered from 1:
+
+```
+test "Counter: two clicks up, one down"
+ok 1 expect-text css "div" "+0-"
+ok 2 click role button "+"
+fail 3 expect-calls 1 # 8:5: got 2
+skip 4 expect-writes 1
+failed at step 3 of 4
+```
+
+| Line | Meaning |
+|---|---|
+| `test "NAME"` | First line: the spec's name, quoted as in the canonical lines |
+| `ok N STEP` | Step N passed. `STEP` is the step's canonical line (`Emit.step`) |
+| `fail N STEP # L:C: REASON` | Step N failed: its line and column in the `.scm`, and why. A failure ends the run |
+| `skip N STEP` | A step after the failure |
+| `passed N of N`, `failed at step K of N` | Last line |
+| `error L:C: MESSAGE` | The spec does not parse, or has a core step this runner refuses; no step lines |
+
+The gate compares everything before ` # `; the reason after it is the runner's own words. Locators search the app's root (the web runner scopes them to `#app`).
+
 ## 4. Parser
 
 | Choice | For | Against |
@@ -102,6 +126,9 @@ The canonical lines are the union vocabulary of today's three dialects, with one
 | Time | Virtual only: `advance MS` moves a counter; `NOW` answers from it |
 | Limit | TestHost cannot suspend a direct-style task (Roc has no coroutine). A task runs to its end at its start, with the answers staged before. So `run-effect N` only checks that request N was answered, and `expect-pending-effects` is not a native core step. A spec that interleaves requests (an ABA spec) puts those steps in `(only web desktop dvui ...)`. The desktop and DVUI simulation hosts suspend on fibers, so they run every step [inferred] |
 | Boink checks | `expect-law` is `lawful`; `expect-calls` is `evals`; `expect-writes` is `writes`; `expect-allocs` is not native (no allocator): refused for `native` |
+| Built (SP1) | `TestHost.dom` (a `Node` tree; each element and subscription has an identity kept while it stays mounted, for focus, field state and `expect-same-node`), `TestHost.dispatch` (the web host's bubbling: the element and its ancestors, nearest first, one refresh each). `packages/spec/Dom.roc` (roles, names, visibility, locators, a CSS subset), `packages/spec/Native.roc` (`Native.check(source, view, model)` gives the verdict lines of 3.4). An app runs its specs in an `expect`: `examples/counter.roc` with `examples/counter/specs/counter.scm`, run by `roc test examples/counter.roc` |
+| Found in SP1 | A `Ctx` handler cannot run in a pure step, and an effectful runner cannot see what it starts either: `Ctx` and `Io` give `{}` and Roc has no mutable cell, so a request, a port send, a URL push or a task the app starts never reaches the runner. So `stub-http` only stages a stub, a step that reaches a `Ctx` handler fails with that reason, task nodes do not run, and `run-effect`, `answer-port`, `expect-port-sent`, `expect-document-title` (Boink has none), `expect-blocks` (TestHost has no blocks), `dev-save` and `dev-error` are refused for `native` (`Step.refusal`). Effects are tested on the web, desktop and DVUI runners. A pure test `Ctx` that records sends (a core change) would lift this |
+| Native meanings SP2 matches | `navigate` sets the location and fires the `url` subscriptions (an in-app move, as `history.pushState` then `popstate`, not a page load); `advance` ticks each `every` subscription at the multiples of its period on a clock that starts at 0 (no `frame` ticks); `pointer-move`/`pointer-down` send the data "0 0 0 0 0 0"; `label` finds `aria-label`, `aria-labelledby` and `<label>` (for and around); `text` finds the deepest element whose whole text is the string |
 
 ## 6. Web runner
 
