@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -780,7 +780,7 @@ Each mutant ran the boink unit tests, the lsp unit tests and the two T6 cases, i
 
 | # | Point | For |
 |---|---|---|
-| 1 | The core directives (`in:`, `out:`, `transition:`, `animate:`) are in every schema through `include`. On DVUI they give `data-boink-*` static attributes, and the DVUI host reports each as a check line (`unknown prop`). A schema cannot leave out an included entry yet | T8 or T18 |
+| 1 | Done (E5, section 19): the animation directives are in `packages/html/boink.zon`, not in core. On DVUI `in:fade` is a boink error with the "no engine" hint | - |
 | 2 | `boink gen`, `emit` and `explain` find only an app file named `app.roc`; for another name, use `--target` | - |
 | 3 | A bundle URL is named by its content hash (`scripts/release.sh`), so `releases` matches only a URL with the name in its path. DVUI has no release | a release of DVUI |
 | 4 | The language server uses the HTML schema; `schema.forFile` is ready for it | T9 |
@@ -831,7 +831,7 @@ The lookup order of a plain attribute with an expression: a live value (kind 12)
 | `opacity` | `U8.to_str({value})` | - |
 | `tab_index` | `U16.to_str({value})` | - |
 | `open`, `branch` | `if ({value}) "true" else "false"` (as `Dvui.open_of`) | `true false` |
-| `wrap`, `axis`, `text_align`, `cursor`, `fit`, `motion`, `placement`, `layout` | `boink_str` (no encoder is exposed: the matches are inline in `Dvui.roc`) | the host's enum names |
+| `wrap`, `axis`, `text_align`, `cursor`, `fit`, `motion`, `placement`, `layout` | T7: `boink_str` (no encoder was exposed). Since T8: `Style.<name>_wire({value})` (18.7 point 2) | the host's enum names |
 
 Not typed: `border` and `shadow` (their encoders take 2 and 4 arguments), `style` (the packed hole), the text props.
 
@@ -880,6 +880,95 @@ Each mutant ran the boink unit tests, the lsp unit tests (that binary also runs 
 | # | Point | For |
 |---|---|---|
 | 1 | A text with holes in a typed attribute (`width="{w}px"`) is a `boink_str` hole with no type check. It could be an error ("use `width={Px(w)}`") | T8 if an example needs it |
-| 2 | `wrap`, `cursor`, `fit`, `text_align`, `placement`, `motion`, `axis`, `layout` have words but no encoder: their matches are inline in `Dvui.roc`, which K1 owns. An exposed `*_wire` for each gives them typed holes with one schema line each | after K1 |
+| 2 | Done (T8, `0316343`): `wrap`, `axis`, `text_align`, `cursor`, `fit`, `placement`, `layout` and `motion` have encoders (`Style.wrap_wire({value})` and the others, module `dvui.Style`), so each is a typed hole with its words | - |
 | 3 | The language server uses the HTML schema until T9; the word completion is in place for the DVUI schema (unit test) | T9 |
 | 4 | A static `width`, `pad` or number prop is not checked (no word list fits a number). A `check = .int`-like kind per entry could do it | if wanted |
+
+## 19. Animation directives per frontend (E5, 2026-11-26)
+
+Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is the D3 form; this section gives what changed.
+
+### 19.1 The entries per frontend
+
+| Schema | `engine` | Animation directives |
+|---|---|---|
+| `packages/core/boink.zon` | - | none (it had `transition`, `in`, `out`, `animate` from D3 and D5) |
+| `packages/html/boink.zon` | `html.Anim` (the CSS engine) | `transition`, `in`, `out`, `animate`, with the arg sets `anim` and `animate` |
+| `packages/dvui/boink.zon` | - | none: `in:fade` is `UNKNOWN DIRECTIVE` with the "no engine" hint (19.4) |
+
+The four entries keep their D3 and D5 fields (`call`, `arg`, `arg_set`, `mods`, `place`, `doc`). They lose `module`: the schema's `engine` gives it. So `.boink` templates on the web and the desktop lower to `html.Anim` (`import html.Anim`, the `keyframes` specs of docs/ANIMATION_ENGINES.md 13.2), and another engine module is one line of the `.zon`.
+
+### 19.2 Schema fields
+
+| Field | On | Default | Meaning |
+|---|---|---|---|
+| `engine` | `Schema` | `""` | the animation engine of the frontend (docs/ANIMATION_ENGINES.md 2.3): `resolve` gives each `static` directive with no `module` this module. Empty: the frontend has no engine. `include` takes the included schema's engine when the schema has none |
+| `attr` | `Directive` | `""` | the attribute name of the `Static` that `call` gives (`data-boink-in`), for dev level 2. A directive with fold templates must have it (compile error) |
+| `fold` | `Arg` | empty | the fold templates of the kind, one per engine module: `.{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} ..." }` |
+| `inert` | `Arg` | empty | the modifiers that do not change the kind's spec (`always` on `css`). Each must be a modifier of the directive (compile error) |
+
+Helpers: `Schema.isEngine(d)` (a `static` directive whose module is the engine), `Schema.argOf(d, name)`, `Arg.foldFor(module)`, `holeAt(spec, at)`.
+
+### 19.3 Fold templates
+
+A template is the spec text of the module (encoded, as the host reads it) with a hole for each option:
+
+| Hole | Option literal | Text |
+|---|---|---|
+| `${name:int=400}` | a U64: `200`, `2_000` | the digits |
+| `${name:dec=0}` | a Dec: `-1.50`, `20.0` | as `AnimSpec.num`: `-1.5`, `20` |
+| `${name:css=linear}` | a string with no interpolation | `encode(tight(s))` |
+
+The default is in the option's form. A `$` that does not start a valid hole is a compile error. A `css` default goes through the same rule as a given value.
+
+| Kind | `html.Anim` template (`T` is `duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=E}`) |
+|---|---|
+| `css` | `css` (`inert`: `always`) |
+| `fade` | `keyframes T frames=0%25{opacity:0}`, `E` = `linear` |
+| `fly` | `keyframes T frames=0%25{transform:translate(${x:dec=0}px,${y:dec=0}px);opacity:${opacity:dec=0}}` |
+| `slide` | `keyframes T frames=...` with the 7 `y` longhands at `0px` and at `var(--boink-m-...)`; no `axis` hole |
+| `scale` | `keyframes T frames=0%25{transform:scale(${start:dec=0});opacity:${opacity:dec=0}}` |
+| `blur` | `keyframes T frames=0%25{filter:blur(${amount:dec=5}px);opacity:${opacity:dec=0}}`, `E` = `cubic-bezier(0.65, 0, 0.35, 1)` |
+| `flip` | `keyframes T frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}` |
+| `custom` | none |
+
+`E` is `cubic-bezier(0.33, 1, 0.68, 1)` where the row does not say otherwise.
+
+`markup.zig foldStatic` finds the directive by its `call` in a target's schema, checks that the generated file imports the directive's module, and expands the template of that module. The modifiers follow the token rules of `AnimSpec` (`always` before `global`, each once), by their `method`. markup.zig names no kind.
+
+| Value | Result |
+|---|---|
+| `Anim.fade({ duration: 90 })`, `Anim.flip({}).always()` | level 2, the expanded template |
+| `spin({})`, `Spin.spin({})`, `Sheet.spin({})` (a user name) | level 1: "a static directive with a user name (a <script> function, an import or a qualified name)" |
+| `Anim.custom({ ... })` | level 1: "a static directive whose kind has no fold template (Anim.custom)" |
+| `Anim.fade(slow)`, `Anim.fade({ duration: d })`, an option with no hole (`slide` with `axis`) | level 1: "a static directive whose value boink cannot compute (a <script> name, a computed option)" |
+| a call of a module that the file does not import | level 1 |
+
+### 19.4 The arg of a static directive: search order
+
+| # | The arg is | Lowering of `in:spin` | `boink explain` |
+|---|---|---|---|
+| 1 | a top-level name of the `<script>` | `Anim.intro(spin({}))` | `(<script>)` |
+| 1b | a name of the `<script module>` | `Anim.intro(Sheet.spin({}))` (a member of the generated module) | `(<script module>)` |
+| 2 | a name in an `import X exposing [spin]` line of a script | `Anim.intro(spin({}))` | `(import X)` |
+| 3 | qualified (`in:Spin.spin`) | `Anim.intro(Spin.spin({}))` | `(qualified)` |
+| 4 | else | the entry's `arg` pattern: `Anim.intro(Anim.spin({}))` | the module (`(html.Anim)`), or `(schema)` |
+
+The rule is for every `static` directive (`gen.resolveArg`), not only the animation ones. A script name shadows a built-in of the same name. The value rule of 2.4 (no template names) does not change. The map has one entry at the arg in each case, so roc's message ("`html.Anim.spinn` does not exist", "`Sheet.spun` does not exist", a type mismatch for a function of `core.Anim`'s type) points at the arg (`tests/boink/check_map_user`).
+
+Unknown directive on a target with no engine (`gen.noEngineHint`): when another target has the prefix as an animation directive, the message gets one more sentence (`tests/boink/err_anim_no_engine/fade.txt`):
+
+```
+`in:fade`: there is no directive `in:`. The directives are `class:`. The dvui target has no
+animation engine: `in:` is an animation directive of the html target (html.Anim),
+docs/ANIMATION_ENGINES.md 6.
+```
+
+### 19.5 Language server
+
+| Request | Result |
+|---|---|
+| completion after `in:` | the arg set in schema order, then each name of the template's scripts whose annotation gives the engine's type (`spin : {} -> Anim` for `html.Anim`), once. A script name that shadows a built-in replaces its detail (`fade : {} -> Anim (<script>)`). Names with no annotation, or of another type (`bump : U64 -> U64`), are not offered |
+| hover of `in:spin` | the call as gen lowers it (`Anim.intro(spin({}))`) and "`spin`: from <script>, a function of an options record" |
+
+The lists of `tests/lsp/client.py` do not change: `Features.boink` has no function of type `Anim`.

@@ -8,6 +8,9 @@
     .platforms = .{ "platforms/web", "platforms/desktop" },
     .releases = .{ "boink-signals", "boink-signals-check" },
     .include = .{"core"},
+    // The animation engine (docs/ANIMATION_ENGINES.md 2.3, 9): the module of `transition:`,
+    // `in:`, `out:` and `animate:` and of their fold templates: the CSS engine (E5).
+    .engine = "html.Anim",
     // `View.el` puts each run of `tr` children of a `table` in a `tbody`, as the HTML parser
     // does; the op spec of the element does the same. The vocabulary is open: any element,
     // attribute and event name passes.
@@ -44,6 +47,90 @@
         .{ .prefix = "bind", .form = .bind },
         .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
         .{ .prefix = "style", .form = .hole, .hole = 14, .doc = "style:property={expr}" },
+        // Animation directives (docs/ANIMATION_DESIGN.md 3.2, docs/BOINK_SCHEMA.md 12): each is
+        // a static attribute from a call of the engine. `in:css|global={v}` lowers to
+        // `Anim.intro(Anim.css(v).global())`, no value to `Anim.css({})`; `in:spin` with a
+        // `<script>` function `spin` to `Anim.intro(spin({}))` (docs/ANIMATION_ENGINES.md 5.1).
+        // The value must not read the model. `|always` lowers to `.always()`; `always` and
+        // `global` give the same spec in either order (`always` comes before `global`).
+        .{
+            .prefix = "transition",
+            .form = .static,
+            .call = "Anim.transition",
+            .arg = "Anim.{arg}",
+            .attr = "data-boink-t",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
+            },
+            .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
+        },
+        .{
+            .prefix = "in",
+            .form = .static,
+            .call = "Anim.intro",
+            .arg = "Anim.{arg}",
+            .attr = "data-boink-in",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
+            },
+            .doc = "the intro of the element: in:kind|global={options}",
+        },
+        .{
+            .prefix = "out",
+            .form = .static,
+            .call = "Anim.outro",
+            .arg = "Anim.{arg}",
+            .attr = "data-boink-out",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
+                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
+            },
+            .doc = "the outro of the element: out:kind|global={options}",
+        },
+        // FLIP (docs/ANIMATION_DESIGN.md 4.5, 8.6): `<li animate:flip>` lowers to
+        // `Anim.animate(Anim.flip({}))`. Only on the root element of a keyed `{#each}` item.
+        .{
+            .prefix = "animate",
+            .form = .static,
+            .call = "Anim.animate",
+            .arg = "Anim.{arg}",
+            .attr = "data-boink-animate",
+            .arg_set = "animate",
+            .mods = .{
+                .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
+            },
+            .place = .each_item_root,
+            .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
+        },
+    },
+    // The kinds that the language server completes (a kind is a Roc function of an options
+    // record; `roc check` finds a wrong one; a `<script>` name or an import comes first,
+    // docs/ANIMATION_ENGINES.md 5.1). The built-ins are those of docs/ANIMATION_DESIGN.md 8.5;
+    // under reduced motion they are instant. `fold`: the spec text of an engine module with
+    // typed holes, for dev level 2 (schema.zig `Fold`); a test checks each against the
+    // module's own expects (markup.zig). `custom` has none: its spec is 26 samples of a Roc
+    // function. `slide` has no `axis` hole: `axis: X` changes every frame (dev level 1).
+    .arg_sets = .{
+        .{ .name = "anim", .args = .{
+            .{ .name = "css", .doc = "Anim.css: the app's CSS does the motion (Headless UI phase attributes: data-closed, data-enter, data-leave)", .inert = .{"always"}, .fold = .{ .{ .module = "html.Anim", .spec = "css" } } },
+            .{ .name = "fade", .doc = "Anim.fade: opacity from 0; options duration (400), delay (0), easing (linear)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=linear} frames=0%25{opacity:0}" } } },
+            .{ .name = "fly", .doc = "Anim.fly: from translate(x, y) and opacity; options x, y (px, 0), opacity (0), duration (400), delay, easing (cubic out)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} frames=0%25{transform:translate(${x:dec=0}px,${y:dec=0}px);opacity:${opacity:dec=0}}" } } },
+            .{ .name = "slide", .doc = "Anim.slide: from size 0 on the axis; options axis (Y or X), duration (400), delay, easing (cubic out)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} frames=0%25{height:0px;padding-top:0px;padding-bottom:0px;margin-top:0px;margin-bottom:0px;border-top-width:0px;border-bottom-width:0px;overflow:hidden}100%25{height:var(--boink-m-height);padding-top:var(--boink-m-padding-top);padding-bottom:var(--boink-m-padding-bottom);margin-top:var(--boink-m-margin-top);margin-bottom:var(--boink-m-margin-bottom);border-top-width:var(--boink-m-border-top-width);border-bottom-width:var(--boink-m-border-bottom-width);overflow:hidden}" } } },
+            .{ .name = "scale", .doc = "Anim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (cubic out)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} frames=0%25{transform:scale(${start:dec=0});opacity:${opacity:dec=0}}" } } },
+            .{ .name = "blur", .doc = "Anim.blur: from blur(amount) and opacity; options amount (px, 5), opacity (0), duration (400), delay, easing (cubic in-out)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=cubic-bezier(0.65, 0, 0.35, 1)} frames=0%25{filter:blur(${amount:dec=5}px);opacity:${opacity:dec=0}}" } } },
+            .{ .name = "custom", .doc = "Anim.custom: your own keyframes; options css (t, u -> a style, required), duration (400), delay, easing (linear)" },
+        } },
+        .{ .name = "animate", .args = .{
+            .{ .name = "flip", .doc = "Anim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (cubic out)", .fold = .{ .{ .module = "html.Anim", .spec = "keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}" } } },
+        } },
     },
     // SVG namespaces: plain attributes, not directives.
     .pass_prefixes = .{ "xlink", "xml", "xmlns" },

@@ -386,6 +386,8 @@ const Module = struct {
     component: bool = false,
     fields: []const parse.Field = &.{},
     props: []const parse.Field = &.{},
+    /// The names a static directive's arg can be (gen.zig `argNames`, E5).
+    arg_names: gen.ArgNames = .{},
     boink: bool,
     /// Its types for the type walk (typewalk.zig, shared with `boink check`).
     types: tw.Mod = .{ .path = "", .src = "", .dir = "." },
@@ -491,8 +493,10 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     var names: std.ArrayList(parse.Span) = .empty;
     var aliases: std.ArrayList(parse.Alias) = .empty;
     var imports: std.ArrayList([]const u8) = .empty;
+    var infos: std.ArrayList(parse.ScriptInfo) = .empty;
     for (file.scripts) |s| {
         const info = try parse.scanScript(a, src, s.body);
+        try infos.append(a, info);
         try names.appendSlice(a, info.names);
         try imports.appendSlice(a, info.imports);
         if (!s.module) {
@@ -505,6 +509,7 @@ fn scanModule(a: Allocator, path: []const u8, src: []const u8, boink: bool) !Mod
     m.aliases = aliases.items;
     m.types.aliases = aliases.items;
     m.types.imports = imports.items;
+    m.arg_names = try gen.argNames(a, src, std.fs.path.stem(path), file.scripts, infos.items);
     if (aliasNamed(m.aliases, m.model)) |al| m.fields = (try parse.recordFields(a, al.body)) orelse &.{};
     if (m.component) if (aliasNamed(m.aliases, "Props")) |al| {
         m.props = (try parse.recordFields(a, al.body)) orelse &.{};
@@ -790,8 +795,19 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     if (std.mem.indexOfScalar(u8, typed, ':')) |colon| if (sc.directive(typed[0..colon])) |d| if (d.form == .static) {
         if (std.mem.lastIndexOfScalar(u8, typed, '|')) |bar| {
             for (d.mods) |m| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}{s}", .{ typed[0 .. bar + 1], m.name }), .kind = K.keyword, .detail = m.doc });
-        } else for (sc.argsOf(d)) |x|
-            try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, x.name }), .kind = K.constant, .detail = x.doc });
+        } else {
+            // The arg set, then the `<script>` functions that give the engine's type (E5,
+            // docs/ANIMATION_ENGINES.md 5.1); a script name shadows a built-in of its name.
+            const user = try userKinds(a, an.self, d);
+            for (sc.argsOf(d)) |x| {
+                const shadow = for (user) |u| {
+                    if (std.mem.eql(u8, u.name, x.name)) break u;
+                } else null;
+                try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, x.name }), .kind = if (shadow != null) K.function else K.constant, .detail = if (shadow) |u| u.detail else x.doc });
+            }
+            for (user) |u| if (sc.argOf(d, u.name) == null)
+                try out.append(a, .{ .label = try std.fmt.allocPrint(a, "{s}:{s}", .{ d.prefix, u.name }), .kind = K.function, .detail = u.detail });
+        }
         return;
     };
     // The directives of the schema: a `bind` entry gives one item per bound name. A directive
@@ -809,6 +825,25 @@ fn attrItems(an: *Analyzer, out: *std.ArrayList(Item), tag: []const u8, typed: [
     };
     for (sc.events) |e|
         try out.append(a, .{ .label = try std.fmt.allocPrint(a, "on{s}", .{e}), .kind = K.event, .detail = "handler: statements (`path = expr`, `drop(x)`, `if`), modes |shape |full" });
+}
+
+const UserKind = struct { name: []const u8, detail: []const u8 };
+
+/// The names of the template's scripts whose annotation gives the type of `d`'s module
+/// (`spin : {} -> Anim` for `html.Anim`), once each, with the annotation as the detail.
+fn userKinds(a: Allocator, m: *const Module, d: *const schemam.Directive) ![]const UserKind {
+    const ty = d.module[if (std.mem.lastIndexOfScalar(u8, d.module, '.')) |k| k + 1 else 0..];
+    var out: std.ArrayList(UserKind) = .empty;
+    if (ty.len == 0) return out.items;
+    for (m.names) |n| {
+        const ann = annotation(m.src, n);
+        const arrow = std.mem.lastIndexOf(u8, ann, "->") orelse continue;
+        if (!std.mem.eql(u8, std.mem.trim(u8, ann[arrow + 2 ..], " \t"), ty)) continue;
+        for (out.items) |u| {
+            if (std.mem.eql(u8, u.name, n.text(m.src))) break;
+        } else try out.append(a, .{ .name = n.text(m.src), .detail = try std.fmt.allocPrint(a, "{s} (<script>)", .{std.mem.trim(u8, ann, " \t")}) });
+    }
+    return out.items;
 }
 
 /// The start tag at `off` is that of the root element of a keyed each item (the place of a
@@ -1208,7 +1243,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
         }
     }
     // A static directive's name: its entry, its call, the kind and the modifiers (D3).
-    if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start)) |h| {
+    if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start, an.self.arg_names)) |h| {
         try md.appendSlice(a, h.md);
         range = rangeOf(src, ctx.attr_name.start, h.end);
     };
@@ -1223,7 +1258,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
 
 /// The hover of the `static` directive whose name starts at `start` (`in:css|global`): the
 /// entry's doc, the Roc code boink writes, the kind's and the modifiers' docs.
-fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, start: u32) Allocator.Error!?struct { md: []const u8, end: u32 } {
+fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, start: u32, names: gen.ArgNames) Allocator.Error!?struct { md: []const u8, end: u32 } {
     var e: u32 = start;
     while (e < src.len and !std.ascii.isWhitespace(src[e]) and src[e] != '=' and src[e] != '>' and !std.mem.startsWith(u8, src[e..], "/>")) e += 1;
     const name = src[start..e];
@@ -1232,7 +1267,8 @@ fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, star
     if (d.form != .static) return null;
     var it = std.mem.splitScalar(u8, name[colon + 1 ..], '|');
     const arg = it.first();
-    const parts = schemam.splitArg(d.arg);
+    // The arg as gen lowers it: a `<script>` name, an import, qualified, else the pattern (E5).
+    const parts = gen.resolveArg(d, arg, names);
     var md: std.ArrayList(u8) = .empty;
     try md.print(a, "**`{s}:`** {s}\n\n```roc\n{s}({s}{s}{s}(", .{ d.prefix, d.doc, d.call, parts.pre, if (arg.len > 0) arg else "kind", parts.post });
     try md.appendSlice(a, if (e < src.len and src[e] == '=') "options" else "{}");
@@ -1243,7 +1279,9 @@ fn directiveHover(a: Allocator, sc: *const schemam.Schema, src: []const u8, star
         try mods.print(a, "`|{s}`: {s}\n\n", .{ x.name, x.doc });
     } else try mods.print(a, "`|{s}`: not a modifier of `{s}:`\n\n", .{ m, d.prefix });
     try md.appendSlice(a, ")\n```\n\n");
-    for (sc.argsOf(d)) |x| if (std.mem.eql(u8, x.name, arg)) try md.print(a, "`{s}`: {s}\n\n", .{ x.name, x.doc });
+    if (std.mem.eql(u8, parts.from, d.module) or std.mem.eql(u8, parts.from, "schema")) {
+        for (sc.argsOf(d)) |x| if (std.mem.eql(u8, x.name, arg)) try md.print(a, "`{s}`: {s}\n\n", .{ x.name, x.doc });
+    } else if (arg.len > 0) try md.print(a, "`{s}`: from {s}, a function of an options record\n\n", .{ arg, parts.from });
     try md.appendSlice(a, mods.items);
     try md.appendSlice(a, "a static attribute: its value reads no name of the template");
     return .{ .md = md.items, .end = e };
@@ -1549,6 +1587,29 @@ test "lsp_analyze: static directives (D3): kinds and modifiers to complete, the 
     const oh = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = osrc, .position = pointAfter(osrc, "<p fx:w"), .schema = &other })).?;
     try testing.expect(std.mem.indexOf(u8, oh.contents.value, "Fx.on(Fx.wobble({}).slower())") != null);
     try testing.expect(std.mem.indexOf(u8, oh.contents.value, "it wobbles") != null);
+}
+
+test "lsp_analyze: static directives (E5): the <script> functions of the engine type after in:; the hover lowers them" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport html.Anim\nimport Spin exposing [twirl]\nModel : { open : Bool }\n\nspin : {} -> Anim\nspin = |{}| Anim.fade({})\n\nfade : {} -> Anim\nfade = |{}| Anim.fly({ y: 4 })\n\nbump : U64 -> U64\nbump = |n| n + 1\n</script>\n<main>{#if open}<p in:spin out:twirl transition:x>x</p>{/if}</main>\n";
+    const kinds = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "transition:") });
+    // The arg set in its order, then `spin`; `fade` once (the script's, shadowing); no `bump`.
+    var labels: std.ArrayList([]const u8) = .empty;
+    for (kinds) |it| try labels.append(a, it.label);
+    const want = [_][]const u8{ "transition:css", "transition:fade", "transition:fly", "transition:slide", "transition:scale", "transition:blur", "transition:custom", "transition:spin" };
+    try testing.expectEqual(want.len, labels.items.len);
+    for (want, labels.items) |w, g| try testing.expectEqualStrings(w, g);
+    try testing.expectEqualStrings("fade : {} -> Anim (<script>)", kinds[1].detail);
+    try testing.expectEqualStrings("spin : {} -> Anim (<script>)", kinds[7].detail);
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p in:sp") })).?;
+    for ([_][]const u8{ "Anim.intro(spin({}))", "`spin`: from <script>" }) |w| if (std.mem.indexOf(u8, h.contents.value, w) == null) {
+        std.debug.print("hover lacks {s}: {s}\n", .{ w, h.contents.value });
+        return error.TestUnexpectedResult;
+    };
+    const h2 = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "out:tw") })).?;
+    try testing.expect(std.mem.indexOf(u8, h2.contents.value, "Anim.outro(twirl({}))") != null and std.mem.indexOf(u8, h2.contents.value, "from import Spin") != null);
 }
 
 test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's root; its kind and modifier" {

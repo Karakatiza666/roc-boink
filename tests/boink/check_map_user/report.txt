@@ -1,0 +1,32 @@
+── ✗ does not exist ────────────────────────────────────────── Sheet.boink:19:10
+
+Sheet.spun does not exist.
+
+<p out:Sheet.spun>b</p>
+       ^^^^^^^^^^
+
+Sheet is in scope, but it has no associated spun.
+
+── ✗ does not exist ─────────────────────────────────────────── Sheet.boink:18:9
+
+html.Anim.spinn does not exist.
+
+<p in:spinn>a</p>
+      ^^^^^
+
+html.Anim is in scope, but it has no associated spinn.
+
+── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:20:17
+
+The first argument being passed to this function has the wrong type.
+
+<p transition:spin>c</p>
+              ^^^^
+
+The type involved is:
+
+    Anim
+
+The difference is inside this type, but it is not visible in this display.
+
+── 3 errors and 0 warnings ───────────────────────────────────────────── app.roc

@@ -1,8 +1,8 @@
 Sheet.boink:18:19  handler  click, no list  writes open
 Sheet.boink:19:7  hole  {#if}  reads open
-Sheet.boink:21:14  static  in:fade|always = Anim.intro(Anim.fade({}).always())  reads nothing
-Sheet.boink:21:29  static  out:fly|global|always = Anim.outro(Anim.fly({ y: 20 }).global().always())  reads nothing
-Sheet.boink:22:14  static  transition:scale|always|global = Anim.transition(Anim.scale({}).always().global())  reads nothing
-Sheet.boink:23:14  static  in:custom = Anim.intro(Anim.custom(spin))  reads nothing
-Sheet.boink:23:31  static  out:css|always = Anim.outro(Anim.css({}).always())  reads nothing
-Sheet.boink:24:14  static  out:custom|always = Anim.outro(Anim.custom({ duration: 200, css: |t, u| "opacity: ${t.to_str()}; scale: ${u.to_str()}" }).always())  reads nothing
+Sheet.boink:21:14  static  in:fade|always = Anim.intro(Anim.fade({}).always()) (html.Anim)  reads nothing
+Sheet.boink:21:29  static  out:fly|global|always = Anim.outro(Anim.fly({ y: 20 }).global().always()) (html.Anim)  reads nothing
+Sheet.boink:22:14  static  transition:scale|always|global = Anim.transition(Anim.scale({}).always().global()) (html.Anim)  reads nothing
+Sheet.boink:23:14  static  in:custom = Anim.intro(Anim.custom(spin)) (html.Anim)  reads nothing
+Sheet.boink:23:31  static  out:css|always = Anim.outro(Anim.css({}).always()) (html.Anim)  reads nothing
+Sheet.boink:24:14  static  out:custom|always = Anim.outro(Anim.custom({ duration: 200, css: |t, u| "opacity: ${t.to_str()}; scale: ${u.to_str()}" }).always()) (html.Anim)  reads nothing

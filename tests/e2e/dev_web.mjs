@@ -202,8 +202,10 @@ try {
   check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the class edit kept the page and its todos');
   // A static directive (animate:flip on the todo item): its value is markup too.
   const flipOf = () => page.evaluate(() => [...document.querySelectorAll('.todo-list li')].map((e) => e.getAttribute('data-boink-animate')));
-  const flip0 = 'flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)';
-  const flip1 = 'flip duration=123 delay=0 easing=linear';
+  // The html.Anim spec (E5: the html schema's engine); boink folds it from the schema's template.
+  const frames = 'frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}';
+  const flip0 = `keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) ${frames}`;
+  const flip1 = `keyframes duration=123 delay=0 easing=linear ${frames}`;
   check((await flipOf()).every((v) => v === flip0), `the todo items have animate:flip (${JSON.stringify(await flipOf())})`);
   ms = await saveToPaint(() => edit(boink, '<li animate:flip class:', '<li animate:flip={{ duration: 123, easing: "linear" }} class:'), `[...document.querySelectorAll('.todo-list li')].every((e) => e.getAttribute('data-boink-animate') === ${JSON.stringify(flip1)})`);
   check(ms !== null, `an edit of the animate:flip value reaches the page (${ms} ms from save to paint)`);

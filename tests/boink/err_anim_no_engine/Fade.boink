@@ -1,0 +1,14 @@
+<script lang="roc">
+# E5 (docs/ANIMATION_ENGINES.md 6.2): the dvui target has no animation engine, so it has no
+# animation directives. `in:fade` is a boink error at its place, with the hint; before E5
+# it went through to the host as an unknown prop.
+Model : { open : Bool }
+</script>
+
+<window title="Fade">
+	<column>
+		{#if open}
+			<label in:fade>hello</label>
+		{/if}
+	</column>
+</window>

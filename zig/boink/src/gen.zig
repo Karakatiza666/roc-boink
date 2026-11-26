@@ -68,7 +68,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 if (at.form == .directive and sc.directive(at.prefix) == null and !sc.isPass(at.prefix)) {
                     var names: std.ArrayList([]const u8) = .empty;
                     for (sc.directives) |d| try names.append(a, d.prefix);
-                    return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":") });
+                    return diag.report(at.name.start, "UNKNOWN DIRECTIVE", "`{s}`: there is no directive `{s}:`. The directives are {s}.{s}", .{ at.name.text(src), at.prefix, try schemam.listText(a, names.items, "", ":"), try noEngineHint(sc, a, at.prefix) });
                 }
                 if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and root != k)
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
@@ -87,6 +87,16 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
         .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// The hint of an unknown directive that is an animation directive of another target, on a
+/// target with no engine (docs/ANIMATION_ENGINES.md 6.2): "the dvui target has no animation
+/// engine". Empty: no hint.
+fn noEngineHint(sc: *const Schema, a: Allocator, prefix: []const u8) ![]const u8 {
+    if (sc.engine.len > 0) return "";
+    for (schemam.targets) |t| if (t.directive(prefix)) |d| if (t.isEngine(d))
+        return std.fmt.allocPrint(a, " The {s} target has no animation engine: `{s}:` is an animation directive of the {s} target ({s}), docs/ANIMATION_ENGINES.md 6.", .{ sc.name, prefix, t.name, t.engine });
+    return "";
 }
 
 /// A closed vocabulary (DVUI, docs/BOINK_SCHEMA.md 17): the element, each plain attribute
@@ -498,6 +508,64 @@ const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const 
 
 const NamePos = struct { name: []const u8, pos: u32 };
 
+// ---- the arg of a static directive (docs/ANIMATION_ENGINES.md 5.1, step E5) ----
+
+/// The names that the arg of a static directive can be, besides the schema's pattern.
+pub const ArgNames = struct {
+    /// Top-level names of the `<script>`: top-level Roc in the generated file.
+    script: []const []const u8 = &.{},
+    /// Names of the `<script module>`: members of the generated module, `Module.name`.
+    module_script: []const []const u8 = &.{},
+    /// The generated module (`Sheet`).
+    module: []const u8 = "",
+    /// The names of the `import X exposing [a, b]` lines of the scripts, and the line's `X`.
+    exposed: []const Exposed = &.{},
+};
+pub const Exposed = struct { name: []const u8, from: []const u8 };
+
+/// The Roc text around the arg (`pre` arg `post`), and where the name came from, for
+/// `boink explain`: `<script>`, `<script module>`, `import X`, `qualified`, or the module of
+/// the schema entry (`html.Anim`; `schema` when it names none).
+pub const ResolvedArg = struct { pre: []const u8, post: []const u8, from: []const u8 };
+
+/// The search order of R1 (docs/ANIMATION_ENGINES.md 5.1): a `<script>` name, an
+/// `import ... exposing` name, a qualified arg (`Spin.spin`), the schema entry's `arg`
+/// pattern (`Anim.{arg}`). A script name shadows a built-in of the same name. In each case
+/// the arg is a function of an options record; the value rule does not change.
+pub fn resolveArg(d: *const schemam.Directive, arg: []const u8, n: ArgNames) ResolvedArg {
+    if (inList(n.script, arg)) return .{ .pre = "", .post = "", .from = "<script>" };
+    if (inList(n.module_script, arg)) return .{ .pre = n.module, .post = "", .from = "<script module>" };
+    for (n.exposed) |x| if (std.mem.eql(u8, x.name, arg)) return .{ .pre = "", .post = "", .from = x.from };
+    if (std.mem.indexOfScalar(u8, arg, '.') != null) return .{ .pre = "", .post = "", .from = "qualified" };
+    const parts = schemam.splitArg(d.arg);
+    return .{ .pre = parts.pre, .post = parts.post, .from = if (d.module.len > 0) d.module else "schema" };
+}
+
+/// The arg names of a template's scripts (`compile`; the language server has its own scan).
+pub fn argNames(a: Allocator, src: []const u8, module: []const u8, scripts: []const parse.Script, infos: []const parse.ScriptInfo) !ArgNames {
+    var script: std.ArrayList([]const u8) = .empty;
+    var module_script: std.ArrayList([]const u8) = .empty;
+    var exposed: std.ArrayList(Exposed) = .empty;
+    for (scripts, infos) |s, inf| {
+        for (inf.names) |x| try (if (s.module) &module_script else &script).append(a, x.text(src));
+        for (inf.imports) |line| try exposedNames(a, line, &exposed);
+    }
+    return .{ .script = script.items, .module_script = module_script.items, .module = try std.fmt.allocPrint(a, "{s}.", .{module}), .exposed = exposed.items };
+}
+
+/// The names of `import X exposing [a, b]`, each with `import X`.
+pub fn exposedNames(a: Allocator, line: []const u8, out: *std.ArrayList(Exposed)) !void {
+    const key = " exposing [";
+    const at = std.mem.indexOf(u8, line, key) orelse return;
+    const close = std.mem.indexOfScalarPos(u8, line, at, ']') orelse return;
+    const from = std.mem.trimEnd(u8, line[0..at], " ");
+    var it = std.mem.splitScalar(u8, line[at + key.len .. close], ',');
+    while (it.next()) |w| {
+        const name = std.mem.trim(u8, w, " \t");
+        if (name.len > 0 and (std.ascii.isLower(name[0]) or name[0] == '_')) try out.append(a, .{ .name = name, .from = from });
+    }
+}
+
 pub const Gen = struct {
     fn attrKind(g: *const Gen, at: parse.Attr) AttrKind {
         return kindOf(g.opts.schema, at);
@@ -529,6 +597,8 @@ pub const Gen = struct {
     helpers: std.ArrayList(Helper) = .empty,
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
+    /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
+    arg_names: ArgNames = .{},
     table: Table = .none,
     uses_env: [n_tables]bool = @splat(false),
     /// `d` without `env` (`Ctx.zoom(boink_ctx, boink_zoom_K, d)`): the parameters are `_env, d`.
@@ -1239,17 +1309,18 @@ pub const Gen = struct {
     }
 
     /// The Roc call of a static directive, `Anim.intro(Anim.css({}).global())`: the
-    /// schema entry's `call`, its `arg` with the attribute's arg, the value (or `{}`),
-    /// and the method of each modifier. The value is mapped; the arg pattern (`Anim.css`)
+    /// schema entry's `call`, the arg as `resolveArg` finds it (a `<script>` name, an import,
+    /// a qualified name, else the entry's `arg` pattern), the value (or `{}`), and the method
+    /// of each modifier. The value is mapped; the arg pattern (`Anim.css`)
     /// has one map entry at the arg, so roc's "`Anim.fdae` does not exist" points there.
     fn staticCall(g: *Gen, at: *const parse.Attr) E!Buf {
         const d = g.opts.schema.directive(at.prefix).?;
         if (d.module.len > 0) try g.addImport(try g.print("import {s}", .{d.module}));
-        const parts = schemam.splitArg(d.arg);
+        const r = resolveArg(d, at.arg.text(g.src), g.arg_names);
         var b: Buf = .{};
         try b.f(g.a, "{s}(", .{d.call});
         try b.runs.append(g.a, .{ .at = @intCast(b.text.items.len), .src = at.arg.start, .len = at.arg.end - at.arg.start });
-        try b.f(g.a, "{s}{s}{s}(", .{ parts.pre, at.arg.text(g.src), parts.post });
+        try b.f(g.a, "{s}{s}{s}(", .{ r.pre, at.arg.text(g.src), r.post });
         switch (at.value) {
             .expr => |e| try b.copy(g.a, g.src, e.span.start, e.span.end, true),
             else => try b.s(g.a, "{}"),
@@ -2517,7 +2588,8 @@ pub const Gen = struct {
                     const b = try g.staticCall(at);
                     var flat_what: std.ArrayList(u8) = .empty;
                     for (b.text.items) |ch| if (ch != '\n' and ch != '\t') try flat_what.append(g.a, ch) else if (ch == '\n') try flat_what.append(g.a, ' ');
-                    try g.ex_statics.append(g.a, .{ .pos = at.name.start, .what = try g.print("{s} = {s}", .{ g.src[at.name.start..at.name.end], flat_what.items }), .deps = 0 });
+                    const from = resolveArg(g.opts.schema.directive(at.prefix).?, at.arg.text(g.src), g.arg_names).from;
+                    try g.ex_statics.append(g.a, .{ .pos = at.name.start, .what = try g.print("{s} = {s} ({s})", .{ g.src[at.name.start..at.name.end], flat_what.items, from }), .deps = 0 });
                     g.used_static = true;
                     try out.append(g.a, .{ .call = b });
                 },
@@ -3926,6 +3998,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
         if (g.isReserved(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a name of the generated code: rename it.", .{name});
         if (std.mem.startsWith(u8, name, "boink_")) return diag.report(n.start, "NAME CLASH", "Names starting with `boink_` are for the generated code.", .{});
     };
+    g.arg_names = try argNames(a, src, opts.module, file.scripts, infos.items);
     var snippets: std.ArrayList(*const parse.Snippet) = .empty;
     try collectSnippets(a, file.nodes, &snippets);
     for (snippets.items, 0..) |s, i| for (snippets.items[0..i]) |t| {
@@ -4069,7 +4142,7 @@ test "static directives (D3): the call in the view and the op list, the modifier
         "boink_static_spec(Anim.transition(Anim.css({})))",
         "boink_static_spec(Anim.intro(Anim.css({ duration: 200 }).global()))",
         "boink_static_spec(Anim.outro(Anim.fade(slow).global()))",
-        "\nimport core.Anim\n",
+        "\nimport html.Anim\n",
         "Static(boink_n, boink_v) => { c: 10, n: 0, a: boink_n, b: boink_v, i: 0, j: 0 }",
     };
     for (want) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
@@ -4077,7 +4150,7 @@ test "static directives (D3): the call in the view and the op list, the modifier
         return error.TestUnexpectedResult;
     };
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.roc, "Anim.intro("));
-    try std.testing.expect(std.mem.indexOf(u8, out.explain, "static  in:css|global = Anim.intro(Anim.css({ duration: 200 }).global())  reads nothing") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "static  in:css|global = Anim.intro(Anim.css({ duration: 200 }).global()) (html.Anim)  reads nothing") != null);
     // The map: `Anim.fade` (where roc puts "does not exist") maps to `fade`, length 4,
     // in the view and in the op list.
     const col_fade = std.mem.indexOf(u8, src, "fade|").? - std.mem.lastIndexOfScalar(u8, src[0..std.mem.indexOf(u8, src, "fade|").?], '\n').?;
@@ -4087,7 +4160,7 @@ test "static directives (D3): the call in the view and the op list, the modifier
     const plain = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<main><p>x</p></main>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
     const o2 = try compile(a, plain, .{ .file = "M.boink", .module = "M" }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "boink_static_spec") == null and std.mem.indexOf(u8, o2.roc, "core.Anim") == null);
+    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "boink_static_spec") == null and std.mem.indexOf(u8, o2.roc, "html.Anim") == null);
 }
 
 test "static directives (D3): the errors, at their places" {
@@ -4126,6 +4199,75 @@ test "static directives (D3): the errors, at their places" {
         try std.testing.expect(std.mem.startsWith(u8, m.body, c.text));
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
     }
+}
+
+test "static directives (E5): the arg's search order: <script>, import, qualified, the schema" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport Spin exposing [twirl, Kind]\nModel : { c : Bool, xs : List(Str) }\nspin = |{}| Anim.fade({})\nfade = |o| Anim.fly(o)\n</script>\n<script module lang=\"roc\">\nwobble = |{}| Anim.flip({})\n</script>\n" ++
+        "<main>{#if c}<p in:spin out:Spin.spin transition:fade|global={{ y: 2 }}>x</p><b in:twirl out:fly>y</b>{/if}{#each xs as x (x)}<i animate:wobble>{x}</i>{/each}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        // A `<script>` name; it shadows the built-in `fade`.
+        "boink_static_spec(Anim.intro(spin({})))",
+        "boink_static_spec(Anim.transition(fade({ y: 2 }).global()))",
+        // Qualified, an import's exposed name, a `<script module>` name, the schema.
+        "boink_static_spec(Anim.outro(Spin.spin({})))",
+        "boink_static_spec(Anim.intro(twirl({})))",
+        "boink_static_spec(Anim.animate(M.wobble({})))",
+        "boink_static_spec(Anim.outro(Anim.fly({})))",
+        "\nimport Spin exposing [twirl, Kind]\n",
+        "\nimport html.Anim\n",
+    }) |w| if (std.mem.indexOf(u8, out.roc, w) == null) {
+        std.debug.print("missing: {s}\n", .{w});
+        return error.TestUnexpectedResult;
+    };
+    // `boink explain` says where each name came from.
+    for ([_][]const u8{
+        "in:spin = Anim.intro(spin({})) (<script>)",
+        "transition:fade|global = Anim.transition(fade({ y: 2 }).global()) (<script>)",
+        "out:Spin.spin = Anim.outro(Spin.spin({})) (qualified)",
+        "in:twirl = Anim.intro(twirl({})) (import Spin)",
+        "animate:wobble = Anim.animate(M.wobble({})) (<script module>)",
+        "out:fly = Anim.outro(Anim.fly({})) (html.Anim)",
+    }) |w| if (std.mem.indexOf(u8, out.explain, w) == null) {
+        std.debug.print("explain lacks: {s}\n{s}\n", .{ w, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // The map has one entry at the arg for each form (roc's "does not exist" points there).
+    const col = std.mem.indexOf(u8, src, "Spin.spin").? - std.mem.lastIndexOfScalar(u8, src[0..std.mem.indexOf(u8, src, "Spin.spin").?], '\n').?;
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, out.map, try std.fmt.allocPrint(a, " {d} 9\n", .{col})));
+    // The value rule does not change: a user kind's value reads no template name.
+    const bad = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\nspin = |o| Anim.fade(o)\n</script>\n<main><p in:spin={{ duration: n }}>x</p></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
+    try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M" }, &d2));
+    try std.testing.expect(std.mem.startsWith(u8, d2.items.items[0].body, "`in:spin` takes a constant; it cannot read `n`"));
+    // `exposedNames`: lower-case names only, each with its line.
+    var ex: std.ArrayList(Exposed) = .empty;
+    try exposedNames(a, "import html.Html exposing [ attr_of,el , Html]", &ex);
+    try std.testing.expectEqual(@as(usize, 2), ex.items.len);
+    try std.testing.expectEqualStrings("el", ex.items[1].name);
+    try std.testing.expectEqualStrings("import html.Html", ex.items[1].from);
+}
+
+test "static directives (E5): no animation engine (DVUI): `in:` is an error with the no-engine hint" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<window>{#if c}<label in:fade>x</label>{/if}</window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d));
+    const m = d.items.items[0];
+    try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", m.title);
+    try std.testing.expectEqual(std.mem.indexOf(u8, src, "in:fade").?, m.pos);
+    try std.testing.expect(std.mem.endsWith(u8, m.body, " The dvui target has no animation engine: `in:` is an animation directive of the html target (html.Anim), docs/ANIMATION_ENGINES.md 6."));
+    // An unknown prefix that no target has: no hint.
+    const src2 = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<window><label zap:fade>x</label></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src2 };
+    try std.testing.expectError(error.Reported, compile(a, src2, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+    try std.testing.expect(std.mem.indexOf(u8, d2.items.items[0].body, "engine") == null);
 }
 
 test "static directives (D3): another schema gives other calls, args and methods" {
@@ -4347,8 +4489,9 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
             _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dh);
         }
     }
-    // Known names pass: state props, a component, a subscription, the core directives.
-    const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0} in:fade>x</button><boink:window event=\"files\" on={s = event} /><boink:every ms=\"10\" on={n = n + 1} /></window>";
+    // Known names pass: state props, a component, a subscription, `class:`. No `in:` (E5: the
+    // dvui target has no animation engine; test "no animation engine (DVUI)").
+    const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0}>x</button><boink:window event=\"files\" on={s = event} /><boink:every ms=\"10\" on={n = n + 1} /></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
     // A window event that the host does not send.

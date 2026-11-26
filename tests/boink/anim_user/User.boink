@@ -1,0 +1,44 @@
+<script lang="roc">
+import core.Ctx
+import html.Anim
+import Spin exposing [twirl]
+
+Item : { id : Str }
+
+Model : { open : Bool, items : List(Item) }
+
+# E5 (docs/ANIMATION_ENGINES.md 5.1): user transitions. A kind is a function of an options
+# record that gives the engine's type (html.Anim, the CSS engine): here exact keyframes.
+spin : {} -> Anim
+spin = |{}| Anim.keyframes({ duration: 300, frames: [(0, "transform: rotate(-90deg); opacity: 0"), (0.6, "transform: rotate(10deg)"), (1, "transform: rotate(0deg)")] })
+
+# A script name shadows the built-in of its name: `transition:fade` lowers to `fade({})`.
+fade : {} -> Anim
+fade = |{}| Anim.fly({ y: 8, duration: 150 })
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }, { id: "c" }] }
+
+# A user `animate:` function, in the module script: `animate:wobble` lowers to `User.wobble({})`.
+wobble : {} -> Anim
+wobble = |{}| Anim.move_between({ duration: 250, closed: |d| "transform: translate(${d.dx}, calc(${d.dy} * 0.5))" })
+</script>
+
+<main>
+	<button id="toggle" onclick={open = !open}>toggle</button>
+	<button id="rev" onclick={items = items.rev()}>rev</button>
+	{#if open}
+		<div id="box">
+			<p id="a" in:spin out:Spin.spin|global>spin</p>
+			<p id="b" transition:fade|global>a script fade</p>
+			<p id="c" in:twirl out:fly={{ y: 20 }}>an import, a built-in</p>
+		</div>
+	{/if}
+	<ul>
+		{#each items as t (t.id)}
+			<li animate:wobble|always>{t.id}</li>
+		{/each}
+	</ul>
+</main>

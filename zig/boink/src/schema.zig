@@ -48,9 +48,36 @@ pub const Mod = struct {
     doc: []const u8 = "",
 };
 
-/// A known arg of a `static` directive (`css` of `in:css`), for the language server. The
-/// arg is a Roc name: `roc check` finds a wrong one, so the list does not limit it.
-pub const Arg = struct { name: []const u8, doc: []const u8 = "" };
+/// The spec text of a built-in kind for one engine module, with typed holes, for dev level 2
+/// (docs/ANIMATION_ENGINES.md 5.3 ii, decision Q6). `spec` is the text of the `Static` value
+/// as the module writes it (encoded), with a hole `${name:type=default}` for each option:
+///
+/// | Type | Option literal | Text of the hole |
+/// |---|---|---|
+/// | `int` | a U64 (`200`, `2_000`) | the digits |
+/// | `dec` | a Dec (`-1.50`) | the module's `num`: `-1.5`, no `.0` |
+/// | `css` | a string (`"linear(0, 1)"`) | `encode(tight(s))`: `linear(0,1)` |
+///
+/// The default is in the option's form (`400`, `cubic-bezier(0.33, 1, 0.68, 1)`). An
+/// option with no hole of its name gives no fold (dev level 1).
+pub const Fold = struct { module: []const u8, spec: []const u8 };
+
+/// A known arg of a `static` directive (`css` of `in:css`), for the language server and dev
+/// level 2. The arg is a Roc name: `roc check` finds a wrong one, so the list does not limit it.
+pub const Arg = struct {
+    name: []const u8,
+    doc: []const u8 = "",
+    /// The fold templates, one per engine module (`html.Anim`; later `dvui.Tween`).
+    fold: []const Fold = &.{},
+    /// The modifiers that do not change this kind's spec (`always` on `css`).
+    inert: []const []const u8 = &.{},
+
+    /// The fold template of `module`.
+    pub fn foldFor(x: *const Arg, module: []const u8) ?[]const u8 {
+        for (x.fold) |f| if (eql(f.module, module)) return f.spec;
+        return null;
+    }
+};
 pub const ArgSet = struct { name: []const u8, args: []const Arg = &.{} };
 
 /// Where a `static` directive may stand. `any`: on any element (not on a component or a
@@ -74,8 +101,12 @@ pub const Directive = struct {
     /// static form: the Roc expression of `T`, `{arg}` the arg of the attribute name
     /// (`Anim.{arg}`), applied to the value, or to `{}` when there is none.
     arg: []const u8 = "",
-    /// static form: the module the generated code imports for `call` (`core.Anim`).
+    /// static form: the module the generated code imports for `call` (`html.Anim`). Empty: the
+    /// schema's `engine` (an animation directive of the frontend, docs/ANIMATION_ENGINES.md 2.3).
     module: []const u8 = "",
+    /// static form: the attribute name of the `Static` that `call` gives (`data-boink-in`), for
+    /// dev level 2 (markup.zig `foldStatic`).
+    attr: []const u8 = "",
     /// static form: the name of the `arg_sets` entry the language server completes.
     arg_set: []const u8 = "",
     mods: []const Mod = &.{},
@@ -191,6 +222,10 @@ pub const Schema = struct {
     arg_sets: []const ArgSet = &.{},
     /// Typed attributes (A+, T7): the encoder of a hole and the words of a static value.
     typed: []const Typed = &.{},
+    /// The animation engine of the frontend (docs/ANIMATION_ENGINES.md 2.3): the module that
+    /// each `static` directive with no own `module` imports (`html.Anim`).
+    /// Empty: the frontend has no engine and no animation directives (DVUI).
+    engine: []const u8 = "",
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -252,7 +287,43 @@ pub const Schema = struct {
         for (s.arg_sets) |x| if (eql(x.name, d.arg_set)) return x.args;
         return &.{};
     }
+    /// The known arg `name` of a `static` directive.
+    pub fn argOf(s: *const Schema, d: *const Directive, name: []const u8) ?*const Arg {
+        for (s.argsOf(d)) |*x| if (eql(x.name, name)) return x;
+        return null;
+    }
+    /// `d` is an animation directive: a `static` directive of the engine module.
+    pub fn isEngine(s: *const Schema, d: *const Directive) bool {
+        return d.form == .static and s.engine.len > 0 and eql(d.module, s.engine);
+    }
 };
+
+/// One hole of a fold template: `${name:type=default}`.
+pub const Hole = struct { name: []const u8, ty: HoleType, def: []const u8 };
+pub const HoleType = enum { int, dec, css };
+
+/// The hole at `spec[at..]` (`at` is the `$`), and the offset after its `}`. Null: no hole.
+pub fn holeAt(spec: []const u8, at: usize) ?struct { hole: Hole, end: usize } {
+    if (!std.mem.startsWith(u8, spec[at..], "${")) return null;
+    const close = std.mem.indexOfScalarPos(u8, spec, at, '}') orelse return null;
+    const body = spec[at + 2 .. close];
+    const colon = std.mem.indexOfScalar(u8, body, ':') orelse return null;
+    const eq = std.mem.indexOfScalarPos(u8, body, colon, '=') orelse return null;
+    const ty = std.meta.stringToEnum(HoleType, body[colon + 1 .. eq]) orelse return null;
+    if (colon == 0) return null;
+    return .{ .hole = .{ .name = body[0..colon], .ty = ty, .def = body[eq + 1 ..] }, .end = close + 1 };
+}
+
+/// What is wrong with the holes of a fold template; null: nothing.
+fn holesError(comptime spec: []const u8) ?[]const u8 {
+    @setEvalBranchQuota(1_000_000);
+    var k: usize = 0;
+    while (std.mem.indexOfScalarPos(u8, spec, k, '$')) |at| {
+        const h = holeAt(spec, at) orelse return "a `$` that is not a hole `${name:type=default}` (type int, dec or css)";
+        k = h.end;
+    }
+    return null;
+}
 
 /// `pattern` with `{arg}` replaced by `arg`: the text before, and after, the arg.
 pub fn splitArg(pattern: []const u8) struct { pre: []const u8, post: []const u8 } {
@@ -318,7 +389,15 @@ pub fn resolve(comptime s: Schema) Schema {
         if (r.holes.attr == 0) r.holes.attr = f.holes.attr;
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;
+        if (r.engine.len == 0) r.engine = f.engine;
     }
+    // A static directive with no `module` imports the engine.
+    var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
+    for (&dirs) |*d| if (d.form == .static and d.module.len == 0) {
+        d.module = r.engine;
+    };
+    const dirs_final = dirs;
+    r.directives = &dirs_final;
     var subs: [r.subs.len]Sub = r.subs[0..r.subs.len].*;
     std.mem.sort(Sub, &subs, {}, struct {
         fn lt(_: void, a: Sub, b: Sub) bool {
@@ -338,6 +417,11 @@ pub fn resolve(comptime s: Schema) Schema {
                 if (eql(x.name, d.arg_set)) break;
             } else @compileError("boink schema `" ++ s.name ++ "`: no arg set `" ++ d.arg_set ++ "`");
             for (d.mods, 0..) |m, k| for (d.mods[0..k]) |n| if (eql(m.name, n.name)) @compileError("boink schema `" ++ s.name ++ "`: two modifiers `|" ++ m.name ++ "` of `" ++ d.prefix ++ ":`");
+            for (r.argsOf(&d)) |x| {
+                if (x.fold.len > 0 and d.attr.len == 0) @compileError("boink schema `" ++ s.name ++ "`: `" ++ d.prefix ++ ":` has fold templates and needs `attr`");
+                for (x.fold) |f| if (holesError(f.spec)) |why| @compileError("boink schema `" ++ s.name ++ "`: the fold of `" ++ x.name ++ "` for " ++ f.module ++ ": " ++ why);
+                for (x.inert) |m| if (d.mod(m) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ x.name ++ "` names `|" ++ m ++ "`, not a modifier of `" ++ d.prefix ++ ":`");
+            }
         } else if (d.mods.len > 0 or d.call.len > 0) @compileError("boink schema `" ++ s.name ++ "`: only a `static` directive has `call` and `mods`");
     }
     for (r.directives) |d| if (d.join and d.form != .hole) @compileError("boink schema `" ++ s.name ++ "`: only a `hole` directive has `join`");
@@ -527,14 +611,19 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqualStrings("Str", every.value_type);
 }
 
-test "schema: the static directives of core (D3), in every frontend" {
-    const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "" }, .{ "in", "Anim.intro", "" }, .{ "out", "Anim.outro", "" } };
-    for ([_]*const Schema{ &core, &html }) |s| for (want) |w| {
+test "schema: the animation directives (D3, E5) are html's, with its engine; core and dvui have none" {
+    const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "data-boink-t" }, .{ "in", "Anim.intro", "data-boink-in" }, .{ "out", "Anim.outro", "data-boink-out" } };
+    // The CSS engine (E5): the one line `.engine` of packages/html/boink.zon.
+    try std.testing.expectEqualStrings("html.Anim", html.engine);
+    try std.testing.expect(core.engine.len == 0 and dvui.engine.len == 0);
+    for ([_][]const u8{ "transition", "in", "out", "animate" }) |p| try std.testing.expect(core.directive(p) == null and dvui.directive(p) == null);
+    for ([_]*const Schema{&html}) |s| for (want) |w| {
         const d = s.directive(w[0]).?;
-        try std.testing.expect(d.form == .static and d.place == .any);
+        try std.testing.expect(d.form == .static and d.place == .any and s.isEngine(d));
         try std.testing.expectEqualStrings(w[1], d.call);
+        try std.testing.expectEqualStrings(w[2], d.attr);
         try std.testing.expectEqualStrings("Anim.{arg}", d.arg);
-        try std.testing.expectEqualStrings("core.Anim", d.module);
+        try std.testing.expectEqualStrings(html.engine, d.module);
         try std.testing.expectEqualStrings("global", d.mod("global").?.method);
         try std.testing.expectEqualStrings("", d.mod("local").?.method);
         try std.testing.expect(d.mod("quiet") == null);
@@ -547,6 +636,19 @@ test "schema: the static directives of core (D3), in every frontend" {
     try std.testing.expectEqualStrings("always", an.mod("always").?.method);
     try std.testing.expect(an.mod("global") == null);
     try std.testing.expectEqualStrings("flip", html.argsOf(an)[0].name);
+    try std.testing.expectEqualStrings("data-boink-animate", an.attr);
+    // Fold templates (5.3 ii): one per engine module; `custom` has none; `css` ignores `|always`.
+    const in_ = html.directive("in").?;
+    const fade = html.argOf(in_, "fade").?;
+    try std.testing.expectEqualStrings("keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=linear} frames=0%25{opacity:0}", fade.foldFor("html.Anim").?);
+    try std.testing.expect(fade.foldFor("core.Anim") == null);
+    try std.testing.expect(html.argOf(in_, "custom").?.fold.len == 0 and html.argOf(in_, "nope") == null);
+    try std.testing.expectEqualStrings("always", html.argOf(in_, "css").?.inert[0]);
+    const h = holeAt("x=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} y", 2).?;
+    try std.testing.expect(h.hole.ty == .css and h.end == 46);
+    try std.testing.expectEqualStrings("easing", h.hole.name);
+    try std.testing.expectEqualStrings("cubic-bezier(0.33, 1, 0.68, 1)", h.hole.def);
+    try std.testing.expect(holeAt("${x:num=1}", 0) == null and holeAt("${:int=1}", 0) == null and holeAt("$x", 0) == null);
     // The frontend's own directives first, then core's (checked by name: a new core entry
     // goes after these).
     const order = [_][]const u8{ "bind", "class", "style", "transition", "in", "out", "animate" };
@@ -634,7 +736,8 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expectEqual(@as(u8, 12), s.holes.live);
     // No HTML void, raw or style entries.
     try std.testing.expect(s.void_elements.len == 0 and s.raw_text.len == 0 and s.raw_content.len == 0);
-    try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.directive("in") != null);
+    // No animation engine, so no `in:` (E5; the "no engine" hint is gen.zig `noEngineHint`).
+    try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.directive("in") == null);
     // The bind table: `slider` sends `change` with an F64.
     const sl = s.bindOf("slider", "value").?;
     try std.testing.expectEqualStrings("change", sl.event);

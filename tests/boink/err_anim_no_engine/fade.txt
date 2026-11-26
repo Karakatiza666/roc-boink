@@ -1,0 +1,6 @@
+── ● UNKNOWN DIRECTIVE ── Fade.boink:11:11
+
+11 | 			<label in:fade>hello</label>
+     			       ^
+
+`in:fade`: there is no directive `in:`. The directives are `bind:` and `class:`. The dvui target has no animation engine: `in:` is an animation directive of the html target (html.Anim), docs/ANIMATION_ENGINES.md 6.

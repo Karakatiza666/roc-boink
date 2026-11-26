@@ -1,6 +1,6 @@
 # Animation engines: user functions, built-ins in Roc, one engine per platform
 
-Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
+Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Step E5 (boink) is built: section 14. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
 ## 0. Summary
 
@@ -275,7 +275,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E2 | The same on the desktop: frames rules, measure by names found in the frames, FLIP as a keyframes play with inline variables; keep the 8.6.6 stop and exact-end rules | D | E1 (the parity part) | the E1 part passes on the desktop with the web's values; all `flip_*` scripts still pass |
 | E3 | Done 2026-11-26 on the web (section 13): `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `move_between`, `measured`; the built-ins on them; `custom` kept. No app switched (E6) | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; new parity dir `tests/parity/engines/` on the web with the expected values of `builtin` and `flip`; `roc check` type probe; the desktop half waits for E2 (`engines_desktop.roc` draft) |
 | E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
-| E5 | boink: the 4 entries move to `html/boink.zon` with `module = "html.Anim"`; R1 search order (5.1); `fold` and `attr` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a `Tween`-typed name on html fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
+| E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Migration of 7 and deletion of `core/Anim.roc` and the core entries | D (its files), S (examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
 | E7 | Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
 | E8 | Later: DVUI `Tween` engine (6.3); T18 macOS uses 6.4 | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times |
@@ -541,3 +541,88 @@ An L3 app builds its view in the wasm, so the change is mostly the Roc code of `
 | `calc()` in a transform | Stylo resolves `calc(var(--boink-dy) * 0.52 * 0.5)` in a keyframe of `transform` with the inline variables: no patch. A value between two sampled keyframes can differ from the web's text in the 7th digit (Stylo keeps keyframe offsets and lengths as f32: `-14.999999`, the web `-15`); the harness compares `expect css` numbers at 6 significant digits, as a browser serializes them (`uiscript.rs` `six_digits`) |
 | `engines_glide` leave step | the desktop records the old rects of all FLIP ops before the batch's first op, so `#ud`, `#uc`, `#ua` start at 20, 20, 30 px (10, 15 at 100 ms). The web does the same since 3533d86, and the script has these values: `engines_glide` passes on both hosts. `parity/flip/flip_batch` (the same record rule) passes on the desktop with no host change |
 | `engines_custom` | `expect keyframes 7` passes (the E2 counter) |
+
+## 14. E5 result (boink, 2026-11-26)
+
+### 14.1 What changed
+
+| File | Change |
+|---|---|
+| `packages/core/boink.zon` | the 4 animation entries and the arg sets `anim` and `animate` removed |
+| `packages/html/boink.zon` | the 4 entries (with `attr`, without `module`), `engine = "html.Anim"`, the arg sets with `fold` templates and `inert` |
+| `zig/boink/src/schema.zig` | `Schema.engine` (a static directive with no `module` gets it in `resolve`), `Directive.attr`, `Fold`, `Arg.fold`, `Arg.inert`, `Arg.foldFor`, `argOf`, `isEngine`, `holeAt`; compile errors for a bad hole, folds with no `attr`, an `inert` name that is not a modifier |
+| `zig/boink/src/gen.zig` | `ArgNames`, `argNames`, `exposedNames`, `resolveArg` (the search order of 5.1); `staticCall` uses it; the explain row of a static directive ends with its source; `noEngineHint` on `UNKNOWN DIRECTIVE` |
+| `zig/boink/src/markup.zig` | `anim_attrs`, `anim_kinds` and `foldKind` removed; `foldStatic` finds the directive by its `call` in a target schema, checks the module import, and expands the arg's fold template (`expand`, `render`); `Split.unread` is the reason, and `compare` gives it |
+| `zig/boink/src/lsp_analyze.zig` | completion after `in:`: the arg set, then the script functions of the engine's type (`userKinds`); the hover uses `resolveArg` |
+| `tests/boink/` | new `anim_user`, `check_map_user`, `err_anim_no_engine`; regenerated `anim_always`, `anim_directives`, `anim_flip`, `todomvc`, `check_map_anim` |
+| `tests/e2e/dev_web.mjs` | the expected `animate:flip` texts are the `html.Anim` ones |
+| `docs/BOINK_SCHEMA.md` | section 19 (entries per frontend, the fields, the fold templates, the search order, the LSP); 17.7 point 1 and 18.7 point 2 closed |
+
+### 14.2 The module choice
+
+E2 and the desktop half of E3 landed (`c875d9c`) before the end of E5, so the default lowering is `html.Anim` at once (the engine line of `packages/html/boink.zon`). A template app's specs are now the `keyframes` texts of 13.2; both hosts play them. The L3 apps keep `core.Anim` until E6. The fold templates are per engine module, so a later engine (`dvui.Tween`) adds its own templates; markup.zig takes the templates of the directive's module.
+
+### 14.3 Search order as built (`gen.resolveArg`)
+
+| # | Arg | Lowering | Explain |
+|---|---|---|---|
+| 1 | top-level name of the `<script>` | `spin({})` | `(<script>)` |
+| 1b | name of the `<script module>` | `Sheet.spin({})` | `(<script module>)` |
+| 2 | name of an `import X exposing [...]` line | `spin({})` | `(import X)` |
+| 3 | qualified (`Spin.spin`) | `Spin.spin({})` | `(qualified)` |
+| 4 | else | `Anim.spin({})` (the entry's `arg`) | `(html.Anim)` |
+
+The `<script module>` row is new against 5.1: the module script's names are members of the generated module, so a bare name does not resolve there [measured: a probe, `roc check`].
+
+### 14.4 Golden diffs
+
+| Case | Diff | Why |
+|---|---|---|
+| `anim_always`, `anim_directives`, `anim_flip`, `todomvc` (`.roc`) | `import core.Anim` is `import html.Anim` | the engine of the html schema |
+| the same (`.explain.txt`) | each `static` row ends with ` (html.Anim)` | `boink explain` shows where the arg came from |
+| `anim_always/Sheet.boink` | the script imports `html.Anim` (its `spin : Anim.Custom` is the engine's type) | a script that names `core.Anim` and the generated `import html.Anim` would both be `Anim` |
+| `anim_*/app.roc` (L3 twins) | `html.Anim` calls (`Anim.intro(...)` for `Html.intro(...)`) and the `keyframes` spec texts in the expects | `Html.intro` takes `core.Anim` until E6 |
+| `check_map_anim/report.txt` | `html.Anim.fdae does not exist`, `html.Anim is in scope` (was `core.Anim`) | the module of the pattern |
+
+New cases: `anim_user` (outputs, explain, `roc test` with its L3 twin: equal static ops, equal op list shape, the spec texts), `check_map_user` (3 errors at the arg: `html.Anim.spinn does not exist` at `Sheet.boink:18:9`, `Sheet.spun does not exist` at `19:10`, a `core.Anim` function on the html engine, type mismatch at `20:17`), `err_anim_no_engine` (`run.sh`: the dvui target from the platform line; `--target=html` compiles).
+
+### 14.5 Gates
+
+| Gate | Result |
+|---|---|
+| Op identity (the D3 method): `anim_user` as a template app (`ops = User.ops`) and its L3 twin (`ops = Template.lower(l3)`), check host, decoded op streams over show, rev, hide, show, rev (`.tmp/e5/twin.sh`) | byte-identical, 28 lines (6 batches; 1 `INTRO`, 2 `FLIP`, 1 `LEAVE`, 1 `REVIVE`), law fails 0 |
+| dev level 2: `tests/e2e/dev_web.mjs` (`scripts/dev-web.sh`), the `animate:flip` value edit | level 2 (no build), with the `html.Anim` texts |
+| dev level 1 with the reason: markup.zig unit test (`spin({})`, `Spin.spin({})`, `Sheet.spin({ turns: 2 })`; `Anim.custom`; no import) | pass |
+| Fold agreement: markup.zig "foldStatic: the engine modules' own expects" | every `.text() == "..."` expect of `packages/html/Anim.roc` with a fold template folds to the same text (14 or more); `custom`, the generic calls and `slide({ axis: X })` do not fold |
+| `tests/lsp/client.py` lists | unchanged; `boink-lsp-test` 0 failed |
+
+### 14.6 Mutants
+
+Each mutant is one literal replacement, then the boink unit tests and the lsp unit tests (each in a 16 GB scope, 500 s limit), then the file back (`.tmp/e5/mutants.py`). The baseline (a comment) fails nothing.
+
+| Mutant | File | Killed by |
+|---|---|---|
+| search order: no import step | gen.zig `resolveArg` | gen "search order", lsp "the script functions ... hover" |
+| search order: no `<script module>` step | gen.zig | gen "search order" (both binaries) |
+| shadowing: a built-in name wins over the script's `fade` | gen.zig | gen "search order" (both binaries) |
+| DVUI no-engine hint off | gen.zig `noEngineHint` | gen "no animation engine (DVUI)" (both binaries) |
+| engine not applied (`module = core.Anim`) | schema.zig `resolve` | gen D3 lowering, gen no-engine, markup level 2 |
+| fold template wrong (`fade` frame `opacity:0.1`) | html/boink.zon | markup "own expects", markup level 2, schema |
+| fold agreement (`fly` x and y swapped) | html/boink.zon | markup "own expects" only |
+| fold: `inert` ignored (`css` takes `always`) | markup.zig | markup "own expects" |
+| fold: a user name folded as a built-in | markup.zig | markup level 2 (the user-name reason) |
+| LSP: no user kinds | lsp_analyze.zig `userKinds` | lsp "the script functions of the engine type" |
+
+### 14.7 Sizes and suites
+
+`scripts/perf-record.sh sizes` (on `5eec6e2`, K1): pass. One size differs: `web/size/todomvc_tpl.wasm` 96,481 to 96,594 B (+113 B; budget 97,472 B): its `animate:flip` spec is the `html.Anim` text (172 B against 60 B). The other 11 sizes do not change (no other app of the list has an animation directive). The record is updated (`--update`).
+
+| Suite (worktree at `5eec6e2` with E5; each job in a 16 GB, 600 s scope) | Result |
+|---|---|
+| `zig build test` | pass (an earlier run on `c04d719` timed out in `tests/check_serve.mjs`, a pending promise for 485 s; the next run passed in 153 s; not related to E5) |
+| `zig build boink-test` | pass, 113 lines `PASS` |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates` | pass, 19 |
+| `zig build e2e-web-1`, `e2e-web-2`, `dvui-tpl` (run on `63fbb94` with E5, before the rebase onto L1, L2 and K1) | pass, 26 and 26; pass |
+| `scripts/dev-web.sh` | pass |
+| `scripts/parity-web.sh` | 1 check fails: `tests/parity/todos/todos_flip.txt` line 17 expects the `core.Anim` text `flip duration=400 ...` on the template TodoMVC. The same script runs on the L3 TodoMVC (still `core.Anim` until E6), so one exact text cannot hold for both. With that line removed (a copy in `PARITY_TODOS_DIR`), all 55 scripts pass. The owner of `tests/parity` decides: drop the line, or make it the `keyframes` text at E6 |

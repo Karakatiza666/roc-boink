@@ -8,11 +8,11 @@ import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
 import core.Template
-import core.Anim
+import html.Anim
 import Dialog
 
-# Compile check of the golden Dialog.roc: the animation directives of the core schema
-# (packages/core/boink.zon, docs/BOINK_SCHEMA.md 12), and their L3 twin below.
+# Compile check of the golden Dialog.roc: the animation directives of the html schema
+# (packages/html/boink.zon, docs/BOINK_SCHEMA.md 12 and 19), and their L3 twin below.
 Model : Dialog.Model
 
 init! : Str, Ctx(Model) => Model
@@ -21,7 +21,7 @@ init! = |flags, ctx| Dialog.init!(flags, ctx)
 view : View(Model)
 view = Dialog.view
 
-# The L3 form of the same view: the calls of Anim.roc that the directives lower to.
+# The L3 form of the same view: the calls of html.Anim (the engine) that the directives lower to.
 l3 : View(Model)
 l3 = el(
 	"main",
@@ -34,8 +34,8 @@ l3 = el(
 				"div",
 				[attr("id", "box")],
 				[
-					el("div", [attr("id", "dlg"), Html.transition(Anim.css({}))], [text("dialog")]),
-					el("p", [attr("id", "a"), Html.intro(Anim.css({}).global()), Html.outro(Anim.css({}))], [text("a")]),
+					el("div", [attr("id", "dlg"), Anim.transition(Anim.css({}))], [text("dialog")]),
+					el("p", [attr("id", "a"), Anim.intro(Anim.css({}).global()), Anim.outro(Anim.css({}))], [text("a")]),
 					el("p", [attr("id", "b"), Anim.intro(Anim.css({})), Anim.outro(Anim.css({}).global())], [text("b")]),
 				],
 			),

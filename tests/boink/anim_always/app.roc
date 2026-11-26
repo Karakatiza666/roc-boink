@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
 import core.Template
-import core.Anim
+import html.Anim
 import Sheet
 
 # Compile check of the golden Sheet.roc (step D4b, docs/ANIMATION_DESIGN.md 8.5.7): the modifier
@@ -38,10 +38,10 @@ l3 = el(
 				"div",
 				[attr("id", "box")],
 				[
-					el("p", [attr("id", "a"), Html.intro(Anim.fade({}).always()), Html.outro(Anim.fly({ y: 20 }).always().global())], [text("a")]),
-					el("p", [attr("id", "b"), Html.transition(Anim.scale({}).global().always())], [text("b")]),
-					el("p", [attr("id", "c"), Html.intro(Anim.custom(spin)), Html.outro(Anim.css({}))], [text("c")]),
-					el("p", [attr("id", "d"), Html.outro(Anim.custom({ duration: 200, css: |t, u| "opacity: ${t.to_str()}; scale: ${u.to_str()}" }).always())], [text("d")]),
+					el("p", [attr("id", "a"), Anim.intro(Anim.fade({}).always()), Anim.outro(Anim.fly({ y: 20 }).always().global())], [text("a")]),
+					el("p", [attr("id", "b"), Anim.transition(Anim.scale({}).global().always())], [text("b")]),
+					el("p", [attr("id", "c"), Anim.intro(Anim.custom(spin)), Anim.outro(Anim.css({}))], [text("c")]),
+					el("p", [attr("id", "d"), Anim.outro(Anim.custom({ duration: 200, css: |t, u| "opacity: ${t.to_str()}; scale: ${u.to_str()}" }).always())], [text("d")]),
 				],
 			),
 		),
@@ -56,7 +56,7 @@ cx = |_| Ctx.none({})
 # `always` comes before `global` in either order of the modifiers; `css` takes no `always`.
 expect {
 	got = statics(Template.ops_of(Template.lower(view, cx)))
-	got == statics(Template.ops_of(Template.lower(l3, cx))) and got.take_first(7) == [("id", "box"), ("id", "a"), ("data-boink-in", "fade duration=400 delay=0 easing=linear always"), ("data-boink-out", "fly duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) x=0 y=20 opacity=0 always global"), ("id", "b"), ("data-boink-t", "scale duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) start=0 opacity=0 always global"), ("id", "c")]
+	got == statics(Template.ops_of(Template.lower(l3, cx))) and got.take_first(7) == [("id", "box"), ("id", "a"), ("data-boink-in", "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0} always"), ("data-boink-out", "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(0px,20px);opacity:0} always global"), ("id", "b"), ("data-boink-t", "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:scale(0);opacity:0} always global"), ("id", "c")]
 }
 
 # The custom spec: 26 frames from the script constant, one token.

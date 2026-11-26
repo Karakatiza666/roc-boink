@@ -1,6 +1,6 @@
 <script lang="roc">
 import core.Ctx
-import core.Anim
+import html.Anim
 
 Model : { open : Bool }
 

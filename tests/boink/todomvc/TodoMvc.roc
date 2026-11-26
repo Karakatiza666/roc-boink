@@ -3,7 +3,7 @@
 import core.View
 import core.Attr
 import core.Ctx
-import core.Anim
+import html.Anim
 import core.Template
 
 # ---- <script lang="roc">, TodoMvc.boink:4 (verbatim) ----

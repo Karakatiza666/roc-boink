@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 import core.Template
-import core.Anim
+import html.Anim
 import Rows
 
 # Compile check of the golden Rows.roc (step D5, docs/ANIMATION_DESIGN.md 8.6): `animate:flip` with
@@ -32,8 +32,8 @@ l3 = el(
 	[],
 	[
 		el("button", [on_click(|m| { ..m, items: m.items.rev() })], [text("rev")]),
-		el("ul", [], [Html.each(items, |t| t.id, el("li", [attr_of("id", |t| t.id), Html.animate(Anim.flip({ duration: 200, easing: "linear" })), Html.outro(Anim.fade({}))], [text_of(|t| t.id)]))]),
-		el("ol", [], [Html.each(items, |t| t.id, el("li", [Html.animate(Anim.flip({}).always())], [text_of(|t| t.id)]))]),
+		el("ul", [], [Html.each(items, |t| t.id, el("li", [attr_of("id", |t| t.id), Anim.animate(Anim.flip({ duration: 200, easing: "linear" })), Anim.outro(Anim.fade({}))], [text_of(|t| t.id)]))]),
+		el("ol", [], [Html.each(items, |t| t.id, el("li", [Anim.animate(Anim.flip({}).always())], [text_of(|t| t.id)]))]),
 	],
 )
 
@@ -45,7 +45,7 @@ cx = |_| Ctx.none({})
 # The marks of the two eaches, in order.
 expect {
 	got = statics(Template.ops_of(Template.lower(view, cx)))
-	got == statics(Template.ops_of(Template.lower(l3, cx))) and got == [("data-boink-animate", "flip duration=200 delay=0 easing=linear"), ("data-boink-out", "fade duration=400 delay=0 easing=linear"), ("data-boink-animate", "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) always")]
+	got == statics(Template.ops_of(Template.lower(l3, cx))) and got == [("data-boink-animate", "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"), ("data-boink-out", "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"), ("data-boink-animate", "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))} always")]
 }
 
 # The op list boink emits has the static ops of its L3 twin.

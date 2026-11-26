@@ -1,11 +1,11 @@
 ── ✗ does not exist ─────────────────────────────────────────── Sheet.boink:14:9
 
-core.Anim.fdae does not exist.
+html.Anim.fdae does not exist.
 
 <p in:fdae|global>a</p>
       ^^^^
 
-core.Anim is in scope, but it has no associated fdae.
+html.Anim is in scope, but it has no associated fdae.
 
 ── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:15:15
 

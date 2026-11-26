@@ -2,88 +2,9 @@
 // frontend schema includes it. boink embeds it at build time (build.zig).
 .{
     .name = "core",
-    // `<boink:...>` kinds that every host has. `order` is the place in lists.
-    // Animation directives (docs/ANIMATION_DESIGN.md 3.2, docs/BOINK_SCHEMA.md 12): each is a
-    // static attribute from a call of Anim.roc. `in:css|global={v}` lowers to
-    // `Anim.intro(Anim.css(v).global())`, no value to `Anim.css({})`. The value must not
-    // read the model. `|always` lowers to `.always()`; `always` and `global` give the same spec
-    // in either order (Anim.roc puts `always` before `global`).
-    .directives = .{
-        .{
-            .prefix = "transition",
-            .form = .static,
-            .call = "Anim.transition",
-            .arg = "Anim.{arg}",
-            .module = "core.Anim",
-            .arg_set = "anim",
-            .mods = .{
-                .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
-                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
-                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
-            },
-            .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
-        },
-        .{
-            .prefix = "in",
-            .form = .static,
-            .call = "Anim.intro",
-            .arg = "Anim.{arg}",
-            .module = "core.Anim",
-            .arg_set = "anim",
-            .mods = .{
-                .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
-                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
-                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
-            },
-            .doc = "the intro of the element: in:kind|global={options}",
-        },
-        .{
-            .prefix = "out",
-            .form = .static,
-            .call = "Anim.outro",
-            .arg = "Anim.{arg}",
-            .module = "core.Anim",
-            .arg_set = "anim",
-            .mods = .{
-                .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
-                .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
-                .{ .name = "always", .method = "always", .doc = "a built-in kind also plays under reduced motion (no effect on css)" },
-            },
-            .doc = "the outro of the element: out:kind|global={options}",
-        },
-        // FLIP (docs/ANIMATION_DESIGN.md 4.5, 8.6): `<li animate:flip>` lowers to
-        // `Anim.animate(Anim.flip({}))`. Only on the root element of a keyed `{#each}` item.
-        .{
-            .prefix = "animate",
-            .form = .static,
-            .call = "Anim.animate",
-            .arg = "Anim.{arg}",
-            .module = "core.Anim",
-            .arg_set = "animate",
-            .mods = .{
-                .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
-            },
-            .place = .each_item_root,
-            .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
-        },
-    },
-    // The kinds of Anim.roc that the language server completes (a kind is a Roc function
-    // of an options record; `roc check` finds a wrong one). The built-ins are those of
-    // docs/ANIMATION_DESIGN.md 8.5; under reduced motion they are instant.
-    .arg_sets = .{
-        .{ .name = "anim", .args = .{
-            .{ .name = "css", .doc = "Anim.css: the app's CSS does the motion (Headless UI phase attributes: data-closed, data-enter, data-leave)" },
-            .{ .name = "fade", .doc = "Anim.fade: opacity from 0; options duration (400), delay (0), easing (linear)" },
-            .{ .name = "fly", .doc = "Anim.fly: from translate(x, y) and opacity; options x, y (px, 0), opacity (0), duration (400), delay, easing (cubic out)" },
-            .{ .name = "slide", .doc = "Anim.slide: from size 0 on the axis; options axis (Y or X), duration (400), delay, easing (cubic out)" },
-            .{ .name = "scale", .doc = "Anim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (cubic out)" },
-            .{ .name = "blur", .doc = "Anim.blur: from blur(amount) and opacity; options amount (px, 5), opacity (0), duration (400), delay, easing (cubic in-out)" },
-            .{ .name = "custom", .doc = "Anim.custom: your own keyframes; options css (t, u -> a style, required), duration (400), delay, easing (linear)" },
-        } },
-        .{ .name = "animate", .args = .{
-            .{ .name = "flip", .doc = "Anim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (cubic out)" },
-        } },
-    },
+    // `<boink:...>` kinds that every host has. `order` is the place in lists. The animation
+    // directives are in the frontend schemas (`packages/html/boink.zon`): each frontend names
+    // its engine (docs/ANIMATION_ENGINES.md 2.3).
     .subs = .{
         .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
         .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
