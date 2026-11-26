@@ -13,9 +13,9 @@ add = |mo| {
 </script>
 
 <main>
-	<button id="add" onclick={model = add(model)}>Add</button>
-	<button id="mode" onclick={round = !round}>Mode</button>
-	<button id="fo" onclick={fo = !fo}>Fo</button>
+	<button id="add" onclick={|_| model = add(model)}>Add</button>
+	<button id="mode" onclick={|_| round = !round}>Mode</button>
+	<button id="fo" onclick={|_| fo = !fo}>Fo</button>
 	<!-- static child of <svg>: drawn -->
 	<div id="static"><svg width="100px" height="20px"><path id="static-path" d="M0 0h20v20h-20Z" fill="#c03" /></svg></div>
 	<!-- {#each} items inside <svg>: not drawn before the fix -->

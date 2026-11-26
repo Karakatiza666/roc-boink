@@ -27,8 +27,8 @@ wobble = |{}| Anim.move_between({ duration: 250, closed: |d| "transform: transla
 </script>
 
 <main>
-	<button id="toggle" onclick={open = !open}>toggle</button>
-	<button id="rev" onclick={items = items.rev()}>rev</button>
+	<button id="toggle" onclick={|_| open = !open}>toggle</button>
+	<button id="rev" onclick={|_| items = items.rev()}>rev</button>
 	{#if open}
 		<div id="box">
 			<p id="a" in:spin out:Spin.spin|global>spin</p>

@@ -12,11 +12,11 @@ init! = |_flags, _ctx| { jobs: [{ id: 1, title: "a", done: Bool.False }, { id: 2
 </script>
 
 <main>
-	<button class="flip" onclick={show_done = !show_done}>{flips}</button>
-	<button class="count" onclick={flips = flips + 1}>count</button>
+	<button class="flip" onclick={|_| show_done = !show_done}>{flips}</button>
+	<button class="count" onclick={|_| flips = flips + 1}>count</button>
 	<ul>
 		{#each jobs.keep_if(|j| show_done or !j.done) as job (job.id)}
-			<li class:done={job.done}>{job.title}<button class="toggle" onclick={job = { ..job, done: !job.done }}>x</button><button class="drop" onclick={drop(job)}>-</button></li>
+			<li class:done={job.done}>{job.title}<button class="toggle" onclick={|_| job = { ..job, done: !job.done }}>x</button><button class="drop" onclick={|_| drop(job)}>-</button></li>
 		{:else}
 			<li>none</li>
 		{/each}

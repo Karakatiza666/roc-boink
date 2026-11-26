@@ -81,22 +81,22 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 				<div class="col-md-6">
 					<div class="row">
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="run" onclick={model = create(model, 1000)}>Create 1,000 rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="run" onclick={|_| model = create(model, 1000)}>Create 1,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="runlots" onclick={model = create(model, 10000)}>Create 10,000 rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="runlots" onclick={|_| model = create(model, 10000)}>Create 10,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={rows = rows.concat(fresh(next_id, seed)); seed = skip(1000, seed); next_id = next_id + 1000}>Append 1,000 rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="add" onclick|shape={|_| rows = rows.concat(fresh(next_id, seed)); seed = skip(1000, seed); next_id = next_id + 1000}>Append 1,000 rows</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="update" onclick={model = update_10th(model)}>Update every 10th row</button>
+							<button type="button" class="btn btn-primary btn-block" id="update" onclick={|_| model = update_10th(model)}>Update every 10th row</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={model = clear(model)}>Clear</button>
+							<button type="button" class="btn btn-primary btn-block" id="clear" onclick={|_| model = clear(model)}>Clear</button>
 						</div>
 						<div class="col-sm-6 smallpad">
-							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick={rows = rows.swap(1, 998)}>Swap Rows</button>
+							<button type="button" class="btn btn-primary btn-block" id="swaprows" onclick={|_| rows = rows.swap(1, 998)}>Swap Rows</button>
 						</div>
 					</div>
 				</div>
@@ -107,8 +107,8 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 				{#each rows as row (row.id) select={selected}}
 					<tr class:danger={selected}>
 						<td class="col-md-1">{row.id}</td>
-						<td class="col-md-4"><a class="lbl" onclick={select}>{row.label}</a></td>
-						<td class="col-md-1"><a class="remove" onclick={drop(row)}><span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span></a></td>
+						<td class="col-md-4"><a class="lbl" onclick={|_| select}>{row.label}</a></td>
+						<td class="col-md-1"><a class="remove" onclick={|_| drop(row)}><span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span></a></td>
 						<td class="col-md-6"></td>
 					</tr>
 				{/each}

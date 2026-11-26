@@ -71,7 +71,7 @@ R1 to R7 do not depend on where the task's code lives. boink reads the start sit
 | `ctx.at(..., start: (busy, error))` | A group writer `start : Io({ busy : Bool, error : Str })` |
 | `ctx.at(..., model)` | The root writer `model : Io(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
 | `ctx.at(...).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | Start a task with these writers |
-| `<boink:effect key={e} on={ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
+| `<boink:effect key={e} on={\|_\| ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
 | A path the task only reads (`ctx.at(presses, reached)`) | A writer that is never written costs no wake (revision 1 Q3 default, now free) |
 
 | boink check | Message |
@@ -111,9 +111,9 @@ The task code is in `.tmp/task-writes/sketch.roc` (section "revision 2"), with t
 
 ```
 <input bind:value={query} />
-<button onclick={retry = retry + 1}>Retry</button>
+<button onclick={|_| retry = retry + 1}>Retry</button>
 <boink:effect key={"${query}/${retry}"}
-	on={ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
+	on={|_| ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
 ```
 
 ```roc
@@ -153,7 +153,7 @@ search! = |q, io, w| {
 #### 3.5.2 A paginated load in a loop, with progress
 
 ```
-<boink:effect key={source} on={ctx.at(items: feed.items, progress: feed.progress).run!(|io, w| load_feed!(source, io, w))} />
+<boink:effect key={source} on={|_| ctx.at(items: feed.items, progress: feed.progress).run!(|io, w| load_feed!(source, io, w))} />
 ```
 
 ```roc
@@ -188,7 +188,7 @@ Sets: `w.items` writes `feed.items`, `w.progress` writes `feed.progress`. The tw
 #### 3.5.3 Two requests at once, writing two places
 
 ```
-<boink:effect key={uid} on={ctx.at(user, posts).run!(|io, w| board!(uid, io, w))} />
+<boink:effect key={uid} on={|_| ctx.at(user, posts).run!(|io, w| board!(uid, io, w))} />
 ```
 
 ```roc
@@ -207,7 +207,7 @@ board! = |uid, io, w| {
 #### 3.5.4 A timer, and a subscription
 
 ```
-<boink:effect on={ctx.at(now).run!(clock!)} />
+<boink:effect on={|_| ctx.at(now).run!(clock!)} />
 ```
 
 ```roc
@@ -227,7 +227,7 @@ Set: `now` (R4: one path, one `Io`). It stops when its block goes. A watcher tha
 #### 3.5.5 An async handler (X2b)
 
 ```
-<button onclick={busy = true; ctx.at(hits, busy, error, shown: (hits, error)).latest!("search", |io, w| search!(query, io, w))}>Go</button>
+<button onclick={|_| busy = true; ctx.at(hits, busy, error, shown: (hits, error)).latest!("search", |io, w| search!(query, io, w))}>Go</button>
 ```
 
 The handler's own write: `busy`. Its writer tokens: `>hits >busy >error >hits+error`. The task's writes have the sets of 3.5.1. `latest!` cancels the older task with the same key.
@@ -273,7 +273,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 	<p>Loading...</p>
 {:then user}
 	<p>{user.name} has {count} items</p>
-	<button onclick={picked = user.id}>Pick</button>
+	<button onclick={|_| picked = user.id}>Pick</button>
 {:catch err}
 	<p class="error">{Str.inspect(err)}</p>
 {/await}
@@ -298,7 +298,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | Settle | When the task ends, the host replaces the block's part with the table that the end gives (the `{:then}` or `{:catch}` part lowered with `v` or `e` captured), and mounts it. Mount calls its holes once |
 | How `{:then v}` holes read `v` | boink emits one function per await: `boink_await_K(r)` gives the op table of the part with `v` captured (as `boink_dtexts_left` in O5). A hole may also read the model (`{count}`): its read set is its model bindings, so a later write of `count` refreshes it; `v` never changes inside one table |
 | Handlers in the parts | Plain `s -> s` handlers; they can use `v` (captured). `picked = user.id` writes `picked` |
-| Retry | Put a counter in the key: `key={"${id}/${retry}"}` and `<button onclick={retry = retry + 1}>` in `{:catch}` |
+| Retry | Put a counter in the key: `key={"${id}/${retry}"}` and `<button onclick={\|_\| retry = retry + 1}>` in `{:catch}` |
 | keep (D4), devSwap | Nothing to keep: after a reload the block mounts pending and fetches again |
 | Render law, static render | The static render shows the pending part (as Svelte SSR). The check host compares a settled block with the static render of its held table (the table carries a render closure on the check flavor only) [inferred; Q5] |
 

@@ -20,14 +20,14 @@ init! = |_flags, _ctx| { rows: [{ id: 1, n: 0 }, { id: 2, n: 5 }] }
 		{#each rows as r (r.id)}
 			<li>
 				{r.n}
-				<button class="inc" onclick={r.n = r.n + 1}>+</button>
-				<button class="move" onclick={r.id = r.id + 100}>id</button>
+				<button class="inc" onclick={|_| r.n = r.n + 1}>+</button>
+				<button class="move" onclick={|_| r.id = r.id + 100}>id</button>
 			</li>
 		{/each}
 	</ul>
 	<ol>
 		{#each rows.keep_if(|x| x.n > 0) as p (p.id)}
-			<li><button class="dec" onclick={p.n = p.n - 1}>{p.n}</button></li>
+			<li><button class="dec" onclick={|_| p.n = p.n - 1}>{p.n}</button></li>
 		{/each}
 	</ol>
 </main>

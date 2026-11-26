@@ -5,14 +5,14 @@
  *
  *   <script lang="roc"> ... </script>      Roc (editors inject the Roc grammar)
  *   <script module lang="roc"> ... </script>
- *   <li class:done={todo.done} onclick|shape={todos = todos.append(x)}>
+ *   <li class:done={todo.done} onclick|shape={|_| todos = todos.append(x)}>
  *   {todo.title}                            a hole: a Roc expression
  *   {#if c} {:else if c2} {:else} {/if}
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   <Counter state={total} label="Total" />   a component
- *   <boink:port name="ping" on={...} />         a subscription
+ *   <boink:port name="ping" on={|e| ...} />     a subscription
  *
  * Tags and block tags are flat siblings, not a tree: an element or a block
  * is its open tag, the nodes after it, and its close tag. That nesting is
@@ -88,7 +88,8 @@ module.exports = grammar({
     component_name: $ => token.immediate(/[A-Z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*/),
 
     // `a`, `a="text {e} text"`, `a=text`, `a={e}`, `bind:value={p}`,
-    // `class:done={c}`, `style:color={e}`, `onclick={stmts}`, `onkeydown|shape={...}`
+    // `class:done={c}`, `style:color={e}`, `onclick={|e| stmts}`, `onkeydown|shape={|_| ...}`
+    // (a handler's `|e|` is part of its expression, a Roc token stream, here)
     attribute: $ => seq(
       field('name', $.attribute_name),
       optional(seq(token.immediate(':'), field('argument', alias(token.immediate(ATTR_PART), $.attribute_argument)))),

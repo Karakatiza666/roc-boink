@@ -3,6 +3,6 @@ Model : { n : I64 }
 </script>
 
 <main>
-	<boink:port on={n = n + 1} />
+	<boink:port on={|_| n = n + 1} />
 	<p>{n}</p>
 </main>

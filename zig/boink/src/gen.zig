@@ -10,7 +10,7 @@ const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.14.1";
+pub const version = "0.15.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -334,7 +334,7 @@ const BindKind = union(enum) {
     item: u32, // each id
     index: u32, // each id
     selected: u32, // each id with `select=`
-    /// The handler's `event`: a Roc expression of `ev` (`{ev}` in a schema `value`), or "" for `ev`.
+    /// The handler's parameter (`|e|`, 4.5): a Roc expression of `ev` (`{ev}` in a schema `value`), or "" for `ev`.
     event: []const u8,
     /// The handler's `Ctx`: of the root (null) or zoomed to the item of an each.
     ctx: ?u32,
@@ -449,7 +449,11 @@ const VNode = union(enum) {
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
 };
 
-const reserved = [_][]const u8{ "model", "event", "ctx", "m", "env", "d", "ev" };
+/// The names of the generated code (4.4). A handler names its event data with its own
+/// parameter `|e|` (4.5, boink 0.15.0), so `event` is not one of them.
+const reserved = [_][]const u8{ "model", "ctx", "m", "env", "d", "ev" };
+/// The name a `bind:` handler binds its event data to (the user writes no body there).
+const bind_event = "boink_bound";
 const reserved_component = [_][]const u8{ "scope", "props" };
 
 const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by", "swap", "insert" };
@@ -913,9 +917,9 @@ pub const Gen = struct {
     fn handlerStmts(g: *Gen, at: *const parse.Attr, tag: []const u8) E![]Stmt {
         if (g.attrKind(at.*) == .bind) {
             const e = at.value.expr;
-            // `checkHandlerValue` has found the entry: `p = decode(event)`.
+            // `checkHandlerValue` has found the entry: `p = decode(boink_bound)`.
             const b = g.opts.schema.bindOf(tag, at.arg.text(g.src)).?;
-            const rhs = if (b.decode.len == 0) "event" else try std.mem.replaceOwned(u8, g.a, b.decode, "{ev}", "event");
+            const rhs = if (b.decode.len == 0) bind_event else try std.mem.replaceOwned(u8, g.a, b.decode, "{ev}", bind_event);
             const t = try g.target(g.src, e.toks, true, e.span.start);
             const stmts = try g.a.alloc(Stmt, 1);
             stmts[0] = .{ .write = .{ .target = t, .rhs = try g.synth(rhs) } };
@@ -926,7 +930,9 @@ pub const Gen = struct {
     }
 
     fn checkHandlerValue(g: *Gen, at: *const parse.Attr, tag: []const u8) E!void {
-        if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{...}}`.", .{ at.name.text(g.src), at.name.text(g.src) });
+        const bind = g.attrKind(at.*) == .bind;
+        if (at.value != .expr) return g.fail(at.name.start, "HANDLER", "`{s}` needs statements in braces: `{s}={{{s}...}}`.", .{ at.name.text(g.src), at.name.text(g.src), if (bind) "" else "|_| " });
+        if (!bind and at.param == null) return g.noParam(at);
         if (g.attrKind(at.*) == .bind and g.opts.schema.bindOf(tag, at.arg.text(g.src)) == null) {
             // The names this element has: the entries for any element and for the tag.
             var names: std.ArrayList([]const u8) = .empty;
@@ -949,6 +955,70 @@ pub const Gen = struct {
             }
             return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: version 1 has {s}.", .{ at.prefix, at.arg.text(g.src), try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), "") });
         }
+    }
+
+    /// A handler with no `|name|` before its statements (4.5): the message, at the attribute,
+    /// shows the start rewritten. `|event|` when the body reads `event` (the old implicit
+    /// name, so the body stays as it is), else `|_|`.
+    fn noParam(g: *Gen, at: *const parse.Attr) E {
+        const e = at.value.expr;
+        const name = at.name.text(g.src);
+        if (e.toks.len > 0 and e.toks[0].kind == .pipe)
+            return g.fail(e.toks[0].start, "HANDLER PARAMETER", "The parameter of a handler is one name, or `_` when the handler does not read the event: `{s}={{|e| ...}}`.", .{name});
+        var reads = false;
+        for (e.toks, 0..) |t, k| {
+            if (isWord(g.src, t, "event") and (k == 0 or e.toks[k - 1].kind != .dot)) reads = true;
+        }
+        const body = e.span.text(g.src);
+        const line = body[0 .. std.mem.indexOfScalar(u8, body, '\n') orelse body.len];
+        const short = if (line.len > 40) try g.print("{s} ...", .{line[0..40]}) else if (line.len < body.len) try g.print("{s} ...", .{line}) else line;
+        return g.fail(at.name.start, "HANDLER PARAMETER", "`{s}` needs a parameter before its statements: write `{s}={{|{s}| {s}}}`. The parameter names the event data in the body; `|_|` when the handler does not read it (there is no implicit `event` since boink 0.15.0).", .{ name, name, if (reads) "event" else "_", short });
+    }
+
+    /// The binding of a handler's event data: the parameter `|e|` (none for `|_|`), or the
+    /// internal name of a `bind:` handler. `value`: the subscription's `event` expression
+    /// (`BindKind.event`). With `check`, the parameter's name must be free (4.4, pass 1).
+    fn pushParam(g: *Gen, at: *const parse.Attr, value: []const u8, check: bool) E!void {
+        if (g.attrKind(at.*) == .bind) return g.scope.append(g.a, .{ .name = bind_event, .kind = .{ .event = value } });
+        const p = at.param.?;
+        const name = p.text(g.src);
+        if (std.mem.eql(u8, name, "_")) return;
+        if (check) try g.paramName(name, p.start);
+        try g.scope.append(g.a, .{ .name = name, .kind = .{ .event = value } });
+    }
+
+    /// A handler's parameter must not shadow a name (4.4): a model field, a prop, a reserved
+    /// name, a template name. Both places in the message where boink knows them. A `<script>`
+    /// name is checked at the end, with the template names (`g.names`).
+    fn paramName(g: *Gen, name: []const u8, pos: u32) E!void {
+        const what = "rename the parameter";
+        if (lex.isKeyword(name)) return g.fail(pos, "HANDLER PARAMETER", "`{s}` is a Roc keyword: {s}.", .{ name, what });
+        if (std.mem.startsWith(u8, name, "boink_")) return g.fail(pos, "NAME CLASH", "Names starting with `boink_` are for the generated code: {s}.", .{what});
+        if (g.isField(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a field of `{s}` ({f}): {s}.", .{ name, g.model, g.diag.loc(g.fieldPos(name)), what });
+        if (g.isProp(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a prop ({f}): {s}.", .{ name, g.diag.loc(g.fieldPos(name)), what });
+        if (g.isReserved(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the generated code: {s}.", .{ name, what });
+        if (g.resolve(name) != null) {
+            var k = g.names.items.len;
+            while (k > 0) {
+                k -= 1;
+                const np = g.names.items[k];
+                if (std.mem.eql(u8, np.name, name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the template ({f}): {s}.", .{ name, g.diag.loc(np.pos), what });
+            }
+            return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and is already bound here: {s}.", .{ name, what });
+        }
+        try g.names.append(g.a, .{ .name = name, .pos = pos });
+    }
+
+    /// The place of a field of the model or of `Props` in the `<script>`, as the scan gives
+    /// it (a slice of the source), else the start of the file.
+    fn fieldPos(g: *Gen, name: []const u8) u32 {
+        const lists = [_][]const parse.Field{ g.fields, g.props };
+        const base = @intFromPtr(g.src.ptr);
+        for (lists) |l| for (l) |f| if (std.mem.eql(u8, f.name, name)) {
+            const at = @intFromPtr(f.name.ptr);
+            if (at >= base and at < base + g.src.len) return @intCast(at - base);
+        };
+        return 0;
     }
 
     /// A handler that gets a `Ctx`: an effect statement, or a use of `ctx`.
@@ -1220,7 +1290,7 @@ pub const Gen = struct {
                             try g.checkHandlerValue(at, el.tag.text(g.src));
                             if (g.attrKind(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
                             const before = g.scope.items.len;
-                            try g.scope.append(g.a, .{ .name = "event", .kind = .{ .event = "" } });
+                            try g.pushParam(at, "", true);
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
                             const stmts = try g.handlerStmts(at, el.tag.text(g.src));
                             if (try g.needsCtx(stmts)) {
@@ -1506,9 +1576,9 @@ pub const Gen = struct {
                     .text => |t| t.text(g.src),
                     else => return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` of `<{s}>` is static text: `{s}=\"...\"`.", .{ name, tag, name }),
                 };
-            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes {s}`on={{...}}`.", .{ name, tag, if (arg_name) |an| try g.print("`{s}=\"...\"`{s}", .{ an, if (sub.task) ", `key={e}` and " else " and " }) else if (sub.task) "`key={e}` and " else "" });
+            } else return g.fail(at.name.start, "SUBSCRIPTION", "`{s}` on `<{s}>`: it takes {s}`on={{|e| ...}}`.", .{ name, tag, if (arg_name) |an| try g.print("`{s}=\"...\"`{s}", .{ an, if (sub.task) ", `key={e}` and " else " and " }) else if (sub.task) "`key={e}` and " else "" });
         }
-        const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{...}}`.", .{tag});
+        const at = on orelse return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs a handler: `on={{|e| ...}}`.", .{tag});
         if (arg_name != null and arg == null and !sub.task)
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>` needs `{s}=\"...\"`.", .{ tag, arg_name.? });
         switch (sub.check) {
@@ -1538,7 +1608,7 @@ pub const Gen = struct {
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, tag, event, sub.value);
         if (sub.task) {
-            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{ctx.run!(...)}}`.", .{tag});
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_| ctx.run!(...)}}`.", .{tag});
             const name = arg orelse "";
             if (key) |e| {
                 const kh = try g.simpleHole(e.span.start, try g.print("<{s}> key", .{tag}), "boink_str", e);
@@ -2299,7 +2369,7 @@ pub const Gen = struct {
     fn handler(g: *Gen, at: *const parse.Attr, tag: []const u8, event: []const u8, value: ?[]const u8) E!HRef {
         const sub = value != null;
         const before = g.scope.items.len;
-        try g.scope.append(g.a, .{ .name = "event", .kind = .{ .event = value orelse "" } });
+        try g.pushParam(at, value orelse "", false);
         try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
         defer g.scope.shrinkRetainingCapacity(before);
         const stmts = try g.handlerStmts(at, tag);
@@ -2693,7 +2763,7 @@ pub const Gen = struct {
             const name = at.name.text(g.src);
             switch (g.attrKind(at.*)) {
                 .on => {
-                    if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
+                    if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{|e| ...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at, tag);
                     try out.append(g.a, .{ .on = try g.handler(at, tag, at.arg.text(g.src), null) });
                 },
@@ -4281,12 +4351,12 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
     const head = "<script lang=\"roc\">\nModel : { n : I64, c : Bool }\n</script>\n";
     const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
-        .{ .body = "<main><b onclick|quiet={n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
-        .{ .body = "<main><b onclick|a|b={n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a|b`: use `|shape` or `|full`.", .at = "|a|b" },
+        .{ .body = "<main><b onclick|quiet={|_| n = 1}>x</b></main>", .title = "QUIET IS GONE", .text = "`|quiet` is gone", .at = "|quiet" },
+        .{ .body = "<main><b onclick|a|b={|_| n = 1}>x</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|a|b`: use `|shape` or `|full`.", .at = "|a|b" },
         .{ .body = "<main><b class:x|shape={c}>x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "class:x" },
         .{ .body = "<main><b on:click|full=\"y\">x</b></main>", .title = "MODIFIER", .text = "Only a handler (`on...`) takes a mode modifier.", .at = "on:click" },
         // The first in source order, inside a block, before the checks of the model.
-        .{ .body = "<main>{#if c}<b onclick|x={n = 1}>x</b>{/if}<b onclick|y={n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`", .at = "|x" },
+        .{ .body = "<main>{#if c}<b onclick|x={|_| n = 1}>x</b>{/if}<b onclick|y={|_| n = 1}>y</b></main>", .title = "MODIFIER", .text = "Unknown modifier `|x`", .at = "|x" },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
@@ -4299,7 +4369,7 @@ test "modifier checks moved from the parser (D1): the same titles, texts and pla
         try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
     }
     // Valid modes give the handler mode; a plain `xlink:href` passes.
-    const ok = try std.mem.concat(a, u8, &.{ head, "<main><b onclick|shape={n = 1} xlink:href=\"#a\">x</b><i onclick|full={n = 2}>y</i></main>" });
+    const ok = try std.mem.concat(a, u8, &.{ head, "<main><b onclick|shape={|_| n = 1} xlink:href=\"#a\">x</b><i onclick|full={|_| n = 2}>y</i></main>" });
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     const out = try compile(a, ok, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "click|shape") != null);
@@ -4561,9 +4631,9 @@ test "bind and hole entries (16): the table by tag, the decode, the hole value, 
         "Hole(12, \"selected\"",
         "boink_on(\"change\"",
         "boink_on(\"input\"",
-        "{ ..m, f: F64.from_str(event) ?? 0 }",
-        "{ ..m, s: event }",
-        "{ ..m, t: event }",
+        "{ ..m, f: F64.from_str(boink_bound) ?? 0 }",
+        "{ ..m, s: boink_bound }",
+        "{ ..m, t: boink_bound }",
         "boink_join([\"a\", if (on) \"big-x\" else \"\", if (!on) \"wide-x\" else \"\"])",
         "Hole(40, \"tokens\"",
     }) |n|
@@ -4597,14 +4667,61 @@ test "bind and hole entries (16): the table by tag, the decode, the hole value, 
     try std.testing.expectEqualStrings("`class:on` needs an expression in braces: `class:name={cond}`.", d4.items.items[0].body);
 }
 
-test "subscriptions (A9): the schema's `value` gives the handler's `event`; another schema, another value" {
+test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` binds none, no implicit `event`" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}<boink:url on={s = event} /><p>{bar.value()}</p></main>";
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str, event : Str }\n\nf : Str -> Str\nf = |x| x\n</script>\n";
+    // The name the handler gives is the one bound (`v = ev`); `|_|` binds nothing. `event` is
+    // a field like any other (not a reserved name): a handler writes it.
+    const src = head ++ "<main><input oninput={|v| s = v} /><input onchange={|_| n = n + 1} /><input onblur={|t| event = t} /><input bind:value={event} /></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "event = F64.from_str(ev) ?? 0\n", "event = ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
+    for ([_][]const u8{ "v = ev\n", "{ ..m, s: v }", "t = ev\n", "{ ..m, event: t }", "{ ..m, event: boink_bound }" }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "event = ev") == null);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, out.roc, " = ev\n"));
+    // Errors: the title, the start of the text, and the place.
+    const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        // No parameter: at the attribute, with the start rewritten.
+        .{ .body = "<main><b onclick={n = n + 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`onclick` needs a parameter before its statements: write `onclick={|_| n = n + 1}`.", .at = "onclick" },
+        .{ .body = "<main><input onkeydown|shape={if event == \"Enter\" { s = \"\" }} /></main>", .title = "HANDLER PARAMETER", .text = "`onkeydown|shape` needs a parameter before its statements: write `onkeydown|shape={|event| if event == \"Enter\" { s = \"\" }}`.", .at = "onkeydown" },
+        .{ .body = "<main><boink:url on={s = event} /></main>", .title = "HANDLER PARAMETER", .text = "`on` needs a parameter before its statements: write `on={|event| s = event}`.", .at = "on=" },
+        .{ .body = "<main><b onclick={|a, b| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "The parameter of a handler is one name", .at = "|a" },
+        // Shadowing (4.4): a field, a reserved name, a template name, a `<script>` name.
+        .{ .body = "<main><b onclick={|n| s = \"\"}>x</b></main>", .title = "NAME CLASH", .text = "`n` is the parameter of this handler and a field of `Model` (M.boink:2:11)", .at = "n| s" },
+        .{ .body = "<main><b onclick={|ctx| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ctx` is the parameter of this handler and a name of the generated code", .at = "ctx|" },
+        .{ .body = "<main><b onclick={|ev| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ev` is the parameter of this handler and a name of the generated code", .at = "ev|" },
+        .{ .body = "<main>{#key s as k}<b onclick={|k| n = 1}>x</b>{/key}</main>", .title = "NAME CLASH", .text = "`k` is the parameter of this handler and a name of the template (M.boink:7:18)", .at = "k| n" },
+        .{ .body = "<main><b onclick={|boink_x| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code", .at = "boink_x" },
+        .{ .body = "<main><b onclick={|if| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`if` is a Roc keyword", .at = "if|" },
+        .{ .body = "<main><b onclick={|f| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`f` is a name in the template and a definition in `<script>` (M.boink:4:1)", .at = "f| n" },
+    };
+    for (cases) |c| {
+        const bad = try std.mem.concat(a, u8, &.{ head, c.body });
+        var db: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
+        try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M" }, &db));
+        const m = db.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}: {s}\n", .{ m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, bad, c.at).?, m.pos);
+    }
+}
+
+test "subscriptions (A9): the schema's `value` gives the handler's parameter; another schema, another value" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={|e| bar = bar.step(e)} />{/if}<boink:url on={|e| s = e} /><p>{bar.value()}</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "e = F64.from_str(ev) ?? 0\n", "e = ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
@@ -4615,10 +4732,10 @@ test "subscriptions (A9): the schema's `value` gives the handler's `event`; anot
         .name = "test",
         .subs = &.{.{ .kind = "tick", .order = 1, .value = "Num.parse({ev}, 7)", .value_type = "U8" }},
     });
-    const s2 = "<script lang=\"roc\">\nModel : { n : U8 }\n</script>\n<main><boink:tick on={n = event} /></main>";
+    const s2 = "<script lang=\"roc\">\nModel : { n : U8 }\n</script>\n<main><boink:tick on={|e| n = e} /></main>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
     const out2 = try compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &other }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "event = Num.parse(ev, 7)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "e = Num.parse(ev, 7)\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, out2.roc, "Sub(\"tick\", \"\", ") != null);
     // The html schema has no `tick`.
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
@@ -4631,7 +4748,7 @@ test "targets (T6): the dvui schema gives View.node, kind 12 live values and its
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nModel : { n : Str, p : Str, f : F64, on : Bool }\n</script>\n";
-    const src = head ++ "<window><column><text_input value={n} oninput={n = event} /><select selected={p} onchange={p = event}><option key=\"a\">A</option></select><label>{p}</label><slider bind:value={f} /><checkbox bind:checked={on} disabled={on}>x</checkbox><table><tr><th>h</th></tr></table></column></window>";
+    const src = head ++ "<window><column><text_input value={n} oninput={|e| n = e} /><select selected={p} onchange={|e| p = e}><option key=\"a\">A</option></select><label>{p}</label><slider bind:value={f} /><checkbox bind:checked={on} disabled={on}>x</checkbox><table><tr><th>h</th></tr></table></column></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
     for ([_][]const u8{
@@ -4641,10 +4758,10 @@ test "targets (T6): the dvui schema gives View.node, kind 12 live values and its
         "Hole(12, \"selected\", boink_t(1))",
         "TextOf(boink_t(1))",
         "Hole(12, \"value\", boink_t(2)), boink_on(\"change /f\"",
-        "{ ..m, f: F64.from_str(event) ?? 0 }",
+        "{ ..m, f: F64.from_str(boink_bound) ?? 0 }",
         "Hole(13, \"checked\"",
         "Hole(13, \"disabled\"",
-        "{ ..m, on: event == \"true\" }",
+        "{ ..m, on: boink_bound == \"true\" }",
         // No `tbody`: `View.node` has no HTML rule, and the op spec agrees.
         "View.node(\"table\", [], [View.node(\"tr\", [], [View.node(\"th\", [], [View.text(\"h\")])])])",
     }) |n|
@@ -4676,7 +4793,7 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><label font_siz=\"24\">{n}</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`font_siz` is not an attribute of `<label>` in the dvui target. Did you mean `font_size`?", .at = "font_siz" },
         .{ .body = "<window><label value={s}>x</label></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`value` is not an attribute of `<label>` in the dvui target.", .at = "value" },
         .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
-        .{ .body = "<window><button onkeyup={n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onkeyup" },
+        .{ .body = "<window><button onkeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onkeyup" },
         .{ .body = "<window><label style:color={s}>x</label></window>", .title = "UNKNOWN DIRECTIVE", .text = "`style:color`: there is no directive `style:`.", .at = "style:", .html = false },
         // T8: a `bind:` on an element with no entry names the elements that have it.
         .{ .body = "<window><label bind:value={s}>x</label></window>", .title = "BIND", .text = "`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`.", .at = "bind:", .html = false },
@@ -4702,11 +4819,11 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
     }
     // Known names pass: state props, a component, a subscription, `class:`. No `in:` (E5: the
     // dvui target has no animation engine; test "no animation engine (DVUI)").
-    const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0}>x</button><boink:window event=\"files\" on={s = event} /><boink:every ms=\"10\" on={n = n + 1} /></window>";
+    const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0}>x</button><boink:window event=\"files\" on={|e| s = e} /><boink:every ms=\"10\" on={|_| n = n + 1} /></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
     // A window event that the host does not send.
-    const bad = head ++ "<window><boink:window event=\"resize\" on={s = event} /></window>";
+    const bad = head ++ "<window><boink:window event=\"resize\" on={|e| s = e} /></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = bad };
     try std.testing.expectError(error.Reported, compile(a, bad, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
     try std.testing.expectEqualStrings("SUBSCRIPTION", d2.items.items[0].title);
@@ -4774,7 +4891,7 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nTodo : { id : Str, done : Bool }\nModel : { todos : List(Todo), draft : Str, dark : Bool }\n</script>\n";
-    const body = "<window title={draft} theme={if dark \"d\" else \"l\"}><column><button onclick={dark = !dark}>t</button><button onclick={model = model}>all</button>{#each todos as t (t.id)}<checkbox bind:checked={t.done} />{/each}</column><label>{draft}</label></window>";
+    const body = "<window title={draft} theme={if dark \"d\" else \"l\"}><column><button onclick={|_| dark = !dark}>t</button><button onclick={|_| model = model}>all</button>{#each todos as t (t.id)}<checkbox bind:checked={t.done} />{/each}</column><label>{draft}</label></window>";
     const src = head ++ body;
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
@@ -4801,13 +4918,13 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     // `boink explain`: the holes of the window share one set.
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "scope  <window>  reads draft dark (title and theme share it)") != null);
     // A component: no scopes and no labels (its place gives them).
-    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={n = n + 1}>+</button></row>";
+    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={|_| n = n + 1}>+</button></row>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
     for ([_][]const u8{ "boink_scope", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
     try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(scope, props, \"click\", 0, 0)") != null);
     // HTML (`ops`): no scope in the view, no labels on its events, the op list.
-    const hs = head ++ "<main title={draft}><button onclick={dark = !dark}>t</button></main>";
+    const hs = head ++ "<main title={draft}><button onclick={|_| dark = !dark}>t</button></main>";
     var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
     const oh = try compile(a, hs, .{ .file = "M.boink", .module = "M" }, &dh);
     try std.testing.expect(std.mem.indexOf(u8, oh.roc, "boink_scope") == null and std.mem.indexOf(u8, oh.roc, "boink_on(\"click\", 0, 0)") != null);

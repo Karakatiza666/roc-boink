@@ -4,4 +4,3 @@
         ^
 
 `m` is a name of the generated code: it is not bound here.
-

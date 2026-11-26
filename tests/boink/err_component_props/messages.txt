@@ -11,4 +11,3 @@
     	 ^
 
 `Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it.
-

@@ -1,4 +1,4 @@
-        <input bind:value={draft} onkeydown|shape={model = add_key(event, model)} />
+        <input bind:value={draft} onkeydown|shape={|e| model = add_key(e, model)} />
 <!--           ^ keyword -->
 <!--                ^ attribute -->
 <!--                              ^ function -->
@@ -15,7 +15,7 @@
 <!--     ^ type -->
 <!--             ^ attribute -->
 <!--                                  ^ string -->
-        <boink:port name="ping" on={n = n + 1} />
+        <boink:port name="ping" on={|_| n = n + 1} />
 <!--     ^ tag -->
 <!--                            ^ function -->
         <p>Rows &amp; tags</p>

@@ -148,9 +148,9 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `style:color={e}` | `Hole(14, "color", ...)` | 1 |
 | `transition:css`, `in:css\|global`, `out:css={opts}` (core schema, `static` form) | the call the schema entry names: `Anim.intro(Anim.css({}).global())`, a `Static`; in the op list `boink_static_spec(...)`, the same op as the L3 form. The value is a constant: it reads no name of the template (docs/BOINK_SCHEMA.md 12) | D3 |
 | `checked={e}`, `disabled={e}`, other boolean attributes (fixed list) | `Hole(13, ...)`, `boink_flag(e)` | 1 |
-| `bind:value={p}` | `Hole(12, "value", boink_str(p))` and an `input` handler `p = event` (HTML `bind` table) | 1 |
-| `bind:checked={p}` | `Hole(13, "checked", boink_flag(p))` and a `change` handler `p = event == "true"` (HTML `bind` table: `decode = {ev} == "true"`) | 1 |
-| `onclick={stmts}`, any `on<event>` | `On(event, mode, Pure(...))` (5.6) | 1 |
+| `bind:value={p}` | `Hole(12, "value", boink_str(p))` and an `input` handler that writes the event data to `p` (HTML `bind` table) | 1 |
+| `bind:checked={p}` | `Hole(13, "checked", boink_flag(p))` and a `change` handler that writes `data == "true"` to `p` (HTML `bind` table: `decode = {ev} == "true"`) | 1 |
+| `onclick={\|e\| stmts}`, any `on<event>` | `On(event, mode, Pure(...))` (5.6); the parameter `e` (or `_`) is required (4.5, boink 0.15.0) | 1 |
 | `onclick\|shape`, `\|full` | the mode as stated (a promise; the check host checks it). `\|quiet` is an error since boink 0.14.0 ("QUIET IS GONE"; a warning in 0.13.0) | 1 |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | one branch: `Show`; more: `Switch` on "0", "1", ... with one key hole | 1 |
 | `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, "", item)` when items use outer fields (the watched hole is `""` since boink 0.14.1, C2). The key is required in version 1 | 1 |
@@ -163,10 +163,10 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<Child state={p} label="x" />` | `Child.view(boink_scope_N, { label: boink_prop_N_label })`: a structural scope record (4.6) | 2 (done) |
 | `{#snippet name(a, b)}...{/snippet}`, `{@render name(x, y)}` | expanded in place: an argument that is a path is an alias (reads and writes go to the path), any other is a constant (4.6) | 2 (done) |
 | `{@render Mod.view}`, `{@render Mod.view at p}` | the L3 view as it is, or `Lift.focus(Lens.new(...), Mod.view)` on the root field path `p`. At the root of an app template, not in an item or a component | 2 (done) |
-| `onclick={ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
+| `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
 | the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
-| `<boink:port name="p" on={...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
-| `<boink:task name="n" on={ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
+| `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
+| `<boink:task name="n" on={\|_\| ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (`View.task_of`) | 3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 ### 4.4 Names in expressions
@@ -178,7 +178,7 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | A field of the model (`draft`) | `m.draft` | anywhere |
 | An `{#each}` item (`todo`) | `boink_item_K(m, env, d + 0)` | its body |
 | `model` | `m`, the whole model | anywhere; a hole that uses it reads everything |
-| `event` | the event data (`Str`) | handlers |
+| The handler's parameter (`e` of `onclick={\|e\| ...}`) | the event data (`Str`; a subscription gives its own type, 4.7) | the handler's statements |
 | `ctx` | the `Ctx(Model)` at the root; in an item the `Ctx` of the item (`Ctx(Item)`, replies `Item -> Item`) of the innermost `{#each}` | handlers with a `Ctx` |
 | The index of an `{#each}` (`i`) | `env.get(d + depth) ?? 0` | its body |
 | `selected` | `boink_sel_K(m, env, d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
@@ -190,7 +190,8 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 
 | Rule | Error |
 |---|---|
-| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter) or a reserved name (`model`, `event`, `ctx`, `m`, `env`, `d`, `ev`; in a component also `scope`, `props`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the parameters of the generated code |
+| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter, handler parameter) or a reserved name (`model`, `ctx`, `m`, `env`, `d`, `ev`; in a component also `scope`, `props`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the parameters of the generated code |
+| A handler parameter equal to a model field, a prop, a reserved name or a template name in scope (`{#each todos as todo ...}` and `onclick={\|todo\| ...}`) | boink error `NAME CLASH` at the parameter, with the other place where boink knows it (the field in `<script>`, the template name). A `<script>` name: the error of the row above. `_` binds nothing and never clashes |
 | A reserved name used in a template expression where it is not bound (`{m.count}`) | boink error: it would read the generated code's parameter |
 | Names starting with `boink_` | reserved for generated code |
 | An `{#each}` source that is not a path (`todos.sort_with(...)`) | boink error. A path with `.keep_if(f)` is a derived index list (5.12) |
@@ -198,6 +199,8 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 ### 4.5 Handler statements
 
 ```
+handler := "|" param "|" stmts # every on<event>={...} and on={...}; not bind:
+param := name | "_"            # name binds the event data in stmts; _ binds nothing
 stmts := stmt (";" stmt)*
 stmt  := path "=" expr          # write; inside expr the root name of the path is the old value
        | "model" "=" expr       # whole model
@@ -209,6 +212,20 @@ path  := name ("." field)*      # name: a model field or an {#each} item
 ```
 
 `expr` ends at the next top-level `;` or `}`. For `if`, the condition ends at the first top-level `{`: write `if (x == { a: 1 }) { ... }` for a record in a condition.
+
+The parameter (boink 0.15.0, user decision 2026-11-26) has the shape of a Roc lambda parameter, but the body stays a statement body, not an expression: `onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }}`, `onclick={|_| count = count + 1}`. Before 0.15.0 the event data had the implicit reserved name `event`.
+
+| Rule | Detail |
+|---|---|
+| Where | Every handler attribute: `on<event>={...}` with or without a mode modifier (`onkeydown\|shape={\|e\| ...}`), and `on={...}` of a `<boink:...>` subscription. Not `bind:` (boink makes its handler), not a static directive, not another `{...}` |
+| The parameter | One lower-case name or `_`, between two bars, spaces allowed (`{ \| e \| ...}`). The body is the text after the second bar |
+| No parameter | Boink error `HANDLER PARAMETER` at the attribute, with the start rewritten: `` `onclick` needs a parameter before its statements: write `onclick={\|_\| count = count + 1}`. `` The hint gives `\|event\|` when the body reads `event`, so the body stays as it is |
+| Two parameters, a pattern | Boink error `HANDLER PARAMETER` at the first bar: the parameter of a handler is one name, or `_` |
+| Scope | The name is bound only in the statements of its handler, as the other names of 4.4. It must not shadow a name (4.4, `NAME CLASH`). A Roc keyword is `HANDLER PARAMETER`; a name starting with `boink_` is `NAME CLASH` |
+| Places | The handler's place (messages, `boink explain`, the source map) is the start of its body, after the bars |
+| Type | `Str`; a subscription's own type when its schema entry has a `value` (`<boink:frame on={\|t\| bar = bar.step(t)} />`: `t` is an `F64`, 4.7) |
+| Not used | A name the body does not read gives no binding in the generated code (no Roc warning). Prefer `_` |
+| `ctx` | Unchanged: still the reserved name of the handler's `Ctx` (4.4), not a second parameter |
 
 Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs.op(args)` of a model field `xs`, whose arguments do not read `xs`, or `xs = []`, is an edit of the list:
 
@@ -248,25 +265,25 @@ boink_view = |scope, props| View.el(...)
 
 The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no children and no `Ctx` handlers in version 2. Props are functions of `(m, env, d)`, so a prop can read an item.
 
-A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = event` in the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site.
+A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site.
 
 `{@render Mod.view at p}` embeds a layer 3 view on the root field path `p` with `Lift.focus`; without `at`, the view is on the whole model. The view is built one time, so it cannot read template names.
 
 ### 4.7 Subscriptions and tasks (version 3)
 
-A `<boink:...>` element is a subscription: it runs while its block is mounted (a `{#if}` branch, an item). It has no children, static arguments, and one handler `on={...}`, with the statements of 4.5; `event` is the data of the source.
+A `<boink:...>` element is a subscription: it runs while its block is mounted (a `{#if}` branch, an item). It has no children, static arguments, and one handler `on={|e| ...}`, with the parameter and the statements of 4.5; the parameter (`e`) is the data of the source, `_` when the handler does not read it.
 
-| Element | Core value | `event` |
+| Element | Core value | The parameter |
 |---|---|---|
-| `<boink:port name="ping" on={...} />` | `Sub("port", "ping", On("ping", mode, ...))` | the value JS sent (`app.sendPort`) |
-| `<boink:every ms="1000" on={...} />` | `Sub("every", "1000", On("every", ...))` | the time in ms since the Unix epoch |
-| `<boink:window event="resize" on={...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
-| `<boink:url on={...} />` | `Sub("url", "", On("url", ...))` | the new URL |
-| `<boink:media feature="prefers-color-scheme" on={...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` | `"dark"` or `"light"` |
-| `<boink:media feature="prefers-reduced-motion" on={...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` | `"reduce"` or `"no-preference"` |
-| `<boink:frame on={...} />` (A9, docs/ANIMATION_DESIGN.md 8.7) | `Sub("frame", "", On("frame", ...))`, as `Html.on_frame`; put it in `{#if v.moving()}` | the frame time in ms, an `F64` (`F64.from_str(ev) ?? 0`: the schema entry's `value`) |
-| `<boink:task name="poll" on={ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<boink:task key={query} on={ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|boink_key\| Sub("task", " ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
+| `<boink:port name="ping" on={\|e\| ...} />` | `Sub("port", "ping", On("ping", mode, ...))` | the value JS sent (`app.sendPort`) |
+| `<boink:every ms="1000" on={\|e\| ...} />` | `Sub("every", "1000", On("every", ...))` | the time in ms since the Unix epoch |
+| `<boink:window event="resize" on={\|e\| ...} />` | `Sub("window", "resize", On("resize", ...))` | the key name of a key event, else "" |
+| `<boink:url on={\|e\| ...} />` | `Sub("url", "", On("url", ...))` | the new URL |
+| `<boink:media feature="prefers-color-scheme" on={\|e\| ...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` | `"dark"` or `"light"` |
+| `<boink:media feature="prefers-reduced-motion" on={\|e\| ...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` | `"reduce"` or `"no-preference"` |
+| `<boink:frame on={\|e\| ...} />` (A9, docs/ANIMATION_DESIGN.md 8.7) | `Sub("frame", "", On("frame", ...))`, as `Html.on_frame`; put it in `{#if v.moving()}` | the frame time in ms, an `F64` (`F64.from_str(ev) ?? 0`: the schema entry's `value`) |
+| `<boink:task name="poll" on={\|_\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
+| `<boink:task key={query} on={\|_\| ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|boink_key\| Sub("task", " ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
 
 The `media` argument is the feature, then its keywords, the default last (`docs/COLOR_SCHEME_DESIGN.md` 5). boink takes the keywords from its feature table (`media_features`, `zig/boink/src/gen.zig`); another feature is the error `SUBSCRIPTION`. The handler runs once when the node mounts, then on each change.
 
@@ -332,7 +349,7 @@ A name that is not bound by the expression itself is free. Free names go to P5. 
 
 ### 5.4 P5: resolve
 
-Scopes come from the tree: the root, each `{#each}` body (adds the item, later the index), `{#key as}`, `{@const}`, handler attributes (add `event`, later `ctx`). A free name gets the innermost binding; a name with no binding is left to Roc.
+Scopes come from the tree: the root, each `{#each}` body (adds the item, later the index), `{#key as}`, `{@const}`, handler attributes (add the handler's parameter, later `ctx`). A free name gets the innermost binding; a name with no binding is left to Roc.
 
 ### 5.5 P6: read and write sets
 
@@ -531,7 +548,9 @@ Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, on
 | name clash | `filter` is a field of `Model` and a definition in `<script>` (12:1): rename one |
 | each source | `{#each todos.sort_with(...)}`: the source must be a field path, so a write can find the item, or a path with `.keep_if(f)` |
 | each index | `{#each xs.keep_if(f) as x, i (k)}`: an index with `keep_if` (the env holds the source index, not the place among the kept items) |
-| statement | `onclick={todo.done}`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`) |
+| handler parameter | `` `onclick` needs a parameter before its statements: write `onclick={\|_\| count = count + 1}`. ``; `\|a, b\|`: the parameter of a handler is one name, or `_` |
+| name clash (parameter) | `todo` is the parameter of this handler and a name of the template (Foo.boink:12:20): rename the parameter |
+| statement | `onclick={\|_\| todo.done}`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`) |
 | copies (warning) | `todo = f(todo, model)` captures the model: this write copies the list |
 | component prop | `Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it (an error); `colour` is not a prop of `Tally` (Tally.boink): the props of `Tally` are `label`, `unit` (a warning) |
 | statement (edit) | `xs = xs.swap(...)`: its arguments may not read `xs`, which the statement writes in place |
@@ -616,7 +635,7 @@ Found while implementing; the golden in `tests/boink/todomvc/` has them.
 | `Ctx` in an item | a reply at the root type with the env | the handler at the root type, and `ctx = Ctx.zoom(boink_ctx, boink_zoom_K, d)`: `boink_zoom_K` is a `Ctx.Zoom` made from the item accessors with `step` 0 | The user writes item replies (`\|r\| { ..r, n: r.n + 100 }`); `Ctx.zoom` lifts them with the env the host gives at reply time, so a moved item gets its reply. No `take!`/`put` around the handler |
 | The `Ctx` parameter | `ctx` | `boink_ctx`, and a prelude line `ctx = boink_ctx` at the root | In an item `ctx` is bound to the zoomed `Ctx`, which cannot shadow a parameter of the same name |
 | An effect statement | its prelude lines in the arm | its lines in a block of their own | Two effect statements may bind the same names (`ctx`, an item) |
-| `focus_keyed` | (L3) | no template form: a write of a field outside the lists misses every keys hole by its sets (`<button onclick={a = a + 1}>` in `Stress.boink`; it was quiet until boink 0.14.0) | `Keyed` is gone; such a write does not visit the items either |
+| `focus_keyed` | (L3) | no template form: a write of a field outside the lists misses every keys hole by its sets (`<button onclick={\|_\| a = a + 1}>` in `Stress.boink`; it was quiet until boink 0.14.0) | `Keyed` is gone; such a write does not visit the items either |
 | `on=` | an attribute name `on<event>` | also `on` alone, the handler of a subscription | The event comes from the subscription |
 
 ## 12. Dev mode, language server, allocation gate (design, 2026-11-22)
@@ -782,7 +801,7 @@ Test: `scripts/dev-web.sh` (`tests/e2e/dev_web.mjs` part 6), 47 checks. The L3 T
 
 `DEV_WEB_PART=7` runs part 7 alone (two todos first). The shell lines about the failed build then fail, as parts 1 to 6 did not run. `DEV_WEB_TIMEOUT` sets the node time limit (default 200 s).
 
-An edit of the handler text itself in the markup (for example `onclick={filter = "completed"}`) is level 2: a markup swap with no build, and the todos stay as for any markup edit. So the check edits a function of the script, which needs a build.
+An edit of the handler text itself in the markup (for example `onclick={|_| filter = "completed"}`) is level 2: a markup swap with no build, and the todos stay as for any markup edit. So the check edits a function of the script, which needs a build.
 
 **Dev channel (review of 2026-11-24).** Keep SSE on the web and the file poll on the desktop.
 

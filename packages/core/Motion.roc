@@ -7,7 +7,7 @@
 ## Model : { bar : Motion.Tween }
 ## # handler: { ..m, bar: m.bar.to(0.8) }
 ## # view:    Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))
-## # .boink:  {#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}
+## # .boink:  {#if bar.moving()}<boink:frame on={|t| bar = bar.step(t)} />{/if}
 ## ```
 ##
 ## `to(x)` sets a new target; the motion starts at the next `step(t)` (that frame gives the

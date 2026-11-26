@@ -8,9 +8,9 @@ Model : { name : Str, pick : Str }
 
 <window title="Form">
 	<column pad="16" gap="8">
-		<text_input id="name" value={name} oninput={name = event} />
+		<text_input id="name" value={name} oninput={|e| name = e} />
 		<label>{name}</label>
-		<select id="fruit" selected={pick} onchange={pick = event}>
+		<select id="fruit" selected={pick} onchange={|e| pick = e}>
 			<option key="apple">Apple</option>
 			<option key="kiwi">Kiwi</option>
 		</select>

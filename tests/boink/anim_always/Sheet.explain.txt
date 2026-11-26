@@ -1,4 +1,4 @@
-Sheet.boink:18:19  handler  click, no list  writes open
+Sheet.boink:18:23  handler  click, no list  writes open
 Sheet.boink:19:7  hole  {#if}  reads open
 Sheet.boink:21:14  static  in:fade|always = Anim.intro(Anim.fade({}).always()) (html.Anim)  reads nothing
 Sheet.boink:21:29  static  out:fly|global|always = Anim.outro(Anim.fly({ y: 20 }).global().always()) (html.Anim)  reads nothing

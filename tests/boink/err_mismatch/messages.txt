@@ -4,4 +4,3 @@
     		^
 
 `{/each}` where `{/if}` should close `{#if}` from Bad.boink:7:3.
-

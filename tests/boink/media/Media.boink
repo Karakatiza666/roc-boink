@@ -10,7 +10,7 @@ init! = |_flags, _ctx| { scheme: "light", motion: "no-preference" }
 </script>
 
 <main>
-	<boink:media feature="prefers-color-scheme" on={scheme = event} />
-	<boink:media feature="prefers-reduced-motion" on={motion = event} />
+	<boink:media feature="prefers-color-scheme" on={|e| scheme = e} />
+	<boink:media feature="prefers-reduced-motion" on={|e| motion = e} />
 	<p>{scheme} {motion}</p>
 </main>

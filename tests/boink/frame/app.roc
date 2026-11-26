@@ -25,7 +25,7 @@ view = Frame.view
 start : Model
 start = { bar: Motion.tween({ duration: 200 }), spring: Motion.spring({ stiffness: 100.0, damping: 20.0 }), other: 0 }
 
-# `event` is the frame time in ms; the subscription is there only while the value moves.
+# The handler's parameter is the frame time in ms; the subscription is there only while the value moves.
 expect {
 	h0 = TestHost.start(view, start)
 	h1 = h0.fire_on("#go", 0, "click", "")

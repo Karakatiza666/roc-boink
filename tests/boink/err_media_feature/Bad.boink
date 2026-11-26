@@ -3,6 +3,6 @@ Model : { scheme : Str }
 </script>
 
 <main>
-	<boink:media feature="prefers-contrast" on={scheme = event} />
+	<boink:media feature="prefers-contrast" on={|e| scheme = e} />
 	<p>{scheme}</p>
 </main>

@@ -1,4 +1,4 @@
-Rows.boink:15:19  handler  click, full  writes items
+Rows.boink:15:23  handler  click, full  writes items
 Rows.boink:17:3  keys  {#each items as t (t.id)}  reads items
 Rows.boink:18:12  hole  id  reads items items.id
 Rows.boink:18:18  static  animate:flip = Anim.animate(Anim.flip({ duration: 200, easing: "linear" })) (html.Anim)  reads nothing

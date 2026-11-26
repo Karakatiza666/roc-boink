@@ -1,0 +1,15 @@
+Params.boink:18:32  handler  click, no list  writes count
+Params.boink:18:52  hole  text  reads count
+Params.boink:19:32  hole  bind:value  reads draft
+Params.boink:19:32  handler  bind:value (input), no list  writes draft
+Params.boink:19:62  handler  keydown|shape, edits rows  writes draft rows
+Params.boink:20:29  hole  bind:value  reads event
+Params.boink:20:29  handler  bind:value (input), no list  writes event
+Params.boink:20:51  handler  blur, no list  writes event
+Params.boink:22:3  keys  {#each rows as r (r.id)}  reads rows
+Params.boink:23:32  handler  input, item  writes rows[].n
+Params.boink:23:66  hole  text  reads rows rows.n
+Params.boink:26:33  handler  every, no list  writes now
+Params.boink:27:6  hole  text  reads now
+Params.boink:27:12  hole  bind:value  reads draft
+Params.boink:27:20  hole  bind:value  reads event

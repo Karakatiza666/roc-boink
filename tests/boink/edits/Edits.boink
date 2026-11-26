@@ -20,26 +20,26 @@ init! = |_flags, _ctx| { rows: [], done: [], tags: [], next: 1, last: "" }
 </script>
 
 <main>
-	<button id="add" onclick={rows = rows.append(row(next)); next = next + 1}>add</button>
-	<button id="front" onclick={rows = rows.prepend(row(next)); next = next + 1}>front</button>
-	<button id="two" onclick={rows = rows.concat(more(next)); next = next + 2}>two</button>
-	<button id="drop" onclick={rows = rows.drop_at(0)}>drop</button>
-	<button id="swap" onclick={rows = rows.swap(0, 2)}>swap</button>
-	<button id="ins" onclick={rows = rows.insert(1, row(next)); next = next + 1}>insert</button>
-	<button id="upd" onclick={rows = rows.update(0, |r| { ..r, label: "${r.label} !" })}>update</button>
-	<button id="set" onclick={rows = rows.set(1, row(next))}>set</button>
-	<button id="clear" onclick={rows = []; last = "cleared"}>clear</button>
-	<button id="maybe" onclick={if next > 5 { rows = rows.append(row(next)) } else { last = "few" }}>maybe</button>
-	<button id="mixed" onclick={rows = rows.append(row(next)); rows = rows.drop_if(|r| r.id == 1)}>mixed</button>
-	<button id="whole" onclick={model = { ..model, last: "whole" }; rows = rows.append(row(next))}>whole</button>
-	<button id="tag" onclick={tags = tags.swap(0, 1)}>tag</button>
-	<input value={last} onkeydown={if event == "Enter" { rows = rows.append(row(next)) }} />
+	<button id="add" onclick={|_| rows = rows.append(row(next)); next = next + 1}>add</button>
+	<button id="front" onclick={|_| rows = rows.prepend(row(next)); next = next + 1}>front</button>
+	<button id="two" onclick={|_| rows = rows.concat(more(next)); next = next + 2}>two</button>
+	<button id="drop" onclick={|_| rows = rows.drop_at(0)}>drop</button>
+	<button id="swap" onclick={|_| rows = rows.swap(0, 2)}>swap</button>
+	<button id="ins" onclick={|_| rows = rows.insert(1, row(next)); next = next + 1}>insert</button>
+	<button id="upd" onclick={|_| rows = rows.update(0, |r| { ..r, label: "${r.label} !" })}>update</button>
+	<button id="set" onclick={|_| rows = rows.set(1, row(next))}>set</button>
+	<button id="clear" onclick={|_| rows = []; last = "cleared"}>clear</button>
+	<button id="maybe" onclick={|_| if next > 5 { rows = rows.append(row(next)) } else { last = "few" }}>maybe</button>
+	<button id="mixed" onclick={|_| rows = rows.append(row(next)); rows = rows.drop_if(|r| r.id == 1)}>mixed</button>
+	<button id="whole" onclick={|_| model = { ..model, last: "whole" }; rows = rows.append(row(next))}>whole</button>
+	<button id="tag" onclick={|_| tags = tags.swap(0, 1)}>tag</button>
+	<input value={last} onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }} />
 	<p>{tags.len()} tags</p>
 	<ul>
 		{#each rows as r (r.id)}
 			<li>
 				{r.label}
-				<button onclick={rows = rows.append(row(r.id + 100))}>copy</button>
+				<button onclick={|_| rows = rows.append(row(r.id + 100))}>copy</button>
 			</li>
 		{/each}
 	</ul>

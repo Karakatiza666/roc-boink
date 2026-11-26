@@ -339,7 +339,7 @@ selftest_keep_tpl() {
 	step 600 '^> mark ready1'
 	grep -q "^on .*/platforms/desktop/ops_keep_dev.roc$" "$w/app/.boink/app.keep" 2> /dev/null || bad "keep state: $(cat "$w/app/.boink/app.keep" 2>&1)"
 	# Step 2: markup only (the handler text too): a swap with no build.
-	edit 's#<h1>todos</h1>#<h1>my todos</h1>#; s#onclick={filter = "all"}#onclick={filter = "completed"}#' 'onclick={filter = "completed"}'
+	edit 's#<h1>todos</h1>#<h1>my todos</h1>#; s#onclick={|_| filter = "all"}#onclick={|_| filter = "completed"}#' 'onclick={|_| filter = "completed"}'
 	step 30 'boink dev: markup 1 with no build'
 	step 30 '\[host\] dev: markup 1 swapped'
 	step 30 '^> mark swapped1'

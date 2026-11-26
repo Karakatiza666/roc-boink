@@ -4,4 +4,3 @@
          ^
 
 A `<` in text starts a tag here: write `&lt;` for the character.
-

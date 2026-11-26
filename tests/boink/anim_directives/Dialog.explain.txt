@@ -1,4 +1,4 @@
-Dialog.boink:16:19  handler  click, no list  writes open
+Dialog.boink:16:23  handler  click, no list  writes open
 Dialog.boink:17:7  hole  {#if}  reads open
 Dialog.boink:19:18  static  transition:css = Anim.transition(Anim.css({})) (html.Anim)  reads nothing
 Dialog.boink:20:14  static  in:css|global = Anim.intro(Anim.css({}).global()) (html.Anim)  reads nothing

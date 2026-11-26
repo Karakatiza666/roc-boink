@@ -31,8 +31,8 @@ Labels: [source: file:line] read in the code or doc; [measured] run in a probe h
 | Tag characters (no `_`) | [source: parse.zig:226] | DVUI break 3 |
 | Boolean attributes (kind 13) | [source: zig/boink/src/gen.zig:241-246] | |
 | `value` on input, textarea, select is kind 12 | [source: gen.zig:2233] | |
-| `bind:value` / `bind:checked`: hole 12 + `input`, hole 13 + `change`, statement `p = event` or `p = event == "true"` | [source: gen.zig:2197-2210, 629-640, 642-645] | only 2 names in version 1 |
-| `bind:` value noted as a read; handler analysed with `event`, `ctx` | [source: gen.zig:905-915] | changes the read and write sets |
+| `bind:value` / `bind:checked`: hole 12 + `input`, hole 13 + `change`, statement `p = <data>` or `p = <data> == "true"` | [source: gen.zig:2197-2210, 629-640, 642-645] | only 2 names in version 1 |
+| `bind:` value noted as a read; handler analysed with its event data (`boink_bound` since boink 0.15.0), `ctx` | [source: gen.zig:905-915] | changes the read and write sets |
 | `style:x={e}` is `Hole(14, x, boink_str(e))` | [source: gen.zig:2211-2218] | a plain hole |
 | `class` + `class:x={c}` join into one hole | [source: gen.zig:2219-2226, 2271-2320] | reads every condition |
 | Sub kinds and their argument names | [source: gen.zig:1120, 1133] | |
@@ -127,7 +127,7 @@ The L3 functions give `Static`, so the value must be known when the op list is b
 
 | Directive | What it does to the analysis | Class |
 |---|---|---|
-| `on<ev>={stmts}`, `|shape`, `|full` | a handler: statements, write sets, modes, `Ctx` [source: gen.zig:2192-2195, 905-915] | built-in grammar. Schema data: the event names per element (LSP, and an error on non-HTML targets) |
+| `on<ev>={\|e\| stmts}`, `\|shape`, `\|full` | a handler: a parameter (boink 0.15.0, TEMPLATES_DESIGN 4.5), statements, write sets, modes, `Ctx` [source: gen.zig:2192-2195, 905-915] | built-in grammar. Schema data: the event names per element (LSP, and an error on non-HTML targets) |
 | `bind:x={p}` | a hole and a handler; `p` is read and written; the payload rule [source: gen.zig:629-640, 905-915, 2197-2210] | built-in grammar. Schema data: the bind table (name, hole kind, event, payload `text` or `flag`). DVUI and macOS use the same events [source: docs/TEMPLATE_TARGETS.md:32] |
 | `class:x={c}` | joins with `class` into one hole; reads every condition [source: gen.zig:2271-2320] | built-in grammar, schema switch only (`class_join = true`). Changed by section 16: a `hole` entry with `join` |
 | `style:x={e}` | one hole, kind 14 [source: gen.zig:2211-2218] | schema entry, `hole` form. Byte-identical: same hole, same `boink_str` |
@@ -529,8 +529,8 @@ The frame clock of step A9 (docs/ANIMATION_DESIGN.md 8.7) is one more `subs` ent
 
 | Field | Default | Meaning |
 |---|---|---|
-| `value` | `""` (the text) | a Roc expression of the event text `{ev}` that the handler's `event` is: `frame` has `F64.from_str({ev}) ?? 0` |
-| `value_type` | `"Str"` | the type of `event`, for completion and hover |
+| `value` | `""` (the text) | a Roc expression of the event text `{ev}` that the handler's parameter is: `frame` has `F64.from_str({ev}) ?? 0` |
+| `value_type` | `"Str"` | the type of the handler's parameter, for completion and hover |
 
 ```zig
 .{ .kind = "frame", .order = 7, .value = "F64.from_str({ev}) ?? 0", .value_type = "F64", .doc = "each frame while mounted: on (event: the time in ms, F64)" },
@@ -538,7 +538,7 @@ The frame clock of step A9 (docs/ANIMATION_DESIGN.md 8.7) is one more `subs` ent
 
 | Gate | Result |
 |---|---|
-| Golden | `tests/boink/frame`: `Frame.boink`, its `Frame.roc` (`event = F64.from_str(ev) ?? 0`), and `app.roc` with the L3 twin: the same HTML after the same events, the same `Sub` ops (`(8, 0, "frame", "")` twice), `Frame.ops` equal to `Template.lower` |
+| Golden | `tests/boink/frame`: `Frame.boink`, its `Frame.roc` (`e = F64.from_str(ev) ?? 0`; `event = ...` before boink 0.15.0), and `app.roc` with the L3 twin: the same HTML after the same events, the same `Sub` ops (`(8, 0, "frame", "")` twice), `Frame.ops` equal to `Template.lower` |
 | Unit | gen: the `value` of the schema gives `event`, another schema gives another value, an unknown kind is `SUBSCRIPTION`; schema: the subscriptions by label, the `frame` entry; lsp: the tag, its attributes, `event : F64` |
 | Exact lists | the Zig unit tests check the `boink:*` list by label; `tests/lsp/client.py` still checks the six of before (8.7.4 of the animation design) |
 
@@ -570,7 +570,7 @@ Rule (replaces the rule of section 3): for each directive, take the cleaner impl
 | hole form value | `wrap(e)`, `wrap` only `boink_str` or `boink_flag` | the entry's `value`, a Roc expression with `{value}` (the attribute's expression, mapped) and `{arg}` |
 | hole form attribute name | the arg | the entry's `name`, default `{arg}` (`class:` has `class`) |
 | `bind:` hole value | `boink_str` or `boink_flag` from `payload` | the entry's `value` (default `boink_str({value})`) |
-| `bind:` write | `p = event` or `p = event == "true"` from `payload` | `p = ` the entry's `decode` with `{ev}` = `event` (empty: `event`), as `Sub.value` (section 15) |
+| `bind:` write | `p = event` or `p = event == "true"` from `payload` | `p = ` the entry's `decode` with `{ev}` = the event data (empty: the data; boink 0.15.0 binds it to the internal name `boink_bound`), as `Sub.value` (section 15) |
 | `bind:` lookup | by name | by tag and name: an entry with a `tag` wins over the entry without one |
 | Generated helpers | `boink_str`, `boink_flag` marked by the wrap name | marked when a schema pattern names them (`boink_str(`, `boink_flag(`) |
 
@@ -619,7 +619,7 @@ Removed: `Payload`, `Directive.wrap`, `Directive.attr`, `Form.class_join`, `Sche
 | `bind:checked`, `bind:value` as in HTML | the two HTML entries |
 | `bind:value` on `slider`: `change`, an F64 | `.{ .name = "value", .tag = "slider", .hole = 12, .event = "change", .decode = "F64.from_str({ev}) ?? 0" }`; `boink_str` gives the text of an F64 (`to_str`) |
 
-The gen unit test "bind and hole entries (16)" compiles a template with these three entries: `{ ..m, f: F64.from_str(event) ?? 0 }`, `Hole(12, "selected", boink_str(s))`, and the message for a name the tag does not have lists only that tag's names.
+The gen unit test "bind and hole entries (16)" compiles a template with these three entries: `{ ..m, f: F64.from_str(boink_bound) ?? 0 }`, `Hole(12, "selected", boink_str(s))`, and the message for a name the tag does not have lists only that tag's names.
 
 ### 16.5 Output
 

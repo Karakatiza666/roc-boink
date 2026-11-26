@@ -3,5 +3,4 @@
 6 | 	<boink:media feature="prefers-color-scheme" />
     	^
 
-`<boink:media>` needs a handler: `on={...}`.
-
+`<boink:media>` needs a handler: `on={|e| ...}`.

@@ -1,7 +1,7 @@
 Items.boink:20:3  keys  {#each rows as r (r.id)}  reads rows
 Items.boink:22:6  hole  text  reads rows rows.n
-Items.boink:23:34  handler  click, item  writes rows[].n
-Items.boink:24:35  handler  click, item  writes rows.id
+Items.boink:23:38  handler  click, item  writes rows[].n
+Items.boink:24:39  handler  click, item  writes rows.id
 Items.boink:29:3  keys  {#each rows.keep_if(|x| x.n > 0) as p (p.id)}  reads rows
-Items.boink:30:37  handler  click, item  writes rows.n
-Items.boink:30:53  hole  text  reads rows rows.n
+Items.boink:30:41  handler  click, item  writes rows.n
+Items.boink:30:57  hole  text  reads rows rows.n

@@ -1,7 +1,6 @@
 ── ● SUBSCRIPTION ── Bad.boink:6:2
 
-6 | 	<boink:media feature="prefers-color-scheme" on={scheme = event}>
+6 | 	<boink:media feature="prefers-color-scheme" on={|e| scheme = e}>
     	^
 
 `<boink:media>` has no children: write `<boink:media ... />`.
-

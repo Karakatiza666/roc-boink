@@ -25,18 +25,18 @@ init! = |_flags, _ctx| { items: [{ id: 1, n: 0 }, { id: 2, n: 10 }], now: 0, res
 </script>
 
 <main>
-	<boink:every ms="1000" on={now = I64.from_str(event) ?? now} />
-	<boink:window event="resize" on={resizes = resizes + 1} />
-	<boink:url on={url = event} />
-	<boink:task name="poll" on={ctx.run!(poll!)} />
-	<boink:task key={query} on={ctx.run!(|io| search!(query, io))} />
+	<boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
+	<boink:window event="resize" on={|_| resizes = resizes + 1} />
+	<boink:url on={|e| url = e} />
+	<boink:task name="poll" on={|_| ctx.run!(poll!)} />
+	<boink:task key={query} on={|_| ctx.run!(|io| search!(query, io))} />
 	<p>{now} {resizes} {url} {polls} {found}</p>
 	<ul>
 		{#each items as it (it.id)}
 			<li>
 				{it.n}
-				<button onclick={ctx.after!(10, |x| { ..x, n: x.n + 1 }); it.n = it.n + 5}>later</button>
-				<boink:port name="tick" on={it.n = it.n + (I64.from_str(event) ?? 0)} />
+				<button onclick={|_| ctx.after!(10, |x| { ..x, n: x.n + 1 }); it.n = it.n + 5}>later</button>
+				<boink:port name="tick" on={|e| it.n = it.n + (I64.from_str(e) ?? 0)} />
 			</li>
 		{/each}
 	</ul>

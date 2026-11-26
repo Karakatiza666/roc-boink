@@ -50,22 +50,22 @@ init! = |flags, _ctx| {
 <section class="todoapp">
 	<header class="header">
 		<h1>todos</h1>
-		<input class="new-todo" placeholder="What needs to be done?" bind:value={draft} onkeydown|shape={model = add_key(event, model)} />
+		<input class="new-todo" placeholder="What needs to be done?" bind:value={draft} onkeydown|shape={|e| model = add_key(e, model)} />
 	</header>
 	{#if !todos.is_empty()}
 		<section class="main">
-			<input id="toggle-all" class="toggle-all" type="checkbox" checked={todos.all(|t| t.done)} onchange={todos = todos.map(|t| { ..t, done: event == "true" })} />
+			<input id="toggle-all" class="toggle-all" type="checkbox" checked={todos.all(|t| t.done)} onchange={|e| todos = todos.map(|t| { ..t, done: e == "true" })} />
 			<label for="toggle-all">Mark all as complete</label>
 			<ul class="todo-list">
 				{#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}
 					<li animate:flip class:completed={todo.done} class:editing={todo.editing}>
 						<div class="view">
 							<input class="toggle" type="checkbox" bind:checked={todo.done} />
-							<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
-							<button class="destroy" onclick={drop(todo)}></button>
+							<label ondblclick={|_| todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
+							<button class="destroy" onclick={|_| drop(todo)}></button>
 						</div>
 						{#if todo.editing}
-							<input class="edit" bind:value={todo.draft} onkeydown={todo = edit_key(event, todo)} onkeydown={if event == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={todo = commit(todo)} />
+							<input class="edit" bind:value={todo.draft} onkeydown={|e| todo = edit_key(e, todo)} onkeydown={|e| if e == "Enter" and todo.draft.trim().is_empty() { drop(todo) }} onblur={|_| todo = commit(todo)} />
 						{/if}
 					</li>
 				{/each}
@@ -76,12 +76,12 @@ init! = |flags, _ctx| {
 		<footer class="footer">
 			<span class="todo-count"><strong>{left(model)}</strong>{if left(model) == 1 " item left" else " items left"}</span>
 			<ul class="filters">
-				<li><a href="#/" class:selected={filter == "all"} onclick={filter = "all"}>All</a></li>
-				<li><a href="#/active" class:selected={filter == "active"} onclick={filter = "active"}>Active</a></li>
-				<li><a href="#/completed" class:selected={filter == "completed"} onclick={filter = "completed"}>Completed</a></li>
+				<li><a href="#/" class:selected={filter == "all"} onclick={|_| filter = "all"}>All</a></li>
+				<li><a href="#/active" class:selected={filter == "active"} onclick={|_| filter = "active"}>Active</a></li>
+				<li><a href="#/completed" class:selected={filter == "completed"} onclick={|_| filter = "completed"}>Completed</a></li>
 			</ul>
 			{#if todos.any(|t| t.done)}
-				<button class="clear-completed" onclick={todos = todos.keep_if(|t| !t.done)}>Clear completed</button>
+				<button class="clear-completed" onclick={|_| todos = todos.keep_if(|t| !t.done)}>Clear completed</button>
 			{/if}
 		</footer>
 	{/if}

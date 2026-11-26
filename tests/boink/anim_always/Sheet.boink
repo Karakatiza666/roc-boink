@@ -15,7 +15,7 @@ init! = |_flags, _ctx| { open: Bool.False }
 </script>
 
 <main>
-	<button onclick={open = !open}>toggle</button>
+	<button onclick={|_| open = !open}>toggle</button>
 	{#if open}
 		<div id="box">
 			<p id="a" in:fade|always out:fly|global|always={{ y: 20 }}>a</p>

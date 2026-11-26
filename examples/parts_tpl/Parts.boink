@@ -20,13 +20,13 @@ init! = |_flags, _ctx| {
 </script>
 
 <main>
-	<input id="title" value={title} oninput={title = event} />
-	<button id="other" onclick={other = other + 1}>{other}</button>
+	<input id="title" value={title} oninput={|e| title = e} />
+	<button id="other" onclick={|_| other = other + 1}>{other}</button>
 	<Counter state={total} label={title} />
 	<ol>
 		{#each items as item (item.id)}
 			<li>
-				<input class="name" value={item.name} oninput={item.name = event} />
+				<input class="name" value={item.name} oninput={|e| item.name = e} />
 				<Counter state={item.tally} label={item.name} />
 			</li>
 		{/each}

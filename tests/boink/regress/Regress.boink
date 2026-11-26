@@ -13,7 +13,7 @@ Model : { a : Bool, b : Bool, c : Bool, e : Bool, items : List(Item) }
 	{#if a}<p>a</p>{:else if b}<div>{#if c}<i>c</i>{:else if e}<b>e</b>{/if}</div>{:else}<p>e</p>{/if}
 	<ul>
 		{#each items as item (item.id)}
-			<li><button onclick={ctx.after!(10, |it| { ..it, n: it.n + 1 })}>{item.n}</button></li>
+			<li><button onclick={|_| ctx.after!(10, |it| { ..it, n: it.n + 1 })}>{item.n}</button></li>
 		{/each}
 	</ul>
 </main>

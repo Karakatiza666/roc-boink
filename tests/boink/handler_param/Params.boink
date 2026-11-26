@@ -1,0 +1,28 @@
+<script lang="roc">
+Row : { id : U64, n : I64 }
+
+Model : { rows : List(Row), draft : Str, count : I64, now : I64, event : Str }
+</script>
+
+<script module lang="roc">
+import core.Ctx
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, n: 0 }], draft: "", count: 0, now: 0, event: "" }
+</script>
+
+<!-- HP (docs/TEMPLATES_DESIGN.md 4.5, boink 0.15.0): `|_|` binds nothing; a name binds the
+     event data in the body only (in an item, in a subscription with its own type); `event`
+     is a plain model field now, and a `bind:` handler still writes its path. -->
+<main>
+	<button id="inc" onclick={|_| count = count + 1}>{count}</button>
+	<input id="draft" bind:value={draft} onkeydown|shape={|key| if key == "Enter" { rows = rows.append({ id: 1, n: 0 }); draft = "" }} />
+	<input id="ev" bind:value={event} onblur={ | e | event = e } />
+	<ul>
+		{#each rows as r (r.id)}
+			<li><button oninput={|text| r.n = I64.from_str(text) ?? r.n}>{r.n}</button></li>
+		{/each}
+	</ul>
+	<boink:every ms="1000" on={|t| now = I64.from_str(t) ?? now} />
+	<p>{now} {draft} {event}</p>
+</main>

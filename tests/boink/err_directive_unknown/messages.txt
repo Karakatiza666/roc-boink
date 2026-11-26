@@ -4,4 +4,3 @@
     	                       ^
 
 `fade:in`: there is no directive `fade:`. The directives are `bind:`, `class:`, `style:`, `transition:`, `in:`, `out:` and `animate:`.
-

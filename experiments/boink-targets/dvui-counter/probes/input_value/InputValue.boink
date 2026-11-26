@@ -3,6 +3,6 @@ Model : { name : Str }
 </script>
 
 <window title="Form">
-	<text_input id="name" value={name} oninput={name = event} />
+	<text_input id="name" value={name} oninput={|e| name = e} />
 	<label>{name}</label>
 </window>

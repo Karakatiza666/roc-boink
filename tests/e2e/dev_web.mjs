@@ -213,8 +213,8 @@ try {
   check((await mark()) === 'kept' && (await count('.todo-list li')) === 2, 'the directive edit kept the page and its todos');
   // A moved hole: the All and Active links swap places, so boink numbers their holes and
   // handlers the other way; their old functions must stay with them.
-  const all = '<li><a href="#/" class:selected={filter == "all"} onclick={filter = "all"}>All</a></li>';
-  const active = '<li><a href="#/active" class:selected={filter == "active"} onclick={filter = "active"}>Active</a></li>';
+  const all = '<li><a href="#/" class:selected={filter == "all"} onclick={|_| filter = "all"}>All</a></li>';
+  const active = '<li><a href="#/active" class:selected={filter == "active"} onclick={|_| filter = "active"}>Active</a></li>';
   ms = await saveToPaint(() => edit(boink, `${all}\n\t\t\t\t${active}`, `${active}\n\t\t\t\t${all}`), `!!document.querySelector('.filters li:first-child a[href="#/active"]')`);
   check(ms !== null, `a moved hole reaches the page (${ms} ms from save to paint)`);
   // One todo done: the Active filter shows one item. A link with the other link's hole and

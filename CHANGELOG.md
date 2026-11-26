@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### HP: every handler starts with a parameter, `|e|` or `|_|` (boink 0.15.0, docs/TEMPLATES_DESIGN.md 4.5)
+
+- **Breaking** (user decision 2026-11-26): in a `.boink` template every handler attribute starts with a lambda-style parameter, then its statement body. `onkeydown={if event == "Enter" { rows = rows.append(row(next)) }}` is now `onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }}`; a handler that does not read the event is `onclick={|_| count = count + 1}`. The body is still a statement body (statements split by `;`, `if c { ... } else { ... }`, writes, `drop(...)`, edit statements). The implicit name `event` is gone and is no longer a reserved name; `ctx`, `model`, `m`, `env`, `d`, `ev` stay reserved.
+
+| Rule | Detail |
+|---|---|
+| Where | `on<event>={...}`, with or without a mode modifier (`onkeydown\|shape={\|e\| ...}`), and `on={...}` of a `<boink:...>` subscription. Not `bind:`, not a static directive, not another `{...}` |
+| Parameter | One lower-case name or `_` between two bars (spaces allowed). The name binds the event data (`Str`, or a subscription's own type, as `F64` for `<boink:frame>`) in the body only. `_` binds nothing |
+| No parameter | `HANDLER PARAMETER` at the attribute, with the start rewritten: `` `onclick` needs a parameter before its statements: write `onclick={\|_\| count = count + 1}`. `` The hint gives `\|event\|` when the body reads `event`, so the old body works as it is |
+| Two parameters or a pattern | `HANDLER PARAMETER` at the first bar: one name, or `_` |
+| Shadowing | `NAME CLASH` at the parameter when it equals a model field (with the field's place), a prop, a reserved name, a template name in scope (with its place), or a `<script>` name (with its place). A Roc keyword is `HANDLER PARAMETER`; a name starting with `boink_` is `NAME CLASH` |
+
+- Parser (`zig/boink/src/parse.zig`): `Attr.param`, and `handlerParam` (on text, so the language server reads the parameter the same way). For an `on` attribute the expression is the body after the bars, so every source place of a handler (messages, `boink explain`, the map) is in its body.
+- Generated code: the handler's prelude binds the parameter's name (`e = ev`, `t = F64.from_str(ev) ?? 0`); `|_|` and an unused name give no line. A `bind:` handler binds the internal name `boink_bound` (it was `event`), so a model field may now be named `event`. Write sets, drop self, edit reports, labels, the DVUI view lowering, `boink explain`, source maps and dev level 2 do not change (the goldens differ only in the version line, source columns and the prelude names).
+- Language server: completion in a handler offers the parameter's name (with the event's type), not `event`; nothing in the bars or for `|_|`. Hover on the parameter in the body gives `name : Str` (an element) or the subscription's type (`t : F64`). The `on<event>` items say "handler: `|e|` (or `|_|`), then statements".
+- Migration: every `.boink` file of the repo outside the desktop and editor trees (`.tmp/hp/migrate.py`): `|_|` when the body does not read `event`, else `|e|` with `event` renamed to `e` in the code of the body (not in strings). Inline templates in the gen and lsp unit tests, `tests/e2e/dev_web.mjs`, `scripts/dev-desktop.sh` and `tests/lsp/client.py` (the handler positions) follow.
+- Docs: docs/TEMPLATES_DESIGN.md (4.4 names and rules, 4.5 grammar and a table of the parameter rules, 4.7 subscriptions, the lowering table, 7 messages), docs/BOINK_SCHEMA.md, docs/dvui/TEMPLATES.md, docs/ANIMATION_DESIGN.md, docs/COLOR_SCHEME_DESIGN.md, and the handler examples of BOINK_TASK_WRITES, BOINK_LAYERS_AND_TEMPLATES, BOINK_TABLES, BOINK_CONSOLIDATE.
+- Tests: error goldens `tests/boink/err_handler_param` (no parameter), `err_handler_shadow` (a parameter equal to an item), `handler_param` (a golden with `|_|`, a named parameter and a subscription parameter); gen unit test "handler parameter (4.5)"; parse unit test "a handler's parameter"; lsp unit tests (completion, hover, `|_|`).
+- Mutants (each `zig build boink-test`, capped at 600 s): a handler with no parameter accepted (no error, no binding); `event` bound in every handler as before; the parameter's name ignored (a fixed name `e` bound). Each fails the gen unit test "handler parameter (4.5)".
+- Gates: `zig build boink-test`, `boink-lsp-test`, `test`, `e2e-templates`, `e2e-web-1`, `e2e-web-2`, dev-web, `scripts/parity-web.sh`, `dvui-check`, `dvui-test`, `dvui-tpl` (counter, todos, form, typed, labels) pass. Sizes (`scripts/perf-record.sh sizes`): every size equals the record.
+- With the desktop session's OK: `tests/desktop/queue/svg_tpl/Pic.boink` (3 handlers, `|_|`), `tests/desktop/dev/run.sh` (the dev keep test's `onclick={|_| filter = "all"}` edit), the doc comment of `packages/core/Motion.roc` (`<boink:frame on={|t| bar = bar.step(t)} />`), and `editors/tree-sitter-boink` (the corpus inputs of `markup.txt` and `blocks.txt`, `test/highlight/assertions.boink`, the comments of `grammar.js`). The grammar keeps a handler's `|e|` inside its expression token stream, so the expected parse trees and the generated parser do not change.
+- Gates after the desktop files: the grammar tests (`editors/tree-sitter-boink/test/run.sh`: corpus, 75 templates parse, queries), desktop-test-2 (ui with `queue/svg_tpl`, sets, allocs), desktop-test-3 (dev, dev keep tpl) and `zig build test` pass.
+
 ### Specs SP2b: shared verdict goldens; every refusal in `Step.refusal` (docs/BOINK_SPECS.md 3.4)
 
 - Each spec has a golden beside it, `DIR/NAME.verdict` (counter, locators, steps, fetch, ports): its verdict lines cut at ` # `. `scripts/spec-verdict.sh HOST SPEC OUTPUT` diffs a runner's lines with it; `BLESS=1` writes it. A runner that refuses a step of a spec prints its `test` line and one `error` line, and has its own golden `NAME.HOST.verdict` only while it refuses (`fetch.web.verdict`, `ports.web.verdict`).

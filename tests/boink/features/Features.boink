@@ -30,14 +30,14 @@ init! = |_flags, _ctx| { rows: [], page: "home", color: "red", size: 3, note: ""
 	{#key page}
 		<input bind:value={note} />
 	{/key}
-	<button onclick={size = bump(size); page = "home"}>Grow</button>
-	<button onclick={if size > 9 { size = 0 } else { size = size + 1; color = "blue" }}>Cycle</button>
+	<button onclick={|_| size = bump(size); page = "home"}>Grow</button>
+	<button onclick={|_| if size > 9 { size = 0 } else { size = size + 1; color = "blue" }}>Cycle</button>
 	<ul>
 		{#each rows as row (row.id)}
 			<li class="row" class:big={size > 5}>
 				<span>{row.label} ({row.count})</span>
-				<button onclick={row.count = row.count + 1}>+</button>
-				<button onclick={rows = rows.drop_if(|r| r.id == row.id)}>x</button>
+				<button onclick={|_| row.count = row.count + 1}>+</button>
+				<button onclick={|_| rows = rows.drop_if(|r| r.id == row.id)}>x</button>
 				<ol>
 					{#each row.tags as tag (tag.name)}
 						<li><label><input type="checkbox" bind:checked={tag.on} />{tag.name}</label></li>

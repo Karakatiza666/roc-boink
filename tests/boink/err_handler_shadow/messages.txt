@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:10:17
+
+10 | 		<li oninput={|todo| todo.title = todo}>{todo.title}</li>
+     		              ^
+
+`todo` is the parameter of this handler and a name of the template (Bad.boink:9:18): rename the parameter.

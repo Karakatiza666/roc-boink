@@ -58,38 +58,38 @@ init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Boo
 </script>
 
 <div>
-	<button id="add" onclick={model = add(model)}>add</button>
-	<button id="front" onclick={model = add_front(model)}>front</button>
-	<button id="rev" onclick={rows = rows.rev()}>rev</button>
-	<button id="rotate" onclick={rows = rows.take_last(1).concat(rows.drop_last(1))}>rotate</button>
-	<button id="drop" onclick={rows = rows.drop_first(1)}>drop</button>
-	<button id="clear" onclick={rows = []; sel = ""}>clear</button>
-	<button id="toggle" onclick={on = !on}>toggle</button>
-	<button id="mode" onclick={mode = if mode == "a" "b" else "a"}>mode</button>
-	<button id="selnext" onclick={sel = sel_next(sel, rows)}>selnext</button>
+	<button id="add" onclick={|_| model = add(model)}>add</button>
+	<button id="front" onclick={|_| model = add_front(model)}>front</button>
+	<button id="rev" onclick={|_| rows = rows.rev()}>rev</button>
+	<button id="rotate" onclick={|_| rows = rows.take_last(1).concat(rows.drop_last(1))}>rotate</button>
+	<button id="drop" onclick={|_| rows = rows.drop_first(1)}>drop</button>
+	<button id="clear" onclick={|_| rows = []; sel = ""}>clear</button>
+	<button id="toggle" onclick={|_| on = !on}>toggle</button>
+	<button id="mode" onclick={|_| mode = if mode == "a" "b" else "a"}>mode</button>
+	<button id="selnext" onclick={|_| sel = sel_next(sel, rows)}>selnext</button>
 	<ul>
 		{#each rows as row (row.id) select={sel}}
 			{#key (if row.n % 2 == 0 "even" else "odd") as parity}
 				<li class={if selected "sel ${parity}" else parity}>
 					{row.id}:{row.n}:{row.pings}
-					<button class="inc" onclick={row.n = row.n + 1}>+</button>
-					<button class="del" onclick={drop(row)}>x</button>
-					<button class="pick" onclick={select}>pick</button>
-					<button class="open" onclick={row.open = !row.open}>open</button>
-					<button class="slow" onclick={ctx.after!(30, |r| { ..r, n: r.n + 100 })}>slow</button>
-					<button class="fx" onclick={fx!(ctx, row.id)}>fx</button>
-					<button class="nap" onclick={ctx.spawn!(nap!)}>nap</button>
+					<button class="inc" onclick={|_| row.n = row.n + 1}>+</button>
+					<button class="del" onclick={|_| drop(row)}>x</button>
+					<button class="pick" onclick={|_| select}>pick</button>
+					<button class="open" onclick={|_| row.open = !row.open}>open</button>
+					<button class="slow" onclick={|_| ctx.after!(30, |r| { ..r, n: r.n + 100 })}>slow</button>
+					<button class="fx" onclick={|_| fx!(ctx, row.id)}>fx</button>
+					<button class="nap" onclick={|_| ctx.spawn!(nap!)}>nap</button>
 					<span>
 						{#if row.open}<i>open</i>{/if}
 						<span>
 							{#each row.tags as tag (tag)}
-								<b class="tag" onclick={drop(tag)}>{tag}</b>
+								<b class="tag" onclick={|_| drop(tag)}>{tag}</b>
 							{/each}
 						</span>
-						<button class="addtag" onclick={row.tags = row.tags.append("${row.id}-${row.tn.to_str()}"); row.tn = row.tn + 1}>+tag</button>
-						<button class="ten" onclick={row.n = row.n + 10}>+10</button>
+						<button class="addtag" onclick={|_| row.tags = row.tags.append("${row.id}-${row.tn.to_str()}"); row.tn = row.tn + 1}>+tag</button>
+						<button class="ten" onclick={|_| row.n = row.n + 10}>+10</button>
 					</span>
-					<boink:port name="ping" on={row.pings = row.pings + 1} />
+					<boink:port name="ping" on={|_| row.pings = row.pings + 1} />
 				</li>
 			{/key}
 		{/each}
@@ -97,17 +97,17 @@ init! = |_flags, _ctx| { rows: [0, 1, 2].map(new_row), sel: "", next: 3, on: Boo
 	{#if on}
 		<div id="plain">
 			{#each rows as r, i (r.id)}
-				<p>{r.id}<button class="top" onclick={rows = move_top(rows, i)}>top</button></p>
+				<p>{r.id}<button class="top" onclick={|_| rows = move_top(rows, i)}>top</button></p>
 			{/each}
 		</div>
 	{/if}
 	{#if mode == "a"}
 		<i>mode a</i>
 	{:else}
-		<em>mode b {rows.len()}<boink:port name="ping" on={a = a + 1} /></em>
+		<em>mode b {rows.len()}<boink:port name="ping" on={|_| a = a + 1} /></em>
 	{/if}
-	<button id="a" onclick={a = a + 1}>a={a}</button>
-	<button id="b" onclick={b = b + 1}>b={b}</button>
-	<input id="note" oninput={note = event} />
+	<button id="a" onclick={|_| a = a + 1}>a={a}</button>
+	<button id="b" onclick={|_| b = b + 1}>b={b}</button>
+	<input id="note" oninput={|e| note = e} />
 	<p id="sel">{sel}</p>
 </div>

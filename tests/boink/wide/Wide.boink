@@ -43,6 +43,6 @@ init! = |_flags, _ctx| { f0: 0, f1: 0, f2: 0, f3: 0, f4: 0, f5: 0, f6: 0, f7: 0,
 	<i>{f27}</i>
 	<i>{f28}</i>
 	<i>{f29}</i>
-	<boink:port name="ping" on={f29 = f29 + 1} />
-	<boink:port name="pong" on={f0 = f0 + 1} />
+	<boink:port name="ping" on={|_| f29 = f29 + 1} />
+	<boink:port name="pong" on={|_| f0 = f0 + 1} />
 </main>

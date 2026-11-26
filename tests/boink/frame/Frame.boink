@@ -17,20 +17,20 @@ init! = |_flags, _ctx| { bar: Motion.tween({ duration: 200 }), spring: Motion.sp
 </script>
 
 <!-- Step A9 (docs/ANIMATION_DESIGN.md 8.7): a frame subscription mounted only while a value
-     moves; `event` is the frame time in ms (an F64). The L3 twin is in app.roc. -->
+     moves; the handler's parameter `e` is the frame time in ms (an F64). The L3 twin is in app.roc. -->
 <div>
-	<button id="go" onclick={bar = bar.to(1.0)}>go</button>
-	<button id="back" onclick={bar = bar.to(0.0)}>back</button>
-	<button id="stop" onclick={bar = bar.set(bar.value())}>stop</button>
-	<button id="kick" onclick={spring = spring.to(100.0)}>kick</button>
-	<button id="inc" onclick={other = other + 1}>other</button>
+	<button id="go" onclick={|_| bar = bar.to(1.0)}>go</button>
+	<button id="back" onclick={|_| bar = bar.to(0.0)}>back</button>
+	<button id="stop" onclick={|_| bar = bar.set(bar.value())}>stop</button>
+	<button id="kick" onclick={|_| spring = spring.to(100.0)}>kick</button>
+	<button id="inc" onclick={|_| other = other + 1}>other</button>
 	<div>
-		{#if bar.moving()}<boink:frame on={bar = bar.step(event)} />{/if}
+		{#if bar.moving()}<boink:frame on={|e| bar = bar.step(e)} />{/if}
 		<p id="bar">{milli(bar.value())}</p>
 		<div id="barbox" style={width(bar.value())}></div>
 	</div>
 	<div>
-		{#if spring.moving()}<boink:frame on={spring = spring.step(event)} />{/if}
+		{#if spring.moving()}<boink:frame on={|e| spring = spring.step(e)} />{/if}
 		<p id="spring">{milli(spring.value())}</p>
 	</div>
 	<p id="other">{other}</p>

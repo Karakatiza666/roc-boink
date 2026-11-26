@@ -115,8 +115,8 @@ printf '%s\n' 'expect count ".todo-list li" 3' 'expect text h1 "my todos"' 'expe
 	'expect count #boink-dev-notice 0' 'expect law' 'mark ready2' \
 	'until 20000 expect text h1 "our todos"' 'expect count ".todo-list li" 3' \
 	'click ".destroy" @0' 'expect count ".todo-list li" 3' 'expect text .todo-count "2 items left"' 'mark done' 'wait 60000' >"$ka"
-sed -i 's#<button class="destroy" onclick={drop(todo)}>#<button class="destroy" onclick={todo = { ..todo, done: Bool.True }}>#' "$tpl"
-grep -q 'class="destroy" onclick={todo = ' "$tpl" || bad "3: the handler edit was not made (TodoMvc.boink changed)"
+sed -i 's#<button class="destroy" onclick={|_| drop(todo)}>#<button class="destroy" onclick={|_| todo = { ..todo, done: Bool.True }}>#' "$tpl"
+grep -q 'class="destroy" onclick={|_| todo = ' "$tpl" || bad "3: the handler edit was not made (TodoMvc.boink changed)"
 step 300 'boink dev: build 2 ok' "3: a handler edit builds"
 step 30 'boink dev: build 1 ended \(exit 0\)' "3: build 1 ends on SIGTERM with exit 0"
 step 30 'boink dev: started build 2' "3: build 2 starts"

@@ -13,7 +13,7 @@ init! = |_flags, _ctx| { open: Bool.False }
 </script>
 
 <main>
-	<button onclick={open = !open}>toggle</button>
+	<button onclick={|_| open = !open}>toggle</button>
 	{#if open}
 		<div id="box">
 			<div id="dlg" transition:css>dialog</div>

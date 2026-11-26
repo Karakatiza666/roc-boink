@@ -3,7 +3,7 @@ Model : { pick : Str }
 </script>
 
 <window title="Pick">
-	<select id="fruit" selected={pick} onchange={pick = event}>
+	<select id="fruit" selected={pick} onchange={|e| pick = e}>
 		<option key="apple">Apple</option>
 		<option key="kiwi">Kiwi</option>
 	</select>

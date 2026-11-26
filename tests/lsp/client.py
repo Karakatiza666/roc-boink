@@ -328,8 +328,8 @@ def check_complete(srv):
     expect_labels("complete: nested item fields", srv.at("textDocument/completion", feat, *L("/>{tag.")), ["name", "on"], ["id"])
     expect_labels("complete: names in an inner each", srv.at("textDocument/completion", feat, *L("/>{tag.name", -8)),
                   ["tag", "row", "total", "rows", "page", "color", "size", "note", "model", "bump"], ["event", "ctx"])
-    expect_labels("complete: a handler has event and ctx", srv.at("textDocument/completion", feat, *L("onclick={size = ")), ["event", "ctx", "size", "bump", "model"], ["row"])
-    expect_labels("complete: item handler can drop", srv.at("textDocument/completion", feat, *L("<button onclick={row.count = ")), ["row", "drop", "event"])
+    expect_labels("complete: a handler has ctx; `|_|` binds no name (no implicit event)", srv.at("textDocument/completion", feat, *L("onclick={|_| size = ")), ["ctx", "size", "bump", "model"], ["row", "event"])
+    expect_labels("complete: item handler can drop", srv.at("textDocument/completion", feat, *L("<button onclick={|_| row.count = ")), ["row", "drop"], ["event"])
     expect_labels("complete: model fields through `model.`", srv.at("textDocument/completion", feat, *L("{@const total = ")), ["rows", "page"])
     # Typed, broken buffers: an unclosed hole and a block tag being written.
     ln, col = L("<span>{row.label} ({row.count})</span>")
@@ -472,9 +472,9 @@ def check_hover(srv):
     H = lambda *p: srv.at("textDocument/hover", feat, *p)
     expect_hover("hover: an item's type and its hole's reads", H(*L("<span>{ro")), ["row : Row", "**hole** `text` reads `rows`, `rows.label`"])
     expect_hover("hover: a field's type", H(*L("<span>{row.lab")), ["row.label : Str"])
-    expect_hover("hover: a handler's writes", H(*L('onclick={size = bump(size); page = "ho')), ["**handler** `click, no list` writes `size`, `page`"])
+    expect_hover("hover: a handler's writes", H(*L('onclick={|_| size = bump(size); page = "ho')), ["**handler** `click, no list` writes `size`, `page`"])
     expect_hover("hover: a script function's annotation", H(*L("size = bum")), ["bump : U64 -> U64"])
-    expect_hover("hover: an item handler writes its item's field", H(*L("<button onclick={row.count = row.co")), ["writes `rows[].count`", "row.count : U64"])
+    expect_hover("hover: an item handler writes its item's field", H(*L("<button onclick={|_| row.count = row.co")), ["writes `rows[].count`", "row.count : U64"])
     expect_hover("hover: the keys of an each", H(*L("{#each row.ta")), ["**keys of** `{#each row.tags as tag (tag.name)}` reads `rows`, `rows.tags`"])
     expect_hover("hover: nothing in static text", H(*L("<p>Hel")), [], ["reads", "writes"])
     srv.close(feat)

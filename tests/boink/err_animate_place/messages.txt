@@ -4,4 +4,3 @@
     		          ^
 
 `animate:flip` goes only on the root element of a keyed `{#each}` item: the one element of the item's body, in an each with a key (`{#each xs as x (x.id)}`).
-

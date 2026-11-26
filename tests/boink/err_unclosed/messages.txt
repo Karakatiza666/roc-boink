@@ -4,4 +4,3 @@
     ^
 
 `</ul>` is here, but `<li>` from Bad.boink:6:2 has no `</li>`.
-

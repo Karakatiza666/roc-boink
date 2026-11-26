@@ -82,7 +82,7 @@ key, const, snippet, render, html
 {#key (if row.n % 2 == 0 "even" else "odd") as parity}{/key}
 {@const total = rows.len()}
 {#snippet field(label, value)}
-	<label>{label} <input value={value} oninput={value = event} /></label>
+	<label>{label} <input value={value} oninput={|e| value = e} /></label>
 {/snippet}
 {@render field("Filter", filter)}
 {@render Plain.view at plain}

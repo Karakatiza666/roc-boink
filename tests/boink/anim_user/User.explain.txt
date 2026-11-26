@@ -1,5 +1,5 @@
-User.boink:30:31  handler  click, no list  writes open
-User.boink:31:28  handler  click, full  writes items
+User.boink:30:35  handler  click, no list  writes open
+User.boink:31:32  handler  click, full  writes items
 User.boink:32:7  hole  {#if}  reads open
 User.boink:34:14  static  in:spin = Anim.intro(spin({})) (<script>)  reads nothing
 User.boink:34:22  static  out:Spin.spin|global = Anim.outro(Spin.spin({}).global()) (qualified)  reads nothing

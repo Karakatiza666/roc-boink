@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { rows : List(Str), draft : Str }
+</script>
+
+<!-- HP (docs/TEMPLATES_DESIGN.md 4.5): a handler with no `|name|` before its statements
+     (boink 0.15.0). The message rewrites the start: `|event|`, as the body reads `event`. -->
+<main>
+	<input bind:value={draft} onkeydown={if event == "Enter" { rows = rows.append(draft); draft = "" }} />
+</main>

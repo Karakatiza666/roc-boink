@@ -140,7 +140,7 @@ Anim.custom({ duration: 400, css: |t, _u| "transform: scale(${t.to_str()})" })
 ```roc
 Model : { bar : Motion.Tween, ... }
 # handler: m.bar = m.bar.to(0.8)
-# view:   <boink:frame on={bar = bar.step(event)} />   inside {#if bar.moving()}
+# view:   <boink:frame on={|t| bar = bar.step(t)} />   inside {#if bar.moving()}
 #         L3: Html.show(|m| m.bar.moving(), Html.on_frame(|t, m| { ..m, bar: m.bar.step(t) }))
 ```
 
@@ -779,9 +779,9 @@ Values that move (3.4, 2 row E): core `Motion`, the frame subscription `Html.on_
 | Core (`packages/core/Motion.roc`) | One opaque type `Motion` (names `Motion.Tween` and `Motion.Spring` for the model's type). `tween({ value ?? 0, duration ?? 400, easing ?? Linear })`, easings `Linear`, `QuadIn`, `QuadOut`, `QuadInOut`, `CubicIn`, `CubicOut`, `CubicInOut`, `SineIn`, `SineOut`, `SineInOut` (`svelte/easing`). `spring({ value ?? 0, stiffness ?? 170, damping ?? 26, precision ?? 0.01 })`: mass 1, time in seconds, the exact solution of the damped spring (under, critically and over damped), so the value at a time does not depend on the frames before. Methods: `to(x)`, `set(x)` (jump, settled), `step(t)`, `moving()`, `value()`, `target()`, `velocity()`; `is_eq` derived |
 | Time rule | `to(x)` marks the motion pending; the first `step(t)` after it is the start (that frame gives the value it had). A new target while it moves starts from its value, and a spring keeps its velocity. A time before the start counts as the start. A tween settles at `t >= start + duration`, a spring when the distance and the velocity (per second) are both below `precision`; then `value()` is the target and `moving()` is false |
 | L3 (`packages/html/Html.roc`) | `on_frame : (F64, s -> s) -> View(s)` = `Sub("frame", "", On("frame", 0, Pure(...)))`; the handler gets `F64.from_str(ev) ?? 0`. In a `scope` of the field it writes, a frame calls only the holes that read that field (labels, `docs/BOINK_WRITES.md` 3.1) |
-| Schema (`packages/html/boink.zon`) | sub entry `frame` (order 7, no argument, `event = .kind`). New `Sub` fields (`zig/boink/src/schema.zig`): `value`, a Roc expression of the event text `{ev}` that the handler's `event` is (`F64.from_str({ev}) ?? 0`), and `value_type` (`F64`) for the language server. Default: the text, `Str`. In html, not core: a host with HTML frames gives it (web, desktop) |
-| boink (`zig/boink/src/gen.zig`) | data only: `BindKind.event` carries the schema `value`; the handler's prelude writes `event = F64.from_str(ev) ?? 0`. No kind name in gen. `<boink:frame on={bar = bar.step(event)} />` in `{#if bar.moving()}` lowers to the same `Sub` as `Html.on_frame`, with its write set above the mode bits (E2) |
-| Language server (`zig/boink/src/lsp_analyze.zig`) | `boink:frame` after `<` (schema list, its `doc`); after `<boink:frame ` only `on`; `event` in its handler completes with "F64, the event of <boink:frame>: ..." and hovers as `event : F64` (`eventDetail`, from `value_type` and `doc`; other handlers keep "Str, the event data") |
+| Schema (`packages/html/boink.zon`) | sub entry `frame` (order 7, no argument, `event = .kind`). New `Sub` fields (`zig/boink/src/schema.zig`): `value`, a Roc expression of the event text `{ev}` that the handler's parameter is (`F64.from_str({ev}) ?? 0`), and `value_type` (`F64`) for the language server. Default: the text, `Str`. In html, not core: a host with HTML frames gives it (web, desktop) |
+| boink (`zig/boink/src/gen.zig`) | data only: `BindKind.event` carries the schema `value`; the handler's prelude binds its parameter: `t = F64.from_str(ev) ?? 0` (`event = ...` before boink 0.15.0). No kind name in gen. `<boink:frame on={\|t\| bar = bar.step(t)} />` in `{#if bar.moving()}` lowers to the same `Sub` as `Html.on_frame`, with its write set above the mode bits (E2) |
+| Language server (`zig/boink/src/lsp_analyze.zig`) | `boink:frame` after `<` (schema list, its `doc`); after `<boink:frame ` only `on`; the handler's parameter (`event` before boink 0.15.0) completes with "F64, the event of <boink:frame>: ..." and hovers as `t : F64` (`eventDetail`, from `value_type` and `doc`; other handlers keep "Str, the event data") |
 | Web host (`runtime.js` `startSub`) | case `frame`: `requestAnimationFrame`; each callback fires the handler with `String(t)` (the rAF time stamp, ms), then asks for the next frame only if the subscription is still on. Its stop sets it off and cancels the pending frame, so an UNSUB in the update of its own frame or between two frames ends it: no rAF callback, no turn after it |
 | Engine, host wasm, ops | no change: `SUB`/`UNSUB` (ops 10, 11) carry the kind as text |
 | Parity runner (`tests/e2e/parity.mjs`) | the page's `requestAnimationFrame` is the virtual clock's: its callbacks run only at `advance` (one frame for each, after the animation seek; `advance 0` is a frame at the same time) with the virtual time. New steps `expect calls N` (`app.stats.calls`: hole calls of the last update) and `expect frames N` (frame callbacks run since the start); `expect animating` is also true while a frame callback is pending |
@@ -794,7 +794,7 @@ Values that move (3.4, 2 row E): core `Motion`, the frame subscription `Html.on_
 | Op | `SUB block index "frame" ""`; `UNSUB block index` |
 | Event data | the frame time in ms of the host clock as decimal text: the rAF time stamp on the web (`"16.7"` style, fractional), the virtual time in a test (`"150"`) |
 | Handler | `On("frame", mode, ...)`; L3 mode 0, boink its mode and write set |
-| `event` in `.boink` | `F64.from_str(ev) ?? 0` |
+| The handler's parameter in `.boink` (`\|t\|`) | `F64.from_str(ev) ?? 0` |
 
 ### 8.7.3 Gate
 
@@ -805,7 +805,7 @@ Values that move (3.4, 2 row E): core `Motion`, the frame subscription `Html.on_
 | Hole calls per frame equal the readers | `expect calls 3` on each tween frame (the readers of `bar`: its show, `#bar`, `#barbox`) and `expect calls 2` on each spring frame (its show, `#spring`), in an app of 6 holes; the frame of the `.boink` twin calls the same counts (below) |
 | Idle when settled | after the settling frame: `expect subs 0`, `expect animating false` (no pending rAF callback), `expect frames 7` before and after `advance 1000`; a click that stops the motion between two frames cancels its pending frame (`frame_stop`) |
 | `.boink` and L3 ops (D3 method, `.tmp/a9/twin.sh`) | `tests/boink/frame/Frame.boink` and its L3 twin on the check host, 45 batches over 3 clicks of `#go`/`#back`, a `#stop`, `#kick`, 46 virtual frames and `#inc`: 115 op lines each, byte-identical, 3 `SUB` and 3 `UNSUB` of kind `frame`; no law failure, no pending frame and no subscription at the end. Hole calls are the same on each frame batch (3, or 2 for the spring); a click calls fewer holes in the `.boink` app (its handler writes one field; the L3 `on_click` at the root writes all) |
-| Golden | `tests/boink/frame` (`Frame.roc` with `event = F64.from_str(ev) ?? 0`; `app.roc`: `roc check`, 126 `roc test` expects with the twin's HTML and `Sub` ops) |
+| Golden | `tests/boink/frame` (`Frame.roc` with `e = F64.from_str(ev) ?? 0`, `event = ...` before boink 0.15.0; `app.roc`: `roc check`, 126 `roc test` expects with the twin's HTML and `Sub` ops) |
 | Release wasm, 78 apps (`-Dboink-release`, worktrees at 9a10246 with and without A9) | all 78 apps and the release host byte-identical (79 files). A first build differed in `parts_tpl` by a 12-byte reorder (same size): the cause was only a doc comment change in `packages/core/View.roc` and `TestHost.roc` (the list of sub kinds), found by bisection (`.tmp/a9/x1` to `x6`); those two comments are not changed |
 | Web release host (`targets/release/wasm32/host.wasm`) | no change |
 | `runtime.js` (source) | 81,025 -> 81,629 B (+604) |

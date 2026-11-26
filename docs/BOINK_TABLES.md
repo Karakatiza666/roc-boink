@@ -130,7 +130,7 @@ Table.count(orders_lens, |m| m.min, cheap, |n| text("${n.to_str()} orders"))    
   cheap = Table.plan(|min, o| o.price >= min, |o| o.price)
 </script>
 {#table orders by={cheap} query={min} window={win} as o}
-  <div class="row">{o.id} {o.price} <button onclick={o.price = o.price + 1}>+</button></div>
+  <div class="row">{o.id} {o.price} <button onclick={|_| o.price = o.price + 1}>+</button></div>
 {:else}
   <p>No orders</p>
 {/table}

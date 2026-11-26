@@ -4,4 +4,3 @@
     		                 ^
 
 Unknown modifier `|glbal`: the modifiers of `transition:` are `|local`, `|global` and `|always`.
-

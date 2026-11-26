@@ -1,0 +1,12 @@
+<script lang="roc">
+Todo : { id : Str, title : Str }
+
+Model : { todos : List(Todo) }
+</script>
+
+<!-- HP: the parameter of a handler must not shadow a template name (4.4). -->
+<ul>
+	{#each todos as todo (todo.id)}
+		<li oninput={|todo| todo.title = todo}>{todo.title}</li>
+	{/each}
+</ul>

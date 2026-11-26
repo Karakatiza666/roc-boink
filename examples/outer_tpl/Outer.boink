@@ -18,8 +18,8 @@ init! = |_flags, _ctx| {
 <main>
 	<input id="note" bind:value={note} />
 	<p id="echo">{note}</p>
-	<button id="mark" onclick={marks = marks.append("7")}>Mark</button>
-	<button id="unmark" onclick={marks = marks.drop_last(1)}>Unmark</button>
+	<button id="mark" onclick={|_| marks = marks.append("7")}>Mark</button>
+	<button id="unmark" onclick={|_| marks = marks.drop_last(1)}>Unmark</button>
 	<ul id="rows">
 		{#each rows as row (row.id)}
 			<li>{row.label}<b>{if marks.contains(row.id) "*" else ""}</b></li>

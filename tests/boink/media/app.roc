@@ -24,7 +24,7 @@ view = Media.view
 start : Model
 start = { scheme: "light", motion: "no-preference" }
 
-# `event` is the keyword the host sends.
+# The handler's parameter is the keyword the host sends.
 expect {
 	h = TestHost.start(view, start).fire_on("media", 0, "media", "dark").fire_on("media", 1, "media", "reduce")
 	m = h.model()

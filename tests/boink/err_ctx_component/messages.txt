@@ -1,7 +1,6 @@
-── ● COMPONENT ── Bad.boink:5:18
+── ● COMPONENT ── Bad.boink:5:22
 
-5 | <button onclick={ctx.after!(100, |s| s); count = count + 1}>{count}</button>
-                     ^
+5 | <button onclick={|_| ctx.after!(100, |s| s); count = count + 1}>{count}</button>
+                         ^
 
 A handler with a `Ctx` (an effect, or `ctx`) in a component: not yet, the handlers of a component are pure for now.
-

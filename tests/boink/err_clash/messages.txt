@@ -4,4 +4,3 @@
     ^
 
 `filter` is a field of `Model` and a definition in `<script>`: rename one.
-

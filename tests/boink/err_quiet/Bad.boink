@@ -3,6 +3,6 @@ Model : { n : I64, note : Str }
 </script>
 
 <main>
-	<input value={note} oninput|quiet={note = event} />
+	<input value={note} oninput|quiet={|e| note = e} />
 	<p>{n}</p>
 </main>

@@ -4,4 +4,3 @@
                        ^
 
 The field `d` of `Model` is a name of the generated code: rename the field.
-

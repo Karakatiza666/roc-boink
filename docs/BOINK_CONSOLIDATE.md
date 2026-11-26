@@ -135,7 +135,7 @@ boink syntax, at the root of an app template (Svelte 5 `let left = $derived(...)
 | Read set | The read set of its key hole (the switch slot's `deps`, skipped when the write misses it [source: `engine.zig:810`]). boink: the key's bindings, not "all" |
 | Write set | L3: the label scope around it (W7). boink: all, or `writes="..."` on the element: a promise, checked by the check host (the read set check after a task write). It is the first promise in templates; `boink explain` marks it |
 | L3 API | `Html.effect : (s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)`. `Html.task_of` goes (no alias); `View.task_of` becomes `View.effect` under its old name too, because frozen DVUI calls it (`Dvui.roc:1447`), with no DVUI change; `View.load` is built on `effect`; unkeyed `task` stays |
-| boink syntax | `<boink:effect key={query} writes="results" on={ctx.run!(\|io\| search!(query, io))} />` replaces `<boink:task key=...>` |
+| boink syntax | `<boink:effect key={query} writes="results" on={\|_\| ctx.run!(\|io\| search!(query, io))} />` replaces `<boink:task key=...>` |
 
 ## 5. Scale: many places in a `u64` mask
 

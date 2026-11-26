@@ -4,4 +4,3 @@
     	                                           ^
 
 An index with `keep_if`: the item's env holds its index in the source list, not its place among the kept items. Drop the index, or use a field of the item.
-

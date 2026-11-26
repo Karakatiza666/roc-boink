@@ -87,7 +87,7 @@ growth needs no new kind:
 - Typed helpers in `Html` for the features that both hosts have a source for: the colour scheme and
   reduced motion. The raw constructor stays private to `Html.roc` until a third feature has a
   desktop source.
-- Templates: `<boink:media feature="..." on={...} />`; `event` is the keyword.
+- Templates: `<boink:media feature="..." on={|e| ...} />`; the handler's parameter (`e`) is the keyword (`event` before boink 0.15.0).
 - One rule for both hosts: Roc reads the value that CSS reads. The desktop takes it from the window
   document's viewport, not from a second copy of the portal state, so CSS and Roc never disagree.
 
@@ -129,10 +129,10 @@ view = View.el("div", [], [
 
 Template (`docs/TEMPLATES_DESIGN.md` 4.7 gets one row):
 
-| Element | Core value | `event` |
+| Element | Core value | The parameter |
 |---|---|---|
-| `<boink:media feature="prefers-color-scheme" on={scheme = event} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))` | `"dark"` or `"light"` |
-| `<boink:media feature="prefers-reduced-motion" on={...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", ...)` | `"reduce"` or `"no-preference"` |
+| `<boink:media feature="prefers-color-scheme" on={\|e\| scheme = e} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))` | `"dark"` or `"light"` |
+| `<boink:media feature="prefers-reduced-motion" on={\|e\| ...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", ...)` | `"reduce"` or `"no-preference"` |
 
 `zig/boink/src/gen.zig` keeps the feature table (the values of each feature) and rejects an unknown
 feature at compile time (error `SUBSCRIPTION`). The table costs nothing at run time.
@@ -363,19 +363,19 @@ Lowering (`tests/boink/media/Media.roc:78-79`):
 
 | Template | Core value |
 |---|---|
-| `<boink:media feature="prefers-color-scheme" on={scheme = event} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", boink_on("media", 0, 0))` |
-| `<boink:media feature="prefers-reduced-motion" on={motion = event} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", boink_on("media", 0, 1))` |
+| `<boink:media feature="prefers-color-scheme" on={\|e\| scheme = e} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", boink_on("media", 0, 0))` |
+| `<boink:media feature="prefers-reduced-motion" on={\|e\| motion = e} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", boink_on("media", 0, 1))` |
 
 | Expect (`tests/boink/media/app.roc`) | What it checks |
 |---|---|
-| `fire_on("media", 0, "media", "dark")`, then `(1, "reduce")` | `event` is the keyword; the model and the HTML; law check |
+| `fire_on("media", 0, "media", "dark")`, then `(1, "reduce")` | the handler's parameter is the keyword; the model and the HTML; law check |
 | `subs(Template.lower(view))` equals `subs(Template.lower(l3))` | the L3 form (`Html.on_scheme`, `Html.on_reduced_motion`) has the same ops: code 8, mode, kind `media`, argument |
 | `subs(Media.ops)` equals `subs(Template.lower(view))` | the op list boink emits (release-ops) is the same |
 
 | Error (title `SUBSCRIPTION`) | Message |
 |---|---|
 | `feature="prefers-contrast"` | `` `feature` of `<boink:media>` is `prefers-color-scheme` or `prefers-reduced-motion`, not `prefers-contrast`. `` |
-| no `on` | `` `<boink:media>` needs a handler: `on={...}`. `` |
+| no `on` | `` `<boink:media>` needs a handler: `on={\|e\| ...}`. `` |
 | children | `` `<boink:media>` has no children: write `<boink:media ... />`. `` |
 
 Hover: the subscription elements have no hover of their own (only the handler's write set from

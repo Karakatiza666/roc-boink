@@ -75,8 +75,8 @@ elements, attributes, text, entities, comments
 directives and handlers
 ============================================================
 
-<input bind:value={draft} class:done={t.done} style:color={color} onkeydown|shape={model = add_key(event, model)} />
-<button onclick={size = bump(size); page = "home"}>Grow</button>
+<input bind:value={draft} class:done={t.done} style:color={color} onkeydown|shape={|e| model = add_key(e, model)} />
+<button onclick={|_| size = bump(size); page = "home"}>Grow</button>
 
 ---
 
@@ -117,9 +117,9 @@ directives and handlers
 handler statements with records, if and strings
 ============================================================
 
-<button onclick={if size > 9 { size = 0 } else { size = size + 1; color = "blue" }}>Cycle</button>
-<label ondblclick={todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
-<b onclick={row.tags = row.tags.append("${row.id}-${row.tn.to_str()}")}>{"} ${f("{")} {"}</b>
+<button onclick={|_| if size > 9 { size = 0 } else { size = size + 1; color = "blue" }}>Cycle</button>
+<label ondblclick={|_| todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
+<b onclick={|_| row.tags = row.tags.append("${row.id}-${row.tn.to_str()}")}>{"} ${f("{")} {"}</b>
 
 ---
 
@@ -159,8 +159,8 @@ components and subscriptions
 ============================================================
 
 <Counter state={item.tally} label={item.name} />
-<boink:every ms="1000" on={now = I64.from_str(event) ?? now} />
-<boink:task key={query} on={ctx.run!(|io| search!(query, io))} />
+<boink:every ms="1000" on={|e| now = I64.from_str(e) ?? now} />
+<boink:task key={query} on={|_| ctx.run!(|io| search!(query, io))} />
 
 ---
 

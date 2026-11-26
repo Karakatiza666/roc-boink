@@ -43,12 +43,12 @@ A typed value needs the package alias `dvui` in `app.roc`: the generated module 
 |---|---|
 | `Dvui.row([Dvui.pad(16), Dvui.gap(8), Dvui.align(Center)], [...])` | `<row pad="16" gap="8" align="center">...</row>` |
 | `Dvui.label([...], [Dvui.text_of(\|m\| m.count.to_str())])` | `<label>{count}</label>` |
-| `Dvui.on_click(\|m\| { count: m.count + 1 })` | `onclick={count = count + 1}` |
+| `Dvui.on_click(\|m\| { count: m.count + 1 })` | `onclick={\|_\| count = count + 1}` |
 | `Dvui.value_of(\|m\| m.draft)` and `Dvui.on_input(\|v, m\| { ..m, draft: v })` | `bind:value={draft}` |
 | `Dvui.checked_of(\|t\| t.done)` and `Dvui.on_toggle(\|b, t\| { ..t, done: b })` | `bind:checked={todo.done}` |
-| `Dvui.on_submit(\|_, m\| add(m)).keeps_items()` | `onsubmit\|shape={model = add(model)}` |
+| `Dvui.on_submit(\|_, m\| add(m)).keeps_items()` | `onsubmit\|shape={\|_\| model = add(model)}` |
 | `Dvui.each(todos_lens, \|t\| t.id, item)` | `{#each todos as todo (todo.id)} ... {/each}` |
-| `Dvui.on_click_remove({})` in an item | `onclick={drop(todo)}` |
+| `Dvui.on_click_remove({})` in an item | `onclick={\|_\| drop(todo)}` |
 | `Dvui.title_of(\|m\| "Todos (${left(m).to_str()})")` | `title="Todos ({left(model)})"` |
 | `Dvui.scroll(Vertical, [...], [...])` | `<scroll axis="y">...</scroll>` (or `axis={Vertical}`, a hole) |
 | `Dvui.style(Style.new.pad(16).gap(8).bg(Token(Surface)))` | `pad="16" gap="8" bg="@surface"` |

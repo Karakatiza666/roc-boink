@@ -12,7 +12,7 @@ init! = |_flags, _ctx| { items: [{ id: "a" }, { id: "b" }, { id: "c" }] }
 </script>
 
 <main>
-	<button onclick={items = items.rev()}>rev</button>
+	<button onclick={|_| items = items.rev()}>rev</button>
 	<ul>
 		{#each items as t (t.id)}
 			<li id={t.id} animate:flip={{ duration: 200, easing: "linear" }} out:fade>{t.id}</li>

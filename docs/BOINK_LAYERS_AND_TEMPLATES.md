@@ -267,15 +267,15 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 
 <section class="todoapp">
 	<input class="new-todo" placeholder="What needs to be done?"
-		bind:value={draft} onkeydown|shape={model = add_key(event, model)} />
+		bind:value={draft} onkeydown|shape={|e| model = add_key(e, model)} />
 	<ul class="todo-list">
 		{#key filter as f}
 			{#each todos as todo (todo.id)}
 				{#if visible(f, todo)}
 					<li class="{todo.done ? "completed"} {todo.editing ? "editing"}">
 						<input class="toggle" type="checkbox" bind:checked={todo.done} />
-						<label ondblclick={todo = start_edit(todo)}>{todo.title}</label>
-						<button class="destroy" onclick={drop(todo)}></button>
+						<label ondblclick={|_| todo = start_edit(todo)}>{todo.title}</label>
+						<button class="destroy" onclick={|_| drop(todo)}></button>
 					</li>
 				{/if}
 			{/each}
@@ -296,17 +296,17 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `checked={e}` on a boolean attribute | `Hole(13, ...)` | Boolean attributes from a fixed list |
 | `bind:value={path}` | `Hole(12, "value", ...)` and an `input` handler `path = event` | The write is quiet when the path holds no list an `each` shows (6.5) |
 | `bind:checked={path}` | `Hole(13, "checked", ...)` and a `change` handler `path = event == "true"` | |
-| `onclick={stmt}` | `On("click", mode, Pure(...))` | Statements in 6.5 |
-| `onclick={stmt with ctx}` (a name with `!` in the statement) | `On("click", mode, With(...))`; `ctx` is in scope | Replies at the root type with the env |
+| `onclick={\|_\| stmt}` | `On("click", mode, Pure(...))` | Statements in 6.5 |
+| `onclick={\|_\| stmt with ctx}` (a name with `!` in the statement) | `On("click", mode, With(...))`; `ctx` is in scope | Replies at the root type with the env |
 | `{#if c}...{:else if c2}...{:else}...{/if}` | One branch: `Show`. More: `Switch` on "0", "1", "2" | |
 | `{#each xs as x (key)}` | `Each`, with a generated getter and writer for `xs` | `xs` must be a path. `{#each xs as x, i (key)}`: `i` is `env[d + k]` |
-| `{#each xs as x (key) selected={path}}` | `EachSel`; `selected` is a Bool in the item; `onclick={select}` | Extension of Svelte |
+| `{#each xs as x (key) selected={path}}` | `EachSel`; `selected` is a Bool in the item; `onclick={\|_\| select}` | Extension of Svelte |
 | `{:else}` in `each` | `Show` of the empty case after the `Each` | |
 | `{#key e as k}...{/key}` | `Switch(e, \|k\| ...)`; `k` is a constant in the branch, so items can read it | `as k` is an extension |
 | `{#snippet row(p)}...{/snippet}`, `{@render row(path)}` | A Roc function `Scope(s, a) -> View(s)` | One instance for each root type |
 | `<Child prop={path} label="x" />` | `Child.view(scope_of(path), "x")` | Bindable props are paths; other props are values |
 | `{@render Foo.view at path}` | `Html.focus(lens_of(path), Foo.view)` | Embeds plain Roc (4.3) |
-| `<boink:window onkeydown={...} />`, `<boink:every ms={1000} ontick={...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
+| `<boink:window onkeydown={\|_\| ...} />`, `<boink:every ms={1000} ontick={\|_\| ...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
 | `{@const x = e}` | A `let` in each hole after it in the block | |
 | `{@html e}` | Not in version 1 | Needs a raw HTML hole in L1 |
 
@@ -372,7 +372,7 @@ Mode inference. The generator knows the paths each keys hole reads (from its exp
 | Not read by any keys hole and not under an `each` list | quiet (`2`), as `on_at` |
 | Under the item of the `each` around the handler | item write (`0` at the item origin) |
 | Other | full (`0` at the root) |
-| `onclick\|shape={...}` | shape (`4`): a promise, as `on_shape` |
+| `onclick\|shape={\|_\| ...}` | shape (`4`): a promise, as `on_shape` |
 
 The check host verifies the quiet and shape promises (signals doc 4.7), so a wrong inference shows as a broken promise line in the browser tests.
 

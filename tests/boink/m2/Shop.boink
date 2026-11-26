@@ -23,7 +23,7 @@ init! = |_flags, _ctx| {
 </script>
 
 {#snippet field(label, value)}
-	<label>{label} <input value={value} oninput={value = event} /></label>
+	<label>{label} <input value={value} oninput={|e| value = e} /></label>
 {/snippet}
 
 {#snippet badge(text)}
@@ -33,7 +33,7 @@ init! = |_flags, _ctx| {
 <main>
 	{@render field("Filter", filter)}
 	{@render field("Flash", flash)}
-	<button onclick={ctx.after!(1000, |s| { ..s, flash: "" }); flash = "saved"}>Save</button>
+	<button onclick={|_| ctx.after!(1000, |s| { ..s, flash: "" }); flash = "saved"}>Save</button>
 	<Counter state={total} label="Total" />
 	{#key filter as f}
 		<p>Filter: {f}</p>

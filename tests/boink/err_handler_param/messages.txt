@@ -1,0 +1,6 @@
+── ● HANDLER PARAMETER ── Bad.boink:8:28
+
+8 | 	<input bind:value={draft} onkeydown={if event == "Enter" { rows = rows.append(draft); draft = "" }} />
+    	                          ^
+
+`onkeydown` needs a parameter before its statements: write `onkeydown={|event| if event == "Enter" { rows = rows.append ...}`. The parameter names the event data in the body; `|_|` when the handler does not read it (there is no implicit `event` since boink 0.15.0).
