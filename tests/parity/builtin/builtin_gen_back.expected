@@ -1,0 +1,37 @@
+> start
+> size 200 300
+> click #toggle4
+  click "" (12 ops)
+> advance 200
+> expect animating false
+> click #gdrop
+  click "" (2 ops)
+> advance 100
+> expect css #gb opacity "0.5"
+> expect css #gb position "absolute"
+> click #gback
+  click "" (3 ops)
+> expect count #gb 1
+> expect css #gb position "static"
+> expect noattr #gb style
+> expect css #gb opacity "0.5"
+> expect css #gb transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #gc transform "matrix(1, 0, 0, 1, 0, -10)"
+> expect css #gd transform "matrix(1, 0, 0, 1, 0, -10)"
+> advance 100
+> expect css #gb transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #gb opacity "1"
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, -10)"
+> advance 100
+> expect css #gb transform "none"
+> expect animating false
+> expect law
+> click #gdrop
+  click "" (2 ops)
+> advance 200
+  outro ended (1 ops)
+> expect count #gb 0
+> expect animating false
+> expect law
+> exit: blocks 5, live Roc allocations after deinit 0

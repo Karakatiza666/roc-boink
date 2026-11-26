@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Thu, 26 Nov 2026 02:00:00 +0200
+Subject: [PATCH] Composite Servo's CSS animations with the value without them
+
+Web Animations 1 5.4.4: an effect composites with the underlying
+value, the value without it, and CSS Animations 1 builds a missing 0%
+or 100% keyframe from the computed value without the animation. The
+style that Servo's animation code reads both from was cascaded with the
+element's running CSS Animations. An animation that is updated while
+it runs (its `animation` list changed, as when a second animation
+starts on the element) took its own current value as the underlying
+value: its implicit keyframes and an `add` composite held that value.
+The underlying values now come from the style cascaded again without
+the Animations level of its rules.
+---
+ servo/animation.rs | 39 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/servo/animation.rs b/servo/animation.rs
+index 831bd15..90f50c0 100644
+--- a/servo/animation.rs
++++ b/servo/animation.rs
+@@ -227,6 +227,36 @@ impl IntermediateComputedKeyframe {
+         }
+     }
+ 
++    /// `base_style` cascaded again without its CSS Animations rule (the Animations level);
++    /// `base_style` itself when it has none.
++    fn without_animations<E>(
++        context: &SharedStyleContext,
++        base_style: &Arc<ComputedValues>,
++        resolver: &mut StyleResolverForElement<E>,
++    ) -> Arc<ComputedValues>
++    where
++        E: TElement,
++    {
++        let mut important_rules_changed = false;
++        let Some(new_node) = context.stylist.rule_tree().update_rule_at_level(
++            CascadeLevel::new(CascadeOrigin::Animations),
++            LayerOrder::root(),
++            None,
++            base_style.rules(),
++            &context.guards,
++            &mut important_rules_changed,
++        ) else {
++            return base_style.clone();
++        };
++        let inputs = CascadeInputs {
++            rules: Some(new_node),
++            visited_rules: base_style.visited_rules().cloned(),
++            flags: base_style.flags.for_cascade_inputs(),
++            included_cascade_flags: RuleCascadeFlags::empty(),
++        };
++        resolver.cascade_style_and_visited_with_default_parents(inputs).0
++    }
++
+     fn resolve_style<E>(
+         self,
+         element: E,
+@@ -436,10 +466,17 @@ impl ComputedKeyframe {
+     where
+         E: TElement,
+     {
++        // Web Animations 1 5.4.4: an effect composites with the underlying value, the value
++        // without it. `base_style` was cascaded with the element's running CSS Animations (the
++        // Animations level of its rules), so an animation that is updated while it runs (its
++        // `animation` list changed) would take its own current value as the underlying value:
++        // its implicit keyframes and an `add` composite would hold that value. The underlying
++        // values come from the style cascaded without the Animations level.
++        let underlying_style = IntermediateComputedKeyframe::without_animations(context, base_style, resolver);
+         let animation_values_from_style: Vec<AnimationValue> = animating_properties
+             .iter()
+             .map(|property| {
+-                AnimationValue::from_computed_values(property, &**base_style)
++                AnimationValue::from_computed_values(property, &*underlying_style)
+                     .expect("Unexpected non-animatable property.")
+             })
+             .collect();

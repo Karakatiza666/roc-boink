@@ -351,6 +351,17 @@ The part `#gen` (`#toggle4`) registers its specs only when it shows, so the old 
 | FLIP | set `--boink-dx: Npx`, `--boink-dy: Npx`, `--boink-sx: N`, `--boink-sy: N` inline, play the rule once (additive to the element's own transform); keep the 8.6.6 stop and exact-end rules |
 | Counter | one registration per distinct `keyframes` spec text, also on `data-boink-animate`: `builtin_gen` expects 4 |
 
+### 12.4 E2 result (desktop, 2026-11-26)
+
+| Item | Desktop host (`platforms/desktop/host/src/motion.rs`, `blitzview.rs`) |
+|---|---|
+| Frames | `Kind::Keyframes` has the rules of `custom`: the intro rule is the decoded `frames`, the outro rule has each `P%` at `(100 - P)%` |
+| `--boink-m-PROP` | the names come from the frames text at parse; at the play, after the old motion stops and a style pass, each inline `--boink-m-PROP` is the resolved PROP; the end or a stop removes them |
+| FLIP | inline `--boink-dx`, `--boink-dy` (`Npx`), `--boink-sx`, `--boink-sy` (1 when the new size is 0), then the intro rule as an inline `animation` (fill `backwards`) with `animation-composition: add`: the delta is added to the element's own transform, as on the web. Plays on a move or a change of size. Stop and exact end as 8.6.6 of `docs/ANIMATION_DESIGN.md` |
+| Two animations on one element | a built-in and a `keyframes` FLIP share the inline `animation` as one list; Stylo patch 0010 makes the running one keep its underlying value when the list changes |
+| Counter | `data-boink-animate` values are registered at TEMPLATE; `builtin_gen` gives 4 |
+| Gate | the six `builtin_gen*` scripts pass in `scripts/desktop.sh ui` with the web's values; details and revert checks in `docs/gpu/blitz-design.md` 12, "E2: generic kinds" |
+
 ## 13. E3 result (modules, web gate, 2026-11-26)
 
 ### 13.1 Modules
@@ -520,3 +531,13 @@ An L3 app builds its view in the wasm, so the change is mostly the Roc code of `
 | `scripts/parity-web.sh` | pass, 54 scripts (13 of them `engines_*`) |
 | `zig build e2e-web-1`, `e2e-web-2` | pass, 26 and 26 |
 | `roc fmt --check` (advisory) | the new files fail as the old ones do (`core/Anim.roc`, `html/main.roc` at HEAD): the formatter wants `if (cond)` and a multi-line `package` header |
+
+### 13.10 E3 on the desktop (2026-11-26)
+
+| Item (13.8) | Desktop result |
+|---|---|
+| Parity | `engines_desktop.roc` and the 13 `engines_*.txt` scripts are in `scripts/desktop.sh ui` and give the web's values with no new host code: the built-ins of `html.Anim` arrive as `keyframes` and `custom`, which E2 plays |
+| `flip` as `keyframes` | plays as the E2 `keyframes` FLIP (`engines_flip_reorder`, `_leave`, `_revive`, `_reduce`, `_remove` pass) |
+| `calc()` in a transform | Stylo resolves `calc(var(--boink-dy) * 0.52 * 0.5)` in a keyframe of `transform` with the inline variables: no patch. A value between two sampled keyframes can differ from the web's text in the 7th digit (Stylo keeps keyframe offsets and lengths as f32: `-14.999999`, the web `-15`); the harness compares `expect css` numbers at 6 significant digits, as a browser serializes them (`uiscript.rs` `six_digits`) |
+| `engines_glide` leave step | the desktop records the old rects of all FLIP ops before the batch's first op, so `#ud`, `#uc`, `#ua` start at 20, 20, 30 px (10, 15 at 100 ms). The web does the same since 3533d86, and the script has these values: `engines_glide` passes on both hosts. `parity/flip/flip_batch` (the same record rule) passes on the desktop with no host change |
+| `engines_custom` | `expect keyframes 7` passes (the E2 counter) |

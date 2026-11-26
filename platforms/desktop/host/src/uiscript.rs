@@ -1257,7 +1257,7 @@ impl Run {
                 let bv = b();
                 bv.resolve();
                 let got = bv.doc.resolved_style_value(n, &w[2]);
-                if got != w[3] {
+                if got != w[3] && six_digits(&got) != six_digits(&w[3]) {
                     return Err(format!("{} of {}: {got:?}, expected {:?}", w[2], w[1], w[3]));
                 }
             }
@@ -1649,4 +1649,49 @@ fn step_times(line: &str, (t0, apply0, engine0, calls0, ops0): (Instant, u64, u6
         s.phase_us,
         tree.nodes.len()
     );
+}
+
+/// `text` with each number written to 6 significant digits (`-14.999999` is `-15`), as browsers
+/// serialize a computed value (step E2): Stylo keeps keyframe offsets and lengths as f32 and
+/// writes the shortest f32 form, so a value between two sampled keyframes can differ from the
+/// web's text in the 7th digit (`engines_glide`).
+fn six_digits(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let starts = b[i].is_ascii_digit() || (b[i] == b'-' && b.get(i + 1).is_some_and(|c| c.is_ascii_digit() || *c == b'.')) || (b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
+        let after_word = i > 0 && (b[i - 1].is_ascii_alphabetic() || b[i - 1] == b'_');
+        if starts && !after_word {
+            let mut j = i + 1;
+            while j < b.len() && (b[j].is_ascii_digit() || b[j] == b'.') {
+                j += 1;
+            }
+            match text[i..j].parse::<f64>() {
+                Ok(x) => {
+                    let r: f64 = format!("{x:.5e}").parse().unwrap_or(x);
+                    out.push_str(&format!("{}", if r == 0.0 { 0.0 } else { r }));
+                }
+                Err(_) => out.push_str(&text[i..j]),
+            }
+            i = j;
+        } else {
+            out.push(b[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::six_digits;
+
+    #[test]
+    fn six_significant_digits() {
+        assert_eq!(six_digits("matrix(1, 0, 0, 1, 0, -14.999999)"), "matrix(1, 0, 0, 1, 0, -15)");
+        assert_eq!(six_digits("matrix(1, 0, 0, 1, 0, 9.999999)"), six_digits("matrix(1, 0, 0, 1, 0, 10)"));
+        assert_ne!(six_digits("matrix(1, 0, 0, 1, 0, 14.99)"), six_digits("matrix(1, 0, 0, 1, 0, 15)"));
+        assert_eq!(six_digits("rgb(0, 0, 255) h1 12.5px"), "rgb(0, 0, 255) h1 12.5px");
+    }
 }

@@ -1,0 +1,43 @@
+> start
+> size 200 400
+> expect rect #x1 0 280 100 20
+> expect rect #y1 0 320 100 20
+> expect rect #y3 0 360 100 20
+> click #mix
+  click "" (5 ops)
+> expect count #x1 0
+> expect css #x2 transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #y1 transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #y2 transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #y3 transform "matrix(1, 0, 0, 1, 0, 60)"
+> advance 100
+> expect css #x2 transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #y1 transform "matrix(1, 0, 0, 1, 0, -10)"
+> expect css #y2 transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #y3 transform "matrix(1, 0, 0, 1, 0, 30)"
+> advance 100
+> expect css #y3 transform "none"
+> expect rect #x2 0 280 100 20
+> expect rect #y3 0 300 100 20
+> expect rect #y2 0 320 100 20
+> expect rect #y1 0 340 100 20
+> expect animating false
+> expect law
+> click #unmix
+  click "" (6 ops)
+> expect count #x1 1
+> expect css #x1 transform "none"
+> expect css #x2 transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #y1 transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #y2 transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #y3 transform "matrix(1, 0, 0, 1, 0, -60)"
+> advance 100
+> expect css #y3 transform "matrix(1, 0, 0, 1, 0, -30)"
+> advance 100
+> expect css #y3 transform "none"
+> expect rect #x1 0 280 100 20
+> expect rect #y1 0 320 100 20
+> expect rect #y3 0 360 100 20
+> expect animating false
+> expect law
+> exit: blocks 14, live Roc allocations after deinit 0

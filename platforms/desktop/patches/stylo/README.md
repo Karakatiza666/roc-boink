@@ -28,7 +28,8 @@ suites. 0007 (desktop work queue Q8d, 2026-11-24): `cargo test --lib` of the cra
 Blitz's tests with the crate patched in, and the host's suites (results in the 0007 entry). 0008
 (desktop work queue Q8e, 2026-11-24): Blitz's tests with the crate patched in
 (`../blitz/README.md`, 0045) and the host's suites. 0009 (animation step D4, 2026-11-25): the
-host's suites (`parity/builtin/builtin_reduce` fails without it).
+host's suites (`parity/builtin/builtin_reduce` fails without it). 0010 (animation engines step
+E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails without it).
 
 ## 0001 Enable accent-color for Servo
 
@@ -323,6 +324,37 @@ host's suites (`parity/builtin/builtin_reduce` fails without it).
 - **Covered by:** the parity scripts (`tests/parity/builtin`).
 - **Rebase risk:** low (four reads). **Drop when:** upstream keeps times as f64 or reads
   them without the f32 error. **Look for:** `seconds() as f64` in `servo/animation.rs`.
+
+## 0010 Composite Servo's CSS animations with the value without them
+
+- File: `0010-Composite-Servo-s-CSS-animations-with-the-value-with.patch` (+38 −1, 1 file).
+- Milestone: animation engines step E2 (`docs/gpu/blitz-design.md` 12, "E2: generic
+  kinds"). Patch rule: a bug against the spec.
+- What / why: an animation effect composites with the underlying value, the value
+  without it ([Web Animations 1](https://drafts.csswg.org/web-animations-1/#the-effect-stack)
+  5.4.4), and a missing 0% or 100% keyframe is the computed value without the animation (CSS
+  Animations 1 3). Servo's `maybe_start_animations` builds the keyframes again each time the
+  element's `animation` list changes (`update_from_other`), from the new style, and that style
+  was cascaded with the element's running CSS Animations (their Animations level rule). So a
+  running animation took its own current value as its underlying value: its implicit
+  keyframes and an `add` composite held that value. Seen on the desktop when a `keyframes`
+  FLIP (`translate(var(--boink-dx), var(--boink-dy))`, `animation-composition: add`) runs and
+  a built-in starts on the same element (a REVIVE that moves): the FLIP stayed at 40 px (its
+  20 px added to its own 20 px) and did not move. The underlying values now come from the
+  base style cascaded again with the Animations level removed (`without_animations`, the same
+  rule tree call as `resolve_style`); a style with no such rule is used as it is, so the first
+  start of an animation costs nothing more.
+- Without it: `parity/builtin/builtin_gen_back`: `#gb` transform `matrix(1, 0, 0, 1, 0, 40)`
+  at 0 and 100 ms, not 20 and 10.
+- Touches: `servo/animation.rs` (`ComputedKeyframe::generate_for_keyframes`,
+  `IntermediateComputedKeyframe::without_animations`).
+- Covered by: the parity scripts (`tests/parity/builtin/builtin_gen_back`).
+- Limit: all the element's CSS Animations are removed, not only this one and the ones
+  above it in the effect stack. Two animations of one property with `add` would composite on
+  the value without both (not used by the host).
+- Rebase risk: low (one function). Drop when: upstream builds the keyframes from a
+  style without animations. Look for: `animation_values_from_style` read from
+  `base_style` in `servo/animation.rs`.
 
 ## Updating the pin
 

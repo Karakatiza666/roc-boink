@@ -84,6 +84,20 @@
 //!   motion no element moves unless its spec says `always`. All inline values go through
 //!   `set_style_property`, so no attribute changes and the render law does not see them.
 //!
+//! - Generic kinds (docs/ANIMATION_ENGINES.md 3.1 and 12.3, step E2): `keyframes` on
+//!   `data-boink-t|in|out` plays as `custom`; each `var(--boink-m-PROP)` of its frames gets
+//!   an inline `--boink-m-PROP` (the computed PROP, measured as `slide` measures). On
+//!   `data-boink-animate` it is a FLIP play with an `@keyframes` rule, not a transition: the
+//!   element gets inline `--boink-dx`, `--boink-dy` (`Npx`), `--boink-sx`, `--boink-sy` (old
+//!   size / new size, 1 when the new size is 0), and its spec's intro rule as an inline
+//!   `animation` with `animation-composition: add` (on the element's own transform), fill
+//!   `backwards`. It also plays when only the size changed. Stop and end as for `flip`: a new
+//!   FLIP removes the running one before the new places are read; at its end on the host clock
+//!   it loses its inline values. One element can have a built-in and a `keyframes` FLIP at
+//!   once (a REVIVE that moves): the inline `animation` is the list of both
+//!   (`write_anim`), so a change of one does not restart the other (Stylo keeps an animation
+//!   whose name stays in the list).
+//!
 //! The render law compares `canon()` of the main `<body>` with the static render; a
 //! secondary window's element gets its document's `<body>` as its content there, so the
 //! law sees the view the engine made, whatever window each part is shown in. Leaving nodes
@@ -91,7 +105,7 @@
 
 use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
-use crate::motion::{FlipSpec, SLIDE_VARS, Side, Spec};
+use crate::motion::{FlipSpec, Kind, Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
 use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
 use blitz_html::{DocumentHtmlParser, HtmlDocument};
@@ -163,6 +177,8 @@ struct Motion {
     start: f64,
     /// Its `animation-delay` (ms; negative for a restart at the progress of another).
     delay: f64,
+    /// Its inline `animation` value.
+    css: String,
 }
 
 impl Motion {
@@ -189,6 +205,8 @@ struct FlipPlay {
     start: f64,
     /// Its delay and duration (ms).
     end_ms: f64,
+    /// A `keyframes` FLIP (E2): its inline `animation` value; None: a `flip` transition.
+    css: Option<String>,
 }
 
 /// A built-in to start in this batch's `phases`: (window, element, side, spec number, spec).
@@ -216,9 +234,9 @@ struct Anim {
     fresh_motion: Vec<Fresh>,
     /// The built-ins that play (or ended and keep their fill: outros, until their leave ends).
     motions: Vec<Motion>,
-    /// The marked elements this batch's FLIP ops recorded (8.6): (window, element, x, y),
-    /// their first place in client px, the first record of each.
-    first: Vec<(usize, NodeId, f64, f64)>,
+    /// The marked elements this batch's FLIP ops recorded (8.6): (window, element, x, y,
+    /// width, height), their first border box in client px, the first record of each.
+    first: Vec<(usize, NodeId, f64, f64, f64, f64)>,
     /// The FLIPs that play.
     flips: Vec<FlipPlay>,
     /// The leaving elements that left the flow (8.6) -> their `style` attribute before.
@@ -264,7 +282,7 @@ impl Anim {
         self.fresh_motion.retain(|f| (f.0, f.1) != (k, el));
         if let Some(at) = self.motions.iter().position(|p| (p.k, p.el) == (k, el)) {
             let p = self.motions.remove(at);
-            clear_motion(m, el, &p.spec);
+            clear_motion(m, el, &p.spec, flip_css(&self.flips, k, el));
         }
     }
 
@@ -286,16 +304,68 @@ impl Anim {
 /// The inline properties of a FLIP and of a fix (8.6).
 const FIX: [&str; 5] = ["position", "width", "height", "left", "top"];
 
-/// Stop the FLIP of `el` when one plays (true). Without its inline transition the transition
-/// would run on (CSS Transitions 3: its end value, the element's own transform, does not
-/// change), so the element gets `transition: none` and an inline identity translate, which
-/// cancels it; the caller removes both after the next style pass.
-fn stop_flip(m: &mut DocumentMutator, flips: &mut Vec<FlipPlay>, k: usize, el: NodeId) -> bool {
+/// The custom properties of a `keyframes` FLIP (E2).
+const FLIP_VARS: [&str; 4] = ["--boink-dx", "--boink-dy", "--boink-sx", "--boink-sy"];
+
+/// Stop the FLIP of `el` when one plays (true: a `flip` transition the caller must clean up).
+/// Without its inline transition the transition would run on (CSS Transitions 3: its end value,
+/// the element's own transform, does not change), so the element gets `transition: none` and
+/// an inline identity translate, which cancels it; the caller removes both after the next
+/// style pass. A `keyframes` FLIP loses its animation and variables (the built-in `motion`
+/// stays) and the next style pass cancels it; then false.
+fn stop_flip(m: &mut DocumentMutator, flips: &mut Vec<FlipPlay>, motion: Option<&str>, k: usize, el: NodeId) -> bool {
     let Some(at) = flips.iter().position(|f| (f.k, f.el) == (k, el)) else { return false };
-    flips.remove(at);
+    if flips.remove(at).css.is_some() {
+        end_kflip(m, el, motion);
+        return false;
+    }
     m.set_style_property(el, "transition", "none");
     m.set_style_property(el, "transform", "translate(0px, 0px)");
     true
+}
+
+/// A `keyframes` FLIP of `el` stops or ends: its inline values go; `motion` (the inline
+/// animation of a built-in that plays) stays.
+fn end_kflip(m: &mut DocumentMutator, el: NodeId, motion: Option<&str>) {
+    write_anim(m, el, motion, None);
+    for v in FLIP_VARS {
+        m.remove_style_property(el, v);
+    }
+}
+
+/// The inline `animation` of `el`: the built-in that plays (`motion`) and the `keyframes` FLIP
+/// (`flip`, composited on the element's own transform), a list when both play. An animation
+/// whose name stays in the list keeps running (Stylo `maybe_start_animations` updates it), so
+/// one of them can start or stop while the other plays on.
+fn write_anim(m: &mut DocumentMutator, el: NodeId, motion: Option<&str>, flip: Option<&str>) {
+    match (motion, flip) {
+        (None, None) => {
+            m.remove_style_property(el, "animation");
+            m.remove_style_property(el, "animation-composition");
+        }
+        (Some(a), None) => {
+            m.set_style_property(el, "animation", a);
+            m.remove_style_property(el, "animation-composition");
+        }
+        (None, Some(f)) => {
+            m.set_style_property(el, "animation", f);
+            m.set_style_property(el, "animation-composition", "add");
+        }
+        (Some(a), Some(f)) => {
+            m.set_style_property(el, "animation", &format!("{a}, {f}"));
+            m.set_style_property(el, "animation-composition", "replace, add");
+        }
+    }
+}
+
+/// The inline animation of the `keyframes` FLIP that plays on `el`, if one does.
+fn flip_css(flips: &[FlipPlay], k: usize, el: NodeId) -> Option<&str> {
+    flips.iter().find(|f| (f.k, f.el) == (k, el)).and_then(|f| f.css.as_deref())
+}
+
+/// The inline animation of the built-in that plays on `el`, if one does.
+fn motion_css(motions: &[Motion], k: usize, el: NodeId) -> Option<&str> {
+    motions.iter().find(|p| (p.k, p.el) == (k, el)).map(|p| p.css.as_str())
 }
 
 /// A REVIVE: a fixed element goes back into the flow (`runtime.js` `unfix`). Its own inline
@@ -314,16 +384,15 @@ fn attr_of(doc: &BaseDocument, el: NodeId, name: &str) -> Option<String> {
     doc.get_node(el)?.element_data()?.attrs().iter().find(|a| &*a.name.local == name).map(|a| a.value.clone())
 }
 
-/// Remove a built-in's inline animation (and `slide`'s measured values) from `el`.
-fn clear_motion(m: &mut DocumentMutator, el: NodeId, spec: &Spec) {
+/// Remove a built-in's inline animation (and its measured values) from `el`; the `keyframes`
+/// FLIP that plays on it (`flip`) stays.
+fn clear_motion(m: &mut DocumentMutator, el: NodeId, spec: &Spec, flip: Option<&str>) {
     if m.doc.get_node(el).is_none() {
         return;
     }
-    m.remove_style_property(el, "animation");
-    if spec.slide_props().is_some() {
-        for v in SLIDE_VARS {
-            m.remove_style_property(el, v);
-        }
+    write_anim(m, el, None, flip);
+    for (_, v) in spec.measures() {
+        m.remove_style_property(el, v);
     }
 }
 
@@ -843,7 +912,7 @@ impl Blitz {
                     if old.side != side {
                         delay = -(1.0 - old.progress(now)) * spec.duration;
                     }
-                    clear_motion(&mut v.doc.mutate(), el, &old.spec);
+                    clear_motion(&mut v.doc.mutate(), el, &old.spec, flip_css(&anim.flips, k, el));
                 }
                 starts.push((k, el, side, n, spec, delay));
             }
@@ -857,22 +926,23 @@ impl Blitz {
             let Blitz { wins, anim, .. } = self;
             let Some(v) = wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
             let reduced = v.doc.viewport().reduced_motion;
-            // `slide`: the open values, measured after the first pass (no animation on it).
+            // `slide` and `var(--boink-m-PROP)`: the open values, measured after the first pass
+            // (no animation on it).
             let mut sizes: Vec<Vec<String>> = Vec::new();
             for (w, el, _, _, spec, _) in &starts {
-                let props = if *w == k { spec.slide_props() } else { None };
-                sizes.push(props.map_or_else(Vec::new, |ps| ps.iter().map(|p| v.doc.resolved_style_value(*el, p)).collect()));
+                sizes.push(if *w == k { spec.measures().iter().map(|(p, _)| v.doc.resolved_style_value(*el, p)).collect() } else { Vec::new() });
             }
             let mut m = v.doc.mutate();
             for ((w, el, side, n, spec, delay), size) in starts.iter().zip(&sizes) {
                 if *w != k || (reduced && !spec.always) {
                     continue;
                 }
-                for (var, val) in SLIDE_VARS.iter().zip(size) {
+                for ((_, var), val) in spec.measures().iter().zip(size) {
                     m.set_style_property(*el, var, val);
                 }
-                m.set_style_property(*el, "animation", &spec.animation(&Spec::rule_name(*n, *side), *delay));
-                anim.motions.push(Motion { k, el: *el, side: *side, spec: spec.clone(), start: now, delay: *delay });
+                let css = spec.animation(&Spec::rule_name(*n, *side), *delay);
+                write_anim(&mut m, *el, Some(&css), flip_css(&anim.flips, k, *el));
+                anim.motions.push(Motion { k, el: *el, side: *side, spec: spec.clone(), start: now, delay: *delay, css });
             }
             for &(w, el) in &ins {
                 if w == k && m.doc.get_node(el).is_some() {
@@ -910,13 +980,13 @@ impl Blitz {
             let Some(v) = wins.get_mut(k).and_then(|w| w.as_mut()) else { continue };
             // (element, first x, first y, its style attribute)
             let mut fixing: Vec<(NodeId, f64, f64, Option<String>)> = Vec::new();
-            let mut moving: Vec<(NodeId, f64, f64)> = Vec::new();
+            let mut moving: Vec<(NodeId, f64, f64, f64, f64)> = Vec::new();
             // The elements whose running FLIP stopped: they lose the inline values of the stop.
             let mut stopped: Vec<NodeId> = Vec::new();
             {
                 let BlitzView { doc, listeners, .. } = &mut *v;
                 let mut m = doc.mutate();
-                for &(_, el, x, y) in recs.iter().filter(|r| r.0 == k) {
+                for &(_, el, x, y, w0, h0) in recs.iter().filter(|r| r.0 == k) {
                     if !m.doc.get_node(el).is_some_and(|n| n.flags.is_in_document()) {
                         continue;
                     }
@@ -924,7 +994,7 @@ impl Blitz {
                         if anim.fixed.contains_key(&(k, el)) {
                             continue;
                         }
-                        if stop_flip(&mut m, &mut anim.flips, k, el) {
+                        if stop_flip(&mut m, &mut anim.flips, motion_css(&anim.motions, k, el), k, el) {
                             stopped.push(el);
                         }
                         let pos = m.doc.resolved_style_value(el, "position");
@@ -938,10 +1008,10 @@ impl Blitz {
                         }
                         fixing.push((el, x, y, keep));
                     } else {
-                        if stop_flip(&mut m, &mut anim.flips, k, el) {
+                        if stop_flip(&mut m, &mut anim.flips, motion_css(&anim.motions, k, el), k, el) {
                             stopped.push(el);
                         }
-                        moving.push((el, x, y));
+                        moving.push((el, x, y, w0, h0));
                     }
                 }
             }
@@ -952,6 +1022,8 @@ impl Blitz {
             v.resolve();
             let reduced = v.doc.viewport().reduced_motion;
             let mut plays: Vec<(NodeId, FlipSpec)> = Vec::new();
+            // `keyframes` FLIPs (E2): (element, its inline animation, its end in ms).
+            let mut kplays: Vec<(NodeId, String, f64)> = Vec::new();
             {
                 let mut m = v.doc.mutate();
                 for (el, x, y, keep) in fixing {
@@ -962,11 +1034,28 @@ impl Blitz {
                     anim.fixed.insert((k, el), keep);
                 }
                 // All the new places first (one layout), then the moves.
-                let lasts: Vec<Option<(f64, f64)>> = moving.iter().map(|&(el, _, _)| m.doc.get_client_bounding_rect(el).map(|r| (r.x, r.y))).collect();
-                for (&(el, x, y), last) in moving.iter().zip(lasts) {
-                    let Some((lx, ly)) = last else { continue };
+                let lasts: Vec<Option<(f64, f64, f64, f64)>> = moving.iter().map(|&(el, ..)| m.doc.get_client_bounding_rect(el).map(|r| (r.x, r.y, r.width, r.height))).collect();
+                for (&(el, x, y, w0, h0), last) in moving.iter().zip(lasts) {
+                    let Some((lx, ly, lw, lh)) = last else { continue };
                     let (dx, dy) = (x - lx, y - ly);
-                    let spec = FlipSpec::parse(&attr_of(m.doc, el, "data-boink-animate").unwrap_or_default());
+                    let text = attr_of(m.doc, el, "data-boink-animate").unwrap_or_default();
+                    // `keyframes` (E2): its intro rule with the delta bound; any other kind is `flip`.
+                    if let Some((n, ks)) = anim.spec(&text).filter(|(_, s)| s.kind == Kind::Keyframes) {
+                        let sx = if lw != 0.0 { w0 / lw } else { 1.0 };
+                        let sy = if lh != 0.0 { h0 / lh } else { 1.0 };
+                        let still = dx.abs() < 1e-3 && dy.abs() < 1e-3 && (sx - 1.0).abs() < 1e-6 && (sy - 1.0).abs() < 1e-6;
+                        if still || (reduced && !ks.always) {
+                            continue;
+                        }
+                        for (var, val) in FLIP_VARS.iter().zip([format!("{dx}px"), format!("{dy}px"), format!("{sx}"), format!("{sy}")]) {
+                            m.set_style_property(el, var, &val);
+                        }
+                        let css = ks.flip_animation(&Spec::rule_name(n, Side::In));
+                        write_anim(&mut m, el, motion_css(&anim.motions, k, el), Some(&css));
+                        kplays.push((el, css, ks.delay + ks.duration));
+                        continue;
+                    }
+                    let spec = FlipSpec::parse(&text);
                     if (dx.abs() < 1e-3 && dy.abs() < 1e-3) || (reduced && !spec.always) {
                         continue;
                     }
@@ -976,6 +1065,9 @@ impl Blitz {
                 }
             }
             v.resolve();
+            for (el, css, end_ms) in kplays {
+                anim.flips.push(FlipPlay { k, el, start: now, end_ms, css: Some(css) });
+            }
             stopped.retain(|el| !plays.iter().any(|p| p.0 == *el));
             if plays.is_empty() && stopped.is_empty() {
                 continue;
@@ -988,7 +1080,7 @@ impl Blitz {
             for (el, spec) in plays {
                 m.set_style_property(el, "transition", &spec.transition());
                 m.remove_style_property(el, "transform");
-                anim.flips.push(FlipPlay { k, el, start: now, end_ms: spec.delay + spec.duration });
+                anim.flips.push(FlipPlay { k, el, start: now, end_ms: spec.delay + spec.duration, css: None });
             }
             drop(m);
             v.resolve();
@@ -1021,6 +1113,13 @@ impl Blitz {
                 continue;
             }
             let mut m = v.doc.mutate();
+            if f.css.is_some() {
+                // A `keyframes` FLIP: removing its animation cancels it in the next style pass.
+                end_kflip(&mut m, f.el, motion_css(&self.anim.motions, f.k, f.el));
+                drop(m);
+                v.dirty = true;
+                continue;
+            }
             m.set_style_property(f.el, "transition", "none");
             m.remove_style_property(f.el, "transform");
             drop(m);
@@ -1050,7 +1149,7 @@ impl Blitz {
                 self.anim.motions.push(p);
                 continue;
             }
-            clear_motion(&mut v.doc.mutate(), p.el, &p.spec);
+            clear_motion(&mut v.doc.mutate(), p.el, &p.spec, flip_css(&self.anim.flips, p.k, p.el));
             v.dirty = true;
         }
         for (k, el) in std::mem::take(&mut self.anim.entering) {
@@ -1517,11 +1616,15 @@ impl Blitz {
                     let kids = m.doc.get_node(p).unwrap().children.clone();
                     let at = kids.iter().position(|&c| c == a).unwrap_or(0);
                     for &n in kids[..at].iter().rev() {
-                        if attr_of(m.doc, n, "data-boink-animate").is_none() || anim.first.iter().any(|f| (f.0, f.1) == (k, n)) {
+                        let Some(text) = attr_of(m.doc, n, "data-boink-animate") else { continue };
+                        if anim.first.iter().any(|f| (f.0, f.1) == (k, n)) {
                             continue;
                         }
+                        // A `keyframes` spec from an attribute hole is registered here, before
+                        // the batch's rules go to the documents (E2; one per spec text).
+                        anim.spec(&text);
                         if let Some(r) = m.doc.get_client_bounding_rect(n) {
-                            anim.first.push((k, n, r.x, r.y));
+                            anim.first.push((k, n, r.x, r.y, r.width, r.height));
                         }
                     }
                 }
@@ -1834,6 +1937,51 @@ mod tests {
         };
         assert!((ty(&mut v, 2) - 20.0).abs() < 0.1, "the moved item starts at its old place");
         assert!((ty(&mut v, 1) + 20.0).abs() < 0.1, "the other item starts at its old place");
+    }
+
+    /// A `keyframes` FLIP (docs/ANIMATION_ENGINES.md 12.3, E2): its intro rule plays with the
+    /// delta bound (`--boink-dy`) and `animation-composition: add` on the element's own
+    /// transform (`translateX(5px)`); an element that did not move but changed size plays
+    /// with `--boink-sy` = old height / new height. The spec registers once, at TEMPLATE.
+    #[test]
+    fn keyframes_flip_adds_and_scales() {
+        let mut v = view();
+        let spec = "keyframes duration=1000000 delay=0 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}";
+        let item = format!("<p class=\"it\" data-boink-animate=\"{spec}\"></p>");
+        // The unit tests run on the real clock: a few ms of the long play pass.
+        let near = |t: String, want: [f64; 6]| {
+            let got: Vec<f64> = t.trim_start_matches("matrix(").trim_end_matches(')').split(", ").filter_map(|x| x.parse().ok()).collect();
+            assert!(got.len() == 6 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01), "transform {t:?}, want {want:?}");
+        };
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<style>.it{display:block;height:20px;width:100px;margin:0;transform:translateX(5px)}.big{height:40px}</style><div><!----></div>".into(), refs: vec![vec![1, 0]] },
+            Op::Template { id: 1, html: item, refs: vec![vec![0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 1, before: 0 },
+            Op::Clone { tmpl: 1, base: 2, before: 0 },
+        ]);
+        assert_eq!(v.keyframes(), 1, "the FLIP spec, at TEMPLATE");
+        v.apply_all(&[Op::Flip { anchor: 0 }, Op::Move { first: 2, last: 2, before: 1 }]);
+        assert_eq!(v.anim.flips.len(), 2, "both items moved");
+        let (_, moved) = v.node_of(2).unwrap();
+        v.main().resolve();
+        // translate(0, 20) added to its own translateX(5px).
+        near(v.main().doc.resolved_style_value(moved, "transform"), [1.0, 0.0, 0.0, 1.0, 5.0, 20.0]);
+        assert!(v.main().doc.resolved_style_value(moved, "animation-name").starts_with("boink-k0-in"));
+        assert_eq!(v.keyframes(), 1);
+        // One item that does not move but grows from 20 to 40 px high.
+        let mut w = view();
+        w.apply_all(&[
+            Op::Template { id: 0, html: "<style>.it{display:block;height:20px;width:100px;margin:0;transform:translateX(5px)}.big{height:40px}</style><div><!----></div>".into(), refs: vec![vec![1, 0]] },
+            Op::Template { id: 1, html: format!("<p class=\"it\" data-boink-animate=\"{spec}\"></p>"), refs: vec![vec![0]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 1, before: 0 },
+        ]);
+        w.apply_all(&[Op::Flip { anchor: 0 }, Op::Attr { h: 1, name: "class".into(), value: "it big".into() }]);
+        let (_, top) = w.node_of(1).unwrap();
+        w.main().resolve();
+        // scale(1, 0.5) from its old height, on its own translateX(5px).
+        near(w.main().doc.resolved_style_value(top, "transform"), [1.0, 0.0, 0.0, 0.5, 5.0, 0.0]);
     }
 
     /// The built-in specs (docs/ANIMATION_DESIGN.md 8.5) are registered when their template

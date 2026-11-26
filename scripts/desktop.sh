@@ -21,7 +21,8 @@
 #                                       Q8: prefers-reduced-motion, @starting-style; Q8a:
 #                                       no transition from animations; Q8b: pseudo-elements'
 #                                       @starting-style; Q8d: pseudo-elements' animations
-#                                       in their transitions; Q8e: forwards fills kept) in
+#                                       in their transitions; Q8e: forwards fills kept;
+#                                       E2: underlying values without animations) in
 #                                       .tmp/desktop/stylo-src, and stylo_atoms 0.24.0 with
 #                                       platforms/desktop/patches/stylo_atoms (Q8: the
 #                                       prefers-reduced-motion atom) in .tmp/desktop/stylo-src
@@ -302,11 +303,31 @@ UI=(
 	"parity/builtin/builtin_custom tests/parity/builtin/builtin_desktop.roc"
 	"parity/builtin/builtin_custom_revive tests/parity/builtin/builtin_desktop.roc"
 	"parity/builtin/builtin_always tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen_revive tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen_reduce tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen_flip tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen_leave tests/parity/builtin/builtin_desktop.roc"
+	"parity/builtin/builtin_gen_back tests/parity/builtin/builtin_desktop.roc"
+	"parity/engines/engines_always tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_custom tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_custom_revive tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_flip_leave tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_flip_reduce tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_flip_remove tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_flip_reorder tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_flip_revive tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_glide tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_motion tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_reduce tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_revive tests/parity/engines/engines_desktop.roc"
+	"parity/engines/engines_user tests/parity/engines/engines_desktop.roc"
 	"parity/flip/flip_reorder tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_leave tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_revive tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_reduce tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_remove tests/parity/flip/flip_desktop.roc"
+	"parity/flip/flip_batch tests/parity/flip/flip_desktop.roc"
 	"parity/ui/ui_popups tests/parity/ui/ui_desktop.roc"
 	"parity/ui/ui_dialog tests/parity/ui/ui_desktop.roc"
 	"parity/ui/ui_toast tests/parity/ui/ui_desktop.roc"

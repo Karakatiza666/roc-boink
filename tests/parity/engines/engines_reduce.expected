@@ -1,0 +1,37 @@
+> start
+> size 200 300
+> motion reduce
+> click #toggle
+  click "" (3 ops)
+> expect css #fade opacity "1"
+> expect animations #fade 0
+> expect css #fly transform "none"
+> expect css #slide height "20px"
+> expect css #always opacity "0"
+> advance 100
+> expect css #always opacity "0.5"
+> expect css #fade opacity "1"
+> advance 100
+> expect animating false
+> click #toggle2
+  click "" (3 ops)
+> expect count #p2 1
+> expect css #p2 opacity "1"
+> expect animating false
+> click #toggle2
+  click "" (1 ops)
+  outro ended (1 ops)
+> expect count #p2 0
+> expect count #part2 0
+> click #toggle
+  click "" (1 ops)
+> advance 100
+> expect count #fade 1
+> expect css #fade opacity "1"
+> expect css #always opacity "0.5"
+> advance 100
+  outro ended (1 ops)
+> expect count #box 0
+> expect animating false
+> expect law
+> exit: blocks 13, live Roc allocations after deinit 0

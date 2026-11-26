@@ -1,0 +1,58 @@
+> start
+> size 200 300
+> click #toggle
+  click "" (3 ops)
+> expect count #fade 1
+> expect css #fade opacity "0"
+> expect noattr #fade data-closed
+> expect noattr #fade data-enter
+> advance 100
+> expect css #fade opacity "0.5"
+> expect css #fly transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #fly opacity "0.5"
+> expect css #slide height "10px"
+> expect css #slide overflow "hidden"
+> expect css #scale transform "matrix(0.75, 0, 0, 0.75, 0, 0)"
+> expect css #scale opacity "0.5"
+> expect css #blur filter "blur(5px)"
+> expect css #blur opacity "0.5"
+> expect css #mix opacity "0"
+> expect css #def opacity "0.25"
+> expect css #css opacity "0.5"
+> advance 100
+> expect css #fade opacity "1"
+> expect css #fly transform "none"
+> expect css #slide height "20px"
+> expect css #slide overflow "visible"
+> expect css #blur filter "none"
+> expect css #mix opacity "0.5"
+> expect css #def opacity "0.5"
+> advance 200
+> expect css #mix opacity "1"
+> expect css #def opacity "1"
+> expect animating false
+> expect noattr #fade data-transition
+> expect law
+> click #toggle
+  click "" (1 ops)
+> advance 100
+> expect count #fade 1
+> expect css #fade opacity "0.5"
+> expect css #fly transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #slide height "10px"
+> expect css #scale transform "matrix(0.75, 0, 0, 0.75, 0, 0)"
+> expect css #blur filter "blur(5px)"
+> expect css #mix transform "matrix(1, 0, 0, 1, 20, 0)"
+> expect css #mix opacity "0.5"
+> expect css #def opacity "0.75"
+> expect css #css opacity "0.5"
+> advance 150
+> expect count #fade 1
+> expect css #fade opacity "0"
+> advance 150
+  outro ended (1 ops)
+> expect count #fade 0
+> expect count #box 0
+> expect animating false
+> expect law
+> exit: blocks 13, live Roc allocations after deinit 0

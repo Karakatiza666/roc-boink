@@ -4200,6 +4200,87 @@ alone: the mount frame also keeps a subscription mounted by a fire for the next 
   the frames); two windows that draw at different rates (each drawn frame counts; the fires
   are once per frame of any window).
 
+### E2: generic kinds (2026-11-26)
+
+Step E2 of `docs/ANIMATION_ENGINES.md`, the desktop half (the contract is 12.3; the web half
+is E1, c4792ca). Host only, with one Stylo patch: no engine, op, ABI or Blitz change. The old
+kinds (`fade` ... `custom`, `flip`) keep their code (E4 removes it).
+
+| Part | Where | What |
+|---|---|---|
+| Spec | `host/src/motion.rs` `Kind::Keyframes`, `Spec::parse` | `keyframes duration=D delay=D easing=E frames=F [always] [global]`, the grammar of `custom`; default easing `linear` |
+| Rules | `Spec::rules` | as `custom`: the decoded `F` is the intro rule `boink-kN-in`; the outro rule `boink-kN-out` has each `P%` at `(100 - P)%` |
+| Measured values | `Spec::measures`, `blitzview.rs` `phases`, `clear_motion` | the names PROP of each `var(--boink-m-PROP)` in `F` (once each), found at parse. `phases` stops the old motion, makes a style pass, reads `resolved_style_value(PROP)` and sets the inline `--boink-m-PROP` before the play; the motion's end or stop removes it. `slide` uses the same list with its 7 variables |
+| FLIP | `flip_play` | a moved element whose `data-boink-animate` spec is `keyframes`: `dx`, `dy` from the client rects (as `flip`), `sx = old width / new width`, `sy = old height / new height` (1 when the new size is 0; the record keeps the rect's size now). It plays when `dx` or `dy` is not 0 or the size changed. Inline `--boink-dx`, `--boink-dy` (`Npx`), `--boink-sx`, `--boink-sy`, then `animation: boink-kN-in <duration>ms <easing> <delay>ms 1 backwards` with `animation-composition: add`, one style pass. Any other kind plays as `flip` (a transition), as before |
+| Stop, end | `stop_flip`, `end_kflip`, `finished_leaves` | 8.6.6 rules: a new FLIP of the element (or its leave) removes the running one before the new rects are read; at its end on the host clock in ms the element loses the animation and the four variables. No cancel trick is needed: an animation stops when its name leaves the `animation` list |
+| Two animations | `write_anim` | the inline `animation` holds the built-in that plays and the `keyframes` FLIP as one list (`animation-composition: replace, add`). Stylo keeps an animation whose name stays in the list, so the outro, the intro and the FLIP of a revived item that moves (`builtin_gen_back`) play together |
+| Counter | `motion::specs_in`, `apply_run` FLIP | `data-boink-animate` values are scanned at TEMPLATE too; a `flip` spec is not a built-in and does not count. A spec from an attribute hole registers at the FLIP record, before the batch's rules go to the documents. `builtin_gen`: `expect keyframes 4` |
+
+Stylo patch 0010 (`../../platforms/desktop/patches/stylo/README.md`): Servo builds the
+keyframes of a running animation again when the element's `animation` list changes, and took
+the underlying value (for `add` and for the implicit 0% or 100% keyframe) from a style that
+had the running animations in it. The FLIP of `#gb` in `builtin_gen_back` then held 40 px (its
+own 20 px added to 20 px) when its intro started. Patch rule: a bug against the spec (Web
+Animations 1 5.4.4: the underlying value is the value without the effect). The underlying
+values now come from the style without the Animations level.
+
+Deviations from the web: none in the values of the six scripts. Composition: Stylo has
+`animation-composition` for Servo, so the delta is added to the element's own transform, as
+`composite: add` on the web (unit test). A `keyframes` FLIP is a CSS animation, so the
+CSS animation events of Q8 can fire at the element; the web's Web Animation fires none.
+
+| Revert check (`.tmp/e2/mutants.py`, in the work tree; each run: host build, the host's unit tests `motion::`, `flip`, `keyframes`, the six `builtin_gen*` scripts; time limit 900 s) | What fails |
+|---|---|
+| `keyframes` is not a kind (`Spec::parse` gives None) | `builtin_gen`, `builtin_gen_revive` ...: `#gfade` opacity 1, not 0; 0 specs registered, not 4; unit tests `keyframes_kind`, `keyframes_flip_adds_and_scales` |
+| `keyframes` without the rules of `custom` | `builtin_gen`: `#gfade` opacity 1, not 0.5; the two unit tests |
+| No measured names (`var(--boink-m-PROP)` not set) | `builtin_gen`, `builtin_gen_revive`: `#gslide` height 0px, not 10px; `keyframes_kind` |
+| `data-boink-animate` not scanned at TEMPLATE | `builtin_gen`: 3 specs, not 4; `specs_of_a_template`, `keyframes_flip_adds_and_scales` |
+| The FLIP delta reversed (`new - old`) | `builtin_gen_flip`, `builtin_gen_leave`: `#ga` 60, not -60; `flip_reads_places_after_the_batch_before`, `keyframes_flip_adds_and_scales` |
+| `keyframes` on `data-boink-animate` plays as `flip` (a transition) | `keyframes_flip_adds_and_scales` (no composition, no scale). The six scripts pass: their translate values are the same with a transition |
+| A size change alone does not play | `builtin_gen_flip`: `#ga` none, not -60 (the mutant also broke the move test); `keyframes_flip_adds_and_scales` |
+| `sx`, `sy` inverted (new / old) | `keyframes_flip_adds_and_scales` (the scripts do not change sizes) |
+| Reduced motion ignored for a `keyframes` FLIP | `builtin_gen_reduce`: `#ga` -60, not none; `animating` true |
+| A running `keyframes` FLIP is not stopped | `builtin_gen_flip`, `builtin_gen_leave`, `builtin_gen_back`: `#ga` -30, not 30, after the second reverse |
+| A `keyframes` FLIP never ends on the host clock | `builtin_gen_flip`, `builtin_gen_leave`, `builtin_gen_back`: `animating` true at the end |
+| No list: the FLIP replaces the built-in's `animation` | `builtin_gen_back`: `#gb` opacity 1, not 0.5 |
+| No `animation-composition: add` | `keyframes_flip_adds_and_scales` (`matrix(1, 0, 0, 1, 0, 20)`, not `5, 20`) |
+| Stylo patch 0010 reverted (underlying value from the style with animations) | `builtin_gen_back`: `#gb` 40, not 20 and 10 |
+
+14 revert checks, all killed; 3 only by a unit test (the scripts do not change sizes or have
+an own transform, and a transition gives the same translate values). The harness's 6-digit
+comparison (below) is held by unit test `six_significant_digits` (`uiscript.rs`).
+
+E3 on the desktop (`docs/ANIMATION_ENGINES.md` 13.8, 13.10): `tests/parity/engines/engines_desktop.roc`
+and the 13 `engines_*` scripts pass in `scripts/desktop.sh ui` with the web's values and
+no more host code (the built-ins of `html.Anim` are `keyframes` and `custom` on the wire; `flip`
+is a `keyframes` FLIP). Stylo resolves `calc(var(--boink-dy) * 0.52 * 0.5)` in a `transform`
+keyframe; no patch. Two findings:
+
+- f32 text. Between two sampled keyframes (offsets 48% and 52%, f32 in Stylo) the value is
+  `-14.999999` where the web writes `-15`. Browsers serialize a computed number to 6
+  significant digits; Stylo writes the shortest f32 form. `expect css` now also accepts the
+  value when each number matches at 6 significant digits (`uiscript.rs` `six_digits`). Not a
+  Stylo patch: the f32 storage is Stylo's own choice, and the value is right to 1e-6.
+- `engines_glide` leave step. The desktop records the old rects of every FLIP op from one
+  style pass before the batch's first op (8.6.6), so after `#drop` `#ud`, `#uc`, `#ua` start at
+  20, 20, 30 px (10, 15 at 100 ms). The web read `#ulist` after `#b2` went (10, 10, 20) until
+  3533d86, which records before the batch as the desktop does; the script now has 20, 20, 30
+  and passes here. `parity/flip/flip_batch` (that commit's script for this rule) also passes
+  with no host change.
+
+- Tests: `parity/builtin/builtin_gen`, `builtin_gen_revive`, `builtin_gen_reduce`,
+  `builtin_gen_flip`, `builtin_gen_leave`, `builtin_gen_back` (the web's scripts and values,
+  `tests/parity/builtin/builtin_desktop.roc`) in `scripts/desktop.sh ui`; unit tests
+  `keyframes_kind` (`motion.rs`) and `keyframes_flip_adds_and_scales` (`blitzview.rs`).
+- CI (one job at a time in the shared lock, in a clean work tree at 4d85b90 with this
+  change): desktop-test 853 s (`CI_TIMEOUT=1500`, before the 600 s rule: `ui` 109 of 109, the
+  host's unit tests 67 passed), desktop-window 64 s, `zig build boink-test` 97 PASS. Under the
+  600 s cap: parity-web 50 s (54 scripts, 13 `engines_*`), `scripts/desktop.sh ui` in three
+  parts (37, 37, 35 passed). At 3533d86: `engines_glide` (29 checks) and `flip_batch` (32
+  checks), each its own capped job: pass. All pass.
+- Not tested: a `keyframes` FLIP in a secondary window; a `delay` (the scripts use 0); a
+  frame of the FLIP rule other than 0% with the delta variables.
+
 ## 13. Risks
 
 | Risk | Mitigation |

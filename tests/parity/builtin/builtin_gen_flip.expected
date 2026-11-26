@@ -1,0 +1,32 @@
+> start
+> size 200 300
+> click #toggle4
+  click "" (12 ops)
+> advance 200
+> expect animating false
+> click #grev
+  click "" (4 ops)
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, -60)"
+> expect css #gb transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #gc transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #gd transform "matrix(1, 0, 0, 1, 0, 60)"
+> advance 100
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, -30)"
+> expect css #gb transform "matrix(1, 0, 0, 1, 0, -10)"
+> expect css #gd transform "matrix(1, 0, 0, 1, 0, 30)"
+> expect animating true
+> click #grev
+  click "" (4 ops)
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, 30)"
+> expect css #gb transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #gd transform "matrix(1, 0, 0, 1, 0, -30)"
+> advance 100
+> expect css #ga transform "matrix(1, 0, 0, 1, 0, 15)"
+> expect css #gd transform "matrix(1, 0, 0, 1, 0, -15)"
+> advance 100
+> expect css #ga transform "none"
+> expect css #gb transform "none"
+> expect css #gd transform "none"
+> expect animating false
+> expect law
+> exit: blocks 6, live Roc allocations after deinit 0

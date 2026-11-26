@@ -7,3 +7,4 @@
 0007-Give-Servo-s-pseudo-elements-the-CSS-Animations-rule.patch
 0008-Keep-Servo-s-finished-CSS-animations-that-fill-forwa.patch
 0009-Read-Servo-s-animation-and-transition-times-at-the-t.patch
+0010-Composite-Servo-s-CSS-animations-with-the-value-with.patch

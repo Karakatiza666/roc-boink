@@ -8,6 +8,12 @@
 //! number gets Svelte's default, so a bad spec never makes bad CSS. Every value is
 //! percent-encoded (D4b, 8.5.7: `%XX`, either case, is the byte XX); `value` decodes it.
 //! `custom` (`Anim.custom`) carries its intro's `@keyframes` body in `frames=`.
+//!
+//! Step E2 (docs/ANIMATION_ENGINES.md 3.1, 12.3): the generic kind `keyframes` has the grammar
+//! and the rules of `custom`. A frame value `var(--boink-m-PROP)` is the element's computed PROP
+//! before the play (`Spec::measures`; the host sets the custom property). On
+//! `data-boink-animate` its intro rule is a FLIP play with `--boink-dx`, `--boink-dy`,
+//! `--boink-sx` and `--boink-sy` set by the host (`Spec::flip_animation`).
 
 /// A built-in kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +25,9 @@ pub enum Kind {
     Blur,
     /// `Anim.custom`: the keyframes come with the spec (`frames=`).
     Custom,
+    /// The generic kind (docs/ANIMATION_ENGINES.md 3.1): as `Custom`; also a FLIP on
+    /// `data-boink-animate`.
+    Keyframes,
 }
 
 /// The side of a play: the intro (from the closed state) or the outro (to it).
@@ -42,6 +51,9 @@ pub struct Spec {
     pub always: bool,
     /// The kind's own fields (name, value), in spec order.
     fields: Vec<(String, String)>,
+    /// The properties measured before a play: (longhand, the custom property that holds its
+    /// computed value). `slide`: its 7 longhands; frames: each `var(--boink-m-PROP)`.
+    measures: Vec<(String, String)>,
 }
 
 /// The longhands that `slide` animates on its axis, and the custom property that holds
@@ -92,6 +104,20 @@ fn frames(body: &str) -> Vec<(f64, String)> {
     out
 }
 
+/// The names PROP of each `var(--boink-m-PROP)` in `text`, once each, in text order.
+fn measured(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices("var(--boink-m-") {
+        let rest = &text[at + "var(--boink-m-".len()..];
+        let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).unwrap_or(rest.len());
+        let name = &rest[..end];
+        if !name.is_empty() && rest[end..].starts_with(')') && !out.iter().any(|n| n == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
 /// A number written as CSS writes it (`20`, `0.5`, `-12.5`).
 fn num_css(x: f64) -> String {
     format!("{x}")
@@ -108,9 +134,10 @@ impl Spec {
             "scale" => Kind::Scale,
             "blur" => Kind::Blur,
             "custom" => Kind::Custom,
+            "keyframes" => Kind::Keyframes,
             _ => return None,
         };
-        let mut s = Spec { kind, duration: 400.0, delay: 0.0, easing: String::new(), always: false, fields: Vec::new() };
+        let mut s = Spec { kind, duration: 400.0, delay: 0.0, easing: String::new(), always: false, fields: Vec::new(), measures: Vec::new() };
         for t in toks {
             match t.split_once('=') {
                 Some(("duration", v)) => s.duration = v.parse::<f64>().ok().filter(|d| d.is_finite() && *d >= 0.0).unwrap_or(400.0),
@@ -123,13 +150,29 @@ impl Spec {
         }
         if s.easing.is_empty() {
             s.easing = match kind {
-                Kind::Fade | Kind::Custom => "linear",
+                Kind::Fade | Kind::Custom | Kind::Keyframes => "linear",
                 Kind::Blur => "cubic-bezier(0.65,0,0.35,1)",
                 _ => "cubic-bezier(0.33,1,0.68,1)",
             }
             .to_string();
         }
+        s.measures = match s.slide_props() {
+            Some(ps) => ps.iter().zip(SLIDE_VARS).map(|(p, v)| (p.to_string(), v.to_string())).collect(),
+            None => measured(s.frames_text()).into_iter().map(|p| (p.clone(), format!("--boink-m-{p}"))).collect(),
+        };
         Some(s)
+    }
+
+    /// The decoded `frames=` value (empty when there is none).
+    fn frames_text(&self) -> &str {
+        self.fields.iter().find(|(k, _)| k == "frames").map_or("", |(_, v)| v.as_str())
+    }
+
+    /// The properties to measure before a play: (longhand, custom property). The host sets
+    /// each custom property inline to the computed longhand, after the element's old motion
+    /// stopped and a style pass.
+    pub fn measures(&self) -> &[(String, String)] {
+        &self.measures
     }
 
     /// Field `name` as a number (`default` when it is missing or not a finite number).
@@ -160,7 +203,7 @@ impl Spec {
                 d.push("overflow: hidden".into());
                 d.join("; ")
             }
-            Kind::Custom => String::new(),
+            Kind::Custom | Kind::Keyframes => String::new(),
         }
     }
 
@@ -182,10 +225,10 @@ impl Spec {
     /// The two `@keyframes` rules of this spec, registered as number `n`: the intro from
     /// the closed state, the outro to it. The other end is the open state.
     pub fn rules(&self, n: usize) -> String {
-        if self.kind == Kind::Custom {
+        if matches!(self.kind, Kind::Custom | Kind::Keyframes) {
             // The intro plays the frames as they are; the outro has each P% at (100 - P)%, so
             // its easing still runs forward in time (not `animation-direction: reverse`).
-            let fs = frames(self.fields.iter().find(|(k, _)| k == "frames").map_or("", |(_, v)| v.as_str()));
+            let fs = frames(self.frames_text());
             let body = |out: bool| fs.iter().map(|(p, st)| format!(" {}% {{ {st} }}", num_css(if out { 100.0 - p } else { *p }))).collect::<String>();
             return format!("@keyframes {} {{{} }}\n@keyframes {} {{{} }}\n", Spec::rule_name(n, Side::In), body(false), Spec::rule_name(n, Side::Out), body(true));
         }
@@ -204,6 +247,13 @@ impl Spec {
     /// The inline `animation` of a play of rule `name` with `delay` ms.
     pub fn animation(&self, name: &str, delay: f64) -> String {
         format!("{name} {}ms {} {}ms 1 both", num_css(self.duration), self.easing, num_css(delay))
+    }
+
+    /// The inline `animation` of a `keyframes` FLIP of rule `name` (docs/ANIMATION_ENGINES.md
+    /// 12.3): one play with the spec's delay, `backwards` (the first frame holds during the
+    /// delay; no fill after the end).
+    pub fn flip_animation(&self, name: &str) -> String {
+        format!("{name} {}ms {} {}ms 1 backwards", num_css(self.duration), self.easing, num_css(self.delay))
     }
 }
 
@@ -242,15 +292,16 @@ impl FlipSpec {
     }
 }
 
-/// The specs in a template's HTML: the values of its ` data-boink-t|in|out="..."`
+/// The specs in a template's HTML: the values of its ` data-boink-t|in|out|animate="..."`
 /// attributes (`runtime.js` does the same scan at TEMPLATE), with the entities the
-/// engine writes in attribute values decoded.
+/// engine writes in attribute values decoded. A `flip` spec on `data-boink-animate` is not
+/// a built-in kind, so it is not registered; a `keyframes` spec there is (E2).
 pub fn specs_in(html: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = html;
     while let Some(at) = rest.find(" data-boink-") {
         rest = &rest[at + " data-boink-".len()..];
-        let Some(after) = ["t=\"", "in=\"", "out=\""].iter().find_map(|p| rest.strip_prefix(p)) else { continue };
+        let Some(after) = ["t=\"", "in=\"", "out=\"", "animate=\""].iter().find_map(|p| rest.strip_prefix(p)) else { continue };
         let Some(end) = after.find('"') else { break };
         out.push(unescape(&after[..end]));
         rest = &after[end..];
@@ -334,7 +385,28 @@ mod tests {
 
     #[test]
     fn specs_of_a_template() {
-        let html = "<div data-boink-t=\"fade duration=200\"></div><p data-boink-in=\"css\" data-boink-out=\"fly x=&quot;1\"></p><i data-boink-tx=\"no\"></i>";
-        assert_eq!(specs_in(html), vec!["fade duration=200", "css", "fly x=\"1"]);
+        let html = "<div data-boink-t=\"fade duration=200\"></div><p data-boink-in=\"css\" data-boink-out=\"fly x=&quot;1\"></p><i data-boink-tx=\"no\"></i><b data-boink-animate=\"keyframes duration=9\"></b>";
+        assert_eq!(specs_in(html), vec!["fade duration=200", "css", "fly x=\"1", "keyframes duration=9"]);
+    }
+
+    /// E2 (docs/ANIMATION_ENGINES.md 12.3): `keyframes` has the rules of `custom`; the names of
+    /// its `var(--boink-m-PROP)` values are measured; its FLIP play has no fill after the end.
+    #[test]
+    fn keyframes_kind() {
+        let s = Spec::parse("keyframes duration=200 delay=0 easing=linear frames=0%25{height:0px;overflow:hidden}100%25{height:var(--boink-m-height);margin-top:var(--boink-m-margin-top);padding:var(--boink-m-height)} always global").unwrap();
+        assert_eq!((s.kind, s.always), (Kind::Keyframes, true));
+        let m: Vec<(&str, &str)> = s.measures().iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(m, vec![("height", "--boink-m-height"), ("margin-top", "--boink-m-margin-top")]);
+        assert_eq!(
+            s.rules(1),
+            "@keyframes boink-k1-in { 0% { height:0px;overflow:hidden } 100% { height:var(--boink-m-height);margin-top:var(--boink-m-margin-top);padding:var(--boink-m-height) } }\n@keyframes boink-k1-out { 100% { height:0px;overflow:hidden } 0% { height:var(--boink-m-height);margin-top:var(--boink-m-margin-top);padding:var(--boink-m-height) } }\n"
+        );
+        let f = Spec::parse("keyframes duration=200 delay=5 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}").unwrap();
+        assert!(f.measures().is_empty(), "the FLIP variables are not measured");
+        assert_eq!(f.flip_animation("boink-k2-in"), "boink-k2-in 200ms linear 5ms 1 backwards");
+        assert_eq!(Spec::parse("keyframes").unwrap().easing, "linear");
+        let sl = Spec::parse("slide duration=400 delay=0 easing=linear").unwrap();
+        assert_eq!(sl.measures()[0], ("height".to_string(), "--boink-size".to_string()));
+        assert!(Spec::parse("fade").unwrap().measures().is_empty());
     }
 }

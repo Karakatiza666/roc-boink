@@ -1,0 +1,49 @@
+> start
+> size 200 300
+> expect keyframes 0
+> click #toggle4
+  click "" (12 ops)
+> expect count #gfade 1
+> expect css #gfade opacity "0"
+> expect noattr #gfade data-closed
+> expect noattr #gfade data-enter
+> expect css #ga opacity "0"
+> advance 100
+> expect css #gfade opacity "0.5"
+> expect css #gslide height "10px"
+> expect css #gslide overflow "hidden"
+> expect css #ga opacity "0.5"
+> advance 100
+> expect css #gfade opacity "1"
+> expect css #gslide height "20px"
+> expect css #gslide overflow "visible"
+> expect css #ga opacity "1"
+> expect animating false
+> expect keyframes 4
+> expect law
+> click #toggle4
+  click "" (1 ops)
+> advance 100
+> expect count #gfade 1
+> expect css #gfade opacity "0.5"
+> expect css #gslide height "10px"
+> expect css #gslide overflow "hidden"
+> expect css #ga opacity "1"
+> advance 50
+> expect css #gfade opacity "0.25"
+> expect css #gslide height "5px"
+> advance 50
+  outro ended (1 ops)
+> expect count #gen 0
+> expect animating false
+> click #toggle4
+  click "" (10 ops)
+> advance 200
+> click #toggle4
+  click "" (1 ops)
+> advance 200
+  outro ended (1 ops)
+> expect count #gen 0
+> expect keyframes 4
+> expect law
+> exit: blocks 1, live Roc allocations after deinit 0

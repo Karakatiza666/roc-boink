@@ -1,0 +1,48 @@
+> start
+> size 200 300
+> click #toggle
+  click "" (3 ops)
+> advance 400
+> expect animating false
+> click #toggle
+  click "" (1 ops)
+> advance 100
+> expect css #fade opacity "0.5"
+> click #toggle
+  click "" (1 ops)
+> expect count #fade 1
+> expect count #box 1
+> expect css #fade opacity "0.5"
+> expect css #fly transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #slide height "10px"
+> expect css #scale transform "matrix(0.75, 0, 0, 0.75, 0, 0)"
+> expect css #blur filter "blur(5px)"
+> expect css #def opacity "0.75"
+> expect css #css opacity "0.5"
+> expect css #mix opacity "0.5"
+> expect css #mix transform "none"
+> advance 50
+> expect css #fade opacity "0.75"
+> expect css #fly transform "matrix(1, 0, 0, 1, 0, 5)"
+> expect css #slide height "15px"
+> expect css #scale transform "matrix(0.875, 0, 0, 0.875, 0, 0)"
+> expect css #blur filter "blur(2.5px)"
+> expect css #def opacity "0.875"
+> expect css #mix opacity "0.75"
+> advance 100
+> expect css #fade opacity "1"
+> expect css #fly transform "none"
+> expect css #slide height "20px"
+> expect css #def opacity "1"
+> expect css #mix opacity "1"
+> expect count #fade 1
+> expect animating false
+> expect law
+> click #toggle
+  click "" (1 ops)
+> advance 400
+  outro ended (1 ops)
+> expect count #box 0
+> expect animating false
+> expect law
+> exit: blocks 13, live Roc allocations after deinit 0

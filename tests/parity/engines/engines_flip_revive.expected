@@ -1,0 +1,39 @@
+> start
+> size 200 300
+> click #drop
+  click "" (6 ops)
+> advance 100
+> expect css #b opacity "0.5"
+> expect css #b position "absolute"
+> click #back
+  click "" (9 ops)
+> expect count #b 1
+> expect css #b position "static"
+> expect noattr #b style
+> expect css #b opacity "0.5"
+> expect css #b transform "matrix(1, 0, 0, 1, 0, 20)"
+> expect css #a transform "matrix(1, 0, 0, 1, 0, -20)"
+> expect css #c transform "matrix(1, 0, 0, 1, 0, -10)"
+> expect css #d transform "matrix(1, 0, 0, 1, 0, -10)"
+> advance 100
+> expect css #b transform "matrix(1, 0, 0, 1, 0, 10)"
+> expect css #b opacity "1"
+> expect css #a transform "matrix(1, 0, 0, 1, 0, -10)"
+> advance 100
+> expect css #b transform "none"
+> expect rect #b 0 80 100 20
+> expect rect #a 0 100 100 20
+> expect rect #c 0 120 100 20
+> expect rect #d 0 140 100 20
+> expect rect #b2 0 160 100 20
+> expect animating false
+> expect law
+> click #drop
+  click "" (6 ops)
+> advance 200
+  outro ended (1 ops)
+> expect count #b 0
+> expect rect #a 0 80 100 20
+> expect animating false
+> expect law
+> exit: blocks 10, live Roc allocations after deinit 0

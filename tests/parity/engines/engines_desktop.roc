@@ -13,8 +13,8 @@ import core.Lens
 
 # Step E3 (docs/ANIMATION_ENGINES.md 9, 13): the CSS engine `html.Anim`, whose built-ins are Roc on
 # the generic `keyframes` kind, held to the values of the old kinds of `core.Anim`. One app on two
-# hosts. This is the desktop copy, a draft for step E2/E3 on the desktop (scripts/desktop.sh ui does
-# not run it yet); engines_web.roc is the same app on the web (only the platform line differs).
+# hosts. This is the desktop copy (scripts/desktop.sh ui, step E2); engines_web.roc is the same
+# app on the web (only the platform line differs).
 # tests/e2e/parity.mjs runs the engines_*.txt scripts here (scripts/parity-web.sh).
 #
 # The app is the builtin app (tests/parity/builtin/builtin_web.roc, without its `#gen` part) and the
