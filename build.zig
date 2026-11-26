@@ -17,9 +17,12 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
+//!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
+//!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
-//! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release).
+//! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
+//! -Dtarget=<triple> and -Dmacos-optimize=<mode> (zig build macos-engine; default aarch64-macos.11.0, safe).
 
 const std = @import("std");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
@@ -378,6 +381,64 @@ pub fn build(b: *std.Build) void {
 
     addDvui(b, roc);
     addTailwind(b);
+    addMacosEngine(b);
+}
+
+// ==================================================================== macOS engine adapter (T13)
+// docs/TEMPLATE_TARGETS.md 3.5 and T13: platforms/macos/engine/, the shared engine
+// (hostlib/engine) with `.tree` output and the C ABI `boink_engine_*` (boink_engine.h) for
+// the Swift backend.
+//   zig build macos-engine [-Dtarget=aarch64-macos.11.0]
+//                           libboink_engine.a into zig-out/lib/, boink_engine.h into
+//                           zig-out/include/ (default target aarch64-macos.11.0; on the Mac,
+//                           `scripts/macos.sh host` links it, T14)
+//   zig build macos-engine-test
+//                           on the build machine: the op buffer test, the T4 replay on the
+//                           adapter (counter, todos, C2, C5, timers; a fake Roc), the
+//                           adapter over the real glue built for this machine, then the
+//                           aarch64-macos library and its symbol check (nm_check.zig)
+fn addMacosEngine(b: *std.Build) void {
+    const mac = std.Target.Query{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 11, .minor = 0, .patch = 0 } } };
+    const target = b.standardTargetOptions(.{ .default_target = mac });
+    const optimize = b.option(std.builtin.OptimizeMode, "macos-optimize", "Optimize mode of libboink_engine.a (default safe: a panic goes to boink_host_fatal)") orelse .safe;
+    const lib = macosEngineLib(b, target, optimize);
+    const step = b.step("macos-engine", "Build platforms/macos/engine into zig-out/lib/libboink_engine.a and boink_engine.h into zig-out/include/ (-Dtarget, default aarch64-macos.11.0)");
+    step.dependOn(&b.addInstallArtifact(lib, .{}).step);
+    step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "include/boink_engine.h").step);
+
+    const test_step = b.step("macos-engine-test", "The macOS engine adapter: unit tests, the T4 replay on the adapter (C2, C5), the native library build, the aarch64-macos library's symbol check");
+    var last: ?*std.Build.Step = null;
+    for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/adapter_test.zig" }) |f| {
+        const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
+            .root_source_file = b.path(f),
+            .target = b.graph.host,
+            .optimize = .debug,
+            .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
+        }) }));
+        t.has_side_effects = true;
+        if (last) |l| t.step.dependOn(l);
+        last = &t.step;
+    }
+    // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
+    const native = macosEngineLib(b, b.graph.host, .safe);
+    native.step.dependOn(last.?);
+    const mac_lib = macosEngineLib(b, b.resolveTargetQuery(mac), .safe);
+    mac_lib.step.dependOn(&native.step);
+    const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
+    nm_mod.addAnonymousImport("lib", .{ .root_source_file = mac_lib.getEmittedBin() });
+    const nm = b.addRunArtifact(b.addTest(.{ .name = "macos-engine-nm", .root_module = nm_mod }));
+    nm.has_side_effects = true;
+    test_step.dependOn(&nm.step);
+}
+
+fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_engine", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/macos/engine/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) }},
+    }) });
+    return lib;
 }
 
 // ==================================================================== Tailwind (CSS M2)

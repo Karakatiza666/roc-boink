@@ -124,6 +124,39 @@ Line counts of the upstream host files [measured, `wc -l`]:
 
 A reply is a boxed function, as on the web platform: the host calls it with `{ model, env, status, headers, body, time, value }` and keeps the model it gives. There are no fibers in stage 1: `Task` (`ctx.spawn!`, task nodes) and `Ctx.access!` crash with a message. Effects stage 2 (T17) adds hosted functions here.
 
+### 1.7 The engine adapter (T13)
+
+`platforms/macos/engine/` is the Zig engine adapter: the shared engine (`hostlib/engine`, not changed) with `.tree` output, built as `libboink_engine.a`. `boink_engine.h` is the C ABI; the Swift backend (T14) imports it. `ops.zig` and `root.zig` are the source of the header.
+
+| Part | File | Content |
+|---|---|---|
+| Adapter | `adapter.zig` | `Adapter(R)`, generic over the Roc ABI: the engine options, the op buffer writes, C5, the replies of stage 1 |
+| Library | `root.zig` | `Adapter` over the glue; the Roc runtime symbols (`roc_alloc` and the others, over libSystem `malloc`); the hosted functions of `Host.roc`; the C entries |
+| Records | `ops.zig`, `boink_engine.h` | the 36-byte `boink_op` and its codes |
+| Glue | `roc_platform_abi.zig` | `roc glue platforms/desktop/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
+| Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
+
+Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18), and a mount does not write a false boolean.
+
+| Entry | Use |
+|---|---|
+| `boink_engine_start(flags, len, start_flags)` | once: `roc_init`, `roc_view`, compile, mount the root |
+| `boink_engine_dispatch(block, handler, data, len)` | an event: the block handle of the node's CLONE, the index of its HANDLER record |
+| `boink_engine_fire(block, sub, data, len)` | a subscription (a SUB record) |
+| `boink_engine_timer(id, now_ms)` | a TIMER record is due |
+| `boink_engine_ops`, `boink_engine_arena`, `boink_engine_ops_clear` | the batch of the last entry |
+| `boink_engine_render` | `View.render` of the model (scripted runs, the replay law) |
+| `boink_engine_check_report`, `boink_engine_live`, `boink_engine_live_blocks`, `boink_engine_deinit` | the check, liveness, the end |
+| `boink_host_fatal`, `boink_host_log` | the two host callbacks Swift defines |
+
+| Condition | What the records give |
+|---|---|
+| C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (T14) |
+| C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
+| C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
+
+Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine). Not in T13: the windowed form of C3 (T13b).
+
 ## 2. Your role and working method
 
 The repository owner asks for this method. Follow it.

@@ -1,0 +1,119 @@
+//! The symbol check of `libboink_engine.a` for aarch64-macos (docs/TEMPLATE_TARGETS.md
+//! T13): an `nm -u` of the archive's Mach-O objects, in Zig, because the GNU nm of a
+//! Linux machine reads no Mach-O. `zig build macos-engine-test` embeds the library that
+//! `zig build macos-engine` makes (module `lib`).
+//!
+//! Undefined external symbols (not defined by another member) must be in one of three
+//! groups: the Roc entry points of the app (platforms/macos/main.roc `provides`), the
+//! host callbacks (`boink_host_*`, boink_engine.h), and libSystem names. Each C entry of
+//! boink_engine.h, each Roc runtime symbol and each hosted function of
+//! platforms/macos/Host.roc must be defined.
+const std = @import("std");
+const tt = std.testing;
+
+const LIB = @embedFile("lib");
+
+/// The entry points of the Roc app the library calls.
+const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
+/// The host callbacks (Swift, T14).
+const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log" };
+/// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
+/// functions Zig emits (libsystem_platform), the stack protector (libsystem_c).
+const LIBSYSTEM = [_][]const u8{ "malloc", "free", "realloc", "memcpy", "memmove", "memset", "bzero", "__stack_chk_fail", "__stack_chk_guard" };
+/// Defined by the library.
+const DEFINED = [_][]const u8{
+    "boink_engine_start",     "boink_engine_dispatch",   "boink_engine_fire",         "boink_engine_timer",
+    "boink_engine_live",      "boink_engine_live_blocks", "boink_engine_ops",          "boink_engine_arena",
+    "boink_engine_ops_clear", "boink_engine_render",     "boink_engine_check_report", "boink_engine_deinit",
+    "roc_alloc",              "roc_dealloc",             "roc_realloc",               "roc_dbg",
+    "roc_expect_failed",      "roc_crashed",             "roc_timer",                 "roc_cancel",
+    "roc_fail",               "roc_log",                 "roc_edit",
+};
+
+const Syms = struct {
+    undef: std.StringArrayHashMapUnmanaged(void) = .empty,
+    def: std.StringArrayHashMapUnmanaged(void) = .empty,
+    objects: usize = 0,
+};
+
+fn rd(comptime T: type, b: []const u8, off: usize) T {
+    return std.mem.readInt(T, b[off..][0..@sizeOf(T)], .little);
+}
+
+/// The external symbols of one Mach-O 64 object (`nm -g` view).
+fn machO(gpa: std.mem.Allocator, obj: []const u8, out: *Syms) !void {
+    if (obj.len < 32 or rd(u32, obj, 0) != 0xfeedfacf) return;
+    out.objects += 1;
+    const ncmds = rd(u32, obj, 16);
+    var off: usize = 32;
+    for (0..ncmds) |_| {
+        const cmd = rd(u32, obj, off);
+        const size = rd(u32, obj, off + 4);
+        if (cmd == 0x2) { // LC_SYMTAB
+            const symoff = rd(u32, obj, off + 8);
+            const nsyms = rd(u32, obj, off + 12);
+            const stroff = rd(u32, obj, off + 16);
+            for (0..nsyms) |k| {
+                const e = symoff + k * 16;
+                const strx = rd(u32, obj, e);
+                const ty = obj[e + 4];
+                const value = rd(u64, obj, e + 8);
+                if (ty & 0xe0 != 0 or ty & 0x01 == 0) continue; // a debug entry, or not external
+                const name0 = std.mem.sliceTo(obj[stroff + strx ..], 0);
+                const name = if (name0.len > 0 and name0[0] == '_') name0[1..] else name0;
+                const undef = ty & 0x0e == 0 and value == 0;
+                try (if (undef) &out.undef else &out.def).put(gpa, name, {});
+            }
+        }
+        off += size;
+    }
+}
+
+/// Every member of an ar archive (BSD `#1/len` names and GNU names).
+fn archive(gpa: std.mem.Allocator, lib: []const u8, out: *Syms) !void {
+    if (!std.mem.startsWith(u8, lib, "!<arch>\n")) return error.NotAnArchive;
+    var off: usize = 8;
+    while (off + 60 <= lib.len) {
+        const hdr = lib[off..][0..60];
+        const size = try std.fmt.parseInt(usize, std.mem.trim(u8, hdr[48..58], " "), 10);
+        var data = lib[off + 60 ..][0..size];
+        const name = std.mem.trim(u8, hdr[0..16], " ");
+        if (std.mem.startsWith(u8, name, "#1/")) {
+            const n = try std.fmt.parseInt(usize, name[3..], 10);
+            data = data[n..];
+        }
+        try machO(gpa, data, out);
+        off += 60 + size + (size & 1);
+    }
+}
+
+fn inList(name: []const u8, list: []const []const u8) bool {
+    for (list) |x| if (std.mem.eql(u8, x, name)) return true;
+    return false;
+}
+
+test "libboink_engine.a (aarch64-macos): undefined symbols are Roc entry points, host callbacks and libSystem names" {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var syms: Syms = .{};
+    try archive(gpa, LIB, &syms);
+    try tt.expect(syms.objects > 0);
+    var bad: usize = 0;
+    std.debug.print("\nlibboink_engine.a: {d} Mach-O objects, {d} defined, undefined:\n", .{ syms.objects, syms.def.count() });
+    for (syms.undef.keys()) |name| {
+        if (syms.def.contains(name)) continue;
+        const group = if (inList(name, &ROC_ENTRIES)) "roc entry" else if (inList(name, &HOST_CALLBACKS)) "host callback" else if (inList(name, &LIBSYSTEM)) "libSystem" else blk: {
+            bad += 1;
+            break :blk "NOT ALLOWED";
+        };
+        std.debug.print("  {s} ({s})\n", .{ name, group });
+    }
+    for (DEFINED) |name| {
+        if (!syms.def.contains(name)) {
+            std.debug.print("  missing definition: {s}\n", .{name});
+            bad += 1;
+        }
+    }
+    try tt.expectEqual(@as(usize, 0), bad);
+}

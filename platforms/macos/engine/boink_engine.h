@@ -1,0 +1,197 @@
+/*
+ * boink_engine.h: the C ABI of libboink_engine.a, the Zig engine adapter of the macOS
+ * platform (docs/TEMPLATE_TARGETS.md 3.5, T13; platforms/macos/engine/). The Swift
+ * backend (T14, platforms/macos/host/Applier.swift) imports it through a bridging
+ * header or module map. platforms/macos/engine/ops.zig and root.zig are the source;
+ * this header has the same layout and codes.
+ *
+ * Threads: every entry is for the main thread. A mutating entry (start, dispatch,
+ * fire, timer, render, deinit) called while the engine runs (from a host callback)
+ * is fatal.
+ *
+ * Turn: call one mutating entry, then read the op buffer (boink_engine_ops,
+ * boink_engine_arena), apply every record in order, then boink_engine_ops_clear.
+ */
+#ifndef BOINK_ENGINE_H
+#define BOINK_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* No handle, no index. */
+#define BOINK_NONE 0xFFFFFFFFu
+
+/*
+ * One record. 36 bytes, align 4. s1 and s2 are byte ranges (offset, length) in the
+ * arena of the same batch (boink_engine_arena); UTF-8, not NUL-terminated.
+ *
+ * Node handles: 0 is the root container (the window's content). A block is one
+ * mounted template; its nodes are base + proto index, so a CLONE of a template with
+ * n protos makes the handles base .. base + n - 1.
+ *
+ * TEMPLATE a=template, b=n protos, c=n handlers, d=n slots. Then, in this order:
+ *          b PROTO records (each followed by its c ATTRDEF records), c HANDLER
+ *          records, d SLOT records. Sent once, before the first CLONE of the template.
+ * PROTO    a=kind (BOINK_PROTO_*), b=parent proto (BOINK_NONE: top level), c=n attributes,
+ *          s1=tag (element), text (static text) or kind (subscription), s2=subscription argument
+ * ATTRDEF  a=code (BOINK_ATTR_*), b=attribute index in the proto, s1=name, s2=static value
+ * HANDLER  a=proto of the node, b=handler index, c=mode bits, s1=event name
+ * SLOT     a=anchor proto, b=slot kind (BOINK_SLOT_*), c=child template (an item or a
+ *          part; each branch of a switch is a template of its own), d=1 for a list
+ * CLONE    a=template, b=base handle, c=before handle (BOINK_NONE: at the end of the
+ *          root; else the new top-level nodes go before that node, in its parent),
+ *          d=block handle
+ * TEXT     a=node, s2=value
+ * ATTR     a=node, b=attribute index, s1=name, s2=value. PROP and STYLE the same
+ * BOOL     a=node, b=attribute index, c=0 or 1, s1=name
+ * SUB      a=node (zero size), b=block handle, c=subscription index, s1=kind, s2=argument
+ * UNSUB    b=block handle, c=subscription index
+ * MOVE     a=first, b=last, c=before: the top-level node range a..b (siblings) goes
+ *          before node c
+ * REMOVE   a=first, b=last: the sibling range a..b and every node under it go
+ * TIMER    a=timer id, b=ms (low 32 bits), c=ms (high 32 bits): call
+ *          boink_engine_timer(id, now) after that delay
+ * TIMER_CANCEL a=timer id: the timer is canceled (or replaced by a new one with its key)
+ *
+ * A new node starts with its static attributes set, every hole attribute unset, and
+ * every boolean false: the mount writes only the hole values that are not "" or false.
+ * Before a node's first write, and between the CLONE and the end of the batch, the
+ * applier makes no view (C1).
+ *
+ * Events (C5): there is no ON record. The handlers of a block are the HANDLER records
+ * of its template, on the nodes base + proto. An event on node h of the block of a
+ * CLONE (base, block handle d) with event name e goes to
+ * boink_engine_dispatch(d, k, data, len), where k is the index of the HANDLER record
+ * with proto h - base and event e. A subscription goes to boink_engine_fire with the
+ * block and index of its SUB record.
+ *
+ * Lists (C2): a list row is a CLONE of the child template of a SLOT with d=1. The row
+ * is the handle range base .. base + n protos - 1 of that template. In a table list
+ * (packages/macos `list` with TABLE ROW) the row has one top-level element, the node
+ * base + 0. A part inside a row (show, switch) is a CLONE of its own, before an anchor
+ * inside the row's range. A MOVE or REMOVE of a row gives its first and last top-level
+ * nodes, both in its range. A write to a node of a row that is not in sight goes to
+ * the applier's value array for that handle, not to a view (C2, T14).
+ */
+typedef struct boink_op {
+    uint32_t code;
+    uint32_t a, b, c, d;
+    uint32_t s1_off, s1_len;
+    uint32_t s2_off, s2_len;
+} boink_op;
+
+enum {
+    BOINK_OP_TEMPLATE = 1,
+    BOINK_OP_PROTO = 2,
+    BOINK_OP_ATTRDEF = 3,
+    BOINK_OP_HANDLER = 4,
+    BOINK_OP_SLOT = 5,
+    BOINK_OP_CLONE = 6,
+    BOINK_OP_TEXT = 7,
+    BOINK_OP_ATTR = 8,
+    BOINK_OP_PROP = 9,
+    BOINK_OP_BOOL = 10,
+    BOINK_OP_STYLE = 11,
+    BOINK_OP_SUB = 12,
+    BOINK_OP_UNSUB = 13,
+    BOINK_OP_MOVE = 14,
+    BOINK_OP_REMOVE = 15,
+    BOINK_OP_TIMER = 32,
+    BOINK_OP_TIMER_CANCEL = 33
+};
+
+/* PROTO kinds. */
+enum {
+    BOINK_PROTO_ELEMENT = 0,
+    BOINK_PROTO_TEXT = 1,
+    BOINK_PROTO_HOLE_TEXT = 2, /* a text node whose text is a hole (TEXT records) */
+    BOINK_PROTO_ANCHOR = 3,    /* a slot: its children go before it; no view */
+    BOINK_PROTO_SUB = 4        /* a subscription: zero size, no view */
+};
+
+/* ATTRDEF codes. */
+enum {
+    BOINK_ATTR_STATIC = 10,
+    BOINK_ATTR_ATTR = 11,
+    BOINK_ATTR_PROP = 12,
+    BOINK_ATTR_BOOL = 13,
+    BOINK_ATTR_STYLE = 14
+};
+
+/* SLOT kinds. */
+enum {
+    BOINK_SLOT_EACH = 0,
+    BOINK_SLOT_SHOW = 1,
+    BOINK_SLOT_SWITCH = 2,
+    BOINK_SLOT_EACH_SEL = 4,
+    BOINK_SLOT_EACH_DEPS = 5,
+    BOINK_SLOT_GATE = 6
+};
+
+/* HANDLER mode bits. */
+enum {
+    BOINK_MODE_UP = 1,
+    BOINK_MODE_QUIET = 2,
+    BOINK_MODE_SHAPE = 4
+};
+
+/* Flag bits of boink_engine_start. */
+enum { BOINK_START_CHECK = 1 }; /* the convention check (boink_engine_check_report) */
+
+/* --- Entries the host calls ------------------------------------------------ */
+
+/* roc_init with the flags string, roc_view, compile, mount the root. Once. */
+void boink_engine_start(const uint8_t *flags, size_t flags_len, uint32_t start_flags);
+
+/* Run handler `handler` of block `block` with the event data (UTF-8; for a text field
+ * its value). 1: it ran (records in the buffer); 0: the block is gone (dropped). */
+uint32_t boink_engine_dispatch(uint32_t block, uint32_t handler, const uint8_t *data, size_t len);
+
+/* Run subscription `sub` of block `block` (a SUB record). 1 or 0 as dispatch. */
+uint32_t boink_engine_fire(uint32_t block, uint32_t sub, const uint8_t *data, size_t len);
+
+/* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply
+ * ran; 0: canceled, already run, or its block is gone. */
+uint32_t boink_engine_timer(uint32_t id, int64_t now_ms);
+
+/* 1 when block handle `block` is mounted. */
+uint32_t boink_engine_live(uint32_t block);
+/* Mounted blocks. */
+uint32_t boink_engine_live_blocks(void);
+
+/* The op buffer: `*len` records, valid until boink_engine_ops_clear or the next
+ * mutating entry. */
+const boink_op *boink_engine_ops(size_t *len);
+/* The arena of the records' strings. */
+const uint8_t *boink_engine_arena(size_t *len);
+void boink_engine_ops_clear(void);
+
+/* The static render of the model (View.render), for scripted runs and the replay
+ * law; valid until the next call. */
+const uint8_t *boink_engine_render(size_t *len);
+
+/* The broken promises the convention check reported since the last call (lines);
+ * `*len` 0 when none. */
+const uint8_t *boink_engine_check_report(size_t *len);
+
+/* Unmount and drop every Roc value the engine holds. The last call. */
+void boink_engine_deinit(void);
+
+/* --- Host callbacks (the host defines them) --------------------------------- */
+
+/* An engine failure, a Roc crash, a Zig panic, or no memory: log and end the app.
+ * Never returns. */
+_Noreturn void boink_host_fatal(const uint8_t *msg, size_t len);
+
+/* A log line: level 0 Host.log!, 1 dbg, 2 a failed expect. */
+void boink_host_log(uint32_t level, const uint8_t *msg, size_t len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

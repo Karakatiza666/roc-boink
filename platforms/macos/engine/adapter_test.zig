@@ -1,0 +1,857 @@
+//! The T4 replay on the macOS adapter (docs/TEMPLATE_TARGETS.md T13), on Linux.
+//!
+//! `Adapter(Fake(Fix))` is the adapter of `adapter.zig` with a fake Roc: a function is a
+//! number, the model is Zig state, op lists are written by hand as `Template.lower`
+//! gives them (as experiments/boink-targets/macos-ops/ops_test.zig, T4). The replayer
+//! reads only the op buffer, as the Swift applier will: TEMPLATE with its PROTO,
+//! ATTRDEF, HANDLER and SLOT records, then CLONE, the writes, SUB, MOVE, REMOVE. It
+//! builds a retained tree and prints a canonical dump, which the test compares with a
+//! reference render of the fixture model after each step.
+//!
+//! Events go the way Swift sends them (C5): a node of the replay tree, an event name,
+//! the HANDLER record of the node's proto in its template, the block handle of the
+//! node's CLONE: `dispatch(block, handler, data)`. There is no ON record.
+//!
+//! Gates: counter and todos replays equal the reference after every step; C2 (each
+//! list row is the handle range of its CLONE; MOVE and REMOVE stay in it); C5 (1,000
+//! todos rows with 3 handlers each: 0 ON records, and the events of row 500 still
+//! reach their handlers); stage 1 timers and failed replies.
+const std = @import("std");
+const adapter = @import("adapter.zig");
+const ops = @import("ops.zig");
+const compile = adapter.compile;
+
+const tt = std.testing;
+const NONE = compile.NONE;
+/// Engine and fake Roc allocations (not leak-checked: the state lives to the end, as in a host).
+const GPA = std.heap.page_allocator;
+
+var FA_STATE = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+const FA = FA_STATE.allocator();
+
+fn oomF() noreturn {
+    @panic("adapter test: out of memory");
+}
+fn dupe(s: []const u8) []const u8 {
+    return FA.dupe(u8, s) catch oomF();
+}
+fn fmt(comptime f: []const u8, args: anytype) []const u8 {
+    return std.fmt.allocPrint(FA, f, args) catch oomF();
+}
+
+// ---------------------------------------------------------------------------
+// Fake Roc values (as the T4 probe)
+// ---------------------------------------------------------------------------
+
+const TS = struct {
+    s: []const u8 = "",
+    pub fn len(t: TS) usize {
+        return t.s.len;
+    }
+    pub fn incref(_: TS, _: usize) void {}
+    pub fn decref(_: TS, _: anytype) void {}
+};
+
+fn List(comptime T: type) type {
+    return struct {
+        elements_ptr: ?[*]T = null,
+        length: usize = 0,
+        capacity_or_alloc_ptr: usize = 0,
+        const L = @This();
+        pub fn items(l: L) []T {
+            return if (l.elements_ptr) |p| p[0..l.length] else &.{};
+        }
+        pub fn len(l: L) usize {
+            return l.length;
+        }
+        pub fn fromSlice(s: []const T, _: anytype) L {
+            const own = FA.dupe(T, s) catch oomF();
+            return .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len };
+        }
+        pub fn incref(_: L, _: usize) void {}
+        pub fn decref(_: L, _: anytype) void {}
+    };
+}
+
+const TOp = struct { code: u8, n: u32 = 0, a: TS = .{}, b: TS = .{}, text: u32 = 0, keys: u32 = 0, act: u32 = 0, branch: u32 = 0 };
+const TTemplate = struct { ops: List(TOp), gates: List(u32) = .{} };
+
+fn tmplOf(o: []const TOp) TTemplate {
+    const own = FA.dupe(TOp, o) catch oomF();
+    return .{ .ops = .{ .elements_ptr = own.ptr, .length = own.len, .capacity_or_alloc_ptr = own.len } };
+}
+
+fn keyList(keys: []const []const u8) List(TS) {
+    const out = FA.alloc(TS, keys.len) catch oomF();
+    for (keys, out) |k, *o| o.* = .{ .s = k };
+    return .{ .elements_ptr = out.ptr, .length = out.len, .capacity_or_alloc_ptr = out.len };
+}
+
+fn el(tag: []const u8, n: u32) TOp {
+    return .{ .code = compile.EL, .a = .{ .s = tag }, .n = n };
+}
+fn static(name: []const u8, value: []const u8) TOp {
+    return .{ .code = compile.STATIC, .a = .{ .s = name }, .b = .{ .s = value } };
+}
+fn hole(code: u8, name: []const u8, f: u32) TOp {
+    return .{ .code = code, .a = .{ .s = name }, .text = f };
+}
+fn txt(s: []const u8) TOp {
+    return .{ .code = compile.TEXT, .a = .{ .s = s } };
+}
+fn textOf(f: u32) TOp {
+    return .{ .code = compile.TEXT_OF, .text = f };
+}
+fn on(event: []const u8, mode: u8, f: u32) TOp {
+    return .{ .code = compile.ON + mode, .a = .{ .s = event }, .act = f };
+}
+fn each(keys: u32) TOp {
+    return .{ .code = compile.EACH, .keys = keys };
+}
+fn show(f: u32) TOp {
+    return .{ .code = compile.SHOW, .text = f };
+}
+
+/// Function numbers: the hundreds give the kind of call.
+const K_TEXT = 100;
+const K_KEYS = 200;
+const K_BRANCH = 300;
+const K_ACT = 400;
+const K_REPLY = 500;
+
+/// The fake Roc ABI over fixture `Fix` (`OPS`, `text`, `keys`, `act`; `reply` for timers).
+fn Fake(comptime Fix: type) type {
+    return struct {
+        pub const RocStr = TS;
+        pub const Callable = u32;
+        pub const EnvList = List(u64);
+        pub const KeyList = List(TS);
+        pub const BoolList = List(bool);
+        pub const CallArg = struct { model: usize, env: List(u64), ev: TS, block: u32 };
+        pub const PairArg = struct { old: usize, new: usize, env: List(u64), map: List(u64) };
+        pub const RocTemplate = TTemplate;
+        pub const Op = TOp;
+        pub const Model = usize;
+        pub const no_model: usize = 0;
+        pub const no_ev = TS{};
+        pub const roc_host: u8 = 0;
+        pub const gpa = GPA;
+        const EMPTY = TS{};
+        pub const empty_str = &EMPTY;
+        pub const ReplyArg = struct { model: usize, env: List(u64), time: i64 };
+
+        /// Drops of boxed functions (a reply is dropped once, after its call or cancel).
+        pub var DROPPED: usize = 0;
+
+        pub fn box(m: usize) usize {
+            return m;
+        }
+        pub fn increfModel(_: usize) void {}
+        pub fn slice(s: *const TS) []const u8 {
+            return s.s;
+        }
+        pub fn rocStr(key: []const u8) TS {
+            return .{ .s = dupe(key) };
+        }
+        pub fn dropStr(_: TS) void {}
+        pub fn dropKeys(_: List(TS)) void {}
+        pub fn dropCallable(_: u32) void {
+            DROPPED += 1;
+        }
+        pub fn dropModel(_: usize) void {}
+        pub fn dropTemplate(_: TTemplate) void {}
+        pub fn fatal(msg: []const u8) noreturn {
+            std.debug.panic("{s}", .{msg});
+        }
+        pub fn init(_: []const u8) usize {
+            return 1;
+        }
+        pub fn view() TTemplate {
+            return tmplOf(&Fix.OPS);
+        }
+        pub fn render(_: usize) TS {
+            return .{ .s = Fix.render() };
+        }
+        pub fn replyArg(m: usize, env: List(u64), time: i64) ReplyArg {
+            return .{ .model = m, .env = env, .time = time };
+        }
+        pub fn callErased(f: u32, out: *anyopaque, arg: *anyopaque) void {
+            switch (f / 100 * 100) {
+                K_TEXT => {
+                    const a: *CallArg = @ptrCast(@alignCast(arg));
+                    const o: *TS = @ptrCast(@alignCast(out));
+                    o.* = .{ .s = Fix.text(f, a.env.items()) };
+                },
+                K_KEYS => {
+                    const a: *CallArg = @ptrCast(@alignCast(arg));
+                    const o: *List(TS) = @ptrCast(@alignCast(out));
+                    o.* = keyList(Fix.keys(f, a.env.items()));
+                },
+                K_ACT => {
+                    const a: *CallArg = @ptrCast(@alignCast(arg));
+                    Fix.act(f, a.block, a.env.items(), a.ev.s);
+                },
+                K_REPLY => {
+                    const a: *ReplyArg = @ptrCast(@alignCast(arg));
+                    Fix.reply(f, a.time);
+                },
+                else => std.debug.panic("adapter test: no function {d}", .{f}),
+            }
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// The replayer: reads the op buffer only (the T14 applier's view of it)
+// ---------------------------------------------------------------------------
+
+const PAttr = struct { code: u32, name: []const u8, value: []const u8 };
+const Proto = struct { kind: u32, parent: u32, name: []const u8, attrs: []PAttr };
+const Handler = struct { proto: u32, index: u32, event: []const u8 };
+const Tmpl = struct { protos: []Proto, handlers: []Handler, list_child: std.ArrayList(u32) = .empty };
+
+const Node = struct {
+    kind: u32,
+    name: []const u8,
+    attrs: []PAttr,
+    set: []bool,
+    kids: std.ArrayList(u32) = .empty,
+    parent: u32,
+    /// The CLONE that made it: template, base, block handle.
+    tmpl: u32,
+    base: u32,
+    block: u32,
+};
+
+/// A list row (C2): the CLONE of a list's child template, with its handle range.
+const Row = struct { base: u32, n: u32, block: u32 };
+
+const Replay = struct {
+    tmpls: std.ArrayList(?Tmpl) = .empty,
+    /// Templates that are the child of a SLOT with the list flag.
+    is_row: std.ArrayList(bool) = .empty,
+    nodes: std.ArrayList(?Node) = .empty,
+    rows: std.AutoArrayHashMapUnmanaged(u32, Row) = .empty,
+    counts: [64]usize = @splat(0),
+    total: usize = 0,
+    timers: std.ArrayList(u32) = .empty,
+    canceled: std.ArrayList(u32) = .empty,
+
+    fn init() Replay {
+        var r = Replay{};
+        r.nodes.append(GPA, Node{ .kind = ops.PROTO_ELEMENT, .name = "#root", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE }) catch oomF();
+        return r;
+    }
+
+    fn node(r: *Replay, h: u32) *Node {
+        if (h >= r.nodes.items.len or r.nodes.items[h] == null) std.debug.panic("replay: no node {d}", .{h});
+        return &r.nodes.items[h].?;
+    }
+
+    fn put(r: *Replay, h: u32, n: Node) void {
+        while (r.nodes.items.len <= h) r.nodes.append(GPA, null) catch oomF();
+        if (r.nodes.items[h] != null) std.debug.panic("replay: node {d} is in use", .{h});
+        r.nodes.items[h] = n;
+    }
+
+    fn indexIn(r: *Replay, p: u32, h: u32) usize {
+        for (r.node(p).kids.items, 0..) |k, i| if (k == h) return i;
+        std.debug.panic("replay: node {d} is not a child of {d}", .{ h, p });
+    }
+
+    fn insertBefore(r: *Replay, h: u32, before: u32) void {
+        if (before == NONE) {
+            r.node(h).parent = 0;
+            r.node(0).kids.append(GPA, h) catch oomF();
+            return;
+        }
+        const p = r.node(before).parent;
+        const at = r.indexIn(p, before);
+        r.node(h).parent = p;
+        r.node(p).kids.insert(GPA, at, h) catch oomF();
+    }
+
+    fn drop(r: *Replay, h: u32) void {
+        const n = r.node(h);
+        for (n.kids.items) |k| r.drop(k);
+        _ = r.rows.swapRemove(h);
+        n.kids.deinit(GPA);
+        r.nodes.items[h] = null;
+    }
+
+    fn takeRange(r: *Replay, first: u32, last: u32) []u32 {
+        const p = r.node(first).parent;
+        const i = r.indexIn(p, first);
+        const j = r.indexIn(p, last);
+        const kids = &r.node(p).kids;
+        const out = FA.dupe(u32, kids.items[i .. j + 1]) catch oomF();
+        kids.replaceRange(GPA, i, j + 1 - i, &.{}) catch oomF();
+        return out;
+    }
+
+    /// C2: a MOVE or REMOVE of a row has both ends in the row's handle range.
+    fn checkRowRange(r: *Replay, first: u32, last: u32) void {
+        const n = r.node(first);
+        const row = r.rows.get(n.base) orelse return;
+        if (first < row.base or first >= row.base + row.n or last < row.base or last >= row.base + row.n)
+            std.debug.panic("C2: range {d}..{d} is not in row {d}..{d}", .{ first, last, row.base, row.base + row.n - 1 });
+    }
+
+    /// Apply the whole buffer.
+    fn applyAll(r: *Replay, buf: *const ops.Buf) void {
+        const o = buf.ops.items;
+        var k: usize = 0;
+        while (k < o.len) {
+            k = r.apply(buf, o, k);
+        }
+    }
+
+    fn s1(buf: *const ops.Buf, op: ops.Op) []const u8 {
+        return dupe(buf.slice(op.s1_off, op.s1_len));
+    }
+    fn s2(buf: *const ops.Buf, op: ops.Op) []const u8 {
+        return dupe(buf.slice(op.s2_off, op.s2_len));
+    }
+
+    fn countSub(r: *Replay, code: u32) void {
+        r.total += 1;
+        r.counts[@min(code, 63)] += 1;
+    }
+
+    /// Apply the record at `k`; returns the index of the next one.
+    fn apply(r: *Replay, buf: *const ops.Buf, o: []const ops.Op, k0: usize) usize {
+        var k = k0;
+        const op = o[k];
+        r.total += 1;
+        r.counts[@min(op.code, 63)] += 1;
+        k += 1;
+        switch (op.code) {
+            ops.TEMPLATE => {
+                const protos = FA.alloc(Proto, op.b) catch oomF();
+                for (protos) |*p| {
+                    const po = o[k];
+                    if (po.code != ops.PROTO) std.debug.panic("replay: PROTO expected, got {d}", .{po.code});
+                    r.countSub(po.code);
+                    k += 1;
+                    const attrs = FA.alloc(PAttr, po.c) catch oomF();
+                    for (attrs, 0..) |*a, ai| {
+                        const ao = o[k];
+                        if (ao.code != ops.ATTRDEF or ao.b != ai) std.debug.panic("replay: ATTRDEF expected", .{});
+                        r.countSub(ao.code);
+                        k += 1;
+                        a.* = .{ .code = ao.a, .name = s1(buf, ao), .value = s2(buf, ao) };
+                    }
+                    p.* = .{ .kind = po.a, .parent = po.b, .name = s1(buf, po), .attrs = attrs };
+                }
+                const handlers = FA.alloc(Handler, op.c) catch oomF();
+                for (handlers) |*h| {
+                    const ho = o[k];
+                    if (ho.code != ops.HANDLER) std.debug.panic("replay: HANDLER expected", .{});
+                    r.countSub(ho.code);
+                    k += 1;
+                    h.* = .{ .proto = ho.a, .index = ho.b, .event = s1(buf, ho) };
+                }
+                for (0..op.d) |_| {
+                    const so = o[k];
+                    if (so.code != ops.SLOT) std.debug.panic("replay: SLOT expected", .{});
+                    r.countSub(so.code);
+                    k += 1;
+                    if (so.d == 1 and so.c != NONE) {
+                        while (r.is_row.items.len <= so.c) r.is_row.append(GPA, false) catch oomF();
+                        r.is_row.items[so.c] = true;
+                    }
+                }
+                while (r.tmpls.items.len <= op.a) r.tmpls.append(GPA, null) catch oomF();
+                r.tmpls.items[op.a] = .{ .protos = protos, .handlers = handlers };
+            },
+            ops.CLONE => {
+                const t = r.tmpls.items[op.a] orelse std.debug.panic("replay: CLONE of template {d} before its TEMPLATE", .{op.a});
+                if (op.d == NONE) std.debug.panic("C5: CLONE at {d} has no block handle", .{op.b});
+                for (t.protos, 0..) |p, pi| {
+                    const attrs = FA.dupe(PAttr, p.attrs) catch oomF();
+                    const set = FA.alloc(bool, attrs.len) catch oomF();
+                    for (attrs, set) |a, *x| x.* = a.code == ops.ATTR_STATIC;
+                    const h = op.b + @as(u32, @intCast(pi));
+                    r.put(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.d });
+                    if (p.parent == NONE) {
+                        r.insertBefore(h, op.c);
+                    } else {
+                        r.node(h).parent = op.b + p.parent;
+                        r.node(op.b + p.parent).kids.append(GPA, h) catch oomF();
+                    }
+                }
+                if (op.a < r.is_row.items.len and r.is_row.items[op.a])
+                    r.rows.put(GPA, op.b, .{ .base = op.b, .n = @intCast(t.protos.len), .block = op.d }) catch oomF();
+            },
+            ops.TEXT => r.node(op.a).name = s2(buf, op),
+            ops.ATTR, ops.PROP, ops.STYLE => {
+                const n = r.node(op.a);
+                n.attrs[op.b].value = s2(buf, op);
+                n.set[op.b] = true;
+            },
+            ops.BOOL => r.node(op.a).set[op.b] = op.c != 0,
+            ops.SUB, ops.UNSUB => {},
+            ops.MOVE => {
+                r.checkRowRange(op.a, op.b);
+                const range = r.takeRange(op.a, op.b);
+                for (range) |h| r.insertBefore(h, op.c);
+            },
+            ops.REMOVE => {
+                r.checkRowRange(op.a, op.b);
+                const range = r.takeRange(op.a, op.b);
+                for (range) |h| r.drop(h);
+            },
+            adapter.TIMER => r.timers.append(GPA, op.a) catch oomF(),
+            adapter.TIMER_CANCEL => r.canceled.append(GPA, op.a) catch oomF(),
+            else => {}, // counted: an unknown code fails the count checks
+        }
+        return k;
+    }
+
+    fn dumpNode(r: *Replay, out: *std.ArrayList(u8), h: u32) void {
+        const n = r.node(h);
+        switch (n.kind) {
+            ops.PROTO_ELEMENT => {
+                out.appendSlice(GPA, "<") catch oomF();
+                out.appendSlice(GPA, n.name) catch oomF();
+                for (n.attrs, n.set) |a, s| {
+                    if (!s) continue;
+                    out.appendSlice(GPA, " ") catch oomF();
+                    if (a.code == ops.ATTR_STYLE) out.appendSlice(GPA, "style:") catch oomF();
+                    out.appendSlice(GPA, a.name) catch oomF();
+                    if (a.code == ops.ATTR_BOOL) continue;
+                    out.appendSlice(GPA, "=\"") catch oomF();
+                    out.appendSlice(GPA, a.value) catch oomF();
+                    out.appendSlice(GPA, "\"") catch oomF();
+                }
+                out.appendSlice(GPA, ">") catch oomF();
+                for (n.kids.items) |kd| r.dumpNode(out, kd);
+                out.appendSlice(GPA, "</") catch oomF();
+                out.appendSlice(GPA, n.name) catch oomF();
+                out.appendSlice(GPA, ">") catch oomF();
+            },
+            ops.PROTO_TEXT, ops.PROTO_HOLE_TEXT => out.appendSlice(GPA, n.name) catch oomF(),
+            else => {},
+        }
+    }
+
+    fn dump(r: *Replay) []const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        for (r.node(0).kids.items) |k| r.dumpNode(&out, k);
+        return out.items;
+    }
+
+    fn attrOf(n: *const Node, name: []const u8) ?[]const u8 {
+        for (n.attrs, n.set) |a, s| if (s and std.mem.eql(u8, a.name, name)) return a.value;
+        return null;
+    }
+
+    /// The first node in pre-order under `h` (itself included) with tag `tag` and, when
+    /// `class` is not empty, that class.
+    fn find(r: *Replay, h: u32, tag: []const u8, class: []const u8) ?u32 {
+        const n = r.node(h);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, tag) and
+            (class.len == 0 or std.mem.eql(u8, attrOf(n, "class") orelse "", class))) return h;
+        for (n.kids.items) |k| if (r.find(k, tag, class)) |x| return x;
+        return null;
+    }
+
+    /// The text of the first text node under `h`.
+    fn textUnder(r: *Replay, h: u32) []const u8 {
+        const n = r.node(h);
+        if (n.kind == ops.PROTO_TEXT or n.kind == ops.PROTO_HOLE_TEXT) return n.name;
+        for (n.kids.items) |k| {
+            const t = r.textUnder(k);
+            if (t.len > 0) return t;
+        }
+        return "";
+    }
+
+    /// C5 routing: the block handle and handler index of `event` on node `h`, from the
+    /// node's CLONE (block handle) and its template's HANDLER records.
+    fn route(r: *Replay, h: u32, event: []const u8) struct { block: u32, handler: u32 } {
+        const n = r.node(h);
+        const t = r.tmpls.items[n.tmpl].?;
+        const proto = h - n.base;
+        for (t.handlers) |hd| if (hd.proto == proto and std.mem.eql(u8, hd.event, event)) return .{ .block = n.block, .handler = hd.index };
+        std.debug.panic("replay: no handler {s} on node {d}", .{ event, h });
+    }
+
+    fn reset(r: *Replay) void {
+        r.counts = @splat(0);
+        r.total = 0;
+    }
+};
+
+/// The adapter over fixture `Fix`, with a replay of its op buffer.
+fn Harness(comptime Fix: type) type {
+    return struct {
+        pub const F = Fake(Fix);
+        pub const A = adapter.Adapter(F);
+        pub var REPLAY: Replay = undefined;
+
+        /// Apply the buffer of the last entry and clear it (as Swift does).
+        fn sync() void {
+            REPLAY.reset();
+            REPLAY.applyAll(&A.BUF);
+            A.opsClear();
+        }
+
+        pub fn start() void {
+            REPLAY = Replay.init();
+            A.start("", true);
+            sync();
+        }
+
+        /// The event `event` with data `ev` on replay node `h`, routed as Swift routes it.
+        pub fn fire(h: u32, event: []const u8, ev: []const u8) !void {
+            const rt = REPLAY.route(h, event);
+            try tt.expect(A.dispatch(rt.block, rt.handler, ev));
+            sync();
+        }
+
+        pub fn count(code: u32) usize {
+            return REPLAY.counts[code];
+        }
+
+        /// The check of the engine's conventions: no report.
+        pub fn noReport() !void {
+            try tt.expectEqualStrings("", A.report());
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: counter
+// ---------------------------------------------------------------------------
+
+const Counter = struct {
+    var COUNT: i64 = 0;
+    const F_COUNT = K_TEXT + 1;
+    const A_DEC = K_ACT + 1;
+    const A_INC = K_ACT + 2;
+
+    const OPS = [_]TOp{
+        el("div", 3),
+        el("button", 1), on("click", 0, A_DEC), txt("-"),
+        el("span", 1),   textOf(F_COUNT),
+        el("button", 1), on("click", 0, A_INC), txt("+"),
+    };
+
+    fn text(f: u32, _: []const u64) []const u8 {
+        if (f != F_COUNT) unreachable;
+        return fmt("{d}", .{COUNT});
+    }
+    fn keys(_: u32, _: []const u64) []const []const u8 {
+        unreachable;
+    }
+    fn act(f: u32, _: u32, _: []const u64, _: []const u8) void {
+        COUNT += if (f == A_INC) 1 else -1;
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    fn render() []const u8 {
+        return fmt("<div><button>-</button><span>{d}</span><button>+</button></div>", .{COUNT});
+    }
+};
+
+test "T13 counter: the replay of the adapter's records equals the reference after each step" {
+    const T = Harness(Counter);
+    T.start();
+    try tt.expectEqualStrings(Counter.render(), T.REPLAY.dump());
+    // Mount: TEMPLATE (7 PROTO, 2 HANDLER, 0 SLOT), one CLONE, the count; no ON (C5).
+    try tt.expectEqual(@as(usize, 1), T.count(ops.TEMPLATE));
+    try tt.expectEqual(@as(usize, 7), T.count(ops.PROTO));
+    try tt.expectEqual(@as(usize, 2), T.count(ops.HANDLER));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.TEXT));
+    try tt.expectEqual(@as(usize, 12), T.REPLAY.total);
+    const root = T.REPLAY.node(0).kids.items[0];
+    const dec = T.REPLAY.node(root).kids.items[0];
+    const inc = T.REPLAY.node(root).kids.items[2];
+    for ([_]u32{ inc, inc, dec, inc }) |b| {
+        try T.fire(b, "click", "");
+        try tt.expectEqualStrings(Counter.render(), T.REPLAY.dump());
+        try tt.expectEqual(@as(usize, 1), T.REPLAY.total);
+        try tt.expectEqual(@as(usize, 1), T.count(ops.TEXT));
+    }
+    try tt.expectEqual(@as(i64, 2), Counter.COUNT);
+    try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: todos (the TodoMVC row of examples/todomvc_tpl/TodoMvc.boink, as T4)
+// ---------------------------------------------------------------------------
+
+const Todos = struct {
+    const Todo = struct { id: []const u8, title: []const u8, done: bool = false, editing: bool = false, draft: []const u8 = "" };
+    var ITEMS: std.ArrayList(Todo) = .empty;
+    var DRAFT: []const u8 = "";
+    var NEXT: u64 = 0;
+
+    const F_DRAFT = K_TEXT + 1;
+    const F_LI_CLASS = K_TEXT + 2;
+    const F_DONE = K_TEXT + 3;
+    const F_TITLE = K_TEXT + 4;
+    const F_EDITING = K_TEXT + 5;
+    const F_EDRAFT = K_TEXT + 6;
+    const F_KEYS = K_KEYS + 1;
+    const A_DRAFT = K_ACT + 1;
+    const A_TOGGLE = K_ACT + 2;
+    const A_EDIT = K_ACT + 3;
+    const A_DESTROY = K_ACT + 4;
+    const A_KEY1 = K_ACT + 5;
+    const A_KEY2 = K_ACT + 6;
+    const A_BLUR = K_ACT + 7;
+    const A_ADD = K_ACT + 8;
+
+    const OPS = [_]TOp{
+        el("div", 3),
+        el("input", 0),     static("class", "new-todo"), hole(compile.PROP, "value", F_DRAFT), on("input", 0, A_DRAFT),
+        el("button", 1),    static("class", "add"), on("click", 0, A_ADD), txt("Add"),
+        el("ul", 1),        static("class", "todo-list"),
+        each(F_KEYS),
+        el("li", 2),        hole(compile.ATTR, "class", F_LI_CLASS),
+        el("div", 3),       static("class", "view"),
+        el("input", 0),     static("class", "toggle"), static("type", "checkbox"), hole(compile.BOOL, "checked", F_DONE), on("change", 0, A_TOGGLE),
+        el("label", 1),     on("dblclick", 0, A_EDIT), textOf(F_TITLE),
+        el("button", 0),    static("class", "destroy"), on("click", compile.MODE_UP, A_DESTROY),
+        show(F_EDITING),
+        el("input", 0),     static("class", "edit"), hole(compile.PROP, "value", F_EDRAFT), on("keydown", 0, A_KEY1), on("keydown", 0, A_KEY2), on("blur", 0, A_BLUR),
+    };
+
+    fn at(env: []const u64) *Todo {
+        return &ITEMS.items[env[env.len - 1]];
+    }
+    fn text(f: u32, env: []const u64) []const u8 {
+        return switch (f) {
+            F_DRAFT => DRAFT,
+            F_LI_CLASS => liClass(at(env).*),
+            F_DONE => if (at(env).done) "1" else "",
+            F_TITLE => at(env).title,
+            F_EDITING => if (at(env).editing) "1" else "",
+            F_EDRAFT => at(env).draft,
+            else => unreachable,
+        };
+    }
+    fn liClass(t: Todo) []const u8 {
+        return if (t.done and t.editing) "completed editing" else if (t.done) "completed" else if (t.editing) "editing" else "";
+    }
+    fn keys(f: u32, _: []const u64) []const []const u8 {
+        if (f != F_KEYS) unreachable;
+        const out = FA.alloc([]const u8, ITEMS.items.len) catch oomF();
+        for (ITEMS.items, out) |t, *o| o.* = t.id;
+        return out;
+    }
+    /// The draft's number of new todos ("" one).
+    var ADD_N: usize = 1;
+    fn act(f: u32, _: u32, env: []const u64, ev: []const u8) void {
+        switch (f) {
+            A_DRAFT => DRAFT = dupe(ev),
+            A_ADD => add(ADD_N),
+            A_TOGGLE => at(env).done = !at(env).done,
+            A_EDIT => {
+                at(env).editing = true;
+                at(env).draft = at(env).title;
+            },
+            A_DESTROY => _ = ITEMS.orderedRemove(env[env.len - 1]),
+            A_KEY1, A_KEY2 => {},
+            A_BLUR => {
+                at(env).editing = false;
+                at(env).title = at(env).draft;
+            },
+            else => unreachable,
+        }
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    fn add(n: usize) void {
+        for (0..n) |_| {
+            ITEMS.append(GPA, .{ .id = fmt("t{d}", .{NEXT}), .title = fmt("todo {d}", .{NEXT}) }) catch oomF();
+            NEXT += 1;
+        }
+    }
+    fn render() []const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        out.appendSlice(GPA, fmt("<div><input class=\"new-todo\" value=\"{s}\"></input><button class=\"add\">Add</button><ul class=\"todo-list\">", .{DRAFT})) catch oomF();
+        for (ITEMS.items) |t| {
+            out.appendSlice(GPA, fmt("<li class=\"{s}\"><div class=\"view\"><input class=\"toggle\" type=\"checkbox\"{s}></input><label>{s}</label><button class=\"destroy\"></button></div>", .{ liClass(t), if (t.done) " checked" else "", t.title })) catch oomF();
+            if (t.editing) out.appendSlice(GPA, fmt("<input class=\"edit\" value=\"{s}\"></input>", .{t.draft})) catch oomF();
+            out.appendSlice(GPA, "</li>") catch oomF();
+        }
+        out.appendSlice(GPA, "</ul></div>") catch oomF();
+        return out.items;
+    }
+};
+
+const TodosH = Harness(Todos);
+
+/// The row (li) whose label is `title`.
+fn rowOf(title: []const u8) u32 {
+    const R = &TodosH.REPLAY;
+    const ul = R.find(0, "ul", "todo-list").?;
+    for (R.node(ul).kids.items) |li| {
+        if (R.node(li).kind != ops.PROTO_ELEMENT) continue;
+        const label = R.find(li, "label", "").?;
+        if (std.mem.eql(u8, R.textUnder(label), title)) return li;
+    }
+    std.debug.panic("no row {s}", .{title});
+}
+
+test "T13 todos: replay equals the reference; C2 rows are handle ranges; C5 1,000 rows with 0 ON" {
+    const T = TodosH;
+    const R = &T.REPLAY;
+    T.start();
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    const root = R.node(0).kids.items[0];
+    const input = R.node(root).kids.items[0];
+    const add = R.node(root).kids.items[1];
+
+    // Type a draft, then add one row through the Add button (handlers of the root).
+    try T.fire(input, "input", "milk");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try T.fire(add, "click", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    // The first row sends the row template (with its show slot), then its CLONE.
+    try tt.expectEqual(@as(usize, 1), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 3), T.count(ops.HANDLER));
+
+    // C5 gate: 1,000 rows more in one write: 1,000 CLONE, 2,000 hole writes (the row's
+    // class and title; a false `checked` is not written), and 0 ON records.
+    Todos.ADD_N = 1000;
+    try T.fire(add, "click", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try tt.expectEqual(@as(usize, 1000), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 1000), T.count(ops.ATTR));
+    try tt.expectEqual(@as(usize, 1000), T.count(ops.TEXT));
+    try tt.expectEqual(@as(usize, 3000), R.total);
+    var known: usize = 0;
+    for (1..ops.LAST + 1) |c| known += R.counts[c];
+    try tt.expectEqual(R.total, known); // no record with another code (an ON among them)
+
+    // C2: every row is a CLONE of the list's child template, its handle range holds the
+    // li and all its own nodes.
+    try tt.expectEqual(@as(usize, 1001), R.rows.count());
+    for (R.rows.values()) |row| {
+        const li = row.base; // the row template's first proto is its li
+        try tt.expectEqualStrings("li", R.node(li).name);
+        try tt.expectEqual(row.block, R.node(li).block);
+        for (li..li + row.n) |h| try tt.expectEqual(row.base, R.node(@intCast(h)).base);
+    }
+
+    // Row 500's events, routed by the HANDLER records and the CLONE's block handle.
+    const row = rowOf("todo 500");
+    try T.fire(R.find(row, "input", "toggle").?, "change", "true");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try tt.expectEqual(@as(usize, 2), R.total); // the li class and checked
+    try T.fire(R.find(row, "label", "").?, "dblclick", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    // The edit part: its TEMPLATE, its CLONE (a block of its own), its value, the li class.
+    try tt.expectEqual(@as(usize, 1), T.count(ops.CLONE));
+    const edit = R.find(row, "input", "edit").?;
+    try tt.expect(R.node(edit).block != R.node(row).block);
+    try T.fire(edit, "blur", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try T.fire(R.find(rowOf("todo 500"), "button", "destroy").?, "click", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(usize, 1000), R.rows.count());
+
+    // Reorder: the last row to the front (a write from the root, one MOVE of a row range).
+    const last = Todos.ITEMS.pop().?;
+    Todos.ITEMS.insert(GPA, 0, last) catch oomF();
+    Todos.ADD_N = 0;
+    try T.fire(add, "click", "");
+    try tt.expectEqualStrings(Todos.render(), R.dump());
+    try tt.expectEqual(@as(usize, 1), T.count(ops.MOVE));
+    try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: stage 1 effects (a timer with a key, a failed effect)
+// ---------------------------------------------------------------------------
+
+const Ticks = struct {
+    var COUNT: i64 = 0;
+    var FAILED: u32 = 0;
+    var LAST_TIME: i64 = 0;
+    pub var HOST: ?*const fn (u32, []const u8, u64, u32) void = null;
+    pub var HOST_FAIL: ?*const fn (u32, u32) void = null;
+    const F_COUNT = K_TEXT + 1;
+    const A_ARM = K_ACT + 1;
+    const A_FAIL = K_ACT + 2;
+    const R_TICK = K_REPLY + 1;
+    const R_FAIL = K_REPLY + 2;
+
+    const OPS = [_]TOp{
+        el("div", 3),
+        el("button", 1), on("click", 0, A_ARM), txt("arm"),
+        el("span", 1),   textOf(F_COUNT),
+        el("button", 1), on("click", 0, A_FAIL), txt("fetch"),
+    };
+
+    fn text(_: u32, _: []const u64) []const u8 {
+        return fmt("{d}/{d}", .{ COUNT, FAILED });
+    }
+    fn keys(_: u32, _: []const u64) []const []const u8 {
+        unreachable;
+    }
+    fn act(f: u32, block: u32, _: []const u64, _: []const u8) void {
+        switch (f) {
+            A_ARM => HOST.?(block, "tick", 1000, R_TICK),
+            A_FAIL => HOST_FAIL.?(block, R_FAIL),
+            else => unreachable,
+        }
+    }
+    fn reply(f: u32, time: i64) void {
+        if (f == R_TICK) {
+            COUNT += 1;
+            LAST_TIME = time;
+        } else FAILED += 1;
+    }
+    fn render() []const u8 {
+        return fmt("<div><button>arm</button><span>{d}/{d}</span><button>fetch</button></div>", .{ COUNT, FAILED });
+    }
+};
+
+test "T13 effects: a timer by key replaces the old one; a failed effect replies at the end of the entry" {
+    const T = Harness(Ticks);
+    Ticks.HOST = &T.A.hostTimer;
+    Ticks.HOST_FAIL = &T.A.hostFail;
+    T.start();
+    const root = T.REPLAY.node(0).kids.items[0];
+    const arm = T.REPLAY.node(root).kids.items[0];
+    const fetch = T.REPLAY.node(root).kids.items[2];
+    try T.fire(arm, "click", "");
+    try tt.expectEqual(@as(usize, 1), T.REPLAY.timers.items.len);
+    const first = T.REPLAY.timers.items[0];
+    // Armed again with the same key: the first is canceled, a new id is given.
+    try T.fire(arm, "click", "");
+    try tt.expectEqual(@as(usize, 2), T.REPLAY.timers.items.len);
+    try tt.expectEqualSlices(u32, &.{first}, T.REPLAY.canceled.items);
+    const second = T.REPLAY.timers.items[1];
+    try tt.expect(second != first);
+    // The canceled id does nothing; the new one runs its reply with the time.
+    try tt.expect(!T.A.timer(first, 5));
+    try tt.expect(T.A.timer(second, 1234));
+    T.sync();
+    try tt.expectEqual(@as(i64, 1), Ticks.COUNT);
+    try tt.expectEqual(@as(i64, 1234), Ticks.LAST_TIME);
+    try tt.expectEqualStrings(Ticks.render(), T.REPLAY.dump());
+    // A reply runs once.
+    try tt.expect(!T.A.timer(second, 9));
+    // A failed effect: its reply ran before the entry returned, and the view shows it.
+    try T.fire(fetch, "click", "");
+    try tt.expectEqual(@as(u32, 1), Ticks.FAILED);
+    try tt.expectEqualStrings(Ticks.render(), T.REPLAY.dump());
+    // Every reply was dropped once: the canceled timer, the timer that ran, the failed one.
+    try tt.expectEqual(@as(usize, 3), T.F.DROPPED);
+    try T.noReport();
+}
+
+test {
+    _ = ops;
+}

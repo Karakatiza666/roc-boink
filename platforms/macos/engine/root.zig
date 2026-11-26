@@ -1,0 +1,315 @@
+//! `libboink_engine.a`, the Zig engine adapter of the macOS platform (docs/TEMPLATE_TARGETS.md
+//! 3.5, T13): `adapter.zig` over the real Roc ABI (the ZigGlue types of
+//! `roc_platform_abi.zig`, made from platforms/macos/main.roc), with the C ABI
+//! `boink_engine_*` of `boink_engine.h` for the Swift backend (T14).
+//!
+//! The library defines:
+//! - the Roc runtime symbols that compiled Roc code calls (`roc_alloc`, `roc_dealloc`,
+//!   `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`), over libSystem's
+//!   `malloc` (16-byte aligned on arm64 macOS, the largest alignment Roc asks for);
+//! - the hosted functions of platforms/macos/Host.roc (`roc_timer`, `roc_cancel`,
+//!   `roc_fail`, `roc_log`, `roc_edit`);
+//! - the C entries `boink_engine_*`.
+//!
+//! It calls (undefined in the library, checked by `nm_check.zig`): the Roc entry points
+//! of the app (`roc_init`, `roc_view`, `roc_render`, `roc_drop_*`), the host callbacks
+//! `boink_host_fatal` and `boink_host_log` (Swift), and libSystem names.
+//!
+//! All entries are for the main thread. Mutating entries are not reentrant (a call from
+//! inside the engine is fatal).
+const std = @import("std");
+const abi = @import("roc_platform_abi.zig");
+const adapter = @import("adapter.zig");
+const ops = @import("ops.zig");
+
+comptime {
+    // The layouts the engine reads, from the entry point types: a change in
+    // Template.roc or Host.roc fails here.
+    const Op = abi.TemplateOps;
+    if (@typeInfo(@TypeOf(abi.roc_view)).@"fn".return_type.? != abi.Template) @compileError("roc_view does not give a Template");
+    if (@FieldType(abi.Template, "ops") != abi.RocList(Op)) @compileError("Template.ops is not a list of ops");
+    for (.{ "a", "b" }) |f| if (@FieldType(Op, f) != abi.RocStr) @compileError("op field " ++ f);
+    for (.{ "text", "keys", "act", "branch" }) |f| if (@FieldType(Op, f) != abi.RocErasedCallable) @compileError("op field " ++ f);
+    if (@FieldType(Op, "code") != u8 or @FieldType(Op, "n") != u32) @compileError("op code or n");
+    const CallArg = Real.CallArg;
+    if (@FieldType(CallArg, "model") != abi.RocBox or @FieldType(CallArg, "env") != Real.EnvList or
+        @FieldType(CallArg, "ev") != abi.RocStr or @FieldType(CallArg, "block") != u32) @compileError("Template.Call layout");
+    const RA = Real.ReplyArg;
+    if (@FieldType(RA, "model") != abi.RocBox or @FieldType(RA, "env") != Real.EnvList or @FieldType(RA, "time") != i64 or
+        @FieldType(RA, "status") != u16 or @FieldType(RA, "value") != abi.RocStr) @compileError("reply argument layout (Host.roc)");
+    if (@typeInfo(@TypeOf(abi.roc_timer)).@"fn".param_types[3].? != abi.RocErasedCallable) @compileError("Host.timer! reply");
+    if (@sizeOf(ops.Op) != 36) @compileError("boink_op layout (boink_engine.h)");
+}
+
+// ---------------------------------------------------------------------------
+// The Swift side, and libSystem
+// ---------------------------------------------------------------------------
+
+/// Never returns: the app ends (an engine failure, a Roc crash, a Zig panic, no memory).
+extern fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn;
+/// A line for the log: level 0 `Host.log!`, 1 `dbg`, 2 a failed `expect`.
+extern fn boink_host_log(level: u32, ptr: [*]const u8, len: usize) void;
+
+extern fn malloc(n: usize) ?*anyopaque;
+extern fn free(p: ?*anyopaque) void;
+extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
+
+fn fatal(msg: []const u8) noreturn {
+    boink_host_fatal(msg.ptr, msg.len);
+}
+fn panicFatal(msg: []const u8, _: ?usize) noreturn {
+    var buf: [600]u8 = undefined;
+    fatal(std.fmt.bufPrint(&buf, "engine panic: {s}", .{msg[0..@min(msg.len, 512)]}) catch "engine panic");
+}
+/// Zig panics (bounds, overflow, unreachable) go to the host.
+pub const panic = std.debug.FullPanic(panicFatal);
+
+// ---------------------------------------------------------------------------
+// The Roc runtime
+// ---------------------------------------------------------------------------
+
+export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
+    if (alignment > 16) fatal("roc_alloc: alignment > 16");
+    return malloc(len) orelse fatal("roc_alloc: out of memory");
+}
+export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
+    free(p);
+}
+export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
+    return realloc(p, n) orelse fatal("roc_realloc: out of memory");
+}
+export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
+    boink_host_log(1, b, l);
+}
+export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
+    boink_host_log(2, b, l);
+}
+/// No fibers in stage 1 (T4f): a crash ends the app.
+export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
+    var buf: [600]u8 = undefined;
+    fatal(std.fmt.bufPrint(&buf, "roc crashed: {s}", .{b[0..@min(l, 512)]}) catch "roc crashed");
+}
+
+fn hAlloc(_: *abi.RocHost, n: usize, a: usize) callconv(.c) *anyopaque {
+    return roc_alloc(n, a);
+}
+fn hDealloc(_: *abi.RocHost, p: *anyopaque, a: usize) callconv(.c) void {
+    roc_dealloc(p, a);
+}
+fn hRealloc(_: *abi.RocHost, p: *anyopaque, n: usize, a: usize) callconv(.c) *anyopaque {
+    return roc_realloc(p, n, a);
+}
+fn hDbg(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
+    roc_dbg(b, l);
+}
+fn hExpectFailed(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
+    roc_expect_failed(b, l);
+}
+fn hCrashed(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
+    roc_crashed(b, l);
+}
+
+var env_byte: u8 = 0;
+/// The context of the glue's helpers (strings, lists, drops): the same heap as Roc's.
+var HOST = abi.RocHost{
+    .env = @ptrCast(&env_byte),
+    .roc_alloc = &hAlloc,
+    .roc_dealloc = &hDealloc,
+    .roc_realloc = &hRealloc,
+    .roc_dbg = &hDbg,
+    .roc_expect_failed = &hExpectFailed,
+    .roc_crashed = &hCrashed,
+};
+
+/// The bytes of a Roc string ("" for an empty heap string, whose pointer may be null).
+fn bytesOf(s: *const abi.RocStr) []const u8 {
+    if (s.len() == 0) return "";
+    return s.asSlice();
+}
+
+const EMPTY_STR = abi.RocStr.empty();
+
+/// The engine's heap: libSystem's malloc through the C allocator interface.
+const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+    .alloc = cAlloc,
+    .resize = std.mem.Allocator.noResize,
+    .remap = cRemap,
+    .free = cFree,
+} };
+/// Every engine allocation has at most 16-byte alignment; malloc gives that.
+fn cAlloc(_: *anyopaque, len: usize, a: std.mem.Alignment, _: usize) ?[*]u8 {
+    if (a.toByteUnits() > 16) return null;
+    return @ptrCast(malloc(len));
+}
+fn cRemap(_: *anyopaque, m: []u8, a: std.mem.Alignment, n: usize, _: usize) ?[*]u8 {
+    if (a.toByteUnits() > 16) return null;
+    return @ptrCast(realloc(m.ptr, n));
+}
+fn cFree(_: *anyopaque, m: []u8, _: std.mem.Alignment, _: usize) void {
+    free(m.ptr);
+}
+
+const HeaderList = @FieldType(abi.__AnonStruct_b8e8ab7c4654697, "headers");
+
+/// The real Roc ABI of the adapter.
+const Real = struct {
+    pub const RocStr = abi.RocStr;
+    pub const Callable = abi.RocErasedCallable;
+    pub const EnvList = abi.RocListWith(u64, false);
+    pub const KeyList = abi.RocList(abi.RocStr);
+    pub const BoolList = abi.RocListWith(bool, false);
+    pub const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
+    pub const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
+    pub const RocTemplate = abi.Template;
+    pub const Op = abi.TemplateOps;
+    pub const Model = abi.RocBox;
+    pub const no_model: abi.RocBox = null;
+    pub const no_ev = abi.RocStr.empty();
+    pub const roc_host = &HOST;
+    pub const gpa = heap;
+    pub const empty_str = &EMPTY_STR;
+    /// The one argument of every reply (Host.roc).
+    pub const ReplyArg = abi.__AnonStruct_b8e8ab7c4654697;
+
+    pub fn box(m: abi.RocBox) abi.RocBox {
+        return m;
+    }
+    pub fn increfModel(m: abi.RocBox) void {
+        abi.increfBox(m, 1);
+    }
+    pub const slice = bytesOf;
+    pub fn rocStr(b: []const u8) abi.RocStr {
+        return abi.RocStr.fromSlice(b, &HOST);
+    }
+    pub fn dropStr(s: abi.RocStr) void {
+        s.decref(&HOST);
+    }
+    pub fn dropKeys(ks: abi.RocList(abi.RocStr)) void {
+        abi.decrefListOfStr(ks, &HOST);
+    }
+    pub fn dropCallable(f: abi.RocErasedCallable) void {
+        abi.decrefErasedCallable(f, &HOST);
+    }
+    pub fn dropModel(m: abi.RocBox) void {
+        if (m != null) abi.roc_drop_model(m);
+    }
+    pub fn dropTemplate(t: abi.Template) void {
+        t.decref(&HOST);
+    }
+    pub fn fatal(msg: []const u8) noreturn {
+        boink_host_fatal(msg.ptr, msg.len);
+    }
+    /// Call boxed function `f` (borrowed) with the argument at `arg` (consumed by the
+    /// callee); the result goes to `ret`.
+    pub fn callErased(f: abi.RocErasedCallable, ret: *anyopaque, arg: *anyopaque) void {
+        const payload: *const abi.RocErasedCallablePayload = @ptrCast(@alignCast(f.?));
+        var ret_desc: ?*const anyopaque = null;
+        payload.callable_fn_ptr(&HOST, @ptrCast(ret), @ptrCast(arg), f.? + abi.roc_erased_callable_capture_offset, null, &ret_desc);
+    }
+    pub fn init(flags: []const u8) abi.RocBox {
+        return abi.roc_init(rocStr(flags));
+    }
+    pub fn view() abi.Template {
+        return abi.roc_view();
+    }
+    pub fn render(m: abi.RocBox) abi.RocStr {
+        return abi.roc_render(m);
+    }
+    pub fn replyArg(m: abi.RocBox, env: EnvList, time: i64) ReplyArg {
+        return .{ .model = m, .env = env, .status = 0, .headers = HeaderList.empty(), .body = abi.RocListWith(u8, false).empty(), .time = time, .value = abi.RocStr.empty() };
+    }
+};
+
+const A = adapter.Adapter(Real);
+
+// ---------------------------------------------------------------------------
+// The hosted functions (platforms/macos/Host.roc). Roc gives each argument owned.
+// ---------------------------------------------------------------------------
+
+export fn roc_timer(block: u32, key: abi.RocStr, ms: u64, f: abi.RocErasedCallable) callconv(.c) void {
+    A.hostTimer(block, bytesOf(&key), ms, f);
+    key.decref(&HOST);
+}
+export fn roc_cancel(key: abi.RocStr) callconv(.c) void {
+    A.hostCancel(bytesOf(&key));
+    key.decref(&HOST);
+}
+export fn roc_fail(block: u32, f: abi.RocErasedCallable) callconv(.c) void {
+    A.hostFail(block, f);
+}
+export fn roc_log(s: abi.RocStr) callconv(.c) void {
+    const b = bytesOf(&s);
+    boink_host_log(0, b.ptr, b.len);
+    s.decref(&HOST);
+}
+export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
+    A.addEdit(bytesOf(&op), bytesOf(&nums));
+    op.decref(&HOST);
+    nums.decref(&HOST);
+}
+
+// ---------------------------------------------------------------------------
+// The C entries (boink_engine.h)
+// ---------------------------------------------------------------------------
+
+fn bytes(p: ?[*]const u8, n: usize) []const u8 {
+    return if (n == 0) "" else (p orelse fatal("engine: null data with a length"))[0..n];
+}
+
+/// Flag bits of `boink_engine_start`.
+const FLAG_CHECK: u32 = 1;
+
+export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
+    A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
+}
+export fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(A.dispatch(block, handler, bytes(data, len)));
+}
+export fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
+    return @intFromBool(A.fire(block, sub, bytes(data, len)));
+}
+export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
+    return @intFromBool(A.timer(id, time_ms));
+}
+export fn boink_engine_live(block: u32) callconv(.c) u32 {
+    return @intFromBool(A.live(block));
+}
+export fn boink_engine_live_blocks() callconv(.c) u32 {
+    return A.E.LIVE;
+}
+export fn boink_engine_ops(len: *usize) callconv(.c) [*]const ops.Op {
+    len.* = A.BUF.ops.items.len;
+    return A.BUF.ops.items.ptr;
+}
+export fn boink_engine_arena(len: *usize) callconv(.c) [*]const u8 {
+    len.* = A.BUF.arena.items.len;
+    return A.BUF.arena.items.ptr;
+}
+export fn boink_engine_ops_clear() callconv(.c) void {
+    A.opsClear();
+}
+
+var RENDER_OUT: std.ArrayList(u8) = .empty;
+
+/// The static render (`View.render`) of the model, valid until the next call.
+export fn boink_engine_render(len: *usize) callconv(.c) [*]const u8 {
+    const s = A.render();
+    RENDER_OUT.clearRetainingCapacity();
+    RENDER_OUT.appendSlice(heap, bytesOf(&s)) catch fatal("engine: out of memory");
+    s.decref(&HOST);
+    len.* = RENDER_OUT.items.len;
+    return RENDER_OUT.items.ptr;
+}
+
+/// The broken promises of the convention check since the last call, valid until the
+/// next mutating entry.
+export fn boink_engine_check_report(len: *usize) callconv(.c) [*]const u8 {
+    const r = A.report();
+    len.* = r.len;
+    return r.ptr;
+}
+
+export fn boink_engine_deinit() callconv(.c) void {
+    A.deinit();
+    RENDER_OUT.deinit(heap);
+}
