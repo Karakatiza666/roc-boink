@@ -815,7 +815,7 @@ C1 to C4 stand in for the hosted `settle!` with `Host.spawn!`, so the table goes
 
 | # | Decision |
 |---|---|
-| 1 | Writer shape: keep the `Io(a)` writers as designed (sections 3.2 to 3.6), not the opaque `Writer(a)` of Y0b. A child can still be given an `Io(T)` at a writer's place |
+| 1 | Writer shape (changed 2026-11-26, replaces the first answer "keep the `Io(a)` writers"): the opaque `Writer(a)` of Y0b, with `write!`, `defer!`, `read!` and `when!`; effects go through `io : Io({})`. A child at a writer's place is started on `io` and captures the writers (Y0b.4). The design text of 3.2 to 3.6, R2, R5 and X2b follows Y0b's list of changes when X1 and X2b are built. The cause of the `--opt=speed` growth (+1,753 B against `Io(Model)`) is follow-up row Y0c, not a blocker |
 | 2 | R4: a task with one path keeps `Io(T)` |
 | 3 | X2b: a node whose task has writers gets an empty own set (Y0b measured 8 hole calls per search run against 16). X2b builds it |
 | 4 | AW0b budget: neither (a) nor (b) yet. Probe AW0c first: K1's `Derive` and the `Await` of C5 share one `View` variant, so every match on `View` pays one extra arm, not two; report todomvc, widgets and stress against separate variants. Then (a) or the shared form goes to the user |
