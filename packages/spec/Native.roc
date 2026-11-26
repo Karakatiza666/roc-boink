@@ -1,6 +1,9 @@
 import core.TestHost
 import core.View
 import core.Attr
+import core.Ctx
+import core.Out
+import core.Await
 import Scm
 import Step
 import Emit
@@ -32,8 +35,8 @@ import Dom
 ## the location and its history, virtual time (`advance`, `tick-interval`),
 ## marked nodes, and staged HTTP stubs.
 ##
-## Events go through `TestHost.dispatch`, with the data the web host sends
-## (`runtime.js` `onEvent`): the value of a field, "true"/"false" for a
+## Events go through `TestHost.dispatch_given`, with the data the web host
+## sends (`runtime.js` `onEvent`): the value of a field, "true"/"false" for a
 ## checkbox, the key name, for a submit the form's first text field. An
 ## action fires what a browser fires: `click` moves the focus (`blur`, then
 ## `focus`), toggles a checkbox (then `input` and `change`), and submits the
@@ -42,14 +45,35 @@ import Dom
 ## default (typing a character, Backspace, Enter submits or clicks, Space
 ## clicks) and `keyup`, and the document key and window subscriptions.
 ##
-## Limits (docs/BOINK_SPECS.md 5): a handler that takes a Ctx cannot run in a
-## pure step, so a step that reaches one fails with that reason; the runner
-## starts no task, so HTTP stubs are staged only, and the steps that need an
-## effect the app started are refused for `native` (`Step.refusal`).
+## Two entry points share the steps. `check` is pure, for `roc test`: a step
+## that reaches a handler with a Ctx fails with that reason, and the effect
+## steps are refused (`Step.refusal`). `run!` runs on the spec platform
+## (`platforms/spec`, `zig build spec-native`, docs/BOINK_SPECS.md 16): the
+## handlers with a Ctx run with a recording Ctx, and what they send is the
+## effect layer: requests wait for `run-effect`, timers for `advance`, port
+## sends go to an outbox, URL changes move the location, tasks run to their
+## end after the step.
 Native := [].{
 
 	## The verdict lines of one run, and whether every step passed.
 	Report : { ok : Bool, lines : List(Str) }
+
+	## The cell a platform gives `run!`: the sends not yet taken, and the
+	## runner's state while a task runs (a task's writes reach it through the
+	## recording Ctx's `access!`). Its slots are hosted memory: a Roc value
+	## cannot carry state out of a `Ctx` call, which gives `{}`.
+	Cell(s) : {
+		record! : TestHost.Sent(s) => {},
+		drain! : {} => List(TestHost.Sent(s)),
+		hold! : Native.Held(s) => {},
+		release! : {} => Native.Held(s),
+	}
+
+	## What the cell holds while a task runs: the host, the task's deferred
+	## writes (`Io.defer!`, applied when it ends, last first), the port calls
+	## answered so far, and the writer of each write (`access!` mode >> 8,
+	## docs/BOINK_TASK_WRITES.md; kept for a check after X2, 16.10 Q4).
+	Held(s) : { host : TestHost(s), defer : List(Out.Reply(s)), port_calls : U64, writers : List(U64) }
 
 	## Parse `source` (a `.scm` spec) and run it on `view` mounted on `model`.
 	check : Str, View(s), s -> Native.Report
@@ -59,7 +83,7 @@ Native := [].{
 			Err(problem) => { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"] }
 		}
 
-	## Run a parsed spec on `view` mounted on `model`.
+	## Run a parsed spec on `view` mounted on `model`, with no effect.
 	run : Step.Spec, View(s), s -> Native.Report
 	run = |spec, view, model| {
 		head = "test ${Emit.quote(spec.name)}"
@@ -67,51 +91,130 @@ Native := [].{
 			Ok(ps) => ps
 			Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
 		}
-		location = spec.setup.fold(
-			"/",
-			|acc, s|
-				match s {
-					InitialLocation(l) => l
-					_ => acc
-				},
-		)
-		var $st = start(view, model, location)
-		var $lines = [head]
-		var $failed = 0.U64
-		var $n = 0.U64
+		var $st = start(view, model, initial_location(spec))
+		var $out = { lines: [head], failed: 0 }
 		for p in placed {
-			$n = $n + 1
-			line = Emit.step(p.step)
-			if $failed != 0 {
-				$lines = $lines.append("skip ${$n.to_str()} ${line}")
-			} else {
-				match step($st, p.step) {
-					Ok(next) => {
-						$st = next
-						$lines = $lines.append("ok ${$n.to_str()} ${line}")
+			$out = match $out.failed {
+				0 =>
+					match step($st, p.step) {
+						Ok(next) => {
+							$st = next
+							verdict($out, p, Ok({}))
+						}
+						Err(Fail(why)) => verdict($out, p, Err(why))
+						Err(Halt(call)) => verdict($out, p, Err("a handler of ${call.event} takes a Ctx; Native.check runs pure handlers only, Native.run! on the spec platform runs them (docs/BOINK_SPECS.md 16)"))
 					}
-					Err(why) => {
-						$failed = $n
-						$lines = $lines.append("fail ${$n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}")
-					}
-				}
+				_ => verdict($out, p, Ok({}))
 			}
 		}
-		total = placed.len().to_str()
-		last = if ($failed == 0) "passed ${total} of ${total}" else "failed at step ${$failed.to_str()} of ${total}"
-		{ ok: $failed == 0, lines: $lines.append(last) }
+		report($out, placed.len())
 	}
+
+	## Parse `source` and run it on `view` on the spec platform: `init!` gets a
+	## recording Ctx, so the sends of `init!` are seen; every step that runs app
+	## code runs the handlers with a Ctx (`settle!`), then the tasks they
+	## started (`run_tasks!`). `cell` is the platform's (docs/BOINK_SPECS.md 16.4).
+	run! : Str, View(s), (Ctx(s) => s), Native.Cell(s) => Native.Report
+	run! = |source, view, init!, cell| {
+		spec = match Step.parse(source) {
+			Ok(sp) => sp
+			Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"] }
+		}
+		head = "test ${Emit.quote(spec.name)}"
+		placed = match Step.for_runner(spec, Native, Native.with_effects) {
+			Ok(ps) => ps
+			Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
+		}
+		_ = (cell.drain!)({})
+		model = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
+		mounted = absorb(start(view, model, initial_location(spec)), (cell.drain!)({}))
+		var $out = { lines: [head], failed: 0 }
+		var $st = match run_tasks!(cell, mounted) {
+			Ok(st) => st
+			Err(why) => return { ok: Bool.False, lines: [head, "error init!: ${why}"] }
+		}
+		for p in placed {
+			if $out.failed == 0 {
+				match settle!(cell, $st, |st| step(st, p.step)) {
+					Ok(st1) =>
+						match run_tasks!(cell, st1) {
+							Ok(st2) => {
+								$st = st2
+								$out = verdict($out, p, Ok({}))
+							}
+							Err(why) => {
+								$out = verdict($out, p, Err(why))
+							}
+						}
+					Err(why) => {
+						$out = verdict($out, p, Err(why))
+					}
+				}
+			} else {
+				$out = verdict($out, p, Ok({}))
+			}
+		}
+		report($out, placed.len())
+	}
+
+	## The core steps `run!` runs that `check` refuses: the effect steps.
+	with_effects : Step -> Bool
+	with_effects = |s|
+		match s {
+			RunEffect(_) | ExpectPendingEffects(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
+			_ => Bool.False
+		}
 
 	## The lines of a report, each ended by a newline.
 	text : Native.Report -> Str
 	text = |r| Str.join_with(r.lines, "\n").concat("\n")
 }
 
+# ---------------------------------------------------------------- verdicts
+
+Lines : { lines : List(Str), failed : U64 }
+
+initial_location : Step.Spec -> Str
+initial_location = |spec|
+	spec.setup.fold(
+		"/",
+		|acc, s|
+			match s {
+				InitialLocation(l) => l
+				_ => acc
+			},
+	)
+
+# The line of step `p` (number: the lines so far): ok, fail with its reason, or skip after a failure.
+verdict : Lines, Step.Placed, Try({}, Str) -> Lines
+verdict = |out, p, result| {
+	n = out.lines.len()
+	line = Emit.step(p.step)
+	if out.failed != 0 {
+		{ ..out, lines: out.lines.append("skip ${n.to_str()} ${line}") }
+	} else {
+		match result {
+			Ok({}) => { ..out, lines: out.lines.append("ok ${n.to_str()} ${line}") }
+			Err(why) => { lines: out.lines.append("fail ${n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}"), failed: n }
+		}
+	}
+}
+
+report : Lines, U64 -> Native.Report
+report = |out, count| {
+	total = count.to_str()
+	last = if (out.failed == 0) "passed ${total} of ${total}" else "failed at step ${out.failed.to_str()} of ${total}"
+	{ ok: out.failed == 0, lines: out.lines.append(last) }
+}
+
 # ---------------------------------------------------------------- state
 
 # What a browser keeps beside the DOM. `values` and `checks`: the typed value
 # or checked state of a field with the app's value when it was set (`given`);
-# the app's value wins once the app writes a new one.
+# the app's value wins once the app writes a new one. The effect layer (`run!`):
+# `given` the models of the Ctx handlers this step reached, with what each sent
+# (`used` of them taken so far); the requests in send order; the timers; the
+# port outbox; the staged port answers; the tasks to run after the step.
 State(s) : {
 	view : View(s),
 	host : TestHost(s),
@@ -125,7 +228,33 @@ State(s) : {
 	back : List(Str),
 	forward : List(Str),
 	stubs : List(Step),
+	given : List(Given(s)),
+	used : U64,
+	requests : List(Request(s)),
+	timers : List(Timer(s)),
+	outbox : List({ port : Str, value : Str }),
+	port_answers : List({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
+	port_calls : U64,
+	runs : List(Run(s)),
+	log : List(Str),
+	writers : List(U64),
 }
+
+# Why a step stopped: it failed, or it reached a handler with a Ctx (`run!`
+# calls it and replays the step, `check` fails).
+Stop(s) : [Fail(Str), Halt(TestHost.CtxCall(s))]
+
+# The model a Ctx handler gave and what it sent.
+Given(s) : { model : s, sent : List(TestHost.Sent(s)) }
+
+# A request (`Ctx.Effect` `Http`, `HttpFile`), waiting for `run-effect` until `done`.
+Request(s) : { method : Str, url : Str, reply : (Ctx.Payload -> Out.Reply(s)), block : TestHost.Block, done : Bool }
+
+# A timer (`after!`, `debounce!` with its key), due at virtual time `due`.
+Timer(s) : { key : Str, due : U64, reply : (Ctx.Payload -> Out.Reply(s)), block : TestHost.Block }
+
+# A task started by a handler or by `init!`, run after the step.
+Run(s) : { task : (Await => Out.Reply(s)), block : TestHost.Block }
 
 start : View(s), s, Str -> State(s)
 start = |view, model, location| {
@@ -141,11 +270,25 @@ start = |view, model, location| {
 	back: [],
 	forward: [],
 	stubs: [],
+	given: [],
+	used: 0,
+	requests: [],
+	timers: [],
+	outbox: [],
+	port_answers: [],
+	port_calls: 0,
+	runs: [],
+	log: [],
+	writers: [],
 }
 
-# The most ticks one `advance` fires: a bound on the loop.
+# The most ticks and timers one `advance` fires: a bound on the loop.
 max_ticks : U64
 max_ticks = 100000
+
+# The most handlers with a Ctx one step reaches, and tasks one step starts: bounds on `run!`.
+max_calls : U64
+max_calls = 10000
 
 # ---------------------------------------------------------------- fields
 
@@ -228,18 +371,21 @@ form_text = |st, d, form|
 # ---------------------------------------------------------------- events
 
 # Dispatch at one element or subscription.
-fire : State(s), U64, Str, Str -> Try(State(s), Str)
-fire = |st, node, event, data|
-	match TestHost.dispatch(st.host, node, event, data) {
-		Ok(h) => Ok({ ..st, host: h })
-		Err(NeedsCtx) => Err("a handler of ${event} takes a Ctx; the native runner runs pure handlers only (docs/BOINK_SPECS.md 5)")
-		Err(NotModeled) => Err("a handler of ${event} is a list mode (remove_if, on_list, on_select), which TestHost does not run")
+fire : State(s), U64, Str, Str -> Try(State(s), Stop(s))
+fire = |st, node, event, data| {
+	ahead = st.given.drop_first(st.used)
+	match TestHost.dispatch_given(st.host, node, event, data, ahead.map(|g| g.model)) {
+		# The sends of each Ctx handler, after its write (as the web host).
+		Ok((h, n)) => Ok(ahead.take_first(n).fold({ ..st, host: h, used: st.used + n }, |s1, g| absorb(s1, g.sent)))
+		Err(NeedsCtx(call)) => Err(Halt(call))
+		Err(NotModeled) => Err(Fail("a handler of ${event} is a list mode (remove_if, on_list, on_select), which TestHost does not run"))
 		# A handler before it removed the element: nothing more happens there.
 		Err(NoNode) => Ok(st)
 	}
+}
 
 # A DOM event at `node` with the data of its target, then the window subscriptions of it.
-event_at : State(s), U64, Str -> Try(State(s), Str)
+event_at : State(s), U64, Str -> Try(State(s), Stop(s))
 event_at = |st, node, event| {
 	d = Dom.of(st.host)
 	data = match Dom.get(d, node) {
@@ -249,7 +395,7 @@ event_at = |st, node, event| {
 	event_with(st, node, event, data)
 }
 
-event_with : State(s), U64, Str, Str -> Try(State(s), Str)
+event_with : State(s), U64, Str, Str -> Try(State(s), Stop(s))
 event_with = |st, node, event, data| {
 	st1 = fire(st, node, event, data)?
 	window(st1, event, if (event.starts_with("key")) data else "")
@@ -257,7 +403,7 @@ event_with = |st, node, event, data| {
 
 # Fire the subscriptions of `kind` whose argument passes `want`, as `event`
 # with `data`. Gives the state and how many there were.
-subs : State(s), Str, (Str -> Bool), Str, Str -> Try((State(s), U64), Str)
+subs : State(s), Str, (Str -> Bool), Str, Str -> Try((State(s), U64), Stop(s))
 subs = |st, kind, want, event, data| {
 	found = Dom.of(st.host).subscriptions().keep_if(|x| x.kind == kind and want(x.arg))
 	var $st = st
@@ -267,7 +413,7 @@ subs = |st, kind, want, event, data| {
 	Ok(($st, found.len()))
 }
 
-window : State(s), Str, Str -> Try(State(s), Str)
+window : State(s), Str, Str -> Try(State(s), Stop(s))
 window = |st, event, data| {
 	(st1, _) = subs(st, "window", |a| a == event, event, data)?
 	Ok(st1)
@@ -275,7 +421,7 @@ window = |st, event, data| {
 
 # Move the focus. Leaving a text field whose value changed fires `change`,
 # then `blur`; the new element gets `focus`.
-move_focus : State(s), Try(U64, [NoFocus]) -> Try(State(s), Str)
+move_focus : State(s), Try(U64, [NoFocus]) -> Try(State(s), Stop(s))
 move_focus = |st, to|
 	if to == st.focus {
 		Ok(st)
@@ -305,14 +451,14 @@ move_focus = |st, to|
 	}
 
 # The element a locator names, ready for an action: visible and enabled.
-actionable : State(s), Step.Loc -> Try((Dom, Dom.Elem), Str)
+actionable : State(s), Step.Loc -> Try((Dom, Dom.Elem), Stop(s))
 actionable = |st, loc| {
 	d = Dom.of(st.host)
-	e = Dom.resolve(d, loc)?
+	e = Dom.resolve(d, loc) ? Fail
 	if !Dom.visible(d, e) {
-		Err("the element is not visible")
+		Err(Fail("the element is not visible"))
 	} else if Dom.disabled(d, e) {
-		Err("the element is disabled")
+		Err(Fail("the element is disabled"))
 	} else {
 		Ok((d, e))
 	}
@@ -326,7 +472,7 @@ again = |st, node| {
 	Ok((d, e))
 }
 
-click : State(s), Dom, Dom.Elem -> Try(State(s), Str)
+click : State(s), Dom, Dom.Elem -> Try(State(s), Stop(s))
 click = |st, d, e| {
 	st1 = move_focus(st, if (Dom.focusable(d, e)) Ok(e.node) else Err(NoFocus))?
 	st2 = match again(st1, e.node) {
@@ -353,12 +499,12 @@ click = |st, d, e| {
 }
 
 # Check or uncheck: a click when the state differs, then the state must be `want`.
-set_check : State(s), Step.Loc, Bool -> Try(State(s), Str)
+set_check : State(s), Step.Loc, Bool -> Try(State(s), Stop(s))
 set_check = |st, loc, want| {
 	(d, e) = actionable(st, loc)?
 	if Dom.is_toggle(e) {
 		if !want and Dom.input_type(e) == "radio" {
-			Err("a radio button cannot be unchecked")
+			Err(Fail("a radio button cannot be unchecked"))
 		} else if checked_of(st, e) == want {
 			Ok(st)
 		} else {
@@ -367,7 +513,7 @@ set_check = |st, loc, want| {
 				Ok((_, e1)) => checked_of(st1, e1)
 				Err(_) => !want
 			}
-			if (now == want) Ok(st1) else Err("the click did not change the checked state")
+			if (now == want) Ok(st1) else Err(Fail("the click did not change the checked state"))
 		}
 	} else if ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].contains(Dom.role_of(d, e)) {
 		aria = |s1, n| match again(s1, n) {
@@ -378,10 +524,10 @@ set_check = |st, loc, want| {
 			Ok(st)
 		} else {
 			st1 = click(st, d, e)?
-			if (aria(st1, e.node) == want) Ok(st1) else Err("the click did not change aria-checked")
+			if (aria(st1, e.node) == want) Ok(st1) else Err(Fail("the click did not change aria-checked"))
 		}
 	} else {
-		Err("check needs a checkbox or radio button, got <${e.tag}>")
+		Err(Fail("check needs a checkbox or radio button, got <${e.tag}>"))
 	}
 }
 
@@ -409,7 +555,7 @@ key_data = |c| {
 }
 
 # The document key subscriptions of `event`: argument "event\nprevent\nkeys...".
-key_subs : State(s), Str, Step.Chord -> Try(State(s), Str)
+key_subs : State(s), Str, Step.Chord -> Try(State(s), Stop(s))
 key_subs = |st, event, chord| {
 	key = key_name(chord.key)
 	want = |arg|
@@ -422,7 +568,7 @@ key_subs = |st, event, chord| {
 }
 
 # One key event at the focus (or the window alone when nothing has the focus).
-key_event : State(s), Str, Step.Chord -> Try(State(s), Str)
+key_event : State(s), Str, Step.Chord -> Try(State(s), Stop(s))
 key_event = |st, event, chord| {
 	key = key_name(chord.key)
 	st1 = match st.focus {
@@ -433,7 +579,7 @@ key_event = |st, event, chord| {
 }
 
 # What a key does at the focused element after its `keydown`.
-key_default : State(s), Step.Chord -> Try(State(s), Str)
+key_default : State(s), Step.Chord -> Try(State(s), Stop(s))
 key_default = |st, chord| {
 	key = key_name(chord.key)
 	plain = !chord.ctrl and !chord.meta and !chord.alt
@@ -464,7 +610,7 @@ key_default = |st, chord| {
 	}
 }
 
-press : State(s), [Focused, At(Step.Loc)], Step.Chord -> Try(State(s), Str)
+press : State(s), [Focused, At(Step.Loc)], Step.Chord -> Try(State(s), Stop(s))
 press = |st, at, chord| {
 	st1 = match at {
 		At(loc) => {
@@ -479,56 +625,325 @@ press = |st, at, chord| {
 }
 
 # Fire the url subscriptions with the new location.
-go : State(s), Str, List(Str), List(Str) -> Try(State(s), Str)
+go : State(s), Str, List(Str), List(Str) -> Try(State(s), Stop(s))
 go = |st, location, back, forward| {
 	(st1, _) = subs({ ..st, location, back, forward }, "url", |_| Bool.True, "url", location)?
 	Ok(st1)
 }
 
 # Virtual time: the `every` subscriptions tick at the multiples of their period.
-advance : State(s), U64 -> Try(State(s), Str)
+# Virtual time: the `every` subscriptions tick at the multiples of their
+# period, and the timers fire when due (ticks first at the same time; timers
+# in the order they were set).
+advance : State(s), U64 -> Try(State(s), Stop(s))
 advance = |st, ms| {
 	stop = st.now + ms
 	var $st = st
 	var $ticks = 0.U64
 	while $st.now < stop {
 		periods = Dom.of($st.host).subscriptions().keep_if(|x| x.kind == "every").keep_oks(|x| U64.from_str(x.arg)).keep_if(|p| p > 0)
-		next = periods.fold(stop + 1, |m, p| {
+		tick = periods.fold(stop + 1, |m, p| {
 			t = ($st.now // p + 1) * p
 			if (t < m) t else m
 		})
+		timer = $st.timers.fold(stop + 1, |m, t| if (t.due < m) t.due else m)
+		next = if (timer < tick) timer else tick
 		if next > stop {
 			$st = { ..$st, now: stop }
 		} else {
 			$ticks = $ticks + 1
 			if $ticks > max_ticks {
-				return Err("more than ${max_ticks.to_str()} ticks in one advance")
+				return Err(Fail("more than ${max_ticks.to_str()} ticks and timers in one advance"))
 			}
 			at = { ..$st, now: next }
-			(s1, _) = subs(at, "every", |a| (U64.from_str(a) ?? 0) > 0 and next % (U64.from_str(a) ?? 1) == 0, "every", next.to_str())?
-			$st = s1
+			ticked = if tick == next {
+				(s1, _) = subs(at, "every", |a| (U64.from_str(a) ?? 0) > 0 and next % (U64.from_str(a) ?? 1) == 0, "every", next.to_str())?
+				s1
+			} else {
+				at
+			}
+			$st = fire_timers(ticked)
 		}
 	}
 	Ok($st)
 }
 
+# The timers due now, each replied with the time, in the order they were set.
+fire_timers : State(s) -> State(s)
+fire_timers = |st| {
+	due = st.timers.keep_if(|t| t.due <= st.now)
+	due.fold({ ..st, timers: st.timers.keep_if(|t| t.due > st.now) }, |s1, t| { ..s1, host: TestHost.reply(s1.host, (t.reply)(time_payload(s1.now)), t.block) })
+}
+
+# ---------------------------------------------------------------- effects
+
+time_payload : U64 -> Ctx.Payload
+time_payload = |now| { status: 200, headers: [], body: [], time: now.to_i64_wrap(), value: "" }
+
+# What a request gets: a staged response, or a rejection. The last stub for a
+# URL wins; `stub-http-reject` names that stub's label, or the URL itself.
+Answer : [Respond({ status : U16, headers : List({ name : Str, value : Str }), body : Str }), Reject([Network, Timeout])]
+
+stub_for : List(Step), Str -> Try(Answer, [NoStub])
+stub_for = |stubs, url| {
+	var $found = Err(NoStub)
+	var $label = url
+	for s in stubs {
+		match s {
+			StubHttp(x) if x.url == url => {
+				$found = Ok(Respond({ status: x.status.to_u16_wrap(), headers: x.headers, body: x.body }))
+				$label = x.label
+			}
+			StubHttpReject(x) if x.label == $label or x.label == url => {
+				$found = Ok(Reject(x.kind))
+			}
+			_ => {}
+		}
+	}
+	$found
+}
+
+# A response as `Ctx` sees it: status 0 a network error, 1 a timeout (`Ctx.http_try`).
+http_payload : Answer, U64 -> Ctx.Payload
+http_payload = |answer, now|
+	match answer {
+		Respond(r) => { status: r.status, headers: r.headers, body: r.body.to_utf8(), time: now.to_i64_wrap(), value: "" }
+		Reject(Network) => { status: 0, headers: [], body: [], time: now.to_i64_wrap(), value: "" }
+		Reject(Timeout) => { status: 1, headers: [], body: [], time: now.to_i64_wrap(), value: "" }
+	}
+
+# A digest: from a stub with the URL `DIGEST` (its body), else SHA-256 of the
+# bytes (the one hash Roc has built in; other algorithms give no bytes, as a
+# failed digest) (docs/BOINK_SPECS.md 16.10 Q2).
+digest : List(Step), Str, List(U8) -> List(U8)
+digest = |stubs, alg, bytes|
+	match stub_for(stubs, "DIGEST") {
+		Ok(Respond(r)) => r.body.to_utf8()
+		_ => if (alg == "SHA-256") Crypto.SHA256.hash(bytes).to_bytes() else []
+	}
+
+# Take what handlers sent, in send order (docs/BOINK_SPECS.md 16.5): requests
+# wait for `run-effect`; a timer waits for `advance` (a key replaces the timer
+# with that key; 0 ms, `now!`, is answered now with the virtual clock); the
+# URL and digests are answered now; tasks run after the step; a cancel drops
+# the timer with its key; navigate, push and replace move the location (no
+# `url` subscription fires, as `pushState`); port sends go to the outbox; a
+# log line is kept. Dialogs, focus requests (7, 8, 9) and edit reports (10)
+# are not modeled.
+absorb : State(s), List(TestHost.Sent(s)) -> State(s)
+absorb = |st, sent|
+	sent.fold(
+		st,
+		|s1, x|
+			match x {
+				Sent(Reply(Http(method, url, _, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
+				Sent(Reply(HttpFile(method, url, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
+				Sent(Reply(Timer(key, ms), reply), block) =>
+					if ms == 0 {
+						{ ..s1, host: TestHost.reply(s1.host, reply(time_payload(s1.now)), block) }
+					} else {
+						kept = if (key == "") s1.timers else s1.timers.keep_if(|t| t.key != key)
+						{ ..s1, timers: kept.append({ key, due: s1.now + ms, reply, block }) }
+					}
+				Sent(Reply(Url, reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), value: s1.location }), block) }
+				Sent(Reply(Digest(alg, bytes), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, bytes) }), block) }
+				Sent(Reply(DigestFile(alg, _), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, []) }), block) }
+				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
+				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
+				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }
+				Said(3, url, _) | Said(4, url, _) => { ..s1, location: url, back: s1.back.append(s1.location), forward: [] }
+				Said(5, url, _) => { ..s1, location: url }
+				Said(6, port, value) => { ..s1, outbox: s1.outbox.append({ port, value }) }
+				Said(_, _, _) => s1
+			},
+	)
+
+# `run-effect N`: request N (in send order) gets its stub.
+run_effect : State(s), U64 -> Try(State(s), Stop(s))
+run_effect = |st, n|
+	match st.requests.get(n - 1) {
+		Err(_) => Err(Fail("no effect ${n.to_str()}: ${st.requests.len().to_str()} sent"))
+		Ok(r) if r.done => Err(Fail("effect ${n.to_str()} (${r.method} ${r.url}) already ran"))
+		Ok(r) =>
+			match stub_for(st.stubs, r.url) {
+				Err(NoStub) => Err(Fail("no stub for ${r.method} ${r.url}"))
+				Ok(answer) => {
+					host = TestHost.reply(st.host, (r.reply)(http_payload(answer, st.now)), r.block)
+					Ok({ ..st, host, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests })
+				}
+			}
+	}
+
+# Run `f` (one step) until it ends: each handler with a Ctx it reaches runs once
+# with a recording Ctx, and the step runs again from `st` with that handler's
+# model (`TestHost.dispatch_given`). The step is pure, so the replay reaches the
+# same handler with the same model; the sends are taken right after each call.
+settle! : Native.Cell(s), State(s), (State(s) -> Try(State(s), Stop(s))) => Try(State(s), Str)
+settle! = |cell, st, f| {
+	var $given = []
+	while $given.len() <= max_calls {
+		match f({ ..st, given: $given, used: 0 }) {
+			Ok(done) => return Ok({ ..done, given: [], used: 0 })
+			Err(Fail(why)) => return Err(why)
+			Err(Halt(call)) => {
+				ctx = TestHost.recorder(cell.record!, access_of(cell, call.block), call.block)
+				model = (call.act)(call.model, call.env, 0, call.ev, ctx)
+				$given = $given.append({ model, sent: (cell.drain!)({}) })
+			}
+		}
+	}
+	Err("more than ${max_calls.to_str()} handlers with a Ctx in one step")
+}
+
+# Run the started tasks to their end, in order; a task's own starts run after it.
+# A task gets the spec's staged answers (`await_of`); its writes go through the
+# cell (`access_of`); its deferred writes apply when it ends, last first, then
+# its end write.
+run_tasks! : Native.Cell(s), State(s) => Try(State(s), Str)
+run_tasks! = |cell, st| {
+	var $st = st
+	var $n = 0.U64
+	while !$st.runs.is_empty() {
+		if $n >= max_calls {
+			return Err("more than ${max_calls.to_str()} tasks after one step")
+		}
+		$n = $n + 1
+		match $st.runs {
+			[r, .. as rest] => {
+				now = { ..$st, runs: rest }
+				(cell.hold!)({ host: now.host, defer: [], port_calls: now.port_calls, writers: [] })
+				end = (r.task)(await_of(cell, now))
+				held = (cell.release!)({})
+				deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
+				$st = absorb({ ..now, host: TestHost.reply(deferred, end, r.block), port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, (cell.drain!)({}))
+			}
+			[] => {}
+		}
+	}
+	Ok($st)
+}
+
+# The recording Ctx's `access!` for a task of `block`: mode 0 writes now, 1
+# keeps the write for the task's end, 2 reads; the high bits name the writer
+# (docs/BOINK_TASK_WRITES.md). Gives the model and the block's env now.
+access_of : Native.Cell(s), TestHost.Block -> (U32, Out.Reply(s) => (s, List(U64)))
+access_of = |cell, block|
+	|mode, r| {
+		held = (cell.release!)({})
+		kind = U32.bitwise_and(mode, 255)
+		writer = (mode // 256).to_u64()
+		next =
+			if kind == 0 {
+				{ ..held, host: TestHost.reply(held.host, r, block), writers: held.writers.append(writer) }
+			} else if kind == 1 {
+				{ ..held, defer: held.defer.append(r), writers: held.writers.append(writer) }
+			} else {
+				held
+			}
+		(cell.hold!)(next)
+		(TestHost.model(next.host), TestHost.env_of(next.host, block) ?? [])
+	}
+
+# The `Await` of a task: the spec's staged answers (docs/BOINK_SPECS.md 16.5).
+# Kind 1 a request by URL from the stubs, 2 sleep at once (16.10 Q3), 3 and 4
+# digests, 5 the virtual clock, 6 the location, 7 the next `answer-port`;
+# 100 + k the `Io` kinds, packed as `Io.of_task` reads them, with
+# `Io.scripted`'s answers (0: scripted, so `pf.Task` runs children in order;
+# 13: canceled, so a `when!` that is not true at once ends the task).
+await_of : Native.Cell(s), State(s) -> Await
+await_of = |cell, st|
+	Await.new(
+		|kind, _, a, b, c|
+			if kind == 1 {
+				match stub_for(st.stubs, b) {
+					Ok(answer) => {
+						p = http_payload(answer, st.now)
+						{ status: p.status, body: p.body }
+					}
+					Err(_) => { status: 0, body: [] }
+				}
+			} else if kind == 2 {
+				{ status: 200, body: [] }
+			} else if kind == 3 or kind == 4 {
+				{ status: 200, body: digest(st.stubs, a, c) }
+			} else if kind == 5 {
+				{ status: 200, body: st.now.to_str().to_utf8() }
+			} else if kind == 6 {
+				{ status: 200, body: st.location.to_utf8() }
+			} else if kind == 7 {
+				held = (cell.release!)({})
+				k = held.port_calls + 1
+				(cell.hold!)({ ..held, port_calls: k })
+				match st.port_answers.find_last(|x| x.occurrence == k) {
+					Ok({ answer: Reply(json), occurrence: _ }) => { status: 200, body: json.to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			} else {
+				io_answer(st, kind - 100, a, c)
+			},
+	)
+
+# An `Io` operation of a task, packed: body, text, number (8 bytes) and text length (4 bytes), little endian.
+io_answer : State(s), U32, Str, List(U8) -> { status : U16, body : List(U8) }
+io_answer = |st, kind, text, _|
+	if kind == 0 {
+		pack(7, 0, "", [])
+	} else if kind == 1 {
+		first = text.split_on("\n").first() ?? ""
+		url = match first.split_first(" ") {
+			Ok({ before: _, after }) => after
+			Err(_) => first
+		}
+		match stub_for(st.stubs, url) {
+			Ok(Respond(r)) => pack(r.status, 0, Str.join_with(r.headers.map(|h| "${h.name}\t${h.value}"), "\n"), r.body.to_utf8())
+			Ok(Reject(Timeout)) => pack(1, 0, "", [])
+			Ok(Reject(Network)) => pack(0, 0, "rejected", [])
+			Err(_) => pack(0, 0, "no stub for ${first}", [])
+		}
+	} else if kind == 5 {
+		pack(200, st.now, "", [])
+	} else if kind == 10 {
+		pack(0, 0, "", [])
+	} else if kind == 13 {
+		pack(2, 0, "", [])
+	} else {
+		pack(200, 0, "", [])
+	}
+
+pack : U16, U64, Str, List(U8) -> { status : U16, body : List(U8) }
+pack = |status, num, text, body| {
+	t = text.to_utf8()
+	{ status, body: body.concat(t).concat(le(num, 8)).concat(le(t.len(), 4)) }
+}
+
+le : U64, U64 -> List(U8)
+le = |n, width| {
+	var $out = []
+	var $v = n
+	while $out.len() < width {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+	}
+	$out
+}
+
 # ---------------------------------------------------------------- steps
 
-expect_true : Bool, Str -> Try({}, Str)
-expect_true = |ok, why| if (ok) Ok({}) else Err(why)
+expect_true : Bool, Str -> Try({}, [Fail(Str)])
+expect_true = |ok, why| if (ok) Ok({}) else Err(Fail(why))
 
 show_list : List(Str) -> Str
 show_list = |xs| "[${Str.join_with(xs.map(Emit.quote), " ")}]"
 
 # The element a check reads (no visibility needed).
-read : State(s), Step.Loc -> Try((Dom, Dom.Elem), Str)
+read : State(s), Step.Loc -> Try((Dom, Dom.Elem), Stop(s))
 read = |st, loc| {
 	d = Dom.of(st.host)
-	e = Dom.resolve(d, loc)?
+	e = Dom.resolve(d, loc) ? Fail
 	Ok((d, e))
 }
 
-step : State(s), Step -> Try(State(s), Str)
+step : State(s), Step -> Try(State(s), Stop(s))
 step = |st, s|
 	match s {
 		Click(loc) => {
@@ -538,15 +953,15 @@ step = |st, s|
 		Fill(loc, text) => {
 			(_, e) = actionable(st, loc)?
 			if !(Dom.is_text_field(e) or Dom.has_attr(e, "contenteditable")) {
-				return Err("fill needs a text field, textarea or contenteditable element, got <${e.tag}>")
+				return Err(Fail("fill needs a text field, textarea or contenteditable element, got <${e.tag}>"))
 			}
 			if Dom.has_attr(e, "readonly") {
-				return Err("the field is read-only")
+				return Err(Fail("the field is read-only"))
 			}
 			st1 = move_focus(st, Ok(e.node))?
 			match again(st1, e.node) {
 				Ok((d1, e1)) => event_with(set_value(st1, d1, e1, text), e.node, "input", text)
-				Err(_) => Err("the field went away when it got the focus")
+				Err(_) => Err(Fail("the field went away when it got the focus"))
 			}
 		}
 		Check(loc) => set_check(st, loc, Bool.True)
@@ -554,7 +969,7 @@ step = |st, s|
 		SelectOption(loc, want) => {
 			(d, e) = actionable(st, loc)?
 			if e.tag != "select" {
-				return Err("select-option needs a <select>, got <${e.tag}>")
+				return Err(Fail("select-option needs a <select>, got <${e.tag}>"))
 			}
 			options = Dom.descendants(d, e).keep_if(|o| o.tag == "option")
 			match options.find_first(|o| option_value(o) == want or Dom.normalize(Dom.text(o)) == Dom.normalize(want)) {
@@ -563,7 +978,7 @@ step = |st, s|
 					st1 = event_with(set_value(st, d, e, v), e.node, "input", v)?
 					event_with(st1, e.node, "change", v)
 				}
-				Err(_) => Err("no option \"${want}\"")
+				Err(_) => Err(Fail("no option \"${want}\""))
 			}
 		}
 		Press({ target: at, chord }) => press(st, at, chord)
@@ -579,19 +994,19 @@ step = |st, s|
 			(d, e) = read(st, loc)?
 			match Dom.form_of(d, e) {
 				Ok(f) => event_at(st, f.node, "submit")
-				Err(_) => Err("the element is not in a form")
+				Err(_) => Err(Fail("the element is not in a form"))
 			}
 		}
 		Navigate(location) => go(st, location, st.back.append(st.location), [])
 		Back =>
 			match st.back.last() {
 				Ok(l) => go(st, l, st.back.drop_last(1), st.forward.append(st.location))
-				Err(_) => Err("there is no page to go back to")
+				Err(_) => Err(Fail("there is no page to go back to"))
 			}
 		Forward =>
 			match st.forward.last() {
 				Ok(l) => go(st, l, st.back.append(st.location), st.forward.drop_last(1))
-				Err(_) => Err("there is no page to go forward to")
+				Err(_) => Err(Fail("there is no page to go forward to"))
 			}
 		PointerMove(loc) => {
 			(_, e) = actionable(st, loc)?
@@ -632,14 +1047,14 @@ step = |st, s|
 			(_, e) = read(st, loc)?
 			match Dom.attr(e, name) {
 				Ok(v) if v == value => Ok(st)
-				Ok(v) => Err("${name} is ${Emit.quote(v)}")
-				Err(_) => Err("no attribute ${name}")
+				Ok(v) => Err(Fail("${name} is ${Emit.quote(v)}"))
+				Err(_) => Err(Fail("no attribute ${name}"))
 			}
 		}
 		ExpectNoAttr({ target: loc, name }) => {
 			(_, e) = read(st, loc)?
 			match Dom.attr(e, name) {
-				Ok(v) => Err("${name} is ${Emit.quote(v)}")
+				Ok(v) => Err(Fail("${name} is ${Emit.quote(v)}"))
 				Err(_) => Ok(st)
 			}
 		}
@@ -685,7 +1100,7 @@ step = |st, s|
 			if TestHost.lawful(st.host) {
 				Ok(st)
 			} else {
-				Err("the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}")
+				Err(Fail("the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}"))
 			}
 		ExpectCalls(want) => {
 			got = TestHost.evals(st.host)
@@ -715,13 +1130,28 @@ step = |st, s|
 			(_, e) = read(st, loc)?
 			match st.marks.get(name) {
 				Ok(n) if n == e.node => Ok(st)
-				Ok(_) => Err("it is another element than the one marked ${Emit.quote(name)}")
-				Err(_) => Err("no node is marked ${Emit.quote(name)}")
+				Ok(_) => Err(Fail("it is another element than the one marked ${Emit.quote(name)}"))
+				Err(_) => Err(Fail("no node is marked ${Emit.quote(name)}"))
 			}
 		}
 		Advance(ms) => advance(st, ms)
+		RunEffect(n) => run_effect(st, n)
+		ExpectPendingEffects(want) => {
+			got = st.requests.count_if(|r| !r.done)
+			expect_true(got == want, "${got.to_str()} pending")?
+			Ok(st)
+		}
+		AnswerPort(a) => Ok({ ..st, port_answers: st.port_answers.append(a) })
+		ExpectPortSent({ port, index, json }) => {
+			sent = st.outbox.keep_if(|o| o.port == port)
+			match sent.get(index - 1) {
+				Ok(o) if o.value == json => Ok(st)
+				Ok(o) => Err(Fail("send ${index.to_str()} on ${Emit.quote(port)} is ${Emit.quote(o.value)}"))
+				Err(_) => Err(Fail("${sent.len().to_str()} send(s) on ${Emit.quote(port)}"))
+			}
+		}
 		# Refused for native by `Step.refusal`, or host steps of other runners.
-		_ => Err("${Step.name(s)} does not run on native")
+		_ => Err(Fail("${Step.name(s)} does not run on native"))
 	}
 
 # ---------------------------------------------------------------- tests
@@ -774,10 +1204,55 @@ expect {
 # Locator errors: none, two, and a refused step.
 expect form_check("(click (role button :name \"Nope\"))").lines.get(1) == Ok("fail 1 click role button \"Nope\" # 1:21: no element matches")
 expect form_check("(click (css \"button\"))").lines.get(1) == Ok("fail 1 click css \"button\" # 1:21: 2 elements match; add :nth K")
-expect form_check("(run-effect 1)").lines.get(1) == Ok("error 1:21: run-effect does not run on native: the native runner starts no effect: a handler with a Ctx cannot run in a pure step; put it in (only ...) for the other hosts")
+expect form_check("(run-effect 1)").lines.get(1) == Ok("error 1:21: run-effect does not run on native: Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native); put it in (only ...) for the other hosts")
 
 # Typing a key in the focused field, Enter submits.
 expect {
 	r = form_check("(fill (label \"Title\") \"a\")\n(press \"b\")\n(press (label \"Title\") \"Enter\")\n(expect-text (css \"output\") \"ab|n|ab|\")")
 	r.ok
+}
+
+# Run `steps` from `st`; the reason of the first that stops.
+steps_on : State(s), List(Step) -> Try(State(s), Str)
+steps_on = |st, steps| {
+	var $st = st
+	for s in steps {
+		match step($st, s) {
+			Ok(next) => {
+				$st = next
+			}
+			Err(Fail(why)) => return Err(why)
+			Err(Halt(call)) => return Err("halt at ${call.event}")
+		}
+	}
+	Ok($st)
+}
+
+reason : Try(State(s), Str) -> Str
+reason = |r|
+	match r {
+		Ok(_) => "ok"
+		Err(why) => why
+	}
+
+# The effect layer on sends made by hand (`run!` takes them from a recording
+# Ctx): a request waits for its stub, a port send reaches the outbox, a push
+# moves the location, a debounced timer fires once on `advance`.
+expect {
+	view : View({ got : Str, ticks : U64 })
+	view = View.el("p", [], [View.text_of(|m| "${m.got} ${m.ticks.to_str()}")])
+	get : TestHost.Sent({ got : Str, ticks : U64 })
+	get = Sent(Reply(Http("GET", "/a", [], [], 0), |p| |m, _, _| { ..m, got: Str.from_utf8_lossy(p.body) }), TestHost.root)
+	tick : TestHost.Sent({ got : Str, ticks : U64 })
+	tick = Sent(Reply(Timer("k", 100), |_| |m, _, _| { ..m, ticks: m.ticks + 1 }), TestHost.root)
+	st0 = absorb(start(view, { got: "", ticks: 0 }, "/"), [get, Said(6, "out", "1"), Said(4, "/x", ""), tick, tick])
+	run = |steps| steps_on(st0, steps)
+	stub = StubHttp({ label: "a", url: "/a", status: 200, body: "hi", headers: [] })
+	done = run([ExpectPendingEffects(1), stub, RunEffect(1), ExpectPendingEffects(0), ExpectPortSent({ port: "out", index: 1, json: "1" }), Advance(150)])
+	no_stub = run([RunEffect(1)])
+	twice = run([stub, RunEffect(1), RunEffect(1)])
+	match done {
+		Ok(st) => st.host.html() == "<p>hi 1</p>" and st.location == "/x" and st.back == ["/"] and reason(no_stub) == "no stub for GET /a" and reason(twice) == "effect 1 (GET /a) already ran"
+		Err(_) => Bool.False
+	}
 }

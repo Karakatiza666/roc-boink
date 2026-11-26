@@ -266,13 +266,20 @@ Step := [
 	## blocks. A core step the runner cannot run refuses the spec with the
 	## step's name (docs/BOINK_SPECS.md 3.2: no silent skip).
 	for_host : Spec, Host -> Try(List(Placed), Scm.Problem)
-	for_host = |spec, host| {
+	for_host = |spec, host| Step.for_runner(spec, host, |_| Bool.False)
+
+	## `for_host` for a runner that also runs the refused core steps `also`
+	## accepts: the native runner with effects (`Native.run!`) runs the effect steps.
+	for_runner : Spec, Host, (Step -> Bool) -> Try(List(Placed), Scm.Problem)
+	for_runner = |spec, host, also| {
 		var $out = []
 		for p in spec.steps {
 			if p.only.is_empty() {
-				match Step.refusal(p.step, host) {
-					Ok(why) => return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on ${Step.host_name(host)}: ${why}; put it in (only ...) for the other hosts" })
-					Err(_) => {}
+				if !also(p.step) {
+					match Step.refusal(p.step, host) {
+						Ok(why) => return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on ${Step.host_name(host)}: ${why}; put it in (only ...) for the other hosts" })
+						Err(_) => {}
+					}
 				}
 				$out = $out.append(p)
 			} else if p.only.contains(host) {
@@ -287,12 +294,12 @@ Step := [
 	refusal = |step, host|
 		match (host, step) {
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
-			(Native, ExpectPendingEffects(_)) => Ok("the native runner runs a task to its end when it starts")
+			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
 			(Native, Until(_)) => Ok("the native runner has virtual time only")
-			(Native, RunEffect(_)) => Ok("the native runner starts no effect: a handler with a Ctx cannot run in a pure step")
-			(Native, AnswerPort(_)) => Ok("the native runner starts no task, so no port call waits")
-			(Native, ExpectPortSent(_)) => Ok("the native runner sees no port send: it goes through a Ctx")
+			(Native, RunEffect(_)) => Ok(no_effects)
+			(Native, AnswerPort(_)) => Ok(no_effects)
+			(Native, ExpectPortSent(_)) => Ok(no_effects)
 			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
@@ -1493,3 +1500,7 @@ expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: pr
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
+
+# Why `Native.check` refuses the effect steps (`Native.run!` runs them).
+no_effects : Str
+no_effects = "Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native)"

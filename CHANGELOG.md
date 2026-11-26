@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Specs SP1c: effects natively on a test-only spec platform (docs/BOINK_SPECS.md 16.11)
+
+- New test-only platform `platforms/spec/`: a web app is built against it with `roc build --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc` (no app source change) and linked with its small host (a cell of boxed values, stdout, argv, file reads). `Task` and `WebSocket` have the web API (children run at once; no network). No release build names it.
+- Core `TestHost`: `Sent`, `recorder` (a `Ctx` that records sends), `reply`, `Block` (a reply takes the env of its block now and is dropped when its item left), `dispatch_given` and `CtxCall`. `dispatch` is unchanged for callers.
+- `packages/spec`: `Native.run!` runs a spec with effects. The steps stay pure (`Native.check` and `roc test` unchanged); `run!` calls each Ctx handler a step reaches with the recording `Ctx` and replays the step with its model. Requests wait for `run-effect N`, `expect-pending-effects N` counts them, timers fire on `advance`, `emit-port` runs Ctx port handlers, `expect-port-sent` reads the outbox, URL changes move the location, tasks run after the step. `Step.for_runner`; `Native.check` refuses the effect steps with the reason that `Native.run!` runs them.
+- `zig build spec-native` (`platforms/spec/run.sh`), part of `zig build test`: new specs `examples/fetch/specs/fetch.scm` (29 steps) and `examples/ports/specs/ports.scm` (11 steps) and the counter spec pass natively. A mutant reply that drops the response body fails the fetch spec.
+- Release sizes unchanged (`scripts/perf-record.sh sizes`).
+
 ### SP2c: the test clock out of the release runtime.js (docs/BOINK_SPECS.md 6.1)
 
 - Rule: test-only code costs a release build nothing, as `platforms/spec` does. The SP2 test clock (`manual-time`, `app.advance`, `app.tick`) is no longer in `platforms/web/www/runtime.js`; that file is again byte-equal to its state before SP2, with no hook for a clock.

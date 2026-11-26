@@ -198,23 +198,138 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## a pure step (`NeedsCtx`), and TestHost does not run the list modes
 	## (`remove_if`, `on_list`, `on_select`: `NotModeled`); then nothing runs.
 	dispatch : TestHost(s), U64, Str, Str -> Try(TestHost(s), [NeedsCtx, NotModeled, NoNode])
-	dispatch = |h, node, event, ev| {
+	dispatch = |h, node, event, ev|
+		match TestHost.dispatch_given(h, node, event, ev, []) {
+			Ok((h1, _)) => Ok(h1)
+			Err(NeedsCtx(_)) => Err(NeedsCtx)
+			Err(NotModeled) => Err(NotModeled)
+			Err(NoNode) => Err(NoNode)
+		}
+
+	## `dispatch` that also runs the handlers that take a Ctx, with their
+	## models from `given`: the model each Ctx handler gave, in the order the
+	## dispatch reaches them. The first Ctx handler past `given` stops it with
+	## `NeedsCtx(call)`, and nothing is applied; the caller runs `call` with a
+	## Ctx (an effect) and dispatches again from the same host with its model
+	## added. A pure step stays pure: the spec runner replays the step with the
+	## models it got (docs/BOINK_SPECS.md 16.11). Gives the host and how many of
+	## `given` it used.
+	dispatch_given : TestHost(s), U64, Str, Str, List(s) -> Try((TestHost(s), U64), [NeedsCtx(TestHost.CtxCall(s)), NotModeled, NoNode])
+	dispatch_given = |h, node, event, ev, given| {
 		chain = elems(h.live, []).find_first(|c| node_of(c) == node) ? |_| NoNode
 		bubbles = !["focus", "blur", "mouseenter", "mouseleave"].contains(event)
 		hops = if (bubbles) chain.map(|e| e.node).rev() else [node]
 		all = entries(h.live).keep_if(|e| e.event == event)
 		groups = hops.map(|n| all.keep_if(|e| node_of(e.chain) == n)).keep_if(|g| !g.is_empty())
+		if groups.any(|g| g.any(|e| is_noop(e.act))) {
+			return Err(NotModeled)
+		}
+		var $h = h
+		var $used = 0.U64
 		for g in groups {
+			var $m = $h.model
 			for e in g {
 				match e.act {
-					Pure(_) => {}
-					WithCtx(_) => return Err(NeedsCtx)
-					Noop => return Err(NotModeled)
+					Pure(k) => {
+						$m = Out.new(k, $m, e.env, ev)
+					}
+					WithCtx(k) =>
+						match given.get($used) {
+							Ok(m2) => {
+								$m = m2
+								$used = $used + 1
+							}
+							Err(_) => return Err(NeedsCtx({ act: k, model: $m, env: e.env, event, ev, block: { path: e.path, env: e.env } }))
+						}
+					Noop => {}
 				}
 			}
+			$h = refresh_all($h, $m, g)
 		}
-		Ok(groups.fold(h, |h1, g| apply(h1, g, ev)))
+		Ok(($h, $used))
 	}
+
+	## A handler that takes a Ctx, reached by `dispatch_given`: call `act` with
+	## `model`, `env`, depth 0, the event data `ev` and a Ctx of `block`.
+	CtxCall(s) : { act : Ctx.Act(s), model : s, env : List(U64), event : Str, ev : Str, block : TestHost.Block }
+
+	## Where a handler or task lives: the keys of the `each` items around it,
+	## and its env when it ran. A reply finds the block again by its keys, so a
+	## moved item gets the reply at its new place and a removed one none (as
+	## the web host).
+	Block :: { path : List(Step), env : List(U64) }
+
+	## The block of the root (`init!`, the top-level handlers).
+	root : TestHost.Block
+	root = { path: [], env: [] }
+
+	## The env of `block` now. `Gone` when its item left.
+	env_of : TestHost(s), TestHost.Block -> Try(List(U64), [Gone])
+	env_of = |h, block| block_env(h.live, block.path, [], [])
+
+	## What a recording Ctx saw: an effect with its reply, or a task (`Ctx.Send`,
+	## with the block of the handler that sent it); or an effect without a
+	## reply (`Ctx.say!`: kind, a, b). It wraps `Ctx.Send`, so a new send case
+	## needs no change here.
+	Sent(s) : [Sent(Ctx.Send(s), TestHost.Block), Said(U8, Str, Str)]
+
+	## A Ctx for tests: each send goes to `record!`, a task's model access to
+	## `access!`. The spec runner makes both from its platform's cell.
+	recorder : (TestHost.Sent(s) => {}), (U32, Out.Reply(s) => (s, List(U64))), TestHost.Block -> Ctx(s)
+	recorder = |record!, access!, block| {
+		send!: |q| record!(Sent(q, block)),
+		say!: |kind, a, b| record!(Said(kind, a, b)),
+		access!: access!,
+	}
+
+	## Apply a reply (an effect's answer, a task's write or end) with the env
+	## of its block now; dropped when the block is gone. All scopes refresh.
+	reply : TestHost(s), Out.Reply(s), TestHost.Block -> TestHost(s)
+	reply = |h, r, block|
+		match TestHost.env_of(h, block) {
+			Ok(env) => TestHost.write(h, |m| r(m, env, 0))
+			Err(Gone) => h
+		}
+}
+
+# The env of the block with item keys `want`, searched from `live` at `path` and `env`.
+block_env : Live(s), List(Step), List(Step), List(U64) -> Try(List(U64), [Gone])
+block_env = |live, want, path, env|
+	if path == want {
+		Ok(env)
+	} else {
+		match live {
+			LText(_) | LHole(_, _) | LSub(_, _, _, _) => Err(Gone)
+			LEl(_, _, _, lcs) => first_env(lcs, want, path, env)
+			LShow(_, _, cur) => first_env(cur, want, path, env)
+			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => block_env(lc, want, path, env)
+			LEach(_, _, items, _) =>
+				match want.get(path.len()) {
+					Ok(Item(key)) => {
+						var $i = 0.U64
+						for item in items {
+							(k, li) = item
+							if k == key {
+								return block_env(li, want, path.append(Item(k)), env.append(View.item_at(k, $i)))
+							}
+							$i = $i + 1
+						}
+						Err(Gone)
+					}
+					Err(_) => Err(Gone)
+				}
+		}
+	}
+
+first_env : List(Live(s)), List(Step), List(Step), List(U64) -> Try(List(U64), [Gone])
+first_env = |lives, want, path, env| {
+	for live in lives {
+		match block_env(live, want, path, env) {
+			Ok(found) => return Ok(found)
+			Err(_) => {}
+		}
+	}
+	Err(Gone)
 }
 
 # The identity of the last element of a chain.
@@ -682,6 +797,13 @@ Act(s) : [Pure(Out.Fn(s)), WithCtx(Ctx.Act(s)), Noop]
 # A mounted handler: its element (number and ancestor chain), event, env, origin scope path, and the kind of its write.
 Entry(s) : { elem : U64, chain : List(Elem), event : Str, env : List(U64), path : List(Step), write : Write, act : Act(s) }
 
+is_noop : Act(s) -> Bool
+is_noop = |act|
+	match act {
+		Noop => Bool.True
+		_ => Bool.False
+	}
+
 is_pure : Act(s) -> Bool
 is_pure = |act|
 	match act {
@@ -896,4 +1018,29 @@ expect {
 	h1 = h0.fire_on("button", 0, "click", "")
 	h2 = h1.fire_on("button", 0, "click", "")
 	h0.html() == "<div><button></button><b>1</b></div>" and h1.html() == h0.html() and h1.writes() == 0 and h2.html() == "<div><button></button><b>2</b></div>" and h2.writes() > 0 and h2.lawful()
+}
+
+# A handler with a Ctx stops `dispatch_given` until its model is given; its
+# block finds its item again after a keyed move, and is gone once the item left.
+expect {
+	go : Attr({ keys : List(Str), n : U64 })
+	go = On("click", 0, With(|m, _, _, _, _| { ..m, n: m.n + 10 }))
+	view : View({ keys : List(Str), n : U64 })
+	view = View.el("div", [], [Each(|m, _, _| m.keys, View.el("button", [go], [])), View.text_of(|m| m.n.to_str())])
+	h = TestHost.start(view, { keys: ["a", "b"], n: 0 })
+	buttons = elems(h.live, []).keep_if(|c| c.last().map_ok(|e| e.tag) == Ok("button"))
+	b = buttons.get(1).map_ok(node_of) ?? 0
+	bump = |m, _, _| { ..m, n: m.n + 1 }
+	match TestHost.dispatch_given(h, b, "click", "", []) {
+		Err(NeedsCtx(call)) =>
+			match TestHost.dispatch_given(h, b, "click", "", [{ ..call.model, n: 5 }]) {
+				Ok((h1, 1)) => {
+					moved = h1.write(|m| { ..m, keys: ["b"] })
+					gone = h1.write(|m| { ..m, keys: ["a"] })
+					call.model.n == 0 and call.event == "click" and h1.model().n == 5 and h1.lawful() and TestHost.env_of(moved, call.block) == Ok([View.item_at("b", 0)]) and TestHost.env_of(gone, call.block) == Err(Gone) and TestHost.reply(moved, bump, call.block).model().n == 6 and TestHost.reply(gone, bump, call.block).model().n == 5
+				}
+				_ => Bool.False
+			}
+		_ => Bool.False
+	}
 }
