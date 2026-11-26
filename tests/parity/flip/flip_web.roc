@@ -27,7 +27,7 @@ import html.Anim
 # back and gives `y1 y2 y3`. The op of `#xlist` moves `#ylist` before the FLIP op of `#ylist`
 # comes, so the old places of the y items must be kept before the batch.
 #
-# The size part (flip_size.txt, `#size` at the right; web only until flip_desktop.roc has it): a FLIP
+# The size part (flip_size.txt, `#size` at the right): a FLIP
 # where an item does not move but changes its size (docs/ANIMATION_ENGINES.md 3.1, "FLIP skip").
 # `#slist` has `#s1` to `#s3` with `Anim.flip` (a `keyframes` FLIP, 200 ms, linear).
 # `#swap` makes the first item half as wide (class `half`, 50 px) and swaps the two others;
@@ -72,7 +72,7 @@ ss_lens = Lens.new(|m| m.ss, |m, f| { ..m, ss: f(m.ss) })
 css : Str
 css =
 	\\body { margin: 0; background: rgb(255, 255, 255); }
-	\\button { display: block; height: 20px; margin: 0; padding: 0; border: 0; }
+	\\button { display: block; width: 100px; height: 20px; margin: 0; padding: 0; border: 0; }
 	\\.list { position: relative; margin: 0; padding: 0; }
 	\\.it { width: 100px; height: 20px; margin: 0; padding: 0; background: rgb(0, 0, 255); }
 	\\.rm { width: 10px; height: 10px; }

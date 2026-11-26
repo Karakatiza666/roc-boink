@@ -334,6 +334,7 @@ UI=(
 	"parity/flip/flip_reduce tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_remove tests/parity/flip/flip_desktop.roc"
 	"parity/flip/flip_batch tests/parity/flip/flip_desktop.roc"
+	"parity/flip/flip_size tests/parity/flip/flip_desktop.roc"
 	"parity/ui/ui_popups tests/parity/ui/ui_desktop.roc"
 	"parity/ui/ui_dialog tests/parity/ui/ui_desktop.roc"
 	"parity/ui/ui_toast tests/parity/ui/ui_desktop.roc"

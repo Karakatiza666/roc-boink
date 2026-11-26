@@ -40,4 +40,4 @@
 > expect rect #y3 0 360 100 20
 > expect animating false
 > expect law
-> exit: blocks 14, live Roc allocations after deinit 0
+> exit: blocks 17, live Roc allocations after deinit 0
