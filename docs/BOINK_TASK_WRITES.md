@@ -819,3 +819,74 @@ C1 to C4 stand in for the hosted `settle!` with `Host.spawn!`, so the table goes
 | 2 | R4 (changed 2026-11-26, replaces "keeps `Io(T)`"): a task with one path uses `io : Io({})` plus one `Writer(T)`, the same form as a task with several writers; there is no `Io(T)` task form (Y0b measured it 437 B smaller than R4's `Io(I64)`) |
 | 3 | X2b: a node whose task has writers gets an empty own set (Y0b measured 8 hole calls per search run against 16). X2b builds it |
 | 4 | AW0b budget: neither (a) nor (b) yet. Probe AW0c first: K1's `Derive` and the `Await` of C5 share one `View` variant, so every match on `View` pays one extra arm, not two; report todomvc, widgets and stress against separate variants. Then (a) or the shared form goes to the user |
+
+## AW0c result: one `View` variant for `Derive` and `Await`
+
+Measured 2026-11-26 at `75bd07d`, roc nightly in `tools/roc/roc`. No tracked file changed except this section and the AW0c row of the consolidate doc. Every build and test ran capped (16 GB, no swap) in the shared lock. Files (untracked) are in `.tmp/aw0c/`: `m/` is `git archive HEAD` of `packages`, `examples` and `platforms/web` with the generated `release.roc` and the release host (byte-identical to the host AW0b used); `c/` is `m/` with AW0b's `c5.patch`; the worktree `.tmp/wt-aw0c` (detached at `75bd07d`) is `c/` with the shared form S1 (`s1.patch`, against `c/`); `f/` is the flat form F (`f.patch`, against `c/`). `aw_base` and `aw_one` are AW0b's probe apps. Sizes: `sizes.sh` (release flavor, `--opt=size`, as AW0b's `sizes_full.sh`), logs `sizes1.log` and `f.log`. The swap probe: `probe/` (S1) and `probe_f/` (F), logs `probe.log` and `probe_f.log`. The `m/` sizes equal `perf/sizes.tsv` byte for byte, so these builds are the ones `perf-record.sh sizes` makes.
+
+### AW0c.1 The shared forms
+
+| Form | `View` variant | Arms |
+|---|---|---|
+| Separate (C5) | `Derive(get)` and `Await(key, pending, start)` | Two arms in each `match` on `View` |
+| S1, a nested union | `Hold([Derive(get), Await(key, pending, start)])`: one variant; the two cases are an inner tag union in its payload. `View.await` builds `Hold(Await(...))`; a derive is `Hold(Derive(...))` | Each match names `Hold(Derive(g))` and `Hold(Await(k, p, t))`: one outer tag, a second switch inside it |
+| F, a flat payload | `Hold(kind, key, pending, get, start)`: kind 0 a derive (key, pending and start are fillers that `View.derive_hold` puts in), kind 1 an await (get is a filler `\|_, _, _\| Err(Same)`) | The lift is one arm for both kinds (it lifts all four fields). The lowering, the static render and `TestHost` keep one body per kind, chosen by `kind` |
+
+Both forms keep the semantics of K1 and C5 exactly: op 16 with `n` 0 and its table from `part_box` (the next derive as op 0, no list concat), `Err(Same)` as the cut-off, the reader holes and derive slot of the engine unchanged (no engine, host or `Template` field change); op 17 with its key hole, the start in `act`, the pending part as its child, the task in the closure `View.await` builds, `Host.settle!` through `Template.lower_await`, the pending block as the task's owner, and op 0 of a settled table from `Law.settle_roots`. Only the shape of the `View` variant differs.
+
+### AW0c.2 Sizes (release, `--opt=size`, B; Δ against master)
+
+| App | master (K1 only) | + C5 (separate) | Δ | + S1 (nested) | Δ | + F (flat) | Δ | Budget |
+|---|---|---|---|---|---|---|---|---|
+| `todomvc` | 114,086 | 115,416 | +1,330 | 114,995 | +909 | 115,722 | +1,636 | 116,288 |
+| `widgets` | 323,909 | 324,422 | +513 | 325,052 | +1,143 | 324,429 | +520 | 328,768 |
+| `stress` | 143,159 | 144,526 | +1,367 | 145,484 | **+2,325** | 147,049 | **+3,890** | 144,640 |
+| `counter` | 69,011 | 69,249 | +238 | 69,469 | +458 | 69,295 | +284 | 69,760 |
+| `jsbench` | 92,891 | 93,247 | +356 | 93,973 | **+1,082** | 93,254 | +363 | 93,824 |
+| `shared` | 95,449 | 95,797 | +348 | 96,584 | **+1,135** | 95,857 | +408 | 96,448 |
+| `aw_base` (no await) | 69,378 | 69,627 | +249 | 70,173 | +795 | 69,668 | +290 | - |
+| `aw_one` (one await) | - | 92,636 | - | 93,256 | +620 over C5 | 93,328 | +692 over C5 | - |
+| Sum of the six repo apps | - | - | +4,152 | - | +7,052 | - | +7,101 | - |
+
+Bold: over the budget in `perf/sizes.tsv`.
+
+| Fact | Value |
+|---|---|
+| The shared variant does not save bytes | Both shared forms cost more than two separate variants: S1 +2,900 B and F +2,949 B over C5 on the six apps. Only `todomvc` gets smaller with S1 (−421 B against C5). S1 puts `stress`, `jsbench` and `shared` over budget; F puts `stress` over |
+| Why S1 costs more [inferred from the sizes; no `--debug` diff was made] | The inner union is a second tag union in each `View` specialization: its own layout, refcount and drop code, and a second switch in each match. Roc monomorphizes `lift`, `render_at` and the lowering per model type, so that code is repeated per specialization. Plain apps pay it too (+220 to +790 B over C5) |
+| Why F costs more [inferred] | One lift arm for both kinds lifts all four fields of every held value: a derive now also lifts its filler key, filler pending part and filler start, and an await lifts its filler `get`. So each lift arm has the bodies of both kinds plus the fillers; the inlined copies of `lift` (consolidate doc 14.4) grow, worst in `stress` (+3,890) |
+| What an arm costs | AW0b.4 found that the arm, not its closure body, is the cost. AW0c adds: merging two arms into one does not remove that cost; the bodies (the recursive `lift` and `lower_node` call sites that LLVM inlines) stay, and the sharing adds code of its own. Without dead-variant removal in Roc, no `View` shape makes a second kind of node free |
+| AW0b's lift-app numbers were too high | AW0b.4's `fc/` tree had a `Lift.roc` from before EW1 (`6a6e678`), while its `fb/` tree had EW1's. So AW0b's `todomvc` +2,233 and `widgets` +3,893 mixed in EW1's −1,127 and −3,380. On the same master, C5 costs `todomvc` +1,330 and `widgets` +513 (`stress` +1,367, as AW0b). C5 keeps every one of the six apps under its budget today: `stress` by 114 B, the others by 511 B or more. AW0b.7's "over budget" for `todomvc` and `widgets` does not hold on this master |
+
+### AW0c.3 Correctness of the shared forms
+
+| Check | S1 | F |
+|---|---|---|
+| `roc test packages/core/main.roc` | 94 passed (master: 94) | 94 passed |
+| AW0's 12-step swap test and the render law (`probe/probe.roc` on the shared core) | The log is the same as AW0b's, line for line (task lines aside): correct host 0 law failures, `no_swap` 10, `stale` 3, `accept_stale` 0 (a stale settle is caught only by AW2's cancel gate, as before) | The same: `probe_f.log` is identical to S1's `probe.log` (0, 10, 3, 0) |
+| `tests/e2e/derived_test.roc` (check host, `--opt=speed`, its own port) | 1/1 passed | Not run (the same op list and engine; the core change is the one checked by `roc test`) |
+| K1's engine tests | The two `op DERIVE` tests of `engine_derive_test.zig` pass (`zig test hostlib/engine/engine.zig --test-filter 'op DERIVE'`); the engine's 82 compile and keyed tests (`hostlib/engine/root.zig`) pass | The engine does not change in either form |
+
+### AW0c.4 What the shared form costs in code clarity
+
+| Point | Separate variants (C5) | S1 (nested) | F (flat) |
+|---|---|---|---|
+| Reading a match | `Derive(g) =>`, `Await(k, p, t) =>` | `Hold(Derive(g)) =>`, `Hold(Await(k, p, t)) =>`: one more level in every pattern and constructor (lift, lowering, static render, `TestHost`, `derive_box`, the tests) | `Hold(0, _, _, g, _) =>`, `Hold(1, k, p, _, t) =>`: positional fields, and a magic kind number in every pattern |
+| Types | Each variant has the fields it uses | The same fields, one level down | Every value carries fields it does not use; a derive needs a constructor (`View.derive_hold`) to fill them, and a wrong kind with a real `get` type-checks |
+| Lift | Two arms, each with its own fields | Two patterns under one tag | One arm, but it lifts fillers, and the derive's next value is rebuilt through `View.derive_hold` |
+| The idea "a block holds a value and picks a view" | Two names for two nodes; the doc text says what they share | Says it in the type | Says it in the type, at the cost of the fillers |
+
+### AW0c.5 Gate, and the choice for the user
+
+| Gate (AW0c row) | Result |
+|---|---|
+| Deltas reported | AW0c.2: master, master + C5, master + S1 and master + F for the six "sizes" apps, `aw_base` and `aw_one` |
+| The shared form keeps K1 and C5 | AW0c.3 |
+
+| Option | Bytes (six apps, against master) | Budgets |
+|---|---|---|
+| (a) Separate variants (C5 as 4.3 gives it) | +4,152 | All six within their budgets on this master; no raise is needed now (`stress` has 114 B left) |
+| S1, one variant with a nested union | +7,052 | `stress`, `jsbench`, `shared` over |
+| F, one variant with a flat payload | +7,101 | `stress` over |
+
+Recommendation: (a). Sharing one `View` variant does not make the second kind free in Roc as it is; it costs more bytes and reads worse. The budgets for (a) need no raise today; `stress` is the one that the next change to `Lift` or `View` will push over first. The user decides (session 06).
