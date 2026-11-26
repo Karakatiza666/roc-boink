@@ -1379,6 +1379,8 @@ Can the cost for an app with no derive go below +1,100 B? No, not without a buil
 
 Decision (desktop manager, 2026-11-26): accepted; budgets raised in perf/sizes.tsv; the View.Derive arm cost goes away only if Roc gets dead-variant removal; the engine part needs a flavor axis, which is excluded.
 
+User decision (2026-11-26, relayed by session 06): the K1 size increase is accepted; the raised budgets in `perf/sizes.tsv` stay.
+
 ### 14.5 Calls
 
 No existing count changed: the e2e hole counts, l3-sets, the desktop `SCHED_CALLS` and the DVUI `expect calls` lines pass as before. Derive calls are not hole calls: `STAT_CALLS` (and `TestHost.evals`) do not count them.
