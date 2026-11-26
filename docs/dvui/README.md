@@ -4,6 +4,8 @@
 > It is superseded by the Blitz-based `desktop` platform, which is in development.
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
+>
+> **Exception: templates.** Since 2026-11-26 (decision D2 of [docs/TEMPLATE_TARGETS.md](../TEMPLATE_TARGETS.md), section 3.4) a DVUI app can write its view as a `.boink` template. Templates go through the schema `packages/dvui/boink.zon` and the `Style.*_wire` encoders; the host, the widgets and `Dvui.roc` stay frozen. See [TEMPLATES.md](TEMPLATES.md).
 
 Native Linux apps in Roc with the Shpadoinkle model. The GPU draws the UI with [DVUI](https://github.com/david-vanderson/dvui) on SDL3, laid out with CSS (flexbox and grid, by the host's port of [Taffy](https://github.com/DioxusLabs/taffy); CONCEPTS.md, "Layout") and styled with typed props, CSS or Tailwind. The app is the same shape as a web Boink app:
 
@@ -53,6 +55,7 @@ view =
 | [CONCEPTS.md](CONCEPTS.md) | The reference: owners, keys, cancellation, the rules R1 to R18, the render law, gates and hints, lens laws, layout (CSS flexbox and grid; the typed props as CSS) |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Compile errors, check failures, crashes, compiler bugs, window problems |
 | [TESTING.md](TESTING.md) | `--boink-test`: test scripts, the simulation host, seeds, the JSON report |
+| [TEMPLATES.md](TEMPLATES.md) | `.boink` templates on DVUI: the app, the vocabulary, from `Dvui.roc` to a template, hole calls |
 
 ## Setup
 

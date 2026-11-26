@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### DVUI templates: counter and todos as `.boink` (docs/TEMPLATE_TARGETS.md T8, docs/dvui/TEMPLATES.md)
+
+- `examples/dvui_tpl/counter` and `examples/dvui_tpl/todos`: the counter and the todo list of `examples/dvui` as `.boink` templates on the DVUI platform (`app.roc` with `view = Counter.view`, the template, a test script). The scripts have every step and expect of `tests/dvui/scripts/counter.txt` and `todos.txt`; the counter's tree dumps are the same. The templates use static words of typed props (`align="center"`, `weight="700"`, `wrap="words"`, `axis="y"`), `bind:value` on `text_input`, `bind:checked` on `checkbox`, `onsubmit|shape`, `{#each}` with `drop`, and the state prop `hover:bg`.
+- Hole calls [measured]: the counter has 6 in its 6 events, as the `Dvui.roc` counter. The todo list has 131 in 19 events against 76 (typing 5 against 1, the theme button 9 against 2). DVUI lowers the template's `view`, which has no labels (decision D7), so every hole of a template reads all; `Dvui.scope` and `.writes` have no template form on DVUI.
+- Build step and CI step `dvui-tpl` (`zig build dvui-tpl`, `scripts/ci.sh`): `boink build` of each app, the headless host, the script with `--boink-test` (60 s each).
+- DVUI schema (`packages/dvui/boink.zon`): typed entries for `wrap`, `axis`, `text_align`, `cursor`, `fit`, `placement`, `layout` and `motion` with the new `Style.*_wire` encoders (`Style.wrap_wire`, ..., `Style.layout_engine_wire`, `Style.motion_wire`); `cursor={Pointer}` is now typed. The word lists stay; `layout` keeps `auto`, which the host accepts (`props.zig` `LayoutMode`). `tests/boink/target_dvui_typed` uses the 8 encoders and its scripted run checks each value.
+- boink: `bind:value` on a DVUI element that has no bind entry printed `` `bind:value`: version 1 has . ``. Now: `` `bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`. `` (new case `tests/boink/err_target_bind`, gen unit test cases). HTML output does not change.
+- Docs: `docs/dvui/TEMPLATES.md` (new: the app, the vocabulary, a `Dvui.roc` to template table, hole calls); the freeze note of `docs/dvui/README.md` allows templates through the schema.
+
 ### Animation engines E3: `html.Anim`, the CSS engine in Roc, and `core.AnimSpec` (docs/ANIMATION_ENGINES.md 13)
 
 - `packages/core/AnimSpec.roc` (new, exposed by `core`): the spec text that every engine shares, Str only: `timing`, `tight`, `style` (declarations in the short form `name:value;...`), `frames` (a `@keyframes` body from `(t, text)` pairs), `sample` (26 samples of `css(t, u)`), `num`, `encode`, `decode`, `always`, `global`.

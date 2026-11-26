@@ -684,6 +684,10 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     // (tests/dvui/real/run.sh).
     addDvuiTestReal(b, roc, target, dvui_optimize);
 
+    // T8 (docs/TEMPLATE_TARGETS.md, docs/dvui/TEMPLATES.md): the .boink examples on the
+    // headless host. `boink build` compiles each app's templates in a staged copy.
+    addDvuiTpl(b, roc, target, dvui_optimize);
+
     // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
     // builds one app (`-Dapp=examples/dvui/todos.roc`, arguments after `--`) to
     // zig-out/dvui/<name> and runs it in a window; `dvui-test-window` runs counter,
@@ -764,6 +768,49 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
+}
+
+/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter and todos as `.boink` templates). Each app
+/// is built with `boink build` (the templates into `.boink/`, then `roc build`), linked with
+/// the headless host and run on its script with `--boink-test` (a time limit of 60 s each).
+fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos) with boink and run their scripts on the headless host");
+    const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    addTls(b, host_obj.root_module);
+    const apps = [_]struct { name: []const u8, module: []const u8 }{
+        .{ .name = "counter", .module = "Counter" },
+        .{ .name = "todos", .module = "Todos" },
+    };
+    var last: *std.Build.Step = &host_obj.step;
+    for (apps) |app| {
+        const dir = b.fmt("examples/dvui_tpl/{s}", .{app.name});
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("tpl-{s}.a", .{app.name}));
+        build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
+        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg(b.fmt("tpl-{s}", .{app.name}));
+        link.addFileArg(host_obj.getEmittedBin());
+        link.addFileArg(app_a);
+        const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-tpl] $3\"; timeout 60 \"$1\" --boink-test \"$2\"", "sh" });
+        run.addFileArg(exe);
+        run.addFileArg(b.path(b.fmt("{s}/{s}.txt", .{ dir, app.name })));
+        run.addArg(app.name);
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        last = &run.step;
+    }
+    step.dependOn(last);
 }
 
 fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {

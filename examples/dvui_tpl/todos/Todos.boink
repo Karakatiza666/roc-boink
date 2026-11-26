@@ -1,0 +1,48 @@
+<script lang="roc">
+import core.Ctx
+import dvui.Theme
+
+# The todo list of examples/dvui/todos.roc as a template (docs/dvui/TEMPLATES.md).
+Todo : { id : Str, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+add : Model -> Model
+add = |m| {
+	title = m.draft.trim()
+	if title.is_empty() {
+		m
+	} else {
+		{ ..m, todos: m.todos.append({ id: "t${m.next_id.to_str()}", title, done: Bool.False }), draft: "", next_id: m.next_id + 1 }
+	}
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: Bool.False }
+</script>
+
+<window title="Todos ({left(model)})" size="480 640" theme={(if dark Theme.dark else Theme.light).to_wire()}>
+	<column pad="16" gap="8" bg="@surface">
+		<row gap="8">
+			<text_input id="new" width="fill" placeholder="What needs to be done?" bind:value={draft} onsubmit|shape={model = add(model)} />
+			<button id="theme" onclick={dark = !dark}>Theme</button>
+		</row>
+		<scroll axis="y" height="fill">
+			<column gap="4">
+				{#each todos as todo (todo.id)}
+					<row class="todo" pad="8 4 8 4" gap="8" align="center" radius="4" hover:bg="@primary_weak">
+						<checkbox bind:checked={todo.done} />
+						<label width="fill" wrap="words">{todo.title}</label>
+						<button class="remove" onclick={drop(todo)}>x</button>
+					</row>
+				{/each}
+			</column>
+		</scroll>
+		<label fg="@text_muted">{left(model)} left</label>
+	</column>
+</window>

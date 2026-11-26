@@ -1,0 +1,11 @@
+<script lang="roc">
+# T8: `bind:value` on an element that has no bind entry in the DVUI schema (the entries are per
+# element). The message names the elements that have `bind:value`.
+Model : { name : Str }
+</script>
+
+<window title="Bind">
+	<column pad="16">
+		<label bind:value={name}>x</label>
+	</column>
+</window>

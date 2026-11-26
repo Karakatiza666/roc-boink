@@ -40,6 +40,8 @@
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
+#   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
+#                      todos) built with boink, each script on the headless host
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
@@ -130,7 +132,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -273,6 +275,7 @@ capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
 capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
+capped dvui-tpl "${Z[@]}" dvui-tpl
 if [ -n "${DISPLAY:-}" ]; then
 	capped dvui-test-window "${Z[@]}" dvui-test-window -Ddvui
 else

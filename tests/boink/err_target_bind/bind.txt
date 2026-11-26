@@ -1,0 +1,7 @@
+── ● BIND ── Bind.boink:9:10
+
+9 | 		<label bind:value={name}>x</label>
+    		       ^
+
+`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`.
+

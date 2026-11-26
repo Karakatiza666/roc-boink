@@ -4,10 +4,11 @@ import dvui.Style
 # T7 (docs/BOINK_SCHEMA.md 18): every typed attribute of the DVUI schema with a typed value
 # (an encoder of packages/dvui or a number type, so roc check types it here) and the static
 # words. A renamed encoder or a wrong type in the schema fails roc check of this case.
+# T8: the 8 encoders of d185d1c (wrap, axis, text_align, cursor, fit, placement, layout, motion).
 Model : { wide : Bool, w : Style.Size, open : Bool }
 </script>
 
-<window title="Typed">
+<window title="Typed" layout={Css}>
 	<column width={if wide Fill else Px(320)} height={Fit} pad={Xy(8, 4)} gap={8} align={Center} justify={Between} min_width={100} max_width={900} min_height={50} max_height={700}>
 		<label align_self={Stretch} weight={Bold} font_size={18} fg={Token(TextMuted)} opacity={80}>Title</label>
 		<row bg={0x2864dc} radius={6} width={w} align="center" justify="evenly" tab_index={1}>
@@ -17,5 +18,9 @@ Model : { wide : Bool, w : Style.Size, open : Bool }
 		<expander open={open} indent={12} placement="above">More</expander>
 		<animate motion="vertical" axis="xy" />
 		<tree_row branch={wide} />
+		<label id="enc" wrap={Ellipsis} text_align={Center} cursor={if wide Pointer else NotAllowed}>Enc</label>
+		<image id="pic" fit={Cover} />
+		<popover id="pop" placement={Below} />
+		<animate id="anim" motion={Fade} axis={Horizontal} />
 	</column>
 </window>

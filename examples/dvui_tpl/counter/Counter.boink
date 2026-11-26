@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+# The counter of examples/dvui/counter.roc as a template (docs/dvui/TEMPLATES.md).
+Model : { count : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+</script>
+
+<window title="Counter" size="320 200">
+	<row pad="16" gap="8" align="center">
+		<button id="dec" onclick={count = count - 1}>-</button>
+		<label font_size="24" weight="700">{count}</label>
+		<button id="inc" onclick={count = count + 1}>+</button>
+	</row>
+</window>

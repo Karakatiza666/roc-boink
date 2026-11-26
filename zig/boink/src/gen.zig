@@ -859,6 +859,18 @@ pub const Gen = struct {
                     if (std.mem.eql(u8, n, b.name)) break;
                 } else try names.append(g.a, b.name);
             };
+            if (names.items.len == 0) {
+                // No entry for this element (a schema with entries per element, as DVUI's):
+                // name the elements that have this one.
+                const arg = at.arg.text(g.src);
+                var tags: std.ArrayList([]const u8) = .empty;
+                for (g.opts.schema.bind) |b| if (std.mem.eql(u8, b.name, arg)) try tags.append(g.a, b.tag);
+                const where = if (tags.items.len == 0)
+                    try g.print("The {s} target has no `{s}:{s}`.", .{ g.opts.schema.name, at.prefix, arg })
+                else
+                    try g.print("`{s}:{s}` is on {s}.", .{ at.prefix, arg, try schemam.listText(g.a, tags.items, "<", ">") });
+                return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: `<{s}>` has no `{s}:` entry in the {s} target. {s}", .{ at.prefix, arg, tag, at.prefix, g.opts.schema.name, where });
+            }
             return g.fail(at.name.start, try upper(g.a, at.prefix), "`{s}:{s}`: version 1 has {s}.", .{ at.prefix, at.arg.text(g.src), try schemam.listText(g.a, names.items, try g.print("{s}:", .{at.prefix}), "") });
         }
     }
@@ -4313,6 +4325,9 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
         .{ .body = "<window><button hover:bgg=\"#fff\">x</button></window>", .title = "UNKNOWN ATTRIBUTE", .text = "`hover:bgg` is not an attribute of `<button>` in the dvui target. Did you mean `bg`?", .at = "hover:", .html = false },
         .{ .body = "<window><button onkeyup={n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onkeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onkeyup" },
         .{ .body = "<window><label style:color={s}>x</label></window>", .title = "UNKNOWN DIRECTIVE", .text = "`style:color`: there is no directive `style:`.", .at = "style:", .html = false },
+        // T8: a `bind:` on an element with no entry names the elements that have it.
+        .{ .body = "<window><label bind:value={s}>x</label></window>", .title = "BIND", .text = "`bind:value`: `<label>` has no `bind:` entry in the dvui target. `bind:value` is on `<text_input>`, `<text_area>` and `<slider>`.", .at = "bind:", .html = false },
+        .{ .body = "<window><label bind:open={s}>x</label></window>", .title = "BIND", .text = "`bind:open`: `<label>` has no `bind:` entry in the dvui target. The dvui target has no `bind:open`.", .at = "bind:", .html = false },
     };
     for (cases) |c| {
         const src = try std.mem.concat(a, u8, &.{ head, c.body });
