@@ -170,13 +170,13 @@ Task.scope!(io, |s| {
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
-## Place tracking
+## Precompiled hole tracking
 
-Place tracking is the reactivity model of Boink. It replaces signals.
+Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.
 
 Definition: a handler's write is known by the places it can touch (its lens scope, and the labels that the boink template compiler derives), and only the holes that can read those places are called again; there are no signal objects.
 
-Place tracking gets its knowledge in three stages ([hostlib/engine/README.md](hostlib/engine/README.md#three-stages) has the detail):
+Precompiled hole tracking gets its knowledge in three stages ([hostlib/engine/README.md](hostlib/engine/README.md#three-stages) has the detail):
 
 | Stage | When | What it makes |
 |---|---|---|
@@ -186,7 +186,7 @@ Place tracking gets its knowledge in three stages ([hostlib/engine/README.md](ho
 
 Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`$$invalidate`). Boink knows the mask before the handler runs, from its write set.
 
-Signals track reads at run time. Place tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names, such as `todos` or `settings.theme` ([docs/BOINK_WRITES.md](docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
+Signals track reads at run time. Precompiled hole tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names, such as `todos` or `settings.theme` ([docs/BOINK_WRITES.md](docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
 
 | Part | How | Source |
 |---|---|---|
@@ -201,15 +201,42 @@ Signals track reads at run time. Place tracking tracks writes by place, mostly a
 | Signals | Solid, Svelte 5, Leptos | the runtime, from the reads of each signal | run time | one binding per signal |
 | Compile-time dirty bits | Svelte 3 and 4 | the compiler, from assignments | compile time | the expressions of a component that read a dirty variable |
 | Re-render and diff | Elm, React | nobody: a diff finds the changes | run time | a subtree of components, then a virtual DOM diff |
-| Place tracking | Boink | the lens types and boink (read and write sets) | compile time, and view build for lens scopes | one hole (cell), one keyed item |
+| Precompiled hole tracking | Boink | the lens types and boink (read and write sets) | compile time, and view build for lens scopes | one hole (cell), one keyed item |
 
-For views, place tracking gives the same update granularity as signals. It is not a general reactivity library:
+For views, precompiled hole tracking gives the same update granularity as signals. It is not a general reactivity library:
 
 | Limit | Status |
 |---|---|
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
-| No `computed` or `effect` outside the view. Dirty state belongs to mounted template blocks | not built yet. Early forms: watched holes, derived index lists ([docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.12), keyed task nodes (`task_of`) |
+| `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived.roc](examples/derived.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](docs/BOINK_CONSOLIDATE.md)) |
+| No `effect` outside the view. An effect is a keyed task node in the view (`task_of`). Dirty state belongs to mounted template blocks | by design. `<boink:effect>` with writers for each place is designed, not built ([docs/BOINK_TASK_WRITES.md:74](docs/BOINK_TASK_WRITES.md)) |
+
+### Why it works
+
+If you know signals: think of it as signals whose dependency graph is computed at compile time.
+
+Compile-time reactivity with a dirty bitmask is not new. Svelte 3 did it: one bit for each component variable, set by the compiler where it sees an assignment. The `u64` mask of a Boink hole is the same idea.
+
+Svelte 3 hit a wall. JavaScript is mutable and has aliasing. The compiler cannot see a write inside a function in another module, or a write through an object reference. Svelte 5 went back to signals at run time (runes).
+
+Boink closes that gap with five parts. Each part gives one piece:
+
+| Part | What it gives |
+|---|---|
+| Pure handlers (`s -> s`) | A handler changes only what it returns. There are no hidden writes |
+| Lens lifting | A part's handler can only return a new value for its own place. So that place is a static upper bound on what the handler writes, even when its code is opaque. Svelte 3 did not have this |
+| One model, with labels on places | Holes name their reads and handlers name their writes in the same terms, so the compiler can match them. Elm and Haskell's Shpadoinkle had purity and lenses, but they used a virtual DOM and did not name places |
+| Immutable values | The engine compares the old and new value of a hole cheaply. A write set that is too wide costs a comparison, never a wrong result |
+| Reference counting with in-place update (Roc) | `s -> s` does not copy a model that has one owner. In most languages, the immutable root model is the expensive part |
+
+No single part explains it. Svelte 3 had compile-time tracking without the guarantees that make it safe. Elm and Shpadoinkle had the guarantees, but did not use them to drive updates. Roc makes the guarantees cheap.
+
+| Limit | Note |
+|---|---|
+| An opaque `model = f(model)` | It writes "all" |
+| Branches inside a handler | The write set is the union of the branches. Write reports at run time can narrow it (planned, [docs/BOINK_RUN_WRITES.md:11](docs/BOINK_RUN_WRITES.md)) |
+| Precision | An upper bound plus an equality check. Signals give exact precision at run time |
 
 Details, the update rule and the flow of one write: [hostlib/engine/README.md](hostlib/engine/README.md).
 
@@ -228,7 +255,7 @@ Every host uses one engine (`hostlib/engine/`) and one core package. A new front
 | A new target gets | A new target writes |
 |---|---|
 | Templates compiled one time (`.html` or `.tree` output) | A comptime host type `H` (`hostlib/engine/engine.zig:14` to `44`) |
-| Place tracking, keyed reconcile, gates, handler modes | An applier of the op stream to native nodes |
+| Precompiled hole tracking, keyed reconcile, gates, handler modes | An applier of the op stream to native nodes |
 | Subscriptions and tasks bound to blocks | Event routing |
 | Handles with a generation: late replies to removed blocks are dropped | Effects (the largest part) |
 | Debug checks of the conventions | A vocabulary package and a template schema |

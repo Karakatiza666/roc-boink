@@ -4,18 +4,20 @@ One engine in Zig for every Boink host. A host gives it a comptime type `H`; the
 
 | File | Lines | Content |
 |---|---|---|
-| `engine.zig` | 2,147 | Blocks, cells, place tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
+| `engine.zig` | 2,147 | Blocks, cells, precompiled hole tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
 | `compile.zig` | 1,237 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
 | `keyed.zig` | 175 | Keyed reconcile plan for an `each` |
 | `lis.zig` | 59 | Longest increasing subsequence |
 | `root.zig` | 17 | Module entry |
 | `compile_html_test.zig`, `compile_tree_test.zig` | 817 | Tests of the two outputs |
 
-## Place tracking
+## Precompiled hole tracking
+
+A hole is a dynamic part of a template.
 
 Definition: a handler's write is known by the places it can touch (its lens scope, and the labels that the boink template compiler derives), and only the holes that can read those places are called again; there are no signal objects.
 
-Signals track reads at run time. Place tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names ([docs/BOINK_WRITES.md](../../docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
+Signals track reads at run time. Precompiled hole tracking tracks writes by place, mostly at compile time. A place is a dotted path of field names ([docs/BOINK_WRITES.md](../../docs/BOINK_WRITES.md) 3.1, "Labels are names of places").
 
 ### Three stages
 
@@ -87,14 +89,14 @@ How the places get narrower:
 
 No glitches (inferred from the design): one top-down pass after each write calls each dirty hole one time, with the model after the write. There is no diamond problem and no scheduler.
 
-### Limits of place tracking
+### Limits of precompiled hole tracking
 
 | Limit | Kind | Note |
 |---|---|---|
 | Dependencies are static | real | Read sets come from boink or from lens scopes. Roc has no macros, so nothing records reads at run time |
 | No free-standing cells | by design | One model. A value lives in the model or in a hole's cell |
 | Dirty state belongs to mounted blocks | by design | A value that no mounted hole reads is not computed |
-| No general `computed` | not built yet | Early forms: a hole, a watched hole (the `each_sel` key; the `each_with` fingerprint went in C2), a derived index list of boink ([docs/TEMPLATES_DESIGN.md](../../docs/TEMPLATES_DESIGN.md) 5.12). A general form: a cached derived place with a label and a read set |
+| `computed` has no user constructor | engine built, API not built | K1 (`5eec6e2`) built the derive: op 16, its table and readers, the place joined into the write (`runDerives`, `joinWrite` in `engine.zig`; [examples/derived.roc](../../examples/derived.roc)). `View.computed` and `Html.computed` are step K2 ([docs/BOINK_CONSOLIDATE.md:224](../../docs/BOINK_CONSOLIDATE.md)) |
 | No general `effect` | not built yet | Early form: `task_of(key, task!)`, a keyed task node that cancels and restarts when the key changes (an effect with cleanup). A general form: a keyed root-level node |
 
 ## The `H` interface
@@ -147,7 +149,7 @@ The next target is macOS (AppKit), TEMPLATE_TARGETS 3.5. Its estimates (TEMPLATE
 | Feature | Where |
 |---|---|
 | Templates compiled one time | `compile.zig` |
-| Place tracking and the one-pass refresh | `engine.zig:1473` |
+| Precompiled hole tracking and the one-pass refresh | `engine.zig:1473` |
 | Keyed reconcile with one LIS | `keyed.zig`, `lis.zig` |
 | Gates and handler modes (`up`, select, `shape`) | `engine.zig` header, lines 9 to 12 |
 | Subscriptions and task nodes bound to their block | `engine.zig:690` (`H.sub`), `503` (`H.unsub`) |
