@@ -101,6 +101,6 @@ Rules that follow from this:
 |---|---|
 | a status function (`Dvui.styled`) | the state props `hover:`, `pressed:`, `focused:`, `disabled:` with static values |
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
-| `in:`, `out:`, `transition:`, `animate:` | none: the DVUI host reports each as an unknown prop (`docs/BOINK_SCHEMA.md` 17.7) |
+| `in:`, `out:`, `transition:`, `animate:` | none: the dvui target has no animation engine yet (step E8 of `docs/ANIMATION_ENGINES.md`). boink gives `UNKNOWN DIRECTIVE` at the attribute, with the hint "the dvui target has no animation engine" (`docs/BOINK_SCHEMA.md` 19.0, 19.4) |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |

@@ -1,6 +1,8 @@
 # Boink animation: design
 
-Status: design, 2026-11-23. Work queue item 6 of `docs/BOINK_WRITES.md`. Steps A0 to A3 are built (desktop work queue Q8, 2026-11-23; `docs/gpu/blitz-design.md` 12); the rest is not. The probes are throwaway, in `.tmp/anim/`.
+Status: design, 2026-11-23. Work queue item 6 of `docs/BOINK_WRITES.md`. Steps A0 to A10 are built (section 8). The probes are throwaway, in `.tmp/anim/`.
+
+Read this first (2026-11-26): the animation API for users is in section 10 (animation engines). Since steps E1 to E6 of `docs/ANIMATION_ENGINES.md`, the CSS engine is `html.Anim` (`packages/html/Anim.roc`), and `packages/core/Anim.roc` does not exist. Sections 3 to 8 are the A design and its step log: where they name `packages/core/Anim.roc`, the core schema entries, the spec kinds `fade ...`, `fly ...`, `flip ...` or host code per kind (`runtime.js` `KINDS`, `SLIDE`, `flipSpec`; `motion.rs` `Kind`), that is history. Today every built-in is a `keyframes` spec, and the hosts have no code per kind (web since E4; desktop: E4 in progress).
 
 Evidence labels: **[source]** read in the named code or doc. **[measured]** run in a probe. **[inferred]** reasoning, not checked. **[docs]** read in a vendor's documentation.
 
@@ -102,7 +104,8 @@ Recommended: S3. It keeps the template language Svelte-like. The Tailwind path n
 {/each}
 
 <div transition:fade|global>...</div>
-<div in:custom={spin}>...</div>   <!-- spin : Anim.Spec, from <script> -->
+<div in:custom={spin}>...</div>   <!-- spin : Anim.Custom, from <script> -->
+<div in:spin>...</div>            <!-- spin : {} -> Anim, a user function (section 10.4) -->
 ```
 
 | Directive | Meaning |
@@ -111,7 +114,7 @@ Recommended: S3. It keeps the template language Svelte-like. The Tailwind path n
 | `in:K`, `out:K` | one side only |
 | `\|local` (default), `\|global` | local plays only when the element's own block mounts or goes; global also when a parent's does |
 | `animate:flip` | FLIP when the keyed `{#each}` around it reorders. Only on the top element of an item |
-| `K` | `css`, `fade`, `fly`, `slide`, `scale`, `blur`, or `custom={spec}` |
+| `K` | `css`, `fade`, `fly`, `slide`, `scale`, `blur`, `custom={spec}`, or a user function (`spin`, `Spin.spin`; section 10.4) |
 | `{{ ... }}` | a Roc record: `duration`, `delay`, `easing` (a CSS easing string), and the kind's own fields |
 
 A parameter that reads the model is an ordinary attribute hole.
@@ -125,7 +128,7 @@ el("li", [Html.animate(Anim.flip({})), Html.transition(Anim.slide({}))], ...)
 Anim.custom({ duration: 400, css: |t, _u| "transform: scale(${t.to_str()})" })
 ```
 
-`Html.transition(spec)` is `Attr.Static("data-boink-t", spec)`, and similarly `data-boink-in`, `data-boink-out`, `data-boink-animate`. A spec is a short string, for example `fly y=20 duration=300 easing=cubic-bezier(.2,0,0,1) global`. So:
+`Html.transition(spec)` is `Attr.Static("data-boink-t", spec)`, and similarly `data-boink-in`, `data-boink-out`, `data-boink-animate`. A spec is a short string. In this design it was `fly y=20 duration=300 easing=cubic-bezier(.2,0,0,1) global`; since E3 and E6 it is `keyframes duration=300 delay=0 easing=... frames=... global` (section 10.3). So:
 
 - There is no new `Attr` variant and no new `Template.Op` field. Each would cost code in every app (docs 7.2 of the signals doc).
 - `Anim.custom` samples `css(t, u)` about 30 times when the view is built, and the spec carries the keyframes. There is no Roc call at run time.
@@ -216,7 +219,7 @@ When a reconcile of a slot whose item template has `animate` will insert, remove
 - Loop: as now, redraw while `is_animating()`, then `Wait`. Leaving blocks are checked after each resolve. A frame subscription keeps the loop at the frame rate while mounted.
 - Flush: apply the first attributes, `resolve(now)`, apply the second, `resolve(now)`. Stylo then sees a before-change style. One extra resolve per batch, not per element.
 - End: the Blitz `getAnimations` patch (7, B3).
-- Built-ins and FLIP: no WAAPI in Blitz, so the host writes `@keyframes` rules into one host `<style>` element. It registers them when a template arrives (the `TEMPLATE` op), not mid-animation, because a stylesheet change restyles the document. It then sets an inline `animation:`. FLIP uses an inline transform plus a transition.
+- Built-ins and FLIP: no WAAPI in Blitz, so the host writes `@keyframes` rules into one host `<style>` element. It registers them when a template arrives (the `TEMPLATE` op), not mid-animation, because a stylesheet change restyles the document. It then sets an inline `animation:`. FLIP used an inline transform plus a transition (8.6.6); since E2 it is a `keyframes` play with the inline variables `--boink-dx`, `--boink-dy`, `--boink-sx`, `--boink-sy` (`docs/ANIMATION_ENGINES.md` 12.4).
 - Reduced motion: the OS setting through the portal (`org.gnome.desktop.interface enable-animations`, next to Q6a's colour scheme in `portal.rs`). macOS and Windows read their own settings later.
 
 ### 5.4 The frame clock
@@ -359,7 +362,7 @@ The engine, compile, core, `Html`, web host and `runtime.js` parts of step A4. T
 | Leaving blocks (4.2) | `hostlib/engine/engine.zig`: `removeIn` (all removals from a slot: `show`, `switch`, `reconcile`, edit reports, drop self) makes a block leave when its template has `ANIM_OUT` or a block under it has `ANIM_GLOBAL_OUT`: `H.leave(i)`, then `freeze` (the subtree is not live, its subscriptions stop, optional `H.onLeave` per block), and it moves to the slot's `gone`. `left(handle)` frees it with `REMOVE`. `removeBlock` first removes and frees the leaving blocks under a block (`removeGone`). `LIVE` counts live blocks only, `LEAVING` the frozen ones |
 | Intros (4.3) | `mountNew` (the mounts of a refresh) calls `H.intro(i)` after the whole mount when the template has `ANIM_IN` or a block under it `ANIM_GLOBAL_IN`. The first mount, `devSwap` and a mount in a new parent play none |
 | Not built | Revival (A5), FLIP (A8), built-ins (A7; a spec of another kind runs as `css`), the windowed-each exception of 4.7 (the engine cannot tell an `each_window`) |
-| Core and L3 | `packages/core/Anim.roc` (`Anim.css`, `text`); `Html.transition`, `Html.intro`, `Html.outro` (static attributes) |
+| Core and L3 | `packages/core/Anim.roc` (`Anim.css`, `text`; since E6 `packages/html/Anim.roc`); `Html.transition`, `Html.intro`, `Html.outro` (static attributes) |
 | Web host | Ops `INTRO` (12) and `LEAVE` (13), export `boink_left` (`platforms/web/host/host.zig`, `ops.zig`, `main.roc` exports) |
 | `runtime.js` | 5.1 and 5.2 for the `css` kind. The elements that play: the marked ones of the block's own clone (a stamp per clone of a template with marks; the clone of the range's last node) and those whose spec ends in `global`. Leaving nodes are `inert` and `onEvent` drops their events. End: no running or pending animation under the range, infinite ones aside, or the 10 s guard. The render law skips leaving nodes and the four phase attributes |
 | Debug check | `verify` walks `kids` only, so a leaving block is not checked; a test fails when a leaving block stays counted live |
@@ -457,7 +460,7 @@ Built-in kinds, reduced motion and the web host (step A7 = D4 of docs/BOINK_SCHE
 
 | Part | Result |
 |---|---|
-| Kinds (`packages/core/Anim.roc`) | `fade`, `fly`, `slide`, `scale`, `blur` (the set of 3.2). Each is a function of a nominal options record whose fields all have a default (`Fade := { duration : U64 ?? 400, ... }`), so `fade({})`, `fade({ duration: 200 })` and the `.boink` forms `in:fade` and `in:fade={{ duration: 200 }}` work |
+| Kinds (`packages/core/Anim.roc`; since E6 `packages/html/Anim.roc`, on `between`) | `fade`, `fly`, `slide`, `scale`, `blur` (the set of 3.2). Each is a function of a nominal options record whose fields all have a default (`Fade := { duration : U64 ?? 400, ... }`), so `fade({})`, `fade({ duration: 200 })` and the `.boink` forms `in:fade` and `in:fade={{ duration: 200 }}` work |
 | `always` | `Anim.always : Anim -> Anim`: the built-in also plays under reduced motion (decision 4 of 8.1). The token `always` goes before `global` (the engine reads `global` as the last token). No effect on `css` |
 | Core schema (`packages/core/boink.zon`) | the five kinds are new entries of the `anim` arg set (completion and hover). No new directive, modifier or form |
 | Web host (`platforms/web/www/runtime.js`) | the kind dispatch, the keyframes, the registration once per spec, the restart at the current progress, reduced motion (8.5.3). A kind the runtime does not know plays as `css`, as before |
@@ -466,7 +469,7 @@ Built-in kinds, reduced motion and the web host (step A7 = D4 of docs/BOINK_SCHE
 
 ### 8.5.2 Kinds and their spec
 
-Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed (since D4b, 8.5.7: only the spaces next to `,`, `(` and `)`; every value is percent-encoded, so `linear(0, 0.25 50%, 1)` is `linear(0,0.25%2050%25,1)`).
+History: these kind specs were replaced by `keyframes` specs at E3 and E6, and the hosts lost their per-kind code at E4 (`docs/ANIMATION_ENGINES.md` 13, 17); the current texts are in section 10.2. Every field has a default; the spec has every field, in this order, so a host needs no default table. Lengths are px, times ms. The easing is a CSS easing with its spaces removed (since D4b, 8.5.7: only the spaces next to `,`, `(` and `)`; every value is percent-encoded, so `linear(0, 0.25 50%, 1)` is `linear(0,0.25%2050%25,1)`).
 
 | Kind | Fields (default) | Closed state (the intro starts here, the outro ends here) | Spec of `kind({})` |
 |---|---|---|---|
@@ -485,6 +488,8 @@ Spec grammar: `kind (name=value)* [always] [global]`, one space between tokens. 
 | `fly` units | number or string | number (px) | the spec has no unit token |
 
 ### 8.5.3 Web host
+
+History: the kind dispatch and the closed states per kind below were removed at E4 (`docs/ANIMATION_ENGINES.md` 17.2). Registration, play, end, restart and reduced motion stay as written.
 
 | Item | Result |
 |---|---|
@@ -569,7 +574,7 @@ The two items that D4 left: the `.boink` modifier `|always` and `Anim.custom`, w
 |---|---|
 | `\|always` (`packages/core/boink.zon`) | one entry `.{ .name = "always", .method = "always" }` in the `mods` of `transition`, `in` and `out`. `in:fade\|always` lowers to `Anim.intro(Anim.fade({}).always())` |
 | Order of `\|always` and `\|global` | gen applies the methods in source order (`zig/boink/src/gen.zig` `staticCall`), so `\|global\|always` gives `.global().always()`. `Anim.always` already puts `always` before a last `global`, and `Anim.global` adds `global` last, so both orders give `... always global` (Roc expects). No gen change |
-| `Anim.custom` (`packages/core/Anim.roc`) | `custom : Custom -> Anim`, `Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear", css : (Dec, Dec -> Str) }`: the form of 3.3. `css(t, u)` gives the style at `t` (0 closed, 1 open; `u = 1 - t`). It is called 26 times when the view is built (`t` = 0, 0.04, ... 1; exact decimals), and the spec carries the result |
+| `Anim.custom` (`packages/core/Anim.roc`; since E6 `packages/html/Anim.roc`, the same text) | `custom : Custom -> Anim`, `Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear", css : (Dec, Dec -> Str) }`: the form of 3.3. `css(t, u)` gives the style at `t` (0 closed, 1 open; `u = 1 - t`). It is called 26 times when the view is built (`t` = 0, 0.04, ... 1; exact decimals), and the spec carries the result |
 | Encoding (`Anim.encode`, `Anim.decode`) | every value of a spec: each ASCII byte other than a letter, a digit and `-_.,()#/:;!{}*+` becomes `%XX` (upper-case hex). So a space is `%20`, `%` is `%25`, `"` `<` `&` `>` `'` `=` and control bytes are encoded too (the spec is an HTML attribute; the runtime reads it from the template's HTML text). Bytes 128 and up stay. Numbers, names and the D4 easings do not change |
 | Easing | `tight`: the spaces next to `,`, `(` and `)` go (as before for `cubic-bezier` and `steps`); then the value is encoded. `linear(0, 0.25 50%, 1)` is `easing=linear(0,0.25%2050%25,1)` |
 | `.boink` kind `custom` | a new entry of the `anim` arg set. The template form makes sense: `in:custom={spin}` with `spin : Anim.Custom` in the `<script>`, or the options in place: `out:custom\|always={{ duration: 200, css: \|t, u\| "opacity: ${t.to_str()}" }}`. A script constant needs the annotation `Anim.Custom`: Roc fills the defaults of a nominal record only at a literal (without it, `roc check` says the record lacks `delay` and `easing`) |
@@ -668,7 +673,7 @@ FLIP for keyed `each` items (4.5, 4.6): the engine hook and op, the web host, `A
 | Web op | `FLIP(15) anchor` (`platforms/web/host/ops.zig`, `host.zig` `flip`); not a DOM op (`ops.count`) |
 | `runtime.js` | FLIP: the rects (`getBoundingClientRect`) of the elements with `data-boink-animate` among the anchor's previous siblings; the first rect of an element in an update is kept. After the ops (`flipPlay`, before `phases`): a recorded element that leaves gets `position: absolute`, its width and height, and `left`/`top` so that its box stays where it was (Svelte's `fix_position`; its style attribute before is kept); each other recorded element loses its running FLIP, then all new rects are read, then each element whose place changed plays `translate(dx, dy)` to `translate(0, 0)`, `dx = first.left - last.left`, `dy = first.top - last.top`, with the spec's duration, delay and easing, `fill: backwards`, `composite: add` (it adds to the element's own transform and to a running motion). REVIVE: an element that `fix` took out of the flow gets its style attribute back (unless a write changed it since). A rect read during a running FLIP includes its translate, so a reorder in flight starts each item where it is |
 | Reduced motion | `matchMedia('(prefers-reduced-motion: reduce)')` at play time: no FLIP unless the spec has `always`; the items take their places at once. A leaving item still leaves the flow |
-| Core (`packages/core/Anim.roc`) | `Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "cubic-bezier(0.33, 1, 0.68, 1)" }`, `flip : Flip -> Anim`, `animate : Anim -> Attr(s)` (`Static("data-boink-animate", spec)`). `Html.animate` is an alias |
+| Core (`packages/core/Anim.roc`; since E6 `packages/html/Anim.roc`, `flip` on `move_between`) | `Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "cubic-bezier(0.33, 1, 0.68, 1)" }`, `flip : Flip -> Anim`, `animate : Anim -> Attr(s)` (`Static("data-boink-animate", spec)`). `Html.animate` is an alias |
 | boink | core schema entry `animate` (`static`, `call = "Anim.animate"`, arg set `animate` with `flip`, modifier `\|always`, `place = each_item_root`); `zig/boink/src/schema.zig` `Place.each_item_root`; `zig/boink/src/gen.zig` `checkMods` and `itemRoot` (8.6.3). Gen has no animation name |
 | Language server | completion offers `animate:` only in the start tag of a keyed each item's root (`lsp_analyze.zig` `itemRootAt`, the same `gen.itemRoot` rule); after `animate:` the arg set (`animate:flip`), after `animate:flip\|` the modifier `animate:flip\|always` |
 | Record point (fix, 2026-11-26) | `runtime.js` `flipFirst`: before the first op of a batch, a pre-pass over the batch's ops records the rects for every FLIP op; the FLIP op itself records nothing. Before, the record was at the op, so an earlier op of the batch (an item of another list removed above) made the first rects wrong: the items jumped part of the way. Only after a template with `data-boink-animate` arrived. Test `tests/parity/flip/flip_batch.txt`; `engines_glide` leave step 20, 20, 30 px (was 10, 10, 20) |
@@ -680,7 +685,7 @@ FLIP for keyed `each` items (4.5, 4.6): the engine hook and op, the web host, `A
 |---|---|---|
 | `flip` | `duration` (400), `delay` (0), `easing` (`cubic-bezier(0.33, 1, 0.68, 1)`, Svelte's cubic out) | `flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)` |
 
-The grammar and the encoding are those of 8.5.2 and 8.5.7 (`timing`: the easing without the spaces next to `,` `(` `)`, every value percent-encoded); `.always()` adds `always`. The attribute is `data-boink-animate`. A host plays any kind of a `data-boink-animate` spec as `flip` and reads only `duration`, `delay`, `easing` and `always`.
+The grammar and the encoding are those of 8.5.2 and 8.5.7 (`timing`: the easing without the spaces next to `,` `(` `)`, every value percent-encoded); `.always()` adds `always`. The attribute is `data-boink-animate`. A host plays any kind of a `data-boink-animate` spec as `flip` and reads only `duration`, `delay`, `easing` and `always`. History: since E3 and E6 `flip({})` is a `keyframes` spec with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))`, and since E4 (web) a host plays the frames of the spec, not a `flip` kind (section 10.3).
 
 ### 8.6.3 Placement (`place = each_item_root`)
 
@@ -867,3 +872,180 @@ and the gates: `docs/gpu/blitz-design.md` 12, "A9: frame subscriptions".
 4. **Reduced motion for built-ins.** (a) Instant by default, with `|always` to opt out. (b) The app decides. Recommended: (a). The CSS kind always follows the app's own CSS.
 5. **Values.** (a) Model-held `Tween`/`Spring` with a frame subscription. (b) Host-interpolated holes. Recommended: (a). Style values use CSS transitions.
 6. **Timing of A0.** The time-0 bug affects any Tailwind `transition` class on the desktop today. Recommended: take A0 now, as desktop work queue item Q8, before the rest of item 6.
+
+## 10. Animation engines (2026-11-26)
+
+This section is for users. The design and the step log are in `docs/ANIMATION_ENGINES.md`.
+
+### 10.1 One engine per platform
+
+An engine is a Roc module with its own animation type. The frontend schema of a platform names its engine (field `engine`, `docs/BOINK_SCHEMA.md` 19).
+
+| Frontend | Platforms | Engine module | Type | State |
+|---|---|---|---|---|
+| `html` | `platforms/web`, `platforms/desktop` | `html.Anim` (`packages/html/Anim.roc`), the CSS engine | `Anim` | built (E1 to E6) |
+| `dvui` | `platforms/dvui` | none | - | step E8: its own module (`dvui.Tween` in the design) |
+| macOS | T18 | `MacAnim` (design only) | - | T18 |
+
+| Rule | Result |
+|---|---|
+| An animation is a value of one engine's type | a value of another engine's type is a `roc check` type error at the call (L3) or at the arg of the `.boink` directive |
+| `.boink` directives lower to calls of the target's engine | `in:fade` is `Anim.intro(Anim.fade({}))`, with `import html.Anim` in the generated module |
+| A target with no engine has no animation directives | on DVUI, `in:fade` is the boink error `UNKNOWN DIRECTIVE` with the hint "the dvui target has no animation engine" |
+| `packages/core` has no animation type | core has `AnimSpec` (text helpers for engine authors) and `Motion` (values for any engine, 3.4) |
+| The host plays the spec | there is no Roc call at run time. A function that you write runs once, when the view is built |
+
+### 10.2 The CSS engine: built-ins
+
+`html.Anim` holds the default animations. Each built-in is a function of an options record. Each field has a default, so `fade({})` and `.boink` `in:fade` work.
+
+| Kind | Options (default) | Made with |
+|---|---|---|
+| `css` | none | no frames: the host sets the Headless UI phase attributes, and the app's CSS (Tailwind) does the motion (3.2, 8.3) |
+| `fade` | `duration` (400), `delay` (0), `easing` (`linear`) | `between`, closed `opacity: 0` |
+| `fly` | `x`, `y` (px, 0), `opacity` (0); easing cubic out | `between`, closed `transform: translate(x, y); opacity` |
+| `slide` | `axis` (`Y` or `X`); easing cubic out | `between`, closed: 7 longhands at `0px`; open: the same 7 at `measured(p)` |
+| `scale` | `start` (0), `opacity` (0); easing cubic out | `between`, closed `transform: scale(start); opacity` |
+| `blur` | `amount` (px, 5), `opacity` (0); easing cubic in-out | `between`, closed `filter: blur(amount); opacity` |
+| `flip` | `duration`, `delay`, easing cubic out | `move_between`, closed `translate(dx, dy) scale(sx, sy)`; for `animate:` |
+| `custom` | `css : (Dec, Dec -> Str)` (required) | 26 samples of `css(t, u)` (8.5.7) |
+
+Every kind has `duration` (ms), `delay` (ms) and `easing` (a CSS easing). Cubic out is `cubic-bezier(0.33, 1, 0.68, 1)`, cubic in-out is `cubic-bezier(0.65, 0, 0.35, 1)`.
+
+| Call | `.boink` | Effect |
+|---|---|---|
+| `Anim.transition(a)`, `Html.transition(a)` | `transition:K` | intro and outro (`data-boink-t`) |
+| `Anim.intro(a)`, `Html.intro(a)` | `in:K` | intro only (`data-boink-in`) |
+| `Anim.outro(a)`, `Html.outro(a)` | `out:K` | outro only (`data-boink-out`) |
+| `Anim.animate(a)`, `Html.animate(a)` | `animate:K` | FLIP of a keyed `each` item (`data-boink-animate`) |
+| `a.global()` | `\|global` | also plays when a parent block mounts or goes |
+| `a.always()` | `\|always` | also plays under reduced motion (no effect on `css`) |
+| `a.text()` | - | the spec text |
+
+### 10.3 The generic primitives
+
+The built-ins use these calls. Your own animation uses them too. All give `Anim`.
+
+| Call | Options | Spec | Exact |
+|---|---|---|---|
+| `Anim.between` | `duration`, `delay`, `easing`, `closed : Str`, `open : Str` (`""`: the element's own style) | `keyframes`, frame `0%` is `closed`, frame `100%` is `open` | yes |
+| `Anim.keyframes` | `duration`, `delay`, `easing`, `frames : List((Dec, Str))`, `t` from 0 to 1 | `keyframes`, the frames as given (`(0.6, ...)` is `60%`) | yes |
+| `Anim.move` | `duration`, `delay`, `easing`, `css : (Dec, Dec, Delta -> Str)` | `keyframes`, 26 samples of `css(t, u, delta)`; for `animate:` | sampled |
+| `Anim.move_between` | `duration`, `delay`, `easing`, `closed : (Delta -> Str)` | `keyframes`, frame `0%` is `closed(delta)`; for `animate:` | yes |
+| `Anim.measured(prop)` | a CSS property name | the text `var(--boink-m-PROP)`: the host reads the computed value of PROP before the play | - |
+| `Anim.delta` | - | `{ dx, dy, sx, sy }`: the texts `var(--boink-dx)` and so on | - |
+| `Anim.custom` | `duration`, `delay`, `easing`, `css : (Dec, Dec -> Str)` | `custom`, 26 samples of `css(t, u)` | sampled |
+
+Default `duration` 400, `delay` 0, `easing` `linear` for each generic call. `t` goes from 0 (closed) to 1 (open), and `u` is `1 - t`. The easing is for the whole play. A frame body is CSS declarations: `"transform: scale(0); opacity: 0"`. Do not put a `;` in a CSS string value.
+
+| Wire | Example (`Anim.fade({})`) |
+|---|---|
+| `keyframes duration=D delay=D easing=E frames=F [always] [global]` | `keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}` |
+
+The FLIP delta (`move`, `move_between`, `flip`):
+
+| Field | Text | The host binds |
+|---|---|---|
+| `dx`, `dy` | `var(--boink-dx)`, `var(--boink-dy)` | the old place minus the new place, a length in px |
+| `sx`, `sy` | `var(--boink-sx)`, `var(--boink-sy)` | the old size divided by the new size, a number |
+
+The delta is CSS text, not a Roc number:
+
+| You can | You cannot |
+|---|---|
+| use `calc()`, `min()`, `max()`, `clamp()`: `"calc(${d.dx} * 0.5)"` | branch on the delta in Roc (`if dx > 100`) |
+| use the same `css(t, u)` form as Svelte, with `d` added | set the duration from the distance (Svelte `sqrt(d) * 120`) |
+
+Use `between` or `keyframes` for a curve that is affine in `t` (all the built-ins): the spec is short and the values are exact. Use `custom` or `move` only for a curve that is not affine.
+
+### 10.4 Your own animation function
+
+An animation function is a normal Roc function. It takes an options record and gives the engine's type (`Anim`).
+
+| Form | Type | `.boink` use |
+|---|---|---|
+| no options | `spin : {} -> Anim` | `in:spin` (lowers to `spin({})`) |
+| options with defaults | a nominal record: `Options := { duration : U64 ?? 250, ... }`, `pop : Options -> Anim` | `in:pop`, `in:pop={{ duration: 100 }}` |
+| a `custom` value | `spin : Anim.Custom` | `in:custom={spin}` |
+
+Roc fills the `??` defaults only for a nominal record type. With a plain record type, `in:pop` (the value `{}`) is a type error.
+
+Where boink finds the name (R1 search order, `gen.resolveArg`; `docs/BOINK_SCHEMA.md` 19.4):
+
+| # | Where the name is | `.boink` | Lowering | `boink explain` |
+|---|---|---|---|---|
+| 1 | a top-level name of the `<script>` | `in:spin` | `Anim.intro(spin({}))` | `(<script>)` |
+| 1b | a name of the `<script module>` | `in:spin` | `Anim.intro(Sheet.spin({}))` (`Sheet`: the generated module) | `(<script module>)` |
+| 2 | an `import X exposing [spin]` line of a script | `in:spin` | `Anim.intro(spin({}))` | `(import X)` |
+| 3 | a qualified name | `in:Spin.spin` | `Anim.intro(Spin.spin({}))` | `(qualified)` |
+| 4 | else, the engine | `in:fade` | `Anim.intro(Anim.fade({}))` | `(html.Anim)` |
+
+| Rule | Result |
+|---|---|
+| A script name shadows a built-in of the same name | a `<script>` `fade` wins over `Anim.fade`; `boink explain` shows `(<script>)` |
+| The value of the directive must not read the model | as for the built-ins (`docs/BOINK_SCHEMA.md` 2.4). Use a constant or a literal record |
+| Modifiers work on your function | `in:spin\|global\|always` is `Anim.intro(spin({}).global().always())` |
+| A wrong name or type is a `roc check` error at the arg | `html.Anim.spinn does not exist`; a function of another engine's type: `type mismatch` |
+| The language server | completes, after `in:`, the built-ins and then each script function whose annotation gives the engine's type |
+| `boink dev` | a change of a built-in with literal options is level 2 (no build). A user name is level 1 (a build), with the reason in the terminal |
+| L3 | call the function: `Html.intro(spin({}))` |
+
+### 10.5 Worked example
+
+A module of the app with a transition that has options (`Pop.roc`, the form of `packages/html/Anim.roc`):
+
+```roc
+import html.Anim
+
+## `in:pop`: the element grows past its full size, then settles.
+Pop :: [].{
+	Options := { duration : U64 ?? 250, delay : U64 ?? 0, easing : Str ?? "ease-out", overshoot : Dec ?? 1.1 }
+
+	pop : Options -> Anim
+	pop = |o| Anim.keyframes({
+		duration: o.duration,
+		delay: o.delay,
+		easing: o.easing,
+		frames: [(0, "transform: scale(0); opacity: 0"), (0.7, "transform: scale(${Anim.num(o.overshoot)})"), (1, "transform: scale(1)")],
+	})
+}
+```
+
+A template that uses it, a built-in, and an `animate:` function of its own:
+
+```html
+<script lang="roc">
+import html.Anim
+import Pop exposing [pop]
+
+## A FLIP that moves the full x distance and half the y distance.
+glide : {} -> Anim
+glide = |{}| Anim.move({ duration: 200, css: |_t, u, d| "transform: translate(calc(${d.dx} * ${Anim.num(u)}), calc(${d.dy} * ${Anim.num(u)} * 0.5))" })
+</script>
+
+{#if saved}
+	<p in:pop out:fade>Saved</p>
+	<p in:Pop.pop={{ overshoot: 1.25 }}>Saved again</p>
+{/if}
+<ul>
+	{#each items as it (it.id)}
+		<li animate:glide>{it.title}</li>
+	{/each}
+</ul>
+```
+
+| Directive | Lowering | Source |
+|---|---|---|
+| `in:pop` | `Anim.intro(pop({}))` | `(import Pop)` |
+| `out:fade` | `Anim.outro(Anim.fade({}))` | `(html.Anim)` |
+| `in:Pop.pop={{ overshoot: 1.25 }}` | `Anim.intro(Pop.pop({ overshoot: 1.25 }))` | `(qualified)` |
+| `animate:glide` | `Anim.animate(glide({}))` | `(<script>)` |
+
+The same view in L3:
+
+```roc
+el("p", [Html.intro(Pop.pop({})), Html.outro(Anim.fade({}))], [text("Saved")])
+el("li", [Html.animate(glide({}))], [text(it.title)])
+```
+
+`pop` is exact: 3 frames, the easing on the whole play. `glide` is sampled: 26 frames with `calc()` on the delta. The host binds `--boink-dx` and `--boink-dy` for each moved item. Tested forms of the same calls: `tests/boink/anim_user` (`spin`, `Spin.spin`, `twirl`, `wobble`) and `tests/parity/engines/engines_web.roc` (`swish`, `glide`).

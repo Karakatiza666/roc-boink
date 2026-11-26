@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19). This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -15,7 +15,7 @@ Labels: [source: file:line] read in the code or doc; [measured] run in a probe h
 | 1 | The parser knows one grammar: `prefix:arg|mod|mod[=value]`, plus the `on<ev>` form. A schema entry maps a prefix to a Roc function that returns `Attr(s)`. `in:fade|global={{duration: 200}}` lowers to `Anim.intro(Anim.fade({ duration: 200 }).global())`. In the op list boink wraps it in a generated `boink_static_spec(...)`, so the engine sees the same `STATIC` op as the L3 form, by construction |
 | 2 | Schema entries: `style:`, `class:` (section 16), the A6 directives, the `<boink:*>` kinds port, every, window, url, media, frame. Built-in form with schema data: `on<ev>`, `bind:` (its table, section 16), `<boink:task>`. `use:` does not exist |
 | 3 | `.zon`, as decided in D5, with two changes: the HTML schema is also a `.zon` (`packages/html/boink.zon`), and a core schema `packages/core/boink.zon` holds the shared entries. Zig reads `.zon` with `@import` at build time, so there is no reader to write [inferred] |
-| 4 | `Anim` and its directives go in core (`packages/core/Anim.roc`, `packages/core/boink.zon`). Every frontend schema includes core. The `data-boink-*` names are an engine contract, not HTML |
+| 4 | `Anim` and its directives go in core (`packages/core/Anim.roc`, `packages/core/boink.zon`). Every frontend schema includes core. The `data-boink-*` names are an engine contract, not HTML. Replaced at E5 and E6 (section 19): each frontend schema has its own engine and directive entries; the CSS engine is `html.Anim` |
 | 5 | Gates: goldens and 78 release wasm byte-identical after the move; LSP completion from the schema; `foo:bar` with an unknown prefix is a boink error at its position |
 | 6 | Steps D1 to D5 (section 6). The schema move (T5) comes before the animation directives. A6 becomes D3 (with D5 for `animate:`). A7 becomes D4 and changes only Roc and hosts |
 
@@ -175,9 +175,11 @@ pub const Schema = struct {
 
 ## 5. Where `Anim` lives (question 4)
 
+Replaced (E5, E6): the table below is the D3 decision. Today `Anim` is `html.Anim` (`packages/html/Anim.roc`) and its directives are in `packages/html/boink.zon` (19.0, 19.1).
+
 | Part | Place | Why |
 |---|---|---|
-| `Anim` type, kinds (`css`, then A7 `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `global` | `packages/core/Anim.roc` (there now) | the spec text is host-neutral; the engine part (leave, intro, revive, FLIP) is shared [source: docs/TEMPLATE_TARGETS.md:81] |
+| `Anim` type, kinds (`css`, then A7 `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `global` | `packages/core/Anim.roc` (there at D3; since E6 `packages/html/Anim.roc`) | the spec text is host-neutral; the engine part (leave, intro, revive, FLIP) is shared [source: docs/TEMPLATE_TARGETS.md:81] |
 | `Anim.transition`, `Anim.intro`, `Anim.outro`, `Anim.animate : Anim -> Attr(s)` | move into `Anim.roc`; `Html.transition` etc. stay as one-line aliases [source: Html.roc:474-483] | the `data-boink-*` names are an engine contract [source: compile.zig:114-125], not HTML; DVUI and macOS need the same calls |
 | directive entries `transition`, `in`, `out`, `animate` | `packages/core/boink.zon` | each frontend gets them through `include` |
 | a kind a host cannot play (`css` on macOS) | the host plays a default (O6) | a schema kind allow-list is possible, but kinds are Roc functions and A7 should not touch a schema |
@@ -888,6 +890,31 @@ Each mutant ran the boink unit tests, the lsp unit tests (that binary also runs 
 
 Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is the D3 form; this section gives what changed.
 
+### 19.0 Overview: what each schema holds (after E6 and DL)
+
+| Field or entry | `core` (`packages/core/boink.zon`) | `html` (`packages/html/boink.zon`) | `dvui` (`packages/dvui/boink.zon`) | Section |
+|---|---|---|---|---|
+| `include` | - | `core` | `core` | 4 |
+| `platforms`, `releases` | - | `platforms/web`, `platforms/desktop`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
+| `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
+| `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
+| `lowering` | - (an included schema cannot set it) | `ops` (the default) | `view` | 20.1 |
+| `engine` | - | `html.Anim` | none (step E8) | 19.2 |
+| `bind:` table | - | `value`, `checked` | one entry per element | 16 |
+| `class:`, `style:` | - | both | `class:` only | 16 |
+| `transition:`, `in:`, `out:`, `animate:` | - | 4 `static` entries with `attr`, no `module` (the `engine` gives it) | none: `UNKNOWN DIRECTIVE` with the no-engine hint | 19.1, 19.4 |
+| arg sets with `fold` | - | `anim` (`css`, `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `animate` (`flip`); templates of module `html.Anim` | - | 19.3 |
+| `typed` | - | none | 30 entries (encoders, words) | 18 |
+| `pass_prefixes` | - | `xlink`, `xml`, `xmlns` | `hover`, `pressed`, `focused`, `disabled` | 17.4 |
+| `<boink:*>` subs | `port`, `every`, `task` | `window`, `url`, `media`, `frame` | `window` (word list) | 15, 17.4 |
+
+| Rule | Result |
+|---|---|
+| The engine is per frontend | one line (`.engine = "html.Anim"`) names the module of the animation directives and of their fold templates. Core has no engine and no animation entry |
+| A fold template is per engine module | `.fold = .{ .{ .module = "html.Anim", .spec = "..." } }`; `markup.zig foldStatic` takes the template of the directive's module. A later engine adds its own templates |
+| A new engine (E8, DVUI) | its `.zon` gets `engine`, the 4 directive entries and its arg sets with `fold` templates of its module; the engine module is Roc in the frontend's package. No boink code change [inferred from 19.2, 19.3] |
+| `lowering` and `engine` are separate | `lowering` says what the platform lowers (op list or view); `engine` says which Roc module the animation directives call |
+
 ### 19.1 The entries per frontend
 
 | Schema | `engine` | Animation directives |
@@ -954,7 +981,7 @@ The default is in the option's form. A `$` that does not start a valid hole is a
 | 3 | qualified (`in:Spin.spin`) | `Anim.intro(Spin.spin({}))` | `(qualified)` |
 | 4 | else | the entry's `arg` pattern: `Anim.intro(Anim.spin({}))` | the module (`(html.Anim)`), or `(schema)` |
 
-The rule is for every `static` directive (`gen.resolveArg`), not only the animation ones. A script name shadows a built-in of the same name. The value rule of 2.4 (no template names) does not change. The map has one entry at the arg in each case, so roc's message ("`html.Anim.spinn` does not exist", "`Sheet.spun` does not exist", a type mismatch for a function of `core.Anim`'s type) points at the arg (`tests/boink/check_map_user`).
+The rule is for every `static` directive (`gen.resolveArg`), not only the animation ones. A script name shadows a built-in of the same name. The value rule of 2.4 (no template names) does not change. The map has one entry at the arg in each case, so roc's message ("`html.Anim.spinn` does not exist", "`Sheet.spun` does not exist", a type mismatch for a function of another engine's type, a local `Tween` since E6) points at the arg (`tests/boink/check_map_user`).
 
 Unknown directive on a target with no engine (`gen.noEngineHint`): when another target has the prefix as an animation directive, the message gets one more sentence (`tests/boink/err_anim_no_engine/fade.txt`):
 

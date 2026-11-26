@@ -1,5 +1,18 @@
 # Animation engines: user functions, built-ins in Roc, one engine per platform
 
+Read this first. This file is the design and the step log. For the API (the engines, the built-ins, the generic calls, your own animation function and a worked example), read `docs/ANIMATION_DESIGN.md` section 10. For the schema fields (`engine`, `fold`, `lowering`, the entries per frontend), read `docs/BOINK_SCHEMA.md` 19.0.
+
+| Step | State | Where |
+|---|---|---|
+| E1, E2 | done: hosts play the generic `keyframes` kind (web, desktop) | 12, 12.4 |
+| E3 | done: `packages/html/Anim.roc`, `packages/core/AnimSpec.roc`, the built-ins on `between`, `keyframes`, `move`, `move_between`, `measured` | 13 |
+| E4 web | done: no per-kind code in `runtime.js` | 17 |
+| E4 desktop | open (in progress): per-kind code in `motion.rs` (`Kind`) | 9 |
+| E5 | done: boink entries in `packages/html/boink.zon`, `engine`, R1 search order, `fold` templates | 14 |
+| E6 | done: every app on `html.Anim`; `packages/core/Anim.roc` deleted | 15, 16 |
+| E7 | done: user docs | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0 |
+| E8 | open (later): a DVUI engine from its own module (6.3); T18 macOS (6.4) | 9 |
+
 Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Step E5 (boink) is built: section 14. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
 ## 0. Summary
@@ -277,7 +290,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E4 | Web half done 2026-11-26 (section 17). Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
 | E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Done 2026-11-26 (sections 15, 16). Migration of 7 and deletion of `core/Anim.roc` and the core entries. S part (15): `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; examples, tests/boink, `todos_flip.txt`. D part (16): `packages/ui`, the parity and desktop apps, the type probe on a second engine, the deletion | D (its files), S (html, examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
-| E7 | Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
+| E7 | Done 2026-11-26 (`docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0, the table at the top of this file). Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
 | E8 | Later: DVUI `Tween` engine (6.3); T18 macOS uses 6.4 | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times |
 
 ## 10. Open questions (answer 8): decided 2026-11-26 as recommended; the user may override

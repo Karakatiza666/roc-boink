@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Animation engines E7: user docs (docs/ANIMATION_DESIGN.md 10, docs/BOINK_SCHEMA.md 19.0)
+
+- docs/ANIMATION_DESIGN.md: new section 10 "Animation engines" for users: one engine per platform (`html.Anim`, the CSS engine, on the web and the desktop; DVUI has none until E8); the built-ins (`css`, `fade`, `fly`, `slide`, `scale`, `blur`, `flip`, `custom`) with their options and the calls they use; the generic calls (`between`, `keyframes`, `move`, `move_between`, `measured`, `delta`) and the wire; the symbolic FLIP delta and its limits; your own animation function as a normal Roc function (`in:spin`, `animate:glide`), the R1 search order (`<script>`, `<script module>`, import, qualified, the engine), shadowing, modifiers, errors, the language server and `boink dev`; a worked example (`Pop.pop` with an options record, `glide` on `move`, the lowering of each directive, the L3 form). A "read this first" note at the top; the rows that named `packages/core/Anim.roc`, the old kind specs or per-kind host code as current now say where the code is since E6 (history notes in 3.2, 3.3, 5.3, 8.3.1, 8.5.1, 8.5.2, 8.5.3, 8.5.7.1, 8.6.1, 8.6.2).
+- docs/BOINK_SCHEMA.md: new 19.0, a table of what each schema holds (core, html, dvui: `include`, `platforms`, `builder`, `closed`, `lowering`, `engine`, the directives, the arg sets with `fold`, `typed`, `pass_prefixes`, the subs) and the rules for `engine` and `fold` per engine module. The status line, summary row 4 and section 5 say that E5 and E6 replaced the core `Anim`; 19.4 no longer names `core.Anim`.
+- docs/ANIMATION_ENGINES.md: a "read this first" status table at the top (E1 to E7 done; E4 desktop and E8 open) that points to the user docs; row E7 done.
+- docs/TEMPLATES_DESIGN.md (the static directives row of dev level 2): `boink dev` folds from the `fold` templates of `packages/html/boink.zon` (engine `html.Anim`), not from `packages/core/Anim.roc`; user names give level 1. docs/dvui/TEMPLATES.md: `in:`, `out:`, `transition:`, `animate:` on DVUI are the boink error `UNKNOWN DIRECTIVE` with the no-engine hint (since E5), not an unknown prop of the host.
+- The worked example of 10.5 (`Pop.pop`, `glide`) passes `roc check` in a probe app (`.tmp/e7/probe/`).
+- No code change.
+
 ### DL: scopes and write sets in the DVUI view lowering (docs/BOINK_SCHEMA.md 20, docs/dvui/TEMPLATES.md)
 
 - Schema: new field `lowering` (`ops`, the default, or `view`). `packages/dvui/boink.zon` has `.lowering = .view` (freeze exception 3.4 of docs/TEMPLATE_TARGETS.md; decision D7 stays). An included schema cannot set it (a compile error).
