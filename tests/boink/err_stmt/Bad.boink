@@ -5,6 +5,6 @@ Model : { todos : List(Todo) }
 
 <ul>
 	{#each todos as todo (todo.id)}
-		<li onclick={|_| todo.done}>{todo.id}</li>
+		<li onclick={|_| todo.done =}>{todo.id}</li>
 	{/each}
 </ul>

@@ -1,0 +1,12 @@
+<script lang="roc">
+Model : { count : I64, total : I64, draft : Str }
+</script>
+
+<!-- R1 (docs/BOINK_HANDLER_BODIES.md 3.2): a `match` pattern binder must not name a model
+     field. Substituted, `count` would read the field, not the parsed number (R0 8.5). -->
+<button onclick={|_|
+	match I64.from_str(draft) {
+		Ok(count) => { total = total + count }
+		Err(_) => {}
+	}
+}>{total}</button>

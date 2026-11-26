@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:10:24
+
+10 | 		<li onclick={|_| for todo in [1, 2] { total = total + todo }}>{todo.id}</li>
+     		                     ^
+
+`todo` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is an `{#each}` item: rename it.

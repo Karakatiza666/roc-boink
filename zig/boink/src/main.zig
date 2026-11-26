@@ -32,7 +32,7 @@ pub const parse = @import("parse.zig");
 const usage =
     \\usage: boink check|build|test|run [--roc=<roc>] [--target=<target>] [roc options] [app.roc] [app args]
     \\       boink gen [--check] [--target=<target>] <dir or .boink>...
-    \\       boink emit [--target=<target>] <file.boink>
+    \\       boink emit [--target=<target>] [--arm-reports] <file.boink>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink lsp
     \\       boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
@@ -48,6 +48,9 @@ const Ctx = struct {
     err: std.ArrayList(u8) = .empty,
     /// `--target=<name>`; null: the platform line of the app (schema.zig `forFile`, `forApp`).
     target: ?*const schemam.Schema = null,
+    /// `--arm-reports` (emit, gen): V's run reports (gen `Options.arm_reports`), for a host
+    /// with the V1 engine. Off by default until the engine reads them.
+    arm_reports: bool = false,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -80,6 +83,10 @@ fn run(ctx: *Ctx, args: []const [:0]const u8) !u8 {
         var rest: std.ArrayList([:0]const u8) = .empty;
         try rest.appendSlice(ctx.a, args[0..2]);
         for (args[2..]) |x| {
+            if (std.mem.eql(u8, x, "--arm-reports") and !std.mem.eql(u8, cmd, "explain")) {
+                ctx.arm_reports = true;
+                continue;
+            }
             if (!std.mem.startsWith(u8, x, "--target=")) {
                 try rest.append(ctx.a, x);
                 continue;
@@ -214,7 +221,7 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
         try ctx.err.print(ctx.a, "boink: {s}: the file name is the module name: letters and digits only\n", .{path});
         return null;
     };
-    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc }, &d) catch |e| switch (e) {
+    const r = gen.compile(ctx.a, src, .{ .file = base, .module = module, .explain = explain, .schema = sc, .arm_reports = ctx.arm_reports }, &d) catch |e| switch (e) {
         error.Reported => {
             try ctx.err.appendSlice(ctx.a, d.out.items);
             return null;

@@ -1208,6 +1208,8 @@ const Explained = struct {
     writes: ?[]const []const u8 = null,
     labels: ?[]const []const u8 = null,
     why: ?[]const u8 = null,
+    /// The length of a leaf's or a run's text (`write`, `run` rows, R1): the part ends there.
+    len: ?u32 = null,
 };
 
 pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
@@ -1317,16 +1319,32 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
         if (std.mem.eql(u8, r.kind, "static")) continue;
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
         if (start > off) continue;
-        const end = partEnd(src, start) orelse continue;
+        const end = if (r.len) |n| start + n else partEnd(src, start) orelse continue;
         if (off > end) continue;
         if (best == null or start > best.?) best = start;
     }
     const at = best orelse return null;
+    // In a leaf or a run of a handler body (R1): its handler's row too.
+    var handler_at: ?u32 = null;
+    for (rows) |r| {
+        if (!std.mem.eql(u8, r.kind, "handler")) continue;
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (start > off or start == at) continue;
+        const end = partEnd(src, start) orelse continue;
+        if (off > end) continue;
+        if (handler_at == null or start > handler_at.?) handler_at = start;
+    }
+    var leaf = false;
+    for (rows) |r| {
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (start == at and (std.mem.eql(u8, r.kind, "write") or std.mem.eql(u8, r.kind, "run"))) leaf = true;
+    }
     var md: std.ArrayList(u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (rows) |r| {
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
-        if (start != at or std.mem.eql(u8, r.kind, "static")) continue;
+        const of_handler = leaf and handler_at != null and start == handler_at.? and std.mem.eql(u8, r.kind, "handler");
+        if ((start != at and !of_handler) or std.mem.eql(u8, r.kind, "static")) continue;
         const set = r.reads orelse r.writes orelse r.labels;
         const verb = if (r.writes != null or std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "reads and writes" else "reads";
         var line: std.ArrayList(u8) = .empty;

@@ -1,0 +1,6 @@
+<script lang="roc">
+Model : { count : I64, xs : List(I64) }
+</script>
+
+<!-- R1: a lambda parameter must not name a model field. -->
+<button onclick={|_| xs = xs.map(|count| count + 1)}>{count}</button>

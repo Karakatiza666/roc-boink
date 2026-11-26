@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:6:35
+
+6 | <button onclick={|_| xs = xs.map(|count| count + 1)}>{count}</button>
+                                      ^
+
+`count` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is a field of `Model` (Bad.boink:2:11): rename it.

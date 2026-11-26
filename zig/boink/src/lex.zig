@@ -34,6 +34,9 @@ pub const Tok = struct {
     nl_before: bool, // a newline between this token and the one before
     virtual: bool = false,
     effect: bool = false, // `name!`
+    /// A `;` before this token, removed by boink (`gen.zig` handler bodies): Roc has no
+    /// `;`, so boink turns a top-level `;` into a statement break.
+    semi: bool = false,
 };
 
 pub const Error = error{ Unclosed, UnclosedString, Unbalanced, OutOfMemory };
@@ -260,7 +263,7 @@ fn isClose(k: Kind) bool {
 
 /// True when the token before index `i` ends an operand, so a `|` at `i` is
 /// not a lambda.
-fn endsOperand(toks: []const Tok, src: []const u8, i: usize) bool {
+pub fn endsOperand(toks: []const Tok, src: []const u8, i: usize) bool {
     if (i == 0) return false;
     const t = toks[i - 1];
     return switch (t.kind) {
@@ -281,6 +284,18 @@ const Group = struct {
 /// that follows each use. Binders: lambda parameters, `name =` statements of
 /// a block, match arm patterns, `for` patterns.
 pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]Use {
+    return freeUsesBinders(gpa, src, toks, null);
+}
+
+/// `freeUses`, and in `binders` each name the scan binds (a lambda parameter, a `match`
+/// pattern name, a `for` pattern name, a block local), at its place: the Roc binders
+/// that a handler body must not name like a template name (docs/BOINK_HANDLER_BODIES.md 3.2).
+pub fn freeUsesBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok, binders: ?*std.ArrayList(Use)) ![]Use {
+    const bind = struct {
+        fn add(g: std.mem.Allocator, out: ?*std.ArrayList(Use), name: []const u8, start: u32) !void {
+            if (out) |o| try o.append(g, .{ .name = name, .start = start, .path = &.{}, .effect = false });
+        }
+    }.add;
     var uses: std.ArrayList(Use) = .empty;
     var scope: std.ArrayList([]const u8) = .empty;
     var groups: std.ArrayList(Group) = .empty;
@@ -293,7 +308,7 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
         const text = src[t.start..t.end];
         const g = &groups.items[groups.items.len - 1];
         // Match arm start: a line at the match group's depth with a `=>` on it.
-        if (g.kind == .match_ and (t.nl_before or (i > 0 and toks[i - 1].kind == .lbrace and groups.items.len > 0)) and !isClose(t.kind)) {
+        if (g.kind == .match_ and (t.nl_before or t.semi or (i > 0 and toks[i - 1].kind == .lbrace and groups.items.len > 0)) and !isClose(t.kind)) {
             if (armPatternEnd(toks, i)) |arrow| {
                 if (g.arm_scope) |n| scope.shrinkRetainingCapacity(n);
                 g.arm_scope = scope.items.len;
@@ -304,7 +319,10 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
                     if (pt.kind == .lower and std.mem.eql(u8, ptext, "if")) break;
                     if (pt.kind == .lower and !isKeyword(ptext) and !(j > 0 and toks[j - 1].kind == .dot) and
                         !(j + 1 < toks.len and toks[j + 1].kind == .colon))
+                    {
                         try scope.append(gpa, ptext);
+                        try bind(gpa, binders, ptext, pt.start);
+                    }
                 }
                 // Guard tokens (after `if`) are uses: scan them normally.
                 var k = i;
@@ -356,8 +374,10 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
                             depth -= 1;
                         }
                         if (pt.kind == .pipe and depth == 0) break;
-                        if (pt.kind == .lower and !(toks[j - 1].kind == .dot) and !(j + 1 < toks.len and toks[j + 1].kind == .colon))
+                        if (pt.kind == .lower and !(toks[j - 1].kind == .dot) and !(j + 1 < toks.len and toks[j + 1].kind == .colon)) {
                             try scope.append(gpa, src[pt.start..pt.end]);
+                            try bind(gpa, binders, src[pt.start..pt.end], pt.start);
+                        }
                     }
                     if (lambda_marks.items.len == 0) try lambda_marks.append(gpa, std.math.maxInt(usize));
                     const lm = &lambda_marks.items[lambda_marks.items.len - 1];
@@ -374,7 +394,10 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
                     // `for pat in`: names up to `in` are binders to the group end.
                     var j = i + 1;
                     while (j < toks.len and !(toks[j].kind == .lower and std.mem.eql(u8, src[toks[j].start..toks[j].end], "in"))) : (j += 1) {
-                        if (toks[j].kind == .lower) try scope.append(gpa, src[toks[j].start..toks[j].end]);
+                        if (toks[j].kind == .lower) {
+                            try scope.append(gpa, src[toks[j].start..toks[j].end]);
+                            try bind(gpa, binders, src[toks[j].start..toks[j].end], toks[j].start);
+                        }
                     }
                     i = j;
                     continue;
@@ -385,8 +408,9 @@ pub fn freeUses(gpa: std.mem.Allocator, src: []const u8, toks: []const Tok) ![]U
                 // Record label `name:` (and a block annotation `name :`).
                 if (next == .colon and (g.kind == .record or g.kind == .block)) continue;
                 // Block statement `name = ...`: binder, visible after.
-                if (next == .eq and g.kind == .block and (t.nl_before or toks[i - 1].kind == .lbrace)) {
+                if (next == .eq and g.kind == .block and (t.nl_before or t.semi or toks[i - 1].kind == .lbrace)) {
                     try scope.append(gpa, text);
+                    try bind(gpa, binders, text, t.start);
                     i += 1;
                     continue;
                 }
@@ -414,7 +438,7 @@ fn inScope(scope: []const []const u8, name: []const u8) bool {
 }
 
 /// `{` at `i` opens a record: `{}`, `{ ..r`, `{ a:`, `{ a,`, `{ a }`.
-fn isRecord(toks: []const Tok, i: usize) bool {
+pub fn isRecord(toks: []const Tok, i: usize) bool {
     if (i + 1 >= toks.len) return true;
     const n = toks[i + 1];
     if (n.kind == .rbrace or n.kind == .dotdot) return true;

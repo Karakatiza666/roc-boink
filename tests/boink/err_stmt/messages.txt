@@ -1,6 +1,7 @@
 ── ● STATEMENT ── Bad.boink:8:20
 
-8 | 		<li onclick={|_| todo.done}>{todo.id}</li>
+8 | 		<li onclick={|_| todo.done =}>{todo.id}</li>
     		                 ^
 
-`todo.done`: a handler is statements (`path = expr`, `drop(x)`, `select`, `model = expr`, `if`, an effect call `f!(...)`).
+Nothing after `=`.
+

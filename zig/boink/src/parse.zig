@@ -207,7 +207,10 @@ pub const Parser = struct {
     /// `{e}` from `start` (after `{`): the expression up to its unbalanced `}`.
     fn hole(ps: *Parser, start: usize) !Expr {
         const e = try ps.exprTo(start, '}');
-        ps.p = e.span.end + 1;
+        // The span is trimmed: white space (a new line) may stand before the `}`.
+        var q: usize = e.span.end;
+        while (ps.src[q] != '}') q += 1;
+        ps.p = q + 1;
         return e;
     }
 

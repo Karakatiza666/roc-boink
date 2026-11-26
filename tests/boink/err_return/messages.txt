@@ -1,0 +1,6 @@
+── ● RETURN ── Bad.boink:8:3
+
+8 | 		return
+    		^
+
+`return` in a handler: the handler ends with the model, so it has no early exit. Write the other branch with `if` ... `else` or `match`.

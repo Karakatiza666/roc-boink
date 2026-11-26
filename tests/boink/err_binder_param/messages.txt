@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:6:33
+
+6 | <input onkeydown={|e| total = { e = 2
+                                    ^
+
+`e` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is the parameter of this handler: rename it.

@@ -16,7 +16,7 @@ web/size/shared.wasm	95895	96448
 web/size/outer_tpl.wasm	68509	68736
 web/size/widgets.wasm	324356	328768
 web/size/jsbench_tpl.wasm	80504	80896
-web/size/todomvc_tpl.wasm	97048	97472
+web/size/todomvc_tpl.wasm	96954	97472
 web/speed/jsbench_tpl.wasm	99303	99840
 web/runtime.js.raw	82122	84992
 web/runtime.js.br	22847	23680

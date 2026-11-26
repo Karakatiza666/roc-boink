@@ -1,0 +1,11 @@
+<script lang="roc">
+Model : { count : I64 }
+</script>
+
+<!-- R1 (3.1): `return` at the handler's level: the act ends with the model. -->
+<button onclick={|_|
+	if count > 9 {
+		return
+	}
+	count = count + 1
+}>{count}</button>

@@ -48,10 +48,10 @@ The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, s
 
 | Term | Meaning |
 |---|---|
-| Arm | The `then` or the `else` block of one `if`, at any depth. An `else if` is an `if` in an `else` arm |
-| Arm set | The places written by the statements directly in the arm, not in nested `if`s (they are arms of their own). Computed as `writeSet` is today. `model = ...` in an arm gives all |
-| Base set | The places written by the statements of the act that are in no arm |
-| Reporting act | An act with at least one `if`. boink numbers the arms that have a set 0 to 62 in source order. More than 63 such arms: no reports, the static set (as today) |
+| Arm | A run of a nested statement group (boink 0.16.0, R1, `docs/BOINK_HANDLER_BODIES.md` 3.2): a maximal run of leaves in one group, with only statements that open no group (locals, effects) between them. The groups are the braces of `if`, `else`, a `match` branch, `for`, `while`, a bare block; boink finds them from the tokens, not from the construct. An `else if` chain gives one arm for each branch, a `match` one for each branch that writes. Before R1: the `then` or the `else` block of one `if` |
+| Arm set | The places written by the leaves of the run. Computed as `writeSet` is. `model = ...` in a run gives all |
+| Base set | The places written by the runs of the body's own group (they run whenever the act runs) |
+| Reporting act | An act with at least one arm. boink numbers the arms 0 to 57 in source order. More than 58 arms: no reports, the static set |
 | Static set | Base set union all arm sets. It is the set boink emits today; it does not change |
 
 Arms with no write report nothing: absence of an arm report is "this arm did not run, or wrote nothing". Only the opener must arrive.

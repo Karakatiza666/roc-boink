@@ -1,8 +1,7 @@
 <script lang="roc">
-# A keyboard calculator. The root keydown handler is one `if` chain on the key: boink
-# handlers have no `match` statement, and each arm writes its own fields
-# (docs/BOINK_RUN_WRITES.md 13). Statements run in order: a statement reads the
-# fields the statements before it wrote.
+# A keyboard calculator. The root keydown handler is one `match` on the key, and each
+# branch writes its own fields (docs/BOINK_RUN_WRITES.md 13, docs/BOINK_HANDLER_BODIES.md
+# 3.1). Statements run in order: a statement reads the fields the statements before it wrote.
 import core.Ctx
 
 Op : [None, Add, Sub, Mul, Div]
@@ -65,13 +64,35 @@ init! = |_flags, _ctx| { display: "0", acc: 0, op: None, fresh: Bool.True, memor
 </script>
 
 <div class="calc" tabindex="0" onkeydown={|e|
-	if is_digit(e) { display = type(display, fresh, e); fresh = Bool.False }
-	else if op_of(e) != None { acc = calc(acc, op, value(display)); op = op_of(e); fresh = Bool.True }
-	else if is_eq_key(e) and op == Div and value(display) == 0 { error = "Division by zero" }
-	else if is_eq_key(e) { history = history.append({ expr: "${(history.len() + 1).to_str()}: ${acc.to_str()} ${sign(op)} ${display}", result: calc(acc, op, value(display)) }); acc = calc(acc, op, value(display)); display = acc.to_str(); op = None; fresh = Bool.True }
-	else if e == "Backspace" { display = back(display) }
-	else if e == "Escape" { display = "0"; acc = 0; op = None; fresh = Bool.True; error = "" }
-	else if e == "m" { memory = value(display) }
+	match e {
+		k if is_digit(k) => {
+			display = type(display, fresh, k)
+			fresh = Bool.False
+		}
+		"+" | "-" | "*" | "/" => {
+			acc = calc(acc, op, value(display))
+			op = op_of(e)
+			fresh = Bool.True
+		}
+		"=" | "Enter" if op == Div and value(display) == 0 => { error = "Division by zero" }
+		"=" | "Enter" => {
+			history = history.append({ expr: "${(history.len() + 1).to_str()}: ${acc.to_str()} ${sign(op)} ${display}", result: calc(acc, op, value(display)) })
+			acc = calc(acc, op, value(display))
+			display = acc.to_str()
+			op = None
+			fresh = Bool.True
+		}
+		"Backspace" => { display = back(display) }
+		"Escape" => {
+			display = "0"
+			acc = 0
+			op = None
+			fresh = Bool.True
+			error = ""
+		}
+		"m" => { memory = value(display) }
+		_ => {}
+	}
 }>
 	<div class="display" class:fresh={fresh}>{display}</div>
 	<div class="status"><span class="op">{sign(op)}</span>{#if memory != 0}<span class="mem">M</span>{/if}</div>

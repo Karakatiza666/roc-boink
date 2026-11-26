@@ -1,0 +1,6 @@
+── ● WRITE ── Bad.boink:7:39
+
+7 | <button onclick={|_| xs.for_each!(|x| count = count + x)}>{count}</button>
+                                          ^
+
+`count = ...`: a write must be a statement of the handler, not inside an expression or a lambda (Roc does not reassign a `var` in a lambda either). Use `for x in xs { ... }` for a loop.

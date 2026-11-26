@@ -1,0 +1,67 @@
+<script lang="roc">
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { count : I64, total : I64, draft : Str, pos : { x : I64, y : I64 }, todos : List(Todo), next : U64, note : Str }
+
+add : I64, I64 -> I64
+add = |a, b| a + b
+</script>
+
+<script module lang="roc">
+import core.Ctx
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { count: 0, total: 0, draft: "", pos: { x: 0, y: 0 }, todos: [], next: 1, note: "" }
+</script>
+
+<!-- R1 (docs/BOINK_HANDLER_BODIES.md 3): a handler body is a Roc block. Roc parses `match`,
+     `for`, locals and continued lines; boink rewrites only the writes. The keydown spans
+     lines and ends with `}>` on a line of its own (no stray `}` attribute, R0 8.6). -->
+<main onkeydown={|e|
+	match e {
+		"+" => { count = count + 1 }
+		k if k == "-" => {
+			count = count - 1
+			note = "down ${k}"
+		}
+		"Enter" => {
+			next = next + 1
+			draft = ""
+		}
+		_ => {}
+	}
+}>
+	<input id="draft" bind:value={draft} />
+	<!-- An effect in one `match` branch makes the whole handler a `Ctx` handler. -->
+	<input id="fx" onkeydown={|e| match e {
+		"z" => { ctx.after!(10, |s| { ..s, note: "later" }) }
+		_ => {}
+	}} />
+	<!-- An edit in a loop reports one edit for each iteration (`Ctx.edit!` in the loop). -->
+	<button id="three" onclick={|_| for k in [1, 2, 3] { todos = todos.append({ id: next + k, title: "t", done: Bool.False }) }; next = next + 3}>3</button>
+	<button id="lines" onclick={|_|
+		step = 2
+		count = count
+			+ step
+		total = total
+			|> add(step)
+		draft = draft
+			.concat("!")
+		note = if count > 2 "big"
+			else "small"
+	}>lines</button>
+	<button id="origin" onclick={|_| if pos == { x: 0, y: 0 } { pos.x = 1 } else { pos = { x: 0, y: 0 } }}>o</button>
+	<button id="semi" onclick={|_| count = 0; total = 0}>0</button>
+	<button id="parse" onclick={|_|
+		match I64.from_str(draft) {
+			Ok(n) => { total = total + n }
+			Err(_) => { note = "not a number" }
+		}
+	}>p</button>
+	<ul>
+		{#each todos as todo (todo.id)}
+			<li onclick={|_| todo.done = !todo.done}>{todo.title}</li>
+		{/each}
+	</ul>
+	<p>{count} {total} {note} {pos.x}</p>
+</main>

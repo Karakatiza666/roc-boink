@@ -198,20 +198,33 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 
 ### 4.5 Handler statements
 
+Since boink 0.16.0 (step R1, `docs/BOINK_HANDLER_BODIES.md` 3) a handler body is a Roc block. Roc parses all its control flow; boink rewrites only the leaves, the forms that Roc does not have.
+
 ```
-handler := "|" param "|" stmts # every on<event>={...} and on={...}; not bind:
-param := name | "_"            # name binds the event data in stmts; _ binds nothing
-stmts := stmt (";" stmt)*
-stmt  := path "=" expr          # write; inside expr the root name of the path is the old value
-       | "model" "=" expr       # whole model
-       | "drop" "(" item ")"    # remove an {#each} item
-       | "select"               # in an {#each ... select=} item: select it (alone, mode 3)
-       | "if" expr "{" stmts "}" ("else" "{" stmts "}")?
-       | expr                   # an effect call with `!`: the handler gets a Ctx (root: version 2, items: 3)
-path  := name ("." field)*      # name: a model field or an {#each} item
+handler := "|" param "|" body   # every on<event>={...} and on={...}; not bind:
+param   := name | "_"           # name binds the event data in the body; _ binds nothing
+body    := a Roc block body: statements on lines, or split by ";" on one line
+leaf    := path "=" expr        # write; inside expr the root name of the path is the old value
+         | "model" "=" expr     # whole model
+         | "drop" "(" item ")"  # remove an {#each} item
+         | "select"             # in an {#each ... select=} item: select it (alone, mode 3)
+path    := name ("." field)*    # name: a model field, an {#each} item, a snippet path, or model
 ```
 
-`expr` ends at the next top-level `;` or `}`. For `if`, the condition ends at the first top-level `{`: write `if (x == { a: 1 }) { ... }` for a record in a condition.
+| Rule | Detail |
+|---|---|
+| Roc forms | Every Roc statement as Roc writes it: `if`/`else if`/`else` (no `else` needed), `match` with guards and patterns, `for`, `while`, a local `x = e`, `var $x`, `dbg`, `expect`, an effect call. Types, exhaustiveness and guards are Roc's, reported at the user's text through the line map |
+| Where a leaf stands | At the start of a statement, in the body or in a statement group: the braces of `if`, `else`, a `match` branch body, `for`, `while`, a bare block. A local whose name is a template name is a write; any other name is a Roc local |
+| Statement starts | The first token of the body or of a statement group, a token after `;`, the first token after `=>`, and a token on a new line, unless it continues the line above: a line that starts with a binary operator, `.`, `->`, `\|>`, `else`, `and`, `or` or a closer, or a line after one that ends with an operator, `=` or an opener |
+| Statement group | A `{` in a statement, not on the right of `=` or after a lambda's parameters, that is not a record (`{ ..r`, `{ a:`, `{ a,`). So `if pos == { x: 0, y: 0 } { ... }` needs no parentheses (before 0.16.0: `if (x == { a: 1 }) { ... }`) |
+| Not a leaf | A write inside `(`, `[`, a lambda, or an expression block on the right of `=`: boink error `WRITE`. Use `for x in xs { ... }` for a loop |
+| `match` | A branch that writes has its body in braces: `"m" => { memory = 0 }`. Without them, boink error `MATCH BRANCH` with the rewrite |
+| Roc binders | A `match` pattern name, a `for` pattern name, a lambda parameter, a local in an expression block: Roc's names, never substituted. Such a name equal to a model field, a prop, a template name, the handler's parameter, `ctx` or a reserved name is boink error `NAME CLASH` |
+| `return` | Boink error `RETURN`: the act ends with the model |
+| Effects | A `name!` call anywhere in the body (also in one `match` branch or a loop) makes the handler a `Ctx` handler |
+| `;` | A statement break, as a new line (Roc has no `;`) |
+
+Each leaf runs where Roc runs it: in a loop, once per iteration; in a branch, only when the branch runs. A statement reads the fields that the leaves before it wrote (5.8). Roc's `Str` patterns cost about 850 B more than the same branches written as `==` guards (`docs/BOINK_HANDLER_BODIES.md` 8.2); prefer guards for a long key table where size matters.
 
 The parameter (boink 0.15.0, user decision 2026-11-26) has the shape of a Roc lambda parameter, but the body stays a statement body, not an expression: `onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }}`, `onclick={|_| count = count + 1}`. Before 0.15.0 the event data had the implicit reserved name `event`.
 
@@ -239,7 +252,7 @@ Edit statements (boink 0.12.0, `docs/BOINK_WRITES.md` 3.4, W5): a write `xs = xs
 | `xs = xs.update(i, f)`, `xs = xs.set(i, e)` | `update i` | as `swap` |
 | `xs = []` | `clear` | |
 
-A handler at the root (not in an item or a component, not `\|quiet`, not a subscription) whose every write of `xs`, also under `if`, is an edit, reports each edit while it runs (`Ctx.edit!`, so it becomes a `Ctx` handler) and names the list with `=` among its labels: `click =rows next_id`. The labels follow the event in the op's `a`, and the host takes the write set from them (5.11). Only a field that an `{#each}` at depth 0 shows as stored (5.11) is named. A report runs where its statement runs, so an `if` branch that does not run reports nothing; a guarded edit (out of range) reports nothing. Not edits, so no report and no `=`: any other write of the list in the handler (`xs = xs.drop_if(f)`, `model = ...`), and a loop over indexes (`update_10th` of jsbench: the statement language has no loop; a `for i in e { stmts }` statement would give it, not done).
+A handler at the root (not in an item or a component, not `\|quiet`, not a subscription) whose every write of `xs`, also under `if`, is an edit, reports each edit while it runs (`Ctx.edit!`, so it becomes a `Ctx` handler) and names the list with `=` among its labels: `click =rows next_id`. The labels follow the event in the op's `a`, and the host takes the write set from them (5.11). Only a field that an `{#each}` at depth 0 shows as stored (5.11) is named. A report runs where its statement runs, so an `if` branch that does not run reports nothing; a guarded edit (out of range) reports nothing. Not edits, so no report and no `=`: any other write of the list in the handler (`xs = xs.drop_if(f)`, `model = ...`). An edit in a loop (`for x in xs { ys = ys.append(f(x)) }`, boink 0.16.0) reports one edit for each iteration; the host keeps the reports in a growable list, with no limit for each act.
 
 ### 4.6 Components, snippets, plain views (version 2)
 
@@ -361,7 +374,7 @@ Scopes come from the tree: the root, each `{#each}` body (adds the item, later t
 | `model` | everything |
 | a name passed to a function (`left(model)`, `visible(filter, todo)`) | the whole path of that name |
 
-Per hole: its read set. Per handler: the write set of each statement (the path left of `=`, the list of a `drop`, everything for `model =`).
+Per hole: its read set. Per handler: the union of the write sets of its leaves, wherever they are in the Roc block (the path left of `=`, the list of a `drop`, the selection of `select`, everything for `model =`). Per run (a maximal run of leaves in one statement group, with only statements that open no group between them, `docs/BOINK_HANDLER_BODIES.md` 3.2): the union of its leaves, for V's arm sets (`docs/BOINK_RUN_WRITES.md` 3.1); `boink explain` and the hover show it as `run`, and each leaf of a body with more than one as `write`.
 
 Per `{#each}`: its outer fields: fields read or written by any expression in its body that are not under its own source. With none, `Each`; with some, `EachBy(1, keys, "", item)`. Until boink 0.14.1 the watched hole was a fingerprint (`m.f` for one `Str` field, else `Str.inspect((m.f, m.g, ...))`); since C2 (`docs/BOINK_CONSOLIDATE.md`) it is `""`, the host does not call it, and a write that reaches the outer fields refreshes all items.
 
@@ -404,28 +417,36 @@ Layout of `Foo.roc`, in this order (golden):
 7. `boink_texts`, `boink_keys`, `boink_acts`: one `match` each, one arm per index, a `# Foo.boink:line:col directive` comment above each arm.
 8. `boink_t`, `boink_k`, `boink_on` and `boink_view`.
 
-Arm shapes:
+Arm shapes of holes:
 
 | Template | Arm |
 |---|---|
 | hole `e` with free names `a`, `x` | `{ a = m.a; x = boink_item_K(m, env, d); boink_str(e) }` (one line each, in order of first use) |
-| `f = e`, `e` does not use `f` | `{ prelude; { ..m, f: e } }` |
-| `f = e`, `e` uses `f`; `f.a.b = e` | `{ prelude; boink_over_f(m, \|f\| e) }`; `boink_over_f(m, \|f\| { ..f, a: { ..f.a, b: e } })` |
-| `x = e` or `x.a.b = e`, `x` an item | `{ prelude; boink_over_K(m, env, d, \|x\| e) }` (`\|_\|` when `e` does not use `x`); `{ ..x, a: { ..x.a, b: e } }` |
-| `drop(x)` | `boink_drop_K(m, env, d)` |
-| `model = e` | `{ prelude; e }`, with `model = m` in the prelude |
-| `s1; s2` | `boink_m1 = { s1 }`, then `s2` on `boink_m1` |
-| `if c { s1 } else { s2 }` | `c = { prelude; c }`, then `if c s1 else s2` (blocks on their own lines when a branch has a prelude); nested conditions are `boink_c1`, ... |
+
+Handler acts (boink 0.16.0, `docs/BOINK_HANDLER_BODIES.md` 3.3): the body becomes `{ var $boink_m = m; <the body>; $boink_m }`. The user's text is copied line by line, indented by its depth, and Roc threads `$boink_m` through the control flow.
+
+| Template | Lowering |
+|---|---|
+| A template name in copied text (not a leaf) | Read in place on the current model: `$boink_m.f`, `boink_item_K($boink_m, env, d)`, `ev` for the handler's parameter, `boink_ctx` for `ctx`; a `{@const}` name is a fresh local read before its statement |
+| `f = e`, `e` does not use `f` | `$boink_m = { ..$boink_m, f: e }`, names in `e` read in place |
+| `f = e`, `e` uses `f`; `f.a.b = e` | `boink_r1 = $boink_m.g` for each other name of `e`, then `$boink_m = boink_over_f($boink_m, \|f\| e)`; `boink_over_f($boink_m, \|f\| { ..f, a: { ..f.a, b: e } })` |
+| `x = e` or `x.a.b = e`, `x` an item | the reads as above, then `$boink_m = boink_over_K($boink_m, env, d, \|x\| e)` (`\|_\|` when `e` does not use `x`) |
+| `drop(x)`, `select` | `$boink_m = boink_drop_K($boink_m, env, d)`, `boink_select_K` |
+| `model = e` | `$boink_m = e` |
+| An edit statement (4.5) | its bound arguments and report lines, then the reassignment; a guarded edit is `if <in range> { report; $boink_m = ... }` |
+| A run, with `Options.arm_reports` (V, off until the engine reads `#` tokens) | `Ctx.edit!(boink_ctx, "arm", "<2^(k+1)>")` before its first leaf; the base report `"1"` first in the act |
+
+The `boink_r` locals are fresh for each act (`boink_r1`, `boink_r2`, ...), so a read in a nested block shadows nothing.
 
 Rules that keep writes in place (signals doc 4.8):
 
 | Rule | Why |
 |---|---|
-| A closure passed to `boink_over_*` never captures `m`; the values it needs are read in the prelude before the call | A capture holds the model, so the write copies |
-| The written name is never bound in the prelude | A second reference to the part makes the write copy |
+| A closure passed to `boink_over_*` never captures the model; the values it needs are read into `boink_r` locals right before the leaf | A capture holds the model, so the write copies |
+| The written name is never read into a local before its own write | A second reference to the part makes the write copy |
 | A write whose expression uses `model` | It must capture the model: boink warns `write copies the model` |
 
-Output is deterministic and uses tabs. The code boink writes does not change under `roc fmt` (checked 2026-11-21: single-line `if` conditions are in parentheses, as `roc fmt` writes them); copied user text keeps its own format.
+Output is deterministic and uses tabs. The code boink writes does not change under `roc fmt` (checked 2026-11-21); copied user text keeps its own format, with its indentation set by its depth. Under `var $boink_m` writes stay in place, also in a loop (`docs/BOINK_HANDLER_BODIES.md` 8.3).
 
 ### 5.9 Line map and P9
 
@@ -550,7 +571,11 @@ Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, on
 | each index | `{#each xs.keep_if(f) as x, i (k)}`: an index with `keep_if` (the env holds the source index, not the place among the kept items) |
 | handler parameter | `` `onclick` needs a parameter before its statements: write `onclick={\|_\| count = count + 1}`. ``; `\|a, b\|`: the parameter of a handler is one name, or `_` |
 | name clash (parameter) | `todo` is the parameter of this handler and a name of the template (Foo.boink:12:20): rename the parameter |
-| statement | `onclick={\|_\| todo.done}`: a handler is statements (`path = expr`, `drop(x)`, `model = expr`, `if`) |
+| statement | `onclick={\|_\| todo.done =}`: nothing after `=`. Since boink 0.16.0 any other statement is Roc's: `todo.done` alone is a Roc error at the user's text |
+| write (R1) | `count = ...`: a write must be a statement of the handler, not inside an expression or a lambda |
+| match branch (R1) | A `match` branch that writes has its body in braces, since a write is a statement: write `=> { memory = 1 }` |
+| name clash (Roc binder, R1) | `count` is bound here by Roc (a `match` pattern, a `for` pattern, a lambda parameter or a local) and is a field of `Model` (Foo.boink:2:11): rename it |
+| return (R1) | `return` in a handler: the handler ends with the model, so it has no early exit |
 | copies (warning) | `todo = f(todo, model)` captures the model: this write copies the list |
 | component prop | `Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it (an error); `colour` is not a prop of `Tally` (Tally.boink): the props of `Tally` are `label`, `unit` (a warning) |
 | statement (edit) | `xs = xs.swap(...)`: its arguments may not read `xs`, which the statement writes in place |

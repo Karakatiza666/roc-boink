@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { count : I64, xs : List(I64) }
+</script>
+
+<!-- R1 (3.1): a write in a lambda is not a statement of the handler (Roc does not reassign
+     a `var` in a lambda): boink error WRITE. `for x in xs { ... }` is the form. -->
+<button onclick={|_| xs.for_each!(|x| count = count + x)}>{count}</button>

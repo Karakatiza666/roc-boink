@@ -1,6 +1,6 @@
 # Boink: handler bodies as Roc blocks
 
-Status: design, 2026-11-26. No source is changed. It answers the user's question of 2026-11-26 on handler bodies ("I actually thought we could put any expression in the handler ... why we have to parse that manually") and sets the final form of plan row V2m in `docs/BOINK_CONSOLIDATE.md`. Step prefix: R.
+Status: design, 2026-11-26; R1 built 2026-11-27 (boink 0.16.0, section 9). It answers the user's question of 2026-11-26 on handler bodies ("I actually thought we could put any expression in the handler ... why we have to parse that manually") and sets the final form of plan row V2m in `docs/BOINK_CONSOLIDATE.md`. Step prefix: R.
 
 Evidence labels: [source] read at path:line; [measured] run here (capped `roc check` / `roc build` probes in `.tmp/probe_hb/`); [inferred] reasoning, not checked.
 
@@ -185,8 +185,8 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 | Step | Work | Gate |
 |---|---|---|
 | R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
-| R1 (replaces V2m, before or with V2) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc_tpl keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
-| R2 | Docs: TEMPLATES_DESIGN 4.5, 5.5, 5.8; BOINK_RUN_WRITES 3.1; CHANGELOG (a boink minor version: `;`-separated bodies keep working, `if (x == {..})` parentheses no longer needed) | Links checked |
+| R1 (replaces V2m, before or with V2). **Done** (section 9) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc_tpl keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
+| R2 (done with R1) | Docs: TEMPLATES_DESIGN 4.5, 5.5, 5.8; BOINK_RUN_WRITES 3.1; CHANGELOG (a boink minor version: `;`-separated bodies keep working, `if (x == {..})` parentheses no longer needed) | Links checked |
 | R3 | Later: a run inside a loop reports once before the loop; optionally the Roc parser for exact binder scopes if the scan misses one | Measured need |
 
 ## 6. Risks
@@ -341,3 +341,55 @@ All 14 keys and 11 clicks give the same counts under cu and cmvu, and the page s
 ### 8.7 Recommendation
 
 R1 lowers every handler body with `var $boink_m` (3.3), with no fallback: it is in place (8.3), not larger (8.2: 0 or -94 B per act), and gives V's counts with runs (8.4). The direct form for a one-leaf body is not needed. The `match` costs are Roc's string patterns, and with V its runs are cheaper than `if` arms, so the user's form choice stands as 3.1 shows it.
+
+## 9. R1 results
+
+Built 2026-11-27 (boink 0.16.0) in a worktree, every build and test a capped job [measured].
+
+### 9.1 What is built
+
+| Part | Where |
+|---|---|
+| Classifier (3.2): `;` as a statement break, statement starts with Roc's continued lines, statement groups and `match` branch groups from braces and the record rule, leaves, runs, the hoist point of each token | `gen.zig` `classify`, `leafAt`, `breaksAt`, `stmtRecord`, `isArmGroup` |
+| Free names: `lex.freeUsesBinders` over the body with the write targets left out; the binders it finds are checked against the template names (`NAME CLASH`) | `lex.zig`, `gen.zig` `classify`, `clashWhat` |
+| Lowering (3.3): `var $boink_m = m`, the parameter bound once (`e = ev`), the body copied line by line and indented by depth, template names read in place, `boink_r` locals before a leaf that gives a closure, `{@const}` reads before their statement, `} else` joined, comments kept | `gen.zig` `splice`, `renderLeaf`, `renderEdit`, `subst`, `readOf` |
+| Errors: `WRITE`, `MATCH BRANCH` (with the rewrite), `RETURN`, `NAME CLASH`; `STATEMENT` keeps "Nothing after `=`" | `gen.zig` |
+| Leaf-list walks in place of the `.if_` walks: write set, written places, mode, edit lists, drop self, notes, `Ctx` need | `gen.zig` |
+| V run reports and `#b`/`#` op tokens behind `Options.arm_reports` (`boink emit`/`gen --arm-reports`), off by default: master's engine has no V1, and an unknown `arm` word turns off the edit reports of the event | `gen.zig` `armTokens`, `runSets`, `armReport`; `main.zig` |
+| `write` and `run` rows in `boink explain` (with `len` in the JSON); the hover shows them and their handler | `gen.zig` `explainLeaves`, `lsp_analyze.zig` `explainAt` |
+| Bug of 8.6 #1: the parser skips the white space before the `}` of a braced attribute value | `parse.zig` `hole` |
+
+### 9.2 calc_tpl hole calls (the R1 gate)
+
+The keydown of `examples/calc_tpl/Calc.boink` as the `match` of 3.1, `boink gen --arm-reports`, the check host (`ops` flavor) with the E2b probe engine (`.tmp/r0/engine-e2b-h1.patch`), `.tmp/v3cp/smoke.mjs`:
+
+| Event | Digit `7` | `+` | `=` | `=` by zero | Backspace | Escape | `m` | Shift | Law, errors |
+|---|---|---|---|---|---|---|---|---|---|
+| R1, no reports | 11 | 11 | 13 | 14 | 14 | 13 | 13 | 13 | 25/0, 0 |
+| R1, `--arm-reports` | 2 | 6 | 11 | 2 | 1 | 8 | 1 | 0 | 25/0, 0 |
+| BOINK_RUN_WRITES 13.2 "u, E2b" | 2 | 6 | 11 | 2 | 1 | 8 | 1 | 0 | 25/0 |
+
+The generated keydown is the hand lowering cmv of 8.1 (`op_of(ev)` for `op_of(e)`).
+
+### 9.3 Gates
+
+On `b28965d` with the R1 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new goldens of 9.1, every example `boink check`), `boink-lsp-test` (with the `match` hover), `e2e-templates` (19 of 19, with the build-and-exec roc shim), `dvui-tpl`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `desktop-host`, `desktop-test-2`, `desktop-test-3`, `sizes`: all pass. `markup.zig` is unchanged, so `scripts/desktop.sh specs_app` was not needed.
+
+### 9.4 Mutants
+
+| Mutant | Result |
+|---|---|
+| boink drops the report of arm 1 (the `+` branch, and the `else` of the `=` click), calc_tpl with `--arm-reports` on the E2b check host | Killed: render law 25/13, "broken promise: read set: after the keydown handler ... a hole changed"; `+` makes 0 hole calls and the op sign stays empty |
+| A write in a lambda or an expression block is not rejected (the `WRITE` check off) | Killed: `err_write_lambda` exits 0, `err_write_expr` gives another message |
+| A `match` pattern name is not a binder (substituted) | Killed: `err_binder_match` exits 0, and the act reads `total + boink_r1` with `boink_r1 = $boink_m.count`, the field, not the parsed number (the R0.5 bug) |
+
+### 9.5 Sizes
+
+`scripts/perf-record.sh sizes`: no size over its budget; one changed, `web/size/todomvc_tpl.wasm` 97,048 to 96,954 B (-94 B, the drop act of 8.2), recorded in `perf/sizes.tsv`. The other 10 sizes and runtime.js are unchanged.
+
+### 9.6 Not done (R1b, V2)
+
+| Item | Why |
+|---|---|
+| Run reports on by default, one act table for every act with the `Ctx` | V1 (engine) is not on master; V2 turns `arm_reports` on and makes the one table (BOINK_RUN_WRITES 3.2, 12.3) |
+| A run in a loop reports once before the loop | R3 |

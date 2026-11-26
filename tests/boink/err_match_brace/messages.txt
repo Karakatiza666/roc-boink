@@ -1,0 +1,6 @@
+── ● MATCH BRANCH ── Bad.boink:9:10
+
+9 | 		"m" => memory = 1
+    		       ^
+
+A `match` branch that writes has its body in braces, since a write is a statement: write `=> { memory = 1 }`.

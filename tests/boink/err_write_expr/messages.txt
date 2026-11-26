@@ -1,0 +1,6 @@
+── ● WRITE ── Bad.boink:7:2
+
+7 | 	count = 1
+    	^
+
+`count = ...`: a write must be a statement of the handler, not inside an expression or a lambda (Roc does not reassign a `var` in a lambda either). Use `for x in xs { ... }` for a loop.

@@ -1,0 +1,7 @@
+<script lang="roc">
+Model : { total : I64 }
+</script>
+
+<!-- R1: a block local in an expression must not name the handler's parameter. -->
+<input onkeydown={|e| total = { e = 2
+	total + e }} />

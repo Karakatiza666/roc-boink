@@ -1,0 +1,12 @@
+<script lang="roc">
+Todo : { id : Str, done : Bool }
+
+Model : { todos : List(Todo), total : I64 }
+</script>
+
+<!-- R1: a `for` pattern binder must not name a template name (here the `{#each}` item). -->
+<ul>
+	{#each todos as todo (todo.id)}
+		<li onclick={|_| for todo in [1, 2] { total = total + todo }}>{todo.id}</li>
+	{/each}
+</ul>

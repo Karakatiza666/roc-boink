@@ -1,0 +1,9 @@
+<script lang="roc">
+Model : { count : I64, total : I64 }
+</script>
+
+<!-- R1 (3.1): a write in an expression block on the right of `=` is not a statement. -->
+<button onclick={|_| total = {
+	count = 1
+	total + 1
+}}>{total}</button>
