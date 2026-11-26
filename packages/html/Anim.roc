@@ -5,7 +5,7 @@ import core.AnimSpec
 ## `html` frontend, on the web and the desktop host. An `Anim` is a spec text that
 ## `Anim.transition`, `Anim.intro`, `Anim.outro` and `Anim.animate` put in a static attribute
 ## (`data-boink-t`, `-in`, `-out`, `-animate`). The host plays it; there is no Roc call at run
-## time. A distinct nominal type: a value of another engine (or of `core.Anim`) is a type error
+## time. A distinct nominal type: a value of another engine is a type error
 ## here. The built-ins are written on the generic calls `between`, `keyframes`, `move`,
 ## `move_between` and `measured`, as a user transition is.
 Anim :: { spec : Str }.{
@@ -70,14 +70,14 @@ Anim :: { spec : Str }.{
 
 	## Your own keyframes (docs/ANIMATION_DESIGN.md 8.5.7): `css(t, u)` sampled 26 times when the
 	## view is built (`t` = 0, 0.04, ... 1). For a curve that is not affine in `t`; else
-	## `between` or `keyframes` are exact and shorter. The spec text is the one of `core.Anim.custom`.
+	## `between` or `keyframes` are exact and shorter. The spec text is not in the short form (`style`).
 	Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear", css : (Dec, Dec -> Str) }
 
 	custom : Custom -> Anim
 	custom = |o| { spec: "custom ${AnimSpec.timing(o.duration, o.delay, o.easing)} frames=${AnimSpec.encode(AnimSpec.frames(AnimSpec.sample(o.css)))}" }
 
 	## The built-ins (Svelte's `svelte/transition` and `svelte/animate`), each on the calls above.
-	## The option records and defaults are the ones of `core.Anim`. Lengths are px. Under reduced
+	## The option records and defaults are Svelte's. Lengths are px. Under reduced
 	## motion the host plays none of them (instant), except after `.always()`.
 	Fade := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Str ?? "linear" }
 
@@ -167,7 +167,7 @@ expect Anim.fade({ duration: 200 }).text() == "keyframes duration=200 delay=0 ea
 expect Anim.slide({ duration: 200, easing: "linear" }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{height:0px;padding-top:0px;padding-bottom:0px;margin-top:0px;margin-bottom:0px;border-top-width:0px;border-bottom-width:0px;overflow:hidden}100%25{height:var(--boink-m-height);padding-top:var(--boink-m-padding-top);padding-bottom:var(--boink-m-padding-bottom);margin-top:var(--boink-m-margin-top);margin-bottom:var(--boink-m-margin-bottom);border-top-width:var(--boink-m-border-top-width);border-bottom-width:var(--boink-m-border-bottom-width);overflow:hidden}"
 expect Anim.flip({ duration: 200, easing: "linear" }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
 
-# The defaults and options of each built-in (the records of core.Anim).
+# The defaults and options of each built-in.
 expect Anim.fade({}).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"
 expect Anim.fade({ duration: 200, delay: 50, easing: "cubic-bezier(0.2, 0, 0, 1)" }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.2,0,0,1) frames=0%25{opacity:0}"
 expect Anim.fade({ easing: "linear(0, 0.25 50%, 1)" }).text() == "keyframes duration=400 delay=0 easing=linear(0,0.25%2050%25,1) frames=0%25{opacity:0}"
@@ -193,7 +193,7 @@ expect Anim.move({ css: |t, _u, d| "opacity: ${Anim.num(t)}; left: ${d.sx}" }).t
 expect Anim.move({ css: |_t, _u, _d| "x: 1" }).text().split_on("}").len() == 27
 expect Anim.css({}).text() == "css"
 
-# `custom`: the text of core.Anim.custom (26 samples).
+# `custom`: 26 samples, not in the short form.
 expect Anim.custom({ css: |t, _u| "opacity: ${t.to_str()}" }).text().starts_with("custom duration=400 delay=0 easing=linear frames=0%25{opacity:%200.0}4%25{opacity:%200.04}8%25{")
 expect Anim.custom({ css: |t, _u| "opacity: ${t.to_str()}" }).text().ends_with("96%25{opacity:%200.96}100%25{opacity:%201.0}")
 expect AnimSpec.decode(Anim.custom({ duration: 200, delay: 10, easing: "ease-in", css: |_t, u| "transform: translateX(${u.to_str()}px)" }).text()).contains("custom duration=200 delay=10 easing=ease-in frames=0%{transform: translateX(1.0px)}4%{transform: translateX(0.96px)}")

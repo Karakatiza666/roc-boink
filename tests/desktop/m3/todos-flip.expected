@@ -23,7 +23,7 @@
 > key Enter
   submit "bread" (12 ops)
 > expect count "#list > div" 3
-> expect attr "#list > div" data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+> expect attr "#list > div" data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
 > expect animating false
 > expect rect "#list > div" 16 94 448 32 @1
 > expect rect "#list > div" 16 130 448 32 @2

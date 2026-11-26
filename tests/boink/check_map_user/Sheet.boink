@@ -1,11 +1,13 @@
 <script lang="roc">
 import core.Ctx
-import core.Anim as OldAnim
 
 Model : { open : Bool }
 
-spin : {} -> OldAnim
-spin = |{}| OldAnim.fade({ duration: 100 })
+# A stand-in for the type of another engine (a DVUI `Tween`): not `html.Anim`.
+Tween := { spec : Str }
+
+spin : {} -> Tween
+spin = |{}| { spec: "tween duration=100" }
 </script>
 
 <script module lang="roc">

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Animation engines E6: `core.Anim` removed, every app on `html.Anim` (docs/ANIMATION_ENGINES.md 15, 16)
+
+- `packages/core/Anim.roc` is deleted and `core` no longer exposes `Anim`; the CSS engine is `html.Anim` (`import html.Anim`). `core.AnimSpec` stays: the spec text that every engine shares. A leftover `import core.Anim` fails `roc check` ("does not name a public module").
+- `packages/html/Html.roc`: `Html.transition`, `Html.intro`, `Html.outro` and `Html.animate` take the CSS engine's type `html.Anim` (they were on `core.Anim`). They stay aliases of `Anim.transition` etc. A hand-written (L3) app writes `import html.Anim` and `Html.animate(Anim.flip({}))`; its spec texts are the `keyframes` texts of E3, the same as a template app's.
+- `packages/ui/Ui.roc`, `examples/todomvc/app.roc`, `examples/desktop/todos.roc`, the parity apps of `builtin`, `dialog` and `flip` (web and desktop) and `tests/desktop/queue/{guard,leave,revive}.roc` import `html.Anim`; the calls do not change. The expected values, keyframe counts and end times of their scripts do not change on either host.
+- Tests: the L3 twins of `tests/boink/anim_always`, `anim_directives`, `anim_flip`, `anim_user` call `Html.intro(...)` etc. again (E5 used `Anim.intro(...)`). `tests/boink/check_map_user` uses a local `Tween` type as the other engine; roc's message now names both types (`Tween`, `Anim`), and its 3 errors are 2 lines lower. The generated goldens do not change. The type probe `tests/parity/engines/types/` (`good.roc`, `bad.roc`) is on `html.Anim` and a stand-in second engine `Tween.roc`: 3 type mismatches in `bad.roc`, each naming both types.
+- The exact `data-boink-animate` text of `Anim.flip({})` is checked again on both hosts: `tests/parity/todos/todos_flip.txt` (both TodoMVC apps, web) and `tests/desktop/m3/todos-flip.txt` (desktop), the `html.Anim` `keyframes` text.
+- `scripts/package-desktop.sh`: the release smoke's dev specs tool builds `markup.zig` with the 3 `boink.zon` modules (E5 made markup.zig read the schemas; `scripts/desktop.sh` got the same fix in `3b07c64`).
+- Sizes (`scripts/perf-record.sh sizes`, record updated): `web/size/todomvc.wasm` 113,973 to 114,086 B against the base (+113 B, the `html.Anim` flip text, as `todomvc_tpl` at E5); the other 11 sizes do not change. The record had 115,100 B for `todomvc` and 327,289 B for `widgets` (now 323,909 B): earlier commits made both smaller without updating it.
+
 ### Animation engines E5: the animation directives per frontend, user kinds, fold templates (docs/ANIMATION_ENGINES.md 14, docs/BOINK_SCHEMA.md 19)
 
 - Schemas: `transition:`, `in:`, `out:` and `animate:` move from `packages/core/boink.zon` to `packages/html/boink.zon`. The new schema field `engine` (`html.Anim`) is the module of each `static` directive with no `module`, so another engine is one line. `.boink` templates on the web and the desktop now lower to `html.Anim` (`import html.Anim`, the `keyframes` specs of E3; the hosts play them since E1 and E2). The core and DVUI schemas have no animation directives.

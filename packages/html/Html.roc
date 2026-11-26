@@ -7,7 +7,7 @@ import core.Await
 import core.Io
 import core.Remote
 import core.TestHost
-import core.Anim
+import Anim
 import core.Motion
 
 ## The HTML frontend (layer 3): element, attribute and event names over the
@@ -473,8 +473,8 @@ Html :: [].{
 	on_file_with : (Html.FileInfo, s, Ctx(s) => s) -> Attr(s)
 	on_file_with = |h!| On("change", 0, With(|s, _, _, ev, ctx| h!(file_info(ev), s, ctx)))
 
-	## The intro and the outro of an element: `Anim.transition` (in core, the engine
-	## contract), kept here as an alias. `el("div", [Html.transition(Anim.css({})),
+	## The intro and the outro of an element: `Anim.transition` of the CSS engine (`html.Anim`),
+	## kept here as an alias. `el("div", [Html.transition(Anim.css({})),
 	## class("transition duration-200 data-closed:opacity-0")], kids)`.
 	transition : Anim -> Attr(s)
 	transition = |a| Anim.transition(a)

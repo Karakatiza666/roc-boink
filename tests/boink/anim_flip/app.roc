@@ -32,8 +32,8 @@ l3 = el(
 	[],
 	[
 		el("button", [on_click(|m| { ..m, items: m.items.rev() })], [text("rev")]),
-		el("ul", [], [Html.each(items, |t| t.id, el("li", [attr_of("id", |t| t.id), Anim.animate(Anim.flip({ duration: 200, easing: "linear" })), Anim.outro(Anim.fade({}))], [text_of(|t| t.id)]))]),
-		el("ol", [], [Html.each(items, |t| t.id, el("li", [Anim.animate(Anim.flip({}).always())], [text_of(|t| t.id)]))]),
+		el("ul", [], [Html.each(items, |t| t.id, el("li", [attr_of("id", |t| t.id), Html.animate(Anim.flip({ duration: 200, easing: "linear" })), Html.outro(Anim.fade({}))], [text_of(|t| t.id)]))]),
+		el("ol", [], [Html.each(items, |t| t.id, el("li", [Html.animate(Anim.flip({}).always())], [text_of(|t| t.id)]))]),
 	],
 )
 

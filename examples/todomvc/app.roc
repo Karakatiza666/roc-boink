@@ -8,7 +8,7 @@ import html.Html
 import core.View
 import core.Lens
 import core.Ctx
-import core.Anim
+import html.Anim
 
 # TodoMVC on the block host. The view is the one in tests/unit/TodoMvc.roc,
 # where the test backend checks it, with one change: the checkboxes listen to

@@ -3,7 +3,7 @@ import core.View
 import core.Lens
 import core.Ctx
 import core.Attr
-import core.Anim
+import html.Anim
 import core.TestHost
 import "ui.css" as ui_css : Str
 

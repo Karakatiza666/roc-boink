@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, text_of, on_click, show]
 import core.View
 import core.Ctx
 import core.Io
-import core.Anim
+import html.Anim
 
 # Step A5, the desktop half (docs/ANIMATION_DESIGN.md 8.4): the tasks of a leaving block
 # and of a revived block; revive.txt.

@@ -17,7 +17,7 @@ import core.Lens
 # tests/e2e/parity.mjs runs the engines_*.txt scripts here (scripts/parity-web.sh).
 #
 # The app is the builtin app (tests/parity/builtin/builtin_web.roc, without its `#gen` part) and the
-# flip app (tests/parity/flip/flip_web.roc) in one page, on `html.Anim` in place of `core.Anim`.
+# flip app (tests/parity/flip/flip_web.roc) in one page (both on `html.Anim` since E6).
 # The ids and the layout are those of the two apps: the flip buttons and lists come first (`#a` at
 # 80 px), so the scripts copy the expected values of builtin_*.txt and flip_*.txt unchanged.
 #

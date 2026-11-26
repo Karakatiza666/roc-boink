@@ -7,7 +7,7 @@ app [Model, init!, view] {
 import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Ctx
-import core.Anim
+import html.Anim
 import "dialog_tw.css" as tw : Str
 
 # The dialog test of step A4 (docs/ANIMATION_DESIGN.md 8): one app on two hosts, held to the

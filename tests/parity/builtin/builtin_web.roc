@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, on_click, show]
 import core.View
 import core.Attr
 import core.Ctx
-import core.Anim
+import html.Anim
 import core.Lens
 
 # The built-in kinds of step A7 (docs/ANIMATION_DESIGN.md 8.5): one app on two hosts, held to the

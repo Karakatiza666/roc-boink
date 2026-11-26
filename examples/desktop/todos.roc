@@ -8,7 +8,7 @@ import html.Html exposing [attr, class, el, text, text_of]
 import core.View
 import core.Ctx
 import core.Lens
-import core.Anim
+import html.Anim
 import "tw.css" as tw : Str
 
 # The todo list styled with Tailwind v4 on the desktop platform (milestone M2,

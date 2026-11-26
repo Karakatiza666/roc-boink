@@ -276,7 +276,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E3 | Done 2026-11-26 on the web (section 13): `html/Anim.roc` and `core/AnimSpec.roc`: `between`, `keyframes`, `move`, `move_between`, `measured`; the built-ins on them; `custom` kept. No app switched (E6) | S (html), D agrees (core) | E0, E1, E2 | Roc expects for every built-in spec; new parity dir `tests/parity/engines/` on the web with the expected values of `builtin` and `flip`; `roc check` type probe; the desktop half waits for E2 (`engines_desktop.roc` draft) |
 | E4 | Hosts drop per-kind code: `KINDS`, `SLIDE`, `flipSpec` (web); `Kind`, `closed`, `open`, `SLIDE_*`, `FlipSpec` (desktop) | S (web), D (desktop) | E3 | `grep -n 'fade\|slide\|flip' runtime.js motion.rs` finds no kind dispatch; parity on both hosts; release size of the 79 apps stated |
 | E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
-| E6 | Migration of 7 and deletion of `core/Anim.roc` and the core entries | D (its files), S (examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
+| E6 | Done 2026-11-26 (sections 15, 16). Migration of 7 and deletion of `core/Anim.roc` and the core entries. S part (15): `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; examples, tests/boink, `todos_flip.txt`. D part (16): `packages/ui`, the parity and desktop apps, the type probe on a second engine, the deletion | D (its files), S (html, examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
 | E7 | Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
 | E8 | Later: DVUI `Tween` engine (6.3); T18 macOS uses 6.4 | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times |
 
@@ -626,3 +626,104 @@ Each mutant is one literal replacement, then the boink unit tests and the lsp un
 | `zig build e2e-web-1`, `e2e-web-2`, `dvui-tpl` (run on `63fbb94` with E5, before the rebase onto L1, L2 and K1) | pass, 26 and 26; pass |
 | `scripts/dev-web.sh` | pass |
 | `scripts/parity-web.sh` | 1 check fails: `tests/parity/todos/todos_flip.txt` line 17 expects the `core.Anim` text `flip duration=400 ...` on the template TodoMVC. The same script runs on the L3 TodoMVC (still `core.Anim` until E6), so one exact text cannot hold for both. With that line removed (a copy in `PARITY_TODOS_DIR`), all 55 scripts pass. The owner of `tests/parity` decides: drop the line, or make it the `keyframes` text at E6 |
+
+## 15. E6 result, S part (html, examples, tests, 2026-11-26)
+
+The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the same commit. Alone, the S part breaks the files that still import `core.Anim` and call `Html.transition`, `intro`, `outro` or `animate` (15.4).
+
+### 15.1 What changed
+
+| File | Change |
+|---|---|
+| `packages/html/Html.roc` | `import Anim` (the sibling `html.Anim`) for `import core.Anim`. `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; they stay aliases of `Anim.transition` etc. No `as CssAnim` alias was in the package |
+| `packages/html/Anim.roc` | doc comments only: no reference to `core.Anim` |
+| `examples/todomvc/app.roc`, `examples/desktop/todos.roc` | `import html.Anim`; the call `Html.animate(Anim.flip({}))` does not change |
+| `tests/boink/anim_always`, `anim_directives`, `anim_flip`, `anim_user` (`app.roc`, the L3 twins) | `Html.intro(...)`, `Html.outro(...)`, `Html.transition(...)`, `Html.animate(...)` again (E5 used `Anim.intro(...)` as a workaround) |
+| `tests/boink/check_map_user` | the `<script>` function of another engine's type is a local `Tween := { spec : Str }`, not `core.Anim`; `report.txt` regenerated |
+| `tests/boink/err_anim_no_engine/run.sh` | comment: html has the `html.Anim` engine |
+| `tests/parity/todos/todos_flip.txt` | the exact `data-boink-animate` text again (E5 dropped it): the `html.Anim` text of `flip({})` |
+| `zig/boink/src/schema.zig` | a unit test names `dvui.Tween` (not `core.Anim`) as a module with no fold template |
+
+### 15.2 Golden diffs
+
+| Case | Diff | Why |
+|---|---|---|
+| `anim_always`, `anim_directives`, `anim_flip`, `anim_user`, `todomvc` (`.roc`, `.roc.map`, `.explain.*`) | none | the generated code calls the engine's `Anim.intro` etc. since E5 |
+| `check_map_user/report.txt` | the 3 errors move 2 lines down (`Sheet.boink:20:9`, `21:10`, `22:17`); the type mismatch now names both types: `This argument has the type: Tween`, `But the function needs the first argument to be: Anim` | the new script; two types with the same name `Anim` gave "the difference is not visible in this display" (13.4) |
+
+### 15.3 The TodoMVC text
+
+`todos_flip.txt` line 18: `expect attr .todo-list>li data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"`. The L3 app (`examples/todomvc`, `Html.animate(Anim.flip({}))`) and the template app (`examples/todomvc_tpl`, `animate:flip`) give this same text [measured: the todos part of `scripts/parity-web.sh`, `todos_flip: ok` on both apps].
+
+### 15.4 Files of the D part that use `core.Anim`
+
+| File | Break with the S part alone |
+|---|---|
+| `packages/ui/Ui.roc` | 5 type mismatches (`Html.transition(Anim.css({}))` at lines 104, 215, 285, 291, 750): every app on `packages/ui` (`examples/widgets`, the DVUI examples, `tests/parity/ui`) fails to build |
+| `tests/parity/builtin/builtin_{web,desktop}.roc`, `dialog/dialog_{web,desktop}.roc`, `flip/flip_{web,desktop}.roc` | `import core.Anim` with `Html.transition` etc.: type mismatch |
+| `tests/desktop/queue/guard.roc`, `leave.roc`, `revive.roc` | the same |
+| `tests/parity/engines/types/good.roc`, `bad.roc` | the two-engine probe (13.4): `import core.Anim`; it ends with `core/Anim.roc` |
+| `tests/parity/engines/engines_{web,desktop}.roc` | comments only |
+| `packages/core/Anim.roc`, `packages/core/main.roc` | the deletion |
+
+### 15.5 Gates (worktree at `0fb4f56` with the S part; each job in a 16 GB, 600 s scope)
+
+| Gate | Result |
+|---|---|
+| `roc test packages/html/main.roc` | pass, 135 tests |
+| `zig build boink-test` | pass |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates` | pass, 19 |
+| `zig build e2e-web-1`, `e2e-web-2` | fail, only at the build of `examples/widgets/app.roc` (`packages/ui/Ui.roc`, 15.4); pass needs the D part |
+| `scripts/dev-web.sh` (`zig build host boink` first) | pass |
+| todos part of `scripts/parity-web.sh` (both TodoMVC apps) | pass |
+| `scripts/perf-record.sh sizes` (no `--update`) | `web/size/todomvc.wasm` 115,100 to 115,213 B (+113 B, budget 116,288 B): the `html.Anim` flip text, the same change as `todomvc_tpl` at E5. `web/size/widgets.wasm` not measured (`packages/ui`, 15.4). The other 10 do not change (8 wasm, `runtime.js` raw and Brotli) |
+
+### 15.6 Mutant
+
+| Mutant | Change | Result (`zig build boink-test`, 16 GB, 600 s) |
+|---|---|---|
+| Html on core | `packages/html/Html.roc`: `import core.Anim` for `import Anim` (one line; `.tmp/e6/mutant.sh`, the file is put back on exit) | fail: `roc check` and `roc test` of the 4 L3 twins (`anim_always`, `anim_directives`, `anim_flip`, `anim_user`), and `dev_keep` (`todomvc`, `own`: no good build) |
+
+## 16. E6 result, D part (desktop, ui, parity apps, the deletion, 2026-11-26)
+
+Lands in one commit with the S part (15). After it no file imports `core.Anim`; `packages/core` exposes `AnimSpec` and no `Anim`.
+
+### 16.1 What changed
+
+| File | Change |
+|---|---|
+| `packages/core/Anim.roc` | deleted |
+| `packages/core/main.roc` | `Anim` left the `package [...]` list; the doc line names `AnimSpec` only |
+| `packages/ui/Ui.roc` | `import html.Anim`; the 5 `Html.transition(Anim.css({}))` calls do not change (`css` is the same text in both engines) |
+| `tests/parity/{builtin,dialog,flip}/*_{web,desktop}.roc`, `tests/desktop/queue/{guard,leave,revive}.roc` | `import html.Anim`; the calls do not change |
+| `tests/parity/engines/engines_{web,desktop}.roc` | a comment (the builtin and flip apps are on `html.Anim` too) |
+| `tests/parity/engines/types/` | the probe of 13.4 on two engines with distinct names: `html.Anim` and `Tween` (new `Tween.roc`, a stand-in second engine with its own nominal type and `intro`). `good.roc`: no errors. `bad.roc`: 3 type mismatches at the columns 30, 59 and 97 of the argument, and the message names both types (`Tween`, `Anim`) |
+| `tests/desktop/m3/todos-flip.txt`, `.expected` | the exact `data-boink-animate` text is the `html.Anim` text of `flip({})` (as `todos_flip.txt` on the web, 15.3); text only |
+| `scripts/package-desktop.sh` | the dev specs tool of the release smoke builds `markup.zig` with the 3 `boink.zon` modules (the same E5 break that `3b07c64` fixed in `scripts/desktop.sh`) |
+| `platforms/desktop/**`, `packages/dvui/**` | no change: the host names kinds only in comments (`Anim.custom`, `Anim.flip`, still the names of `html.Anim`); per-kind host code goes at E4 |
+
+### 16.2 Behaviour
+
+No desktop `.expected` changed apart from the `todos-flip` text above. The built-ins of `html.Anim` are the `keyframes` specs that E2 and E3 already held to the old kinds' values (`engines_*`), and now the `builtin_*`, `flip_*`, `dialog_*`, `ui_*` and `queue/*` scripts run them with their old expected values, counts and end times: `builtin_once` still `expect keyframes 9`, `builtin_custom` 3, `builtin_gen` 4 (the `#gen` part's literal `fade` text equals `Anim.fade({ duration: 200, easing: "linear" })` now, but `#gen` is shown alone in those scripts).
+
+### 16.3 Mutant
+
+| Mutant | Result |
+|---|---|
+| a copy of `tests/desktop/queue/guard.roc` with `import core.Anim` (a leftover import) | `roc check` fails: "The package import `core.Anim` does not name a public module declared by that package", and `Anim.css does not exist` |
+
+### 16.4 Gates
+
+Worktree at `6a6e678` with the S part (`boink.patch`) and the D part; each job one `scripts/ci.sh` step (16 GB, 600 s) or `zig build` in a 16 GB, 600 s scope.
+
+| Gate | Result |
+|---|---|
+| `roc check` of each changed Roc file (`packages/ui`, `html`, `core`, the parity apps of `builtin`, `dialog`, `flip`, `engines`, `ui`, the type probe, the 3 queue apps) | no errors |
+| `desktop-host`, `desktop-test-1`, `desktop-test-2` (`ui` 111 of 111, `sets`, `allocs`), `desktop-test-3` (`dev`) | pass |
+| `desktop-window` (runs `queue/guard.roc`: the outro ends at the 10 s guard, 10,301 ms) | pass |
+| `dvui-check` (also `roc check` of `examples/dvui/*`, which import `packages/ui`), `dvui-test-engine`, `dvui-test-walk` | pass |
+| `zig build test`, `boink-test`, `boink-lsp-test` | pass |
+| `e2e-web-1`, `e2e-web-2` (with `examples/widgets` on `packages/ui`) | pass |
+| `parity-web` (all scripts, both TodoMVC apps with the exact `flip` text), `l3-sets` | pass |
+| `scripts/perf-record.sh sizes` | pass. Against the base `6a6e678` measured the same way: `web/size/todomvc.wasm` 113,973 to 114,086 B (+113 B, the `html.Anim` flip text, 15.5); `widgets.wasm` 323,909 B and the other 10 do not change. The record was older than the base (115,100 and 327,289 B: EW1 and the commits before it made both smaller without `--update`); `--update` writes the measured values |

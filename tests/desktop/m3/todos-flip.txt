@@ -1,6 +1,7 @@
 # Step A10 (docs/ANIMATION_DESIGN.md 8.8): the todos of examples/desktop/todos.roc have
-# `Html.animate(Anim.flip({}))`. A remove (the item's own `on_click_remove`) slides the todos
-# after it up to their places: 400 ms, Svelte's cubic out (`cubic-bezier(0.33, 1, 0.68, 1)`).
+# `Html.animate(Anim.flip({}))` (`html.Anim`, a `keyframes` FLIP). A remove (the item's own
+# `on_click_remove`) slides the todos after it up to their places: 400 ms, Svelte's cubic out
+# (`cubic-bezier(0.33, 1, 0.68, 1)`).
 # An add at the end moves nothing. The web half is tests/parity/todos/todos_flip.txt.
 type #new "milk"
 key Enter
@@ -9,7 +10,7 @@ key Enter
 type #new "bread"
 key Enter
 expect count "#list > div" 3
-expect attr "#list > div" data-boink-animate "flip duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1)"
+expect attr "#list > div" data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
 expect animating false
 # The rows are 36 px apart (32 px high, a 4 px gap).
 expect rect "#list > div" 16 94 448 32 @1

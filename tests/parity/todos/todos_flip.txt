@@ -14,6 +14,8 @@ key Enter
 type .new-todo "c"
 key Enter
 expect count .todo-list>li 3
+# Both apps give the same spec text: `Anim.flip({})` of html.Anim (step E6, docs/ANIMATION_ENGINES.md 13.2).
+expect attr .todo-list>li data-boink-animate "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
 # An add at the end moves no todo.
 expect animating false
 # A remove of the first todo: the two others slide up.

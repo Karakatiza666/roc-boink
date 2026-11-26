@@ -21,7 +21,8 @@ init! = |flags, ctx| Dialog.init!(flags, ctx)
 view : View(Model)
 view = Dialog.view
 
-# The L3 form of the same view: the calls of html.Anim (the engine) that the directives lower to.
+# The L3 form of the same view: `Html.transition`, `intro`, `outro` with `html.Anim` values (the
+# directives lower to `Anim.transition` etc. of the engine; the `Html` names are aliases).
 l3 : View(Model)
 l3 = el(
 	"main",
@@ -34,9 +35,9 @@ l3 = el(
 				"div",
 				[attr("id", "box")],
 				[
-					el("div", [attr("id", "dlg"), Anim.transition(Anim.css({}))], [text("dialog")]),
-					el("p", [attr("id", "a"), Anim.intro(Anim.css({}).global()), Anim.outro(Anim.css({}))], [text("a")]),
-					el("p", [attr("id", "b"), Anim.intro(Anim.css({})), Anim.outro(Anim.css({}).global())], [text("b")]),
+					el("div", [attr("id", "dlg"), Html.transition(Anim.css({}))], [text("dialog")]),
+					el("p", [attr("id", "a"), Html.intro(Anim.css({}).global()), Html.outro(Anim.css({}))], [text("a")]),
+					el("p", [attr("id", "b"), Html.intro(Anim.css({})), Html.outro(Anim.css({}).global())], [text("b")]),
 				],
 			),
 		),

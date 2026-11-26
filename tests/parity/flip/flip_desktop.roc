@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, on_click]
 import core.View
 import core.Lens
 import core.Ctx
-import core.Anim
+import html.Anim
 
 # Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP of keyed `each` items. One app on two hosts,
 # held to the same values by the flip_*.txt scripts of this directory. This is the desktop

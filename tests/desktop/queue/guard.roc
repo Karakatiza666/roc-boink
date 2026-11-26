@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, show]
 import core.View
 import core.Ctx
 import core.Io
-import core.Anim
+import html.Anim
 
 # Step A4 leftover, done in A5 (docs/ANIMATION_DESIGN.md 8.4; scripts/desktop.sh
 # guard_window_check): in a real window, the loop wakes at the 10 s guard of a leave with

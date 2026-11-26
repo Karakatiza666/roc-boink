@@ -1,4 +1,4 @@
-── ✗ does not exist ────────────────────────────────────────── Sheet.boink:19:10
+── ✗ does not exist ────────────────────────────────────────── Sheet.boink:21:10
 
 Sheet.spun does not exist.
 
@@ -7,7 +7,7 @@ Sheet.spun does not exist.
 
 Sheet is in scope, but it has no associated spun.
 
-── ✗ does not exist ─────────────────────────────────────────── Sheet.boink:18:9
+── ✗ does not exist ─────────────────────────────────────────── Sheet.boink:20:9
 
 html.Anim.spinn does not exist.
 
@@ -16,17 +16,19 @@ html.Anim.spinn does not exist.
 
 html.Anim is in scope, but it has no associated spinn.
 
-── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:20:17
+── ✗ type mismatch ─────────────────────────────────────────── Sheet.boink:22:17
 
 The first argument being passed to this function has the wrong type.
 
 <p transition:spin>c</p>
               ^^^^
 
-The type involved is:
+This argument has the type:
+
+    Tween
+
+But the function needs the first argument to be:
 
     Anim
-
-The difference is inside this type, but it is not visible in this display.
 
 ── 3 errors and 0 warnings ───────────────────────────────────────────── app.roc

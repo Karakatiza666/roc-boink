@@ -641,7 +641,7 @@ test "schema: the animation directives (D3, E5) are html's, with its engine; cor
     const in_ = html.directive("in").?;
     const fade = html.argOf(in_, "fade").?;
     try std.testing.expectEqualStrings("keyframes duration=${duration:int=400} delay=${delay:int=0} easing=${easing:css=linear} frames=0%25{opacity:0}", fade.foldFor("html.Anim").?);
-    try std.testing.expect(fade.foldFor("core.Anim") == null);
+    try std.testing.expect(fade.foldFor("dvui.Tween") == null);
     try std.testing.expect(html.argOf(in_, "custom").?.fold.len == 0 and html.argOf(in_, "nope") == null);
     try std.testing.expectEqualStrings("always", html.argOf(in_, "css").?.inert[0]);
     const h = holeAt("x=${easing:css=cubic-bezier(0.33, 1, 0.68, 1)} y", 2).?;

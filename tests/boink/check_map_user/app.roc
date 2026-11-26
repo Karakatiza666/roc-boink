@@ -11,8 +11,8 @@ import Sheet
 # boink check maps roc's errors in a user name of a static directive back to Sheet.boink (E5,
 # docs/ANIMATION_ENGINES.md 5.1 and 6.2): a name that is no `<script>` name falls back to the
 # engine's built-in (`html.Anim.spinn` does not exist, at the arg); a qualified name that does
-# not exist, at the arg; a `<script>` function of another engine's type (`core.Anim` on the
-# html.Anim engine), a type mismatch at the arg.
+# not exist, at the arg; a `<script>` function of another engine's type (a local `Tween` on
+# the html.Anim engine), a type mismatch at the arg.
 Model : Sheet.Model
 
 init! : Str, Ctx(Model) => Model

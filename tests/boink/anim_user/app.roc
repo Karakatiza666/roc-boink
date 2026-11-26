@@ -43,13 +43,13 @@ l3 = el(
 				"div",
 				[attr("id", "box")],
 				[
-					el("p", [attr("id", "a"), Anim.intro(spin_twin({})), Anim.outro(Spin.spin({}).global())], [text("spin")]),
-					el("p", [attr("id", "b"), Anim.transition(Anim.fly({ y: 8, duration: 150 }).global())], [text("a script fade")]),
-					el("p", [attr("id", "c"), Anim.intro(Spin.twirl({})), Anim.outro(Anim.fly({ y: 20 }))], [text("an import, a built-in")]),
+					el("p", [attr("id", "a"), Html.intro(spin_twin({})), Html.outro(Spin.spin({}).global())], [text("spin")]),
+					el("p", [attr("id", "b"), Html.transition(Anim.fly({ y: 8, duration: 150 }).global())], [text("a script fade")]),
+					el("p", [attr("id", "c"), Html.intro(Spin.twirl({})), Html.outro(Anim.fly({ y: 20 }))], [text("an import, a built-in")]),
 				],
 			),
 		),
-		el("ul", [], [Html.each(items, |t| t.id, el("li", [Anim.animate(Anim.move_between({ duration: 250, closed: |d| "transform: translate(${d.dx}, calc(${d.dy} * 0.5))" }).always())], [text_of(|t| t.id)]))]),
+		el("ul", [], [Html.each(items, |t| t.id, el("li", [Html.animate(Anim.move_between({ duration: 250, closed: |d| "transform: translate(${d.dx}, calc(${d.dy} * 0.5))" }).always())], [text_of(|t| t.id)]))]),
 	],
 )
 

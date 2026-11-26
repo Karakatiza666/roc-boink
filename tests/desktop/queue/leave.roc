@@ -7,7 +7,7 @@ app [Model, init!, view] {
 import html.Html exposing [attr, el, text, text_of, on_click, show]
 import core.View
 import core.Ctx
-import core.Anim
+import html.Anim
 
 # Step A4, the desktop half (docs/ANIMATION_DESIGN.md 8.3): the parts of a leave that the
 # shared dialog test (tests/parity/dialog) does not reach; leave.txt.
