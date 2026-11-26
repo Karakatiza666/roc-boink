@@ -35,6 +35,11 @@
 //! nested parts (a `show` or `switch` inside the row) are CLONEs of their own, before an
 //! anchor inside the range. A MOVE or REMOVE of a row gives its first and last top-level
 //! node, both in the range.
+//!
+//! C3 (a windowed list, `Mac.each_window`): the `list` children are `row` elements and
+//! `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted. The
+//! first gap's `rows` is the start index, the rows after it the rows in sight, the
+//! table's row count the sum (`boink_engine.h`). No value is in points.
 const std = @import("std");
 
 pub const TEMPLATE: u32 = 1;

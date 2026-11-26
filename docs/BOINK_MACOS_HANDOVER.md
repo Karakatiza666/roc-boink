@@ -55,7 +55,7 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 |---|---|---|---|---|
 | Schema support in boink (T5 to T7) | `zig/boink/src/` | (fill at T16) | | |
 | T4 op-count numbers (C1, C5 evidence) | TEMPLATE_TARGETS 5.2 T4 | (fill at T16) | | |
-| T4w windowed-list form (C3) | `packages/core/Lift.roc`, the T4w test | (fill at T16) | | |
+| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b tests in `platforms/macos/engine/adapter_test.zig` | (fill at T16) | | |
 | Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | (fill at T16) | | |
 | Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/boink.zon` | (fill at T16) | | |
 | Key design (C4) | `packages/macos/boink.zon` | (fill at T16) | | |
@@ -154,8 +154,37 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (T14) |
 | C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
 | C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
+| C3 | a windowed list (`Mac.each_window`, T13b): the `list` children are `row` and `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted (no view). The first gap's `rows` is the start index, the `row` children after it are the rows in sight, the last gap's `rows` is the rows after them; `numberOfRows` is the sum. No value is in points |
 
-Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine). Not in T13: the windowed form of C3 (T13b).
+Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
+
+Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `Mac.list_window(rows)` in the model: `Lift.each_window` with `row` 1 and `stripe` 1, so the spacers count rows and there is no filler. The adapter code did not change. What the Swift applier (T14) must do:
+
+| Part | What to do |
+|---|---|
+| `list-gap` | make no view; keep its `rows` as a run of rows not mounted |
+| table index | walk the list children: a gap adds its `rows`, a `row` is the next index |
+| a CLONE of a place | a template with one anchor (no view); the `row` or `list-gap` is the CLONE of a switch branch before it |
+| `scroll` | send "FIRST COUNT": the first row in sight and the number of rows in sight; send it again after the row count changes (A5) |
+| insert or remove outside the window | `noteNumberOfRowsChanged` and a reload of the rows in sight, or `reloadData` above 64 changes (A6) |
+| focus | a row sends `focusin` and `focusout`, so the focused row stays mounted when it scrolls out |
+
+Records of the T13b test (100,000 rows, 30 rows in sight, overscan 4) [measured]:
+
+| Step | start | rows in sight | len | Records | CLONE | REMOVE | ATTR | TEXT | gaps |
+|---|---|---|---|---|---|---|---|---|---|
+| mount | 0 | 35 | 100,000 | 131 | 71 | 0 | 2 | 35 | 2 |
+| scroll 50000 | 49,996 | 39 | 100,000 | 154 | 78 | 35 | 2 | 39 | 2 |
+| scroll 50001 (1 row) | 49,997 | 39 | 100,000 | 6 | 2 | 1 | 2 | 1 | 2 |
+| scroll 50005 (4 rows) | 50,001 | 39 | 100,000 | 18 | 8 | 4 | 2 | 4 | 2 |
+| scroll 99970 (end) | 99,966 | 34 | 100,000 | 143 | 68 | 39 | 2 | 34 | 2 |
+| insert above | 99,966 | 35 | 100,001 | 3 | 2 | 0 | 0 | 1 | 2 |
+| remove above | 99,966 | 35 | 100,001 | 1 | 0 | 1 | 0 | 0 | 2 |
+| pin, scroll back | 49,996 | 39 + 1 | 100,000 | 158 | 80 | 33 | 3 | 39 | 3 |
+| unpin | 49,996 | 39 | 100,000 | 3 | 0 | 2 | 1 | 0 | 2 |
+| filter: every 3rd row | 33,334 | 0 | 33,334 | 41 | 0 | 39 | 2 | 0 | 2 |
+
+The CLONE count is 2 for each row (the place's anchor and its `row`) plus the root at mount. Every step: 0 ON, 0 STYLE, 0 values in points.
 
 ## 2. Your role and working method
 

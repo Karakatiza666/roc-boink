@@ -15,7 +15,10 @@
 //! Gates: counter and todos replays equal the reference after every step; C2 (each
 //! list row is the handle range of its CLONE; MOVE and REMOVE stay in it); C5 (1,000
 //! todos rows with 3 handlers each: 0 ON records, and the events of row 500 still
-//! reach their handlers); stage 1 timers and failed replies.
+//! reach their handlers); stage 1 timers and failed replies; C3 (T13b: the windowed list
+//! of `Mac.each_window` over 100 and 100,000 rows, the T4w steps: the table read from
+//! the records has the list's length, the window's start index and row count, each
+//! mounted row at its index, and no value in px).
 const std = @import("std");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
@@ -111,6 +114,9 @@ fn each(keys: u32) TOp {
 fn show(f: u32) TOp {
     return .{ .code = compile.SHOW, .text = f };
 }
+fn switchOp(f: u32, branch: u32) TOp {
+    return .{ .code = compile.SWITCH, .text = f, .branch = branch };
+}
 
 /// Function numbers: the hundreds give the kind of call.
 const K_TEXT = 100;
@@ -187,6 +193,12 @@ fn Fake(comptime Fix: type) type {
                     const o: *List(TS) = @ptrCast(@alignCast(out));
                     o.* = keyList(Fix.keys(f, a.env.items()));
                 },
+                K_BRANCH => {
+                    if (!@hasDecl(Fix, "branch")) std.debug.panic("adapter test: no branch {d}", .{f});
+                    const a: *CallArg = @ptrCast(@alignCast(arg));
+                    const o: *TTemplate = @ptrCast(@alignCast(out));
+                    o.* = tmplOf(Fix.branch(f, a.ev.s));
+                },
                 K_ACT => {
                     const a: *CallArg = @ptrCast(@alignCast(arg));
                     Fix.act(f, a.block, a.env.items(), a.ev.s);
@@ -236,6 +248,8 @@ const Replay = struct {
     total: usize = 0,
     timers: std.ArrayList(u32) = .empty,
     canceled: std.ArrayList(u32) = .empty,
+    /// Written values that end in "px" (C3: a table form has none).
+    px_values: usize = 0,
 
     fn init() Replay {
         var r = Replay{};
@@ -383,10 +397,14 @@ const Replay = struct {
                 if (op.a < r.is_row.items.len and r.is_row.items[op.a])
                     r.rows.put(GPA, op.b, .{ .base = op.b, .n = @intCast(t.protos.len), .block = op.d }) catch oomF();
             },
-            ops.TEXT => r.node(op.a).name = s2(buf, op),
+            ops.TEXT => {
+                r.node(op.a).name = s2(buf, op);
+                if (std.mem.endsWith(u8, r.node(op.a).name, "px")) r.px_values += 1;
+            },
             ops.ATTR, ops.PROP, ops.STYLE => {
                 const n = r.node(op.a);
                 n.attrs[op.b].value = s2(buf, op);
+                if (std.mem.endsWith(u8, n.attrs[op.b].value, "px")) r.px_values += 1;
                 n.set[op.b] = true;
             },
             ops.BOOL => r.node(op.a).set[op.b] = op.c != 0,
@@ -480,6 +498,7 @@ const Replay = struct {
     fn reset(r: *Replay) void {
         r.counts = @splat(0);
         r.total = 0;
+        r.px_values = 0;
     }
 };
 
@@ -849,6 +868,423 @@ test "T13 effects: a timer by key replaces the old one; a failed effect replies 
     try tt.expectEqualStrings(Ticks.render(), T.REPLAY.dump());
     // Every reply was dropped once: the canceled timer, the timer that ran, the failed one.
     try tt.expectEqual(@as(usize, 3), T.F.DROPPED);
+    try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: the windowed list of packages/macos/Mac.roc (`Mac.each_window`, C3, T13b)
+// ---------------------------------------------------------------------------
+
+const Pin = union(enum) { none, above: u64, below: u64 };
+const Plan = struct { len: u64, start: u64, end: u64, stripe: u64, pin: Pin };
+const Role = union(enum) { row: u64, gap: u64, fill };
+
+/// `Mac.each_window` in a vstack with an edit button (a write from the root block): the
+/// T4w fixture (experiments/boink-targets/macos-ops/ops_test.zig) in the table form.
+/// The `list` has the scroll handler (mode 4); its children are a `list-gap` (its `rows`
+/// hole gives the rows before the window), the fillers (none with `stripe` 1), the
+/// window's places (a switch: a `row`, or a `list-gap` between a pinned row and the
+/// window), and a `list-gap` (the rows after). The plan is packages/core/Lift.roc
+/// (`win_plan`, `win_keys`, `win_fill`), as T4w ported it.
+const Win = struct {
+    const W = struct { top: u64, height: u64, row: u64 = 1, overscan: u64, stripe: u64 = 1, focus: []const u8 = "", focus_at: u64 = 0 };
+    var ROWS: std.ArrayList([]const u8) = .empty;
+    var WIN: W = undefined;
+    /// The text after a gap's row count. `Mac.each_window` drops Lift's "px" (mutant: "px").
+    var SUFFIX: []const u8 = "";
+    /// The write of the edit button (insert, remove, filter).
+    var EDIT: *const fn () void = noEdit;
+    fn noEdit() void {}
+
+    const F_TOP = K_TEXT + 1;
+    const F_ZERO = K_TEXT + 2;
+    const F_PLACE = K_TEXT + 3;
+    const F_BOTTOM = K_TEXT + 4;
+    const F_GAP = K_TEXT + 5;
+    const F_ROWTEXT = K_TEXT + 6;
+    const F_FILL_KEYS = K_KEYS + 1;
+    const F_WIN_KEYS = K_KEYS + 2;
+    const B_WIN = K_BRANCH + 1;
+    const A_SCROLL = K_ACT + 1;
+    const A_PIN = K_ACT + 2;
+    const A_UNPIN = K_ACT + 3;
+    const A_EDIT = K_ACT + 4;
+    const SHAPE = compile.MODE_SHAPE;
+
+    const OPS = [_]TOp{
+        el("vstack", 2),
+        el("button", 1),   on("click", 0, A_EDIT), txt("edit"),
+        el("list", 4),     on("scroll", SHAPE, A_SCROLL),
+        el("list-gap", 0), hole(compile.ATTR, "rows", F_TOP),
+        each(F_FILL_KEYS),
+        el("list-gap", 0), hole(compile.ATTR, "rows", F_ZERO),
+        each(F_WIN_KEYS),
+        switchOp(F_PLACE, B_WIN),
+        el("list-gap", 0), hole(compile.ATTR, "rows", F_BOTTOM),
+    };
+    /// The row: `Mac.row([], [View.text_of(...)])` with Lift's pin and unpin handlers.
+    const ROW = [_]TOp{ el("row", 1), on("focusin", SHAPE, A_PIN), on("focusout", SHAPE, A_UNPIN), textOf(F_ROWTEXT) };
+    const GAP = [_]TOp{ el("list-gap", 0), hole(compile.ATTR, "rows", F_GAP) };
+
+    fn plan() Plan {
+        const w = WIN;
+        const len: u64 = ROWS.items.len;
+        const row = if (w.row == 0) 1 else w.row;
+        const first = w.top / row;
+        const shown = (w.height + row - 1) / row + 1;
+        const start = @min(first -| w.overscan, len);
+        const end = @min(first + shown + w.overscan, len);
+        const a = w.focus_at;
+        var pin: Pin = .none;
+        if (!(w.focus.len == 0 or (a >= start and a < end))) {
+            if (a < len and std.mem.eql(u8, ROWS.items[a], w.focus)) pin = if (a < start) .{ .above = a } else .{ .below = a };
+        }
+        return .{ .len = len, .start = start, .end = end, .stripe = w.stripe, .pin = pin };
+    }
+    fn gapCount(n: u64, stripe: u64) u64 {
+        const st = if (stripe == 0) 1 else stripe;
+        return if (n == 0) 0 else (n - 1) % st + 1;
+    }
+    fn fillCount(first: u64, stripe: u64) u64 {
+        const st = if (stripe == 0) 1 else stripe;
+        return (first + st - 1) % st;
+    }
+    fn role(p: Plan, k: u64) Role {
+        switch (p.pin) {
+            .none => return .{ .row = p.start + k },
+            .above => |i| {
+                const gap = p.start - i - 1;
+                const g = gapCount(gap, p.stripe);
+                if (k == 0) return .{ .row = i };
+                if (k <= g) return if (k == 1) .{ .gap = gap } else .fill;
+                return .{ .row = p.start + k - 1 - g };
+            },
+            .below => |i| {
+                const gap = i - p.end;
+                const g = gapCount(gap, p.stripe);
+                const m = p.end - p.start;
+                if (k < m) return .{ .row = p.start + k };
+                if (k < m + g) return if (k == m) .{ .gap = gap } else .fill;
+                return .{ .row = i };
+            },
+        }
+    }
+    fn firstOf(p: Plan) u64 {
+        return switch (p.pin) {
+            .above => |i| i,
+            else => p.start,
+        };
+    }
+    fn after(p: Plan) u64 {
+        return switch (p.pin) {
+            .below => |i| p.len - i - 1,
+            else => p.len - p.end,
+        };
+    }
+    fn winKeys(p: Plan) []const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        const gapKeys = struct {
+            fn f(o: *std.ArrayList([]const u8), n: u64, stripe: u64) void {
+                const g = gapCount(n, stripe);
+                if (g == 0) return;
+                o.append(FA, fmt("\x01gap {d}", .{n})) catch oomF();
+                for (1..g) |j| o.append(FA, fmt("\x01fill {d}", .{j})) catch oomF();
+            }
+        }.f;
+        switch (p.pin) {
+            .above => |i| {
+                out.append(FA, ROWS.items[i]) catch oomF();
+                gapKeys(&out, p.start - i - 1, p.stripe);
+            },
+            else => {},
+        }
+        for (ROWS.items[p.start..p.end]) |r| out.append(FA, r) catch oomF();
+        switch (p.pin) {
+            .below => |i| {
+                gapKeys(&out, i - p.end, p.stripe);
+                out.append(FA, ROWS.items[i]) catch oomF();
+            },
+            else => {},
+        }
+        return out.items;
+    }
+    fn rowAt(env: []const u64) u64 {
+        return switch (role(plan(), env[env.len - 1])) {
+            .row => |i| i,
+            else => @panic("each_window: a gap is not a row"),
+        };
+    }
+    fn rows(n: u64) []const u8 {
+        return fmt("{d}{s}", .{ n * WIN.row, SUFFIX });
+    }
+
+    fn text(f: u32, env: []const u64) []const u8 {
+        return switch (f) {
+            F_TOP => rows(firstOf(plan())),
+            F_ZERO => rows(0),
+            F_BOTTOM => rows(after(plan())),
+            F_PLACE => switch (role(plan(), env[env.len - 1])) {
+                .row => "r",
+                else => "g",
+            },
+            F_GAP => switch (role(plan(), env[env.len - 1])) {
+                .gap => |n| rows(n),
+                else => rows(0),
+            },
+            F_ROWTEXT => ROWS.items[rowAt(env)],
+            else => unreachable,
+        };
+    }
+    fn keys(f: u32, _: []const u64) []const []const u8 {
+        const p = plan();
+        return switch (f) {
+            F_WIN_KEYS => winKeys(p),
+            F_FILL_KEYS => blk: {
+                const n = fillCount(firstOf(p), WIN.stripe);
+                const out = FA.alloc([]const u8, n) catch oomF();
+                for (out, 0..) |*o, i| o.* = fmt("{d}", .{i});
+                break :blk out;
+            },
+            else => unreachable,
+        };
+    }
+    pub fn branch(f: u32, key: []const u8) []const TOp {
+        if (f != B_WIN) unreachable;
+        return if (std.mem.eql(u8, key, "g")) &GAP else &ROW;
+    }
+    fn act(f: u32, _: u32, env: []const u64, ev: []const u8) void {
+        switch (f) {
+            A_SCROLL => {
+                var it = std.mem.splitScalar(u8, ev, ' ');
+                const t = std.fmt.parseInt(u64, it.next().?, 10) catch unreachable;
+                const h = std.fmt.parseInt(u64, it.next().?, 10) catch unreachable;
+                WIN.top = t;
+                if (h > 0) WIN.height = h;
+            },
+            A_PIN => {
+                const i = rowAt(env);
+                WIN.focus = ROWS.items[i];
+                WIN.focus_at = i;
+            },
+            A_UNPIN => if (WIN.focus_at == rowAt(env)) {
+                WIN.focus = "";
+            },
+            A_EDIT => EDIT(),
+            else => unreachable,
+        }
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    /// The static render of the model (`View.render` of `Mac.each_window`).
+    fn render() []const u8 {
+        const p = plan();
+        const gap = "<list-gap rows=\"{s}\"></list-gap>";
+        var out: std.ArrayList(u8) = .empty;
+        out.appendSlice(GPA, "<vstack><button>edit</button><list>") catch oomF();
+        out.appendSlice(GPA, fmt(gap, .{rows(firstOf(p))})) catch oomF();
+        for (0..fillCount(firstOf(p), WIN.stripe)) |_| out.appendSlice(GPA, fmt(gap, .{rows(0)})) catch oomF();
+        for (winKeys(p), 0..) |_, k| switch (role(p, k)) {
+            .row => |i| out.appendSlice(GPA, fmt("<row>{s}</row>", .{ROWS.items[i]})) catch oomF(),
+            .gap => |n| out.appendSlice(GPA, fmt(gap, .{rows(n)})) catch oomF(),
+            .fill => out.appendSlice(GPA, fmt(gap, .{rows(0)})) catch oomF(),
+        };
+        out.appendSlice(GPA, fmt(gap, .{rows(after(p))})) catch oomF();
+        out.appendSlice(GPA, "</list></vstack>") catch oomF();
+        return out.items;
+    }
+    fn reset(n: usize, w: W) void {
+        ROWS = .empty;
+        for (0..n) |i| ROWS.append(GPA, fmt("r{d}", .{i})) catch oomF();
+        WIN = w;
+    }
+};
+
+/// The fixture again as a type of its own, so a second test gets a new adapter.
+fn WinAgain(comptime tag: u8) type {
+    return struct {
+        const TAG = tag;
+        const OPS = Win.OPS;
+        const text = Win.text;
+        const keys = Win.keys;
+        const act = Win.act;
+        const reply = Win.reply;
+        const render = Win.render;
+        pub const branch = Win.branch;
+    };
+}
+
+/// The table that the T14 applier gives an NSTableView, read from the replay tree (so
+/// from the op records only): a `list-gap` with `rows="n"` is n rows not mounted, a `row`
+/// is one mounted row. A gap whose `rows` is not a whole number fails (C3: no px).
+const Table = struct {
+    /// The table's row count.
+    len: u64 = 0,
+    /// The table index of each mounted row, and its text.
+    at: std.ArrayList(u64) = .empty,
+    ids: std.ArrayList([]const u8) = .empty,
+    gaps: usize = 0,
+
+    fn read(R: *Replay, list: u32) !Table {
+        var t = Table{};
+        for (R.node(list).kids.items) |k| {
+            const n = R.node(k);
+            if (n.kind != ops.PROTO_ELEMENT) continue; // a slot anchor: no view
+            if (std.mem.eql(u8, n.name, "list-gap")) {
+                const v = Replay.attrOf(n, "rows") orelse return error.GapWithoutRows;
+                t.len += try std.fmt.parseInt(u64, v, 10);
+                t.gaps += 1;
+            } else if (std.mem.eql(u8, n.name, "row")) {
+                t.at.append(FA, t.len) catch oomF();
+                t.ids.append(FA, R.textUnder(k)) catch oomF();
+                t.len += 1;
+            } else return error.NotARowOrGap;
+        }
+        return t;
+    }
+};
+
+
+/// The C3 gate after a step: the replay equals the reference; the table from the records
+/// has the list's length, the window's start index and row count, each mounted row at
+/// its index; no value ends in "px", no STYLE record, at most 3 gaps (no filler).
+fn winCheck(R: *Replay, list: u32) !void {
+    try tt.expectEqualStrings(Win.render(), R.dump());
+    try tt.expectEqual(@as(usize, 0), R.px_values);
+    try tt.expectEqual(@as(usize, 0), R.counts[ops.STYLE]);
+    const t = try Table.read(R, list);
+    const p = Win.plan();
+    try tt.expectEqual(p.len, t.len);
+    try tt.expect(t.gaps <= 3);
+    var want: std.ArrayList(u64) = .empty;
+    switch (p.pin) {
+        .above => |i| want.append(FA, i) catch oomF(),
+        else => {},
+    }
+    for (p.start..p.end) |i| want.append(FA, i) catch oomF();
+    switch (p.pin) {
+        .below => |i| want.append(FA, i) catch oomF(),
+        else => {},
+    }
+    try tt.expectEqualSlices(u64, want.items, t.at.items);
+    for (t.at.items, t.ids.items) |i, id| try tt.expectEqualStrings(Win.ROWS.items[i], id);
+}
+
+fn winList(R: *Replay) u32 {
+    return R.node(R.node(0).kids.items[0]).kids.items[1];
+}
+
+/// The mounted row whose text is `id`.
+fn winRow(R: *Replay, id: []const u8) u32 {
+    for (R.node(winList(R)).kids.items) |k| {
+        if (std.mem.eql(u8, R.node(k).name, "row") and std.mem.eql(u8, R.textUnder(k), id)) return k;
+    }
+    std.debug.panic("no row {s}", .{id});
+}
+
+/// The `rows` of the gaps, in order (the strings of the Mac.roc expects).
+fn winGaps(R: *Replay) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (R.node(winList(R)).kids.items) |k| {
+        const n = R.node(k);
+        if (!std.mem.eql(u8, n.name, "list-gap")) continue;
+        if (out.items.len > 0) out.append(FA, ' ') catch oomF();
+        out.appendSlice(FA, Replay.attrOf(n, "rows").?) catch oomF();
+    }
+    return out.items;
+}
+
+fn editWith(comptime T: type, f: *const fn () void) !void {
+    Win.EDIT = f;
+    const R = &T.REPLAY;
+    try T.fire(R.node(R.node(0).kids.items[0]).kids.items[0], "click", "");
+}
+
+test "T13b C3, 100 rows: the gaps of the Mac.roc expects, in rows, no px" {
+    const T = Harness(Win);
+    const R = &T.REPLAY;
+    Win.reset(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    const list = winList(R);
+    try winCheck(R, list);
+    try tt.expectEqualStrings("0 94", winGaps(R));
+    try T.fire(list, "scroll", "20 3");
+    try winCheck(R, list);
+    try tt.expectEqualStrings("18 74", winGaps(R));
+    try T.fire(list, "scroll", "21 3");
+    try winCheck(R, list);
+    try tt.expectEqualStrings("19 73", winGaps(R));
+    // A one-row scroll: one place in (the CLONE of its anchor and of its row branch, the
+    // row's text), one place out (REMOVE), the two gaps' `rows`.
+    try tt.expectEqual(@as(usize, 2), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(usize, 2), T.count(ops.ATTR));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.TEXT));
+    try tt.expectEqual(@as(usize, 6), T.REPLAY.total);
+    // The focused row stays mounted when it scrolls out (packages/macos/Mac.roc expects).
+    try T.fire(list, "scroll", "20 3");
+    try T.fire(winRow(R, "r20"), "focusin", "");
+    try T.fire(list, "scroll", "60 3");
+    try winCheck(R, list);
+    try tt.expectEqualStrings("20 37 34", winGaps(R));
+    try T.fire(list, "scroll", "0 3");
+    try winCheck(R, list);
+    try tt.expectEqualStrings("0 14 79", winGaps(R));
+    try T.fire(winRow(R, "r20"), "focusout", "");
+    try winCheck(R, list);
+    try tt.expectEqualStrings("0 94", winGaps(R));
+    try T.noReport();
+}
+
+const Edits = struct {
+    var AT: usize = 0;
+    fn insertA() void {
+        Win.ROWS.insert(GPA, 10, "new-a") catch oomF();
+    }
+    fn insertB() void {
+        Win.ROWS.insert(GPA, AT, "new-b") catch oomF();
+    }
+    fn removeA() void {
+        _ = Win.ROWS.orderedRemove(10);
+    }
+    fn removeB() void {
+        _ = Win.ROWS.orderedRemove(AT);
+    }
+    fn filter() void {
+        var kept: std.ArrayList([]const u8) = .empty;
+        for (Win.ROWS.items, 0..) |r, i| if (i % 3 == 0) kept.append(GPA, r) catch oomF();
+        Win.ROWS = kept;
+    }
+};
+
+test "T13b C3, 100,000 rows: the T4w steps give a start index and a row count after each step, no px" {
+    const T = Harness(WinAgain(1));
+    const R = &T.REPLAY;
+    Win.reset(100_000, .{ .top = 0, .height = 30, .overscan = 4 });
+    T.start();
+    const list = winList(R);
+    try winCheck(R, list);
+    for ([_][]const u8{ "50000 30", "50001 30", "50005 30", "99970 30" }) |ev| {
+        try T.fire(list, "scroll", ev);
+        try winCheck(R, list);
+    }
+    // Insert one row above the window, then one in it; remove them again.
+    Edits.AT = @intCast(Win.plan().start + 3);
+    for ([_]*const fn () void{ Edits.insertA, Edits.insertB, Edits.removeA, Edits.removeB }) |f| {
+        try editWith(T, f);
+        try winCheck(R, list);
+    }
+    // Pin a row, scroll back: the row stays mounted below the window, with a gap.
+    try T.fire(winRow(R, Win.ROWS.items[@intCast(Win.plan().start + 2)]), "focusin", "");
+    try T.fire(list, "scroll", "50000 30");
+    try winCheck(R, list);
+    try tt.expect(Win.plan().pin == .below);
+    try T.fire(winRow(R, Win.WIN.focus), "focusout", "");
+    try winCheck(R, list);
+    // Filter: every third row. The window is past the end (T14 A5 clamps it): 0 rows.
+    try editWith(T, Edits.filter);
+    try winCheck(R, list);
+    try tt.expectEqual(@as(u64, 33_334), Win.plan().len);
     try T.noReport();
 }
 

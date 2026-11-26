@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### T13b: the windowed list in table form on the macOS engine adapter (docs/TEMPLATE_TARGETS.md T13b, C3; docs/BOINK_MACOS_HANDOVER.md 1.7)
+
+- `packages/macos/Mac.roc`: `Mac.ListWindow` (`Lift.Window` in rows), `Mac.list_window(rows)` (`row` 1, `stripe` 1) and `Mac.each_window(props, lens, key, win, item)`. It is a `list` with `Lift.window_scroll` (the event data is "FIRST COUNT" in rows) over `Lift.each_window`. The spacers are `list-gap` elements with a `rows` hole: Lift's spacer text without its `px` suffix. A `list-gap` with `rows` = n is n table rows that are not mounted. So the first gap gives the start index, the `row` children give the rows in sight, and the sum gives `numberOfRows`. No value is in points, and there is no filler.
+- C3 with proposal A4 of T4w: no change to `packages/core`, to `hostlib/engine` or to the adapter code. Proposal E1 (spacer values in rows in `Lift.each_window`) was not taken, because it changes the spacer contract of web, desktop and DVUI to remove a suffix that Mac.roc removes in one line.
+- `boink_engine.h` and `ops.zig`: the C3 record form for the Swift applier (T14). A `list-gap` makes no view. Each place of the window is a CLONE of an anchor template, and its `row` or `list-gap` is the CLONE of a switch branch.
+- Tests: `platforms/macos/engine/adapter_test.zig` has 2 new tests (in `zig build macos-engine-test`), a `Mac.each_window` fixture over 100 rows and over 100,000 rows with the T4w steps. After each step, the replay equals the reference. The table that is read from the records alone has the list length, the start index and the row count of the plan, and each mounted row at its index. There are 0 values in px and 0 STYLE records. A one-row scroll is 6 records [measured]. `roc test packages/macos` has 2 new expects (the gaps in rows, the pinned row) with the render law.
+- Mutants (each capped): `px` after the count and `stripe` 2 in the fixture, and Mac.roc without the `px` strip and with `stripe` 2. Each one fails its test.
+- Not done: the Swift side (T14), and a `.boink` form of a windowed list.
+
 ### E8c: the DVUI host plays `dvui.Tween` (docs/BOINK_CONSOLIDATE.md E8c)
 
 - `platforms/dvui/host/tween.zig` (new, pure state, no DVUI import): the spec parser (the wire of `Tween.roc`; a `css` kind, no `frames=`, an unknown property or easing word give one check line per distinct text and do not play), the 11 easings of `Tween.Easing` (DVUI's formulas; the DVUI build checks at compile time that each word names a `dvui.easing` function), and the player: one play per node, values at `easing(p)` with the frames mirrored for an outro, ends (an outro's last play gives its leaving block back), reversal from the current progress (revival, and an outro over a running intro), reduced motion (no play without `always`; a leave goes at the next tick).

@@ -76,6 +76,17 @@ extern "C" {
  * inside the row's range. A MOVE or REMOVE of a row gives its first and last top-level
  * nodes, both in its range. A write to a node of a row that is not in sight goes to
  * the applier's value array for that handle, not to a view (C2, T14).
+ *
+ * Windowed lists (C3, packages/macos `Mac.each_window`): the children of the `list`
+ * are `row` and `list-gap` elements. A `list-gap` with the attribute `rows` = n is n
+ * table rows that are not mounted; it makes no view. So the `rows` of the first gap is
+ * the index of the first mounted row, the `row` elements after it are the rows in
+ * sight, the `rows` of the last gap is the number of rows after them, and the table's
+ * row count is the sum of the gaps and the mounted rows. No value is in points. Each
+ * place of the window is a CLONE of a template whose only node is an anchor; its `row`
+ * or `list-gap` is the CLONE of a switch branch before that anchor. The list sends
+ * `scroll` with "FIRST COUNT" (the first row in sight and the number of rows in sight);
+ * a row sends `focusin` and `focusout` (the focused row stays mounted).
  */
 typedef struct boink_op {
     uint32_t code;

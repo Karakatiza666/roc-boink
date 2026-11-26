@@ -1,6 +1,9 @@
 # From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
 import core.View
 import core.Attr
+import core.Lift
+import core.Lens
+import core.TestHost
 
 ## The macOS frontend: the vocabulary of the `ui-*` AppKit views of
 ## `platforms/macos/host/Views.swift`, from upstream `platform/Ui.roc`. A
@@ -462,6 +465,35 @@ Mac :: [].{
 	## One table row of a `list`, its children leading to trailing.
 	row : List(Mac.Prop(s, Mac.Row)), List(View(s)) -> View(s)
 	row = |props, children| View.node("row", flat(props), children)
+
+	## The window of an `each_window` (`Lift.Window`, in rows): the first row in
+	## sight and the number of rows in sight (the list's scroll event writes
+	## them), the overscan, and the row that holds the focus. Keep it in the
+	## model, one for each windowed list. `row` stays 1 and `stripe` stays 1.
+	ListWindow : Lift.Window
+
+	## A window for a list about `rows` rows high (the first scroll event gives
+	## the real number). Overscan: 4 rows past each edge.
+	list_window : U64 -> Mac.ListWindow
+	list_window = |rows| { ..Lift.window(1, rows), stripe: 1 }
+
+	## A `list` of a long keyed list that mounts only the rows in sight, plus
+	## the overscan (C3 of docs/TEMPLATE_TARGETS.md, the table form). The other
+	## rows are `list-gap` children: a `list-gap` with `rows="n"` is `n` table
+	## rows that are not mounted. So the `rows` of the first gap is the index of
+	## the first mounted row, the `row` children after it are the rows in sight,
+	## and the `rows` of the last gap is the number of rows after them; the
+	## table's row count is the sum. No value is in points. The list sends
+	## `scroll` with "FIRST COUNT": the first row in sight and the rows in sight.
+	## Rows that stay in the window keep their blocks; the focused row stays
+	## mounted while it is scrolled out (a gap between it and the window). The
+	## item's root should be a `row` (it gets the focus handlers).
+	each_window : List(Mac.Prop(s, Mac.ListBox)), Lens(s, List(a)), (a -> Str), Lens(s, Mac.ListWindow), View(a) -> View(s)
+	each_window = |props, lens, key, win, item| {
+		# Lift gives a spacer the size of `n` rows as "<n * row>px", and `row` is 1.
+		gap = |px| View.node("list-gap", [Hole(11, "rows", |s, env, d| px(s, env, d).drop_suffix("px"))], [])
+		View.node("list", flat(props).append(Lift.window_scroll(win)), Lift.each_window(lens, key, win, gap, item))
+	}
 
 	## Its child's own view, which hears the pointer enter (`Bool.True`) and leave.
 	hover : (Bool, s -> s), View(s) -> View(s)
@@ -1163,4 +1195,71 @@ expect {
 		],
 	)
 	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+}
+
+# --- each_window: the table form (C3) ---
+
+WinModel : { rows : List(Str), win : Mac.ListWindow }
+
+win_view : View(WinModel)
+win_view =
+	Mac.each_window(
+		[],
+		Lens.new(|m| m.rows, |m, f| { ..m, rows: f(m.rows) }),
+		|r| r,
+		Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) }),
+		Mac.row([], [View.text_of(|r| r)]),
+	)
+
+win_start : {} -> TestHost(WinModel)
+win_start = |{}| TestHost.start(win_view, { rows: (0.U64..<100).iter().map(|i| "r${i.to_str()}").collect(), win: { ..Mac.list_window(3), overscan: 2 } })
+
+# The mounted rows, and the `rows` of the gaps.
+win_rows : TestHost(WinModel) -> Str
+win_rows = |h| {
+	parts = TestHost.html(h).split_on("<row>")
+	Str.join_with(parts.drop_first(1).map(|p| p.split_on("<").first() ?? ""), " ")
+}
+
+win_gaps : TestHost(WinModel) -> Str
+win_gaps = |h| {
+	parts = TestHost.html(h).split_on("rows=\"")
+	Str.join_with(parts.drop_first(1).map(|p| p.split_on("\"").first() ?? ""), " ")
+}
+
+## The table form: the gaps give the first row and the rows after in rows, with no
+## filler and no `px`; a scroll event is "FIRST COUNT" in rows.
+expect {
+	h0 = win_start({})
+	h1 = TestHost.fire_on(h0, "list", 0, "scroll", "20 3")
+	h2 = TestHost.fire_on(h1, "list", 0, "scroll", "21 3")
+	win_rows(h0) == "r0 r1 r2 r3 r4 r5"
+		and win_gaps(h0) == "0 94"
+		and h0.lawful()
+		and win_rows(h1) == "r18 r19 r20 r21 r22 r23 r24 r25"
+		and win_gaps(h1) == "18 74"
+		and h1.lawful()
+		and win_rows(h2) == "r19 r20 r21 r22 r23 r24 r25 r26"
+		and win_gaps(h2) == "19 73"
+		and h2.lawful()
+		and !(TestHost.html(h2).contains("px"))
+}
+
+## The focused row stays mounted when it scrolls out, with a gap of the rows between.
+expect {
+	h1 = TestHost.fire_on(win_start({}), "list", 0, "scroll", "20 3")
+	h2 = TestHost.fire_on(h1, "row", 2, "focusin", "")
+	h3 = TestHost.fire_on(h2, "list", 0, "scroll", "60 3")
+	h4 = TestHost.fire_on(h3, "list", 0, "scroll", "0 3")
+	h5 = TestHost.fire_on(h4, "row", 6, "focusout", "")
+	h2.model().win.focus == "r20"
+		and win_rows(h3) == "r20 r58 r59 r60 r61 r62 r63 r64 r65"
+		and win_gaps(h3) == "20 37 34"
+		and h3.lawful()
+		and win_rows(h4) == "r0 r1 r2 r3 r4 r5 r20"
+		and win_gaps(h4) == "0 14 79"
+		and h4.lawful()
+		and win_rows(h5) == "r0 r1 r2 r3 r4 r5"
+		and win_gaps(h5) == "0 94"
+		and h5.lawful()
 }
