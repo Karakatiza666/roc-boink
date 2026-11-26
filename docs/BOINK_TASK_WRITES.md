@@ -557,15 +557,145 @@ The writers make each write wake only its fields: 8 calls for the writes against
 
 | # | Design | What Y0 found | Proposal |
 |---|---|---|---|
-| 1 | 3.3: "one `Io` record (4 closures) per writer per task start; the `Io` helpers per field type, shared by the app" | No run-time cost (Y0.2), but the size cost is real: +1,580 B for the search, +597 B for a one-writer clock over the same task as `Io(Model)`. It is the `Io(a)` instance per field type | Choose, user: keep `Io(a)` writers (they can `read!`, `when!`, `defer!` and start children at their place), or a smaller writer type. Measured: B (`y0_swf`) is -1,630 B with the same sets and calls; its user syntax is `(w.start!)(f)`. Not measured [inferred]: an opaque `Writer(a)` with methods `write!`, `defer!`, `read!` over one stored function keeps `w.busy.write!(f)` and should cost close to B. R4 (one path gives `Io(T)`) keeps the `Io(T)` cost for one-writer tasks either way |
+| 1 | 3.3: "one `Io` record (4 closures) per writer per task start; the `Io` helpers per field type, shared by the app" | No run-time cost (Y0.2), but the size cost is real: +1,580 B for the search, +597 B for a one-writer clock over the same task as `Io(Model)`. It is the `Io(a)` instance per field type | Choose, user: keep `Io(a)` writers (they can `read!`, `when!`, `defer!` and start children at their place), or a smaller writer type. Measured: B (`y0_swf`) is -1,630 B with the same sets and calls; its user syntax is `(w.start!)(f)`. An opaque `Writer(a)` with methods over one stored function keeps `w.busy.write!(f)` and costs +48 B over `Io(Model)`: measured in Y0b, which recommends it. R4 (one path gives `Io(T)`) keeps the `Io(T)` cost for one-writer tasks either way |
 | 2 | 3.7 row 1, Q3: a group with a list copies it | Not so: the record lens group is in place (Y0.3) | Q3: nothing to accept or move out; groups are fine for lists. Remove 3.7 row 1 and the "concat copies" line under 3.5.2 |
 | 3 | The sketch's `field(get, put)` helper and `boink_feed!` | Copies the list on each write (Y0.3) | boink emits `\|m, f\| { ..m, p: f(m.p) }` for a one-path writer (existing `boink_over_<field>`) and the record lens of the sketch for a group; never get-then-put |
 | 4 | Groups (R3) | Same hole calls as separate writes; 2 refreshes fewer per search run; +354 B for two groups (Y0.1) | Keep (Q1 default) |
-| 5 | The task node's own set | The node start and the task end refresh with it though they write nothing: 8 of 16 calls (Y0.4) | X2b: a node or handler whose task has writers gets an empty own set (R1 already says the task writes only through its writers; the root writer has its own token `>/`). Then the search run is 8 calls |
+| 5 | The task node's own set | The node start and the task end refresh with it though they write nothing: 8 of 16 calls (Y0.4) | X2b: a node or handler whose task has writers gets an empty own set (R1 already says the task writes only through its writers; the root writer has its own token `>/`). Then the search run is 8 calls (measured in Y0b.5) |
 | 6 | The sketch's `effects` (`Io.focus` with a constant lens) | Its `write!` still calls the host and refreshes with the task's set | `Io.effects` drops writes with no host call (the probe's form). `Io({})` then cannot wake anything, as R1 says |
 | 7 | 3.3 "`mode + 256 * (k + 1)`" and "set id = `list[k - 1]`" use `k` for two things | Ambiguous | The probe: writer index `k` from 0, tag `k + 1` in the mode, set `list[tag - 1]`; tag 0 is the task's own set |
 
 The design's defaults Q1 to Q7 were taken. The probe does not measure the engine's size for X2b (the token branch and per-handler lists; 3.3 [inferred] +150 to +300 B): its host table is a fixed probe table.
+
+### Y0b The opaque `Writer(a)`, and the own set of a task with writers
+
+Measured 2026-11-26 in the same setup (`.tmp/y0/wt` at `5eec6e2`, the same host and `probe.patch`; release flavor; every build and run capped, 16 GB, no swap, in the shared lock). Added on top (untracked, `.tmp/y0/probe-b.patch`): core `Io.writer_access`, `Io.writer_write`, `Io.writer_rw`, `Io.writer_wait` (the stored functions; `Io`'s fields are hidden outside `Io.roc`, so they are built there) and three type modules, `Writer`, `WriterLean`, `WriterX`. `mkb.py` writes the apps from `mk.py`'s pieces; results in `chkb.jsonl`, `speedb.jsonl`, `feedb.jsonl`, `emptyb.jsonl`, `b2.out`, `b3.out`. `y0_sm` and `y0_sw` rebuilt with the new core give Y0's bytes (87,315 and 88,895): the added functions cost nothing unused.
+
+The form ([checked]: it builds and runs):
+
+```roc
+Writer(a) :: {
+	access! : U32, (a -> a) => [Value(a), Wrote, Canceled],
+}.{
+	of : Io(s), U32, Lens(s, a) -> Writer(a)          # wraps Io.writer_access(io, k, lens)
+	write! : Writer(a), (a -> a) => {}                 # access!(0, f): tagged write
+	defer! : Writer(a), (a -> a) => {}                 # access!(1, f): tagged defer
+	read! : Writer(a), (a -> b) => b                   # access!(2, _): the part, through the lens
+	when! : Writer(a), (a -> Try(b, e)) => Try(b, [Canceled])  # access!(4, _) yield, then (3, _) wait-and-read
+}
+```
+
+`Io.writer_access(io, k, lens)` is one closure per writer: modes 0 and 1 call `(io.write!)(mode + 256 * (k + 1), ...)`, mode 2 reads `lens.read` of `(io.model!)({})`, mode 3 waits for a model write (host op 13) and reads, mode 4 yields (op 3). The user's task code is the same text as 3.5.1 (`w.start.write!(...)`, `w.busy.defer!(...)`, `w.error.write!(...)`); only the `Search` type says `Writer(Bool)` for `Io(Bool)`.
+
+| App | Writer |
+|---|---|
+| `y0_sww` | `Writer(a)`, the form above (write, defer, read, when) |
+| `y0_swv` | `WriterLean(a)`: one stored `U32, (a -> a) => {}`, methods `write!`, `defer!` only |
+| `y0_swx` | `WriterX(a)`: a typed `access!` (write, defer, read) and a second, type-free field `wait! : U32 => Bool` for `when!` |
+| `y0_sww2`, `y0_swv2` | plus the clock of 3.5.4 as `clock_w! : Io({}), Writer(I64)` (or `WriterLean(I64)`) |
+| `y0_smq`, `y0_swq`, `y0_swwq`, `y0_swxq` | `y0_sm`, `y0_sw`, `y0_sww`, `y0_swx` plus one `when!` on `busy` after the start write (`io.when!`, `w.busy.when!`) |
+| `y0_swc`, `y0_swwc` | `y0_sw`, `y0_sww` with the `shown` write made in a child (`Task.all!(io, [\|_c\| { w.shown.write!(...); Ok({}) }])`) |
+| `y0_swwe` | `y0_sww` with an own set that wakes no hole (node labels `/now`; no hole of the search reads `now`): the X2b proposal of Y0.6 row 5 |
+| `y0_feedw` | `y0_feed` with `Writer` for every writer |
+
+#### Y0b.1 Size (release flavor, wasm bytes)
+
+| App | `--opt=size` | Against `y0_sm` | Against `y0_sw` | `--opt=speed` | Speed against `y0_sm` |
+|---|---|---|---|---|---|
+| `y0_sm` (`Io(Model)`) | 87,315 | - | -1,580 | 109,498 | - |
+| `y0_sw` (`Io(a)` writers) | 88,895 | +1,580 | - | 110,410 | +912 |
+| `y0_swf` (write functions) | 87,265 | -50 | -1,630 | 109,379 | -119 |
+| `y0_swv` (`WriterLean`) | 87,036 | **-279** | -1,859 | 111,437 | +1,939 |
+| `y0_sww` (`Writer`) | 87,363 | **+48** | **-1,532** | 111,251 | +1,753 |
+| `y0_swx` (`WriterX`) | 87,576 | +261 | -1,319 | - | - |
+
+| Second task, the clock | Bytes it adds | Against `Io(Model)` |
+|---|---|---|
+| `Io(Model)` (`y0_sm2` - `y0_sm`, Y0) | +1,750 | - |
+| `Io(I64)`, R4 (`y0_sw2` - `y0_sw`, Y0) | +2,347 | +597 |
+| `Io({})` and `Writer(I64)` (`y0_sww2` - `y0_sww`) | +1,910 | +160 |
+| `Io({})` and `WriterLean(I64)` (`y0_swv2` - `y0_swv`) | +1,967 | +217 |
+
+| One `when!` (first use) | Bytes it adds |
+|---|---|
+| `io.when!` on `Io(Model)` (`y0_smq` - `y0_sm`) | +479 |
+| `w.busy.when!` on `Io(Bool)` (`y0_swq` - `y0_sw`) | +470 |
+| `w.busy.when!` on `Writer(Bool)` (`y0_swwq` - `y0_sww`) | +630 |
+| `w.busy.when!` on `WriterX(Bool)` (`y0_swxq` - `y0_swx`) | +488 (but `WriterX` starts +213 over `Writer`) |
+
+What it says:
+
+| # | Finding |
+|---|---|
+| 1 | At `--opt=size` (the size budgets' setting, `scripts/perf-record.sh`), `Writer(a)` costs the same as `Io(Model)` (+48 B) and as the write functions (+98 B), and 1,532 B less than `Io(a)` writers. Y0's cause holds: the cost was the `Io(a)` instance per field type, not the tags, lenses or the record of writers |
+| 2 | Read and wait in the stored function cost +327 B for the search's four writer types (`y0_sww` - `y0_swv`), paid per writer type whether or not the task reads. [inferred] about 80 B per type; `Io(a)` pays about 400 B per type |
+| 3 | A second, type-free closure for the waits (`WriterX`) is worse (+213 B): one more field in every writer costs more than the shared branches |
+| 4 | At `--opt=speed`, both `Writer` forms are larger than `Io(a)` writers (+841 B, +1,027 B), though the write functions are not. Not explained [inferred: the methods are inlined per call site at speed]. Only `jsbench_tpl` is budgeted at speed |
+| 5 | A one-writer task as `Io({})` and `Writer(T)` costs 437 B less than R4's `Io(T)`, and 160 B more than the same task as `Io(Model)` |
+
+#### Y0b.2 Allocations, group writes, hole calls, render law
+
+| App | `stat_allocs` per task start (node start; `run_task` to its first host call) | Hole calls of one search run | Render law |
+|---|---|---|---|
+| `y0_sw` (Y0) | 3, 166 B; 2, 68 B | 16 (writes 8), 7 refreshes | 0 failures |
+| `y0_sww` | 3, 166 B; 2, 68 B (the same at `--opt=speed`) | 4, 2, 1, 1, 3, 1, 4 = 16 (writes 8), 7 refreshes | 0 failures (24 checks), size and speed |
+| `y0_swv` | 3, 166 B; **3, 84 B** (one allocation more, not explained) | 16 (writes 8) | 0 failures |
+| `y0_swc` / `y0_swwc` (write from a child) | 3, 166 B; 3, 116 B, and the child 1, 64 B (both forms the same) | 16 (writes 8): the child's `shown` write calls 3 holes, its writer's set | 0 failures (27) |
+
+Group writes (`y0_feedw` against Y0.3): every row is the same to the byte. The group writer `page : Writer({ items, progress })` writes the list in place (1 allocation, 64 B, 2 hole calls per page); the `field` get-then-put lens still copies it (24,912 to 26,592 B). The writer type does not change Y0.3: the lens decides.
+
+#### Y0b.3 What `Writer(a)` loses against an `Io(a)` writer
+
+| Ability of an `Io(a)` writer | In `Writer(a)` | Cost |
+|---|---|---|
+| `write!`, `defer!` | The same methods, the same tags and sets | 0: `Writer` with no read is -279 B against `Io(Model)` |
+| `read!` | `w.busy.read!(g)`: mode 2 of the stored function | In the +327 B of Y0b.1 row 2, per writer type, used or not. Not per use |
+| `when!` | `w.busy.when!(g)`: a method over modes 3 and 4. Same meaning as `Io.when!` (yield, read, wait for a model write, read again) | Per use only: +630 B at the first use against +470 for `Io(Bool)`. The method is generic, so a writer type that never waits pays nothing for it beyond row 2 |
+| Child start at its place (`w.busy.run!(\|c\| ...)` with `c : Io(Bool)`; R5) | No: a `Writer(a)` cannot make an `Io(a)`. A child starts on the effects `Io({})` (`io.run!`, `Task.all!`) and captures the writers | 0: the captured writer keeps its set and the child is still owned by the task (`y0_swc` and `y0_swwc` are the same in calls, allocations and law). Lost: handing a child a function typed `Io(T) => ...` that writes through its argument. R5 shrinks to "a child writes through the writers it captures" |
+| Effects on the writer (`w.busy.sleep!`, `w.busy.get_text!`) | No: effects go through `io : Io({})` | 0. This is R1 as written: effects through `io`, writes through `w` |
+| `Io.focus` of a writer (a narrower writer, R5) | Not built. A `Writer.focus(w, lens) -> Writer(b)` method that composes `access!` is possible | [inferred] per use only, as `when!` |
+| `Io.restrict` | Applies to `io : Io({})`; a writer has no effects to restrict | 0 |
+
+#### Y0b.4 Recommendation: the writer shape
+
+| Form | `--opt=size` against `Io(Model)` | `--opt=speed` | Allocations per start | Hole calls (writes) | User syntax | `read!` | `when!` | Child at its place | Verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| `Io(Model)`, one task set (R6) | 0 | 0 | 5, 242 B | 55 (all), 20 (one set) | `io.write!(\|m\| { ..m, busy: Bool.True })` | Yes | Yes | Yes | The escape hatch (3.6), not the default |
+| `Io(a)` writers (3.1 R2, as designed) | **+1,580**; +597 per one-writer task | +912 | 5, 234 B | 8 | `w.busy.write!(f)` | Yes | Yes | Yes | Reject: the `Io(a)` instance per field type |
+| Write functions (`y0_swf`) | -50 | -119 | 5, 234 B | 8 | `(w.start!)(f)`, a `busy_defer!` field per defer | No | No | No | Reject: the syntax, and no read or wait |
+| `WriterLean(a)` | -279 | +1,939 | 6, 250 B | 8 | `w.busy.write!(f)` | No | No | No (capture) | Only if read and wait at the writer are not wanted; the extra allocation is not explained |
+| **`Writer(a)`** | **+48**; one-writer task -437 against `Io(T)` | +1,753 | 5, 234 B | 8 | `w.busy.write!(f)`, `w.busy.read!(g)`, `w.busy.when!(g)` | Yes (about 80 B per writer type) | Yes (per use) | No (capture, same sets) | **Take** |
+| `WriterX(a)` (type-free wait field) | +261 | - | - | - | as `Writer` | Yes | Yes | No | Reject: larger than `Writer` |
+
+Recommendation for design session 06: take `Writer(a)`. It keeps the designed syntax and every ability except a child that gets an `Io` at the writer's place, which capture replaces at no cost. Size is that of `Io(Model)` at `--opt=size`. The speed growth (Y0b.1 row 4) is the one open cost; the user decides whether it matters. If taken, the design text changes as follows (not made here; the user decides first):
+
+| Where | Change |
+|---|---|
+| R2 | A writer is a `Writer(T)` (core type module), made by `Writer.of(io, k, lens)` over `Io.writer_access`. Its methods: `write!`, `defer!`, `read!`, `when!` |
+| R4 | One path gives `Io({})` and one `Writer(T)` (`clock! : Io({}), Writer(I64) => ...`): -437 B against `Io(T)`, and the same shape as several writers. Or keep `Io(T)` for one path at that cost; the user decides |
+| R5 | A child started on `io` writes through the writers it captures, with their sets. No narrowed writer until a `Writer.focus` is needed |
+| 3.2, 3.5 | `w : { n1 : Writer(T1), ... }`; the task bodies are unchanged |
+| 3.4 | `io.writer(k, lens)` becomes `Writer.of(io, k, lens)` |
+| 3.6 | The root writer is `w.model : Writer(Model)` |
+| X2b | Core `Writer` and `Io.writer_access` in place of `Io.writer` |
+
+#### Y0b.5 X2b proposal: a task with writers gets an empty own set
+
+From Y0.6 row 5. A node or handler whose task has writers (any `>` token) gets the empty set as the task's own set: the `Reply.deps` used for a write with tag 0, for the node's start act and for the task's end reply. Writes through writers keep their sets; the root writer keeps its own token `>/` (R6), so "write all" is still there, and named. A handler's own write (`busy = true` in 3.5.5) keeps its labels; only the set of the task it starts is empty. Sound because the start act (`s -> s` plus the start) and the end reply write nothing, and by R1 the task has no other way to write.
+
+| Measured (`y0_swwe`, `Writer` form, the own set wakes no hole) | Node start | `start` | `error` | `error` | `shown` | `busy` defer | Task end | Total |
+|---|---|---|---|---|---|---|---|---|
+| Hole calls | 0 | 2 | 1 | 1 | 3 | 1 | 0 | **8** |
+| Against `y0_sww` (own set `hits busy error`) | 4 | 2 | 1 | 1 | 3 | 1 | 4 | 16 |
+
+| Search run (one click, after it) | Hole calls |
+|---|---|
+| `Io(Model)` (all) | 77 |
+| `Io(Model)`, one task set | 28 |
+| Writers, own set as today | 16 |
+| **Writers, empty own set** | **8**: only the fields each write writes |
+
+The node start also allocates less: 2 allocations, 136 B against 3, 166 B, and the task end 1, 72 B against 2, 102 B (no hole strings). Render law: 0 failures (24 checks). Engine change [inferred]: in `compile.zig`, a handler or node with writer tokens keeps 0 as its task set; no host change (the host already uses the task's set for tag 0).
 
 ## AW0b result: where AW0's bytes went, and a carrier with no cost for an app with no await
 
