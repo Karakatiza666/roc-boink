@@ -1,0 +1,57 @@
+<script lang="roc">
+import macos.Mac
+
+# T11 (docs/BOINK_SCHEMA.md 21): every element and every typed attribute of the macOS schema.
+# Each typed value is an encoder of packages/macos/Mac.roc (or a number type), so roc check
+# types it here; the static values are words of the grammar. A renamed encoder or a wrong type
+# in packages/macos/boink.zon fails roc check of this case.
+Item : { id : U64, title : Str, done : Bool }
+
+Model : { name : Str, note : Str, on : Bool, level : I64, pick : Str, items : List(Item), wide : Bool, over : Bool, heard : Str }
+</script>
+
+<vstack spacing={12} padding={All(16)} align={Fill} distribution={Gravity} width={if wide Fill else AtLeast(320)} height={Auto} squeeze={Standard}>
+	<hstack spacing="8" align={FirstBaseline} distribution={FillEqually} squeeze="resist">
+		<text text-style={Title1} font-size={Fixed(28)} weight={Bold} design={MonospacedDigits} color={Label} overflow={WrapUpTo(2)} text-align={Center}>Hello {name}</text>
+		<spacer />
+		<image symbol="star.fill" color={Accent} text-style="headline" scale={Large} />
+	</hstack>
+	<hstack align="first-baseline" distribution="fill-equally">
+		<text text-style="body" weight="semibold" design="monospaced" text-align="trailing">Static words</text>
+		<text font-size={Standard} color={Adaptive({ light: 0x24404b, dark: 0xf0f0f0 })} overflow={TruncateMiddle}>Typed</text>
+	</hstack>
+	<form spacing={8} padding={Axes({ horizontal: 12, vertical: 4 })} align={Leading} onsubmit={|_| items = items.append({ id: items.len() + 1, title: name, done: Bool.False })}>
+		<text-field bind:value={name} placeholder="What needs doing?" enabled={on} bezel={Rounded} size={Large} width={FillAtLeast(220)} />
+		<button submit role="default" bezel="push" icon={Symbol("plus")} title-display="visible" size="regular">Add</button>
+	</form>
+	<box fill={ControlBackground} border={Line({ color: Separator, width: 1 })} radius={8} padding={Each({ top: 4 })}>
+		<text-area bind:value={note} design={Proportional} height={Between({ min: 80, max: 200 })} />
+	</box>
+	<checkbox title="Enabled" bind:checked={on} title-display={Visible} enabled="true" size={Small} />
+	<checkbox title="Static" checked="false" />
+	<slider min={0} max={100} bind:value={level} enabled={on} size="small" />
+	<progress max={100} value={level} size={Mini} />
+	<progress indeterminate value="1" />
+	<dropdown choices={["Low", "High"]} bind:value={pick} enabled="false" size="mini" />
+	<segmented choices={["Day", "Week", "Month"]} value={pick} onchange={|p| pick = p} size={Regular} />
+	<scroll opening-height={240} spacing={4} padding={Zero} height={AtMost(400)}>
+		<list opening-height={320} width={Fill}>
+			{#each items as item (item.id)}
+				<row spacing={6} padding={All(2)} align={Center} onselect={|_| item.done = !item.done}>
+					<checkbox title={item.title} checked={item.done} />
+					<button role={Destructive} bezel={Borderless} icon={NoIcon} title-display={Hidden} onclick={|_| items = items.drop_if(|x| x.id == item.id)}>Remove</button>
+				</row>
+			{/each}
+		</list>
+	</scroll>
+	<divider />
+	<hover onhover={|e| over = e == "enter"}>
+		<asset-image asset="logo.png" label="Logo" scaling={Fit} width={Fixed(64)} />
+	</hover>
+	<asset-image asset="mark.png" scaling="original" />
+	<hstack align="center">
+		<button bezel="accessory-bar" role="cancel" onclick={|_| heard = ""}>Clear</button>
+		<text-field value={heard} bezel="square" />
+	</hstack>
+	<shortcut keys={[Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)]} onkey={|k| heard = k} />
+</vstack>

@@ -1,0 +1,12 @@
+<script lang="roc">
+# T11: an item of an `{#each}` in a `list` (an NSTableView) is one table row, so an item with
+# 2 top-level elements is a boink error at the second one (docs/BOINK_SCHEMA.md 21.3).
+Model : { items : List({ id : U64, title : Str }) }
+</script>
+
+<list>
+	{#each items as item (item.id)}
+		<row><text>{item.title}</text></row>
+		<divider />
+	{/each}
+</list>

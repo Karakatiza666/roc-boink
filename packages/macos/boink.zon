@@ -1,0 +1,120 @@
+// The macOS boink schema (docs/TEMPLATE_TARGETS.md T11, docs/BOINK_SCHEMA.md 21): the
+// vocabulary of `Mac.roc` for `.boink` templates. boink embeds it at build time (build.zig
+// addSchemas). The names are those of the Swift views (platforms/macos/host/Views.swift):
+// an element is the upstream `ui-*` element without `ui-`, an attribute has the upstream
+// name, so the views read them as they are.
+.{
+    .name = "macos",
+    // Target selection: an app whose platform file is in this directory (step T12). No
+    // release yet.
+    .platforms = .{"platforms/macos"},
+    .include = .{"core"},
+    // `View.node`: no HTML rule. The macOS platform lowers the op list (decision D7).
+    .builder = .{ .call = "View.node" },
+    // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
+    // boink error at its place.
+    .closed = true,
+    // Each element of the host, with its attributes besides `attributes` (the frame). The
+    // attributes are those that upstream `platform/Ui.roc` sends for the element.
+    .elements = .{
+        .{ .name = "vstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .doc = "a vertical NSStackView" },
+        .{ .name = "hstack", .attrs = .{ "spacing", "padding", "align", "distribution" }, .doc = "a horizontal NSStackView" },
+        .{ .name = "form", .attrs = .{ "spacing", "padding", "align" }, .doc = "a vertical stack; Return or its submit button sends submit" },
+        .{ .name = "box", .attrs = .{ "fill", "border", "radius", "padding" }, .doc = "a rounded fill and border around one child" },
+        .{ .name = "scroll", .attrs = .{ "opening-height", "spacing", "padding" }, .doc = "an NSScrollView around a vertical stack" },
+        // A table element: each child is one NSTableView row, so each item of an `{#each}`
+        // in it is one element (`table`; docs/BOINK_SCHEMA.md 21.3).
+        .{ .name = "list", .attrs = .{"opening-height"}, .table = true, .doc = "a view-based NSTableView; each child is one row" },
+        .{ .name = "row", .attrs = .{ "spacing", "padding", "align" }, .doc = "one table row of a list, laid out as a horizontal stack; sends select" },
+        .{ .name = "text", .attrs = .{ "text-style", "font-size", "weight", "design", "color", "overflow", "text-align" }, .doc = "an NSTextField label of its text" },
+        .{ .name = "button", .attrs = .{ "role", "enabled", "bezel", "icon", "title-display", "size", "submit" }, .doc = "an NSButton titled by its text" },
+        .{ .name = "text-field", .attrs = .{ "value", "placeholder", "enabled", "bezel", "size" }, .doc = "an editable NSTextField" },
+        .{ .name = "text-area", .attrs = .{ "value", "design" }, .doc = "an NSTextView in an NSScrollView" },
+        .{ .name = "checkbox", .attrs = .{ "title", "checked", "enabled", "title-display", "size" }, .doc = "a checkbox NSButton" },
+        .{ .name = "slider", .attrs = .{ "min", "max", "value", "enabled", "size" }, .doc = "an NSSlider" },
+        .{ .name = "dropdown", .attrs = .{ "choices", "value", "enabled", "size" }, .doc = "an NSPopUpButton" },
+        .{ .name = "segmented", .attrs = .{ "choices", "value", "enabled", "size" }, .doc = "an NSSegmentedControl" },
+        .{ .name = "image", .attrs = .{ "symbol", "color", "text-style", "scale" }, .doc = "an NSImageView of an SF Symbol" },
+        .{ .name = "asset-image", .attrs = .{ "asset", "label", "scaling" }, .doc = "an image of the app's assets" },
+        .{ .name = "progress", .attrs = .{ "max", "value", "indeterminate", "size" }, .doc = "an NSProgressIndicator bar" },
+        .{ .name = "shortcut", .attrs = .{"keys"}, .doc = "window shortcuts (C4): keys, onkey; no view" },
+        .{ .name = "divider", .doc = "an NSBox separator" },
+        .{ .name = "spacer", .doc = "empty space that grows" },
+        .{ .name = "hover", .doc = "its child's view, which sends hover (enter, leave)" },
+    },
+    // The frame: every element (upstream `frame_attrs`).
+    .attributes = .{ "width", "height", "squeeze" },
+    // Hole kinds of a plain attribute with an expression: any attribute 11, a live value 12.
+    // No flag: `checked` and `enabled` are the words `true` and `false` (typed below).
+    .holes = .{ .attr = 11, .live = 12, .flag = 13 },
+    // The value that the user edits: the host writes it only when it differs from the
+    // control's own (C6).
+    .live_value = .{
+        .{ .tag = "text-field", .attr = "value" },
+        .{ .tag = "text-area", .attr = "value" },
+        .{ .tag = "slider", .attr = "value" },
+        .{ .tag = "dropdown", .attr = "value" },
+        .{ .tag = "segmented", .attr = "value" },
+    },
+    // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
+    // host"); `key` is the shortcut event of C4.
+    .events = .{ "click", "input", "change", "submit", "select", "hover", "key" },
+    // `bind:<name>={path}`: one entry per element, so a bind on an element that does not send
+    // the event is an error. The slider sends its value as a whole number.
+    .bind = .{
+        .{ .name = "value", .tag = "text-field", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "text-area", .hole = 12, .event = "input", .doc = "two-way: the text and an input handler" },
+        .{ .name = "value", .tag = "slider", .hole = 12, .event = "input", .decode = "I64.from_str({ev}) ?? 0", .doc = "two-way: the value (I64) and an input handler" },
+        .{ .name = "value", .tag = "dropdown", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
+        .{ .name = "value", .tag = "segmented", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
+        .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
+    },
+    // Only `bind:`. No `class:` or `style:`: the host has no class or CSS property.
+    .directives = .{
+        .{ .prefix = "bind", .form = .bind },
+    },
+    // Typed attributes (A+): the `*_word` encoders of `Mac.roc`, so `roc check` types each
+    // value at its `.boink` line; `words`: the static values of the grammar. An entry with a
+    // `tag` is for that element only and wins over the entry without one: `align` is a
+    // `HorizontalAlign` in a vertical stack and a `VerticalAlign` in a horizontal one.
+    .typed = .{
+        .{ .name = "width", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
+        .{ .name = "height", .value = "Mac.length_word({value})", .module = "macos.Mac", .doc = "Mac.Length: Auto, Fill, FillAtLeast(n), Fixed(n), AtLeast(n), AtMost(n), Between({ min, max })" },
+        .{ .name = "squeeze", .value = "Mac.squeeze_word({value})", .module = "macos.Mac", .words = .{ "standard", "yield", "resist" }, .doc = "Mac.Squeeze: Standard, Yield, Resist" },
+        .{ .name = "spacing", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "padding", .value = "Mac.insets_word({value})", .module = "macos.Mac", .doc = "Mac.Insets: Zero, All(n), Axes({ horizontal, vertical }), Each({ top, leading, bottom, trailing })" },
+        .{ .name = "align", .tag = "vstack", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
+        .{ .name = "align", .tag = "form", .value = "Mac.horizontal_align_word({value})", .module = "macos.Mac", .words = .{ "leading", "center", "trailing", "fill" }, .doc = "Mac.HorizontalAlign: Leading, Center, Trailing, Fill" },
+        .{ .name = "align", .tag = "hstack", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        .{ .name = "align", .tag = "row", .value = "Mac.vertical_align_word({value})", .module = "macos.Mac", .words = .{ "top", "center", "bottom", "first-baseline", "fill" }, .doc = "Mac.VerticalAlign: Top, Center, Bottom, FirstBaseline, Fill" },
+        .{ .name = "distribution", .value = "Mac.distribution_word({value})", .module = "macos.Mac", .words = .{ "gravity", "fill", "fill-equally", "fill-proportionally", "equal-spacing", "equal-centering" }, .doc = "Mac.Distribution: Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering" },
+        .{ .name = "fill", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
+        .{ .name = "color", .value = "Mac.color_word({value})", .module = "macos.Mac", .doc = "Mac.Color: Label, Accent, ControlBackground, Red, ..., Adaptive({ light, dark })" },
+        .{ .name = "border", .value = "Mac.border_word({value})", .module = "macos.Mac", .doc = "Mac.Border: NoBorder, Line({ color, width }), Dashed({ color, width })" },
+        .{ .name = "radius", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "opening-height", .value = "U32.to_str({value})", .doc = "U32, points" },
+        .{ .name = "text-style", .value = "Mac.text_style_word({value})", .module = "macos.Mac", .words = .{ "large-title", "title1", "title2", "title3", "headline", "subheadline", "body", "callout", "footnote", "caption1", "caption2" }, .doc = "Mac.TextStyle: LargeTitle, Title1, Title2, Title3, Headline, Subheadline, Body, Callout, Footnote, Caption1, Caption2" },
+        .{ .name = "font-size", .value = "Mac.font_size_word({value})", .module = "macos.Mac", .doc = "Mac.FontSize: Standard, Fixed(n)" },
+        .{ .name = "weight", .value = "Mac.weight_word({value})", .module = "macos.Mac", .words = .{ "standard", "light", "regular", "medium", "semibold", "bold", "heavy" }, .doc = "Mac.Weight: Standard, Light, Regular, Medium, Semibold, Bold, Heavy" },
+        .{ .name = "design", .value = "Mac.design_word({value})", .module = "macos.Mac", .words = .{ "proportional", "monospaced-digits", "monospaced" }, .doc = "Mac.Design: Proportional, MonospacedDigits, Monospaced" },
+        .{ .name = "overflow", .value = "Mac.overflow_word({value})", .module = "macos.Mac", .doc = "Mac.TextOverflow: Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(n)" },
+        .{ .name = "text-align", .value = "Mac.text_align_word({value})", .module = "macos.Mac", .words = .{ "natural", "leading", "center", "trailing", "justified" }, .doc = "Mac.TextAlign: Natural, Leading, Center, Trailing, Justified" },
+        .{ .name = "role", .value = "Mac.role_word({value})", .module = "macos.Mac", .words = .{ "normal", "default", "cancel", "destructive" }, .doc = "Mac.ButtonRole: Normal, Default, Cancel, Destructive" },
+        .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
+        .{ .name = "bezel", .tag = "text-field", .value = "Mac.field_bezel_word({value})", .module = "macos.Mac", .words = .{ "square", "rounded" }, .doc = "Mac.FieldBezel: Square, Rounded" },
+        .{ .name = "icon", .value = "Mac.icon_word({value})", .module = "macos.Mac", .doc = "Mac.Icon: NoIcon, Symbol(name)" },
+        .{ .name = "title-display", .value = "Mac.title_display_word({value})", .module = "macos.Mac", .words = .{ "visible", "hidden" }, .doc = "Mac.TitleDisplay: Visible, Hidden" },
+        .{ .name = "size", .value = "Mac.control_size_word({value})", .module = "macos.Mac", .words = .{ "mini", "small", "regular", "large" }, .doc = "Mac.ControlSize: Mini, Small, Regular, Large" },
+        .{ .name = "submit", .words = .{""}, .doc = "no value: the button submits its form" },
+        .{ .name = "min", .value = "I64.to_str({value})", .doc = "I64" },
+        .{ .name = "max", .value = "I64.to_str({value})", .doc = "I64" },
+        .{ .name = "choices", .value = "Mac.choices_word({value})", .module = "macos.Mac", .doc = "List(Str): the titles" },
+        .{ .name = "scale", .value = "Mac.symbol_scale_word({value})", .module = "macos.Mac", .words = .{ "small", "medium", "large" }, .doc = "Mac.SymbolScale: Small, Medium, Large" },
+        .{ .name = "scaling", .value = "Mac.image_scaling_word({value})", .module = "macos.Mac", .words = .{ "fit", "fill", "stretch", "original" }, .doc = "Mac.ImageScaling: Fit, Fill, Stretch, Original" },
+        .{ .name = "indeterminate", .words = .{""}, .doc = "no value: an indeterminate bar (value 1 animates, 0 stops)" },
+        // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
+        .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
+    },
+}

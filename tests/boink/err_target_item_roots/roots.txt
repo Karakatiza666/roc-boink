@@ -1,0 +1,7 @@
+── ● TABLE ROW ── Roots.boink:10:3
+
+10 | 		<divider />
+     		^
+
+`<divider>`: a second top-level element in an item of an `{#each}` in `<list>`. Each item in a table element is one table row, so its body is one element: put the elements of the item in one element.
+

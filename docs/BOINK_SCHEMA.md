@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20); the macOS schema (T11) done (section 21). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -1067,3 +1067,135 @@ DL1: the headless host ticks `every` under `advance` (the simulation's virtual c
 | relative labels (no `/`) | `zig build dvui-tpl` | fails: todos, the first `expect calls 1` (5: the nested scopes join) |
 | no scope around an each | `zig build dvui-tpl` | fails: todos, `expect calls 2` after the theme button (3: the keys hole reads the window's set) |
 | `.lowering = .view` applied to HTML | `scripts/boink-test.sh` | fails: 44 HTML goldens differ (the gen unit test "view lowering (DL)" fails too) |
+
+## 21. The macOS schema (T11, 2026-11-26)
+
+Step T11 of docs/TEMPLATE_TARGETS.md: `packages/macos` (`Mac.roc`, `main.roc`, `boink.zon`), the key design of C4, and the table rule (an item of an `{#each}` in a table element is one element). The vocabulary is that of the upstream views taken in T10 (`platforms/macos/UPSTREAM.md`): Views, Frames, Lists, Hover, Assets.
+
+### 21.1 What changed
+
+| File | Change |
+|---|---|
+| `packages/macos/Mac.roc` | replaces `Words.roc` (T10): the look types and `*_word` encoders, merged into one vocabulary module `Mac`, with `View.node` builders, typed props (markers and capabilities, as `Dvui.roc`), the shortcut types and encoders (21.2), `FieldBezel`, `choices_word`; 10 `expect`s (5 from upstream, 5 new) |
+| `packages/macos/main.roc` | the package (`[Mac]`, with `core`); apps import it as `macos` |
+| `packages/macos/boink.zon` | the schema (21.4) |
+| `zig/boink/src/schema.zig` | `Typed.tag` and `typedOf(tag, name)` (21.5); `Element.table` and `isTable`; the `macos` schema and target; tests |
+| `zig/boink/src/gen.zig` | the table rule (`checkTableItem`, 21.3); the typed lookups by tag; a test |
+| `zig/boink/src/lsp_analyze.zig` | the word completion by tag; a test |
+| `build.zig`, `zig/boink/build.zig`, `scripts/desktop.sh` (boink and `specs_app`), `scripts/dev-desktop.sh`, `scripts/package-desktop.sh`, `tests/desktop/dev/run.sh` | the module `macos_boink` beside the other schemas |
+| `platforms/macos/UPSTREAM.md` | the `Mac.roc` row in place of `Words.roc` |
+
+Why one module and not `Words.roc` imported by `Mac.roc`: the schema names the encoders as `Mac.length_word(...)` (TEMPLATE_TARGETS.md 3.2), an app imports one module for the types, the encoders and the builders, and upstream also has them in one module (`Ui.roc`). With two modules, `Mac.roc` would repeat 22 encoder names or the schema would name a second module.
+
+Names: an element is the upstream element without `ui-` (`text-field` for `ui-text-field`), and an attribute has the upstream name (`text-style`, `title-display`, `opening-height`). So the Swift views of T10 read the names as they are, with no mapping table in the applier (T14 adds the `ui-` prefix or matches without it).
+
+### 21.2 Keys (C4): a schema attribute
+
+The choice: a `shortcut` element with a typed attribute `keys` and an event `key`.
+
+```
+<shortcut keys={[Cmd(N), CmdShift(Z), Plain(Escape)]} onkey={|k| heard = k} />
+```
+
+| Part | Rule |
+|---|---|
+| `keys` | a typed attribute: `Mac.keys_word({value})`, a `List(Mac.Shortcut)`; a misspelled key or modifier is a `roc check` error at the `.boink` line |
+| `Mac.Shortcut` | `Plain(key)`, `Cmd(key)`, `CmdShift(key)`, `With(List(Modifier), key)`; `Modifier : [Control, Option, Shift, Command]`; `Key`: A to Z, Digit0 to Digit9, F1 to F12, Return, Escape, Space, Tab, Delete, ForwardDelete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Minus, Equal, Comma, Period, Slash |
+| Wire | the shortcuts split by a space; one shortcut is its modifiers in the order `ctrl`, `option`, `shift`, `cmd`, each with `+`, then the key name: `cmd+n shift+cmd+z escape` |
+| `key` event | the text is the word of the shortcut that the host heard (`cmd+n`); `Mac.shortcut_word(Cmd(N))` gives the same text for a compare |
+| Prevent rule (host, T14) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
+| Text entry (host, T14) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
+| Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
+
+Why not `onkeydown` with a prevent rule:
+
+| Point | `shortcut keys` (taken) | `onkeydown` and a prevent rule |
+|---|---|---|
+| Prevent | static: the host knows the set before the event and decides at once, with no turn | a Roc handler cannot return "prevent" (it returns the model). A rule would need a static key list anyway, so it would be the same schema attribute beside the handler |
+| Cost | only the listed shortcuts reach Roc | every key event of a focused element is a turn |
+| Field keys | the rule for plain keys is in the host, one place | each handler must leave the field's keys alone |
+| Types | the keys are typed (`Mac.Key`), checked by `roc check` | the handler compares strings |
+| Upstream | the same shape as `Ui.shortcut` (`ui-shortcut`, a document key handler) | the DOM model, which AppKit's responder chain does not have |
+
+DVUI has the same choice in another form: `Dvui.shortcut([Ctrl], S, k)` is a key subscription with typed keys, not an element event (17.4, need 9).
+
+### 21.3 The table rule
+
+A table element shows each child as one table row. On macOS that is `list` (an NSTableView; NSTableView rows follow the node tree, TEMPLATE_TARGETS.md 1.5). So each item of an `{#each}` that is a child of a table element must be one element: one row. The schema marks such an element with `.table = true`.
+
+| Body of an item (or of the each's `{:else}`) | Result |
+|---|---|
+| one element, with white space and `{@const}` lines beside it | passes; a component counts as one element |
+| a second element | `TABLE ROW` at the second: `` `<divider>`: a second top-level element in an item of an `{#each}` in `<list>`. Each item in a table element is one table row, so its body is one element: put the elements of the item in one element. `` |
+| another node: `{#if}`, `{#each}`, `{#key}`, `{@render}`, text, `{expr}` | `TABLE ROW` at it: an item "is one table row, so its body is one element, with only white space and `{@const}` lines beside it. This is not an element." |
+| no element | `TABLE ROW` at the `{#each}` |
+
+The check is in the pre-pass of gen (`checkMods`), before other checks of the item. Without it, 2 top-level elements still fail later with `ONE ROOT` (the version 1 rule of every target, which allows one element or one block); the table rule gives the table reason, and also refuses the one block (an `{#if}` can give no row).
+
+### 21.4 The macOS schema (`packages/macos/boink.zon`)
+
+| Field | Value |
+|---|---|
+| `platforms` | `platforms/macos` (T12 writes the platform there) |
+| `builder`, `lowering` | `View.node`; `ops` (decision D7) |
+| `closed` | true: 22 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
+| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`. Not in it: `surface`, `overlay`, `file-button`, `drop-zone` (their views are not taken in T10) |
+| `live_value` (kind 12) | `value` of `text-field`, `text-area`, `slider`, `dropdown`, `segmented` |
+| Flags | none: `checked` and `enabled` are the words `true` and `false` of the upstream grammar (typed, `if (e) "true" else "false"`) |
+| `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2) |
+| `bind` | `value` on `text-field`, `text-area` (`input`), `slider` (`input`, `I64.from_str({ev}) ?? 0`), `dropdown`, `segmented` (`change`); `checked` on `checkbox` (kind 11, `change`, `{ev} == "true"`) |
+| `directives` | `bind:` only; no `class:` or `style:` |
+| `typed` | 37 entries: every look attribute with its `Mac.*_word` encoder (module `macos.Mac`) and the words of its grammar; `spacing`, `radius`, `opening-height` are `U32`, `min` and `max` `I64`; `choices` a `List(Str)`; `submit` and `indeterminate` take no value (word `""`) |
+| Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel` |
+
+Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `label`: text.
+
+### 21.5 Schema format additions
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `Typed.tag` | text | `""` | the element of the entry; empty: any element. An entry for the tag wins over the entry with no tag, as in `bind` (16). `typedOf(tag, name)` |
+| `Element.table` | bool | false | a table element: the table rule (21.3) |
+
+Compile errors (`resolve`): two typed entries with one name and one tag; in a closed schema, a tagged entry whose name is not an attribute of its tag, or whose tag is not an element; an entry with no tag whose name is not in `attributes` or in an element's `attrs` (before T11: not in `attributes`).
+
+### 21.6 Gates
+
+Worktree on master `c4a1137`; each job in a 16 GB, 600 s scope.
+
+| Gate | Result |
+|---|---|
+| `roc test packages/macos/main.roc` | 40 of 40 pass: the 10 of `Mac.roc` (5 ported, 5 new) and those of `packages/core`. A first run found a wrong expected text in a new `expect` (`cmd+shift+z`; the order is `shift+cmd+z`), fixed |
+| `tests/boink/target_macos` (`run.sh`) | pass: `Gallery.roc` and `Gallery.roc.map` with `--target=macos` and with the platform line of `platforms/macos`; explain; `roc check` (on the web platform, 21.8 point 1) |
+| `tests/boink/err_target_item_roots` (`run.sh`) | pass. With the boink of master it fails (`Roots.boink` gives `ONE ROOT` of the html target, `Block.boink` compiles) |
+| Unit tests | `zig/boink` `zig build test` and `zig build boink-lsp-test` pass, with the new tests: schema "macos (T11)", "typed entries by tag win over the entry with no tag"; gen "targets (T11)"; lsp "the words of a typed attribute by element (T11)" |
+| `zig build boink-test` | pass (on `4ad54f9` and again after the move to `c4a1137`) |
+| Byte identity | gen (`.roc`, `.roc.map`), emit, explain and explain `--json`, with their messages and exit status, of the 77 tracked `.boink` files of master: the boink of master and the T11 boink give the same bytes for all 77. So no HTML or DVUI golden changes |
+| `scripts/perf-record.sh sizes` | pass: every size equals the record of `c4a1137` |
+| `scripts/desktop.sh` `specs_app` tool (`tests/desktop/dev/specs.zig` with `markup.zig` and the 4 schema modules) | builds |
+| `scripts/macos-upstream-check.sh` | pass (6 taken files) |
+
+### 21.7 Mutants
+
+Each mutant ran in a copy (`.tmp/t11/mutant.sh`): boink and its unit tests (`main.zig`, `lsp.zig`) and the two T11 cases (`target_macos` with a stub roc, so its gen, map and explain steps decide). Each in a 16 GB, 600 s scope.
+
+| Mutant | Killed by |
+|---|---|
+| gen: the table rule off (`checkTableItem` not called) | boink unit, lsp unit, `err_target_item_roots` |
+| schema: `typedOf` takes a tagged entry for any element | boink unit, lsp unit, `target_macos` |
+| schema: `typedOf` ignores the tag (the first entry of the name) | compile (the unused tag; in effect the same as the row above) |
+| macos: `list` without `.table = true` | boink unit, lsp unit, `err_target_item_roots` |
+| macos: `keys` without its encoder | boink unit, lsp unit, `target_macos` |
+| lsp: the word completion without the tag | lsp unit |
+| macos: wrong platform directory (`platforms/mac`) | boink unit, lsp unit, `err_target_item_roots`, `target_macos` |
+
+### 21.8 Open points
+
+| # | Point | For |
+|---|---|---|
+| 1 | The macOS platform does not exist yet, so `tests/boink/target_macos/app.roc` checks on the web platform (its `Model`, `init!` and `view` are the same). After T12 it can use `platforms/macos/main.roc` | T12 |
+| 2 | The host part of 21.2 (match before AppKit, the text entry rule) and of the `key` event is for the applier | T14 |
+| 3 | A static `width`, `padding`, `color` or `keys` text is not checked (no word list fits the grammar), as 18.7 point 4 | if wanted |
+| 4 | `tabs` (a segmented control above a switch of pages), `busy` and `submit_button` have no element of their own: in a template they are `segmented` with `{#if}`, `<progress indeterminate>` and `<button submit role="default">`. `Mac.roc` has `busy` and `submit_button` as builders | if an example needs it |
+| 5 | The windowed list (`window-start`, `view-rows`, the `window` event) is not in the schema | C3, T4w |
+| 6 | The language server uses the HTML schema; its word completion by tag works with the macOS schema (unit test) | T9 |

@@ -73,6 +73,13 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
                 if (kindOf(sc, at) == .static and sc.directive(at.prefix).?.place == .each_item_root and root != k)
                     return diag.report(at.name.start, "PLACE", "`{s}` goes only on the root element of a keyed `{{#each}}` item: the one element of the item's body, in an each with a key (`{{#each xs as x (x.id)}}`).", .{at.name.text(src)});
             }
+            if (sc.isTable(el.tag.text(src))) for (el.kids) |kid| switch (kid) {
+                .each => |x| {
+                    try checkTableItem(src, el.tag.text(src), x.open, x.body, diag);
+                    if (x.else_) |e| try checkTableItem(src, el.tag.text(src), x.open, e, diag);
+                },
+                else => {},
+            };
             try checkMods(sc, a, src, el.kids, false, diag);
         },
         .if_ => |x| {
@@ -87,6 +94,35 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
         .snippet => |x| try checkMods(sc, a, src, x.body, false, diag),
         .text, .expr, .const_, .render => {},
     };
+}
+
+/// T11 (docs/BOINK_SCHEMA.md 21.3): the body of an `{#each}` (or its `{:else}`) in a table
+/// element (`list` of macOS, an NSTableView) is one table row, so it is one element, with
+/// only white space text and `{@const}` lines beside it. A second element, another node or
+/// no element is a boink error at its place. A component counts as one element.
+fn checkTableItem(src: []const u8, tag: []const u8, open: u32, nodes: []const parse.Node, diag: *Diag) E!void {
+    var root = false;
+    for (nodes) |n| {
+        const at: u32 = switch (n) {
+            .element => |el| {
+                if (!root) {
+                    root = true;
+                    continue;
+                }
+                return diag.report(el.open, "TABLE ROW", "`<{s}>`: a second top-level element in an item of an `{{#each}}` in `<{s}>`. Each item in a table element is one table row, so its body is one element: put the elements of the item in one element.", .{ el.tag.text(src), tag });
+            },
+            .text => |t| if (std.mem.trim(u8, t.text(src), " \t\r\n").len == 0) continue else t.start,
+            .const_ => continue,
+            .expr => |e| e.span.start - 1,
+            .if_ => |x| x.open,
+            .each => |x| x.open,
+            .key => |x| x.open,
+            .snippet => |x| x.open,
+            .render => |x| x.open,
+        };
+        return diag.report(at, "TABLE ROW", "An item of an `{{#each}}` in `<{s}>` is one table row, so its body is one element, with only white space and `{{@const}}` lines beside it. This is not an element.", .{tag});
+    }
+    if (!root) return diag.report(open, "TABLE ROW", "An item of this `{{#each}}` in `<{s}>` is one table row, so its body is one element; it has none.", .{tag});
 }
 
 /// The hint of an unknown directive that is an animation directive of another target, on a
@@ -143,7 +179,7 @@ fn checkWord(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.
     const tag = el.tag.text(src);
     if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
     const name = plainName(sc, at, src);
-    const t = sc.typedOf(name) orelse return;
+    const t = sc.typedOf(tag, name) orelse return;
     if (t.words.len == 0) return;
     var word: []const u8 = "";
     var pos: u32 = at.name.start;
@@ -2816,7 +2852,7 @@ pub const Gen = struct {
                             } else if (sc.isFlag(name)) {
                                 kind = sc.holes.flag;
                                 w = "boink_flag";
-                            } else if (sc.typedOf(plainName(sc, at.*, g.src))) |t| {
+                            } else if (sc.typedOf(tag, plainName(sc, at.*, g.src))) |t| {
                                 // A+ (T7): the entry's encoder, `Style.size_wire(e)`, with `e` mapped.
                                 if (t.module.len > 0) try g.addImport(try g.print("import {s}", .{t.module}));
                                 const c = g.exprCode(e);
@@ -4954,4 +4990,48 @@ test "view lowering (DL): show, switch and key restart at the root; a pair scope
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
         };
+}
+
+test "targets (T11): macos; an item of an each in a list is one element; typed entries by tag" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { xs : List({ id : U64, t : Str, on : Bool }), s : Str }\n</script>\n";
+    const cases = [_]struct { body: []const u8, text: []const u8, at: []const u8 }{
+        .{ .body = "<list>{#each xs as x (x.id)}<row></row><row></row>{/each}</list>", .text = "`<row>`: a second top-level element in an item of an `{#each}` in `<list>`.", .at = "<row></row>{/each}" },
+        .{ .body = "<list>{#each xs as x (x.id)}{#if x.on}<row></row>{/if}{/each}</list>", .text = "An item of an `{#each}` in `<list>` is one table row", .at = "{#if" },
+        .{ .body = "<list>{#each xs as x (x.id)}<row></row> {x.t}{/each}</list>", .text = "An item of an `{#each}` in `<list>` is one table row", .at = "{x.t}" },
+        .{ .body = "<list>{#each xs as x (x.id)}<row></row>{:else}<row></row><row></row>{/each}</list>", .text = "`<row>`: a second top-level element", .at = "<row></row>{/each}" },
+        .{ .body = "<list>{#each xs as x (x.id)}{@const u = x.t}{/each}</list>", .text = "An item of this `{#each}` in `<list>` is one table row, so its body is one element; it has none.", .at = "{#each" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+        const m = d.items.items[0];
+        try std.testing.expectEqualStrings("TABLE ROW", m.title);
+        if (!std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}\n", .{m.body});
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // One element per item passes, with white space and `{@const}` beside it; an each that is
+    // not a child of the list is not a table's.
+    const ok = head ++ "<vstack><list>\n{#each xs as x (x.id)}\n{@const u = x.t}\n<row><text>{u}</text></row>\n{/each}</list>{#each xs as x (x.id)}<row></row>{/each}</vstack>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
+    _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d);
+    // Typed by tag: `align` of a vertical and a horizontal stack, and the static words of each.
+    const typed = head ++ "<vstack align={Fill}><hstack align={FirstBaseline}><text-field bezel={Rounded} /><button bezel={Push}>b</button></hstack></vstack>";
+    var dt: Diag = .{ .gpa = a, .file = "M.boink", .src = typed };
+    const out = try compile(a, typed, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dt);
+    for ([_][]const u8{ "Mac.horizontal_align_word(Fill)", "Mac.vertical_align_word(FirstBaseline)", "Mac.field_bezel_word(Rounded)", "Mac.bezel_word(Push)", "import macos.Mac" }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    const word = head ++ "<hstack align=\"leading\"></hstack>";
+    var dw: Diag = .{ .gpa = a, .file = "M.boink", .src = word };
+    try std.testing.expectError(error.Reported, compile(a, word, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &dw));
+    try std.testing.expectEqualStrings("UNKNOWN VALUE", dw.items.items[0].title);
 }

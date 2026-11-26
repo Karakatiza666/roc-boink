@@ -77,7 +77,20 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 | Every run: window, events, lists, timers | no AppKit on Linux |
 | Roc calls on aarch64-macos | the same engine calls are built for `aarch64-apple-darwin` in the desktop host, but not run [source: docs/gpu/blitz-design.md:1198-1205] |
 | Fibers (the desktop task model) under the AppKit run loop | never run on macOS (probe T4f) |
-| Upstream changes after `15f3a0e` | the import used the commit in `UPSTREAM.md`; upstream may be ahead |
+| Upstream changes after `1b4142f` | T10 imported `1b4142f` (2026-11-25), 107 commits after `15f3a0e`, the commit of the design (`platforms/macos/UPSTREAM.md`); upstream may be ahead again (table below) |
+
+Line counts of the upstream host files [measured, `wc -l`]:
+
+| Upstream file | At `15f3a0e` (design) | At `1b4142f` (T10) | Here |
+|---|---|---|---|
+| `host/Views.swift` | 1,058 | 1,106 | taken, kept |
+| `host/Frames.swift` | 275 | 275 | taken, kept |
+| `host/Lists.swift` | 329 | 338 | taken, changed (one comment) |
+| `host/Hover.swift` | 99 | 99 | taken, kept |
+| `host/Assets.swift` | 176 | 187 | taken, kept |
+| `host/Keys.swift` | 230 | 230 | dropped (C4) |
+| `host/Host.swift` | 468 | 532 | not taken: `Applier.swift` replaces `Host.apply` (T14) |
+| The 5 taken files | 1,937 | 2,005 | |
 
 ### 1.5 Read these first
 
@@ -128,13 +141,13 @@ All of these, or a deviation explained in the PR.
 | S2 | One or two examples use the L3 form instead: hand-written Roc views (`Mac.roc` builders with `Lift`/`View`, no `boink`). This proves that the macOS frontend works without `boink` |
 | S3 | The Mac benchmark (3.3) runs and the PR reports its numbers. A failed pass rule is a finding in the PR; the PR does not block on it |
 | S4 | Conditions C1 to C6 (3.4) are met, or a deviation is explained |
-| S5 | Each example opens its window and does what its upstream version does (its upstream `demo.script` and `tests/*.script` say what) |
+| S5 | Each example opens its window and does what its upstream version does (its upstream specs `tests/specs/*.scm` say what; `demo.scm` is the demo) |
 
-Should, not a blocker: a scripted run per example, ported from upstream's `tests/*.script` (for example `click:+;click:+;dump;quit`), with a step and time limit, and its expected dump in the repository.
+Should, not a blocker: a scripted run per example, ported from upstream's specs `tests/specs/*.scm` (for example `(click (button "+"))`, `(expect-visible (text "2"))`, `(expect-dump (window ...))`), with a step and time limit, and its expected dump in the repository. Upstream moved its tests from `tests/*.script` and `.expected` files to these specs after `15f3a0e`.
 
 ### 3.1 The examples
 
-Upstream at `15f3a0e` (2026-11-24) has 9 examples and 2 benchmarks [source: gh api repos/lukewilliamboswell/roc-native-macos/git/trees/15f3a0e]. Check the list again at the latest upstream commit when you start (`gh api repos/lukewilliamboswell/roc-native-macos/contents/examples`, and `.../contents/bench`), and add a row for each new example.
+Upstream at `15f3a0e` (2026-11-24) had 9 examples and 2 benchmarks [source: gh api repos/lukewilliamboswell/roc-native-macos/git/trees/15f3a0e]. At `1b4142f` (2026-11-25, the commit of T10) it has 12 examples and the same 2 benchmarks: `player`, `starter` and `visualizer` are new [measured: a clone at `1b4142f`]. Check the list again at the latest upstream commit when you start (`gh api repos/lukewilliamboswell/roc-native-macos/contents/examples`, and `.../contents/bench`), and add a row for each new example.
 
 | Upstream | Here | Form | Main features | Needs |
 |---|---|---|---|---|
@@ -147,6 +160,9 @@ Upstream at `15f3a0e` (2026-11-24) has 9 examples and 2 benchmarks [source: gh a
 | `examples/http-fetch` | `examples/macos/http_fetch_tpl` | `.boink` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
 | `examples/file-inspector` | `examples/macos/file_inspector_tpl` | `.boink` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
 | `examples/workers` | `examples/macos/workers_tpl` | `.boink` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
+| `examples/player` (new at `1b4142f`) | `examples/macos/player_tpl` | `.boink` | play a chosen, dropped or bundled audio file; transport, a 10-band equalizer, levels; the host's `Audio` session through ports | audio (`host/Audio*.swift`, not taken in T10); expect a deviation |
+| `examples/starter` (new at `1b4142f`) | `examples/macos/starter_tpl` | `.boink` | a music starter app: playback, lyrics over reactive visuals (Command-L), an export worker; app logic in `logic/` | audio, drawing surfaces (`ui-surface`, `ui-overlay`, not taken in T10), workers; expect a deviation |
+| `examples/visualizer` (new at `1b4142f`) | `examples/macos/visualizer_tpl` | `.boink` | drawing at the display's pace: scope, echo trail, bands, Metal shaders and their errors, audio and picture sync | drawing surfaces and Metal (`host/Drawing.swift`, `host/Surface*.swift`, not taken in T10), audio; expect a deviation |
 | `bench/rows` | `examples/macos/bench_rows_tpl` | `.boink` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
 | `bench/grid` | `examples/macos/bench_grid_tpl` | `.boink` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
 
@@ -186,7 +202,7 @@ Full text and sources: `docs/TEMPLATE_TARGETS.md` 1.5.
 | C1 | Nodes at CLONE; views and constraints at batch end, or when the table first asks for the row | `makeView` count equals the views in sight; constraint activations per mounted row do not grow with the hole count |
 | C2 | Lazy rows addressed by a handle range; writes to rows not in sight go to a values array, no Node | 100,000 rows mount with views only for the rows in sight |
 | C3 | Windowed lists use a start index and a row count, no px spacers or filler rows | `numberOfRows` equals the list length; no filler row in the table |
-| C4 | Keys have a new design (a schema attribute, or `onkeydown` with a prevent rule) | gallery: Command-N and Command-K work; a field still gets its normal keys |
+| C4 | Keys have a new design. T11 chose the schema attribute: a `shortcut` element with a typed `keys` attribute and a `key` event (docs/BOINK_SCHEMA.md 21.2); the applier matches each key event against it before AppKit does | gallery: Command-N and Command-K work; a field still gets its normal keys |
 | C5 | ON is folded into CLONE in the macOS adapter | 0 ON ops for a 1,000-row mount |
 | C6 | An equal value write is skipped; paint-only batches skip the sync | typing in a field: the caret does not move, the focus stays |
 
@@ -346,7 +362,7 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | # | Question |
 |---|---|
 | O1 | T4f: do fibers work under the AppKit run loop? Which route for effects stage 2 (the desktop fiber scheduler, or Swift effects from upstream)? |
-| O2 | C4: which key design (a schema attribute, or `onkeydown` with a prevent rule), and why? |
+| O2 | C4: T11 chose a schema attribute (`<shortcut keys={[Cmd(N)]} onkey={...} />`, docs/BOINK_SCHEMA.md 21.2). Did it work as designed? What did the applier need for it? |
 | O3 | Linking: Xcode SDK, or upstream's `.tbd` stubs (an app links on any system)? |
 | O4 | Element names without the `ui-` prefix (TEMPLATE_TARGETS 3.5): keep them? |
 | O5 | `workers`: what was ported, what was not, and what engine work would close the gap? |
@@ -354,7 +370,7 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | O7 | Did the shared engine, core or boink change? If yes, the evidence of 4.2 |
 | O8 | Did upstream change after the commit in `UPSTREAM.md`? What did you take from it? |
 | O9 | Binary size and time to first window against upstream |
-| O10 | Can the upstream recorded tests (`tests/*.script`, `.expected`) run on this platform as they are, or is a new dump format better? |
+| O10 | Can the upstream specs (`tests/specs/*.scm`, with `expect-dump`) run on this platform as they are, or is a new dump format better? |
 
 ## 7. Licence
 

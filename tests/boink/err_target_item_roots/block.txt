@@ -1,0 +1,7 @@
+── ● TABLE ROW ── Block.boink:10:4
+
+10 | 			{#if item.shown}
+     			^
+
+An item of an `{#each}` in `<list>` is one table row, so its body is one element, with only white space and `{@const}` lines beside it. This is not an element.
+

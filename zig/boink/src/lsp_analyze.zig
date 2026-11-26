@@ -728,7 +728,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
             if (x.check == .words and x.arg != null and std.mem.eql(u8, v.name, x.arg.?))
                 for (x.words) |f| try out.append(a, .{ .label = f.name, .kind = K.constant, .detail = try std.mem.join(a, " or ", f.values) });
-        } else if (req.schema.typedOf(passArg(req.schema, v.name))) |t| {
+        } else if (req.schema.typedOf(v.tag, passArg(req.schema, v.name))) |t| {
             // A+ (T7): the allowed words of a typed attribute.
             for (t.words) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = t.doc });
         },
@@ -1685,6 +1685,23 @@ test "lsp_analyze: the allowed words of a typed attribute (T7), from the schema"
     var r3 = req;
     r3.schema = &schemam.html;
     try testing.expectEqual(@as(usize, 0), (try complete(a, testing.io, r3)).len);
+}
+
+test "lsp_analyze: the words of a typed attribute by element (T11, macos `align`)" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { n : I64 }\n</script>\n<vstack align=\"\">\n\t<hstack align=\"\"><text-field bezel=\"\" /></hstack>\n</vstack>\n";
+    const req = Request{ .op = "complete", .path = "/x/W.boink", .text = src, .position = pointAfter(src, "<vstack align=\""), .schema = &schemam.macos };
+    const v = try complete(a, testing.io, req);
+    try testing.expect(v.len == 4 and hasLabel(v, "leading") and !hasLabel(v, "top"));
+    var r2 = req;
+    r2.position = pointAfter(src, "<hstack align=\"");
+    const h = try complete(a, testing.io, r2);
+    try testing.expect(h.len == 5 and hasLabel(h, "first-baseline") and !hasLabel(h, "leading"));
+    r2.position = pointAfter(src, "bezel=\"");
+    const b = try complete(a, testing.io, r2);
+    try testing.expect(b.len == 2 and hasLabel(b, "rounded"));
 }
 
 test "lsp_analyze: definitions of an item, a field, a script function" {

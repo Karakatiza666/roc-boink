@@ -158,15 +158,22 @@ pub const Element = struct {
     name: []const u8,
     /// Its attributes besides the schema's `attributes` (which every element has).
     attrs: []const []const u8 = &.{},
+    /// A table element (macOS `list`, an NSTableView): each child is one table row, so each
+    /// item of an `{#each}` in it must be one element (docs/BOINK_SCHEMA.md 21.3).
+    table: bool = false,
     doc: []const u8 = "",
 };
 
 /// A typed attribute (A+, T7; docs/BOINK_SCHEMA.md 18): the hole and the static words of
 /// a plain attribute. `width={Fill}` lowers to `value` with `{value}` the expression (an
 /// encoder call, `Style.size_wire(Fill)`), so `roc check` types the value at its `.boink`
-/// line. A static `weight="bold"` must be one of `words` (empty: any text).
+/// line. A static `weight="bold"` must be one of `words` (empty: any text). An entry with a
+/// `tag` is for that element only and wins over the entry without a tag, as in `Bind`
+/// (macOS: `align` is a `HorizontalAlign` on `vstack`, a `VerticalAlign` on `hstack`).
 pub const Typed = struct {
     name: []const u8,
+    /// The element; empty: any element.
+    tag: []const u8 = "",
     /// The hole's Roc expression, one `{value}`: `Style.size_wire({value})`.
     value: []const u8 = "boink_str({value})",
     /// The module the generated code imports for `value` (`dvui.Style`).
@@ -281,10 +288,20 @@ pub const Schema = struct {
         };
         return any;
     }
-    /// The typed entry of attribute `name` (the arg of a pass prefix: `bg` of `hover:bg`).
-    pub fn typedOf(s: *const Schema, name: []const u8) ?*const Typed {
-        for (s.typed) |*t| if (eql(t.name, name)) return t;
-        return null;
+    /// The typed entry of attribute `name` (the arg of a pass prefix: `bg` of `hover:bg`) on
+    /// `tag`: the entry for the tag, else the one for any element.
+    pub fn typedOf(s: *const Schema, tag: []const u8, name: []const u8) ?*const Typed {
+        var any: ?*const Typed = null;
+        for (s.typed) |*t| if (eql(t.name, name)) {
+            if (eql(t.tag, tag)) return t;
+            if (t.tag.len == 0) any = t;
+        };
+        return any;
+    }
+    /// `tag` is a table element: each item of an `{#each}` in it is one element.
+    pub fn isTable(s: *const Schema, tag: []const u8) bool {
+        const e = s.element(tag) orelse return false;
+        return e.table;
     }
     pub fn sub(s: *const Schema, kind: []const u8) ?*const Sub {
         for (s.subs) |*x| if (eql(x.kind, kind)) return x;
@@ -353,12 +370,14 @@ fn has(list: []const []const u8, name: []const u8) bool {
 const core_file: Schema = @import("core_boink");
 const html_file: Schema = @import("html_boink");
 const dvui_file: Schema = @import("dvui_boink");
+const macos_file: Schema = @import("macos_boink");
 
 /// The schemas that an `include` can name.
 const files = [_]struct { name: []const u8, s: Schema }{
     .{ .name = "core", .s = core_file },
     .{ .name = "html", .s = html_file },
     .{ .name = "dvui", .s = dvui_file },
+    .{ .name = "macos", .s = macos_file },
 };
 
 /// The core schema, alone (every frontend includes it).
@@ -367,6 +386,8 @@ pub const core: Schema = resolve(core_file);
 pub const html: Schema = resolve(html_file);
 /// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
 pub const dvui: Schema = resolve(dvui_file);
+/// The macOS schema with core (`packages/macos/boink.zon`): a closed vocabulary, the op list.
+pub const macos: Schema = resolve(macos_file);
 
 /// `s` with its includes: the lists of the included schemas first, then its own; the
 /// subscriptions sorted by `order`. Duplicate names are a compile error.
@@ -444,11 +465,15 @@ pub fn resolve(comptime s: Schema) Schema {
         if (std.mem.count(u8, b.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of `bind:" ++ b.name ++ "` needs `{value}` one time");
     }
     for (r.typed, 0..) |t, i| {
-        for (r.typed[0..i]) |x| if (eql(t.name, x.name)) @compileError("boink schema `" ++ s.name ++ "`: two typed attributes `" ++ t.name ++ "`");
+        for (r.typed[0..i]) |x| if (eql(t.name, x.name) and eql(t.tag, x.tag)) @compileError("boink schema `" ++ s.name ++ "`: two typed attributes `" ++ t.name ++ "` for `" ++ t.tag ++ "`");
         if (std.mem.count(u8, t.value, "{value}") != 1) @compileError("boink schema `" ++ s.name ++ "`: the `value` of the typed attribute `" ++ t.name ++ "` needs `{value}` one time");
         if (has(r.flag_attrs, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a flag; a flag has its own hole");
         for (r.live_value) |l| if (eql(l.attr, t.name)) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t.name ++ "` is a live value; a live value has its own hole");
-        if (r.closed and !has(r.attributes, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not in `attributes`");
+        if (r.closed and t.tag.len > 0 and !r.isAttr(t.tag, t.name)) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute of `" ++ t.tag ++ "`");
+        if (r.closed and t.tag.len == 0 and !has(r.attributes, t.name)) for (r.elements) |e| {
+            if (has(e.attrs, t.name)) break;
+        } else @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` is not an attribute");
+        if (t.tag.len > 0 and r.element(t.tag) == null and r.closed) @compileError("boink schema `" ++ s.name ++ "`: the typed attribute `" ++ t.name ++ "` names `" ++ t.tag ++ "`, not an element");
     }
     if (r.builder.rows) |rows| for ([_][]const u8{ rows.parent, rows.row, rows.group }) |t| if (t.len == 0) @compileError("boink schema `" ++ s.name ++ "`: a `rows` rule needs `parent`, `row` and `group`");
     for (r.elements, 0..) |e, i| {
@@ -483,7 +508,7 @@ pub fn isTagChar(c: u8) bool {
 // ---- target selection (decision D6 of docs/TEMPLATE_TARGETS.md; docs/BOINK_SCHEMA.md 17.1) ----
 
 /// The targets. An app whose platform no target claims gets the first, HTML.
-pub const targets = [_]*const Schema{ &html, &dvui };
+pub const targets = [_]*const Schema{ &html, &dvui, &macos };
 
 /// The target named `name` (`--target=dvui`).
 pub fn named(name: []const u8) ?*const Schema {
@@ -491,7 +516,7 @@ pub fn named(name: []const u8) ?*const Schema {
     return null;
 }
 
-/// The names of the targets, for a message: `` `html` and `dvui` ``.
+/// The names of the targets, for a message: `` `html`, `dvui` and `macos` ``.
 pub fn targetNames(a: std.mem.Allocator) ![]const u8 {
     var names: [targets.len][]const u8 = undefined;
     for (targets, &names) |t, *n| n.* = t.name;
@@ -771,4 +796,45 @@ test "schema: the lowering (DL): dvui lowers its view, html and core their ops" 
     try std.testing.expect(t.lowering == .view);
     const u: Schema = comptime resolve(.{ .name = "test2", .include = &.{"core"} });
     try std.testing.expect(u.lowering == .ops);
+}
+
+test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; list is a table" {
+    const s = &macos;
+    try std.testing.expect(s.closed and s.lowering == .ops);
+    try std.testing.expectEqualStrings("View.node", s.builder.call);
+    try std.testing.expect(s.builder.rows == null);
+    try std.testing.expectEqualStrings("macos", forPlatform("../../../platforms/macos/main.roc").name);
+    try std.testing.expect(named("macos") == &macos);
+    // `align` is a HorizontalAlign in a vertical stack and form, a VerticalAlign in a
+    // horizontal stack and row; `bezel` of a text field is its own type.
+    try std.testing.expectEqualStrings("Mac.horizontal_align_word({value})", s.typedOf("vstack", "align").?.value);
+    try std.testing.expectEqualStrings("Mac.horizontal_align_word({value})", s.typedOf("form", "align").?.value);
+    try std.testing.expectEqualStrings("Mac.vertical_align_word({value})", s.typedOf("hstack", "align").?.value);
+    try std.testing.expectEqualStrings("Mac.vertical_align_word({value})", s.typedOf("row", "align").?.value);
+    try std.testing.expect(s.typedOf("text", "align") == null);
+    try std.testing.expectEqualStrings("Mac.field_bezel_word({value})", s.typedOf("text-field", "bezel").?.value);
+    try std.testing.expectEqualStrings("Mac.bezel_word({value})", s.typedOf("button", "bezel").?.value);
+    // An entry with no tag is for every element; C4: `keys` of `shortcut`.
+    try std.testing.expectEqualStrings("Mac.length_word({value})", s.typedOf("text", "width").?.value);
+    try std.testing.expectEqualStrings("Mac.keys_word({value})", s.typedOf("shortcut", "keys").?.value);
+    try std.testing.expect(s.isAttr("shortcut", "keys") and !s.isAttr("button", "keys"));
+    try std.testing.expect(s.isEvent("key") and !s.isEvent("keydown"));
+    // Live values (kind 12): what the user edits. `checked` is a word, not a flag.
+    try std.testing.expect(s.isLive("text-field", "value") and s.isLive("slider", "value") and !s.isLive("progress", "value"));
+    try std.testing.expect(!s.isFlag("checked") and s.typedOf("checkbox", "checked") != null);
+    try std.testing.expect(s.isTable("list") and !s.isTable("row") and !s.isTable("vstack"));
+    try std.testing.expect(!html.isTable("table") and !dvui.isTable("table"));
+}
+
+test "schema: typed entries by tag win over the entry with no tag" {
+    const t: Schema = comptime resolve(.{
+        .name = "test",
+        .typed = &.{
+            .{ .name = "align", .value = "A.any({value})" },
+            .{ .name = "align", .tag = "row", .value = "A.row({value})" },
+        },
+    });
+    try std.testing.expectEqualStrings("A.row({value})", t.typedOf("row", "align").?.value);
+    try std.testing.expectEqualStrings("A.any({value})", t.typedOf("column", "align").?.value);
+    try std.testing.expect(t.typedOf("row", "width") == null);
 }

@@ -53,8 +53,8 @@ if [ -n "$mutant" ]; then
 		open(p, "w").write(s.replace(old, new))
 	PY
 	# The frontend schemas are modules (build.zig addSchemas).
-	timeout 300 tools/zig/zig build-exe -OReleaseSafe --dep core_boink --dep html_boink --dep dvui_boink -Mroot="$m/src/main.zig" \
-		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -femit-bin="$m/boink" \
+	timeout 300 tools/zig/zig build-exe -OReleaseSafe --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mroot="$m/src/main.zig" \
+		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon -femit-bin="$m/boink" \
 		--cache-dir "$m/zig-cache" --global-cache-dir "$root/.tmp/dev-desktop-zig-global" >&2 || exit 2
 	# No platforms/ next to it: boink finds the tree's platforms/ under the working directory.
 	boink=$m/boink

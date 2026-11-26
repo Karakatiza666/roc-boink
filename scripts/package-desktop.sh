@@ -87,8 +87,8 @@ dist_host() {
 boink_dist() {
 	rm -rf "$REL/boink"
 	mkdir -p "$REL/boink/bin"
-	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink --dep dvui_boink \
-		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" \
+	cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe -target x86_64-linux -mcpu=baseline --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink \
+		-Mroot="$ROOT/zig/boink/src/main.zig" -Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -Mmacos_boink="$ROOT/packages/macos/boink.zon" \
 		-femit-bin="$REL/boink/bin/boink" --cache-dir "$REL/boink-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" >&2 \
 		|| { echo "package-desktop: boink did not build" >&2; return 1; }
 	strip "$REL/boink/bin/boink"
@@ -399,8 +399,8 @@ smoke() {
 		sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$tdir/TodoMvc.boink" > "$sd/TodoMvc.boink"
 		printf '%s\n' 'args "0"' 'expect count ".todo-list li" 0' 'until 20000 expect text h1 "my todos"' 'type .new-todo "milk"' 'key Enter' 'expect count ".todo-list li" 1' > "$sd/specs.txt"
 		code=0
-		cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig --dep core_boink --dep html_boink --dep dvui_boink -Mmarkup=zig/boink/src/markup.zig \
-			-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -femit-bin="$tool" \
+		cap "$ROOT/tools/zig/zig" build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mmarkup=zig/boink/src/markup.zig \
+			-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon -femit-bin="$tool" \
 			--cache-dir "$REL/zig-cache" --global-cache-dir "$ROOT/.tmp/desktop/zig-global-cache" > "$sd/tool.log" 2>&1 \
 			&& "$top/bin/boink" emit "$sd/TodoMvc.boink" > "$sd/TodoMvc.roc" \
 			&& "$tool" "$tdir/.boink/app/TodoMvc.roc" "$sd/TodoMvc.roc" 1 1 "$sd/state/dev-specs" 2>> "$sd/tool.log" || code=$?

@@ -1,0 +1,15 @@
+<script lang="roc">
+# T11: an `{#if}` at the top of an item in a `list` can give no row; a boink error at it.
+Model : { items : List({ id : U64, title : Str, shown : Bool }) }
+</script>
+
+<vstack>
+	<list>
+		{#each items as item (item.id)}
+			{@const t = item.title}
+			{#if item.shown}
+				<row><text>{t}</text></row>
+			{/if}
+		{/each}
+	</list>
+</vstack>

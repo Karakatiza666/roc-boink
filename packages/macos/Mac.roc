@@ -1,0 +1,1166 @@
+# From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
+import core.View
+import core.Attr
+
+## The macOS frontend: the vocabulary of the `ui-*` AppKit views of
+## `platforms/macos/host/Views.swift`, from upstream `platform/Ui.roc`. A
+## namespace, as `Html` and `Dvui` are: the look types, their `*_word`
+## encoders, the shortcut keys, and `View.node` builders with typed props.
+## `platforms/macos/UPSTREAM.md` lists what was taken and what was left out.
+##
+## **Names.** An element is the upstream element without its `ui-` prefix
+## (`text-field` for `ui-text-field`); an attribute has the upstream name
+## (`text-style`, `title-display`). So the Swift views read the same names.
+##
+## **Encoders.** Every look attribute is one string in a closed grammar
+## (docs/architecture.adoc of upstream, "Looks"). Each look type has one
+## encoder, `length_word : Length -> Str` and the others. The boink schema
+## (`packages/macos/boink.zon`) names them, so a typed attribute of a
+## template (`width={AtLeast(320)}`) is `Mac.length_word(AtLeast(320))` and
+## `roc check` types the value at its `.boink` line.
+##
+## **Typed props.** A builder takes `List(Prop(s, M))`, where `M` is its
+## marker type (`Mac.Button`, `Mac.VStack`, ...). A prop that only some
+## elements take requires a capability of the marker
+## (`where [w.accepts_field : w -> {}]`), so `Mac.button([Mac.placeholder("x")], [])`
+## is a compile error that names `accepts_field` and `Mac.Button`. The frame
+## props (`width`, `height`, `squeeze`) go on every element. The types are
+## erased when the view is built: the wire output is plain attributes.
+##
+## **State.** A value that the user edits (`value` of a text field, text
+## area, slider, dropdown and segmented control) is hole kind 12: the host
+## writes it only when it differs from the control's own. Other holes are
+## kind 11. `checked` and `enabled` are the words `true` and `false`.
+##
+## **Keys (C4 of docs/TEMPLATE_TARGETS.md).** A `shortcut` element lists its
+## shortcuts in one attribute, `keys` (`Mac.keys_word`), and sends `key` with
+## the word of the shortcut it heard. The host matches each key event against
+## the listed shortcuts before AppKit sees it, and takes a match (AppKit does
+## not get it). A shortcut with no Command or Control key does not match while
+## a text field or text area edits text, so the field keeps its keys.
+Mac :: [].{
+
+	## A side of an element's frame. `Auto` is its natural size; `Fill` takes
+	## the room its stack offers on that side (`FillAtLeast(n)` too, but never
+	## less than `n` points); the others bound it, in points.
+	Length : [Auto, Fill, FillAtLeast(U32), Fixed(U32), AtLeast(U32), AtMost(U32), Between({ min : U32, max : U32 })]
+
+	## Which element gives way first when its row is too narrow: `Yield`
+	## truncates or shrinks before its neighbours, `Resist` after them.
+	Squeeze : [Standard, Yield, Resist]
+
+	## Each edge of an inset, in points; name only those that are not zero.
+	Edges := { top : U32 ?? 0, leading : U32 ?? 0, bottom : U32 ?? 0, trailing : U32 ?? 0 }
+
+	## Space inside a container's edges: `All(12)`, `Axes({ horizontal: 12,
+	## vertical: 4 })` or `Each({ top: 8 })`.
+	Insets : [Zero, All(U32), Axes({ horizontal : U32, vertical : U32 }), Each(Edges)]
+
+	## Where a vertical stack places its children across its width; `Fill`
+	## stretches each to it.
+	HorizontalAlign : [Leading, Center, Trailing, Fill]
+
+	## Where a horizontal stack places its children across its height;
+	## `Fill` stretches each to it.
+	VerticalAlign : [Top, Center, Bottom, FirstBaseline, Fill]
+
+	## How a stack shares out its length (NSStackView.Distribution).
+	## `Gravity`, AppKit's default, packs children at the start.
+	Distribution : [Gravity, Fill, FillEqually, FillProportionally, EqualSpacing, EqualCentering]
+
+	## AppKit's text styles (NSFont.TextStyle), which follow the system font.
+	TextStyle : [LargeTitle, Title1, Title2, Title3, Headline, Subheadline, Body, Callout, Footnote, Caption1, Caption2]
+
+	## A text's point size: the text style's own, or a fixed size for a
+	## display such as a large readout.
+	FontSize : [Standard, Fixed(U32)]
+
+	## A weight over the text style's; `Standard` keeps the style's own.
+	Weight : [Standard, Light, Regular, Medium, Semibold, Bold, Heavy]
+
+	## Figures: `MonospacedDigits` keeps a changing number from jiggling;
+	## `Monospaced` sets every character in the fixed-pitch system face.
+	Design : [Proportional, MonospacedDigits, Monospaced]
+
+	## What text does when it does not fit its width.
+	TextOverflow : [Clip, TruncateHead, TruncateMiddle, TruncateTail, Wrap, WrapUpTo(U32)]
+
+	## How lines of text sit in their frame. `Natural` follows the language.
+	TextAlign : [Natural, Leading, Center, Trailing, Justified]
+
+	## A colour. The named ones are AppKit's semantic colours, which follow
+	## light and dark mode, increased contrast and the user's accent colour.
+	## `Adaptive` is the escape hatch: a `0xRRGGBB` for light windows and one
+	## for dark ones, so a chosen colour is never wrong in either.
+	Color : [
+		Label,
+		SecondaryLabel,
+		TertiaryLabel,
+		QuaternaryLabel,
+		Accent,
+		Link,
+		PlaceholderText,
+		Separator,
+		WindowBackground,
+		ControlBackground,
+		UnderPageBackground,
+		TextBackground,
+		SelectedContentBackground,
+		Red,
+		Orange,
+		Yellow,
+		Green,
+		Mint,
+		Teal,
+		Cyan,
+		Blue,
+		Indigo,
+		Purple,
+		Pink,
+		Brown,
+		Gray,
+		Clear,
+		Adaptive({ light : U32, dark : U32 }),
+	]
+
+	## A control's size (NSControl.ControlSize).
+	ControlSize : [Mini, Small, Regular, Large]
+
+	## How a button is drawn (NSButton.BezelStyle); `Borderless` draws only
+	## its title or symbol.
+	Bezel : [Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless]
+
+	## What a button means to its window: `Default` answers Return and is
+	## drawn in the accent colour, `Cancel` answers Escape, `Destructive` is
+	## drawn as destructive.
+	ButtonRole : [Normal, Default, Cancel, Destructive]
+
+	## An SF Symbol beside a control's title, by name (`"trash"`).
+	Icon : [NoIcon, Symbol(Str)]
+
+	## Whether a control shows its title. A `Hidden` title still names the
+	## control to VoiceOver, so an icon-only button keeps one.
+	TitleDisplay : [Visible, Hidden]
+
+	## The line around a box: none, solid or dashed, in points.
+	Border : [NoBorder, Line({ color : Color, width : U32 }), Dashed({ color : Color, width : U32 })]
+
+	## An SF Symbol's scale relative to its text style.
+	SymbolScale : [Small, Medium, Large]
+
+	## How an image fits a frame of another shape: `Fit` shows all of it,
+	## `Fill` covers the frame and crops what overflows, `Stretch` distorts
+	## it to the frame, and `Original` draws it at its own size, centred and
+	## clipped.
+	ImageScaling : [Fit, Fill, Stretch, Original]
+
+	## How a text field is drawn (NSTextField.BezelStyle).
+	FieldBezel : [Square, Rounded]
+
+	## A modifier key of a shortcut.
+	Modifier : [Control, Option, Shift, Command]
+
+	## A key of a shortcut (a misspelled key is a compile error).
+	Key : [
+		A,
+		B,
+		C,
+		D,
+		E,
+		F,
+		G,
+		H,
+		I,
+		J,
+		K,
+		L,
+		M,
+		N,
+		O,
+		P,
+		Q,
+		R,
+		S,
+		T,
+		U,
+		V,
+		W,
+		X,
+		Y,
+		Z,
+		Digit0,
+		Digit1,
+		Digit2,
+		Digit3,
+		Digit4,
+		Digit5,
+		Digit6,
+		Digit7,
+		Digit8,
+		Digit9,
+		F1,
+		F2,
+		F3,
+		F4,
+		F5,
+		F6,
+		F7,
+		F8,
+		F9,
+		F10,
+		F11,
+		F12,
+		Return,
+		Escape,
+		Space,
+		Tab,
+		Delete,
+		ForwardDelete,
+		Home,
+		End,
+		PageUp,
+		PageDown,
+		Up,
+		Down,
+		Left,
+		Right,
+		Minus,
+		Equal,
+		Comma,
+		Period,
+		Slash,
+	]
+
+	## A keyboard shortcut: `Cmd(N)` is Command-N, `CmdShift(Z)` is
+	## Command-Shift-Z, `Plain(Escape)` is the key alone, and `With(mods, key)`
+	## is any other set of modifiers.
+	Shortcut : [Plain(Mac.Key), Cmd(Mac.Key), CmdShift(Mac.Key), With(List(Mac.Modifier), Mac.Key)]
+
+	# --- Typed props ---
+
+	## A prop of an element of kind `w`: zero or more core attributes. `w` is a
+	## phantom type that the builder fixes; a prop that only some elements take
+	## requires a capability method of it. Erased when the view is built.
+	Prop(s, w) := List(Attr(s)).{
+
+		## The core attributes (what the builder puts in its node).
+		attrs : Mac.Prop(s, w) -> List(Attr(s))
+		attrs = |Mac.Prop.(l)| l
+
+		one : Attr(s) -> Mac.Prop(s, w)
+		one = |a| Mac.Prop.([a])
+
+		static : Str, Str -> Mac.Prop(s, w)
+		static = |n, v| Mac.Prop.([Static(n, v)])
+
+		## Several props as one (a reusable group).
+		all : List(Mac.Prop(s, w)) -> Mac.Prop(s, w)
+		all = |ps| Mac.Prop.(ps.join_map(|p| p.attrs()))
+	}
+
+	# --- Element kinds (phantom markers; their methods are never called) ---
+
+	## The marker of `vstack`: a vertical stack.
+	VStack := [].{
+		accepts_spacing : VStack -> {}
+		accepts_spacing = |_| {}
+		accepts_padding : VStack -> {}
+		accepts_padding = |_| {}
+		accepts_distribution : VStack -> {}
+		accepts_distribution = |_| {}
+		accepts_align_x : VStack -> {}
+		accepts_align_x = |_| {}
+	}
+
+	## The marker of `hstack`: a horizontal stack.
+	HStack := [].{
+		accepts_spacing : HStack -> {}
+		accepts_spacing = |_| {}
+		accepts_padding : HStack -> {}
+		accepts_padding = |_| {}
+		accepts_distribution : HStack -> {}
+		accepts_distribution = |_| {}
+		accepts_align_y : HStack -> {}
+		accepts_align_y = |_| {}
+	}
+
+	## The marker of `form`: a vertical stack that sends `submit`.
+	Form := [].{
+		accepts_spacing : Form -> {}
+		accepts_spacing = |_| {}
+		accepts_padding : Form -> {}
+		accepts_padding = |_| {}
+		accepts_align_x : Form -> {}
+		accepts_align_x = |_| {}
+		accepts_submit : Form -> {}
+		accepts_submit = |_| {}
+	}
+
+	## The marker of `row`: one table row of a `list`, laid out as a horizontal stack.
+	Row := [].{
+		accepts_spacing : Row -> {}
+		accepts_spacing = |_| {}
+		accepts_padding : Row -> {}
+		accepts_padding = |_| {}
+		accepts_align_y : Row -> {}
+		accepts_align_y = |_| {}
+		accepts_select : Row -> {}
+		accepts_select = |_| {}
+	}
+
+	## The marker of `box`: a rounded fill and border around one child.
+	Surface := [].{
+		accepts_padding : Surface -> {}
+		accepts_padding = |_| {}
+		accepts_surface : Surface -> {}
+		accepts_surface = |_| {}
+	}
+
+	## The marker of `scroll`.
+	Scroll := [].{
+		accepts_padding : Scroll -> {}
+		accepts_padding = |_| {}
+		accepts_spacing : Scroll -> {}
+		accepts_spacing = |_| {}
+		accepts_opening : Scroll -> {}
+		accepts_opening = |_| {}
+	}
+
+	## The marker of `list`: a view-based NSTableView.
+	ListBox := [].{
+		accepts_opening : ListBox -> {}
+		accepts_opening = |_| {}
+	}
+
+	## The marker of `text`.
+	Text := [].{
+		accepts_font : Text -> {}
+		accepts_font = |_| {}
+		accepts_ink : Text -> {}
+		accepts_ink = |_| {}
+		accepts_text_flow : Text -> {}
+		accepts_text_flow = |_| {}
+		accepts_design : Text -> {}
+		accepts_design = |_| {}
+	}
+
+	## The marker of `button` and `submit_button`.
+	Button := [].{
+		accepts_control : Button -> {}
+		accepts_control = |_| {}
+		accepts_size : Button -> {}
+		accepts_size = |_| {}
+		accepts_title_display : Button -> {}
+		accepts_title_display = |_| {}
+		accepts_titled : Button -> {}
+		accepts_titled = |_| {}
+		accepts_press : Button -> {}
+		accepts_press = |_| {}
+	}
+
+	## The marker of `text-field`.
+	TextField := [].{
+		accepts_control : TextField -> {}
+		accepts_control = |_| {}
+		accepts_size : TextField -> {}
+		accepts_size = |_| {}
+		accepts_edit : TextField -> {}
+		accepts_edit = |_| {}
+		accepts_field : TextField -> {}
+		accepts_field = |_| {}
+	}
+
+	## The marker of `text-area`.
+	TextArea := [].{
+		accepts_edit : TextArea -> {}
+		accepts_edit = |_| {}
+		accepts_design : TextArea -> {}
+		accepts_design = |_| {}
+	}
+
+	## The marker of `checkbox`.
+	Checkbox := [].{
+		accepts_control : Checkbox -> {}
+		accepts_control = |_| {}
+		accepts_size : Checkbox -> {}
+		accepts_size = |_| {}
+		accepts_title_display : Checkbox -> {}
+		accepts_title_display = |_| {}
+		accepts_check : Checkbox -> {}
+		accepts_check = |_| {}
+	}
+
+	## The marker of `slider`.
+	Slider := [].{
+		accepts_control : Slider -> {}
+		accepts_control = |_| {}
+		accepts_size : Slider -> {}
+		accepts_size = |_| {}
+		accepts_slide : Slider -> {}
+		accepts_slide = |_| {}
+	}
+
+	## The marker of `dropdown` and `segmented`.
+	Choice := [].{
+		accepts_control : Choice -> {}
+		accepts_control = |_| {}
+		accepts_size : Choice -> {}
+		accepts_size = |_| {}
+		accepts_choose : Choice -> {}
+		accepts_choose = |_| {}
+	}
+
+	## The marker of `image`: an SF Symbol.
+	Image := [].{
+		accepts_ink : Image -> {}
+		accepts_ink = |_| {}
+		accepts_symbol : Image -> {}
+		accepts_symbol = |_| {}
+	}
+
+	## The marker of `asset-image`.
+	AssetImage := [].{
+		accepts_picture : AssetImage -> {}
+		accepts_picture = |_| {}
+	}
+
+	## The marker of `progress` and `busy`.
+	Progress := [].{
+		accepts_size : Progress -> {}
+		accepts_size = |_| {}
+		accepts_meter : Progress -> {}
+		accepts_meter = |_| {}
+	}
+
+	# --- Builders: containers ---
+
+	## A vertical stack (NSStackView): `Mac.vstack([Mac.spacing(12), Mac.align_x(Fill)], kids)`.
+	vstack : List(Mac.Prop(s, Mac.VStack)), List(View(s)) -> View(s)
+	vstack = |props, children| View.node("vstack", flat(props), children)
+
+	## A horizontal stack (NSStackView).
+	hstack : List(Mac.Prop(s, Mac.HStack)), List(View(s)) -> View(s)
+	hstack = |props, children| View.node("hstack", flat(props), children)
+
+	## A vertical stack whose Return key, or `submit_button`, sends `submit`.
+	form : List(Mac.Prop(s, Mac.Form)), List(View(s)) -> View(s)
+	form = |props, children| View.node("form", flat(props), children)
+
+	## A surface: a rounded fill and border around one child.
+	box : List(Mac.Prop(s, Mac.Surface)), View(s) -> View(s)
+	box = |props, child| View.node("box", flat(props), [child])
+
+	## An NSScrollView around a vertical stack.
+	scroll : List(Mac.Prop(s, Mac.Scroll)), List(View(s)) -> View(s)
+	scroll = |props, children| View.node("scroll", flat(props), children)
+
+	## A view-based NSTableView. Each child is one table row (a `row`); in a
+	## template, each item of an `{#each}` in a `list` is one element.
+	list : List(Mac.Prop(s, Mac.ListBox)), List(View(s)) -> View(s)
+	list = |props, rows| View.node("list", flat(props), rows)
+
+	## One table row of a `list`, its children leading to trailing.
+	row : List(Mac.Prop(s, Mac.Row)), List(View(s)) -> View(s)
+	row = |props, children| View.node("row", flat(props), children)
+
+	## Its child's own view, which hears the pointer enter (`Bool.True`) and leave.
+	hover : (Bool, s -> s), View(s) -> View(s)
+	hover = |k, child| View.node("hover", [On("hover", 0, Pure(|s, _, _, ev| k(ev == "enter", s)))], [child])
+
+	## An NSBox separator.
+	divider : {} -> View(s)
+	divider = |{}| View.node("divider", [], [])
+
+	## Empty space that grows; spacers in one stack share it equally.
+	spacer : {} -> View(s)
+	spacer = |{}| View.node("spacer", [], [])
+
+	# --- Builders: content and controls ---
+
+	## A label: `Mac.text([Mac.text_style(Title1)], [View.text("To-do")])`.
+	text : List(Mac.Prop(s, Mac.Text)), List(View(s)) -> View(s)
+	text = |props, children| View.node("text", flat(props), children)
+
+	## A button titled by its children: `Mac.button([Mac.on_click(add)], [View.text("Add")])`.
+	button : List(Mac.Prop(s, Mac.Button)), List(View(s)) -> View(s)
+	button = |props, children| View.node("button", flat(props), children)
+
+	## The window's default button: it submits its `form`.
+	submit_button : List(Mac.Prop(s, Mac.Button)), List(View(s)) -> View(s)
+	submit_button = |props, children| View.node("button", [Static("role", "default"), Static("submit", "")].concat(flat(props)), children)
+
+	## An editable NSTextField.
+	text_field : List(Mac.Prop(s, Mac.TextField)) -> View(s)
+	text_field = |props| View.node("text-field", flat(props), [])
+
+	## An NSTextView in an NSScrollView.
+	text_area : List(Mac.Prop(s, Mac.TextArea)) -> View(s)
+	text_area = |props| View.node("text-area", flat(props), [])
+
+	## A checkbox titled `title`.
+	checkbox : Str, List(Mac.Prop(s, Mac.Checkbox)) -> View(s)
+	checkbox = |title, props| View.node("checkbox", [Static("title", title)].concat(flat(props)), [])
+
+	## An NSSlider from `min` to `max`.
+	slider : I64, I64, List(Mac.Prop(s, Mac.Slider)) -> View(s)
+	slider = |min, max, props| View.node("slider", [Static("min", min.to_str()), Static("max", max.to_str())].concat(flat(props)), [])
+
+	## An NSPopUpButton of `choices`; `value_of` gives the selected title.
+	dropdown : List(Str), List(Mac.Prop(s, Mac.Choice)) -> View(s)
+	dropdown = |choices, props| View.node("dropdown", [Static("choices", Mac.choices_word(choices))].concat(flat(props)), [])
+
+	## An NSSegmentedControl of `choices`; `value_of` gives the selected title.
+	segmented : List(Str), List(Mac.Prop(s, Mac.Choice)) -> View(s)
+	segmented = |choices, props| View.node("segmented", [Static("choices", Mac.choices_word(choices))].concat(flat(props)), [])
+
+	## An NSImageView of the SF Symbol `name` (`"star.fill"`).
+	image : Str, List(Mac.Prop(s, Mac.Image)) -> View(s)
+	image = |name, props| View.node("image", [Static("symbol", name)].concat(flat(props)), [])
+
+	## An image from the app's `assets/` (`"logo.png"`), drawn to its frame.
+	asset_image : Str, List(Mac.Prop(s, Mac.AssetImage)) -> View(s)
+	asset_image = |path, props| View.node("asset-image", [Static("asset", path)].concat(flat(props)), [])
+
+	## A determinate bar up to `max`; `progress_of` gives the value.
+	progress : I64, List(Mac.Prop(s, Mac.Progress)) -> View(s)
+	progress = |max, props| View.node("progress", [Static("max", max.to_str())].concat(flat(props)), [])
+
+	## An indeterminate bar that animates while `active` is true.
+	busy : (s -> Bool), List(Mac.Prop(s, Mac.Progress)) -> View(s)
+	busy = |active, props| View.node("progress", [Static("indeterminate", ""), Hole(11, "value", View.str_fn(|s| if (active(s)) "1" else "0"))].concat(flat(props)), [])
+
+	## Window-level keyboard shortcuts (C4): `k` gets the word of the shortcut
+	## that was heard (`Mac.shortcut_word(Cmd(N))`, `"cmd+n"`). No view.
+	shortcut : List(Mac.Shortcut), (Str, s -> s) -> View(s)
+	shortcut = |keys, k| View.node("shortcut", [Static("keys", Mac.keys_word(keys)), On("key", 0, Pure(|s, _, _, ev| k(ev, s)))], [])
+
+	# --- Props: the frame (every element) ---
+
+	width : Mac.Length -> Mac.Prop(s, w)
+	width = |l| Mac.Prop.static("width", Mac.length_word(l))
+
+	height : Mac.Length -> Mac.Prop(s, w)
+	height = |l| Mac.Prop.static("height", Mac.length_word(l))
+
+	## Which element gives way first when its row is too narrow.
+	squeeze : Mac.Squeeze -> Mac.Prop(s, w)
+	squeeze = |q| Mac.Prop.static("squeeze", Mac.squeeze_word(q))
+
+	# --- Props: stacks and surfaces ---
+
+	spacing : U32 -> Mac.Prop(s, w) where [w.accepts_spacing : w -> {}]
+	spacing = |n| Mac.Prop.static("spacing", n.to_str())
+
+	padding : Mac.Insets -> Mac.Prop(s, w) where [w.accepts_padding : w -> {}]
+	padding = |i| Mac.Prop.static("padding", Mac.insets_word(i))
+
+	distribution : Mac.Distribution -> Mac.Prop(s, w) where [w.accepts_distribution : w -> {}]
+	distribution = |d| Mac.Prop.static("distribution", Mac.distribution_word(d))
+
+	## Where a vertical stack or form places its children across its width.
+	align_x : Mac.HorizontalAlign -> Mac.Prop(s, w) where [w.accepts_align_x : w -> {}]
+	align_x = |a| Mac.Prop.static("align", Mac.horizontal_align_word(a))
+
+	## Where a horizontal stack or row places its children across its height.
+	align_y : Mac.VerticalAlign -> Mac.Prop(s, w) where [w.accepts_align_y : w -> {}]
+	align_y = |a| Mac.Prop.static("align", Mac.vertical_align_word(a))
+
+	fill : Mac.Color -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	fill = |c| Mac.Prop.static("fill", Mac.color_word(c))
+
+	border : Mac.Border -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	border = |b| Mac.Prop.static("border", Mac.border_word(b))
+
+	radius : U32 -> Mac.Prop(s, w) where [w.accepts_surface : w -> {}]
+	radius = |n| Mac.Prop.static("radius", n.to_str())
+
+	## The height a scroll area or list asks for until the window has been sized.
+	opening_height : U32 -> Mac.Prop(s, w) where [w.accepts_opening : w -> {}]
+	opening_height = |n| Mac.Prop.static("opening-height", n.to_str())
+
+	# --- Props: text ---
+
+	## The text style of a text, or the size of a symbol as that text.
+	text_style : Mac.TextStyle -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
+	text_style = |t| Mac.Prop.static("text-style", Mac.text_style_word(t))
+
+	font_size : Mac.FontSize -> Mac.Prop(s, w) where [w.accepts_font : w -> {}]
+	font_size = |f| Mac.Prop.static("font-size", Mac.font_size_word(f))
+
+	weight : Mac.Weight -> Mac.Prop(s, w) where [w.accepts_font : w -> {}]
+	weight = |x| Mac.Prop.static("weight", Mac.weight_word(x))
+
+	design : Mac.Design -> Mac.Prop(s, w) where [w.accepts_design : w -> {}]
+	design = |d| Mac.Prop.static("design", Mac.design_word(d))
+
+	color : Mac.Color -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
+	color = |c| Mac.Prop.static("color", Mac.color_word(c))
+
+	color_of : (s -> Mac.Color) -> Mac.Prop(s, w) where [w.accepts_ink : w -> {}]
+	color_of = |f| Mac.Prop.one(Hole(11, "color", View.str_fn(|s| Mac.color_word(f(s)))))
+
+	overflow : Mac.TextOverflow -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	overflow = |o| Mac.Prop.static("overflow", Mac.overflow_word(o))
+
+	text_align : Mac.TextAlign -> Mac.Prop(s, w) where [w.accepts_text_flow : w -> {}]
+	text_align = |a| Mac.Prop.static("text-align", Mac.text_align_word(a))
+
+	# --- Props: controls ---
+
+	enabled_of : (s -> Bool) -> Mac.Prop(s, w) where [w.accepts_control : w -> {}]
+	enabled_of = |f| Mac.Prop.one(Hole(11, "enabled", View.str_fn(|s| Mac.bool_word(f(s)))))
+
+	size : Mac.ControlSize -> Mac.Prop(s, w) where [w.accepts_size : w -> {}]
+	size = |c| Mac.Prop.static("size", Mac.control_size_word(c))
+
+	bezel : Mac.Bezel -> Mac.Prop(s, w) where [w.accepts_titled : w -> {}]
+	bezel = |b| Mac.Prop.static("bezel", Mac.bezel_word(b))
+
+	role : Mac.ButtonRole -> Mac.Prop(s, w) where [w.accepts_press : w -> {}]
+	role = |r| Mac.Prop.static("role", Mac.role_word(r))
+
+	icon : Mac.Icon -> Mac.Prop(s, w) where [w.accepts_titled : w -> {}]
+	icon = |i| Mac.Prop.static("icon", Mac.icon_word(i))
+
+	title_display : Mac.TitleDisplay -> Mac.Prop(s, w) where [w.accepts_title_display : w -> {}]
+	title_display = |t| Mac.Prop.static("title-display", Mac.title_display_word(t))
+
+	field_bezel : Mac.FieldBezel -> Mac.Prop(s, w) where [w.accepts_field : w -> {}]
+	field_bezel = |b| Mac.Prop.static("bezel", Mac.field_bezel_word(b))
+
+	placeholder : Str -> Mac.Prop(s, w) where [w.accepts_field : w -> {}]
+	placeholder = |t| Mac.Prop.static("placeholder", t)
+
+	## The text of a text field or text area (kind 12, live).
+	value_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_edit : w -> {}]
+	value_of = |f| Mac.Prop.one(Hole(12, "value", View.str_fn(f)))
+
+	## The selected title of a dropdown or segmented control (kind 12, live).
+	selected_of : (s -> Str) -> Mac.Prop(s, w) where [w.accepts_choose : w -> {}]
+	selected_of = |f| Mac.Prop.one(Hole(12, "value", View.str_fn(f)))
+
+	## The value of a slider (kind 12, live).
+	number_of : (s -> I64) -> Mac.Prop(s, w) where [w.accepts_slide : w -> {}]
+	number_of = |f| Mac.Prop.one(Hole(12, "value", View.str_fn(|s| f(s).to_str())))
+
+	## The value of a determinate bar.
+	progress_of : (s -> I64) -> Mac.Prop(s, w) where [w.accepts_meter : w -> {}]
+	progress_of = |f| Mac.Prop.one(Hole(11, "value", View.str_fn(|s| f(s).to_str())))
+
+	checked_of : (s -> Bool) -> Mac.Prop(s, w) where [w.accepts_check : w -> {}]
+	checked_of = |f| Mac.Prop.one(Hole(11, "checked", View.str_fn(|s| Mac.bool_word(f(s)))))
+
+	# --- Props: images ---
+
+	scale : Mac.SymbolScale -> Mac.Prop(s, w) where [w.accepts_symbol : w -> {}]
+	scale = |x| Mac.Prop.static("scale", Mac.symbol_scale_word(x))
+
+	scaling : Mac.ImageScaling -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	scaling = |x| Mac.Prop.static("scaling", Mac.image_scaling_word(x))
+
+	## Names an asset image to VoiceOver; empty: decorative.
+	label : Str -> Mac.Prop(s, w) where [w.accepts_picture : w -> {}]
+	label = |t| Mac.Prop.static("label", t)
+
+	# --- Props: events ---
+
+	on_click : (s -> s) -> Mac.Prop(s, w) where [w.accepts_press : w -> {}]
+	on_click = |k| Mac.Prop.one(On("click", 0, Pure(|s, _, _, _| k(s))))
+
+	## The text of a text field or text area after each edit.
+	on_input : (Str, s -> s) -> Mac.Prop(s, w) where [w.accepts_edit : w -> {}]
+	on_input = |k| Mac.Prop.one(On("input", 0, Pure(|s, _, _, ev| k(ev, s))))
+
+	## The chosen title of a dropdown or segmented control.
+	on_change : (Str, s -> s) -> Mac.Prop(s, w) where [w.accepts_choose : w -> {}]
+	on_change = |k| Mac.Prop.one(On("change", 0, Pure(|s, _, _, ev| k(ev, s))))
+
+	on_toggle : (Bool, s -> s) -> Mac.Prop(s, w) where [w.accepts_check : w -> {}]
+	on_toggle = |k| Mac.Prop.one(On("change", 0, Pure(|s, _, _, ev| k(ev == "true", s))))
+
+	on_slide : (I64, s -> s) -> Mac.Prop(s, w) where [w.accepts_slide : w -> {}]
+	on_slide = |k| Mac.Prop.one(On("input", 0, Pure(|s, _, _, ev| k(I64.from_str(ev) ?? 0, s))))
+
+	on_submit : (s -> s) -> Mac.Prop(s, w) where [w.accepts_submit : w -> {}]
+	on_submit = |k| Mac.Prop.one(On("submit", 0, Pure(|s, _, _, _| k(s))))
+
+	## A click on a row of a `list`.
+	on_select : (s -> s) -> Mac.Prop(s, w) where [w.accepts_select : w -> {}]
+	on_select = |k| Mac.Prop.one(On("select", 0, Pure(|s, _, _, _| k(s))))
+
+	# --- Encoders ---
+
+	bool_word : Bool -> Str
+	bool_word = |on| if (on) "true" else "false"
+
+	length_word : Mac.Length -> Str
+	length_word = |length|
+		match length {
+			Auto => "auto"
+			Fill => "fill"
+			FillAtLeast(points) => "fill-at-least:${points.to_str()}"
+			Fixed(points) => "fixed:${points.to_str()}"
+			AtLeast(points) => "at-least:${points.to_str()}"
+			AtMost(points) => "at-most:${points.to_str()}"
+			Between({ min, max }) => "between:${min.to_str()}:${max.to_str()}"
+		}
+
+	squeeze_word : Mac.Squeeze -> Str
+	squeeze_word = |look|
+		match look {
+			Standard => "standard"
+			Yield => "yield"
+			Resist => "resist"
+		}
+
+	## Top, leading, bottom and trailing, in points.
+	insets_word : Mac.Insets -> Str
+	insets_word = |insets| {
+		edges : { top : U32, leading : U32, bottom : U32, trailing : U32 }
+		edges = match insets {
+			Zero => { top: 0, leading: 0, bottom: 0, trailing: 0 }
+			All(points) => { top: points, leading: points, bottom: points, trailing: points }
+			Axes({ horizontal, vertical }) => { top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal }
+			Each(each) => { top: each.top, leading: each.leading, bottom: each.bottom, trailing: each.trailing }
+		}
+		Str.join_with([edges.top, edges.leading, edges.bottom, edges.trailing].map(|n| n.to_str()), " ")
+	}
+
+	horizontal_align_word : Mac.HorizontalAlign -> Str
+	horizontal_align_word = |align|
+		match align {
+			Leading => "leading"
+			Center => "center"
+			Trailing => "trailing"
+			Fill => "fill"
+		}
+
+	vertical_align_word : Mac.VerticalAlign -> Str
+	vertical_align_word = |align|
+		match align {
+			Top => "top"
+			Center => "center"
+			Bottom => "bottom"
+			FirstBaseline => "first-baseline"
+			Fill => "fill"
+		}
+
+	distribution_word : Mac.Distribution -> Str
+	distribution_word = |look|
+		match look {
+			Gravity => "gravity"
+			Fill => "fill"
+			FillEqually => "fill-equally"
+			FillProportionally => "fill-proportionally"
+			EqualSpacing => "equal-spacing"
+			EqualCentering => "equal-centering"
+		}
+
+	text_style_word : Mac.TextStyle -> Str
+	text_style_word = |style|
+		match style {
+			LargeTitle => "large-title"
+			Title1 => "title1"
+			Title2 => "title2"
+			Title3 => "title3"
+			Headline => "headline"
+			Subheadline => "subheadline"
+			Body => "body"
+			Callout => "callout"
+			Footnote => "footnote"
+			Caption1 => "caption1"
+			Caption2 => "caption2"
+		}
+
+	font_size_word : Mac.FontSize -> Str
+	font_size_word = |look|
+		match look {
+			Standard => "standard"
+			Fixed(points) => points.to_str()
+		}
+
+	weight_word : Mac.Weight -> Str
+	weight_word = |look|
+		match look {
+			Standard => "standard"
+			Light => "light"
+			Regular => "regular"
+			Medium => "medium"
+			Semibold => "semibold"
+			Bold => "bold"
+			Heavy => "heavy"
+		}
+
+	design_word : Mac.Design -> Str
+	design_word = |look|
+		match look {
+			Proportional => "proportional"
+			MonospacedDigits => "monospaced-digits"
+			Monospaced => "monospaced"
+		}
+
+	overflow_word : Mac.TextOverflow -> Str
+	overflow_word = |look|
+		match look {
+			Clip => "clip"
+			TruncateHead => "truncate-head"
+			TruncateMiddle => "truncate-middle"
+			TruncateTail => "truncate-tail"
+			Wrap => "wrap"
+			WrapUpTo(lines) => "wrap:${lines.to_str()}"
+		}
+
+	text_align_word : Mac.TextAlign -> Str
+	text_align_word = |align|
+		match align {
+			Natural => "natural"
+			Leading => "leading"
+			Center => "center"
+			Trailing => "trailing"
+			Justified => "justified"
+		}
+
+	color_word : Mac.Color -> Str
+	color_word = |look|
+		match look {
+			Label => "label"
+			SecondaryLabel => "secondary-label"
+			TertiaryLabel => "tertiary-label"
+			QuaternaryLabel => "quaternary-label"
+			Accent => "accent"
+			Link => "link"
+			PlaceholderText => "placeholder-text"
+			Separator => "separator"
+			WindowBackground => "window-background"
+			ControlBackground => "control-background"
+			UnderPageBackground => "under-page-background"
+			TextBackground => "text-background"
+			SelectedContentBackground => "selected-content-background"
+			Red => "red"
+			Orange => "orange"
+			Yellow => "yellow"
+			Green => "green"
+			Mint => "mint"
+			Teal => "teal"
+			Cyan => "cyan"
+			Blue => "blue"
+			Indigo => "indigo"
+			Purple => "purple"
+			Pink => "pink"
+			Brown => "brown"
+			Gray => "gray"
+			Clear => "clear"
+			Adaptive({ light, dark }) => "adaptive:${Mac.hex6(light)}:${Mac.hex6(dark)}"
+		}
+
+	## Six lowercase hexadecimal digits; a value above 0xffffff keeps its low 24 bits.
+	hex6 : U32 -> Str
+	hex6 = |value| {
+		digits = "0123456789abcdef".to_utf8()
+		nibbles = [0x100000.U32, 0x10000, 0x1000, 0x100, 0x10, 1].map(|place| ((value // place) % 16).to_u64())
+		Str.from_utf8(nibbles.map(|n| digits.get(n) ?? '0')) ?? crash "Mac.hex6: hex digits are UTF-8"
+	}
+
+	control_size_word : Mac.ControlSize -> Str
+	control_size_word = |look|
+		match look {
+			Mini => "mini"
+			Small => "small"
+			Regular => "regular"
+			Large => "large"
+		}
+
+	bezel_word : Mac.Bezel -> Str
+	bezel_word = |look|
+		match look {
+			Push => "push"
+			FlexiblePush => "flexible-push"
+			Toolbar => "toolbar"
+			AccessoryBar => "accessory-bar"
+			Badge => "badge"
+			Circular => "circular"
+			SmallSquare => "small-square"
+			Borderless => "borderless"
+		}
+
+	role_word : Mac.ButtonRole -> Str
+	role_word = |look|
+		match look {
+			Normal => "normal"
+			Default => "default"
+			Cancel => "cancel"
+			Destructive => "destructive"
+		}
+
+	icon_word : Mac.Icon -> Str
+	icon_word = |look|
+		match look {
+			NoIcon => "none"
+			Symbol(name) => "symbol:${name}"
+		}
+
+	title_display_word : Mac.TitleDisplay -> Str
+	title_display_word = |display|
+		match display {
+			Visible => "visible"
+			Hidden => "hidden"
+		}
+
+	border_word : Mac.Border -> Str
+	border_word = |look|
+		match look {
+			NoBorder => "none"
+			Line({ color: c, width: w }) => "line:${w.to_str()}:${Mac.color_word(c)}"
+			Dashed({ color: c, width: w }) => "dashed:${w.to_str()}:${Mac.color_word(c)}"
+		}
+
+	symbol_scale_word : Mac.SymbolScale -> Str
+	symbol_scale_word = |look|
+		match look {
+			Small => "small"
+			Medium => "medium"
+			Large => "large"
+		}
+
+	image_scaling_word : Mac.ImageScaling -> Str
+	image_scaling_word = |look|
+		match look {
+			Fit => "fit"
+			Fill => "fill"
+			Stretch => "stretch"
+			Original => "original"
+		}
+
+	field_bezel_word : Mac.FieldBezel -> Str
+	field_bezel_word = |look|
+		match look {
+			Square => "square"
+			Rounded => "rounded"
+		}
+
+	## The choices of a dropdown or segmented control, one title a line.
+	choices_word : List(Str) -> Str
+	choices_word = |choices| Str.join_with(choices, "\n")
+
+	## The shortcuts of a `shortcut` element, split by a space: `cmd+n escape`.
+	keys_word : List(Mac.Shortcut) -> Str
+	keys_word = |shortcuts| Str.join_with(shortcuts.map(Mac.shortcut_word), " ")
+
+	## One shortcut: its modifiers in the order `ctrl`, `option`, `shift`,
+	## `cmd`, each with a `+`, then the key (`shift+cmd+z`). It is also the
+	## text of the `key` event when the host hears it.
+	shortcut_word : Mac.Shortcut -> Str
+	shortcut_word = |one| {
+		(mods, key) =
+			match one {
+				Plain(k) => ([], k)
+				Cmd(k) => ([Command], k)
+				CmdShift(k) => ([Shift, Command], k)
+				With(ms, k) => (ms, k)
+			}
+		m = |modifier, name| if (mods.contains(modifier)) "${name}+" else ""
+		"${m(Control, "ctrl")}${m(Option, "option")}${m(Shift, "shift")}${m(Command, "cmd")}${Mac.key_word(key)}"
+	}
+
+	key_word : Mac.Key -> Str
+	key_word = |key|
+		match key {
+			A => "a"
+			B => "b"
+			C => "c"
+			D => "d"
+			E => "e"
+			F => "f"
+			G => "g"
+			H => "h"
+			I => "i"
+			J => "j"
+			K => "k"
+			L => "l"
+			M => "m"
+			N => "n"
+			O => "o"
+			P => "p"
+			Q => "q"
+			R => "r"
+			S => "s"
+			T => "t"
+			U => "u"
+			V => "v"
+			W => "w"
+			X => "x"
+			Y => "y"
+			Z => "z"
+			Digit0 => "0"
+			Digit1 => "1"
+			Digit2 => "2"
+			Digit3 => "3"
+			Digit4 => "4"
+			Digit5 => "5"
+			Digit6 => "6"
+			Digit7 => "7"
+			Digit8 => "8"
+			Digit9 => "9"
+			F1 => "f1"
+			F2 => "f2"
+			F3 => "f3"
+			F4 => "f4"
+			F5 => "f5"
+			F6 => "f6"
+			F7 => "f7"
+			F8 => "f8"
+			F9 => "f9"
+			F10 => "f10"
+			F11 => "f11"
+			F12 => "f12"
+			Return => "return"
+			Escape => "escape"
+			Space => "space"
+			Tab => "tab"
+			Delete => "delete"
+			ForwardDelete => "forward-delete"
+			Home => "home"
+			End => "end"
+			PageUp => "page-up"
+			PageDown => "page-down"
+			Up => "up"
+			Down => "down"
+			Left => "left"
+			Right => "right"
+			Minus => "minus"
+			Equal => "equal"
+			Comma => "comma"
+			Period => "period"
+			Slash => "slash"
+		}
+}
+
+# The core attributes of an element's props (the types are erased here, once).
+flat : List(Mac.Prop(s, w)) -> List(Attr(s))
+flat = |props| props.join_map(|p| p.attrs())
+
+## Image scalings in their grammar.
+expect {
+	cases : List(Mac.ImageScaling)
+	cases = [Fit, Fill, Stretch, Original]
+	Str.join_with(cases.map(Mac.image_scaling_word), " ") == "fit fill stretch original"
+}
+
+## Every `Length` reaches the host in its grammar.
+expect {
+	cases : List(Mac.Length)
+	cases = [Auto, Fill, FillAtLeast(240), Fixed(36), AtLeast(220), AtMost(400), Between({ min: 80, max: 200 })]
+	actual = Str.join_with(cases.map(Mac.length_word), "\n")
+	expected =
+		\\auto
+		\\fill
+		\\fill-at-least:240
+		\\fixed:36
+		\\at-least:220
+		\\at-most:400
+		\\between:80:200
+	actual == expected
+}
+
+## Insets expand to four numbers: top, leading, bottom, trailing.
+expect {
+	cases : List(Mac.Insets)
+	cases = [Zero, All(12), Axes({ horizontal: 8, vertical: 2 }), Each({ top: 4 }), Each({ leading: 1, trailing: 3 })]
+	actual = Str.join_with(cases.map(Mac.insets_word), "\n")
+	expected =
+		\\0 0 0 0
+		\\12 12 12 12
+		\\2 8 2 8
+		\\4 0 0 0
+		\\0 1 0 3
+	actual == expected
+}
+
+## Colours: semantic words, and adaptive pairs as six hex digits each.
+expect {
+	cases : List(Mac.Color)
+	cases = [Label, SecondaryLabel, SelectedContentBackground, Red, Clear, Adaptive({ light: 0x24404b, dark: 0xF0F0F0 }), Adaptive({ light: 0, dark: 0x0a0b0c })]
+	actual = Str.join_with(cases.map(Mac.color_word), "\n")
+	expected =
+		\\label
+		\\secondary-label
+		\\selected-content-background
+		\\red
+		\\clear
+		\\adaptive:24404b:f0f0f0
+		\\adaptive:000000:0a0b0c
+	actual == expected
+}
+
+## Text styles, sizes, borders and icons in their grammar.
+expect {
+	actual =
+		\\${Mac.text_style_word(LargeTitle)} ${Mac.text_style_word(Caption2)} ${Mac.text_style_word(Title1)}
+		\\${Mac.font_size_word(Standard)} ${Mac.font_size_word(Fixed(36))}
+		\\${Mac.overflow_word(WrapUpTo(2))} ${Mac.overflow_word(TruncateMiddle)}
+		\\${Mac.border_word(NoBorder)} ${Mac.border_word(Line({ color: Separator, width: 1 }))} ${Mac.border_word(Dashed({ color: Accent, width: 2 }))}
+		\\${Mac.icon_word(NoIcon)} ${Mac.icon_word(Symbol("trash"))}
+		\\${Mac.distribution_word(FillEqually)} ${Mac.vertical_align_word(FirstBaseline)} ${Mac.bezel_word(AccessoryBar)}
+	expected =
+		\\large-title caption2 title1
+		\\standard 36
+		\\wrap:2 truncate-middle
+		\\none line:1:separator dashed:2:accent
+		\\none symbol:trash
+		\\fill-equally first-baseline accessory-bar
+	actual == expected
+}
+
+## Shortcuts: modifiers in a fixed order, then the key; a list is split by spaces.
+expect {
+	cases : List(Mac.Shortcut)
+	cases = [Cmd(N), CmdShift(Z), Plain(Escape), With([Command, Control, Option], PageDown), With([], Digit1)]
+	Mac.keys_word(cases) == "cmd+n shift+cmd+z escape ctrl+option+cmd+page-down 1"
+}
+
+## A text field's bezel and a dropdown's choices.
+expect Mac.field_bezel_word(Rounded) == "rounded" and Mac.choices_word(["Low", "High"]) == "Low\nHigh"
+
+## Containers: the element names without `ui-`, and the attributes in upstream's grammar.
+expect {
+	view : View({})
+	view = Mac.vstack(
+		[Mac.spacing(12), Mac.padding(All(8)), Mac.align_x(Fill), Mac.width(AtLeast(320))],
+		[
+			Mac.hstack([Mac.align_y(FirstBaseline), Mac.distribution(FillEqually)], [Mac.spacer({}), Mac.divider({})]),
+			Mac.box([Mac.fill(ControlBackground), Mac.border(Line({ color: Separator, width: 1 })), Mac.radius(6)], Mac.text([Mac.text_style(Headline), Mac.color(Adaptive({ light: 0x112233, dark: 0xffffff }))], [View.text("Hi")])),
+		],
+	)
+	View.render(view, {}) == "<vstack spacing=\"12\" padding=\"8 8 8 8\" align=\"fill\" width=\"at-least:320\"><hstack align=\"first-baseline\" distribution=\"fill-equally\"><spacer></spacer><divider></divider></hstack><box fill=\"control-background\" border=\"line:1:separator\" radius=\"6\"><text text-style=\"headline\" color=\"adaptive:112233:ffffff\">Hi</text></box></vstack>"
+}
+
+## Controls: live values (kind 12), `checked` and `enabled` as words.
+expect {
+	view : View({ name : Str, on : Bool, n : I64 })
+	view = Mac.form(
+		[Mac.on_submit(|m| m)],
+		[
+			Mac.text_field([Mac.value_of(|m| m.name), Mac.placeholder("Name"), Mac.field_bezel(Rounded), Mac.enabled_of(|m| m.on)]),
+			Mac.checkbox("Done", [Mac.checked_of(|m| m.on), Mac.title_display(Hidden)]),
+			Mac.slider(0, 10, [Mac.number_of(|m| m.n), Mac.size(Small)]),
+			Mac.submit_button([Mac.icon(Symbol("plus"))], [View.text("Add")]),
+		],
+	)
+	View.render(view, { name: "Ada", on: Bool.True, n: 3 }) == "<form><text-field value=\"Ada\" placeholder=\"Name\" bezel=\"rounded\" enabled=\"true\"></text-field><checkbox title=\"Done\" checked=\"true\" title-display=\"hidden\"></checkbox><slider min=\"0\" max=\"10\" value=\"3\" size=\"small\"></slider><button role=\"default\" submit=\"\" icon=\"symbol:plus\">Add</button></form>"
+}
+
+## Lists, images, bars and shortcuts.
+expect {
+	view : View({})
+	view = Mac.scroll(
+		[Mac.opening_height(240)],
+		[
+			Mac.list([], [Mac.row([Mac.on_select(|m| m)], [Mac.image("star.fill", [Mac.scale(Large)])])]),
+			Mac.asset_image("logo.png", [Mac.scaling(Fit), Mac.label("Logo")]),
+			Mac.dropdown(["A", "B"], [Mac.selected_of(|_| "B")]),
+			Mac.busy(|_| Bool.True, []),
+			Mac.shortcut([Cmd(K)], |_, m| m),
+		],
+	)
+	View.render(view, {}) == "<scroll opening-height=\"240\"><list><row><image symbol=\"star.fill\" scale=\"large\"></image></row></list><asset-image asset=\"logo.png\" scaling=\"fit\" label=\"Logo\"></asset-image><dropdown choices=\"A\nB\" value=\"B\"></dropdown><progress indeterminate=\"\" value=\"1\"></progress><shortcut keys=\"cmd+k\"></shortcut></scroll>"
+}

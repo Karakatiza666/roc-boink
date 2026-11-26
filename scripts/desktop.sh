@@ -865,8 +865,8 @@ boink_bin() {
 	if [ -n "${BOINK:-}" ]; then echo "$BOINK"; return; fi
 	if [ -x zig-out/bin/boink ]; then echo "$ROOT/zig-out/bin/boink"; return; fi
 	mkdir -p "$OUT/boink/bin" || return 1
-	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink --dep dvui_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
-		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
+	"$ROOT/tools/zig/zig" build-exe --dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mroot="$ROOT/zig/boink/src/main.zig" \
+		-Mcore_boink="$ROOT/packages/core/boink.zon" -Mhtml_boink="$ROOT/packages/html/boink.zon" -Mdvui_boink="$ROOT/packages/dvui/boink.zon" -Mmacos_boink="$ROOT/packages/macos/boink.zon" -femit-bin="$OUT/boink/bin/boink" \
 		--cache-dir "$OUT/boink/cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
 	echo "$OUT/boink/bin/boink"
 }
@@ -1581,8 +1581,8 @@ specs_app() { # dir [keep]
 	case $exe in *-dev) ;; *) echo "desktop: FAIL dev specs: $exe is not a dev build" >&2; return 1 ;; esac
 	# markup.zig reads the frontend schemas (schema.zig, since E5): each boink.zon is a module.
 	tools/zig/zig build-exe -OReleaseSafe --dep markup -Mroot=tests/desktop/dev/specs.zig \
-		--dep core_boink --dep html_boink --dep dvui_boink -Mmarkup=zig/boink/src/markup.zig \
-		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon \
+		--dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mmarkup=zig/boink/src/markup.zig \
+		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon \
 		-femit-bin="$tool" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
 	b=$(boink_bin) || return 1
 	for e in e1 e2 e3; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done
