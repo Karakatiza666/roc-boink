@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Specs SP2b: shared verdict goldens; every refusal in `Step.refusal` (docs/BOINK_SPECS.md 3.4)
+
+- Each spec has a golden beside it, `DIR/NAME.verdict` (counter, locators, steps, fetch, ports): its verdict lines cut at ` # `. `scripts/spec-verdict.sh HOST SPEC OUTPUT` diffs a runner's lines with it; `BLESS=1` writes it. A runner that refuses a step of a spec prints its `test` line and one `error` line, and has its own golden `NAME.HOST.verdict` only while it refuses (`fetch.web.verdict`, `ports.web.verdict`).
+- `zig build spec-native` (`platforms/spec/run.sh`) runs every spec of `examples/*/specs` and `tests/spec/specs` (the app is the spec's `(setup (app ...))`, each built once) and diffs it with its golden; a mutant golden must fail.
+- `zig build spec-web` (`scripts/spec-web.sh`) diffs the web lines with the same goldens (no more patched copy of the app for the native lines) and runs fetch and ports too (refused). New mutants: `Step.refusal` without its web HTTP line, and a changed golden line.
+- `Step.refusal` has the web cases (HTTP stubs, ports, `expect-allocs`, `expect-tasks`, dev mode, host steps of other runners), and `Step.for_host`/`for_runner` apply it to the steps of the runner's own `only` blocks too (without the `only` hint). `tests/spec/web.roc` no longer has its own refusal list; its `error` lines are unchanged.
+
 ### E8b: `dvui.Tween`, the DVUI animation engine module (docs/BOINK_CONSOLIDATE.md E8b)
 
 - New module `packages/dvui/Tween.roc`, exposed by `packages/dvui/main.roc` (apps: `import dvui.Tween`). `Tween :: { spec : Str }` is a nominal type of its own: it does not import `html.Anim`, and an `Anim` given to `Tween.intro` is a type mismatch.

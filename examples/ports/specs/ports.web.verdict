@@ -1,0 +1,2 @@
+test "Ports: three messages raise the level, then the subscription leaves"
+error 7:5: expect-port-sent does not run on web: ports come with SP5; put it in (only ...) for the other hosts

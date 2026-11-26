@@ -1,5 +1,5 @@
 ; Each locator kind once, the test clock and an in-app move (tests/spec/spec_page.roc).
-; The native and the web runner give equal verdict lines (scripts/spec-web.sh).
+; The native and the web runner give the lines of locators.verdict (spec-native, spec-web).
 (test "Locators: each kind once, the clock and navigate"
   (setup (app "tests/spec/spec_page.roc"))
   (steps

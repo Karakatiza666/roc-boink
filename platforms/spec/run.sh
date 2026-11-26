@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# zig build spec-native (docs/BOINK_SPECS.md 16): run each web example's specs
-# natively with effects. For every examples/NAME/specs/ with an examples/NAME.roc,
-# build the app on the spec platform (`--replace-dep`, so the app's source does
-# not change), link it with the spec host, and run it over its specs. Each run
-# gets 60 s. Usage: run.sh <roc> <zig> <out-dir>; run from the repo root.
+# zig build spec-native (docs/BOINK_SPECS.md 16): run the specs natively with effects and
+# compare their verdict lines with the goldens beside them (scripts/spec-verdict.sh,
+# BOINK_SPECS 3.4). The specs: examples/*/specs/*.scm and tests/spec/specs/*.scm. Each
+# spec's app is its `(setup (app "PATH"))`; each app is built once on the spec platform
+# (`--replace-dep`, so the app's source does not change), linked with the spec host, and
+# run on each of its specs, 60 s each. Then a mutant: a changed golden line must fail.
+# Usage: run.sh <roc> <zig> <out-dir>; run from the repo root. BLESS=1 writes the goldens.
 set -u
 roc=$1 zig=$2 out=$3
 mkdir -p "$out"
@@ -12,31 +14,55 @@ if ! "$zig" build-obj platforms/spec/host/main.zig -lc -O ReleaseSafe -femit-bin
   echo "spec-native: the spec host did not build" >&2
   exit 1
 fi
+# The app of a spec: its `(setup (app "PATH"))`.
+app_of() { sed -n 's/.*(app "\([^"]*\)".*/\1/p' "$1" | head -1; }
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm)
 fail=0
-for dir in examples/*/specs; do
-  name=$(basename "$(dirname "$dir")")
-  app="examples/$name.roc"
-  [ -f "$app" ] || continue
-  specs=("$dir"/*.scm)
-  [ -f "${specs[0]}" ] || continue
-  rm -f "$out/$name.a" "$out/$name"
-  log=$("$roc" build --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$out/$name.a" "$app" 2>&1)
-  if [ ! -f "$out/$name.a" ]; then
-    printf '%s\n' "$log" >&2
-    echo "spec-native: $name did not build on the spec platform" >&2
+built=" "
+for spec in "${specs[@]}"; do
+  [ -f "$spec" ] || continue
+  app=$(app_of "$spec")
+  [ -n "$app" ] && [ -f "$app" ] || { echo "spec-native: $spec: no app (setup (app \"PATH\"))" >&2; fail=1; continue; }
+  name=$(basename "${app%/app.roc}" .roc)
+  exe="$out/$name"
+  case $built in *" $app "*) ;; *)
+    rm -f "$exe.a" "$exe"
+    log=$("$roc" build --opt=dev --target=x64glibc --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc --output="$exe.a" "$app" 2>&1)
+    if [ ! -f "$exe.a" ]; then
+      printf '%s\n' "$log" >&2
+      echo "spec-native: $app did not build on the spec platform" >&2
+      fail=1
+      continue
+    fi
+    if ! "$zig" build-exe "$host" "$exe.a" -lc -femit-bin="$exe" >&2; then
+      echo "spec-native: $app did not link" >&2
+      fail=1
+      continue
+    fi
+    built="$built$app "
+  esac
+  got="$out/$(basename "$spec" .scm).native"
+  # Exit 1 is a failed spec, which its golden may expect; more is a crash or the time limit.
+  timeout 60 "$exe" "$spec" >"$got"
+  rc=$?
+  if [ $rc -gt 1 ]; then
+    echo "spec-native: $spec: the runner exited $rc" >&2
     fail=1
-    continue
-  fi
-  if ! "$zig" build-exe "$host" "$out/$name.a" -lc -femit-bin="$out/$name" >&2; then
-    echo "spec-native: $name did not link" >&2
-    fail=1
-    continue
-  fi
-  if timeout 60 "$out/$name" "${specs[@]}"; then
-    echo "spec-native: $name ok (${#specs[@]} spec(s))"
+  elif scripts/spec-verdict.sh native "$spec" "$got"; then
+    echo "spec-native: $spec ok ($(tail -1 "$got"))"
   else
-    echo "spec-native: $name failed" >&2
     fail=1
   fi
 done
+# The mutant: the first spec's golden with one line changed must fail the compare.
+spec=${specs[0]}
+if [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
+  sed '2s/$/ (mutant)/' "${spec%.scm}.verdict" >"$out/mutant.verdict"
+  if scripts/spec-verdict.sh native "$spec" "$out/$(basename "$spec" .scm).native" "$out/mutant.verdict" 2>/dev/null; then
+    echo "spec-native: the mutant (a changed golden line) was not killed" >&2
+    fail=1
+  else
+    echo "spec-native: mutant (a changed golden line of $spec) killed"
+  fi
+fi
 exit $fail

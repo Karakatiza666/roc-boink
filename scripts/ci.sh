@@ -22,7 +22,7 @@
 #                      562 s, near the 600 s cap of a job; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
-#                      verdict lines equal the native runner; no Playwright: skip)
+#                      verdict lines equal the specs' .verdict goldens; no Playwright: skip)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)

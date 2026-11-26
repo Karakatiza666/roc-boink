@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Compare a runner's verdict lines for one spec with the spec's golden (docs/BOINK_SPECS.md 3.4).
+#
+#   scripts/spec-verdict.sh HOST DIR/NAME.scm OUTPUT [GOLDEN]
+#
+# The golden is DIR/NAME.verdict, shared by every runner: the lines up to each line's ` # `
+# (the reason after it is the runner's own words). A runner that refuses a step of the spec
+# (`Step.refusal`) prints `test "..."` and one `error` line in place of the step lines; that
+# runner's golden is DIR/NAME.HOST.verdict, which exists only while HOST refuses the spec.
+# GOLDEN, when given, replaces the golden (the gates' mutant of a changed golden line).
+# Exit 0 when the lines equal the golden, 1 when they differ (a diff on stderr), 2 on misuse.
+#
+# BLESS=1 writes the golden from OUTPUT instead: a refusal by HOST goes to NAME.HOST.verdict,
+# any other lines to NAME.verdict (and a stale NAME.HOST.verdict is removed).
+set -u
+[ $# -ge 3 ] || { echo "usage: spec-verdict.sh HOST SPEC.scm OUTPUT [GOLDEN]" >&2; exit 2; }
+host=$1 spec=$2 output=$3
+base=${spec%.scm}
+[ -f "$output" ] || { echo "spec-verdict: $spec: no output $output" >&2; exit 1; }
+lines=$(sed 's/ # .*//' "$output")
+refused=0
+printf '%s\n' "$lines" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: [a-z-]+ does not run on $host: " && refused=1
+
+if [ -n "${BLESS:-}" ] && [ $# -lt 4 ]; then
+	if [ $refused = 1 ]; then
+		printf '%s\n' "$lines" >"$base.$host.verdict"
+		echo "spec-verdict: wrote $base.$host.verdict ($host refuses the spec)"
+	else
+		printf '%s\n' "$lines" >"$base.verdict"
+		rm -f "$base.$host.verdict"
+		echo "spec-verdict: wrote $base.verdict"
+	fi
+	exit 0
+fi
+
+golden=${4:-}
+if [ -z "$golden" ]; then
+	golden=$base.verdict
+	[ -f "$base.$host.verdict" ] && golden=$base.$host.verdict
+fi
+[ -f "$golden" ] || { echo "spec-verdict: $spec: no golden $golden (BLESS=1 writes it)" >&2; exit 1; }
+if ! diff -u --label "$golden" --label "$host" "$golden" <(printf '%s\n' "$lines") >&2; then
+	echo "spec-verdict: $spec: the $host verdict lines differ from $golden (BLESS=1 rewrites it)" >&2
+	exit 1
+fi

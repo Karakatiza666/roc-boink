@@ -263,36 +263,47 @@ Step := [
 		}
 
 	## The steps one runner runs: the core steps and those of its `only`
-	## blocks. A core step the runner cannot run refuses the spec with the
-	## step's name (docs/BOINK_SPECS.md 3.2: no silent skip).
+	## blocks. A step the runner cannot run (`refusal`) refuses the spec with
+	## the step's name (docs/BOINK_SPECS.md 3.2: no silent skip); for a core
+	## step the message says to put it in an `only` block.
 	for_host : Spec, Host -> Try(List(Placed), Scm.Problem)
 	for_host = |spec, host| Step.for_runner(spec, host, |_| Bool.False)
 
-	## `for_host` for a runner that also runs the refused core steps `also`
+	## `for_host` for a runner that also runs the refused steps `also`
 	## accepts: the native runner with effects (`Native.run!`) runs the effect steps.
 	for_runner : Spec, Host, (Step -> Bool) -> Try(List(Placed), Scm.Problem)
 	for_runner = |spec, host, also| {
 		var $out = []
 		for p in spec.steps {
-			if p.only.is_empty() {
+			core = p.only.is_empty()
+			if core or p.only.contains(host) {
 				if !also(p.step) {
 					match Step.refusal(p.step, host) {
-						Ok(why) => return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on ${Step.host_name(host)}: ${why}; put it in (only ...) for the other hosts" })
+						Ok(why) => {
+							hint = if (core) "; put it in (only ...) for the other hosts" else ""
+							return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on ${Step.host_name(host)}: ${why}${hint}" })
+						}
 						Err(_) => {}
 					}
 				}
-				$out = $out.append(p)
-			} else if p.only.contains(host) {
 				$out = $out.append(p)
 			}
 		}
 		Ok($out)
 	}
 
-	## Why a core step cannot run on a host (docs/BOINK_SPECS.md 5).
+	## Why a step cannot run on a host (docs/BOINK_SPECS.md 5 and 6.1): the one
+	## list of every runner's refusals, so every runner refuses with the same
+	## `error` line.
 	refusal : Step, Host -> Try(Str, [Runs])
 	refusal = |step, host|
 		match (host, step) {
+			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
+			(Web, AnswerPort(_)) | (Web, ExpectPortSent(_)) | (Web, EmitPort(_)) => Ok("ports come with SP5")
+			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
+			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
+			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
+			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
@@ -1479,6 +1490,17 @@ expect {
 expect {
 	spec = Step.parse("(test \"a\" (steps\n  (expect-allocs \"add\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Native).map_err(Scm.describe) == Err("2:3: expect-allocs does not run on native: the native runner has no allocator; put it in (only ...) for the other hosts")
+}
+
+## The web runner's refusals: a core step, and a step of its own `only` block.
+expect {
+	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :body \"\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps (only web native (emit-port \"p\" \"1\"))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: emit-port does not run on web: ports come with SP5")
+		and Step.for_host(spec, Native).is_ok()
 }
 
 ## Ten bad specs, each with its error at its line and column.

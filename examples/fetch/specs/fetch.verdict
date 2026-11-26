@@ -1,0 +1,31 @@
+test "Fetch: stubbed requests answered by run-effect"
+ok 1 expect-text css "#state" "nothing yet"
+ok 2 expect-pending-effects 0
+ok 3 stub-http "quote" "/quote" 200 "[\"one\",\"two\"]"
+ok 4 click role button "Load"
+ok 5 expect-text css "#state" "loading"
+ok 6 expect-pending-effects 1
+ok 7 run-effect 1
+ok 8 expect-pending-effects 0
+ok 9 expect-text css "#state" "loaded: one two"
+ok 10 stub-http "missing" "/missing/quote" 404 ""
+ok 11 stub-http "echo" "/echo" 201 "hello back" "x-echo" "yes"
+ok 12 click role button "Load a 404"
+ok 13 click role button "Post"
+ok 14 expect-pending-effects 2
+ok 15 run-effect 3
+ok 16 expect-text css "#state" "echo 201: hello back (yes)"
+ok 17 run-effect 2
+ok 18 expect-text css "#state" "error: Request failed with status 404"
+ok 19 stub-http "down" "http://127.0.0.1:1/quote" 200 ""
+ok 20 stub-http-reject "down" network "refused"
+ok 21 click role button "No server"
+ok 22 run-effect 4
+ok 23 expect-text css "#state" "error: The request never completed"
+ok 24 stub-http-reject "/slow" timeout ""
+ok 25 click role button "Too slow"
+ok 26 run-effect 5
+ok 27 expect-text css "#state" "error: The request timed out"
+ok 28 expect-pending-effects 0
+ok 29 expect-law
+passed 29 of 29

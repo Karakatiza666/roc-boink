@@ -1,0 +1,18 @@
+test "Locators: each kind once, the clock and navigate"
+ok 1 click role button "Add"
+ok 2 expect-text label "clicks" "1"
+ok 3 fill label "Name" "Ada"
+ok 4 expect-text test-id "greeting" "Hello Ada"
+ok 5 click text "Add"
+ok 6 expect-text css "span[aria-label]" "2"
+ok 7 expect-count css "span" 2
+ok 8 expect-text css "span" @1 "Ticks"
+ok 9 advance 250
+ok 10 expect-text label "Ticks" "2 at 200"
+ok 11 advance 50
+ok 12 expect-text label "Ticks" "3 at 300"
+ok 13 navigate "/a"
+ok 14 expect-current-location "/a"
+ok 15 expect-text css "p.path" "at /a"
+ok 16 expect-law
+passed 16 of 16

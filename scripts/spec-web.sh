@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# The web spec runner's gate (docs/BOINK_SPECS.md 6.1, step SP2): each spec below runs on the
-# native runner (TestHost, `roc test` of its app) and on the web runner (tests/spec/web.roc,
-# headless Chromium on the check host), and the two lists of verdict lines must be equal up to
-# each line's ` # ` (BOINK_SPECS 3.4: the reason after it is the runner's own words).
-# Then two mutants must fail the same compare: the web runner without the `#app` scope of its
-# locators (the counter's `css "div"` then also matches `<div id="app">`), and the web runner
-# without the test clock (platforms/web/www/test-clock.js; the `advance` steps then fail).
+# The web spec runner's gate (docs/BOINK_SPECS.md 6.1, steps SP2 and SP2b): each spec below runs
+# on the web runner (tests/spec/web.roc, headless Chromium on the check host), and its verdict
+# lines must equal the spec's golden (DIR/NAME.verdict, or DIR/NAME.web.verdict where the web
+# runner refuses the spec), the same goldens as the native runner's (zig build spec-native):
+# scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
+# Then mutants must fail the compare: the web runner without the `#app` scope of its locators
+# (the counter's `css "div"` then also matches `<div id="app">`), the web runner without the
+# test clock (platforms/web/www/test-clock.js; the `advance` steps then fail), a web refusal
+# removed from `Step.refusal` (the fetch spec then runs on the web and fails), and a changed
+# golden line.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant]. Run from the repo root after
 # `zig build host` (zig build spec-web does both). Work files: .tmp/spec-web/.
-# The native lines: the app's `expect` prints them only when the spec fails, so the script runs
-# a copy of the app (in .tmp/spec-web/native/, beside links to the packages it imports) whose
-# expect always prints them (`dbg`), and reads them from `roc test`.
+# BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
@@ -20,10 +21,11 @@ opt=$2 port=$3 mutant=1
 cd "$root" || exit 2
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
+[ -n "${BLESS:-}" ] && mutant=0
 work=$root/.tmp/spec-web
 rm -rf "$work"
-mkdir -p "$work/native" "$work/out"
+mkdir -p "$work/out"
 pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port"
@@ -31,51 +33,9 @@ export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY
 # The app of a spec: its `(setup (app "PATH"))`.
 app_of() { sed -n 's/.*(app "\([^"]*\)".*/\1/p' "$1" | head -1; }
 
-# Native lines: a copy of the app beside links to the files around it (the packages and the
-# spec it imports by relative paths) prints the report in its expect, passing or not.
-for d in "$root"/*/; do ln -s "$d" "$work/native/$(basename "$d")"; done
-rm "$work/native/examples" "$work/native/tests"
-for s in "${specs[@]}"; do
-	src=$(app_of "$s")
-	name=$(basename "$s" .scm)
-	app=$(basename "${src%/app.roc}" .roc)
-	log=$work/out/$app.native.log
-	if [ ! -f "$log" ]; then
-		dir=$(dirname "$src")
-		case $dir in examples | examples/* | tests/*) ;; *) echo "spec-web: $s: app $src is not under examples/ or tests/" >&2; exit 1 ;; esac
-		mkdir -p "$work/native/$dir"
-		for f in "$dir"/*; do [ -e "$work/native/$f" ] || [ "$f" = "$src" ] || ln -s "$root/$f" "$work/native/$f"; done
-		python3 -I - "$src" "$work/native/$src" <<-'PY' || exit 1
-			import sys
-			s = open(sys.argv[1]).read()
-			old = "if !report.ok {"
-			assert s.count(old) == 1, sys.argv[1] + ": no `if !report.ok {` in its spec expect"
-			open(sys.argv[2], "w").write(s.replace(old, "if Bool.True {"))
-		PY
-		"$roc" test "$work/native/$src" >"$log" 2>&1
-	fi
-	# The dbg output of each spec is its report as a Roc string: `[dbg] "`, the lines (a
-	# quote and a backslash escaped), and a closing `"`. This spec's starts with its test line.
-	node -e '
-		const [file, scm] = process.argv.slice(1);
-		const fs = require("fs");
-		const name = /\(test\s+("(?:[^"\\]|\\.)*")/.exec(fs.readFileSync(scm, "utf8"));
-		const log = fs.readFileSync(file, "utf8");
-		const at = name ? log.indexOf("[dbg] \"test " + name[1].replace(/["\\]/g, "\\$&")) : -1;
-		if (at < 0) process.exit(1);
-		const body = log.slice(at + 7);
-		const end = body.indexOf("\n\"\n");
-		if (end < 0) process.exit(1);
-		process.stdout.write(body.slice(0, end + 1).replace(/\\(.)/g, "$1"));
-	' "$log" "$s" >"$work/out/$name.native" || {
-		cat "$log" >&2
-		echo "spec-web: $s: no native verdict lines in the roc test output" >&2
-		exit 1
-	}
-done
-
 # The apps on the check host, and the dev server.
-for src in $(for s in "${specs[@]}"; do app_of "$s"; done | sort -u); do
+# A spec the web runner refuses (a NAME.web.verdict) opens no page, so its app is not built.
+for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
 	app=$(basename "${src%/app.roc}" .roc)
 	# The check flavor, built here, so the gate needs only the host (zig build host).
 	scripts/roc-build-app.sh "$roc" "$opt" "$src" "build/$opt/$app.wasm" || exit 1
@@ -93,21 +53,20 @@ done
 # The whole run has a time limit; a step waits at most 5 s for an element.
 web() {
 	local dir=$1 out=$2
+	shift 2
+	[ $# -gt 0 ] || set -- "${specs[@]}"
 	rm -f "$out.bin"
 	# roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
 	"$roc" build --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
 	[ -x "$out.bin" ] || { cat "$out.build" >&2; return 2; }
-	timeout 300 "$out.bin" "${specs[@]}" >"$out" 2>"$out.err"
+	timeout 300 "$out.bin" "$@" >"$out" 2>"$out.err"
 }
 
 # The lines of one spec in a runner's output: from its `test` line to its last line.
 part() { awk -v h="$1" '$0 == h { on = 1 } on { print } on && /^(passed |failed at step |error )/ { exit }' "$2"; }
 
-# Equal up to each line's ` # `.
-same() {
-	local name=$1 web=$2
-	diff <(sed 's/ # .*//' "$work/out/$name.native") <(sed 's/ # .*//' "$web")
-}
+# The `test` line of a spec: `test "NAME"` from its `(test "NAME"` (a name with no escapes).
+head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 
 web tests/spec "$work/out/web"
 rc=$?
@@ -116,46 +75,58 @@ bad=0
 for s in "${specs[@]}"; do
 	name=$(basename "$s" .scm)
 	# The web runner prints the specs one after the other; each starts with its `test` line.
-	head=$(head -1 "$work/out/$name.native")
-	part "$head" "$work/out/web" >"$work/out/$name.web"
-	if same "$name" "$work/out/$name.web"; then
-		echo "spec-web: $s: web = native ($(tail -1 "$work/out/$name.web"))"
+	part "$(head_of "$s")" "$work/out/web" >"$work/out/$name.web"
+	if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
+		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
 	else
-		echo "spec-web: $s: the web verdict lines differ from the native ones (< native, > web)" >&2
 		bad=1
 	fi
 done
-[ $bad = 0 ] && [ $rc = 0 ] || { echo "spec-web: FAIL" >&2; exit 1; }
+# Exit 1 is a failed or refused spec, which its golden may expect.
+[ $bad = 0 ] || { echo "spec-web: FAIL" >&2; exit 1; }
 
-# The mutants: a copy of the web runner with one change must fail the compare of one spec.
-# mutant NAME OLD NEW SPEC: NAME for the messages, OLD to NEW in web.roc (once).
+# The mutants: a copy of the web runner (tests/spec/ and packages/spec/) with one change must
+# fail the compare of one spec. mutant NAME FILE OLD NEW SPEC KEY: NAME for the messages, OLD to
+# NEW in FILE (once; tests/spec/web.roc or packages/spec/Step.roc), KEY names the work files.
 mutant() {
-	local what=$1 old=$2 new=$3 spec=$4 name m=$work/mutant-$5
-	mkdir -p "$m/tests/spec"
-	ln -s "$root/packages" "$m/packages"
+	local what=$1 file=$2 old=$3 new=$4 spec=$5 key=$6 name m=$work/mutant-$6
+	mkdir -p "$m/tests/spec" "$m/packages"
+	for d in packages/*/; do ln -s "$root/$d" "$m/packages/$(basename "$d")"; done
+	rm "$m/packages/spec"
+	cp -r packages/spec "$m/packages/spec"
 	cp tests/spec/web.roc tests/spec/Missing.roc "$m/tests/spec/"
-	python3 -I - "$m/tests/spec/web.roc" "$old" "$new" <<-'PY' || exit 1
+	python3 -I - "$m/$file" "$old" "$new" <<-'PY' || exit 1
 		import sys
 		p, old, new = sys.argv[1:]
 		s = open(p).read()
-		assert s.count(old) == 1, "the mutant does not apply (web.roc changed): " + old
+		assert s.count(old) == 1, "the mutant does not apply (" + p + " changed): " + old
 		open(p, "w").write(s.replace(old, new))
 	PY
-	web "$m/tests/spec" "$work/out/mutant-$5"
-	[ $? -le 1 ] || { cat "$work/out/mutant-$5.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
+	web "$m/tests/spec" "$work/out/mutant-$key" "$spec"
+	[ $? -le 1 ] || { cat "$work/out/mutant-$key.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
-	part "$(head -1 "$work/out/$name.native")" "$work/out/mutant-$5" >"$work/out/$name.mutant-$5"
-	if same "$name" "$work/out/$name.mutant-$5" >/dev/null; then
+	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
+	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>/dev/null; then
 		echo "spec-web: the mutant ($what) was not killed" >&2
 		exit 1
 	fi
-	echo "spec-web: mutant ($what) killed: $(grep -m1 '^fail ' "$work/out/$name.mutant-$5" | sed 's/ # .*//')"
+	echo "spec-web: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" | sed 's/ # .*//')"
 }
 if [ $mutant = 1 ]; then
 	# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
-	mutant 'no #app scope' 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
+	mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
 	# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
 	# test-clock.js in the page, and the `advance` steps of locators.scm fail.
-	mutant 'no test clock' '/?manual-time"' '/"' tests/spec/specs/locators.scm clock
+	mutant 'no test clock' tests/spec/web.roc '/?manual-time"' '/"' tests/spec/specs/locators.scm clock
+	# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
+	# as its golden says (the runner opens its page, which this gate does not build or serve).
+	mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal
+	# A changed golden line: the counter's web lines against its golden with line 2 changed.
+	sed '2s/$/ (mutant)/' "${specs[0]%.scm}.verdict" >"$work/out/mutant.verdict"
+	if scripts/spec-verdict.sh web "${specs[0]}" "$work/out/counter.web" "$work/out/mutant.verdict" 2>/dev/null; then
+		echo "spec-web: the mutant (a changed golden line) was not killed" >&2
+		exit 1
+	fi
+	echo "spec-web: mutant (a changed golden line of ${specs[0]}) killed"
 fi
 echo "spec-web: ok"

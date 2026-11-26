@@ -15,7 +15,7 @@
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
-//!   zig build spec-native  the examples' specs natively with effects (platforms/spec); part of test
+//!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
@@ -241,12 +241,13 @@ pub fn build(b: *std.Build) void {
     const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
     test_step.dependOn(&roc_test_spec_page.step);
-    // The examples' specs natively with effects: each app built on the test-only spec
-    // platform with --replace-dep, linked with its host (platforms/spec/run.sh,
-    // docs/BOINK_SPECS.md 16).
+    // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
+    // the test-only spec platform with --replace-dep, linked with its host, its verdict lines
+    // diffed against the spec's .verdict golden (platforms/spec/run.sh, docs/BOINK_SPECS.md
+    // 3.4 and 16; BLESS=1 writes the goldens).
     const spec_native = b.addSystemCommand(&.{ "platforms/spec/run.sh", roc, b.graph.zig_exe, "build/spec-native" });
     spec_native.has_side_effects = true;
-    b.step("spec-native", "Run the examples' specs natively with effects on the spec platform (platforms/spec)").dependOn(&spec_native.step);
+    b.step("spec-native", "Run the specs natively with effects on the spec platform (platforms/spec) against their .verdict goldens").dependOn(&spec_native.step);
     test_step.dependOn(&spec_native.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
@@ -346,12 +347,12 @@ pub fn build(b: *std.Build) void {
     }
     {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
-        // equal the native runner's for each spec, and its two mutants fail. The Boink port, so
-        // never at the same time as e2e-web.
+        // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
+        // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
-        b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with the native runner's").dependOn(&run.step);
+        b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.

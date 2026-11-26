@@ -1,6 +1,6 @@
 ; The steps the web runner takes from tests/spec/Missing.roc, and press
-; (tests/spec/spec_page.roc). The native and the web runner give equal verdict
-; lines (scripts/spec-web.sh).
+; (tests/spec/spec_page.roc). The native and the web runner give the lines of
+; steps.verdict (spec-native, spec-web).
 (test "Steps: focus, select, submit, pointer, marks, press"
   (setup (app "tests/spec/spec_page.roc"))
   (steps

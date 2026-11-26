@@ -1,0 +1,13 @@
+test "Ports: three messages raise the level, then the subscription leaves"
+ok 1 expect-port-sent "status" 1 "listening"
+ok 2 expect-subs 1
+ok 3 emit-port "excitement" "\"\""
+ok 4 expect-text css "#level" "Your excitement level for Roc: 1"
+ok 5 expect-port-sent "level" 1 "1"
+ok 6 emit-port "excitement" "\"\""
+ok 7 emit-port "excitement" "\"\""
+ok 8 expect-port-sent "level" 3 "3"
+ok 9 expect-visible css "#capped"
+ok 10 expect-subs 0
+ok 11 expect-law
+passed 11 of 11

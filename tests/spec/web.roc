@@ -72,16 +72,10 @@ run! = |page, base, source| {
 	}
 	head = "test ${Emit.quote(spec.name)}"
 	error = |pos, message| { ok: Bool.False, lines: [head, "error ${Scm.describe({ pos, message })}"] }
+	# The steps this runner does not run yet are refused there (`Step.refusal`).
 	placed = match Step.for_host(spec, Web) {
 		Ok(ps) => ps
 		Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
-	}
-	# The steps this runner does not run yet, refused as `Step.for_host` refuses.
-	for p in placed {
-		match refusal(p.step) {
-			Ok(why) => return error(p.pos, "${Step.name(p.step)} does not run on web: ${why}; put it in (only ...) for the other hosts")
-			Err(_) => {}
-		}
 	}
 	app_name = match app_of(spec.setup) {
 		Ok(name) => name
@@ -191,19 +185,6 @@ js_str = |s| {
 }
 
 # ---------------------------------------------------------------- steps
-
-## The steps the web runner does not run yet, and why.
-refusal : Step -> Try(Str, [Runs])
-refusal = |s|
-	match s {
-		StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
-		AnswerPort(_) | ExpectPortSent(_) | EmitPort(_) => Ok("ports come with SP5")
-		ExpectAllocs(_) => Ok("allocation limits come with SP5")
-		ExpectTasks(_) => Ok("task names come with SP5")
-		DevSave | DevError(_) => Ok("dev mode is not on the check host")
-		_ if Step.is_host(s) => Ok("a host step of another runner")
-		_ => Err(Runs)
-	}
 
 ## Run one step. The state is the history the runner made (`navigate`), so
 ## `back` and `forward` stay on the app's page, as on the native runner.
