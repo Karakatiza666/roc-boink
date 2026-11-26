@@ -348,13 +348,9 @@ Dvui :: [].{
 	## Where a child of a `stack` sits.
 	Anchor : [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight]
 
-	## `Clip` and `Ellipsis` are one line; `Words` breaks lines at spaces.
-	Wrap : [Clip, Ellipsis, Words]
-
-	Axis : [Vertical, Horizontal, Both]
-
-	## Where a label's text sits in a label wider than it (`text_align`).
-	TextAlign : [Left, Center, Right]
+	Wrap : Style.Wrap
+	Axis : Style.Axis
+	TextAlign : Style.TextAlign
 
 	## `Sans` and `Mono` are the theme's body and monospace fonts, `Serif` DVUI's
 	## Vera Serif; `Family` any family the window knows (`font_face`).
@@ -363,15 +359,11 @@ Dvui :: [].{
 	## A face of a `font_face` font.
 	FontVariant : [Regular, Bold, Italic, BoldItalic]
 
-	## The pointer over a node (`cursor`). A button shows `Pointer` by itself.
-	Cursor : [Default, Pointer, Text, Move, NotAllowed, Wait, Crosshair]
+	Cursor : Style.Cursor
 
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
 
-	## Batch 3B. How an image fills a box of another shape: `Contain` (whole image,
-	## aspect kept), `Cover` (box filled, aspect kept, cropped), `Fill` (stretched),
-	## `None` (natural size, cropped).
-	Fit : [Contain, Cover, Fill, None]
+	Fit : Style.Fit
 
 	## Batch 3B. The direction of a `table` sort (`on_sort`).
 	SortDir : [Asc, Desc]
@@ -400,14 +392,8 @@ Dvui :: [].{
 	## Batch 3B. A line of a `plot`.
 	Series : { label : Str, points : List((F64, F64)), color : Color }
 
-	## Batch 2A. Where a `popover` opens, next to its anchor.
-	Placement : [Above, Below, Start, End]
-
-	## Which engine lays out a window: `Css` (the default: the Zig port of Taffy,
-	## flexbox, grid, block, absolute positioning; docs/gpu/styling-css.md M3) or `Dvui`
-	## (**deprecated**: DVUI's own boxes, kept for one release and then removed).
-	## Without the prop, `BOINK_LAYOUT=dvui` in the environment picks Dvui.
-	LayoutEngine : [Css, Dvui]
+	Placement : Style.Placement
+	LayoutEngine : Style.LayoutEngine
 
 	## Batch 2A. A modifier of a `shortcut`.
 	Mod : [Ctrl, Shift, Alt, Cmd]
@@ -441,14 +427,7 @@ Dvui :: [].{
 	## (with the host's emulations of `gap`, `justify`, `grid_cols` and flow justify)
 	## will be removed. `Dvui.layout(Css)` stays valid (it is the default).
 	layout : Dvui.LayoutEngine -> Prop(s, w) where [w.accepts_window : w -> {}]
-	layout = |e|
-		Prop.static(
-			"layout",
-			match e {
-				Css => "css"
-				Dvui => "dvui"
-			},
-		)
+	layout = |e| Prop.static("layout", Style.layout_engine_wire(e))
 
 	## The initial size in logical pixels; the user may resize.
 	size : U32, U32 -> Prop(s, w) where [w.accepts_window : w -> {}]
@@ -538,7 +517,7 @@ Dvui :: [].{
 	## A scroll view. The offset is host state. An `each` directly inside it
 	## (or inside its one column/row) is virtualized: only visible items are drawn.
 	scroll : Dvui.Axis, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
-	scroll = |axis, props, children| View.node("scroll", flat(props).prepend(Static("axis", axis_str(axis))), children)
+	scroll = |axis, props, children| View.node("scroll", flat(props).prepend(Static("axis", Style.axis_wire(axis))), children)
 
 	## Empty space that takes a share of the free space (as a `Fill` child).
 	spacer : {} -> View(s)
@@ -656,19 +635,11 @@ Dvui :: [].{
 	italic = |{}| Prop.static("italic", "")
 
 	wrap : Dvui.Wrap -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
-	wrap = |wr| Prop.static("wrap", wrap_str(wr))
+	wrap = |wr| Prop.static("wrap", Style.wrap_wire(wr))
 
 	## The text's place in a label wider than it (a `Fill` or `Px` width).
 	text_align : Dvui.TextAlign -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
-	text_align = |a|
-		Prop.static(
-			"text_align",
-			match a {
-				Left => "left"
-				Center => "center"
-				Right => "right"
-			},
-		)
+	text_align = |a| Prop.static("text_align", Style.text_align_wire(a))
 
 	## A font family by role: `font_family(Mono)` for logs and numbers.
 	font_family : Dvui.FontFamily -> Prop(s, w) where [w.accepts_font : w -> {}]
@@ -685,19 +656,7 @@ Dvui :: [].{
 
 	## The pointer while it is over this node (the innermost node that sets one wins).
 	cursor : Dvui.Cursor -> Prop(s, w)
-	cursor = |c|
-		Prop.static(
-			"cursor",
-			match c {
-				Default => "default"
-				Pointer => "pointer"
-				Text => "text"
-				Move => "move"
-				NotAllowed => "not_allowed"
-				Wait => "wait"
-				Crosshair => "crosshair"
-			},
-		)
+	cursor = |c| Prop.static("cursor", Style.cursor_wire(c))
 
 	## The user can select and copy the text of this label.
 	selectable : {} -> Prop(s, w) where [w.accepts_text_flow : w -> {}]
@@ -1078,16 +1037,7 @@ Dvui :: [].{
 
 	## Where a `popover` opens (default `Below`).
 	placement : Dvui.Placement -> Prop(s, w) where [w.accepts_overlay : w -> {}]
-	placement = |p|
-		Prop.static(
-			"placement",
-			match p {
-				Above => "above"
-				Below => "below"
-				Start => "start"
-				End => "end"
-			},
-		)
+	placement = |p| Prop.static("placement", Style.placement_wire(p))
 
 	## A header that opens and closes its children. Without `open_of` it starts
 	## closed and the host keeps its state.
@@ -1131,7 +1081,7 @@ Dvui :: [].{
 	## Two panes with a handle between them: `Horizontal` side by side, `Vertical`
 	## one above the other. Without `ratio_of` the host keeps the ratio.
 	split : Dvui.Axis, List(Prop(s, Dvui.Split)), View(s), View(s) -> View(s)
-	split = |axis, props, first, second| View.node("split", flat(props).prepend(Static("axis", axis_str(axis))), [first, second])
+	split = |axis, props, first, second| View.node("split", flat(props).prepend(Static("axis", Style.axis_wire(axis))), [first, second])
 
 	## The first pane's share, 0 to 1 (live state, as a slider's value).
 	ratio_of : (s -> F64) -> Prop(s, w) where [w.accepts_split : w -> {}]
@@ -1274,16 +1224,7 @@ Dvui :: [].{
 
 	## How the image fills its box (default `Contain`).
 	fit : Dvui.Fit -> Prop(s, w) where [w.accepts_fit : w -> {}]
-	fit = |f|
-		Prop.static(
-			"fit",
-			match f {
-				Contain => "contain"
-				Cover => "cover"
-				Fill => "fill"
-				None => "none"
-			},
-		)
+	fit = |f| Prop.static("fit", Style.fit_wire(f))
 
 	## The line height as a factor of the font's (1.0 is the font's own).
 	line_height : F64 -> Prop(s, w) where [w.accepts_font : w -> {}]
@@ -1505,8 +1446,7 @@ Dvui :: [].{
 	## `LastWindow` (the main window was closed and has no `on_close`).
 	QuitReason : [System, LastWindow]
 
-	## How the children of `animate` come in.
-	Motion : [Fade, Vertical, Horizontal]
+	Motion : Style.Motion
 
 	## The x alignment of a table column (`col_align`).
 	ColumnAlign : [Start, Center, End]
@@ -1543,7 +1483,7 @@ Dvui :: [].{
 	## `ms` milliseconds when this node mounts. Mount it again (`show`, `switch`, a
 	## keyed `each`) to play it again; reduced motion shows the children at once.
 	animate : Dvui.Motion, U32, List(Prop(s, Dvui.Container)), List(View(s)) -> View(s)
-	animate = |m, ms, props, children| View.node("animate", flat(props).prepend(Static("transition", ms.to_str())).prepend(Static("motion", motion_wire(m))), children)
+	animate = |m, ms, props, children| View.node("animate", flat(props).prepend(Static("transition", ms.to_str())).prepend(Static("motion", Style.motion_wire(m))), children)
 
 	## A tree of rows over a flat list (an outline: each item has a depth). Rows under
 	## a closed branch are not drawn, and a long tree is culled as a list in a scroll.
@@ -1701,14 +1641,6 @@ appearance_event = |ev|
 	match ev.split_on("\t") {
 		[sch, rm, sc] => { scheme: if sch == "dark" Dark else Light, reduced_motion: rm == "1", scale: F64.from_str(sc) ?? 1 }
 		_ => { scheme: Light, reduced_motion: Bool.False, scale: 1 }
-	}
-
-motion_wire : Dvui.Motion -> Str
-motion_wire = |m|
-	match m {
-		Fade => "fade"
-		Vertical => "vertical"
-		Horizontal => "horizontal"
 	}
 
 # Widgets 3: a hex digit's value.
@@ -1911,22 +1843,6 @@ anchor_str = |a|
 		BottomLeft => "0 1"
 		Bottom => "0.5 1"
 		BottomRight => "1 1"
-	}
-
-wrap_str : Dvui.Wrap -> Str
-wrap_str = |w|
-	match w {
-		Clip => "clip"
-		Ellipsis => "ellipsis"
-		Words => "words"
-	}
-
-axis_str : Dvui.Axis -> Str
-axis_str = |a|
-	match a {
-		Vertical => "y"
-		Horizontal => "x"
-		Both => "xy"
 	}
 
 # Event data of a key: key, code and flags, split by tabs (as `Html`).

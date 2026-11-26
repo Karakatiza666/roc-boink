@@ -90,6 +90,35 @@ Style := {
 	## DVUI fonts have two weights (`Inherit`: the parent's, writes no prop).
 	Weight : [Inherit, Regular, Bold]
 
+	## `Clip` and `Ellipsis` are one line; `Words` breaks lines at spaces (`Dvui.wrap`).
+	Wrap : [Clip, Ellipsis, Words]
+
+	## The scroll axis of `Dvui.scroll` and the split axis of `Dvui.split`.
+	Axis : [Vertical, Horizontal, Both]
+
+	## Where a label's text sits in a label wider than it (`Dvui.text_align`).
+	TextAlign : [Left, Center, Right]
+
+	## The pointer over a node (`Dvui.cursor`). A button shows `Pointer` by itself.
+	Cursor : [Default, Pointer, Text, Move, NotAllowed, Wait, Crosshair]
+
+	## Batch 3B. How an image fills a box of another shape (`Dvui.fit`): `Contain`
+	## (whole image, aspect kept), `Cover` (box filled, aspect kept, cropped), `Fill`
+	## (stretched), `None` (natural size, cropped).
+	Fit : [Contain, Cover, Fill, None]
+
+	## Batch 2A. Where a `popover` opens, next to its anchor (`Dvui.placement`).
+	Placement : [Above, Below, Start, End]
+
+	## Which engine lays out a window (`Dvui.layout`): `Css` (the default: the Zig port
+	## of Taffy, flexbox, grid, block, absolute positioning; docs/gpu/styling-css.md M3)
+	## or `Dvui` (**deprecated**: DVUI's own boxes, kept for one release and then
+	## removed). Without the prop, `BOINK_LAYOUT=dvui` in the environment picks Dvui.
+	LayoutEngine : [Css, Dvui]
+
+	## How the children of `Dvui.animate` come in.
+	Motion : [Fade, Vertical, Horizontal]
+
 	## What the host knows about a widget (host state: no Roc call). `Dvui.styled`
 	## samples a status function at five points when the view is built.
 	Status : { hovered : Bool, pressed : Bool, focused : Bool, disabled : Bool }
@@ -323,6 +352,75 @@ Style := {
 			Inherit => ""
 			Regular => "400"
 			Bold => "700"
+		}
+
+	wrap_wire : Style.Wrap -> Str
+	wrap_wire = |w|
+		match w {
+			Clip => "clip"
+			Ellipsis => "ellipsis"
+			Words => "words"
+		}
+
+	axis_wire : Style.Axis -> Str
+	axis_wire = |a|
+		match a {
+			Vertical => "y"
+			Horizontal => "x"
+			Both => "xy"
+		}
+
+	text_align_wire : Style.TextAlign -> Str
+	text_align_wire = |a|
+		match a {
+			Left => "left"
+			Center => "center"
+			Right => "right"
+		}
+
+	cursor_wire : Style.Cursor -> Str
+	cursor_wire = |c|
+		match c {
+			Default => "default"
+			Pointer => "pointer"
+			Text => "text"
+			Move => "move"
+			NotAllowed => "not_allowed"
+			Wait => "wait"
+			Crosshair => "crosshair"
+		}
+
+	fit_wire : Style.Fit -> Str
+	fit_wire = |f|
+		match f {
+			Contain => "contain"
+			Cover => "cover"
+			Fill => "fill"
+			None => "none"
+		}
+
+	placement_wire : Style.Placement -> Str
+	placement_wire = |p|
+		match p {
+			Above => "above"
+			Below => "below"
+			Start => "start"
+			End => "end"
+		}
+
+	layout_engine_wire : Style.LayoutEngine -> Str
+	layout_engine_wire = |e|
+		match e {
+			Css => "css"
+			Dvui => "dvui"
+		}
+
+	motion_wire : Style.Motion -> Str
+	motion_wire = |m|
+		match m {
+			Fade => "fade"
+			Vertical => "vertical"
+			Horizontal => "horizontal"
 		}
 }
 
