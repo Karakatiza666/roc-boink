@@ -890,3 +890,5 @@ Bold: over the budget in `perf/sizes.tsv`.
 | F, one variant with a flat payload | +7,101 | `stress` over |
 
 Recommendation: (a). Sharing one `View` variant does not make the second kind free in Roc as it is; it costs more bytes and reads worse. The budgets for (a) need no raise today; `stress` is the one that the next change to `Lift` or `View` will push over first. The user decides (session 06).
+
+User decision (2026-11-26, relayed by session 06): AW0c option (a). `Derive` (K1) and `Await` (C5) stay two separate `View` variants, with no budget change. AW1 goes ahead in its plan order with C5 and the budgets of section 5.
