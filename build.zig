@@ -231,6 +231,11 @@ pub fn build(b: *std.Build) void {
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_step.dependOn(&roc_test_ui.step);
+    // The counter spec (examples/counter/specs/counter.scm) on the native spec runner:
+    // an `expect` in the app runs `Native.check` (docs/BOINK_SPECS.md 5).
+    const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", "examples/counter.roc" });
+    roc_test_counter_spec.has_side_effects = true;
+    test_step.dependOn(&roc_test_counter_spec.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;

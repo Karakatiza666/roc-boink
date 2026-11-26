@@ -127,7 +127,7 @@ The canonical lines are the union vocabulary of today's three dialects, with one
 | Limit | TestHost cannot suspend a direct-style task (Roc has no coroutine). A task runs to its end at its start, with the answers staged before. So `run-effect N` only checks that request N was answered, and `expect-pending-effects` is not a native core step. A spec that interleaves requests (an ABA spec) puts those steps in `(only web desktop dvui ...)`. The desktop and DVUI simulation hosts suspend on fibers, so they run every step [inferred] |
 | Boink checks | `expect-law` is `lawful`; `expect-calls` is `evals`; `expect-writes` is `writes`; `expect-allocs` is not native (no allocator): refused for `native` |
 | Built (SP1) | `TestHost.dom` (a `Node` tree; each element and subscription has an identity kept while it stays mounted, for focus, field state and `expect-same-node`), `TestHost.dispatch` (the web host's bubbling: the element and its ancestors, nearest first, one refresh each). `packages/spec/Dom.roc` (roles, names, visibility, locators, a CSS subset), `packages/spec/Native.roc` (`Native.check(source, view, model)` gives the verdict lines of 3.4). An app runs its specs in an `expect`: `examples/counter.roc` with `examples/counter/specs/counter.scm`, run by `roc test examples/counter.roc` |
-| Found in SP1 | A `Ctx` handler cannot run in a pure step, and an effectful runner cannot see what it starts either: `Ctx` and `Io` give `{}` and Roc has no mutable cell, so a request, a port send, a URL push or a task the app starts never reaches the runner. So `stub-http` only stages a stub, a step that reaches a `Ctx` handler fails with that reason, task nodes do not run, and `run-effect`, `answer-port`, `expect-port-sent`, `expect-document-title` (Boink has none), `expect-blocks` (TestHost has no blocks), `dev-save` and `dev-error` are refused for `native` (`Step.refusal`). Effects are tested on the web, desktop and DVUI runners. A pure test `Ctx` that records sends (a core change) would lift this |
+| Found in SP1 | A `Ctx` handler cannot run in a pure step, and an effectful runner cannot see what it starts either: `Ctx` and `Io` give `{}` and Roc has no mutable cell, so a request, a port send, a URL push or a task the app starts never reaches the runner. So `stub-http` only stages a stub, a step that reaches a `Ctx` handler fails with that reason, task nodes do not run, and `run-effect`, `answer-port`, `expect-port-sent`, `expect-document-title` (Boink has none), `expect-blocks` (TestHost has no blocks), `dev-save` and `dev-error` are refused for `native` (`Step.refusal`). Effects are tested on the web, desktop and DVUI runners. A test `Ctx` that records sends would lift this: section 16 (SP1b) designs it |
 | Native meanings SP2 matches | `navigate` sets the location and fires the `url` subscriptions (an in-app move, as `history.pushState` then `popstate`, not a page load); `advance` ticks each `every` subscription at the multiples of its period on a clock that starts at 0 (no `frame` ticks); `pointer-move`/`pointer-down` send the data "0 0 0 0 0 0"; `label` finds `aria-label`, `aria-labelledby` and `<label>` (for and around); `text` finds the deepest element whose whole text is the string |
 
 ## 6. Web runner
@@ -255,3 +255,192 @@ Rows for 6.2 (paste after the E1 row):
 ```
 
 Place in 6.1: FZ1 at "any" (no held file except `hostlib/engine` during A4 to A10: after A10). SP0 and SP1 at "any" (new package; SP1 touches `packages/core/TestHost.roc`, held by A4 to A10, so after A10). SP2 after M1. SP3 to SP6 after X3 and before H0 to H3, so the H steps gate on specs. FZ2 with H3.1; FZ3 after SP3.
+
+## 16. Native effects: a recording test `Ctx` (SP1b)
+
+Design, 2026-11-26, read against the tree at `9252006`; for SP1b of `docs/BOINK_CONSOLIDATE.md`. It lifts the SP1 finding of section 5: a step that reaches a `Ctx` handler fails, `stub-http` only stages a stub, task nodes do not run, and `run-effect`, `answer-port`, `expect-port-sent` are refused for `native`. Evidence labels as in `docs/BOINK_TASK_WRITES.md`: [source], [checked] (compiled or run), [measured], [inferred]. Prototype: the worktree `.tmp/wt-sp1b-proto` (not tracked source), output in `.tmp/sp1b/`.
+
+### 16.1 What blocks a pure test `Ctx`
+
+| # | Fact | Evidence |
+|---|---|---|
+| 1 | A handler with a `Ctx` has the type `s, List(U64), U64, Str, Ctx(s) => s`: effectful, whatever the `Ctx` holds | [source] `packages/core/Ctx.roc:64` (`Act`) |
+| 2 | `roc test` refuses an effect in an `expect`: "This expect performs an effect while evaluating its condition" | [checked] `.tmp/sp1b/eff_expect.roc` |
+| 3 | So no `Ctx` lets a `Ctx` handler run inside `roc test`. A pure `Ctx` needs a pure `Act`, and the web `Ctx` fields call hosted functions, which are effectful by rule | [source] `platforms/web/main.roc:85-125`; Roc rule "hosted function must be effectful" |
+| 4 | Every send returns `{}` (`send!`, `say!`), a lambda cannot reassign a `var`, and Roc has no cell. So even in an effectful program, a recorder made in Roc alone cannot hand what it saw back to the runner | [source] `Ctx.roc:17-22`; Roc rule "var reassigned in a lambda" |
+| 5 | A host can be the cell: a hosted function may take and give `Box(a)` (the web host keeps boxed replies and `Task.take!` gives back a box today) | [source] `platforms/web/Host.roc` (`take! : U64 => Box(({} -> a))`) |
+
+So "pure" is the wrong word for what is possible: the test `Ctx` is an ordinary `Ctx` whose fields record into a cell, the runner that uses it is effectful, and the cell lives in a test-only host. Two consequences: effect steps run in a built program, not in `roc test`; and that program needs a host with a cell (two hosted functions).
+
+### 16.2 Decision
+
+| Part | Decision |
+|---|---|
+| Where effect specs run | A new test-only platform `platforms/spec/`: the web platform's `requires` (`Model`, `init!`, `view`), a native target (`x64glibc`, `output: Archive`, as the DVUI platform), and a host of about 80 lines of Zig: a cell of boxed Roc values per slot, stdout, and reading the spec files. No engine: the runner is TestHost |
+| How an app gets there | `roc build --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc APP.roc`, the mechanism the web flavors use ([source] `scripts/roc-build-app.sh:75`). The app's source does not change; no release build names the spec platform |
+| The recording `Ctx` | Core `TestHost.recorder`: a `Ctx(s)` whose `send!` and `say!` call a `record!` the runner gives, and whose `access!` is the runner's. Core `Ctx`, `Io`, `Await` and `View` do not change |
+| The runner | `packages/spec`: `Native.run!` (effectful) beside `Native.check` (pure, unchanged). Both use one step function; `run!` adds the effect layer of 16.5 |
+| `roc test` | Stays: `Native.check` runs the specs with no effect step in an `expect` (counter today). A spec with an effect step runs under `Native.run!` only |
+| Tasks | Run to their end when they start, with answers staged before (the limit of section 5 is kept; `only` blocks for interleaving, Q1) |
+
+### 16.3 The core change
+
+| Module | Change | Release |
+|---|---|---|
+| `packages/core/TestHost.roc` | `Sent(s)`, `recorder`, `dispatch_with!`, `reply` (16.4). `dispatch` keeps refusing a `Ctx` handler (`NeedsCtx`), so `Native.check` stays pure | Not reachable from any app's release build: 0 B [measured, 16.8] |
+| `packages/core/Ctx.roc`, `Io.roc`, `Await.roc`, `View.roc` | None | 0 B |
+| `packages/spec/Native.roc` | `Native.run!`, the pending-effect state and the effect steps (16.5); `Step.refusal` drops the native refusals of `run-effect`, `answer-port`, `expect-port-sent` for `run!` (they stay refused for `check`) | Test code |
+| `platforms/spec/` (new) | `main.roc` (the cell slots as a `Native.Cell`, `main_for_host!` reads the spec paths and prints verdict lines), `Host.roc` (`cell_put!`, `cell_take!`, `print!`, `read!`), `Task.roc` and `WebSocket.roc` with the web API (16.6), `host/main.zig` | Test code |
+| `build.zig` | Step `spec-native`: per app with `specs/`, one `roc build --replace-dep`, one link, one run over the app's specs; then into `zig build test` | Test code |
+
+Prototype [checked]: the four TestHost functions (40 lines, `.tmp/wt-sp1b-proto/packages/core/TestHost.roc`), the platform with a 3-function host (`.tmp/wt-sp1b-proto/platforms/spec/`), and an app with one `Ctx` handler that sends a GET, a port value, a URL push and an `Io` task (`.tmp/wt-sp1b-proto/examples/specproto.roc`, on `platforms/web/main.roc`). It built against the spec platform with `--replace-dep` in 0.8 s (`--opt=dev`, `--target=x64glibc`), linked with `zig build-exe host/main.zig specproto.a -lc`, and its run printed [checked, `.tmp/sp1b/specproto`]:
+
+```
+mount: <div><button>go</button>0 </div>
+after handler: <div><button>go</button>1 </div>
+sent: http GET /a
+said: 6 out hi
+said: 4 /x 
+sent: task
+after answers: <div><button>go</button>11 hello</div> law True
+```
+
+The handler ran natively and its write applied; the four sends came out of the cell in send order; the GET's reply applied with a staged body (`hello`); the `Io` task ran with `Await.scripted` and its `io.write!` reached the held TestHost through the recorder's `access!` (`n` 1 to 11); the render law holds after.
+
+### 16.4 API
+
+```roc
+## packages/core/TestHost.roc
+
+## What a recording Ctx saw: an effect with its reply, or a task (`Ctx.Send`, with
+## the env of the handler that sent it); or an effect without a reply (`Ctx.say!`
+## kind, a, b). It wraps `Ctx.Send`, so a new send case (AW1's `Settle`) needs no
+## change here.
+Sent(s) : [Sent(Ctx.Send(s), List(U64)), Said(U8, Str, Str)]
+
+## A Ctx for tests: each send goes to `record!`, a task's model access to `access!`.
+recorder : (TestHost.Sent(s) => {}), (U32, Out.Reply(s) => (s, List(U64))), List(U64) -> Ctx(s)
+
+## `dispatch` that also runs the handlers that take a Ctx, each with `ctx_at(env)`.
+dispatch_with! : TestHost(s), U64, Str, Str, (List(U64) -> Ctx(s)) => Try(TestHost(s), [NotModeled, NoNode])
+
+## Apply a reply (an effect's answer, a task's write or end) with the env of its block.
+reply : TestHost(s), Out.Reply(s), List(U64) -> TestHost(s)
+```
+
+```roc
+## packages/spec/Native.roc
+
+## The cell a platform gives the runner: the sends not yet taken, and the host
+## while a task runs (a task's writes reach it through `access!`).
+Cell(s) : {
+	record! : TestHost.Sent(s) => {},
+	drain! : {} => List(TestHost.Sent(s)),
+	hold! : TestHost(s) => {},
+	release! : {} => TestHost(s),
+}
+
+## Run `source` on `view`: `init` gets the recording Ctx (so sends of `init!` are
+## seen), task nodes start, and every core step of 3.1 runs. The verdict lines of 3.4.
+run! : Str, View(s), (Ctx(s) => s), Native.Cell(s) => Native.Report
+```
+
+The spec platform makes the `Cell` from two hosted functions on numbered slots, `cell_put! : U32, Box(a) => {}` and `cell_take! : U32 => Box(a)`, typed by the `Cell` record it builds (slot 0 `List(Sent(Model))`, slot 1 `TestHost(Model)`). The box type is unchecked across the host, as `Task.take!` today; the cell is private to `platforms/spec/main.roc`, which reads and writes each slot at one type.
+
+### 16.5 How the runner uses it
+
+After each step that can run app code (mount, every action, `navigate`, `advance`, `tick-interval`, `emit-port`, `run-effect`), the runner drains the cell and handles each send in order. A send of a handler is handled after the handler's write is applied, as the web host does.
+
+| Send | Runner |
+|---|---|
+| `Sent(Reply(Http ...), env)`, `HttpFile` | A pending effect, numbered in send order (RS); waits for `run-effect` |
+| `Sent(Reply(Timer(key, ms)), env)` | A timer due at clock + `ms`; a key replaces the pending timer with that key (`debounce!`); `ms` 0 (`now!`) is answered after the step with the virtual clock |
+| `Sent(Reply(Url), env)` | Answered after the step with the location |
+| `Sent(Reply(Digest ...))`, `DigestFile` | Answered from a stub with label `DIGEST` (Q2) |
+| `Sent(Task(task!), env)` | Run now to its end (below) |
+| `Said(1, key)` (cancel) | Drops the pending timer with `key` (a task has already ended) |
+| `Said(2, msg)` (log) | Kept for the failure reason |
+| `Said(3, url)`, `Said(4, url)`, `Said(5, url)` | Navigate, push, replace: the location (and history for `back`/`forward`); no `url` subscription fires (as `pushState`) |
+| `Said(6, name, value)` | The port outbox, for `expect-port-sent NAME K JSON` (the K-th send on `NAME`) |
+| `Said(7/8, sel)`, `Said(9, sel, which)` | Dialog open state (visibility of the `<dialog>`), focus after the step (`expect-focused`) |
+| `Said(10, ...)` (edit report) | Ignored: TestHost has no read sets |
+
+| Step | Native meaning with the recorder |
+|---|---|
+| A step that reaches a `Ctx` handler | `TestHost.dispatch_with!` with `recorder(cell.record!, access!, env)` |
+| `stub-http`, `stub-http-reject` | Staged (as SP1); a stub answers a request by URL |
+| `run-effect N` | Pending effect N gets its stub as a `Ctx.Payload` (`status` 0 network error, 1 timeout, as `http_try`), `TestHost.reply(h, reply(payload), env)`, then drain. No stub: `fail ... # no stub for GET /a`. A request made by a task (already answered at its start): `ok` when it was answered |
+| `expect-pending-effects N` | The pending effects. Now a native core step |
+| `advance MS` | As SP1 for `every`, then the due timers in due order, each replied and drained |
+| `emit-port NAME JSON` | `dispatch_with!` on the `port` subscription (a `Ctx` port handler now runs) |
+| `answer-port N ...` | Stages the answer of the N-th port call (`Await` kind 7). A task runs at its start, so the answer is staged before the step that starts it, as a stub |
+| `expect-port-sent NAME K JSON` | The outbox |
+| Task nodes | After a step, a `task` subscription node with an identity not seen before is a started node: `dispatch_with!` with event `task` gives its `Task` send. A node that left was canceled; it ran already |
+
+Running a task: `cell.hold!(h)`; `end = task!(aw)`; `h = cell.release!({})`; `TestHost.reply(h, end, env)`; drain (child tasks run after their parent, in order). `aw` is an `Await` over the spec's staged answers: kind 1 by URL from the stubs, 2 (sleep) at once, 5 the virtual clock, 6 the location, 7 the next `answer-port`, and `100 + k` for `Io` kinds packed as `Io.of_task` reads them, with `Io.scripted`'s answers (0 gives status 7, so `pf.Task` combinators run children in order, [source] `platforms/web/Task.roc:45`; 13 gives canceled, so a `when!` that is not true at once ends the task). The runner's `access!(mode, r)`: release, then for mode 0 `TestHost.reply(h, r, env)`, for mode 1 keep `r` for the end of the task, for 2 nothing; hold again; give the part and env.
+
+### 16.6 Fit with the task write-set plan (`docs/BOINK_TASK_WRITES.md`)
+
+| Plan item | Fit |
+|---|---|
+| Writers (X2b, R2): a writer's write is `access!(mode + 256 * (k + 1), f)` | The recorder passes `access!` through unchanged. The runner reads `mode & 255` as the mode and `mode >> 8` as the writer. TestHost has no read sets, so every write refreshes all; the runner keeps the writer of each write, for a later check against `boink explain` (Q4) |
+| Root writer (R6), `ctx.at(...).run!` wrappers (X2) | The wrapper builds the writers inside the task from the root `Io`; the send is still one `Task`. No runner change |
+| Child tasks, `latest!` keys (R5, kind 17) | A child start is a send of the parent's `Ctx`, recorded and run after the parent; kind 17 answers `ok` |
+| `{#await}` (AW1, `Ctx.Send` gains `Settle`) | `Sent` wraps `Ctx.Send`, so the new case reaches the runner with no recorder change; the runner adds one arm: run the settle task with `aw` and give TestHost the part. AW1's "TestHost settles from a script" is this, with the spec's stubs as the script |
+| Cancel on a new key, a freed block, a `latest!` | Not observable natively (tasks end at their start). Specs that test it stay in `(only web desktop dvui)` (Q1 of section 14) |
+| `init!` gets `Ctx(Model)` (3.7 row 5) | `Native.run!` calls `init` with the recorder, so a task or request of `init!` is seen |
+
+### 16.7 Alternatives rejected
+
+| Option | Why not |
+|---|---|
+| A pure `Ctx` for `roc test` | Not possible: a `Ctx` handler is `=>` (16.1, 1 to 3). Making `Act` pure means making every `Ctx` field pure, and the web fields are hosted calls |
+| Handlers return their sends (an outbox, requests as data) | Every `Ctx` handler and method changes (a statement becomes a threaded value): the full refactor. The user rejected requests as data (`docs/BOINK_TASK_WRITES.md` 2, row L) |
+| A recorder in Roc with no host (a captured `var`, `Stream` state) | 16.1, 4: no Roc value can carry state out of a `{}`-returning call |
+| A fourth `Ctx` field for tests (`record!`) or a test mode flag in `Ctx` | Every platform builds the record and every `zoom` lifts it: release code changes ([source] `Ctx.roc:10-15`, a field per kind costs code in each zoom), and it still needs a cell |
+| The cell in the web platform's check flavor, run under Node | That is SP2's runner without a browser: the engine and `runtime.js`, not the TestHost oracle, and a wasm build per app |
+| The cell in the desktop or DVUI host | Released hosts: a hosted function there is in the host binary of a release (DVUI host bytes are recorded in `perf/sizes.tsv`). They already run specs on the real engine (SP3) |
+| A copy of the app with its header rewritten (`sed`, as `scripts/desktop.sh:605`) | Copies files and rewrites relative paths; `--replace-dep` leaves the app alone and is the repo's flavor mechanism |
+| Status quo: effects only on the engine runners | Keeps TestHost out of effects, so reply, timer and task semantics have no second implementation to compare with, and each effect spec needs a browser, Blitz or DVUI build. Kept as the fallback if the spec platform is not wanted (Q6) |
+
+### 16.8 Zero cost in release
+
+The prototype's core change (16.4, in `packages/core/TestHost.roc`) and the spec platform in the tree, built in release by `scripts/perf-record.sh sizes` in `.tmp/wt-sp1b-proto` against `perf/sizes.tsv` [measured, `.tmp/sp1b/sizes.log`]:
+
+| Key | Bytes |
+|---|---|
+| web/size/counter.wasm | 69,011 |
+| web/size/jsbench.wasm | 92,891 |
+| web/size/todomvc.wasm | 115,100 |
+| web/size/stress.wasm | 143,159 |
+| web/size/shared.wasm | 95,449 |
+| web/size/outer_tpl.wasm | 68,055 |
+| web/size/widgets.wasm | 327,289 |
+| web/size/jsbench_tpl.wasm | 80,050 |
+| web/size/todomvc_tpl.wasm | 96,594 |
+| web/speed/jsbench_tpl.wasm | 98,821 |
+| runtime.js | 84,098 raw, 23,399 Brotli 11 |
+
+"pass: every size equals the record": 0 B in every release output.
+
+`Ctx`, `Io`, `Await` and `View` are unchanged, and the spec platform is only named by `--replace-dep` in test builds, so no release input changes.
+
+### 16.9 Steps (for BOINK_CONSOLIDATE.md 6.2)
+
+```
+| SP1c | Core `TestHost.Sent`, `recorder`, `dispatch_with!`, `reply`; `platforms/spec/` (cell host, `Task`, `WebSocket`); `Native.run!` with the effect layer (docs/BOINK_SPECS.md 16); `zig build spec-native`, then in `test` | `packages/core/TestHost.roc`, `packages/spec/`, `platforms/spec/`, `build.zig` | `examples/fetch.roc` spec (stub-http, run-effect, expect-pending-effects) and a ports spec (emit-port, expect-port-sent) pass natively; a mutant reply (drops the body) fails; sizes equal | SP1 |
+| SP1d | Task nodes and `ctx.run!` tasks natively (16.5), timers on `advance` | `packages/spec/` | `examples/tasks.roc` and `examples/debounce.roc` specs pass natively; verdict lines equal SP2's on the same specs | SP1c, SP2 |
+```
+
+SP1c may land before SP2: its verdict lines then wait for SP2 to be compared. It must land before SP4, so migrated effect scripts can run natively too.
+
+### 16.10 Open questions
+
+| # | Question | Default |
+|---|---|---|
+| Q1 | Name of the step: one `zig build spec-native` for all apps, or one build per app in `test`? | One step, in `test`; the build per app is one `roc build` (0.8 s dev for the prototype) and one link |
+| Q2 | Digests natively: from a `DIGEST` stub, or compute SHA-256 with `Crypto.SHA256` (only SHA-256 is a builtin)? | A stub; SHA-256 computed when no stub is given |
+| Q3 | Does `sleep!` in a task advance the virtual clock? | No: it returns at once, as `Await.scripted` |
+| Q4 | Check the writer of each task write natively (16.6), once X2b lands? | Record it now; a check step after X2 |
+| Q5 | A reply's env: the env at the send (TestHost today), or the block's env at reply time after a keyed move, as the web host? | The env at reply time: TestHost finds the block again by its item path (`Entry.path`) [inferred] |
+| Q6 | Is a third platform (test-only, about 80 lines of host) worth it, or do effect specs stay on the engine runners? | Take the spec platform: it gives the oracle for effects and keeps every spec on four runners |
