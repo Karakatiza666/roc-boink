@@ -103,6 +103,7 @@ The calc_tpl keydown (`examples/calc_tpl/Calc.boink:67-75`, an `if` chain today)
 | Where leaves may stand | In the body and in nested brace blocks of statements (`if`, `else`, `match` branch bodies, `for`, `while`, a bare block). Not inside `(`, `[`, a lambda, or an expression block on the right of `=`: boink error `WRITE`, "a write must be a statement of the handler, not inside an expression or a lambda" (Roc forbids `var` reassignment in a lambda anyway) |
 | A `match` branch that writes | Its body in braces (`"m" => { memory = ... }`), since a leaf is a statement. Boink error with the rewrite if the braces are missing |
 | Exhaustiveness, types, guards, patterns | Roc's, reported at the user's text through the source map |
+| Effects | Found on tokens, as today (`lex.Tok.effect`): a `name!` call anywhere in the body, also inside one `match` branch or a loop, makes the whole handler a `Ctx` handler, as an `if` does today |
 | `return` at the handler's level | Boink error: the act must end with the model (and the V end rules hold) |
 
 ### 3.2 What boink scans
@@ -115,6 +116,8 @@ All on the tokens it already has (`lex.zig`): one walk over the body with a stac
 | Statement group | A `{` that is not a record: the next tokens are not `name :`, `name ,`, `..` (the scanner's record rule of 5.3). `(`, `[`, a lambda body and the right side of `=` are expression groups: no leaf inside |
 | Leaf | At a statement start in a statement group: `path =` (top-level `=`, not `==`) with a template root; `drop(x)`; `select` |
 | Run | Leaves in one statement group with no statement between them other than locals and effects that write nothing. A run is V's arm (3.3) |
+| Roc binders | Names that Roc binds in the body are not template names there: `match` pattern binders (`k if ...`, `Ok(t) =>`, record and list destructures), `for x in`, lambda parameters, block locals. Free-name substitution (3.3) skips them in their scope, and the no-shadowing rule (TEMPLATES_DESIGN 4.4) covers them: a binder named like a model field, an `{#each}` item or the handler parameter is a `NAME CLASH` error. Without the rule `Ok(count) => { total = total + count }` on a model with a field `count` lowers to `$boink_m.total + $boink_m.count`: it compiles (Roc only warns that the binder is unused) and adds the field, not the parsed number [measured, R0.5]. R1 goldens: the clash error for a `match` binder, a `for` binder and a block local, and a binder with a non-field name that is not substituted |
+| Continued lines | A line that starts with `\|>`, `.`, `else`, `->`, a binary operator (`+`, `-`, `*`, `==`, `and`, ...) or a closer continues the statement above it: it is never a statement start, so `xs = xs` on one line and `\|> List.append(1)` on the next is one leaf. A record literal in an `if` condition (`if pos == { x: 0, y: 0 } { ... }`) is an expression group by the record rule of this table (`name :` after the `{`), so the statement block is the `{` after it. R1 goldens for each of these; the hand lowering of all five forms passes `roc check` and runs [measured, R0.5] |
 
 This replaces `parseStmt` with a classifier: it does not need to know `if`, `match` or `for`, only braces, statement starts and the record rule. A misread risk is a record literal at statement level (never a statement in Roc, since it would be an unused value: a Roc error) and a `{` after `=>` that is a record value of an arm in an expression `match` (an expression group, because it is on the right of `=`).
 
@@ -145,9 +148,9 @@ This replaces `parseStmt` with a classifier: it does not need to know `if`, `mat
 | `model = e` | `$boink_m = e` |
 | `drop(x)`, `select` | `$boink_m = boink_drop_K($boink_m, env, d)`, `boink_select_K` |
 | V report | First line of each run: `Ctx.edit!(boink_ctx, "arm", "<2^(k+1)>")`, run `k` in source order, at most 58 runs with a set (BOINK_RUN_WRITES 3.2 limit), else no reports. Base report first in the act. The op's `b` gets token 0 (static set), `#b<base>`, `#<run k>` as today. Engine: unchanged |
-| In a loop | A run inside `for`/`while` reports on every iteration; the reports OR, the cost is one `say!` per iteration. The 2,000-row `update_10th` would make 200 calls: acceptable, and a run in a loop body may report once before the loop instead (a later optimisation, R3) |
+| In a loop | A run inside `for`/`while` reports on every iteration; the reports OR, the cost is one `say!` per iteration. The 2,000-row `update_10th` would make 200 calls: acceptable, and a run in a loop body may report once before the loop instead (a later optimisation, R3). Measured in R0.3: 200 reports add no allocation and about 1 ms. An edit statement in a loop (`for x in xs { ys = ys.append(f(x)) }`) reports one edit per iteration. The host keeps the reports in a growable list (`EDIT_NUMS` in `hostlib/engine/engine.zig`, two `u64` per `append 1`); there is no per-act limit, only memory (out of memory traps). The Roc side keeps nothing: `Ctx.edit!` is one `say!` per report. The desktop host forwards to the same engine |
 | End | `$boink_m` |
-| A handler with no control flow and one leaf | May keep today's direct form `{ prelude; { ..m, f: e } }` (no `var`) if R1 measures it smaller |
+| A handler with no control flow and one leaf | May keep today's direct form `{ prelude; { ..m, f: e } }` (no `var`) if R1 measures it smaller. R0 measured it equal (8.2: acts 1 and 7 byte-identical), so R1 can use `var` everywhere |
 
 The never-wrong rules of BOINK_RUN_WRITES 3.4 hold: the static set is still the union; a run's report is its first line, before any of its leaves; an act that leaves early (a `crash`, or a `?` at statement level, which is a type error in an act that returns the model) never sends wrong reports, since a missing run report only means "did not run" when the base report came, and the run did not run. `return` is rejected (3.1).
 
@@ -181,7 +184,7 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 
 | Step | Work | Gate |
 |---|---|---|
-| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result |
+| R0 | Probe (capped, a worktree): hand-write the (d) lowering of the TodoMVC template keydowns and the calc_tpl keydown (as a `match`); compare with `boink emit`'s output today: release `--opt=size` bytes, `examples/copies.roc`-style copy check (a write under `var $boink_m` stays in place, R-1), hole calls on the check host | A table here: bytes per act with and without `var`, copy check result. **Done** (2026-11-26, section 8): in place, 0 or -94 B per act, the `match` gives the `if`-chain counts |
 | R1 (replaces V2m, before or with V2) | Sections 3.1 to 3.4; V2's arm analysis on runs | `boink-test`; `boink-lsp-test` with a `match` hover; new goldens (3.4); calc_tpl keydown as a `match` gives the V3cp `if`-chain hole calls (BOINK_RUN_WRITES 13.2, column "u, E2b"); every example builds; sizes per BOINK_RUN_WRITES 12.5; mutants: drop one run report (check host fails), treat a leaf in a lambda as a write (golden fails) |
 | R2 | Docs: TEMPLATES_DESIGN 4.5, 5.5, 5.8; BOINK_RUN_WRITES 3.1; CHANGELOG (a boink minor version: `;`-separated bodies keep working, `if (x == {..})` parentheses no longer needed) | Links checked |
 | R3 | Later: a run inside a loop reports once before the loop; optionally the Roc parser for exact binder scopes if the scan misses one | Measured need |
@@ -190,10 +193,10 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 
 | # | Risk | Check |
 |---|---|---|
-| R-1 | `var $boink_m = m` and `$boink_m = boink_over_f($boink_m, ...)` may not keep writes in place (a list field copied on append) | R0 copy check. If it copies: thread with `boink_m<k>` names per run inside each statement group (the group is copied text, so a run's model name is local to it) and keep `var` only across groups; or keep today's lowering for bodies with only `if` |
+| R-1 | `var $boink_m = m` and `$boink_m = boink_over_f($boink_m, ...)` may not keep writes in place (a list field copied on append) | **Checked in R0 (R0.3): writes stay in place**, as today's lowering, also in a loop. The fallback below is not needed. Fallback, had it copied: thread with `boink_m<k>` names per run inside each statement group (the group is copied text, so a run's model name is local to it) and keep `var` only across groups; or keep today's lowering for bodies with only `if` |
 | R-2 | Statement starts by newline follow Roc's continuation rules; a wrong split misreads a leaf | Only `path =` at a statement start is a leaf, and a misread one is a Roc error at the user's text (a stray `=`), not a silent write. Goldens for continued lines |
 | R-3 | Free-name substitution with a missed binder rewrites a local's use | The scan is conservative today (5.3); a local or pattern named like a model field is a `NAME CLASH` error, so a substitution can only hit a template name |
-| R-4 | Report cost per run in loops | R3; measure in R0 with `update_10th` |
+| R-4 | Report cost per run in loops | Measured in R0 (R0.3): `update_10th` as a loop with a run report per iteration (200 reports) allocates the same bytes as with none and makes the same hole calls; R3 stays an optimisation |
 | R-5 | Roc changes `var` rules | `var` is Roc's own documented reassignment form; the leaves lower to it, so a change shows in `roc check` of every golden |
 
 ## 7. Open questions
@@ -205,3 +208,136 @@ Total: about 6 files, +500 / -350 lines in `zig/boink/src/`, and goldens.
 | Q3 | Allow writes inside lambdas (`xs.for_each(|x| count = ...)`)? | No: Roc forbids `var` reassignment in a lambda; `for x in xs { ... }` is the form |
 | Q4 | Link the Roc parser for exact binder scopes? | Not now (2.3). Revisit if a missed binder is reported, or if Roc publishes the parser as a package |
 | Q5 | V numbering: runs replace `if` arms in BOINK_RUN_WRITES 3.1, also when V2 lands before R1? | Land R1 with or before V2, so V2 implements runs once |
+
+## 8. R0 results
+
+Probe of 2026-11-26 on master `b8a6164`, in a worktree (`.tmp/wt-r0`, boink built fresh there). Files: `.tmp/r0/` (`make_r0.py` makes every variant from `boink emit` output; `build_one.sh`, `cap.sh`, `queue1.sh`, `queue2.sh`, `smoke.sh`, `cp_smoke.mjs`, `engine-e2b-h1.patch`, `probes/`, `out/`, logs). Sizes are release wasm (`roc build --opt=size`, `release-ops`), host and app linked together. Hole calls: check host (`ops` flavor, render law and `verify` on), Chromium, the V3p and V3cp drivers (`.tmp/v3p/smoke.mjs`, `.tmp/v3cp/smoke.mjs`). Every build and smoke ran as a capped job (`flock`, `MemoryMax=16G`, `timeout 600`) [measured]. No tracked file changed except this one.
+
+**E2b on master.** `.tmp/v3cp/engine-e2b.patch` does not apply to master: H1 (`c4a1137`) made handler write sets `u32` set ids. `.tmp/r0/engine-e2b-h1.patch` ports it as BOINK_RUN_WRITES 3.3 row "Join, with H1" says: the `ARMSETS` entries are set ids (`writeSet(setOf(token))`, made in a pass after the handler's static set, since `ACC` is shared), and `runActs` joins the entries that ran with `joinSets` (no memo; one arm and an empty base, the case of every act here, makes no new set). It is a probe engine, not V1.
+
+### 8.1 What was lowered
+
+| App | Variant | Keydown acts |
+|---|---|---|
+| TodoMVC | tb0 | Today's template (`model = add_key(e, model)`, `todo = edit_key(e, todo)`, the drop `if`), `boink emit` |
+| | tb0v | tb0 with the three keydown acts in the 3.3 form (`var $boink_m = m`, leaves as reassignments, free names as `$boink_m.f` or `boink_item_0($boink_m, env, d)`, right sides read into `boink_r<k>` locals before a leaf that passes a closure) |
+| | ts2 | V3's template form (BOINK_RUN_WRITES 12.7 s2: the new-todo keydown as statements, the edit keydown as `if Enter { commit } else if Escape { two field writes }`), `boink emit` |
+| | ts2v | ts2's keydown acts in the 3.3 form |
+| | tu2, tu2v | ts2 and ts2v with one act table (3.2) and V reports: today's `if` arms (as 12.7 u2) and R1 runs (first line of each run); op `b` `"7 #b0 #7"`, `"162 #b0 #2 #160"`, `"2 #b0 #2"` |
+| calc_tpl | cs | Today's `if` chain, `boink emit` |
+| | csv | The `if` chain in the 3.3 form |
+| | cmv | The keydown as a `match` on the key in the 3.3 form: `k if is_digit(k)`, `"+" \| "-" \| "*" \| "/"`, `"=" \| "Enter" if op == Div and value(display) == 0`, `"=" \| "Enter"`, `"Backspace"`, `"Escape"`, `"m"`, `_ => {}` |
+| | cmvh, cmvg | Two other `match` forms (8.2): cmvh with guards on the script helpers for the operator and `=` arms (`k if op_of(k) != None`, `k if is_eq_key(k)`), cmvg with every arm a guard |
+| | cu, cmvu (cmvhu, cmvgu) | One act table and V reports (13.1 u: keydown and the `=` click): cs's `if` arms, cmv's runs. Op `b` `"127 #b0 #3 #14 #16 #47 #1 #31 #64"` in both |
+
+### 8.2 Bytes
+
+TodoMVC, HEAD host (today's engine):
+
+| Act | Today's lowering | `var` lowering | Delta |
+|---|---|---|---|
+| 1, new-todo keydown (tb0 / ts2) | - | - | 0 / 0 |
+| 7, edit keydown (tb0 / ts2) | - | - | 0 / 0 |
+| 8, drop keydown | - | - | -94 / -94 |
+| All three, today's template (tb0, tb0v) | 97,048 | 96,954 | **-94** |
+| All three, V3's form (ts2, ts2v) | 99,125 | 99,031 | **-94** |
+
+The `var` form is never larger: LLVM gives byte-identical code for acts 1 and 7, and act 8 loses today's `boink_c = { ... }; if (boink_c) ... else m` shape (-94).
+
+calc_tpl, HEAD host:
+
+| Variant | Bytes | Against cs |
+|---|---|---|
+| cs, `if` chain, today | 84,667 | - |
+| csv, `if` chain, `var` | 84,667 | 0 |
+| cmv, `match`, `var` (the form of 3.1) | 85,731 | +1,064 |
+| cmvh, `match`, helpers as guards, Backspace/Escape/m as string patterns | 85,739 | +1,072 |
+| cmvg, `match`, every arm a guard | 84,889 | +222 |
+
+The `var` lowering costs nothing here either. The `match` does: its string patterns cost about 850 B against `==` calls (cmvh to cmvg, the same arms: -850), and the guard chain about 220 B against the `if` chain. This is Roc's code for a `Str` pattern, not boink's lowering; a user who writes a key table as a `match` pays it, as in the script `match` of 13.2 (b0, +380 against the `if` chain). Not a reason to forbid it: it is the user's choice of form.
+
+V reports and the E2b engine:
+
+| Variant | HEAD, no reports (one table) | HEAD, reports | Reports | E2b, reports | Engine (E2b - HEAD, with reports) | Total from no V (HEAD, no table) |
+|---|---|---|---|---|---|---|
+| tu2, TodoMVC, `if` arms | 99,127 | 100,207 | +1,080 (7 lines) | 101,389 | +1,182 | +2,264 (from ts2 99,125) |
+| tu2v, TodoMVC, runs | 99,033 | 100,113 | +1,080 (7 lines) | 101,295 | +1,182 | +2,170 (from ts2 99,125) |
+| cu, calc, `if` arms | 84,668 | 86,592 | +1,924 (11 lines) | 87,779 | +1,187 | +3,112 (from cs 84,667) |
+| cmvu, calc, `match` runs | 85,729 | 87,124 | +1,395 (11 lines) | 88,311 | +1,187 | +3,644 (from cs); +2,580 from cmv |
+| cmvgu, calc, guard `match` runs | - | 86,767 | - | 87,954 | +1,187 | +3,287 (from cs) |
+
+| Part | Bytes |
+|---|---|
+| Report lines, `if` arms against runs | Equal in TodoMVC (+1,080 both, as 12.7 u2 - s2); in calc the runs of the `match` are 529 B cheaper than the `if` arms (+1,395 against +1,924), so with V the `match` is +532 over the `if` chain (cmvu 87,124 against cu 86,592), not +1,064 |
+| E2b on H1, an app with no `#` op (E2b - HEAD: tb0 +1,004, ts2 +1,005, cs +1,009) | About +1,005, against +763 before H1 (12.7): the second pass that makes the arm set ids and the `joinSets` call. V1 measures its own engine; this is an upper bound for the probe's code |
+| E2b with the `arm` word | +1,182 to +1,187 (12.7: +941) |
+
+### 8.3 Copy check (R-1, R-4)
+
+`.tmp/wt-r0/probe_r0/cp/Cp.boink`: a model with `big : List(I64)` of 50,000 numbers (400 KB) and `rows`, 2,000 rows of `{ id, label, n }` in a keyed `{#each}`, both built at run time from the flags (as `examples/copies.roc`). After each click the driver reads `app.stats.write`, the bytes Roc allocated in that handler (the measure of `tests/e2e/copies_test.roc`: a copy shows as the list's size or more). cpt is `boink emit`; cpv has every act in the 3.3 form; cpvu is cpv with a run report inside the loop. Check host with E2b, render law 13/0 and no page error in all three [measured, `.tmp/r0/cp3.log`].
+
+| Click | R1 surface | Today (cpt) | `var` (cpv) | `var`, report in the loop (cpvu) |
+|---|---|---|---|---|
+| Append to `big`, 1st | `big = big.append(1)` | 800,064 | 800,064 | 800,064 |
+| Append to `big`, 2nd, 3rd | same | 56, 56 | 56, 56 | 56, 56 |
+| Two writes, then an append | `count = count + 1; big = big.append(count)` | 56 | 56 | 56 |
+| Update every 10th row, `map_with_index` | `rows = rows.map_with_index(...)` | 64,064 | 64,064 | 64,064 |
+| Update every 10th row as a loop (`update_10th`, 200 updates) | `for i in steps(rows.len()) { rows = bump_at(rows, i) }` | 56 (one update: no loop today) | 4,136 | 4,136 |
+| Item update | `row.n = row.n + 1` | 72 | 72 | 72 |
+| Two field writes of one item | `row.n = row.n + 1; row.label = "x"` | 72 | 72 | 72 |
+| Edit appends, 1st, 2nd (`for _ in [1, 2, 3]` with `append 1` reports; today one append) | `rows = rows.append({...})` | 96,064, 56 | 96,064, 56 | 96,064, 56 |
+
+**Verdict: writes under `var $boink_m` stay in place.** Every click allocates exactly what today's lowering allocates. The first append to each list is the growth of a list built with its exact length (`List.repeat`: 2 x 400 KB, then `rows` 1.5 x 64 KB), the same in both forms, and the next ones are 56 B. The loop of 200 item updates allocates 4,136 B, the 200 new label strings (a copy of `rows` would be 64 KB per iteration, 12.8 MB in all). `map_with_index` allocates a new list in both forms (64 KB): Roc's, not R-1. No fallback is needed; R1 can lower every body with `var`, including one leaf and no control flow (3.3 last row: the direct form is not smaller, so it can go).
+
+R-4: 200 run reports in the loop (cpvu) add 0 B and about 1 ms, and give the same hole calls as cpv (4,001: the loop writes whole rows). The edit loop reports three `append 1` and mounts three rows with no keys call (10 hole calls against 4 for one append).
+
+### 8.4 Hole calls of one event
+
+TodoMVC (`.tmp/v3p/smoke.mjs`; the edit events on the first row):
+
+| Host, variant | Key `a` | Enter (adds) | Edit key `x` | Escape | Enter (commits) | Enter, empty (drops) | Law, errors |
+|---|---|---|---|---|---|---|---|
+| HEAD, tb0 (today) | 11 | 15 | 12 | 11 | 11 | 7 | 14/0, 0 |
+| HEAD, tb0v | 11 | 15 | 12 | 11 | 11 | 7 | 14/0, 0 |
+| HEAD, ts2 / ts2v | 8 | 12 | 12 | 11 | 11 | 7 | 14/0, 0 |
+| E2b, ts2 (no reports) | 8 | 12 | 12 | 11 | 11 | 7 | 14/0, 0 |
+| E2b, tu2 (`if` arms) | 0 | 12 | 0 | 9 | 11 | 7 | 14/0, 0 |
+| E2b, tu2v (runs) | 0 | 12 | 0 | 9 | 11 | 7 | 14/0, 0 |
+
+The counts of 12.7 (u2: 0, 12, 0, 9) hold on master with the E2b port, in a capped run (the re-measure 12.7 asks for before V3), and the runs give the `if` arms' counts.
+
+calc_tpl (`.tmp/v3cp/smoke.mjs`; keys to the root in the V3cp order):
+
+| Event | cs, csv, cmv (HEAD and E2b, no reports) | cu, E2b (`if` arms) | cmvu, E2b (`match` runs) | 13.2 "u, E2b" |
+|---|---|---|---|---|
+| Digit `7` | 11 | 2 | 2 | 2 |
+| `+` | 11 | 6 | 6 | 6 |
+| `=` (7 + 8) | 13 | 11 | 11 | 11 |
+| `=` dividing by zero | 14 | 2 | 2 | 2 |
+| Backspace | 14 | 1 | 1 | 1 |
+| Escape | 13 | 8 | 8 | 8 |
+| `m` | 13 | 1 | 1 | 1 |
+| Shift | 13 | 0 | 0 | 0 |
+| Render law, errors | 25/0, 0 | 25/0, 0 | 25/0, 0 | 25/0, 0 |
+
+All 14 keys and 11 clicks give the same counts under cu and cmvu, and the page state after each event (display, op sign, `M`, error, history rows, active buttons) is the same in every variant. **R1's gate holds on the hand lowering: the calc keydown as a `match` gives the V3cp `if`-chain counts.**
+
+### 8.5 Binders and continued lines (boink session notes)
+
+| Probe | Result |
+|---|---|
+| `.tmp/r0/probes/binder.roc`: `Ok(count) => { total = total + count }` on a model with `count: 100`, draft `"7"` | With the binder skipped: total 7. Substituted as `$boink_m.count`: total 100, and Roc reports only an unused variable warning. So the binder rule of 3.2 is needed for correctness, and the clash error keeps the user from relying on it silently |
+| `.tmp/r0/probes/scan.roc`: a right side continued by a `\|>` line and a `.` line, an `if`/`else` right side split before `else`, a `+` line, a record literal in an `if` condition | The 3.3 lowering of each passes `roc check` and runs (`{ label: "big", n: 4, ... xs: [2, 2] }`). The scan rules are in 3.2 rows "Continued lines" |
+
+### 8.6 Other findings
+
+| # | Finding | For |
+|---|---|---|
+| 1 | calc_tpl's multi-line keydown (`onkeydown={\|e\|` then lines, then `}>` on its own line) emits a stray static attribute: `Static("}", "")` after `boink_on("keydown", 0, 0)` in the view and `{ c: 10, a: "}" ... }` in the op list (also in 13's `.tmp/v3cp/Calc.emit.roc`). The app works (no page error), but the root gets an attribute named `}` | boink session (R1 touches the handler scan) |
+| 2 | Roc's `Str` patterns in a `match` cost about 850 B more than the same arms as `==` guards (8.2) | Docs: TEMPLATES_DESIGN 4.5 note for key tables |
+| 3 | E2b on H1 costs about +1,005 B without `#` ops (+763 before H1) | V1: measure its engine against 12.5's budget |
+| 4 | `document.querySelector('#app')` finds the page root (`<div id="app">` in `platforms/web/www/index.html`), not a template button with that id; a click on it does nothing. The first copy-check run used `id="app"` and was repeated with `id="bigapp"` | Test authors |
+
+### 8.7 Recommendation
+
+R1 lowers every handler body with `var $boink_m` (3.3), with no fallback: it is in place (8.3), not larger (8.2: 0 or -94 B per act), and gives V's counts with runs (8.4). The direct form for a one-leaf body is not needed. The `match` costs are Roc's string patterns, and with V its runs are cheaper than `if` arms, so the user's form choice stands as 3.1 shows it.
