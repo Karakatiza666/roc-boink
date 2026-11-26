@@ -645,7 +645,7 @@ The hint comes from the entry's `doc`, so a frontend gives its own.
 |---|---|
 | `zig build boink-test` | pass (90 PASS lines; unit tests with the new "bind and hole entries (16)" and "schema: bind entries by tag") |
 | `zig build boink-lsp-test` | pass (`tests/lsp/run.sh`: 0 failed; the exact lists of `tests/lsp/client.py` do not change) |
-| `scripts/ci.sh --only test,e2e-web-1,e2e-web-2,l3-sets,parity-web,desktop-test` | all pass (`desktop-test` builds the desktop host) |
+| `scripts/ci.sh --only test,e2e-web-1,e2e-web-2,l3-sets,parity-web,desktop-test-1,desktop-test-2` | all pass (`desktop-test-1` builds the desktop host; run then as the one step `desktop-test`, split in CI1) |
 | `zig build e2e-templates` (roc shim of `ci.sh`) | 19 passed, 0 failed |
 | `scripts/roc-test.sh` of `packages/html/main.roc` | pass |
 

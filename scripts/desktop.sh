@@ -39,7 +39,13 @@
 #                                       fiberpf and scripted, then the Blitz scripts (ui), the
 #                                       sets, the allocation gate's mutant and dev mode (sets,
 #                                       allocs, dev), then the real IO suites
-#                                       (net, real)
+#                                       (net, real). CI runs it in two parts (scripts/ci.sh
+#                                       desktop-test-1: unit sched fiberpf scripted net real;
+#                                       desktop-test-2: ui sets allocs dev)
+#   scripts/desktop.sh unit             the head of test: host, the engine's Zig unit tests, the
+#                                       Rust unit tests of the host and the scheduler, the glue
+#                                       check, the M0 apps' headless scripts and the
+#                                       compiler-rt check
 #   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3, m4): the
 #                                       apps on a real Blitz document with synthetic input, no
 #                                       window (`--boink-ui`, the bundled font), against
@@ -175,8 +181,8 @@
 # Runs under bash 3.2 and BSD tools (macOS) as under Linux (M7); Windows runs bundles
 # made here (windows-bundle). Environment for timing: BOINK_LOG_TIMING=1 logs each window's
 # creation, renderer and first frame; BOINK_SHARED_GPU=0 gives each window its own device.
-# Heavy steps are meant to run inside a memory-capped scope (scripts/ci.sh step
-# desktop-test does that):
+# Heavy steps are meant to run inside a memory-capped scope (scripts/ci.sh steps
+# desktop-test-1 and desktop-test-2 do that, each part of test under its own 600 s cap):
 #   systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout 600 scripts/desktop.sh test
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -938,7 +944,9 @@ crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 	python3 -I scripts/desktop-crt.py --roc "$ROC" --format "$fmt" --nm "$nmb" --host "$CARGO_TARGET_DIR/release/libhost.a" --engine "$engine" "${args[@]}"
 }
 
-test_all() {
+# The head of `test` (sub-command unit): host, the unit tests, the glue check, the M0 apps'
+# scripts and the compiler-rt check. Sets UNIT_FAILS (a failing build or unit test exits).
+unit_tests() {
 	host
 	echo "desktop: zig test of the op buffer"
 	tools/zig/zig test "$PF/engine/ops.zig" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache"
@@ -947,7 +955,8 @@ test_all() {
 	echo "desktop: cargo test of the scheduler (boink-sched)"
 	(cd "$PF/sched" && "$CARGO" test --release -j6)
 	glue --check
-	local fails=0 srcs=()
+	local srcs=()
+	UNIT_FAILS=0
 	for entry in "${APPS[@]}"; do
 		set -- $entry
 		local exe
@@ -959,15 +968,20 @@ test_all() {
 		if [ $code -ne 0 ]; then
 			echo "desktop: FAIL $1 with $2 (exit $code)"
 			cat "$got" "$got.err"
-			fails=$((fails + 1))
+			UNIT_FAILS=$((UNIT_FAILS + 1))
 		elif ! diff -u "$3" "$got"; then
 			echo "desktop: FAIL $1: the output differs from $3 (scripts/desktop.sh bless rewrites it)"
-			fails=$((fails + 1))
+			UNIT_FAILS=$((UNIT_FAILS + 1))
 		else
 			echo "desktop: pass $1 ($(grep -c '^> ' "$got") steps; $(tail -1 "$got" | sed 's/^> //'))"
 		fi
 	done
-	crt "${srcs[@]}" || fails=$((fails + 1))
+	crt "${srcs[@]}" || UNIT_FAILS=$((UNIT_FAILS + 1))
+}
+
+test_all() {
+	unit_tests
+	local fails=$UNIT_FAILS
 	sched || fails=$((fails + 1))
 	fiberpf || fails=$((fails + 1))
 	scripted || fails=$((fails + 1))
@@ -2025,6 +2039,7 @@ glue) shift; glue "$@" ;;
 blitz) blitz ;;
 host) host ;;
 test) test_all ;;
+unit) unit_tests; [ "$UNIT_FAILS" -eq 0 ] ;;
 crt) shift; crt "$@" ;;
 bless) bless ;;
 sched) shift; host > /dev/null; sched "$@" ;;

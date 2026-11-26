@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### CI: every step within 600 s (docs/BOINK_CONSOLIDATE.md CI1)
+
+- `scripts/ci.sh`: `CI_TIMEOUT` (seconds per step) defaults to 600, the most one job may take on this machine (it was 1800). A larger value is clamped to 600 with a note; a value that is not a number of seconds exits 2. A step that needs longer is split into parts, as e2e-web-1 and e2e-web-2.
+- The step `desktop-test` (`scripts/desktop.sh test`, 514 s, and more with a host rebuild) is now two steps: `desktop-test-1` runs the `desktop.sh` sub-commands `unit sched fiberpf scripted net real`, `desktop-test-2` runs `ui sets allocs dev`. A part runs every sub-command even after one fails, as `test` does. `ci.sh --list` names both.
+- `scripts/desktop.sh unit` (new): the head of `test` (host build, the engine's Zig unit tests, the Rust unit tests of the host and the scheduler, the glue check, the M0 apps' headless scripts, the compiler-rt check). `test` calls it and then runs the rest as before; a failing build or unit test still stops the script (`set -e`).
+- Goldens: `tests/parity/flip/flip_{reorder,leave,revive,reduce,remove}.expected`, exit line only: 5 more live blocks (`blocks 9` -> 14, `7` -> 12), the items `x1 x2 y1 y2 y3` of the batch part that 3533d86 added to `flip_desktop.roc`.
+- Measured: `desktop-test-1` 131 s, `desktop-test-2` 242 s (ui 111 of 111).
+
 ### boink check: L3 labels against the model (docs/BOINK_CONSOLIDATE.md L1, docs/BOINK_WRITES.md 3.8)
 
 - `boink check app.roc` reads the labels of hand-written L3 before it runs roc: each word of a `scope("...", view)` (`Html.scope`, `Dvui.scope`) and of a `.writes("...")` must name a path of the app's `Model`. A word that is not a path is an error at its place in the label (`UNKNOWN LABEL`, with "Did you mean" or the list of fields), and the check stops before roc (exit 1). A label that boink cannot read is a note (`NOT CHECKED`): under an opaque or nominal type, a tag union, a type variable or another leaf; not a string literal; in a scope it does not know; in a call of a function that makes a scope it does not follow; in a definition the P4 lexer cannot read. Only `check` runs it; `build`, `test` and `run` do not change.

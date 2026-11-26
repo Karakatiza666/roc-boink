@@ -23,4 +23,4 @@
 > expect animating false
 > expect law
 > motion no-preference
-> exit: blocks 7, live Roc allocations after deinit 0
+> exit: blocks 12, live Roc allocations after deinit 0

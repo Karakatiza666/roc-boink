@@ -50,7 +50,11 @@
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
-#   desktop-test       scripts/desktop.sh test: the Blitz desktop platform (platforms/desktop,
+#   desktop-test-1     scripts/desktop.sh test in two parts (one step took 514 s, and up to
+#   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job): part 1 runs
+#                      the sub-commands unit sched fiberpf scripted net real, part 2 ui sets
+#                      allocs dev; a part runs every sub-command even after a failure.
+#                      Together `test`: the Blitz desktop platform (platforms/desktop,
 #                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
@@ -103,7 +107,9 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too
 #
-# Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 1800),
+# Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
+# one job may take on this machine: a larger value is clamped to 600 with a note; a step
+# that needs longer is split into parts, as e2e-web-1 and e2e-web-2),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
@@ -128,7 +134,12 @@ while [ $# -gt 0 ]; do
 	esac
 done
 MEM=${CI_MEM:-16G}
-TIMEOUT=${CI_TIMEOUT:-1800}
+TIMEOUT=${CI_TIMEOUT:-600}
+case $TIMEOUT in '' | *[!0-9]*) echo "ci.sh: CI_TIMEOUT=$TIMEOUT is not a number of seconds"; exit 2 ;; esac
+if [ "$TIMEOUT" -gt 600 ]; then
+	echo "[ci] note: CI_TIMEOUT=$TIMEOUT is over the 600 s a job may take; using 600 (split a longer step into parts)"
+	TIMEOUT=600
+fi
 JOBS=${CI_JOBS:-}
 mkdir -p "$OUT" "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
@@ -136,7 +147,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-test-1 desktop-test-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -173,6 +184,14 @@ capped() {
 		record "$name" fail "$secs" "$note; log .tmp/ci/$name.log"
 		tail -n 15 "$OUT/$name.log" | sed 's/^/[ci]   /'
 	fi
+}
+
+# desktop_part NAME SUB...: one capped step that runs scripts/desktop.sh SUB for each SUB, all
+# of them even when one fails (as `desktop.sh test` does), and fails when any failed.
+desktop_part() {
+	name=$1
+	shift
+	capped "$name" env ROC="$ROC" sh -c 'rc=0; for s; do echo "[ci] scripts/desktop.sh $s"; scripts/desktop.sh "$s" || { echo "[ci] scripts/desktop.sh $s: FAIL"; rc=1; }; done; exit $rc' "$name" "$@"
 }
 
 skip() { # name why
@@ -305,7 +324,8 @@ fi
 capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
 # The desktop platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
 if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
-	capped desktop-test env ROC="$ROC" scripts/desktop.sh test
+	desktop_part desktop-test-1 unit sched fiberpf scripted net real
+	desktop_part desktop-test-2 ui sets allocs dev
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
 		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
 	else
@@ -355,7 +375,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	fi
 	capped desktop-release-smoke env ROC="$ROC" scripts/package-desktop.sh smoke
 else
-	skip desktop-test "no cargo (rustup installs it)"
+	skip desktop-test-1 "no cargo (rustup installs it)"
+	skip desktop-test-2 "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
 	skip desktop-windows "no cargo (rustup installs it)"
 	skip desktop-dev-window "no cargo (rustup installs it)"
