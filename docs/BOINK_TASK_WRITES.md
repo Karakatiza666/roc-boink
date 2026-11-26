@@ -464,3 +464,98 @@ Where the +21,675 B of an app with no await go (`aw_base`, each row one change l
 | 8 | boink | `gen.zig` writes `Template.{ ops: ..., gates: ... }` literals (7 sites); a new field breaks every template app | AW3 (or AW1) adds `awaits: []` there, and boink's `{#await}` emits op 17 and its `awaits` entry |
 | 9 | 4.3 cost: "Roc side close to O5's +2,067 B for a first derive" | +21,675 B for an L3 app with no await, +13,484 B for the first await (AW0.4) | AW1 gate: the cost for an app with no await, before the rest of AW1. Start with a `--debug` build of P0 and L7 (function names, as consolidate doc 14.4). Drop the child start through `Ctx` (row 7). If the variant cannot get near K1's arm cost, the await is not a core `View` variant for every app, and the design question goes back to the user |
 | 10 | Engine (AW2) [inferred] | A settled L3 part may change its shape with `v` (a list), so the engine compiles each settled table; boink's `{:then}` has one shape, so a template app can reuse one compiled part | AW2: compile per settle first; cache by op codes and static texts as K2's child does |
+
+## Y0 result: the writers in release, sizes, allocations, hole calls
+
+Measured 2026-11-26 at `5eec6e2` (K1), roc nightly in `tools/roc/roc`. No tracked file changed except this section and the Y0 row of the consolidate doc. Every build and run was capped (16 GB, no swap) in the shared lock. Files (untracked), all in `.tmp/y0/`: `wt/` is a detached worktree of `5eec6e2` with `probe.patch` applied; `mk.py` writes the probe apps (`apps/`, copied to `wt/examples/y0/`); `build.sh`, `run.sh`, `drive.mjs` build and drive them; results in `chk.jsonl`, `chk2.jsonl`, `speed.jsonl`, build logs `log-*.txt`.
+
+`probe.patch`: core `Io.writer(io, k, lens)` (a focus whose writes add `256 * (k + 1)` to the mode; a child start keeps it, R5) and `Io.effects(io)` (R1); the web host's `roc_access` takes `tag = mode >> 8` and, for a tag, uses set `PROBE_W[tag - 1]` in place of the task's set, for the write and for a defer; `PROBE_W` is one fixed table of writer tokens for the probe apps (`hits`, `busy`, `error`, `busy+error`, `hits+error`, `items`, `progress`, `items+progress`), made once with `pathSet` (H1 and per-handler lists are X2b's work). The check host logs, per update, `stat_allocs`, `stat_alloc_bytes` and hole calls (the same window as `stat_allocs`), and per task the allocations from `run_task` to its first host call.
+
+Apps (L3, every hole and handler labelled; the task under `View.switch` on `query/retry`, as `Html.effect_at`): the search script of 3.5.1 with a fake fetch (a 5 ms sleep, two failures, then three hits), so one run writes `start`, `error`, `error`, `shown` and the `busy` defer. Views: 11 holes (`query`, `retry`, 2 `hits`, `busy`, `error`, 4 `other`, the key).
+
+| App | Task |
+|---|---|
+| `y0_sn` | No task (size baseline) |
+| `y0_sm` | The search as one `Io(Model)` task, node set `/` (all): the root writer, R6 |
+| `y0_sp` | The same task, node set `hits busy error`: today's one set per task |
+| `y0_sw` | The writers form of 3.5.1: `hits`, `busy`, `error`, groups `start: (busy, error)`, `shown: (hits, error)`; node set `hits busy error` |
+| `y0_swn` | Alternative A: writers with no groups (`hits`, `busy`, `error`; `start` and `shown` are two writes each) |
+| `y0_swf` | Alternative B: a writer is one write function `(a -> a) => {}` (and a `defer` twin), not an `Io(a)`; same tags, same groups |
+| `y0_swl` | Size attribution only: `y0_sw` with a writer whose child start does nothing |
+| `y0_sm2`, `y0_sw2` | `y0_sm`, `y0_sw` plus a second task, the clock of 3.5.4: `Io(Model)`, or one writer `Io(I64)` (R4) |
+| `y0_feed` | 3.5.2 with a list of 2,000 strings; four task nodes, each adds 10 items and sets `progress` for 3 pages: root `Io(Model)` (one write), one-path writers, one-path writers through the sketch's `field` lens, a group writer `page: (items, progress)` |
+
+### Y0.1 Size (release flavor, `--opt=size`, wasm bytes)
+
+| App | Bytes | Against |
+|---|---|---|
+| `y0_sn` | 72,699 | - |
+| `y0_sm` | 87,315 | +14,616 over `y0_sn` (the task path: `Io`, `of_task`, the switch, sleep) |
+| `y0_sp` | 87,343 | +28 over `y0_sm` (one scope) |
+| `y0_sw` | 88,895 | **+1,580 over `y0_sm`**, +1,552 over `y0_sp` |
+| `y0_swl` | 88,765 | -130 against `y0_sw`: the child start of the writers |
+| `y0_swn` | 88,541 | -354 against `y0_sw`: the two groups (two record lenses, two record `Io` instances) |
+| `y0_swf` | 87,265 | **-1,630 against `y0_sw`**, -50 against `y0_sm` |
+| `y0_sm2` | 89,065 | the second task as `Io(Model)`: +1,750 |
+| `y0_sw2` | 91,242 | the second task as one writer `Io(I64)`: +2,347, so +597 more than as `Io(Model)` |
+
+What makes the writers form cost: an `Io(a)` per field type (measured: B and `y0_swl`; the split below is [inferred]). Each writer type is a new `Io` instance: its record of four closures (`call!`, `write!`, `model!`, `start!`) and every `Io` function the task calls at that type (`write!`, `defer!`, and in the clock `now!`, `sleep!`). The search has five writers of four types; the clock adds `Io(I64)`. The instances are shared by type across the app (3.3's [inferred] holds per type, not per writer). The write-function shape (B) has the same sets, groups, tags and calls, and costs nothing over `Io(Model)`: the cost is the `Io` instance, not the tags, the lenses or the record of writers.
+
+### Y0.2 `stat_allocs` per task start
+
+| App | Node start (one update) | `run_task` to its first host call | Total |
+|---|---|---|---|
+| `y0_sm` | 3 allocations, 166 B, 11 hole calls | 2, 76 B | 5, 242 B |
+| `y0_sp` | 3, 166 B, 4 calls | 2, 76 B | 5, 242 B |
+| `y0_sw` | 3, 166 B, 4 calls | 2, 68 B | 5, 234 B |
+| `y0_swn` | 3, 166 B, 4 calls | 2, 76 B | 5, 242 B |
+| `y0_swf` | 3, 166 B, 4 calls | 2, 68 B | 5, 234 B |
+
+The writers add no allocation at a start: the five `Io` records (20 closures) and the record of writers are not on the heap (3.7 row 2: not a cost). The same at `--opt=speed`.
+
+### Y0.3 `stat_alloc_bytes` of a group write of a list (`y0_feed`)
+
+Per page, two runs of each node, `--opt=size` and `--opt=speed` the same:
+
+| Form | Writes per page | Each write: allocations, bytes, hole calls |
+|---|---|---|
+| Root `Io(Model)`, `{ ..m, items: m.items.concat(got), progress }` | 1 | 1, 64 B, 2 |
+| One-path writers, record-update lens (`boink_over_items`: `\|m, f\| { ..m, items: f(m.items) }`) | 2 | 1, 64 B, 1; then 1, 64 B, 1 |
+| One-path writer, the sketch's `field` lens (`put(m, f(get(m)))`) | 2 | **2, 24,912 to 26,592 B, 1** (the list is copied); then 1, 64 B, 1 |
+| Group writer `page: (items, progress)`, record lens | 1 | 1, 64 B, 2 |
+
+The group write is in place: 3.7 row 1 ([inferred] copy) does not happen. The one larger group write (2 allocations, 39,852 B, in the second run's first page) is the list growing after the `field` run left it at its exact length, not a copy. The copy comes from the get-then-put lens: the `field` helper in the sketch (`boink_feed!`, `boink_board!`) copies a list on every write; boink must keep the record-update form (`boink_over_<field>`, as 3.2 says) and the record lens of the sketch's `start`/`shown`.
+
+### Y0.4 Hole calls of one search run (after the click; the click itself is 2 in every app)
+
+| App | Node start | `start` | `error` | `error` | `shown` | `busy` defer | Task end | Total | Writes only | Refreshes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `y0_sm` (all) | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 77 | 55 | 7 |
+| `y0_sp` (one task set) | 4 | 4 | 4 | 4 | 4 | 4 | 4 | 28 | 20 | 7 |
+| `y0_sw` (writers) | 4 | 2 | 1 | 1 | 3 | 1 | 4 | **16** | **8** | 7 |
+| `y0_swn` (no groups) | 4 | 1 + 1 | 1 | 1 | 2 + 1 | 1 | 4 | 16 | 8 | 9 |
+| `y0_swf` (write functions) | 4 | 2 | 1 | 1 | 3 | 1 | 4 | 16 | 8 | 7 |
+
+The writers make each write wake only its fields: 8 calls for the writes against 20 with one task set and 55 with `Io(Model)`. Half of the writers form's 16 are two refreshes that write nothing: the node's start (its subscription act, `s -> s` plus the start) and the task's end reply both refresh with the node's own set.
+
+### Y0.5 Gate
+
+| Gate | Result |
+|---|---|
+| A table here | Y0.1 to Y0.4 |
+| The per-write cost of 3.3 | Confirmed. A writer write is one host call, as today; the host adds `mode & 0xff`, `mode >> 8` and one table load; the Roc side of a write is 1 allocation, 72 B with its refresh (against 2, 102 B through `Io(Model)`, where the extra is the hole calls' strings) |
+| Render law | 0 failures in every run (`chk.jsonl`, `chk2.jsonl`, `speed.jsonl`) |
+
+### Y0.6 What this means for the writer shape
+
+| # | Design | What Y0 found | Proposal |
+|---|---|---|---|
+| 1 | 3.3: "one `Io` record (4 closures) per writer per task start; the `Io` helpers per field type, shared by the app" | No run-time cost (Y0.2), but the size cost is real: +1,580 B for the search, +597 B for a one-writer clock over the same task as `Io(Model)`. It is the `Io(a)` instance per field type | Choose, user: keep `Io(a)` writers (they can `read!`, `when!`, `defer!` and start children at their place), or a smaller writer type. Measured: B (`y0_swf`) is -1,630 B with the same sets and calls; its user syntax is `(w.start!)(f)`. Not measured [inferred]: an opaque `Writer(a)` with methods `write!`, `defer!`, `read!` over one stored function keeps `w.busy.write!(f)` and should cost close to B. R4 (one path gives `Io(T)`) keeps the `Io(T)` cost for one-writer tasks either way |
+| 2 | 3.7 row 1, Q3: a group with a list copies it | Not so: the record lens group is in place (Y0.3) | Q3: nothing to accept or move out; groups are fine for lists. Remove 3.7 row 1 and the "concat copies" line under 3.5.2 |
+| 3 | The sketch's `field(get, put)` helper and `boink_feed!` | Copies the list on each write (Y0.3) | boink emits `\|m, f\| { ..m, p: f(m.p) }` for a one-path writer (existing `boink_over_<field>`) and the record lens of the sketch for a group; never get-then-put |
+| 4 | Groups (R3) | Same hole calls as separate writes; 2 refreshes fewer per search run; +354 B for two groups (Y0.1) | Keep (Q1 default) |
+| 5 | The task node's own set | The node start and the task end refresh with it though they write nothing: 8 of 16 calls (Y0.4) | X2b: a node or handler whose task has writers gets an empty own set (R1 already says the task writes only through its writers; the root writer has its own token `>/`). Then the search run is 8 calls |
+| 6 | The sketch's `effects` (`Io.focus` with a constant lens) | Its `write!` still calls the host and refreshes with the task's set | `Io.effects` drops writes with no host call (the probe's form). `Io({})` then cannot wake anything, as R1 says |
+| 7 | 3.3 "`mode + 256 * (k + 1)`" and "set id = `list[k - 1]`" use `k` for two things | Ambiguous | The probe: writer index `k` from 0, tag `k + 1` in the mode, set `list[tag - 1]`; tag 0 is the task's own set |
+
+The design's defaults Q1 to Q7 were taken. The probe does not measure the engine's size for X2b (the token branch and per-handler lists; 3.3 [inferred] +150 to +300 B): its host table is a fixed probe table.
