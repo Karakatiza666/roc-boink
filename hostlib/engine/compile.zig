@@ -144,8 +144,9 @@ pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
 /// `a` names the mask bits in bit order); any other token is a name. A name is a path of
 /// the model (`todos`, `settings.theme`). An empty or missing token is ALL, and so is a
 /// mask with no table around it. The host interns the paths of the app: each read path
-/// gets a bit (`Deps` of a hole or slot), and a write is the set of paths it writes,
-/// whose read bits come from the paths they overlap (`Compiler.writeMask`).
+/// gets a bit (`Deps` of a hole or slot), and a write is the set of paths it writes (a
+/// set id, `Compiler.writeSet`), whose read bits come from the paths they overlap
+/// (`Compiler.writeMask`).
 pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
@@ -344,7 +345,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
         /// (MODE_SHAPE) when all of them are selects (shape) and have the same origin.
-        /// `deps`: the set of paths they write (`writeMask` gives its read bits; ALL: unknown).
+        /// `deps`: the set of paths they write, a write set id (`writeMask` gives its read
+        /// bits; ALL: unknown; 0: nothing).
         /// `name`: the event, without the write labels that follow it after a space
         /// (`"input draft"`, docs/BOINK_WRITES.md 3.1); `event` is the op's whole text.
         /// `reply`: the write set of its replies and task writes: the labels of the label
@@ -386,10 +388,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// code ATTR, PROP, BOOL, STYLE (`hole` is its index in `holes`).
         pub const Attr = struct { code: u8, name: *const S, value: *const S, hole: u32 };
 
-        /// A read or write set: zero-size in a host without sets.
+        /// A read set (read bits) or a write set (0, ALL or a set id, `writeSet`): zero-size
+        /// in a host without sets.
         pub const Deps = if (use_sets) u64 else void;
         const all_deps: Deps = if (use_sets) ALL else {};
-
 
         pub const Template = if (html) struct {
             html: []u8,
@@ -505,64 +507,141 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         const Self = @This();
 
-        // ---- The paths of the app (sets): at most MAXP are kept. A read path past them
-        // shares the last read bit; a write of a path past them is a write of all.
+        // ---- The paths of the app (sets, H1, docs/BOINK_CONSOLIDATE.md 12). Every path
+        // that a set names is kept once. A read path gets the next of 63 read bits; past
+        // them read paths share bit 63 (OVERFLOW), which every write of something wakes. A
+        // write set is a list of path ids, as a `Deps` 0 (nothing), ALL (all) or its set
+        // id: an opaque value to the hosts, which make only 0 and ALL themselves (desktop's
+        // `ALL_WRITES`). A set never changes its paths, so its id stays good while the app
+        // runs (a pending reply keeps it, also over a dev swap). No table has a cap: no
+        // write is all because of a table limit.
+        //
+        // Two arenas, a `u8` list and a `u32` list, as the rest of the compiler uses (no new
+        // list code in the wasm, W6): a path is its read bit, its length (2 bytes) and its
+        // bytes in `PTEXT`, and its id is where it starts; a set is its length and its path
+        // ids in `WIDS`, and its id is where it starts + 1.
 
-        const MAXP = 63;
-        const OVERFLOW: u64 = 1 << 63;
-        var PATH: [MAXP][]u8 = undefined;
-        /// The read bit of a kept path, or NO_BIT when nothing read it yet.
-        var BIT: [MAXP]u8 = undefined;
-        var NPATHS: u32 = 0;
+        var PTEXT: std.ArrayList(u8) = .empty;
+        var WIDS: std.ArrayList(u32) = .empty;
+        /// The path ids of the write set being made: `pathSet` adds, `newSet` takes them.
+        /// Empty between two sets.
+        var ACC: std.ArrayList(u32) = .empty;
         var NREAD: u32 = 0;
+        const MAXR = 63;
+        const OVERFLOW: u64 = 1 << MAXR;
         const NO_BIT: u8 = 0xFF;
+        /// A path's bytes start after its read bit and its length.
+        const PHEAD = 3;
 
-        /// Read paths of the app so far (a read path past MAXP counts too).
+        /// Distinct read paths of the app so far (those past the 63 read bits too).
         pub fn readPaths() u32 {
             return NREAD;
         }
 
-        /// Path `s` as a read (its read bit) or a write (its index as a bit, or OVERFLOW).
-        /// A new path is kept, and a new read path gets the next read bit. No overlap work
-        /// here: `writeMask` does it, so a read path compiled later wakes older writes.
-        /// Out of memory traps, as elsewhere in the host: no error union in the walk.
+        /// Path `s` as a read (its read bit) or a write (its id goes to `ACC`; bit 0 marks
+        /// "something", `writeSet` makes the set). A new path is kept, and a new read path
+        /// gets the next read bit. No overlap work here: `writeMask` does it, so a read path
+        /// compiled later wakes older writes. A path of 64 KB or more is all. Out of memory
+        /// traps, as elsewhere in the host: no error union in the walk.
         noinline fn pathSet(gpa: Allocator, s: []const u8, read: bool) u64 {
             var k: u32 = 0;
-            while (k < NPATHS and !(PATH[k].len == s.len and sameUpTo(PATH[k], s))) k += 1;
-            if (k == NPATHS and k < MAXP) {
-                const q = gpa.alloc(u8, s.len) catch @trap();
-                @memcpy(q, s);
-                PATH[k] = q;
-                BIT[k] = NO_BIT;
-                NPATHS += 1;
+            while (k < PTEXT.items.len and !(pathAt(k).len == s.len and sameUpTo(pathAt(k), s))) k = nextPath(k);
+            if (k == PTEXT.items.len) {
+                if (s.len > 0xFFFF) return ALL;
+                PTEXT.appendSlice(gpa, &.{ NO_BIT, @truncate(s.len), @truncate(s.len >> 8) }) catch @trap();
+                PTEXT.appendSlice(gpa, s) catch @trap();
             }
-            if (!read) return if (k < MAXP) @as(u64, 1) << @intCast(k) else OVERFLOW;
-            if (k < MAXP and BIT[k] != NO_BIT) return @as(u64, 1) << @intCast(BIT[k]);
-            const bt: u6 = @intCast(@min(NREAD, MAXP));
-            NREAD += 1;
-            if (k < MAXP) BIT[k] = bt;
-            return @as(u64, 1) << bt;
+            if (!read) {
+                addId(gpa, &ACC, k);
+                return 1;
+            }
+            const bt = &PTEXT.items[k];
+            if (bt.* == NO_BIT) {
+                bt.* = @intCast(@min(NREAD, MAXR));
+                NREAD += 1;
+            }
+            return @as(u64, 1) << @intCast(bt.*);
         }
 
-        /// The read bits that write set `w` wakes: those of the kept read paths that a
-        /// path of `w` overlaps (read paths compiled after the handler too), and the last
-        /// bit, which a hole with no labels (ALL) has: it may read what `w` wrote, also
-        /// when no labelled hole reads it. ALL for a write of all; 0 for a write of nothing.
+        /// The id of the path after path `k`.
+        fn nextPath(k: u32) u32 {
+            return k + PHEAD + @as(u32, @intCast(pathAt(k).len));
+        }
+
+        /// The path with id `k` (an id of `setIds`). It points into the path table: good
+        /// until the next new path.
+        pub fn pathAt(k: u32) []const u8 {
+            const t = PTEXT.items;
+            return t[k + PHEAD ..][0 .. @as(u32, t[k + 1]) | @as(u32, t[k + 2]) << 8];
+        }
+
+        /// Append path id `k` to `l` unless it has it.
+        fn addId(gpa: Allocator, l: *std.ArrayList(u32), k: u32) void {
+            // A plain loop, not `std.mem.indexOfScalar` (vector code, W6).
+            for (l.items) |x| if (x == k) return;
+            l.append(gpa, k) catch @trap();
+        }
+
+        /// The write set of a write computed at a site (`m`: the OR of its `pathSet`s and
+        /// set functions): ALL, 0 when it named no path, else a new set of the ids in
+        /// `ACC`. Each set made here is new (no search for an equal one).
+        fn writeSet(c: *Self, m: Deps) Deps {
+            if (!use_sets) return {};
+            return newSet(c.gpa, m);
+        }
+
+        /// ALL for `m` ALL, else a new set of the ids in `ACC` (0 when it is empty); `ACC`
+        /// is empty after.
+        noinline fn newSet(gpa: Allocator, m: u64) u64 {
+            defer ACC.clearRetainingCapacity();
+            if (m == ALL) return ALL;
+            if (ACC.items.len == 0) return 0;
+            const id = WIDS.items.len + 1;
+            WIDS.append(gpa, @intCast(ACC.items.len)) catch @trap();
+            WIDS.appendSlice(gpa, ACC.items) catch @trap();
+            return id;
+        }
+
+        /// The union of write sets `a` and `b`: ALL if one is ALL, the other if one is 0
+        /// or both are the same set, else a new set with the paths of both.
+        pub fn joinSets(gpa: Allocator, a: u64, b: u64) u64 {
+            if (a == ALL or b == ALL) return ALL;
+            if (a == 0 or a == b) return b;
+            if (b == 0) return a;
+            for ([2]u64{ a, b }) |w| for (setIds(w)) |k| addId(gpa, &ACC, k);
+            return newSet(gpa, 0);
+        }
+
+        /// The path ids of write set `w` (none for 0 and ALL).
+        pub fn setIds(w: u64) []const u32 {
+            if (w == 0 or w == ALL) return &.{};
+            const at: u32 = @intCast(w - 1);
+            return WIDS.items[at + 1 ..][0..WIDS.items[at]];
+        }
+
+        /// The read bits that write set `w` wakes: those of the read paths with a bit of
+        /// their own that a path of `w` overlaps (read paths compiled after the handler
+        /// too), and bit 63, which the read paths past the 63 bits share and a hole with no
+        /// labels (ALL) has: it may read what `w` wrote, also when no labelled hole reads
+        /// it. ALL for a write of all; 0 for a write of nothing.
         pub fn writeMask(w: u64) u64 {
             return maskOf(w, false);
         }
 
         /// `writeMask`, or with `keys` `keysMask` (one loop for both, W7: smaller wasm).
         noinline fn maskOf(w: u64, keys: bool) u64 {
-            if (w & OVERFLOW != 0) return ALL;
+            if (w == ALL) return ALL;
             if (w == 0) return 0;
             var m: u64 = OVERFLOW;
-            for (PATH[0..NPATHS], BIT[0..NPATHS]) |r, bt| {
-                if (bt == NO_BIT) continue;
-                var x = w;
-                while (x != 0) : (x &= x - 1) {
-                    const p = PATH[@ctz(x)];
-                    if (overlaps(p, r) and !(keys and keepsList(p, r))) m |= @as(u64, 1) << @intCast(bt);
+            var r: u32 = 0;
+            while (r < PTEXT.items.len) : (r = nextPath(r)) {
+                // No read bit, or bit 63 (in `m` already).
+                const bt = PTEXT.items[r];
+                if (bt >= MAXR) continue;
+                const q = pathAt(r);
+                for (setIds(w)) |k| {
+                    const p = pathAt(k);
+                    if (overlaps(p, q) and !(keys and keepsList(p, q))) m |= @as(u64, 1) << @intCast(bt);
                 }
             }
             return m;
@@ -570,15 +649,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// W6: write set `w` has a path with an item segment (`rows[].n`).
         pub fn hasItems(w: u64) bool {
-            if (w & OVERFLOW != 0) return false;
-            var x = w;
-            while (x != 0) : (x &= x - 1) if (hasItem(PATH[@ctz(x)])) return true;
+            for (setIds(w)) |k| if (hasItem(pathAt(k))) return true;
             return false;
-        }
-
-        /// The kept path with index `k` (a write set's bit).
-        pub fn pathAt(k: usize) []const u8 {
-            return PATH[k];
         }
 
         /// W6: the read bits that write set `w` wakes in the keys of a stored each: as
@@ -588,10 +660,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return maskOf(w, true);
         }
 
-        /// Free the kept paths (a host that tears down at exit).
+        /// Free the paths and the write sets (a host that tears down at exit).
         pub fn freePaths(gpa: Allocator) void {
-            for (PATH[0..NPATHS]) |q| gpa.free(q);
-            NPATHS = 0;
+            PTEXT.clearAndFree(gpa);
+            WIDS.clearAndFree(gpa);
+            ACC.clearAndFree(gpa);
             NREAD = 0;
         }
 
@@ -1071,7 +1144,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE) c.sets(c.str(i, "a"), 0, false) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE);
@@ -1083,7 +1156,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const mode: u8 = selectMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: boink scopes a set that does not fit in `n`).
-                    const deps: Deps = if (use_sets) (if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
+                    const deps: Deps = if (use_sets) c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false)) else {};
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {
@@ -1178,9 +1251,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     } else false;
                     if (seen) continue;
                     var h = Handler{ .ref = r, .event = &c.ops[k].a, .name = event, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
-                    if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.underScope("", false);
+                    if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.writeSet(c.underScope("", false));
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     var drop_self = true;
+                    // The write set of the event: the paths of all its acts, one set.
+                    var ws: u64 = 0;
                     for (k..attrs.end) |j| {
                         const ja = c.str(j, "a");
                         if (!isAct(c.ops[j].code) or !std.mem.eql(u8, eventOf(ja), event)) continue;
@@ -1193,12 +1268,22 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             ON + 1 => 0,
                             else => 2,
                         };
-                        if (use_sets and ja.len > event.len) h.edits |= c.editsSet(ja[event.len + 1 ..]);
-                        if (use_sets) h.deps |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
+                        if (use_sets) ws |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;
                         h.mode |= m & MODE_UP;
                         all &= m;
+                    }
+                    if (use_sets) {
+                        h.deps = c.writeSet(ws);
+                        // Its edit set: the `=path` labels of its acts (a second pass: one set
+                        // is made at a time).
+                        ws = 0;
+                        for (k..attrs.end) |j| {
+                            const ja = c.str(j, "a");
+                            if (isAct(c.ops[j].code) and ja.len > event.len and std.mem.eql(u8, eventOf(ja), event)) ws |= c.editsSet(ja[event.len + 1 ..]);
+                        }
+                        h.edits = c.writeSet(ws);
                     }
                     // Select (shape) only when all are selects (shape) and all have the same origin (all up or none up).
                     const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);

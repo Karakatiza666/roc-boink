@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """H0 analysis: per shape, the measured hole calls (drive.mjs) against the ideal, and two
 models of the read bits, each applied to the same 100 writes:
-  today   hostlib/engine/compile.zig `pathSet` and `maskOf` at HEAD: one table of 63 paths
+  today   hostlib/engine/compile.zig `pathSet` and `maskOf` before H1 (326d8c4): one table of 63 paths
           (read and write paths, in compile order); a read path past it gets bit 63 (or a
           lost bit while fewer than 63 read bits were given); a write path past it is all;
           every write mask has bit 63.
-  hlite   docs/BOINK_CONSOLIDATE.md 5.1: an uncapped write table; 63 read bits, the root
-          fields first, then the read paths in compile order; a later read path gets the
-          bit of its nearest kept prefix, or bit 63, which a write sets only when it
-          overlaps such a path.
-The today model must give the measured calls (a check of the model), then the hlite
-numbers are the H1 estimate. Region bits: 0 extra by design (each region here has 1 to
+  hlite   docs/BOINK_CONSOLIDATE.md 5.1, H-lite = H1 + H1b (12.1): an uncapped write
+          table (H1); 63 read bits, the root fields first, then the read paths in compile
+          order; a later read path gets the bit of its nearest kept prefix, or bit 63,
+          which a write sets only when it overlaps such a path (H1b, not built).
+The today model must give the measured calls of the tree before H1 (a check of the
+model). The hlite numbers are not the H1 estimate: H1 alone (built) keeps today's 63
+read bits and only makes no write all, which gives 93,940 (wide1k) and 94,041 (deep1k),
+BOINK_CONSOLIDATE 12.8 and 12.9. Region bits: 0 extra by design (each region here has 1 to
 11 read paths, at most 63).
 Usage: analyze.py <script.json> <drive output .jsonl line file>
 """

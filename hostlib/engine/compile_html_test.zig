@@ -498,7 +498,7 @@ test "without sets a label scope is a plain scope: no slot, so a sibling scope r
     try tt.expectEqualStrings("click", out.list.items[r].handlers[0].name);
 }
 
-test "past 63 paths the read paths share the last bit, and a write of a path past them is all (W1)" {
+test "past 63 read paths the read paths share the last bit; a write of one of them wakes that bit, not all (W1, H1)" {
     var out = OutS{};
     defer out.deinit();
     defer CS.freePaths(tt.allocator);
@@ -517,7 +517,68 @@ test "past 63 paths the read paths share the last bit, and a write of a path pas
     try tt.expectEqual(@as(u64, 1) << 63, t.holes[69].deps);
     try tt.expectEqual(t.holes[0].deps, t.holes[70].deps);
     const r2 = try CS.compile(tt.allocator, &.{ el("b", 0), op(ON, "click", "p66", 5) }, &TGATES, &out, OutS.add);
-    try tt.expectEqual(compile.ALL, wm(out.list.items[r2].handlers[0].deps));
+    try tt.expectEqual(@as(u64, 1) << 63, CS.writeMask(out.list.items[r2].handlers[0].deps));
+    try tt.expectEqual(@as(u32, 70), CS.readPaths());
+}
+
+test "70 write paths: a write of path 70 is a set of its own, not all, and wakes only its reader (H1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // 70 buttons, button k writes `w<k>`, then two holes: one reads `w69`, one `w0`.
+    var names: [70][4]u8 = undefined;
+    var ops: [144]TOp = undefined;
+    ops[0] = el("div", 73);
+    for (0..70) |k| {
+        const nm = try std.fmt.bufPrint(&names[k], "w{d}", .{k});
+        ops[1 + 2 * k] = el("button", 0);
+        ops[2 + 2 * k] = op(ON, "click", nm, @intCast(k));
+    }
+    ops[141] = op(TEXT_OF, "", "w69", 1);
+    ops[142] = op(TEXT_OF, "", "w0", 2);
+    ops[143] = op(TEXT_OF, "", "", 3);
+    const r = try CS.compile(tt.allocator, ops[0..144], &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    try tt.expectEqual(@as(usize, 70), t.handlers.len);
+    const w69 = t.handlers[69].deps;
+    try tt.expect(w69 != compile.ALL and w69 != 0);
+    try tt.expectEqual(@as(usize, 1), CS.setIds(w69).len);
+    try tt.expectEqualStrings("w69", CS.pathAt(CS.setIds(w69)[0]));
+    // Its reader and the hole with no labels (bit 63); not the reader of `w0`.
+    try tt.expectEqual(t.holes[0].deps, wm(w69));
+    try tt.expectEqual(compile.ALL, t.holes[2].deps);
+    try tt.expectEqual(t.holes[0].deps | (@as(u64, 1) << 63), CS.writeMask(w69));
+    try tt.expectEqual(t.holes[1].deps, wm(t.handlers[0].deps));
+    try tt.expect(t.holes[0].deps & t.holes[1].deps == 0);
+}
+
+test "write sets: the acts of one event join theirs; a join with all is all, with nothing the other; a path once (H1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &.{ el("p", 4), op(ON, "click a b", "", 5), op(ON, "click b c", "", 6), op(ON, "input a", "", 7), op(ON, "input", "", 8), op(ON, "keydown d b", "", 9), op(TEXT_OF, "", "a", 1), op(TEXT_OF, "", "b", 2), op(TEXT_OF, "", "c", 3), op(TEXT_OF, "", "d", 4) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const a = t.holes[0].deps;
+    const b = t.holes[1].deps;
+    const c = t.holes[2].deps;
+    const click = t.handlers[0].deps;
+    try tt.expectEqual(a | b | c, wm(click));
+    try tt.expectEqual(@as(usize, 3), CS.setIds(click).len);
+    // `input` has an act with no labels, no `b` and no scope: all.
+    try tt.expectEqual(compile.ALL, t.handlers[1].deps);
+    const g = tt.allocator;
+    try tt.expectEqual(compile.ALL, CS.joinSets(g, click, compile.ALL));
+    try tt.expectEqual(click, CS.joinSets(g, 0, click));
+    try tt.expectEqual(click, CS.joinSets(g, click, 0));
+    try tt.expectEqual(click, CS.joinSets(g, click, click));
+    try tt.expectEqual(@as(u64, 0), CS.joinSets(g, 0, 0));
+    // Two sets: a new one with the paths of both, `b` once.
+    const kd = t.handlers[2].deps;
+    const j = CS.joinSets(g, click, kd);
+    try tt.expect(j != click and j != kd);
+    try tt.expectEqual(@as(usize, 4), CS.setIds(j).len);
+    try tt.expectEqual(a | b | c | t.holes[3].deps, wm(j));
+    try tt.expectEqual(@as(u64, 0), CS.writeMask(0));
 }
 
 test "a handler is drop self when every op of its event has n 1 (W4)" {
@@ -596,8 +657,8 @@ test "`.writes(\"[].n\")` under `scope(\"rows\")` is the path `rows[].n`; its ke
     try tt.expectEqual(rows | tags | t.holes[0].deps, wm(out.list.items[r5].handlers[0].deps));
     const w = t.handlers[0].deps;
     try tt.expect(wm(w) & t.holes[0].deps == 0);
-    try tt.expectEqual(@as(u32, 1), @popCount(w));
-    try tt.expectEqualStrings("rows[].n", CS.pathAt(@ctz(w)));
+    try tt.expectEqual(@as(usize, 1), CS.setIds(w).len);
+    try tt.expectEqualStrings("rows[].n", CS.pathAt(CS.setIds(w)[0]));
     try tt.expect(CS.hasItems(w));
     try tt.expectEqual(rows | n, wm(w));
     const unlabelled: u64 = 1 << 63;

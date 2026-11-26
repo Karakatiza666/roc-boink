@@ -389,8 +389,8 @@ pub fn Engine(comptime H: type) type {
                 r[2] += @intCast(info.t.handlers.len + info.t.subs.len);
                 if (!SETS) continue;
                 for (info.t.holes) |h| r[1] += @intFromBool(h.deps == compile.ALL);
-                for (info.t.handlers) |h| r[3] += @intFromBool(Compiler.writeMask(h.deps) == compile.ALL);
-                for (info.t.subs) |h| r[3] += @intFromBool(Compiler.writeMask(h.deps) == compile.ALL);
+                for (info.t.handlers) |h| r[3] += @intFromBool(h.deps == compile.ALL);
+                for (info.t.subs) |h| r[3] += @intFromBool(h.deps == compile.ALL);
             };
             if (!SETS) {
                 r[1] = r[0];
@@ -399,7 +399,23 @@ pub fn Engine(comptime H: type) type {
             return r;
         }
 
+        /// Free the templates and the engine's tables, also the paths and write sets (the
+        /// host's exit).
         pub fn freeAllTemplates() void {
+            freeTemplates();
+            // The paths of the read and write sets (W1), and the edit report lists (W5).
+            if (SETS) {
+                Compiler.freePaths(gpa);
+                EDIT_NUMS.deinit(gpa);
+                EDIT_NUMS = .empty;
+                EDIT_UPDATED.deinit(gpa);
+                EDIT_UPDATED = .empty;
+            }
+        }
+
+        /// Free the templates, the switch entries and their tables. The paths and write sets
+        /// stay: a pending reply or task keeps a write set id over a dev swap (H1).
+        fn freeTemplates() void {
             for (TMPLS.items) |*info| {
                 if (!info.freed) {
                     info.t.deinit(gpa);
@@ -422,14 +438,6 @@ pub fn Engine(comptime H: type) type {
             N_UNUSED = 0;
             if (ANIM) GLOBAL_ANIM = 0;
             STYLE_BUF.clearAndFree(gpa);
-            // The paths of the read and write sets (W1), and the edit report lists (W5).
-            if (SETS) {
-                Compiler.freePaths(gpa);
-                EDIT_NUMS.deinit(gpa);
-                EDIT_NUMS = .empty;
-                EDIT_UPDATED.deinit(gpa);
-                EDIT_UPDATED = .empty;
-            }
         }
 
         // -------------------------------------------------------------------
@@ -1022,8 +1030,9 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// A derive changed: its place (a write set) joins the write of this refresh. The
-        /// one place where a write grows during a refresh: with H1's set ids
-        /// (docs/BOINK_CONSOLIDATE.md 12.6) this `|` becomes `joinSets`.
+        /// one place where a write grows during a refresh. `DEPS` and `KDEPS` are read bits
+        /// here, so this is a `|` of masks; with H3's set ids in `DEPS`
+        /// (docs/BOINK_CONSOLIDATE.md 12.6) it becomes `Compiler.joinSets`.
         fn joinWrite(place: u64) void {
             const m = Compiler.writeMask(place);
             DEPS |= m;
@@ -1246,13 +1255,13 @@ pub fn Engine(comptime H: type) type {
         /// 5.11): a hole, flag, key or keys hole whose read set misses them is not called.
         /// ALL for a reply, a task write, a subscription and a template without sets.
         pub var DEPS: u64 = compile.ALL;
-        /// The write set (paths, not read bits) of the replies and tasks that the running
+        /// The write set (a set id, not read bits) of the replies and tasks that the running
         /// acts start: the label scope of the handler (`Handler.reply`), or all. A host
         /// keeps it with each pending reply and makes the mask when the reply is applied
         /// (`Compiler.writeMask`), so a read path that a branch brought in the meantime
         /// is woken too (W2).
         pub var ACT_DEPS: u64 = compile.ALL;
-        /// W6: the write set (paths) of the running handler (0 for a subscription, a reply or
+        /// W6: the write set (a set id) of the running handler (0 for a subscription, a reply or
         /// a task write). `refreshAll` makes `KDEPS` from it.
         pub var WPATHS: u64 = 0;
         /// W6: the read bits a write wakes in the keys of a stored each: those of `WPATHS`
@@ -1938,9 +1947,8 @@ pub fn Engine(comptime H: type) type {
                     sayQ(DBG_EVENT);
                     say(" handler, whose labels keep the lists of their items (");
                     var first = true;
-                    var x = WPATHS;
-                    while (x != 0) : (x &= x - 1) {
-                        const path = Compiler.pathAt(@ctz(x));
+                    for (Compiler.setIds(WPATHS)) |k| {
+                        const path = Compiler.pathAt(k);
                         if (!compile.hasItem(path)) continue;
                         if (!first) say(" ");
                         say(path);
@@ -2202,7 +2210,7 @@ pub fn Engine(comptime H: type) type {
             for (BLOCKS.items, 0..) |b, k| if (b.live and b.kind == .root and b.parent == NONE) removeBlock(@intCast(k));
             if (wraps and !blk(0).live) FREE_BLOCKS.append(gpa, 0) catch H.oom();
             for (SWITCH.items, 0..) |e, k| if (e.child != NONE) freeEntry(@intCast(k));
-            freeAllTemplates();
+            freeTemplates();
             for (DEV_OPS) |o| {
                 H.dropStr(o.a);
                 H.dropStr(o.b);

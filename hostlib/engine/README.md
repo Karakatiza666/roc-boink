@@ -27,7 +27,7 @@ Before a handler runs, the engine knows which places the handler can write. Afte
 |---|---|---|---|
 | 1a. Static analysis | Build time | `boink` compiler | Labels: a read set of model paths for each hole (for example `todos[].done`), and a write set for each handler. The generated module keeps them in `boink_labels` (`zig/boink/src/gen.zig:3198`). Hand-written L3 code gives labels with `Html.scope` and `.writes` ([docs/BOINK_WRITES.md](../../docs/BOINK_WRITES.md) 3.1, 3.2) |
 | 1b. Types | Build time | Roc type checker | Lens scope: an `each` item handler is `item -> item`, so it cannot write other items. No analysis is necessary |
-| 2. Precalculation | One time, when a template loads (a `switch` branch loads when its key first shows) | `hostlib/engine/compile.zig` | Each read path gets one bit of a `u64` (`pathSet`, line 477). A write set becomes the mask of the read bits that it overlaps (`writeMask`, line 499). The engine makes this mask at each write from the paths that it kept until then (BOINK_WRITES 3.1, "Late templates") |
+| 2. Precalculation | One time, when a template loads (a `switch` branch loads when its key first shows) | `hostlib/engine/compile.zig` | Every path is kept once, with no cap (`PTEXT`). Each read path gets one bit of a `u64` (`pathSet`); past 63 read paths they share bit 63. A write set is a list of path ids with a set id (`writeSet`; the acts of one event: `joinSets`); as a `u64` it is 0 (nothing), `ALL` or the id + 1, opaque to the hosts, which make only 0 and `ALL` themselves (BOINK_CONSOLIDATE 12, H1). A write set becomes the mask of the read bits that its paths overlap (`writeMask`). The engine makes this mask at each write from the paths that it kept until then (BOINK_WRITES 3.1, "Late templates") |
 | 3. Run time | Each event | `hostlib/engine/engine.zig` | The origin block of the write (`writeFrom`, line 1442), `DEPS` = the mask of the handler (lines 1137 and 1164), then one top-down pass (`refreshAll`, line 1473) |
 
 What the pass does at each scope and hole:
@@ -39,7 +39,7 @@ What the pass does at each scope and hole:
 | Is `h.deps & DEPS == 0`? If yes, skip. The engine does not call the hole | one AND | `engine.zig` 647 (hole), 810 (`show`, `switch`) |
 | Call the hole, compare the result with its cell, write only a change | one call, one compare | `runHole`, `engine.zig` 643 |
 
-Without labels, the update is coarser but never wrong. Plain L3 code with no scope has `DEPS` = `ALL`, and more than 63 read paths share the last bit. Then the lens scope, the hints, the gates and the cell compare make the update smaller. Most of the precision comes from build time. The run-time work is bit masks and value compares, with no subscriber lists.
+Without labels, the update is coarser but never wrong. Plain L3 code with no scope has `DEPS` = `ALL`, and more than 63 read paths share the last bit (every write of something wakes it; a write is never all because of the number of paths, H1). Then the lens scope, the hints, the gates and the cell compare make the update smaller. Most of the precision comes from build time. The run-time work is bit masks and value compares, with no subscriber lists.
 
 Svelte 3 and 4 also use dirty bits, but they set them when an assignment runs (`$$invalidate`). Boink knows the mask before the handler runs, from its write set.
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### H1: uncapped paths, write sets as set ids (docs/BOINK_CONSOLIDATE.md 12)
+
+- The engine keeps every path that a read or write set names, with no cap (it kept 63). A write set is a list of path ids, carried in the same `u64` as before: 0 (nothing), `ALL` (all) or its set id + 1. The hosts still make only 0 and `ALL` themselves, so no ABI changes (web, desktop C ABI and Rust, DVUI).
+- No write is "all" because of a table limit any more. Read paths past the first 63 still share bit 63, which every write of something wakes; H3 (read pages) removes that.
+- `compile.zig`: `pathSet` over one byte list of paths (`PTEXT`); `writeSet`, `newSet`, `joinSets` (the acts of one event), `setIds`, `pathAt`, `nextPath`; `maskOf` and `hasItems` loop over a set's ids. `engine.zig`: the stats count `ALL` sets; a dev swap keeps the paths and sets (a pending reply keeps its id), `freeAllTemplates` frees them at exit; the check host's `.items` message lists a set's paths.
+- Tests: 4 new unit tests (`compile_html_test.zig`: past 63 read paths, 70 write paths, joins; `engine_dev_test.zig`: dev swap keeps the sets); 4 mutants killed (a write past 63 paths is all again; `joinSets` keeps one side; no dedupe of path ids; a dev swap frees the sets).
+- H0 synthetic apps (clean worktree, check host): wide1k 93,940 and deep1k 94,041 hole calls (from 99,699 and 99,751), every write equal to the H1 model, law `ok 101`. `experiments/h0-places/analyze.py`: its `hlite` model is H1 + H1b, not the H1 estimate.
+- Size: +446 to +454 B per web app (`--opt=size`), +482 B for the speed build; under every budget, over the +300 B estimate of 12.7. host.wasm +553 B: `node` +199 (the second pass for the edit set), `newSet` +178, `nextPath` +60, `writeSet` +59, `pathAt` +44, `maskOf` +34, `pathSet` -21. H3 re-checks it. `perf/sizes.tsv` updated.
+- Gates: engine unit tests, `boink-test`, e2e-web-1/2, l3-sets, parity-web, dvui-test-engine, desktop-host, desktop-test-1/2/3 pass on master after the rebase; before it also boink-lsp, sizes, dvui-check, dvui-test-sched/walk.
+
 ### HP: every handler starts with a parameter, `|e|` or `|_|` (boink 0.15.0, docs/TEMPLATES_DESIGN.md 4.5)
 
 - **Breaking** (user decision 2026-11-26): in a `.boink` template every handler attribute starts with a lambda-style parameter, then its statement body. `onkeydown={if event == "Enter" { rows = rows.append(row(next)) }}` is now `onkeydown={|e| if e == "Enter" { rows = rows.append(row(next)) }}`; a handler that does not read the event is `onclick={|_| count = count + 1}`. The body is still a statement body (statements split by `;`, `if c { ... } else { ... }`, writes, `drop(...)`, edit statements). The implicit name `event` is gone and is no longer a reserved name; `ctx`, `model`, `m`, `env`, `d`, `ev` stay reserved.

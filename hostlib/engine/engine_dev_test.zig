@@ -53,100 +53,106 @@ var WRITTEN: [16]u8 = undefined;
 var WRITTEN_LEN: usize = 0;
 var REMOVED: u32 = 0;
 
-const H = struct {
-    pub const RocStr = TS;
-    pub const Callable = u32;
-    pub const EnvList = List(u64);
-    pub const KeyList = List(TS);
-    pub const BoolList = List(bool);
-    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
-    pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
-    pub const RocTemplate = TTemplate;
-    pub const Op = TOp;
-    pub const Model = usize;
-    pub const no_model: usize = 0;
-    pub const no_ev = TS{};
-    pub const roc_host: u8 = 0;
-    pub const gpa = A;
+/// The fake host, with or without read and write sets.
+fn Host(comptime with_sets: bool) type {
+    return struct {
+        pub const sets = with_sets;
+        pub const RocStr = TS;
+        pub const Callable = u32;
+        pub const EnvList = List(u64);
+        pub const KeyList = List(TS);
+        pub const BoolList = List(bool);
+        pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+        pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
+        pub const RocTemplate = TTemplate;
+        pub const Op = TOp;
+        pub const Model = usize;
+        pub const no_model: usize = 0;
+        pub const no_ev = TS{};
+        pub const roc_host: u8 = 0;
+        pub const gpa = A;
 
-    pub const output = compile.Output.html;
-    pub const gates = false;
-    pub const debug = false;
-    pub const dev = true;
-    pub const check_default = false;
-    pub const style_groups = true;
-    pub const mount_writes_false = false;
-    pub const hint_shape = "";
-    pub const hint_gate = "";
+        pub const output = compile.Output.html;
+        pub const gates = false;
+        pub const debug = false;
+        pub const dev = true;
+        pub const check_default = false;
+        pub const style_groups = true;
+        pub const mount_writes_false = false;
+        pub const hint_shape = "";
+        pub const hint_gate = "";
 
-    pub fn box(m: usize) usize {
-        return m;
-    }
-    pub fn increfModel(_: usize) void {}
-    pub fn slice(s: *const TS) []const u8 {
-        return s.s;
-    }
-    pub fn strOf(s: *const TS) []const u8 {
-        return s.s;
-    }
-    pub fn rocStr(key: []const u8) TS {
-        return .{ .s = A.dupe(u8, key) catch oom(), .own = true };
-    }
-    pub fn dropStr(s: TS) void {
-        if (s.own) A.free(s.s);
-    }
-    pub fn dropKeys(_: KeyList) void {
-        unused();
-    }
-    /// Only the text hole is called here: function 7 gives HOLE_VALUE.
-    pub fn callErased(f: u32, out: anytype, _: anytype) void {
-        if (@TypeOf(out) != *TS or f != 7) unused();
-        out.* = rocStr(HOLE_VALUE);
-    }
-    pub fn oom() noreturn {
-        @panic("dev test: out of memory");
-    }
-    pub fn fail(comptime msg: []const u8) noreturn {
-        @panic(msg);
-    }
+        pub fn box(m: usize) usize {
+            return m;
+        }
+        pub fn increfModel(_: usize) void {}
+        pub fn slice(s: *const TS) []const u8 {
+            return s.s;
+        }
+        pub fn strOf(s: *const TS) []const u8 {
+            return s.s;
+        }
+        pub fn rocStr(key: []const u8) TS {
+            return .{ .s = A.dupe(u8, key) catch oom(), .own = true };
+        }
+        pub fn dropStr(s: TS) void {
+            if (s.own) A.free(s.s);
+        }
+        pub fn dropKeys(_: KeyList) void {
+            unused();
+        }
+        /// Only the text hole is called here: function 7 gives HOLE_VALUE.
+        pub fn callErased(f: u32, out: anytype, _: anytype) void {
+            if (@TypeOf(out) != *TS or f != 7) unused();
+            out.* = rocStr(HOLE_VALUE);
+        }
+        pub fn oom() noreturn {
+            @panic("dev test: out of memory");
+        }
+        pub fn fail(comptime msg: []const u8) noreturn {
+            @panic(msg);
+        }
 
-    pub fn lowered(_: TTemplate) void {}
-    /// The engine is done with a root op list (the view of an older swap).
-    pub fn dropLowered(t: TTemplate) void {
-        dropView(t);
-    }
-    pub fn sendTemplate(_: u32, _: anytype) void {}
-    pub fn clone(_: u32, _: u32, _: u32) void {}
-    pub fn writeHole(_: u32, _: anytype, value: []const u8, _: bool) void {
-        @memcpy(WRITTEN[0..value.len], value);
-        WRITTEN_LEN = value.len;
-    }
-    pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
-    pub fn on(_: u32, _: anytype, _: u32) void {}
-    pub fn sub(_: u32, _: anytype, _: u32) void {}
-    pub fn unsub(_: u32, _: u32) void {}
-    pub fn move(_: u32, _: u32) void {}
-    pub fn remove(_: u32) void {
-        REMOVED += 1;
-    }
-    pub fn onFree(_: u32) void {}
-    pub fn onWriteFrom(_: u32) void {}
-    pub fn gateReady() bool {
-        return false;
-    }
-    pub fn increfBefore() void {}
-    pub fn beforeModel() usize {
-        return 0;
-    }
-    pub fn actStart(_: u32, _: anytype) u32 {
-        return 0;
-    }
-    pub fn actEnd(_: u32) void {}
-    pub fn refreshed() void {}
-    pub fn checked() void {}
-};
+        pub fn lowered(_: TTemplate) void {}
+        /// The engine is done with a root op list (the view of an older swap).
+        pub fn dropLowered(t: TTemplate) void {
+            dropView(t);
+        }
+        pub fn sendTemplate(_: u32, _: anytype) void {}
+        pub fn clone(_: u32, _: u32, _: u32) void {}
+        pub fn writeHole(_: u32, _: anytype, value: []const u8, _: bool) void {
+            @memcpy(WRITTEN[0..value.len], value);
+            WRITTEN_LEN = value.len;
+        }
+        pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
+        pub fn on(_: u32, _: anytype, _: u32) void {}
+        pub fn sub(_: u32, _: anytype, _: u32) void {}
+        pub fn unsub(_: u32, _: u32) void {}
+        pub fn move(_: u32, _: u32) void {}
+        pub fn remove(_: u32) void {
+            REMOVED += 1;
+        }
+        pub fn onFree(_: u32) void {}
+        pub fn onWriteFrom(_: u32) void {}
+        pub fn gateReady() bool {
+            return false;
+        }
+        pub fn increfBefore() void {}
+        pub fn beforeModel() usize {
+            return 0;
+        }
+        pub fn actStart(_: u32, _: anytype) u32 {
+            return 0;
+        }
+        pub fn actEnd(_: u32) void {}
+        pub fn refreshed() void {}
+        pub fn checked() void {}
+    };
+}
 
+const H = Host(false);
 const E = Engine(H);
+const ES = Engine(Host(true));
 
 /// The first root op list: <div>hi<p>{7}</p></div>.
 const FIRST = [_]TOp{
@@ -223,4 +229,30 @@ test "dev swap: two swaps, the first as the root's generation wraps, refreshes, 
     E.STEPS.deinit(A);
     E.STEP_BYTES.deinit(A);
     E.SEL_OLD.deinit(A);
+}
+
+test "dev swap keeps the paths and write sets: a write set id made before a swap gives its mask after (H1)" {
+    // A template with a handler that writes `x` (not mounted: only its write set is used).
+    const ops = A.dupe(TOp, &.{ .{ .code = compile.EL, .a = .{ .s = "b" } }, .{ .code = compile.ON, .a = .{ .s = "click x" } } }) catch H.oom();
+    defer A.free(ops);
+    const t = ES.addTemplates(.{ .ops = .{ .elements_ptr = ops.ptr, .length = ops.len, .capacity_or_alloc_ptr = ops.len } });
+    const w = ES.tmpl(t).handlers[0].deps;
+    try tt.expectEqual(@as(usize, 1), ES.Compiler.setIds(w).len);
+    const first = makeView();
+    defer dropView(first);
+    const root = ES.addTemplates(first);
+    try tt.expectEqual(@as(u32, 0), ES.mountBlock(root, NONE, .root, "", 0, NONE));
+    try tt.expect(ES.devSwap(BASE ++ NEW1, makeView()));
+    // A pending reply or task would hold `w` now: it still names `x`, and nothing reads it.
+    try tt.expectEqualStrings("x", ES.Compiler.pathAt(ES.Compiler.setIds(w)[0]));
+    try tt.expectEqual(@as(u64, 1) << 63, ES.Compiler.writeMask(w));
+    ES.removeRoot();
+    ES.devDeinit();
+    try tt.expectEqual(@as(u32, 0), ES.LIVE_TMPLS);
+    ES.BLOCKS.deinit(A);
+    ES.FREE_BLOCKS.deinit(A);
+    ES.ENV.deinit(A);
+    ES.STEPS.deinit(A);
+    ES.STEP_BYTES.deinit(A);
+    ES.SEL_OLD.deinit(A);
 }
