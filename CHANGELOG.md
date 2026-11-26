@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### E8b: `dvui.Tween`, the DVUI animation engine module (docs/BOINK_CONSOLIDATE.md E8b)
+
+- New module `packages/dvui/Tween.roc`, exposed by `packages/dvui/main.roc` (apps: `import dvui.Tween`). `Tween :: { spec : Str }` is a nominal type of its own: it does not import `html.Anim`, and an `Anim` given to `Tween.intro` is a type mismatch.
+- Types: `Easing` (11 tags, each the name of a `dvui.easing` function: `Linear`, `InQuad`, `OutQuad`, `InOutQuad`, `InCubic`, `OutCubic`, `InOutCubic`, `InSine`, `OutSine`, `InOutSine`, `OutBack`); `Frame` (`alpha`, `dx`, `dy`, `mx`, `my`, `height`, `width`, each with the node's own state as its default, so a misspelled field is a `roc check` error at the call).
+- Calls: `between`, `keyframes`, `custom` (26 samples); the built-ins `fade`, `fly`, `slide`, `flip`; the modifiers `always`, `global`; `text`; the attach functions `transition`, `intro`, `outro`, `animate`, which give `Static("data-boink-t" / "-in" / "-out" / "-animate", spec)`.
+- Wire: `tween duration=D delay=D easing=WORD frames=F [always] [global]`. `Tween.fade({})` is `tween duration=400 delay=0 easing=linear frames=0%25{alpha:0}` (61 B).
+- The DVUI host does not play these specs yet (E8c). The schema entries come with E8d.
+- Tests: 22 expects in `Tween.roc` (`roc test packages/dvui`: 180 of 180). New typing cases in `tests/dvui/typing` (`zig build dvui-check`): `ok_tween.roc` checks clean; `bad_tween_frame_field.roc` (a `Frame` field `alpa`) and `bad_tween_anim.roc` (`Tween.intro(Anim.fade({}))`) fail with a type mismatch at the argument. Two mutants (the easing word of `OutCubic`, the order of `dx` and `dy`) fail expects.
+- Release sizes: no web build input changes (no web app, `packages/html`, `packages/core` or `platforms/web` file imports `packages/dvui`). `scripts/perf-record.sh sizes` was not run in this step.
+
 ### Targets T10: the roc-native-macos import (docs/TEMPLATE_TARGETS.md 5.2, 3.6)
 
 - Upstream: roc-native-macos `1b4142f6f5ceea9915662bfb3568bdb12b0230c9` (2026-11-25, the latest `main`), 107 commits after `15f3a0e` of TEMPLATE_TARGETS 1.4. `platforms/macos/UPSTREAM.md` names it and has a row for each file: here, upstream path, kept, changed or dropped.

@@ -7,7 +7,7 @@
 ## the built-in icon names, `Asset` an image or font compiled into the app.
 ## Release name `boink-dvui`; apps import it as `dvui`.
 package
-	[Asset, Color, Dvui, Icon, Prop, Style, Theme]
+	[Asset, Color, Dvui, Icon, Prop, Style, Theme, Tween]
 	{
 		core: "../core/main.roc",
 		roc: "nightly-2026-11-15-f25da45",

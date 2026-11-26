@@ -11,7 +11,7 @@ Read this first. This file is the design and the step log. For the API (the engi
 | E5 | done: boink entries in `packages/html/boink.zon`, `engine`, R1 search order, `fold` templates | 14 |
 | E6 | done: every app on `html.Anim`; `packages/core/Anim.roc` deleted | 15, 16 |
 | E7 | done: user docs | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0 |
-| E8 | open (later): a DVUI engine from its own module (6.3); T18 macOS (6.4) | 9 |
+| E8 | open: a DVUI engine from its own module (6.3; design `.tmp/design/e8-dvui-tween.md`, plan rows E8a to E8e in `docs/BOINK_CONSOLIDATE.md`); T18 macOS (6.4). E8b done: `packages/dvui/Tween.roc` (22 expects), 3 typing cases | 9 |
 
 Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Step E5 (boink) is built: section 14. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
