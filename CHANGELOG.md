@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### E8e: FLIP on DVUI, `Dvui.animate_items` (docs/BOINK_CONSOLIDATE.md E8e; E8 complete)
+
+- Engine adapter (`engine/engine.zig`): the shared engine's optional hook `flip(anchor)` goes to the tree, so a refresh of a keyed each whose item template has `data-boink-animate` (`ANIM_FLIP`) calls it before its first insert, removal or move.
+- Tree (`tree.zig`): `Flags.flip` on nodes with a `data-boink-animate` attribute; `places` (where each such node was drawn in the last walk), `flip(anchor)` keeps the places of the marked siblings before the anchor (the first record since the last walk counts), `flipTo(h, new)` starts the play when the next walk places the node, `placed(h, at)`.
+- Player (`tween.zig`): `Player.flip(node, gen, si, old, new)`: a play of the `data-boink-animate` spec (`Tween.flip`: `0%{mx:1;my:1}`) with the delta `old - new`, from the clock of the walk that draws its first frame; the old place includes a running FLIP's offset, so a move during the play starts from where the item is drawn. No move, or reduced motion without `always`: no play. One play per node: a node that plays its intro or outro does not FLIP.
+- Draw (`widgets3.TweenBox`, `walk.zig`): the box of a `Flags.flip` node gives the tree its new place before the offset and writes the place it is drawn at; a FLIP started in a walk counts as running and asks for the next frame (idle stays 0 frames). The walk clears `places` before it and the kept places after it.
+- A leaving item stays in the flow (DVUI has no absolute place; design risk R5): it fades out in place, and the items after it move up at once when its outro ends (docs/dvui/TEMPLATES.md). The web takes it out of the flow at its place.
+- `Dvui.roc`: `Dvui.animate_items : Tween -> Prop(s, w)` (`Dvui.animate` is the enter widget), with an expect of its rendered attribute.
+- Script language: `dvui STEP` runs STEP under DVUI only; headless prints `skip N:` (the headless host has no layout, so no FLIP plays there). docs/dvui/TESTING.md.
+- Tests: `tests/dvui/apps/tween_flip.roc` with `tests/dvui/scripts/tween_flip.txt` in `dvui-test-engine` (the list, no play) and `dvui-test-walk` (both layouts): a reverse of 2 items 20 px high, `dy=-20` at 0 ms, `-10` at 100 ms, `0` at 200 ms; a reverse in flight from 10 px goes `-10`, `-5`, `0`; reduced motion; a leaving item in the flow. Unit tests in `tween.zig` and `tree.zig`. Mutants killed (each in a 600 s scope): the delta sign, no `flip` hook in the adapter, no places written, the play's start held to the next tick.
+- Gates: `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-test-walk` (25 apps, `tween_flip` added; walk ratio 1.09 to 1.10, gate 1.2), `dvui-tpl`, `dvui-release` pass.
+- Sizes: web unchanged (no web code changed). A DVUI app with no animation (`todos`): the same section sizes and byte-identical `.text`. DVUI headless host (`dvui-release`) text 2,242,975 to 2,247,330 B (+4,355 B), file 3,629,528 to 3,635,136 B (+5,608 B).
+
 ### K2: `View.computed` and `Html.computed`, the child form of a derived value (docs/BOINK_CONSOLIDATE.md K2, 11.8)
 
 - `View.computed : (s -> k), (k -> View(s)) -> View(s) where [k.is_eq : k, k -> Bool]` and `Html.computed` (the same): the value is visible in the child only; the user declares no field and gives no lens. A new value that is equal to the old (`is_eq`) gives `[]`, so no hole of the child is called.

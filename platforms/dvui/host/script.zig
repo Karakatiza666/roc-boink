@@ -110,6 +110,8 @@
 //!                                  (100 ms each): MS a multiple of 100
 //!     expect walk_ratio R          (DVUI) the fastest frame of the last `bench` over that of the one
 //!                                  before, at most R (the least load noise; only in a non-Debug build)
+//!     dvui STEP                    (E8e) STEP runs in the DVUI walk only; headless it is skipped (a
+//!                                  FLIP play needs the places of the layout, which headless has not)
 //!
 //! Added for the app-facing runner (`--boink-test`, docs/dvui/TESTING.md, improve-C T1):
 //!
@@ -400,7 +402,11 @@ const Run = struct {
         var sel_buf: std.ArrayList(u8) = .empty;
         defer sel_buf.deinit(gpa);
         var ww: [16][]const u8 = undefined;
-        const w = checks.rewriteText(t.items[0..t.n], &sel_buf, &ww);
+        // `dvui STEP`: the step runs in the DVUI walk only (a fact of the layout, which the
+        // headless host does not have).
+        var line: []const []const u8 = t.items[0..t.n];
+        if (line.len > 1 and eq(u8, line[0], "dvui")) line = line[1..];
+        const w = checks.rewriteText(line, &sel_buf, &ww);
         const cmd = w[0];
         for ([_][]const u8{ "screenshot", "idle", "close", "focus" }) |win| if (eq(u8, cmd, win))
             return r.fail("{s} is a window step: it needs the window build (`zig build dvui-test -Ddvui`), where --boink-test runs such a file in a real window", .{cmd});
@@ -789,6 +795,10 @@ pub fn run(path: []const u8) u8 {
             break;
         }
         if (t.n == 0) continue;
+        if (!use_dvui and t.n > 1 and std.mem.eql(u8, t.items[0], "dvui")) {
+            print("skip {d}: {s}\n", .{ n, r.text });
+            continue;
+        }
         const events = r.events;
         r.nth_given = t.given;
         r.step(&t);

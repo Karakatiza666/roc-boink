@@ -28,6 +28,10 @@
 //!   `dy` before it registers (paint only: its min size and so the siblings stay); with
 //!   `height`, `width` below 1 it reports that fraction of its min size to its parent and
 //!   clips (as `AnimateWidget`'s `vertical`; in a Taffy-placed box only the clip, see E8 notes).
+//!   FLIP (E8e): the box of a `Flags.flip` node gives the tree its new place before the
+//!   offset (`Tree.flipTo`: a move kept by the engine's `flip` starts its play now, so the
+//!   first frame draws the item at its old place) and the place it is drawn at after it
+//!   (`Tree.placed`), in logical px of the window.
 //! - **animate** (`Dvui.animate(Fade|Vertical|Horizontal, ms, ..)`): DVUI's
 //!   `AnimateWidget` around the children, played when the node mounts. `expander` and
 //!   `dialog` with `transition(ms)`: the body grows in, the dialog fades in.
@@ -353,9 +357,23 @@ pub const TweenBox = struct {
     v: tween.Values,
     prev_clip: ?dvui.Rect.Physical = null,
 
-    fn init(self: *TweenBox, opts: dvui.Options, v: tween.Values) void {
-        self.* = .{ .wd = dvui.WidgetData.init(@src(), .{}, opts), .v = v };
+    fn init(self: *TweenBox, opts: dvui.Options, w: *Walker, h: u32) void {
+        self.* = .{ .wd = dvui.WidgetData.init(@src(), .{}, opts), .v = w.tree.tweenAt(h) orelse .{} };
         const d = self.data();
+        const flip = w.tree.node(h).flags.flip and !w.leaving;
+        const k = dvui.windowNaturalScale();
+        // E8e: a move the engine's `flip` kept plays from this frame on.
+        if (flip) {
+            const r = d.borderRectScale().r;
+            if (w.tree.flipTo(h, .{ r.x / k, r.y / k })) {
+                self.v = w.tree.tweenAt(h) orelse .{};
+                // Started in this walk, after `beginWalk` counted the plays: it runs, and
+                // asks for the next frame.
+                w.w3.running += 1;
+                nextFrame();
+            }
+        }
+        const v = self.v;
         // A box larger than its min size (expanded, or placed): the rect shrinks too.
         if (dvui.minSizeGet(d.id)) |ms| {
             if (v.height < 1 and d.rect.h > ms.h + 0.001) {
@@ -374,6 +392,10 @@ pub const TweenBox = struct {
         dvui.parentSet(self.widget());
         d.register();
         if (v.height < 1 or v.width < 1) self.prev_clip = dvui.clip(d.borderRectScale().r);
+        if (flip) {
+            const r = d.borderRectScale().r;
+            w.tree.placed(h, .{ r.x / k, r.y / k });
+        }
     }
 
     pub fn widget(self: *TweenBox) dvui.Widget {
@@ -419,7 +441,7 @@ pub fn tweenOpen(w: *Walker, h: u32, o: *dvui.Options) void {
         bo.max_size_content = .{ .w = m.w + f.x + f.w, .h = m.h + f.y + f.h };
     }
     const b = w.arena.allocator().create(TweenBox) catch oom();
-    b.init(bo, w.tree.tweenAt(h) orelse .{});
+    b.init(bo, w, h);
     w.tw_stack.append(w.gpa, b) catch oom();
     o.rect = null;
     o.expand = .both;

@@ -32,7 +32,9 @@
 //! `leave(block, first, last, base)` and `revive(block, first, last, base)`; the sink's
 //! player calls back `on_left(block)` when a leaving block's outro ended (`Core.left`, in
 //! process). A leaving block's tasks are canceled when it leaves (`onLeave`, while the
-//! model before the write is kept for R9), not when it is freed. FLIP (`flip`) is E8e.
+//! model before the write is kept for R9), not when it is freed. FLIP (E8e, 4.5): the hook
+//! `flip(anchor)` goes to the sink as `flip(anchor)` (the sink keeps the places of the marked
+//! items before the anchor; its next walk plays the moves).
 const std = @import("std");
 const file = @This();
 const roc = @import("../roc.zig");
@@ -201,6 +203,10 @@ pub fn Engine(comptime Sink: type) type {
             /// E8: leaving block `i` was mounted again; its outros reverse.
             pub fn revive(i: u32) void {
                 SINK.revive(handleOf(i), Core.firstNode(i), Core.lastNode(i), blk(i).base);
+            }
+            /// E8e: an each with `animate` is about to insert, remove or move items.
+            pub fn flip(anchor: u32) void {
+                SINK.flip(anchor);
             }
             /// E8: each block of a leaving subtree, as it freezes (still live): the scheduler
             /// cancels its tasks now, as for a block freed by the refresh (R6, R7, R9).

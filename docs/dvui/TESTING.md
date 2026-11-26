@@ -336,6 +336,7 @@ must match, unless `@n` is given.
 | `expect leaving N` | (E8) N top nodes of leaving blocks: drawn while their outro plays, not hit, not in the render law |
 | `expect transitions N` | headless: N tween plays running; DVUI: transitions, enter animations and tween plays unfinished in the last frame |
 | `motion reduce\|full` | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too) |
+| `dvui STEP` | (E8e) STEP runs under DVUI only; the headless host skips it (`skip N:`). For facts of the layout, such as a FLIP play, which needs the places items are drawn at |
 
 **Counters** (`expect counters`), cumulative over the run:
 

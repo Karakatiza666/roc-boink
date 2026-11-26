@@ -37,6 +37,12 @@
 //!   until the player gives the block back (`on_left`, the engine's `left`) or it revives;
 //!   the walk draws them but skips them in hit tests, focus, the tab order and culled
 //!   lists. The caller gives the clock (`tweenTick`).
+//!   FLIP (E8e): a node with `data-boink-animate` is marked `Flags.flip`; the walk keeps the
+//!   place each such node was drawn at (`places`, last frame only; the headless host has no
+//!   layout, so none). The engine's hook `flip(anchor)` keeps the places of the marked nodes
+//!   before the anchor (`flip_first`); the next walk gives each its new place (`flipTo`),
+//!   and the player plays the move. A leaving item stays in the flow (DVUI has no absolute
+//!   place; risk R5): the items after it move up when its outro ends.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const props = @import("props.zig");
@@ -170,7 +176,9 @@ pub const Flags = packed struct(u16) {
     anim: bool = false,
     /// E8: a top node of a leaving block's range (drawn, not hit, not in the render law).
     leaving: bool = false,
-    _: u5 = 0,
+    /// E8e: the prototype has a `data-boink-animate` attribute (FLIP; the walk keeps its place).
+    flip: bool = false,
+    _: u4 = 0,
 };
 
 pub const Dirty = packed struct(u8) {
@@ -185,6 +193,9 @@ pub const Dirty = packed struct(u8) {
 /// One handler of a node: the event name, the block handle and the handler index for
 /// `engine.dispatch`.
 pub const Handler = struct { event: []const u8, block: u32, index: u32 };
+
+/// E8e: where a node was drawn (logical px, its border box's origin) and its generation.
+pub const Place = struct { gen: u32, x: f32, y: f32 };
 
 /// The value of one attribute of a node: the cell of a hole (bytes, or `on` for a flag).
 pub const Val = struct { bytes: std.ArrayList(u8) = .empty, on: bool = false };
@@ -201,6 +212,8 @@ pub const Proto = struct {
     style: props.Style,
     /// E8: a `data-boink-*` attribute (static or a hole).
     anim: bool = false,
+    /// E8e: a `data-boink-animate` attribute (FLIP).
+    flip: bool = false,
 };
 
 const Tmpl = struct { protos: []Proto, descs: []compile.ProtoDesc, attrs: []compile.AttrDesc };
@@ -287,6 +300,10 @@ pub const Tree = struct {
     tween: tween.Player,
     /// E8: a leaving block's outro ended (the engine's `left`, set by the engine).
     on_left: ?*const fn (block: u32) void = null,
+    /// E8e: where each `Flags.flip` node was drawn in the last walk (the walk writes it).
+    places: std.AutoHashMapUnmanaged(u32, Place) = .empty,
+    /// E8e: the places kept by `flip` since the last walk, for the next walk (`flipTo`).
+    flip_first: std.AutoHashMapUnmanaged(u32, Place) = .empty,
 
     pub fn init(gpa: Allocator) Allocator.Error!Tree {
         var t = Tree{ .gpa = gpa, .tween = tween.Player.init(gpa) };
@@ -308,6 +325,8 @@ pub const Tree = struct {
         t.task_events.deinit(gpa);
         t.checks.deinit(gpa);
         t.tween.deinit();
+        t.places.deinit(gpa);
+        t.flip_first.deinit(gpa);
     }
 
     fn oom() noreturn {
@@ -362,6 +381,7 @@ pub const Tree = struct {
             for (d.attrs) |a| {
                 if (isAnimAttr(a.name)) {
                     p.anim = true;
+                    if (std.mem.eql(u8, a.name, "data-boink-animate")) p.flip = true;
                     if (a.code == compile.STATIC) _ = t.animSpec(d.name, a.name, a.value);
                     continue;
                 }
@@ -399,7 +419,7 @@ pub const Tree = struct {
             freeStorage(gpa, n);
             const vals = gpa.alloc(Val, p.attrs.len) catch oom();
             @memset(vals, .{});
-            n.* = .{ .kind = p.kind, .pkind = p.pkind, .live = true, .gen = n.gen +% 1, .tmpl = ti, .proto = @intCast(k), .vals = vals, .style = p.style, .flags = .{ .mounted_now = true, .anim = p.anim } };
+            n.* = .{ .kind = p.kind, .pkind = p.pkind, .live = true, .gen = n.gen +% 1, .tmpl = ti, .proto = @intCast(k), .vals = vals, .style = p.style, .flags = .{ .mounted_now = true, .anim = p.anim, .flip = p.flip } };
             n.dirty = .{ .layout = true, .paint = true, .state = true };
             if (p.parent == NONE) {
                 t.insert(parent, h, before);
@@ -721,6 +741,39 @@ pub const Tree = struct {
         const n = &t.nodes.items[h];
         if (!n.flags.anim) return null;
         return t.tween.values(h, n.gen);
+    }
+
+    /// Hook `flip` (E8e): a refresh of the keyed each whose anchor is `anchor` is about to
+    /// insert, remove or move items. The places the marked nodes before the anchor were
+    /// drawn at last frame are kept for the next walk; the first one kept since that walk
+    /// counts (one batch may call `flip` more than once).
+    pub fn flip(t: *Tree, anchor: u32) void {
+        var at = t.node(anchor).prev;
+        while (at != NONE) : (at = t.node(at).prev) {
+            const n = t.node(at);
+            if (!n.flags.flip) continue;
+            const pl = t.places.get(at) orelse continue;
+            if (pl.gen != n.gen) continue;
+            const e = t.flip_first.getOrPut(t.gpa, at) catch oom();
+            if (!e.found_existing or e.value_ptr.gen != pl.gen) e.value_ptr.* = pl;
+        }
+    }
+
+    /// E8e, the walk: `Flags.flip` node `h` is placed at `new` this frame (logical px, with
+    /// no offset). When `flip` kept its old place, it plays the move (its
+    /// `data-boink-animate` spec). True when a play started.
+    pub fn flipTo(t: *Tree, h: u32, new: [2]f32) bool {
+        const first = (t.flip_first.fetchRemove(h) orelse return false).value;
+        const n = t.node(h);
+        if (first.gen != n.gen) return false;
+        const v = t.attrOf(h, "data-boink-animate") orelse return false;
+        const si = t.animSpec(t.tagOf(h), "data-boink-animate", v) orelse return false;
+        return t.tween.flip(h, n.gen, si, .{ first.x, first.y }, new);
+    }
+
+    /// E8e, the walk: node `h` was drawn at `at` (logical px, with its play's offset).
+    pub fn placed(t: *Tree, h: u32, at: [2]f32) void {
+        t.places.put(t.gpa, h, .{ .gen = t.node(h).gen, .x = at[0], .y = at[1] }) catch oom();
     }
 
     /// Node `h` is in a leaving range (it or a node around it is a leaving top node).
@@ -1162,4 +1215,30 @@ test "E8: a data-boink-* spec is no prop; a leaving range plays, is out of the d
     try tt.expectEqual(@as(u32, 78), S.left);
     t.remove(1, 1);
     try tt.expectEqual(@as(usize, 0), t.tween.running());
+}
+
+test "E8e: flip keeps the places of the marked nodes before the anchor; the next walk plays the move" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const flip = [_]compile.AttrDesc{.{ .code = compile.STATIC, .name = "data-boink-animate", .value = "tween duration=200 delay=0 easing=linear frames=0%25{mx:1;my:1}" }};
+    tmpl(&t, 0, &.{ desc(.element, NONE, "column", &.{}), desc(.anchor, 0, "", &.{}) });
+    tmpl(&t, 1, &.{desc(.element, NONE, "column", &flip)});
+    t.clone(0, 1, NONE);
+    t.clone(1, 3, 2);
+    t.clone(1, 4, 2);
+    try tt.expect(t.node(3).flags.flip and t.node(4).flags.anim and !t.node(1).flags.flip);
+    // The last walk drew 3 at y 0 and 4 at y 20; no place: no record.
+    t.placed(3, .{ 0, 0 });
+    t.placed(4, .{ 0, 20 });
+    t.flip(2);
+    t.places.clearRetainingCapacity();
+    // A second flip of the batch keeps the first places.
+    t.placed(3, .{ 0, 99 });
+    t.flip(2);
+    t.move(4, 4, 3);
+    try tt.expect(t.flipTo(3, .{ 0, 20 }));
+    try tt.expect(t.flipTo(4, .{ 0, 0 }));
+    try tt.expect(!t.flipTo(4, .{ 0, 0 }));
+    try tt.expectApproxEqAbs(@as(f32, -20), t.tweenAt(3).?.dy, 1e-4);
+    try tt.expectApproxEqAbs(@as(f32, 20), t.tweenAt(4).?.dy, 1e-4);
 }

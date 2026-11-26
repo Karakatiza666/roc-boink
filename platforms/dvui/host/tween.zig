@@ -1,7 +1,8 @@
 //! The tween player of the DVUI host (docs/ANIMATION_ENGINES.md E8, `dvui.Tween`; step E8c).
 //! Pure state, no DVUI import: the headless host and the DVUI walk use the same code and get
 //! the same numbers. The tree (`tree.zig`) owns one `Player`; the engine's animation hooks
-//! (`intro`, `leave`, `revive`) reach it through the tree, and the caller gives the clock.
+//! (`intro`, `leave`, `revive`, `flip`) reach it through the tree, and the caller gives the
+//! clock.
 //!
 //! - **Spec** (`parse`): the wire of `packages/dvui/Tween.roc`,
 //!   `tween duration=D delay=D easing=WORD frames=F [always] [global]`, values encoded as
@@ -22,6 +23,11 @@
 //!   each property is interpolated linearly between the two frames around the position (a
 //!   missing `0%` or `100%` frame is the own state; an easing past 0 or 1, as `outBack`,
 //!   extrapolates the end segment). `dx += mx * fx`, `dy += my * fy` (the FLIP delta, E8e).
+//! - **FLIP** (`flip`, E8e): an item moved from the place it was drawn at to a new one plays
+//!   its `data-boink-animate` spec (`Tween.flip`: `0%{mx:1;my:1}`) as an intro with the delta
+//!   `old - new`: drawn at its old place first, at its own place at the end. A move during
+//!   the play starts a new play from where it is drawn (the old place includes the offset).
+//!   One play per node: a node that plays an intro or an outro does not FLIP.
 //! - **Ends** (`tick`): an intro play goes at `p == 1`; an outro play goes too, and when it
 //!   was the last outro play of its leaving block, the block is given back (`left`), so the
 //!   engine removes its nodes. A leaving block with no play (no spec, reduced motion) is
@@ -244,9 +250,11 @@ pub const Play = struct {
     p0: f32 = 0,
     /// The leaving block of an outro (given back when its last outro play ends); NONE for an intro.
     block: u32 = NONE,
-    /// The FLIP delta (E8e), logical px.
+    /// The FLIP delta (E8e), logical px: old place - new place.
     fx: f32 = 0,
     fy: f32 = 0,
+    /// A FLIP play (`flip`).
+    flip: bool = false,
 };
 
 /// A node's state this frame: the factor of its alpha, its paint offset (logical px) and the
@@ -392,6 +400,25 @@ pub const Player = struct {
         p.put(.{ .node = node, .gen = gen, .spec = s, .side = .in, .p0 = p0 });
     }
 
+    /// FLIP (E8e): `node` was drawn at `old` (logical px, with its play's offset) and is now
+    /// placed at `new`: it plays spec `si` from `old` to `new`, from the clock of the last tick
+    /// (the walk calls it after its tick, as it draws the first frame). False when it does not play:
+    /// no move, reduced motion (unless `always`; a running FLIP then ends), or an intro or
+    /// outro of the node runs.
+    pub fn flip(p: *Player, node: u32, gen: u32, si: u32, old: [2]f32, new: [2]f32) bool {
+        const fx = old[0] - new[0];
+        const fy = old[1] - new[1];
+        const cur = p.playOf(node, gen);
+        if (cur) |pl| if (!pl.flip) return false;
+        if ((@abs(fx) < 1e-3 and @abs(fy) < 1e-3) or (p.reduced and !p.spec(si).always)) {
+            if (cur != null) p.drop(node);
+            return false;
+        }
+        // It starts in the walk that draws its first frame (after this frame's tick): at now.
+        p.put(.{ .node = node, .gen = gen, .spec = si, .side = .in, .t0 = p.now, .fx = fx, .fy = fy, .flip = true });
+        return true;
+    }
+
     /// Leaving block `block` has no play to wait for: given back at the next tick.
     pub fn leaveNow(p: *Player, block: u32) void {
         p.due.append(p.gpa, block) catch oom();
@@ -509,6 +536,41 @@ test "values: intro, mirrored outro, easing, keyframes, extrapolation" {
     try near(10, sample(&fr, 1, 0.75));
     try near(-2, sample(&fr, 1, 1.05));
     try near(1, sample(&fr, 0, 0.3));
+}
+
+test "flip: from the old place to the new one; a move in flight; one play per node" {
+    var pl = Player.init(tt.allocator);
+    defer pl.deinit();
+    var bad: ?[]const u8 = null;
+    const flip = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{mx:1;my:1}", &bad).?;
+    const fade = pl.specOf("tween duration=200 delay=0 easing=linear frames=0%25{alpha:0}", &bad).?;
+    var left: std.ArrayList(u32) = .empty;
+    defer left.deinit(tt.allocator);
+    const ms = std.time.ns_per_ms;
+    // Moved down by 20: drawn 20 above its new place first.
+    try tt.expect(pl.flip(1, 0, flip, .{ 5, 0 }, .{ 5, 20 }));
+    try near(-20, pl.values(1, 0).?.dy);
+    try near(0, pl.values(1, 0).?.dx);
+    pl.tick(0, &left);
+    pl.tick(100 * ms, &left);
+    try near(-10, pl.values(1, 0).?.dy);
+    // Moved back from where it is drawn (10): the new delta is 10 - 0.
+    try tt.expect(pl.flip(1, 0, flip, .{ 5, 10 }, .{ 5, 0 }));
+    pl.tick(100 * ms, &left);
+    try near(10, pl.values(1, 0).?.dy);
+    pl.tick(200 * ms, &left);
+    try near(5, pl.values(1, 0).?.dy);
+    pl.tick(300 * ms, &left);
+    try tt.expectEqual(@as(usize, 0), pl.running());
+    // No move: no play; an intro of the node is not replaced.
+    try tt.expect(!pl.flip(2, 0, flip, .{ 0, 20 }, .{ 0, 20 }));
+    pl.intro(3, 0, fade);
+    try tt.expect(!pl.flip(3, 0, flip, .{ 0, 0 }, .{ 0, 20 }));
+    try tt.expect(!pl.playOf(3, 0).?.flip);
+    // Reduced motion: no play.
+    pl.reduced = true;
+    try tt.expect(!pl.flip(4, 0, flip, .{ 0, 0 }, .{ 0, 20 }));
+    try tt.expect(pl.values(4, 0) == null);
 }
 
 test "revival from the current progress; reduced motion; always; due blocks" {

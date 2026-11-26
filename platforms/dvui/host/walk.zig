@@ -48,7 +48,9 @@
 //! wrapper box that `options` opens around its widget (always, so its DVUI ids stay put,
 //! R4): the box moves by the play's offset and reports and clips the size fraction; the
 //! play's alpha multiplies the node's. A leaving range is drawn, but its results are
-//! dropped and its widgets are out of the tab order (R3).
+//! dropped and its widgets are out of the tab order (R3). FLIP (E8e): the wrapper box of a
+//! `data-boink-animate` item writes where it is drawn; after the engine's `flip` the next
+//! walk starts the play of each item that moved (`widgets3.TweenBox`).
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -417,6 +419,8 @@ pub const Walker = struct {
         w.saw_focus = false;
         // E8: the tween plays at this frame's time (before anything reads the tree).
         widgets3.tick(w);
+        // E8e: this walk writes the places the FLIP items are drawn at.
+        w.tree.places.clearRetainingCapacity();
         windows.begin(w);
         widgets.beginWalk(w);
         widgets3.beginWalk(w);
@@ -433,6 +437,8 @@ pub const Walker = struct {
         windows.walkChildren(w);
         widgets.afterWalk(w);
         widgets3.afterWalk(w);
+        // E8e: a kept place whose item was not walked (removed, culled) plays nothing.
+        w.tree.flip_first.clearRetainingCapacity();
         w.tree.dirty = false;
     }
 

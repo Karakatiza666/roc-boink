@@ -1498,6 +1498,15 @@ Dvui :: [].{
 	in_out : Tween -> Prop(s, w)
 	in_out = |t| Prop.one(t.transition())
 
+	## On the root node of a keyed `each` item: when a refresh of the list inserts,
+	## removes or moves items, the item plays `t` (`Tween.flip({})`) from the place it
+	## was drawn at to its new one (FLIP; moved again during the play, it starts from
+	## where it is). Reduced motion moves it at once, unless `t` is `.always()`. A
+	## leaving item (`outro`) stays in the flow until its outro ends, so the items after
+	## it move up only then. Not `animate`: that is the enter widget below.
+	animate_items : Tween -> Prop(s, w)
+	animate_items = |t| Prop.one(t.animate())
+
 	## The children come in (`Fade`, or grow `Vertical`ly or `Horizontal`ly) over
 	## `ms` milliseconds when this node mounts. Mount it again (`show`, `switch`, a
 	## keyed `each`) to play it again; reduced motion shows the children at once.
@@ -1987,6 +1996,7 @@ expect View.render(Dvui.column([], [Dvui.on_window_focus(|_, m| m), Dvui.on_appe
 expect appearance_event("dark\t1\t1.5") == { scheme: Dark, reduced_motion: Bool.True, scale: 1.5 } and appearance_event("") == { scheme: Light, reduced_motion: Bool.False, scale: 1 }
 expect View.render(Dvui.button([Dvui.transition(150)], []), {}) == "<button transition=\"150\"></button>"
 expect View.render(Dvui.animate(Vertical, 200, [Dvui.id("a")], [Dvui.text("x")]), {}) == "<animate motion=\"vertical\" transition=\"200\" id=\"a\">x</animate>"
+expect View.render(Dvui.label([Dvui.animate_items(Tween.flip({ duration: 200, easing: Linear }))], []), {}) == "<label data-boink-animate=\"tween duration=200 delay=0 easing=linear frames=0%25{mx:1;my:1}\"></label>"
 expect color_event("#ff800040") == Rgba(255, 128, 0, 64) and color_event("red") == Default
 expect set_width([], 2, 50) == [0, 0, 50] and set_width([10, 20], 0, 30) == [30, 20]
 expect View.render(Dvui.color_picker([Dvui.color_of(|m| m), Dvui.with_alpha({})]), Token(Primary)) == "<color_picker value=\"@primary\" alpha=\"\"></color_picker>"

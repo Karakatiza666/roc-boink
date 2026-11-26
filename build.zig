@@ -731,6 +731,8 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
         // E8c: dvui.Tween plays on the simulation's clock.
         .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
+        // E8e: FLIP (`Dvui.animate_items`); headless, no layout: the list, no play.
+        .{ .name = "tween_flip", .src = "tests/dvui/apps/tween_flip.roc" },
     };
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (engine_apps) |app| {
@@ -1150,6 +1152,8 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         // goldens and the walk time with 100 plays (tween-walk.txt).
         .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
         .{ .name = "tween-walk", .src = "tests/dvui/apps/tween.roc", .script = "tween-walk" },
+        // E8e: FLIP plays from the places of the last frame (tween_flip.txt, as headless).
+        .{ .name = "tween_flip", .src = "tests/dvui/apps/tween_flip.roc" },
     };
     // `-Ddvui-only=NAME`: only that app (a quick run while working on it). The host
     // library is installed (zig-out/dvui-walk/) for linking an app by hand.

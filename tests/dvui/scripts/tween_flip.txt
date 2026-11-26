@@ -1,0 +1,62 @@
+# E8e: FLIP on DVUI (tests/dvui/apps/tween_flip.roc): two keyed items 20 px high with
+# `Dvui.animate_items(Tween.flip({ duration: 200, easing: Linear }))`. The headless host
+# (dvui-test-engine) has no layout, so no place to move from: its lines check the list and
+# that nothing plays; the `dvui` lines check the plays in the walk (dvui-test-walk, both
+# layouts), on DVUI's frames of 100 ms.
+sim
+expect text #items "ab"
+#
+# Reverse: a goes down 20 px and b up 20 px; each is drawn at its old place first.
+click #reverse
+expect text #items "ba"
+dvui expect tween .a "dy=-20 dx=0"
+dvui expect tween .b "dy=20 dx=0"
+dvui expect transitions 2
+advance 100
+dvui expect tween .a "dy=-10"
+dvui expect tween .b "dy=10"
+advance 100
+expect tween .a "dy=0"
+expect tween .b "dy=0"
+expect transitions 0
+#
+# A reverse in flight starts from where the item is drawn: a, 10 px below its place on
+# the way up, goes down again by 10 px only.
+click #reverse
+expect text #items "ab"
+advance 100
+dvui expect tween .a "dy=10"
+click #reverse
+expect text #items "ba"
+dvui expect tween .a "dy=-10"
+advance 100
+dvui expect tween .a "dy=-5"
+advance 100
+expect tween .a "dy=0"
+expect transitions 0
+#
+# Reduced motion: the items move at once.
+motion reduce
+click #reverse
+expect text #items "ab"
+expect tween .a "dy=0"
+expect tween .b "dy=0"
+expect transitions 0
+motion full
+#
+# A leaving item stays in the flow (R5): b keeps its place while a fades out, then the
+# list closes up at once.
+click #drop
+expect leaving 1
+expect tween .b "dy=0"
+expect tween .a "alpha=1"
+dvui expect transitions 1
+advance 100
+expect tween .a "alpha=0.5"
+expect tween .b "dy=0"
+advance 100
+expect count .a 0
+expect leaving 0
+expect tween .b "dy=0"
+expect transitions 0
+expect law

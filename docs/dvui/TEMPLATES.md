@@ -66,6 +66,8 @@ The engine of the DVUI schema is `dvui.Tween` (`packages/dvui/Tween.roc`, `docs/
 
 The DVUI host plays the specs (step E8c, `platforms/dvui/host/tween.zig`): each frame the values of the play (alpha, offset, size fraction) at `easing(p)`; a leaving node stays, drawn but not hit, until its outro ends; shown again during it, it comes back from where it is; reduced motion shows it at once unless `|always`. The example `examples/dvui_tpl/fade` (a fade-in and a leave) runs in the `dvui-tpl` step; its script `fade.txt` checks the values with `expect tween` and `expect leaving` (docs/dvui/TESTING.md).
 
+FLIP (`animate:flip` on the root element of a keyed `each` item; in L3 `Dvui.animate_items(Tween.flip({}))`, step E8e): when a refresh of the list inserts, removes or moves items, each item that moved is drawn at the place it was drawn at in the last frame and plays to its new place; moved again during the play, it starts from where it is drawn. Reduced motion moves it at once unless `|always`. One play per node: an item that plays its `in:` or `out:` at that moment does not also move. **A leaving item stays in the flow** (DVUI has no absolute place, unlike the web, where it leaves the flow at its place): it fades out where it is, and the items after it move up, at once, when its outro ends. The headless host (`dvui-test-engine`, `--boink-test` without DVUI) has no layout, so nothing moves there.
+
 ## From `Dvui.roc` to a template
 
 | `Dvui.roc` | Template |
