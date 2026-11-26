@@ -134,14 +134,40 @@ The canonical lines are the union vocabulary of today's three dialects, with one
 
 | Step kind | `roc-playwright` |
 |---|---|
-| Locators | Selector strings to `page.find`: `role=button[name="+"s]`, `text="..."`, `[aria-label="..."]`, `[data-testid="..."]`, CSS as is [inferred: Playwright selector engines; SP2 checks each] |
+| Locators | Selector strings to `page.find`, inside `#app`; the selectors SP2 uses are in 6.1 (each kind checked by `tests/spec/specs/locators.scm`) |
 | Actions | `click!`, `fill!`, `check!`, `uncheck!`, `key_press!`, `hover!`, `navigate!`, `go_back!`, `go_forward!` |
 | Checks | Claims with `assert!`: `has_text`, `has_value`, `is_visible`, `has_attribute`, `is_checked`, `is_disabled`, `has_count`, `has_url`, `has_title` |
 | Effects | `with_routes!` with a `Hold` rule for each stubbed URL; `run-effect N` is `release!` with the staged `Fulfill`; `stub-http-reject` is `Abort` |
-| Missing | `select-option`, `focus`, `blur`, a fake clock, storage reads |
-| Fallback | Each missing step is one `evaluate!` in one file, `tests/spec/web/Missing.roc`, with a comment that names the upstream gap. A pull request to `roc-playwright` adds them; each line goes when a release has it |
+| Missing | `focus`, `blur`, `select-option`, a script on a located element (`submit`, `pointer-down`, `expect-focused`, marks), the focused claim, a key by its name (6.1). The check host's test clock takes the place of a fake clock |
+| Fallback | Each missing step is one `evaluate!` in one file, `tests/spec/Missing.roc`, with a comment that names the upstream gap. A pull request to `roc-playwright` adds them; each line goes when a release has it |
 | Boink checks | One `evaluate!` each on the check host (`app.law`, `app.stats`, `stat_allocs`, `app.subs()`): engine state, not the DOM. These are the only JavaScript strings left in a test |
 | Time | The check host gets a manual timer mode (`?manual-time`): timers wait for `app.advance(ms)`, called by `advance`. Same idea as `parity.mjs`'s virtual clock |
+
+### 6.1 Built (SP2)
+
+| Part | What it does |
+|---|---|
+| `tests/spec/web.roc` | `web FILE.scm...`: one browser, one page load for each spec, verdict lines of 3.4 on stdout (exit 1 when a spec failed, 2 on a bad command line). The app is the spec's `(setup (app "DIR/NAME.roc"))` (or `DIR/NAME/app.roc`), served by `serve.mjs` at `/NAME/` from `build/OPT/NAME.wasm`, opened with `?manual-time`. Before the first step the runner sets the location to the spec's `initial-location` (default `/`) with `history.replaceState`, without `popstate`, as the native runner fires no `url` subscription at the start |
+| Locators | All inside `#app`: `role` is `#app >> role=R[name="N"s]`, `label` is `internal:label="T"s` (Playwright's `getByLabel`: `aria-label`, `aria-labelledby`, `<label>`), `text` is `internal:text="T"s`, `test-id` is `internal:testid=[data-testid="T"s]`, `css` is `css=SEL`. `:nth K` adds `>> nth=K`; without it a locator must match one element (roc-playwright's strict `find`). `expect-count` counts every match, `:nth` or not, as the native runner |
+| Steps | `click`, `fill`, `check`, `uncheck` with the `Element` actions; `press` with `key_press!` (on a locator) or `key_press_targetless!` (on the focus); `pointer-move` with `hover!`; the DOM checks with claims and `assert!` (a claim waits up to 5 s, the page timeout); `expect-no-attr` with `attribute!`; `back` and `forward` with `go_back!` and `go_forward!`, refused past the moves the spec made |
+| Boink meanings | `navigate` is an in-app move: `history.pushState`, then a `popstate` event (not a page load). `advance MS` is `app.advance(MS)`, `tick-interval P` is `app.tick(P)`. `expect-law` reads `app.law` and `app.promises`; `expect-calls`, `expect-writes`, `expect-blocks`, `expect-subs` read `app.stats.calls`, `app.stats.ops`, `app.liveBlocks()`, `app.subs()` |
+| `tests/spec/Missing.roc` | The steps roc-playwright 0.15.1 has no call for, as `evaluate!`: `focus`, `blur`, `select-option`, `submit`, `pointer-down`, `expect-focused`, `mark-node`, `expect-same-node`. `Missing.on!` runs a script on the element a selector names: it numbers the elements under `#app` (`data-spec-at`), reads the number with the strict `attribute!`, removes the numbers, then runs the script, so the Playwright engines choose the element (the render law never sees the numbers: they are there only between two updates) |
+| Refused on web, for now | `stub-http`, `stub-http-reject`, `run-effect`, `expect-pending-effects`, `emit-port`, `answer-port`, `expect-port-sent`, `expect-allocs`, `expect-tasks`, `dev-save`, `dev-error`: an `error` line as `Step.for_host` gives (SP5 adds them), and host steps of the other runners |
+| Test clock (`runtime.js`) | Only on the check host and only with `manual-time` in the page URL: an `every` source does not start `setInterval`; it waits for `app.advance(ms)`, which ticks each source at the multiples of its period on a clock that starts at 0, with the clock's time as the data (as `Native.advance`). A source that an earlier tick of the same time stopped does not fire. At most 100,000 ticks in one call. Without `manual-time`, `app.advance` and `app.tick` are `null` and nothing else changes |
+| Gate | `scripts/spec-web.sh` (`zig build spec-web`, about 40 s): for `examples/counter/specs/counter.scm`, `tests/spec/specs/locators.scm` (each locator kind once, the test clock, `navigate`) and `tests/spec/specs/steps.scm` (each `Missing.roc` step, `press`), the native lines and the web lines are equal up to ` # ` (today they are byte-equal). The native lines come from a copy of the app (in `.tmp/spec-web/native/`) whose spec `expect` always prints `Native.text`. Then a mutant (the `css` locator without the `#app` scope) must fail the compare. The test page of the two `tests/spec` specs is `tests/spec/spec_page.roc`; `zig build test` runs its native expect |
+| Native and web differ (not in the verdict lines) | `pointer-down` and `pointer-move` send the element's real geometry on the web ("CX CY OX OY W H"), "0 0 0 0 0 0" natively. An upper-case `press` key is Shift and the letter on the web (roc-playwright names keys by `KeyA`), so the key event also has Shift |
+
+The roc-playwright calls `Missing.roc` stands in for (none is sent upstream without the user's approval, Q3):
+
+| Call wanted | Signature | Why |
+|---|---|---|
+| `Element.evaluate!` | `Element(e), Str => Try(Str, e)` (a JavaScript function of the element) | Page JavaScript cannot use Playwright's engines (`role=`, `internal:label=`), so a step on a located element needs it: `submit`, `pointer-down`, `expect-focused`, `mark-node`, `expect-same-node`. With it, `Missing.on!` (the `data-spec-at` numbers) goes |
+| `Element.focus!`, `Element.blur!` | `Element(e) => Try({}, e)` | The `focus` and `blur` steps (Playwright `locator.focus`, `locator.blur`) |
+| `Element.select_option!` | `Element(e), Str => Try({}, e)` (a value or a label) | The `select-option` step (Playwright `locator.selectOption`) |
+| `Element.is_focused` | `Element(AssertError(e)) -> Claim(AssertError(e))` | The `expect-focused` step (Playwright `toBeFocused`), with the claim's wait |
+| `Element.dispatch_event!` | `Element(e), Str => Try({}, e)` (an event type) | `submit` (a submit event, not a page load) and `pointer-down` (no `pointerup`) |
+| `key_press!` with a key name | `Page(e), Str, Str => Try({}, e)` (a selector and a Playwright key text such as `"Shift+A"`) | `Key` is a closed union: a key outside it (`F13`, `+`, a non-ASCII letter) cannot be pressed, and `"A"` must be Shift and `KeyA` |
+| A strict `key_press!` | `Element.press!(Element(e), Str) => Try({}, e)` | `key_press!` on a page selector takes the first match; the other steps need one match |
 
 ## 7. Desktop and DVUI
 
@@ -218,7 +244,7 @@ A seeded loop (`.tmp/specs-fuzz/keyed_model.zig`, 20,000 cases) against `keyed.z
 |---|---|---|---|---|---|
 | SP0 | `packages/spec`: `Scm.roc` (section 3 grammar, errors with line and column), `Step.roc`, `Emit.roc`; `tests/spec/emit.roc` | `packages/spec/`, `tests/spec/` | desktop session | `roc test` of the parser: every step parses, 10 bad specs give their error; emitted lines round-trip | - |
 | SP1 | Native runner: `TestHost.dom`, `Dom.roc` (roles, names, visibility), input state, stubs, virtual time; the first spec `examples/counter/specs/counter.scm` | `packages/core/TestHost.roc`, `packages/spec/` | desktop session | The counter spec passes in `roc test`; a mutant (no `+1`) fails it | SP0 |
-| SP2 | Web runner `tests/spec/web.roc`, `Missing.roc`, manual timer mode in the check host | `tests/spec/`, `platforms/web/www/runtime.js` | desktop session | Counter spec passes; each locator kind checked once; verdict lines equal SP1's | SP1, after M1 (`runtime.js` held) |
+| SP2 (done, 6.1) | Web runner `tests/spec/web.roc`, `Missing.roc`, manual timer mode in the check host | `tests/spec/`, `platforms/web/www/runtime.js`, `scripts/spec-web.sh` | boink session | Counter spec passes; each locator kind checked once; verdict lines equal SP1's | SP1, after M1 (`runtime.js` held) |
 | SP3 | Desktop and DVUI read the canonical lines; one verb per step | `uiscript.rs`, `script.rs`, `platforms/dvui/host/script.zig`, `scripts/desktop.sh`, `build.zig` | desktop session | Counter spec on desktop and DVUI; the four verdict files equal (first gate); old `.txt` suites still pass | SP0 |
 | SP4 | Migrate parity, DVUI and desktop scripts (converter, then delete `.txt`); `parity.mjs` goes | `tests/parity`, `tests/dvui`, `tests/desktop`, `tests/spec/from_txt.roc` | desktop session | Same pass set; `expect calls` lines equal; desktop-test-1, desktop-test-2 and DVUI time not over +10 % | SP3 |
 | SP5 | Migrate the web e2e tests to specs beside their apps | `tests/e2e`, `examples/*/specs`, `tests/e2e/parts.txt` | desktop session | Same tests pass on web; e2e web time at most 300 s for both parts (today 562 s); native time of all specs under 60 s | SP2 |

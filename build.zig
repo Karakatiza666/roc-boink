@@ -236,6 +236,10 @@ pub fn build(b: *std.Build) void {
     const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", "examples/counter.roc" });
     roc_test_counter_spec.has_side_effects = true;
     test_step.dependOn(&roc_test_counter_spec.step);
+    // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
+    const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", "tests/spec/spec_page.roc" });
+    roc_test_spec_page.has_side_effects = true;
+    test_step.dependOn(&roc_test_spec_page.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;
@@ -331,6 +335,15 @@ pub fn build(b: *std.Build) void {
         run.step.dependOn(&boink_install.step);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("e2e-templates", "Run the TodoMVC browser tests against the TodoMVC template (examples/todomvc_tpl)").dependOn(&run.step);
+    }
+    {
+        // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
+        // equal the native runner's for each spec, and its mutant fails. The Boink port, so
+        // never at the same time as e2e-web.
+        const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with the native runner's").dependOn(&run.step);
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.

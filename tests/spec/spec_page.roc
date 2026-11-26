@@ -1,0 +1,73 @@
+app [Model, init!, view] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+	spec: "../../packages/spec/main.roc",
+}
+
+import html.Html exposing [attr, el, every, on, on_click, on_input, on_submit, on_url_change, text, text_of]
+import core.View
+import core.Ctx
+import spec.Native
+import "specs/locators.scm" as locators_spec : Str
+import "specs/steps.scm" as steps_spec : Str
+
+# The test page of the spec runners (docs/BOINK_SPECS.md 6.1). specs/locators.scm: one
+# element for each locator kind (role, label by `<label for>`, `aria-label` and
+# `aria-labelledby`, text, test-id, css), an `every` (the test clock) and a `url`
+# subscription (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
+# (focus, blur, select-option, submit, pointer-down, marks) and press. Each spec runs on
+# the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
+# with equal verdict lines.
+Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64 }
+
+start : Model
+start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| start
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			el("button", [on_click(|m| { ..m, clicks: m.clicks + 1 })], [text("Add")]),
+			el("span", [attr("aria-label", "clicks")], [text_of(|m| m.clicks.to_str())]),
+			el(
+				"form",
+				[on_submit(|v, m| { ..m, sent: v })],
+				[
+					el("label", [attr("for", "who")], [text("Name")]),
+					el("input", [attr("id", "who"), on_input(|v, m| { ..m, name: v })], []),
+				],
+			),
+			el("p", [attr("data-testid", "greeting")], [text_of(|m| "Hello ${m.name}")]),
+			el("p", [attr("data-testid", "sent")], [text_of(|m| "sent ${m.sent}")]),
+			el(
+				"select",
+				[attr("aria-label", "Size"), on_input(|v, m| { ..m, size: v })],
+				[el("option", [attr("value", "s")], [text("Small")]), el("option", [attr("value", "l")], [text("Large")])],
+			),
+			el("p", [attr("data-testid", "size")], [text_of(|m| "size ${m.size}")]),
+			el("p", [attr("data-testid", "pad"), on("pointerdown", |_, m| { ..m, downs: m.downs + 1 })], [text_of(|m| "downs ${m.downs.to_str()}")]),
+			el("span", [attr("id", "tick-label")], [text("Ticks")]),
+			el("output", [attr("aria-labelledby", "tick-label")], [text_of(|m| "${m.ticks.to_str()} at ${m.at.to_str()}")]),
+			el("p", [attr("class", "path")], [text_of(|m| "at ${m.path}")]),
+			every(100, |t, m| { ..m, ticks: m.ticks + 1, at: t }),
+			on_url_change(|u, m| { ..m, path: u }),
+		],
+	)
+
+# The specs on the test host: `roc test tests/spec/spec_page.roc`. A failing spec
+# prints its verdict lines.
+expect {
+	reports = [locators_spec, steps_spec].map(|source| Native.check(source, view, start))
+	for report in reports {
+		if !report.ok {
+			dbg Native.text(report)
+		}
+	}
+	reports.all(|r| r.ok)
+}
