@@ -8,6 +8,9 @@
     // Target selection: an app whose platform file is in this directory. No release yet.
     .platforms = .{"platforms/dvui"},
     .include = .{"core"},
+    // The animation engine (docs/ANIMATION_ENGINES.md 2.3, E8): the module of `transition:`,
+    // `in:`, `out:` and `animate:`, `packages/dvui/Tween.roc`. The DVUI host plays its spec.
+    .engine = "dvui.Tween",
     // `View.node`: no HTML rule (no `tbody` in a `table`).
     .builder = .{ .call = "View.node" },
     .lowering = .view,
@@ -119,6 +122,82 @@
     .directives = .{
         .{ .prefix = "bind", .form = .bind },
         .{ .prefix = "class", .form = .hole, .hole = 11, .name = "class", .value = "if ({value}) \"{arg}\" else \"\"", .join = true, .doc = "class:name={cond}" },
+        // Animation directives (E8, the fields of the html entries): each is a static
+        // attribute from a call of `dvui.Tween`. `in:fade` lowers to `Tween.intro(Tween.fade({}))`,
+        // `in:spin` with a `<script>` function `spin` to `Tween.intro(spin({}))`. The value must
+        // not read the model. `|always` lowers to `.always()`, `|global` to `.global()`.
+        .{
+            .prefix = "transition",
+            .form = .static,
+            .call = "Tween.transition",
+            .arg = "Tween.{arg}",
+            .attr = "data-boink-t",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
+        },
+        .{
+            .prefix = "in",
+            .form = .static,
+            .call = "Tween.intro",
+            .arg = "Tween.{arg}",
+            .attr = "data-boink-in",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the intro of the element: in:kind|global={options}",
+        },
+        .{
+            .prefix = "out",
+            .form = .static,
+            .call = "Tween.outro",
+            .arg = "Tween.{arg}",
+            .attr = "data-boink-out",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the outro of the element: out:kind|global={options}",
+        },
+        // FLIP: `<row animate:flip>` lowers to `Tween.animate(Tween.flip({}))`. Only on the
+        // root element of a keyed `{#each}` item.
+        .{
+            .prefix = "animate",
+            .form = .static,
+            .call = "Tween.animate",
+            .arg = "Tween.{arg}",
+            .attr = "data-boink-animate",
+            .arg_set = "animate",
+            .mods = .{
+                .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
+            },
+            .place = .each_item_root,
+            .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
+        },
+    },
+    // The kinds that the language server completes (functions of `dvui.Tween`; `roc check`
+    // finds a wrong one; a `<script>` name or an import comes first). No `fold`: DVUI has no
+    // dev level 2 (docs/BUILD_FLAVORS.md). No `css` and no `inert`: DVUI has no phase
+    // attributes. No `scale` and no `blur`: `in:scale` is a `roc check` error at the arg.
+    .arg_sets = .{
+        .{ .name = "anim", .args = .{
+            .{ .name = "fade", .doc = "Tween.fade: alpha from 0; options duration (400), delay (0), easing (Linear)" },
+            .{ .name = "fly", .doc = "Tween.fly: from the offset x, y (px, 0) and alpha opacity (0); options duration (400), delay, easing (OutCubic)" },
+            .{ .name = "slide", .doc = "Tween.slide: the size from 0 on the axis; options axis (Y or X), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "custom", .doc = "Tween.custom: your own frames; options frame (t, u -> a Tween.Frame, required), duration (400), delay, easing (Linear)" },
+        } },
+        .{ .name = "animate", .args = .{
+            .{ .name = "flip", .doc = "Tween.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
+        } },
     },
     // Typed attributes (A+, T7; docs/BOINK_SCHEMA.md 18). `value`: the hole of `name={e}`,
     // an encoder of packages/dvui (`Style.*_wire`, `Color.to_wire`) or a number type of

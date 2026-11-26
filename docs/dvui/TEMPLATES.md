@@ -1,6 +1,6 @@
 # Templates on DVUI
 
-A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and the DVUI platform lowers that view as it lowers a `Dvui.roc` view. The examples are in `examples/dvui_tpl/` (`counter`, `todos`); the CI step `dvui-tpl` builds them and runs their scripts. The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
+A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and the DVUI platform lowers that view as it lowers a `Dvui.roc` view. The examples are in `examples/dvui_tpl/` (`counter`, `todos`, `fade`); the CI step `dvui-tpl` builds `counter` and `todos` and runs their scripts (`fade` is pending E8c, see "Animation directives"). The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
 
 ## The app
 
@@ -36,6 +36,35 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | `class="..."`, `class:name={cond}` | the classes of the host's stylesheet | - |
 
 A typed value needs the package alias `dvui` in `app.roc`: the generated module imports `dvui.Style` and `dvui.Color`.
+
+## Animation directives
+
+The engine of the DVUI schema is `dvui.Tween` (`packages/dvui/Tween.roc`, `docs/ANIMATION_ENGINES.md` E8). Each directive is a static attribute from a call of `Tween`, and the generated module imports `dvui.Tween`. The value must not read the model.
+
+| In the template | Generated Roc | Note |
+|---|---|---|
+| `in:fade` | `Tween.intro(Tween.fade({}))` | the attribute `data-boink-in` |
+| `out:fly\|global={{ y: 20 }}` | `Tween.outro(Tween.fly({ y: 20 }).global())` | `data-boink-out`; `\|global` also plays when a parent block goes |
+| `transition:slide\|always={{ axis: X }}` | `Tween.transition(Tween.slide({ axis: X }).always())` | `data-boink-t`; `\|always` also plays under reduced motion |
+| `in:custom={{ frame: \|t, _u\| { alpha: t } }}` | `Tween.intro(Tween.custom({ frame: ... }))` | 26 samples of `frame` |
+| `in:spin`, with `spin : {} -> Tween` in the `<script>` | `Tween.intro(spin({}))` | a user kind; a script name comes before a built-in |
+| `animate:flip` on the root element of a keyed `{#each}` item | `Tween.animate(Tween.flip({}))` | `data-boink-animate`; elsewhere the boink error `PLACE` |
+
+| Kind | Options (default) |
+|---|---|
+| `fade` | `duration` (400), `delay` (0), `easing` (`Linear`) |
+| `fly` | `x`, `y` (px, 0), `opacity` (0), `duration`, `delay`, `easing` (`OutCubic`) |
+| `slide` | `axis` (`Y` or `X`), `duration`, `delay`, `easing` (`OutCubic`) |
+| `custom` | `frame` (`t, u -> Tween.Frame`, required), `duration`, `delay`, `easing` (`Linear`) |
+| `flip` (`animate:` only) | `duration`, `delay`, `easing` (`OutCubic`) |
+
+| Error | Where |
+|---|---|
+| `in:scale`, `in:blur`, `in:css` (kinds of `html.Anim` only) | `roc check`: `dvui.Tween` has no such function, at the arg |
+| a frame field that does not exist (`{ alpa: 0 }`) | `roc check`: a type mismatch at the value |
+| an `html.Anim` value (`spin : {} -> Anim`) | `roc check`: a type mismatch at the arg |
+
+The DVUI host plays the specs from step E8c (`platforms/dvui/host/tween.zig`). Until E8c, the host does not play them. The example `examples/dvui_tpl/fade` (a fade-in and a leave) builds now; its script `fade.txt` uses the verbs `expect tween` and `expect leaving` of E8c, so it is not in the `dvui-tpl` step yet (pending E8c).
 
 ## From `Dvui.roc` to a template
 
@@ -101,6 +130,5 @@ Rules that follow from this:
 |---|---|
 | a status function (`Dvui.styled`) | the state props `hover:`, `pressed:`, `focused:`, `disabled:` with static values |
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
-| `in:`, `out:`, `transition:`, `animate:` | none: the dvui target has no animation engine yet (step E8 of `docs/ANIMATION_ENGINES.md`). boink gives `UNKNOWN DIRECTIVE` at the attribute, with the hint "the dvui target has no animation engine" (`docs/BOINK_SCHEMA.md` 19.0, 19.4) |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |

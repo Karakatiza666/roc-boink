@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# The E8 gate app (docs/ANIMATION_ENGINES.md E8, docs/dvui/TEMPLATES.md): a fade-in and a
+# leave on the DVUI target. The engine is dvui.Tween: `in:fade` lowers to
+# `Tween.intro(Tween.fade({ duration: 200 }))`; the DVUI host plays it (step E8c).
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<window title="Fade" size="320 200">
+	<column pad="16" gap="8">
+		<button id="toggle" onclick={|_| open = !open}>toggle</button>
+		{#if open}
+			<label id="box" in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>hello</label>
+		{/if}
+	</column>
+</window>

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### E8d: the animation directives on the DVUI target, engine `dvui.Tween` (docs/BOINK_CONSOLIDATE.md E8d, partial)
+
+- DVUI schema (`packages/dvui/boink.zon`): `.engine = "dvui.Tween"`; the 4 directive entries `transition:`, `in:`, `out:`, `animate:` (the fields of the html entries with `Tween.transition`, `Tween.intro`, `Tween.outro`, `Tween.animate`, the arg pattern `Tween.{arg}`, the attributes `data-boink-t`, `-in`, `-out`, `-animate`, the modifiers `local`, `global`, `always`; `animate:` only on the root element of a keyed each item); the arg sets `anim` (`fade`, `fly`, `slide`, `custom`) and `animate` (`flip`). No `fold` templates: DVUI has no dev level 2. No `css`, `scale` or `blur`: `in:scale` on DVUI is a `roc check` error at the arg.
+- `<label in:fade>` on the DVUI target lowers to `Tween.intro(Tween.fade({}))`, and the generated module imports `dvui.Tween`. No boink code change: the schema data only.
+- The DVUI host does not play the specs yet (E8c).
+- Tests: new golden `tests/boink/target_dvui_anim` (`run.sh`: `Tweens.roc`, `Tweens.roc.map`, `Tweens.explain.txt` with each static row ending `(dvui.Tween)` or `(<script>)`, and `roc check` against the DVUI platform): each built-in kind once, a `<script>` kind `spin : {} -> Tween`, `|global`, `|always`, `animate:flip` in a keyed each. `tests/boink/err_anim_no_engine` is removed (the dvui target has an engine now); its hint test is the gen unit test "no animation engine", on a test schema with no engine. New unit tests: gen "the dvui target lowers `in:`, `out:` and `animate:` with dvui.Tween", lsp_analyze "on the dvui target, the Tween kinds and the <script> functions of type Tween after in:". schema.zig: the DVUI engine and its 4 entries (2 assertions changed).
+- New example `examples/dvui_tpl/fade` (`app.roc`, `Fade.boink`: a fade-in and a leave, `fade({ duration: 200 })`). It builds with `boink build` and passes `boink check`. Its script `fade.txt` uses the E8c verbs `expect tween` and `expect leaving`, so it is not yet in the `dvui-tpl` app list (pending E8c).
+- Docs: docs/BOINK_SCHEMA.md 19.0, 19.1, 19.4; docs/dvui/TEMPLATES.md (section "Animation directives"); docs/ANIMATION_ENGINES.md (E8 rows); docs/BOINK_CONSOLIDATE.md E8d.
+
 ### EACH KEY: a key that reads the index is a boink error (docs/TEMPLATES_DESIGN.md 4.4)
 
 - Bug (found by the desktop session): `{#each xs as h, i (i)}` was accepted, and the keys hole was `.map(|h| boink_str(i))` with `i` not bound. The pinned roc then crashed in `boxy_lowering`, in `roc check` too, with no message.

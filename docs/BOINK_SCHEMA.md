@@ -890,7 +890,7 @@ Each mutant ran the boink unit tests, the lsp unit tests (that binary also runs 
 
 Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is the D3 form; this section gives what changed.
 
-### 19.0 Overview: what each schema holds (after E6 and DL)
+### 19.0 Overview: what each schema holds (after E6, DL and E8d)
 
 | Field or entry | `core` (`packages/core/boink.zon`) | `html` (`packages/html/boink.zon`) | `dvui` (`packages/dvui/boink.zon`) | Section |
 |---|---|---|---|---|
@@ -899,11 +899,11 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 | `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
 | `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
 | `lowering` | - (an included schema cannot set it) | `ops` (the default) | `view` | 20.1 |
-| `engine` | - | `html.Anim` | none (step E8) | 19.2 |
+| `engine` | - | `html.Anim` | `dvui.Tween` (E8d) | 19.2 |
 | `bind:` table | - | `value`, `checked` | one entry per element | 16 |
 | `class:`, `style:` | - | both | `class:` only | 16 |
-| `transition:`, `in:`, `out:`, `animate:` | - | 4 `static` entries with `attr`, no `module` (the `engine` gives it) | none: `UNKNOWN DIRECTIVE` with the no-engine hint | 19.1, 19.4 |
-| arg sets with `fold` | - | `anim` (`css`, `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `animate` (`flip`); templates of module `html.Anim` | - | 19.3 |
+| `transition:`, `in:`, `out:`, `animate:` | - | 4 `static` entries with `attr`, no `module` (the `engine` gives it) | the same 4 entries with `Tween.*` calls (E8d) | 19.1, 19.4 |
+| arg sets | - | `anim` (`css`, `fade`, `fly`, `slide`, `scale`, `blur`, `custom`), `animate` (`flip`); `fold` templates of module `html.Anim` | `anim` (`fade`, `fly`, `slide`, `custom`), `animate` (`flip`); no `fold` (no dev level 2) | 19.3 |
 | `typed` | - | none | 30 entries (encoders, words) | 18 |
 | `pass_prefixes` | - | `xlink`, `xml`, `xmlns` | `hover`, `pressed`, `focused`, `disabled` | 17.4 |
 | `<boink:*>` subs | `port`, `every`, `task` | `window`, `url`, `media`, `frame` | `window` (word list) | 15, 17.4 |
@@ -912,7 +912,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 |---|---|
 | The engine is per frontend | one line (`.engine = "html.Anim"`) names the module of the animation directives and of their fold templates. Core has no engine and no animation entry |
 | A fold template is per engine module | `.fold = .{ .{ .module = "html.Anim", .spec = "..." } }`; `markup.zig foldStatic` takes the template of the directive's module. A later engine adds its own templates |
-| A new engine (E8, DVUI) | its `.zon` gets `engine`, the 4 directive entries and its arg sets with `fold` templates of its module; the engine module is Roc in the frontend's package. No boink code change [inferred from 19.2, 19.3] |
+| A new engine (E8, DVUI) | its `.zon` gets `engine`, the 4 directive entries and its arg sets; `fold` templates only when the platform has dev level 2 (DVUI has none). The engine module is Roc in the frontend's package. No boink code change [measured: E8d, `tests/boink/target_dvui_anim`] |
 | `lowering` and `engine` are separate | `lowering` says what the platform lowers (op list or view); `engine` says which Roc module the animation directives call |
 
 ### 19.1 The entries per frontend
@@ -921,7 +921,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 |---|---|---|
 | `packages/core/boink.zon` | - | none (it had `transition`, `in`, `out`, `animate` from D3 and D5) |
 | `packages/html/boink.zon` | `html.Anim` (the CSS engine) | `transition`, `in`, `out`, `animate`, with the arg sets `anim` and `animate` |
-| `packages/dvui/boink.zon` | - | none: `in:fade` is `UNKNOWN DIRECTIVE` with the "no engine" hint (19.4) |
+| `packages/dvui/boink.zon` | `dvui.Tween` (E8d) | `transition`, `in`, `out`, `animate`, with the arg sets `anim` (`fade`, `fly`, `slide`, `custom`) and `animate` (`flip`), no `fold`. `in:fade` lowers to `Tween.intro(Tween.fade({}))` and the module imports `dvui.Tween` (`tests/boink/target_dvui_anim`) |
 
 The four entries keep their D3 and D5 fields (`call`, `arg`, `arg_set`, `mods`, `place`, `doc`). They lose `module`: the schema's `engine` gives it. So `.boink` templates on the web and the desktop lower to `html.Anim` (`import html.Anim`, the `keyframes` specs of docs/ANIMATION_ENGINES.md 13.2), and another engine module is one line of the `.zon`.
 
@@ -983,10 +983,10 @@ The default is in the option's form. A `$` that does not start a valid hole is a
 
 The rule is for every `static` directive (`gen.resolveArg`), not only the animation ones. A script name shadows a built-in of the same name. The value rule of 2.4 (no template names) does not change. The map has one entry at the arg in each case, so roc's message ("`html.Anim.spinn` does not exist", "`Sheet.spun` does not exist", a type mismatch for a function of another engine's type, a local `Tween` since E6) points at the arg (`tests/boink/check_map_user`).
 
-Unknown directive on a target with no engine (`gen.noEngineHint`): when another target has the prefix as an animation directive, the message gets one more sentence (`tests/boink/err_anim_no_engine/fade.txt`):
+Unknown directive on a target with no engine (`gen.noEngineHint`): when another target has the prefix as an animation directive, the message gets one more sentence. Since E8d the dvui target has an engine; the macOS target has none until T18. The gen unit test "no animation engine" uses a test schema with no engine (before E8d: `tests/boink/err_anim_no_engine`, removed). On the macOS target (`<text in:fade>`):
 
 ```
-`in:fade`: there is no directive `in:`. The directives are `class:`. The dvui target has no
+`in:fade`: there is no directive `in:`. The directives are `bind:`. The macos target has no
 animation engine: `in:` is an animation directive of the html target (html.Anim),
 docs/ANIMATION_ENGINES.md 6.
 ```

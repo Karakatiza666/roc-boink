@@ -1,0 +1,41 @@
+<script lang="roc">
+import core.Ctx
+
+# E8d (docs/ANIMATION_ENGINES.md E8): the animation directives on the DVUI target. The
+# schema's engine is dvui.Tween, so `in:fade` lowers to `Tween.intro(Tween.fade({}))` and
+# the module imports dvui.Tween (the script does not: the script's `spin` uses boink's
+# import). Each built-in kind once, a user kind, the modifiers, FLIP.
+Item : { id : Str }
+
+Model : { open : Bool, items : List(Item) }
+
+# A user kind: a function of an options record that gives a Tween.
+spin : {} -> Tween
+spin = |{}| Tween.keyframes({ duration: 300, frames: [(0, { alpha: 0, dx: -20 }), (1, {})] })
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }] }
+</script>
+
+<window title="Tweens">
+	<column pad="16" gap="8">
+		<button id="toggle" onclick={|_| open = !open}>toggle</button>
+		{#if open}
+			<label id="fade" in:fade>fade</label>
+			<label id="fly" out:fly|global={{ y: 20 }}>fly</label>
+			<column id="slide" transition:slide|always={{ axis: X, duration: 200 }}>
+				<label>slide</label>
+			</column>
+			<label id="custom" in:custom={{ frame: |t, _u| { alpha: t } }}>custom</label>
+			<label id="spin" in:spin>spin</label>
+		{/if}
+		<button id="rev" onclick={|_| items = items.rev()}>rev</button>
+		{#each items as t (t.id)}
+			<row id={t.id} animate:flip|always={{ duration: 200, easing: Linear }}>
+				<label>{t.id}</label>
+			</row>
+		{/each}
+	</column>
+</window>

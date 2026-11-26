@@ -1636,6 +1636,23 @@ test "lsp_analyze: static directives (E5): the <script> functions of the engine 
     try testing.expect(std.mem.indexOf(u8, h2.contents.value, "Anim.outro(twirl({}))") != null and std.mem.indexOf(u8, h2.contents.value, "from import Spin") != null);
 }
 
+test "lsp_analyze: static directives (E8): on the dvui target, the Tween kinds and the <script> functions of type Tween after in:" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nimport dvui.Tween\nModel : { open : Bool }\n\nspin : {} -> Tween\nspin = |{}| Tween.fade({})\n\nold : {} -> Anim\nold = |{}| Anim.fade({})\n</script>\n<window>{#if open}<label in:>x</label>{/if}</window>\n";
+    const kinds = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<label in:"), .schema = &schemam.dvui });
+    var labels: std.ArrayList([]const u8) = .empty;
+    for (kinds) |it| try labels.append(a, it.label);
+    // The `anim` set of packages/dvui/boink.zon, then `spin`; no `old` (of type `Anim`).
+    const want = [_][]const u8{ "in:fade", "in:fly", "in:slide", "in:custom", "in:spin" };
+    try testing.expectEqual(want.len, labels.items.len);
+    for (want, labels.items) |w, g| try testing.expectEqualStrings(w, g);
+    try testing.expectEqualStrings("spin : {} -> Tween (<script>)", kinds[4].detail);
+    const h = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<label in"), .schema = &schemam.dvui })).?;
+    try testing.expect(std.mem.indexOf(u8, h.contents.value, "**`in:`** the intro") != null);
+}
+
 test "lsp_analyze: animate: (D5) only in the start tag of a keyed each item's root; its kind and modifier" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();

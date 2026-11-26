@@ -11,7 +11,7 @@ Read this first. This file is the design and the step log. For the API (the engi
 | E5 | done: boink entries in `packages/html/boink.zon`, `engine`, R1 search order, `fold` templates | 14 |
 | E6 | done: every app on `html.Anim`; `packages/core/Anim.roc` deleted | 15, 16 |
 | E7 | done: user docs | `docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0 |
-| E8 | open: a DVUI engine from its own module (6.3; design `.tmp/design/e8-dvui-tween.md`, plan rows E8a to E8e in `docs/BOINK_CONSOLIDATE.md`); T18 macOS (6.4). E8b done: `packages/dvui/Tween.roc` (22 expects), 3 typing cases | 9 |
+| E8 | open: a DVUI engine from its own module (6.3; design `.tmp/design/e8-dvui-tween.md`, plan rows E8a to E8e in `docs/BOINK_CONSOLIDATE.md`); T18 macOS (6.4). E8b done: `packages/dvui/Tween.roc` (22 expects), 3 typing cases. E8d partial: `packages/dvui/boink.zon` has `.engine = "dvui.Tween"`, the 4 directive entries and the arg sets `anim` and `animate`; golden `tests/boink/target_dvui_anim`; `examples/dvui_tpl/fade` builds, its script `fade.txt` is pending E8c (the verbs `expect tween`, `expect leaving`) | 9 |
 
 Status: design, 2026-11-26, against master 58b6f33. Step E1 (web) is built: section 12. Step E3 (the modules, web gate) is built: section 13. Step E5 (boink) is built: section 14. Labels: [source] read in the named file, [measured] run, [inferred] reasoning, not checked.
 
@@ -232,7 +232,7 @@ Under R3 the built-in spec texts change, so the Zig copy must change too. Option
 
 | Case | Who finds it | Where |
 |---|---|---|
-| `in:fade` on a DVUI target before it has an engine | boink: `UNKNOWN DIRECTIVE`, plus the hint "the dvui target has no animation engine" | the attribute |
+| `in:fade` on a target with no engine (DVUI before E8d, macOS before T18) | boink: `UNKNOWN DIRECTIVE`, plus the hint "the dvui target has no animation engine" | the attribute |
 | `in:fade` on DVUI with `Tween` | `roc check`: `Tween.fade` does not exist (the map entry at the arg, as for `in:fdae` today) | the arg |
 | `in:spin` with `spin : {} -> Anim` on DVUI | `roc check`: `Tween.intro` expects `Tween`, finds `Anim` | the arg (mapped) |
 | an L3 DVUI app with `Dvui.intro(Anim.fade({}))` | `roc check` | the call |
@@ -291,7 +291,7 @@ Owners: S = this session (boink, html, web); D = the desktop session (Rust host,
 | E5 | Done 2026-11-26 (section 14). boink: the 4 entries move to `html/boink.zon`; the schema's `engine` names their module (`html.Anim`, one line); R1 search order (5.1); `fold`, `attr` and `inert` schema fields; markup.zig `anim_attrs`/`anim_kinds` replaced by the template expander; the "no engine" hint | S | E3 | goldens; new `tests/boink/anim_user` (`in:spin` from `<script>`, `in:Spin.spin`, a script `fade` shadowing, `animate:wobble`) with an L3 twin, equal ops; `check_map` case: a name of another engine's type fails at its `.boink` column; level 2 test: a literal `fade` edit folds, a script name gives level 1 |
 | E6 | Done 2026-11-26 (sections 15, 16). Migration of 7 and deletion of `core/Anim.roc` and the core entries. S part (15): `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; examples, tests/boink, `todos_flip.txt`. D part (16): `packages/ui`, the parity and desktop apps, the type probe on a second engine, the deletion | D (its files), S (html, examples, tests/boink, tests/e2e) | E5 | `scripts/ci.sh` full; parity on both hosts |
 | E7 | Done 2026-11-26 (`docs/ANIMATION_DESIGN.md` 10, `docs/BOINK_SCHEMA.md` 19.0, the table at the top of this file). Docs: ANIMATION_DESIGN.md new section, BOINK_SCHEMA.md (entries per frontend, `fold`), README of engines | S | E6 | review |
-| E8 | Later: DVUI `Tween` engine (6.3); T18 macOS uses 6.4 | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times |
+| E8 | Open (rows E8a to E8e of `docs/BOINK_CONSOLIDATE.md`): DVUI `Tween` engine (6.3); T18 macOS uses 6.4. E8b done; E8d partial (the schema, the golden, `examples/dvui_tpl/fade` without its script step) | DVUI target work, T18 | E6, T6 | a DVUI fade and leave at fixed times (`examples/dvui_tpl/fade/fade.txt`, in `dvui-tpl` after E8c) |
 
 ## 10. Open questions (answer 8): decided 2026-11-26 as recommended; the user may override
 

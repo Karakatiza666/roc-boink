@@ -646,12 +646,36 @@ test "schema: the subscriptions, core and html, in their order" {
     try std.testing.expectEqualStrings("Str", every.value_type);
 }
 
-test "schema: the animation directives (D3, E5) are html's, with its engine; core and dvui have none" {
+test "schema: the animation directives (D3, E5, E8) are html's and dvui's, each with its engine; core has none" {
     const want = [_][3][]const u8{ .{ "transition", "Anim.transition", "data-boink-t" }, .{ "in", "Anim.intro", "data-boink-in" }, .{ "out", "Anim.outro", "data-boink-out" } };
-    // The CSS engine (E5): the one line `.engine` of packages/html/boink.zon.
+    // The CSS engine (E5): the one line `.engine` of packages/html/boink.zon. The DVUI
+    // engine (E8): `.engine = "dvui.Tween"` of packages/dvui/boink.zon.
     try std.testing.expectEqualStrings("html.Anim", html.engine);
-    try std.testing.expect(core.engine.len == 0 and dvui.engine.len == 0);
-    for ([_][]const u8{ "transition", "in", "out", "animate" }) |p| try std.testing.expect(core.directive(p) == null and dvui.directive(p) == null);
+    try std.testing.expectEqualStrings("dvui.Tween", dvui.engine);
+    try std.testing.expect(core.engine.len == 0);
+    for ([_][]const u8{ "transition", "in", "out", "animate" }) |p| try std.testing.expect(core.directive(p) == null);
+    // DVUI: the same 4 prefixes, attributes and places, with `Tween.*` calls; its arg sets
+    // have no fold template (no dev level 2) and no `css`.
+    const wantd = [_][3][]const u8{ .{ "transition", "Tween.transition", "data-boink-t" }, .{ "in", "Tween.intro", "data-boink-in" }, .{ "out", "Tween.outro", "data-boink-out" }, .{ "animate", "Tween.animate", "data-boink-animate" } };
+    for (wantd) |w| {
+        const d = dvui.directive(w[0]).?;
+        try std.testing.expect(d.form == .static and dvui.isEngine(d));
+        try std.testing.expect(d.place == if (eql(w[0], "animate")) Place.each_item_root else Place.any);
+        try std.testing.expectEqualStrings(w[1], d.call);
+        try std.testing.expectEqualStrings(w[2], d.attr);
+        try std.testing.expectEqualStrings("Tween.{arg}", d.arg);
+        try std.testing.expectEqualStrings("dvui.Tween", d.module);
+        try std.testing.expectEqualStrings("always", d.mod("always").?.method);
+        for (dvui.argsOf(d)) |x| try std.testing.expect(x.fold.len == 0 and x.inert.len == 0);
+    }
+    const din = dvui.directive("in").?;
+    try std.testing.expectEqualStrings("global", din.mod("global").?.method);
+    try std.testing.expect(dvui.directive("animate").?.mod("global") == null);
+    const kinds = [_][]const u8{ "fade", "fly", "slide", "custom" };
+    try std.testing.expectEqual(kinds.len, dvui.argsOf(din).len);
+    for (kinds, dvui.argsOf(din)) |k, x| try std.testing.expectEqualStrings(k, x.name);
+    try std.testing.expect(dvui.argOf(din, "css") == null and dvui.argOf(din, "scale") == null);
+    try std.testing.expectEqualStrings("flip", dvui.argsOf(dvui.directive("animate").?)[0].name);
     for ([_]*const Schema{&html}) |s| for (want) |w| {
         const d = s.directive(w[0]).?;
         try std.testing.expect(d.form == .static and d.place == .any and s.isEngine(d));
@@ -771,8 +795,8 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expectEqual(@as(u8, 12), s.holes.live);
     // No HTML void, raw or style entries.
     try std.testing.expect(s.void_elements.len == 0 and s.raw_text.len == 0 and s.raw_content.len == 0);
-    // No animation engine, so no `in:` (E5; the "no engine" hint is gen.zig `noEngineHint`).
-    try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.directive("in") == null);
+    // The `dvui.Tween` engine (E8): `in:` is a static directive of it. No `style:`.
+    try std.testing.expect(s.directive("style") == null and s.directive("class").?.join and s.isEngine(s.directive("in").?));
     // The bind table: `slider` sends `change` with an F64.
     const sl = s.bindOf("slider", "value").?;
     try std.testing.expectEqualStrings("change", sl.event);

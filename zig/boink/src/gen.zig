@@ -4573,22 +4573,42 @@ test "static directives (E5): the arg's search order: <script>, import, qualifie
     try std.testing.expectEqualStrings("import html.Html", ex.items[1].from);
 }
 
-test "static directives (E5): no animation engine (DVUI): `in:` is an error with the no-engine hint" {
+test "static directives (E5): no animation engine: `in:` is an error with the no-engine hint" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    // A target with no engine (as macOS until T18): DVUI has one since E8.
+    const bare: schemam.Schema = comptime schemam.resolve(.{ .name = "bare", .include = &.{"core"} });
     const src = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<window>{#if c}<label in:fade>x</label>{/if}</window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d));
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &bare }, &d));
     const m = d.items.items[0];
     try std.testing.expectEqualStrings("UNKNOWN DIRECTIVE", m.title);
     try std.testing.expectEqual(std.mem.indexOf(u8, src, "in:fade").?, m.pos);
-    try std.testing.expect(std.mem.endsWith(u8, m.body, " The dvui target has no animation engine: `in:` is an animation directive of the html target (html.Anim), docs/ANIMATION_ENGINES.md 6."));
+    try std.testing.expect(std.mem.endsWith(u8, m.body, " The bare target has no animation engine: `in:` is an animation directive of the html target (html.Anim), docs/ANIMATION_ENGINES.md 6."));
     // An unknown prefix that no target has: no hint.
     const src2 = "<script lang=\"roc\">\nModel : { c : Bool }\n</script>\n<window><label zap:fade>x</label></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src2 };
-    try std.testing.expectError(error.Reported, compile(a, src2, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+    try std.testing.expectError(error.Reported, compile(a, src2, .{ .file = "M.boink", .module = "M", .schema = &bare }, &d2));
     try std.testing.expect(std.mem.indexOf(u8, d2.items.items[0].body, "engine") == null);
+    // A target with an engine gives no hint, also for a prefix that it does not have.
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = src2 };
+    try std.testing.expectError(error.Reported, compile(a, src2, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3));
+    try std.testing.expect(std.mem.indexOf(u8, d3.items.items[0].body, "engine") == null);
+}
+
+test "static directives (E8): the dvui target lowers `in:`, `out:` and `animate:` with dvui.Tween" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src = "<script lang=\"roc\">\nModel : { c : Bool, xs : List(Str) }\n</script>\n<window>{#if c}<label in:fade out:fly|global={{ y: 20 }}>x</label>{/if}<column>{#each xs as x (x)}<row animate:flip><label>{x}</label></row>{/each}</column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\nimport dvui.Tween\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Tween.intro(Tween.fade({}))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Tween.outro(Tween.fly({ y: 20 }).global())") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Tween.animate(Tween.flip({}))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "Anim.") == null);
 }
 
 test "static directives (D3): another schema gives other calls, args and methods" {
@@ -4858,8 +4878,8 @@ test "targets (T6): a closed vocabulary; an unknown element, attribute or event 
             _ = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &dh);
         }
     }
-    // Known names pass: state props, a component, a subscription, `class:`. No `in:` (E5: the
-    // dvui target has no animation engine; test "no animation engine (DVUI)").
+    // Known names pass: state props, a component, a subscription, `class:` (`in:` since E8:
+    // test "the dvui target lowers `in:`").
     const ok = head ++ "<window><button hover:bg=\"#fff\" class:on={n > 0}>x</button><boink:window event=\"files\" on={|e| s = e} /><boink:every ms=\"10\" on={|_| n = n + 1} /></window>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = ok };
     _ = try compile(a, ok, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
