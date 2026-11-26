@@ -81,10 +81,13 @@ run! = |page, base, source| {
 		Ok(name) => name
 		Err(why) => return error({ line: 1, column: 1 }, why)
 	}
-	location = spec.setup.fold("/", |acc, s| match s {
-		InitialLocation(l) => l
-		_ => acc
-	})
+	location = spec.setup.fold(
+		"/",
+		|acc, s| match s {
+			InitialLocation(l) => l
+			_ => acc
+		},
+	)
 	match open!(page, "${base}/${app_name}/?manual-time", location) {
 		Ok({}) => {}
 		Err(why) => return error({ line: 1, column: 1 }, "the page did not open: ${why}")
@@ -131,10 +134,13 @@ clock! = |page, call| {
 ## (the server serves `build/OPT/NAME.wasm` at `/NAME/`).
 app_of : List(Step.Setup) -> Try(Str, Str)
 app_of = |setup| {
-	path = match setup.fold(Err(NoApp), |acc, s| match s {
-		App(a) => Ok(a.path)
-		_ => acc
-	}) {
+	path = match setup.fold(
+		Err(NoApp),
+		|acc, s| match s {
+			App(a) => Ok(a.path)
+			_ => acc
+		},
+	) {
 		Ok(p) => p
 		Err(NoApp) => return Err("the web runner needs the app: (setup (app \"PATH.roc\"))")
 	}
@@ -307,12 +313,33 @@ key_of = |c| {
 	letter_keys = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ]
 	digit_keys = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9]
 	named = [
-		("Escape", Escape), ("Enter", Enter), ("Tab", Tab), ("Backspace", Backspace), ("Delete", Delete),
-		("Insert", Insert), ("Space", Space), (" ", Space), ("ArrowUp", ArrowUp), ("ArrowDown", ArrowDown),
-		("ArrowLeft", ArrowLeft), ("ArrowRight", ArrowRight), ("Home", Home), ("End", End),
-		("PageUp", PageUp), ("PageDown", PageDown), ("-", Minus), ("=", Equal), (",", Comma),
-		(".", Period), ("/", Slash), (";", Semicolon), ("'", Quote), ("`", Backquote),
-		("[", BracketLeft), ("]", BracketRight), ("\\", Backslash),
+		("Escape", Escape),
+		("Enter", Enter),
+		("Tab", Tab),
+		("Backspace", Backspace),
+		("Delete", Delete),
+		("Insert", Insert),
+		("Space", Space),
+		(" ", Space),
+		("ArrowUp", ArrowUp),
+		("ArrowDown", ArrowDown),
+		("ArrowLeft", ArrowLeft),
+		("ArrowRight", ArrowRight),
+		("Home", Home),
+		("End", End),
+		("PageUp", PageUp),
+		("PageDown", PageDown),
+		("-", Minus),
+		("=", Equal),
+		(",", Comma),
+		(".", Period),
+		("/", Slash),
+		(";", Semicolon),
+		("'", Quote),
+		("`", Backquote),
+		("[", BracketLeft),
+		("]", BracketRight),
+		("\\", Backslash),
 	]
 	bytes = c.key.to_utf8()
 	match bytes {
