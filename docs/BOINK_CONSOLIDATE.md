@@ -186,6 +186,7 @@ Accepted order (the boink session, revision 2). The C, K, X and H steps are buil
 | 9 | X0 to X3 | desktop | After K1 and A9 (both change subscription handling) |
 | 9b | V0 to V4 | desktop (V0, V1, V3), boink (V2) | After X2b (same `compile.zig` token loop); before H1, which turns the arm join into `joinSets` with a memo. V0 may run early (no held file) |
 | 10 | H0 to H3 | desktop | Last: the risky one. H1 (H-lite), C0 (d) again with the synthetic app, then H3 only by its rule (5.2) |
+| any (BM0, BM1 early) | BM0 to BM6 | desktop | No held file. BM0 and BM1 before K1, so the "sizes" gates of K1, H1 and later steps use the record. BM3 to BM4 any time after BM2 |
 | any | C4d, C5 | desktop, manager | C4d after C4b; C5 with each step's docs, then a sweep |
 
 Files held (do not edit while held):
@@ -242,6 +243,13 @@ Gate words: "sizes" is the release wasm of counter, jsbench, TodoMVC, stress, sh
 | H2 | boink: past 64 paths in one file, a label scope with the exact paths around the op, in place of the fold to the root field or all (F2) | `zig/boink/src/gen.zig`, goldens | New golden with 70 paths in one file: no fold; `boink explain` shows the scopes; HTML goldens and examples byte-identical (no example has more than 30 paths) | H1 |
 | H3 [E] | Design in section 12. Region bits (5.1), only when H1 leaves more than 5 % extra calls on a synthetic shape | `hostlib/engine/compile.zig`, `engine.zig`, `engine_dev_test.zig` | Synthetic calls: 0 extra per shape; example calls equal or lower; unit tests: 64 paths in one region, a late branch, `devSwap`, nested eaches with edit reports (the `EDITS` depth); sizes at most +800 B net of H1 per app; allocs; web; desktop; DVUI | H1, H2 |
 | E1 | (boink session request, 2026-11-25) `Lift.each_window` computes its spacers in rows; `Html.window_rows` converts them to px, so a host such as macOS gets the row start, not a px string. Places: `packages/core/Lift.roc` gap_px 344-348, top 357, fillers 361, bottom 362-369 (line numbers of a973ffd) | `packages/core/Lift.roc`, `packages/html/Html.roc` | Web and desktop output byte-identical; e2e; desktop | After H3 (or before T13, the macOS adapter, if that comes first) |
+| BM0 | Size record: `scripts/perf-record.sh sizes [--update]`, `perf/sizes.tsv` (web release wasm of the "sizes" apps, jsbench_tpl and todomvc_tpl at `--opt=size`, jsbench_tpl at `--opt=speed`, runtime.js raw and Brotli 11), with the conditions header (`docs/BOINK_BENCHMARKS.md` 3, 4) | `scripts/perf-record.sh`, `perf/sizes.tsv` | Runs within 300 s; mutants: stale record, over budget, missing line fail; `--update` passes | - |
+| BM1 | `scripts/ci.sh` step `sizes`; the gate word "sizes" means `perf-record.sh sizes` | `scripts/ci.sh` | `ci.sh --only sizes` green; BM0 mutants fail it. The gate fails only when a size goes over its budget; a smaller or different size prints a line that asks to update the record (or the step updates it in the same commit) (naming session, user preference, 2026-11-26) | BM0 |
+| BM2 | Run files `perf/runs/` with conditions; `scripts/bench.mjs`: release L3 and template columns, jfb selectors, TSV output | `scripts/bench.mjs`, `bench.sh`, `perf-record.sh` | One web run file committed | BM0 |
+| BM3 | jfb entry `perf/jfb/boink-keyed/` (template jsbench, release-ops, `--opt=speed`); jsbench apps drop `lbl`/`remove` (jfb #634) | `examples/jsbench_tpl/`, `examples/jsbench.roc`, `tests/e2e/jsbench_test.roc`, `perf/jfb/` | web; allocs unchanged; sizes updated with reason | BM2 |
+| BM4 | First local jfb run at jfb `0f4e789`, capped per group (`docs/BOINK_BENCHMARKS.md` 6.3); no upstream submission | `perf/runs/` | `isKeyed` clean; every group under its cap; run file committed | BM3 |
+| BM5 | Desktop and DVUI run files (existing perf scripts, peak RSS, host bytes) | `perf-record.sh`, `perf/runs/` | One run file each | BM2 |
+| BM6 | Docs point to `perf/`; CHANGELOG | docs | Links checked | BM4 |
 
 ## 7. Decisions recorded (were the open questions of revision 1)
 
