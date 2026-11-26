@@ -476,8 +476,8 @@ SP1c may land before SP2: its verdict lines then wait for SP2 to be compared. It
 
 | Step | Calls |
 |---|---|
-| First roc-playwright PR (being opened) | `select_option!`, `focus!`, `blur!`, `is_focused` / `is_not_focused`, `page.clock()`, web storage |
+| First roc-playwright PR (open: niclas-ahden/roc-playwright#3) | `select_option!`, `focus!`, `blur!`, `is_focused` / `is_not_focused`, `page.clock()`, web storage |
 | Second PR, after the first lands | `Element.dispatch_event!`, `key_press!` by key text (open key names: F13, `"+"`, non-ASCII), a strict `Element.press!` |
 | Not proposed upstream | `Element.evaluate!` (it takes JS strings); its stopgap stays local |
 
-Until each lands, the stopgaps in `tests/spec/Missing.roc` stay; the web runner replaces each with the real call when it exists.
+Until each lands in a release, the stopgaps in `tests/spec/Missing.roc` and the test-only `platforms/web/www/test-clock.js` stay; the web runner replaces each with the real call (`page.clock()` for the test clock) when it exists.
