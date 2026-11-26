@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### E8a: animation bits in the `.tree` output (docs/BOINK_CONSOLIDATE.md E8a)
+
+- `hostlib/engine/compile.zig`: the `.tree` output (the DVUI host; T18 macOS later) sets a template's `anim` bits as the HTML output does: a static `data-boink-t`, `-in`, `-out` or `-animate` attribute of its own elements (`animBits(name, value)`, a last token `global` sets the global bit of its side) and an attribute hole with one of these names (`animBits(name, null)`). Before, `anim` was always 0 there. The `dvui.Tween` attach functions (E8b) give these attributes; the DVUI tween player (E8c) reads the bits.
+- No behaviour change yet: the engine reads the bits only when the host has a `leave` hook, and the DVUI host has none until E8c. The HTML branch is unchanged, so HTML output and web sizes are byte-identical.
+- Tests: 2 unit tests in `compile_tree_test.zig` (static marks with and without `global`, a nested element, an each item's `animate`, unrelated attributes; an attribute hole marks and a style hole does not); 4 mutants killed (each a one-line change of `compile.zig`).
+
 ### T11: `packages/macos`, the macOS vocabulary and boink schema (docs/TEMPLATE_TARGETS.md T11, docs/BOINK_SCHEMA.md 21)
 
 - `packages/macos/Mac.roc` replaces `Words.roc` (T10): one vocabulary module `Mac` with the 22 look types and `*_word` encoders of upstream `platform/Ui.roc`, `View.node` builders for the 22 elements (`vstack`, `hstack`, `form`, `box`, `scroll`, `list`, `row`, `text`, `button`, `submit_button`, `text_field`, `text_area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset_image`, `progress`, `busy`, `shortcut`, `divider`, `spacer`, `hover`), typed props with markers and capabilities as in `Dvui.roc` (`Mac.button([Mac.placeholder("x")], [])` is a compile error that names `accepts_field`), the shortcut types (`Shortcut`, `Modifier`, `Key`) and encoders (`keys_word`, `shortcut_word`, `key_word`), `FieldBezel` and `choices_word`. 10 `expect`s: the 5 ported from upstream and 5 new (shortcuts, bezel and choices, and three `View.render` checks of the builders). `packages/macos/main.roc`: the package, imported as `macos`.

@@ -170,3 +170,28 @@ test "an item action outside its list is no attribute; the host hook is told" {
     try tt.expectEqual(@as(u32, 0), tm.protos[0].attr_len);
     try tt.expectEqual(@as(usize, 1), tm.handlers.len);
 }
+
+test "animation bits: static data-boink-* attributes of the template's own elements (E8a)" {
+    var out = Out{};
+    defer out.deinit();
+    const in = try run(&out, &.{ el("label", 0), op(STATIC, "data-boink-in", "tween duration=400 delay=0 easing=linear frames=0%25{alpha:0}", 0) });
+    try tt.expectEqual(compile.ANIM_IN, out.list.items[in].anim);
+    const global = try run(&out, &.{ el("label", 0), op(STATIC, "class", "a", 0), op(STATIC, "data-boink-in", "x global", 0) });
+    try tt.expectEqual(compile.ANIM_IN | compile.ANIM_GLOBAL_IN, out.list.items[global].anim);
+    // A nested element marks its template; an each item marks the item template only.
+    const r = try run(&out, &.{ el("column", 2), el("row", 0), op(STATIC, "data-boink-t", "x", 0), op(EACH, "", "", 3), el("row", 0), op(STATIC, "data-boink-animate", "flip", 0) });
+    const tm = out.list.items[r];
+    try tt.expectEqual(compile.ANIM_IN | compile.ANIM_OUT, tm.anim);
+    try tt.expectEqual(compile.ANIM_FLIP, out.list.items[tm.slots[0].child].anim);
+    // Other attributes: no bits.
+    const plain = try run(&out, &.{ el("label", 0), op(STATIC, "data-boink-tx", "x", 0), op(ATTR, "title", "", 1) });
+    try tt.expectEqual(@as(u8, 0), out.list.items[plain].anim);
+}
+
+test "animation bits: an attribute hole with a data-boink-* name (E8a)" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{ el("label", 0), op(ATTR, "data-boink-out", "", 1), op(STYLE, "data-boink-in", "", 2) });
+    // A style hole is not an attribute: only the attribute hole marks.
+    try tt.expectEqual(compile.ANIM_OUT, out.list.items[r].anim);
+}

@@ -111,7 +111,7 @@ pub const MODE_SHAPE: u8 = 4;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
-/// Animation bits of a template (docs/ANIMATION_DESIGN.md 4.1; the HTML output), from the static
+/// Animation bits of a template (docs/ANIMATION_DESIGN.md 4.1; both outputs), from the static
 /// attributes of its own elements (not of its parts and items): `data-boink-t` (intro and
 /// outro), `data-boink-in`, `data-boink-out`, `data-boink-animate`, and attribute holes
 /// with these names. A static spec whose last token is `global` sets the global bit of its
@@ -429,7 +429,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             subs: []Sub,
             /// How many of its slots are derives (op DERIVE, `n` 1; slot kind DERIVE, in op order).
             nderives: u32 = 0,
-            /// Always 0: no tree host has leaving blocks (the bits are of the HTML output).
+            /// ANIM_* bits of its own elements, as in the HTML output (the DVUI tween player,
+            /// T18 macOS).
             anim: u8 = 0,
 
             pub fn nrefs(t: *const @This()) u32 {
@@ -1182,9 +1183,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const r = if (html) r: {
                 try b.html.append(gpa, '<');
                 try b.html.appendSlice(gpa, tag);
-                // The animation marks (4.1; only the HTML output, the hosts with leaving
-                // blocks). A marked element has a ref: the hosts find a block's marked
-                // elements by its node handles.
+                // The animation marks (4.1). A marked element has a ref: the hosts find a
+                // block's marked elements by its node handles.
                 var bits: u8 = 0;
                 for (attrs.start..attrs.end) |k| {
                     const a = &c.ops[k];
@@ -1225,7 +1225,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         }
                     }
                 } else {
-                    // Attributes in op order; each hole knows its attribute index.
+                    // Attributes in op order; each hole knows its attribute index. The
+                    // animation marks as in the HTML output (every tree node has a ref).
                     var nattrs: u32 = 0;
                     for (attrs.start..attrs.end) |k| {
                         const a = &c.ops[k];
@@ -1233,8 +1234,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             if (misplaced) |f| f(c.str(k, "a"), c.str(k, "b"));
                             continue;
                         } else if (a.code == STATIC) {
+                            b.anim |= animBits(c.str(k, "a"), c.str(k, "b"));
                             try b.attrs.append(gpa, .{ .code = STATIC, .name = &a.a, .value = &a.b, .hole = NONE });
                         } else if (holeKind(a.code)) |hk| {
+                            if (a.code == ATTR) b.anim |= animBits(c.str(k, "a"), null);
                             try b.attrs.append(gpa, .{ .code = a.code, .name = &a.a, .value = c.empty, .hole = @intCast(b.holes.items.len) });
                             try b.holes.append(gpa, .{ .kind = hk, .ref = r, .name = &a.a, .f = a.text, .attr = nattrs, .deps = c.sets(c.str(k, "b"), 0, true) });
                         } else continue;
