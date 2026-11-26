@@ -810,3 +810,12 @@ C1 to C4 stand in for the hosted `settle!` with `Host.spawn!`, so the table goes
 | Accept, as K1 was accepted | The `todomvc` and `widgets` budgets are raised by the Δ in AW1 | The default. The user decides (design session 06) |
 | `{#await}` as `{#key}` plus a two-field variant `Await(View(s), Start)`: the key and the remount come from the existing switch (kind 1), and the start reads the key from the model | One fewer field in each arm, and op 17 has no key logic | Not measured. The arm stays, so the saving is small at most [inferred] |
 | No new variant (an await built from `Switch`, `Derive` and a task node) | 0 B | Not possible: a task node's handler gets only a `Ctx(s)`, which cannot name `View` or `Template`, so it cannot settle; `Derive` is pure |
+
+## User decisions after Y0, Y0b and AW0b (2026-11-26, relayed by session 06)
+
+| # | Decision |
+|---|---|
+| 1 | Writer shape: keep the `Io(a)` writers as designed (sections 3.2 to 3.6), not the opaque `Writer(a)` of Y0b. A child can still be given an `Io(T)` at a writer's place |
+| 2 | R4: a task with one path keeps `Io(T)` |
+| 3 | X2b: a node whose task has writers gets an empty own set (Y0b measured 8 hole calls per search run against 16). X2b builds it |
+| 4 | AW0b budget: neither (a) nor (b) yet. Probe AW0c first: K1's `Derive` and the `Await` of C5 share one `View` variant, so every match on `View` pays one extra arm, not two; report todomvc, widgets and stress against separate variants. Then (a) or the shared form goes to the user |
