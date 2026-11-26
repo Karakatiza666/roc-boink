@@ -58,6 +58,14 @@ View(s) := [
 	## the handler when the node mounts and cancels the task when the node's
 	## block is freed (the desktop and the block platform both do).
 	Sub(Str, Str, Attr(s)),
+
+	## A derived value (docs/BOINK_CONSOLIDATE.md 11.2). The function runs the derive
+	## on the model: `Err(Same)` when the value is equal to the one it holds, else the
+	## child as of the new value and the next derive (a `Derive` that holds it). The
+	## static meaning is the child of the value from nothing. Step K2 gives the
+	## constructor (`View.computed`) and the engine part that mounts the child; until
+	## then a host rejects its op (16 with `n` 0).
+	Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same]))),
 ].{
 
 	## Static text.
@@ -289,6 +297,12 @@ render_at = |node, model, env| {
 		Switch(_, _, branch) => render_at(branch(text), model, env)
 		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)
 		Sub(_, _, _) => ""
+		# From nothing: the first call of a derive always gives its child.
+		Derive(g) =>
+			match g(model, env, 0) {
+				Ok((c, _)) => render_at(c, model, env)
+				Err(_) => ""
+			}
 	}
 }
 
@@ -387,4 +401,11 @@ expect {
 		},
 	)
 	View.render(view, { page: About }) == "about" and View.render(view, { page: Home }) == "home" and View.render(view, { page: Gone }) == ""
+}
+
+# The static render of a derive is its child as of the model, from nothing.
+expect {
+	d : View(Str)
+	d = Derive(|m, _, _| Ok((View.text("${m}!"), View.text(""))))
+	View.render(View.el("p", [], [d]), "a") == "<p>a!</p>"
 }

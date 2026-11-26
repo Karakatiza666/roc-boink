@@ -39,7 +39,12 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## reports it when it compiles the template), 20 handler (`a` event, `act`), 21 handler
 	## that writes the list around its item (`on_list`), 23 handler that writes only
 	## the selection (`on_select`). Bit 2 without bit 1 (22) means nothing: the host
-	## reads it as 20.
+	## reads it as 20. 16 a derived value, a node (docs/BOINK_CONSOLIDATE.md 11.2): `branch`
+	## gives its table, `[]` when the value did not change, else op 16 (the next derive,
+	## which holds the new value) and then the readers. `n` 1: the readers are holes of
+	## the template, marked `n` = (derive + 1) x 256 + reader (boink; `b` its read set,
+	## `a` its place); `n` 0: the readers are the child part (`View.Derive`). No child op.
+	## Op 16 is not an attribute, though its code is above 10.
 	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and scope
 	## have one child node after them. Codes 10 and up are attributes. Fields an
@@ -51,7 +56,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## handler (20 to 27: the fields it writes), as decimal numbers with a bit for
 	## each root field, split by a space. A host built with sets does not call a
 	## hole that reads no field the handler wrote. "" (as `lower` makes it): all.
-	Op(s) : { code : U8, n : U32, a : Str, b : Str, text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Str -> Template(s))) }
+	Op(s) : { code : U8, n : U32, a : Str, b : Str, text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Template.Call(s) -> Template(s))) }
 
 	## The argument of a gate call (code 9, `n` 2 and up): the model before and after
 	## a full write, the env, and the old index of each new item of an `each`
@@ -60,7 +65,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
 	lower : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower = |node, ctx| lower_node(node, ctx, stubs({}), lower_attr)
+	lower = |node, ctx| lower_node([node], ctx, stubs({}), lower_attr)
 
 	## `lower` for a host that reports an item action outside its list
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
@@ -68,7 +73,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## desktop platform uses it; the web platform uses `lower`, so its apps carry
 	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower_checked = |node, ctx| lower_node(node, ctx, stubs({}), lower_attr_checked)
+	lower_checked = |node, ctx| lower_node([node], ctx, stubs({}), lower_attr_checked)
 
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
@@ -81,7 +86,7 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 Act(s) : [Pure(Out.Fn(s)), With(Ctx.Act(s))]
 
-Stubs(s) : { text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Str -> Template(s))) }
+Stubs(s) : { text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Template.Call(s) -> Template(s))) }
 
 op : Stubs(s), U8, U32, Str, Str -> Template.Op(s)
 op = |st, code, n, a, b| { code, n, a, b, text: st.text, keys: st.keys, act: st.act, branch: st.branch }
@@ -100,13 +105,14 @@ stubs = |{}| { text: no_text({}), keys: no_keys({}), act: no_act({}), branch: no
 # How an attribute becomes ops: `lower_attr`, or `lower_attr_checked` (desktop).
 LowerAttr(s) : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
 
-lower_node : View(s), (U32 -> Ctx(s)), Stubs(s), LowerAttr(s) -> Template(s)
-lower_node = |root, ctx, st, la| {
+# `roots` is a stack: the last root is lowered first.
+lower_node : List(View(s)), (U32 -> Ctx(s)), Stubs(s), LowerAttr(s) -> Template(s)
+lower_node = |roots, ctx, st, la| {
 	var $acc = []
 	var $gates = []
-	var $todo = [root]
+	var $todo = roots
 	while !$todo.is_empty() {
-		node = $todo.last() ?? root
+		node = $todo.last() ?? Text("")
 		$todo = $todo.drop_last(1)
 		# One op for each node, then the attributes of an element, then the
 		# children on the stack. One `append` of each kind, not one per node kind.
@@ -122,6 +128,8 @@ lower_node = |root, ctx, st, la| {
 			Keyed(key, _) => op(st, 7, 0, key, "")
 			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
 			Gate(_, _) => op(st, 9, 2 + $gates.len().to_u32_wrap(), "", "")
+			# A derive (code 16, `n` 0): its `branch` gives the table, its child is in it.
+			Derive(g) => { code: 16, n: 0, a: "", b: "", text: st.text, keys: st.keys, act: st.act, branch: derive_box(g, ctx, la) }
 			# A subscription is not a DOM node.
 			Sub(kind, arg, a) =>
 				match a {
@@ -184,9 +192,39 @@ text_box = |f| Box.box(|c| f(Box.unbox(c.model), c.env, 0))
 keys_box : Out.Keys(s) -> Box((Template.Call(s) -> List(Str)))
 keys_box = |f| Box.box(|c| f(Box.unbox(c.model), c.env, 0))
 
-# A switch branch is lowered when the host asks for its key.
-branch_box : (Str -> View(s)), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Str -> Template(s)))
-branch_box = |br, ctx, la| Box.box(|key| lower_node(br(key), ctx, stubs({}), la))
+# A switch branch is lowered when the host asks for its key (in `ev`).
+branch_box : (Str -> View(s)), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+branch_box = |br, ctx, la| part_box(|c| Ok([br(c.ev)]), ctx, la)
+
+# The table of a derive: [] when its value did not change, else op 16 (the next derive,
+# which holds the new value) and the child lowered with the new value.
+derive_box : (s, List(U64), U64 -> Try((View(s), View(s)), [Same])), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+derive_box = |g, ctx, la|
+	part_box(
+		|c|
+			match g(Box.unbox(c.model), c.env, 0) {
+				# A stack: `Derive(next)` gives op 0, then the child.
+				Ok((child, Derive(next))) => Ok([child, Derive(next)])
+				_ => Err(Same)
+			},
+		ctx,
+		la,
+	)
+
+# One boxed function body that lowers a part at run time, for a switch branch and a
+# derive: `f` gives the roots to lower (a stack), or `Err` for no ops. One body, so
+# one copy of `lower_node` in it (a second body cost about 5 KB in an app with switches).
+# The derive's op 16 comes from its `Derive` root, not from a list concat (a concat of
+# ops cost 5 to 7 KB).
+part_box : (Template.Call(s) -> Try(List(View(s)), [Same])), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+part_box = |f, ctx, la|
+	Box.box(
+		|c|
+			match f(c) {
+				Ok(roots) => lower_node(roots, ctx, stubs({}), la)
+				Err(_) => { ops: [], gates: [] }
+			},
+	)
 
 # A handler gives the new model. The model is not kept for a fallback, so it
 # stays unique (6.7). Only a handler with a Ctx makes the Ctx of its block.
@@ -216,7 +254,7 @@ no_text = |{}| Box.box(|_| "")
 no_keys : {} -> Box((Template.Call(s) -> List(Str)))
 no_keys = |{}| Box.box(|_| [])
 
-no_branch : {} -> Box((Str -> Template(s)))
+no_branch : {} -> Box((Template.Call(s) -> Template(s)))
 no_branch = |{}| Box.box(|_| { ops: [], gates: [] })
 
 # ---- tests ----
@@ -282,7 +320,7 @@ expect {
 	view = View.switch(|m| m, |key| View.el("i", [], [View.text(key)]))
 	t = Template.lower(view, |_| Ctx.none({}))
 	b = match Template.ops_of(t).first() {
-		Ok(o) => Template.ops_of((Box.unbox(o.branch))("x")).map(|x| x.a)
+		Ok(o) => Template.ops_of((Box.unbox(o.branch))(call_ev("x"))).map(|x| x.a)
 		Err(_) => []
 	}
 	b == ["i", "x"]
@@ -294,7 +332,7 @@ expect {
 	view = View.remount(|m| m, View.el("i", [], [View.text_of(|m| m)]))
 	t = Template.lower(view, |_| Ctx.none({}))
 	match Template.ops_of(t).first() {
-		Ok(o) => o.code == 6 and o.n == 1 and Template.ops_of((Box.unbox(o.branch))("a")).map(|x| x.code) == Template.ops_of((Box.unbox(o.branch))("b")).map(|x| x.code)
+		Ok(o) => o.code == 6 and o.n == 1 and Template.ops_of((Box.unbox(o.branch))(call_ev("a"))).map(|x| x.code) == Template.ops_of((Box.unbox(o.branch))(call_ev("b"))).map(|x| x.code)
 		Err(_) => Bool.False
 	}
 }
@@ -365,4 +403,36 @@ expect {
 	id = Static("id", "x")
 	view = Lift.scope("todos filter", View.el("p", [on("click").writes("n"), on("input").keeps_items().writes("a [].b"), id.writes("n")], []))
 	codes(view) == [(7, 0, "\u(1)todos filter", ""), (1, 0, "p", ""), (20, 0, "click n", ""), (24, 0, "input a [].b", ""), (10, 0, "id", "x")]
+}
+
+# The call a host makes for a switch branch: the key in `ev`.
+call_ev : Str -> Template.Call(Str)
+call_ev = |key| { model: Box.box(""), env: [], ev: key, block: 0 }
+
+# A derive of the byte count of the model, as `View.computed` (K2) will make it.
+test_derive : Try(U64, [None]) -> View(Str)
+test_derive = |old|
+	Derive(
+		|m, _, _| {
+			v = m.count_utf8_bytes()
+			if old == Ok(v) Err(Same) else Ok((View.text(v.to_str()), test_derive(Ok(v))))
+		},
+	)
+
+# A derive is op 16 with `n` 0. Its table: the next derive (op 16), then the child as of
+# the model; `[]` from the next derive while the value is the same.
+expect {
+	view : View(Str)
+	view = View.el("p", [], [test_derive(Err(None))])
+	call = |m| { model: Box.box(m), env: [], ev: "", block: 0 }
+	table = |o, m| Template.ops_of((Box.unbox(o.branch))(call(m)))
+	match Template.ops_of(Template.lower(view, |_| Ctx.none({}))) {
+		[_, d] => {
+			t1 = table(d, "ab")
+			nexts = t1.take_first(1)
+			same = match nexts { [nx] => table(nx, "cd").len() == 0 and table(nx, "abc").len() == 2, _ => Bool.False }
+			d.code == 16 and d.n == 0 and t1.map(|x| (x.code, x.a)) == [(16, ""), (2, "2")] and same
+		}
+		_ => Bool.False
+	}
 }

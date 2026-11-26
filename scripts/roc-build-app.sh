@@ -44,6 +44,15 @@ if [ "$app_dir" != examples ] && compgen -G "$app_dir/*.boink" >/dev/null; then
   keep) flavor=ops-keep ;;
   esac
 fi
+# An app that exposes `ops` with no .boink files (an op list written by hand, as
+# examples/derived.roc, step K1) is built the ops way too, with roc build.
+if [ $template = 0 ] && grep -qE '^app \[[^]]*\bops\b' "$src"; then
+  case $flavor in
+  "") flavor=ops ;;
+  release) flavor=release-ops ;;
+  keep) flavor=ops-keep ;;
+  esac
+fi
 # The platform flavor (docs/BUILD_FLAVORS.md): the axes from the flavor word and the app,
 # the file name from boink's table (`boink flavor --pick`). zig build makes every flavor
 # file; this script writes none.

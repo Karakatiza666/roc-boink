@@ -220,7 +220,7 @@ Gate words: "sizes" is `scripts/perf-record.sh sizes` (the `ci.sh` step `sizes`,
 | C5 | Docs: signals doc 4.6, 4.7 rows; `hostlib/engine/README.md`; writes doc 3.6, 5; `docs/TEMPLATE_TARGETS.md:22`, `:81` (gates are DVUI only, F22); CHANGELOG | docs | Links and line numbers checked against the tree. **Partly done** (2026-11-25): writes doc 3.6, 5, 6 and the `Prop.quiet` row; `docs/BOINK_SHARED_STATE.md` (a changes table; C2 rules); `docs/TEMPLATES_DESIGN.md` (fingerprint rows); `docs/BUILD_FLAVORS.md` (G axis gone); `docs/dvui/CONCEPTS.md`, `TROUBLESHOOTING.md` (`.quiet()` changes nothing since C4b); `docs/gpu/blitz-design.md`, `DESIGN.md`, `PERF-PASS.md`, `followups.md`; comments in `packages/dvui/Prop.roc`, `platforms/dvui/host/engine/engine.zig`, `tests/e2e/outer_test.roc`, `shared_test.roc`, `tests/desktop/sets/labels.roc`, `examples/outer_tpl/app.roc`, `examples/shared/app.roc`, `scripts/boink-e2e.sh`. C5 rest (after A10; held or dirty files, line numbers of 2026-11-25): (1) `hostlib/engine/README.md:7`: old `1,925`; new `2,114` (the line count of `engine.zig`); (2) `hostlib/engine/README.md:36`: old ``Gate (`each_eq`, `focus_eq`)`` ... ``engine.zig` 862``; new ``Gate (`Lift.each_eq`, `focus_eq`; DVUI only since C3)`` ... ``engine.zig` 1028``; (3) `hostlib/engine/README.md:73`: old the row ``Sibling `focus_keyed` scope with another key \| No (a promise, checked in debug)``; new: delete the row (C1); (4) `hostlib/engine/README.md:78`: old ``(`engine.zig:636`)``; new ``(`engine.zig:1094`, `DEPS`)``; (5) `hostlib/engine/README.md:98`: old ``a watched hole (`each_sel` key, `each_shared` fingerprint)``; new ``a watched hole (the `each_sel` key; the `each_with` fingerprint went in C2)``; (6) `hostlib/engine/README.md:156`: old ``(keys, hints, `focus_keyed`, gates) \| `engine.zig:1641` (`verify`)``; new ``(keys, hints, gates) \| `engine.zig:1809` (`verify`)``; (7) `hostlib/engine/compile.zig:88-89`: old ``DVUI's `Prop.quiet` sets it on the DVUI host, which has no sets.``; new ``DVUI's `Prop.quiet` sets it, but the DVUI host has sets since C4b, so it is cleared there too (C4c removes it).``; (8) `hostlib/engine/compile.zig:1209-1210`: old ``A host without sets (the DVUI host, `Prop.quiet`) keeps the bit.``; new ``A host without sets (`nosets-release`, test only) keeps the bit.``; (9) `packages/core/Attr.roc:42`: old ``# DVUI only (`Prop.quiet`, frozen; docs/BOINK_WRITES.md 3.7)``; new ``# DVUI only (`Prop.quiet`, frozen; docs/BOINK_WRITES.md 3.7; it changes nothing since the DVUI host has sets, C4b; C4c removes it)``; (10) `platforms/desktop/engine/engine.zig:175` (dirty, A5 desktop): old ``The gates (`each_eq`, `focus_eq`, `memo`, the `each_with` fingerprint): off by``; new ``The gates (`Lift.each_eq`, `focus_eq`, `memo`; the `each_with` fingerprint went in C2): off by``; (11) `docs/BOINK_SIGNALS.md:145`: old the `focus_keyed` row of 4.4; new: delete it (W6; engine path C1); (12) `docs/BOINK_SIGNALS.md:195` (4.6): old ``Sibling `focus_keyed` scopes with another key \| No \| ...``; new: delete the row (C1); (13) `docs/BOINK_SIGNALS.md:200` (4.6): old ``All items of an `each_shared` when the fingerprint of the shared state changed, after any write \| Yes, fully \| ... The fingerprint hole is called one time for each refresh of the slot``; new ``All items of an `each_with` that a write reaches (by its pair scope labels, else every write), an item write too \| Yes, fully \| The items read the shared state (`docs/BOINK_SHARED_STATE.md`). No hole call (C2)``; (14) `docs/BOINK_SIGNALS.md:201` (4.6): old ``(`each_eq`, `Dvui.each`)`` and ``On the web only the gates flavor of the platform (`platforms/web/gates.roc`) has this engine; the default host compiles a gate as its child (an ungated scope, the same page)``; new ``(`Lift.each_eq`, `Dvui.each`)`` and ``Gates are DVUI only (C3): the web hosts and the default desktop engine compile a gate as its child (an ungated scope, the same page)``; (15) `docs/BOINK_SIGNALS.md:202` (4.6): old ``(`focus_eq`, `Dvui.focus`)``; new ``(`Lift.focus_eq`, `Dvui.focus`)``; (16) `docs/BOINK_SIGNALS.md:241` (4.7): old the row ``focus_keyed` keys show real disjointness``; new: delete it (C1); (17) `docs/BOINK_SIGNALS.md:251` (4.7): old the `focus_keyed` broken promise line; new: delete it (C1); (18) `docs/BOINK_SIGNALS.md:910` (8.1 E7): old ``The fingerprint of an `EachBy` ... is `Str.inspect` of those fields when it runs. Fixed for templates since M4``; new ``Gone (C2): an `each_with` has no fingerprint; a write that reaches its outer fields or shared state refreshes all items``; (19) `docs/TEMPLATE_TARGETS.md:22`: old ``(op list, blocks, keyed reconcile, gates, subscriptions, tasks)``; new ``(op list, blocks, keyed reconcile, subscriptions, tasks; gates in DVUI only, F22)``; (20) `docs/TEMPLATE_TARGETS.md:81`: old ``templates, cells, keyed LIS, sets, gates, tasks, the render law``; new ``templates, cells, keyed LIS, sets, tasks, the render law (gates are DVUI only, F22)``; (21) `CHANGELOG.md` (dirty): no C5 entry needed; docs only | C1 to C4. **Done** (2026-11-25): the C5 rest, with line numbers checked against the tree (README rows now `engine.zig` 2,147 lines, gate 1051, `runHole` 851, `verify` 1842; the signals doc rows were found at 145, 197, 202 to 204, 243, 253, 914); items 7 to 9 went with C4c (the comments and the `Attr.quiet` note are gone) |
 | K0 | Decide the place (4.1.1): build O1 and O2 in TodoMVC template copies, measure size and calls; record why O3 and O4 are or are not possible; record the decision in this doc | `experiments/k0-place/` (no held file; may run early) | A table of measured bytes and calls; the decision. **Done** (2026-11-25, section 10; probes in `.tmp/k0/`) | C0 |
 | K0b | Design (user, 2026-11-25): the engine and host interface that lets `computed` live with no root-level Model field, for templates and for L3. Options O3 (a cache owned by the derive's block; 10.1 `probes/o3.roc` type-checks), O4 (a host slot of a boxed or erased value) or another form: how the value crosses the platform boundary, the call layout change on web, desktop and DVUI, how holes under the derive read it. Measure against O1 (bytes per app, calls) as K0 did. For each option: does it keep the four Shpadoinkle rules (one model; a handler is `s -> s`; no framework type in a user's signature; no free-standing cells), with the reason. Recommend one for templates and one for L3; keep O1 only if every field-free option breaks a rule, and name the rule. Record in section 11 | `experiments/k0b/`, `.tmp/k0b/` (no held file; may run now) | Section 11 with the measured table, the rule check and the decision; result sent to the naming session for the user. Gates K1. Done (2026-11-25, section 11: O5, a table of closures over the value, for templates and L3; no Model field; O1 not kept) | K0 |
-| K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI | K0 |
+| K1 [E][C] | Engine and core: `Sub("derive", ...)` at the root, run at mount and before the pass, kind 11 cut-off, `\|` of its paths into the write, the order load error; check host lines; `View.render` and `TestHost` apply derives; the adapters pass kind 11 | `hostlib/engine/*.zig`, `packages/core/{Ctx,View,Template,TestHost}.roc`, `platforms/web/host/`; `platforms/desktop/engine/engine.zig`; DVUI host if it runs derives | New `tests/e2e/derived_test.roc`; a mutant with a too narrow read label fails on the check host; render law; sizes: at most +400 B per app with no derive; allocs; web; desktop; DVUI **Done** (2026-11-26, section 14: O5 per 11.8; +1,297 B per template app and +1,553 to +1,810 B per L3 app with no derive, over the +400 B row and the +1,100 B budget: 14.4 gives why) | K0 |
 | K2 | L3 `Html.computed`; L3 TodoMVC uses it for `left` | `packages/html/Html.roc`, `examples/todomvc/` | TodoMVC calls equal or lower, its 15 tests; size of TodoMVC stated | K1, M1 |
 | K3 | boink `{@derived x : T = e}` with its errors (O1, or K0's choice); template TodoMVC uses it; `boink explain` | `zig/boink/src/{parse,gen,scope}.zig`, goldens; `zig/boink/src/lsp_analyze.zig` | Goldens (new `tests/boink/derived`, `err_derived_*`); boink-lsp-test (a new check fails without the change); calls; web | K2 |
 | K4 | Later: a derive in an item | engine, core, boink | Its own probe | K3 |
@@ -1257,3 +1257,118 @@ What L1 does:
 | 1 | Move the walk of `tree.zig` into `zig/boink/src` beside `lsp_analyze.zig` `fieldsOf`, shared by the LSP and `boink check`. Add package modules (`pkg.Mod` from the app header), aliases in a type block (one tab), `?:` and `??` |
 | 2 | Find each `Html.scope("...")` and `.writes("...")` string in the app (and its local modules) with the P4 scanner; split the label into paths (`/` from the root, else under the scope) and check each against the path set |
 | 3 | A path that goes into a leaf that the scan does not open (opaque, nominal, tag) is "not checked", not an error. A path into a field that is not there is an error with the file and line |
+
+## 14. K1 result
+
+Measured 2026-11-26. The gates ran in a clean worktree at `5bda748` (`.tmp/wt-k1f`); the size work and the 78-app compare ran at `694668d` (`.tmp/wt-k1h`) against a base worktree at the same commit (`5bda748` changes no engine, core or web host file). The worktrees are removed after. Logs: `.tmp/k1/`. Every build and test ran capped (16 GB, no swap) in the shared lock. The design is O5 as 11.8 gives it; this section records what the code does, where it differs, and the size work.
+
+### 14.1 What K1 adds
+
+| Part | Where | What |
+|---|---|---|
+| ABI | `packages/core/Template.roc` | `Template.Op.branch : Box((Template.Call(s) -> Template(s)))`. A switch branch gets its key in `ev`; the engine passes a `Call` with the model and the env (`branchTemplate`) |
+| Glue | web, desktop (Zig and Rust), DVUI | No change. `branch` is an erased callable (`RocErasedCallable`), so `roc glue` gives the same file before and after K1 (web and DVUI: identical output of `platforms/desktop/glue/ZigGlue.roc`; desktop: `scripts/desktop.sh` "glue up to date") |
+| Op 16 | `hostlib/engine/compile.zig` (`DERIVE`, `READER_MIN`) | A node: an anchor and a slot of kind `DERIVE`, no child op. `n` 1 (boink): `b` its read set, `a` its place (a write set). The derives are the first slots of their template (slot k is derive k); `Tmpl.nderives` counts them. A derive after another slot, and `n` 0 (the child form of `View.Derive`, K2), are a malformed template. Op 16 is not an attribute, though its code is above 10 (`isAttr`) |
+| Readers | `compile.zig`, `engine.zig` (`holeFn`, `readerFn`) | A hole (3, 11 to 14) or a `show` flag (5) whose `n` is 256 or more: `n` = (derive + 1) x 256 + reader. The engine reads `n` from the op through the hole's `name` (`Hole.name` and `Slot.key` point to the op's `a`), so `Hole` and `Slot` do not grow. It calls the `text` of op `reader` of that derive's table, in the nearest block at or above the hole's block that has derives |
+| Derive slot | `engine.zig` (`runDerives`, `tableOf`, `setTable`) | The slot state keeps the table as the bytes of its `key` (a derive has no key): no new list type. Mount: before the holes of the block. Refresh: at the start of `refreshBlock`, in op order, only when the read set meets the write; `[]` keeps the old table (no allocation); a new table replaces it (the old one is dropped) and the place joins the write |
+| Place join | `engine.zig` (`joinWrite`) | The only place where a write grows during a refresh: `DEPS` and `KDEPS` get `writeMask(place)`. H1 (12.6) makes this one `\|` a `joinSets` |
+| Drop | `engine.zig` (`dropTable`, `freeBlock`) | On replace and on block free. `H.dropTable` when the host has it, else `RocTemplate.decref` (web, desktop, DVUI). Not `H.dropLowered`: the desktop's `dropLowered` only drops op lists that `H.lowered` kept |
+| Bad table | `engine.zig` (`badDerive`) | One message for a table that does not start with op 16 and for a reader with no derive, a missing derive, or an op past the table (each message is wasm data) |
+| Order error | `engine.zig` (`deriveOrder`) | A derive whose read set meets the place of a later derive fails at load. Check host only (`DEBUG`): a release host trusts the order (boink sorts or rejects, K3) |
+| Check host | `engine.zig` (`verifyDerives`) | After a refresh that skipped something, each table's op 0 is called again: a table that is not `[]` gives "broken promise: derived: after the "<event>" write, derive <k> has a new value, but the write missed its read set: its labels must name each field it reads" |
+| Kind 11 report | - | Not needed: the engine sees `[]` or a new table, so no `Ctx` method was added |
+| `View.Derive` | `View.roc`, `Lift.roc`, `Template.roc`, `TestHost.roc` | The variant of 11.2, its lift, its static render (from nothing), its lowering and its `TestHost` node (`LDerive`: a changed value remounts the child, the same value refreshes it). No constructor yet: `View.computed` is K2, so no app makes one |
+| Lowering at run time | `Template.roc` (`part_box`) | One boxed body lowers a switch branch and a derive table: `lower_node` takes a stack of roots, and a derive's table is the roots `[child, Derive(next)]`, so op 0 is the next derive with no list concat |
+| Example and test | `examples/derived.roc`, `tests/e2e/derived_test.roc` (part 2) | An op list written by hand in boink's future shape (`half = n // 2`, two readers: a text and a `show` flag). `scripts/roc-build-app.sh` builds an app that exposes `ops` and has no `.boink` file the ops way |
+| Web host | `platforms/web/host/host.zig` | The dead `hint_quiet` line is gone (manager's request). No other change |
+| boink | `zig/boink/src/gen.zig`, `tests/boink` | The switch branch closure takes the `Call` (`Box.box(\|boink_c\| ...)`, `boink_c.ev` as the key); 4 goldens and the `shape` tests of 4 cases (`br({ model: ..., env: [], ev: k, block: 0 })`). Goldens regenerated with the boink of `5bda748`: no other golden changed |
+
+### 14.2 Tests and mutants
+
+| Test | Result | Mutant (killed) |
+|---|---|---|
+| `hostlib/engine/engine_derive_test.zig`, test 1: an equal value calls no reader and makes no engine allocation; a changed value wakes only its 2 readers (the title hole is not called); a write the read set misses runs no derive; the testing allocator finds no leak | Pass (82/82 engine tests with the keyed fuzz of FZ1) | No place join; derive ignores its read set; no drop on replace (leak); no drop on free (leak); `[]` treated as a new table; a reader calls the hole's own function in place of its derive's |
+| `engine_derive_test.zig`, test 2: a derive with a too narrow read set gives the "derived" line | Pass | No "derived" line |
+| `tests/e2e/derived_test.roc`: calls 1, 3, 1 for the `n` writes (equal value: only the `n` hole), 1 for the title write, the `show` mounts, law `ok 6`, no promise line | Pass | The derive reads `title` in place of `n`: fails (`Mismatch(Inc2, "half 0")`: the readers stay stale) |
+| `packages/core` (`roc test`): the op 16 lowering and its table, `View.render` of a derive, `TestHost` (equal value: no write; changed value: remount; lawful) | 103 passed | - |
+
+Every mutant runs as its own capped job (`.tmp/k1/mutants.py`, `.tmp/k1/e2e-mutant.sh`): each is killed by a failed test (an assertion, a leak, the panic "a bad derive table or reader", or a panic in the test's stub function), not by a compile error.
+
+### 14.3 Gates
+
+| Gate | Result |
+|---|---|
+| e2e-web-1, e2e-web-2 | 26/26 and 27/27 (with `derived_test`); allocs within `tests/e2e/alloc_limits.txt` (no line changed) |
+| parity-web, l3-sets | all scripts passed; 21 passed, 0 failed |
+| boink-test (goldens) | pass (98 PASS lines), with the boink hunks of 14.1 |
+| boink-lsp-test | 0 failed |
+| desktop-test | Run as 10 jobs of 600 s or less (the apps and `crt`, then `sched`, `fiberpf`, `scripted`, `ui`, `sets`, `allocs`, `dev`, `net`, `real`; the same split as CI1's `desktop-test-1` and `desktop-test-2`). All pass except 5 `ui` scripts, `parity/flip/flip_{reorder,leave,revive,reduce,remove}`: the exit line gives `blocks 14` where the `.expected` file has `blocks 9`. The same failure is in a base worktree at `5bda748` with no K1 change (`desktop.sh ui parity/flip/flip_reorder`): the second list of `flip_batch` (3533d86) adds 5 blocks to `flip_desktop.roc`, and the desktop `.expected` files were not blessed. Not a K1 failure. Glue up to date; `SCHED_CALLS` ticker 202 (limit 233); alloc limits unchanged |
+| desktop-window | pass |
+| dvui-check, dvui-test-engine, dvui-test-sched, dvui-test-walk -Ddvui | pass; live 0 and tree nodes 0 at every exit |
+| sizes (`scripts/perf-record.sh sizes`) | 9 of 12 lines over budget (14.4). Budgets not changed: the manager decides at commit |
+| Render law | `ok` on every e2e test, `derived_test` `ok 6`; DVUI law after each event |
+
+### 14.4 Sizes
+
+Release wasm, `--opt=speed`, 78 apps (`-Dboink-release`) against the base worktree. Engine side, web release host object (code bytes of all functions): 221,118 -> 222,567 B, +1,449 B.
+
+| Apps | Δ (B) |
+|---|---|
+| 38 Joy and calculator apps | 0 (byte-identical) |
+| Template apps: `jsbench_tpl`, `outer_tpl`, `todomvc_tpl`, `stress_tpl` (engine only: their Roc side does not change) | +1,294, +1,297, +1,297, +1,304 |
+| `calculator_tpl`, `parts_tpl` (it has a plain L3 view) | +1,559, +2,229 |
+| Most L3 apps: `shared`, `jsbench`, `chat`, `sockets`, `await`, `promises`, `search`, `tasks`, `counter`, `debounce`, `fetch`, `keyboard`, `modal`, `navigation`, `ports`, `upload`, `structured`, `time`, `copies`, `drops`, `edits`, `review`, `tables` | +1,553 to +1,595 (engine, and about +265 for the `Derive` arm in `roc_view`) |
+| `scopes`, `subs`, `hydrate`, `svg`, `blocks`, `scheme`, `widgets`, `biglist` (more `View` matches: lifts, switches) | +1,704 to +2,145 |
+| `todomvc`, `keys`, `stress` | +2,292, +2,831, +3,608 |
+| `derived` (new) | 63,954 B |
+
+`scripts/perf-record.sh sizes` at `5bda748` (record, then budget = record + 1 %): counter 67,672 -> 69,011 (budget 68,352), jsbench 91,581 -> 92,891 (92,544), todomvc 113,038 -> 115,100 (114,176), stress 140,882 -> 143,159 (142,336), shared 94,194 -> 95,449 (95,168), outer_tpl 66,833 -> 68,055 (67,520), jsbench_tpl 78,830 -> 80,050 (79,680), todomvc_tpl 95,259 -> 96,481 (96,256), jsbench_tpl speed 97,527 -> 98,821 (98,560): over; widgets 325,485 -> 327,289 (328,768): within. runtime.js does not change.
+
+Release `--opt=size` (the "sizes" apps, at `694668d`): counter 67,672 -> 69,011 (+1,339), jsbench 91,581 -> 92,891 (+1,310), todomvc 113,038 -> 115,100 (+2,062), stress 140,882 -> 143,159 (+2,277), shared 94,194 -> 95,449 (+1,255), outer_tpl 66,833 -> 68,055 (+1,222), widgets 325,485 -> 327,289 (+1,804), todomvc_tpl 95,259 -> 96,481 (+1,222).
+
+The size work, step by step (release speed, Δ against the base):
+
+| Step | Host code | counter | todomvc | keys | stress | todomvc_tpl |
+|---|---|---|---|---|---|---|
+| First K1 (a `drv` list per block, `rd: u32` in `Hole`) | +2,316 | +2,423 | +5,992 | +6,335 | +4,243 | +2,118 |
+| Op 16 as a node slot, no derive list | +1,956 | +2,101 | +5,656 | +5,999 | +3,907 | +1,782 |
+| Reader mark `u16` in the padding of `Hole` (the larger `Hole` broke function merging, about 400 B) | +1,558 | +1,718 | +5,272 | +5,616 | +3,528 | +1,399 |
+| One `part_box` for switch and derive, with a concat of ops | +1,516 | +1,447 | +5,679 | +6,605 | +4,117 | +1,363 |
+| No concat: the derive table is lowered from the roots `[child, Derive(next)]` | +1,516 | +1,629 | +2,358 | +2,897 | +3,674 | +1,363 |
+| Reader mark read from the op (no field), one fail message | +1,449 | +1,563 | +2,292 | +2,831 | +3,608 | +1,297 |
+
+Tried and not kept: one `addSlot` for all slot sites (no gain); one shared lift closure `lv` for switch and derive (stress -177, todomvc +199, keys +377).
+
+Why `todomvc`, `keys` and `stress` grew by +4.2 to +6.3 KB (step a of the size work), found with `--debug` builds (function names):
+
+| Cause | Bytes | Fix |
+|---|---|---|
+| `dev_wrappers.roc_builtins_list_concat` for `List(Template.Op)`: the derive table put op 16 in front of the lowered child with a concat, a new specialization of `List.concat` | +5,454 (todomvc), +7,612 (keys) | Kept out: `lower_node` takes a stack of roots, so op 16 comes from the `Derive(next)` root |
+| A second copy of `lower_node` in the derive's boxed closure | about +1,000 | One `part_box` body for switch and derive |
+| The `Derive` arm in each function that matches on `View`: `roc_view` (+54 to +308), the lift (`lift_derive` calls `lift`, whose first level LLVM inlines into the closure) and the run-time lowering | todomvc +938, keys about +1,500, stress +2,233 | Not fixed (step d) |
+
+Where the remaining engine bytes go (host object, functions):
+
+| Function | Bytes | Note |
+|---|---|---|
+| `Template.decref` | +536 | was inlined in `freeEntry` (-473 there): net +63. A second caller (`dropTable`) puts it out of line |
+| `runDerives` | +484 | mount and refresh in one function |
+| `readerFn` | +179 | the walk to the block with derives and the bounds checks |
+| `Compiler.node` | +158 | op 16 as a slot, its place set, the count |
+| `freeBlock` | +157 | the drop of the tables |
+| `setTable` | +116 | the table into the slot's `key` bytes |
+| `runHole`, `refreshBlock`, `mountBlock`, `dropTable`, `branchTemplate`, `skip`, other | +292 | `holeFn` at 5 call sites, the two `runDerives` calls, the `Call` of a branch |
+
+Can the cost for an app with no derive go below +1,100 B? No, not without a build change:
+
+| Question | Answer |
+|---|---|
+| Dead-strip the derive engine when no op 16 is in the app (step c) | Not possible. The engine is one host object, linked before the app's op lists exist; the app's ops are data, read at run time. `runDerives` is called from `mountBlock` and `refreshBlock`, `readerFn` from every hole call, and the drop from `freeBlock`, so the linker keeps them in every app. Only a build that knows the app has no derive could drop them: a host flavor (an axis, excluded by the manager) or a link-time symbol from the app, which the Roc build does not give |
+| `View.Derive` at no cost in an app that never builds one (step d) | Not possible in Roc as it is. A variant of `View` is in every `match` on `View` (the static render, the lift, the lowering, `TestHost`), and Roc compiles every arm: no app-wide dead-variant pass. It costs about +265 B in a plain L3 app and up to about +2,300 B in an app with lifts (stress). The only way to pay 0 now is to add the variant in K2 with `View.computed`, where the apps that use it pay |
+| The floor | The template apps show the engine alone: +1,297 B. The +1,449 B of engine code is about 1,100 B of required work (run, reader lookup, table keep and drop, op 16 in the compiler) plus the out-of-line `decref` and the `holeFn` call sites |
+
+Decision (desktop manager, 2026-11-26): accepted; budgets raised in perf/sizes.tsv; the View.Derive arm cost goes away only if Roc gets dead-variant removal; the engine part needs a flavor axis, which is excluded.
+
+### 14.5 Calls
+
+No existing count changed: the e2e hole counts, l3-sets, the desktop `SCHED_CALLS` and the DVUI `expect calls` lines pass as before. Derive calls are not hole calls: `STAT_CALLS` (and `TestHost.evals`) do not count them.

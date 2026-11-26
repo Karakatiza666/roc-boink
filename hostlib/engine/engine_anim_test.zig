@@ -137,8 +137,8 @@ fn Fake(comptime id: u32, comptime with_sets: bool) type {
             pub fn callErased(f: u32, out: anytype, arg: anytype) void {
                 if (f < CALLS.len) CALLS[f] += 1;
                 if (@TypeOf(out) == *TTemplate) {
-                    // A switch branch: the callee consumes the key.
-                    const key = arg.*;
+                    // A switch branch: the key is in `ev` of the call (K1); the callee consumes it.
+                    const key = arg.ev;
                     defer dropStr(key);
                     const ops: []const TOp = if (std.mem.eql(u8, key.s, "q")) &BRANCH_Q else if (std.mem.eql(u8, key.s, "r")) &BRANCH_R else &BRANCH_P;
                     const own = A.dupe(TOp, ops) catch oom();

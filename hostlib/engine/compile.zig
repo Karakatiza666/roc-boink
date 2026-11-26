@@ -48,6 +48,20 @@ pub const ATTR: u8 = 11;
 pub const PROP: u8 = 12;
 pub const BOOL: u8 = 13;
 pub const STYLE: u8 = 14;
+/// A derived value (docs/BOINK_CONSOLIDATE.md 11.2, step K1): its `branch` gives its table
+/// (`[]` when the value did not change, else op 16, the next derive, then the readers).
+/// A node (an anchor and a slot of kind DERIVE, no child op), before any other slot op of
+/// its template, so slot k is derive k. `n` 1 (boink): `b` is its read
+/// set, `a` its place (a write set); its readers are holes and `show` flags of its template
+/// and the templates under it whose `n` is READER_MIN or more. `n` 0 (the child form of
+/// `View.Derive`, step K2, mounted at the anchor) is not compiled yet: a malformed template.
+pub const DERIVE: u8 = 16;
+/// A hole or `show` op with this `n` or more reads a derive: `n` = (derive + 1) x 256 +
+/// reader, and the engine calls the `text` of op `reader` of that derive's table. The engine
+/// reads the mark from the op (through the hole's `name`, which points into the op), so
+/// `Hole` and `Slot` do not grow (a larger `Hole` costs about 400 B of wasm). At most 255
+/// derives in a template, 255 readers each.
+pub const READER_MIN: u32 = 256;
 /// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
 /// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
 /// tree compiler tells `misplaced` (set by the host) one time per op, in every build.
@@ -320,11 +334,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// A hole on a node ref. A boolean hole gives "" for false. HTML: the style
         /// holes of an element come last, one after the other. Tree: `attr` is the
         /// attribute index within the node (NONE for a text hole).
-        /// `deps`: the fields the hole reads (ALL: unknown).
+        /// `deps`: the fields the hole reads (ALL: unknown). `name` points to the `a` of its op
+        /// (the engine reads the op's `n` for the reader mark of a derive).
         pub const Hole = if (html)
             struct { kind: u8, ref: u32, name: *const S, f: F, deps: Deps = all_deps }
         else
             struct { kind: u8, ref: u32, name: *const S, f: F, attr: u32, deps: Deps = all_deps };
+
         /// All handlers of one element for one event: `acts[off..off+len]`, run in order.
         /// `mode`: MODE_UP when one of them writes the list around its item, MODE_QUIET
         /// (MODE_SHAPE) when all of them are selects (shape) and have the same origin.
@@ -387,6 +403,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: []F,
             slots: []Slot,
             subs: []Sub,
+            /// How many of its slots are derives (op DERIVE, `n` 1; slot kind DERIVE, in op order).
+            nderives: u32 = 0,
             /// ANIM_* bits of its own elements (4.1 of docs/ANIMATION_DESIGN.md).
             anim: u8 = 0,
 
@@ -407,6 +425,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: []F,
             slots: []Slot,
             subs: []Sub,
+            /// How many of its slots are derives (op DERIVE, `n` 1; slot kind DERIVE, in op order).
+            nderives: u32 = 0,
             /// Always 0: no tree host has leaving blocks (the bits are of the HTML output).
             anim: u8 = 0,
 
@@ -438,6 +458,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: std.ArrayList(F) = .empty,
             slots: std.ArrayList(Slot) = .empty,
             subs: std.ArrayList(Sub) = .empty,
+            nderives: u32 = 0,
             path: std.ArrayList(u32) = .empty,
             /// Inside a raw text element (`style`, `script`): text is written as it is.
             raw: bool = false,
@@ -450,6 +471,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             acts: std.ArrayList(F) = .empty,
             slots: std.ArrayList(Slot) = .empty,
             subs: std.ArrayList(Sub) = .empty,
+            nderives: u32 = 0,
             anim: u8 = 0,
         };
 
@@ -788,6 +810,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 .acts = try b.acts.toOwnedSlice(gpa),
                 .slots = try b.slots.toOwnedSlice(gpa),
                 .subs = try b.subs.toOwnedSlice(gpa),
+                .nderives = b.nderives,
                 .anim = b.anim,
             });
         }
@@ -823,6 +846,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 .acts = try b.acts.toOwnedSlice(gpa),
                 .slots = try b.slots.toOwnedSlice(gpa),
                 .subs = try b.subs.toOwnedSlice(gpa),
+                .nderives = b.nderives,
                 .anim = b.anim,
             });
         }
@@ -868,7 +892,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             p.* += 1;
             switch (o.code) {
                 EL => {
-                    while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
+                    while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
                     for (0..o.n) |_| c.skip(p);
                 },
                 EACH, EACH_SEL, SHOW, KEYED => c.skip(p),
@@ -984,7 +1008,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     try c.element(b, w, i, p);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
-                EACH, EACH_SEL, SHOW, SWITCH => {
+                EACH, EACH_SEL, SHOW, SWITCH, DERIVE => {
+                    // The child form of a derive (`n` 0, `View.Derive`) is step K2: the host traps on it.
+                    // Derives are the first slots of their template (slot k is derive k): one before
+                    // another slot is a malformed template, as is the child form.
+                    if (o.code == DERIVE and (o.n != 1 or b.slots.items.len != b.nderives)) return error.OutOfMemory;
                     const r = if (html) r: {
                         const r = try c.here(b, w);
                         try b.html.appendSlice(gpa, ANCHOR);
@@ -1013,15 +1041,16 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         EACH => SLOT_EACH,
                         EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
                         SHOW => SLOT_SHOW,
+                        DERIVE => DERIVE,
                         else => SLOT_SWITCH,
                     };
                     // An each other than the one of the pair scope: its items are outside the pair.
                     const pair = c.pair;
                     const labelled = use_sets and ((i == c.pair_at and pair[1].len > 0) or tokenOf(c.str(i, "b"), 1).len > 0);
-                    if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW) c.pair = .{ "", "" };
+                    if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE) c.pair = .{ "", "" };
                     // Read before the items: the stored mark of an inner each sets it again.
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
-                    const child = if (o.code == SWITCH) 0 else try c.template(p);
+                    const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p);
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
                     const ob = c.str(i, "b");
@@ -1042,9 +1071,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n == 1,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE) c.sets(c.str(i, "a"), 0, false) else all_deps,
                         .stored = stored,
                     });
+                    b.nderives += @intFromBool(o.code == DERIVE);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
                 // HTML: a subscription is not a DOM node. Tree: a zero-size node, so it has a
@@ -1072,7 +1102,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             const gpa = c.gpa;
             const tag = c.str(i, "a");
             const start = p.*;
-            while (p.* < c.ops.len and c.ops[p.*].code >= STATIC) p.* += 1;
+            while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
             const attrs = .{ .start = start, .end = p.* };
             // HTML: an element without holes, handlers or animation marks needs no ref.
             var dynamic = !html;
@@ -1202,6 +1232,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             try b.html.appendSlice(gpa, "</");
             try b.html.appendSlice(gpa, tag);
             try b.html.append(gpa, '>');
+        }
+
+        /// An attribute op (10 to 15, 20 and up): it follows its element. Op DERIVE (16) is a node.
+        fn isAttr(code: u8) bool {
+            return code >= STATIC and code != DERIVE;
         }
 
         /// Only `on_select` (mode 3, up and quiet: the select mode) keeps the quiet bit:

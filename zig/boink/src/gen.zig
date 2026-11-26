@@ -3691,12 +3691,12 @@ pub const Gen = struct {
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                "Template.{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_key), boink_cx, boink_st), gates: [] }"
+                "Template.{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }"
             else if (g.raw_ops.items.len > 0)
-                "boink_tmpl(boink_branch(boink_o.j, boink_key), boink_cx, boink_st)"
+                "boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st)"
             else
-                "Template.{ ops: boink_list(boink_branch(boink_o.j, boink_key), boink_cx, boink_st), gates: [] }";
-            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_key| {s}) }}", .{ tb, br }));
+                "Template.{ ops: boink_list(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }";
+            try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
         }
         if (g.acts.items.len > 0 or any_with) {
             const ab = try g.print("boink_ab({s}boink_o.i)", .{sp});

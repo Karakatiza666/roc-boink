@@ -89,7 +89,7 @@ shape = |t, depth|
 			line = "${o.code.to_str()} ${n.to_str()} ${o.a} ${b}"
 			if o.code == 6 and depth < 4 {
 				br = Box.unbox(o.branch)
-				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br(k), depth + 1)))
+				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br({ model: Box.box(start), env: [], ev: k, block: 0 }), depth + 1)))
 			} else {
 				acc.append(line)
 			}

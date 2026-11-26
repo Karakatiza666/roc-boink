@@ -141,6 +141,7 @@ pub fn Engine(comptime H: type) type {
                 HAS_GATE = HAS_GATE or sl.gated;
             };
             if (ANIM) GLOBAL_ANIM |= t.anim & ANIM_GLOBAL;
+            if (SETS and DEBUG) deriveOrder(t.slots[0..t.nderives]);
             const p = try gpa.create(Tmpl);
             p.* = t;
             const ti: u32 = if (FREE_TMPLS.pop()) |f| f else blk: {
@@ -274,7 +275,9 @@ pub fn Engine(comptime H: type) type {
             if (findEntry(ti, si, key)) |e| return SWITCH.items[e].child;
             evict();
             var lowered: RocTemplate = undefined;
-            var arg = H.rocStr(key);
+            // A branch gets a `Template.Call` with its key in `ev` (K1, the call layout of a derive).
+            var arg = holeArg();
+            arg.ev = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
             var made: std.ArrayList(u32) = .empty;
             CREATED = &made;
@@ -532,6 +535,8 @@ pub fn Engine(comptime H: type) type {
             // A leaving block stopped its subscriptions when it left.
             const live = b.live;
             if (!ANIM or live) stopSubs(i);
+            // The first slots are the derives; each keeps its table in `key` (`tableOf`).
+            for (b.slots[0..tmpl(b.tmpl).nderives]) |*s| if (s.key.items.len > 0) dropTable(tableOf(s));
             for (b.slots) |*s| {
                 for (s.kids.items) |k| freeBlock(k);
                 s.kids.deinit(gpa);
@@ -852,7 +857,7 @@ pub fn Engine(comptime H: type) type {
             if (DEBUG and skip) DBG_SKIP = true;
             if (h.kind == HOLE_BOOL) {
                 if (skip) return;
-                const v = callFlag(h.f);
+                const v = callFlag(holeFn(i, h.f, h.name));
                 const cell = &blk(i).cells[hi];
                 if (v != cell.flag or (force and (H.mount_writes_false or v))) {
                     cell.flag = v;
@@ -863,7 +868,7 @@ pub fn Engine(comptime H: type) type {
             const cell = &blk(i).cells[hi];
             var changed = false;
             if (!skip) {
-                const s = callText(h.f);
+                const s = callText(holeFn(i, h.f, h.name));
                 const v = slice(&s);
                 changed = force or !std.mem.eql(u8, cell.text.items, v);
                 if (changed) {
@@ -900,6 +905,8 @@ pub fn Engine(comptime H: type) type {
             H.clone(ti, b.base, before);
             if (kind == .item) envPush(index);
             defer if (kind == .item) envPop();
+            // The derives first: the holes of the block and its parts read their tables.
+            if (t.nderives > 0) runDerives(i, t, true);
             for (0..t.holes.len) |hi| runHole(i, hi, true);
             for (t.handlers, 0..) |*hd, k| H.on(i, hd, @intCast(k));
             for (t.subs, 0..) |*sb, k| H.sub(i, sb, @intCast(k));
@@ -932,7 +939,7 @@ pub fn Engine(comptime H: type) type {
                     _ = watchChanged(i, si, sl);
                 },
                 SLOT_SHOW => {
-                    if (callFlag(sl.text)) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
+                    if (callFlag(holeFn(i, sl.text, sl.key))) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
                 },
                 SLOT_SWITCH => {
                     const s = callText(sl.text);
@@ -945,6 +952,128 @@ pub fn Engine(comptime H: type) type {
                 },
                 SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
                 else => {},
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Derived values (docs/BOINK_CONSOLIDATE.md 11.2, step K1). A derive (op DERIVE,
+        // `n` 1) is a function of the model with a cached value. Its block keeps its
+        // table: op 0 the next derive (it holds the value), ops 1.. its readers (closures
+        // over the value). At mount, and at each refresh whose write meets its read set
+        // (before any hole of the block), the engine calls `branch` of op 0: `[]` means the
+        // same value (the old table stays, no allocation); a new table replaces the old one,
+        // and the place of the derive joins the write (`joinWrite`), so only its readers
+        // wake. A reader is a hole or `show` flag with the mark (derive, reader) in `n`.
+        // -------------------------------------------------------------------
+
+        /// Call derive function `f` with the model: a table, which the caller owns.
+        fn callTable(f: Callable) RocTemplate {
+            var arg = holeArg();
+            var t: RocTemplate = undefined;
+            H.callErased(f, &t, &arg);
+            return t;
+        }
+
+        /// Drop a table (on replace and on block free): the op list and, through each op's
+        /// `on_drop`, the value its closures hold.
+        fn dropTable(t: RocTemplate) void {
+            if (@hasDecl(H, "dropTable")) H.dropTable(t) else if (@hasDecl(RocTemplate, "decref")) t.decref(H.roc_host) else H.fail("engine: a host with no table drop");
+        }
+
+        /// The table of a derive slot: its state keeps it as the bytes of `key` (a derive
+        /// has no key; no allocation type of its own: smaller wasm).
+        fn tableOf(st: *const SlotState) RocTemplate {
+            return std.mem.bytesToValue(RocTemplate, st.key.items[0..@sizeOf(RocTemplate)]);
+        }
+
+        fn setTable(st: *SlotState, t: RocTemplate) void {
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, std.mem.asBytes(&t)) catch H.oom();
+        }
+
+        /// A malformed derive: a table that is not `[]` and does not start with the next
+        /// derive, or a reader with no derive above it, of a derive that is not there, or
+        /// past the table of its derive. One message (each string is wasm data).
+        noinline fn badDerive() noreturn {
+            H.fail("engine: a bad derive table or reader");
+        }
+
+        /// The derives `ds` of block `i`, in op order. At its mount (`mount`): every table.
+        /// At a refresh: those whose read set the write meets; `[]` keeps the old table, a new
+        /// one replaces it and the place joins the write.
+        noinline fn runDerives(i: u32, t: *const Tmpl, mount: bool) void {
+            for (t.slots[0..t.nderives], 0..) |*d, si| {
+                if (!mount and SETS and d.deps & DEPS == 0) {
+                    // The check host calls it again after the refresh (`verifyDerives`).
+                    if (DEBUG) DBG_SKIP = true;
+                    continue;
+                }
+                const nt = callTable(if (mount) d.branch else tableOf(&blk(i).slots[si]).ops.items()[0].branch);
+                if (!mount and nt.ops.items().len == 0) {
+                    dropTable(nt);
+                    continue;
+                }
+                // A table that is not `[]` starts with the next derive.
+                if (nt.ops.items().len == 0 or nt.ops.items()[0].code != compile.DERIVE) badDerive();
+                if (!mount) dropTable(tableOf(&blk(i).slots[si]));
+                setTable(&blk(i).slots[si], nt);
+                if (SETS and !mount) joinWrite(d.keys_deps);
+            }
+        }
+
+        /// A derive changed: its place (a write set) joins the write of this refresh. The
+        /// one place where a write grows during a refresh: with H1's set ids
+        /// (docs/BOINK_CONSOLIDATE.md 12.6) this `|` becomes `joinSets`.
+        fn joinWrite(place: u64) void {
+            const m = Compiler.writeMask(place);
+            DEPS |= m;
+            KDEPS |= m;
+        }
+
+        /// The function of a hole or `show` flag: its own, or the reader's in its derive's table.
+        /// `name` is the `a` of its op (`Hole.name`, `Slot.key`): the op's `n` is the mark.
+        inline fn holeFn(i: u32, f: Callable, name: *const RocStr) Callable {
+            const n = @as(*const H.Op, @alignCast(@fieldParentPtr("a", name))).n;
+            return if (n < compile.READER_MIN) f else readerFn(i, @truncate(n));
+        }
+
+        /// Reader `rd` (`n` = (derive + 1) x 256 + reader) in block `i`: the text of op
+        /// `reader` of the table of that derive, in the nearest block at or above `i` with derives.
+        noinline fn readerFn(i: u32, rd: u16) Callable {
+            var at = i;
+            while (tmpl(blk(at).tmpl).nderives == 0) : (at = blk(at).parent) {
+                if (blk(at).parent == NONE) badDerive();
+            }
+            // Derive `d` is slot `d` (the derives are the first slots).
+            const d = (rd >> 8) - 1;
+            if (d >= tmpl(blk(at).tmpl).nderives) badDerive();
+            const ops = tableOf(&blk(at).slots[d]).ops.items();
+            const j = rd & 0xFF;
+            if (j == 0 or j >= ops.len) badDerive();
+            return ops[j].text;
+        }
+
+        /// Load error on the check host: a derive reads the place of a later derive (they run
+        /// in op order). A release host trusts the order (boink sorts them, K3).
+        noinline fn deriveOrder(ds: []const Slot) void {
+            for (ds, 0..) |d, k| for (ds[k + 1 ..]) |later| {
+                if (d.deps != compile.ALL and d.deps & Compiler.writeMask(later.keys_deps) & ~(@as(u64, 1) << 63) != 0)
+                    H.fail("engine: a derive reads the place of a later derive");
+            };
+        }
+
+        /// Check host: a derive of block `i` with a new value after the refresh missed the write.
+        noinline fn verifyDerives(i: u32) void {
+            for (blk(i).slots[0..tmpl(blk(i).tmpl).nderives], 0..) |*st, k| {
+                const n = callTable(tableOf(st).ops.items()[0].branch);
+                const changed = n.ops.items().len != 0;
+                dropTable(n);
+                if (!changed or !begin()) continue;
+                say("derived: after the ");
+                sayQ(DBG_EVENT);
+                say(" write, derive ");
+                sayNum(k);
+                say(" has a new value, but the write missed its read set: its labels must name each field it reads\n");
             }
         }
 
@@ -998,6 +1127,8 @@ pub fn Engine(comptime H: type) type {
             defer if (moved) {
                 GATE_OFF -= 1;
             };
+            // Before any hole (glitch freedom, 4.1): a changed derive adds its place to the write.
+            if (t.nderives > 0) runDerives(i, t, false);
             for (0..t.holes.len) |hi| runHole(i, hi, false);
             for (0..t.slots.len) |si| refreshSlot(i, @intCast(si), on);
         }
@@ -1016,7 +1147,7 @@ pub fn Engine(comptime H: type) type {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
                 SLOT_SHOW => {
                     const kids = blk(i).slots[si].kids.items;
-                    const v = callFlag(sl.text);
+                    const v = callFlag(holeFn(i, sl.text, sl.key));
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
@@ -1855,14 +1986,15 @@ pub fn Engine(comptime H: type) type {
             const item = blk(i).kind == .item;
             if (item) envPush(blk(i).index);
             defer if (item) envPop();
+            if (t.nderives > 0) verifyDerives(i);
             for (t.holes, 0..) |*h, hi| {
                 const cell = &blk(i).cells[hi];
                 if (h.kind == HOLE_BOOL) {
-                    const v = callFlag(h.f);
+                    const v = callFlag(holeFn(i, h.f, h.name));
                     if (v != cell.flag) stale(why, "a boolean hole", if (cell.flag) "true" else "false", if (v) "true" else "false");
                     continue;
                 }
-                const s = callText(h.f);
+                const s = callText(holeFn(i, h.f, h.name));
                 defer H.dropStr(s);
                 if (!std.mem.eql(u8, cell.text.items, slice(&s))) stale(why, "a hole", cell.text.items, slice(&s));
             }
@@ -1924,7 +2056,7 @@ pub fn Engine(comptime H: type) type {
                     }
                 },
                 SLOT_SHOW => {
-                    const v = callFlag(sl.text);
+                    const v = callFlag(holeFn(i, sl.text, sl.key));
                     if (v != (st.kids.items.len > 0)) stale(why, "the flag of a show", if (v) "false" else "true", if (v) "true" else "false");
                     // A hidden part is not called: its holes can crash on the new model (`focus_try`).
                     if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
@@ -2004,13 +2136,14 @@ pub fn Engine(comptime H: type) type {
 
         /// The op of the first list whose function of kind `f` has number `num` (and `j`
         /// for a handler), from the base spec; null when the base has none.
-        fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch }, num: u64, j: u64) ?usize {
+        fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch, derive }, num: u64, j: u64) ?usize {
             for (base, 0..) |o, k| {
                 const hit = switch (f) {
                     .text => (isTextCode(o.c) and o.i == num) or (o.c == OP_EACH_SEL and o.j == num),
                     .keys => (o.c == OP_EACH or o.c == OP_EACH_SEL) and o.i == num,
                     .act => isActCode(o.c) and o.i == num and o.j == j,
                     .branch => o.c == OP_SWITCH and o.j == num,
+                    .derive => o.c == compile.DERIVE and o.i == num,
                 };
                 if (hit) return k;
             }
@@ -2050,6 +2183,7 @@ pub fn Engine(comptime H: type) type {
                 if (x.c == OP_EACH_SEL) o.text = first[devFind(base, .text, x.j, 0) orelse return devUndo(out)].text;
                 if (isActCode(x.c)) o.act = first[devFind(base, .act, x.i, x.j) orelse return devUndo(out)].act;
                 if (x.c == OP_SWITCH) o.branch = first[devFind(base, .branch, x.j, 0) orelse return devUndo(out)].branch;
+                if (x.c == compile.DERIVE) o.branch = first[devFind(base, .derive, x.i, 0) orelse return devUndo(out)].branch;
                 o.code = x.c;
                 o.n = x.n;
             }
@@ -2144,4 +2278,5 @@ test {
     _ = @import("engine_scope_test.zig");
     _ = @import("engine_each_with_test.zig");
     _ = @import("engine_anim_test.zig");
+    _ = @import("engine_derive_test.zig");
 }

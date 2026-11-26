@@ -63,6 +63,9 @@ Live(s) := [
 	## A gate and its live child (a list, or the part of a `focus_eq`).
 	LGate(Out.Diff(s), Live(s)),
 	LSub(Str, Str, Attr(s)),
+
+	## A derive: the next derive (it holds the value) and the live child of the value.
+	LDerive(View(s), Live(s)),
 ]
 
 # A mounted element, as a selector sees it.
@@ -256,6 +259,15 @@ mount = |node, model, env, path, st|
 			(LGate(d, lc), st1)
 		}
 		Sub(kind, arg, k) => (LSub(kind, arg, k), st)
+		# A derive mounts its child as of the model (its first call always gives one).
+		Derive(g) =>
+			match g(model, env, 0) {
+				Ok((c, nx)) => {
+					(lc, st1) = mount(c, model, env, path, st)
+					(LDerive(nx, lc), st1)
+				}
+				Err(_) => (LText(""), st)
+			}
 	}
 
 mount_each : Out.Keys(s), View(s), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
@@ -409,6 +421,22 @@ refresh = |live, model, env, path, origin, w, g, st|
 				(LSwitch(k, branch, cache2, key, lc2), st2)
 			}
 		}
+		# A changed value remounts the child; the same value refreshes it (no read sets here).
+		LDerive(next, lc) =>
+			match next {
+				Derive(f) =>
+					match f(model, env, 0) {
+						Ok((c, nx)) => {
+							(lc2, st1) = mount(c, model, env, path, { ..st, writes: st.writes + 1 })
+							(LDerive(nx, lc2), st1)
+						}
+						Err(_) => {
+							(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
+							(LDerive(next, lc2), st1)
+						}
+					}
+				_ => (live, st)
+			}
 		LGate(d, lc) =>
 			if !g.on {
 				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
@@ -558,7 +586,7 @@ print = |live|
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) => print(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => print(lc)
 		LSub(_, _, _) => ""
 	}
 
@@ -570,7 +598,7 @@ task_list = |live|
 		LEl(_, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) => task_list(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -625,7 +653,7 @@ walk = |live, env, path, chain, acc|
 		LEach(_, _, items, _) =>
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) => walk(lc, env, path, chain, acc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => walk(lc, env, path, chain, acc)
 		LSub(kind, arg, a) => {
 			event = if (kind == "window") arg else kind
 			me = chain.append({ tag: kind, id: "", classes: [] })
@@ -649,7 +677,7 @@ elems = |live, chain|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) => elems(lc, chain)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => elems(lc, chain)
 		LSub(kind, _, _) => [chain.append({ tag: kind, id: "", classes: [] })]
 	}
 
@@ -770,4 +798,28 @@ expect {
 	view = View.el("div", [], [Keyed("a", View.el("button", [inc], [])), Keyed("b", View.el("p", [], [View.text_of(|m| m.n.to_str())]))])
 	h = TestHost.start(view, { n: 0 }).fire_on("button", 0, "click", "")
 	h.html() == "<div><button></button><p>1</p></div>" and h.lawful()
+}
+
+# A derive of the count of `n` digits, as `View.computed` (K2) will make it; its child
+# shows the value.
+test_derive : Try(U64, [None]) -> View({ n : U64 })
+test_derive = |old|
+	Derive(
+		|m, _, _| {
+			v = m.n.to_str().count_utf8_bytes()
+			if old == Ok(v) Err(Same) else Ok((View.el("b", [], [View.text(v.to_str())]), test_derive(Ok(v))))
+		},
+	)
+
+# A derive runs from nothing at mount and after each write: the same value keeps its
+# child (no write), a changed one remounts it. The render law holds.
+expect {
+	inc : Attr({ n : U64 })
+	inc = On("click", 0, Pure(|m, _, _, _| { n: m.n + 5 }))
+	view : View({ n : U64 })
+	view = View.el("div", [], [View.el("button", [inc], []), test_derive(Err(None))])
+	h0 = TestHost.start(view, { n: 0 })
+	h1 = h0.fire_on("button", 0, "click", "")
+	h2 = h1.fire_on("button", 0, "click", "")
+	h0.html() == "<div><button></button><b>1</b></div>" and h1.html() == h0.html() and h1.writes() == 0 and h2.html() == "<div><button></button><b>2</b></div>" and h2.writes() > 0 and h2.lawful()
 }

@@ -828,7 +828,17 @@ lift = |node, z|
 		Keyed(key, c) => Keyed(key, lift(c, z))
 		Gate(g, c) => Gate(lift_diff(g, z), lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
+		Derive(g) => Derive(lift_derive(g, z))
 	}
+
+lift_derive : (a, List(U64), U64 -> Try((View(a), View(a)), [Same])), Zoom(s, a) -> (s, List(U64), U64 -> Try((View(s), View(s)), [Same]))
+lift_derive = |g, z|
+	|s, env, d|
+		match g((z.get)(s, env, d), env, d + z.step) {
+			# The next derive is lifted here, not by `lift`: one `lift` call in this closure.
+			Ok((c, Derive(nx))) => Ok((lift(c, z), Derive(lift_derive(nx, z))))
+			_ => Err(Same)
+		}
 
 expect {
 	lens = Lens.new(|m| m.r, |m, f| { ..m, r: f(m.r) })

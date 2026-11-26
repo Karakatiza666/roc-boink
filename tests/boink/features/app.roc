@@ -20,6 +20,10 @@ view = Features.view
 
 # The op list boink emits (`Features.ops`, for the release-ops platform flavor) is the one
 # `Template.lower` makes from the view: codes, counts and texts, also in switch branches.
+# A model for the branch calls (a branch gets its key in `ev`, step K1); they do not read it.
+branch_model : Model
+branch_model = { rows: [], page: "", color: "", size: 0, note: "" }
+
 shape : Template(Model), U64 -> List(Str)
 shape = |t, depth|
 	# boink puts a label table (op 7, `n` 2) around each template root (W1) and label scopes
@@ -34,7 +38,7 @@ shape = |t, depth|
 			line = "${o.code.to_str()} ${n.to_str()} ${o.a} ${b}"
 			if o.code == 6 and depth < 4 {
 				br = Box.unbox(o.branch)
-				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br(k), depth + 1)))
+				["0", "1", "2", "x"].fold(acc.append(line), |a2, k| a2.concat(shape(br({ model: Box.box(branch_model), env: [], ev: k, block: 0 }), depth + 1)))
 			} else {
 				acc.append(line)
 			}
