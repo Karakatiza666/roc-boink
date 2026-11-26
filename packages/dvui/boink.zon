@@ -10,6 +10,7 @@
     .include = .{"core"},
     // `View.node`: no HTML rule (no `tbody` in a `table`).
     .builder = .{ .call = "View.node" },
+    .lowering = .view,
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place, not a check line of the host at run time.
     .closed = true,

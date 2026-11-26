@@ -1,0 +1,55 @@
+<script lang="roc">
+# DL (docs/BOINK_SCHEMA.md 20): the label scopes and the handler labels that boink writes
+# into the view of a DVUI app (`.lowering = .view`). Each part of the view lowering is here:
+# an element with 2 holes (one shared set), an each with an item label and a drop, a show,
+# a `{#key}`, an `{#if}` with `{:else}` (a switch), an each with `select=` (a pair scope),
+# a subscription and a handler that writes all.
+Todo : { id : Str, title : Str, done : Bool }
+
+Row : { id : Str, name : Str }
+
+Model : { todos : List(Todo), draft : Str, dark : Bool, open : Bool, tab : I64, k : Str, rows : List(Row), sel : Str, ticks : I64 }
+
+reset : Model -> Model
+reset = |m| { ..m, draft: "", tab: 0 }
+</script>
+
+<window title="Labels ({draft})">
+	<column gap="4">
+		<text_input id="draft" bind:value={draft} />
+		<checkbox id="two" checked={open} disabled={dark} />
+		<button id="dark" onclick={dark = !dark}>dark</button>
+		<button id="open" onclick={open = !open}>open</button>
+		<button id="tab" onclick={tab = tab + 1}>tab</button>
+		<button id="key" onclick={k = "${k}!"}>key</button>
+		<button id="reset" onclick={model = reset(model)}>reset</button>
+		<column id="list">
+			{#each todos as todo (todo.id)}
+				<row class="todo">
+					<checkbox bind:checked={todo.done} />
+					<label>{todo.title}</label>
+					<button class="remove" onclick={drop(todo)}>x</button>
+				</row>
+			{/each}
+		</column>
+		{#if open}
+			<label id="shown">{tab}</label>
+		{/if}
+		{#key k}
+			<label id="keyed">{k}</label>
+		{/key}
+		{#if tab == 0}
+			<label id="sw">zero</label>
+		{:else}
+			<label id="sw">{tab}</label>
+		{/if}
+		<column id="rows">
+			{#each rows as row (row.id) select={sel}}
+				<button class="row" onclick={select}>{row.name}</button>
+			{/each}
+		</column>
+		<label id="sel">{sel}</label>
+		<label id="ticks">{ticks}</label>
+		<boink:every ms="1000" on={ticks = ticks + 1} />
+	</column>
+</window>

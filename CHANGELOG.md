@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### DL: scopes and write sets in the DVUI view lowering (docs/BOINK_SCHEMA.md 20, docs/dvui/TEMPLATES.md)
+
+- Schema: new field `lowering` (`ops`, the default, or `view`). `packages/dvui/boink.zon` has `.lowering = .view` (freeze exception 3.4 of docs/TEMPLATE_TARGETS.md; decision D7 stays). An included schema cannot set it (a compile error).
+- boink, view lowering: the DVUI platform lowers `view`, so boink now writes the labels into the view. A label scope `boink_scope("/todos /dark", ...)` (as `Lift.scope`, a local helper) goes around an element with holes (the union of its holes' sets), a text hole that is not a direct child of an element, a show, a switch, a `{#key}` (a branch root starts at the root again), an each (its keys set, then the stored mark `=`; a pair `/keys|/hole` with `select=`), a subscription (its write set), a component use and a plain view (its place). Each label is absolute. A scope is written only where its labels differ from the scope in effect. Each handler states its labels after its event (`change /todos[].done`; `/` for a handler that writes all inside a scope). A component module has none. A `.view` module has no op list, no `ops` and no `core.Template` import.
+- boink explain: a row for each element whose holes share one set: `scope  <window>  reads todos dark (title and theme share it)` (JSON: `"note"`).
+- examples/dvui_tpl/todos: `left : List(Todo) -> U64` and `{left(todos)}` (a helper gets the fields it reads, not `model`). Hole calls in 19 events: 73, before 131 (`Dvui.roc`: 76). Per event: typing 1 (was 5), add 7, empty add 5, toggle 5 (was 7), remove 4 (was 5), theme 2 (was 9). `todos.txt` has `expect calls` after each event. counter: 6, as before.
+- Tests: new `tests/boink/target_dvui_labels` (golden, explain golden, `roc check`, and the headless script `labels.txt`: an element with 2 holes, an each with an item label and a drop self, a show, `{#key}`, a switch, `select=` under a pair scope, a subscription, a handler that writes all; law after each event). Goldens `target_dvui` and `target_dvui_typed` change (scopes, labels, no op list). Every HTML golden and release wasm is byte-identical. Unit tests: schema "the lowering (DL)", gen "view lowering (DL)" (2).
+- Docs: docs/dvui/TEMPLATES.md (how boink writes the labels, the hole-call table, the rule "give a helper the fields it reads"; the row "labels and write sets" of "What a template cannot do" goes), docs/BOINK_WRITES.md 3.1 (who writes which token: the view lowering), docs/BOINK_SCHEMA.md 20, docs/TEMPLATE_TARGETS.md (D7 note, 3.4).
+
 ### Animation engines E4, web half: no per-kind code in the web host (docs/ANIMATION_ENGINES.md 17)
 
 - `platforms/web/www/runtime.js` knows no kind name. A spec with a `frames=` value (`keyframes`, `custom`) plays its frames; a spec with no `frames=` (`css`) has the Headless UI phases. `KINDS`, `SLIDE`, `fields`, `flipSpec` and the slide branch of `motion()` are removed. `html.Anim` sends only `keyframes`, `custom` and `css` since E6.

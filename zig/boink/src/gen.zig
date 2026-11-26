@@ -431,7 +431,8 @@ const AttrIR = union(enum) {
 };
 
 const VNode = union(enum) {
-    el: struct { tag: []const u8, attrs: []const AttrIR, kids: []VNode },
+    /// `pos`: the start of its tag (for `boink explain`; 0 for a `tbody` the builder adds).
+    el: struct { tag: []const u8, attrs: []const AttrIR, kids: []VNode, pos: u32 = 0 },
     text: []const u8, // a Roc string literal: `View.text(<it>)`
     text_of: u32,
     show: struct { hole: u32, kid: *VNode },
@@ -504,7 +505,7 @@ pub const Options = struct {
 pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u8 = "" };
 
 /// A handler or a label scope, for `boink explain`: where, what, its set (writes or labels).
-const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "" };
+const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "" };
 
 const NamePos = struct { name: []const u8, pos: u32 };
 
@@ -646,6 +647,11 @@ pub const Gen = struct {
     /// For `boink explain`: the handlers and the label scopes of components and plain views.
     ex_handlers: std.ArrayList(Explained) = .empty,
     ex_scopes: std.ArrayList(Explained) = .empty,
+    /// The view lowering (`Schema.lowering` `.view`, step DL): the labels of the label scope
+    /// in effect where the view is being written, absolute (`/todos /dark`; `/`: all, the
+    /// root); `used_scope`: the view has a scope (`boink_scope`).
+    view_scope: []const u8 = "/",
+    used_scope: bool = false,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -1551,7 +1557,15 @@ pub const Gen = struct {
             // `"name ${boink_key}"`: the literal of the name, then the key.
             const name_lit = x.arg[0 .. x.arg.len - 1];
             const kn = try g.keyName();
-            return g.print("Switch(0, {s}, |{s}| Sub(\"{s}\", {s} ${{{s}}}\", {s}))", .{ try g.tRef(kh), kn, x.kind, name_lit, kn, h });
+            const sub = try g.print("Sub(\"{s}\", {s} ${{{s}}}\", {s})", .{ x.kind, name_lit, kn, h });
+            // The view lowering: the task is the root of the branch; its write set is a
+            // scope around it (a subscription op has no labels of its own).
+            const ws: ?[]const u8 = if (g.viewLabels()) try g.scopeLit(x.on.deps) else null;
+            if (ws) |w| if (!std.mem.eql(u8, w, "/")) {
+                g.used_scope = true;
+                return g.print("Switch(0, {s}, |{s}| boink_scope(\"{s}\", {s}))", .{ try g.tRef(kh), kn, w, sub });
+            };
+            return g.print("Switch(0, {s}, |{s}| {s})", .{ try g.tRef(kh), kn, sub });
         }
         return g.print("Sub(\"{s}\", {s}, {s})", .{ x.kind, x.arg, h });
     }
@@ -1770,7 +1784,7 @@ pub const Gen = struct {
     /// labels: what a hole reads, what a handler writes (and its write mode), what a
     /// component or plain view reads and writes at its place. "all" says why.
     fn explainReport(g: *Gen) E![]const u8 {
-        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64 };
+        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "" };
         var rows: std.ArrayList(Row) = .empty;
         for ([_]struct { []const u8, []const Arm }{ .{ "hole", g.texts.items }, .{ "keys", g.keys.items } }) |tbl| {
             for (tbl[1]) |arm| {
@@ -1779,7 +1793,7 @@ pub const Gen = struct {
             }
         }
         for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
-        for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps });
+        for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
         std.mem.sort(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
@@ -1792,7 +1806,7 @@ pub const Gen = struct {
         for (rows.items, 0..) |r, k| {
             const lc = diagm.lineCol(g.src, r.pos);
             const labels = try g.labelsOf(r.deps);
-            const verb = if (std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
+            const verb = if (r.verb.len > 0) r.verb else if (std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
             if (json) {
                 try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ g.opts.file, lc.line, lc.col, r.kind });
                 try jsonStr(g.a, &o, r.what);
@@ -1801,7 +1815,7 @@ pub const Gen = struct {
                     try o.appendSlice(g.a, "[]");
                 } else if (labels.len == 0) {
                     try o.appendSlice(g.a, "null, \"why\": ");
-                    try jsonStr(g.a, &o, g.allWhy(r.kind));
+                    try jsonStr(g.a, &o, g.allWhy(if (r.verb.len > 0) "hole" else r.kind));
                 } else {
                     try o.append(g.a, '[');
                     var it = std.mem.splitScalar(u8, labels, ' ');
@@ -1813,12 +1827,18 @@ pub const Gen = struct {
                     }
                     try o.append(g.a, ']');
                 }
+                if (r.note.len > 0) {
+                    try o.appendSlice(g.a, ", \"note\": ");
+                    try jsonStr(g.a, &o, r.note);
+                }
                 try o.appendSlice(g.a, if (k + 1 < rows.items.len) "},\n" else "}\n");
             } else {
                 try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
                 if (r.deps == 0) {
-                    try o.appendSlice(g.a, "nothing\n");
-                } else if (labels.len == 0) try o.print(g.a, "all ({s})\n", .{g.allWhy(r.kind)}) else try o.print(g.a, "{s}\n", .{labels});
+                    try o.appendSlice(g.a, "nothing");
+                } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{g.allWhy(if (r.verb.len > 0) "hole" else r.kind)}) else try o.appendSlice(g.a, labels);
+                if (r.note.len > 0) try o.print(g.a, " ({s})", .{r.note});
+                try o.append(g.a, '\n');
             }
         }
         if (json) try o.appendSlice(g.a, "]\n");
@@ -2524,19 +2544,135 @@ pub const Gen = struct {
 
     /// `boink_on("click", 0, 5)`: the attribute of a handler in the view.
     fn hrefText(g: *Gen, h: HRef) ![]const u8 {
+        return g.hrefEvent(h, h.event);
+    }
+
+    fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
         const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
-        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
-        if (g.component) return g.print("boink_on(scope, props, \"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
-        return g.print("boink_on(\"{s}\", {d}, {d})", .{ h.event, mode, h.idx });
+        if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
+        if (g.component) return g.print("boink_on(scope, props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
+        return g.print("boink_on(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
+    }
+
+    /// The event of handler `h` with its write labels in the view lowering (step DL,
+    /// docs/BOINK_WRITES.md 3.1): each label absolute (`change /todos[].done`), with `=` in
+    /// front of a list it changes only by edits it reports (`click =/rows /next_id`). A
+    /// handler that writes all states it in a scope (`click /`): with no labels it would
+    /// write only the scope.
+    fn viewEvent(g: *Gen, h: HRef) ![]const u8 {
+        const base = h.event[0 .. std.mem.indexOfScalar(u8, h.event, ' ') orelse h.event.len];
+        const labels = try g.labelsOf(h.deps);
+        if (labels.len == 0) return if (std.mem.eql(u8, g.view_scope, "/")) base else g.print("{s} /", .{base});
+        // The edit lists: the tokens of `h.event` with `=` (`handler`).
+        var edits: std.ArrayList([]const u8) = .empty;
+        var et = std.mem.splitScalar(u8, h.event[base.len..], ' ');
+        while (et.next()) |t| if (t.len > 1 and t[0] == '=') try edits.append(g.a, t[1..]);
+        var o: std.ArrayList(u8) = .empty;
+        try o.appendSlice(g.a, base);
+        var it = std.mem.splitScalar(u8, labels, ' ');
+        while (it.next()) |l| try o.print(g.a, " {s}/{s}", .{ if (inList(edits.items, l)) "=" else "", l });
+        return o.items;
     }
 
     fn attrText(g: *Gen, at: AttrIR) ![]const u8 {
         return switch (at) {
             .static => |x| g.print("Static(\"{s}\", {s})", .{ x.name, x.lit }),
             .hole => |x| g.print("Hole({d}, \"{s}\", {s})", .{ x.kind, x.name, try g.tRef(x.idx) }),
-            .on => |h| g.hrefText(h),
+            .on => |h| if (g.viewLabels()) g.hrefEvent(h, try g.viewEvent(h)) else g.hrefText(h),
             .call => |b| b.text.items,
         };
+    }
+
+    // ---- the view lowering (step DL): label scopes in the view ----
+
+    /// The schema's platform lowers the view (`Schema.lowering` `.view`, DVUI): boink writes
+    /// the labels into the view and no op list. A component has no labels: its place gives them.
+    fn viewLowering(g: *const Gen) bool {
+        return g.opts.schema.lowering == .view;
+    }
+
+    fn viewLabels(g: *const Gen) bool {
+        return g.viewLowering() and !g.component;
+    }
+
+    /// The labels of a scope of the set `mask`, absolute: `/todos /dark`; `/`: all; null:
+    /// it reads nothing (no scope: the one around it is wider, never wrong).
+    fn scopeLit(g: *Gen, mask: u64) E!?[]const u8 {
+        if (mask == 0) return null;
+        const labels = try g.labelsOf(mask);
+        if (labels.len == 0) return "/";
+        var o: std.ArrayList(u8) = .empty;
+        var it = std.mem.splitScalar(u8, labels, ' ');
+        while (it.next()) |l| try o.print(g.a, "{s}/{s}", .{ if (o.items.len > 0) " " else "", l });
+        return o.items;
+    }
+
+    /// The labels of path labels `labels` ("": all, a component or plain view at its place).
+    fn placeLit(g: *Gen, labels: []const u8) E![]const u8 {
+        if (labels.len == 0) return "/";
+        var o: std.ArrayList(u8) = .empty;
+        var it = std.mem.splitScalar(u8, labels, ' ');
+        while (it.next()) |l| try o.print(g.a, "{s}/{s}", .{ if (o.items.len > 0) " " else "", l });
+        return o.items;
+    }
+
+    fn holeDeps(g: *Gen, idx: u32) u64 {
+        return g.texts.items[idx].deps;
+    }
+
+    /// The scope node `n` needs in the view lowering: the union of the read sets of an
+    /// element's holes and direct text holes (they share it), the read set of a text hole,
+    /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
+    /// watched hole), the write set of a subscription, the place of a component or plain
+    /// view. null: none (no hole).
+    fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
+        return switch (n) {
+            .el => |el| blk: {
+                var m: u64 = 0;
+                var names: std.ArrayList([]const u8) = .empty;
+                for (el.attrs) |at| if (at == .hole) {
+                    m |= g.holeDeps(at.hole.idx);
+                    try names.append(g.a, at.hole.name);
+                };
+                for (el.kids) |k| if (k == .text_of) {
+                    m |= g.holeDeps(k.text_of);
+                    try names.append(g.a, "text");
+                };
+                if (names.items.len == 0) break :blk null;
+                // `boink explain`: the holes of one element share one set (a hole of the
+                // view has no own set).
+                if (names.items.len > 1) try g.ex_scopes.append(g.a, .{ .pos = el.pos, .what = try g.print("<{s}>", .{el.tag}), .deps = m, .verb = "reads", .note = try g.print("{s} share it", .{try joinAnd(g.a, names.items)}) });
+                break :blk try g.scopeLit(m);
+            },
+            .text_of => |h| g.scopeLit(g.holeDeps(h)),
+            .show => |x| g.scopeLit(g.holeDeps(x.hole)),
+            .key => |k| g.scopeLit(g.holeDeps(k.hole)),
+            .switch_ => |sw| g.scopeLit(g.holeDeps(sw.hole)),
+            .each => |e| blk: {
+                const kd = g.keys.items[e.keys].deps;
+                const by = e.by orelse break :blk g.scopeLit(kd);
+                const hd = g.holeDeps(by.hole);
+                const kl = (try g.scopeLit(kd)) orelse "/";
+                const hl = (try g.scopeLit(hd)) orelse "/";
+                // A side that is all: one plain scope of both (wider, never wrong).
+                if (std.mem.eql(u8, kl, "/") or std.mem.eql(u8, hl, "/")) break :blk g.scopeLit(kd | hd);
+                break :blk try g.print("{s}|{s}", .{ kl, hl });
+            },
+            // A keyed task: its key hole's set; the task under the key is a branch (`subText`).
+            .sub => |x| if (x.key) |kh| g.scopeLit(g.holeDeps(kh)) else g.scopeLit(x.on.deps),
+            .raw => |b| try g.placeLit(b.labels),
+            .comp => |c| try g.placeLit(c.labels),
+            .text => null,
+        };
+    }
+
+    /// The scope to write around `n`: its labels when they differ from the scope in effect.
+    fn scopeFor(g: *Gen, n: VNode) E!?[]const u8 {
+        if (!g.viewLabels()) return null;
+        const lit = (try g.viewScope(n)) orelse return null;
+        if (std.mem.eql(u8, lit, g.view_scope)) return null;
+        g.used_scope = true;
+        return lit;
     }
 
     // ---- lowering ----
@@ -2780,7 +2916,7 @@ pub const Gen = struct {
                 const attrs = try g.lowerAttrs(el);
                 // Raw content (`<style>`): the parser gives one text node; it goes verbatim.
                 const kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
-                try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids } });
+                try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids, .pos = el.open } });
             },
             .text => |t| {
                 // As JSX: white space with a newline at the start or the end
@@ -2980,6 +3116,33 @@ pub const Gen = struct {
 
     fn emitTree(g: *Gen, o: *Buf, n: VNode) E!void {
         if (isFlat(n)) return g.flat(o, n);
+        const lit = (try g.scopeFor(n)) orelse return g.emitBare(o, n);
+        const saved = g.view_scope;
+        g.view_scope = lit;
+        defer g.view_scope = saved;
+        try o.f(g.a, "boink_scope(\n\t\"{s}\",\n", .{lit});
+        var kb: Buf = .{};
+        try g.emitBare(&kb, n);
+        try kb.s(g.a, ",");
+        try g.indentedN(o, kb, 1);
+        try o.s(g.a, ")");
+    }
+
+    /// A child of an element: a text hole has the element's scope (`viewScope`).
+    fn emitKid(g: *Gen, o: *Buf, kid: VNode) E!void {
+        if (kid == .text_of) return g.flatBare(o, kid);
+        return g.emitTree(o, kid);
+    }
+
+    /// The root of a switch branch: it compiles alone, so the scope in effect is the root.
+    fn emitBranch(g: *Gen, o: *Buf, n: VNode) E!void {
+        const saved = g.view_scope;
+        g.view_scope = "/";
+        defer g.view_scope = saved;
+        try g.emitTree(o, n);
+    }
+
+    fn emitBare(g: *Gen, o: *Buf, n: VNode) E!void {
         switch (n) {
             .el => |el| {
                 try o.f(g.a, "{s}(\n\t\"{s}\",\n\t[", .{ g.opts.schema.builder.call, el.tag });
@@ -2987,21 +3150,26 @@ pub const Gen = struct {
                 try o.s(g.a, "],\n\t[\n");
                 for (el.kids) |kid| {
                     var kb: Buf = .{};
-                    try g.emitTree(&kb, kid);
+                    try g.emitKid(&kb, kid);
                     try kb.s(g.a, ",");
                     try g.indentedN(o, kb, 2);
                 }
                 try o.s(g.a, "\t],\n)");
             },
             .show => |s| try g.call(o, "Show", &.{try g.tRef(s.hole)}, s.kid.*),
-            .each => |e| if (e.by) |by|
-                try g.call(o, "EachBy", &.{ try g.print("{d}", .{by.kind}), try g.kRef(e.keys), try g.tRef(by.hole) }, e.kid.*)
-            else
-                try g.call(o, "Each", &.{try g.kRef(e.keys)}, e.kid.*),
+            .each => |e| if (e.stored and g.viewLabels()) {
+                // The stored mark (W5) right before the each: no scope of its own.
+                try o.s(g.a, "boink_scope(\n\t\"=\",\n");
+                var kb: Buf = .{};
+                try g.eachCall(&kb, e);
+                try kb.s(g.a, ",");
+                try g.indentedN(o, kb, 1);
+                try o.s(g.a, ")");
+            } else try g.eachCall(o, e),
             .key => |k| {
                 try o.f(g.a, "Switch(\n\t1,\n\t{s},\n\t|_|\n", .{try g.tRef(k.hole)});
                 var kb: Buf = .{};
-                try g.emitTree(&kb, k.kid.*);
+                try g.emitBranch(&kb, k.kid.*);
                 try kb.s(g.a, ",");
                 try g.indentedN(o, kb, 2);
                 try o.s(g.a, ")");
@@ -3014,13 +3182,20 @@ pub const Gen = struct {
                 for (sw.branches, 0..) |br, i| {
                     if (i == 0) try o.f(g.a, "\t\tif {s} == \"0\" {{\n", .{kn}) else if (i + 1 < sw.branches.len) try o.f(g.a, "\t\t}} else if {s} == \"{d}\" {{\n", .{ kn, i }) else try o.s(g.a, "\t\t} else {\n");
                     var kb: Buf = .{};
-                    try g.emitTree(&kb, br);
+                    try g.emitBranch(&kb, br);
                     try g.indentedN(o, kb, 3);
                 }
                 try o.s(g.a, "\t\t},\n)");
             },
             .text, .text_of, .raw, .comp, .sub => unreachable,
         }
+    }
+
+    fn eachCall(g: *Gen, o: *Buf, e: @FieldType(VNode, "each")) E!void {
+        if (e.by) |by|
+            try g.call(o, "EachBy", &.{ try g.print("{d}", .{by.kind}), try g.kRef(e.keys), try g.tRef(by.hole) }, e.kid.*)
+        else
+            try g.call(o, "Each", &.{try g.kRef(e.keys)}, e.kid.*);
     }
 
     /// The key parameter of a `Switch` lambda at this depth (`key_depth`).
@@ -3062,6 +3237,16 @@ pub const Gen = struct {
     }
 
     fn flat(g: *Gen, o: *Buf, n: VNode) E!void {
+        const lit = (try g.scopeFor(n)) orelse return g.flatBare(o, n);
+        const saved = g.view_scope;
+        g.view_scope = lit;
+        defer g.view_scope = saved;
+        try o.f(g.a, "boink_scope(\"{s}\", ", .{lit});
+        try g.flatBare(o, n);
+        try o.s(g.a, ")");
+    }
+
+    fn flatBare(g: *Gen, o: *Buf, n: VNode) E!void {
         switch (n) {
             .el => |el| {
                 try o.f(g.a, "{s}(\"{s}\", [", .{ g.opts.schema.builder.call, el.tag });
@@ -3069,7 +3254,7 @@ pub const Gen = struct {
                 try o.s(g.a, "], [");
                 for (el.kids, 0..) |kid, i| {
                     if (i > 0) try o.s(g.a, ", ");
-                    try g.flat(o, kid);
+                    if (kid == .text_of) try g.flatBare(o, kid) else try g.flat(o, kid);
                 }
                 try o.s(g.a, "])");
             },
@@ -3081,12 +3266,17 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
             },
             .each => |e| {
+                const mark = e.stored and g.viewLabels();
+                if (mark) try o.s(g.a, "boink_scope(\"=\", ");
                 if (e.by) |by| try o.f(g.a, "EachBy({d}, {s}, {s}, ", .{ by.kind, try g.kRef(e.keys), try g.tRef(by.hole) }) else try o.f(g.a, "Each({s}, ", .{try g.kRef(e.keys)});
                 try g.flat(o, e.kid.*);
-                try o.s(g.a, ")");
+                try o.s(g.a, if (mark) "))" else ")");
             },
             .key => |k| {
                 try o.f(g.a, "Switch(1, {s}, |_| ", .{try g.tRef(k.hole)});
+                const saved = g.view_scope;
+                g.view_scope = "/";
+                defer g.view_scope = saved;
                 try g.flat(o, k.kid.*);
                 try o.s(g.a, ")");
             },
@@ -3153,7 +3343,8 @@ pub const Gen = struct {
             if (!inList(imports.items, im)) try imports.append(a, im);
         };
         for (g.imports.items) |im| if (!inList(imports.items, im)) try imports.append(a, im);
-        for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
+        // The op list names `Ctx` and `Template`; the view lowering writes none (step DL).
+        if (!g.viewLowering()) for ([_][]const u8{ "import core.Ctx", "import core.Template" }) |im| if (!inList(imports.items, im)) try imports.append(a, im);
         for (imports.items) |im| try o.ln(a, 0, im);
         var private: ?usize = null;
         var module: ?usize = null;
@@ -3185,14 +3376,16 @@ pub const Gen = struct {
             try o.ln(a, 1, "## The component on a part of a root model: `scope` reads and writes the part (`get`, `over`), `step` is the env entries above it, `modes` masks the write modes; `props` holds a function for each prop.");
         } else try o.ln(a, 1, try g.print("view : View({s})", .{g.model}));
         try o.ln(a, 1, "view = boink_view");
-        try o.ln(a, 0, "");
-        if (g.component) {
-            try o.ln(a, 1, "## The view as template ops, for the op list of a parent (the release-ops platform flavor).");
-        } else {
-            try o.ln(a, 1, "## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.");
-            try o.ln(a, 1, try g.print("ops : (U32 -> Ctx({s})) -> Template({s})", .{ g.model, g.model }));
+        if (!g.viewLowering()) {
+            try o.ln(a, 0, "");
+            if (g.component) {
+                try o.ln(a, 1, "## The view as template ops, for the op list of a parent (the release-ops platform flavor).");
+            } else {
+                try o.ln(a, 1, "## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.");
+                try o.ln(a, 1, try g.print("ops : (U32 -> Ctx({s})) -> Template({s})", .{ g.model, g.model }));
+            }
+            try o.ln(a, 1, "ops = boink_template");
         }
-        try o.ln(a, 1, "ops = boink_template");
         try o.ln(a, 0, "}");
 
         // Helpers.
@@ -3393,6 +3586,10 @@ pub const Gen = struct {
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 
+        // The tree first: it says if the view has a label scope (`used_scope`).
+        var tb: Buf = .{};
+        try g.emitTree(&tb, root);
+
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- tree ----");
         if (g.component) {
@@ -3430,14 +3627,20 @@ pub const Gen = struct {
                 try o.ln(a, 0, "boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))");
                 try o.ln(a, 0, "");
             }
+            if (g.used_scope) {
+                try o.ln(a, 0, "# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope");
+                try o.ln(a, 0, "# in another does not join; `=` alone is the stored mark of the each after it (W5).");
+                try o.ln(a, 0, try g.print("boink_scope : Str, View({s}) -> View({s})", .{ g.model, g.model }));
+                try o.ln(a, 0, "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)");
+                try o.ln(a, 0, "");
+            }
             try o.ln(a, 0, try g.print("boink_view : View({s})", .{g.model}));
             try o.ln(a, 0, "boink_view =");
         }
-        var tb: Buf = .{};
-        try g.emitTree(&tb, root);
         try o.lines(a, 1, tb);
 
-        try g.emitOps(&o, root);
+        // The view lowering (DVUI, D7) lowers `view` at run time: no op list.
+        if (!g.viewLowering()) try g.emitOps(&o, root);
 
         // Line map: generated line and column, source line and column, length.
         var m: std.ArrayList(u8) = .empty;
@@ -3866,6 +4069,13 @@ pub const Gen = struct {
         }
     }
 };
+
+/// `a`, `b` and `c`.
+fn joinAnd(a: Allocator, names: []const []const u8) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (names, 0..) |n, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else if (k + 1 == names.len) " and " else ", ", n });
+    return o.items;
+}
 
 fn isFlat(n: VNode) bool {
     return switch (n) {
@@ -4425,11 +4635,12 @@ test "targets (T6): the dvui schema gives View.node, kind 12 live values and its
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
     for ([_][]const u8{
-        "View.node(\"text_input\", [Hole(12, \"value\", boink_t(0)), boink_on(\"input\", 0, 0)], [])",
+        // The view lowering (DL): a scope of the element's holes, the handler's labels.
+        "boink_scope(\"/n\", View.node(\"text_input\", [Hole(12, \"value\", boink_t(0)), boink_on(\"input /n\", 0, 0)], []))",
         // `selected` is a live value: `boink_str`, so `{p}` is the same hole (T2: 2 holes, not 3).
         "Hole(12, \"selected\", boink_t(1))",
         "TextOf(boink_t(1))",
-        "Hole(12, \"value\", boink_t(2)), boink_on(\"change\"",
+        "Hole(12, \"value\", boink_t(2)), boink_on(\"change /f\"",
         "{ ..m, f: F64.from_str(event) ?? 0 }",
         "Hole(13, \"checked\"",
         "Hole(13, \"disabled\"",
@@ -4556,4 +4767,74 @@ test "typed attributes (T7): an encoder hole with its import and map entry; the 
             _ = try compile(a, s2, .{ .file = "M.boink", .module = "M" }, &dh2);
         }
     }
+}
+
+test "view lowering (DL): label scopes and handler labels in the DVUI view; no op list; html unchanged" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nTodo : { id : Str, done : Bool }\nModel : { todos : List(Todo), draft : Str, dark : Bool }\n</script>\n";
+    const body = "<window title={draft} theme={if dark \"d\" else \"l\"}><column><button onclick={dark = !dark}>t</button><button onclick={model = model}>all</button>{#each todos as t (t.id)}<checkbox bind:checked={t.done} />{/each}</column><label>{draft}</label></window>";
+    const src = head ++ body;
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    for ([_][]const u8{
+        // A window with 2 holes: one scope, the union of their sets.
+        "boink_view =\n\tboink_scope(\n\t\t\"/draft /dark\",\n\t\tView.node(\n\t\t\t\"window\"",
+        // A handler states its labels; a handler that writes all states `/` in a scope.
+        "boink_on(\"click /dark\", 0, 0)",
+        "boink_on(\"click /\", 0, 1)",
+        // The each: a scope of its keys, then the stored mark (W5) right before it.
+        "boink_scope(\"/todos\", boink_scope(\"=\", Each(boink_k(0), ",
+        // An item: its hole's set; an item write (W6).
+        "boink_scope(\"/todos /todos.done\", View.node(\"checkbox\", [Hole(13, \"checked\", boink_t(2)), boink_on(\"change /todos[].done\", 0, 2)], []))",
+        // A text hole has its element's scope (`/draft`, narrower than the window's).
+        "boink_scope(\"/draft\", View.node(\"label\", [], [TextOf(boink_t(0))]))",
+        "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    // No op list, no `ops`, no `Template` import.
+    for ([_][]const u8{ "boink_spec_", "boink_template", "ops = ", "import core.Template" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
+    // `boink explain`: the holes of the window share one set.
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "scope  <window>  reads draft dark (title and theme share it)") != null);
+    // A component: no scopes and no labels (its place gives them).
+    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={n = n + 1}>+</button></row>";
+    var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
+    const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
+    for ([_][]const u8{ "boink_scope", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(scope, props, \"click\", 0, 0)") != null);
+    // HTML (`ops`): no scope in the view, no labels on its events, the op list.
+    const hs = head ++ "<main title={draft}><button onclick={dark = !dark}>t</button></main>";
+    var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
+    const oh = try compile(a, hs, .{ .file = "M.boink", .module = "M" }, &dh);
+    try std.testing.expect(std.mem.indexOf(u8, oh.roc, "boink_scope") == null and std.mem.indexOf(u8, oh.roc, "boink_on(\"click\", 0, 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oh.roc, "boink_template") != null and std.mem.indexOf(u8, oh.roc, "import core.Template") != null);
+}
+
+test "view lowering (DL): show, switch and key restart at the root; a pair scope; a keyed task" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : Str, n : I64 }\nModel : { rows : List(Row), sel : Str, open : Bool, tab : I64, k : Str }\n</script>\n";
+    const body = "<window>{#if open}<label>{tab}</label>{/if}{#key k}<label>{k}</label>{/key}<column>{#each rows as r (r.id) select={sel}}<label>{r.n}</label>{/each}</column></window>";
+    const src = head ++ body;
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d);
+    for ([_][]const u8{
+        // A show: its hole's set; its child is in the same template.
+        "boink_scope(\"/open\", Show(",
+        "boink_scope(\"/tab\", View.node(\"label\"",
+        // `{#key}`: its hole's set; the branch is a root (all): the label scope is `/k` again.
+        "boink_scope(\"/k\", Switch(1, ",
+        "|_| boink_scope(\"/k\", View.node(\"label\"",
+        // A select each: a pair of its keys and its selected-key hole.
+        "boink_scope(\"/rows|/sel\", ",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
 }

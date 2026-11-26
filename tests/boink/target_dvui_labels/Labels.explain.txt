@@ -1,0 +1,29 @@
+Labels.boink:17:25  hole  title  reads draft
+Labels.boink:19:38  hole  bind:value  reads draft
+Labels.boink:19:38  handler  bind:value (input), no list  writes draft
+Labels.boink:20:3  scope  <checkbox>  reads open dark (checked and disabled share it)
+Labels.boink:20:31  hole  checked  reads open
+Labels.boink:20:47  hole  disabled  reads dark
+Labels.boink:21:30  handler  click, no list  writes dark
+Labels.boink:22:30  handler  click, no list  writes open
+Labels.boink:23:29  handler  click, no list  writes tab
+Labels.boink:24:29  handler  click, no list  writes k
+Labels.boink:25:31  handler  click, full  writes all (it writes `model`, or a place boink cannot follow)
+Labels.boink:27:4  keys  {#each todos as todo (todo.id)}  reads todos
+Labels.boink:29:30  hole  bind:checked  reads todos todos.done
+Labels.boink:29:30  handler  bind:checked (change), item  writes todos[].done
+Labels.boink:30:14  hole  text  reads todos todos.title
+Labels.boink:31:38  handler  click, item, drop self  writes todos
+Labels.boink:35:8  hole  checked  reads open
+Labels.boink:36:23  hole  text  reads tab
+Labels.boink:38:9  hole  {#key}  reads k
+Labels.boink:39:23  hole  {#key}  reads k
+Labels.boink:41:8  hole  {#if}  reads tab
+Labels.boink:44:20  hole  text  reads tab
+Labels.boink:47:4  hole  {#each} select: sel  reads sel
+Labels.boink:47:4  keys  {#each rows as row (row.id) select={sel}}  reads rows
+Labels.boink:48:34  handler  click, select  writes sel
+Labels.boink:48:43  hole  text  reads rows rows.name
+Labels.boink:51:20  hole  text  reads sel
+Labels.boink:52:22  hole  text  reads ticks
+Labels.boink:53:30  handler  every, no list  writes ticks

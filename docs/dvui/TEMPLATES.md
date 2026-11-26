@@ -57,36 +57,48 @@ A typed value needs the package alias `dvui` in `app.roc`: the generated module 
 
 ## Hole calls
 
-The DVUI platform lowers the template's `view` (`Template.lower_checked`). That view has no labels, so each hole of the template reads "all": a write runs every hole outside the lists, and the keys hole of each list. A `Dvui.roc` app puts labels on its parts with `Dvui.scope` and `.writes`; a template cannot do that on DVUI today. The web and desktop platforms build a template from its `ops`, where boink writes the labels itself (`docs/BOINK_WRITES.md`); DVUI does not take `ops` (decision D7 of `docs/TEMPLATE_TARGETS.md`).
+The DVUI platform lowers the template's `view` (`Template.lower_checked`, decision D7 of `docs/TEMPLATE_TARGETS.md`). The DVUI schema has `.lowering = .view`, so boink writes the labels into that view (step DL): a label scope around each part that reads the model, and the write labels after the event of each handler. The web and desktop platforms take the same sets as masks in `ops` (`docs/BOINK_WRITES.md` 3.1); a DVUI module has no `ops`.
+
+| Part of the template | What boink writes in the view | Its labels |
+|---|---|---|
+| an element with holes (attributes, or `{...}` text directly in it) | `boink_scope("/todos /dark", View.node(...))` | the union of the read sets of its holes: they share one set |
+| `{#if}`, `{#if} ... {:else}`, `{#key}` | a scope around the `Show` or `Switch` | the read set of its hole; a branch starts at the root again |
+| `{#each}` | a scope around the `Each`, then the stored mark `=` | the keys set; with `select=`, a pair `/keys\|/hole` |
+| `<boink:every>` and the other subscriptions | a scope around the `Sub` | its write set |
+| a handler | the labels after its event: `boink_on("change /todos[].done", 0, 3)` | its write set; `/` (all) inside a scope |
+| a component | none in its module | the scope of its place, in the module that uses it |
+
+A scope is written only where its labels differ from the scope around it. Each label is absolute (`/todos`), so a scope inside another does not join with it. `boink explain` shows each element whose holes share a set: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)`.
 
 Hole calls per step, from the scripts (the `Dvui.roc` numbers are from `tests/dvui/scripts/counter.txt` and `todos.txt`):
 
-| App, step | `Dvui.roc` | Template | Why the template has more |
-|---|---|---|---|
-| counter, mount | 1 | 1 | - |
-| counter, a click | 1 | 1 | the counter has one hole |
-| todos, mount | 5 | 5 | - |
-| todos, typing (no items) | 1 | 5 | the title, theme, value and footer holes and the keys hole run; with n items also 2 n item holes (11 with 3 items) |
-| todos, Enter adds an item (`\|shape`) | 7 | 7 | the same parts run; the kept items are not refreshed in both |
-| todos, toggle an item | 6 | 7 | the value hole runs too |
-| todos, remove an item | 4 | 5 | the value hole runs too |
-| todos, the theme button (2 items) | 2 | 9 | every hole runs, and the holes of the 2 items |
-| counter, the whole script (6 events) | 6 | 6 | - |
-| todos, the whole script (19 events) | 76 | 131 | +72 % |
+| App, step | `Dvui.roc` | Template, before DL | Template | Why |
+|---|---|---|---|---|
+| counter, mount | 1 | 1 | 1 | - |
+| counter, a click | 1 | 1 | 1 | the counter has one hole |
+| todos, mount | 5 | 5 | 5 | - |
+| todos, typing (5 times) | 1 | 5 + 2 n | 1 | the value hole |
+| todos, Enter adds an item (`\|shape`, 4 times) | 7 | 7 | 7 | the add writes all: the 5 holes outside the list and the new item's 2 |
+| todos, Enter with an empty title (1 time) | 5 | 5 | 5 | the same, with no new item |
+| todos, toggle an item (3 times) | 6 | 7 | 5 | the title and theme holes (they share the window's set), the footer and the item's 2 holes; the keys hole does not run (the item label `todos[].done`) |
+| todos, remove an item (4 times) | 4 | 5 | 4 | the title, theme, footer and keys holes |
+| todos, the theme button (2 times) | 2 | 9 | 2 | the window's 2 holes |
+| counter, the whole script (6 events) | 6 | 6 | 6 | - |
+| todos, the whole script (19 events) | 76 | 131 | 73 | 4 % less than `Dvui.roc` |
 
 Rules that follow from this:
 
 | Rule | Why |
 |---|---|
-| Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole; a hole with no labels runs on every write |
-| Keep the work of a hole small (`left(model)` walks the list on each write) | it runs on every write, also when typing |
+| Give a helper the fields it reads, not `model`: `left : List(Todo) -> U64` and `{left(todos)}` | boink does not look into a function: `left(model)` reads all, so its hole runs on every write (todos: 73 hole calls with `left(todos)`; with `left(model)`, 90 in the DL design estimate, not measured) |
+| Put holes that read different fields on different elements when one of them is costly | the holes of one element share one set (a hole of the view has no set of its own): a write of one field runs every hole of the element |
+| Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole |
 | Use braces for a value that reads the model (`width={if wide Fill else Px(320)}`) | the encoder types it; this is the reason for a typed prop |
 
 ## What a template cannot do on DVUI
 
 | Item | Use instead |
 |---|---|
-| labels and write sets (`Dvui.scope`, `.writes`) | a `Dvui.roc` view, where the hole calls count |
 | a status function (`Dvui.styled`) | the state props `hover:`, `pressed:`, `focused:`, `disabled:` with static values |
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `in:`, `out:`, `transition:`, `animate:` | none: the DVUI host reports each as an unknown prop (`docs/BOINK_SCHEMA.md` 17.7) |

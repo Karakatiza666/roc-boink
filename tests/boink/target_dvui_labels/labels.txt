@@ -1,0 +1,45 @@
+# DL scripted run (zig build dvui-test -Dapp=tests/boink/target_dvui_labels/app.roc -Dscript=tests/boink/target_dvui_labels/labels.txt):
+# each part of the view lowering runs only the holes its labels name; the render law holds after every step.
+# The `every` subscription does not fire in this host: its scope is checked by the golden and roc check.
+sim
+# The window's title and the value hole.
+type #draft "x"
+expect calls 2
+expect attr window title "Labels (x)"
+# The 2 holes of the checkbox share one set (/open /dark).
+click #dark
+expect calls 2
+# The checkbox's 2 holes and the show's hole.
+click #open
+expect calls 3
+expect count #shown 0
+# The same, and the shown label mounts.
+click #open
+expect calls 4
+expect text #shown "0"
+# The shown label, the switch hole and the mounted `{:else}` branch.
+click #tab
+expect calls 3
+expect text #shown "1"
+expect text #sw "1"
+# The key hole and the label of the new branch.
+click #key
+expect calls 2
+expect text #keyed "k!"
+# An item write (todos[].done): the item's 2 holes; not the keys hole.
+toggle "row.todo checkbox" @0
+expect calls 2
+expect checked "row.todo checkbox" true @0
+# A drop self: the keys hole.
+click "row.todo button.remove" @1
+expect calls 1
+expect count row.todo 1
+# A select under the pair scope (/rows|/sel): the selected-key hole and the label of `sel`.
+click "button.row" @1
+expect calls 2
+expect text #sel "r2"
+# A handler that writes all (`/` in its scope).
+click #reset
+expect attr window title "Labels ()"
+expect text #sw "zero"
+expect law

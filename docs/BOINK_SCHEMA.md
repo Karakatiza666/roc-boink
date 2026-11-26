@@ -972,3 +972,71 @@ docs/ANIMATION_ENGINES.md 6.
 | hover of `in:spin` | the call as gen lowers it (`Anim.intro(spin({}))`) and "`spin`: from <script>, a function of an options record" |
 
 The lists of `tests/lsp/client.py` do not change: `Features.boink` has no function of type `Anim`.
+
+## 20. The view lowering: labels in a DVUI view (DL, 2026-11-26)
+
+The DVUI platform lowers the `view` of a template at run time (`Template.lower_checked`, decision D7 of `docs/TEMPLATE_TARGETS.md`); the web and desktop platforms take the module's op list. Before DL boink wrote the read and write sets only into the op list, so each hole of a DVUI template read all. The View IR can carry the labels: a label scope is `Keyed("\u(1)labels", child)` (`Lift.scope`), and a handler's labels follow its event after a space (`Attr.writes`). The DVUI host compiles both with sets. So boink writes the labels into the view, and nothing changes in `Dvui.roc`, `packages/core`, the engine or the platform.
+
+### 20.1 Schema field `lowering`
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `lowering` | `ops` or `view` | `ops` | what the platform lowers. `ops`: boink writes the op list with masks (`ops = boink_template`) and no labels in the view (HTML). `view`: boink writes label scopes and handler labels into the view and writes no op list, no spec lists and no `ops` (DVUI) |
+
+`lowering` is the schema's own. An included schema cannot set it (a compile error in `resolve`). `packages/dvui/boink.zon` has `.lowering = .view` (one line, inside freeze exception 3.4 of `docs/TEMPLATE_TARGETS.md`).
+
+### 20.2 What boink writes
+
+| Node | Output | Labels |
+|---|---|---|
+| an element with attribute holes or text holes as direct children | `boink_scope("<labels>", View.node(...))` | the union of the read sets of those holes (one set for the element) |
+| a text hole that is not a direct child of an element (the root of a show child or an item) | `boink_scope("<labels>", TextOf(...))` | its read set |
+| an each | `boink_scope("<keys>", Each(...))`; inside it `boink_scope("=", ...)` for a stored list (the W5 mark) | the keys set |
+| an each with `select=` or outer fields (`EachBy` kind 0 or 1) | a pair scope `"/keys\|/hole"` | the keys set and the hole's set; a side that is all gives one plain scope of both |
+| a show, `{#key}` (`Switch` 1), `{#if}` with `{:else}` (`Switch` 0) | a scope around it; a branch root starts at the root again (a branch compiles alone) | the hole's read set |
+| a subscription | a scope around the `Sub` (a subscription op has no labels of its own) | its write set |
+| a task with `key=` | a scope of the key hole around the `Switch`, a scope of the write set around the `Sub` in the branch | the two sets |
+| a component use, a plain view | a scope around it | its place (`c.labels`, `b.labels`, as web op 7 `n` 1) |
+| a handler | `boink_on("change /todos[].done", 0, 3)`; `=` in front of an edit list (`click =/rows /next_id`) | its write set; a handler that writes all states `/` inside a scope |
+
+Rules:
+
+| Rule | Why |
+|---|---|
+| Each label is absolute (`/todos /dark`; `/` alone is all) | a scope inside another does not join with it, so each set equals the web mask |
+| A scope only where its labels differ from the scope in effect; the root is all | no op for a scope that changes nothing |
+| Inside a scope each handler states its labels | a handler with no labels writes only its scope: too narrow, it breaks the render law |
+| A component module has no scopes and no labels | as on the web: the place of the component gives them |
+| `boink_scope = \|l, v\| Keyed("\u(1)${l}", v)` is a local helper | the generated module imports only `core.View` and `core.Attr` (no `core.Template`, and `core.Ctx` only when a handler takes one) |
+
+A hole of the view has no set of its own: it reads the set of its scope. So the holes of one element share one set. `boink explain` shows such an element: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)` (JSON: `"kind": "scope"`, `"reads"`, `"note"`).
+
+### 20.3 Code changes
+
+| File | Change |
+|---|---|
+| `zig/boink/src/schema.zig` | `Lowering`, the field `lowering`, the include check, a test |
+| `zig/boink/src/gen.zig` | `viewScope` (the labels of a node), `scopeFor` (only where they differ), `emitTree` and `flat` wrap a node in `boink_scope`, `emitBranch` (a branch starts at the root), `viewEvent` (the handler labels), `subText` (a keyed task), `emit` (the helper; no op list, no `ops`, no `Template` import for `.view`), `explainReport` (the `note` of a row). `VNode.el` has its position. HTML output is the same byte for byte |
+| `packages/dvui/boink.zon` | `.lowering = .view` |
+| `examples/dvui_tpl/todos` | R1: `left : List(Todo) -> U64` and `{left(todos)}`; `expect calls` after each of the 19 events |
+
+### 20.4 Gates and results
+
+| Gate | Result |
+|---|---|
+| todos hole calls, 19 events (`examples/dvui_tpl/todos/todos.txt`) | 73 [measured], against 131 before DL and 76 for `Dvui.roc`. Per event: typing 1, add 7, empty add 5, toggle 5, remove 4, theme 2. The keys hole does not run on a toggle (the item label `todos[].done`), as the design inferred |
+| counter (`counter.txt`) | 6, not changed |
+| `tests/boink/target_dvui_labels` | golden, explain golden, `roc check`; `labels.txt` (headless): 10 events, law after each, the hole calls of each part (element with 2 holes 2, show 3, `{#key}` 2, item write 2, drop self 1, select under the pair scope 2) |
+| goldens | `target_dvui` and `target_dvui_typed` change (scopes, labels, no op list); every HTML golden is byte-identical |
+
+The `every` subscription does not fire in the headless host, so the scope of a subscription is checked only by the golden and `roc check`.
+
+### 20.5 Mutants
+
+| Mutant | Gate | Result |
+|---|---|---|
+| no handler labels inside a scope | `zig build dvui-tpl` | fails: todos, `key enter` (the add writes only the scope of the text input; the render law) |
+| the first hole's labels for an element, not the union | `zig build dvui-tpl` | fails: todos, `click #theme` (the theme hole does not run; the render law) |
+| relative labels (no `/`) | `zig build dvui-tpl` | fails: todos, the first `expect calls 1` (5: the nested scopes join) |
+| no scope around an each | `zig build dvui-tpl` | fails: todos, `expect calls 2` after the theme button (3: the keys hole reads the window's set) |
+| `.lowering = .view` applied to HTML | `scripts/boink-test.sh` | fails: 44 HTML goldens differ (the gen unit test "view lowering (DL)" fails too) |

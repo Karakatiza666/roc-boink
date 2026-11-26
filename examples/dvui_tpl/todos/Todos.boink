@@ -7,8 +7,10 @@ Todo : { id : Str, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, dark : Bool }
 
-left : Model -> U64
-left = |m| m.todos.keep_if(|t| !t.done).len()
+# The fields a hole reads are the fields it names: `left(todos)` reads `todos`, where
+# `left(model)` would read all (docs/dvui/TEMPLATES.md, hole calls).
+left : List(Todo) -> U64
+left = |todos| todos.keep_if(|t| !t.done).len()
 
 add : Model -> Model
 add = |m| {
@@ -26,7 +28,7 @@ init! : Str, Ctx(Model) => Model
 init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: Bool.False }
 </script>
 
-<window title="Todos ({left(model)})" size="480 640" theme={(if dark Theme.dark else Theme.light).to_wire()}>
+<window title="Todos ({left(todos)})" size="480 640" theme={(if dark Theme.dark else Theme.light).to_wire()}>
 	<column pad="16" gap="8" bg="@surface">
 		<row gap="8">
 			<text_input id="new" width="fill" placeholder="What needs to be done?" bind:value={draft} onsubmit|shape={model = add(model)} />
@@ -43,6 +45,6 @@ init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, dark: Bool.False }
 				{/each}
 			</column>
 		</scroll>
-		<label fg="@text_muted">{left(model)} left</label>
+		<label fg="@text_muted">{left(todos)} left</label>
 	</column>
 </window>

@@ -186,6 +186,9 @@ pub const Builder = struct {
     rows: ?Rows = null,
 };
 
+/// What a platform lowers: the op list (`ops`) or the view (`view`).
+pub const Lowering = enum { ops, view };
+
 pub const Schema = struct {
     /// The target name (`--target=<name>`).
     name: []const u8,
@@ -226,6 +229,11 @@ pub const Schema = struct {
     /// each `static` directive with no own `module` imports (`html.Anim`).
     /// Empty: the frontend has no engine and no animation directives (DVUI).
     engine: []const u8 = "",
+    /// What the platform lowers (docs/BOINK_SCHEMA.md 20, step DL): `ops`, the module's op
+    /// list with read and write masks (web, desktop); `view`, the module's `view` at run time
+    /// (`Template.lower_checked`, DVUI, decision D7). With `view` boink writes the labels
+    /// into the view (label scopes and handler labels) and writes no op list.
+    lowering: Lowering = .ops,
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -390,6 +398,8 @@ pub fn resolve(comptime s: Schema) Schema {
         if (r.holes.live == 0) r.holes.live = f.holes.live;
         if (r.holes.flag == 0) r.holes.flag = f.holes.flag;
         if (r.engine.len == 0) r.engine = f.engine;
+        // The lowering is the platform's: a schema that others include does not set it.
+        if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
     }
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
@@ -752,4 +762,13 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
     try std.testing.expect(s.sub("every") != null and s.sub("task").?.task and s.sub("url") == null and s.sub("media") == null and s.sub("frame") == null);
     try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
+}
+
+test "schema: the lowering (DL): dvui lowers its view, html and core their ops" {
+    try std.testing.expect(dvui.lowering == .view and html.lowering == .ops and core.lowering == .ops);
+    // A schema that includes core keeps its own lowering; the default is `ops`.
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .lowering = .view });
+    try std.testing.expect(t.lowering == .view);
+    const u: Schema = comptime resolve(.{ .name = "test2", .include = &.{"core"} });
+    try std.testing.expect(u.lowering == .ops);
 }

@@ -151,7 +151,7 @@ Other decisions:
 | D4 | The macOS frontend is built on this Ubuntu machine and is not compiled or run here. Its acceptance here is "it makes sense", as the checks of 5.3 define. A developer on a Mac then takes the handoff package of 5.4. |
 | D5 (Q1, 2026-11-24) | The schema is a `.zon` file per vocabulary package (`packages/dvui/boink.zon`, `packages/macos/boink.zon`), embedded in boink at build time (`@embedFile`). The HTML schema is a Zig value in boink. The encoders stay in Roc; the `.zon` names them. |
 | D6 (Q2, 2026-11-24) | The target comes from the platform line of `app.roc`: each schema lists its platform paths and release names. `--target=<name>` overrides it. No match means HTML. The language server uses the same rule. |
-| D7 (Q4, 2026-11-24) | macOS uses the `ops` export from the start. DVUI keeps `Template.lower_checked(view)`. |
+| D7 (Q4, 2026-11-24) | macOS uses the `ops` export from the start. DVUI keeps `Template.lower_checked(view)`. Note (step DL, 2026-11-26): D7 stays; boink writes the labels into the view of a DVUI template (label scopes and handler labels, `.lowering = .view` in `packages/dvui/boink.zon`), and no `ops`. Inside 3.4: no change to `Dvui.roc`, `packages/core`, the engine or the platform. |
 
 ## 3. Design
 
@@ -198,6 +198,7 @@ boink selects the schema per app (one app, one target; D1), by the rule of D6.
 | expose the `Style.*_wire` encoders the schema names | the `ops` flavor for DVUI (Q4) |
 | a `.boink` example and its CI step (`dvui-tpl`) | ports to other OSes |
 | fixes that the probes T1 and T2 show the host needs for templates | the renderer, motion, accessibility gaps |
+| labels in the view lowering (step DL): the line `.lowering = .view` of the schema; boink writes the scopes into `view` | - |
 
 ### 3.5 macOS target
 
