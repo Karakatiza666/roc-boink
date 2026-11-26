@@ -411,3 +411,73 @@ User decisions (2026-11-26, relayed by session 06): V1 and V2 use the defaults a
 | A new `say!` kind so an app with no edit statement does not link `addEdit` | Rejected in 7: each platform needs a hosted function |
 | Drop the base report and report in an empty `else` instead | The same number of lines for an `if`/`else if` chain, and wrong for sequential `if`s |
 | A cap on `ARMSETS` in place of the table compare | 12.3 |
+
+### 12.7 V3p: option 3
+
+Probe of 2026-11-26 on `f115abc`, in worktrees (`.tmp/wt-v3p` the HEAD release host, `.tmp/wt-v3p-eng` the E2b engine of 12.3). Files: `.tmp/v3p/` (`make_src.py` makes the statement forms as hand edits of `TodoMvc.boink` and runs `boink emit`; `to_table.py` adds the one act table, the `arm` lines and the `#b` tokens of 12.2 u3; `build_one.sh`, `smoke.sh`, `smoke.mjs`, `out/`). Sizes are release wasm (`roc build --opt=size`, `release-ops`), host and app linked together. On master `5e74809`, b0 and the five statement forms (s1, s2, s3a, s3b, s3c) were built again and are byte-identical (`cmp`). The commits since `f115abc` change no file of the web build (boink, `packages/core` apart from `TestHost.roc`, `hostlib/engine` code, the web host), so the other numbers hold on master [measured].
+
+Template forms of the keydowns:
+
+| Form | New-todo keydown | Edit field keydowns |
+|---|---|---|
+| b0 (today) | `model = add_key(event, model)` | `todo = edit_key(event, todo)`, then `if event == "Enter" and todo.draft.trim().is_empty() { drop(todo) }` |
+| s1 (option 1) | Statements: `if event == "Enter" and !draft.trim().is_empty() { todos = ...; draft = ""; next_id = ... }` | As b0 |
+| s2 (option 2) | As s1 | `if event == "Enter" { todo = commit(todo) } else if event == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }`, then the drop handler |
+| s3a (option 3) | As s1 | `... else if event == "Escape" { todo = cancel(todo) }` with `cancel = \|t\| { ..t, editing: Bool.False, draft: t.title }` in the script, then the drop handler |
+| s3b (option 3) | As s1 | One handler: `if event == "Escape" { todo = cancel(todo) } else if event == "Enter" and todo.draft.trim().is_empty() { drop(todo) } else if event == "Enter" { todo = commit(todo) }` |
+| s3c | As s1 | As s3a, Escape as an inline update `todo = { ..todo, editing: Bool.False, draft: todo.title }`, no helper |
+
+u<x> is s<x> with reports (u1 from s1, u2 from s2, u3a from s3a, ...). u2f is s3c's code with u2's arm sets: what option 2 costs if boink lowered the two field writes of the Escape arm as one item update and kept their field set. That is a lowering change in boink, not a template change.
+
+Bytes (deltas against today's template on today's host, 96,594 B):
+
+| Variant | Rewrite (s - b0, HEAD host) | Arms (u - s, HEAD host) | Report lines | Engine (E2b u - HEAD u) | Total (E2b u - HEAD b0) | E2b u |
+|---|---|---|---|---|---|---|
+| u1, option 1 | +66 | +884 | 4 | +941 | +1,891 | 98,485 |
+| u2, option 2 | +2,078 | +1,080 | 7 | +942 | +4,100 | 100,694 |
+| u2f, option 2 fused | +697 | +1,078 | 7 | +942 | +2,717 | 99,311 |
+| u3a, option 3 | +695 | +1,056 | 7 | +941 | +2,692 | 99,286 |
+| u3b, option 3, one handler | +570 | +1,022 | 6 | +940 | +2,532 | 99,126 |
+| u3c, inline update | +697 | +1,056 | 7 | +941 | +2,694 | 99,288 |
+
+| Engine part | Bytes | Who pays |
+|---|---|---|
+| E2b on b0 (no `#` op) | +763 (97,357 - 96,594) | Every app on a V1 host |
+| The `arm` word in `addEdit` | +178 (engine column less 763) | An app that reports |
+
+The arms column includes the fixed cost of the first report: `addEdit` linked and the `Ctx` live, about 770 B (u0b, the drop act alone with 2 lines, is +772 on b0). Then it is about 55 to 65 B per line (u2 - u1: 3 lines, +196).
+
+Most of option 2's rewrite cost is in the Escape arm, not in the statements. s2 lowers `todo.editing = ...; todo.draft = ...` to two `boink_over_0` passes over the list, and LLVM inlines each pass. One item update, from a helper (s3a) or written inline (s3c), costs the same (2 B apart). So the helper does not cause the saving: the single update does. u2f shows that if boink fused the two field writes, option 2 would cost +2,717 B (+25 on u3a) and keep the narrow Escape.
+
+Hole calls of one event (check host, `ops` flavor, render law and `verify` on; Chromium; `.tmp/v3p/smoke.mjs`):
+
+| Host, variant | Key `a` | Enter (adds) | Edit key `x` | Escape | Enter (commits) | Enter, empty (drops) | Rows, title, law | Errors |
+|---|---|---|---|---|---|---|---|---|
+| HEAD, b0 | 11 | 15 | 12 | 11 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| HEAD, u2 (no `#` support) | 8 | 12 | 12 | 11 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| E2b, u1 | 0 | 12 | 12 | 11 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| E2b, u2 | 0 | 12 | 0 | 9 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| E2b, u2f | 0 | 12 | 0 | 9 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| E2b, u3a | 0 | 12 | 0 | 11 | 11 | 7 | 3, renamed, 14/0 | 0 |
+| E2b, u3b | 0 | 12 | 0 | 11 | 11 | 7 | 3, renamed, 14/0 | 0 |
+
+Escape is 9 under u2 and u2f and 11 under u3a and u3b because of the arm's write set. It is not a correctness change. `boink explain`: s2's Escape arm writes `todos.editing todos.draft` (op `b` `"162 #b0 #2 #160"`, arm mask 160), so only the holes that read those fields run. `todo = cancel(todo)` and `todo = { ..todo, ... }` write the whole item, `todos` (arm mask 2, the same as the Enter arm), so every hole of the row runs, as today (b0: 11). Under option 3 Escape loses this narrowing and gains nothing in correctness: both sets are correct upper bounds, and the render law and `verify` pass on all of them. This is the 11-to-9 gain that 11.5 row 4 and 12.5 option 2 reported. Option 3 keeps the other gains: key `a` 11 to 0 and edit key `x` 12 to 0.
+
+How the forms read:
+
+| Form | Reading |
+|---|---|
+| s2, two field statements | Says in place what Escape does, and gives the narrow set. Costs +1,383 B against s3a, from the two list passes |
+| s3a, `cancel` helper | Names the action, so it pairs with `commit` and reads like it. Keeps today's two handlers (the switch, then the drop). The arm writes the whole item |
+| s3b, one chain | Every key of the field is in one place, with one handler fewer, and it is the smallest. The order matters: the empty Enter (drop) must come before Enter (commit), and two arms test `"Enter"`. A reader has to see why |
+| s3c, inline update | No helper, and the attribute gets long. Same bytes and set as s3a |
+
+V3 options with these costs (the user picks; 12.5 gates beside them):
+
+| Option | Total | 12.5 gate | Gain |
+|---|---|---|---|
+| 1 (u1) | +1,891 | At most +1,850: over by 41 | Key `a` 11 to 0 |
+| 2 (u2) | +4,100 (rewrite 2,078, arms and engine 2,022) | Rewrite at most 2,100, arms at most 2,100: both met | Also edit key `x` 12 to 0, Escape 11 to 9 |
+| 3a (u3a) | +2,692 (rewrite 695, arms and engine 1,997) | Not set | Key `a` and edit key `x` to 0; Escape stays 11 |
+| 3b (u3b) | +2,532 (rewrite 570, arms and engine 1,962) | Not set | As 3a |
+| 2 with a fused lowering (u2f) | +2,717, needs a boink change in V2 | Not set | As 2 |
