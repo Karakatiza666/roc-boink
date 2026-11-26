@@ -4,7 +4,7 @@ Host code in Zig that more than one host uses. The entry is `hostlib/root.zig`.
 
 | File | Content |
 |---|---|
-| `engine/` | The shared engine: template compiler, blocks, place tracking, keyed reconcile, LIS. See [engine/README.md](engine/README.md) |
+| `engine/` | The shared engine: template compiler, blocks, precompiled hole tracking, keyed reconcile, LIS. See [engine/README.md](engine/README.md) |
 | `alloc.zig` | The wasm32 allocator (a port of the roc-cloudflare-workers allocator). Units of 4 KB, heap up to 4 GiB |
 | `roc.zig` | Roc runtime callbacks, the host context for erased-callable calls, the console log queue, `RocStr` values from JS bytes |
 | `mem.zig` | Raw memory access and the Roc string layout on wasm32 |
