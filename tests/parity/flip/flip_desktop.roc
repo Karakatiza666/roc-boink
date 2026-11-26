@@ -21,18 +21,36 @@ import core.Anim
 # and no outro: it moves under reduced motion too. The buttons: `#rev` reverses the list,
 # `#drop` removes `b`, `#back` puts `b` first, `#reset` gives `a b c d`. The `.rm` button of
 # an item of `#list` removes its own item (`Html.on_click_remove`: the engine's drop-self path).
+#
+# The batch part (flip_batch.txt, after `#list2`): two keyed lists in one batch. `#xlist` has
+# `#x1` and `#x2`, `#ylist` under it has `#y1` to `#y3`, both with `Anim.flip` (200 ms,
+# linear). `#mix` removes `x1` and reverses the y items in one update; `#unmix` puts `x1`
+# back and gives `y1 y2 y3`. The op of `#xlist` moves `#ylist` before the FLIP op of `#ylist`
+# comes, so the old places of the y items must be kept before the batch.
 Item : { id : Str }
 
-Model : { items : List(Item) }
+Model : { items : List(Item), xs : List(Item), ys : List(Item) }
 
 init! : Str, Ctx(Model) => Model
-init! = |_args, _ctx| { items: all }
+init! = |_args, _ctx| { items: all, xs: xs_all, ys: ys_all }
 
 all : List(Item)
 all = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }]
 
 items_lens : Lens(Model, List(Item))
 items_lens = Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) })
+
+xs_all : List(Item)
+xs_all = [{ id: "x1" }, { id: "x2" }]
+
+ys_all : List(Item)
+ys_all = [{ id: "y1" }, { id: "y2" }, { id: "y3" }]
+
+xs_lens : Lens(Model, List(Item))
+xs_lens = Lens.new(|m| m.xs, |m, f| { ..m, xs: f(m.xs) })
+
+ys_lens : Lens(Model, List(Item))
+ys_lens = Lens.new(|m| m.ys, |m, f| { ..m, ys: f(m.ys) })
 
 css : Str
 css =
@@ -62,6 +80,19 @@ view =
 				"div",
 				[attr("id", "list2"), attr("class", "list")],
 				[Html.each(items_lens, |t| t.id, el("div", [Html.attr_of("id", |t| "${t.id}2"), attr("class", "it"), Html.animate(Anim.flip({ duration: 200, easing: "linear" }).always())], []))],
+			),
+			# The batch part (`#mix` at 240 px, `#x1` at 280 px, `#y1` at 320 px).
+			el("button", [attr("id", "mix"), on_click(|m| { ..m, xs: m.xs.keep_if(|t| t.id != "x1"), ys: m.ys.rev() })], [text("mix")]),
+			el("button", [attr("id", "unmix"), on_click(|m| { ..m, xs: xs_all, ys: ys_all })], [text("unmix")]),
+			el(
+				"div",
+				[attr("id", "xlist"), attr("class", "list")],
+				[Html.each(xs_lens, |t| t.id, el("div", [Html.attr_of("id", |t| t.id), attr("class", "it"), Html.animate(Anim.flip({ duration: 200, easing: "linear" }))], []))],
+			),
+			el(
+				"div",
+				[attr("id", "ylist"), attr("class", "list")],
+				[Html.each(ys_lens, |t| t.id, el("div", [Html.attr_of("id", |t| t.id), attr("class", "it"), Html.animate(Anim.flip({ duration: 200, easing: "linear" }))], []))],
 			),
 		],
 	)

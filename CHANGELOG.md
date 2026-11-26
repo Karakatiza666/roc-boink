@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Web host: FLIP records the old places before the batch (docs/ANIMATION_DESIGN.md 8.6.1, 8.6.5; docs/ANIMATION_ENGINES.md 13.5)
+
+- Fault: `platforms/web/www/runtime.js` recorded the old rects of a keyed list's items at that list's FLIP op. When an earlier op of the same batch changed the layout (an item of another list removed or inserted above), the old rects were already wrong: the items jumped part of the way at once and animated only the rest.
+- Fix: `flipFirst`, a pre-pass over the batch's ops before its first op, records the rects of the marked siblings before the anchor of every FLIP op. The FLIP op records nothing. The pre-pass runs only after a template with `data-boink-animate` arrived. `skipOp` now also steps over TEMPLATE, CLONE and TEXT. The other FLIP rules do not change: a leaving item leaves the flow, REVIVE puts it back, reduced motion, the stop of a running FLIP.
+- Contract (8.6.5): the record point is "before the batch", not "at the op". The desktop already records from a style pass before the batch's first op (8.6.6, 13.10).
+- `tests/parity/engines/engines_glide.txt`, leave step: 20, 20, 30 px (was 10, 10, 20), 10 and 15 at 100 ms.
+- Tests: new `tests/parity/flip/flip_batch.txt` (two keyed lists `#xlist` and `#ylist`: `#mix` removes `#x1` above `#ylist` and reverses `#ylist` in one update; `#unmix` inserts it again) with an additive part in `flip_web.roc` and `flip_desktop.roc`. The mutant "record at the op" fails `flip_batch` and `engines_glide`.
+- `runtime.js`: 83,219 -> 84,098 (+879) B.
+- Suites: `scripts/parity-web.sh` pass, 55 scripts (`flip_batch` and `engines_glide` among them); `zig build e2e-web-1`, `e2e-web-2` pass, 26 and 26.
+
 ### DVUI templates: counter and todos as `.boink` (docs/TEMPLATE_TARGETS.md T8, docs/dvui/TEMPLATES.md)
 
 - `examples/dvui_tpl/counter` and `examples/dvui_tpl/todos`: the counter and the todo list of `examples/dvui` as `.boink` templates on the DVUI platform (`app.roc` with `view = Counter.view`, the template, a test script). The scripts have every step and expect of `tests/dvui/scripts/counter.txt` and `todos.txt`; the counter's tree dumps are the same. The templates use static words of typed props (`align="center"`, `weight="700"`, `wrap="words"`, `axis="y"`), `bind:value` on `text_input`, `bind:checked` on `checkbox`, `onsubmit|shape`, `{#each}` with `drop`, and the state prop `hover:bg`.

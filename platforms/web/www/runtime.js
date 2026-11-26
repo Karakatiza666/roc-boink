@@ -97,8 +97,10 @@
 // binds `var(--boink-m-PROP)` to the element's computed PROP before the play, and on
 // `data-boink-animate` `var(--boink-dx|dy)` (px) and `var(--boink-sx|sy)` (old size / new size).
 // FLIP (A8, 4.5, 8.6): before an each with `animate` inserts, removes or moves items, the engine
-// sends FLIP with the each's anchor. The rects of the marked elements (`data-boink-animate`)
-// before the anchor are kept (the first per element in an update). After the ops, a leaving
+// sends FLIP with the each's anchor. Before the first op of the batch, a pre-pass finds the
+// FLIP ops and keeps the rects of the marked elements (`data-boink-animate`) before each
+// anchor (one per element), so an op earlier in the batch (an item of another list that
+// goes above) does not change them. After the ops, a leaving
 // one leaves the flow at its place (`position: absolute`, Svelte's `fix_position`; a REVIVE
 // puts it back), then each other one that moved plays a translate from its old place to zero
 // (`composite: add`, so it adds to the element's own transform and motions). Under reduced
@@ -362,6 +364,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function run(w, mode) {
     painting = true;
     try {
+      if (flipping && mode === APPLY) flipFirst(w);
       runOps(w, mode);
       if (flips.size > 0) flipPlay();
       if (entering.length + leaving.length + motions.length > 0) phases();
@@ -508,8 +511,23 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   // ---- FLIP (A8) ----
 
-  // Element -> its rect before this update's ops (FLIP), the first one recorded.
+  // Element -> its rect before this update's ops (FLIP).
   const flips = new Map();
+  // A template with `data-boink-animate` arrived: an update can have FLIP ops.
+  let flipping = false;
+
+  // Before the ops of batch `w`: the rects of the marked elements before the anchor of each
+  // FLIP op, while the DOM is as before the batch. The anchor is a node of an each that was
+  // there before the batch.
+  function flipFirst(w) {
+    for (let i = 0; i < w.length; ) {
+      const op = w[i++];
+      if (op === FLIP)
+        for (let n = nodes[w[i]]?.previousSibling; n; n = n.previousSibling)
+          if (n.nodeType === 1 && !flips.has(n) && n.hasAttribute('data-boink-animate')) flips.set(n, n.getBoundingClientRect());
+      i = skipOp(w, i, op);
+    }
+  }
   // `data-boink-animate` spec text -> { duration, delay, easing, always }. Any kind plays as `flip`.
   const flipSpecs = new Map();
   function flipSpec(text) {
@@ -679,6 +697,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           templates[id] = { html, refs, frags: new Map(), anim: html.includes(' data-boink-') };
           // The specs of its marks are parsed once, when the template arrives (8.5).
           if (templates[id].anim) for (const m of html.matchAll(/ data-boink-(?:t|in|out|animate)="([^"]*)"/g)) spec(m[1]);
+          if (html.includes(' data-boink-animate=')) flipping = true;
           break;
         }
         case CLONE: {
@@ -862,12 +881,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           entering.push(...els);
           break;
         }
-        case FLIP: {
-          // The places of the marked elements before the anchor, before the ops move them.
-          for (let n = nodes[w[i++]].previousSibling; n; n = n.previousSibling)
-            if (n.nodeType === 1 && !flips.has(n) && n.hasAttribute('data-boink-animate')) flips.set(n, n.getBoundingClientRect());
+        case FLIP:
+          // The places are already kept (`flipFirst`, before the batch).
+          i++;
           break;
-        }
         default:
           throw new Error(`boink: unknown op ${op} at word ${i - 1}`);
       }
@@ -890,11 +907,21 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
   }
 
-  // The word after op `op`, whose fields start at `i`. Only for the ops SCAN does not read.
+  // The word after op `op`, whose fields start at `i`.
   function skipOp(w, i, op) {
     const skipName = () => (i += (w[i] & 3) === 1 ? 1 : 3);
     const skipInline = () => (i += 1 + ((w[i] + 3) >> 2));
     switch (op) {
+      case TEMPLATE:
+        i += 3;
+        for (let n = w[i++]; n > 0; n--) i += 1 + w[i];
+        return i;
+      case CLONE:
+        return i + 3;
+      case TEXT:
+        i++;
+        skipInline();
+        return i;
       case ATTR:
       case PROP:
         i++;

@@ -439,7 +439,14 @@ The message says "The type involved is: Anim. The difference is inside this type
 
 All the expected values of the copied scripts are unchanged; only the count of `engines_custom` differs.
 
-Finding (host, not E3): the web host records the old rects of a keyed list's items when the ops of that list start. On `#drop`, `#b2` has gone from `#list2` before the ops of `#ulist` start, so the delta of `#ulist`'s items has 20 px less than the move on the screen (they jump 20 px, then move the rest). `engines_glide` holds the values as they are; `#c2` of `flip_leave` (40 px) shows the same rule inside one list. A fix records all rects before the first op of the batch.
+Finding (host, not E3), fixed (2026-11-26):
+
+| Item | Result |
+|---|---|
+| Fault | the web host recorded the old rects of a keyed list's items at that list's FLIP op. On `#drop`, `#b2` went from `#list2` before the FLIP op of `#ulist`, so the delta of `#ulist`'s items had 20 px less than the move on the screen (they jumped 20 px, then moved the rest) |
+| Fix | `runtime.js` `flipFirst`: a pre-pass over the batch's ops records the rects for all FLIP ops before the first op of the batch (docs/ANIMATION_DESIGN.md 8.6.1, 8.6.5) |
+| `engines_glide` leave step | dy 40, 40, 60 px (was 20, 20, 40); y move (half) 20, 20, 30 px (was 10, 10, 20) |
+| Test | `tests/parity/flip/flip_batch.txt`: two keyed lists, an item of `#xlist` removed (then inserted) above `#ylist` in the same batch as a reverse of `#ylist` |
 
 ### 13.6 Mutants
 
@@ -498,7 +505,7 @@ An L3 app builds its view in the wasm, so the change is mostly the Roc code of `
 | Parity | `tests/parity/engines/engines_desktop.roc` is a draft (only the platform line differs from the web copy). Add it and the 13 `engines_*.txt` scripts to `scripts/desktop.sh ui`; the values are the web's |
 | Wire | only `keyframes` (E1, E2) and `custom`, `css`; no new kind. `flip` is now `keyframes` with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))` |
 | `engines_glide` | the frames of a user `animate:` function have `calc(var(--boink-dy) * 0.52 * 0.5)` etc. in a transform: the host binds the variables inline and Stylo resolves the `calc()` |
-| `engines_glide` leave step | the web host records the old rects of `#ulist` after `#b2` went (13.5 finding); the desktop can differ there. If it records before the first op, the values are 20, 20, 30 px; then the web host is the one to fix |
+| `engines_glide` leave step | the web host records the old rects before the first op of the batch (13.5 finding, fixed): 20, 20, 30 px. The desktop records from a style pass before the batch's first op (8.6.6), so it is expected to give the same values |
 | `engines_custom` | `expect keyframes 7` counts the specs of `data-boink-animate` too (E2 counter rule) |
 | `core/AnimSpec.roc` | new core module (agreed at E0); no other core file changed. E6 moves the apps and deletes `core/Anim.roc` |
 
