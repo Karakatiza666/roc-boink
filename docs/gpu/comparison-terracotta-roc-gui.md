@@ -1,8 +1,22 @@
 # Boink (desktop plan) vs Terrocotta vs roc-gui: app code, reactivity, risk
 
-Date: 2026-11-19. This is a local report. It is not a design decision.
+Date: 2026-11-19. Revised 2026-11-26: section R, and the rows marked "revised 2026-11-26" in sections 6, 8, 10 and 11. This is a local report. It is not a design decision.
 
 Note (2026-11-24, WRITES W6): the write modes and lifts named below as of 2026-11-19 are gone from `Html`: the `on_at` family (`on_input_at`, `on_click_at`) and `.quiet()` (now `.writes("path")`, a `scope("path", ...)`, or `[].f` for an item field), `focus_keyed` (`scope("path", focus(lens, v))`), `focus_shared`/`focus_with` (`scope("l|shared", focus(local.with_shared(sh), v))`) and `each_shared` (`scope("xs|shared", each_with(lens, key, Lens.shared({}), item))`); see `CHANGELOG.md`. The frozen `Dvui` package keeps its own forms. The text below is left as written.
+
+## R. Revision of 2026-11-26
+
+What changed on the Boink side since 2026-11-19. The Terrocotta and roc-gui columns are not read again: they describe `d497a06` and `1281c0f`. The Boink comparison with roc-gui and Terrocotta is kept current in `docs/BOINK_COMPARISONS.md` (sections "Terrocotta" and "roc-gui").
+
+| Section | 2026-11-19 | 2026-11-26 |
+|---|---|---|
+| 0, 9: status | Desktop designed; no window, no real HTTP or sockets; `Task.all!`, `race!`, `timeout!`, `scope!` fatal stubs | The DVUI platform runs: window, tasks with these combinators, HTTP(S), stdio, WebSockets (`docs/dvui/README.md`). It is frozen since 2026-11-21. The Blitz desktop host (Stylo CSS, Taffy, Vello) replaces it and is in development. DVUI apps may use `.boink` templates since 2026-11-26 |
+| 1, 6: reactivity | Write tracking by scope, plus write modes (`on_*_at`, `on_*_shape`, `.quiet()`, `on_click_list`) and gates | Precompiled hole tracking (`README.md`, "Precompiled hole tracking"): each hole has a static read set and each handler a static write set of model paths (labels). Templates get exact labels from `boink`. L3 states them with `Html.scope` and `.writes`, read by `boink check` (L1, L2) and checked by the check host. W6 removed the write modes; C3 removed the gates (`each_eq`, `focus_eq`, `memo`). Edit reports (`on_edit`) make list edits exact. `computed`: the engine part (K1, `5eec6e2`) is built; the constructors `View.computed` and `Html.computed` (K2) are pending. Write sets from the `if` arms that ran are designed (`docs/BOINK_RUN_WRITES.md`) |
+| 2, 4: effects | Tasks get `Io(s)` and write with `io.write!(f)`; a task at the root writes "all" | Still built that way. Decided design, not built (`docs/BOINK_TASK_WRITES.md`, user decisions 2026-11-26): a task gets `io : Io({})` for effects and one opaque `Writer(T)` per place it writes (`write!`, `defer!`, `read!`, `when!`). In a template, `ctx.at(p1, p2, ...)` makes each writer's lens and labels from one path list, so each write has its own write set and needs no promise. There is no `Io(T)` task form. A task node is `<boink:effect key= on=>`; promises get `{#await}` |
+| 3: type safety | An attribute on the wrong widget compiles | Templates check elements and attributes against a schema per target; typed values go through Roc encoders, so a wrong value is a `roc check` error at the `.boink` line (A+, `docs/TEMPLATE_TARGETS.md` 2). The L3 `Dvui` package is unchanged (frozen) |
+| 5: testing | `TestHost` and the internal script language; `Io.scripted` drops writes | `.scm` specs (the roc-signals format, also S-expressions as roc-gui's) adopted as the one UI test format: a native runner on `TestHost` with effect steps (`stub-http`, `run-effect`, timers, ports), and a web runner on `roc-playwright` (SP0 to SP2c built). Desktop and DVUI runners: SP3, open |
+| 8: concepts | About 20 | About 9 for a template app and 11 for an L3 app (`docs/BOINK_COMPARISONS.md` 2.4.4). Many of the 20 forms are gone |
+| 10: fixes | Proposed | Fix 1: resolved another way (labels in place of write modes). Fix 2: done for templates (schema, A+). Fix 3: answered by `.scm` specs. Fix 4: designed (task writers, async handlers X2b), not built. Fix 5: DVUI frozen; on Blitz, widgets are HTML elements with CSS [inferred]. Fix 6.1: the compiler is pinned to `nightly-2026-11-15-f25da45` (`perf/sizes.tsv` header) |
 
 ## 0. What was compared
 
@@ -410,6 +424,7 @@ Both rivals have a capability model, which we lack. roc-gui's resource breadth i
 **Verdict.** Ours gives the strongest guarantee (fine-grained, O(changed scope), no diff), and it is the only one of the three with a law checked after every event in tests.
 
 - **Our worst pitfall is the write-mode vocabulary,** which leaks performance concerns into app code and fails silently in release.
+  Revised 2026-11-26: the write modes are gone (W6). What is left: a wrong label in hand-written L3 (`Html.scope`, `.writes`) is a stale page in release; `boink check` reads it and the check host checks it. Templates have no such promise (section R).
 - **roc-gui has the same class of issue in `memo`,** but there it is opt-in and rarer in practice.
 - **Terrocotta avoids the problem entirely** by paying full cost every frame.
 
@@ -439,7 +454,7 @@ Both rivals have a capability model, which we lack. roc-gui's resource breadth i
 **Concept count needed for a real app:**
 - **Terrocotta: about 8.** Model, Msg, update!, view, box/text, style builder, map, Task.spawn_with!. It is the most familiar (Elm) and has the fewest new ideas.
 - **roc-gui: about 12.** State, Elem, render, Action (none/update/task/keyed_task/cancel/delegate), translate (3 variants), keyed_col/KeyedSeq, Access, resource handles, specs.
-- **Ours: about 20.**
+- **Ours: about 20.** Revised 2026-11-26: about 9 for a template app and 11 for an L3 app; several forms below are gone (section R).
   - Views: View, holes (`*_of`), Lens (and writing one), focus/each/each_sel/focus_keyed/each_shared/focus_with, `show`/`switch`.
   - Handlers: six handler modes, Ctx and its reply effects, Io, `task`/`task_of`/`load`, Remote, Task.spawn!/scope!/all!/race!/timeout!, defer!, when!, latest!.
   - Rules: the render law and the promises (capture, quiet, shape, keys, lens round-trip), plus the ownership table (5.1) and rules R1–R18.
@@ -480,6 +495,8 @@ Our architecture has more boxed closures and lambda sets per app (lifted holes a
 
 ### 1. Make plain handlers correct and cheap, and demote write modes to optional hints
 
+Status, revised 2026-11-26: resolved another way. W6 replaced the write modes with labels, and C3 removed the gates (`each_eq`, `focus_eq`). The proposal below is history.
+
 **Problem.** Correctness depends on choosing `on_click` vs `on_click_shape` vs `on_input_at` vs `on_click_list`, and a wrong "fast" choice is silent in release builds. roc-gui's opt-in `memo` and Terrocotta's "always everything" are both easier to reason about.
 
 **Proposal.** Give `each` an equality-gated refresh. When a full write reaches an `each`, a kept item is refreshed only if its value changed. Use `==` on the item when the item type has `is_eq` (an `each_eq` variant, or the default when static dispatch finds `is_eq`). The engine already holds the old list until the keys hole runs.
@@ -500,6 +517,8 @@ Dvui.each(todos_lens, |t| t.id, item),
 
 ### 2. Make widget attributes type-check per widget
 
+Status, revised 2026-11-26: done for templates through the target schema and A+ encoders (`docs/TEMPLATE_TARGETS.md` 2). The L3 `Dvui` package is frozen and unchanged.
+
 **Problem.** Ours fails silently on `on_slide` on a button, `checked_of` on a label, or `hover(radius(2))`. Both rivals reject these at compile time.
 
 **Proposal.** Add a phantom widget parameter: `Attr(s, w)`.
@@ -517,6 +536,8 @@ Dvui.button([Dvui.on_slide(|v, m| ..)], [..])
 Whether `Html` gets the same treatment can be decided separately (HTML is open-ended).
 
 ### 3. Ship an app-facing test runner for async behaviour
+
+Status, revised 2026-11-26: answered by `.scm` specs (`docs/BOINK_SPECS.md`): native and web runners built, desktop and DVUI runners open.
 
 **Problem.** roc-gui's `(await-task)` specs with fixture servers, and its `expect-component-work` counters, are the best testing story of the three. Our `Io.scripted` drops writes, and the engine script language, seeded simulation clock and HTTP `route`s exist only in `tests/desktop`.
 
@@ -537,6 +558,8 @@ expect requests 1
 ```
 
 ### 4. Have one effect API in app code: tasks; keep reply effects as sugar or retire them
+
+Status, revised 2026-11-26: designed in `docs/BOINK_TASK_WRITES.md` (task writers, `io : Io({})` plus `Writer(T)`, async handlers X2b); not built. The `submit!` below shows the older `Io(s)` form.
 
 **Problem.** Apps see two models: `ctx.post!(url, body, |r| |s| ...)` (signup) and `ctx.run!(|io| ...)` (checks). The curried reply reads worse than roc-gui's `{ pending, run, resolve }` and than our own tasks.
 
@@ -584,14 +607,14 @@ The two verdict columns rate ours against each rival.
 |---|---|---|---|
 | 1. Programming model, composition, shared state | **better** | **on par** (slightly better: in-place lenses, composables, `each_sel`; worse: no `delegate`) | |
 | 2. Boilerplate and readability | **better** | **on par** (ours shorter, theirs more explicit) | |
-| 2. Type safety of props and events | **worse** | **worse** | Wrong-widget attributes and string tokens are unchecked; fix 2 |
+| 2. Type safety of props and events | **worse** (L3) | **worse** (L3) | Revised 2026-11-26: templates check elements against a schema and type attribute values (A+); L3 `Dvui` unchanged |
 | 3. Effects and concurrency (design) | **better** | **better** | Direct style, structured scopes, cancellation by data, combinators, HTTP abort |
-| 3. Effects and concurrency (running today) | **worse** | **worse** | Desktop phases 11–14 are not done |
-| 4. Testability without a host | **better** (UI driving + law) | **worse** (no shipped async spec runner) | Fix 3 |
+| 3. Effects and concurrency (running) | **better** | **on par** [inferred] | Revised 2026-11-26: the DVUI platform runs tasks, combinators, HTTP(S) and WebSockets; roc-gui's resource breadth is still larger |
+| 4. Testability without a host | **better** (UI driving + law) | **on par** [inferred] | Revised 2026-11-26: `.scm` specs with a native runner and effect steps (SP0 to SP2c); desktop runners open |
 | 5. Styling, widgets | **worse** (no canvas or floating layer; Terrocotta's style builder is nicer) | **worse** (much smaller set) | Fix 5 |
 | 5. Platform reach | **better** (web + desktop from one core) | **better** for web, **worse** for desktop OSes | |
-| 6. Reactivity guarantees | **better** (fine-grained vs everything per frame) | **better** (holes vs boundary re-render with fresh nodes), with a sharper pitfall (write modes) | Fix 1 |
-| 7. Learning curve | **worse** | **worse** (more concepts and rules) | Fixes 1 and 4 remove several |
+| 6. Reactivity guarantees | **better** (fine-grained vs everything per frame) | **better** (holes vs boundary re-render with fresh nodes) | Revised 2026-11-26: write modes gone; L3 labels are the one promise, read by `boink check` |
+| 7. Learning curve | **on par** [inferred] | **better** for templates [inferred] | Revised 2026-11-26: about 9 concepts for a template app (Terrocotta about 8, roc-gui about 12) |
 | 7. Roc idiom fit | **on par** | **on par** (`?` and `=>` better; props-as-records worse) | |
 | 8. Maturity and risk | **worse** | **worse** | More compiler exposure; not shipped; the pin may help |
 

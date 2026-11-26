@@ -1,6 +1,6 @@
 # Boink: a keyed table with sorted and filtered views, as a package
 
-Status: design and step plan, 2026-11-26. No source is changed. It answers row 6 of `docs/BOINK_VS_ROC_SIGNALS.md` section 9 (compare doc) and the "keyed table" row of `docs/BOINK_WRITES.md` section 8 (writes doc). Step prefix: TB. Probe: `.tmp/tables/` (not committed).
+Status: design and step plan, 2026-11-26. No source is changed. It answers row 6 of `docs/BOINK_COMPARISONS.md` 2.9 (compare doc) and the "keyed table" row of `docs/BOINK_WRITES.md` section 8 (writes doc). Step prefix: TB. Probe: `.tmp/tables/` (not committed).
 
 Labels: [source] read at path:line; [measured] run here (section 2.1); [inferred] reasoning, not checked. "RS" is roc-signals at `57a4137` (`.tmp/roc-signals/design.md`). "consolidate doc" is `docs/BOINK_CONSOLIDATE.md`.
 

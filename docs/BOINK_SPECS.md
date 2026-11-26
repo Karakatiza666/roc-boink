@@ -1,6 +1,6 @@
 # Boink specs, walks, soak and model fuzzing
 
-Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `docs/BOINK_VS_ROC_SIGNALS.md` section 9. Step prefixes: SP (specs, walks, soak) and FZ (model fuzzing). roc-signals (RS) is read at `57a4137`.
+Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `docs/BOINK_COMPARISONS.md` 2.9. Step prefixes: SP (specs, walks, soak) and FZ (model fuzzing). roc-signals (RS) is read at `57a4137`.
 
 ## 1. Decision
 

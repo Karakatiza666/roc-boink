@@ -1,6 +1,6 @@
 # Boink: write sets from what a template handler did
 
-Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. No source is changed. It answers row 1 of section 9 of `docs/BOINK_VS_ROC_SIGNALS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
+Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. No source is changed. It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
 
 Evidence labels: [source] read at path:line; [measured] run here; [inferred] reasoning, not checked.
 
@@ -14,7 +14,7 @@ Evidence labels: [source] read at path:line; [measured] run here; [inferred] rea
 | 4 | One mechanism with H1 and the task writes doc: an arm is a set id made at load. A run with one arm uses that id with no join |
 | 5 | L3 gets nothing new. Its handlers are opaque Roc; a user report would be a promise (section 6) |
 
-Effect: a key that changes nothing wakes nothing. In the compare doc 4.1 sample, a keydown that is not Enter wakes `draft todos next` today (about 2n + 3 hole calls for n shown todos, with a keys call) and 0 after [inferred, from `boink explain` below].
+Effect: a key that changes nothing wakes nothing. In the compare doc 2.4.1 sample, a keydown that is not Enter wakes `draft todos next` today (about 2n + 3 hole calls for n shown todos, with a keys call) and 0 after [inferred, from `boink explain` below].
 
 ## 2. What exists today
 
@@ -149,7 +149,7 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | Point | Text |
 |---|---|
 | What L3 gets | Nothing new. Its handlers are opaque `s -> s`; the library cannot see a branch. `on_edit` with `Keep` already reports no edit, but its other fields keep `.writes(...)` |
-| Why not `Ctx.wrote!(labels)` for users | It would be a third promise beside `Html.scope` and `.writes`, and the user said L3 is not a priority (compare doc 9, row 2) |
+| Why not `Ctx.wrote!(labels)` for users | It would be a third promise beside `Html.scope` and `.writes`, and the user said L3 is not a priority (compare doc 2.9, row 2) |
 | Templates in L3 apps | A `.boink` component in an L3 app gets arms like any template |
 
 ## 7. Alternatives rejected
@@ -176,7 +176,7 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | V1 [E] | Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
 | V2 | boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
 | V3 | Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
-| V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
+| V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
 ## 9. Open questions
 
@@ -198,7 +198,7 @@ Rows for 6.2 (after the X3 row):
 | V1 [E] | Engine: token 0 of a handler op stays the static set, `#b<mask>` the base set, `#<mask>` per arm; one app list `ARMSETS` of arm tables (equal tables shared); `arm <mask>` report word on kind 10; narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report (BOINK_RUN_WRITES 3.3, 3.4, 12) | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig` | Unit tests of 8 V1; mutants (ignore bit 0; no table compare); calls on every example identical; sizes per BOINK_RUN_WRITES 12.5 (default: engine at most +1,000 B); allocs; web; desktop; DVUI | V0f, X2b |
 | V2 | boink: arm sets, one act table per module with the `Ctx` for every act, `#b` and `#` tokens, `arm` lines in acts, `boink explain` arm lines, LSP hover (BOINK_RUN_WRITES 3.2, 12.3). Owner: the boink session | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens | boink-test; boink-lsp-test; new `tests/boink/arms`; sizes per BOINK_RUN_WRITES 12.5 (no reporting act: at most +50 B per module; at most 60 B per report line); mutant (one arm unreported) fails the check host | V1 |
 | V3 | Template TodoMVC keydowns as statements; e2e `TODOMVC_KEY_CALLS` (a non-Enter key: 0 hole calls) | `examples/todomvc_tpl/`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh` | calls; render law; sizes per BOINK_RUN_WRITES 12.5 (rewrite and arms as two lines); allocs | V2 |
-| V4 | Docs for V1 to V3: writes doc 3.4, 8, 10; TEMPLATES_DESIGN 4.5, 5.11; compare doc 1; CHANGELOG | docs | Links and line numbers checked | V3 |
+| V4 | Docs for V1 to V3: writes doc 3.4, 8, 10; TEMPLATES_DESIGN 4.5, 5.11; compare doc 2.1; CHANGELOG | docs | Links and line numbers checked | V3 |
 ```
 
 Row for 6.1 (between orders 9 and 10):

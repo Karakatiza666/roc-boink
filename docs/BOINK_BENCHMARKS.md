@@ -1,6 +1,6 @@
 # Boink benchmarks: one record of sizes and times, and an official benchmark run
 
-Status: design, 2026-11-26. Item 7 of `docs/BOINK_VS_ROC_SIGNALS.md` section 9: "Record the published sizes and times in the repo, with their conditions." Step prefix: BM (two letters, to avoid collisions with the other design sessions). No code is changed by this file.
+Status: design, 2026-11-26. Item 7 of `docs/BOINK_COMPARISONS.md` 2.9: "Record the published sizes and times in the repo, with their conditions." Step prefix: BM (two letters, to avoid collisions with the other design sessions). No code is changed by this file.
 
 ## 1. Decision
 
@@ -159,7 +159,7 @@ Fair common subset:
 
 | Alternative | Reason |
 |---|---|
-| L3 `jsbench.roc` as the entry | The user chose templates as the tool for apps (VS doc 9, row 2); the template build is also smaller (76,599 against 89,358 B before W7 [source: `docs/BOINK_CONSOLIDATE.md:860` W7 note]) |
+| L3 `jsbench.roc` as the entry | The user chose templates as the tool for apps (`docs/BOINK_COMPARISONS.md` 2.9, row 2); the template build is also smaller (76,599 against 89,358 B before W7 [source: `docs/BOINK_CONSOLIDATE.md:860` W7 note]) |
 | The check host with `?nocheck` (today's bench) | Not what users ship; the release host has no debug check |
 | Only `bench.mjs` | No other framework uses it; it misses paint, which jfb counts |
 | Gate times in CI | Noise of 0.5 ms and more, and whole-run shifts from the machine [source: `docs/BOINK_SIGNALS.md` 7.3 findings] |
@@ -179,7 +179,7 @@ Fair common subset:
 | BM3 | jfb entry: drop `lbl`/`remove`, unselected-row `class` check, `perf/jfb/boink-keyed/`, its build in the script | `examples/jsbench_tpl/Bench.boink`, `examples/jsbench.roc`, `tests/e2e/jsbench_test.roc`, `perf/jfb/` | desktop session | web (jsbench_test with the same `JSBENCH_*` call counts); allocs unchanged; sizes record updated with the reason | BM2 |
 | BM4 | First local jfb run (6.3): `isKeyed`, CPU, memory, startup and size groups for boink, boink-l3, vanillajs, and RS when it builds | `perf/runs/`, `scripts/perf-record.sh` | desktop session | `isKeyed` with no `ERROR`; every group finishes under its cap; the run file with its conditions committed | BM3 |
 | BM5 | `perf-record.sh desktop` and `dvui` around the existing perf scripts, plus peak RSS and host bytes | `scripts/perf-record.sh`, `perf/runs/` | desktop session | One run file each committed; existing perf scripts unchanged in output | BM2 |
-| BM6 | Docs: `docs/BOINK_SIGNALS.md` 7.3 and VS doc 7 point to `perf/`; CHANGELOG | docs | desktop session | Links and line numbers checked | BM4 |
+| BM6 | Docs: `docs/BOINK_SIGNALS.md` 7.3 and `docs/BOINK_COMPARISONS.md` 2.7 point to `perf/`; CHANGELOG | docs | desktop session | Links and line numbers checked | BM4 |
 
 No step touches `zig/boink` or `hostlib/engine`. `Bench.boink` is an example; its compiled output changes only in static class text.
 
