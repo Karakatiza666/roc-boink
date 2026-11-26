@@ -1,0 +1,22 @@
+# Third-party licenses
+
+From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, `THIRD_PARTY_LICENSES.md`, less the entries of the parts not taken (docs/TEMPLATE_TARGETS.md 3.6). `UPSTREAM.md` lists the parts taken.
+
+The repository's own code is under the [UPL 1.0](LICENSE-UPL). This file lists
+code it copies from elsewhere, the packages it fetches, and what its
+applications link at run time.
+
+## Entries removed
+
+Each upstream entry is about a part that is not taken. No upstream entry is left.
+
+| Upstream section | Entry | Why removed |
+|---|---|---|
+| Media under other licences | *Polymorphic Defunctionalization Through Lambda Set Specialization* (the starter example's song and lyrics, CC BY 4.0) | `examples/starter` is not taken |
+| Roc packages the compiler fetches | roc-signals 0.8.0-rc2 (the engine package: `Engine`, `Layout`, `Wire`, `Worker`) | boink replaces the roc-signals engine; nothing here imports it |
+| Roc packages the compiler fetches | roc-parser 6.0.0-rc.5 | the engine package imports it; not used |
+| Roc packages the compiler fetches | basic-cli 0.28.1, roc-lang/http 1.0.0 | upstream scripts only; not taken |
+| Roc packages the compiler fetches | roc-blueprint 0.13.0 | evaluates upstream `Blueprint.roc`; not taken |
+| macOS system libraries and generated stubs | the `.tbd` stubs from `host/interfaces.json`, and the prebuilt `libhost.a` | not taken (open question O3 of docs/BOINK_MACOS_HANDOVER.md); the Swift host here is built from source |
+
+The taken Swift views link AppKit, Foundation and the Swift runtime. macOS supplies them at run time; this repository does not copy or redistribute them.

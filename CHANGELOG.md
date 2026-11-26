@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Targets T10: the roc-native-macos import (docs/TEMPLATE_TARGETS.md 5.2, 3.6)
+
+- Upstream: roc-native-macos `1b4142f6f5ceea9915662bfb3568bdb12b0230c9` (2026-11-25, the latest `main`), 107 commits after `15f3a0e` of TEMPLATE_TARGETS 1.4. `platforms/macos/UPSTREAM.md` names it and has a row for each file: here, upstream path, kept, changed or dropped.
+- `platforms/macos/host/`: `Views.swift`, `Frames.swift`, `Hover.swift`, `Assets.swift` (kept) and `Lists.swift` (changed: one comment named the roc-signals op `INST`). They are extensions of upstream's `Host` and do not compile alone; UPSTREAM.md lists the names they use from files not taken, for T14.
+- `packages/macos/Words.roc` (changed, from upstream `platform/Ui.roc`): the 22 look types, the 22 view `*_word` encoders and `hex6`, in one type module `Words`, with 5 of their `expect`s. `roc check packages/macos/Words.roc`: no errors; `roc test`: 5 of 5 pass. The builders are not taken (T11 writes them as `View.node`). The 4 surface encoders are dropped (`ui-surface` is not in T10).
+- Dropped: `host/Keys.swift`, as C4 says: it decodes roc-signals keymaps, and boink has none. T11 makes the key design.
+- Licence: `platforms/macos/LICENSE-UPL` (the upstream `LICENSE`, UPL 1.0, with its copyright line); `platforms/macos/THIRD_PARTY_LICENSES.md` (the upstream file less the entries of parts not taken: no entry is left, and a table says why each went). Each taken file starts with `From roc-native-macos <commit>, UPL 1.0 (see platforms/macos/LICENSE-UPL)`.
+- New check `scripts/macos-upstream-check.sh`, CI step `macos-upstream`: the licence files, the `Commit:` line of UPSTREAM.md, the header line and a row for each taken file, a file for each kept or changed row, and no roc-signals name in a taken file (the project name, its engine API `Engine`, `Signal(`, `Elem(`, `Wire`, `Worker`, `attr_s`, the wire op codes that boink does not have, keymaps and chords, the Roc and Swift glue).
+- Mutants, each fails the check: `INST` put back in `Lists.swift`; `import Engine` in `Words.roc`; `Keys.swift` taken as it is; `LICENSE-UPL` removed; the `Hover.swift` row removed; a wrong commit in a header line.
+
 ### Specs SP1c: effects natively on a test-only spec platform (docs/BOINK_SPECS.md 16.11)
 
 - New test-only platform `platforms/spec/`: a web app is built against it with `roc build --replace-dep ./platforms/web/main.roc ./platforms/spec/main.roc` (no app source change) and linked with its small host (a cell of boxed values, stdout, argv, file reads). `Task` and `WebSocket` have the web API (children run at once; no network). No release build names it.

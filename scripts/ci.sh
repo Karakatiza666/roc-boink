@@ -13,6 +13,8 @@
 #                      not formatted yet)
 #   test               zig build test           (roc expects, Zig unit tests, node harnesses)
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
+#   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
+#                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
 #   e2e-web-1          zig build e2e-web-1      (part 1 of the Boink browser suite, e2e-web-2 part 2:
@@ -155,7 +157,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp grammar e2e-web-1 e2e-web-2 spec-web l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp macos-upstream grammar e2e-web-1 e2e-web-2 spec-web l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -254,6 +256,7 @@ Z=("$ZIG" build -Droc="$ROC")
 
 capped test "${Z[@]}" test
 capped boink-lsp "${Z[@]}" boink-lsp-test
+capped macos-upstream scripts/macos-upstream-check.sh
 if [ -x .tmp/tools/bin/tree-sitter ] || command -v tree-sitter >/dev/null; then
 	capped grammar editors/tree-sitter-boink/test/run.sh
 else
