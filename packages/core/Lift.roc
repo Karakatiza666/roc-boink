@@ -278,39 +278,9 @@ Lift :: [].{
 	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
 	each_window = |lens, key, win, spacer, item| {
 		plan = |s| win_plan(lens.read(s), win.read(s), key)
-		# The index in the list of the row at place `k` of the window.
-		row_at = |s, env, d|
-			match win_role(plan(s), item_at(env, d)) {
-				Row(i) => i
-				_ => crash "each_window: a spacer is not a row"
-			}
-		z = {
-			get: |s, env, d| item_at(lens.read(s), row_at(s, env, d)),
-			over: |s, env, d, f| {
-				i = row_at(s, env, d)
-				lens.modify(s, |xs| update_at(xs, i, f))
-			},
-			take!: |s, env, d, k!| k!(s, item_at(lens.read(s), row_at(s, env, d))),
-			put: |s, env, d, a| {
-				i = row_at(s, env, d)
-				lens.modify(s, |xs| update_at(xs, i, |_| a))
-			},
-			step: 1,
-			list: Ok(
-				|s, env, d, f| {
-					i = row_at(s, env, d)
-					lens.modify(s, |xs| f(i, xs))
-				},
-			),
-			drop: Ok(
-				|s, env, d, p| {
-					i = row_at(s, env, d)
-					lens.modify(s, |xs| drop_if(xs, i, p))
-				},
-			),
-			select: Err(Pass),
-			drop_self: Bool.False,
-		}
+		# The env entry of a place is set by its indexed key (`win_keys`): a row's index
+		# in the list, or `win_spacer` plus the rows of a gap. So the holes of a row and
+		# of a gap read no plan, and a row reads the list once for each hole (EW1).
 		# The row that holds the focus: focusin pins it, focusout unpins it. Both
 		# change no row that stays in the window (mode 4).
 		pin = On(
@@ -318,7 +288,7 @@ Lift :: [].{
 			4,
 			Pure(
 				|s, env, d, _| {
-					i = row_at(s, env, d)
+					i = item_at(env, d)
 					k = key(item_at(lens.read(s), i))
 					win.modify(s, |w| { ..w, focus: k, focus_at: i })
 				},
@@ -329,24 +299,16 @@ Lift :: [].{
 			4,
 			Pure(
 				|s, env, d, _| {
-					i = row_at(s, env, d)
+					i = item_at(env, d)
 					win.modify(s, |w| if (w.focus_at == i) { ..w, focus: "" } else w)
 				},
 			),
 		)
-		row_view = with_attrs(lift(item, z), [pin, unpin])
-		gap_px = |s, env, d|
-			match win_role(plan(s), item_at(env, d)) {
-				Gap(n) => "${(n * win.read(s).row).to_str()}px"
-				_ => "0px"
-			}
-		place = |s, env, d|
-			match win_role(plan(s), item_at(env, d)) {
-				Row(_) => "r"
-				_ => "g"
-			}
+		row_view = with_attrs(lift(item, item_zoom(lens, item_read(lens), item_write(lens), Bool.False)), [pin, unpin])
+		gap_px = |s, env, d| "${(item_at(env, d).minus_saturated(win_spacer) * win.read(s).row).to_str()}px"
+		place = |_, env, d| if (item_at(env, d) >= win_spacer) "g" else "r"
 		rows = Each(
-			|s, _, _| win_keys(lens.read(s), plan(s), key),
+			|s, _, _| win_keys(lens.read(s), win.read(s), key),
 			Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
 		)
 		first = |p|
@@ -419,38 +381,6 @@ win_plan = |xs, w, key| {
 	{ len, start, end, stripe: w.stripe, pin }
 }
 
-# What is at place `k` of the mounted rows: row `i` of the list, a gap of `n` rows
-# between the focused row and the window (one element with the height), or a
-# zero-height filler after a gap, so the gap counts as `win_gap_count` siblings.
-win_role : WinPlan, U64 -> [Row(U64), Gap(U64), Fill]
-win_role = |p, k|
-	match p.pin {
-		NoPin => Row(p.start + k)
-		Above(i) => {
-			gap = p.start - i - 1
-			g = win_gap_count(gap, p.stripe)
-			if k == 0 {
-				Row(i)
-			} else if k <= g {
-				if (k == 1) Gap(gap) else Fill
-			} else {
-				Row(p.start + k - 1 - g)
-			}
-		}
-		Below(i) => {
-			gap = i - p.end
-			g = win_gap_count(gap, p.stripe)
-			m = p.end - p.start
-			if k < m {
-				Row(p.start + k)
-			} else if k < m + g {
-				if (k == m) Gap(gap) else Fill
-			} else {
-				Row(i)
-			}
-		}
-	}
-
 # Sibling parity (`Lift.Window.stripe`): a spacer for `n` rows counts as a number of
 # elements equal to `n` modulo the stripe, so every mounted row keeps the sibling
 # place of its index in the whole list. A gap of `n` rows: `n` modulo the stripe
@@ -471,24 +401,34 @@ win_fill = |first, stripe| {
 win_fill_keys : U64 -> List(Str)
 win_fill_keys = |n| (0.U64..<n).iter().map(|i| i.to_str()).collect()
 
-# The keys of the mounted places. A gap's key holds its size, so a scroll that
-# changes the gap mounts a new spacer and keeps every row.
-win_keys : List(a), WinPlan, (a -> Str) -> List(Str)
-win_keys = |xs, p, key| {
-	keys = xs.sublist({ start: p.start, len: p.end - p.start }).map(key)
+# The env entry of a gap or filler place of an `each_window` is this plus the rows of
+# the gap (0 for a filler); a row's is its index in the list, below this. The engine
+# reads an index as a `u32`, so a list has fewer rows than this.
+win_spacer : U64
+win_spacer = 2147483648
+
+# The indexed keys of the mounted places (`View.item_at`): "\u(1)<env entry> <key>". A
+# row's key is its key, so a row that moves in the list keeps its block. A gap's key
+# holds its size, so a scroll that changes the gap mounts a new spacer and keeps every
+# row.
+win_keys : List(a), Lift.Window, (a -> Str) -> List(Str)
+win_keys = |xs, w, key| {
+	p = win_plan(xs, w, key)
+	row = |i| "\u(1)${i.to_str()} ${key(item_at(xs, i))}"
+	keys = xs.sublist({ start: p.start, len: p.end - p.start }).map_with_index(|x, j| "\u(1)${(p.start + j).to_str()} ${key(x)}")
 	gap_keys = |n| {
 		g = win_gap_count(n, p.stripe)
 		if g == 0 {
 			[]
 		} else {
-			fill = (1.U64..<g).iter().map(|j| "\u(1)fill ${j.to_str()}").collect()
-			["\u(1)gap ${n.to_str()}"].concat(fill)
+			fill = (1.U64..<g).iter().map(|j| "\u(1)${win_spacer.to_str()} \u(1)fill ${j.to_str()}").collect()
+			["\u(1)${(win_spacer + n).to_str()} \u(1)gap ${n.to_str()}"].concat(fill)
 		}
 	}
 	match p.pin {
 		NoPin => keys
-		Above(i) => [key(item_at(xs, i))].concat(gap_keys(p.start - i - 1)).concat(keys)
-		Below(i) => keys.concat(gap_keys(i - p.end)).append(key(item_at(xs, i)))
+		Above(i) => [row(i)].concat(gap_keys(p.start - i - 1)).concat(keys)
+		Below(i) => keys.concat(gap_keys(i - p.end)).append(row(i))
 	}
 }
 
@@ -519,19 +459,20 @@ lens_zoom = |lens| {
 
 # The zoom of an `each` item, with the take and put of its effectful handlers.
 each_of : Lens(s, List(a)), (a -> Str), View(a), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> View(s)
-each_of = |lens, key, item, take!, put, is_stored| {
-	z = {
-		get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
-		over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
-		take!,
-		put,
-		step: 1,
-		list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
-		drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
-		select: Err(Pass),
-		drop_self: is_stored,
-	}
-	Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, z))
+each_of = |lens, key, item, take!, put, is_stored| Each(|s, env, d| range_of(lens.read(s), env, d).map(key), lift(item, item_zoom(lens, take!, put, is_stored)))
+
+# The zoom of the item at index `env[d]` of the list behind `lens` (`each`, `each_window`).
+item_zoom : Lens(s, List(a)), (s, List(U64), U64, (s, a => s) => s), (s, List(U64), U64, a -> s), Bool -> Zoom(s, a)
+item_zoom = |lens, take!, put, is_stored| {
+	get: |s, env, d| item_at(lens.read(s), item_at(env, d)),
+	over: |s, env, d, f| lens.modify(s, |xs| update_at(xs, item_at(env, d), f)),
+	take!,
+	put,
+	step: 1,
+	list: Ok(|s, env, d, f| lens.modify(s, |xs| f(item_at(env, d), xs))),
+	drop: Ok(|s, env, d, p| lens.modify(s, |xs| drop_if(xs, item_at(env, d), p))),
+	select: Err(Pass),
+	drop_self: is_stored,
 }
 
 # The stored mark (W5, docs/BOINK_WRITES.md 3.3): a label scope whose labels are
@@ -909,4 +850,23 @@ expect {
 	view : View({ rows : List(Str), n : I64 })
 	view = View.el("table", [], [Lift.each_eq(rows, |r| r, View.el("tr", [], [View.text_of(|r| r)])), Lift.focus_eq(n, View.text_of(|x| x.to_str()))])
 	View.render(view, { rows: ["a", "b"], n: 3 }) == "<table><tbody><tr>a</tr><tr>b</tr></tbody>3</table>"
+}
+
+# EW1: an `each_window` over a computed list (here reversed). The keys hole plans the
+# window once and gives each place its env entry (a row's index in the list, a gap's
+# rows plus `win_spacer`), so a row's holes read no plan. A row pinned above the
+# window (focus "i" at index 1) sits before a gap of one row.
+expect {
+	rev = Lens.new(|m| m.xs.rev(), |m, _| m)
+	win = Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) })
+	spacer = |h| View.el("i", [Hole(14, "height", h)], [])
+	view = View.el("div", [], Lift.each_window(rev, |x| x, win, spacer, View.el("b", [], [View.text_of(|x| x)])))
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 1, focus: "", focus_at: 0 }
+	m = { xs: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], win: w }
+	pinned = { ..m, win: { ..w, focus: "i", focus_at: 1 } }
+	sp = |n| "<i style=\"height: ${n}px\"></i>"
+	keys = win_keys(pinned.xs.rev(), pinned.win, |x| x)
+	View.render(view, m) == "<div>${sp("30")}<b>g</b><b>f</b><b>e</b>${sp("40")}</div>"
+		and View.render(view, pinned) == "<div>${sp("10")}<b>i</b>${sp("10")}<b>g</b><b>f</b><b>e</b>${sp("40")}</div>"
+		and keys == ["\u(1)1 i", "\u(1)2147483649 \u(1)gap 1", "\u(1)3 g", "\u(1)4 f", "\u(1)5 e"]
 }
