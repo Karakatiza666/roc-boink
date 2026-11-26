@@ -332,6 +332,10 @@ must match, unless `@n` is given.
 | `expect edit SEL "text"`, `expect focused SEL`, `expect splices N`, `expect disabled N`, `expect restyled N`, `expect themes N` | (DVUI) widget state |
 | `expect rects "FILE"`, `expect styles "FILE"` | (DVUI) layout and style goldens next to the script (`--boink-update` writes them). A rect is a widget's border box from the CSS layout; under `BOINK_LAYOUT=dvui` (the deprecated DVUI layout) rect goldens are read from a `dvui/` folder next to `FILE` |
 | `checks "line\nline"` | the tree check lines the next step must report (a negative test) |
+| `expect tween SEL "alpha=A dx=X dy=Y height=H width=W" [@n]` | (E8, `dvui.Tween`) the values the node is drawn with now, any of them, within 0.001; with no play its own state (`alpha=1 dx=0 dy=0 height=1 width=1`) |
+| `expect leaving N` | (E8) N top nodes of leaving blocks: drawn while their outro plays, not hit, not in the render law |
+| `expect transitions N` | headless: N tween plays running; DVUI: transitions, enter animations and tween plays unfinished in the last frame |
+| `motion reduce\|full` | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too) |
 
 **Counters** (`expect counters`), cumulative over the run:
 
@@ -352,7 +356,7 @@ must match, unless `@n` is given.
 | Line | Does |
 |---|---|
 | `sim [SEED]` | the simulation host (the seed orders same-time timers; `--boink-seeds` overrides it) |
-| `advance MS` | (sim) moves the virtual clock, firing timers, routed responses and `every` ticks (at the multiples of the period, on a clock from 0; data the tick time in ms) in order |
+| `advance MS` | (sim) moves the virtual clock, firing timers, routed responses and `every` ticks (at the multiples of the period, on a clock from 0; data the tick time in ms) in order. Tween plays (E8) run on this clock headless; in the DVUI walk `advance` also runs MS / 100 frames of DVUI's clock (MS a multiple of 100), so one script runs in both |
 | `route METHOD URL STATUS "body" [MS]` | answers that request after MS ms (sim: virtual; real: wall time, no network) |
 | `max_tasks N` | lowers the live-task limit (R15) |
 | `real` | the real host: wall clock, HTTP, stdio, WebSockets |

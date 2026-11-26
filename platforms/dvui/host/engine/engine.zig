@@ -26,6 +26,13 @@
 //! bytes, flag)`, `on(node, event, block, handler)`, `sub(node, block, index, kind,
 //! arg)`, `unsub(block, index)`, `move(first, last, before)`, `remove(first, last)`.
 //! `before` NONE means the end of the root container.
+//!
+//! Animation (E8, `dvui.Tween`; docs/ANIMATION_DESIGN.md 4.2 to 4.4): the hooks `intro`,
+//! `leave` and `revive` of the shared engine go to the sink as `intro(first, last, base)`,
+//! `leave(block, first, last, base)` and `revive(block, first, last, base)`; the sink's
+//! player calls back `on_left(block)` when a leaving block's outro ended (`Core.left`, in
+//! process). A leaving block's tasks are canceled when it leaves (`onLeave`, while the
+//! model before the write is kept for R9), not when it is freed. FLIP (`flip`) is E8e.
 const std = @import("std");
 const file = @This();
 const roc = @import("../roc.zig");
@@ -183,9 +190,29 @@ pub fn Engine(comptime Sink: type) type {
                 SINK.remove(Core.firstNode(i), Core.lastNode(i));
             }
 
+            /// E8: a block mounted by a refresh plays its intros (the sink's player).
+            pub fn intro(i: u32) void {
+                SINK.intro(Core.firstNode(i), Core.lastNode(i), blk(i).base);
+            }
+            /// E8: a removed block with an outro leaves: its nodes stay until `on_left`.
+            pub fn leave(i: u32) void {
+                SINK.leave(handleOf(i), Core.firstNode(i), Core.lastNode(i), blk(i).base);
+            }
+            /// E8: leaving block `i` was mounted again; its outros reverse.
+            pub fn revive(i: u32) void {
+                SINK.revive(handleOf(i), Core.firstNode(i), Core.lastNode(i), blk(i).base);
+            }
+            /// E8: each block of a leaving subtree, as it freezes (still live): the scheduler
+            /// cancels its tasks now, as for a block freed by the refresh (R6, R7, R9).
+            pub fn onLeave(i: u32) void {
+                if (on_free) |f| f(handleOf(i));
+            }
+
             /// The scheduler first (its tasks are canceled, R6/R7; R9 keeps the env), while
-            /// the block and its parents are intact.
+            /// the block and its parents are intact. A frozen block (not live) had its call
+            /// at `onLeave`.
             pub fn onFree(i: u32) void {
+                if (!blk(i).live) return;
                 if (on_free) |f| f(handleOf(i));
             }
             pub fn onWriteFrom(_: u32) void {}
@@ -220,6 +247,7 @@ pub fn Engine(comptime Sink: type) type {
         /// the end of the sink's root.
         pub fn start(sink: *Sink, flags: []const u8) void {
             SINK = sink;
+            sink.on_left = &leftBlock;
             compile.misplaced = &misplaced;
             Core.DBG_EVENT = "init";
             Core.MODEL = abi.roc_init(roc.str(flags));
@@ -227,6 +255,13 @@ pub fn Engine(comptime Sink: type) type {
             Core.EPOCH = 1;
             Core.STAT_CALLS = 0;
             _ = Core.mountBlock(root, NONE, .root, "", 0, NONE);
+            flushReport();
+        }
+
+        /// E8: the outro of leaving block `bh` ended (the sink's player): its nodes go and
+        /// it is freed. A block that revived or went with a block around it: no op.
+        fn leftBlock(bh: u32) void {
+            _ = Core.left(bh);
             flushReport();
         }
 

@@ -183,7 +183,9 @@ fn collect(w: *Walker, l: *List, h: u32) void {
         // Widgets 3: a tree row under a collapsed branch is not an item (walked as an
         // other: it draws nothing).
         const nd = w.tree.node(c);
-        if (Walker.drawn(nd.kind) and !nd.flags.hidden) l.items.append(w.gpa, c) catch oom() else l.others.append(w.gpa, c) catch oom();
+        // E8: a leaving item is not an item either (not counted, not drawn: its outro is not
+        // seen in a culled list; it goes when the outro ends).
+        if (Walker.drawn(nd.kind) and !nd.flags.hidden and !nd.flags.leaving) l.items.append(w.gpa, c) catch oom() else l.others.append(w.gpa, c) catch oom();
     }
     l.epoch = w.tree.struct_epoch;
     l.sums_dirty = true;
@@ -329,8 +331,8 @@ fn walkList(w: *Walker, h: u32, cc: Ctx) void {
     const dir = cc.dir;
     const items = l.items.items;
     const count = items.len;
-    // Zero-size children: walked as usual (they draw nothing).
-    for (l.others.items) |o| w.walkNode(o, cc);
+    // Zero-size children: walked as usual (they draw nothing). E8: a leaving item is not drawn.
+    for (l.others.items) |o| if (!w.tree.node(o).flags.leaving) w.walkNode(o, cc);
     if (count == 0) return;
     const pos = l.pos.items;
     const vp = sc.si.viewport;

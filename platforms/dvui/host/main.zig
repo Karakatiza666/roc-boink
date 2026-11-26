@@ -254,7 +254,12 @@ fn runHeadless(args: []const []const u8) u8 {
     E.start(&tree, flags);
     tasks.setCheckLaw(check);
     tasks.enableReal(&tree);
-    while (tasks.exitCode() == null and !tasks.idle()) tasks.realTurn(std.time.ns_per_s);
+    while (tasks.exitCode() == null and !tasks.idle()) {
+        tasks.realTurn(std.time.ns_per_s);
+        // E8: tween plays on the wall clock (nothing is drawn; a leaving block goes when its
+        // outro would have ended, at the next turn after it).
+        tree.tweenTick(tasks.clockNs());
+    }
     const clean = tasks.shutdown();
     const code = tasks.exitCode() orelse 0;
     const st = tasks.realStats();

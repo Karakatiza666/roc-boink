@@ -1,0 +1,23 @@
+n1 window 0.0 0.0 640.0 480.0
+n2 column#main 0.0 0.0 606.0 44.0
+n3 row 0.0 0.0 606.0 28.0
+n4 button#fade_btn 0.0 0.0 72.0 28.0
+n5 text "fade_btn" 6.0 6.0 60.0 16.0
+n6 button#fly_btn 72.0 0.0 59.0 28.0
+n7 text "fly_btn" 78.0 6.0 47.0 16.0
+n8 button#slide_btn 131.0 0.0 74.0 28.0
+n9 text "slide_btn" 137.0 6.0 62.0 16.0
+n10 button#custom_btn 205.0 0.0 92.0 28.0
+n11 text "custom_btn" 211.0 6.0 80.0 16.0
+n12 button#always_btn 297.0 0.0 88.0 28.0
+n13 text "always_btn" 303.0 6.0 76.0 16.0
+n14 button#outer_btn 385.0 0.0 78.0 28.0
+n15 text "outer_btn" 391.0 6.0 66.0 16.0
+n16 button#bad_btn 463.0 0.0 68.0 28.0
+n17 text "bad_btn" 469.0 6.0 56.0 16.0
+n18 button#fill 531.0 0.0 29.0 28.0
+n19 text "fill" 537.0 6.0 17.0 16.0
+n20 button#clear 560.0 0.0 46.0 28.0
+n21 text "clear" 566.0 6.0 34.0 16.0
+n31 label#fly 0.0 30.5 17.0 16.0
+n29 column#items 0.0 44.0 0.0 0.0

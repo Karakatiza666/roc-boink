@@ -18,6 +18,16 @@
 //!   (`BOINK_REDUCED_MOTION=1`, the driver's `motion reduce`) makes every transition and
 //!   enter animation instant (`dvui.reduce_motion` too). The clock is DVUI's frame time:
 //!   the testing backend's frames are 100 ms apart, so scripts are deterministic.
+//! - **Tween plays** (E8, `dvui.Tween`; the player is `tween.zig`, owned by the tree): `tick`
+//!   moves the player to DVUI's frame time before each walk (100 ms a frame on the testing
+//!   backend). While a play runs, it counts in `running` and asks for the next frame as a
+//!   transition does, so idle stays 0 frames. A node with a `data-boink-*` attribute is
+//!   drawn in a `TweenBox` (`tweenOpen`, `tweenClose`), always, so the DVUI ids of its
+//!   widget do not change when a play starts (R4): the node's layout options (rect, expand,
+//!   gravity, margin) go to the box, the widget fills it. The box moves by the play's `dx`,
+//!   `dy` before it registers (paint only: its min size and so the siblings stay); with
+//!   `height`, `width` below 1 it reports that fraction of its min size to its parent and
+//!   clips (as `AnimateWidget`'s `vertical`; in a Taffy-placed box only the clip, see E8 notes).
 //! - **animate** (`Dvui.animate(Fade|Vertical|Horizontal, ms, ..)`): DVUI's
 //!   `AnimateWidget` around the children, played when the node mounts. `expander` and
 //!   `dialog` with `transition(ms)`: the body grows in, the dialog fades in.
@@ -146,6 +156,12 @@ pub fn setFocus(w: *Walker, win: u32, on: bool) void {
 pub fn beginWalk(w: *Walker) void {
     dvui.reduce_motion = w.w3.reduced_motion;
     w.w3.running = 0;
+    // E8: the tween plays (moved to this frame's time by `tick`) ask for the next frame.
+    const plays = w.tree.tween.running();
+    if (plays > 0) {
+        w.w3.running += @intCast(plays);
+        nextFrame();
+    }
     w.w3.walks +%= 1;
     // Now and then: the transitions of nodes that are gone.
     if (w.w3.walks % 256 == 0 and w.w3.anims.count() > 0) {
@@ -307,6 +323,116 @@ fn animate(w: *Walker, h: u32, ctx: Ctx) void {
     w.walkSeq(h, Walker.childCtx(n, ctx, .vertical, null));
     b.deinit();
     aw.deinit();
+}
+
+// ---------------------------------------------------------------- tween plays (E8)
+
+const tween = tree_mod.tween;
+
+comptime {
+    // R6: each wire word of `Tween.Easing` names a function of `dvui.easing` (tween.zig has
+    // their formulas, for the headless host): a rename upstream fails here.
+    for (tween.words) |word| {
+        if (!@hasDecl(dvui.easing, word)) @compileError("dvui.easing has no " ++ word);
+    }
+}
+
+/// Before the walk: the player at this frame's time and reduced motion (the leaving
+/// blocks whose outros ended go now, before anything reads the tree).
+pub fn tick(w: *Walker) void {
+    w.tree.tween.reduced = w.w3.reduced_motion;
+    const ft: i64 = @intCast(dvui.frameTimeNS());
+    w.tree.tweenTick(w.tween_hold orelse ft - w.tween_offset);
+}
+
+/// The wrapper box of an animated node (R4): a box with the node's layout options, moved
+/// by the play's offset, reporting the size fraction of its min size and clipping.
+pub const TweenBox = struct {
+    wd: dvui.WidgetData,
+    layout: dvui.BasicLayout = .{},
+    v: tween.Values,
+    prev_clip: ?dvui.Rect.Physical = null,
+
+    fn init(self: *TweenBox, opts: dvui.Options, v: tween.Values) void {
+        self.* = .{ .wd = dvui.WidgetData.init(@src(), .{}, opts), .v = v };
+        const d = self.data();
+        // A box larger than its min size (expanded, or placed): the rect shrinks too.
+        if (dvui.minSizeGet(d.id)) |ms| {
+            if (v.height < 1 and d.rect.h > ms.h + 0.001) {
+                const full = d.rect.h;
+                d.rect.h *= @max(v.height, 0);
+                d.rect.y += d.options.gravityGet().y * (full - d.rect.h);
+            }
+            if (v.width < 1 and d.rect.w > ms.w + 0.001) {
+                const full = d.rect.w;
+                d.rect.w *= @max(v.width, 0);
+                d.rect.x += d.options.gravityGet().x * (full - d.rect.w);
+            }
+        }
+        d.rect.x += v.dx;
+        d.rect.y += v.dy;
+        dvui.parentSet(self.widget());
+        d.register();
+        if (v.height < 1 or v.width < 1) self.prev_clip = dvui.clip(d.borderRectScale().r);
+    }
+
+    pub fn widget(self: *TweenBox) dvui.Widget {
+        return dvui.Widget.init(self, data, rectFor, screenRectScale, minSizeForChild);
+    }
+
+    pub fn data(self: *TweenBox) *dvui.WidgetData {
+        return self.wd.validate();
+    }
+
+    pub fn rectFor(self: *TweenBox, id: dvui.Id, min_size: dvui.Size, e: dvui.Options.Expand, g: dvui.Options.Gravity) dvui.Rect {
+        return self.layout.rectFor(self.data().contentRect().justSize(), id, min_size, e, g);
+    }
+
+    pub fn screenRectScale(self: *TweenBox, rect: dvui.Rect) dvui.RectScale {
+        return self.data().contentRectScale().rectToRectScale(rect);
+    }
+
+    pub fn minSizeForChild(self: *TweenBox, s: dvui.Size) void {
+        const ms = self.layout.minSizeForChild(s);
+        self.data().minSizeMax(self.data().options.padSize(ms));
+    }
+
+    fn deinit(self: *TweenBox) void {
+        const d = self.data();
+        if (self.prev_clip) |c| dvui.clipSet(c);
+        if (self.v.height < 1) d.min_size.h *= @max(self.v.height, 0);
+        if (self.v.width < 1) d.min_size.w *= @max(self.v.width, 0);
+        d.minSizeSetAndRefresh();
+        d.minSizeReportToParent();
+        dvui.parentReset(d.id, d.parent);
+    }
+};
+
+/// From `Walker.options` of an animated node: open its wrapper box with the node's layout
+/// options, and let the node's widget fill the box.
+pub fn tweenOpen(w: *Walker, h: u32, o: *dvui.Options) void {
+    w.tw_want = NONE;
+    var bo: dvui.Options = .{ .id_extra = o.id_extra, .name = "tween", .rect = o.rect, .expand = o.expand, .gravity_x = o.gravity_x, .gravity_y = o.gravity_y, .margin = o.margin orelse .{}, .padding = .{}, .border = .{}, .background = false };
+    // The widget's max size, as a border box (the box has no frame of its own).
+    if (o.max_size_content) |m| {
+        const f = o.paddingGet().plus(o.borderGet());
+        bo.max_size_content = .{ .w = m.w + f.x + f.w, .h = m.h + f.y + f.h };
+    }
+    const b = w.arena.allocator().create(TweenBox) catch oom();
+    b.init(bo, w.tree.tweenAt(h) orelse .{});
+    w.tw_stack.append(w.gpa, b) catch oom();
+    o.rect = null;
+    o.expand = .both;
+    o.gravity_x = null;
+    o.gravity_y = null;
+    o.margin = .{};
+    o.max_size_content = null;
+}
+
+/// After an animated node: close the wrapper boxes opened since `mark`.
+pub fn tweenClose(w: *Walker, mark: usize) void {
+    while (w.tw_stack.items.len > mark) w.tw_stack.pop().?.deinit();
+    w.tw_want = NONE;
 }
 
 // ---------------------------------------------------------------- the walk

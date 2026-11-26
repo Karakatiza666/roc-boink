@@ -703,7 +703,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
-    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig" }) |f| {
+    for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig" }) |f| {
         const t = b.addRunArtifact(b.addTest(.{ .name = if (std.mem.startsWith(u8, f, "hostlib/")) "engine-unit-shared" else b.fmt("engine-unit-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
             .root_source_file = b.path(f),
             .target = target,
@@ -729,6 +729,8 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         .{ .name = "gates", .src = "tests/dvui/apps/gates.roc" },
         // Batch 3A: switch_on, Lens.case, a component module, focus_policy.
         .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
+        // E8c: dvui.Tween plays on the simulation's clock.
+        .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
     };
     for ([_][]const u8{ "speed", "dev" }) |opt| {
         for (engine_apps) |app| {
@@ -858,7 +860,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
-/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter and todos as `.boink` templates). Each app
+/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos and fade as `.boink` templates). Each app
 /// is built with `boink build` (the templates into `.boink/`, then `roc build`), linked with
 /// the headless host and run on its script with `--boink-test` (a time limit of 60 s each).
 /// Then boink's DVUI target tests (DL1: tests/boink/target_dvui form, target_dvui_typed
@@ -866,7 +868,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// the test dir keeps (its run.sh checks it equals `boink gen`), so `roc build` builds
 /// them; each runs on its script the same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -877,6 +879,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
     const apps = [_]struct { name: []const u8, module: []const u8 }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
+        // E8: the gate app, a fade in and a leave on the simulation's clock (E8c plays it).
+        .{ .name = "fade", .module = "Fade" },
     };
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
@@ -1142,6 +1146,10 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         // Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle,
         // flow justify, table columns.
         .{ .name = "widgets3", .src = "tests/dvui/apps/widgets3.roc" },
+        // E8c: dvui.Tween plays on DVUI's frames (tween.txt as headless), then the draw's
+        // goldens and the walk time with 100 plays (tween-walk.txt).
+        .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
+        .{ .name = "tween-walk", .src = "tests/dvui/apps/tween.roc", .script = "tween-walk" },
     };
     // `-Ddvui-only=NAME`: only that app (a quick run while working on it). The host
     // library is installed (zig-out/dvui-walk/) for linking an app by hand.

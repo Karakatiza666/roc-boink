@@ -1,6 +1,6 @@
 # Templates on DVUI
 
-A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and the DVUI platform lowers that view as it lowers a `Dvui.roc` view. The examples are in `examples/dvui_tpl/` (`counter`, `todos`, `fade`); the CI step `dvui-tpl` builds `counter` and `todos` and runs their scripts (`fade` is pending E8c, see "Animation directives"). The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
+A DVUI app can write its view as a `.boink` template in place of `Dvui.roc` calls. boink compiles the template to a Roc module with a `view : View(Model)`, and the DVUI platform lowers that view as it lowers a `Dvui.roc` view. The examples are in `examples/dvui_tpl/` (`counter`, `todos`, `fade`); the CI step `dvui-tpl` builds the three and runs their scripts. The design is `docs/TEMPLATE_TARGETS.md` (step T8) and `docs/BOINK_SCHEMA.md` sections 17 and 18.
 
 ## The app
 
@@ -64,7 +64,7 @@ The engine of the DVUI schema is `dvui.Tween` (`packages/dvui/Tween.roc`, `docs/
 | a frame field that does not exist (`{ alpa: 0 }`) | `roc check`: a type mismatch at the value |
 | an `html.Anim` value (`spin : {} -> Anim`) | `roc check`: a type mismatch at the arg |
 
-The DVUI host plays the specs from step E8c (`platforms/dvui/host/tween.zig`). Until E8c, the host does not play them. The example `examples/dvui_tpl/fade` (a fade-in and a leave) builds now; its script `fade.txt` uses the verbs `expect tween` and `expect leaving` of E8c, so it is not in the `dvui-tpl` step yet (pending E8c).
+The DVUI host plays the specs (step E8c, `platforms/dvui/host/tween.zig`): each frame the values of the play (alpha, offset, size fraction) at `easing(p)`; a leaving node stays, drawn but not hit, until its outro ends; shown again during it, it comes back from where it is; reduced motion shows it at once unless `|always`. The example `examples/dvui_tpl/fade` (a fade-in and a leave) runs in the `dvui-tpl` step; its script `fade.txt` checks the values with `expect tween` and `expect leaving` (docs/dvui/TESTING.md).
 
 ## From `Dvui.roc` to a template
 

@@ -37,7 +37,7 @@
 //!   (the range `firstNode(i)`..`lastNode(i)`, after its whole mount). `leave(i)`: block
 //!   `i` was removed, but it has an outro: it is frozen and its nodes stay until the host
 //!   calls `left(handle)`. `onLeave(i)` (optional): each block of a leaving subtree, as it
-//!   freezes. A host without `leave` (the DVUI host) removes every block at once.
+//!   freezes. A host without `leave` (the macOS adapter until T18) removes every block at once.
 //!   `revive(i)` (optional; 4.4, step A5): a refresh mounted leaving block `i` again (the
 //!   same `show` part, `switch` branch and key, or `each` key). It is live again and its
 //!   holes are up to date; the host reverses its outro to the enter phase from the current

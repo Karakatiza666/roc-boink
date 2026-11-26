@@ -97,6 +97,20 @@
 //!     checks "line\nline"          the tree check lines the next step must report (a negative test);
 //!                                  any other check line fails the step as usual
 //!
+//! Animation (E8, `dvui.Tween`; `tween.zig`). The plays run on the simulation's clock headless
+//! (`sim`, then `advance`) and on DVUI's frame clock in the walk; one script runs in both:
+//!
+//!     expect tween SEL "alpha=A dx=X dy=Y height=H width=W" [@n]   the values the node is drawn
+//!                                  with now (any of them, within 0.001); with no play, its own
+//!                                  state (alpha=1 dx=0 dy=0 height=1 width=1)
+//!     expect leaving N             top nodes of leaving blocks (drawn, not hit, not in the render law)
+//!     motion reduce|full           (headless) reduced motion of the player (DVUI: widgets 3's, below)
+//!     expect transitions N         (headless) tween plays running (DVUI: below, with the plays)
+//!     advance MS                   (DVUI) the simulation's clock and MS / 100 frames of DVUI's
+//!                                  (100 ms each): MS a multiple of 100
+//!     expect walk_ratio R          (DVUI) the fastest frame of the last `bench` over that of the one
+//!                                  before, at most R (the least load noise; only in a non-Debug build)
+//!
 //! Added for the app-facing runner (`--boink-test`, docs/dvui/TESTING.md, improve-C T1):
 //!
 //!     click text "Sign up" [@n]    any interaction verb takes `text "..."` in place of SEL: the
@@ -341,6 +355,8 @@ const Run = struct {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
         if (tasks.takeFailure()) |m| r.fail("tasks: {s}", .{m});
+        // E8: the headless host's plays on the simulation's clock (the walk ticks each frame).
+        if (!use_dvui) r.tree.tweenTick(tasks.clockNs());
         r.inlineExpects();
         r.law();
         var rep: std.ArrayList(u8) = .empty;
@@ -445,6 +461,12 @@ const Run = struct {
             for (list.items) |h| r.marked.append(gpa, .{ h, r.tree.node(h).gen }) catch roc.guard.fatal("out of memory");
             return;
         }
+        if (!use_dvui and eq(u8, cmd, "motion")) {
+            // E8: the player's reduced motion (DVUI: widgets 3's, which the walk gives it).
+            if (w.len != 2 or !(eq(u8, w[1], "reduce") or eq(u8, w[1], "full"))) return r.fail("usage: motion reduce|full", .{});
+            r.tree.tween.reduced = eq(u8, w[1], "reduce");
+            return r.afterStep();
+        }
         if (eq(u8, cmd, "until")) return r.until(w, t.nth);
         if (eq(u8, cmd, "monkey")) return r.monkey(w);
         if (tasks.command(r.tree, w)) return r.afterStep();
@@ -547,6 +569,32 @@ const Run = struct {
         r.afterStep();
     }
 
+    /// `expect tween SEL "name=value ..."` (E8): the values node SEL is drawn with now.
+    fn expectTween(r: *Run, sel: []const u8, want: []const u8, nth: usize) void {
+        const h = r.pick(sel, nth) orelse return;
+        const v = r.tree.tweenAt(h) orelse tree_mod.tween.Values{};
+        var it = std.mem.tokenizeScalar(u8, want, ' ');
+        while (it.next()) |kv| {
+            const e = std.mem.indexOfScalar(u8, kv, '=') orelse return r.fail("expect tween: \"{s}\" is not name=value", .{kv});
+            const x = std.fmt.parseFloat(f32, kv[e + 1 ..]) catch return r.fail("expect tween: \"{s}\" is not a number", .{kv});
+            const got: f32 = inline for (.{ "alpha", "dx", "dy", "height", "width" }) |f| {
+                if (std.mem.eql(u8, kv[0..e], f)) break @field(v, f);
+            } else return r.fail("expect tween: no value {s} (alpha dx dy height width)", .{kv[0..e]});
+            if (@abs(got - x) > 0.001) {
+                var b: [5][24]u8 = undefined;
+                return r.fail("tween of {s}: expected {s}, got alpha={s} dx={s} dy={s} height={s} width={s}", .{ sel, want, milli(&b[0], v.alpha), milli(&b[1], v.dx), milli(&b[2], v.dy), milli(&b[3], v.height), milli(&b[4], v.width) });
+            }
+        }
+    }
+
+    /// `x` with 3 decimals by integer formatting: float formatting would add about 15 KB of
+    /// code and tables to the headless host, which formats no float otherwise.
+    fn milli(buf: *[24]u8, x: f32) []const u8 {
+        const m: i64 = @intFromFloat(@round(std.math.clamp(x, -1e9, 1e9) * 1000));
+        const a = @abs(m);
+        return std.fmt.bufPrint(buf, "{s}{d}.{d:0>3}", .{ if (m < 0) "-" else "", a / 1000, a % 1000 }) catch "?";
+    }
+
     fn expectNum(r: *Run, what: []const u8, word: []const u8, got: usize) void {
         const want = std.fmt.parseInt(usize, word, 10) catch return r.fail("not a number: {s}", .{word});
         if (want != got) r.fail("{s}: expected {d}, got {d}", .{ what, want, got });
@@ -629,6 +677,9 @@ const Run = struct {
             return r.expectNum("count", w[2], list.items.len);
         }
         if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS);
+        if (eq(u8, what, "tween") and w.len == 3) return r.expectTween(w[1], w[2], nth);
+        if (eq(u8, what, "leaving") and w.len == 2) return r.expectNum("leaving nodes", w[1], r.tree.leavingCount());
+        if (!use_dvui and eq(u8, what, "transitions") and w.len == 2) return r.expectNum("tween plays", w[1], r.tree.tween.running());
         if (use_dvui and Dv.expect(r, w, nth)) return;
         if (eq(u8, what, "started") and w.len == 2) return r.expectNum("tasks started", w[1], hosted.started.items.len);
         if (eq(u8, what, "blocks") and w.len == 2) return r.expectNum("live blocks", w[1], E.liveBlocks());
@@ -826,6 +877,22 @@ const Dv = if (!use_dvui) struct {
 
     fn settle(r: *Run) void {
         dvui.testing.settle(frame) catch |err| r.fail("DVUI did not settle: {s}", .{@errorName(err)});
+    }
+
+    /// E8: a step other than `advance`, `frames` and `bench` takes no time for the tween
+    /// plays: through all its frames (a pointer move, a press, the settle, as many as the
+    /// layout needs) the walker's tween clock holds at the time of the last frame before
+    /// the step, as headless, where a step is an instant of the simulation's clock. After
+    /// it, the offset makes the next frame 100 ms later for the plays (as `dvui.testing.step`
+    /// puts each frame 100 ms after the one before).
+    fn holdBegin() void {
+        walker.tween_hold = walker.tree.tween.now;
+    }
+
+    fn holdEnd() void {
+        const hold = walker.tween_hold orelse return;
+        walker.tween_hold = null;
+        walker.tween_offset = @as(i64, @intCast(dvui.frameTimeNS())) - hold - 100 * std.time.ns_per_ms;
     }
 
     /// Init the testing backend and DVUI's window at the size of the first window node,
@@ -1162,6 +1229,9 @@ const Dv = if (!use_dvui) struct {
     fn step(r: *Run, w: []const []const u8, nth: usize) bool {
         const eq = std.mem.eql;
         const cmd = w[0];
+        const timed = eq(u8, cmd, "advance") or eq(u8, cmd, "frames") or eq(u8, cmd, "bench");
+        if (!timed) holdBegin();
+        defer if (!timed) holdEnd();
         if (B2a.step(r, w, nth)) return true;
         if (W3.step(r, w, nth)) return true;
         // CSS M1: `cascade SEL [@n]` prints the cascade of the node (matched winners by
@@ -1422,6 +1492,7 @@ const Dv = if (!use_dvui) struct {
     ///     quit                       an SDL quit: every `on_quit` runs with `System`
     ///     frames N                   N frames without settling (each 100 ms of DVUI's clock:
     ///                                a transition can be seen half way)
+    ///     advance MS                 (E8) `advance` of the simulation, then MS / 100 frames
     ///     range SEL LO HI [@n]       drags of a range's two knobs to LO, then HI; `change` must run
     ///     expect transitions N       transitions and enter animations unfinished in the last frame
     const W3 = struct {
@@ -1480,6 +1551,24 @@ const Dv = if (!use_dvui) struct {
                 dvui.refresh(null, @src(), null);
                 settle(r);
                 finish(r);
+                return true;
+            }
+            if (eq(u8, cmd, "advance")) {
+                // E8: the simulation's clock (tasks.zig) and DVUI's frame clock move together.
+                if (w.len != 2) return usage(r, "advance MS");
+                const n = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "advance MS");
+                if (n % 100 != 0) {
+                    r.fail("advance under DVUI moves in frames of 100 ms: MS a multiple of 100", .{});
+                    return true;
+                }
+                begin(r);
+                _ = tasks.command(r.tree, w);
+                for (0..@min(n / 100, 1000)) |_| _ = dvui.testing.step(frame) catch |err| {
+                    r.fail("DVUI frame failed: {s}", .{@errorName(err)});
+                    return true;
+                };
+                r.events += walker.ran.items.len;
+                r.afterStep();
                 return true;
             }
             if (eq(u8, cmd, "frames")) {
@@ -1545,6 +1634,10 @@ const Dv = if (!use_dvui) struct {
         var bench_ns: u64 = 0;
         var bench_max: u64 = 0;
         var bench_frames: u64 = 0;
+        /// E8: the fastest frame of the last `bench` and of the one before (ns; `expect
+        /// walk_ratio`: the fastest frame is the cost with the least noise from other load).
+        var bench_min: u64 = std.math.maxInt(u64);
+        var bench_prev: u64 = 0;
 
         fn usage(r: *Run, comptime u: []const u8) bool {
             r.fail("usage: " ++ u, .{});
@@ -1629,6 +1722,7 @@ const Dv = if (!use_dvui) struct {
             const dt = roc.sched.now() - t0;
             bench_ns += dt;
             bench_max = @max(bench_max, dt);
+            bench_min = @min(bench_min, dt);
             bench_frames += 1;
             return res;
         }
@@ -1781,6 +1875,8 @@ const Dv = if (!use_dvui) struct {
                 // N frames with nothing to do but the walk (each forced by a refresh).
                 if (w.len != 2) return usage(r, "bench N");
                 const n = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "bench N");
+                bench_prev = if (bench_frames > 0) bench_min else 0;
+                bench_min = std.math.maxInt(u64);
                 bench_ns = 0;
                 bench_max = 0;
                 bench_frames = 0;
@@ -1848,6 +1944,15 @@ const Dv = if (!use_dvui) struct {
                     const y = itemY(r, sc, l, top.item) orelse return true;
                     if (@abs(y - top.y) > 0.5) r.fail("the first visible item moved: from {d:.1} to {d:.1}", .{ top.y, y });
                 }
+                return true;
+            }
+            if (eq(u8, what, "walk_ratio") and w.len == 2) {
+                // E8: the last `bench` against the one before; only checked in an optimized host.
+                const m = std.fmt.parseFloat(f64, w[1]) catch return usage(r, "expect walk_ratio R");
+                if (bench_frames == 0 or bench_prev == 0) return usage(r, "expect walk_ratio R (after two benches)");
+                const ratio = @as(f64, @floatFromInt(bench_min)) / @as(f64, @floatFromInt(@max(bench_prev, 1)));
+                print("walk ratio: {d:.3} (fastest frame {d} us against {d} us)\n", .{ ratio, bench_min / 1000, bench_prev / 1000 });
+                if (@import("builtin").mode != .debug and ratio > m) r.fail("walk + dispatch {d:.3} times the bench before, over {d}", .{ ratio, m });
                 return true;
             }
             if (eq(u8, what, "walk_us") and w.len == 2) {

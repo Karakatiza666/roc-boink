@@ -956,6 +956,17 @@ pub fn shutdown() bool {
     return left == 0 and stacks == 0 and sched.live() == 0;
 }
 
+/// E8: the clock of the headless host's tween plays (ns): the virtual clock in the
+/// simulation (it moves only by `advance`), the monotonic clock in the real host, 0 before
+/// `sim` or `real`. The DVUI walk plays on DVUI's frame time instead.
+pub fn clockNs() i64 {
+    return switch (mode) {
+        .record => 0,
+        .sim => @intCast(vnow),
+        .real => @intCast(roc.sched.now()),
+    };
+}
+
 /// Tasks abandoned so far (crash, stack overflow, watchdog): their heap leaks (R14).
 pub fn abandoned() usize {
     return if (mode != .record) sched.stats.abandoned else 0;

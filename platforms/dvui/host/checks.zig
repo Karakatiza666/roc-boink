@@ -125,7 +125,8 @@ pub fn target(t: *Tree, sel: []const u8, nth: usize, given: bool, event: []const
     select(t, sel, &list);
     var with: std.ArrayList(u32) = .empty;
     defer with.deinit(gpa);
-    for (list.items) |h| if (hasEvent(t, h, event)) with.append(gpa, h) catch oom();
+    // E8: a node in a leaving range is not hit (its block is frozen).
+    for (list.items) |h| if (hasEvent(t, h, event) and !t.isLeaving(h)) with.append(gpa, h) catch oom();
     var nb: [256]u8 = undefined;
     const name = selName(sel, &nb);
     var msg: std.ArrayList(u8) = .empty;

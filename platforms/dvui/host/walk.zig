@@ -41,6 +41,14 @@
 //! (and `disabled:`, applied in `options` over everything while disabled):
 //! containers use last frame's host state (focus means focus within); buttons use
 //! DVUI's hover/press colors and their own focus; entries use last frame's focus.
+//!
+//! Animation (E8, `dvui.Tween`; `tween.zig`, `widgets3.zig`): each frame first moves the
+//! tree's tween player to DVUI's frame time (`widgets3.tick`: plays begin and end, leaving
+//! blocks whose outros ended go). A node with a `data-boink-*` attribute is drawn inside a
+//! wrapper box that `options` opens around its widget (always, so its DVUI ids stay put,
+//! R4): the box moves by the play's offset and reports and clips the size fraction; the
+//! play's alpha multiplies the node's. A leaving range is drawn, but its results are
+//! dropped and its widgets are out of the tab order (R3).
 const std = @import("std");
 const dvui = @import("dvui");
 const tree_mod = @import("tree.zig");
@@ -338,6 +346,17 @@ pub const Walker = struct {
     styler: *style.Styler,
     /// CSS M3 (`place.zig`): Taffy layout of `layout: css` windows.
     place: place.State = .{},
+    /// E8: the open wrapper boxes of animated nodes (frame arena), innermost last.
+    tw_stack: std.ArrayList(*widgets3.TweenBox) = .empty,
+    /// E8: the animated node whose `options` opens its wrapper box (NONE: none).
+    tw_want: u32 = NONE,
+    /// E8: the node being walked is in a leaving range (results dropped, no tab stop).
+    leaving: bool = false,
+    /// E8, the script driver: the tween clock is DVUI's frame time minus `tween_offset`,
+    /// or `tween_hold` while it settles a step (a step takes no time for the plays, as
+    /// headless; only `advance` and `frames` move them). The window host sets neither.
+    tween_hold: ?i64 = null,
+    tween_offset: i64 = 0,
 
     pub fn init(gpa: std.mem.Allocator, tree: *Tree) Walker {
         const st = gpa.create(style.Styler) catch oom();
@@ -364,6 +383,7 @@ pub const Walker = struct {
         w.wid.deinit(w.gpa);
         w.w3.deinit(w.gpa);
         w.place.deinit(w.gpa);
+        w.tw_stack.deinit(w.gpa);
         if (w.tree.styler == w.styler) w.tree.styler = null;
         w.styler.deinit();
         w.gpa.destroy(w.styler);
@@ -395,6 +415,8 @@ pub const Walker = struct {
         w.seen.clearRetainingCapacity();
         w.stats.frames += 1;
         w.saw_focus = false;
+        // E8: the tween plays at this frame's time (before anything reads the tree).
+        widgets3.tick(w);
         windows.begin(w);
         widgets.beginWalk(w);
         widgets3.beginWalk(w);
@@ -475,6 +497,8 @@ pub const Walker = struct {
 
     pub fn push(w: *Walker, h: u32, event: []const u8, data: []const u8) void {
         const n = w.node(h);
+        // E8: a leaving node is not hit (its block is frozen: the engine would drop it too).
+        if (w.leaving) return;
         if (n.flags.disabled) {
             w.stats.disabled += 1;
             return;
@@ -770,6 +794,9 @@ pub const Walker = struct {
         if (!w.w3.defer_blend) widgets3.blendOptions(w, h, &o);
         // CSS M3: a node placed by Taffy gets its rect.
         place.options(w, h, ctx, &o);
+        // E8: a leaving widget is no tab stop; an animated node's widget in its wrapper box.
+        if (w.leaving) o.tab_index = 0;
+        if (w.tw_want == h) widgets3.tweenOpen(w, h, &o);
         if (w.track) {
             const wd = w.arena.allocator().create(dvui.WidgetData) catch oom();
             o.data_out = wd;
@@ -793,6 +820,16 @@ pub const Walker = struct {
             return;
         }
         w.stats.walked += 1;
+        // E8: the play's alpha over the subtree; the wrapper box opened by `options` closes
+        // after the node (its widget and its children); a leaving range is not hit.
+        const tw_mark = w.tw_stack.items.len;
+        if (n.flags.anim) w.tw_want = h;
+        defer widgets3.tweenClose(w, tw_mark);
+        const was_leaving = w.leaving;
+        if (n.flags.leaving) w.leaving = true;
+        defer w.leaving = was_leaving;
+        const tw_alpha: ?f32 = if (w.tree.tweenAt(h)) |v| (if (v.alpha < 1) dvui.alpha(@max(v.alpha, 0)) else null) else null;
+        defer if (tw_alpha) |a| dvui.alphaSet(a);
         // `opacity` over the node's subtree; a disabled widget other than a button
         // (DVUI grays that one itself) at half alpha.
         const op = widgets3.opacity(w, h, stateOpacity(n));

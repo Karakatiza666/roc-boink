@@ -1,8 +1,7 @@
 # The fade template (examples/dvui_tpl/fade/Fade.boink): the E8 gate, a DVUI fade-in and a
 # leave at fixed times on the simulation clock. The same `expect tween` lines as the L3 twin
 # tests/dvui/scripts/tween.txt (E8c). `fade({ duration: 200 })` is linear: alpha 0.5 at 100 ms.
-# Pending: the verbs `expect tween` and `expect leaving` come with E8c, so this script is not
-# yet in the `dvui-tpl` app list of build.zig. The law is checked after every event.
+# The law is checked after every event.
 sim
 expect count #box 0
 # Show: the intro plays from alpha 0.

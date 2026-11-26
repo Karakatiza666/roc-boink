@@ -11,6 +11,7 @@ import Style
 import Theme
 import Icon
 import Asset
+import Tween
 
 ## The desktop frontend (layer 3): the vocabulary of what DVUI renders
 ## (docs/gpu/DESIGN.md 4.9). A namespace of functions, as `Html` is. A widget is
@@ -1478,6 +1479,24 @@ Dvui :: [].{
 	## Frames are drawn only while something moves; reduced motion makes it instant.
 	transition : U32 -> Prop(s, w) where [w.accepts_paint : w -> {}]
 	transition = |ms| Prop.static("transition", ms.to_str())
+
+	## The node plays `t` (a `dvui.Tween`) when a refresh mounts it: `show`, `switch`, a
+	## keyed `each` (not the first mount, not a part that mounts with its parent, unless
+	## `t` is `.global()`). Reduced motion shows it at once, unless `t` is `.always()`.
+	## `Dvui.label([Dvui.intro(Tween.fade({}))], ..)`.
+	intro : Tween -> Prop(s, w)
+	intro = |t| Prop.one(t.intro())
+
+	## The node plays `t` when it goes (the same cases as `intro`): it stays, drawn but not
+	## hit, until the play ends, then it is removed. Mounted again during the play, it comes
+	## back from where it is.
+	outro : Tween -> Prop(s, w)
+	outro = |t| Prop.one(t.outro())
+
+	## The node plays `t` both when it comes and when it goes (`Tween.transition`; the
+	## name `transition` is the color transition above).
+	in_out : Tween -> Prop(s, w)
+	in_out = |t| Prop.one(t.transition())
 
 	## The children come in (`Fade`, or grow `Vertical`ly or `Horizontal`ly) over
 	## `ms` milliseconds when this node mounts. Mount it again (`show`, `switch`, a

@@ -1,0 +1,24 @@
+theme dark=false fill=#ffffffff text=#000000ff border=#999999ff focus=#3584e4ff control=#e0e0e0ff highlight=#3584e4ff err=#e01b24ff control_text=-
+n1 window
+n2 column#main
+n3 row
+n4 button#fade_btn radius=5 pad=6,6,6,6
+n5 text "fade_btn"
+n6 button#fly_btn radius=5 pad=6,6,6,6
+n7 text "fly_btn" fg=#000000ff
+n8 button#slide_btn radius=5 pad=6,6,6,6
+n9 text "slide_btn"
+n10 button#custom_btn radius=5 pad=6,6,6,6
+n11 text "custom_btn"
+n12 button#always_btn radius=5 pad=6,6,6,6
+n13 text "always_btn"
+n14 button#outer_btn radius=5 pad=6,6,6,6
+n15 text "outer_btn"
+n16 button#bad_btn radius=5 pad=6,6,6,6
+n17 text "bad_btn"
+n18 button#fill radius=5 pad=6,6,6,6
+n19 text "fill"
+n20 button#clear radius=5 pad=6,6,6,6
+n21 text "clear"
+n31 label#fly alpha=0.88
+n29 column#items

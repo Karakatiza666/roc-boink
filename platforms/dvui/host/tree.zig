@@ -26,7 +26,17 @@
 //!   `checks` (the check host reports them), never crashes.
 //! - **Canonical dump** (`dump`): the tree printed as `View.render` prints the view
 //!   (tags, attributes in op order, flags bare, style holes grouped, the escapes), for
-//!   the render law. Host-only state (`edit`, hover, focus) is not in it.
+//!   the render law. Host-only state (`edit`, hover, focus) is not in it, and neither are
+//!   leaving nodes (the render law of docs/ANIMATION_DESIGN.md 4).
+//! - **Animation** (E8, `dvui.Tween`; `tween.zig`): a `data-boink-*` attribute (static or a
+//!   hole) is no prop: its value is a spec, parsed once per distinct text (a spec that does
+//!   not play is a check line). Its node is marked `Flags.anim` (the walk wraps it, R4).
+//!   The engine's hooks `intro`, `leave` and `revive` start, reverse and end plays of the
+//!   marked nodes of a block's range: the block's own nodes, and the nodes of blocks inside
+//!   it whose spec is `global`. A leaving range's top nodes are marked `Flags.leaving`
+//!   until the player gives the block back (`on_left`, the engine's `left`) or it revives;
+//!   the walk draws them but skips them in hit tests, focus, the tab order and culled
+//!   lists. The caller gives the clock (`tweenTick`).
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const props = @import("props.zig");
@@ -34,6 +44,8 @@ const compile = @import("boink_engine").compile;
 /// CSS M1: the cascade's per-node state and the restyle hooks (`style.zig`).
 const style = @import("style.zig");
 const css_cascade = @import("css/cascade.zig");
+/// E8: the tween player (pure state).
+pub const tween = @import("tween.zig");
 
 pub const NONE = compile.NONE;
 
@@ -154,7 +166,11 @@ pub const Flags = packed struct(u16) {
     pressed: bool = false,
     /// Widgets 3, host-only: a tree row under a collapsed branch (not walked, not culled).
     hidden: bool = false,
-    _: u7 = 0,
+    /// E8: the prototype has a `data-boink-*` attribute (the walk wraps the node, R4).
+    anim: bool = false,
+    /// E8: a top node of a leaving block's range (drawn, not hit, not in the render law).
+    leaving: bool = false,
+    _: u5 = 0,
 };
 
 pub const Dirty = packed struct(u8) {
@@ -183,6 +199,8 @@ pub const Proto = struct {
     attrs: []const compile.AttrDesc,
     /// The static props, parsed once.
     style: props.Style,
+    /// E8: a `data-boink-*` attribute (static or a hole).
+    anim: bool = false,
 };
 
 const Tmpl = struct { protos: []Proto, descs: []compile.ProtoDesc, attrs: []compile.AttrDesc };
@@ -265,9 +283,13 @@ pub const Tree = struct {
     move_epoch: u64 = 0,
     /// CSS M1: the styler (set by the DVUI walk; null in the headless hosts).
     styler: ?*style.Styler = null,
+    /// E8: the plays of the marked nodes.
+    tween: tween.Player,
+    /// E8: a leaving block's outro ended (the engine's `left`, set by the engine).
+    on_left: ?*const fn (block: u32) void = null,
 
     pub fn init(gpa: Allocator) Allocator.Error!Tree {
-        var t = Tree{ .gpa = gpa };
+        var t = Tree{ .gpa = gpa, .tween = tween.Player.init(gpa) };
         try t.nodes.append(gpa, .{ .kind = .root, .pkind = .element, .live = true });
         return t;
     }
@@ -285,6 +307,7 @@ pub const Tree = struct {
         t.subs.deinit(gpa);
         t.task_events.deinit(gpa);
         t.checks.deinit(gpa);
+        t.tween.deinit();
     }
 
     fn oom() noreturn {
@@ -337,6 +360,11 @@ pub const Tree = struct {
             if (d.kind == .element and kind == .unknown) t.check("unknown tag <{s}>", .{d.name});
             p.* = .{ .kind = kind, .pkind = d.kind, .parent = d.parent, .name = d.name, .arg = d.arg, .attrs = d.attrs, .style = .{} };
             for (d.attrs) |a| {
+                if (isAnimAttr(a.name)) {
+                    p.anim = true;
+                    if (a.code == compile.STATIC) _ = t.animSpec(d.name, a.name, a.value);
+                    continue;
+                }
                 if (a.code != compile.STATIC) continue;
                 if (t.styler) |st| if (std.mem.eql(u8, a.name, "css") or std.mem.eql(u8, a.name, "stylesheet")) st.turnOn();
                 if (props.isState(a.name)) {
@@ -371,7 +399,7 @@ pub const Tree = struct {
             freeStorage(gpa, n);
             const vals = gpa.alloc(Val, p.attrs.len) catch oom();
             @memset(vals, .{});
-            n.* = .{ .kind = p.kind, .pkind = p.pkind, .live = true, .gen = n.gen +% 1, .tmpl = ti, .proto = @intCast(k), .vals = vals, .style = p.style, .flags = .{ .mounted_now = true } };
+            n.* = .{ .kind = p.kind, .pkind = p.pkind, .live = true, .gen = n.gen +% 1, .tmpl = ti, .proto = @intCast(k), .vals = vals, .style = p.style, .flags = .{ .mounted_now = true, .anim = p.anim } };
             n.dirty = .{ .layout = true, .paint = true, .state = true };
             if (p.parent == NONE) {
                 t.insert(parent, h, before);
@@ -413,6 +441,11 @@ pub const Tree = struct {
         }
         v.bytes.clearRetainingCapacity();
         v.bytes.appendSlice(gpa, bytes) catch oom();
+        // E8: an animation spec from a hole (parsed when its node plays; checked now).
+        if (isAnimAttr(name)) {
+            _ = t.animSpec(t.tagOf(h), name, bytes);
+            return;
+        }
         if (props.isState(name)) {
             n.value.clearRetainingCapacity();
             n.value.appendSlice(gpa, bytes) catch oom();
@@ -575,6 +608,138 @@ pub const Tree = struct {
         if (t.styler) |st| st.structure(parent);
     }
 
+    // ------------------------------------------------------------ animation (E8)
+
+    /// `data-boink-in`, `-out`, `-t` (both) and `-animate` (FLIP, E8e) hold specs, not props.
+    pub fn isAnimAttr(name: []const u8) bool {
+        return std.mem.startsWith(u8, name, "data-boink-");
+    }
+
+    /// The spec of `value` (attribute `name` of a `<tag>`), parsed once per distinct text: a
+    /// spec that does not play is one check line, the first time its text is seen.
+    fn animSpec(t: *Tree, tag: []const u8, name: []const u8, value: []const u8) ?u32 {
+        var bad: ?[]const u8 = null;
+        const si = t.tween.specOf(value, &bad);
+        if (bad) |why| t.check("<{s}> {s}: {s}, it does not play (\"{s}\")", .{ tag, name, why, value });
+        return si;
+    }
+
+    /// The spec node `h` plays on side `side`: its `data-boink-in` (`-out`), else its
+    /// `data-boink-t`; null when it has none or it does not play.
+    fn specFor(t: *Tree, h: u32, side: tween.Side) ?u32 {
+        const name = if (side == .in) "data-boink-in" else "data-boink-out";
+        if (t.attrOf(h, name)) |v| return t.animSpec(t.tagOf(h), name, v);
+        const v = t.attrOf(h, "data-boink-t") orelse return null;
+        return t.animSpec(t.tagOf(h), "data-boink-t", v);
+    }
+
+    const AnimOp = enum { intro, leave, revive };
+
+    /// The hook `op` on the nodes of block handle `block`: its range `first ..= last` (top
+    /// nodes) with their subtrees, `base` the handle of the block's first prototype.
+    /// True when an outro play started (`leave`).
+    fn animRange(t: *Tree, op: AnimOp, block: u32, first: u32, last: u32, base: u32) bool {
+        var started = false;
+        var at = first;
+        while (true) {
+            const next = t.node(at).next;
+            switch (op) {
+                .intro => {},
+                .leave => t.node(at).flags.leaving = true,
+                .revive => t.node(at).flags.leaving = false,
+            }
+            t.animNode(op, block, at, base, &started);
+            if (at == last) break;
+            at = next;
+        }
+        if (op != .intro) {
+            // The render law, the culled lists and the hit test see the change.
+            t.struct_epoch += 1;
+            t.dirty = true;
+        }
+        return started;
+    }
+
+    fn animNode(t: *Tree, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
+        const n = t.node(h);
+        if (n.flags.anim and n.pkind == .element) {
+            // The block's own node (handle = base + prototype index), or a global spec.
+            const own = h -% n.proto == base;
+            switch (op) {
+                .intro => if (t.specFor(h, .in)) |si| if (own or t.tween.spec(si).global) t.tween.intro(h, n.gen, si),
+                .leave => if (t.specFor(h, .out)) |si| if (own or t.tween.spec(si).global) {
+                    if (t.tween.outro(h, n.gen, si, block)) started.* = true;
+                },
+                .revive => {
+                    const si = t.specFor(h, .in);
+                    const plays = if (si) |s| own or t.tween.spec(s).global else false;
+                    t.tween.revive(h, n.gen, if (plays) si else null, block);
+                },
+            }
+        }
+        var c = n.first;
+        while (c != NONE) : (c = t.node(c).next) {
+            // A block inside that was leaving before this one stays leaving.
+            if (op == .revive and t.node(c).flags.leaving) continue;
+            t.animNode(op, block, c, base, started);
+        }
+    }
+
+    /// Hook `intro`: the block mounted by a refresh plays its intros.
+    pub fn intro(t: *Tree, first: u32, last: u32, base: u32) void {
+        _ = t.animRange(.intro, NONE, first, last, base);
+    }
+
+    /// Hook `leave`: block handle `block` left with an outro; its nodes stay, leaving, until
+    /// its plays end (none: the next tick), then `on_left(block)`.
+    pub fn leave(t: *Tree, block: u32, first: u32, last: u32, base: u32) void {
+        if (!t.animRange(.leave, block, first, last, base)) t.tween.leaveNow(block);
+    }
+
+    /// Hook `revive`: leaving block `block` is live again; its outros turn into intros from
+    /// where they are.
+    pub fn revive(t: *Tree, block: u32, first: u32, last: u32, base: u32) void {
+        t.tween.keep(block);
+        _ = t.animRange(.revive, block, first, last, base);
+    }
+
+    /// The clock is `now` (ns; DVUI's frame time in the walk, the simulation's in the
+    /// headless host): plays begin and end, and the blocks whose outros ended go.
+    pub fn tweenTick(t: *Tree, now: i64) void {
+        if (t.tween.plays.items.len == 0 and t.tween.due.items.len == 0) {
+            t.tween.now = now;
+            return;
+        }
+        var gone: std.ArrayList(u32) = .empty;
+        defer gone.deinit(t.gpa);
+        t.tween.tick(now, &gone);
+        for (gone.items) |b| if (t.on_left) |f| f(b);
+    }
+
+    /// The values that node `h` is drawn with now (null: its own state).
+    pub fn tweenAt(t: *const Tree, h: u32) ?tween.Values {
+        const n = &t.nodes.items[h];
+        if (!n.flags.anim) return null;
+        return t.tween.values(h, n.gen);
+    }
+
+    /// Node `h` is in a leaving range (it or a node around it is a leaving top node).
+    pub fn isLeaving(t: *const Tree, h: u32) bool {
+        var at = h;
+        while (at != NONE and at != 0) : (at = t.nodes.items[at].parent) {
+            if (t.nodes.items[at].flags.leaving) return true;
+        }
+        return false;
+    }
+
+    /// The top nodes of leaving ranges (`expect leaving`).
+    pub fn leavingCount(t: *const Tree) usize {
+        var k: usize = 0;
+        for (t.nodes.items) |n| k += @intFromBool(n.live and n.flags.leaving);
+        return k;
+    }
+
+
     // ------------------------------------------------------------ links
 
     fn insert(t: *Tree, parent: u32, h: u32, before: u32) void {
@@ -617,6 +782,7 @@ pub const Tree = struct {
             c = next;
         }
         const n = t.node(h);
+        if (n.flags.anim) t.tween.drop(h);
         freeStorage(t.gpa, n);
         n.* = .{ .gen = n.gen };
     }
@@ -723,6 +889,7 @@ pub const Tree = struct {
     fn dumpNode(t: *const Tree, h: u32, out: *std.ArrayList(u8)) void {
         const gpa = t.gpa;
         const n = &t.nodes.items[h];
+        if (n.flags.leaving) return;
         switch (n.pkind) {
             .text => t.escape(out, t.protoOf(h).name, false),
             .hole_text => t.escape(out, n.text.items, false),
@@ -945,4 +1112,54 @@ test "keyed splices: move and remove sibling ranges; selectors; task events" {
     const g = t.node(3).gen;
     t.clone(1, 3, NONE);
     try tt.expectEqual(g + 1, t.node(3).gen);
+}
+
+test "E8: a data-boink-* spec is no prop; a leaving range plays, is out of the dump, revives, goes" {
+    var t = try Tree.init(tt.allocator);
+    defer t.deinit();
+    const S = struct {
+        var left: u32 = NONE;
+        fn onLeft(b: u32) void {
+            left = b;
+        }
+    };
+    t.on_left = &S.onLeft;
+    const fade = [_]compile.AttrDesc{.{ .code = compile.STATIC, .name = "data-boink-t", .value = "tween duration=200 delay=0 easing=linear frames=0%25{alpha:0}" }};
+    const bad = [_]compile.AttrDesc{.{ .code = compile.STATIC, .name = "data-boink-in", .value = "tween duration=200" }};
+    tmpl(&t, 0, &.{ desc(.element, NONE, "label", &fade), desc(.text, 0, "x", &.{}) });
+    try tt.expectEqual(@as(u32, 0), t.check_lines);
+    tmpl(&t, 1, &.{desc(.element, NONE, "label", &bad)});
+    try tt.expectEqual(@as(u32, 1), t.check_lines);
+    t.clone(0, 1, NONE);
+    try tt.expect(t.node(1).flags.anim and !t.node(2).flags.anim);
+    const ms = std.time.ns_per_ms;
+    t.intro(1, 1, 1);
+    t.tweenTick(0);
+    try tt.expectApproxEqAbs(@as(f32, 0), t.tweenAt(1).?.alpha, 1e-4);
+    t.tweenTick(200 * ms);
+    try tt.expect(t.tweenAt(1) == null);
+    // Leave: drawn, out of the dump, and its text is in a leaving range.
+    t.leave(77, 1, 1, 1);
+    const d = try dumped(&t);
+    defer tt.allocator.free(d);
+    try tt.expectEqualStrings("", d);
+    try tt.expectEqual(@as(usize, 1), t.leavingCount());
+    try tt.expect(t.isLeaving(2));
+    t.tweenTick(300 * ms);
+    t.tweenTick(400 * ms);
+    try tt.expectApproxEqAbs(@as(f32, 0.5), t.tweenAt(1).?.alpha, 1e-4);
+    // Revive half way: back in the dump, its outro an intro from 0.5; not given back.
+    t.revive(77, 1, 1, 1);
+    try tt.expectEqual(@as(usize, 0), t.leavingCount());
+    t.tweenTick(400 * ms);
+    try tt.expectApproxEqAbs(@as(f32, 0.5), t.tweenAt(1).?.alpha, 1e-4);
+    t.tweenTick(600 * ms);
+    try tt.expectEqual(NONE, S.left);
+    // Leave again: given back when the outro ends.
+    t.leave(78, 1, 1, 1);
+    t.tweenTick(600 * ms);
+    t.tweenTick(800 * ms);
+    try tt.expectEqual(@as(u32, 78), S.left);
+    t.remove(1, 1);
+    try tt.expectEqual(@as(usize, 0), t.tween.running());
 }
