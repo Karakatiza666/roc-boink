@@ -1056,7 +1056,7 @@ A hole of the view has no set of its own: it reads the set of its scope. So the 
 | `tests/boink/target_dvui_labels` | golden, explain golden, `roc check`; `labels.txt` (headless): 10 events, law after each, the hole calls of each part (element with 2 holes 2, show 3, `{#key}` 2, item write 2, drop self 1, select under the pair scope 2) |
 | goldens | `target_dvui` and `target_dvui_typed` change (scopes, labels, no op list); every HTML golden is byte-identical |
 
-The `every` subscription does not fire in the headless host, so the scope of a subscription is checked only by the golden and `roc check`.
+DL1: the headless host ticks `every` under `advance` (the simulation's virtual clock), so `labels.txt` checks the scope of the subscription too: a tick runs 1 hole call (the ticks label). The three DVUI target scripts (form, typed, labels) run in CI (`dvui-tpl`).
 
 ### 20.5 Mutants
 

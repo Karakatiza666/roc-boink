@@ -1,6 +1,6 @@
 # DL scripted run (zig build dvui-test -Dapp=tests/boink/target_dvui_labels/app.roc -Dscript=tests/boink/target_dvui_labels/labels.txt):
 # each part of the view lowering runs only the holes its labels name; the render law holds after every step.
-# The `every` subscription does not fire in this host: its scope is checked by the golden and roc check.
+# The `every` subscription ticks under `advance` (DL1): one hole call per tick.
 sim
 # The window's title and the value hole.
 type #draft "x"
@@ -38,6 +38,16 @@ expect count row.todo 1
 click "button.row" @1
 expect calls 2
 expect text #sel "r2"
+# The subscription's scope (/ticks): `advance` ticks it at the multiples of its period
+# (1000 ms, on a clock that starts at 0); a tick runs the ticks label only.
+advance 999
+expect text #ticks "0"
+advance 1
+expect calls 1
+expect text #ticks "1"
+expect now 1000
+advance 2500
+expect text #ticks "3"
 # A handler that writes all (`/` in its scope).
 click #reset
 expect attr window title "Labels ()"

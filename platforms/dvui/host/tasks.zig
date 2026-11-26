@@ -61,13 +61,22 @@
 //!   first use; `shutdown` cancels every task, runs the loop up to 2 s (defers apply),
 //!   then flushes and stops the IO threads.
 //!
+//! - **`every` subscriptions** (DL1) tick at the multiples of their period on the
+//!   host's clock, which starts at 0 (BOINK_SPECS 5, as the native runner): in the
+//!   simulation `advance` ticks them in time order with the timers (a tick before the
+//!   timers due at the same time), in real mode each turn ticks those whose multiple
+//!   passed since the last turn (once, when it fell behind) and the wait bounds count
+//!   the next tick. Ticks at the same time go in document order; the data is the
+//!   tick's time in ms (the virtual clock; the wall clock in real mode, as the web's
+//!   `Date.now()`). A tick is a model write (R10), then the render law.
+//!
 //! Without `sim` or `real` (the phase-7 scripts) nothing runs: `Host.start!` only records
 //! the box (`hosted.started`), as before.
 //!
 //! Script commands (`script.zig` passes unknown ones here):
 //!
 //!     sim [SEED]                         start the simulation host (BOINK_SIM_SEED overrides SEED)
-//!     advance MS                         move the virtual clock, firing timers in order
+//!     advance MS                         move the virtual clock, firing timers and `every` ticks in order
 //!     route METHOD URL STATUS "body" [MS]   kind 1 answers for "METHOD URL", after MS
 //!     expect running N                   live tasks
 //!     expect now MS                      the virtual clock
@@ -492,6 +501,7 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     mode = .real;
     real = .{};
     real.t0 = roc.sched.now();
+    every_done = 0;
     real.trace = envFlag("BOINK_TRACE") or trace_flag;
     // Batch 3C: the log file, the crash file, the JSON trace.
     applog.open();
@@ -544,7 +554,8 @@ pub fn realStats() RealStats {
 
 /// Idle: nothing can happen any more without an outside event: no task runnable or
 /// yielded, no timer, no IO wait, no task node to start, no completion queued. In the
-/// headless runner that is the end (a task parked in `when!` has nobody to write).
+/// headless runner that is the end (a task parked in `when!` has nobody to write; an
+/// `every` subscription does not keep it running, it would tick forever).
 pub fn idle() bool {
     if (sched.runnable() > 0 or sched.yielded() > 0) return false;
     if (sched.nextDeadline() != null) return false;
@@ -560,12 +571,16 @@ pub fn idle() bool {
 pub fn realTurn(max_ns: u64) void {
     startMounted();
     var wait = max_ns;
-    if (sched.runnable() > 0 or sched.yielded() > 0) wait = 0 else if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
+    if (sched.runnable() > 0 or sched.yielded() > 0) wait = 0 else {
+        if (sched.nextDeadline()) |d| wait = @min(wait, d -| roc.sched.now());
+        if (realEveryBound()) |b| wait = @min(wait, b);
+    }
     if (wait > 0) {
         const wms: i32 = @intCast(@min((wait + ms - 1) / ms, std.math.maxInt(i32)));
         _ = real.efd.wait(wms);
     } else real.efd.consume();
     drain();
+    realEvery();
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
@@ -591,8 +606,11 @@ pub fn waitBound() ?u64 {
     if (sched.runnable() > 0 or sched.yielded() > 0) return 0;
     if (real.queue.head.load(.acquire) != null) return 0;
     if (tree) |t| if (events_seen < t.task_events.items.len) return 0;
-    if (sched.nextDeadline()) |d| return d -| roc.sched.now();
-    return null;
+    const timer: ?u64 = if (sched.nextDeadline()) |d| d -| roc.sched.now() else null;
+    const next_tick = realEveryBound();
+    if (timer == null) return next_tick;
+    if (next_tick == null) return timer;
+    return @min(timer.?, next_tick.?);
 }
 
 /// The window loop, after the frame's handlers ran (6.3 step 5): a handler's write
@@ -998,13 +1016,94 @@ fn settle() void {
 fn advance(by: u64) void {
     const target = vnow + by;
     settle();
-    while (sched.nextDeadline()) |d| {
+    while (true) {
+        // The next timer or `every` tick, whichever is first (a tick before the timers
+        // due at the same time, BOINK_SPECS 5).
+        const d_timer = sched.nextDeadline();
+        const d_every = nextEvery(vnow);
+        const d = @min(d_timer orelse std.math.maxInt(u64), d_every orelse std.math.maxInt(u64));
         if (d > target) break;
+        const before = vnow;
         vnow = @max(vnow, d);
+        if (d_every == d) tickEvery(before, vnow, vnow / ms);
         settle();
     }
     vnow = target;
     settle();
+}
+
+// ---------------------------------------------------------------- `every` subscriptions
+
+/// The period in ns of `every` subscription node `h` (its argument is in ms), or null
+/// for another node or a period of 0.
+fn everyPeriod(t: *tree_mod.Tree, h: u32) ?u64 {
+    if (t.node(h).kind != .sub or !std.mem.eql(u8, t.tagOf(h), "every")) return null;
+    const rec = t.subs.get(@as(u64, t.node(h).sub_block) << 32 | t.node(h).sub_index) orelse return null;
+    const p = std.fmt.parseInt(u64, rec.arg, 10) catch return null;
+    if (p == 0) return null;
+    return p *| ms;
+}
+
+/// The first tick after clock time `after` (ns) of the mounted `every` subscriptions:
+/// the least multiple of a period above `after` (the clock starts at 0, so a
+/// subscription that mounts between ticks first fires at the next multiple). Null
+/// without one.
+fn nextEvery(after: u64) ?u64 {
+    const t = tree orelse return null;
+    var best: ?u64 = null;
+    var it = t.subs.valueIterator();
+    while (it.next()) |rec| {
+        if (rec.task) continue;
+        const p = everyPeriod(t, rec.node) orelse continue;
+        const at = (after / p +| 1) *| p;
+        if (best == null or at < best.?) best = at;
+    }
+    return best;
+}
+
+/// Tick, in document order, each `every` subscription with a multiple of its period in
+/// `(from, to]` (clock ns; once, when the loop fell behind by more than a period): its
+/// handler gets `data_ms` (the tick's time in ms, as the web's `Date.now()`). A tick
+/// is a model write (R10: it wakes `when!`); the render law holds after each.
+fn tickEvery(from: u64, to: u64, data_ms: u64) void {
+    const t = tree orelse return;
+    var nodes: std.ArrayList(u32) = .empty;
+    defer nodes.deinit(t.gpa);
+    t.select("every", &nodes);
+    // The subscriptions first: a tick may unmount others (their block is then gone).
+    const Due = struct { block: u32, index: u32, period: u64 };
+    var due: std.ArrayList(Due) = .empty;
+    defer due.deinit(gpa);
+    for (nodes.items) |h| {
+        const p = everyPeriod(t, h) orelse continue;
+        if (to / p > from / p) due.append(gpa, .{ .block = t.node(h).sub_block, .index = t.node(h).sub_index, .period = p / ms }) catch oom();
+    }
+    var buf: [24]u8 = undefined;
+    const data = std.fmt.bufPrint(&buf, "{d}", .{data_ms}) catch unreachable;
+    for (due.items) |s| {
+        if (!E.fire(s.block, s.index, data)) continue;
+        note("every {d}: tick", .{s.period});
+        law();
+    }
+    if (E.epoch() != woke_epoch) afterWrite();
+}
+
+/// Real mode: the `every` ticks are done up to this clock time (ns since `real.t0`).
+var every_done: u64 = 0;
+
+/// Real mode, each turn: tick the `every` subscriptions with a multiple of their period
+/// since the last turn (on the clock since `real.t0`).
+fn realEvery() void {
+    const now = roc.sched.now() -| real.t0;
+    defer every_done = now;
+    const d = nextEvery(every_done) orelse return;
+    if (d <= now) tickEvery(every_done, now, wallMs());
+}
+
+/// Real mode: ns until the next `every` tick, or null without one.
+fn realEveryBound() ?u64 {
+    const d = nextEvery(every_done) orelse return null;
+    return d -| (roc.sched.now() -| real.t0);
 }
 
 /// The render law after a turn: the tree's dump equals `View.render` of the model.

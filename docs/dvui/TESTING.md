@@ -352,7 +352,7 @@ must match, unless `@n` is given.
 | Line | Does |
 |---|---|
 | `sim [SEED]` | the simulation host (the seed orders same-time timers; `--boink-seeds` overrides it) |
-| `advance MS` | (sim) moves the virtual clock, firing timers and routed responses in order |
+| `advance MS` | (sim) moves the virtual clock, firing timers, routed responses and `every` ticks (at the multiples of the period, on a clock from 0; data the tick time in ms) in order |
 | `route METHOD URL STATUS "body" [MS]` | answers that request after MS ms (sim: virtual; real: wall time, no network) |
 | `max_tasks N` | lowers the live-task limit (R15) |
 | `real` | the real host: wall clock, HTTP, stdio, WebSockets |
