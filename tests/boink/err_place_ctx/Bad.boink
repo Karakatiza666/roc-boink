@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+Model : { hits : Str, flash : Str }
+
+go! : Io({}), Writer(Str) => Try({}, [Canceled])
+go! = |_io, w| {
+	w.write!(|_| "x")
+	Ok({})
+}
+</script>
+
+<main>
+	<button onclick={|_|
+		ctx.at(hits).run!(go!)
+		ctx.after!(100, |s| { ..s, flash: "" })
+	}>Go</button>
+</main>

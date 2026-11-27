@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+Item : { id : U64, n : I64 }
+
+Model : { items : List(Item), total : I64 }
+
+go! : Io({}), Writer(I64) => Try({}, [Canceled])
+go! = |_io, w| {
+	w.write!(|t| t + 1)
+	Ok({})
+}
+</script>
+
+<ul>
+	{#each items as it (it.id)}
+		<li><button onclick={|_| ctx.at(total).run!(go!)}>{it.n}</button></li>
+	{/each}
+</ul>

@@ -1,0 +1,81 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+Item : { id : U64, n : I64, note : Str }
+
+Feed : { items : List(Str), progress : Str }
+
+Model : { query : Str, retry : U64, hits : List(Str), busy : Bool, error : Str, feed : Feed, now : I64, items : List(Item), runs : U64 }
+
+Search : { hits : Writer(List(Str)), busy : Writer(Bool), error : Writer(Str), start : Writer({ busy : Bool, error : Str }), shown : Writer({ hits : List(Str), error : Str }) }
+
+# The search of docs/BOINK_TASK_WRITES.md 3.5.1, with a fake fetch.
+search! : Str, Io({}), Search => Try({}, [Canceled])
+search! = |q, io, w| {
+	w.start.write!(|_| { busy: Bool.True, error: "" })
+	w.busy.defer!(|_| Bool.False)
+	io.sleep!(5)?
+	w.shown.write!(|_| { hits: [q], error: "" })
+	Ok({})
+}
+
+load_feed! : Str, Io({}), { items : Writer(List(Str)), progress : Writer(Str), page : Writer({ items : List(Str), progress : Str }) } => Try({}, [Canceled])
+load_feed! = |src, _io, w| {
+	w.items.write!(|xs| xs.append(src))
+	w.progress.write!(|_| "page 1")
+	w.page.write!(|p| { items: p.items, progress: "done" })
+	Ok({})
+}
+
+clock! : Io({}), Writer(I64) => Try({}, [Canceled])
+clock! = |io, w| {
+	t = io.now!()
+	w.write!(|_| t)
+	Ok({})
+}
+
+# The root writer: a write of the whole model, named in the type.
+reset! : Io({}), { runs : Writer(U64), model : Writer(Model) } => Try({}, [Canceled])
+reset! = |_io, w| {
+	w.runs.write!(|n| n + 1)
+	w.model.write!(|m| { ..m, error: "" })
+	Ok({})
+}
+
+bump! : Io({}), { n : Writer(I64), it : Writer(Item) } => Try({}, [Canceled])
+bump! = |_io, w| {
+	w.n.write!(|n| n + 1)
+	w.it.write!(|it| { ..it, note: "bumped" })
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { query: "", retry: 0, hits: [], busy: Bool.False, error: "", feed: { items: [], progress: "" }, now: 0, items: [{ id: 1, n: 0, note: "" }], runs: 0 }
+</script>
+
+<main>
+	<input bind:value={query} />
+	<button onclick={|_| retry = retry + 1}>Retry</button>
+	<boink:effect key={"${query}/${retry.to_str()}"}
+		on={|_| ctx.at(hits, busy, error, start: (busy, error), shown: (hits, error)).run!(|io, w| search!(query, io, w))} />
+	<boink:effect name="feed" on={|_| ctx.at(items: feed.items, progress: feed.progress, page: (feed.items, feed.progress)).run!(|io, w| load_feed!(query, io, w))} />
+	<boink:effect on={|_| ctx.at(now).run!(clock!)} />
+	<button onclick={|_|
+		busy = Bool.True
+		ctx.at(runs, model).latest!("reset", reset!)
+		ctx.log!("reset")
+	}>Reset</button>
+	<p>{hits.len()} {if busy "busy" else "idle"} {error} {feed.progress} {now} {runs}</p>
+	<ul>
+		{#each items as it (it.id)}
+			<li>
+				{it.n} {it.note}
+				<button onclick={|_| ctx.at(it.n, it).run!(bump!)}>bump</button>
+			</li>
+		{/each}
+	</ul>
+</main>

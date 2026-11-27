@@ -8,7 +8,8 @@
     .subs = .{
         .{ .kind = "port", .order = 1, .arg = "name", .event = .arg, .doc = "a port subscription: name, on" },
         .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
-        // The task node is built in (key, Ctx handler); the entry says the host has tasks.
-        .{ .kind = "task", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on" },
+        // The task node `<boink:effect>` is built in (key, Ctx handler, the writers of
+        // `ctx.at`); the entry says the host has tasks. Its op is a `Sub("task", ...)`.
+        .{ .kind = "task", .tag = "effect", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on; `ctx.at(paths).run!(|io, w| ...)` gives the task its writers" },
     },
 }

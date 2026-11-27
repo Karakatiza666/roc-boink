@@ -210,7 +210,7 @@ For views, precompiled hole tracking gives the same update granularity as signal
 | Dependencies are static (boink read sets or lens scopes). Roc has no macros, so nothing records reads at run time | real limit |
 | No free-standing cells: one model | by design |
 | `computed`: a derived value that the engine caches and compares | engine built (K1, `5eec6e2`: the derive op, [examples/derived.roc](examples/derived.roc)). The constructors `View.computed` and `Html.computed` are step K2, not built ([docs/BOINK_CONSOLIDATE.md:224](docs/BOINK_CONSOLIDATE.md)) |
-| No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. `<boink:effect>` with writers for each place is designed, not built ([docs/BOINK_TASK_WRITES.md:74](docs/BOINK_TASK_WRITES.md)) |
+| No `effect` outside the view. An effect is a keyed task node in the view (`View.effect`, `Html.effect`). Dirty state belongs to mounted template blocks | by design. In a template, `<boink:effect>` and a handler give a task its writers with `ctx.at(...)`, one write set for each place (step X2, [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 4.8) |
 
 ### Why it works
 

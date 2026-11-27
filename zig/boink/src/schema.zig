@@ -134,6 +134,9 @@ pub const Word = struct { name: []const u8, values: []const []const u8 };
 /// `<boink:<kind> arg="..." on={...} />`: a `Sub(kind, arg, On)`.
 pub const Sub = struct {
     kind: []const u8,
+    /// The word of the tag, `<boink:<tag>>`, when it is not the kind: the task node is
+    /// `<boink:effect>` and a `Sub("task", ...)` (docs/BOINK_TASK_WRITES.md 3.2).
+    tag: []const u8 = "",
     /// The place of the kind in lists (completion, messages); the included and the own
     /// entries are sorted by it.
     order: u8,
@@ -151,6 +154,11 @@ pub const Sub = struct {
     /// The type of `event`, for the language server.
     value_type: []const u8 = "Str",
     doc: []const u8 = "",
+
+    /// The word after `boink:` in the tag.
+    pub fn word(x: *const Sub) []const u8 {
+        return if (x.tag.len > 0) x.tag else x.kind;
+    }
 };
 
 /// An element of a closed vocabulary (docs/BOINK_SCHEMA.md 17).
@@ -303,8 +311,9 @@ pub const Schema = struct {
         const e = s.element(tag) orelse return false;
         return e.table;
     }
-    pub fn sub(s: *const Schema, kind: []const u8) ?*const Sub {
-        for (s.subs) |*x| if (eql(x.kind, kind)) return x;
+    /// The subscription of tag `<boink:<w>>`.
+    pub fn sub(s: *const Schema, w: []const u8) ?*const Sub {
+        for (s.subs) |*x| if (eql(x.word(), w)) return x;
         return null;
     }
     /// The known args of a `static` directive (empty when it names no set).
@@ -457,7 +466,7 @@ pub fn resolve(comptime s: Schema) Schema {
     }
     for (r.directives) |d| if (d.join and d.form != .hole) @compileError("boink schema `" ++ s.name ++ "`: only a `hole` directive has `join`");
     for (r.subs, 0..) |x, i| for (r.subs[0..i]) |y| {
-        if (eql(x.kind, y.kind)) @compileError("boink schema `" ++ s.name ++ "`: two subscriptions `" ++ x.kind ++ "`");
+        if (eql(x.kind, y.kind) or eql(x.word(), y.word())) @compileError("boink schema `" ++ s.name ++ "`: two subscriptions `" ++ x.kind ++ "`");
         if (x.order == y.order) @compileError("boink schema `" ++ s.name ++ "`: `" ++ x.kind ++ "` and `" ++ y.kind ++ "` have the same order");
     };
     for (r.bind, 0..) |b, i| {
@@ -621,15 +630,15 @@ test "schema: html includes core; the lookups" {
 
 test "schema: the subscriptions, core and html, in their order" {
     // By label, in the order of the schema; the list can grow (A9: `frame`).
-    const want = [_][]const u8{ "port", "every", "window", "url", "task", "media", "frame" };
+    const want = [_][]const u8{ "port", "every", "window", "url", "effect", "media", "frame" };
     var k: usize = 0;
-    for (html.subs) |x| if (k < want.len and eql(x.kind, want[k])) {
+    for (html.subs) |x| if (k < want.len and eql(x.word(), want[k])) {
         k += 1;
     };
     try std.testing.expectEqual(want.len, k);
     // core alone: no HTML kind, no HTML element.
     try std.testing.expectEqual(@as(usize, 3), core.subs.len);
-    try std.testing.expect(core.sub("window") == null and core.sub("task").?.task);
+    try std.testing.expect(core.sub("window") == null and core.sub("effect").?.task and core.sub("task") == null and eql(core.sub("effect").?.kind, "task"));
     try std.testing.expect(!core.isVoid("br") and core.directive("style") == null);
     const every = html.sub("every").?;
     try std.testing.expect(every.check == .int and eql(every.arg.?, "ms") and eql(every.unit, "milliseconds"));
@@ -809,7 +818,7 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     // The window subscription: its events; port, every and task from core; no HTML kinds.
     const w = s.sub("window").?;
     try std.testing.expect(w.check == .words and w.event == .arg and eql(w.words[0].name, "files"));
-    try std.testing.expect(s.sub("every") != null and s.sub("task").?.task and s.sub("url") == null and s.sub("media") == null and s.sub("frame") == null);
+    try std.testing.expect(s.sub("every") != null and s.sub("effect").?.task and s.sub("url") == null and s.sub("media") == null and s.sub("frame") == null);
     try std.testing.expect(s.isPass("hover") and !s.isPass("xlink"));
 }
 

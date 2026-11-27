@@ -1,0 +1,13 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+Model : { hits : Str, search : { hits : Str } }
+
+go! : Io({}), { hits : Writer(Str) } => Try({}, [Canceled])
+go! = |_io, _w| Ok({})
+</script>
+
+<main>
+	<boink:effect on={|_| ctx.at(hits, search.hits).run!(go!)} />
+</main>

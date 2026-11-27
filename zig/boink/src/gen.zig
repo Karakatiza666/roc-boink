@@ -491,7 +491,12 @@ const Helper = struct { comment: []const u8, text: Buf };
 /// source is a path (a stored list, shown index for index): the op has `n` 1 (the view,
 /// mode bit 8), and the host frees the item without a keys call (docs/BOINK_WRITES.md 3.3).
 /// `arms`: the V tokens after the static set in the op's `b` (`#b0 #7`), "" for none.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "" };
+/// A `ctx.at(...).run!(t)` or `.latest!(k, t)` call in a handler body, by token: `ctx`, the
+/// `)` of `at`, the first token of `t`, the `)` of the call; `helper`: its `boink_at_N`.
+const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32 };
+
+/// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "" };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -675,6 +680,10 @@ pub const Gen = struct {
     source_fields: std.ArrayList([]const u8) = .empty,
     key_fields: std.ArrayList([]const u8) = .empty,
     over_fields: std.ArrayList([]const u8) = .empty,
+    /// The wrappers of `ctx.at` (`boink_at_N`, docs/BOINK_TASK_WRITES.md 3.2).
+    at_helpers: std.ArrayList(Helper) = .empty,
+    /// The `ctx.at` calls of the handler being rendered (`splice`).
+    cur_at: []const AtSite = &.{},
     texts: std.ArrayList(Arm) = .empty,
     keys: std.ArrayList(Arm) = .empty,
     acts: std.ArrayList(Arm) = .empty,
@@ -1854,10 +1863,9 @@ pub const Gen = struct {
     fn lowerSub(g: *Gen, el: *const parse.Element) E!VNode {
         const sc = g.opts.schema;
         const tag = el.tag.text(g.src);
-        const kind = tag["boink:".len..];
-        const sub = sc.sub(kind) orelse {
+        const sub = sc.sub(tag["boink:".len..]) orelse {
             var names: std.ArrayList([]const u8) = .empty;
-            for (sc.subs) |x| try names.append(g.a, x.kind);
+            for (sc.subs) |*x| try names.append(g.a, x.word());
             return g.fail(el.open, "SUBSCRIPTION", "`<{s}>`: the subscriptions are {s}.", .{ tag, try schemam.listText(g.a, names.items, "<boink:", ">") });
         };
         for (el.kids) |k| if (k != .text or !isWs(k.text.text(g.src)))
@@ -1909,12 +1917,15 @@ pub const Gen = struct {
             },
         }
         try g.checkHandlerValue(at, tag);
+        // The op's kind: `task` for `<boink:effect>`.
+        const kind = sub.kind;
         // The event the host gives the handler: the argument (a port name, a window event), else the kind.
         const event = if (sub.event == .arg) arg.? else kind;
         const h = try g.handler(at, tag, event, sub.value);
         if (sub.task) {
-            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_| ctx.run!(...)}}`.", .{tag});
-            const name = arg orelse "";
+            if (!h.with) return g.fail(at.value.expr.span.start, "SUBSCRIPTION", "The handler of `<{s}>` starts the task: `on={{|_| ctx.at(paths).run!(|io, w| ...)}}`.", .{tag});
+            // The writer tokens of its `ctx.at` tasks lead the argument (X2b): `>/hits name key`.
+            const name = if (h.writers.len > 0) try g.print("{s} {s}", .{ h.writers, arg orelse "" }) else arg orelse "";
             if (key) |e| {
                 const kh = try g.simpleHole(e.span.start, try g.print("<{s}> key", .{tag}), "boink_str", e);
                 // The argument "name key": the key comes from the `Switch`.
@@ -2226,7 +2237,7 @@ pub const Gen = struct {
 
     /// A row of a write set: a handler, a leaf of its body, a run.
     fn isWriteKind(kind: []const u8) bool {
-        return std.mem.eql(u8, kind, "handler") or std.mem.eql(u8, kind, "write") or std.mem.eql(u8, kind, "run");
+        return std.mem.eql(u8, kind, "handler") or std.mem.eql(u8, kind, "write") or std.mem.eql(u8, kind, "run") or std.mem.eql(u8, kind, "writer");
     }
 
     /// Why a set is all.
@@ -2783,6 +2794,12 @@ pub const Gen = struct {
                 s.line_depth = d;
                 s.span = t.start;
             } else if (s.span == null) s.span = s.prev_end;
+            // `ctx.at(...).run!(t)`: `t` goes to its wrapper, `boink_at_N(t)` (X2).
+            for (g.cur_at) |site| if (site.arg == i or site.end == i) {
+                if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
+                try s.line.s(g.a, if (site.arg == i) try g.print("boink_at_{d}(", .{site.helper}) else ")");
+                s.span = t.start;
+            };
             if (use_at[i]) |u| if (g.resolve(body.uses[u].name)) |k| {
                 if (s.span) |sp| try s.line.copy(g.a, buf, sp, t.start, body.mapped);
                 var h: Hoist = .{};
@@ -2791,6 +2808,17 @@ pub const Gen = struct {
                 try s.line.s(g.a, rep);
                 s.span = t.start + @as(u32, @intCast(body.uses[u].name.len));
             };
+            // The `.at(...)` of a `ctx.at` call: its writers are in the wrapper.
+            const at_site = for (g.cur_at) |site| {
+                if (site.ctx == i) break site;
+            } else null;
+            if (at_site) |site| {
+                s.prev_end = tk[site.close].end;
+                s.span = s.prev_end;
+                force = false;
+                i = site.close + 1;
+                continue;
+            }
             if (isOpenTok(t.kind)) depth += 1;
             if (isCloseTok(t.kind) and depth > 0) depth -= 1;
             s.prev_end = t.end;
@@ -2838,6 +2866,272 @@ pub const Gen = struct {
         if (body.effect) return true;
         for (body.uses) |u| if (g.resolve(u.name)) |k| if (k == .ctx) return true;
         return false;
+    }
+
+
+    // ---- the writers of a task: `ctx.at(...)` (docs/BOINK_TASK_WRITES.md 3.2, step X2) ----
+
+    /// A writer of `ctx.at(...)`: its name in the task's record, its places (one; for a
+    /// group, several), the field of each place in a group's record (its last name), its
+    /// text in the call, and `named`: `name: path` or a group.
+    const AtWriter = struct { name: []const u8, places: []const Place, segs: []const []const []const u8, fields: []const []const u8, group: bool, named: bool, pos: u32, text: []const u8 };
+
+    /// The methods of `Ctx` that start no task and get no reply. A handler with writers may
+    /// call them; its other tasks and replies would get the empty own set (X2b), so a
+    /// handler with `ctx.at` starts every task with `ctx.at`.
+    const ctx_quiet = [_][]const u8{ "log!", "cancel!", "navigate!", "push_url!", "replace_url!", "port_send!", "show_modal!", "close_modal!", "focus!", "focus_last!" };
+
+    /// The `ctx.at(...).run!(t)` and `ctx.at(...).latest!(k, t)` calls of `body`, each with
+    /// its wrapper `boink_at_N` (written here), and the writer tokens of all of them in
+    /// call order: one writer list for the handler, so each wrapper numbers its writers
+    /// from where the one before it stops.
+    fn atSites(g: *Gen, body: *const Body) E!struct { sites: []const AtSite, tokens: []const u8 } {
+        const tk = body.toks;
+        const buf = body.buf;
+        var sites: std.ArrayList(AtSite) = .empty;
+        var tokens: std.ArrayList(u8) = .empty;
+        var base: u32 = 0;
+        var other: ?u32 = null;
+        var other_name: []const u8 = "";
+        var u: usize = 0;
+        for (tk, 0..) |t, i| {
+            while (u < body.uses.len and body.uses[u].start < t.start) u += 1;
+            if (u >= body.uses.len or body.uses[u].start != t.start) continue;
+            const k = g.resolve(body.uses[u].name) orelse continue;
+            if (k != .ctx) continue;
+            const pos = if (body.mapped) t.start else body.start;
+            const method: []const u8 = if (i + 2 < tk.len and tk[i + 1].kind == .dot and tk[i + 2].kind == .lower) buf[tk[i + 2].start..tk[i + 2].end] else "";
+            if (!std.mem.eql(u8, method, "at")) {
+                if (other == null and !inList(&ctx_quiet, method)) {
+                    other = pos;
+                    other_name = if (method.len > 0) try g.print("ctx.{s}", .{method}) else "ctx";
+                }
+                continue;
+            }
+            for (body.leaves) |lf| if (i >= lf.first and i < lf.end)
+                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: it is a statement of its own, not a part of a write.", .{});
+            if (i + 3 >= tk.len or tk[i + 3].kind != .lparen) return g.fail(pos, "PLACE", "`ctx.at` takes the paths the task writes: `ctx.at(hits, busy).run!(|io, w| ...)`.", .{});
+            const close = lex.matching(tk, i + 3) orelse return g.fail(pos, "PLACE", "`ctx.at(` has no `)`.", .{});
+            const meth: []const u8 = if (close + 3 < tk.len and tk[close + 1].kind == .dot and tk[close + 2].kind == .lower and tk[close + 3].kind == .lparen) buf[tk[close + 2].start..tk[close + 2].end] else "";
+            const latest = std.mem.eql(u8, meth, "latest!");
+            if (!latest and !std.mem.eql(u8, meth, "run!"))
+                return g.fail(pos, "PLACE", "`ctx.at(...)` starts a task: `ctx.at(...).run!(|io, w| ...)`, or `ctx.at(...).latest!(key, |io, w| ...)`.", .{});
+            const end = lex.matching(tk, close + 3) orelse return g.fail(pos, "PLACE", "`.{s}(` has no `)`.", .{meth});
+            var arg = close + 4;
+            if (latest) arg = (lex.findTop(tk[0..end], close + 4, .comma) orelse end) + 1;
+            if (arg >= end) return g.fail(pos, "PLACE", "`ctx.at(...).{s}` needs the task: {s}`|io, w| ...`.", .{ meth, if (latest) "a key, then " else "" });
+            const ws = try g.atWriters(body, i + 4, close, pos);
+            const what = try g.shortText(buf[t.start..tk[close].end]);
+            const helper = try g.atHelper(ws, base, pos, what);
+            for (ws) |w| {
+                var m: u64 = 0;
+                for (w.places) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
+                if (tokens.items.len > 0) try tokens.append(g.a, ' ');
+                try tokens.append(g.a, '>');
+                const ls = try g.labelsOf(m);
+                if (ls.len == 0) try tokens.append(g.a, '/') else {
+                    var it = std.mem.splitScalar(u8, ls, ' ');
+                    var first = true;
+                    while (it.next()) |l| {
+                        try tokens.print(g.a, "{s}/{s}", .{ if (first) "" else "+", l });
+                        first = false;
+                    }
+                }
+                try g.ex_leaves.append(g.a, .{ .pos = w.pos, .len = @intCast(w.text.len), .kind = "writer", .what = w.text, .deps = m });
+            }
+            base += @intCast(ws.len);
+            try sites.append(g.a, .{ .ctx = i, .close = close, .arg = arg, .end = end, .helper = helper });
+        }
+        if (sites.items.len > 0) if (other) |p|
+            return g.fail(p, "PLACE", "`{s}` in a handler that starts a task with `ctx.at`: the handler's other tasks and replies would write nothing (its writer list gives them the empty own set). Start this task with `ctx.at(...)` too; `ctx.at(model)` writes all.", .{other_name});
+        return .{ .sites = sites.items, .tokens = tokens.items };
+    }
+
+    /// The writers of the `ctx.at(` call whose arguments are `toks[from..to]`: paths,
+    /// `name: path`, groups `name: (a, b)` (one write, one refresh), and `model`.
+    fn atWriters(g: *Gen, body: *const Body, from: usize, to: usize, pos: u32) E![]AtWriter {
+        const tk = body.toks;
+        const buf = body.buf;
+        var out: std.ArrayList(AtWriter) = .empty;
+        var j = from;
+        while (j < to) {
+            const comma = lex.findTop(tk[0..to], j, .comma) orelse to;
+            const item = tk[j..comma];
+            j = comma + 1;
+            if (item.len == 0) {
+                if (comma == to) break;
+                return g.fail(pos, "PLACE", "`ctx.at(...)` has an empty argument.", .{});
+            }
+            const ipos = if (body.mapped) item[0].start else pos;
+            const text = try g.shortText(buf[item[0].start..item[item.len - 1].end]);
+            var name: ?[]const u8 = null;
+            var rest = item;
+            if (item.len >= 2 and item[0].kind == .lower and !item[0].effect and item[1].kind == .colon) {
+                name = buf[item[0].start..item[0].end];
+                rest = item[2..];
+            }
+            if (rest.len == 0) return g.fail(ipos, "PLACE", "`{s}` names no path: `name: path`, or a group `name: (a, b)`.", .{text});
+            if (rest[0].kind == .lparen and lex.matching(rest, 0) == rest.len - 1) {
+                const gname = name orelse return g.fail(ipos, "PLACE", "A group needs a name: `start: {s}`.", .{text});
+                var places: std.ArrayList(Place) = .empty;
+                var segs: std.ArrayList([]const []const u8) = .empty;
+                var fields: std.ArrayList([]const u8) = .empty;
+                var q: usize = 1;
+                while (q < rest.len - 1) {
+                    const c2 = lex.findTop(rest[0 .. rest.len - 1], q, .comma) orelse rest.len - 1;
+                    if (c2 == q) return g.fail(ipos, "PLACE", "The group `{s}` has an empty path.", .{gname});
+                    const ap = try g.atPlace(body, rest[q..c2], if (body.mapped) rest[q].start else pos);
+                    for (segs.items, fields.items) |sg, f| {
+                        if (isPrefix(sg, ap.segs) or isPrefix(ap.segs, sg))
+                            return g.fail(ipos, "PLACE", "The group `{s}` has overlapping paths: `{s}` and `{s}`. One write of a group writes each path one time.", .{ gname, try g.segText(sg), try g.segText(ap.segs) });
+                        if (std.mem.eql(u8, f, ap.last))
+                            return g.fail(ipos, "PLACE", "Two paths of the group `{s}` end in `{s}`: its record has one field for each path.", .{ gname, f });
+                    }
+                    try places.append(g.a, ap.place);
+                    try segs.append(g.a, ap.segs);
+                    try fields.append(g.a, ap.last);
+                    q = c2 + 1;
+                }
+                if (places.items.len == 0) return g.fail(ipos, "PLACE", "The group `{s}` names no path.", .{gname});
+                try out.append(g.a, .{ .name = gname, .places = places.items, .segs = segs.items, .fields = fields.items, .group = true, .named = true, .pos = ipos, .text = text });
+            } else {
+                const ap = try g.atPlace(body, rest, if (body.mapped) rest[0].start else ipos);
+                const places = try g.a.alloc(Place, 1);
+                places[0] = ap.place;
+                const segs = try g.a.alloc([]const []const u8, 1);
+                segs[0] = ap.segs;
+                try out.append(g.a, .{ .name = name orelse ap.last, .places = places, .segs = segs, .fields = &.{}, .group = false, .named = name != null, .pos = ipos, .text = text });
+            }
+        }
+        if (out.items.len == 0) return g.fail(pos, "PLACE", "`ctx.at()` names no path: `ctx.at(hits)`, `ctx.at(hits, busy)`.", .{});
+        for (out.items, 0..) |w, k| {
+            if (std.mem.eql(u8, w.name, "io")) return g.fail(w.pos, "PLACE", "A writer named `io`: the task's first argument is `io`. Name it: `name: {s}`.", .{w.text});
+            for (out.items[0..k]) |v| if (std.mem.eql(u8, v.name, w.name))
+                return g.fail(w.pos, "PLACE", "Two writers are named `{s}`: name one, `name: {s}`.", .{ w.name, w.text });
+        }
+        return out.items;
+    }
+
+    /// `x` is a prefix of `y` (the empty path is a prefix of every path).
+    fn isPrefix(x: []const []const u8, y: []const []const u8) bool {
+        if (x.len > y.len) return false;
+        for (x, y[0..x.len]) |p, q| if (!std.mem.eql(u8, p, q)) return false;
+        return true;
+    }
+
+    fn segText(g: *Gen, segs: []const []const u8) ![]const u8 {
+        if (segs.len == 0) return "the whole place";
+        return std.mem.join(g.a, ".", segs);
+    }
+
+    /// The place of a path in `ctx.at(...)`, its names under the place of `ctx` (the
+    /// model, or in an `{#each}` the innermost item), and its last name.
+    fn atPlace(g: *Gen, body: *const Body, toks: []const lex.Tok, pos: u32) E!struct { place: Place, segs: []const []const u8, last: []const u8 } {
+        const text = body.buf[toks[0].start..toks[toks.len - 1].end];
+        const p = try g.asPath(body.buf, toks) orelse
+            return g.fail(pos, "PLACE", "`{s}` is not a path: `ctx.at` takes paths of the model (`hits`, `feed.items`), `name: path`, groups `name: (a, b)` and `model`.", .{try g.shortText(text)});
+        const pl = try g.place(p.root, p.path) orelse
+            return g.fail(pos, "PLACE", "`{s}` is not a model field or an item: `ctx.at` names the places the task writes.", .{p.root});
+        const segs: []const []const u8 = switch (pl.root) {
+            .field => |f| blk: {
+                const head = try g.a.alloc([]const u8, 1);
+                head[0] = f;
+                break :blk try g.concatPath(head, pl.path);
+            },
+            .model => &.{},
+            .item => pl.path,
+        };
+        if (g.innermostEach()) |id| {
+            const item = g.eaches.items[id].item_name;
+            if (pl.root != .item or pl.root.item != id)
+                return g.fail(pos, "PLACE", "`{s}` is not a path of the item `{s}`: in an `{{#each}}`, `ctx` is the item's, so `ctx.at` names paths of `{s}` (`{s}`, `{s}.field`).", .{ text, item, item, item, item });
+        }
+        const last = if (segs.len > 0) segs[segs.len - 1] else switch (pl.root) {
+            .item => |id| g.eaches.items[id].item_name,
+            else => "model",
+        };
+        return .{ .place = pl, .segs = segs, .last = last };
+    }
+
+    /// `boink_at_N`: the task `t` of a `ctx.at` call as an `Io` task of the place of `ctx`.
+    /// It gives `t` the effects of its `Io` and its writers, writer `k` the index `base + k`
+    /// in the handler's writer list. One writer with no name: the writer itself (R4).
+    fn atHelper(g: *Gen, ws: []const AtWriter, base: u32, pos: u32, what: []const u8) E!u32 {
+        try g.addImport("import core.Io");
+        try g.addImport("import core.Lens");
+        try g.addImport("import core.Writer");
+        const n: u32 = @intCast(g.at_helpers.items.len);
+        var o: Buf = .{};
+        try o.f(g.a, "boink_at_{d} = |boink_t!| |boink_io|\n", .{n});
+        if (ws.len == 1 and !ws[0].named) {
+            try o.s(g.a, "\tboink_t!(Io.effects(boink_io), ");
+            try g.writerOf(&o, ws[0], base, 1);
+            try o.s(g.a, ")");
+        } else {
+            try o.s(g.a, "\tboink_t!(\n\t\tIo.effects(boink_io),\n\t\t{\n");
+            for (ws, 0..) |w, k| {
+                try o.f(g.a, "\t\t\t{s}: ", .{w.name});
+                try g.writerOf(&o, w, base + @as(u32, @intCast(k)), 3);
+                try o.s(g.a, ",\n");
+            }
+            try o.s(g.a, "\t\t},\n\t)");
+        }
+        try g.at_helpers.append(g.a, .{ .comment = try g.print("# {s} {s}", .{ try g.locStr(pos), what }), .text = o });
+        return n;
+    }
+
+    /// `boink_s.a.b`.
+    fn segRead(g: *Gen, segs: []const []const u8) ![]const u8 {
+        return g.joinPath("boink_s", segs);
+    }
+
+    /// `Writer.of(boink_io, k, lens)` of `w`, the lines after the first at `depth` tabs. The
+    /// lenses write in place (`{ ..s, f: f(s.f) }`, docs/BOINK_TASK_WRITES.md Y0.6 row 3).
+    fn writerOf(g: *Gen, o: *Buf, w: AtWriter, k: u32, depth: usize) E!void {
+        const tabs = "\t\t\t\t\t\t\t\t";
+        if (!w.group) {
+            const segs = w.segs[0];
+            try o.f(g.a, "Writer.of(boink_io, {d}, Lens.new(|boink_s| {s}, ", .{ k, try g.segRead(segs) });
+            if (segs.len == 0) {
+                try o.s(g.a, "|boink_s, boink_f| boink_f(boink_s)");
+            } else if (segs.len == 1 and w.places[0].root == .field) {
+                if (!inList(g.over_fields.items, segs[0])) try g.over_fields.append(g.a, segs[0]);
+                try o.f(g.a, "boink_over_{s}", .{segs[0]});
+            } else {
+                try o.s(g.a, "|boink_s, boink_f| ");
+                try o.buf(g.a, try g.pathUpdate("boink_s", segs, try Buf.of(g.a, try g.print("boink_f({s})", .{try g.segRead(segs)}))));
+            }
+            try o.s(g.a, "))");
+            return;
+        }
+        // A group: the record of its paths, and one write of all of them.
+        var rec: std.ArrayList(u8) = .empty;
+        try rec.appendSlice(g.a, "{ ");
+        for (w.segs, w.fields, 0..) |sg, f, x| try rec.print(g.a, "{s}{s}: {s}", .{ if (x > 0) ", " else "", f, try g.segRead(sg) });
+        try rec.appendSlice(g.a, " }");
+        const t = tabs[0..depth];
+        try o.f(g.a, "Writer.of(\n{s}\tboink_io,\n{s}\t{d},\n{s}\tLens.new(\n", .{ t, t, k, t });
+        try o.f(g.a, "{s}\t\t|boink_s| {s},\n", .{ t, rec.items });
+        try o.f(g.a, "{s}\t\t|boink_s, boink_f| {{\n{s}\t\t\tboink_g = boink_f({s})\n", .{ t, t, rec.items });
+        // Paths under a field one at a time, then the fields of the root in one update.
+        var cur: []const u8 = "boink_s";
+        var top: std.ArrayList(u8) = .empty;
+        for (w.segs, w.fields, 0..) |sg, f, x| {
+            if (sg.len == 0) {
+                cur = try g.print("boink_g.{s}", .{f});
+            } else if (sg.len == 1) {
+                try top.print(g.a, ", {s}: boink_g.{s}", .{ sg[0], f });
+            } else {
+                const nv = try g.print("boink_s{d}", .{x + 1});
+                const up = try g.pathUpdate(cur, sg, try Buf.of(g.a, try g.print("boink_g.{s}", .{f})));
+                try o.f(g.a, "{s}\t\t\t{s} = {s}\n", .{ t, nv, up.text.items });
+                cur = nv;
+            }
+        }
+        if (top.items.len > 0) {
+            try o.f(g.a, "{s}\t\t\t{{ ..{s}{s} }}\n", .{ t, cur, top.items });
+        } else try o.f(g.a, "{s}\t\t\t{s}\n", .{ t, cur });
+        try o.f(g.a, "{s}\t\t}},\n{s}\t),\n{s})", .{ t, t, t });
     }
 
     const ModeInfo = struct { mode: u8, word: []const u8 };
@@ -2908,6 +3202,10 @@ pub const Gen = struct {
         defer g.scope.shrinkRetainingCapacity(before);
         const body = try g.handlerBody(at, tag);
         const deps = try g.writeSet(body.leaves);
+        // Its `ctx.at` tasks: their writers and the tokens of the writer list (X2).
+        const ats = try g.atSites(&body);
+        g.cur_at = ats.sites;
+        defer g.cur_at = &.{};
         // The lists it changes only by edits it reports (W5): their labels get `=`, and
         // the labels follow the event in the op's `a` (the host then ignores `b`).
         var edits: []const []const u8 = &.{};
@@ -2960,12 +3258,25 @@ pub const Gen = struct {
             ev = o.items;
             what = try g.print("{s}, edits {s}", .{ what, try std.mem.join(g.a, " ", edits) });
         }
+        // With writer tokens the labels are in `a` too: the host reads `b` only when the
+        // event has none (`click busy >/hits`; `/` for all; none for a handler that writes
+        // nothing). A subscription's tokens lead its `b` (`lowerSub`).
+        if (ats.tokens.len > 0 and !sub) {
+            var o: std.ArrayList(u8) = .empty;
+            try o.appendSlice(g.a, ev);
+            if (edits.len == 0 and deps != 0) {
+                const ls = try g.labelsOf(deps);
+                if (ls.len == 0) try o.appendSlice(g.a, " /") else try o.print(g.a, " {s}", .{ls});
+            }
+            try o.print(g.a, " {s}", .{ats.tokens});
+            ev = o.items;
+        }
         try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         try g.explainLeaves(&body);
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "" };
+            return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
         return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self };
@@ -3190,6 +3501,9 @@ pub const Gen = struct {
     fn viewEvent(g: *Gen, h: HRef) ![]const u8 {
         const base = h.event[0 .. std.mem.indexOfScalar(u8, h.event, ' ') orelse h.event.len];
         const labels = try g.labelsOf(h.deps);
+        // With writer tokens (X2) the labels say all the handler writes: none for nothing.
+        if (h.writers.len > 0 and h.deps == 0) return g.print("{s} {s}", .{ base, h.writers });
+        if (h.writers.len > 0 and labels.len == 0) return g.print("{s} / {s}", .{ base, h.writers });
         if (labels.len == 0) return if (std.mem.eql(u8, g.view_scope, "/")) base else g.print("{s} /", .{base});
         // The edit lists: the tokens of `h.event` with `=` (`handler`).
         var edits: std.ArrayList([]const u8) = .empty;
@@ -3199,6 +3513,7 @@ pub const Gen = struct {
         try o.appendSlice(g.a, base);
         var it = std.mem.splitScalar(u8, labels, ' ');
         while (it.next()) |l| try o.print(g.a, " {s}/{s}", .{ if (inList(edits.items, l)) "=" else "", l });
+        if (h.writers.len > 0) try o.print(g.a, " {s}", .{h.writers});
         return o.items;
     }
 
@@ -3323,7 +3638,9 @@ pub const Gen = struct {
                 .on => {
                     if (at.arg.text(g.src).len == 0) return g.fail(at.name.start, "HANDLER", "`on={{|e| ...}}` is the handler of a subscription (`<boink:port>`, ...): on an element, name the event (`onclick`).", .{});
                     try g.checkHandlerValue(at, tag);
-                    try out.append(g.a, .{ .on = try g.handler(at, tag, at.arg.text(g.src), null) });
+                    const h = try g.handler(at, tag, at.arg.text(g.src), null);
+                    try g.oneWriterList(out.items, h, at.name.start);
+                    try out.append(g.a, .{ .on = h });
                 },
                 .bind => {
                     try g.checkHandlerValue(at, tag);
@@ -3333,7 +3650,9 @@ pub const Gen = struct {
                     const c = g.exprCode(e);
                     const h = try g.textHole(e.span.start, what, &.{c}, try g.pattern(b.value, "", c));
                     try out.append(g.a, .{ .hole = .{ .kind = b.hole, .name = b.name, .idx = h } });
-                    try out.append(g.a, .{ .on = try g.handler(at, tag, b.event, null) });
+                    const bh = try g.handler(at, tag, b.event, null);
+                    try g.oneWriterList(out.items, bh, at.name.start);
+                    try out.append(g.a, .{ .on = bh });
                 },
                 .hole => {
                     const d = sc.directive(at.prefix).?;
@@ -3411,6 +3730,18 @@ pub const Gen = struct {
             }
         }
         return out.toOwnedSlice(g.a);
+    }
+
+    /// Handlers of one event share the writer list of the first (X2b.2 choice 2): with
+    /// writers, a handler is the only one of its event on its element.
+    fn oneWriterList(g: *Gen, before: []const AttrIR, h: HRef, pos: u32) E!void {
+        const ev = h.event[0 .. std.mem.indexOfScalar(u8, h.event, ' ') orelse h.event.len];
+        for (before) |x| if (x == .on) {
+            const o = x.on;
+            const oe = o.event[0 .. std.mem.indexOfScalar(u8, o.event, ' ') orelse o.event.len];
+            if (std.mem.eql(u8, oe, ev) and (o.writers.len > 0 or h.writers.len > 0))
+                return g.fail(pos, "PLACE", "Two handlers of `{s}` on one element, and one starts a task with `ctx.at`: the tasks of one event share one writer list. Write them as one handler.", .{ev});
+        };
     }
 
     /// The attribute name of a `hole` directive: its `name` with the arg (`style:color` gives `color`).
@@ -4178,6 +4509,16 @@ pub const Gen = struct {
             }
         }
 
+        if (g.at_helpers.items.len > 0) {
+            try o.ln(a, 0, "");
+            try o.ln(a, 0, "# ---- the writers of `ctx.at` (docs/BOINK_TASK_WRITES.md 3.2): the task gets `Io.effects` and its writers ----");
+            for (g.at_helpers.items, 0..) |h, i| {
+                if (i > 0) try o.ln(a, 0, "");
+                try o.ln(a, 0, h.comment);
+                try o.lines(a, 0, h.text);
+            }
+        }
+
         if (g.helpers.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- components ----");
@@ -4294,7 +4635,7 @@ pub const Gen = struct {
     const BranchT = union(enum) {
         keyed: u32, // spec list id, for any key (`{#key}`)
         arms: []const u32, // spec list ids for keys "0", "1", ...
-        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<boink:task key>`
+        task: struct { name_lit: []const u8, act: u32, n: u64 }, // `<boink:effect key>`
     };
 
     /// A new spec list; its id is taken before its branches', so the root list is 0.
@@ -4438,7 +4779,8 @@ pub const Gen = struct {
             .sub => |x| if (x.key) |kh| {
                 g.op_cx = true;
                 try g.branch_tables.append(g.a, .{ .task = .{ .name_lit = x.arg, .act = x.on.idx, .n = g.subN(x.on) } });
-                try out.append(g.a, try g.spec(6, 0, e, e, kh, g.branch_tables.items.len - 1));
+                // The key hole's read set (X2): a write that misses it does not call it.
+                try out.append(g.a, try g.spec(6, 0, e, try g.holeSets(kh), kh, g.branch_tables.items.len - 1));
             } else {
                 if (x.on.with) g.op_cx = true;
                 // A write set past bit 27 does not fit in `n`: a label scope of its paths

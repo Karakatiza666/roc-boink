@@ -722,7 +722,7 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
                 return out.items;
             }
             for (try siblingNames(&an)) |name| try out.append(a, .{ .label = name, .kind = K.class, .detail = "component" });
-            for (req.schema.subs) |x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.kind}), .kind = K.class, .detail = x.doc });
+            for (req.schema.subs) |*x| try out.append(a, .{ .label = try std.fmt.allocPrint(a, "boink:{s}", .{x.word()}), .kind = K.class, .detail = x.doc });
         },
         .attr_name => |t| try attrItems(&an, &out, t.tag, src[@min(t.start, off)..off], off),
         .attr_value => |v| if (subOf(req.schema, v.tag)) |x| {
@@ -1563,7 +1563,7 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     for (want, attrs) |w, it| try testing.expectEqualStrings(w, it.label);
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
     // By label, in the schema's order; the list can grow (A9: `boink:frame`).
-    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:task", "boink:media", "boink:frame" };
+    const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:effect", "boink:media", "boink:frame" };
     var k: usize = 0;
     var n: usize = 0;
     for (tags) |it| if (std.mem.startsWith(u8, it.label, "boink:")) {

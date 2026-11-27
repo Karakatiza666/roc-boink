@@ -1,0 +1,15 @@
+<script lang="roc">
+import core.Io
+import core.Writer
+
+Feed : { items : List(Str), progress : Str }
+
+Model : { feed : Feed }
+
+load! : Io({}), { page : Writer({ feed : Feed, items : List(Str) }) } => Try({}, [Canceled])
+load! = |_io, _w| Ok({})
+</script>
+
+<main>
+	<boink:effect on={|_| ctx.at(page: (feed, feed.items)).run!(load!)} />
+</main>

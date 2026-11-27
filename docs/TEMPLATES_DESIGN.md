@@ -166,7 +166,8 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `onclick={\|_\| ctx.after!(...); flash = "x"}` (an effect statement, or `ctx`) at the root | `On(..., With(...))` through `boink_acts_with!`, `ctx` in scope | 2 (done) |
 | the same in an item | the handler is at the root type; `ctx` is `Ctx.zoom(boink_ctx, boink_zoom_K, d)`, so replies and tasks write the item, found with the env at reply time | 3 (done) |
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
-| `<boink:task name="n" on={\|_\| ctx.run!(...)} />`, `<boink:task key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template) | 3 (done) |
+| `<boink:effect name="n" on={\|_\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
+| `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 ### 4.4 Names in expressions
@@ -295,12 +296,49 @@ A `<boink:...>` element is a subscription: it runs while its block is mounted (a
 | `<boink:media feature="prefers-color-scheme" on={\|e\| ...} />` | `Sub("media", "prefers-color-scheme\ndark\nlight", On("media", ...))`, as `Html.on_scheme` | `"dark"` or `"light"` |
 | `<boink:media feature="prefers-reduced-motion" on={\|e\| ...} />` | `Sub("media", "prefers-reduced-motion\nreduce\nno-preference", On("media", ...))`, as `Html.on_reduced_motion` | `"reduce"` or `"no-preference"` |
 | `<boink:frame on={\|e\| ...} />` (A9, docs/ANIMATION_DESIGN.md 8.7) | `Sub("frame", "", On("frame", ...))`, as `Html.on_frame`; put it in `{#if v.moving()}` | the frame time in ms, an `F64` (`F64.from_str(ev) ?? 0`: the schema entry's `value`) |
-| `<boink:task name="poll" on={\|_\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
-| `<boink:task key={query} on={\|_\| ctx.run!(\|io\| search!(query, io))} />` | `Switch(0, key, \|boink_key\| Sub("task", " ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one | |
+| `<boink:effect name="poll" on={\|_\| ctx.run!(poll!)} />` | `Sub("task", "poll ", On("task", mode, With(...)))`: the host calls the handler when the node mounts and cancels the task when its block goes | |
+| `<boink:effect key={query} on={\|_\| ctx.at(found).run!(\|io, w\| search!(query, io, w))} />` | `Switch(0, key, \|boink_key\| Sub("task", ">/found  ${boink_key}", ...))`: a new key frees the old node (canceling its task) and mounts a new one. The writer tokens of 4.8 lead the argument | |
 
 The `media` argument is the feature, then its keywords, the default last (`docs/COLOR_SCHEME_DESIGN.md` 5). boink takes the keywords from its feature table (`media_features`, `zig/boink/src/gen.zig`); another feature is the error `SUBSCRIPTION`. The handler runs once when the node mounts, then on each change.
 
 The mode of a handler is inferred as for an element handler (5.6). In an item, the handler writes the item, and a `Ctx` in it is the item's (4.3). A component has no subscriptions with a `Ctx` handler (version 3).
+
+`<boink:effect>` is the task node since step X2 ( `docs/BOINK_TASK_WRITES.md` 3.2). `<boink:task>` is gone, with no alias. The op stays `Sub("task", ...)`.
+
+### 4.8 The writers of a task: `ctx.at` (step X2)
+
+A task that writes the model gets its writers from the place where it starts, never from its code (`docs/BOINK_TASK_WRITES.md` 3.1). In a handler or a `<boink:effect>`, `ctx.at(...)` names the places; the task gets `io : Io({})` (effects, no model) and its writers (`Writer(T)`, core `Writer`). Each write through a writer wakes only the holes that read its places.
+
+| Form | The task gets |
+|---|---|
+| `ctx.at(now).run!(clock!)` | `clock! : Io({}), Writer(I64) => Try({}, [Canceled])`: one path with no name gives the writer itself (R4) |
+| `ctx.at(hits, busy).run!(\|io, w\| search!(q, io, w))` | `w : { hits : Writer(List(Str)), busy : Writer(Bool) }`: each name is the last name of its path |
+| `ctx.at(items: feed.items, ...)` | a name for a path; a nested path writes in place (`{ ..s, feed: { ..s.feed, items: f(s.feed.items) } }`) |
+| `ctx.at(..., start: (busy, error))` | a group: `start : Writer({ busy : Bool, error : Str })`, one write and one refresh of both paths |
+| `ctx.at(..., model)` | the root writer `model : Writer(Model)`: each write through it writes all (R6, token `>/`) |
+| `ctx.at(it.n, it)` in an `{#each}` | paths of the innermost item (`ctx` is the item's there, 4.3): writers of `Io(Item)`, which find the item with the env at write time |
+| `.latest!(key, t)` | as `.run!`, and a new task with the same key cancels the older one (`Ctx.latest!`) |
+
+| Lowering | Form |
+|---|---|
+| The statement | `ctx.at(...).run!(t)` becomes `boink_ctx.run!(boink_at_N(t))` (in an item, `Ctx.zoom(boink_ctx, boink_zoom_K, d).run!(...)`). The task text `t` is copied as any handler text (its template names read the model at the start) |
+| The wrapper | `boink_at_N = \|boink_t!\| \|boink_io\| boink_t!(Io.effects(boink_io), writers)`, one top-level definition for each call. Writer `k` is `Writer.of(boink_io, k, Lens.new(read, over))`: a root field uses `boink_over_<field>`, a group a record lens that writes each path in place (`docs/BOINK_TASK_WRITES.md` Y0.6 row 3) |
+| The writer tokens | One token for each writer, in index order, absolute: `>/hits`, a group `>/busy+/error`, the root `>/` (X2b's format with root paths, so a scope around the op does not change them). An element handler's tokens follow its labels in the op's `a` (`click busy >/hits >/busy+/error`); its own write labels are then in `a` too (`/` for all, none for a handler that writes nothing), as the host reads `b` only for an event with no labels. A task node's tokens lead its `b` (`>/now name key`). One list for each handler: the writers of a second `ctx.at` in the same handler take the indexes after the first's |
+| Own set | A handler or node with writer tokens gives its tasks the empty own set (X2b, Y0b.5): the node's start and the task's end wake nothing |
+| `boink explain` | A `writer` row for each writer, with its set (`model` writes all) |
+
+| boink error `PLACE` | When |
+|---|---|
+| overlapping paths | two paths of one group overlap (`start: (feed, feed.items)`) |
+| two paths end in `x` | two paths of one group have the same last name (its record has one field for each) |
+| name clash | two writers have one name, or a writer is named `io`; the message gives the `name: path` form |
+| not a path, not a place | an argument is not a path, or its root is not a model field, an item or `model` |
+| not a path of the item | in an `{#each}`, a path that is not under the innermost item |
+| no task | `ctx.at(...)` with no `.run!(t)` or `.latest!(k, t)`, or with no task in it; `ctx.at(...)` in a write |
+| another `ctx` task | a handler with `ctx.at` that also uses `ctx` for another task or a reply (`ctx.run!`, `ctx.after!`, `ctx.get!`, or `ctx` as a value): with the empty own set it would write nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `focus!`, ...) are allowed |
+| two handlers of one event | two handlers of one event on one element, and one has writers: the host reads the writer list of the first act only (X2b.2 choice 2) |
+
+`ctx.run!(t)` with no `ctx.at` stays: `t : Io(Model) => ...`, the root writer as the only one (R6); its writes have the handler's set ("all" outside a scope). There is no `writes=` attribute.
 
 ## 5. Passes
 
@@ -502,11 +540,11 @@ boink knows which root fields each hole reads and each handler writes, so it sta
 | Bits | since boink 0.10.0 (W3) a path of the model (5.5) gets bit `k` in order of first use (`pathBit`), up to 64; past that a path takes its root field's bit, or all. Before (0.9.0 and M4): field `k` of the model record was bit `k` |
 | Read set of a hole | the fields its bindings read (an item or index: the root field of its list, through outer items; the selected key: the list and the selection field; a snippet path argument: its place; a `{@const}`: what its code reads), and the lists of the eaches around it (an item reads with the env, which moves only when they change). A binding of `model` or a prop, or a hole in a component (it reads through its scope): all |
 | Each | the keys hole reads its list and what the key expression reads; the watched hole (`select=`, outer fields) its fields |
-| Write set of a handler | the paths of the places its statements write (`x = ...`, `t.draft = v` in an item: `todos.draft`; `drop`: the list; `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes have all (no label scope around a template handler) |
+| Write set of a handler | the paths of the places its statements write (`x = ...`, `t.draft = v` in an item: `todos.draft`; `drop`: the list; `select`: the selection field); `model = ...`, a handler in a component: all. Effects write nothing now; their replies and task writes have all (no label scope around a template handler), except the writes through the writers of `ctx.at` (4.8), which have their writer's set |
 | Drop self | since boink 0.11.0 (W4, `docs/BOINK_WRITES.md` 3.3): a handler whose statements only `drop(x)` the item of the innermost `{#each}` over a path (not `.keep_if`), also under `if`, has `n` 1 in its op (mode bit 8 in the view flavor), and the keys hole of a stored list reads a range (`boink_range`): the host reads one key after the drop, not the list |
 | Stored mark and edit reports | since boink 0.12.0 (W5, `docs/BOINK_WRITES.md` 3.4): an `{#each}` over a model field (a path with no `.keep_if`, at depth 0, not in a component) whose keys hole reads only that field has the stored mark before its op: a label scope whose labels are `=` (op 7, `n` 1, `a` "="). A handler whose writes of a list are all edit statements (4.5) reports them and has `=list` among its labels in `a`; the host then applies the reports to the stored each (mounts the new items by a range, frees, moves, refreshes the named ones), with no keys call. Not an inner each: its keys read the lists around it, and the host matches a report to an each by the keys' read set, so an edit of the outer list would reach each inner list. Measured on `examples/jsbench_tpl` (check host with sets, `--opt=speed`): swap 2 calls -> 0 (no keys call, the selected key hole is not woken; allocations 2 / 12,056 bytes -> 1 / 48), append 2,000 keys -> 1,000 (one range call) and 3,002 calls -> 3,001 (94,148 bytes allocated, 154,132 before); "update every 10th" is not an edit statement and stays 1,000 keys, 3,002 calls. Without sets the counts do not change (the reports are dropped). A mutant that reports `append 0` in place of each edit leaves the swapped rows stale (`jsbench_test`: Swap "2,999") |
 | A component or plain view | a label scope (op 7, `n` 1) around its ops (W3): the path of its place, the lists around it, and, for a component, the paths its props read (its holes may show them). Its own sets are all ("" tokens), which the host reads as the scope's labels. A component used inside a component gets none |
-| Subscription | its write set in `n` (bits 4 and up, with bit 3) when it fits in 28 bits; else a label scope of its paths around the op and its mode alone in `n` (W3). A keyed task (`<boink:task key=...>`) keeps "all" then |
+| Subscription | its write set in `n` (bits 4 and up, with bit 3) when it fits in 28 bits; else a label scope of its paths around the op and its mode alone in `n` (W3). A keyed task (`<boink:effect key=...>`) keeps "all" then. A task node with writer tokens (4.8) has its writer list as its set, whatever `n` says |
 | In the op | `b` of the hole, each, switch and handler ops, as decimal numbers split by a space; "" for all (`Template.Op` doc in packages/core/Template.roc) |
 
 Since boink 0.9.0 (`docs/BOINK_WRITES.md` W1) a mask is over a label table: op 7 with `n` 2 (`a: boink_labels`, the root fields in bit order) around the root of each template, and the host interns the named paths of the app, so a bit in the host is a path, not a field index. The host (`hostlib/engine`, comptime option `sets`): after a handler or a subscription, `DEPS` is its write set (all after a reply or a task write; a subscription has its handler's set and mode in the op's `n` since the perf pass, E2). A hole, show flag or switch key whose read set misses `DEPS` is not called (its block's children still refresh), a watched hole is not called, and an each whose keys miss `DEPS` refreshes as after a quiet write (no keys call, only the hot and the selected items). Mount calls every hole. With the debug check, an update that skipped a hole is verified like a quiet one, and a stale cell is reported as a broken promise: `read set: after the "input" handler, whose write set the template states, a hole changed from ...`.

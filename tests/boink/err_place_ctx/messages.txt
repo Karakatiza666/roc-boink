@@ -1,0 +1,7 @@
+── ● PLACE ── Bad.boink:17:3
+
+17 | 		ctx.after!(100, |s| { ..s, flash: "" })
+     		^
+
+`ctx.after!` in a handler that starts a task with `ctx.at`: the handler's other tasks and replies would write nothing (its writer list gives them the empty own set). Start this task with `ctx.at(...)` too; `ctx.at(model)` writes all.
+

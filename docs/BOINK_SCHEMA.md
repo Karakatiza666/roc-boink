@@ -558,7 +558,7 @@ Rule (replaces the rule of section 3): for each directive, take the cleaner impl
 | `transition:`, `in:`, `out:`, `animate:` | schema entries, `static` form | a Roc call that gives a `Static` (sections 12, 14) |
 | `bind:x={p}` | built-in form `bind`, its table is schema data | It is a hole and a handler, and the path is read and written: the read set, the write set, the labels and the mode inference must see it. A data form for "a handler with a write" would be a second handler grammar. Every planned frontend (HTML, DVUI, macOS) has it. The table gives what differs per frontend (16.3) |
 | `on<event>` | built in (not a directive) | the handler grammar: statements, write sets, modes, `Ctx`. The schema gives only the event names for completion |
-| `<boink:task>` | built in (`task = true` on a `subs` entry) | a task node under a `Switch` with a `Ctx` handler (section 11.3) |
+| `<boink:effect>` (before step X2: `<boink:task>`) | built in (`task = true` on a `subs` entry; `tag = "effect"`, the op kind stays `task`) | a task node under a `Switch` with a `Ctx` handler (section 11.3); its `ctx.at` writers lead its argument (docs/TEMPLATES_DESIGN.md 4.8) |
 
 ### 16.2 What gen still knows
 

@@ -329,7 +329,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | X1 | Add `Html.effect_at` (3.4). The C4b finding (a task node in a `switch` branch has no scope) is fixed by the writer tokens on the node itself |
 | Y0 (new, before X2b) | Probe: the sketch built in release. Measure (a) the size of one `Io(Model)` task against the writers form, (b) `stat_allocs` per task start (3.7 row 2), (c) `stat_alloc_bytes` of a group write of a list (3.7 row 1), (d) hole calls of the search script, per task set against per writer. Gate: a table here, and the per-write cost of 3.3 confirmed |
 | X2b | Core `Writer` (over `Io.writer_access`) and `Io.effects`; `compile.zig` `>path` and `>a+b` tokens to a writer list of set ids (H1); `roc_access` maps `mode >> 8` to a set id; the same in desktop and DVUI. The same code serves handlers and task nodes; a handler or node with writer tokens gives its task the empty own set (Y0b.5). Gate: an engine test: a `busy` write does not call a `hits` hole; a group write is one refresh; web, desktop, DVUI. **Done** ("X2b result") |
-| X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress_tpl` calls equal or lower; a mutant that writes outside its writers does not compile (a type error) |
+| X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress_tpl` calls equal or lower; a mutant that writes outside its writers does not compile (a type error). Done ("X2 result") |
 | X3 | Docs: README "Limits" row for a root task (R6), and `Html.scope` doc lines in `Html.roc:303-312` |
 | C4h | Becomes the DVUI part of R2: a task node takes its node's writer list when it mounts, also at init. Same gate. **Done** (2026-11-27, docs/BOINK_CONSOLIDATE.md C4h): no host change; every host already gives a node mounted at init its `Sub.deps` (writer list or scope). The rules calls were the handlers' tasks at the root, fixed by label scopes in the app |
 | `writes=` | Goes. It is never built |
@@ -934,3 +934,59 @@ Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 afte
 ### X2b.4 Size
 
 `scripts/perf-record.sh sizes`: every app within its budget, +529 to +561 B against `8124634` (`counter` 70,962 to 71,496 B, `outer_tpl` 70,006 to 70,547 B against its budget 70,592 B, `jsbench_tpl` at speed +540 B). All of it is host code; the Roc side adds nothing to an app that builds no writer. Over the +150 to +300 B that 3.3 inferred. By function (release host object): `writersOf` +360, `node` +194 (the handler and task node branches), `record` +89 (the `WIDS` record that `newSet` now shares, `newSet` -84), `roc_access` +86 (`writerSet` inlined), `maskOf` +31, `eReply` +12. Cuts made: the first act's tokens only (-170 B, choice 2), the list in `WIDS` (-140 B against an arena of its own), the child's set in `eReply` (-59 B against two sites).
+
+## X2 result: `ctx.at` in boink
+
+Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no boink input). boink gives a template task its writers from the start site: `ctx.at(...)` in an element handler or in the handler of `<boink:effect>`. The template form is in `docs/TEMPLATES_DESIGN.md` 4.8.
+
+### X2.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| `ctx.at(...)` | `zig/boink/src/gen.zig` (`atSites`, `atWriters`, `atPlace`) | Paths (`hits`, `feed.items`), `name: path`, groups `name: (a, b)`, `model`; in an `{#each}`, paths of the innermost item. Then `.run!(t)` or `.latest!(k, t)` |
+| The wrapper | `gen.zig` (`atHelper`, `writerOf`) | `boink_at_N = \|boink_t!\| \|boink_io\| boink_t!(Io.effects(boink_io), writers)`, one for each call. The statement becomes `boink_ctx.run!(boink_at_N(t))`. A root field writer uses `boink_over_<field>`; a nested path and a group write in place (Y0.6 row 3). One path with no name gives the writer itself (R4), else a record |
+| Writer tokens | `gen.zig` (`handler`, `viewEvent`, `lowerSub`) | `>/hits`, `>/busy+/error`, `>/`, in index order. A handler: after its labels in `a`, with its own write labels in `a` too. A task node: leading its `b` (`>/now name key`). Both lowerings (op list and the DVUI view) |
+| `<boink:effect>` | `packages/core/boink.zon`, `zig/boink/src/schema.zig` (`Sub.tag`, `word`), `lsp_analyze.zig`, `tests/lsp/client.py` | The task node's tag. `<boink:task>` is gone (no alias); the op is still `Sub("task", ...)` |
+| Key hole set | `gen.zig` (`specOf`) | The switch op of a keyed task node has its key hole's read set in `b` (it was "" , all). From the consolidate doc's X2 row ("the key's read set from boink") |
+| `boink explain` | `gen.zig` | A `writer` row for each writer with its set |
+| PLACE checks | `gen.zig` | The rows of `docs/TEMPLATES_DESIGN.md` 4.8 |
+
+### X2.2 Choices made here (the design left them open)
+
+| # | Choice | Why |
+|---|---|---|
+| 1 | Writer tokens are root paths (`>/hits`), not relative (`>hits`) | A task node at a switch-branch root takes the label scope around the switch (C4b), and the DVUI view puts scopes around nodes; a root path is the same set in every scope. The engine reads both (`underScope`) |
+| 2 | One path with a name (`ctx.at(hits: search.results)`) gives a record, not the writer itself | The name is then a field name; only an unnamed single path is R4's plain `Writer(T)` |
+| 3 | In an `{#each}`, `ctx.at` takes paths of the innermost item only | `ctx` is the item's there (`Ctx.zoom`), so the task's `Io` is `Io(Item)`; a root path would need a second `Io` of the same task. PLACE error otherwise |
+| 4 | A handler with `ctx.at` may not start another task or reply through `ctx` (`ctx.run!`, `ctx.after!`, `ctx.get!`, `ctx` as a value) | With writer tokens its tasks get the empty own set (Y0b.5), so such a task's writes would wake nothing. The methods with no reply (`log!`, `cancel!`, `navigate!`, `push_url!`, `replace_url!`, `port_send!`, `show_modal!`, `close_modal!`, `focus!`, `focus_last!`) stay |
+| 5 | Two `ctx.at` calls in one handler share one writer list: the second numbers its writers after the first | The engine keeps one list per event (X2b.2 choice 2) |
+| 6 | Two handlers of one event on one element, one with writers: PLACE error | The host reads the list of the first act only (X2b.2 choice 2) |
+| 7 | `ctx.run!(t)` with no `ctx.at` stays (`Io(Model)`, R6) | 3.6: legal; the m3 golden keeps it |
+| 8 | A group's record fields are the last names of its paths; two equal last names are a PLACE error | 3.2 says `nk` is the last field name; a group has no other names |
+
+### X2.3 Gates
+
+| Gate | Result |
+|---|---|
+| Goldens | New: `tests/boink/writers` (output, map, explain; `roc check` and `roc test` 59/59 of its `app.roc`), `err_place_overlap`, `err_place_name`, `err_place_item`, `err_place_ctx`. Changed: `m3` only (`<boink:task>` to `<boink:effect>` in the source: the hash, three comment columns +2, the map; the keyed switch op's `b` "" to "8", the key's read set `query`). Every other tracked `.boink` output (`tests/boink`, `examples`, desktop, DVUI, macOS) is byte-identical against `5a95a9e`. `body_forms`: its `Forms.roc` and `Forms.roc.map` were ignored by a tracked `.gitignore` since R1, so the golden failed in a fresh checkout; they are added (byte-identical with `5a95a9e`'s output) and the `.gitignore` removed |
+| A test that fails without the change | `examples/writers_tpl` (the template form of `examples/writers.roc`, plus a keyed `<boink:effect>` with one writer) and `tests/e2e/writers_tpl_test.roc` (part 1; in `scripts/boink-e2e.sh`): the click 0 calls, `busy` 1, the group 2, a child's `hits` 1, the root 7 (all holes of this page), the defer; the keyed node's write 1 call, twice; render law ok. Before X2 the template does not build |
+| `zig build boink-test` | pass (152 PASS lines) |
+| `zig build boink-lsp-test` | pass (0 failed) |
+| e2e-templates | 20 passed, 0 failed |
+| `l3-sets` | 21 passed, 0 failed |
+| `dvui-tpl` | pass |
+| `e2e-web-1` | 30/30, `writers_tpl_test` among them (the new test is in part 1) |
+| desktop-host, desktop-test-2/3 | not run: the boink output of the desktop apps is byte-identical |
+| `stress_tpl` hole calls (`scripts/boink-ops-diff.sh`, size) | 6,571 -> 3,948 before (5a95a9e boink) and after: equal. TodoMVC 200 -> 149, jsbench 12,027 -> 12,015, both the same |
+| Sizes (`scripts/perf-record.sh sizes`) | every size equals the record (`outer_tpl` 70,547 B, budget 70,592 B) |
+
+### X2.4 Mutants (each in a capped scope with a time limit)
+
+| Mutant | Result |
+|---|---|
+| The task writes the model outside its writers: `io.write!(\|m\| { ..m, error: "outside" })` in `search!` (golden `writers`) | `roc check`: type mismatch at the task (`io : Io({})`) |
+| `ctx.at` without `error`, the task's `Search` still has it | `roc check`: type mismatch at the wrapper call |
+| Token emission: a group's paths as separate tokens (`>/busy >/error`) | `writers_tpl_test`: `Mismatch(Group, "start\|")` |
+| Token emission: no writer tokens in the handler's `a` | `Mismatch(BusyCalls, "7")` |
+| Token emission: writer index off by one in the wrapper | `Mismatch(Busy, "")` |
+| Token emission: no writer tokens leading a task node's `b` | `Mismatch(Load, "")` |

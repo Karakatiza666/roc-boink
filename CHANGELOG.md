@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### X2: `ctx.at` gives a template task its writers (docs/BOINK_TASK_WRITES.md "X2 result", docs/TEMPLATES_DESIGN.md 4.8)
+
+- boink: `ctx.at(paths).run!(|io, w| t)` and `.latest!(key, |io, w| t)` in an element handler or a `<boink:effect>` handler. Paths (`hits`, `feed.items`), `name: path`, groups `name: (a, b)` (one write, one refresh), the root writer `model`; in an `{#each}`, paths of the innermost item. The task gets `io : Io({})` and its writers (`Writer(T)`; one unnamed path gives the writer itself).
+- Generated code: one wrapper `boink_at_N` per call (`Io.effects` and `Writer.of(boink_io, k, Lens.new(...))`, in-place lenses, `boink_over_<field>` for a root field); the statement becomes `boink_ctx.run!(boink_at_N(t))`. Writer tokens `>/hits`, `>/busy+/error`, `>/` (root paths) after a handler's labels in `a`, with its own write labels in `a` too, or leading a task node's `b`; both the op list and the DVUI view.
+- `<boink:effect>` replaces `<boink:task>` (no alias; the op is still `Sub("task", ...)`). Schema `Sub.tag`; the language server completes `boink:effect`.
+- The switch op of a keyed task node has its key hole's read set in `b` (was all).
+- New boink errors `PLACE`: overlapping paths in a group, two group paths with one last name, two writers with one name or a writer named `io`, not a path or place, a path outside the item in an `{#each}`, no `.run!`/`.latest!`, another task or reply through `ctx` in a handler with `ctx.at`, two handlers of one event with writers. `boink explain` has a `writer` row per writer.
+- Tests: golden `tests/boink/writers` (output, map, explain, `roc check`, `roc test`), `err_place_overlap`, `err_place_name`, `err_place_item`, `err_place_ctx`; `m3` moved to `<boink:effect>` (hash, comment columns, the key hole set `b: "8"`); `body_forms` gets its `Forms.roc` and map (ignored by a tracked `.gitignore` since R1, so the golden failed in a fresh checkout). New example `examples/writers_tpl` and `tests/e2e/writers_tpl_test.roc` (part 1, and `scripts/boink-e2e.sh`): calls 0, 1, 2, 1, 7 and a keyed node's write 1. `tests/lsp/client.py` and the schema unit tests use `boink:effect`. Mutants: two type mutants (a write through `io`, a missing writer) fail `roc check`; four token-emission mutants fail `writers_tpl_test`.
+- Gates: boink-test, boink-lsp-test, e2e-templates 20/20, e2e-web-1 30/30, l3-sets 21/21, dvui-tpl. Every other `.boink` output is byte-identical, so desktop gates were not run. `stress_tpl` hole calls 6,571 -> 3,948 before and after. Sizes: every size equals the record.
+
 ### C4h: the rules app's task writes in label scopes (docs/BOINK_CONSOLIDATE.md C4h, 9.14)
 
 - Finding: the 9.14 cause was wrong. A task node mounted at init (the `watch` task, a `when!`) already writes its label scope on DVUI, web and desktop: its starter runs through `fire`, so its tasks keep the node's `Sub.deps` (its scope or writer list). No host or engine change.
