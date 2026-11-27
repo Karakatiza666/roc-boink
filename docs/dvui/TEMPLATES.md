@@ -128,6 +128,23 @@ Rules that follow from this:
 | Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole |
 | Use braces for a value that reads the model (`width={if wide Fill else Px(320)}`) | the encoder types it; this is the reason for a typed prop |
 
+## `{#await}` on DVUI (AW6.1a)
+
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`).
+
+| Part | What boink writes into the view |
+|---|---|
+| The await | `Await(key, pending, start)` in a label scope of the key's read set (`/key`): only a write of a field that the key reads calls the key hole. A key that reads nothing (the short form, a constant `key=`) is in `/@part`, so no write calls it |
+| A settled part | The labels of AW5: the part root in `/@part`, a scope for each direct text hole that reads a field (`/count`), handler labels (`click /retry`). A hole that reads only part values is not called by a write |
+| A `Ctx` handler | Its element is in the root scope `/`, so its replies and tasks write all (in the pending part too) |
+
+| Limit | Plan row |
+|---|---|
+| The attribute holes of one element share one read set, as in the rest of the view lowering | - |
+| A task that reads an `{#each}` item, its index or `selected` is the error `AWAIT TASK`. An await in an item whose task reads only the model compiles | AW6.2 (DVUI keeps the error after it) |
+| Not in a component (`AWAIT COMPONENT`) | AW6.3 |
+| An `{#each}` over a part value (`EACH SOURCE`) | AW6.4 |
+
 ## What a template cannot do on DVUI
 
 | Item | Use instead |
@@ -136,4 +153,4 @@ Rules that follow from this:
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |
-| `{#await}` (boink error `AWAIT TARGET`): the DVUI view lowering has no settle path yet (plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | the L3 `View.await` in a `Dvui.roc` view: the DVUI host runs it (`tests/dvui/apps/awaits.roc`). The web rules are in [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3 |
+| `{#await}` in a component (`AWAIT COMPONENT`), or with a task that reads an `{#each}` item, its index or `selected` (`AWAIT TASK`, plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | an `{#await}` in the template that uses the component; a task that reads model fields. The L3 `View.await` in a `Dvui.roc` view |

@@ -3,5 +3,5 @@
 12 | 		<li>{#await |io| load!(row, io)}...{:then xs}{xs.len()}{/await}</li>
      		                       ^
 
-The task of `{#await}` reads `row`, an `{#each}` item: the task reads the model when it starts, where no item or event is known. Read model fields, `{@const}` names of them, or the value of a `{:then}` part around it.
+The task of `{#await}` reads `row`, an `{#each}` item: a task that reads an item is not built yet on the html target (it binds no item at its start). Read model fields, `{@const}` names of them, or the value of a `{:then}` part around it, or put the await outside the `{#each}`.
 

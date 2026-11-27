@@ -1,0 +1,22 @@
+Loads.boink:19:31  handler  click, no list  writes key
+Loads.boink:20:33  handler  click, no list  writes key
+Loads.boink:21:33  handler  click, no list  writes count
+Loads.boink:22:35  handler  click, no list  writes other
+Loads.boink:23:18  hole  text  reads other
+Loads.boink:24:11  hole  {#await} key (the model names the task reads)  reads key
+Loads.boink:25:33  hole  text  reads key
+Loads.boink:26:3  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Loads.boink:28:22  hole  text  reads nothing
+Loads.boink:28:31  hole  text  reads count
+Loads.boink:29:37  handler  click, no list  writes retry
+Loads.boink:30:43  hole  {#await} key=  reads retry
+Loads.boink:31:33  hole  text  reads retry
+Loads.boink:32:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Loads.boink:33:26  hole  text  reads nothing
+Loads.boink:33:33  hole  text  reads nothing
+Loads.boink:36:3  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Loads.boink:37:23  hole  text  reads nothing
+Loads.boink:39:3  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Loads.boink:39:3  scope  {#await} key  reads nothing (its scope `/@part`: no write calls a key that reads nothing)
+Loads.boink:39:11  hole  {#await} key (the model names the task reads)  reads nothing
+Loads.boink:40:23  hole  text  reads nothing

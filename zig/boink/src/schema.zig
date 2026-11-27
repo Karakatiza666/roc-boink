@@ -308,8 +308,8 @@ pub const Schema = struct {
     /// into the view (label scopes and handler labels) and writes no op list.
     lowering: Lowering = .ops,
     /// `{#await}` (docs/BOINK_TASK_WRITES.md 4.1, AW6.5a): true when the platform settles an
-    /// await part. False: `{#await}` is the error `AWAIT TARGET` (macOS has no settle yet,
-    /// the DVUI view lowering has no await scope yet). It is the frontend's own.
+    /// await part. False: `{#await}` is the error `AWAIT TARGET` (macOS has no settle yet).
+    /// It is the frontend's own.
     awaits: bool = true,
     /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
     /// schema's own: an included schema cannot set it.
@@ -937,8 +937,8 @@ test "schema: the lowering (DL): dvui lowers its view, html and core their ops" 
     try std.testing.expect(u.lowering == .ops);
 }
 
-test "schema: awaits (AW6.5a): html settles await parts; macos and dvui do not yet" {
-    try std.testing.expect(html.awaits and core.awaits and !macos.awaits and !dvui.awaits);
+test "schema: awaits (AW6.5a, AW6.1a): html and dvui settle await parts; macos does not yet" {
+    try std.testing.expect(html.awaits and core.awaits and !macos.awaits and dvui.awaits);
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .awaits = false });
     try std.testing.expect(!t.awaits);
 }

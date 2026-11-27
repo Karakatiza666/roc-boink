@@ -1,0 +1,53 @@
+# AW6.1a scripted run (zig build dvui-test -Dapp=tests/boink/target_dvui_await/app.roc -Dscript=tests/boink/target_dvui_await/loads.txt):
+# boink's `{#await}` on the DVUI host. Each write calls only the holes its labels name: the
+# key hole of an await only when a field its key reads changes; a part hole only when a
+# field it reads changes. The render law holds after every step.
+# The routes come first: the awaits start their tasks at the mount.
+route GET http://a.test/k/a 200 "A" 100
+route GET http://a.test/k/b 200 "B" 2000
+route GET http://a.test/k/bad 404 "" 100
+route GET http://a.test/k/nested 200 "N" 100
+route GET http://a.test/k/short 200 "S" 50
+sim
+expect text #loading "Loading a"
+# Another field: its label only, not the key holes (`/key`, `/@part`).
+click #other
+expect calls 1
+expect text #o "1"
+advance 50
+expect text #short "S"
+advance 50
+expect text #got "A n=0"
+expect text #nested "nested 0"
+# `count`: the hole of the part that reads it, only.
+click #inc
+expect calls 1
+expect text #got "A n=1"
+click #other
+expect calls 1
+advance 100
+expect text #nested "N of A"
+# The handler of the part writes `retry`: the nested key hole and the hole of its new
+# pending part.
+click #retry
+expect calls 2
+expect text #nested "nested 1"
+advance 100
+expect text #nested "N of A"
+# A new key: the key hole and the hole of the new pending part.
+click #b
+expect calls 2
+expect text #loading "Loading b"
+advance 100
+# A new key again: the task of "b" is canceled; its part never settles.
+click #bad
+expect calls 2
+expect text #loading "Loading bad"
+advance 100
+expect text #error "Status(404)"
+click #other
+expect calls 1
+advance 2000
+expect running 0
+expect text #error "Status(404)"
+expect law

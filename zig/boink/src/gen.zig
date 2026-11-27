@@ -1774,7 +1774,7 @@ pub const Gen = struct {
     /// `{#await}` (AW3): the task and the key read names here; each part's value is a
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
-        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html target has it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
+        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html and dvui targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
         if (g.component) return g.fail(aw.open, "AWAIT COMPONENT", "`{{#await}}` in a component: not yet; put it in the template that uses the component.", .{});
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
@@ -1826,13 +1826,13 @@ pub const Gen = struct {
             .field, .model, .part, .const_ => {},
             .alias => |al| {
                 const pl = try g.placeIn(al.root, al.path, al.scope_len);
-                if (pl == null or pl.?.root == .item) return g.awaitTaskFail(tc, b.name, "a snippet argument of an `{#each}` item");
+                if (pl == null or pl.?.root == .item) return g.awaitTaskFail(tc, b.name, "a snippet argument of an `{#each}` item", true);
             },
-            .item => return g.awaitTaskFail(tc, b.name, "an `{#each}` item"),
-            .index => return g.awaitTaskFail(tc, b.name, "an `{#each}` index"),
-            .selected => return g.awaitTaskFail(tc, b.name, "the `selected` of an `{#each}`"),
-            .prop => return g.awaitTaskFail(tc, b.name, "a prop"),
-            .event, .ctx, .barrier => return g.awaitTaskFail(tc, b.name, "a name of a handler"),
+            .item => return g.awaitTaskFail(tc, b.name, "an `{#each}` item", true),
+            .index => return g.awaitTaskFail(tc, b.name, "an `{#each}` index", true),
+            .selected => return g.awaitTaskFail(tc, b.name, "the `selected` of an `{#each}`", true),
+            .prop => return g.awaitTaskFail(tc, b.name, "a prop", false),
+            .event, .ctx, .barrier => return g.awaitTaskFail(tc, b.name, "a name of a handler", false),
         };
         // The task function: its prelude reads the model at the start.
         g.table = .helper;
@@ -1883,13 +1883,16 @@ pub const Gen = struct {
         return .{ .await_ = .{ .id = id, .pending = pending } };
     }
 
-    fn awaitTaskFail(g: *Gen, tc: Code, name: []const u8, what: []const u8) E {
+    /// `AWAIT TASK`. `item`: the task reads a name of an `{#each}` item, which is not built
+    /// yet on any target (row AW6.2; on DVUI it stays an error after that row).
+    fn awaitTaskFail(g: *Gen, tc: Code, name: []const u8, what: []const u8, item: bool) E {
         var pos = tc.start;
         for (try g.uses(tc)) |u| if (std.mem.eql(u8, u.name, name)) {
             pos = usePos(tc, u, tc.start);
             break;
         };
-        return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: the task reads the model when it starts, where no item or event is known. Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it.", .{ name, what });
+        if (item) return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: a task that reads an item is not built yet on the {s} target (it binds no item at its start). Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it, or put the await outside the `{{#each}}`.", .{ name, what, g.opts.schema.name });
+        return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: the task reads the model when it starts, where no event or prop is known. Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it.", .{ name, what });
     }
 
     // ---- static directives (docs/BOINK_SCHEMA.md 2.3, 2.4) ----
@@ -3928,15 +3931,16 @@ pub const Gen = struct {
     /// element's holes and direct text holes (they share it), the read set of a text hole,
     /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
     /// watched hole), the write set of a subscription, the place of a component or plain
-    /// view. null: none (no hole). In a part tree (AW5) a direct text hole has its own
-    /// scope, so the element's is the union of its attribute holes only, and an await has
-    /// the read set of its key.
+    /// view, the read set of an await's key (AW6.1a). null: none (no hole). In a part tree
+    /// (AW5) a direct text hole has its own scope, so the element's is the union of its
+    /// attribute holes only.
     fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
         return switch (n) {
             .el => |el| blk: {
-                // In a part tree, a handler with a `Ctx` replies in the scope around it; the
-                // root (`/`) lets its replies and tasks write all, as in the op list.
-                if (g.part_tree) for (el.attrs) |at| if (at == .on and at.on.with) break :blk "/";
+                // A handler with a `Ctx` replies in the scope around it; the root (`/`) lets
+                // its replies and tasks write all, as in the op list (a part tree, AW5; the
+                // view lowering, AW6.1a: a pending part is in its await's key scope).
+                for (el.attrs) |at| if (at == .on and at.on.with) break :blk "/";
                 var m: u64 = 0;
                 var names: std.ArrayList([]const u8) = .empty;
                 for (el.attrs) |at| if (at == .hole) {
@@ -3971,9 +3975,17 @@ pub const Gen = struct {
             .sub => |x| if (x.key) |kh| g.scopeLit(g.holeDeps(kh)) else g.scopeLit(x.on.deps),
             .raw => |b| try g.placeLit(b.labels),
             .comp => |c| try g.placeLit(c.labels),
-            // An await in a part tree: its key's read set. No await in the view lowering
-            // (`AWAIT TARGET`).
-            .await_ => |x| if (g.part_tree) g.partLit(g.holeDeps(g.awaits.items[x.id].key)) else null,
+            // An await (in a part tree, AW5; in the view lowering, AW6.1a): its key's read
+            // set, so only a write of a field the key reads calls the key hole. A key that
+            // reads nothing (the short form, a constant `key=`) is in `/@part`, a path no
+            // write changes, so no write calls it (as its empty `b` set in the op list).
+            .await_ => |x| blk: {
+                const aw = g.awaits.items[x.id];
+                const kd = g.holeDeps(aw.key);
+                if (kd != 0) break :blk g.partLit(kd);
+                if (!g.part_tree) try g.ex_scopes.append(g.a, .{ .pos = aw.pos, .what = "{#await} key", .deps = 0, .verb = "reads", .note = "its scope `/@part`: no write calls a key that reads nothing" });
+                break :blk "/@part";
+            },
             .text => null,
         };
     }
@@ -4892,6 +4904,8 @@ pub const Gen = struct {
             .raw => |b| try o.buf(g.a, b.buf),
             .comp => |c| try o.buf(g.a, c.view),
             .sub => |x| try o.s(g.a, try g.subText(x)),
+            // Not flat (`isFlat`): `emitTree` gives them to `emitBare`, which writes the
+            // `Switch` and the `Await` (AW6.1a: in the view lowering too, in its key scope).
             .switch_, .await_ => unreachable,
         }
     }
@@ -7121,7 +7135,7 @@ test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mo
     try std.testing.expectEqualStrings("EACH", d3.items.items[0].title);
 }
 
-test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, the default key; the target error" {
+test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, the default key" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -7160,11 +7174,57 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
     // No start helper; `import core.Io` once (the script's own).
     try std.testing.expect(std.mem.indexOf(u8, out2.roc, "boink_aw") == null);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, out2.roc, "import core.Io"));
-    // The view lowering (dvui) has no await yet.
-    const dv = head ++ "<window>{#await |io| load!(q, io) then s}<label>{s}</label>{/await}</window>";
-    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
-    try std.testing.expectError(error.Reported, compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3));
-    try std.testing.expectEqualStrings("AWAIT TARGET", d3.items.items[0].title);
+}
+
+test "await on dvui (AW6.1a): `Await` in the view in its key scope, part views with labels, no op list; an item task is AWAIT TASK" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str, count : U64, retry : U64, rows : List(Str) }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
+    const src = head ++ "<window>{#await |io| load!(q, io)}<column><label>Loading {q}</label><button onclick={|_| ctx.log!(q)}>log</button></column>{:then s}<column><label>{s} n={count}</label><button onclick={|_| retry = retry + 1}>retry</button></column>{:catch e}<label>{Str.inspect(e)}</label>{/await}{#await |io| load!(\"x\", io) then t}<label>{t}</label>{/await}</window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    for ([_][]const u8{
+        // The root await in the scope of its key's read set (q): a write of another field
+        // does not call the key hole.
+        "boink_scope(\n\t\t\t\t\"/q\",\n\t\t\t\tAwait(\n\t\t\t\t\tboink_t(0),",
+        // The pending part: a `Ctx` handler's element at the root scope (its replies write all).
+        "boink_scope(\"/\", View.node(\"button\", [boink_on_with(\"click\", 0, 0)]",
+        // A key that reads nothing (the short form): the scope `/@part`, so no write calls it.
+        "boink_scope(\n\t\t\t\t\"/@part\",\n\t\t\t\tAwait(\n\t\t\t\t\tboink_t(5),",
+        "boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_1)",
+        // The part views with the labels of a settled part (AW5), as `View.node`.
+        "boink_part_0 = |boink_v0|\n\tboink_scope(\n\t\t\"/@part\",\n\t\tView.node(",
+        "View.text(\" n=\"), boink_scope(\"/count\", TextOf(|m, env, d| boink_texts_p0(",
+        "On(\"click /retry\", 0, Pure(",
+        "boink_part_1 = |boink_v1|\n\tboink_scope(\n\t\t\"/@part\",",
+        "import core.Io",
+        "import core.Ctx",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    // The view lowering: no op list, no spec list, no `Template` (D7).
+    for ([_][]const u8{ "boink_template", "boink_spec", "boink_aw =", "import core.Template", "c: 17" }) |n| if (std.mem.indexOf(u8, out.roc, n) != null) {
+        std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{
+        "hole  {#await} key (the model names the task reads)  reads q",
+        "scope  {#await} key  reads nothing (its scope `/@part`",
+        "scope  {:then} part  reads nothing (its root scope `/@part`",
+        "hole  text  reads count",
+        "handler  click, no list  writes retry",
+    }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // A task that reads an `{#each}` item stays AWAIT TASK on dvui (row AW6.2), with the schema name.
+    const item = head ++ "<window><column>{#each rows as row (row)}<column>{#await |io| load!(row, io) then t}<label>{t}</label>{/await}</column>{/each}</column></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = item };
+    try std.testing.expectError(error.Reported, compile(a, item, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+    try std.testing.expectEqualStrings("AWAIT TASK", d2.items.items[0].title);
+    try std.testing.expect(std.mem.indexOf(u8, d2.items.items[0].body, "not built yet on the dvui target") != null);
 }
 
 test "await target (AW6.5a): `{#await}` on a schema with no `awaits` is AWAIT TARGET; html compiles it" {

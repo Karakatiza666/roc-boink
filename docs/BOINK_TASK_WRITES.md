@@ -1446,7 +1446,7 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `AWAIT COMPONENT` | an await in a component | `err_await_component` |
 | `NAME CLASH` | a part value with the name of a field or a template name | `err_await_clash` |
 | `EACH SOURCE` | an `{#each}` over a part value | `err_await_each` |
-| `AWAIT TARGET` | a target that lowers a view (DVUI) | unit test in `gen.zig` |
+| `AWAIT TARGET` | a schema with `awaits` false (macOS; DVUI until AW6.1a) | unit test in `gen.zig` |
 
 ### AW3.2 What was built
 
@@ -1631,3 +1631,60 @@ Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,
 | Later | A `Ctx` handler in a part: its element reads all (the root scope). An engine reply set from the handler's own labels would keep the element's scope |
 | Later | A handler that writes nothing states `/` (all), as in the view lowering |
 | Later | L3 `Html.await` parts have no labels; an app can put `Lift.scope` in a part |
+
+## AW6.1a result: `{#await}` in the DVUI view lowering
+
+Built 2026-11-28 on `8954ac7`, as step 6.1a of `.tmp/design/aw5-aw6.md` 4.3. boink only: `zig/boink/src/gen.zig`, `zig/boink/src/schema.zig` (the test), `packages/dvui/boink.zon` (`.awaits = true`). Core, the flavors, the engine, the DVUI host and `build.zig` are unchanged: the DVUI host already settles an `Await` of the view (AW2, `lower_await_checked`).
+
+### AW6.1a.1 What was built
+
+| Part | Change |
+|---|---|
+| Schema | `packages/dvui/boink.zon` sets `.awaits = true`, so `{#await}` is no longer `AWAIT TARGET` on DVUI. macOS stays `false` |
+| The await in the view | `viewScope` gives an await the read set of its key (`/key`) in the view lowering too, not only in a part tree. `emitBare` writes `Await(key, pending, boink_await_K)` in that scope (an await is not flat, so `flatBare` never gets one; its arm stays `unreachable`, with the reason). A write of a field that the key does not read calls no key hole |
+| A key that reads nothing | The short form and a constant `key=`: the await is in the scope `/@part` (no write changes `@part`), so no write calls the key hole, as its empty `b` set in the op list. `boink explain` gives a `scope  {#await} key  reads nothing` row |
+| The parts | The AW5 part views (`boink_part_K`), with `View.node` as the builder: the root in `/@part`, a scope per direct text hole that reads a field, handler labels. No op list, no spec list, no `Template` on DVUI (D7) |
+| `Ctx` handlers | The AW5 rule now holds in the whole view lowering: an element with a `Ctx` handler is in the root scope `/`, so its replies and tasks write all. Without it, a `Ctx` handler in the pending part (in the key scope) would reply into `/key` only. No other DVUI golden or example has a `Ctx` handler, so no output changes |
+| `AWAIT TASK` | The message for a task that reads an `{#each}` item, its index or `selected` names the target: "a task that reads an item is not built yet on the dvui target". The message for a prop or a handler name is as before |
+| Unit test | "await on dvui (AW6.1a)" replaces the dvui check of "await (AW3)": the key scope, the `/@part` scope of a constant key, the `Ctx` element at `/`, the part views, no op list, the explain rows, the item task error with the schema name |
+| Golden | `tests/boink/target_dvui_await` (`Loads.boink`): the default key, a nested await with `key=` in the `{:then}` part, a `{:catch}` part, the short form. `run.sh`: the module, the map and the explain equal; `roc check`; `roc test` (2 expects: the pending keys and the render law, after a write of another field and after a new key). `loads.txt` on the DVUI host (`zig build dvui-test`): starts, cancels, settles, hole calls, law after each step |
+
+### AW6.1a.2 Hole calls (`loads.txt`, headless DVUI host)
+
+| Step | Calls | Why |
+|---|---|---|
+| `click #other` (writes `other`) | 1 | Its label only. The key of the first await (`/key`) and the short form's key (`/@part`) are not called |
+| Settle of the `{:then}` part | 4 | `{body}`, `{count}`, the nested key and the nested pending part's `{retry}` |
+| `click #inc` (writes `count`) | 1 | The part's `{count}` (`/count`); `{body}` is in `/@part` |
+| `click #retry` (the part's handler, `click /retry`) | 2 | The nested key hole and the hole of its new pending part |
+| `click #b`, `click #bad` (writes `key`) | 2 each | The key hole and the hole of the new pending part; the task of `b` is canceled |
+| Settle of the `{:catch}` part | 1 | `{Str.inspect(e)}` |
+
+### AW6.1a.3 Gates (each capped, one at a time; base `8954ac7`; `.tmp/aw61/*.res`)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests, `target_dvui_await` (roc check, roc test), `err_await_task` with the new message; every other golden unchanged |
+| `boink-lsp-test` | pass (`lsp: 0 failed`) |
+| `e2e-templates` | `boink e2e: passed 23, failed 0` |
+| `dvui-tpl` (`scripts/ci.sh`) | pass |
+| `dvui-check` (`scripts/ci.sh`) | pass |
+| `loads.txt` (`zig build dvui-test`) | pass: 7 events, law after each; 6 tasks started, 0 left |
+| `sizes` | pass: every size equals the record (no app in the list has an await) |
+
+### AW6.1a.4 Mutants (each capped; `.tmp/aw61/mut-*.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `m1_no_key_scope`: no key scope at the root (the key hole runs at every write) | `loads.txt` line 15, `click #other`: 2 calls, not 1 |
+| `m2_part_no_at_part`: the part view without its `/@part` root | `loads.txt` line 24, `click #inc`: 3 calls, not 1 |
+| `m3_const_key_no_scope`: a key that reads nothing in no scope | `loads.txt` line 15: 2 calls, not 1 |
+| `m4_ctx_part_only`: the `Ctx` root scope only in a part tree | unit test "await on dvui (AW6.1a)" |
+
+### AW6.1a.5 Left for later rows
+
+| Row | What |
+|---|---|
+| AW6.1b | A DVUI example app with an await (`examples/dvui_tpl`), its script with `expect calls`, and the dvui-tpl entry for `tests/boink/target_dvui_await/loads.txt` (one line in the `targets` list of `addDvuiTpl` in `build.zig`) |
+| AW6.2 | An item task. On DVUI it stays `AWAIT TASK` |
+| Later | A `Ctx` handler's element reads all (the root scope), as in AW5 |

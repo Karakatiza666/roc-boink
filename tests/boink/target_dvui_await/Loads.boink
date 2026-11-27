@@ -1,0 +1,43 @@
+<script lang="roc">
+# AW6.1a (docs/BOINK_TASK_WRITES.md "AW6.1a result"): `{#await}` in the DVUI view lowering.
+# The root view has `Await(key, pending, start)` in a scope of the key's read set; each part
+# view has the labels of a settled part (AW5): the root scope `/@part`, a scope per text
+# hole, handler labels. Here: the default key (`key`), a nested await with `key=` in the
+# `{:then}` part, a `{:catch}` part with a handler, and the short form.
+import core.Io
+
+Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+
+Model : { key : Str, count : U64, retry : U64, other : U64 }
+
+load! : Str, Io({}) => Try(Str, Fail)
+load! = |k, io| io.get_text!("http://a.test/k/${k}")
+</script>
+
+<window title="awaits">
+	<column gap="4">
+		<button id="b" onclick={|_| key = "b"}>b</button>
+		<button id="bad" onclick={|_| key = "bad"}>bad</button>
+		<button id="inc" onclick={|_| count = count + 1}>inc</button>
+		<button id="other" onclick={|_| other = other + 1}>other</button>
+		<label id="o">{other}</label>
+		{#await |io| load!(key, io)}
+			<label id="loading">Loading {key}</label>
+		{:then body}
+			<column id="part">
+				<label id="got">{body} n={count}</label>
+				<button id="retry" onclick={|_| retry = retry + 1}>retry</button>
+				{#await |io| load!("nested", io) key={retry.to_str()}}
+					<label id="nested">nested {retry}</label>
+				{:then n}
+					<label id="nested">{n} of {body}</label>
+				{/await}
+			</column>
+		{:catch e}
+			<label id="error">{Str.inspect(e)}</label>
+		{/await}
+		{#await |io| load!("short", io) then t}
+			<label id="short">{t}</label>
+		{/await}
+	</column>
+</window>
