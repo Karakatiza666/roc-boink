@@ -159,4 +159,23 @@
             .doc = "each frame while mounted: on (event: the time in ms, F64)",
         },
     },
+    // The windowed list, `{#each xs as x (x.id) window={win}}` (docs/BOINK_SCHEMA.md 22): the
+    // form of `Html.each_window`. The spacers are `div`s, or `tr`s in a table; their height is
+    // a style hole in px. Fillers keep the row stripe. The scroll box is the parent of the
+    // each; a `tbody` or `table` gives the scroll handler to its own parent.
+    .window = .{
+        .mode = .lift,
+        .spacers = .{
+            .{ .parent = "tbody", .tag = "tr", .hole = 14, .name = "height", .statics = .{ .{ .name = "class", .value = "boink-spacer" }, .{ .name = "aria-hidden", .value = "true" } } },
+            .{ .parent = "table", .tag = "tr", .hole = 14, .name = "height", .statics = .{ .{ .name = "class", .value = "boink-spacer" }, .{ .name = "aria-hidden", .value = "true" } } },
+            .{ .tag = "div", .hole = 14, .name = "height", .statics = .{ .{ .name = "class", .value = "boink-spacer" }, .{ .name = "aria-hidden", .value = "true" } } },
+        },
+        .suffix = "px",
+        .fill = true,
+        .scroll = "scroll",
+        .pin = .{ .in = "focusin", .out = "focusout" },
+        .through = .{ "tbody", "table" },
+        .types = .{ "Lift.Window", "Html.ListWindow" },
+        .doc = "a windowed list: mounts only the rows in view of its scroll box (Html.list_window(row_px, height_px))",
+    },
 }

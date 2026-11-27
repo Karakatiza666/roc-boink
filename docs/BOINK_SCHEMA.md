@@ -1,6 +1,6 @@
 # boink schema: directives from the frontend schema
 
-Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20); the macOS schema (T11) done (section 21). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
+Status: decided 2026-11-25 (O1 to O7 in the recommended form, section 8). Steps D1, D2 and D3 done (sections 10, 11 and 12); D4 and D4b done (docs/ANIMATION_DESIGN.md 8.5); D5 done (section 14); `bind:` and `class:` as schema entries done (section 16); targets and the DVUI schema (step T6 of docs/TEMPLATE_TARGETS.md) done (section 17); encoders and words (T7) done (section 18); the animation directives per frontend, the arg search order and the fold templates (step E5 of docs/ANIMATION_ENGINES.md) done (section 19); the view lowering (DL) done (section 20); the macOS schema (T11) done (section 21); the schema field `window` of the windowed list (LW2) done (section 22). Which entry lives in which schema today: 19.0. Since E6 (2026-11-26) `packages/core/Anim.roc` does not exist: the CSS engine is `html.Anim` (`packages/html/Anim.roc`). Summary row 4, section 5 and the D3 to D5 logs name `packages/core/Anim.roc` and the core entries as they were then. This plan replaces step A6 of docs/ANIMATION_DESIGN.md and changes the order of docs/TEMPLATE_TARGETS.md 5.2 (T5 before A6).
 
 Base of the design: master `b4ab9e3`. The `[source: file:line]` labels give the lines at that commit. The probes of section 9 were scratch files (`.tmp/design/schema-probe/`); they are not in the repository.
 
@@ -1197,5 +1197,81 @@ Each mutant ran in a copy (`.tmp/t11/mutant.sh`): boink and its unit tests (`mai
 | 2 | The host part of 21.2 (match before AppKit, the text entry rule) and of the `key` event is for the applier | T14 |
 | 3 | A static `width`, `padding`, `color` or `keys` text is not checked (no word list fits the grammar), as 18.7 point 4 | if wanted |
 | 4 | `tabs` (a segmented control above a switch of pages), `busy` and `submit_button` have no element of their own: in a template they are `segmented` with `{#if}`, `<progress indeterminate>` and `<button submit role="default">`. `Mac.roc` has `busy` and `submit_button` as builders | if an example needs it |
-| 5 | The windowed list (`window-start`, `view-rows`, the `window` event) is not in the schema | C3, T4w |
+| 5 | The windowed list is in the schema since LW2 (section 22); gen reads it from LW3 | C3, T4w, LW3 |
 | 6 | The language server uses the HTML schema; its word completion by tag works with the macOS schema (unit test) | T9 |
+
+## 22. The windowed list: schema field `window` (LW2, 2026-11-27)
+
+Step W2 of the windowed-list design (`{#each xs as x (x.id) window={win}}`, the template form of `Lift.each_window`). LW2 adds the schema data only. Nothing reads the entry yet: the parser option `window=` and its lowering come in LW3. So all boink output is the same as before.
+
+### 22.1 Schema field `window`
+
+`window : ?Window`, default null. A schema with no entry makes `window=` an error (LW3, `WINDOW TARGET`). The entry is the frontend's own: an included schema cannot set it (a compile error in `resolve`, as `lowering`, 20.1). Core has none.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `mode` | `lift` or `host` | `lift` | `lift`: boink mounts the rows of the window only, with spacers and a scroll handler (the plan of `Lift.each_window`). `host`: a plain keyed each that the host culls; boink checks and types the window path and writes nothing for it |
+| `spacers` | list of `Spacer` | empty | the element for the rows that are not mounted. An entry with a `parent` wins over the entry with no parent (`spacerOf(parent)`), as `tag` in `typed` (18.2) |
+| `suffix` | text | `""` | the text after the size number (`px`) |
+| `fill` | bool | false | mount filler rows after the top spacer (the row stripe) |
+| `scroll` | text | `""` | the event of the scroll box; its text is "A B" |
+| `pin` | `?{ in, out }` | null | the focus events on the root element of an item that keep its row mounted |
+| `parents` | list of tags | empty (any) | the allowed parents of a windowed each |
+| `through` | list of tags | empty | parents that give the scroll handler to their own parent |
+| `types` | list of type names | empty | the declared field types that boink accepts for the window path |
+| `doc` | text | `""` | the language server hover of `window=` |
+
+| `Spacer` field | Type | Default | Meaning |
+|---|---|---|---|
+| `parent` | text | `""` (any) | the parent of the each that this entry is for |
+| `tag` | text | - | the spacer element |
+| `hole` | u8 | 0 | the hole kind of the size |
+| `name` | text | `""` | the attribute of the size |
+| `statics` | list of `{ name, value }` | empty | static attributes of the spacer |
+
+The spacer element and the `scroll` event are the host's. A closed schema need not list them in `elements` and `events` (`list-gap` is not a macOS element of a template).
+
+### 22.2 The entries
+
+| Field | html | macos | dvui |
+|---|---|---|---|
+| `mode` | `lift` | `lift` | `host` |
+| `spacers` | `tr` for parent `tbody` and `table`; `div` for any other parent. Each: hole 14, `height`, statics `class="boink-spacer"`, `aria-hidden="true"` | `list-gap`, hole 11, `rows` | none |
+| `suffix` | `px` | `""` | `""` |
+| `fill` | true | false | false |
+| `scroll` | `scroll` | `scroll` | `""` |
+| `pin` | `focusin`, `focusout` | null (until T14) | null |
+| `parents` | empty (any) | `list` | `scroll`, `column`, `row` |
+| `through` | `tbody`, `table` | empty | empty |
+| `types` | `Lift.Window`, `Html.ListWindow` | `Lift.Window`, `Mac.ListWindow` | `Lift.Window` |
+
+### 22.3 Compile errors (`resolve`, `windowError`)
+
+| Mode | The entry is bad when |
+|---|---|
+| both | `types` is empty, or has an empty name; `doc` is empty |
+| `host` | it has `spacers`; it has `suffix`, `fill`, `scroll`, `pin` or `through` |
+| `lift` | `scroll` is empty; no spacer has an empty `parent`; two spacers have one `parent`; a spacer has no `tag`, or a tag that is not a tag name; a spacer has no `hole` or no `name`; a static of a spacer has the size name, or two statics have one name; `parents` is not empty and a spacer's `parent` is not in `parents` or `through` |
+| both | `pin` has an empty `in` or `out`, or one event for both |
+| both, closed schema | a tag of `parents` or `through` is not an element |
+
+### 22.4 Gates
+
+Worktree on master `55d5901`; each job in a 16 GB, 600 s scope.
+
+| Gate | Result |
+|---|---|
+| `zig/boink` `zig build test` | pass, with the new tests "the window entries (LW2)" and "the window checks (LW2), one bad entry each" (each check of 22.3) |
+| `zig build boink-test` | pass; no golden changed |
+| `zig build boink-lsp-test` | pass; no golden changed |
+| Sizes | no release code changed (only `zig/boink` and the `.zon` files) |
+
+### 22.5 Mutants
+
+| Mutant | Killed by |
+|---|---|
+| a spacer with no `hole` passes | unit test "the window checks" |
+| a `host` window with `spacers` passes | unit test "the window checks" |
+| `spacerOf` ignores the entry for the parent | unit test "the window entries" |
+| the closed-schema check of `parents` and `through` off | unit test "the window checks" |
+| `packages/dvui/boink.zon`: a `host` window with a spacer | compile error of `resolve` |

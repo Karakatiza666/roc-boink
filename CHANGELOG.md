@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+LW2: boink schema field `window` (the windowed list, step W2 of the design). `schema.zig` gets `Window` (`mode` lift or host, `spacers`, `suffix`, `fill`, `scroll`, `pin`, `parents`, `through`, `types`, `doc`), `Spacer` (an entry with a `parent` wins over the entry with no parent: `spacerOf`), `Static`, `Pin` and `Schema.window` (optional). The entry is the frontend's own: an included schema cannot set it. `windowError` checks the entry at compile time in `resolve` (22.3 of docs/BOINK_SCHEMA.md). Entries: html (`lift`, `div` spacer, `tr` in `tbody` and `table`, hole 14 `height`, `px`, fillers, pin `focusin` and `focusout`, through `tbody` and `table`), macos (`lift`, `list-gap` hole 11 `rows`, no px, no fillers, no pin, parent `list`), dvui (`host`, parents `scroll`, `column`, `row`; DVUI host code unchanged). Nothing reads the entry yet (LW3). Unit tests: the entries, and each bad-entry check. Gates: zig/boink test (77 of 77), boink-test, boink-lsp-test pass with no golden change. 5 mutants killed (4 by unit tests, 1 by a compile error). No release code changed, so sizes are unchanged. docs/BOINK_SCHEMA.md section 22.
+
 ### X2: `ctx.at` gives a template task its writers (docs/BOINK_TASK_WRITES.md "X2 result", docs/TEMPLATES_DESIGN.md 4.8)
 
 - boink: `ctx.at(paths).run!(|io, w| t)` and `.latest!(key, |io, w| t)` in an element handler or a `<boink:effect>` handler. Paths (`hits`, `feed.items`), `name: path`, groups `name: (a, b)` (one write, one refresh), the root writer `model`; in an `{#each}`, paths of the innermost item. The task gets `io : Io({})` and its writers (`Writer(T)`; one unnamed path gives the writer itself).

@@ -204,6 +204,64 @@ pub const Builder = struct {
 /// What a platform lowers: the op list (`ops`) or the view (`view`).
 pub const Lowering = enum { ops, view };
 
+/// How a frontend lowers a windowed list, `{#each xs as x (x.id) window={win}}`
+/// (docs/BOINK_SCHEMA.md 22). `lift`: boink mounts the rows of the window only, with spacers
+/// and a scroll handler (the plan of `Lift.each_window`). `host`: a plain keyed each; the host
+/// culls the rows (DVUI, `cull.zig`), and boink checks and types the window path only.
+pub const WindowMode = enum { lift, host };
+
+/// A static attribute of a spacer (`class="boink-spacer"`).
+pub const Static = struct { name: []const u8, value: []const u8 };
+
+/// The element that stands for the rows that are not mounted, above and below the window.
+/// An entry with a `parent` is for an each in that element and wins over the entry with no
+/// parent, as `tag` does in `Typed` (HTML: a `tr` in a `tbody` or `table`, else a `div`).
+/// The spacer is a host element: a closed schema need not list it in `elements`.
+pub const Spacer = struct {
+    /// The parent of the each; empty: any parent.
+    parent: []const u8 = "",
+    tag: []const u8,
+    /// The hole kind and the attribute of the spacer size (`Hole(14, "height")`).
+    hole: u8 = 0,
+    name: []const u8 = "",
+    statics: []const Static = &.{},
+};
+
+/// The focus events on the root element of an item that pin its row in the window.
+pub const Pin = struct { in: []const u8, out: []const u8 };
+
+/// The windowed list of a frontend (docs/BOINK_SCHEMA.md 22). No entry: `window=` is an error.
+pub const Window = struct {
+    mode: WindowMode = .lift,
+    spacers: []const Spacer = &.{},
+    /// The text after the size number (`px`); empty: the number only (macOS rows).
+    suffix: []const u8 = "",
+    /// Mount filler rows after the top spacer (web; not in a macOS table, C3).
+    fill: bool = false,
+    /// The event that the scroll box sends ("A B"). The event is the host's, so a closed
+    /// schema need not list it in `events`.
+    scroll: []const u8 = "",
+    pin: ?Pin = null,
+    /// The tags that can be the parent of a windowed each; empty: any tag.
+    parents: []const []const u8 = &.{},
+    /// Parents that give the scroll handler to their own parent (`tbody`, `table`).
+    through: []const []const u8 = &.{},
+    /// The declared field types that boink accepts for the window path.
+    types: []const []const u8 = &.{},
+    /// The language server hover of `window=`.
+    doc: []const u8 = "",
+
+    /// The spacer for an each in `parent`: the entry for the parent, else the one for any parent.
+    pub fn spacerOf(w: *const Window, parent: []const u8) ?*const Spacer {
+        var any: ?*const Spacer = null;
+        for (w.spacers) |*x| {
+            if (eql(x.parent, parent)) return x;
+            if (x.parent.len == 0) any = x;
+        }
+        return any;
+    }
+};
+
 pub const Schema = struct {
     /// The target name (`--target=<name>`).
     name: []const u8,
@@ -249,6 +307,9 @@ pub const Schema = struct {
     /// (`Template.lower_checked`, DVUI, decision D7). With `view` boink writes the labels
     /// into the view (label scopes and handler labels) and writes no op list.
     lowering: Lowering = .ops,
+    /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
+    /// schema's own: an included schema cannot set it.
+    window: ?Window = null,
 
     pub fn isVoid(s: *const Schema, tag: []const u8) bool {
         return has(s.void_elements, tag);
@@ -430,6 +491,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (r.engine.len == 0) r.engine = f.engine;
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
+        if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
     }
     // A static directive with no `module` imports the engine.
     var dirs: [r.directives.len]Directive = r.directives[0..r.directives.len].*;
@@ -505,7 +567,46 @@ pub fn resolve(comptime s: Schema) Schema {
         }
         for (r.void_elements ++ r.raw_text ++ r.raw_content) |t| if (r.element(t) == null) @compileError("boink schema `" ++ s.name ++ "`: `" ++ t ++ "` is not an element");
     }
+    if (windowError(r)) |why| @compileError("boink schema `" ++ s.name ++ "`: " ++ why);
     return r;
+}
+
+/// What is wrong with the `window` entry of the resolved schema `r`; null: nothing (or no
+/// entry). `resolve` makes it a compile error; the tests call it directly.
+fn windowError(comptime r: Schema) ?[]const u8 {
+    const w = r.window orelse return null;
+    if (w.types.len == 0) return "a `window` needs `types`: the field types of the window path";
+    for (w.types) |t| if (t.len == 0) return "an empty name in the `types` of `window`";
+    if (w.doc.len == 0) return "a `window` needs `doc` (the hover of `window=`)";
+    switch (w.mode) {
+        .host => {
+            if (w.spacers.len > 0) return "a `host` window has no `spacers`: the host culls the rows";
+            if (w.suffix.len > 0 or w.fill or w.scroll.len > 0 or w.pin != null or w.through.len > 0)
+                return "a `host` window has no `suffix`, `fill`, `scroll`, `pin` or `through`: boink writes no window lowering";
+        },
+        .lift => {
+            if (w.scroll.len == 0) return "a `lift` window needs `scroll`: the event of the scroll box";
+            if (w.spacerOf("") == null) return "a `lift` window needs a spacer with no `parent`";
+            for (w.spacers, 0..) |x, i| {
+                for (w.spacers[0..i]) |y| if (eql(x.parent, y.parent)) return "two spacers for the parent `" ++ x.parent ++ "`";
+                if (x.tag.len == 0) return "a spacer needs a `tag`";
+                for (x.tag) |c| if (!isTagChar(c) or c == ':') return "the spacer `" ++ x.tag ++ "` is not a tag name";
+                if (x.hole == 0 or x.name.len == 0) return "the spacer `" ++ x.tag ++ "` needs a `hole` and a `name`: the size attribute";
+                for (x.statics, 0..) |a, k| {
+                    if (eql(a.name, x.name)) return "the spacer `" ++ x.tag ++ "` has `" ++ a.name ++ "` as a static and as its size";
+                    for (x.statics[0..k]) |b| if (eql(a.name, b.name)) return "the spacer `" ++ x.tag ++ "` has two statics `" ++ a.name ++ "`";
+                }
+                if (x.parent.len > 0 and w.parents.len > 0 and !has(w.parents, x.parent) and !has(w.through, x.parent))
+                    return "the spacer for `" ++ x.parent ++ "` names a tag that is not in `parents` or `through`";
+            }
+        },
+    }
+    if (w.pin) |p| {
+        if (p.in.len == 0 or p.out.len == 0) return "the `pin` of `window` needs `in` and `out`";
+        if (eql(p.in, p.out)) return "the `pin` of `window` has one event for `in` and `out`";
+    }
+    if (r.closed) for (w.parents ++ w.through) |t| if (r.element(t) == null) return "the window parent `" ++ t ++ "` is not an element";
+    return null;
 }
 
 /// A character of a tag name: `text_input`, `my-el`, `boink:port` (every schema; no HTML
@@ -870,4 +971,103 @@ test "schema: typed entries by tag win over the entry with no tag" {
     try std.testing.expectEqualStrings("A.row({value})", t.typedOf("row", "align").?.value);
     try std.testing.expectEqualStrings("A.any({value})", t.typedOf("column", "align").?.value);
     try std.testing.expect(t.typedOf("row", "width") == null);
+}
+
+test "schema: the window entries (LW2): html and macos lift, dvui host, core none" {
+    try std.testing.expect(core.window == null);
+    const h = html.window.?;
+    try std.testing.expect(h.mode == .lift and h.fill and h.parents.len == 0);
+    try std.testing.expectEqualStrings("px", h.suffix);
+    try std.testing.expectEqualStrings("scroll", h.scroll);
+    try std.testing.expectEqualStrings("focusin", h.pin.?.in);
+    try std.testing.expectEqualStrings("focusout", h.pin.?.out);
+    try std.testing.expect(has(h.through, "tbody") and has(h.through, "table") and h.through.len == 2);
+    try std.testing.expect(has(h.types, "Lift.Window") and has(h.types, "Html.ListWindow"));
+    // An entry for the parent wins over the entry with no parent.
+    for ([_][]const u8{ "tbody", "table" }) |p| try std.testing.expectEqualStrings("tr", h.spacerOf(p).?.tag);
+    const d = h.spacerOf("div").?;
+    try std.testing.expect(d.hole == 14 and eql(d.tag, "div") and eql(d.name, "height") and d.parent.len == 0);
+    try std.testing.expectEqualStrings("div", h.spacerOf("section").?.tag);
+    try std.testing.expect(d.statics.len == 2 and eql(d.statics[0].name, "class") and eql(d.statics[0].value, "boink-spacer"));
+    try std.testing.expect(eql(d.statics[1].name, "aria-hidden") and eql(d.statics[1].value, "true"));
+    // macOS: rows in a `list-gap`, no px, no fillers, no pin; only in a `list`.
+    const m = macos.window.?;
+    try std.testing.expect(m.mode == .lift and !m.fill and m.pin == null and m.suffix.len == 0 and m.through.len == 0);
+    try std.testing.expect(m.parents.len == 1 and eql(m.parents[0], "list"));
+    const g = m.spacerOf("list").?;
+    try std.testing.expect(g.hole == 11 and eql(g.tag, "list-gap") and eql(g.name, "rows") and g.statics.len == 0);
+    try std.testing.expect(has(m.types, "Mac.ListWindow") and !has(m.types, "Html.ListWindow"));
+    // DVUI: the host culls; no lowering data.
+    const v = dvui.window.?;
+    try std.testing.expect(v.mode == .host and v.spacers.len == 0 and v.spacerOf("scroll") == null);
+    try std.testing.expect(!v.fill and v.pin == null and v.scroll.len == 0 and v.suffix.len == 0 and v.through.len == 0);
+    for ([_][]const u8{ "scroll", "column", "row" }) |p| try std.testing.expect(has(v.parents, p));
+    try std.testing.expect(v.types.len == 1 and eql(v.types[0], "Lift.Window"));
+    for ([_]Window{ h, m, v }) |w| try std.testing.expect(w.doc.len > 0);
+    // A schema that includes core keeps its own window.
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .window = .{ .mode = .host, .types = &.{"W"}, .doc = "d" } });
+    try std.testing.expect(t.window.?.mode == .host);
+    try std.testing.expect((comptime resolve(.{ .name = "test2", .include = &.{"core"} })).window == null);
+}
+
+const good_lift: Window = .{
+    .spacers = &.{ .{ .parent = "tbody", .tag = "tr", .hole = 14, .name = "height" }, .{ .tag = "div", .hole = 14, .name = "height", .statics = &.{.{ .name = "class", .value = "s" }} } },
+    .scroll = "scroll",
+    .pin = .{ .in = "focusin", .out = "focusout" },
+    .through = &.{"tbody"},
+    .types = &.{"Lift.Window"},
+    .doc = "d",
+};
+const good_host: Window = .{ .mode = .host, .parents = &.{"scroll"}, .types = &.{"Lift.Window"}, .doc = "d" };
+
+/// The window check of an open schema `t` with `w`.
+fn windowCheck(comptime w: Window) ?[]const u8 {
+    return comptime windowError(.{ .name = "t", .window = w });
+}
+fn expectWindowError(comptime want: []const u8, comptime got: ?[]const u8) !void {
+    try std.testing.expectEqualStrings(want, got orelse "(no error)");
+}
+fn with(comptime w: Window, comptime field: []const u8, comptime value: anytype) Window {
+    var x = w;
+    @field(x, field) = value;
+    return x;
+}
+
+test "schema: the window checks (LW2), one bad entry each" {
+    try std.testing.expect(windowCheck(good_lift) == null and windowCheck(good_host) == null);
+    // Both modes.
+    try expectWindowError("a `window` needs `types`: the field types of the window path", windowCheck(comptime with(good_lift, "types", &.{})));
+    try expectWindowError("an empty name in the `types` of `window`", windowCheck(comptime with(good_host, "types", &.{ "Lift.Window", "" })));
+    try expectWindowError("a `window` needs `doc` (the hover of `window=`)", windowCheck(comptime with(good_host, "doc", "")));
+    // host: no lowering data.
+    try expectWindowError("a `host` window has no `spacers`: the host culls the rows", windowCheck(comptime with(good_host, "spacers", good_lift.spacers)));
+    const no_lowering = "a `host` window has no `suffix`, `fill`, `scroll`, `pin` or `through`: boink writes no window lowering";
+    try expectWindowError(no_lowering, windowCheck(comptime with(good_host, "suffix", "px")));
+    try expectWindowError(no_lowering, windowCheck(comptime with(good_host, "fill", true)));
+    try expectWindowError(no_lowering, windowCheck(comptime with(good_host, "scroll", "scroll")));
+    try expectWindowError(no_lowering, windowCheck(comptime with(good_host, "pin", @as(?Pin, .{ .in = "a", .out = "b" }))));
+    try expectWindowError(no_lowering, windowCheck(comptime with(good_host, "through", &.{"tbody"})));
+    // lift: the scroll event and the spacers.
+    try expectWindowError("a `lift` window needs `scroll`: the event of the scroll box", windowCheck(comptime with(good_lift, "scroll", "")));
+    try expectWindowError("a `lift` window needs a spacer with no `parent`", windowCheck(comptime with(good_lift, "spacers", good_lift.spacers[0..1])));
+    try expectWindowError("a `lift` window needs a spacer with no `parent`", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{})));
+    try expectWindowError("two spacers for the parent ``", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{ .{ .tag = "div", .hole = 14, .name = "height" }, .{ .tag = "p", .hole = 14, .name = "height" } })));
+    try expectWindowError("a spacer needs a `tag`", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "", .hole = 14, .name = "height" }})));
+    try expectWindowError("the spacer `a b` is not a tag name", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "a b", .hole = 14, .name = "height" }})));
+    try expectWindowError("the spacer `div` needs a `hole` and a `name`: the size attribute", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "div", .name = "height" }})));
+    try expectWindowError("the spacer `div` needs a `hole` and a `name`: the size attribute", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "div", .hole = 14 }})));
+    try expectWindowError("the spacer `div` has `height` as a static and as its size", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "div", .hole = 14, .name = "height", .statics = &.{.{ .name = "height", .value = "0" }} }})));
+    try expectWindowError("the spacer `div` has two statics `class`", windowCheck(comptime with(good_lift, "spacers", &[_]Spacer{.{ .tag = "div", .hole = 14, .name = "height", .statics = &.{ .{ .name = "class", .value = "a" }, .{ .name = "class", .value = "b" } } }})));
+    try expectWindowError("the spacer for `tbody` names a tag that is not in `parents` or `through`", windowCheck(comptime with(with(good_lift, "through", &.{}), "parents", &.{"div"})));
+    try std.testing.expect(windowCheck(comptime with(good_lift, "parents", &.{"div"})) == null);
+    // pin.
+    try expectWindowError("the `pin` of `window` needs `in` and `out`", windowCheck(comptime with(good_lift, "pin", @as(?Pin, .{ .in = "", .out = "focusout" }))));
+    try expectWindowError("the `pin` of `window` has one event for `in` and `out`", windowCheck(comptime with(good_lift, "pin", @as(?Pin, .{ .in = "focus", .out = "focus" }))));
+    // A closed schema: `parents` and `through` are its elements.
+    const els: []const Element = &.{ .{ .name = "scroll" }, .{ .name = "list" } };
+    try std.testing.expect((comptime windowError(.{ .name = "t", .closed = true, .elements = els, .window = good_host })) == null);
+    try expectWindowError("the window parent `column` is not an element", comptime windowError(.{ .name = "t", .closed = true, .elements = els, .window = with(good_host, "parents", &.{ "scroll", "column" }) }));
+    try expectWindowError("the window parent `tbody` is not an element", comptime windowError(.{ .name = "t", .closed = true, .elements = els, .window = good_lift }));
+    // Open: any parent.
+    try std.testing.expect(windowCheck(comptime with(good_host, "parents", &.{"column"})) == null);
 }

@@ -117,4 +117,17 @@
         // C4: the shortcuts of a `shortcut` element (docs/BOINK_SCHEMA.md 21.2).
         .{ .name = "keys", .value = "Mac.keys_word({value})", .module = "macos.Mac", .doc = "List(Mac.Shortcut): Cmd(N), CmdShift(Z), Plain(Escape), With([Control, Option], K)" },
     },
+    // The windowed list (docs/BOINK_SCHEMA.md 22): the form of `Mac.each_window`. A
+    // `list-gap` with `rows` = n is n table rows that are not mounted (no px, no fillers: C3).
+    // The each is the only child of a `list`. No `pin` until the host sends focus events (T14).
+    .window = .{
+        .mode = .lift,
+        .spacers = .{
+            .{ .tag = "list-gap", .hole = 11, .name = "rows" },
+        },
+        .scroll = "scroll",
+        .parents = .{"list"},
+        .types = .{ "Lift.Window", "Mac.ListWindow" },
+        .doc = "a windowed list: mounts only the rows in view of its list (Mac.list_window(rows))",
+    },
 }

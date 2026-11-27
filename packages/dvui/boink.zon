@@ -14,6 +14,14 @@
     // `View.node`: no HTML rule (no `tbody` in a `table`).
     .builder = .{ .call = "View.node" },
     .lowering = .view,
+    // The windowed list (docs/BOINK_SCHEMA.md 22): `host`, a plain keyed each that the host
+    // culls (cull.zig). boink checks and types the window path; nothing writes it.
+    .window = .{
+        .mode = .host,
+        .parents = .{ "scroll", "column", "row" },
+        .types = .{"Lift.Window"},
+        .doc = "a windowed list: on DVUI a keyed each that the host culls; the window field is not written",
+    },
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place, not a check line of the host at run time.
     .closed = true,
