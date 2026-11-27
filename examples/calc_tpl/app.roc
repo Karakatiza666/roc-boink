@@ -12,6 +12,7 @@ import Calc
 # A keyboard calculator from a template: Calc.boink, compiled by boink (zig/boink/)
 # to Calc.roc next to it. One keydown handler on the root decides by the key which
 # fields it writes; the keypad buttons do the same with one click handler each.
+# tests/e2e/calc_tpl_test.roc counts the hole calls of each key.
 Model : Calc.Model
 
 init! : Str, Ctx(Model) => Model

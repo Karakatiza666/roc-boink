@@ -1,6 +1,6 @@
 # Boink: write sets from what a template handler did
 
-Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. V2 (boink) built 2026-11-27: section 15; it changes 3.2 (two act tables stay, one report per act from a mask, 15.2). V3 (the template TodoMVC keydowns as statements) done 2026-11-27: section 16. It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
+Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. V2 (boink) built 2026-11-27: section 15; it changes 3.2 (two act tables stay, one report per act from a mask, 15.2). V3 (the template TodoMVC keydowns as statements) done 2026-11-27: section 16; V3d (the desktop copy) the same day. V3c (the calculator, a gate on its hole calls) done 2026-11-27: section 17. V4 (these docs: 3.4 as built, 8, 10) done 2026-11-27. Line numbers in sections 2 to 7 are at `2ac0ad4` (the design), in 13 at `c47d12f` (V3cp); R1 and V2 changed `gen.zig` and the engine since. It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
 
 Evidence labels: [source] read at path:line; [measured] run here; [inferred] reasoning, not checked.
 
@@ -18,12 +18,14 @@ Effect: a key that changes nothing wakes nothing. In the compare doc 2.4.1 sampl
 
 ## 2. What exists today
 
+The state at `2ac0ad4`, before V and R1 (the line numbers are at that commit). As built since: 14.1, 15.1, `docs/BOINK_HANDLER_BODIES.md` 9.1.
+
 | Fact | Where |
 |---|---|
-| Statement forms: `path = expr`, `model = expr`, `drop(x)`, `select`, an effect call `f!(...)`, `if c { } else { }` (with `else if`). There is no `match` statement | [source] `zig/boink/src/gen.zig:310-317` (`Stmt`), `:787-834` (`parseStmt`); `docs/TEMPLATES_DESIGN.md:198-210` |
+| Statement forms: `path = expr`, `model = expr`, `drop(x)`, `select`, an effect call `f!(...)`, `if c { } else { }` (with `else if`). There is no `match` statement | [source] `zig/boink/src/gen.zig:310-317` (`Stmt`), `:788-834` (`parseStmt`); `docs/TEMPLATES_DESIGN.md:198-210` |
 | The static write set is the union over all statements, both arms of each `if` included. `model = ...` is all. A component handler is all | [source] `gen.zig:1832-1844` (`writeSet`), `:2136-2148` (`written`) |
 | Edit statements already report only when their arm runs: "No report: the list did not change" | [source] `gen.zig:2327-2414` (`renderEdit`); writes doc 3.4 |
-| The engine sets `DEPS` from the handler's static set after its acts. `WPATHS` (item labels) is the same static set | [source] `hostlib/engine/engine.zig:1316-1362` (`runActs`), `:1323`, `:1334`, `:1347` |
+| The engine sets `DEPS` from the handler's static set after its acts. `WPATHS` (item labels) is the same static set | [source] `hostlib/engine/engine.zig:1316-1362` (`runActs`), `:1323`, `:1334`, `:1351` |
 | Kind 10 reports go to `E.addEdit` while the acts run, on web and desktop | [source] `platforms/web/main.roc:115`, `platforms/web/host/host.zig:613-618`, `platforms/desktop/engine/engine.zig:593-601`, `engine.zig:1382-1414` |
 | The DVUI platform drops kind 10 (its `say!` knows kinds 1 and 2 only) | [source] `platforms/dvui/main.roc:121-130` |
 | Handlers of one event on one element merge into one `Handler` with several acts; their sets are OR-ed | [source] `hostlib/engine/compile.zig:1143-1176` |
@@ -40,7 +42,7 @@ Demo.boink:47:45  hole  bind:checked  reads todos todos.done
 Demo.boink:50:6   hole  text  reads all
 ```
 
-The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, so every key writes all [source] `examples/todomvc_tpl/TodoMvc.boink:53`. Opaque calls stay opaque: `model = create(model, 1000)` in jsbench [source] `examples/jsbench_tpl/Bench.boink:88-97`.
+The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, so every key writes all [source] `examples/todomvc_tpl/TodoMvc.boink:53`. Opaque calls stay opaque: `model = create(model, 1000)` in jsbench [source] `examples/jsbench_tpl/Bench.boink:84-97`.
 
 ## 3. Design
 
@@ -57,6 +59,8 @@ The template TodoMVC is worse: its keydown is `model = add_key(event, model)`, s
 Arms with no write report nothing: absence of an arm report is "this arm did not run, or wrote nothing". Only the opener must arrive.
 
 ### 3.2 What boink writes
+
+This is the design. As built (V2, 15.1 and 15.2): two act tables stay (the pure table and the table with a `Ctx`), and each act sends one `arm <mask>` report from a `var $boink_a` mask, not one report line per arm. The op tokens and `boink explain` rows are as below. `docs/TEMPLATES_DESIGN.md` 4.5 has the built form.
 
 For the 4.1 keydown (`if event == "Enter" and !draft.is_empty() { todos = todos.append(...); next = next + 1; draft = "" }`):
 
@@ -103,17 +107,22 @@ The strings are short literals (at most 3 bytes for the masks of the first 9 arm
 
 ### 3.4 The never-wrong rules
 
-| Rule | Why it holds |
-|---|---|
-| The static set is the upper bound | The narrowed set is a subset of `base ∪ arms`, which is `h.deps` |
-| No base report, no narrowing | A host that drops kind 10 (DVUI today, `TestHost`, a new target) never delivers `arm 1`, so it gets the static set: slower, never stale |
-| A host that does not know `#` | Token 0 is the static set (12.4) |
-| An arm that ran always reports | boink writes the report as the first line of the arm, before any statement that can return early. Statements have no `return`; an effect call does not leave the act [inferred: `parseStmt` has no early exit form] |
-| `TestHost` ignores reports and refreshes in full | It stays the reference (writes doc 3.4) |
-| The check host checks it | `verify` calls the holes that a narrowed set skipped. A wrong arm set is a "read set" line, as for labels [source] `engine.zig:1692` |
-| A mutant fails | V2 gate: boink drops the report of one arm; the check host fails on the TodoMVC e2e |
+As built by V1 (14.1), V2 (15.1) and checked by V3 and V3c (16, 17):
 
-The base report (the opener) also fixes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change" [inferred from the DVUI row of section 2; V0 checks it]. Rule: the engine trusts "no edit report" only when the base report arrived in that act. V2 gives every act with an edit statement the base report.
+| Rule | Why it holds | Checked by |
+|---|---|---|
+| The static set is the upper bound | The narrowed set is the join of the base and the arms that ran, a subset of `base ∪ arms`, which is token 0 (`h.deps`) | V1 unit test `engine_arms_test.zig` |
+| No base report, no narrowing | `runActs` clears `ARMS` before each act; with bit 0 clear after the act, the whole event takes the static set. A host that drops kind 10 (DVUI, a new target) never delivers `arm 1`, so it gets the static set: slower, never stale | V1 mutant "ignore bit 0" (14.2) |
+| A report past the table | A bit at or past the act's count, a bad number (a non-digit, more than 18 digits) or an unknown word sets bit 63: the static set | V1 unit tests (`arm 9`, `arm 1x`, a 20-digit mask) |
+| An act with no table | A handler narrows only when each of its merged acts has a table (`#b`); else it has no record and takes the static set. An act whose set is all (`model = ...` in an arm), a component, a subscription and more than 58 arms get no tokens | V1 compile test; V3 mutant "merged edit field handler with an arm-less act" (16.5) |
+| A host that does not know `#` | Token 0 is the static set (12.4) | V3cp: u on the old host gives the static calls (13.2) |
+| An arm that ran always sets its bit | boink writes `$boink_a = $boink_a.bitwise_or(...)` as the first line of the arm, before any leaf. `return` is the boink error `RETURN` (R1), so an act always reaches its report: a pure act returns the mask and the op's act (`boink_ab`) sends it; an act with a `Ctx` sends it at its end. An arm in a loop sets its bit once | V2 mutants "arm line dropped" and "wrong arm mask" (15.6) |
+| `TestHost` ignores reports and refreshes in full | The view's handler drops the mask (`.0`), so `TestHost` and the flavors that lower the view run the act as before. It stays the reference (writes doc 3.4) | `tests/boink/arms` expects on the test host |
+| The check host checks it | `verify` calls the holes that a narrowed set skipped. A wrong arm set is a "read set" broken promise, as for labels | V2 mutants on calc_tpl: render law 25/13 and 25/15 (15.6) |
+| No edit report is trusted only after the base report | An act with an edit statement sends `arm 1` first (V2, with `#b` in its op); without it `runActs` sets `EDITS = 0` and the lists refresh in full | V1 mutant "no `EDITS = 0`" (14.2) |
+| Equal values count as writes | No value compare (section 5): a write of an equal value wakes its readers. Never stale, sometimes more calls (13.4) | calc_tpl: Backspace on the display `0` writes `0` again and calls its 1 reader (17.2) |
+
+The base report also closes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change". V0 found that the DVUI list updates (11.4), and V2 gives every act with an edit statement the base report, so the rule holds on every host. DVUI keeps the static set (Q5 not done, 15.8 row 4).
 
 ### 3.5 Cost
 
@@ -171,12 +180,14 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 
 | Step | Work | Files | Owner | Gate | Depends on |
 |---|---|---|---|---|---|
-| V0 | Probe. (a) Hand-edit the generated Roc of `examples/todomvc_tpl` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
-| V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
-| V1 [E] | Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
-| V2 | Done 2026-11-27 (boink 0.17.0, section 15). boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
-| V3 | Done 2026-11-27 (section 16). Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2; 2f by the user decision of 12.7); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
-| V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
+| V0 | Done 2026-11-26 (`aef4126`, section 11). Probe. (a) Hand-edit the generated Roc of `examples/todomvc_tpl` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
+| V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 (`18f002a`) | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
+| V1 [E] | Done 2026-11-27 (`4a21c8c`, section 14). Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
+| V2 | Done 2026-11-27 (`c347eb9`, boink 0.17.0, section 15). boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
+| V3 | Done 2026-11-27 (`1fabf5a`, section 16). Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2; 2f by the user decision of 12.7); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
+| V3d | Done 2026-11-27 (`d764c9b`, 16.6 row 1). The desktop copy `examples/desktop/todomvc_tpl/TodoMvc.boink` in V3's form, byte-identical to the web template | `examples/desktop/todomvc_tpl/` | desktop session | desktop-host, desktop-test-2, desktop-test-3 | V3 |
+| V3c | Done 2026-11-27 (the V3c and V4 commit, section 17). The calculator `examples/calc_tpl` (V3cp, section 13; its keydown a `match` since R1) in a gate: `tests/e2e/calc_tpl_test.roc` compares the hole calls of each key with V2's counts | `examples/calc_tpl/`, `tests/e2e/calc_tpl_test.roc`, `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` | boink session | e2e-templates, e2e-web-2; a mutant that breaks an arm fails the count | V2 |
+| V4 | Done 2026-11-27 (the V3c and V4 commit). Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
 ## 9. Open questions
 
@@ -190,6 +201,8 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | Q6 | Rewrite the jsbench template handlers as statements so they gain (writes doc 3.4 table)? | Not here; its handlers have no no-op path |
 
 ## 10. For BOINK_CONSOLIDATE.md
+
+Copied into `docs/BOINK_CONSOLIDATE.md` on 2026-11-26: the rows of 6.2 (V0 to V4, with V0f, V3c and V3d added there), row 9b of 6.1 and the V1 line of 12.6 (with the as-built text of 14.1: `joinArms` and `record`, no per-handler memo). All V rows there are done (V4: 2026-11-27). The blocks below are the text as proposed, kept for the record.
 
 Rows for 6.2 (after the X3 row):
 
@@ -846,7 +859,7 @@ The other web sizes and runtime.js do not change. 101,339 B is the same as the V
 | The arms on top (+657 B) and the V1 engine (+991 B, 14.4) | +1,648 | At most +2,040 B | Met |
 | Total | +2,348 | At most +2,750 B | Met |
 
-The budget of `perf/sizes.tsv` (100,992 B) was set in V2 for the template before V3 and does not include the 12.7 gate. The user decides: raise it to the 12.7 total (for example 101,376 B, the next 64 B above 101,339) or keep it.
+The budget of `perf/sizes.tsv` (100,992 B) was set in V2 for the template before V3 and does not include the 12.7 gate. The user approved a raise to 101,376 B (the next 64 B above 101,339 B), recorded in `perf/sizes.tsv` with `1fabf5a`.
 
 ### 16.4 Gates
 
@@ -871,3 +884,44 @@ Each a capped build of the template on the check host and the named tests (`.tmp
 | 2 | The commit (Enter in the edit field) calls 11 holes, the L3 app 9: `todo = commit(todo)` writes the whole item. As statements (`todo.title = todo.draft.trim(); todo.editing = Bool.False`, inside `if todo.editing`) it would write `todos.title todos.editing` only. Not done: it is outside option 2f, and it costs bytes | A later step, if wanted |
 | 3 | The Escape write `todo.draft = todo.title` has no effect that a user can see: the edit field shows only while `editing`, and the double-click sets `draft` again. Before V3, `edit_key` wrote it too, and the L3 app does the same. Kept | None |
 | 4 | The stress template has no keydown and no handler with a no-op path (its clicks always write), so V3 changes nothing there | None |
+
+## 17. V3c result
+
+Done 2026-11-27 on master `d764c9b` (boink 0.17.0, not changed) in a worktree, every build and test a capped job (16 GB, 600 s) [measured]. Plan row V3c of `docs/BOINK_CONSOLIDATE.md`. The app is the V3cp calculator (section 13); since R1 its keydown is one `match` on the key (`docs/BOINK_HANDLER_BODIES.md` 9.2), and since V2 boink gives each branch that writes an arm (15.1). V3c adds no engine or boink code: it puts the calculator's hole calls in a gate.
+
+### 17.1 What changed
+
+| Part | Change | Where |
+|---|---|---|
+| Header comment | It pointed to section 13, which describes the `if` chain of V3cp and says that a `match` gets no arms. Now it points to `docs/BOINK_HANDLER_BODIES.md` 9 and sections 15 and 17, says that each branch that writes is an arm, and names the test | `examples/calc_tpl/Calc.boink`, `examples/calc_tpl/app.roc` |
+| Hole call test | New `calc_tpl_test.roc`: sends 14 keys to the root as keydown events alone (each update is one key), reads `app.stats.calls` after each, checks the page (display, error, history count, the `M` mark) at 5 points and the render law at the end. The counts are a fixed expectation in the test (calc_tpl is a template app only, so the e2e-web build and `scripts/boink-e2e.sh` give the same counts), printed as `calc key calls: ...` | `tests/e2e/calc_tpl_test.roc` |
+| Gates | e2e-web part 2 (the part with less time), and `scripts/boink-e2e.sh` builds `calc_tpl.wasm` and runs the test (e2e-templates) | `tests/e2e/parts.txt`, `scripts/boink-e2e.sh` |
+
+### 17.2 Hole calls
+
+Check host (`ops` flavor, render law and `verify` on), Chromium, `calc_tpl_test.roc`. Keys in this order:
+
+| Key | `7` | `+` | `8` | `=` | `/` | `0` | `=` by zero | Backspace | Escape | `5` | `m` | Shift | ArrowLeft | Enter | Law |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| V (HEAD) | 2 | 6 | 2 | 11 | 6 | 2 | 2 | 1 | 8 | 2 | 1 | 0 | 0 | 13 | ok |
+| Static set (mutant 2 of 17.3) | 11 | 11 | 11 | 13 | 13 | 13 | 14 | 14 | 13 | 13 | 13 | 13 | 13 | 15 | ok |
+| V2 (15.4), V3cp "u, E2b" (13.2) | 2 | 6 | 2 | 11 | 6 | 2 | 2 | 1 | 8 | 2 | 1 | 0 | 0 | 13 | 25/0 |
+
+The counts equal 15.4 and 13.2; the static set equals the "s, E2b" column of 13.2. What V and 2f do not narrow is as 13.4: Escape 8 (equal values count as writes), a digit 2 (`fresh` is written on every digit), `=` 11 (the history append reads `history.len()`, so it is not an edit statement). V labels `match` branches as it labels `if` arms (the finding of 13.3 is closed by R1 and V2).
+
+### 17.3 Mutants
+
+Each a capped build of calc_tpl on the check host and `calc_tpl_test.roc` (`.tmp/v4/wt/.tmp/calc_only.sh`, a 300 s limit on the test):
+
+| Mutant | Result |
+|---|---|
+| The `m` branch also writes `error` (`"m" => { memory = value(display); error = error }`: an arm write of a field it should not write, with no visible change) | Killed: `KeyCalls`, `m 2` against `m 1`. The page checks and the render law pass, so only the count assertion finds it |
+| The default branch writes the model (`_ => { model = model }`: an arm with the set all, so the act gets no tokens and no reports) | Killed: `KeyCalls`, every key takes the static set (the second row of 17.2) |
+
+### 17.4 Bytes
+
+calc_tpl is not in `perf/sizes.tsv`, and V3c changes only comments in its code, so no size changes. The bytes with and without V are those of 15.3 (release wasm, `--opt=size`, `release-ops`, the V1 host): 88,733 B with reports off, 89,662 B with V2's reports (+929 B), and the V1 engine +1,108 B more than master's host for the same code (14.4).
+
+### 17.5 Gates
+
+`e2e-templates` (22 of 22, with the build-and-exec roc shim) and `e2e-web-2` (with the new test), each a capped job. `boink-test` and `l3-sets` were not run: no golden and no L3 app changed.

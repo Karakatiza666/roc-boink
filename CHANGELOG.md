@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### V3c and V4: the calculator's hole calls in a gate, and the docs of V1 to V3 (docs/BOINK_RUN_WRITES.md 17)
+
+- New test `tests/e2e/calc_tpl_test.roc` (e2e-web part 2; `scripts/boink-e2e.sh` builds `calc_tpl.wasm` and runs it in e2e-templates). It sends 14 keys to the root of `examples/calc_tpl` as keydown events alone and compares the hole calls of each update with a fixed expectation: digit 2, `+` 6, `=` 11, `/` 6, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0, ArrowLeft 0, Enter 13 (with the static set: 11 to 15). It also checks the display, the error, the history count and the `M` mark, and the render law.
+- `examples/calc_tpl/Calc.boink`: the header comment pointed to the `if` chain of V3cp (BOINK_RUN_WRITES 13). Now it says that each `match` branch that writes is an arm (R1, V2) and names the test. `app.roc` names the test too. No code change.
+- Mutants (capped): the `m` branch also writes `error` (`m 2`, no visible change) and the default branch writes the model (every key takes the static set): `calc_tpl_test` fails on the counts.
+- Docs (V4): BOINK_RUN_WRITES 3.4 as built (each never-wrong rule with the test or mutant that checks it), 3.2 points to the built form, 8 (every V row done with its commit; rows V3c and V3d), 10 (copied into BOINK_CONSOLIDATE; all done), section 2 pinned to `2ac0ad4` with three line numbers fixed (`parseStmt` `:788`, `DEPS` `:1351`, `Bench.boink:84-97`), 16.3 (the approved budget), new section 17 (V3c result); TEMPLATES_DESIGN 4.5 (the two act tables, the `arm k` and `rest` rows, 2f in the V3 template) and 5.11 (22 template e2e tests); BOINK_COMPARISONS 2.1 "Write precision" (built: template TodoMVC 0/12/0/9/11/7 against its L3 twin 6/12/10/9/9/7; calculator counts) and 2.9 row 1 status; BOINK_CONSOLIDATE V3c, V4 and 9b done.
+- Sizes: none changed (calc_tpl is not in `perf/sizes.tsv`; only comments changed).
+- Gates: e2e-templates (22 of 22), e2e-web-2.
+
 ### V3d: the desktop template TodoMVC in V3's form
 
 - `examples/desktop/todomvc_tpl/TodoMvc.boink` takes V3's 2f statement-form keydowns and is again byte-identical to the web template; its `app.roc` comment says so. Desktop sets hole calls with sets 520 to 306 (863 without sets); the DOM after each of the 39 steps is unchanged, and the alloc limits pass. Gates: desktop-host, desktop-test-2, desktop-test-3, `boink check`.

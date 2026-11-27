@@ -21,6 +21,7 @@
 1 tests/e2e/await_test.roc
 1 tests/e2e/biglist_test.roc
 1 tests/e2e/blocks_test.roc
+2 tests/e2e/calc_tpl_test.roc
 1 tests/e2e/calculator_test.roc
 1 tests/e2e/chat_test.roc
 1 tests/e2e/computed_test.roc

@@ -1,7 +1,11 @@
 <script lang="roc">
 # A keyboard calculator. The root keydown handler is one `match` on the key, and each
-# branch writes its own fields (docs/BOINK_RUN_WRITES.md 13, docs/BOINK_HANDLER_BODIES.md
-# 3.1). Statements run in order: a statement reads the fields the statements before it wrote.
+# branch writes its own fields (docs/BOINK_HANDLER_BODIES.md 3.1, 9). boink gives each
+# branch that writes an arm, and the act reports the arms that ran (docs/BOINK_RUN_WRITES.md
+# 15, 17): a key wakes only the readers of its branch's fields, and a key that matches no
+# branch (Shift, the arrows) wakes nothing. tests/e2e/calc_tpl_test.roc counts the hole
+# calls of each key. Statements run in order: a statement reads the fields the statements
+# before it wrote.
 import core.Ctx
 
 Op : [None, Add, Sub, Mul, Div]
