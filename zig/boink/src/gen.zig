@@ -4108,8 +4108,6 @@ pub const Gen = struct {
         const pos = we.span.start;
         const w = sc.window orelse return g.fail(pos, "WINDOW TARGET", "The {s} schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", .{sc.name});
         if (w.mode == .host) return g.fail(pos, "WINDOW TARGET", "The {s} target culls the rows of a list in its host (window mode `host`): boink does not lower `window=` for it yet (step LW5). Use a plain keyed `{{#each}}` in a `scroll`.", .{sc.name});
-        // Until step LW4 gives the macOS output its golden and its adapter test.
-        if (std.mem.eql(u8, sc.name, "macos")) return g.fail(pos, "WINDOW TARGET", "The macos windowed list is not lowered yet (step LW4): use `Mac.each_window` in a plain Roc view (`{{@render}}`).", .{});
         if (g.component or info.depth > 0) return g.fail(pos, "WINDOW", "A windowed each is at the root of an app template (version 1): not in a component and not in another `{{#each}}`.", .{});
         if (ea.select) |se| return g.fail(se.span.start, "WINDOW", "`select=` and `window=` together: read the selection as an outer field (`{{#if c.id == sel}}`); only the mounted rows refresh.", .{});
         if (info.keep) |pc| return g.fail(pc.start, "WINDOW", "`keep_if` with `window=` comes in a later version (step LW6).", .{});

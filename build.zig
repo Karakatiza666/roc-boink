@@ -394,7 +394,9 @@ pub fn build(b: *std.Build) void {
 //                           `scripts/macos.sh host` links it, T14)
 //   zig build macos-engine-test
 //                           on the build machine: the op buffer test, the T4 replay on the
-//                           adapter (counter, todos, C2, C5, timers; a fake Roc), the
+//                           adapter (counter, todos, C2, C5, timers; a fake Roc; the C3
+//                           windowed list from the op list of the boink golden
+//                           tests/boink/target_macos_window), the
 //                           adapter over the real glue built for this machine, then the
 //                           aarch64-macos library and its symbol check (nm_check.zig)
 fn addMacosEngine(b: *std.Build) void {
@@ -409,12 +411,15 @@ fn addMacosEngine(b: *std.Build) void {
     const test_step = b.step("macos-engine-test", "The macOS engine adapter: unit tests, the T4 replay on the adapter (C2, C5), the native library build, the aarch64-macos library's symbol check");
     var last: ?*std.Build.Step = null;
     for ([_][]const u8{ "platforms/macos/engine/ops.zig", "platforms/macos/engine/adapter_test.zig" }) |f| {
-        const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = b.createModule(.{
+        const mod = b.createModule(.{
             .root_source_file = b.path(f),
             .target = b.graph.host,
             .optimize = .debug,
             .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }) }},
-        }) }));
+        });
+        // LW4: the adapter test replays the op list of a boink golden (the windowed list).
+        mod.addAnonymousImport("target_macos_window", .{ .root_source_file = b.path("tests/boink/target_macos_window/Rows.roc") });
+        const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
         t.has_side_effects = true;
         if (last) |l| t.step.dependOn(l);
         last = &t.step;

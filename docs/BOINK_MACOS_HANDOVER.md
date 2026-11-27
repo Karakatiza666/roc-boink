@@ -55,7 +55,7 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 |---|---|---|---|---|
 | Schema support in boink (T5 to T7) | `zig/boink/src/` | (fill at T16) | | |
 | T4 op-count numbers (C1, C5 evidence) | TEMPLATE_TARGETS 5.2 T4 | (fill at T16) | | |
-| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b tests in `platforms/macos/engine/adapter_test.zig` | (fill at T16) | | |
+| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b and LW4 tests in `platforms/macos/engine/adapter_test.zig`, the `.boink` form (`tests/boink/target_macos_window`) | (fill at T16) | | |
 | Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | (fill at T16) | | |
 | Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/boink.zon` | (fill at T16) | | |
 | Key design (C4) | `packages/macos/boink.zon` | (fill at T16) | | |
@@ -185,6 +185,24 @@ Records of the T13b test (100,000 rows, 30 rows in sight, overscan 4) [measured]
 | filter: every 3rd row | 33,334 | 0 | 33,334 | 41 | 0 | 39 | 2 | 0 | 2 |
 
 The CLONE count is 2 for each row (the place's anchor and its `row`) plus the root at mount. Every step: 0 ON, 0 STYLE, 0 values in points.
+
+The `.boink` form (LW4, docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes the windowed list as a keyed each with `window=` in a `list`, and keeps a `Mac.ListWindow` in the model:
+
+```
+<list>
+	{#each contacts as c (c.id) window={win}}
+		<row><text>{c.name}</text></row>
+	{/each}
+</list>
+```
+
+| Part | Rule |
+|---|---|
+| Model | `win : Mac.ListWindow`, set in `init!` with `Mac.list_window(rows)` |
+| Place | the each is the only child of a `list` (`WINDOW PLACE` if not) |
+| Output | the C3 form of `Mac.each_window`: a top `list-gap`, the rows each (a switch of the item and a gap `list-gap`), a bottom `list-gap`; each gap has a `rows` hole (kind 11) with no unit. The `list` has the scroll handler (mode 4, it writes only the window) |
+| Not in the form | fillers (`fill` is false), the focus pin (the macos schema entry has no `pin` until T14 says the host sends `focusin` and `focusout`) |
+| Tests | golden `tests/boink/target_macos_window` (`roc test`: the gaps of the `Mac.each_window` expects, parity with `Mac.each_window`); `zig build macos-engine-test`: the two LW4 tests replay the op list of that golden's `Rows.roc` (read when the test compiles) for the T13b steps, with the same table checks; a one-row scroll is 6 records, as T13b [measured] |
 
 ## 2. Your role and working method
 

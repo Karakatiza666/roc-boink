@@ -156,7 +156,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, "", item)` when items use outer fields (the watched hole is `""` since boink 0.14.1, C2). The key is required in version 1 | 1 |
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0`. The key must not read `i` (`(i)`, `(i.to_str())`, `(x.n + i)`): boink error `EACH KEY` at the use, which names the fix, a key by a field of the item (`(x.id)`). Why: a key by index follows the place, not the item, so it gives the identity of an each with no key, and the keys hole maps the items only (`.map(\|x\| key)`), so `i` is not bound there (until this rule, roc's `boxy_lowering` crashed on it with no message) | 2 (done) |
 | `{#each p as x (key) select={f}}` | `EachBy(0, keys, f, item)` (L3 `each_sel`): in the item, `selected` is `key == f`, and the statement `select` writes `f = key` with mode 3. Items may read only the item, its index and `selected`: a select refreshes only the old and the new selected item | 2 (done) |
-| `{#each p as x (key) window={w}}` | a windowed list (5.13): only the rows in view of the scroll box are mounted, between two spacers, on the plan of `Lift.each_window`; the parts come from the schema's `window` entry (docs/BOINK_SCHEMA.md 22). The options after the key (`select=`, `window=`) are in any order, each at most once. `w` is a root field path of type `Lift.Window` (`Html.ListWindow`) | LW3 (html) |
+| `{#each p as x (key) window={w}}` | a windowed list (5.13): only the rows in view of the scroll box are mounted, between two spacers, on the plan of `Lift.each_window`; the parts come from the schema's `window` entry (docs/BOINK_SCHEMA.md 22). The options after the key (`select=`, `window=`) are in any order, each at most once. `w` is a root field path of type `Lift.Window` (`Html.ListWindow`) | LW3 (html), LW4 (macos) |
 | `{#each ...}{:else}...{/each}` | `Show` of the empty case after the list | 1 |
 | `{#key e}...{/key}` | `Switch(1, e, \|_\| ...)` (`View.remount`): remount on change, one template for every key (op 6 with `n` 1; E8 of the signals doc 8.1) | 1 |
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
@@ -586,9 +586,9 @@ Costs: the indexed keys in the engine, 336 bytes in every web host (L3 jsbench r
 
 E4 (docs/BOINK_SIGNALS.md 8.1) stays: a toggle of one todo still runs the filter over the list (the keys call), O(n) predicate calls; the item blocks, their holes and the DOM are only touched for the changed item.
 
-### 5.13 A windowed list: `{#each xs as x (x.id) window={win}}` (LW3)
+### 5.13 A windowed list: `{#each xs as x (x.id) window={win}}` (LW3, LW4)
 
-The template form of `Lift.each_window` (`Html.each_window`). The box around the each mounts only the rows in view, plus an overscan, between a top and a bottom spacer. A scroll moves the window. The rows that stay in the window keep their blocks, and their holes are not called. The focused row stays mounted while it is out of view. The design is `.tmp/design/boink-window.md` (steps W1 to W7). LW3 does the html target (window mode `lift`).
+The template form of `Lift.each_window` (`Html.each_window`). The box around the each mounts only the rows in view, plus an overscan, between a top and a bottom spacer. A scroll moves the window. The rows that stay in the window keep their blocks, and their holes are not called. The focused row stays mounted while it is out of view. The design is `.tmp/design/boink-window.md` (steps W1 to W7). LW3 does the html target and LW4 the macos target (both window mode `lift`). On macos the same lowering gives the table form of C3 (docs/TEMPLATE_TARGETS.md T13b): `list-gap` spacers with a `rows` count, no `px`, no fillers, no pin handlers.
 
 ```
 <div class="h-80 overflow-y-auto" id="list">
@@ -623,12 +623,12 @@ Version 1 rules (boink errors at the place):
 | `EACH` | `window={}` is empty or not closed, or a second `window=` (or `select=`) |
 | `WINDOW` | the path is not a root field path (an item field, a local, an expression); the each is in a component or in another `{#each}`; with `select=` (read the selection as an outer field); with `keep_if` (step LW6) |
 | `WINDOW TYPE` | the script declares the field type and it is not in the entry's `types` (html: `Lift.Window`, `Html.ListWindow`; a type alias of the script counts as its body) |
-| `WINDOW TARGET` | the schema has no `window` entry; the entry has mode `host` (DVUI, step LW5); the macos target (step LW4) |
+| `WINDOW TARGET` | the schema has no `window` entry; the entry has mode `host` (DVUI, step LW5) |
 | `WINDOW PLACE` | the each is not the only child of an element (white space and `{@const}` aside); the parent is not in the entry's `parents`; no element around a `through` parent is a scroll box |
 | `WINDOW ITEM ROOT` | the entry has `pin` and the item is not one element (it gets the focus handlers); a component item |
 | `NAME CLASH` | the item or index has the name of the window field, as for every field |
 
-Tests: the goldens `window` (`Rows.boink`: an index, an item write, `drop`, an outer field, `{:else}`; `Plain.boink`: the parity case) and `window_table` (`div > table > tbody`, a field path `ui.win`), with TestHost expects: the mounted rows and spacers at the start and after scrolls, the focused row pinned above and below, the item write at the list index, the drop, the outer field, the render law after each step, and the render equal to `Html.each_window` (`Html.window_rows` in a `tbody`) on the same models. A one-row scroll calls 7 holes on TestHost, as `Html.each_window`. The `err_window_*` cases give each error; `err_window_target` runs `--target=dvui` and `--target=macos`.
+Tests: the goldens `window` (`Rows.boink`: an index, an item write, `drop`, an outer field, `{:else}`; `Plain.boink`: the parity case) and `window_table` (`div > table > tbody`, a field path `ui.win`), with TestHost expects: the mounted rows and spacers at the start and after scrolls, the focused row pinned above and below, the item write at the list index, the drop, the outer field, the render law after each step, and the render equal to `Html.each_window` (`Html.window_rows` in a `tbody`) on the same models. A one-row scroll calls 7 holes on TestHost, as `Html.each_window`. The `err_window_*` cases give each error; `err_window_target` runs `--target=dvui`. The golden `target_macos_window` (LW4, `--target=macos`: a `list` in a `vstack` with an edit button) has expects with the values of the `Mac.each_window` expects (rows `r0` to `r5` and gaps `0 94`; after the scroll "20 3", rows `r18` to `r25` and gaps `18 74`), no `px`, the render law, and the render equal to `Mac.each_window` on the same models and after the same scroll events. `zig build macos-engine-test` replays the op list of its `Rows.roc` on the macOS adapter (platforms/macos/engine/adapter_test.zig).
 
 ## 6. Build
 

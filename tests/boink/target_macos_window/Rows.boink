@@ -1,0 +1,19 @@
+<script lang="roc">
+import macos.Mac
+
+# LW4 (docs/TEMPLATES_DESIGN.md 5.13): a windowed list on the macOS target, the table form
+# of C3 (docs/TEMPLATE_TARGETS.md T13b). Only the rows in view of the list (and the
+# overscan) are mounted; a `list-gap` with `rows` = n stands for n rows that are not
+# mounted. No px, no fillers, no focus handlers (the macos window entry has no `pin`).
+# The button writes the list from the root block (the edit steps of the adapter test).
+Model : { rows : List(Str), win : Mac.ListWindow }
+</script>
+
+<vstack>
+	<button onclick={|_| rows = rows.drop_first(1)}>edit</button>
+	<list>
+		{#each rows as r (r) window={win}}
+			<row><text>{r}</text></row>
+		{/each}
+	</list>
+</vstack>

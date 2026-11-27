@@ -1294,4 +1294,4 @@ gen reads the entry for `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DE
 | `types` | `WINDOW TYPE` when the script declares the field type and it is not in it |
 | `doc` | the language server hover of `window=` |
 
-The macos entry is not read yet: `window=` on macos is `WINDOW TARGET` until step LW4 (its golden and the adapter test).
+The macos entry is read since step LW4: `list-gap` spacers with a `rows` hole (kind 11), the suffix empty, no fillers, no pin, the each the only child of a `list` (C3, the table form of docs/TEMPLATE_TARGETS.md T13b). Golden: `tests/boink/target_macos_window`.

@@ -1,7 +1,0 @@
-── ● WINDOW TARGET ── Mac.boink:8:38
-
-8 | 	{#each rows as row (row.id) window={win}}
-    	                                    ^
-
-The macos windowed list is not lowered yet (step LW4): use `Mac.each_window` in a plain Roc view (`{@render}`).
-

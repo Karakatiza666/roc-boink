@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### LW4: the windowed list on the macOS target (docs/TEMPLATES_DESIGN.md 5.13, docs/TEMPLATE_TARGETS.md C3)
+
+- boink gen: `{#each xs as x (x.id) window={win}}` lowers on the macos target. The temporary `WINDOW TARGET` gate for macos is removed. The lowering stays schema-driven. The macos `window` entry gives the C3 table form of `Mac.each_window`: a top `list-gap`, the rows each (a switch of the item and a gap `list-gap`), and a bottom `list-gap`. Each gap has a `rows` hole (kind 11) with no unit. There are no fillers and no pin handlers. The scroll handler is on the `list` (mode 4, writes only the window path).
+- `WINDOW TARGET` now applies only when the schema has no `window` entry or the entry has mode `host` (DVUI, step LW5). `err_window_target` checks `--target=dvui` only.
+- Tests: new golden `tests/boink/target_macos_window` (`Rows.boink`: a `vstack` with an edit button and a `list` with the windowed each; `Rows.roc`, `.roc.map`, `Rows.explain.txt`; `run.sh` compares the output for `--target=macos` and for the platform line of platforms/macos, runs `boink check`, and runs `roc test` on the output of the boink under test). The expects use the values of the `Mac.each_window` expects: rows `r0` to `r5` with gaps `0 94`; after "20 3", rows `r18` to `r25` with gaps `18 74`; after "21 3", gaps `19 73`. They also check no `px`, an edit of the list, the empty list and the render law. The list renders the same as `Mac.each_window` on 6 models and after 4 scroll events.
+- `zig build macos-engine-test`: 2 new tests in `platforms/macos/engine/adapter_test.zig` replay the op list of the golden's `Rows.roc` on the adapter. The op list is read at compile time from `boink_spec_<n>` and `boink_branch`. The holes and handlers run by their roles (the comments of `boink_texts`, `boink_keys`, `boink_acts`) over the Lift plan. The tests cover the T13b steps: 100 rows (the gap strings of the Mac.roc expects, a one-row scroll of 6 records, an edit) and 100,000 rows (4 scrolls, insert and remove above and in the window, a filter, a scroll after it). After each step, the replay equals the reference. The table read from the records has the list length, the start index, the row count and each mounted row at its index, with 0 `px` values, 0 STYLE records, 2 gaps and 1 list slot (no filler each). `build.zig` gives the test the golden as the anonymous import `target_macos_window`.
+- Docs: TEMPLATE_TARGETS C3 and T13b rows, BOINK_MACOS_HANDOVER 1.3 and 1.7 (the `.boink` form), TEMPLATES_DESIGN 4.3 row and 5.13 (the macos target, the `WINDOW TARGET` row, the tests), BOINK_SCHEMA 22 (the macos entry is read).
+- Sizes: no release code changed (gen output for apps without `window=` is byte-identical; the adapter code did not change).
+
 ### LW3: the windowed list in a template, `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DESIGN.md 5.13)
 
 - boink parser: the options after the key of `{#each}` are in any order, each at most once: `select={path}`, `window={path}`. `window={}`, an unclosed brace and a second option are `EACH` errors.

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # LW3 (docs/TEMPLATES_DESIGN.md 5.13): `window=` on a target whose windowed list boink does
 # not lower yet is a WINDOW TARGET error at the path. Usage: run.sh <boink> <roc> <work dir>
-#   `--target=dvui` (window mode `host`, step LW5) on List.boink fails with exactly dvui.txt;
-#   `--target=macos` (step LW4) on Mac.boink with exactly macos.txt. Not a messages.txt case: tests/lsp/client.py reads
-#   those with the html schema.
+#   `--target=dvui` (window mode `host`, step LW5) on List.boink fails with exactly dvui.txt.
+#   The macos target lowers `window=` since step LW4 (tests/boink/target_macos_window). Not a
+#   messages.txt case: tests/lsp/client.py reads those with the html schema.
 set -u
 boink=$1 work=$3
 case=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$work"
 mkdir -p "$work"
-cp "$case/List.boink" "$case/Mac.boink" "$work/"
+cp "$case/List.boink" "$work/"
 fail=0
-for t in dvui:List macos:Mac; do
+for t in dvui:List; do
   tpl=${t##*:} t=${t%%:*}
   got=$(cd "$work" && timeout 20 "$boink" emit --target=$t $tpl.boink 2>&1 >/dev/null)
   status=$?
