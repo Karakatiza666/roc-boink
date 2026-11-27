@@ -17,7 +17,8 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
 | `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
-| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window) with boink and runs their scripts on the headless host |
+| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
+| `zig build dvui-test-walk -Ddvui` | also builds window and fade with boink and runs their scripts on the DVUI walk host, with the `dvui` lines (docs/dvui/TESTING.md) |
 
 ## The vocabulary
 
@@ -65,7 +66,7 @@ The engine of the DVUI schema is `dvui.Tween` (`packages/dvui/Tween.roc`, `docs/
 | a frame field that does not exist (`{ alpa: 0 }`) | `roc check`: a type mismatch at the value |
 | an `html.Anim` value (`spin : {} -> Anim`) | `roc check`: a type mismatch at the arg |
 
-The DVUI host plays the specs (step E8c, `platforms/dvui/host/tween.zig`): each frame the values of the play (alpha, offset, size fraction) at `easing(p)`; a leaving node stays, drawn but not hit, until its outro ends; shown again during it, it comes back from where it is; reduced motion shows it at once unless `|always`. The example `examples/dvui_tpl/fade` (a fade-in and a leave) runs in the `dvui-tpl` step; its script `fade.txt` checks the values with `expect tween` and `expect leaving` (docs/dvui/TESTING.md).
+The DVUI host plays the specs (step E8c, `platforms/dvui/host/tween.zig`): each frame the values of the play (alpha, offset, size fraction) at `easing(p)`; a leaving node stays, drawn but not hit, until its outro ends; shown again during it, it comes back from where it is; reduced motion shows it at once unless `|always`. The example `examples/dvui_tpl/fade` (a fade-in and a leave) runs in the `dvui-tpl` step (headless) and in the `dvui-test-walk` step (DVUI's frames); its script `fade.txt` checks the values with `expect tween` and `expect leaving` (docs/dvui/TESTING.md).
 
 FLIP (`animate:flip` on the root element of a keyed `each` item; in L3 `Dvui.animate_items(Tween.flip({}))`, step E8e): when a refresh of the list inserts, removes or moves items, each item that moved is drawn at the place it was drawn at in the last frame and plays to its new place; moved again during the play, it starts from where it is drawn. Reduced motion moves it at once unless `|always`. One play per node: an item that plays its `in:` or `out:` at that moment does not also move. **A leaving item stays in the flow** (DVUI has no absolute place, unlike the web, where it leaves the flow at its place): it fades out where it is, and the items after it move up, at once, when its outro ends. The headless host (`dvui-test-engine`, `--boink-test` without DVUI) has no layout, so nothing moves there.
 

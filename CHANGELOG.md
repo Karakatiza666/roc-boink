@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The DVUI walk gate runs the cull and tween lines of the DVUI template apps
+
+- `zig build dvui-test-walk -Ddvui`: new apps `tpl-window` (examples/dvui_tpl/window) and `tpl-fade` (examples/dvui_tpl/fade). Each app is built with `boink build`, as `dvui-tpl` builds it, at `--opt=speed` and `--opt=dev`. It is linked with the walk host (`libdvui-host-walk.a`) and runs its own script with `--boink-test`, with the Taffy layout and with `BOINK_LAYOUT=dvui` (8 runs, a time limit of 120 s each). `-Ddvui-only=tpl-window` or `-Ddvui-only=tpl-fade` runs one app.
+- Thus the `dvui` lines of `window.txt` now run in a gate: `dvui expect culled #list 0 15`, `dvui expect walked_max #list 20`, `dvui scroll #list 2400` with `dvui expect calls 0`, and `shown` of rows 90, 0 and 199. Before this change, only a build by hand ran them (LW5). The `expect tween` and `expect leaving` lines of `fade.txt` run on DVUI's frames. No script line changed: the lines pass with the two layouts, and no line asserts the range of rows walked after the scroll (84 to 100 with Taffy, 85 to 101 with the DVUI layout).
+- `zig build dvui-tpl` does not change: it runs the same scripts on the headless host, which skips the `dvui` lines.
+- The DVUI host code (platforms/dvui/host) does not change.
+- Wall time of `dvui-test-walk -Ddvui`, the whole step (110 runs, 8 of them new): 93 s to 97 s with a warm cache, 314 s from empty Zig caches (the boink and DVUI host builds included). Each is under the 600 s limit of one job. The step is not split.
+- Mutants (each capped), each killed by `dvui-test-walk`: `dvui expect walked_max #list 5` in `window.txt` (FAIL line 13); `expect tween #box "alpha=0.4"` after 100 ms in `fade.txt` (FAIL line 12).
+- Docs: docs/dvui/TESTING.md (the `dvui STEP` row; a new table of the walk gate's apps, how they are built and run); docs/dvui/TEMPLATES.md (the `dvui-test-walk` row, the fade example); docs/TEMPLATES_DESIGN.md 5.13 (the gate of the cull lines); the header comments of `window.txt` and `fade.txt`; the step list in scripts/ci.sh (`dvui-test-walk`; `dvui-tpl` now names fade and window).
+
 ### V1: run-time write sets, the engine (docs/BOINK_RUN_WRITES.md 3.3, 14)
 
 - Engine (`hostlib/engine/compile.zig`): token 0 of a handler op's `b` stays the static write set; `#b<mask>` after it is the act's base set and each `#<mask>` an arm's set. `armTables` makes each handler's arm tables (per act: count, base, arms, each a set id) one record of `WIDS`, `Handler.arms`. A handler narrows only when each of its acts has a `#b` token. `record` now returns an equal record already kept, so a switch branch compiled again, an equal table and an arm mix that ran before add nothing.

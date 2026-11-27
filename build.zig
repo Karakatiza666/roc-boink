@@ -502,6 +502,8 @@ fn addTailwind(b: *std.Build) void {
 //                                     in the simulation host, golden task traces, seeds 0 to 20
 //   zig build dvui-test-walk -Ddvui   the same scripts through the DVUI walk and
 //                                     dispatch on DVUI's testing backend, plus textsync (phase 8)
+//                                     and the window and fade templates of examples/dvui_tpl
+//                                     with their `dvui` lines (-Ddvui-only=tpl-window)
 //   zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc [-- args]
 //                                     one app in a real window (SDL3, phase 14)
 //   zig build dvui-test-window -Ddvui counter, todos, dashboard in windows with
@@ -1101,7 +1103,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
 }
 
 fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-test-walk", "DVUI walk and dispatch on the testing backend: the app scripts at --opt speed and dev (needs -Ddvui)");
+    const step = b.step("dvui-test-walk", "DVUI walk and dispatch on the testing backend: the app scripts and the examples/dvui_tpl window and fade templates at --opt speed and dev (needs -Ddvui)");
     if (!with_dvui) {
         step.dependOn(&b.addFail("dvui-test-walk needs DVUI: pass -Ddvui").step);
         return;
@@ -1216,9 +1218,50 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
                 last = &hi.step;
             }
         }
+        // The template apps of examples/dvui_tpl with `dvui` lines (the cull of a windowed
+        // each, tween plays on DVUI's frames): built with `boink build` as `dvui-tpl` builds
+        // them, then their own script with `--boink-test`, with both layouts. `dvui-tpl`
+        // runs the same scripts on the headless host, which skips the `dvui` lines.
+        for (dvui_walk_tpl_apps) |app| {
+            if (only) |o| if (!std.mem.eql(u8, o, app.name)) continue;
+            const dir = b.fmt("examples/dvui_tpl/{s}", .{app.dir});
+            const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
+            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
+            build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
+            build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
+            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+            build_app.has_side_effects = true;
+            if (boink_step) |s| build_app.step.dependOn(s);
+            build_app.step.dependOn(last);
+            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
+            link.addFileArg(host_lib.getEmittedBin());
+            link.addFileArg(app_a);
+            link.addArg("-lm");
+            for ([_][]const u8{ "BOINK_NONE=", "BOINK_LAYOUT=dvui" }) |env| {
+                const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --boink-test \"$2\"", "sh" });
+                run.addFileArg(exe);
+                run.addFileArg(b.path(b.fmt("{s}/{s}.txt", .{ dir, app.dir })));
+                run.addArgs(&.{ app.name, opt, env });
+                run.has_side_effects = true;
+                run.stdio = .inherit;
+                run.step.dependOn(last);
+                last = &run.step;
+            }
+        }
     }
     step.dependOn(last);
 }
+/// `dvui-test-walk`: the examples/dvui_tpl apps whose scripts have `dvui` lines
+/// (`-Ddvui-only=tpl-window` runs one). Their directory, the script's name and the
+/// template module.
+const dvui_walk_tpl_apps = [_]struct { name: []const u8, dir: []const u8, module: []const u8 }{
+    // LW5: the cull of a windowed each (`window={win}`, mode `host`): culled and walked
+    // rows, a scroll that calls no hole.
+    .{ .name = "tpl-window", .dir = "window", .module = "Rows" },
+    // E8: the fade's `expect tween` lines on DVUI's clock.
+    .{ .name = "tpl-fade", .dir = "fade", .module = "Fade" },
+};
 /// The window host: `main_dvui.zig` on DVUI's SDL3 backend, compiled once into a static
 /// library (stb_truetype fonts, as the testing build: all of DVUI's C code is inside it);
 /// SDL3 (built from source by DVUI's dependency) is linked as its own static library.

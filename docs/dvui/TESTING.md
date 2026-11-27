@@ -336,7 +336,22 @@ must match, unless `@n` is given.
 | `expect leaving N` | (E8) N top nodes of leaving blocks: drawn while their outro plays, not hit, not in the render law |
 | `expect transitions N` | headless: N tween plays running; DVUI: transitions, enter animations and tween plays unfinished in the last frame |
 | `motion reduce\|full` | reduced motion: a tween without `.always()` does not play, a leaving node goes at once (DVUI: transitions too) |
-| `dvui STEP` | (E8e) STEP runs under DVUI only; the headless host skips it (`skip N:`). For facts of the layout, such as a FLIP play, which needs the places items are drawn at |
+| `dvui STEP` | (E8e) STEP runs under DVUI only; the headless host skips it (`skip N:`). For facts of the layout, such as a FLIP play, which needs the places items are drawn at, or the cull of a list. The gates that run `dvui` lines are in the table below |
+
+**The gates of the DVUI walk.** `zig build dvui-test-walk -Ddvui` links each app with the walk
+host (`libdvui-host-walk.a`: `main_dvui.zig` on DVUI's testing backend). Each script runs at
+`--opt=speed` and `--opt=dev`, with the Taffy layout and again with `BOINK_LAYOUT=dvui`. A line
+that depends on the layout (for example the exact range of rows walked after a scroll) must give
+the same result with the two layouts. `-Ddvui-only=NAME` runs one app.
+
+| Apps | Built with | Script | Runner |
+|---|---|---|---|
+| the `.roc` apps of examples/dvui and tests/dvui/apps | `roc build` | tests/dvui/scripts/NAME.txt | `--script` |
+| `tpl-window`, `tpl-fade` (examples/dvui_tpl/window and fade) | `boink build` | the app's own script (`window.txt`, `fade.txt`) | `--boink-test`: the `dvui` lines run |
+
+`zig build dvui-tpl` runs all the examples/dvui_tpl apps on the headless host, which skips the
+`dvui` lines. Thus the cull lines of `window.txt` (`dvui expect culled`, `walked_max`, `shown`,
+`dvui scroll` with 0 hole calls) run only in `dvui-test-walk`.
 
 **Counters** (`expect counters`), cumulative over the run:
 

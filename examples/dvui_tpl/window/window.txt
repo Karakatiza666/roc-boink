@@ -1,9 +1,10 @@
 # A windowed list template (examples/dvui_tpl/window/Rows.boink): `window={win}` on DVUI
 # (window mode `host`) is a plain keyed each that the host culls (docs/dvui/TEMPLATES.md).
 # The engine mounts all rows (risk R3): the cull is the walk's, so a scroll calls no hole.
-# Lines with `dvui` run only in the DVUI walk (the cull is a fact of the walk): link the app
-# with the walk host (`zig build dvui-test-walk -Ddvui -Ddvui-only=none` installs
-# zig-out/dvui-walk/libdvui-host-walk.a) and run `<exe> --boink-test window.txt`.
+# Lines with `dvui` run only in the DVUI walk (the cull is a fact of the walk). `zig build
+# dvui-tpl` runs this script on the headless host and skips them. `zig build dvui-test-walk
+# -Ddvui` runs it on the walk host (`-Ddvui-only=tpl-window` for this app only), at --opt
+# speed and dev, with the Taffy layout and with BOINK_LAYOUT=dvui.
 expect count button.row 200
 expect text button.row "row 0: 0" @0
 expect text button.row "row 199: 0" @199

@@ -47,12 +47,13 @@
 #   dvui-test-net      zig build dvui-test-net
 #   dvui-test-engine, dvui-test-sched (with the --boink-test runner tests), dvui-test-real
 #   dvui-hello         zig build dvui-hello -Ddvui
-#   dvui-test-walk     zig build dvui-test-walk -Ddvui
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui (also the examples/dvui_tpl window
+#                      and fade templates, with their `dvui` lines)
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
 #   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
-#                      todos) built with boink, and boink's DVUI target tests
+#                      todos, fade, window) built with boink, and boink's DVUI target tests
 #                      (tests/boink/target_dvui*: form, typed, labels) built with roc, each
 #                      script on the headless host (60 s each)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
