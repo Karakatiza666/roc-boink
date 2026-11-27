@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### AW2c: settled await parts kept by shape (docs/BOINK_TASK_WRITES.md "AW2c result")
+
+- Engine (`hostlib/engine`): a settle whose table has the shape of a part compiled before (the same op codes and static texts, K2's `sameShape`) uses that part's template and compiles nothing. The entry's key is a hash of the shape. A settled block keeps its own table (new block kind `settled`, the table in its `key`), its reader ops call that table, and its free drops it; the entry keeps a reference to the table it was compiled from and lives as a switch branch does. A part with a handler, list, switch, subscription, derive or nested await still compiles per settle. `lawPage` renders op 0 of each block's own table. `partEntry` is shared with the derive child.
+- Tests: two new engine tests (`engine_await_test.zig`: the same shape compiles 0 times, a new shape or another static text once, two `each` items share one entry with their own tables); `examples/settles.roc` gets an `en` button and `tests/e2e/settles_test.roc` checks that `#lang` back to "en" and then "fr" compiles 0 times (5 compiles over the test before, 3 now). 6 mutants killed.
+- Size: the release web host object's engine code +716 B (`settle` +554); an app with no await links about +160 B of it.
+
 ### V3c and V4: the calculator's hole calls in a gate, and the docs of V1 to V3 (docs/BOINK_RUN_WRITES.md 17)
 
 - New test `tests/e2e/calc_tpl_test.roc` (e2e-web part 2; `scripts/boink-e2e.sh` builds `calc_tpl.wasm` and runs it in e2e-templates). It sends 14 keys to the root of `examples/calc_tpl` as keydown events alone and compares the hole calls of each update with a fixed expectation: digit 2, `+` 6, `=` 11, `/` 6, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0, ArrowLeft 0, Enter 13 (with the static set: 11 to 15). It also checks the display, the error, the history count and the `M` mark, and the render law.

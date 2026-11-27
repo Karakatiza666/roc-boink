@@ -7,6 +7,8 @@
 #   settled part (its count hole and the key hole of its nested await: 2).
 # - The settled part holds a nested await, which settles in turn.
 # - An await under `focus` and one in each item settle; a new key under `focus` settles again.
+#   The engine keeps the settled parts by shape (op codes and static texts, AW2c): the part
+#   of "fr" compiles once, and keys back to "en" and "fr" compile 0 times.
 # - A `show` hides an await while its task runs: the task is canceled, no settle comes.
 # - The render law holds after every update: the check host compares a settled block with
 #   the render of its table's op 0. A settle that reached a block that went would be a
@@ -57,6 +59,16 @@ main! = |_args| {
 	page.find("#fr").click!()?
 	wait_eq!(page, text_of("lang"), "fr [fr]", LangFr, 40)?
 	expect_eq!(page, awaits("1"), "6", SettledFr)?
+	expect_compiles!(page, before, 3, CompilesFr)?
+
+	# Back to "en", then "fr": the same shapes as before, so no compile (AW2c).
+	page.find("#en").click!()?
+	wait_eq!(page, text_of("lang"), "en [en]", LangEn, 40)?
+	page.find("#fr").click!()?
+	wait_eq!(page, text_of("lang"), "fr [fr]", LangFrAgain, 40)?
+	expect_eq!(page, awaits("1"), "8", SettledAgain)?
+	expect_compiles!(page, before, 3, CompilesAgain)?
+	law!(page, LawAgain)?
 
 	# Show an await (a task of 1.5 s), hide it at once: its task is canceled, no settle.
 	page.find("#toggle").click!()?
@@ -64,7 +76,7 @@ main! = |_args| {
 	page.find("#toggle").click!()?
 	wait_eq!(page, "app.tasks()", "0", SideCanceled, 40)?
 	Sleep.millis!(1700)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + !document.getElementById('side')", "9|6|true", NoSideSettle)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + !document.getElementById('side')", "11|8|true", NoSideSettle)?
 
 	law!(page, Law)?
 	browser.close!()?

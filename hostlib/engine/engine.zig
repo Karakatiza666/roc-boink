@@ -458,7 +458,8 @@ pub fn Engine(comptime H: type) type {
         // for a removed block is dropped.
         // -------------------------------------------------------------------
 
-        pub const Kind = enum(u8) { root, item, part };
+        /// `settled`: a part that keeps its own table in `key` (a settled await part, `settle`).
+        pub const Kind = enum(u8) { root, item, part, settled };
 
         const Cell = struct { text: std.ArrayList(u8) = .empty, flag: bool = false };
 
@@ -557,7 +558,8 @@ pub fn Engine(comptime H: type) type {
             const live = b.live;
             if (!ANIM or live) stopSubs(i);
             // A derive keeps its table in `key` (`tableOf`).
-            for (b.slots, tmpl(b.tmpl).slots) |*s, *sl| if (sl.kind == compile.DERIVE and s.key.items.len > 0) dropTable(tableOf(s));
+            for (b.slots, tmpl(b.tmpl).slots) |*s, *sl| if (sl.kind == compile.DERIVE and s.key.items.len > 0) dropTable(tableOf(s.key.items));
+            if (b.kind == .settled) dropTable(tableOf(b.key.items));
             for (b.slots) |*s| {
                 for (s.kids.items) |k| freeBlock(k);
                 s.kids.deinit(gpa);
@@ -1033,7 +1035,7 @@ pub fn Engine(comptime H: type) type {
             st.key.clearRetainingCapacity();
             st.key.appendSlice(gpa, key) catch H.oom();
             if (refresh) dropPart(i, si);
-            const kid = awaitPart(i, si, sl.child, refresh);
+            const kid = awaitPart(i, si, sl.child, "", refresh);
             // The task writes nothing (`Io.effects`): the replies and tasks it starts get the
             // empty write set (X2b).
             if (SETS) ACT_DEPS = 0;
@@ -1045,10 +1047,11 @@ pub fn Engine(comptime H: type) type {
             if (DEBUG) STAT_AWAITS += 1;
         }
 
-        /// Mount template `ct` as the part of await slot `si` of block `i`; a mount by a refresh
-        /// or a settle plays its intro, and none revives.
-        fn awaitPart(i: u32, si: u32, ct: u32, intro: bool) u32 {
-            const id = mountBlock(ct, i, .part, "", 0, anchorOf(i, &tmpl(blk(i).tmpl).slots[si]));
+        /// Mount template `ct` as the part of await slot `si` of block `i`: the pending part
+        /// (`key` empty) or a settled part (`key` its table); a mount by a refresh or a settle
+        /// plays its intro, and none revives.
+        fn awaitPart(i: u32, si: u32, ct: u32, key: []const u8, intro: bool) u32 {
+            const id = mountBlock(ct, i, if (key.len > 0) .settled else .part, key, 0, anchorOf(i, &tmpl(blk(i).tmpl).slots[si]));
             appendKid(i, si, id);
             return if (intro) introOf(id) else id;
         }
@@ -1061,10 +1064,12 @@ pub fn Engine(comptime H: type) type {
 
         /// The end of an await's task (`roc_settle`): table `t` (owned) of the settled part,
         /// for the await whose pending part is block handle `bh`. When `bh` is the live
-        /// pending block of an await, the part is compiled (an entry of the slot, which keeps
-        /// `t`; its op 0, the render closure, is not mounted), the pending block is freed and
-        /// the part mounts in its place: only its holes are called. Else `t` is dropped and the
-        /// check host reports it: a task whose block went was not canceled. False then.
+        /// pending block of an await, the pending block is freed and the part mounts in its
+        /// place, from an entry of the slot (`settledPart`; its op 0, the render closure, is
+        /// not mounted): only its holes are called. The part's block keeps `t` in its `key`
+        /// (`tableOf`): its holes call the ops of `t` (`childFn`), and its free drops `t`.
+        /// Else `t` is dropped and the check host reports it: a task whose block went was not
+        /// canceled. False then.
         pub noinline fn settle(bh: u32, t: RocTemplate) bool {
             const i = liveBlock(bh) orelse return staleSettle(t);
             const p = blk(i).parent;
@@ -1076,13 +1081,42 @@ pub fn Engine(comptime H: type) type {
             if (t.ops.items().len < 2) H.fail("engine: a settled table without its part");
             STAT_CALLS = 0;
             if (DEBUG) STAT_SETTLES += 1;
-            const ct = addEntry(ti, @intCast(si), "", t, 1);
+            // The pending part goes first: its free can evict an unused entry, maybe the one
+            // this settle finds.
+            dropPart(p, @intCast(si));
+            const ct = settledPart(ti, @intCast(si), t);
             // The part reads with the env of the await's block.
             setEnv(p);
-            dropPart(p, @intCast(si));
-            _ = awaitPart(p, @intCast(si), ct, true);
+            _ = awaitPart(p, @intCast(si), ct, std.mem.asBytes(&t), true);
             if (DEBUG) STAT_SETTLE_CALLS = STAT_CALLS;
             return true;
+        }
+
+        /// The template of the part of settled table `t` in await slot `si` of template `ti`
+        /// (AW2c): the entry of the slot compiled from a table of the same shape (op codes and
+        /// static texts, `sameShape`), else a new one (`partEntry`). The key of the entry is a
+        /// hash of the shape, so the parts of one slot (in each item, say) spread over the
+        /// buckets. An entry lives as a switch branch's: unused when no block shows it, freed
+        /// past UNUSED_MAX unused entries (`evict`). It keeps its own reference to the table it
+        /// was compiled from, so the free of that table's block does not free it.
+        fn settledPart(ti: u32, si: u32, t: RocTemplate) u32 {
+            const ops = t.ops.items();
+            var h: u32 = 2166136261;
+            for (ops[1..]) |*o| {
+                h = (h ^ o.code) *% 16777619;
+                for (slice(&o.a)) |c| h = (h ^ c) *% 16777619;
+                for (slice(&o.b)) |c| h = (h ^ c) *% 16777619;
+            }
+            const key = std.mem.asBytes(&h);
+            // The entries of the slot with this key, as `findEntry`: one of the same shape.
+            if (BUCKETS.len > 0) {
+                var v = BUCKETS[hashOf(ti, si, key) & (BUCKETS.len - 1)];
+                while (v != 0) : (v = SWITCH.items[v - 1].next) {
+                    const e = &SWITCH.items[v - 1];
+                    if (e.tmpl == ti and e.slot == si and std.mem.eql(u8, e.key, key) and sameShape(e.lowered.ops.items(), ops)) return e.child;
+                }
+            }
+            return partEntry(ti, si, key, t);
         }
 
         noinline fn staleSettle(t: RocTemplate) bool {
@@ -1142,7 +1176,7 @@ pub fn Engine(comptime H: type) type {
                     if (s[at.*] == 3) depth -= 1;
                 }
                 setEnv(kid.?);
-                const r = callText(SWITCH.items[entry].lowered.ops.items()[0].text);
+                const r = callText(tableOf(blk(kid.?).key.items).ops.items()[0].text);
                 defer H.dropStr(r);
                 var j: usize = 0;
                 lawSpan(slice(&r), &j, kids, k, out);
@@ -1174,10 +1208,11 @@ pub fn Engine(comptime H: type) type {
             if (@hasDecl(H, "dropTable")) H.dropTable(t) else if (@hasDecl(RocTemplate, "decref")) t.decref(H.roc_host) else H.fail("engine: a host with no table drop");
         }
 
-        /// The table of a derive slot: its state keeps it as the bytes of `key` (a derive
-        /// has no key; no allocation type of its own: smaller wasm).
-        fn tableOf(st: *const SlotState) RocTemplate {
-            return std.mem.bytesToValue(RocTemplate, st.key.items[0..@sizeOf(RocTemplate)]);
+        /// A table kept as the bytes of a `key` (no allocation type of its own: smaller
+        /// wasm): a derive slot's in its state (a derive has no key), a settled await part's
+        /// in its block (a part has no key; `settle`).
+        fn tableOf(key: []const u8) RocTemplate {
+            return std.mem.bytesToValue(RocTemplate, key[0..@sizeOf(RocTemplate)]);
         }
 
         fn setTable(st: *SlotState, t: RocTemplate) void {
@@ -1237,7 +1272,7 @@ pub fn Engine(comptime H: type) type {
             // Derive `d` is slot `d` (the derives are the first slots).
             const d = (rd >> 8) - 1;
             if (d >= tmpl(blk(at).tmpl).nderives) badDerive();
-            const ops = tableOf(&blk(at).slots[d]).ops.items();
+            const ops = tableOf(blk(at).slots[d].key.items).ops.items();
             const j = rd & 0xFF;
             if (j == 0 or j >= ops.len) badDerive();
             return ops[j].text;
@@ -1259,14 +1294,14 @@ pub fn Engine(comptime H: type) type {
         /// 0 the next derive, then its readers (`n` 1) or child (`n` 0). The one place both
         /// derive forms step their table (`runDerives`, `deriveChild`).
         noinline fn nextTable(st: *SlotState, sl: *const Slot, mount: bool) bool {
-            const nt = callTable(if (mount) sl.branch else tableOf(st).ops.items()[0].branch);
+            const nt = callTable(if (mount) sl.branch else tableOf(st.key.items).ops.items()[0].branch);
             const ops = nt.ops.items();
             if (!mount and ops.len == 0) {
                 dropTable(nt);
                 return false;
             }
             if (ops.len < 2 or ops[0].code != compile.DERIVE) badDerive();
-            if (!mount) dropTable(tableOf(st));
+            if (!mount) dropTable(tableOf(st.key.items));
             setTable(st, nt);
             return true;
         }
@@ -1287,35 +1322,45 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// The template of the child of table `t` (ops 1..) of derive slot `si` of template
-        /// `ti`: a new entry, which keeps a reference to `t`. Its reader ops get the mark
-        /// CHILD_READER, so a hole calls the same op of the current table (`childFn`).
+        /// `ti`: a new entry, which keeps a reference to `t` (`partEntry`).
         noinline fn childTemplate(ti: u32, si: u32, t: RocTemplate) u32 {
             evict();
-            for (t.ops.items()) |*o| {
-                if (isChildReader(o.code)) @constCast(o).n = compile.CHILD_READER;
-            }
-            if (@hasDecl(RocTemplate, "incref")) t.incref(1);
             if (SETS) Compiler.IN_DERIVE = true;
             defer if (SETS) {
                 Compiler.IN_DERIVE = false;
             };
-            return addEntry(ti, si, "", t, 1);
+            return partEntry(ti, si, "", t);
         }
 
-        /// The function of reader op `name` of a derive child, for block `i` of the child: the
-        /// same op of the current table of its derive. The root block of the child is the one
-        /// whose template is an entry of a derive slot; the derive is in the block above it.
+        /// A new entry of slot `si` of template `ti` and `key` for the part of table `t` (ops
+        /// 1..: a derive child, a settled await part), which keeps a reference to `t`. Its
+        /// reader ops get the mark CHILD_READER, so a hole calls the same op of the table of
+        /// its block (`childFn`), and a later table of the same shape (`sameShape`) can use
+        /// the entry.
+        noinline fn partEntry(ti: u32, si: u32, key: []const u8, t: RocTemplate) u32 {
+            for (t.ops.items()) |*o| {
+                if (isChildReader(o.code)) @constCast(o).n = compile.CHILD_READER;
+            }
+            if (@hasDecl(RocTemplate, "incref")) t.incref(1);
+            return addEntry(ti, si, key, t, 1);
+        }
+
+        /// The function of reader op `name` of a part compiled from a table (`partEntry`), for
+        /// block `i` of the part: the same op of the current table of the part. The root block
+        /// of the part is the one whose template is an entry of a derive or await slot. A
+        /// derive child's table is its derive's, in the block above; a settled await part
+        /// keeps its own (`settle`).
         noinline fn childFn(i: u32, name: *const RocStr) Callable {
             var at = i;
             while (true) : (at = blk(at).parent) {
                 const id = TMPLS.items[blk(at).tmpl].entry;
-                if (id != NONE and tmpl(SWITCH.items[id].tmpl).slots[SWITCH.items[id].slot].kind == compile.DERIVE) break;
+                if (blk(at).kind == .settled or (id != NONE and tmpl(SWITCH.items[id].tmpl).slots[SWITCH.items[id].slot].kind == compile.DERIVE)) break;
                 if (blk(at).parent == NONE) badDerive();
             }
             const e = &SWITCH.items[TMPLS.items[blk(at).tmpl].entry];
             const op: *const H.Op = @alignCast(@fieldParentPtr("a", name));
             const j = (@intFromPtr(op) - @intFromPtr(e.lowered.ops.items().ptr)) / @sizeOf(H.Op);
-            const ops = tableOf(&blk(blk(at).parent).slots[e.slot]).ops.items();
+            const ops = tableOf(if (blk(at).kind == .settled) blk(at).key.items else blk(blk(at).parent).slots[e.slot].key.items).ops.items();
             if (j >= ops.len) badDerive();
             return ops[j].text;
         }
@@ -1330,7 +1375,7 @@ pub fn Engine(comptime H: type) type {
             // The slot states of a block are their own allocation: a mount does not move them.
             const st = &blk(i).slots[si];
             if (!nextTable(st, sl, mount)) return refreshBlock(st.kids.items[0], on);
-            const nt = tableOf(st);
+            const nt = tableOf(st.key.items);
             if (!mount) {
                 const kid = st.kids.items[0];
                 // The same shape: the child keeps its nodes, and its holes call the new table.
@@ -1352,7 +1397,7 @@ pub fn Engine(comptime H: type) type {
 
         /// Check host: derive slot `k` (state `st`) has a new value after the refresh: the write missed it.
         noinline fn verifyDerive(st: *const SlotState, k: usize) void {
-            const n = callTable(tableOf(st).ops.items()[0].branch);
+            const n = callTable(tableOf(st.key.items).ops.items()[0].branch);
             const changed = n.ops.items().len != 0;
             dropTable(n);
             if (!changed or !begin()) return;
@@ -2101,7 +2146,7 @@ pub fn Engine(comptime H: type) type {
         /// handler in the part has the same target, also after the part goes.
         pub fn scopeOf(i: u32) u32 {
             var at = i;
-            while (blk(at).kind == .part) at = blk(at).parent;
+            while (blk(at).kind == .part or blk(at).kind == .settled) at = blk(at).parent;
             return at;
         }
 

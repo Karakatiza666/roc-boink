@@ -4,8 +4,9 @@
 //! the settled part in, the settle of a block that is not a live pending block (dropped,
 //! reported), a settle that calls no hole outside the part, a settled part with a nested
 //! await, a settle in an `each` item, and the render law of a page with settled parts
-//! (`lawPage`, op 0 of each table). A fake host: a function is a number, a string and a
-//! table are slices of the test allocator (a table that is not dropped is a leak).
+//! (`lawPage`, op 0 of each table), and the cache of settled parts by shape (AW2c). A fake
+//! host: a function is a number, a string and a table are slices of the test allocator (a
+//! table that is not dropped is a leak).
 
 const std = @import("std");
 const compile = @import("compile.zig");
@@ -53,6 +54,9 @@ const TTemplate = struct {
     ops: List(TOp),
     gates: List(u32) = .{},
     rc: ?*u32 = null,
+    pub fn incref(t: TTemplate, n: isize) void {
+        if (t.rc) |r| r.* += @intCast(n);
+    }
     /// Drop one reference; the last one frees the ops.
     fn drop(t: TTemplate) void {
         const r = t.rc orelse return;
@@ -237,14 +241,21 @@ const E = Engine(H);
 
 /// The value whose settled part holds a nested await.
 var NESTED_V: u32 = NONE;
+/// A static text before the hole of a settled part (another shape for each text), or none.
+var LABEL: []const u8 = "";
 
 /// The table of the part settled with value `v`: op 0 its render closure, then
-/// `<b>{v}</b>`, and for NESTED_V an await `<u>...</u>` after it (in a `<span>`).
+/// `<b>{v}</b>` (`<b>{LABEL}{v}</b>` with a LABEL), and for NESTED_V an await `<u>...</u>`
+/// after it (in a `<span>`).
 fn settledTable(v: u32) TTemplate {
     const nested = v == NESTED_V;
-    const ops = A.alloc(TOp, if (nested) 7 else 3) catch @panic("oom");
+    const ops = A.alloc(TOp, if (nested) 7 else if (LABEL.len > 0) 4 else 3) catch @panic("oom");
     ops[0] = .{ .code = compile.TEXT_OF, .text = F_RENDER + v };
-    if (nested) {
+    if (LABEL.len > 0 and !nested) {
+        ops[1] = .{ .code = compile.EL, .n = 2, .a = .{ .s = "b" } };
+        ops[2] = .{ .code = compile.TEXT, .a = .{ .s = LABEL } };
+        ops[3] = .{ .code = compile.TEXT_OF, .text = F_VAL + v };
+    } else if (nested) {
         ops[1] = .{ .code = compile.EL, .n = 2, .a = .{ .s = "span" } };
         ops[2] = .{ .code = compile.EL, .n = 1, .a = .{ .s = "b" } };
         ops[3] = .{ .code = compile.TEXT_OF, .text = F_VAL + v };
@@ -318,6 +329,7 @@ fn reset() void {
     KEY = "a";
     SHOWN_PART = true;
     NESTED_V = NONE;
+    LABEL = "";
     ITEMS = &.{};
     E.REPORT.clearRetainingCapacity();
 }
@@ -479,4 +491,121 @@ test "op AWAIT: an await in each item starts with the item's env; a settle in an
     defer out.deinit(A);
     E.lawPage("<ul><li>\x02<i>...</i>\x03</li><li>\x02<i>...</i>\x03</li></ul>", &out);
     try tt.expectEqualStrings("<ul><li><i>...</i></li><li><b>v3/1</b></li></ul>", out.items);
+}
+
+/// The text of the first hole of the await's part in the root.
+fn partText() []const u8 {
+    const kid = awaitKid();
+    return SHOWN[E.blk(kid).base + E.tmpl(E.blk(kid).tmpl).holes[0].ref];
+}
+
+/// A new key for the await in the root: its part goes, a new task starts.
+fn rekey(root: u32, key: []const u8) void {
+    KEY = key;
+    write(root);
+}
+
+test "op AWAIT: a settled part of the same shape compiles 0 times, one of a new shape once; each block calls its own table (AW2c)" {
+    reset();
+    defer cleanup();
+    var o = viewOps();
+    const root = mountView(&o);
+    const live0 = TABLES;
+    const c0 = E.STAT_COMPILES;
+    try tt.expectEqual(@as(?bool, true), endTask(0, 1));
+    try tt.expectEqual(c0 + 1, E.STAT_COMPILES);
+    try tt.expectEqualStrings("v1", partText());
+    const t1 = E.blk(awaitKid()).tmpl;
+
+    // A new key frees the settled part, which drops its table; the entry keeps its own
+    // reference to the table it was compiled from (no stale ops after the block's free).
+    rekey(root, "b");
+    try tt.expectEqual(live0 + 1, TABLES);
+    try tt.expectEqual(@as(u32, 1), E.N_UNUSED);
+    // The same shape with another value: no compile, the entry's template, the holes call
+    // the new table (v2, not the v1 of the table the entry was compiled from).
+    E.STAT_CALLS = 0;
+    CALLS.clearRetainingCapacity();
+    try tt.expectEqual(@as(?bool, true), endTask(1, 2));
+    try tt.expectEqual(c0 + 1, E.STAT_COMPILES);
+    try tt.expectEqual(t1, E.blk(awaitKid()).tmpl);
+    try tt.expectEqualStrings("v2", partText());
+    try tt.expectEqualSlices(u32, &.{F_VAL + 2}, CALLS.items);
+    try tt.expectEqual(live0 + 2, TABLES);
+    // The render law takes the part from op 0 of its block's table.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(A);
+    E.lawPage("<div><i>t0</i>\x02<p>Loading</p>\x03</div>", &out);
+    try tt.expectEqualStrings("<div><i>t0</i><b>v2</b></div>", out.items);
+    // A write refreshes the part from its own table.
+    CALLS.clearRetainingCapacity();
+    write(root);
+    try tt.expect(std.mem.indexOfScalar(u32, CALLS.items, F_VAL + 2) != null);
+    try tt.expect(std.mem.indexOfScalar(u32, CALLS.items, F_VAL + 1) == null);
+    try tt.expectEqualStrings("v2", partText());
+
+    // A new shape (a nested await) compiles once and mounts its own template.
+    rekey(root, "c");
+    NESTED_V = 3;
+    try tt.expectEqual(@as(?bool, true), endTask(2, 3));
+    try tt.expectEqual(c0 + 2, E.STAT_COMPILES);
+    try tt.expect(E.blk(awaitKid()).tmpl != t1);
+    try tt.expectEqual(@as(usize, 4), STARTS.items.len);
+    try tt.expectEqualStrings("n", STARTS.items[3].key);
+    // A part with a nested await keeps functions of its table (`keepsShape`): the same
+    // shape again compiles again, with its own nested await.
+    rekey(root, "c2");
+    try tt.expectEqual(@as(?bool, true), endTask(4, 3));
+    try tt.expectEqual(c0 + 3, E.STAT_COMPILES);
+    try tt.expectEqual(@as(usize, 6), STARTS.items.len);
+    NESTED_V = NONE;
+
+    // The same codes with another static text are another shape; the same text again is not.
+    rekey(root, "d");
+    LABEL = "x";
+    try tt.expectEqual(@as(?bool, true), endTask(6, 5));
+    try tt.expectEqual(c0 + 4, E.STAT_COMPILES);
+    rekey(root, "e");
+    LABEL = "y";
+    try tt.expectEqual(@as(?bool, true), endTask(7, 6));
+    try tt.expectEqual(c0 + 5, E.STAT_COMPILES);
+    rekey(root, "f");
+    LABEL = "x";
+    try tt.expectEqual(@as(?bool, true), endTask(8, 7));
+    try tt.expectEqual(c0 + 5, E.STAT_COMPILES);
+    try tt.expectEqualStrings("v7", partText());
+
+    // Hidden and shown again (every block of the await freed): the plain shape compiles 0 times.
+    SHOWN_PART = false;
+    write(root);
+    SHOWN_PART = true;
+    write(root);
+    LABEL = "";
+    try tt.expectEqual(@as(?bool, true), endTask(9, 8));
+    try tt.expectEqual(c0 + 5, E.STAT_COMPILES);
+    try tt.expectEqual(t1, E.blk(awaitKid()).tmpl);
+    try tt.expectEqualStrings("v8", partText());
+    try tt.expectEqualStrings("", E.REPORT.items);
+}
+
+test "op AWAIT: settled parts of one shape in two items share one entry, each with its own table (AW2c)" {
+    reset();
+    defer cleanup();
+    ITEMS = &.{ "x", "y" };
+    var o = itemOps();
+    _ = mountView(&o);
+    const c0 = E.STAT_COMPILES;
+    try tt.expectEqual(@as(?bool, true), endTask(0, 3));
+    try tt.expectEqual(@as(?bool, true), endTask(1, 4));
+    try tt.expectEqual(c0 + 1, E.STAT_COMPILES);
+    var kids: [2]u32 = undefined;
+    for (&kids, 0..) |*k, n| k.* = E.blk(E.blk(0).slots[0].kids.items[n]).slots[0].kids.items[0];
+    try tt.expectEqual(E.blk(kids[0]).tmpl, E.blk(kids[1]).tmpl);
+    const ref = E.tmpl(E.blk(kids[0]).tmpl).holes[0].ref;
+    try tt.expectEqualStrings("v3/0", SHOWN[E.blk(kids[0]).base + ref]);
+    try tt.expectEqualStrings("v4/1", SHOWN[E.blk(kids[1]).base + ref]);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(A);
+    E.lawPage("<ul><li>\x02<i>...</i>\x03</li><li>\x02<i>...</i>\x03</li></ul>", &out);
+    try tt.expectEqualStrings("<ul><li><b>v3/0</b></li><li><b>v4/1</b></li></ul>", out.items);
 }

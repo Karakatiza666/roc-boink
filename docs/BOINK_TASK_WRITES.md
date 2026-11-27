@@ -1274,5 +1274,76 @@ The growth is the engine's, the same in every app (template apps too). The relea
 | Row | What |
 |---|---|
 | AW3 | boink's `{#await}`. The dev swap (`devSwap`) does not handle op 17 yet: a swap of a template with an await is not tested |
-| Later | Settled parts are compiled per settle, not cached |
+| AW2c | Settled parts are compiled per settle, not cached. Done: "AW2c result" |
 | Later | `Template.lower_await_checked` is a new public core function (desktop, DVUI) |
+
+## AW2c result: settled parts kept by shape
+
+Built 2026-11-27 on `231c8ab`, as the AW2c row of the consolidate doc (AW0.6 row 10, AW2.5). A settle whose table has the shape of a part compiled before uses that part's template: no compile. Only `hostlib/engine/` changed, with its tests, `examples/settles.roc` and `tests/e2e/settles_test.roc`; no host code.
+
+### AW2c.1 What was built
+
+| Part | Change |
+|---|---|
+| `settle` | The pending part goes first (`dropPart`), then `settledPart` gives the template, then the part mounts with block kind `settled` and the table's bytes in its `key` |
+| `settledPart` (new) | The key of the entry is a hash (FNV-1a) of the shape: the code and the `a` and `b` texts of ops 1.. . It looks in the bucket of (template, slot, key) for an entry whose table has the same shape (`sameShape`, K2's test: the same codes, `n` and static texts, and no list, switch, subscription, handler, derive or await). Else a new entry (`partEntry`) |
+| `partEntry` (new, from `childTemplate`) | Marks the reader ops of the table `CHILD_READER`, takes a reference to the table for the entry, and compiles from op 1. The derive child uses it too |
+| `childFn` | A reader op of a settled part calls the same op of its block's own table (`tableOf(blk.key)`); of a derive child, its derive's table, as before |
+| `Kind.settled` (new) | A part that keeps its table in `key`. `freeBlock` drops it; `scopeOf` treats it as a part; a settle to a settled block is stale (only `part` is pending) |
+| `tableOf(key bytes)` | Takes the bytes, so a slot state (derive) and a block (settled part) use the same form |
+| `lawPage` | The render of op 0 of the block's own table, not the entry's |
+
+### AW2c.2 Choices, and why
+
+| Choice | Why |
+|---|---|
+| Key: op codes and static texts, as K2 | The functions of a table are closures over a new value at every settle, so they cannot be the key. A part of the same codes and texts compiles to the same template. The reader ops call the table of their block, so no closure of the table the entry was compiled from runs again |
+| Parts with a handler, list, switch, subscription, derive or nested await are not reused | Their compiled templates keep functions of the table they were compiled from (K2's rule, `keepsShape`). They compile per settle, as in AW2. `examples/settles.roc`'s `#main` part has a nested await, so it still compiles once per settle |
+| Lifetime: the slot's switch cache, not the await's life or a global table | An entry is an entry of the await slot (as in AW2): unused when no block shows it, kept up to UNUSED_MAX (16) unused entries, the oldest freed after that (`evict`, `freeEntry`, `H.dropLowered`). A global table as H1's `record` would keep parts of freed templates; a per-await life would drop the part at each new key, which is the case to reuse |
+| The entry keeps its own reference to its table | The block whose table the entry was compiled from can go first; the entry's `Hole.name` pointers stay valid. The freed block drops only its own reference |
+| Each settled block keeps its table (in `key`) | Two blocks can show one entry with different values (two `each` items). `key` is empty for a part, so no new field; a derive keeps its table the same way |
+| A hash key, not one chain for the slot | With one await in each of many items, each settle would compare every entry of the slot. The hash costs about 100 B |
+| `Kind.settled`, not a test of the entry's slot kind | `freeBlock` runs for every block. A test of the entry's slot was +136 B, the kind +48 B |
+| The pending part is freed before the lookup | Its free can evict unused entries (a switch in the pending part); the entry found must not be one of them |
+
+### AW2c.3 Compile counts
+
+| Case | AW2 | AW2c |
+|---|---|---|
+| Engine test: a second settle of the same shape (new key, another value) | 1 | 0 |
+| Engine test: a nested-await shape, then static texts "x", "y", "x", then the plain shape after a hide and show | 1, 1, 1, 1, 1 | 1, 1, 1, 0, 0 |
+| Engine test: two `each` items settle with one shape | 2 | 1 (one template, two tables) |
+| `settles_test`: `#main` settles "c", then its nested await | 1, 1 | 1, 1 (a nested await: not reused) |
+| `settles_test`: `#lang` "fr", back to "en", "fr" again | 1, 1, 1 | 1, 0, 0 (compiles over the test: 5 before, 3 now) |
+
+### AW2c.4 Mutants (each capped, `timeout 300`; `.tmp/aw2c/mut/`)
+
+| Mutant | Caught by |
+|---|---|
+| `wrong_shape`: the lookup takes an entry by its key alone (no `sameShape`) | engine test: a second part with a nested await reuses the first one's template (compiles 5, not 6) |
+| `shape_no_texts`: neither the key nor `sameShape` reads the static texts | engine test ("y" after "x": 0 compiles, not 1); the K2 derive test |
+| `no_entry_ref`: the entry takes no reference to its table | engine tests: write after free once the first block goes (also with the derive tests left out) |
+| `stale_table`: a settled part's holes call the table its entry was compiled from | engine tests (`v1`, not `v2`; the second item shows `v3/1`) |
+| `no_part_drop`: `freeBlock` keeps a settled part's table | engine tests: the test allocator reports the tables as leaks |
+| `law_entry`: `lawPage` renders op 0 of the entry's table | engine tests (`<b>v1</b>`, not `<b>v2</b>`) |
+
+The hash key is not a guard: a hash that ignores the texts with `sameShape` intact is only slower (an equivalent mutant, not run).
+
+### AW2c.5 Size
+
+Release web host object (`platforms/web/targets/release/wasm32/host.wasm`), function bodies by symbol (`.tmp/aw2c/objsz.py`, `fdiff.py`), against `231c8ab`: engine code 42,998 -> 43,714 B, **+716 B**. By function: `settle` +554 (with `settledPart`: the hash and the lookup), `sameShape` +382 and `deriveChild` -359 (now outlined: two callers), `partEntry` +237 and `childTemplate` -213, `childFn` +58, `freeBlock` +48, `awaitKey` +11, `awaitPart` -2. An app with no await links no `settle`: about +160 B. Tried and not kept: `findEntry` with a shape argument (+132 B in every app), the entry's slot kind tested in `freeBlock` (+136 B; `Kind.settled` is +48 B). The app sizes (`scripts/perf-record.sh sizes`) were still running at hand-back.
+
+Per app (`scripts/perf-record.sh sizes`, release): an app with no await pays +99 B (counter 73,575, jsbench 97,666, todomvc 121,259, stress 148,946, shared 100,126, outer_tpl 72,388, widgets 326,670, jsbench_tpl 84,589, todomvc_tpl 102,188 B); the speed build of jsbench_tpl +155 B.
+
+### AW2c.6 Gates (each capped, one at a time; base `231c8ab`)
+
+| Gate | Result |
+|---|---|
+| `test` | pass, 199 s (before the last engine-test step was added; the engine tests pass alone after it: 101 of 101) |
+| `e2e-web-1` | pass, 405 s (`settles_test` with the new compile checks) |
+| `e2e-web-2`, `l3-sets`, `parity-web` | pass (340, 338, 55 s) |
+| `e2e-templates` (zig step, roc-run-shim) | pass (22 of 22) |
+| `desktop-host`, `desktop-test-1`, `-2`, `-3` | pass (145, 312, 160, 137 s) |
+| `dvui-check`, `dvui-test-engine`, `dvui-tpl`, `dvui-test-sched` | pass (84, 98, 71, 134 s) |
+| `sizes` | every size-build app +99 B, within budget; `web/speed/jsbench_tpl.wasm` 103,627 -> 103,782 B (+155 B), over its budget of 103,680 B by 102 B; the user raised it to 104,832 B (measured + 1 %, rounded up to 64 B; 2026-11-27) |
+| `test` (rerun on `231c8ab` + AW2c with the last engine-test step) | pass, 259 s |

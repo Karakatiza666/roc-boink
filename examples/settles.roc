@@ -17,7 +17,8 @@ import core.View
 #   `count` and holds a nested await (a task of 1 s).
 # - `#side`, in a `show`: a task of 1.5 s, which the test hides before it ends.
 # - `#lang`, in `Html.focus` on `prefs` (keyed by `lang`), and one await in each item of
-#   `items`: tasks of 0.1 s.
+#   `items`: tasks of 0.1 s. The settled part of `#lang` has no handler, so a settle with
+#   the same text (a new key back to "en") uses the part compiled before (AW2c).
 Model : { key : Str, shown : Bool, count : U64, prefs : { lang : Str }, items : List(Str) }
 
 init! : Str, Ctx(Model) => Model
@@ -80,6 +81,7 @@ view =
 			el("button", [attr("id", "toggle"), on_click(|m| { ..m, shown: !m.shown })], [text("toggle")]),
 			el("button", [attr("id", "inc"), on_click(|m| { ..m, count: m.count + 1 })], [text("inc")]),
 			el("button", [attr("id", "fr"), on_click(|m| { ..m, prefs: { lang: "fr" } })], [text("fr")]),
+			el("button", [attr("id", "en"), on_click(|m| { ..m, prefs: { lang: "en" } })], [text("en")]),
 			el("section", [attr("id", "main")], [Html.await(|m| m.key, main_task!, el("p", [attr("id", "loading")], [text("Loading "), text_of(|m| m.key)]), main_part, |e| el("p", [attr("id", "error")], [text(Str.inspect(e))]))]),
 			Html.show(|m| m.shown, el("section", [attr("id", "side")], [Html.await(|_| "s", |_, io| io.get_text!("/after/1500"), text("side..."), |t| el("b", [attr("id", "side-got")], [text(t)]), |_| text("side failed"))])),
 			Html.focus(Lens.new(|m| m.prefs, |m, f| { ..m, prefs: f(m.prefs) }), lang_view),
