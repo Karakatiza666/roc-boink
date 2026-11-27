@@ -47,6 +47,8 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 | T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
 | T16 | this brief and `platforms/macos/README.md` | yes |
 
+`{#await}` (docs/TEMPLATES_DESIGN.md 4.3) is not supported on macOS yet. boink accepts the block in a macOS template, but `platforms/macos/main.roc` passes a settle that does nothing (`ops(ctx_for, |_, _| {})`), and the engine adapter has no `startAwait` hook. So the task does not start, and the pending part stays. Plan row: AW6 of `docs/BOINK_CONSOLIDATE.md`.
+
 ### 1.3 State at handoff
 
 T16 fills the "state" column (done, partial, not started) and the commit. Trust this table over the plan: the plan may be ahead of the tree.

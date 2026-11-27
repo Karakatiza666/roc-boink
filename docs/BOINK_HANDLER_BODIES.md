@@ -47,7 +47,7 @@ The boink session's reasons 1 to 5 (coordinator note of 2026-11-26) are rows 3, 
 
 | Place | What boink does | Where |
 |---|---|---|
-| Holes `{e}`, attribute values, `{#if}` / `{:else if}` conditions, `{#each}` sources (paths, `.keep_if(f)`), `{@const}`, `{#key}`, snippet arguments | Copies the Roc text verbatim, binds its free names in a prelude. The `{#if}` chain becomes a `Switch` key hole `if c0 "0" else ...` of copied conditions | TEMPLATES_DESIGN 4.4, 5.3, 5.7 |
+| Holes `{e}`, attribute values, `{#if}` / `{:else if}` conditions, `{#each}` sources (paths, `.keep_if(f)`), `{@const}`, `{#key}`, `{#await}` tasks and `key=` values, snippet arguments | Copies the Roc text verbatim, binds its free names in a prelude. The `{#if}` chain becomes a `Switch` key hole `if c0 "0" else ...` of copied conditions | TEMPLATES_DESIGN 4.4, 5.3, 5.7 |
 | Handler leaves (`rhs` of a write, an `if` condition, an effect) | Opaque `Code` spans with their tokens, copied with source-map runs | [source] `gen.zig:343-354` (`Code`), `:2271-2310` |
 | `<script>`, `<script module>` | Verbatim, after the imports | 5.8 |
 | Script scan | Column-0 definitions only, and the model record type text (field names, type text per field); never Roc bodies | 5.2; `parse.zig` |

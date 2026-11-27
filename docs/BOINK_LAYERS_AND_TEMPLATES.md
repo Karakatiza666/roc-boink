@@ -308,6 +308,7 @@ visible = |f, t| f == "all" or (f == "active") == !t.done
 | `{@render Foo.view at path}` | `Html.focus(lens_of(path), Foo.view)` | Embeds plain Roc (4.3) |
 | `<boink:window onkeydown={\|_\| ...} />`, `<boink:every ms={1000} ontick={\|_\| ...} />`, `<boink:port name="x" ...>` | `Sub(...)` | As `<svelte:window>` |
 | `{@const x = e}` | A `let` in each hole after it in the block | |
+| `{#await t}...{:then v}...{:catch e}...{/await}` | `Await(key, pending, start)` (`View.await`) | Added in step AW3 (2026-11-27). Rules: `docs/TEMPLATES_DESIGN.md` 4.3 |
 | `{@html e}` | Not in version 1 | Needs a raw HTML hole in L1 |
 
 ### 6.3 How a hole is written

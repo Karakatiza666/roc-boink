@@ -211,6 +211,38 @@ A windowed list mounts only the rows in view of its scroll box, plus an overscan
 
 Examples: `examples/contacts_tpl` (10,000 contacts, a search filter, a selection and a detail pane; `examples/macos/contacts_tpl` is the macOS twin), `examples/window_tpl` (100,000 rows). The L3 form is `Html.each_window` (`Mac.each_window` on macOS). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.13.
 
+### Promises: `{#await}`
+
+An await block shows a pending part while a task runs, then the part for its result. In a `.boink` template, write the task after `{#await`, and the parts after `{:then}` and `{:catch}` (from `examples/search_tpl`):
+
+```
+{#await |io| search!(query, retry, io)}
+	<p>Searching {query}</p>
+{:then hits}
+	<p>{hits}</p>
+{:catch err}
+	<p>{Str.inspect(err)}</p>
+	<button onclick={|_| retry = retry + 1}>Retry</button>
+{/await}
+```
+
+| Part | Rule |
+|---|---|
+| The task | `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`. It reads the model when it starts, and it cannot write the model |
+| The parts | The text before `{:then}` is the pending part. `{:then v}` shows for `Ok(v)`, `{:catch e}` for any `Err(e)` but `Canceled`. Each part may be empty or left out. `v` and `e` are constants in their part |
+| The short form | `{#await t then v}...{/await}`: no pending part |
+| The key | By default, the model fields that the task reads. A write to one of them cancels the running task, shows the pending part again and starts a new task. `key={e}` (a `Str`) sets the key: `{#await t key={"${id}/${retry}"}}` |
+| Cancel | A new key, a hidden `{#if}` branch or a removed `{#each}` item cancels the task and its `io.run!` children. A canceled task settles nothing. This cancel, not the render law, guards against a stale settle |
+| The settle | The host replaces the pending part with the settled part, and calls only the holes of that part |
+| Retry | Read a counter in the task or in `key=`, and increment it in `{:catch}` (as above) |
+
+| Limit | Plan row |
+|---|---|
+| The holes of a settled part read all, and its handlers write all: a write of any field calls every hole of a settled part | AW5 |
+| Not in a component (`AWAIT COMPONENT`); the task cannot read an `{#each}` item (`AWAIT TASK`); not in DVUI templates (`AWAIT TARGET`); on macOS the pending part stays | AW6 |
+
+The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
+
 ## Precompiled hole tracking
 
 Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.

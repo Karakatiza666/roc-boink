@@ -136,3 +136,4 @@ Rules that follow from this:
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |
+| `{#await}` (boink error `AWAIT TARGET`): the DVUI view lowering has no settle path yet (plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | the L3 `View.await` in a `Dvui.roc` view: the DVUI host runs it (`tests/dvui/apps/awaits.roc`). The web rules are in [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3 |

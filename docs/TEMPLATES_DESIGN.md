@@ -169,11 +169,40 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
 | `<boink:effect name="n" on={\|_\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
 | `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
-| `{#await t}...{:then v}...{:catch e}...{/await}` | `View.await(key, task, then, catch)` (the L3 node) in the view, op 17 (`AWAIT`) in the op list: `i` is the key hole, `j` the await, `b` the key read set, then the specs of the pending part. `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`; a `Canceled` error settles nothing. It reads the model at the start. The key hole is `Str.inspect` of the field and `model` names that `t` reads (`""` when it reads none), so a write to one of them starts a new task and cancels the old one. At the settle the platform lowers the `{:then}` or `{:catch}` part from its view (`Template.settled_await`). The pending part (the text before `{:then}`) and each of the other parts may be empty. `{:catch}` without a name binds nothing | AW3 (done) |
+| `{#await t}...{:then v}...{:catch e}...{/await}` | an await block (rules after this table): the view node `Await(key, pending, start)` (the L3 node of `View.await`, docs/BOINK_TASK_WRITES.md 4.4) and op 17 (`AWAIT`) in the op list: `i` is the key hole, `j` the await number, `b` the key read set, then the specs of the pending part. `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`. The text before `{:then}` is the pending part. Each part may be empty or left out (then nothing shows). `{:catch}` without a name binds nothing | AW3 (done) |
 | `{#await t then v}...{/await}` | the short form: no pending part, the body is the `{:then}` part. A `{:then}` in it is an error | AW3 (done) |
-| `{#await t key={e}}`, `{#await t then v key={e}}` | the key hole is `e`, a `Str`; its read set is the names of `e` (retry: `key={"${id}/${retry}"}`). The task is `t` with the default key's bindings | AW3 (done) |
-| Errors of `{#await}` | `AWAIT` (parse: no task, `key=` without `{...}` or empty, a part other than `{:then}` and `{:catch}`, a part twice, `{:then}` after `{:catch}`); `AWAIT TASK` (the task reads an `{#each}` item, its index, `selected` or a prop); `AWAIT COMPONENT` (in a component); `AWAIT TARGET` (a target that lowers a view, such as DVUI); `EACH SOURCE` (an `{#each}` over a part value) | AW3 (done) |
+| `{#await t}` with no `key=` (the default key) | the key hole is `Str.inspect` of the field and `model` names that `t` reads (`Str.inspect((a, b))` for two names, `""` for none). Its read set is those names, so a write of one of them starts a new task, and a write of another field calls no key hole | AW3 (done) |
+| `{#await t key={e}}`, `{#await t then v key={e}}` | the key hole is `e`, a `Str`; its read set is the names of `e` (retry: `key={"${id}/${retry}"}`). `key=` comes after the task (after `then v` in the short form) | AW3 (done) |
+| Errors of `{#await}` | `AWAIT` (parse: no task, `key=` without `{...}`, not closed or empty, a part other than `{:then}` and `{:catch}`, a part twice, `{:then}` after `{:catch}`, `{:then}` in the short form); `AWAIT TASK` (the task reads an `{#each}` item, its index, `selected` or a prop); `AWAIT COMPONENT` (in a component); `AWAIT TARGET` (a target that lowers a view: DVUI); `NAME CLASH` (a part value with the name of a field or a template name); `EACH SOURCE` (an `{#each}` over a part value). Each has an error golden `tests/boink/err_await_*`, except `AWAIT TARGET` (a unit test in `gen.zig`) | AW3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
+
+The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 result](BOINK_TASK_WRITES.md#aw1-result-the-await-block-in-core-and-the-web-platform), [AW2 result](BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts), [AW2c result](BOINK_TASK_WRITES.md#aw2c-result-settled-parts-kept-by-shape), [AW3 result](BOINK_TASK_WRITES.md#aw3-result-await-in-boink)). Example: `examples/search_tpl` (search with an error and a retry); test: `tests/e2e/search_tpl_test.roc`.
+
+| Rule | What happens |
+|---|---|
+| Start | At mount, the host mounts the pending part and starts the task. The pending block owns the task. The task of a template reads the model when it starts (`io.read!`), so it never sees a stale model |
+| Write set | None. The task gets `Io({})` (`Io.effects`): it cannot write the model, and its start and its end wake no hole |
+| Same key | A write to a name of the key's read set calls the key hole. When the key is the same, the part stays and its task runs on |
+| New key | The host frees the part. This cancels the old task and its `io.run!` children. Then the host mounts the pending part again and starts a new task (as Svelte, docs/BOINK_TASK_WRITES.md Q6) |
+| Other cancels | A hidden `{#if}` branch, a removed `{#each}` item and any other free of the pending block cancel its task |
+| Canceled task | A canceled task settles nothing. A task that ends with `Err(Canceled)` settles nothing |
+| Settle | The task ends with `Ok(v)` or `Err(e)`. The platform lowers the `{:then}` or `{:catch}` part from its view (`Template.settled_await`; desktop `Template.settled_await_checked`) and calls `Host.settle!` (`roc_settle`). The host frees the pending block and mounts the part. The settle calls only the holes of the part, and no hole outside the block |
+| Kept parts | The engine keeps the template of a settled part by its shape (op codes and static texts). A second settle of one shape compiles nothing. A part with a handler, a list, a switch, a subscription, a derive or a nested await compiles at each settle |
+| Stale settle | Cancellation is the guard, not the render law. The render law cannot see a stale settle (docs/BOINK_TASK_WRITES.md AW0.3). As a second check, the host drops a settle whose block is not the live pending part of an await, and the check host reports a broken promise |
+| Render law | The static render shows the pending part. The check host compares a settled block with the render of its part (op 0 of the settled table, docs/BOINK_TASK_WRITES.md Q5) |
+| Sets of a settled part | The holes of a settled part read all, and its handlers write all, because the platform lowers the part from its view (a view has no sets). So a write of any field calls every hole of a settled part. `boink explain` marks them. Plan row: AW5 (docs/BOINK_CONSOLIDATE.md), precise sets for settled parts |
+| Retry | Read a counter in the task (`search!(query, retry, io)`) or in `key=`. A handler in `{:catch}` increments it: `onclick={\|_\| retry = retry + 1}` |
+| Nested awaits | A part can hold an await. Its task can read the outer value; the outer value is not in its default key, since a new outer value mounts the part again |
+| Dev mode | A markup edit of a template with an await swaps with no build (level 2, 12.1; AW3b), and the await keeps its task. An edit that adds an await number not in the running build gives a build |
+| `boink explain` | A `hole` row for the key of each await (`{#await} key (the model names the task reads)  reads id`, or `{#await} key=`), with its read set. An await key inside a part reads all |
+
+| Limit | Now | Plan row |
+|---|---|---|
+| An await in a component | error `AWAIT COMPONENT`: put the await in the template that uses the component | AW6 |
+| A task that reads an `{#each}` item, its index, `selected` or a prop | error `AWAIT TASK`. An await in an item whose task reads only the model is accepted, but no test runs one | AW6 |
+| DVUI templates | error `AWAIT TARGET`: the DVUI view lowering has no settle path. The L3 `View.await` runs on the DVUI host (`tests/dvui/apps/awaits.roc`) | AW6 |
+| macOS | boink accepts the block, but the macOS platform settles nothing and its engine adapter starts no task: the pending part stays | AW6 |
+| An `{#each}` over a part value | error `EACH SOURCE` | later (docs/BOINK_TASK_WRITES.md AW3.8) |
 
 ### 4.4 Names in expressions
 
