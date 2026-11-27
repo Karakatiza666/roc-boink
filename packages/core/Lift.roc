@@ -277,8 +277,7 @@ Lift :: [].{
 	## The item's handlers read their item in place, as in `each_computed`.
 	each_window : Lens(s, List(a)), (a -> Str), Lens(s, Lift.Window), (Out.Text(s) -> View(s)), View(a) -> List(View(s))
 	each_window = |lens, key, win, spacer, item| {
-		plan = |s| win_plan(lens.read(s), win.read(s), key)
-		# The env entry of a place is set by its indexed key (`win_keys`): a row's index
+		# The env entry of a place is set by its indexed key (`window_keys`): a row's index
 		# in the list, or `win_spacer` plus the rows of a gap. So the holes of a row and
 		# of a gap read no plan, and a row reads the list once for each hole (EW1).
 		# The row that holds the focus: focusin pins it, focusout unpins it. Both
@@ -290,45 +289,24 @@ Lift :: [].{
 				|s, env, d, _| {
 					i = item_at(env, d)
 					k = key(item_at(lens.read(s), i))
-					win.modify(s, |w| { ..w, focus: k, focus_at: i })
+					win.modify(s, |w| Lift.window_pinned(w, k, i))
 				},
 			),
 		)
-		unpin = On(
-			"focusout",
-			4,
-			Pure(
-				|s, env, d, _| {
-					i = item_at(env, d)
-					win.modify(s, |w| if (w.focus_at == i) { ..w, focus: "" } else w)
-				},
-			),
-		)
+		unpin = On("focusout", 4, Pure(|s, env, d, _| win.modify(s, |w| Lift.window_unpinned(w, item_at(env, d)))))
 		row_view = with_attrs(lift(item, item_zoom(lens, item_read(lens), item_write(lens), Bool.False)), [pin, unpin])
-		gap_px = |s, env, d| "${(item_at(env, d).minus_saturated(win_spacer) * win.read(s).row).to_str()}px"
-		place = |_, env, d| if (item_at(env, d) >= win_spacer) "g" else "r"
+		gap_px = |s, env, d| "${Lift.window_gap(env, d, win.read(s)).to_str()}px"
+		place = |_, env, d| if (Lift.window_is_gap(env, d)) "g" else "r"
 		rows = Each(
-			|s, _, _| win_keys(lens.read(s), win.read(s), key),
+			|s, _, _| Lift.window_keys(lens.read(s), win.read(s), key),
 			Switch(0, place, |k| if (k == "g") spacer(gap_px) else row_view),
 		)
-		first = |p|
-			match p.pin {
-				Above(i) => i
-				_ => p.start
-			}
-		top = |s, _, _| "${(first(plan(s)) * win.read(s).row).to_str()}px"
+		top = |s, _, _| "${Lift.window_top(lens.read(s), win.read(s), key).to_str()}px"
 		# Zero-height elements after the top spacer: with them the top spacer
 		# counts as `t` siblings, `t` equal to the first mounted index modulo the
-		# stripe (`win_fill`).
-		fillers = Each(|s, _, _| win_fill_keys(win_fill(first(plan(s)), win.read(s).stripe)), spacer(|_, _, _| "0px"))
-		bottom = |s, _, _| {
-			p = plan(s)
-			after = match p.pin {
-				Below(i) => p.len - i - 1
-				_ => p.len - p.end
-			}
-			"${(after * win.read(s).row).to_str()}px"
-		}
+		# stripe (`window_fill_keys`).
+		fillers = Each(|s, _, _| Lift.window_fill_keys(lens.read(s), win.read(s), key), spacer(|_, _, _| "0px"))
+		bottom = |s, _, _| "${Lift.window_bottom(lens.read(s), win.read(s), key).to_str()}px"
 		[spacer(top), fillers, rows, spacer(bottom)]
 	}
 
@@ -336,24 +314,70 @@ Lift :: [].{
 	## "TOP HEIGHT" (the box's scroll offset and client height in px, both
 	## platforms). It changes no row that stays in a list (mode 4).
 	window_scroll : Lens(s, Lift.Window) -> Attr(s)
-	window_scroll = |win|
-		On(
-			"scroll",
-			4,
-			Pure(
-				|s, _, _, ev| {
-					match ev.split_on(" ") {
-						[t, h] =>
-							match (U64.from_str(t), U64.from_str(h)) {
-								(Ok(top), Ok(height)) if height > 0 => win.modify(s, |w| { ..w, top, height })
-								(Ok(top), _) => win.modify(s, |w| { ..w, top })
-								_ => s
-							}
-						_ => s
-					}
-				},
-			),
-		)
+	window_scroll = |win| On("scroll", 4, Pure(|s, _, _, ev| win.modify(s, |w| Lift.window_scrolled(w, ev))))
+
+	# The window plan of `each_window`, one helper for each part, so that the L3 form and
+	# the code that boink generates for a windowed each share one plan
+	# (docs/TEMPLATE_TARGETS.md T4w). The size helpers give a number of rows times
+	# `row`; the caller adds its unit ("px" on the web).
+
+	## The indexed keys of the places of the rows `Each` of an `each_window`, gaps
+	## included: "\u(1)<env entry> <key>". A row's env entry is its index in the list;
+	## a gap's entry is above every index (`window_is_gap`).
+	window_keys : List(a), Lift.Window, (a -> Str) -> List(Str)
+	window_keys = |xs, w, key| win_keys(xs, w, key)
+
+	## The keys of the zero-height fillers after the top spacer: as many as keep each
+	## mounted row at the sibling place of its index, modulo `stripe`.
+	window_fill_keys : List(a), Lift.Window, (a -> Str) -> List(Str)
+	window_fill_keys = |xs, w, key| win_fill_keys(win_fill(win_first(win_plan(xs, w, key)), w.stripe))
+
+	## The size of the top spacer: the rows above the first mounted place, times `row`.
+	window_top : List(a), Lift.Window, (a -> Str) -> U64
+	window_top = |xs, w, key| win_first(win_plan(xs, w, key)) * w.row
+
+	## The size of the bottom spacer: the rows after the last mounted place, times `row`.
+	window_bottom : List(a), Lift.Window, (a -> Str) -> U64
+	window_bottom = |xs, w, key| {
+		p = win_plan(xs, w, key)
+		after = match p.pin {
+			Below(i) => p.len - i - 1
+			_ => p.len - p.end
+		}
+		after * w.row
+	}
+
+	## True when the place at `env[d]` of the rows `Each` is a gap (between a pinned
+	## row and the window), not a row.
+	window_is_gap : List(U64), U64 -> Bool
+	window_is_gap = |env, d| item_at(env, d) >= win_spacer
+
+	## The size of the gap at `env[d]`: its rows times `row`.
+	window_gap : List(U64), U64, Lift.Window -> U64
+	window_gap = |env, d, w| item_at(env, d).minus_saturated(win_spacer) * w.row
+
+	## The window after a scroll event with the data "TOP HEIGHT". A height of 0
+	## keeps the height; data that does not parse keeps the window.
+	window_scrolled : Lift.Window, Str -> Lift.Window
+	window_scrolled = |w, ev|
+		match ev.split_on(" ") {
+			[t, h] =>
+				match (U64.from_str(t), U64.from_str(h)) {
+					(Ok(top), Ok(height)) if height > 0 => { ..w, top, height }
+					(Ok(top), _) => { ..w, top }
+					_ => w
+				}
+			_ => w
+		}
+
+	## The window with the focus on the row with key `k` at index `i` (focusin):
+	## that row stays mounted while it is out of the window.
+	window_pinned : Lift.Window, Str, U64 -> Lift.Window
+	window_pinned = |w, k, i| { ..w, focus: k, focus_at: i }
+
+	## The window with the focus off when the row at index `i` holds it (focusout).
+	window_unpinned : Lift.Window, U64 -> Lift.Window
+	window_unpinned = |w, i| if (w.focus_at == i) { ..w, focus: "" } else w
 }
 
 # The rows an `each_window` mounts: `start` to `end` of a list of `len`, and the
@@ -380,6 +404,14 @@ win_plan = |xs, w, key| {
 		}
 	{ len, start, end, stripe: w.stripe, pin }
 }
+
+# The first mounted index of a plan: the pinned row when it is above the window.
+win_first : WinPlan -> U64
+win_first = |p|
+	match p.pin {
+		Above(i) => i
+		_ => p.start
+	}
 
 # Sibling parity (`Lift.Window.stripe`): a spacer for `n` rows counts as a number of
 # elements equal to `n` modulo the stripe, so every mounted row keeps the sibling
@@ -869,4 +901,79 @@ expect {
 	View.render(view, m) == "<div>${sp("30")}<b>g</b><b>f</b><b>e</b>${sp("40")}</div>"
 		and View.render(view, pinned) == "<div>${sp("10")}<b>i</b>${sp("10")}<b>g</b><b>f</b><b>e</b>${sp("40")}</div>"
 		and keys == ["\u(1)1 i", "\u(1)2147483649 \u(1)gap 1", "\u(1)3 g", "\u(1)4 f", "\u(1)5 e"]
+}
+
+# The window helpers (`Lift.window_*`) over 10 rows of 10 px in a 20 px box scrolled to
+# 30 px, no overscan: rows 3 to 5 are mounted, 3 rows above, 4 below.
+expect {
+	xs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+	k = |x| x
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 1, focus: "", focus_at: 0 }
+	Lift.window_keys(xs, w, k) == ["\u(1)3 d", "\u(1)4 e", "\u(1)5 f"]
+		and Lift.window_top(xs, w, k) == 30
+		and Lift.window_bottom(xs, w, k) == 40
+		and Lift.window_fill_keys(xs, w, k) == []
+		# Overscan 2: rows 1 to 7.
+		and Lift.window_top(xs, { ..w, overscan: 2 }, k) == 10
+		and Lift.window_bottom(xs, { ..w, overscan: 2 }, k) == 20
+		# The end of the list: rows 8 and 9, no bottom spacer.
+		and Lift.window_keys(xs, { ..w, top: 80 }, k) == ["\u(1)8 i", "\u(1)9 j"]
+		and Lift.window_bottom(xs, { ..w, top: 80 }, k) == 0
+}
+
+# A pinned row above the window is the first place, then a gap of one row; the top
+# spacer ends at the pinned row. Below the window: a gap of 2 rows, then the row; the
+# bottom spacer starts after it. A focus whose key is not at its index pins no row.
+expect {
+	xs = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+	k = |x| x
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 1, focus: "", focus_at: 0 }
+	above = Lift.window_pinned(w, "b", 1)
+	below = Lift.window_pinned(w, "i", 8)
+	Lift.window_keys(xs, above, k) == ["\u(1)1 b", "\u(1)2147483649 \u(1)gap 1", "\u(1)3 d", "\u(1)4 e", "\u(1)5 f"]
+		and Lift.window_top(xs, above, k) == 10
+		and Lift.window_bottom(xs, above, k) == 40
+		and Lift.window_keys(xs, below, k) == ["\u(1)3 d", "\u(1)4 e", "\u(1)5 f", "\u(1)2147483650 \u(1)gap 2", "\u(1)8 i"]
+		and Lift.window_top(xs, below, k) == 30
+		and Lift.window_bottom(xs, below, k) == 10
+		and Lift.window_top(xs, Lift.window_pinned(w, "x", 1), k) == 30
+		and Lift.window_keys(xs, Lift.window_pinned(w, "x", 1), k) == Lift.window_keys(xs, w, k)
+}
+
+# Fillers keep sibling parity: the top spacer and its fillers count as the first
+# mounted index modulo the stripe.
+expect {
+	xs = (0.U64..<100).iter().map(|i| i.to_str()).collect()
+	k = |x| x
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 2, focus: "", focus_at: 0 }
+	Lift.window_fill_keys(xs, w, k) == []
+		and Lift.window_fill_keys(xs, { ..w, top: 40 }, k) == ["0"]
+		and Lift.window_fill_keys(xs, { ..w, stripe: 6 }, k) == ["0", "1"]
+		# At the start one filler: the spacer and the filler count as 2 siblings.
+		and Lift.window_fill_keys(xs, { ..w, top: 0 }, k) == ["0"]
+}
+
+# A place is a gap from `win_spacer` up; its size is its rows times `row`.
+expect {
+	w = { top: 0, height: 20, row: 10, overscan: 0, stripe: 1, focus: "", focus_at: 0 }
+	Lift.window_is_gap([7, 2147483650], 1)
+		and Lift.window_is_gap([2147483648], 0)
+		and !Lift.window_is_gap([2147483647], 0)
+		and !Lift.window_is_gap([7, 2147483650], 0)
+		and Lift.window_gap([2147483650], 0, w) == 20
+		and Lift.window_gap([5], 0, w) == 0
+}
+
+# The scroll data "TOP HEIGHT"; a height of 0 keeps the height; other data keeps the
+# window. Unpin only when the index is the pinned one.
+expect {
+	w = { top: 0, height: 20, row: 10, overscan: 4, stripe: 2, focus: "", focus_at: 0 }
+	p = Lift.window_pinned(w, "c", 2)
+	Lift.window_scrolled(w, "100 30") == { ..w, top: 100, height: 30 }
+		and Lift.window_scrolled(w, "100 0") == { ..w, top: 100 }
+		and Lift.window_scrolled(w, "x 30") == w
+		and Lift.window_scrolled(w, "100") == w
+		and p == { ..w, focus: "c", focus_at: 2 }
+		and Lift.window_unpinned(p, 2) == { ..p, focus: "" }
+		and Lift.window_unpinned(p, 3) == p
 }

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### LW1: the window plan of `Lift.each_window` as exported helpers (docs/TEMPLATE_TARGETS.md T4w)
+
+- `packages/core/Lift.roc`: new exported helpers, one for each part of the window plan: `Lift.window_keys` (the indexed keys of the mounted places, gaps included), `Lift.window_fill_keys` (the filler keys after the top spacer), `Lift.window_top` and `Lift.window_bottom` (the spacer sizes, rows times `row`, with no unit), `Lift.window_is_gap` and `Lift.window_gap` (a gap place and its size, from the env), `Lift.window_scrolled` (the window after the scroll data "TOP HEIGHT"), `Lift.window_pinned` and `Lift.window_unpinned` (the focus pin).
+- `Lift.each_window` and `Lift.window_scroll` now use these helpers. So the L3 form and the code that boink will generate for a windowed each (step W3 of the windowed-list design) have one plan. The plan arithmetic did not change.
+- The output of every user of `Lift.each_window` did not change: `Html.each_window`, `Html.window_rows` (and `Ui` tables), `Mac.each_window`, and the desktop biglist and table apps. Their existing expects and scripts pass with no change.
+- One difference: a scroll event whose data does not parse now writes an equal window through the lens. Before, the handler returned the model and did not write. The hosts always send "TOP HEIGHT", so no app sees this.
+- Tests: 5 new expects in `Lift.roc` (the keys and the spacer sizes with overscan and at the end of the list; a row pinned above and below the window, and a focus key that is not at its index; the fillers for stripe 2 and 6; the gap test at its bound; the scroll data and the unpin index).
+- Mutants (each capped): `window_top` one row too large; `window_top` without the pin; `window_unpinned` without the index check; `window_is_gap` with `>` in place of `>=`. Each one fails at least one expect.
+- Docs: TEMPLATE_TARGETS T4w.
+
 LW2: boink schema field `window` (the windowed list, step W2 of the design). `schema.zig` gets `Window` (`mode` lift or host, `spacers`, `suffix`, `fill`, `scroll`, `pin`, `parents`, `through`, `types`, `doc`), `Spacer` (an entry with a `parent` wins over the entry with no parent: `spacerOf`), `Static`, `Pin` and `Schema.window` (optional). The entry is the frontend's own: an included schema cannot set it. `windowError` checks the entry at compile time in `resolve` (22.3 of docs/BOINK_SCHEMA.md). Entries: html (`lift`, `div` spacer, `tr` in `tbody` and `table`, hole 14 `height`, `px`, fillers, pin `focusin` and `focusout`, through `tbody` and `table`), macos (`lift`, `list-gap` hole 11 `rows`, no px, no fillers, no pin, parent `list`), dvui (`host`, parents `scroll`, `column`, `row`; DVUI host code unchanged). Nothing reads the entry yet (LW3). Unit tests: the entries, and each bad-entry check. Gates: zig/boink test (77 of 77), boink-test, boink-lsp-test pass with no golden change. 5 mutants killed (4 by unit tests, 1 by a compile error). No release code changed, so sizes are unchanged. docs/BOINK_SCHEMA.md section 22.
 
 ### X2: `ctx.at` gives a template task its writers (docs/BOINK_TASK_WRITES.md "X2 result", docs/TEMPLATES_DESIGN.md 4.8)
