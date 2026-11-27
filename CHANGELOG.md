@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### V3d: the desktop template TodoMVC in V3's form
+
+- `examples/desktop/todomvc_tpl/TodoMvc.boink` takes V3's 2f statement-form keydowns and is again byte-identical to the web template; its `app.roc` comment says so. Desktop sets hole calls with sets 520 to 306 (863 without sets); the DOM after each of the 39 steps is unchanged, and the alloc limits pass. Gates: desktop-host, desktop-test-2, desktop-test-3, `boink check`.
+
 ### AW1: await blocks in core and the web platform (docs/BOINK_TASK_WRITES.md 4.3, "AW1 result")
 
 - Core `View`: new variant `Await(key, pending, start)` (carrier C5, a variant separate from `Derive`, AW0c decision (a)); `View.await(key, task!, pending, then, catch)`: the pending part shows while the task runs with the key it started with; its end swaps in `then(v)` or `catch(e)` (nothing for `Canceled`); a new key cancels the task and shows the pending part again. The task gets `io.effects()` (`Io({})`: it reads `{}` and writes nothing). `View.render_in(view, model, env, law)`; `View.render` shows the pending part.
@@ -23,7 +27,7 @@
 - Goldens: `tests/boink/todomvc` regenerated.
 - Bytes: `web/size/todomvc_tpl.wasm` 100,680 to 101,339 B (+659 B). The 12.7 gates are met (rewrite +700 B, arms and engine +1,648 B, total +2,348 B), but the `perf/sizes.tsv` budget is 100,992 B: over by 347 B, so `perf/sizes.tsv` is not updated. The user decides on the budget.
 - Mutants (capped): the template before V3 and the merged edit field handler with an arm-less act (`key_calls_test` fails on the counts), Enter that keeps the new-todo draft (`key_calls_test` and `add_test` fail). Escape without the draft reset is an equivalent mutant (the double-click sets the draft again).
-- Not changed: `examples/desktop/todomvc_tpl/TodoMvc.boink` (the desktop copy; its tests have their own counts and alloc limits) and boink.
+- Not changed: boink. The desktop copy `examples/desktop/todomvc_tpl/TodoMvc.boink` follows in V3d.
 - Gates: e2e-templates (21 of 21), e2e-web-1, e2e-web-2, l3-sets, parity-web, boink-test pass; sizes fails on the one budget above.
 
 ### V2 (boink 0.17.0): arm sets from boink, run reports on (docs/BOINK_RUN_WRITES.md 15)

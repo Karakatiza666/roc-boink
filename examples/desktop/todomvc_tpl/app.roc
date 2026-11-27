@@ -9,8 +9,11 @@ import core.Ctx
 import core.Template
 import TodoMvc
 
-# TodoMVC from a template on the desktop: TodoMvc.boink (a copy of
-# examples/todomvc_tpl/TodoMvc.boink), compiled by boink (zig/boink/) next to it.
+# TodoMVC from a template on the desktop: TodoMvc.boink (byte for byte the same as
+# examples/todomvc_tpl/TodoMvc.boink; the web and desktop apps differ only in their
+# app.roc, which names the platform), compiled by boink (zig/boink/) next to it. A
+# change to either template goes to both; the desktop tests (tests/desktop/sets/
+# todomvc.txt, its hole call sums and tests/desktop/alloc_limits.txt) run this copy.
 # `scripts/desktop.sh run examples/desktop/todomvc_tpl/app.roc` builds it with boink
 # and the `ops` flavor of the platform, which takes `ops` (the op list with the read
 # and write sets of the template) in place of `Template.lower(view)`; the plain
