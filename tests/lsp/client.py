@@ -371,12 +371,19 @@ def check_complete(srv):
     expect_labels("complete: snippets in {@render", srv.at("textDocument/completion", shop, *L("{@render field(", -6)), ["field", "badge"])
     expect_labels("complete: a snippet body sees its parameters and the model only", srv.at("textDocument/completion", shop, *L("<label>{label")), ["label", "value", "filter"], ["item", "shown"])
     srv.close(shop)
-    # R1 (docs/BOINK_HANDLER_BODIES.md 3.4): a leaf of a `match` branch and its run (V's arm).
+    # R1 (docs/BOINK_HANDLER_BODIES.md 3.4): a leaf of a `match` branch and its arm (V2,
+    # docs/BOINK_RUN_WRITES.md 3.2: the set the engine joins when the arm ran).
     forms = os.path.join(ROOT, "tests/boink/body_forms/Forms.boink")
     text = srv.open(forms)
     H = lambda *p: srv.at("textDocument/hover", forms, *p)
-    expect_hover("hover: a write in a match branch and its run", H(*pos_of(text, "count = count - ")), ["**write** `count = count - 1` writes `count`", "**run** `arm 1` writes `count`, `note`"])
-    expect_hover("hover: a second write of a run", H(*pos_of(text, 'note = "do')), ['**write** `note = "down ${k}"` writes `note`'], ["**run**"])
+    expect_hover("hover: a write in a match branch and its arm", H(*pos_of(text, "count = count - ")), ["**write** `count = count - 1` writes `count`", "**arm 1** writes `count`, `note`", "**handler** `keydown, no list` writes"])
+    expect_hover("hover: a second write of an arm", H(*pos_of(text, 'note = "do')), ['**write** `note = "down ${k}"` writes `note`'], ["**arm"])
+    # V2: on the handler, its rest (the base set) and the set of each arm; the arms of
+    # another handler are not shown.
+    expect_hover("hover: a handler shows its arm sets and its rest", H(*pos_of(text, "\tmatch e", -2)),
+                 ["**handler** `keydown, no list` writes `count`, `note`, `next`, `draft`", "**rest** writes nothing of the model", "**arm 0** writes `count`", "**arm 1** writes `count`, `note`", "**arm 2** writes `next`, `draft`"],
+                 ["**arm 3**", "`pos"])
+    expect_hover("hover: an arm in an if and its else", H(*pos_of(text, "pos.x = ")), ["**arm 0** writes `pos.x`"], ["**arm 1**"])
     expect_hover("hover: a match pattern is the handler's", H(*pos_of(text, 'k if k == "')), ["**handler** `keydown, no list` writes"], ["**write**"])
     srv.close(forms)
     clock = os.path.join(ROOT, "tests/boink/m3/Clock.boink")

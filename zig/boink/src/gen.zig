@@ -10,7 +10,7 @@ const Schema = schemam.Schema;
 const Diag = diagm.Diag;
 const Allocator = std.mem.Allocator;
 
-pub const version = "0.16.0";
+pub const version = "0.17.0";
 
 const E = error{ Reported, OutOfMemory };
 
@@ -483,6 +483,8 @@ const Arm = struct {
     lines: []const Buf,
     result: Buf,
     key: []const u8,
+    /// A pure act with arms: it returns its arm mask, `$boink_a` (`Gen.acts_mask`).
+    mask: bool = false,
 };
 
 /// A top-level definition boink writes for a component use or a selection list.
@@ -587,10 +589,11 @@ pub const Options = struct {
     explain: enum { none, text, json } = .none,
     /// The frontend schema: elements, attributes, directives, subscriptions.
     schema: *const Schema = &schemam.html,
-    /// V's run reports (docs/BOINK_RUN_WRITES.md 3.2): each run of a nested group reports
-    /// that it ran, and the op's `b` gets the `#b` and `#` tokens. Off until the engine reads
-    /// them (V1); a host without V1 drops the `arm` word and refreshes edited lists in full.
-    arm_reports: bool = false,
+    /// V's run reports (docs/BOINK_RUN_WRITES.md 3.2, 15): each arm of an act sets its bit in
+    /// the act's mask, the act reports it, and the op's `b` gets the `#b` and `#` tokens. On
+    /// since boink 0.17.0 (V2), no command flag; off only in boink's own tests. A host without
+    /// V1 reads token 0, the static set.
+    arm_reports: bool = true,
 };
 
 /// `explain`: with `Options.explain`, the report of `boink explain`.
@@ -720,6 +723,9 @@ pub const Gen = struct {
     used_range: bool = false,
     /// `boink_edited`: the list of a `swap`, `insert`, `update` or `set` statement (W5).
     used_list: bool = false,
+    /// A pure act reports arms (V2, 15.1): the pure table returns `(Model, U64)`, the model
+    /// and the act's arm mask (0: an act with no arm), and the op's act reports the mask.
+    acts_mask: bool = false,
     /// The root fields that a stored each at depth 0 shows (W5): edit reports name them.
     stored_fields: std.ArrayList([]const u8) = .empty,
     /// The lists the handler being rendered changes only by edits it reports (`=path`).
@@ -2247,7 +2253,13 @@ pub const Gen = struct {
                 if (r.len > 0) try o.print(g.a, ", \"len\": {d}", .{r.len});
                 try o.appendSlice(g.a, if (k + 1 < rows.items.len) "},\n" else "}\n");
             } else {
-                try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
+                // `arm 0  writes ...`, `rest  writes ...` (BOINK_RUN_WRITES 3.2).
+                if (std.mem.eql(u8, r.kind, "arm"))
+                    try o.print(g.a, "{s}:{d}:{d}  arm {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.what, verb })
+                else if (r.what.len == 0)
+                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, verb })
+                else
+                    try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
                 if (r.deps == 0) {
                     try o.appendSlice(g.a, "nothing");
                 } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{g.allWhy(why_kind)}) else try o.appendSlice(g.a, labels);
@@ -2261,7 +2273,7 @@ pub const Gen = struct {
 
     /// A row of a write set: a handler, a leaf of its body, a run.
     fn isWriteKind(kind: []const u8) bool {
-        return std.mem.eql(u8, kind, "handler") or std.mem.eql(u8, kind, "write") or std.mem.eql(u8, kind, "run") or std.mem.eql(u8, kind, "writer");
+        return std.mem.eql(u8, kind, "handler") or std.mem.eql(u8, kind, "write") or std.mem.eql(u8, kind, "arm") or std.mem.eql(u8, kind, "rest") or std.mem.eql(u8, kind, "writer");
     }
 
     /// Why a set is all.
@@ -2705,10 +2717,87 @@ pub const Gen = struct {
         return h.lines.items;
     }
 
-    /// The V report of run `arm` (BOINK_RUN_WRITES 3.2): bit `arm + 1`; bit 0 is the base.
-    fn armReport(g: *Gen, bit: u6) !Buf {
-        return Buf.of(g.a, try g.print("Ctx.edit!(boink_ctx, \"arm\", \"{d}\")", .{@as(u64, 1) << bit}));
+    /// The item of an `{#each}` and the field a leaf writes (`todo.draft = ...`), or null.
+    fn itemField(g: *Gen, lf: Leaf) ?struct { id: u32, field: []const u8 } {
+        if (lf.kind != .write) return null;
+        const t = lf.kind.write.target;
+        if (t.path.len != 1) return null;
+        const k = g.resolve(t.root) orelse return null;
+        if (k != .item) return null;
+        return .{ .id = k.item, .field = t.path[0] };
     }
+
+    /// The number of leaves from `li` that boink writes as one item update (V2, option 2f of
+    /// docs/BOINK_RUN_WRITES.md 12.7): writes to distinct fields of one `{#each}` item, each
+    /// right after the one before (no text between them but white space), in one run. A
+    /// later one may read the item only at fields no write before it in the group wrote,
+    /// and no other template name, so the old item it reads is the one the writes in order
+    /// would give it. 1: no fusion. The write set stays the fields (`writeSet` of the leaves).
+    fn fuseLen(g: *Gen, body: *const Body, li: usize) E!usize {
+        const first = g.itemField(body.leaves[li]) orelse return 1;
+        const name = body.leaves[li].kind.write.target.root;
+        var n: usize = 1;
+        while (li + n < body.leaves.len) : (n += 1) {
+            const prev = body.leaves[li + n - 1];
+            const lf = body.leaves[li + n];
+            const f = g.itemField(lf) orelse break;
+            if (f.id != first.id or lf.run != prev.run or lf.first != prev.end) break;
+            if (!std.mem.eql(u8, lf.kind.write.target.root, name)) break;
+            const gap = body.buf[body.toks[prev.end - 1].end..body.toks[lf.first].start];
+            if (std.mem.indexOfScalar(u8, gap, '#') != null) break;
+            // Distinct fields; the reads of this one see none of the fields written before it.
+            var ok = true;
+            const rhs = lf.kind.write.rhs;
+            for (body.leaves[li .. li + n]) |w| {
+                const wf = w.kind.write.target.path[0];
+                if (std.mem.eql(u8, wf, f.field)) ok = false;
+                for (body.uses) |u| if (u.start >= rhs.start and u.start < rhs.end and std.mem.eql(u8, u.name, name)) {
+                    if (u.path.len == 0 or std.mem.eql(u8, u.path[0], wf)) ok = false;
+                };
+            }
+            for (body.uses) |u| if (u.start >= rhs.start and u.start < rhs.end and !std.mem.eql(u8, u.name, name)) {
+                if (g.resolve(u.name)) |k| if (k != .event) {
+                    ok = false;
+                };
+            };
+            if (!ok) break;
+        }
+        return n;
+    }
+
+    /// The lines of `n` fused leaves from `li` (`fuseLen`): the reads of the first, then
+    /// `$boink_m = boink_over_K($boink_m, env, d, |todo| { ..todo, a: x, b: y })`.
+    fn renderFused(g: *Gen, body: *const Body, li: usize, n: usize) E![]Buf {
+        var h: Hoist = .{};
+        const tk = body.toks;
+        const id = g.itemField(body.leaves[li]).?.id;
+        const x = g.eaches.items[id].item_name;
+        g.eaches.items[id].used_over = true;
+        g.markEnv();
+        var o: Buf = .{};
+        try o.f(g.a, "boink_over_{d}({s}{s}, env, d, |{s}| {{ ..{s}", .{ id, g.sargs(), mvar, x, x });
+        for (body.leaves[li .. li + n]) |lf| {
+            const w = lf.kind.write;
+            var luses: std.ArrayList(lex.Use) = .empty;
+            for (body.uses) |u| if (u.start >= tk[lf.first].start and u.start < tk[lf.end - 1].end) try luses.append(g.a, u);
+            try o.f(g.a, ", {s}: ", .{w.target.path[0]});
+            try o.buf(g.a, try g.subst(w.rhs, luses.items, w.target.root, true, &h));
+        }
+        try o.s(g.a, " })");
+        try h.lines.append(g.a, try g.assign(o));
+        return h.lines.items;
+    }
+
+    /// The V report line of arm `arm` (BOINK_RUN_WRITES 3.2, 15.1): its bit, `arm + 1`, into
+    /// the act's mask (`$boink_a`), which the act reports once, at its end.
+    fn armReport(g: *Gen, arm: u32) !Buf {
+        return Buf.of(g.a, try g.print("{s} = {s}.bitwise_or({d})", .{ avar, avar, @as(u64, 1) << @intCast(arm + 1) }));
+    }
+
+    /// The act's arm mask: bit 0 (the base report: the act ran), then a bit for each arm
+    /// that ran. A `var`, so an arm in a loop sets its bit once for the act, and the act
+    /// makes one host call however many arms ran.
+    const avar = "$boink_a";
 
     /// The comments in `gap` (text between two tokens): the one on the first line (after
     /// the token before), and those on lines of their own.
@@ -2805,13 +2894,20 @@ pub const Gen = struct {
                 if (leaf) |li| {
                     const lf = body.leaves[li];
                     const run = body.runs[lf.run];
-                    if (reports and run.first == li) if (run.arm) |arm| try s.put(d, try g.armReport(@intCast(arm + 1)));
-                    var luses: std.ArrayList(lex.Use) = .empty;
-                    const end_pos = tk[lf.end - 1].end;
-                    for (body.uses) |u| if (u.start >= t.start and u.start < end_pos) try luses.append(g.a, u);
-                    for (try g.renderLeaf(lf, luses.items)) |l| try s.put(d, l);
+                    if (reports and run.first == li) if (run.arm) |arm| try s.put(d, try g.armReport(arm));
+                    // Writes to fields of one item, one after the other: one item update (2f).
+                    const n = try g.fuseLen(body, li);
+                    const last = body.leaves[li + n - 1];
+                    const end_pos = tk[last.end - 1].end;
+                    if (n > 1) {
+                        for (try g.renderFused(body, li, n)) |l| try s.put(d, l);
+                    } else {
+                        var luses: std.ArrayList(lex.Use) = .empty;
+                        for (body.uses) |u| if (u.start >= t.start and u.start < end_pos) try luses.append(g.a, u);
+                        for (try g.renderLeaf(lf, luses.items)) |l| try s.put(d, l);
+                    }
                     s.prev_end = end_pos;
-                    i = lf.end;
+                    i = last.end;
                     force = true;
                     continue;
                 }
@@ -2858,13 +2954,20 @@ pub const Gen = struct {
     }
 
     /// The text of the act (3.3): `var $boink_m = m`, the body with each leaf replaced by
-    /// its lines, then `$boink_m`. With `reports`, the V reports: the base report first,
-    /// then a run's report before its first leaf.
-    fn renderBody(g: *Gen, body: *const Body, reports: bool) E!Block {
+    /// its lines, then `$boink_m`. With `reports`, the V reports (15.1): the mask with the
+    /// base bit first, then each arm's bit before its first leaf. `with`: the act has the
+    /// `Ctx` and reports its mask at its end; a pure act returns it (`Gen.acts_mask`).
+    fn renderBody(g: *Gen, body: *const Body, reports: bool, with: bool) E!Block {
         var blk: Block = .{};
         g.cur_param = null;
         try blk.lines.append(g.a, try Buf.of(g.a, try g.print("var {s} = m", .{mvar})));
-        if (reports) try blk.lines.append(g.a, try g.armReport(0));
+        // The reports (BOINK_RUN_WRITES 3.2, 15.1): an act with arms reports its mask once, at
+        // its end; an act with none (it reports edits) reports the base, `"1"`, first.
+        var arms = false;
+        for (body.runs) |r| if (r.arm != null) {
+            arms = true;
+        };
+        if (reports) try blk.lines.append(g.a, try Buf.of(g.a, if (arms) try g.print("var {s} = 1.U64", .{avar}) else "Ctx.edit!(boink_ctx, \"arm\", \"1\")"));
         if (body.toks.len == 0) {
             // `bind:`: one write, made by boink.
             for (body.leaves) |lf| for (try g.renderLeaf(lf, body.uses)) |l| try blk.lines.append(g.a, l);
@@ -2880,6 +2983,7 @@ pub const Gen = struct {
             const v = if (k.len == 0) "ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
+        if (reports and arms and with) try blk.lines.append(g.a, try Buf.of(g.a, try g.print("Ctx.edit!(boink_ctx, \"arm\", {s}.to_str())", .{avar})));
         try blk.result.s(g.a, mvar);
         return blk;
     }
@@ -3241,14 +3345,17 @@ pub const Gen = struct {
         }
         g.cur_edits = edits;
         defer g.cur_edits = &.{};
-        // V's run reports (docs/BOINK_RUN_WRITES.md 3.2), with `Options.arm_reports`.
-        const arms = if (sub) null else try g.armTokens(&body, deps);
-        const with = edits.len > 0 or g.needsCtx(&body) or arms != null;
-        if (edits.len > 0 or arms != null) g.uses_ctx = true;
+        // V's run reports (docs/BOINK_RUN_WRITES.md 3.2, 15), with `Options.arm_reports`.
+        const arms = if (sub) null else try g.armTokens(&body, deps, edits.len > 0);
+        // An act whose body uses the `Ctx` (an edit report, an effect, `ctx`) is in the table
+        // with the `Ctx`, and reports its arms itself. Any other act is pure, so `TestHost` runs
+        // it: with arms it returns its mask too, and the op's act reports it (V2, 15.1).
+        const with = edits.len > 0 or g.needsCtx(&body);
+        if (edits.len > 0 or (arms != null and with)) g.uses_ctx = true;
         g.table = if (with) .acts_with else .acts;
         g.r_counter = 0;
         g.e_counter = 0;
-        const blk = try g.renderBody(&body, arms != null);
+        const blk = try g.renderBody(&body, arms != null, with);
         var mode: u8 = undefined;
         var what: []const u8 = undefined;
         const directive = if (g.attrKind(at.*) == .bind) try g.print("{s}:{s} ({s})", .{ at.prefix, at.arg.text(g.src), event }) else event;
@@ -3296,14 +3403,18 @@ pub const Gen = struct {
             ev = o.items;
         }
         try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
-        try g.explainLeaves(&body);
+        try g.explainLeaves(&body, at.value.expr.span.start, arms != null);
         if (with) {
             try g.addImport("import core.Ctx");
             const idx = try g.addArm(&g.acts_with, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
             return .{ .event = ev, .mode = mode, .idx = idx, .with = true, .deps = deps, .drop_self = drop_self, .arms = arms orelse "", .writers = ats.tokens };
         }
         const idx = try g.addArm(&g.acts, false, at.value.expr.span.start, what, blk.lines.items, blk.result);
-        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self };
+        if (arms != null) {
+            g.acts.items[idx].mask = true;
+            g.acts_mask = true;
+        }
+        return .{ .event = ev, .mode = mode, .idx = idx, .with = false, .deps = deps, .drop_self = drop_self, .arms = arms orelse "" };
     }
 
     /// `xs = xs.op(args)` with `xs` a model field and `op` an edit, or `xs = []`; null for
@@ -3463,8 +3574,10 @@ pub const Gen = struct {
     }
 
     /// The write set of each run of `body`: the base (the runs of its own group) and the
-    /// arms in order. Null when the act cannot report (no arm, more than 58, a set of all).
-    fn runSets(g: *Gen, body: *const Body) E!?struct { base: u64, arms: []u64 } {
+    /// arms in order. Null when the act cannot report (no arm and no reported edit, more
+    /// than 58 arms, a set of all). `edits`: the act reports edits, so it gets the base
+    /// report with no arm too (the engine trusts "no edit report" only after it, 3.4).
+    fn runSets(g: *Gen, body: *const Body, edits: bool) E!?struct { base: u64, arms: []u64 } {
         var base: u64 = 0;
         var arms: std.ArrayList(u64) = .empty;
         for (body.runs) |r| {
@@ -3472,25 +3585,45 @@ pub const Gen = struct {
             if (set == ALL_FIELDS) return null;
             if (r.arm == null) base |= set else try arms.append(g.a, set);
         }
-        if (arms.items.len == 0 or arms.items.len > 58) return null;
+        if ((arms.items.len == 0 and !edits) or arms.items.len > 58) return null;
         return .{ .base = base, .arms = arms.items };
     }
 
     /// The V tokens of the op (`#b<base> #<arm 0> ...`, BOINK_RUN_WRITES 3.2), or null.
-    fn armTokens(g: *Gen, body: *const Body, deps: u64) E!?[]const u8 {
-        if (!g.opts.arm_reports or g.component or deps == ALL_FIELDS) return null;
-        const rs = try g.runSets(body) orelse return null;
+    fn armTokens(g: *Gen, body: *const Body, deps: u64, edits: bool) E!?[]const u8 {
+        // The view lowering (DVUI) has no op `b` for the tokens, and its host drops kind 10
+        // (BOINK_RUN_WRITES Q5): the static set, so no report.
+        if (!g.opts.arm_reports or g.component or g.viewLowering() or deps == ALL_FIELDS) return null;
+        const rs = try g.runSets(body, edits) orelse return null;
         var o: std.ArrayList(u8) = .empty;
         try o.print(g.a, "#b{d}", .{rs.base});
         for (rs.arms) |m| try o.print(g.a, " #{d}", .{m});
         return o.items;
     }
 
-    /// The `write` and `run` rows of `boink explain` (and the hover): each leaf of a body
-    /// with more than one, and each run of a nested group (an arm).
-    fn explainLeaves(g: *Gen, body: *const Body) E!void {
+    /// The `write`, `arm` and `rest` rows of `boink explain` (and the hover): each leaf of a
+    /// body with more than one; when the act reports (`reports`, BOINK_RUN_WRITES 3.2), each
+    /// arm (a run of a nested group) with its set and the base (`rest`, at the handler `pos`):
+    /// the sets the engine joins at run time.
+    fn explainLeaves(g: *Gen, body: *const Body, pos: u32, reports: bool) E!void {
         if (body.toks.len == 0) return;
         const tk = body.toks;
+        if (!reports) {
+            if (body.leaves.len > 1) for (body.leaves) |lf| {
+                const s0 = tk[lf.first].start;
+                try g.ex_leaves.append(g.a, .{ .pos = lf.pos, .len = tk[lf.end - 1].end - s0, .kind = "write", .what = try g.shortText(body.buf[s0..tk[lf.end - 1].end]), .deps = try g.writeSet(&.{lf}) });
+            };
+            return;
+        }
+        var base: u64 = 0;
+        for (body.runs) |r| if (r.arm == null) {
+            base |= try g.writeSet(body.leaves[r.first .. r.first + r.len]);
+        };
+        var any_arm = false;
+        for (body.runs) |r| if (r.arm != null) {
+            any_arm = true;
+        };
+        if (any_arm) try g.ex_leaves.append(g.a, .{ .pos = pos, .kind = "rest", .what = "", .deps = base });
         if (body.leaves.len > 1) for (body.leaves) |lf| {
             const s0 = tk[lf.first].start;
             const e0 = tk[lf.end - 1].end;
@@ -3501,7 +3634,7 @@ pub const Gen = struct {
             const first = body.leaves[r.first];
             const last = body.leaves[r.first + r.len - 1];
             const s0 = tk[first.first].start;
-            try g.ex_leaves.append(g.a, .{ .pos = first.pos, .len = tk[last.end - 1].end - s0, .kind = "run", .what = try g.print("arm {d}", .{arm}), .deps = try g.writeSet(body.leaves[r.first .. r.first + r.len]) });
+            try g.ex_leaves.append(g.a, .{ .pos = first.pos, .len = tk[last.end - 1].end - s0, .kind = "arm", .what = try g.print("{d}", .{arm}), .deps = try g.writeSet(body.leaves[r.first .. r.first + r.len]) });
         }
     }
 
@@ -4813,10 +4946,19 @@ pub const Gen = struct {
             if (g.texts.items.len > 0) try o.ln(a, 0, "");
             try g.table_(&o, "boink_keys", sig_k, try g.params(.keys), g.keys.items, "keys hole");
         }
+        // With a pure act that reports arms, every pure act returns its arm mask too (0: no arm).
+        if (g.acts_mask) for (g.acts.items) |*arm| {
+            var r: Buf = .{};
+            try r.s(a, "(");
+            try r.buf(a, arm.result);
+            try r.s(a, if (arm.mask) ", " ++ avar ++ ")" else ", 0)");
+            arm.result = r;
+        };
         if (g.acts.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers ----");
-            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, g.model });
+            const ret = if (g.acts_mask) try g.print("({s}, U64)", .{g.model}) else g.model;
+            const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, ret });
             const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "ev" else "_ev" });
             try g.table_(&o, "boink_acts", sig, ps, g.acts.items, "handler");
         }
@@ -4860,8 +5002,9 @@ pub const Gen = struct {
                 try o.ln(a, 0, "");
             }
             if (g.acts.items.len > 0) {
+                // The view's handler drops the arm mask: only the op list carries arm sets.
                 try o.ln(a, 0, try g.print("boink_on : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, "boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))");
+                try o.ln(a, 0, try g.print("boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev){s}))", .{if (g.acts_mask) ".0" else ""}));
                 try o.ln(a, 0, "");
             }
             if (g.acts_with.items.len > 0) {
@@ -5188,11 +5331,24 @@ pub const Gen = struct {
         }
         if (g.acts.items.len > 0) {
             try o.ln(a, 0, "");
-            if (!C) try o.ln(a, 0, try g.print("boink_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
-            try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
+            if (g.acts_mask) {
+                // The act's arm mask goes to the host (kind 10, `arm`; BOINK_RUN_WRITES 3.3).
+                try o.ln(a, 0, "# A pure act with arms gives its arm mask; the host joins the sets of the arms that ran.");
+                try o.ln(a, 0, try g.print("boink_ab : U64, (U32 -> Ctx({s})) -> Box((Template.Call({s}) => Box({s})))", .{ M, M, M }));
+                try o.ln(a, 0, "boink_ab = |boink_i, boink_cx| Box.box(|boink_c| {");
+                try o.ln(a, 1, "(boink_m, boink_a) = boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)");
+                try o.ln(a, 1, "if boink_a != 0 {");
+                try o.ln(a, 2, "Ctx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())");
+                try o.ln(a, 1, "}");
+                try o.ln(a, 1, "Box.box(boink_m)");
+                try o.ln(a, 0, "})");
+            } else {
+                if (!C) try o.ln(a, 0, try g.print("boink_ab : U64 -> Box((Template.Call({s}) => Box({s})))", .{ M, M }));
+                try o.ln(a, 0, try g.print("boink_ab = |{s}boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, {s}Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))", .{ sp, sp }));
+            }
         }
         // One op from its spec.
-        const cx = if (any_with or g.branch_tables.items.len > 0) "boink_cx" else "_boink_cx";
+        const cx = if (any_with or g.acts_mask or g.branch_tables.items.len > 0) "boink_cx" else "_boink_cx";
         try o.ln(a, 0, "");
         try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st| {{", .{ sp, cx }));
         try o.ln(a, 1, "boink_code = boink_o.c");
@@ -5217,7 +5373,7 @@ pub const Gen = struct {
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
         }
         if (g.acts.items.len > 0 or any_with) {
-            const ab = try g.print("boink_ab({s}boink_o.i)", .{sp});
+            const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ sp, if (g.acts_mask) ", boink_cx" else "" });
             const wb = "Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))";
             const act = if (!any_with) ab else if (g.acts.items.len == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
             const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, scope.modes) else boink_code" else "boink_code";
@@ -6240,19 +6396,23 @@ test "handler bodies (R1): leaves, runs and V's arm reports, from the tokens" {
     const src = "<script lang=\"roc\">\nModel : { n : I64, s : Str, t : Str }\n</script>\n" ++
         "<main onkeydown={|e|\n\tmatch e {\n\t\t\"a\" => { n = n + 1 }\n\t\tk if k == \"b\" => {\n\t\t\ts = k\n\t\t\tt = s\n\t\t}\n\t\t_ => {}\n\t}\n\tt = t\n\t\t|> Str.concat(\"!\")\n}>{n}</main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
-    // Reports off (the default): no `arm` word, no `#` token.
-    const off = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    // Reports off (boink's tests only): no `arm` word, no `#` token.
+    const off = try compile(a, src, .{ .file = "M.boink", .module = "M", .arm_reports = false }, &d);
     try std.testing.expect(std.mem.indexOf(u8, off.roc, "\"arm\"") == null and std.mem.indexOf(u8, off.roc, " #b") == null);
     // A leaf reads the model of the leaves before it: `t = s` reads `$boink_m.s`; the binder `k` stays.
     try std.testing.expect(std.mem.indexOf(u8, off.roc, "$boink_m = { ..$boink_m, s: k }\n\t\t\t\t\t$boink_m = { ..$boink_m, t: $boink_m.s }") != null);
     // The continued line is one leaf.
     try std.testing.expect(std.mem.indexOf(u8, off.roc, "$boink_m = boink_over_t($boink_m, |t| t\n") != null);
-    const on = try compile(a, src, .{ .file = "M.boink", .module = "M", .arm_reports = true }, &d);
+    const on = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
     const want = [_][]const u8{
-        // The base report first, then each run of a nested group before its first leaf.
-        "var $boink_m = m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n",
-        "\"a\" => {\n\t\t\t\t\tCtx.edit!(boink_ctx, \"arm\", \"2\")\n\t\t\t\t\t$boink_m = boink_over_n(",
-        "k if k == \"b\" => {\n\t\t\t\t\tCtx.edit!(boink_ctx, \"arm\", \"4\")\n\t\t\t\t\t$boink_m = { ..$boink_m, s: k }",
+        // The mask with the base bit first, then each run of a nested group sets its bit
+        // before its first leaf; the pure act returns it with the model (V2, 15.1), and the
+        // op's act (`boink_ab`) reports it.
+        "var $boink_m = m\n\t\t\tvar $boink_a = 1.U64\n",
+        "\"a\" => {\n\t\t\t\t\t$boink_a = $boink_a.bitwise_or(2)\n\t\t\t\t\t$boink_m = boink_over_n(",
+        "k if k == \"b\" => {\n\t\t\t\t\t$boink_a = $boink_a.bitwise_or(4)\n\t\t\t\t\t$boink_m = { ..$boink_m, s: k }",
+        "\t\t\t($boink_m, $boink_a)\n",
+        "Ctx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())",
         // Static set, base (`t`), arm 0 (`n`), arm 1 (`s t`).
         "b: \"7 #b4 #1 #6\"",
     };
@@ -6260,7 +6420,112 @@ test "handler bodies (R1): leaves, runs and V's arm reports, from the tokens" {
         std.debug.print("missing: {s}\n---\n{s}\n", .{ w, on.roc });
         return error.TestUnexpectedResult;
     };
-    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, on.roc, "\"arm\""));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, on.roc, "\"arm\""));
+}
+
+fn expectIn(hay: []const u8, want: []const []const u8, not: []const []const u8) !void {
+    for (want) |w| if (std.mem.indexOf(u8, hay, w) == null) {
+        std.debug.print("missing: {s}\n---\n{s}\n", .{ w, hay });
+        return error.TestUnexpectedResult;
+    };
+    for (not) |w| if (std.mem.indexOf(u8, hay, w) != null) {
+        std.debug.print("unwanted: {s}\n---\n{s}\n", .{ w, hay });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "V2: reports by default; pure acts return their mask, the base report of an edit act, explain arm lines" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str, xs : List(Str) }\n</script>\n";
+    // A pure act with arms and one with none: the pure table returns the mask (0: no arm),
+    // the view's handler drops it (`TestHost` runs it), the op's act reports it.
+    {
+        const src = head ++ "<main><b onclick={|_| if n > 1 { n = 0 } else { s = \"x\" }}>a</b><i onclick={|_| n = n + 1}>b</i>{n}{s}</main>";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try expectIn(out.roc, &.{
+            "boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)",
+            "\t\t\t($boink_m, $boink_a)\n",
+            "\t\t\t($boink_m, 0)\n",
+            "Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0)",
+            "(boink_m, boink_a) = boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)\n\tif boink_a != 0 {\n\t\tCtx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())",
+            "act: boink_ab(boink_o.i, boink_cx)",
+            "b: \"3 #b0 #1 #2\", i: 0, j: 0 }",
+            // The act with no arm has no token.
+            "b: \"1\", i: 1, j: 0 }",
+        }, &.{ "boink_acts_with", "boink_on_with", "Ctx.edit!(boink_ctx" });
+        const ex = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+        try expectIn(ex.explain, &.{
+            "M.boink:4:23  handler  click, no list  writes n s\nM.boink:4:23  rest  writes nothing\n",
+            "M.boink:4:34  arm 0  writes n\n",
+            "M.boink:4:49  arm 1  writes s\n",
+        }, &.{"  run  "});
+        // Reports off: the module of HEAD (no mask, no token).
+        const off = try compile(a, src, .{ .file = "M.boink", .module = "M", .arm_reports = false }, &d);
+        try expectIn(off.roc, &.{ "boink_acts : U64, Model, List(U64), U64, Str -> Model", "act: boink_ab(boink_o.i)" }, &.{ "(Model, U64)", " #b", "$boink_a" });
+    }
+    // No act with arms: the pure table returns the model only.
+    {
+        const src = head ++ "<main><i onclick={|_| n = n + 1}>b</i>{n}</main>";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try expectIn(out.roc, &.{ "boink_acts : U64, Model, List(U64), U64, Str -> Model", "Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev))", "act: boink_ab(boink_o.i)" }, &.{ "(Model, U64)", "$boink_a" });
+    }
+    // An act with a `Ctx` reports its mask itself, at its end.
+    {
+        const src = head ++ "<main><i onclick={|_| if n > 0 { ctx.log!(\"x\"); n = 0 }}>b</i>{n}</main>";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try expectIn(out.roc, &.{ "\t\t\tCtx.edit!(boink_ctx, \"arm\", $boink_a.to_str())\n\t\t\t$boink_m\n", "b: \"1 #b0 #1\", i: 0, j: 1 }" }, &.{"(Model, U64)"});
+    }
+    // An act with a reported edit and no arm: the base report and `#b` (the engine trusts
+    // "no edit report" only after it, 3.4).
+    {
+        const src = head ++ "<main><i onclick={|_| xs = xs.append(s)}>b</i>{#each xs as x (x)}<p>{x}</p>{/each}</main>";
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+        try expectIn(out.roc, &.{ "var $boink_m = m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n", " #b" }, &.{"$boink_a"});
+    }
+}
+
+test "V2: two field writes to one item are one item update (2f), with the field write set" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nT : { id : U64, title : Str, draft : Str, editing : Bool }\nModel : { ts : List(T) }\n</script>\n<ul>{#each ts as t (t.id)}<li onkeydown={|e| ";
+    const tail = "}>{t.title}{t.draft}{t.editing}</li>{/each}</ul>";
+    const Case = struct { body: []const u8, want: []const []const u8, not: []const []const u8 };
+    const cases = [_]Case{
+        // Fused: the second reads `t.title`, which the first does not write.
+        .{ .body = "if e == \"Escape\" { t.editing = Bool.False; t.draft = t.title }", .want = &.{"$boink_m = boink_over_0($boink_m, env, d, |t| { ..t, editing: Bool.False, draft: t.title })\n"}, .not = &.{"|t| { ..t, editing: Bool.False }"} },
+        // Three on lines of their own.
+        .{ .body = "t.editing = Bool.False\n\tt.draft = \"\"\n\tt.title = e", .want = &.{"|t| { ..t, editing: Bool.False, draft: \"\", title: e })"}, .not = &.{} },
+        // Not fused: the second reads the field the first wrote.
+        .{ .body = "t.draft = e; t.title = t.draft", .want = &.{ "|t| { ..t, draft: e })", "|t| { ..t, title: t.draft })" }, .not = &.{} },
+        // Not fused: the same field twice; a local between them; the item whole.
+        .{ .body = "t.draft = e; t.draft = \"x\"", .want = &.{ "|t| { ..t, draft: e })", "|t| { ..t, draft: \"x\" })" }, .not = &.{} },
+        .{ .body = "t.draft = e\n\tk = 1\n\tt.title = e", .want = &.{ "|t| { ..t, draft: e })", "|t| { ..t, title: e })" }, .not = &.{} },
+        .{ .body = "t.draft = e; t.title = f(t)", .want = &.{ "|t| { ..t, draft: e })", "|t| { ..t, title: f(t) })" }, .not = &.{} },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body, tail });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            std.debug.print("{s}\n{s}\n", .{ c.body, d.out.items });
+            return e;
+        };
+        expectIn(out.roc, c.want, c.not) catch |e| {
+            std.debug.print("body: {s}\n", .{c.body});
+            return e;
+        };
+    }
+    // The write set stays the fields: the arm of the fused writes has their two bits.
+    const src = try std.mem.concat(a, u8, &.{ head, cases[0].body, tail });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const ex = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    try expectIn(ex.explain, &.{"arm 0  writes ts[].editing ts[].draft\n"}, &.{});
 }
 
 test "handler bodies (R1): statement starts and the record rule (3.2)" {

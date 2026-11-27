@@ -1208,7 +1208,7 @@ const Explained = struct {
     writes: ?[]const []const u8 = null,
     labels: ?[]const []const u8 = null,
     why: ?[]const u8 = null,
-    /// The length of a leaf's or a run's text (`write`, `run` rows, R1): the part ends there.
+    /// The length of a leaf's or an arm's text (`write`, `arm` rows, R1, V2): the part ends there.
     len: ?u32 = null,
 };
 
@@ -1354,7 +1354,7 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
         if (best == null or start > best.?) best = start;
     }
     const at = best orelse return null;
-    // In a leaf or a run of a handler body (R1): its handler's row too.
+    // In a leaf or an arm of a handler body (R1, V2): its handler's row too.
     var handler_at: ?u32 = null;
     for (rows) |r| {
         if (!std.mem.eql(u8, r.kind, "handler")) continue;
@@ -1367,19 +1367,32 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
     var leaf = false;
     for (rows) |r| {
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
-        if (start == at and (std.mem.eql(u8, r.kind, "write") or std.mem.eql(u8, r.kind, "run"))) leaf = true;
+        if (start == at and (std.mem.eql(u8, r.kind, "write") or std.mem.eql(u8, r.kind, "arm"))) leaf = true;
+    }
+    // On a handler: the sets of its arms too (V2, docs/BOINK_RUN_WRITES.md 3.2), which the
+    // engine joins at run time from the arms that ran.
+    var arms_to: ?u32 = null;
+    for (rows) |r| {
+        const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
+        if (start == at and !leaf and std.mem.eql(u8, r.kind, "handler")) arms_to = partEnd(src, start);
     }
     var md: std.ArrayList(u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (rows) |r| {
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
         const of_handler = leaf and handler_at != null and start == handler_at.? and std.mem.eql(u8, r.kind, "handler");
-        if ((start != at and !of_handler) or std.mem.eql(u8, r.kind, "static")) continue;
+        const its_arm = arms_to != null and start > at and start <= arms_to.? and std.mem.eql(u8, r.kind, "arm");
+        if ((start != at and !of_handler and !its_arm) or std.mem.eql(u8, r.kind, "static")) continue;
         const set = r.reads orelse r.writes orelse r.labels;
         const verb = if (r.writes != null or std.mem.eql(u8, r.kind, "handler")) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "reads and writes" else "reads";
         var line: std.ArrayList(u8) = .empty;
         const name = if (std.mem.eql(u8, r.kind, "keys")) "keys of" else if (std.mem.eql(u8, r.kind, "scope")) "label scope of" else r.kind;
-        try line.print(a, "**{s}** `{s}` {s} ", .{ name, r.what, verb });
+        if (std.mem.eql(u8, r.kind, "arm"))
+            try line.print(a, "**arm {s}** {s} ", .{ r.what, verb })
+        else if (r.what.len == 0)
+            try line.print(a, "**{s}** {s} ", .{ name, verb })
+        else
+            try line.print(a, "**{s}** `{s}` {s} ", .{ name, r.what, verb });
         if (set) |paths| {
             if (paths.len == 0) try line.appendSlice(a, "nothing of the model");
             for (paths, 0..) |p, k| try line.print(a, "{s}`{s}`", .{ if (k == 0) "" else ", ", p });

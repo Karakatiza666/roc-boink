@@ -17,7 +17,8 @@ TodoMvc.boink:68:40  hole  bind:value  reads todos todos.draft
 TodoMvc.boink:68:40  handler  bind:value (input), item  writes todos.draft
 TodoMvc.boink:68:67  handler  keydown, item  writes todos
 TodoMvc.boink:68:108  handler  keydown, item  writes todos
-TodoMvc.boink:68:159  run  arm 0  writes todos
+TodoMvc.boink:68:108  rest  writes nothing
+TodoMvc.boink:68:159  arm 0  writes todos
 TodoMvc.boink:68:185  handler  blur, item  writes todos
 TodoMvc.boink:75:7  hole  {#if}  reads todos
 TodoMvc.boink:77:38  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)

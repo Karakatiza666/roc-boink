@@ -1,0 +1,48 @@
+<script lang="roc">
+Todo : { id : U64, title : Str, draft : Str, editing : Bool }
+
+Model : { count : I64, note : Str, todos : List(Todo), next : U64, log : List(Str) }
+
+reset : Model -> Model
+reset = |m| { ..m, count: 0, note: "" }
+</script>
+
+<script module lang="roc">
+import core.Ctx
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { count: 0, note: "", todos: [], next: 1, log: [] }
+</script>
+
+<!-- V2 (docs/BOINK_RUN_WRITES.md 3.2, 15): each arm of a handler gets a write set. A pure act
+     returns its arm mask with the model and the op's act reports it; `TestHost` runs the
+     pure act and drops the mask. -->
+<main onkeydown={|e|
+	match e {
+		"+" => { count = count + 1 }
+		"-" => {
+			count = count - 1
+			note = "down"
+		}
+		_ => {}
+	}
+	next = next
+}>
+	<!-- An if and its else: two arms, an empty base. -->
+	<button id="flip" onclick={|_| if count > 0 { count = 0 } else { note = "flip" }}>f</button>
+	<!-- An arm in a loop sets its bit once for the act. -->
+	<button id="loop" onclick={|_| for k in [1, 2] { if k > 1 { count = count + k } }}>l</button>
+	<!-- An arm that writes `model`: the set of all, so the act does not report. -->
+	<button id="all" onclick={|_| if count > 9 { model = reset(model) }}>a</button>
+	<!-- An effect: the act has the Ctx and reports its mask itself. -->
+	<button id="fx" onclick={|_| if count > 0 { ctx.log!("big"); note = "logged" }}>x</button>
+	<!-- An edit with no arm: the base report only (no edit report is trusted without it). -->
+	<button id="add" onclick={|_| todos = todos.append({ id: next, title: "t", draft: "t", editing: Bool.False })}>+</button>
+	<ul>
+		{#each todos as todo (todo.id)}
+			<!-- Escape: two fields of the item as one item update (2f), with their field set. -->
+			<li onkeydown={|e| if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title } else if e == "Enter" { todo.title = todo.draft; todo.editing = Bool.False }}>{todo.title} {todo.draft} {#if todo.editing}e{/if}</li>
+		{/each}
+	</ul>
+	<p>{count} {note}</p>
+</main>

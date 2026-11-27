@@ -1,6 +1,6 @@
 # Boink: write sets from what a template handler did
 
-Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
+Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. V2 (boink) built 2026-11-27: section 15; it changes 3.2 (two act tables stay, one report per act from a mask, 15.2). It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
 
 Evidence labels: [source] read at path:line; [measured] run here; [inferred] reasoning, not checked.
 
@@ -174,7 +174,7 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | V0 | Probe. (a) Hand-edit the generated Roc of `examples/todomvc_tpl` with the keydown as statements and the reports of 3.2, plus a stub engine word; release sizes against today. (b) A DVUI template with `xs = xs.append(e)`: does the list update (the `=list` risk of 3.4)? | `.tmp/v0/` | desktop session | A table in this doc: bytes per arm, engine bytes, the DVUI answer | - |
 | V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
 | V1 [E] | Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
-| V2 | boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
+| V2 | Done 2026-11-27 (boink 0.17.0, section 15). boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
 | V3 | Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
 | V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
@@ -675,3 +675,118 @@ By function (outer_tpl, release built with `--debug` for the names, the same cod
 | **Total** | **+986** (+991 linked) | |
 
 Cuts taken while building: the n-ary `joinArms` in place of a `joinSets` per entry (-5 B), the search with `std.mem.eql` in place of a plain loop and `WPATHS` set once after the acts (together -70 B), the `arm` word through `addEdit`'s word list and number parser. Tried and not kept: the per-act step as a separate function (+55 B: the compiler inlined it anyway).
+
+## 15. V2 result
+
+Built 2026-11-27 (boink 0.17.0) on master `4a21c8c` in a worktree, every build and test a capped job [measured]. Files: `.tmp/v2/` (`mk_probe.py` makes the probes: calc_tpl and the TodoMVC template as on master, and TodoMVC s2, the 12.7 form with both keydowns as statements; `build_probes.sh`, `fdiff.py` the function size diff, `smoke.sh` with the V3cp and V3p smoke scripts, `mut/` the mutants).
+
+### 15.1 What is built
+
+| Part | Where |
+|---|---|
+| Run reports on by default. `Options.arm_reports` stays for boink's own tests; the command flag `--arm-reports` is removed (no flag turns them off) | `gen.zig`, `main.zig` |
+| The arm mask: `var $boink_a = 1.U64` first in the act (bit 0, the base report), `$boink_a = $boink_a.bitwise_or(<2^(k+1)>)` as the first line of arm k. One report per act, `arm <mask>`, whatever arms ran. An arm in a loop sets its bit once | `gen.zig` `armReport`, `renderBody` |
+| A pure act with arms returns `($boink_m, $boink_a)`. Then every act of the pure table returns a pair (`($boink_m, 0)`: no arm). The op's act (`boink_ab`) sends `Ctx.edit!(ctx, "arm", mask)` when the mask is not 0. The view's handler drops the mask (`.0`): `TestHost` and the flavors that lower the view run the act as before | `gen.zig` `emit`, `emitOps` |
+| An act with a `Ctx` (an effect, `ctx`, an edit report) sends `Ctx.edit!(boink_ctx, "arm", $boink_a.to_str())` at its end | `gen.zig` `renderBody` |
+| An act with an edit report and no arm sends the base report first (`Ctx.edit!(boink_ctx, "arm", "1")`), and its op has `#b<static>`: the engine trusts "no edit report" only after it (3.4) | `gen.zig` `runSets`, `armTokens` |
+| No report: a component, a subscription, the view lowering (DVUI: no op `b`, and its host drops kind 10, Q5), a set of all, more than 58 arms | `gen.zig` `armTokens` |
+| 2f: writes to distinct fields of one `{#each}` item, one after the other with only white space between them, in one run, are one `boink_over_K` with one record update. A later write may read the item only at a field that no earlier write of the group wrote, and no other template name. The write set stays the fields | `gen.zig` `fuseLen`, `renderFused` |
+| `boink explain`: `arm k  writes ...` at the first leaf of each arm and `rest  writes ...` (the base) at the handler, for an act that reports (the R1 `run` rows are gone). The hover of a handler lists its `rest` and its arms; the hover of a leaf shows its arm | `gen.zig` `explainLeaves`, `explainReport`; `lsp_analyze.zig` `explainAt` |
+
+### 15.2 Changes to the design
+
+| # | Design | Built | Why |
+|---|---|---|---|
+| 1 | One act table per module, every act with the `Ctx` (3.2, 12.3) | The two tables of today: the pure table and the table with a `Ctx` for the acts that use it. A pure act with arms returns its mask | `TestHost.fire_on` is pure and runs `Pure` handlers only (it skips a `With` handler: `packages/core/TestHost.roc` `fire_on`, `Act`). With every act in a `Ctx` table, no handler of a template module with an arm would run in a `roc test` expect (`tests/boink/body_forms/app.roc` fires its keydown `match`). It is also smaller: a module with no `Ctx` act keeps the `Ctx` maker dead (host `start` +180 B on calc_tpl when every act gets the `Ctx`) and links no kind 10 `say!` path (15.3) |
+| 2 | A report line per arm, `Ctx.edit!(boink_ctx, "arm", "<2^(k+1)>")`; one report at the end with a mask in a Roc variable rejected (7: "needs a value threaded through every rendered statement") | One report per act, the mask in `var $boink_a` | Since R1 an act is a Roc block with `var $boink_m`, so a second `var` needs no threading. An arm line is then a bit operation, not a host call (15.3) |
+| 3 | A shared helper `boink_arm!(ctx, mask)` if smaller | Not built | LLVM inlines it: the probe gave the same bytes as the inline lines (calc_tpl 90,542 B both) |
+| 4 | `run` rows (R1) | `arm k` and `rest` rows, as 3.2 says | |
+
+### 15.3 Bytes
+
+Release wasm (`roc build --opt=size`, `release-ops`, the V1 host of `4a21c8c`):
+
+| Variant | calc_tpl | TodoMVC s2 | TodoMVC (master) |
+|---|---|---|---|
+| boink 0.16.0, no reports | 88,733 | 102,061 | 99,982 |
+| 0.17.0, reports off (`Options.arm_reports`) | 88,733 | 100,682 | 99,982 |
+| 0.17.0, the mask with no arm line (probe) | 89,754 | 101,266 | 100,705 |
+| 0.17.0 (V2) | 89,662 | 101,339 | 100,680 |
+| Reporting acts, report lines (base and arms) | 2, 11 | 3, 7 | 1, 2 |
+| Probe: design 3.2 (one `Ctx` table, a line per arm) | 90,542 | 102,172 | 101,151 |
+| Probe: one `Ctx` table, the mask | 90,182 | 102,060 | 101,061 |
+
+By function (`--debug` builds of the same code, function bodies by name; Roc's hashed names paired by size; `.tmp/v2/fdiff.py`), reports off to V2:
+
+| Part | calc_tpl | TodoMVC s2 | TodoMVC (master) |
+|---|---|---|---|
+| The pure act table (`boink_acts`, the op's act inlined): pairs for every act, the mask, the report call | +401 | +576 | +641 |
+| A new Roc function of 400 B (the `U64` to `Str` of the mask [inferred]; the TodoMVC builds have it already) | +400 | 0 | 0 |
+| Op data (`#b` and `#` tokens) | +119 | +82 | +58 |
+| Host (`ArrayList.append` -27, `refreshBlock` +10) | -17 | -17 | -17 |
+| Other (types, the rest) | +26 | +16 | +16 |
+| Total | +929 | +657 | +698 |
+
+| Per report line | calc_tpl | TodoMVC s2 | TodoMVC (master) | Gate (12.5) |
+|---|---|---|---|---|
+| An arm line (V2 less the probe with no arm line, over the arm lines) | -10 (-92 / 9) | +18 (73 / 4) | -25 (1 line) | At most 60 B: met |
+| All of V2 over all lines | 84 (929 / 11) | 94 (657 / 7) | 349 (698 / 2) | |
+
+The cost of V2 is a fixed part per module that reports (the pairs, the op's report, the mask's `to_str`): +584 B to +1,021 B with the op data. An arm then costs at most 18 B (op data: 4 to 11 B per `#` token, in the fixed part above). A module with no reporting act is unchanged (0 B; 12.5 gate: at most +50 B).
+
+Why V3cp measured about 105 B per line (13.2, the design of 3.2, by hand): split with the same probes on calc_tpl. Every act in a `Ctx` table: +311 B (the host's `Ctx` maker `start` +180, the table +73, types and the rest). The first report: about 760 B (the kind 10 `say!` path, a 710 B Roc function, and a 400 B one, less inlining). Then each arm line 54 B (TodoMVC s2) to 61 B (calc_tpl), and each base line after the first about 100 B. So 1,924 B / 11 lines held about 1,100 B of first-report cost. V2 pays none of the first two: no `Ctx` maker (pure acts), and the pure act's report is one call from `boink_ab`.
+
+2f (TodoMVC s2, reports off): 100,682 B against 99,982 B for the template of master: the rewrite costs +700 B (gate of 12.7: at most +720 B; u2f measured +697). Without 2f (0.16.0) it was +2,079 B (s0 in 11.1: +2,078). V3 on top: the arms +657 B (the arms and engine gate of 12.7 is +2,040 B with the engine's +991 B of 14.4: +1,648 B, met).
+
+### 15.4 Hole calls
+
+Check host (`ops` flavor, render law and `verify` on), Chromium, `.tmp/v3cp/smoke.mjs` and `.tmp/v3p/smoke.mjs`:
+
+| App | Reports | Calls | Law, promises, errors |
+|---|---|---|---|
+| calc_tpl keydown | V2 | digit 2, `+` 6, `=` 11, `=` by zero 2, Backspace 1, Escape 8, `m` 1, Shift 0, ArrowLeft 0, Enter 13 | 25/0, 0, 0 |
+| calc_tpl keydown | off | 11, 11, 13, 14, 14, 13, 13, 13, 13, 15: the static set | 25/0, 0, 0 |
+| calc_tpl clicks | V2 | digit 2, `+` 6, `=` 15, `=` by zero 2, Backspace 1, Escape 8, `m` 2 | |
+| TodoMVC s2 | V2 | key `a` 0, Enter 12, edit key `x` 0, Escape 9, commit 11, drop 7 | 14/0, 0, 0 |
+| TodoMVC s2 | off | 8, 12, 12, 11, 11, 7 | 14/0, 0, 0 |
+| TodoMVC (master) | V2 | 11, 15, 12, 11, 11, 7: as 0.16.0 (its keydowns write `model` and the whole item, and the merged edit field handler has an act with no arm, so it does not narrow; V3 rewrites them) | 14/0, 0, 0 |
+| TodoMVC (master) | 0.16.0 | 11, 15, 12, 11, 11, 7 | 14/0, 0, 0 |
+
+Every run ends in the same page state as without reports (the smoke scripts read it after each event).
+
+### 15.5 Gates
+
+On `4a21c8c` with the V2 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new `tests/boink/arms` with its expects, every example `boink check`), `boink-lsp-test` (the new hover cases), `e2e-templates` (20 of 20, with the build-and-exec roc shim), `e2e-web-1`, `e2e-web-2`, `l3-sets` (the first run failed `tests/e2e/stress_test.roc` with `Leak("3 1 112240 0", "3 1 112752 0")`: that test runs the L3 app `examples/stress.roc`, which boink does not build; the second run passed), `parity-web`, `dvui-tpl`, `desktop-host`, `desktop-test-2`, `desktop-test-3`: all pass. Then rebased on `5940965` (build.zig, ci.sh and DVUI docs only): `boink-test`, `boink-lsp-test` and `sizes` again. `markup.zig` is unchanged, so `scripts/desktop.sh specs_app` was not needed.
+
+### 15.6 Mutants
+
+Each a capped build and test; `.tmp/v2/mut/` (`apply.py`, `run.sh`):
+
+| Mutant | Killed by |
+|---|---|
+| The line of arm 1 dropped | Unit test "handler bodies (R1): leaves, runs and V's arm reports" (no `bitwise_or(4)`); calc_tpl on the check host: render law 25/13, 13 broken promises (`+` makes 0 hole calls and the op sign stays empty) |
+| No `#b` token | Unit tests "handler bodies (R1)" and "V2: reports by default" (op `b`); on the check host the engine takes the static set (digit 11 calls, not 2) |
+| A wrong arm mask (the bit of the next arm) | Unit test "handler bodies (R1)"; calc_tpl on the check host: render law 25/15, 15 broken promises |
+| The fused 2f update writes only its first field | Unit test "V2: two field writes to one item"; the `tests/boink/arms` expect on the test host (Escape keeps the old draft: 67 of 68 passed) |
+
+### 15.7 Sizes
+
+`scripts/perf-record.sh sizes` on `5940965` with V2: no size over its budget. Three changed, recorded with `--update` in `perf/sizes.tsv`:
+
+| Size | Before | V2 | Delta | Budget | Why |
+|---|---|---|---|---|---|
+| `web/size/jsbench_tpl.wasm` | 83,636 | 83,740 | +104 | 84,480 | Its edit acts send the base report and get `#b` (15.1) |
+| `web/size/todomvc_tpl.wasm` | 99,982 | 100,680 | +698 | 100,992 | The drop keydown of the edit field reports its arm (15.3); no call is saved until V3 (15.8 row 2) |
+| `web/speed/jsbench_tpl.wasm` | 102,633 | 102,753 | +120 | 103,680 | As `web/size/jsbench_tpl.wasm` |
+
+The other 9 sizes and runtime.js are unchanged.
+
+### 15.8 Findings and not done
+
+| # | Item | For |
+|---|---|---|
+| 1 | `TestHost.fire_on` runs pure handlers only. A design that puts template acts in a `Ctx` table hides them from `roc test`; V2 keeps the pure table for that reason (15.2) | Any later step that moves acts to the `Ctx` table |
+| 2 | Handlers of one event on one element merge into one handler; it narrows only when each act has a table (14.1). An act with no arm and no edit report has no `#b` token, so it blocks the narrowing of the others (the edit field of the TodoMVC template on master: `todo = edit_key(e, todo)` and the drop `if`). V3's statements give both acts arms | V3 |
+| 3 | Q1 (rename `Ctx.edit!` to a report name) not done | Later |
+| 4 | DVUI keeps the static set (Q5): the view lowering has no tokens and no reports, and its host is unchanged | DVUI row |
+| 5 | Q3 (arms of `<boink:every>` and other subscriptions) not done: no reports there | After V3 |

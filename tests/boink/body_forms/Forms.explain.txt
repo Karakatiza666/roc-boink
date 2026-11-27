@@ -1,18 +1,20 @@
 Forms.boink:21:2  handler  keydown, no list  writes count note next draft
+Forms.boink:21:2  rest  writes nothing
 Forms.boink:22:12  write  count = count + 1  writes count
-Forms.boink:22:12  run  arm 0  writes count
+Forms.boink:22:12  arm 0  writes count
 Forms.boink:24:4  write  count = count - 1  writes count
-Forms.boink:24:4  run  arm 1  writes count note
+Forms.boink:24:4  arm 1  writes count note
 Forms.boink:25:4  write  note = "down ${k}"  writes note
 Forms.boink:28:4  write  next = next + 1  writes next
-Forms.boink:28:4  run  arm 2  writes next draft
+Forms.boink:28:4  arm 2  writes next draft
 Forms.boink:29:4  write  draft = ""  writes draft
 Forms.boink:34:32  hole  bind:value  reads draft
 Forms.boink:34:32  handler  bind:value (input), no list  writes draft
 Forms.boink:36:32  handler  keydown, no list  writes nothing
 Forms.boink:41:34  handler  click, full, edits todos  writes next todos
+Forms.boink:41:34  rest  writes next
 Forms.boink:41:55  write  todos = todos.append({ id: next + k, title:  ...  writes todos
-Forms.boink:41:55  run  arm 0  writes todos
+Forms.boink:41:55  arm 0  writes todos
 Forms.boink:41:127  write  next = next + 3  writes next
 Forms.boink:43:3  handler  click, no list  writes count note draft total
 Forms.boink:44:3  write  count = count + step  writes count
@@ -20,18 +22,20 @@ Forms.boink:46:3  write  total = total |> add(step)  writes total
 Forms.boink:48:3  write  draft = draft .concat("!")  writes draft
 Forms.boink:50:3  write  note = if count > 2 "big" else "small"  writes note
 Forms.boink:53:35  handler  click, no list  writes pos.x pos
+Forms.boink:53:35  rest  writes nothing
 Forms.boink:53:62  write  pos.x = 1  writes pos.x
-Forms.boink:53:62  run  arm 0  writes pos.x
+Forms.boink:53:62  arm 0  writes pos.x
 Forms.boink:53:81  write  pos = { x: 0, y: 0 }  writes pos
-Forms.boink:53:81  run  arm 1  writes pos
+Forms.boink:53:81  arm 1  writes pos
 Forms.boink:54:33  handler  click, no list  writes count total
 Forms.boink:54:33  write  count = 0  writes count
 Forms.boink:54:44  write  total = 0  writes total
 Forms.boink:56:3  handler  click, no list  writes note total
+Forms.boink:56:3  rest  writes nothing
 Forms.boink:57:15  write  total = total + n  writes total
-Forms.boink:57:15  run  arm 0  writes total
+Forms.boink:57:15  arm 0  writes total
 Forms.boink:58:16  write  note = "not a number"  writes note
-Forms.boink:58:16  run  arm 1  writes note
+Forms.boink:58:16  arm 1  writes note
 Forms.boink:62:3  keys  {#each todos as todo (todo.id)}  reads todos
 Forms.boink:63:21  handler  click, item  writes todos[].done
 Forms.boink:63:46  hole  text  reads todos todos.title
