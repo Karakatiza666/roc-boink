@@ -10,8 +10,8 @@ import core.Ctx
 import core.Io
 import core.Lens
 
-# tests/dvui/apps/rules.roc with an html view (tests/desktop/sched/rules.txt); the task
-# logic is the DVUI app's, unchanged. The scheduler's rule app: owners (a
+# tests/dvui/apps/rules.roc with an html view (tests/desktop/sched/rules.txt); the labels and task
+# logic are the DVUI app's. The scheduler's rule app: owners (a
 # handler's block, a task node, an `each` item), cancel by key (`ctx.latest!`,
 # `ctx.cancel!`, `io.latest!` sharing the key table), a `show`n task node, a write
 # that makes its own task stale (R7), a stale read after the item is removed (R9),
@@ -98,29 +98,36 @@ view =
 				"div",
 				[],
 				[
-					el("label", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())]),
-					el("button", [attr("id", "tick"), Html.on_click(|m| { ..m, ticking: !m.ticking })], [text("Tick")]),
-					Html.show(|m| m.ticking, Html.task("ticker", ticker!)),
-					el("label", [attr("id", "timer")], [text_of(|m| m.timer)]),
-					el(
-						"button",
-						[
-							attr("id", "restart"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.latest!(
-										"timer",
-										|io| {
-											io.sleep!(200)?
-											io.write!(|x| { ..x, timer: "fired" })
-											Ok({})
-										},
-									)
-									{ ..m, timer: "armed" }
-								},
-							),
-						],
-						[text("Restart")],
+					# Labels as in tests/dvui/apps/rules.roc: each label names the field it reads; each button
+					# `.writes` what its own write changes. A task keeps the write set of its starter: a task
+					# node its scope, a handler's task the `Html.scope` around the handler (not its `.writes`,
+					# which covers the handler's own write; C4h), so the buttons that start tasks are in one.
+					Html.scope("ticks", el("label", [attr("id", "ticks")], [text_of(|m| m.ticks.to_str())])),
+					el("button", [attr("id", "tick"), Html.on_click(|m| { ..m, ticking: !m.ticking }).writes("ticking")], [text("Tick")]),
+					Html.scope("ticking ticks", Html.show(|m| m.ticking, Html.task("ticker", ticker!))),
+					Html.scope("timer", el("label", [attr("id", "timer")], [text_of(|m| m.timer)])),
+					Html.scope(
+						"timer",
+						el(
+							"button",
+							[
+								attr("id", "restart"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.latest!(
+											"timer",
+											|io| {
+												io.sleep!(200)?
+												io.write!(|x| { ..x, timer: "fired" })
+												Ok({})
+											},
+										)
+										{ ..m, timer: "armed" }
+									},
+								),
+							],
+							[text("Restart")],
+						),
 					),
 					el(
 						"button",
@@ -131,126 +138,141 @@ view =
 									ctx.cancel!("timer")
 									{ ..m, timer: "stopped" }
 								},
-							),
+							).writes("timer"),
 						],
 						[text("Stop")],
 					),
 					# A task that starts a task under the same key: `io.latest!` and
 					# `ctx.latest!` share the key table of the top level.
-					el(
-						"button",
-						[
-							attr("id", "relay"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											io.latest!(
-												"timer",
-												|c| {
-													c.sleep!(50)?
-													c.write!(|x| { ..x, timer: "relayed" })
-													Ok({})
-												},
-											)
-											Ok({})
-										},
-									)
-									m
-								},
-							),
-						],
-						[text("Relay")],
+					Html.scope(
+						"timer",
+						el(
+							"button",
+							[
+								attr("id", "relay"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												io.latest!(
+													"timer",
+													|c| {
+														c.sleep!(50)?
+														c.write!(|x| { ..x, timer: "relayed" })
+														Ok({})
+													},
+												)
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[text("Relay")],
+						),
 					),
 					# An `io.run!` child outlives the task that started it.
-					el(
-						"button",
-						[
-							attr("id", "spawn"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											io.run!(
-												|c| {
-													c.sleep!(300)?
-													c.write!(|x| { ..x, timer: "child done" })
-													Ok({})
-												},
-											)
-											Ok({})
-										},
-									)
-									m
-								},
-							),
-						],
-						[text("Spawn")],
+					Html.scope(
+						"timer",
+						el(
+							"button",
+							[
+								attr("id", "spawn"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												io.run!(
+													|c| {
+														c.sleep!(300)?
+														c.write!(|x| { ..x, timer: "child done" })
+														Ok({})
+													},
+												)
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[text("Spawn")],
+						),
 					),
 					# R4: the handler's write is seen by the task's first read.
-					el(
-						"button",
-						[
-							attr("id", "flag"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											saw = io.read!(|x| if (x.flag) "flag set" else "flag not set")
-											io.write!(|x| { ..x, saw })
-											Ok({})
-										},
-									)
-									{ ..m, flag: Bool.True }
-								},
-							),
-						],
-						[text("Flag")],
+					Html.scope(
+						"flag saw",
+						el(
+							"button",
+							[
+								attr("id", "flag"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												saw = io.read!(|x| if (x.flag) "flag set" else "flag not set")
+												io.write!(|x| { ..x, saw })
+												Ok({})
+											},
+										)
+										{ ..m, flag: Bool.True }
+									},
+								),
+							],
+							[text("Flag")],
+						),
 					),
-					el("label", [attr("id", "saw")], [text_of(|m| m.saw)]),
+					Html.scope("saw", el("label", [attr("id", "saw")], [text_of(|m| m.saw)])),
 					# `defer!`: busy goes back to false however the task ends.
-					el(
-						"button",
-						[
-							attr("id", "busy"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.latest!(
-										"busy",
-										|io| {
-											io.write!(|x| { ..x, busy: Bool.True })
-											io.defer!(|x| { ..x, busy: Bool.False })
-											io.sleep!(500)?
-											io.write!(|x| { ..x, sum: x.sum + 1000 })
-											Ok({})
-										},
-									)
-									m
-								},
-							),
-						],
-						[text("Busy")],
+					Html.scope(
+						"busy sum",
+						el(
+							"button",
+							[
+								attr("id", "busy"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.latest!(
+											"busy",
+											|io| {
+												io.write!(|x| { ..x, busy: Bool.True })
+												io.defer!(|x| { ..x, busy: Bool.False })
+												io.sleep!(500)?
+												io.write!(|x| { ..x, sum: x.sum + 1000 })
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[text("Busy")],
+						),
 					),
-					el("label", [attr("id", "busyflag")], [text_of(|m| if (m.busy) "busy" else "free")]),
-					el(
-						"button",
-						[
-							attr("id", "compute"),
-							Html.on_click_with(
-								|m, ctx| {
-									ctx.run!(compute!)
-									m
-								},
-							),
-						],
-						[text("Compute")],
+					Html.scope("busy", el("label", [attr("id", "busyflag")], [text_of(|m| if (m.busy) "busy" else "free")])),
+					Html.scope(
+						"sum",
+						el(
+							"button",
+							[
+								attr("id", "compute"),
+								Html.on_click_with(
+									|m, ctx| {
+										ctx.run!(compute!)
+										m
+									},
+								),
+							],
+							[text("Compute")],
+						),
 					),
-					el("label", [attr("id", "sum")], [text_of(|m| m.sum.to_str())]),
-					Html.task("watch", watch!),
-					el("button", [attr("id", "press"), Html.on_click(|m| { ..m, presses: m.presses + 1 })], [text("Press")]),
-					el("label", [attr("id", "reached")], [text_of(|m| m.reached)]),
-					el("button", [attr("id", "add"), Html.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 })], [text("Add")]),
-					el("div", [attr("id", "rows")], [Html.each(rows_lens, |r| r.id, row)]),
+					Html.scope("sum", el("label", [attr("id", "sum")], [text_of(|m| m.sum.to_str())])),
+					Html.scope("presses reached", Html.task("watch", watch!)),
+					el("button", [attr("id", "press"), Html.on_click(|m| { ..m, presses: m.presses + 1 }).writes("presses")], [text("Press")]),
+					Html.scope("reached", el("label", [attr("id", "reached")], [text_of(|m| m.reached)])),
+					el("button", [attr("id", "add"), Html.on_click(|m| { ..m, rows: m.rows.append(row_of(m.next)), next: m.next + 1 }).writes("rows next")], [text("Add")]),
+					Html.scope("rows", el("div", [attr("id", "rows")], [Html.each(rows_lens, |r| r.id, row)])),
 				],
 			),
 		],

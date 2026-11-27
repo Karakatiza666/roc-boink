@@ -369,7 +369,8 @@ SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads c
 # 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's
 # `boink_engine_act_writes` returning ALL for a subscription) 286. 233 is the W6 gate (the
 # fingerprint's count before W6).
-SCHED_CALLS=("ticker 233")
+# rules: 139 calls with the DVUI app's labels (C4h); 902 without them; 160 is the gate.
+SCHED_CALLS=("ticker 233" "rules 160")
 
 glue() {
 	local dir=$OUT/glue

@@ -8,6 +8,7 @@
 - The 7 calls came from the tasks of handlers at the root. A handler's tasks keep the label scope around the handler (`Handler.reply`, docs/BOINK_WRITES.md 3.5), not its own `.writes`. `tests/dvui/apps/rules.roc`: the restart, relay, spawn, flag, busy and compute buttons are each in a `Dvui.scope` of what they and their tasks write, with no `.writes`. The comment there now says so.
 - Hole calls (`tests/dvui/sched/rules.expected`): relay 7 to 1, spawn 7 to 1, flag 7 to 1, busy 7 to 2 (twice), compute 7 to 1; the script's sum 169 to 133. The task trace is equal. Mutants: dropping the flag scope fails the golden (flag 7); dropping the scope around `watch` gives press 3 7 calls, not 1.
 - Sizes: no host, engine or web file changed.
+- Desktop: `tests/desktop/sched/apps/rules.roc`, the html copy, had no labels. It now has the DVUI app's whole label set (`Html.scope` and `.writes`, the same paths), so the copies stay alike. Hole calls of the script (seed 0, `BOINK_SCRIPT_CALLS=1`) go from 902 to 139. `tests/desktop/sched/rules.expected` is unchanged: the desktop counts ops per step, and the scopes add none.
 
 ### X2b: the writers of a task, a write set per write (docs/BOINK_TASK_WRITES.md 3.3, X2b)
 
