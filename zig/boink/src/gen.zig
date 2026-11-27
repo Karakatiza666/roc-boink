@@ -4114,7 +4114,7 @@ pub const Gen = struct {
 
     /// The checks of `window={path}` that need no parent (pass 1): the target has a window
     /// entry that boink lowers, the each is at the root of an app template with no
-    /// `select=` and no `keep_if` (version 1), and the path is a root field path of a
+    /// `select=` (version 1), and the path is a root field path of a
     /// type in the entry's `types` when the script declares it. The window place.
     fn windowPlace(g: *Gen, ea: *const parse.Each, info: EachInfo, we: parse.Expr) E!Place {
         const sc = g.opts.schema;
@@ -4122,7 +4122,6 @@ pub const Gen = struct {
         const w = sc.window orelse return g.fail(pos, "WINDOW TARGET", "The {s} schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", .{sc.name});
         if (g.component or info.depth > 0) return g.fail(pos, "WINDOW", "A windowed each is at the root of an app template (version 1): not in a component and not in another `{{#each}}`.", .{});
         if (ea.select) |se| return g.fail(se.span.start, "WINDOW", "`select=` and `window=` together: read the selection as an outer field (`{{#if c.id == sel}}`); only the mounted rows refresh.", .{});
-        if (info.keep) |pc| return g.fail(pc.start, "WINDOW", "`keep_if` with `window=` comes in a later version (step LW6).", .{});
         const bad = "`window={{{s}}}` takes a model field (or a field path) that holds the window, of type `{s}`.";
         const pp = try g.asPath(g.src, we.toks) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
         const p = try g.place(pp.root, pp.path) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
@@ -4237,19 +4236,25 @@ pub const Gen = struct {
         // The key as a function of the item, and the names it reads besides the item.
         const kc = g.exprCode(ea.key.?);
         try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
-        const kb = try g.bindings(&.{kc}, info.item_name);
+        // With `keep_if` the plan holes also read the filter (`boink_keep`) and its names.
+        const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
         g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
         const ldeps = (try g.boundBits(kb)) | (try g.placeBits(info.src)) | wbits;
         var keyfn: Buf = .{};
         try keyfn.f(g.a, "|{s}| ", .{info.item_name});
         try keyfn.buf(g.a, try g.wrapped("boink_str", kc));
-        // `Lift.<helper>(LIST, WIN, KEY)` with the key's prelude: a hole of the plan.
+        // `Lift.<helper>(LIST, WIN, KEY)` with the key's prelude: a hole of the plan. With
+        // `keep_if`: `Lift.window_kept_<part>(LIST, boink_keep, WIN, KEY)`, the plan over the
+        // kept items; a row's env entry is its index in the source list (5.12).
         const Plan = struct {
-            fn hole(gg: *Gen, table: *std.ArrayList(Arm), tbl: Table, helper: []const u8, what: []const u8, e: *const parse.Each, kbs: []const Bound, l: []const u8, wx: []const u8, kf: Buf, deps: u64, size: bool) E!u32 {
+            fn hole(gg: *Gen, table: *std.ArrayList(Arm), tbl: Table, helper: []const u8, what: []const u8, e: *const parse.Each, kbs: []const Bound, keep: ?Code, l: []const u8, wx: []const u8, kf: Buf, deps: u64, size: bool) E!u32 {
                 gg.table = tbl;
-                const lines = try gg.prelude(kbs, "m");
+                var lines = try gg.prelude(kbs, "m");
                 var c: Buf = .{};
-                try c.f(gg.a, "Lift.{s}({s}, {s}, ", .{ helper, l, wx });
+                if (keep) |pc| {
+                    lines = try gg.withKeep(lines, pc);
+                    try c.f(gg.a, "Lift.window_kept_{s}({s}, boink_keep, {s}, ", .{ helper["window_".len..], l, wx });
+                } else try c.f(gg.a, "Lift.{s}({s}, {s}, ", .{ helper, l, wx });
                 try c.buf(gg.a, kf);
                 try c.s(gg.a, ")");
                 var r: Buf = .{};
@@ -4264,11 +4269,11 @@ pub const Gen = struct {
                 return gg.addArm(table, false, e.open, what, lines, r);
             }
         };
-        const top = try Plan.hole(g, &g.texts, .texts, "window_top", "window top", ea, kb, list, wexpr, keyfn, ldeps, true);
+        const top = try Plan.hole(g, &g.texts, .texts, "window_top", "window top", ea, kb, info.keep, list, wexpr, keyfn, ldeps, true);
         try out.append(g.a, try g.spacerNode(sp, top));
         if (w.fill) {
             // Zero-size spacers after the top spacer keep the row stripe (`Lift.Window.stripe`).
-            const fkeys = try Plan.hole(g, &g.keys, .keys, "window_fill_keys", "window fill", ea, kb, list, wexpr, keyfn, ldeps, false);
+            const fkeys = try Plan.hole(g, &g.keys, .keys, "window_fill_keys", "window fill", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
             g.table = .texts;
             g.next_deps = 0;
             const zero = try g.addArm(&g.texts, true, ea.open, "window filler", &.{}, try Buf.of(g.a, try g.strLit(try g.print("0{s}", .{w.suffix}))));
@@ -4278,7 +4283,7 @@ pub const Gen = struct {
         }
         // The rows: indexed keys (a row's env entry is its index in the list, a gap's is
         // above every index, `Lift.window_keys`), so the place and gap holes read the env.
-        const keys = try Plan.hole(g, &g.keys, .keys, "window_keys", "window keys", ea, kb, list, wexpr, keyfn, ldeps, false);
+        const keys = try Plan.hole(g, &g.keys, .keys, "window_keys", "window keys", ea, kb, info.keep, list, wexpr, keyfn, ldeps, false);
         g.table = .texts;
         g.markEnv();
         g.next_deps = 0;
@@ -4322,7 +4327,7 @@ pub const Gen = struct {
         const sw = try g.a.create(VNode);
         sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches } };
         try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = sw } });
-        const bottom = try Plan.hole(g, &g.texts, .texts, "window_bottom", "window bottom", ea, kb, list, wexpr, keyfn, ldeps, true);
+        const bottom = try Plan.hole(g, &g.texts, .texts, "window_bottom", "window bottom", ea, kb, info.keep, list, wexpr, keyfn, ldeps, true);
         try out.append(g.a, try g.spacerNode(sp, bottom));
         try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: scroll box <{s}>, spacer <{s}>", .{ we.span.text(g.src), box.tag.text(g.src), sp.tag }), .deps = wbits });
         try g.lowerElse(out, ea, id, pre);
@@ -6380,4 +6385,40 @@ test "windowed list (LW5): mode `host` (dvui) lowers a plain keyed each after th
         try std.testing.expectEqualStrings("WINDOW PLACE", d2.items.items[0].title);
         try std.testing.expectEqualStrings(c.text, d2.items.items[0].body);
     }
+}
+
+test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mode `lift`, the plain keep each in mode `host`" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str, n : I64 }\nModel : { rows : List(Row), win : Lift.Window, lo : I64 }\n</script>\n";
+    // html: each plan hole binds the filter and calls the kept helper; the filter's field is in its read set.
+    const src = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) window={win}}<p>{r.name}</p>{/each}</div>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        "boink_keep = |x| x.n >= lo",
+        "Lift.window_kept_top(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_fill_keys(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_keys(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_bottom(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
+        "Lift.window_pinned(m.win, boink_str(r.id), env.get(d) ?? 0)",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    for ([_][]const u8{ "Lift.window_keys(", "Lift.window_top(", "Lift.window_bottom(", "Lift.window_fill_keys(" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "keys  window keys  reads win lo rows") != null);
+    // dvui (mode `host`): the plain keyed each over the kept items, as without `window=`.
+    const dsrc = head ++ "<window><scroll>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dsrc };
+    const o2 = try compile(a, dsrc, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "m.rows.fold_with_index([], |boink_acc, r, boink_at| if (boink_keep(r))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "Lift.window_") == null);
+    // An index with `keep_if` stays an error with `window=` (5.12).
+    const isrc = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r, i (r.id) window={win}}<p>{i}</p>{/each}</div>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = isrc };
+    try std.testing.expectError(error.Reported, compile(a, isrc, .{ .file = "M.boink", .module = "M" }, &d3));
+    try std.testing.expectEqualStrings("EACH", d3.items.items[0].title);
 }

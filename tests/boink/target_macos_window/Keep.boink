@@ -1,0 +1,18 @@
+<script lang="roc">
+import macos.Mac
+
+# LW6 (docs/TEMPLATES_DESIGN.md 5.13): a windowed list over the kept items on the macOS
+# target. The window counts the rows that `keep_if` keeps; a row's env entry is its index
+# in the source list. The button writes the filter's field from the root block (the
+# filter step of the adapter test).
+Model : { rows : List(U64), win : Mac.ListWindow, lo : U64 }
+</script>
+
+<vstack>
+	<button onclick={|_| lo = lo + 1}>more</button>
+	<list>
+		{#each rows.keep_if(|r| r % 4 >= lo) as r (r) window={win}}
+			<row><text>{r}</text></row>
+		{/each}
+	</list>
+</vstack>

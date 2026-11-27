@@ -419,6 +419,8 @@ fn addMacosEngine(b: *std.Build) void {
         });
         // LW4: the adapter test replays the op list of a boink golden (the windowed list).
         mod.addAnonymousImport("target_macos_window", .{ .root_source_file = b.path("tests/boink/target_macos_window/Rows.roc") });
+        // LW6: and of the windowed list over `keep_if` (Keep.roc).
+        mod.addAnonymousImport("target_macos_window_keep", .{ .root_source_file = b.path("tests/boink/target_macos_window/Keep.roc") });
         const t = b.addRunArtifact(b.addTest(.{ .name = b.fmt("macos-engine-{s}", .{std.fs.path.stem(f)}), .root_module = mod }));
         t.has_side_effects = true;
         if (last) |l| t.step.dependOn(l);

@@ -1,0 +1,15 @@
+<script lang="roc">
+import html.Html
+
+Line : { id : U64, name : Str, n : I64 }
+
+Model : { lines : List(Line), win : Html.ListWindow, lo : I64 }
+</script>
+
+<!-- The parity case: the render of the template equals the render of `Html.each_window`
+     over the filtered list (a computed list), with the same item, on the same model (app.roc). -->
+<div class="box" id="box">
+	{#each lines.keep_if(|l| l.n >= lo) as line (line.id) window={win}}
+		<p id={line.name}>{line.name}</p>
+	{/each}
+</div>

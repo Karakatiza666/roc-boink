@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Row : { id : U64, name : Str, n : I64 }
+
+Model : { rows : List(Row), win : Html.ListWindow, lo : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: (i % 4).to_i64_wrap() }).collect(), win: { ..Html.list_window(10, 30), overscan: 2 }, lo: 0 }
+</script>
+
+<!-- A windowed list over the kept items (docs/TEMPLATES_DESIGN.md 5.13, step LW6): the
+     window counts the rows that `keep_if` keeps. A row's env entry is its index in the
+     source list, so an item write and a drop reach the source row. The filter reads a
+     model field (`lo`): a write of it calls the keys and spacer holes. -->
+<main>
+	<div class="box" id="list">
+		{#each rows.keep_if(|r| r.n >= lo) as row (row.id) window={win}}
+			<p id={row.name} class="row" onclick={|_| row.n = row.n + 1}>{row.name} {row.n}<button class="drop" onclick={|_| drop(row)}>x</button></p>
+		{:else}
+			<p class="none">No rows</p>
+		{/each}
+	</div>
+	<button class="lo" onclick={|_| lo = lo + 1}>more</button>
+	<button class="all" onclick={|_| lo = 0}>all</button>
+</main>

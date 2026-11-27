@@ -1,6 +1,0 @@
-── ● WINDOW ── Bad.boink:10:22
-
-10 | 	{#each rows.keep_if(|r| r.id > 2) as row (row.id) window={win}}
-     	                    ^
-
-`keep_if` with `window=` comes in a later version (step LW6).

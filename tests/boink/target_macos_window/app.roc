@@ -11,6 +11,7 @@ import core.Template
 import core.TestHost
 import macos.Mac
 import Rows
+import Keep
 
 # LW4: Rows.roc is boink's module of Rows.boink for the macOS target (run.sh gives
 # `--target=macos`): `{#each rows as r (r) window={win}}` in a `list`
@@ -114,4 +115,76 @@ expect {
 	h = steps.fold(TestHost.start(view, start), |acc, ev| go(acc, ev))
 	k = steps.fold(TestHost.start(l3, start), |acc, ev| go(acc, ev))
 	list_part(h.html()) == k.html() and h.model() == k.model() and h.lawful()
+}
+
+# LW6: Keep.roc, `{#each rows.keep_if(|r| r % 4 >= lo) as r (r) window={win}}` in a
+# `list`: the window counts the kept rows. 100 rows, `lo` 1 keeps 75 (not 0, 4, 8, ...),
+# `lo` 3 keeps 25 (3, 7, ..., 99). The button adds 1 to `lo`.
+KeepModel : Keep.Model
+
+kstart : KeepModel
+kstart = { rows: (0.U64..<100).iter().collect(), win: { ..Mac.list_window(3), overscan: 2 }, lo: 0 }
+
+kmore : TestHost(KeepModel) -> TestHost(KeepModel)
+kmore = |h| TestHost.fire_on(h, "button", 0, "click", "")
+
+kgo : TestHost(KeepModel), Str -> TestHost(KeepModel)
+kgo = |h, ev| TestHost.fire_on(h, "list", 0, "scroll", ev)
+
+# A filter change at the top, then a scroll: the gaps count kept rows. A filter change
+# after a scroll past the kept rows: the start clamps to the kept length (no row, a top
+# gap of the 25 kept rows); the list then sends its clamped first row (A5), "22 3".
+expect {
+	h0 = TestHost.start(Keep.view, kstart)
+	h1 = kmore(h0)
+	h2 = kgo(h1, "20 3")
+	h3 = kmore(kmore(kgo(h1, "60 3")))
+	h4 = kgo(h3, "22 3")
+	mounted(h0.html()) == "0 1 2 3 4 5"
+		and gaps(h0.html()) == "0 94"
+		and mounted(h1.html()) == "1 2 3 5 6 7"
+		and gaps(h1.html()) == "0 69"
+		and h1.lawful()
+		and mounted(h2.html()) == "25 26 27 29 30 31 33 34"
+		and gaps(h2.html()) == "18 49"
+		and h2.lawful()
+		and h3.model().lo == 3
+		and mounted(h3.html()) == ""
+		and gaps(h3.html()) == "25 0"
+		and h3.lawful()
+		and mounted(h4.html()) == "83 87 91 95 99"
+		and gaps(h4.html()) == "20 0"
+		and h4.lawful()
+		and !(h4.html().contains("px"))
+}
+
+# Parity with L3: the list renders as `Mac.each_window` over the filtered list (a computed
+# list), on each model and after the same scroll events.
+kl3 : View(KeepModel)
+kl3 = Mac.each_window(
+	[],
+	Lens.new(|m| m.rows.keep_if(|r| r % 4 >= m.lo), |m, _| m),
+	|r| r.to_str(),
+	Lens.new(|m| m.win, |m, f| { ..m, win: f(m.win) }),
+	Mac.row([], [Mac.text([], [View.text_of(|r| r.to_str())])]),
+)
+
+expect {
+	w = kstart.win
+	models = [
+		kstart,
+		{ ..kstart, lo: 1 },
+		{ ..kstart, lo: 1, win: { ..w, top: 20 } },
+		{ ..kstart, lo: 2, win: { ..w, top: 47 } },
+		{ ..kstart, lo: 3, win: { ..w, top: 60 } },
+		{ ..kstart, lo: 4 },
+		{ ..kstart, rows: [] },
+	]
+	steps = ["20 3", "21 3", "60 3", "0 3"]
+	h = steps.fold(TestHost.start(Keep.view, { ..kstart, lo: 1 }), kgo)
+	k = steps.fold(TestHost.start(kl3, { ..kstart, lo: 1 }), kgo)
+	models.all(|m| list_part(View.render(Keep.view, m)) == View.render(kl3, m))
+		and list_part(h.html()) == k.html()
+		and h.model() == k.model()
+		and h.lawful()
 }

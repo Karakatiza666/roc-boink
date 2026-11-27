@@ -557,9 +557,14 @@ const Counter = struct {
 
     const OPS = [_]TOp{
         el("div", 3),
-        el("button", 1), on("click", 0, A_DEC), txt("-"),
-        el("span", 1),   textOf(F_COUNT),
-        el("button", 1), on("click", 0, A_INC), txt("+"),
+        el("button", 1),
+        on("click", 0, A_DEC),
+        txt("-"),
+        el("span", 1),
+        textOf(F_COUNT),
+        el("button", 1),
+        on("click", 0, A_INC),
+        txt("+"),
     };
 
     fn text(f: u32, _: []const u64) []const u8 {
@@ -632,17 +637,39 @@ const Todos = struct {
 
     const OPS = [_]TOp{
         el("div", 3),
-        el("input", 0),     static("class", "new-todo"), hole(compile.PROP, "value", F_DRAFT), on("input", 0, A_DRAFT),
-        el("button", 1),    static("class", "add"), on("click", 0, A_ADD), txt("Add"),
-        el("ul", 1),        static("class", "todo-list"),
+        el("input", 0),
+        static("class", "new-todo"),
+        hole(compile.PROP, "value", F_DRAFT),
+        on("input", 0, A_DRAFT),
+        el("button", 1),
+        static("class", "add"),
+        on("click", 0, A_ADD),
+        txt("Add"),
+        el("ul", 1),
+        static("class", "todo-list"),
         each(F_KEYS),
-        el("li", 2),        hole(compile.ATTR, "class", F_LI_CLASS),
-        el("div", 3),       static("class", "view"),
-        el("input", 0),     static("class", "toggle"), static("type", "checkbox"), hole(compile.BOOL, "checked", F_DONE), on("change", 0, A_TOGGLE),
-        el("label", 1),     on("dblclick", 0, A_EDIT), textOf(F_TITLE),
-        el("button", 0),    static("class", "destroy"), on("click", compile.MODE_UP, A_DESTROY),
+        el("li", 2),
+        hole(compile.ATTR, "class", F_LI_CLASS),
+        el("div", 3),
+        static("class", "view"),
+        el("input", 0),
+        static("class", "toggle"),
+        static("type", "checkbox"),
+        hole(compile.BOOL, "checked", F_DONE),
+        on("change", 0, A_TOGGLE),
+        el("label", 1),
+        on("dblclick", 0, A_EDIT),
+        textOf(F_TITLE),
+        el("button", 0),
+        static("class", "destroy"),
+        on("click", compile.MODE_UP, A_DESTROY),
         show(F_EDITING),
-        el("input", 0),     static("class", "edit"), hole(compile.PROP, "value", F_EDRAFT), on("keydown", 0, A_KEY1), on("keydown", 0, A_KEY2), on("blur", 0, A_BLUR),
+        el("input", 0),
+        static("class", "edit"),
+        hole(compile.PROP, "value", F_EDRAFT),
+        on("keydown", 0, A_KEY1),
+        on("keydown", 0, A_KEY2),
+        on("blur", 0, A_BLUR),
     };
 
     fn at(env: []const u64) *Todo {
@@ -812,9 +839,14 @@ const Ticks = struct {
 
     const OPS = [_]TOp{
         el("div", 3),
-        el("button", 1), on("click", 0, A_ARM), txt("arm"),
-        el("span", 1),   textOf(F_COUNT),
-        el("button", 1), on("click", 0, A_FAIL), txt("fetch"),
+        el("button", 1),
+        on("click", 0, A_ARM),
+        txt("arm"),
+        el("span", 1),
+        textOf(F_COUNT),
+        el("button", 1),
+        on("click", 0, A_FAIL),
+        txt("fetch"),
     };
 
     fn text(_: u32, _: []const u64) []const u8 {
@@ -900,6 +932,12 @@ const Win = struct {
     /// The write of the edit button (insert, remove, filter).
     var EDIT: *const fn () void = noEdit;
     fn noEdit() void {}
+    /// LW6: the filter of a windowed each over `keep_if` (null: every row), and the
+    /// number of times it ran (one pass over the rows for each hole of the plan).
+    var KEEP: ?*const fn ([]const u8) bool = null;
+    var KEEP_CALLS: usize = 0;
+    /// The filter's field (`lo` of Keep.boink): a row "N" is kept when N % 4 >= LO.
+    var LO: u64 = 0;
 
     const F_TOP = K_TEXT + 1;
     const F_ZERO = K_TEXT + 2;
@@ -918,14 +956,20 @@ const Win = struct {
 
     const OPS = [_]TOp{
         el("vstack", 2),
-        el("button", 1),   on("click", 0, A_EDIT), txt("edit"),
-        el("list", 4),     on("scroll", SHAPE, A_SCROLL),
-        el("list-gap", 0), hole(compile.ATTR, "rows", F_TOP),
+        el("button", 1),
+        on("click", 0, A_EDIT),
+        txt("edit"),
+        el("list", 4),
+        on("scroll", SHAPE, A_SCROLL),
+        el("list-gap", 0),
+        hole(compile.ATTR, "rows", F_TOP),
         each(F_FILL_KEYS),
-        el("list-gap", 0), hole(compile.ATTR, "rows", F_ZERO),
+        el("list-gap", 0),
+        hole(compile.ATTR, "rows", F_ZERO),
         each(F_WIN_KEYS),
         switchOp(F_PLACE, B_WIN),
-        el("list-gap", 0), hole(compile.ATTR, "rows", F_BOTTOM),
+        el("list-gap", 0),
+        hole(compile.ATTR, "rows", F_BOTTOM),
     };
     /// The row: `Mac.row([], [View.text_of(...)])` with Lift's pin and unpin handlers.
     const ROW = [_]TOp{ el("row", 1), on("focusin", SHAPE, A_PIN), on("focusout", SHAPE, A_UNPIN), textOf(F_ROWTEXT) };
@@ -1102,6 +1146,23 @@ const Win = struct {
         ROWS = .empty;
         for (0..n) |i| ROWS.append(GPA, fmt("r{d}", .{i})) catch oomF();
         WIN = w;
+        KEEP = null;
+        KEEP_CALLS = 0;
+        LO = 0;
+    }
+    /// The rows "0" to "n - 1" (the `List(U64)` of Keep.boink) with its filter.
+    fn resetKeep(n: usize, w: W) void {
+        reset(n, w);
+        ROWS = .empty;
+        for (0..n) |i| ROWS.append(GPA, fmt("{d}", .{i})) catch oomF();
+        KEEP = keepLo;
+    }
+    fn keepLo(r: []const u8) bool {
+        KEEP_CALLS += 1;
+        return (std.fmt.parseInt(u64, r, 10) catch unreachable) % 4 >= LO;
+    }
+    fn moreLo() void {
+        LO += 1;
     }
 };
 
@@ -1148,7 +1209,6 @@ const Table = struct {
         return t;
     }
 };
-
 
 /// The C3 gate after a step: the replay equals the reference; the table from the records
 /// has the list's length, the window's start index and row count, each mounted row at
@@ -1306,139 +1366,143 @@ const ROWS_ROC = @embedFile("target_macos_window");
 /// of an EACH_SEL and the branch table of a switch) above K_TEXT, K_KEYS, K_ACT,
 /// K_BRANCH. The fake runs a hole or handler by its role, which is the comment above its
 /// arm in `boink_texts`, `boink_keys` or `boink_acts` ("window top", "scroll, window").
-const BoinkOut = struct {
-    const src = ROWS_ROC;
+fn BoinkOutOf(comptime source: []const u8) type {
+    return struct {
+        const src = source;
 
-    fn after(comptime s: []const u8, comptime from: usize, comptime what: []const u8) usize {
-        @setEvalBranchQuota(1_000_000);
-        return (std.mem.indexOfPos(u8, s, from, what) orelse @compileError("boink output: no " ++ what)) + what.len;
-    }
-    fn lineAt(comptime s: []const u8, comptime at: usize) []const u8 {
-        const end = std.mem.indexOfScalarPos(u8, s, at, '\n') orelse s.len;
-        return s[at..end];
-    }
-    /// The string literal at `at` (no escapes: boink's op strings here have none).
-    fn literal(comptime s: []const u8, comptime at: usize) []const u8 {
-        @setEvalBranchQuota(1_000_000);
-        if (s[at] != '"') @compileError("boink output: a string literal expected");
-        const end = std.mem.indexOfScalarPos(u8, s, at + 1, '"').?;
-        const v = s[at + 1 .. end];
-        if (std.mem.indexOfScalar(u8, v, '\\') != null) @compileError("boink output: an escape in a literal");
-        return v;
-    }
-    /// The value of a field of an op row: a number, a literal, or a name of the output
-    /// (`boink_labels`), which is then the literal of its definition.
-    fn field(comptime row: []const u8, comptime name: []const u8) []const u8 {
-        const at = after(row, 0, " " ++ name ++ ": ");
-        if (row[at] == '"') return literal(row, at);
-        const end = std.mem.indexOfAnyPos(u8, row, at, ", }").?;
-        const v = row[at..end];
-        if (v[0] >= '0' and v[0] <= '9') return v;
-        return literal(src, after(src, 0, "\n" ++ v ++ " = "));
-    }
-    fn num(comptime row: []const u8, comptime name: []const u8) u32 {
-        return std.fmt.parseInt(u32, field(row, name), 10) catch @compileError("boink output: a number expected");
-    }
-    /// The op rows of `boink_spec_<n>`.
-    fn rows(comptime name: []const u8) []const []const u8 {
-        @setEvalBranchQuota(1_000_000);
-        var at = after(src, 0, "\n" ++ name ++ " = [\n");
-        var out: []const []const u8 = &.{};
-        while (src[at] != ']') {
-            const l = lineAt(src, at);
-            out = out ++ .{std.mem.trim(u8, l, "\t ")};
-            at += l.len + 1;
+        fn after(comptime s: []const u8, comptime from: usize, comptime what: []const u8) usize {
+            @setEvalBranchQuota(1_000_000);
+            return (std.mem.indexOfPos(u8, s, from, what) orelse @compileError("boink output: no " ++ what)) + what.len;
         }
-        return out;
-    }
-    fn opOf(comptime row: []const u8) TOp {
-        const c: u8 = @intCast(num(row, "c"));
-        const i = num(row, "i");
-        const j = num(row, "j");
-        var o = TOp{ .code = c, .n = num(row, "n"), .a = .{ .s = field(row, "a") }, .b = .{ .s = field(row, "b") } };
-        switch (c) {
-            3, 5, 11, 12, 13, 14 => o.text = K_TEXT + i,
-            4 => o.keys = K_KEYS + i,
-            9 => {
-                o.text = K_TEXT + j;
-                o.keys = K_KEYS + i;
-            },
-            6 => {
-                o.text = K_TEXT + i;
-                o.branch = K_BRANCH + j;
-            },
-            8, 20...27 => o.act = K_ACT + i,
-            else => {},
+        fn lineAt(comptime s: []const u8, comptime at: usize) []const u8 {
+            const end = std.mem.indexOfScalarPos(u8, s, at, '\n') orelse s.len;
+            return s[at..end];
         }
-        return o;
-    }
-    fn spec(comptime name: []const u8) [rows(name).len]TOp {
-        @setEvalBranchQuota(1_000_000);
-        var out: [rows(name).len]TOp = undefined;
-        for (rows(name), &out) |r, *o| o.* = opOf(r);
-        return out;
-    }
-    /// The arms of `table` (`boink_texts`): number, role (the comment after the place),
-    /// and the arm's first line (its code).
-    const Arm = struct { n: u32, role: []const u8, code: []const u8 };
-    fn arms(comptime table: []const u8) []const Arm {
-        @setEvalBranchQuota(1_000_000);
-        var at = after(src, 0, "\n" ++ table ++ " = ");
-        var out: []const Arm = &.{};
-        var role: ?[]const u8 = null;
-        while (true) {
-            const l = lineAt(src, at);
-            at += l.len + 1;
-            const t = std.mem.trim(u8, l, "\t ");
-            if (std.mem.startsWith(u8, t, "_ =>")) break;
-            if (std.mem.startsWith(u8, t, "# ")) {
-                // "# Rows.boink:15:3 window top": the role follows the place.
-                const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ').?;
-                role = t[sp + 1 ..];
-            } else if (role) |r| {
-                const arrow = std.mem.indexOf(u8, t, " => ").?;
-                out = out ++ .{Arm{ .n = std.fmt.parseInt(u32, t[0..arrow], 10) catch unreachable, .role = r, .code = t[arrow + 4 ..] }};
-                role = null;
+        /// The string literal at `at` (no escapes: boink's op strings here have none).
+        fn literal(comptime s: []const u8, comptime at: usize) []const u8 {
+            @setEvalBranchQuota(1_000_000);
+            if (s[at] != '"') @compileError("boink output: a string literal expected");
+            const end = std.mem.indexOfScalarPos(u8, s, at + 1, '"').?;
+            const v = s[at + 1 .. end];
+            if (std.mem.indexOfScalar(u8, v, '\\') != null) @compileError("boink output: an escape in a literal");
+            return v;
+        }
+        /// The value of a field of an op row: a number, a literal, or a name of the output
+        /// (`boink_labels`), which is then the literal of its definition.
+        fn field(comptime row: []const u8, comptime name: []const u8) []const u8 {
+            const at = after(row, 0, " " ++ name ++ ": ");
+            if (row[at] == '"') return literal(row, at);
+            const end = std.mem.indexOfAnyPos(u8, row, at, ", }").?;
+            const v = row[at..end];
+            if (v[0] >= '0' and v[0] <= '9') return v;
+            return literal(src, after(src, 0, "\n" ++ v ++ " = "));
+        }
+        fn num(comptime row: []const u8, comptime name: []const u8) u32 {
+            return std.fmt.parseInt(u32, field(row, name), 10) catch @compileError("boink output: a number expected");
+        }
+        /// The op rows of `boink_spec_<n>`.
+        fn rows(comptime name: []const u8) []const []const u8 {
+            @setEvalBranchQuota(1_000_000);
+            var at = after(src, 0, "\n" ++ name ++ " = [\n");
+            var out: []const []const u8 = &.{};
+            while (src[at] != ']') {
+                const l = lineAt(src, at);
+                out = out ++ .{std.mem.trim(u8, l, "\t ")};
+                at += l.len + 1;
             }
+            return out;
         }
-        return out;
-    }
-    fn arm(comptime table: []const u8, comptime n: u32) Arm {
-        for (arms(table)) |a| if (a.n == n) return a;
-        @compileError("boink output: no arm");
-    }
-    /// The string literals of an arm's code, in order.
-    fn literals(comptime code: []const u8) []const []const u8 {
-        @setEvalBranchQuota(1_000_000);
-        var out: []const []const u8 = &.{};
-        var at: usize = 0;
-        while (std.mem.indexOfScalarPos(u8, code, at, '"')) |q| {
-            const v = literal(code, q);
-            out = out ++ .{v};
-            at = q + v.len + 2;
+        fn opOf(comptime row: []const u8) TOp {
+            const c: u8 = @intCast(num(row, "c"));
+            const i = num(row, "i");
+            const j = num(row, "j");
+            var o = TOp{ .code = c, .n = num(row, "n"), .a = .{ .s = field(row, "a") }, .b = .{ .s = field(row, "b") } };
+            switch (c) {
+                3, 5, 11, 12, 13, 14 => o.text = K_TEXT + i,
+                4 => o.keys = K_KEYS + i,
+                9 => {
+                    o.text = K_TEXT + j;
+                    o.keys = K_KEYS + i;
+                },
+                6 => {
+                    o.text = K_TEXT + i;
+                    o.branch = K_BRANCH + j;
+                },
+                8, 20...27 => o.act = K_ACT + i,
+                else => {},
+            }
+            return o;
         }
-        return out;
-    }
-    /// A switch branch table of `boink_branch`: `N => if (boink_key == "K") A else B`.
-    const Branch = struct { table: u32, key: []const u8, yes: []const u8, no: []const u8 };
-    fn branches() []const Branch {
-        @setEvalBranchQuota(1_000_000);
-        var at = after(src, 0, "\nboink_branch = ");
-        var out: []const Branch = &.{};
-        while (true) {
-            const l = lineAt(src, at);
-            at += l.len + 1;
-            const t = std.mem.trim(u8, l, "\t ");
-            if (std.mem.startsWith(u8, t, "_ =>")) break;
-            const arrow = std.mem.indexOf(u8, t, " => if (boink_key == ") orelse continue;
-            const k = literal(t, arrow + " => if (boink_key == ".len);
-            const rest = t[after(t, arrow, ") ")..];
-            const e = std.mem.indexOf(u8, rest, " else ").?;
-            out = out ++ .{Branch{ .table = std.fmt.parseInt(u32, t[0..arrow], 10) catch unreachable, .key = k, .yes = rest[0..e], .no = rest[e + 6 ..] }};
+        fn spec(comptime name: []const u8) [rows(name).len]TOp {
+            @setEvalBranchQuota(1_000_000);
+            var out: [rows(name).len]TOp = undefined;
+            for (rows(name), &out) |r, *o| o.* = opOf(r);
+            return out;
         }
-        return out;
-    }
-};
+        /// The arms of `table` (`boink_texts`): number, role (the comment after the place),
+        /// and the arm's first line (its code).
+        const Arm = struct { n: u32, role: []const u8, code: []const u8 };
+        fn arms(comptime table: []const u8) []const Arm {
+            @setEvalBranchQuota(1_000_000);
+            var at = after(src, 0, "\n" ++ table ++ " = ");
+            var out: []const Arm = &.{};
+            var role: ?[]const u8 = null;
+            while (true) {
+                const l = lineAt(src, at);
+                at += l.len + 1;
+                const t = std.mem.trim(u8, l, "\t ");
+                if (std.mem.startsWith(u8, t, "_ =>")) break;
+                if (std.mem.startsWith(u8, t, "# ")) {
+                    // "# Rows.boink:15:3 window top": the role follows the place.
+                    const sp = std.mem.indexOfScalarPos(u8, t, 2, ' ').?;
+                    role = t[sp + 1 ..];
+                } else if (role) |r| {
+                    const arrow = std.mem.indexOf(u8, t, " => ").?;
+                    out = out ++ .{Arm{ .n = std.fmt.parseInt(u32, t[0..arrow], 10) catch unreachable, .role = r, .code = t[arrow + 4 ..] }};
+                    role = null;
+                }
+            }
+            return out;
+        }
+        fn arm(comptime table: []const u8, comptime n: u32) Arm {
+            for (arms(table)) |a| if (a.n == n) return a;
+            @compileError("boink output: no arm");
+        }
+        /// The string literals of an arm's code, in order.
+        fn literals(comptime code: []const u8) []const []const u8 {
+            @setEvalBranchQuota(1_000_000);
+            var out: []const []const u8 = &.{};
+            var at: usize = 0;
+            while (std.mem.indexOfScalarPos(u8, code, at, '"')) |q| {
+                const v = literal(code, q);
+                out = out ++ .{v};
+                at = q + v.len + 2;
+            }
+            return out;
+        }
+        /// A switch branch table of `boink_branch`: `N => if (boink_key == "K") A else B`.
+        const Branch = struct { table: u32, key: []const u8, yes: []const u8, no: []const u8 };
+        fn branches() []const Branch {
+            @setEvalBranchQuota(1_000_000);
+            var at = after(src, 0, "\nboink_branch = ");
+            var out: []const Branch = &.{};
+            while (true) {
+                const l = lineAt(src, at);
+                at += l.len + 1;
+                const t = std.mem.trim(u8, l, "\t ");
+                if (std.mem.startsWith(u8, t, "_ =>")) break;
+                const arrow = std.mem.indexOf(u8, t, " => if (boink_key == ") orelse continue;
+                const k = literal(t, arrow + " => if (boink_key == ".len);
+                const rest = t[after(t, arrow, ") ")..];
+                const e = std.mem.indexOf(u8, rest, " else ").?;
+                out = out ++ .{Branch{ .table = std.fmt.parseInt(u32, t[0..arrow], 10) catch unreachable, .key = k, .yes = rest[0..e], .no = rest[e + 6 ..] }};
+            }
+            return out;
+        }
+    };
+}
+
+const BoinkOut = BoinkOutOf(ROWS_ROC);
 
 /// `Rows.boink` of tests/boink/target_macos_window on the adapter: the op list is boink's,
 /// the holes and handlers run by their roles over the plan of packages/core/Lift.roc
@@ -1447,157 +1511,182 @@ const BoinkOut = struct {
 /// env entry is its index in the list (its indexed key "\x01<index> <key>"); a gap's is
 /// above every index. The size of a hole is followed by the literal of its code (the
 /// schema's `suffix`, "" on macOS; mutant: "px").
-const BoinkWin = struct {
-    const O = BoinkOut;
-    const OPS = O.spec("boink_spec_0");
-    const SPACER: u64 = 2147483648;
-    /// The function of the rows `Each` (role "window keys").
-    const WIN_KEYS = blk: {
-        for (O.arms("boink_keys")) |a| if (std.mem.eql(u8, a.role, "window keys")) break :blk K_KEYS + a.n;
-        @compileError("Rows.roc: no window keys hole");
-    };
-
-    const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, edit };
-    fn roleOf(comptime r: []const u8) Part {
-        const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys } };
-        inline for (names) |nm| if (comptime std.mem.eql(u8, r, nm[0])) return nm[1];
-        if (comptime std.mem.startsWith(u8, r, "scroll,")) return .scroll;
-        if (comptime std.mem.startsWith(u8, r, "click,")) return .edit;
-        @compileError("adapter test: a hole or handler of an unknown role in Rows.roc: " ++ r);
-    }
-    /// The size suffix of a size hole: the last literal of its code, or "".
-    fn suffixOf(comptime code: []const u8) []const u8 {
-        const ls = O.literals(code);
-        return if (ls.len == 0) "" else ls[ls.len - 1];
-    }
-    fn size(n: u64, comptime code: []const u8) []const u8 {
-        return fmt("{d}{s}", .{ n * Win.WIN.row, comptime suffixOf(code) });
-    }
-    fn isGap(env: []const u64) bool {
-        return env[env.len - 1] >= SPACER;
-    }
-    fn text(f: u32, env: []const u64) []const u8 {
-        inline for (comptime O.arms("boink_texts")) |a| if (f == K_TEXT + a.n) {
-            const p = Win.plan();
-            switch (comptime roleOf(a.role)) {
-                .top => return size(Win.firstOf(p), a.code),
-                .bottom => return size(Win.after(p), a.code),
-                // `if (Lift.window_is_gap(env, d)) "<gap branch>" else "<row branch>"`
-                .place => {
-                    const ls = comptime O.literals(a.code);
-                    return if (isGap(env)) ls[0] else ls[1];
-                },
-                .gap => return size(env[env.len - 1] -| SPACER, a.code),
-                // A filler (a schema with `fill`): its constant size.
-                .filler => return comptime O.literals(a.code)[0],
-                .row_text => {
-                    if (isGap(env)) @panic("Rows.roc: the row text of a gap");
-                    return Win.ROWS.items[env[env.len - 1]];
-                },
-                else => @panic("Rows.roc: a text op on a hole that is not a text"),
-            }
-        };
-        std.debug.panic("adapter test: no text hole {d} in Rows.roc", .{f});
-    }
-    /// `Lift.window_keys`: the indexed keys of the mounted places.
-    fn keys(f: u32, _: []const u64) []const []const u8 {
-        inline for (comptime O.arms("boink_keys")) |a| if (f == K_KEYS + a.n) {
-            const p = Win.plan();
-            switch (comptime roleOf(a.role)) {
-                .keys => {},
-                // `Lift.window_fill_keys` (a schema with `fill`; none with `stripe` 1).
-                .fill_keys => {
-                    const n = Win.fillCount(Win.firstOf(p), Win.WIN.stripe);
-                    const out = FA.alloc([]const u8, n) catch oomF();
-                    for (out, 0..) |*o, i| o.* = fmt("{d}", .{i});
-                    return out;
-                },
-                else => @panic("Rows.roc: a keys op on a hole that is not a keys hole"),
-            }
-            var out: std.ArrayList([]const u8) = .empty;
-            const row = struct {
-                fn add(o: *std.ArrayList([]const u8), i: u64) void {
-                    o.append(FA, fmt("\x01{d} {s}", .{ i, Win.ROWS.items[i] })) catch oomF();
-                }
-            }.add;
-            const gap = struct {
-                fn add(o: *std.ArrayList([]const u8), n: u64, stripe: u64) void {
-                    const g = Win.gapCount(n, stripe);
-                    if (g == 0) return;
-                    o.append(FA, fmt("\x01{d} \x01gap {d}", .{ SPACER + n, n })) catch oomF();
-                    for (1..g) |j| o.append(FA, fmt("\x01{d} \x01fill {d}", .{ SPACER, j })) catch oomF();
-                }
-            }.add;
-            switch (p.pin) {
-                .above => |i| {
-                    row(&out, i);
-                    gap(&out, p.start - i - 1, p.stripe);
-                },
-                else => {},
-            }
-            for (p.start..p.end) |i| row(&out, i);
-            switch (p.pin) {
-                .below => |i| {
-                    gap(&out, i - p.end, p.stripe);
-                    row(&out, i);
-                },
-                else => {},
-            }
-            return out.items;
-        };
-        std.debug.panic("adapter test: no keys hole {d} in Rows.roc", .{f});
-    }
-    pub fn branch(f: u32, key: []const u8) []const TOp {
-        inline for (comptime O.branches()) |b| if (f == K_BRANCH + b.table) {
-            const yes = comptime O.spec(b.yes);
-            const no = comptime O.spec(b.no);
-            return if (std.mem.eql(u8, key, b.key)) &yes else &no;
-        };
-        std.debug.panic("adapter test: no branch table {d} in Rows.roc", .{f});
-    }
-    fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
-        inline for (comptime O.arms("boink_acts")) |a| if (f == K_ACT + a.n) {
-            switch (comptime roleOf(a.role)) {
-                // `Lift.window_scrolled`: "TOP HEIGHT"; a height of 0 keeps the height.
-                .scroll => {
-                    var it = std.mem.splitScalar(u8, ev, ' ');
-                    const t = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
-                    Win.WIN.top = t;
-                    const h = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
-                    if (h > 0) Win.WIN.height = h;
-                },
-                // The edit button writes the list (its write set is the op's `b`); the
-                // step's edit stands for the Roc code of the handler.
-                .edit => Win.EDIT(),
-                else => @panic("Rows.roc: a handler op on a hole"),
-            }
-            return;
-        };
-        std.debug.panic("adapter test: no handler {d} in Rows.roc", .{f});
-    }
-    fn reply(_: u32, _: i64) void {
-        unreachable;
-    }
-    /// The static render of the model (`View.render` of `Rows.view`).
-    fn render() []const u8 {
-        const p = Win.plan();
-        const gap = "<list-gap rows=\"{d}\"></list-gap>";
-        var out: std.ArrayList(u8) = .empty;
-        out.appendSlice(GPA, "<vstack><button>edit</button><list>") catch oomF();
-        out.appendSlice(GPA, fmt(gap, .{Win.firstOf(p) * Win.WIN.row})) catch oomF();
-        for (keys(WIN_KEYS, &.{})) |k| {
-            const sp = std.mem.indexOfScalar(u8, k, ' ').?;
-            const e = std.fmt.parseInt(u64, k[1..sp], 10) catch unreachable;
-            if (e >= SPACER)
-                out.appendSlice(GPA, fmt(gap, .{(e - SPACER) * Win.WIN.row})) catch oomF()
-            else
-                out.appendSlice(GPA, fmt("<row><text>{s}</text></row>", .{Win.ROWS.items[e]})) catch oomF();
+fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
+    return struct {
+        const O = Out;
+        const OPS = O.spec("boink_spec_0");
+        const SPACER: u64 = 2147483648;
+        /// The source indexes of the kept places of the last `plan` (with `Win.KEEP`).
+        var KEPT: std.ArrayList(u64) = .empty;
+        /// The plan of `Lift.window_keys`, or with `Win.KEEP` the plan of
+        /// `Lift.window_kept_keys` (LW6): one pass of the filter over the rows, the places
+        /// count the kept rows. The macOS entry has no pin.
+        fn plan() Plan {
+            const keep = Win.KEEP orelse return Win.plan();
+            KEPT = .empty;
+            for (Win.ROWS.items, 0..) |r, i| if (keep(r)) KEPT.append(FA, i) catch oomF();
+            const w = Win.WIN;
+            const len: u64 = KEPT.items.len;
+            const row = if (w.row == 0) 1 else w.row;
+            const first = w.top / row;
+            const shown = (w.height + row - 1) / row + 1;
+            return .{ .len = len, .start = @min(first -| w.overscan, len), .end = @min(first + shown + w.overscan, len), .stripe = w.stripe, .pin = .none };
         }
-        out.appendSlice(GPA, fmt(gap, .{Win.after(p) * Win.WIN.row})) catch oomF();
-        out.appendSlice(GPA, "</list></vstack>") catch oomF();
-        return out.items;
-    }
-};
+        /// The source index of the row at place `at` of the last `plan`.
+        fn src(at: u64) u64 {
+            return if (Win.KEEP == null) at else KEPT.items[at];
+        }
+        /// The function of the rows `Each` (role "window keys").
+        const WIN_KEYS = blk: {
+            for (O.arms("boink_keys")) |a| if (std.mem.eql(u8, a.role, "window keys")) break :blk K_KEYS + a.n;
+            @compileError("Rows.roc: no window keys hole");
+        };
+
+        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, edit };
+        fn roleOf(comptime r: []const u8) Part {
+            const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys } };
+            inline for (names) |nm| if (comptime std.mem.eql(u8, r, nm[0])) return nm[1];
+            if (comptime std.mem.startsWith(u8, r, "scroll,")) return .scroll;
+            if (comptime std.mem.startsWith(u8, r, "click,")) return .edit;
+            @compileError("adapter test: a hole or handler of an unknown role in Rows.roc: " ++ r);
+        }
+        /// The size suffix of a size hole: the last literal of its code, or "".
+        fn suffixOf(comptime code: []const u8) []const u8 {
+            const ls = O.literals(code);
+            return if (ls.len == 0) "" else ls[ls.len - 1];
+        }
+        fn size(n: u64, comptime code: []const u8) []const u8 {
+            return fmt("{d}{s}", .{ n * Win.WIN.row, comptime suffixOf(code) });
+        }
+        fn isGap(env: []const u64) bool {
+            return env[env.len - 1] >= SPACER;
+        }
+        fn text(f: u32, env: []const u64) []const u8 {
+            inline for (comptime O.arms("boink_texts")) |a| if (f == K_TEXT + a.n) {
+                // Only the plan holes (top, bottom, keys) read the plan, so only they run the filter.
+                switch (comptime roleOf(a.role)) {
+                    .top => return size(Win.firstOf(plan()), a.code),
+                    .bottom => return size(Win.after(plan()), a.code),
+                    // `if (Lift.window_is_gap(env, d)) "<gap branch>" else "<row branch>"`
+                    .place => {
+                        const ls = comptime O.literals(a.code);
+                        return if (isGap(env)) ls[0] else ls[1];
+                    },
+                    .gap => return size(env[env.len - 1] -| SPACER, a.code),
+                    // A filler (a schema with `fill`): its constant size.
+                    .filler => return comptime O.literals(a.code)[0],
+                    .row_text => {
+                        if (isGap(env)) @panic("Rows.roc: the row text of a gap");
+                        return Win.ROWS.items[env[env.len - 1]];
+                    },
+                    else => @panic("Rows.roc: a text op on a hole that is not a text"),
+                }
+            };
+            std.debug.panic("adapter test: no text hole {d} in Rows.roc", .{f});
+        }
+        /// `Lift.window_keys`: the indexed keys of the mounted places.
+        fn keys(f: u32, _: []const u64) []const []const u8 {
+            inline for (comptime O.arms("boink_keys")) |a| if (f == K_KEYS + a.n) {
+                const p = plan();
+                switch (comptime roleOf(a.role)) {
+                    .keys => {},
+                    // `Lift.window_fill_keys` (a schema with `fill`; none with `stripe` 1).
+                    .fill_keys => {
+                        const n = Win.fillCount(Win.firstOf(p), Win.WIN.stripe);
+                        const out = FA.alloc([]const u8, n) catch oomF();
+                        for (out, 0..) |*o, i| o.* = fmt("{d}", .{i});
+                        return out;
+                    },
+                    else => @panic("Rows.roc: a keys op on a hole that is not a keys hole"),
+                }
+                var out: std.ArrayList([]const u8) = .empty;
+                const row = struct {
+                    fn add(o: *std.ArrayList([]const u8), at: u64) void {
+                        const i = src(at);
+                        o.append(FA, fmt("\x01{d} {s}", .{ i, Win.ROWS.items[i] })) catch oomF();
+                    }
+                }.add;
+                const gap = struct {
+                    fn add(o: *std.ArrayList([]const u8), n: u64, stripe: u64) void {
+                        const g = Win.gapCount(n, stripe);
+                        if (g == 0) return;
+                        o.append(FA, fmt("\x01{d} \x01gap {d}", .{ SPACER + n, n })) catch oomF();
+                        for (1..g) |j| o.append(FA, fmt("\x01{d} \x01fill {d}", .{ SPACER, j })) catch oomF();
+                    }
+                }.add;
+                switch (p.pin) {
+                    .above => |i| {
+                        row(&out, i);
+                        gap(&out, p.start - i - 1, p.stripe);
+                    },
+                    else => {},
+                }
+                for (p.start..p.end) |i| row(&out, i);
+                switch (p.pin) {
+                    .below => |i| {
+                        gap(&out, i - p.end, p.stripe);
+                        row(&out, i);
+                    },
+                    else => {},
+                }
+                return out.items;
+            };
+            std.debug.panic("adapter test: no keys hole {d} in Rows.roc", .{f});
+        }
+        pub fn branch(f: u32, key: []const u8) []const TOp {
+            inline for (comptime O.branches()) |b| if (f == K_BRANCH + b.table) {
+                const yes = comptime O.spec(b.yes);
+                const no = comptime O.spec(b.no);
+                return if (std.mem.eql(u8, key, b.key)) &yes else &no;
+            };
+            std.debug.panic("adapter test: no branch table {d} in Rows.roc", .{f});
+        }
+        fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
+            inline for (comptime O.arms("boink_acts")) |a| if (f == K_ACT + a.n) {
+                switch (comptime roleOf(a.role)) {
+                    // `Lift.window_scrolled`: "TOP HEIGHT"; a height of 0 keeps the height.
+                    .scroll => {
+                        var it = std.mem.splitScalar(u8, ev, ' ');
+                        const t = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
+                        Win.WIN.top = t;
+                        const h = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
+                        if (h > 0) Win.WIN.height = h;
+                    },
+                    // The button writes the list or the filter's field (its write set is the
+                    // op's `b`); the step's edit stands for the Roc code of the handler.
+                    .edit => Win.EDIT(),
+                    else => @panic("Rows.roc: a handler op on a hole"),
+                }
+                return;
+            };
+            std.debug.panic("adapter test: no handler {d} in Rows.roc", .{f});
+        }
+        fn reply(_: u32, _: i64) void {
+            unreachable;
+        }
+        /// The static render of the model (`View.render` of `Rows.view`, `Keep.view`).
+        fn render() []const u8 {
+            const p = plan();
+            const gap = "<list-gap rows=\"{d}\"></list-gap>";
+            var out: std.ArrayList(u8) = .empty;
+            out.appendSlice(GPA, "<vstack><button>" ++ button ++ "</button><list>") catch oomF();
+            out.appendSlice(GPA, fmt(gap, .{Win.firstOf(p) * Win.WIN.row})) catch oomF();
+            for (keys(WIN_KEYS, &.{})) |k| {
+                const sp = std.mem.indexOfScalar(u8, k, ' ').?;
+                const e = std.fmt.parseInt(u64, k[1..sp], 10) catch unreachable;
+                if (e >= SPACER)
+                    out.appendSlice(GPA, fmt(gap, .{(e - SPACER) * Win.WIN.row})) catch oomF()
+                else
+                    out.appendSlice(GPA, fmt("<row><text>{s}</text></row>", .{Win.ROWS.items[e]})) catch oomF();
+            }
+            out.appendSlice(GPA, fmt(gap, .{Win.after(p) * Win.WIN.row})) catch oomF();
+            out.appendSlice(GPA, "</list></vstack>") catch oomF();
+            return out.items;
+        }
+    };
+}
+
+const BoinkWin = BoinkWinOf(BoinkOut, "edit");
 
 /// The fixture again as a type of its own, so a second test gets a new adapter.
 fn BoinkWinAgain(comptime tag: u8) type {
@@ -1617,16 +1706,22 @@ fn BoinkWinAgain(comptime tag: u8) type {
 /// reference, the table from the records, no px, no STYLE record), and the place of
 /// each mounted row in the table is its index in the list.
 fn boinkWinCheck(R: *Replay, list: u32) !void {
-    try tt.expectEqualStrings(BoinkWin.render(), R.dump());
+    try boinkWinCheckOf(BoinkWin, R, list);
+}
+
+/// `boinkWinCheck` of the fixture `B`: with a filter the table counts the kept rows, and
+/// the row at place `k` is the kept row at place `k`.
+fn boinkWinCheckOf(comptime B: type, R: *Replay, list: u32) !void {
+    try tt.expectEqualStrings(B.render(), R.dump());
     try tt.expectEqual(@as(usize, 0), R.px_values);
     try tt.expectEqual(@as(usize, 0), R.counts[ops.STYLE]);
     const t = try Table.read(R, list);
-    const p = Win.plan();
+    const p = B.plan();
     try tt.expectEqual(p.len, t.len);
     try tt.expectEqual(@as(usize, 2), t.gaps);
     try tt.expectEqual(p.end - p.start, @as(u64, t.at.items.len));
     for (t.at.items, 0..) |at, k| try tt.expectEqual(p.start + k, at);
-    for (t.at.items, t.ids.items) |i, id| try tt.expectEqualStrings(Win.ROWS.items[i], id);
+    for (t.at.items, t.ids.items) |i, id| try tt.expectEqualStrings(Win.ROWS.items[B.src(i)], id);
 }
 
 test "LW4 C3, 100 rows: the boink op list of a windowed each gives the gaps of the Mac.roc expects" {
@@ -1689,6 +1784,72 @@ test "LW4 C3, 100,000 rows: the T4w steps on the boink op list give a start inde
     try T.fire(list, "scroll", "100 30");
     try boinkWinCheck(R, list);
     try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
+// Fixture: the windowed list over `keep_if` of a .boink template (LW6, Keep.boink of
+// tests/boink/target_macos_window)
+// ---------------------------------------------------------------------------
+
+/// boink's module of tests/boink/target_macos_window/Keep.boink on the macOS target.
+const KEEP_ROC = @embedFile("target_macos_window_keep");
+const BoinkKeep = BoinkWinOf(BoinkOutOf(KEEP_ROC), "more");
+
+test "LW6 C3: the boink op list of a windowed each over keep_if, a filter step and scrolls, no px" {
+    try tt.expectEqualStrings("list", BoinkKeep.OPS[5].a.s);
+    const T = Harness(BoinkKeep);
+    const R = &T.REPLAY;
+    Win.resetKeep(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    const list = winList(R);
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("0 94", winGaps(R));
+    try T.fire(list, "scroll", "20 3");
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("18 74", winGaps(R));
+    // The filter step: `lo` 1 keeps 75 rows (not 0, 4, 8, ...). The window keeps its place
+    // and counts kept rows: kept places 18 to 25 are the rows 25 to 34 without 28 and 32.
+    Win.EDIT = Win.moreLo;
+    try T.fire(R.node(R.node(0).kids.items[0]).kids.items[0], "click", "");
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("18 49", winGaps(R));
+    try tt.expectEqualStrings("25 26 27 29 30 31 33 34", try winTexts(R));
+    // A one-row scroll after the filter: the same 6 records as without a filter (2 CLONE,
+    // 1 TEXT, 1 REMOVE, 2 ATTR). The engine calls the 3 holes of the plan (top, bottom,
+    // keys), and each runs the filter once over the rows: 3 times 100 filter calls (R5).
+    // The debug check (`CHECK`, on in this harness) calls each hole again after the
+    // refresh, so the count is taken with it off, as in a release host.
+    const before = Win.KEEP_CALLS;
+    T.A.E.CHECK = false;
+    try T.fire(list, "scroll", "21 3");
+    T.A.E.CHECK = true;
+    try tt.expectEqual(@as(usize, 3 * 100), Win.KEEP_CALLS - before);
+    try tt.expectEqual(@as(usize, 6), T.REPLAY.total);
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("19 48", winGaps(R));
+    // A filter step past the end: `lo` 3 keeps 25 rows, the start clamps to the kept
+    // length (no row); the list sends its clamped first row (A5) and the last rows mount.
+    try T.fire(list, "scroll", "60 3");
+    Win.LO = 2;
+    try T.fire(R.node(R.node(0).kids.items[0]).kids.items[0], "click", "");
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("25 0", winGaps(R));
+    try T.fire(list, "scroll", "22 3");
+    try boinkWinCheckOf(BoinkKeep, R, list);
+    try tt.expectEqualStrings("20 0", winGaps(R));
+    try tt.expectEqualStrings("83 87 91 95 99", try winTexts(R));
+    try T.noReport();
+}
+
+/// The texts of the mounted rows, in order.
+fn winTexts(R: *Replay) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (R.node(winList(R)).kids.items) |k| {
+        if (!std.mem.eql(u8, R.node(k).name, "row")) continue;
+        if (out.items.len > 0) out.append(FA, ' ') catch oomF();
+        out.appendSlice(FA, R.textUnder(k)) catch oomF();
+    }
+    return out.items;
 }
 
 test {

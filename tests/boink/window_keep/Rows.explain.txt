@@ -1,0 +1,19 @@
+Rows.boink:21:3  hole  window top  reads win lo rows
+Rows.boink:21:3  hole  window filler  reads nothing
+Rows.boink:21:3  hole  window place  reads nothing
+Rows.boink:21:3  hole  window gap  reads win
+Rows.boink:21:3  hole  window bottom  reads win lo rows
+Rows.boink:21:3  hole  {#each} {:else}  reads lo rows
+Rows.boink:21:3  keys  window fill  reads win lo rows
+Rows.boink:21:3  keys  window keys  reads win lo rows
+Rows.boink:21:62  handler  scroll, window  writes win
+Rows.boink:21:62  handler  focusin, window pin  writes win
+Rows.boink:21:62  handler  focusout, window unpin  writes win
+Rows.boink:21:62  window  win: scroll box <div>, spacer <div>  reads win
+Rows.boink:22:11  hole  id  reads rows rows.name
+Rows.boink:22:46  handler  click, item  writes rows.n
+Rows.boink:22:66  hole  id  reads rows rows.name
+Rows.boink:22:77  hole  text  reads rows rows.n
+Rows.boink:22:117  handler  click, item  writes rows
+Rows.boink:27:34  handler  click, full  writes lo
+Rows.boink:28:35  handler  click, full  writes lo

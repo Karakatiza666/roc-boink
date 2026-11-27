@@ -338,14 +338,7 @@ Lift :: [].{
 
 	## The size of the bottom spacer: the rows after the last mounted place, times `row`.
 	window_bottom : List(a), Lift.Window, (a -> Str) -> U64
-	window_bottom = |xs, w, key| {
-		p = win_plan(xs, w, key)
-		after = match p.pin {
-			Below(i) => p.len - i - 1
-			_ => p.len - p.end
-		}
-		after * w.row
-	}
+	window_bottom = |xs, w, key| win_after(win_plan(xs, w, key)) * w.row
 
 	## True when the place at `env[d]` of the rows `Each` is a gap (between a pinned
 	## row and the window), not a row.
@@ -355,6 +348,39 @@ Lift :: [].{
 	## The size of the gap at `env[d]`: its rows times `row`.
 	window_gap : List(U64), U64, Lift.Window -> U64
 	window_gap = |env, d, w| item_at(env, d).minus_saturated(win_spacer) * w.row
+
+	# The same plan over the kept items of the list (`{#each xs.keep_if(f) ... window=}`,
+	# docs/TEMPLATES_DESIGN.md 5.13). The window counts kept items only: the row at place
+	# `p` of the window is the kept item at place `p` among the kept items. A row's env
+	# entry is its index in the source list (as for `keep_if` without a window), so the
+	# item holes and the pin handlers read the source list. Each helper runs `keep` once
+	# for each item of the list (one pass).
+
+	## `window_keys` over the kept items: a row's env entry is its index in `xs`.
+	window_kept_keys : List(a), (a -> Bool), Lift.Window, (a -> Str) -> List(Str)
+	window_kept_keys = |xs, keep, w, key| {
+		k = win_kept_plan(xs, keep, w, key)
+		p = k.plan
+		win_place_keys(
+			p,
+			|at| {
+				i = if (at >= p.start and at < p.end) item_at(k.ids, at - p.start) else w.focus_at
+				"\u(1)${i.to_str()} ${key(item_at(xs, i))}"
+			},
+		)
+	}
+
+	## `window_fill_keys` over the kept items.
+	window_kept_fill_keys : List(a), (a -> Bool), Lift.Window, (a -> Str) -> List(Str)
+	window_kept_fill_keys = |xs, keep, w, key| win_fill_keys(win_fill(win_first(win_kept_plan(xs, keep, w, key).plan), w.stripe))
+
+	## `window_top` over the kept items: the kept items above the first mounted place, times `row`.
+	window_kept_top : List(a), (a -> Bool), Lift.Window, (a -> Str) -> U64
+	window_kept_top = |xs, keep, w, key| win_first(win_kept_plan(xs, keep, w, key).plan) * w.row
+
+	## `window_bottom` over the kept items: the kept items after the last mounted place, times `row`.
+	window_kept_bottom : List(a), (a -> Bool), Lift.Window, (a -> Str) -> U64
+	window_kept_bottom = |xs, keep, w, key| win_after(win_kept_plan(xs, keep, w, key).plan) * w.row
 
 	## The window after a scroll event with the data "TOP HEIGHT". A height of 0
 	## keeps the height; data that does not parse keeps the window.
@@ -387,11 +413,9 @@ WinPlan : { len : U64, start : U64, end : U64, stripe : U64, pin : [NoPin, Above
 win_plan : List(a), Lift.Window, (a -> Str) -> WinPlan
 win_plan = |xs, w, key| {
 	len = xs.len()
-	row = if (w.row == 0) 1 else w.row
-	first = w.top // row
-	shown = (w.height + row - 1) // row + 1
-	start = U64.min(first.minus_saturated(w.overscan), len)
-	end = U64.min(first + shown + w.overscan, len)
+	b = win_bounds(w)
+	start = U64.min(b.lo, len)
+	end = U64.min(b.hi, len)
 	at = w.focus_at
 	pin =
 		if w.focus == "" or (at >= start and at < end) {
@@ -405,12 +429,67 @@ win_plan = |xs, w, key| {
 	{ len, start, end, stripe: w.stripe, pin }
 }
 
+# The places of the window before the list length clamps them: from `lo` (the first row
+# in view less the overscan) to `hi`.
+win_bounds : Lift.Window -> { lo : U64, hi : U64 }
+win_bounds = |w| {
+	row = if (w.row == 0) 1 else w.row
+	first = w.top // row
+	shown = (w.height + row - 1) // row + 1
+	{ lo: first.minus_saturated(w.overscan), hi: first + shown + w.overscan }
+}
+
+# The plan of `win_plan` over the kept items of `xs`, in one pass: the places count kept
+# items, the pin is the kept place of the source index `focus_at`. `ids`: the source
+# indexes of the mounted kept places, `start` to `end`.
+win_kept_plan : List(a), (a -> Bool), Lift.Window, (a -> Str) -> { plan : WinPlan, ids : List(U64) }
+win_kept_plan = |xs, keep, w, key| {
+	b = win_bounds(w)
+	at = w.focus_at
+	scan = xs.fold_with_index(
+		{ len: 0, ids: [], pin_at: NoPin },
+		|s, x, i|
+			if keep(x) {
+				ids = if (s.len >= b.lo and s.len < b.hi) s.ids.append(i) else s.ids
+				pin_at = if (i == at) At(s.len) else s.pin_at
+				{ len: s.len + 1, ids, pin_at }
+			} else {
+				s
+			},
+	)
+	len = scan.len
+	start = U64.min(b.lo, len)
+	end = U64.min(b.hi, len)
+	pin =
+		if w.focus == "" {
+			NoPin
+		} else {
+			match scan.pin_at {
+				At(p) if p < start or p >= end =>
+					match xs.get(at) {
+						Ok(x) if key(x) == w.focus => if (p < start) Above(p) else Below(p)
+						_ => NoPin
+					}
+				_ => NoPin
+			}
+		}
+	{ plan: { len, start, end, stripe: w.stripe, pin }, ids: scan.ids }
+}
+
 # The first mounted index of a plan: the pinned row when it is above the window.
 win_first : WinPlan -> U64
 win_first = |p|
 	match p.pin {
 		Above(i) => i
 		_ => p.start
+	}
+
+# The places after the last mounted place of a plan.
+win_after : WinPlan -> U64
+win_after = |p|
+	match p.pin {
+		Below(i) => p.len - i - 1
+		_ => p.len - p.end
 	}
 
 # Sibling parity (`Lift.Window.stripe`): a spacer for `n` rows counts as a number of
@@ -444,10 +523,13 @@ win_spacer = 2147483648
 # holds its size, so a scroll that changes the gap mounts a new spacer and keeps every
 # row.
 win_keys : List(a), Lift.Window, (a -> Str) -> List(Str)
-win_keys = |xs, w, key| {
-	p = win_plan(xs, w, key)
-	row = |i| "\u(1)${i.to_str()} ${key(item_at(xs, i))}"
-	keys = xs.sublist({ start: p.start, len: p.end - p.start }).map_with_index(|x, j| "\u(1)${(p.start + j).to_str()} ${key(x)}")
+win_keys = |xs, w, key| win_place_keys(win_plan(xs, w, key), |i| "\u(1)${i.to_str()} ${key(item_at(xs, i))}")
+
+# The keys of the places of a plan, gaps included; `row(p)` is the key of the row at
+# place `p` (the start to the end, and the pinned place).
+win_place_keys : WinPlan, (U64 -> Str) -> List(Str)
+win_place_keys = |p, row| {
+	keys = (p.start..<p.end).iter().map(row).collect()
 	gap_keys = |n| {
 		g = win_gap_count(n, p.stripe)
 		if g == 0 {
@@ -951,6 +1033,63 @@ expect {
 		and Lift.window_fill_keys(xs, { ..w, stripe: 6 }, k) == ["0", "1"]
 		# At the start one filler: the spacer and the filler count as 2 siblings.
 		and Lift.window_fill_keys(xs, { ..w, top: 0 }, k) == ["0"]
+}
+
+# LW6: the window over the kept items (`window_kept_*`) is the window over the filtered
+# list, with each row's env entry its index in the source list. 30 rows, every third
+# kept (10 rows); rows of 10 px in a 20 px box, no overscan, a stripe of 2.
+expect {
+	xs = (0.U64..<30).iter().map(|i| i.to_str()).collect()
+	keep = |x| (U64.from_str(x) ?? 1) % 3 == 0
+	k = |x| x
+	ys = xs.keep_if(keep)
+	w = { top: 30, height: 20, row: 10, overscan: 0, stripe: 2, focus: "", focus_at: 0 }
+	ws = [w, { ..w, top: 0 }, { ..w, top: 75, overscan: 2 }, { ..w, top: 90 }, { ..w, top: 200 }, { ..w, top: 0, height: 500 }, { ..w, stripe: 6 }]
+	# The source index of the row at a place of the filtered list (its key here).
+	src = |key| key.split_on(" ").drop_first(1).first() ?? ""
+	same = |v| {
+		kk = Lift.window_kept_keys(xs, keep, v, k)
+		fk = Lift.window_keys(ys, v, k)
+		kk.len() == fk.len()
+			and kk.map(src) == fk.map(src)
+			and kk.map(|x| x.split_on(" ").first() ?? "") == kk.map(|x| "\u(1)${src(x)}")
+			and Lift.window_kept_top(xs, keep, v, k) == Lift.window_top(ys, v, k)
+			and Lift.window_kept_bottom(xs, keep, v, k) == Lift.window_bottom(ys, v, k)
+			and Lift.window_kept_fill_keys(xs, keep, v, k) == Lift.window_fill_keys(ys, v, k)
+	}
+	ws.all(same)
+		# Kept places 3 to 5: source rows 9, 12, 15; 3 kept rows above, 4 below.
+		and Lift.window_kept_keys(xs, keep, w, k) == ["\u(1)9 9", "\u(1)12 12", "\u(1)15 15"]
+		and Lift.window_kept_top(xs, keep, w, k) == 30
+		and Lift.window_kept_bottom(xs, keep, w, k) == 40
+		# A window past the end of the kept rows: the start clamps to the kept length.
+		and Lift.window_kept_keys(xs, keep, { ..w, top: 200 }, k) == []
+		and Lift.window_kept_top(xs, keep, { ..w, top: 200 }, k) == 100
+		and Lift.window_kept_bottom(xs, keep, { ..w, top: 200 }, k) == 0
+		# No kept row.
+		and Lift.window_kept_keys(xs, |_| Bool.False, w, k) == []
+		and Lift.window_kept_top(xs, |_| Bool.False, w, k) == 0
+}
+
+# LW6: the pin over the kept items. `focus_at` is the source index (the env entry that
+# focusin writes); the plan pins its kept place. Source row 21 is kept place 7: below the
+# window (places 0 to 2) after a gap of 4 rows (a gap and a filler, stripe 2). A focused
+# row that the filter drops (22) pins nothing; so does a key that is not at its index.
+expect {
+	xs = (0.U64..<30).iter().map(|i| i.to_str()).collect()
+	keep = |x| (U64.from_str(x) ?? 1) % 3 == 0
+	k = |x| x
+	w = { top: 0, height: 20, row: 10, overscan: 0, stripe: 2, focus: "", focus_at: 0 }
+	below = Lift.window_pinned(w, "21", 21)
+	above = Lift.window_pinned({ ..w, top: 60 }, "3", 3)
+	Lift.window_kept_keys(xs, keep, below, k) == ["\u(1)0 0", "\u(1)3 3", "\u(1)6 6", "\u(1)2147483652 \u(1)gap 4", "\u(1)2147483648 \u(1)fill 1", "\u(1)21 21"]
+		and Lift.window_kept_top(xs, keep, below, k) == 0
+		and Lift.window_kept_bottom(xs, keep, below, k) == 20
+		and Lift.window_kept_keys(xs, keep, above, k) == ["\u(1)3 3", "\u(1)2147483652 \u(1)gap 4", "\u(1)2147483648 \u(1)fill 1", "\u(1)18 18", "\u(1)21 21", "\u(1)24 24"]
+		and Lift.window_kept_top(xs, keep, above, k) == 10
+		and Lift.window_kept_fill_keys(xs, keep, above, k) == []
+		and Lift.window_kept_keys(xs, keep, Lift.window_pinned(w, "22", 22), k) == Lift.window_kept_keys(xs, keep, w, k)
+		and Lift.window_kept_keys(xs, keep, Lift.window_pinned(w, "x", 21), k) == Lift.window_kept_keys(xs, keep, w, k)
 }
 
 # A place is a gap from `win_spacer` up; its size is its rows times `row`.
