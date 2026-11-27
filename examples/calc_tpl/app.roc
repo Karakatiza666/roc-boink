@@ -22,5 +22,5 @@ view : View(Model)
 view = Calc.view
 
 # The op list for the release-ops platform flavor (scripts/roc-build-app.sh).
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Calc.ops

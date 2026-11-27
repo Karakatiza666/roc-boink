@@ -1,0 +1,61 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+User : { id : U64, name : Str }
+
+Model : { id : U64, retry : U64, count : U64, picked : U64, tags : List(Str), lang : Str }
+
+fetch_user! : U64, Io({}) => Try(User, [Canceled, NotFound(U64)])
+fetch_user! = |id, io| {
+	io.sleep!(10)?
+	if id == 0 Err(NotFound(id)) else Ok({ id, name: "user ${id.to_str()}" })
+}
+
+fetch_posts! : U64, Str, Io({}) => Try(U64, [Canceled])
+fetch_posts! = |id, lang, io| {
+	io.sleep!(10)?
+	Ok(id + lang.count_utf8_bytes())
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en" }
+</script>
+
+<main>
+	<!-- The default key: the model names the task reads (`id`). -->
+	{#await |io| fetch_user!(id, io)}
+		<p>Loading {id}</p>
+	{:then user}
+		<div>
+			<p>{user.name} has {count} items</p>
+			<button onclick={|_| picked = user.id}>Pick</button>
+			<button onclick={|_| ctx.log!(user.name)}>Log</button>
+			<ul>
+				{#each tags as t (t)}
+					<li>{t} of {user.name}</li>
+				{/each}
+			</ul>
+			<!-- A nested await: its task reads the outer value and the model. -->
+			{#await |io| fetch_posts!(user.id, lang, io)}
+				<i>posts...</i>
+			{:then n}
+				<b>{n} posts of {user.name}</b>
+			{/await}
+		</div>
+	{:catch err}
+		<p class="error">{Str.inspect(err)} <button onclick={|_| retry = retry + 1}>Retry</button></p>
+	{/await}
+	<!-- `key=`: a retry restarts it. -->
+	{#await |io| fetch_user!(id, io) key={"${id.to_str()}/${retry.to_str()}"}}
+		<p>Again</p>
+	{:catch}
+		<p>Failed</p>
+	{/await}
+	<!-- The short form: no pending part. -->
+	{#await |io| fetch_posts!(1, "x", io) then n}
+		<p>{n} {picked}</p>
+	{/await}
+</main>

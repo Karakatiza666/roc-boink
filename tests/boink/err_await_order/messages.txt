@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:15:2
+
+15 | 	{:then xs}
+     	^
+
+`{:then}` after `{:catch}`: the `then` part comes first.
+

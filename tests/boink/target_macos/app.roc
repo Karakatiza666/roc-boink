@@ -19,5 +19,5 @@ init! = |_args, _ctx| { name: "", note: "", on: Bool.True, level: 50, pick: "Low
 view : View(Model)
 view = Gallery.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Gallery.ops

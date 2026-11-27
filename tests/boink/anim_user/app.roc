@@ -87,7 +87,7 @@ expect {
 # L3 twin, in the same places: the codes and names (boink adds its label table, op 7).
 expect {
 	shape = |ops| ops.keep_if(|o| o.code != 7).map(|o| (o.code, o.a))
-	shape(Template.ops_of(User.ops(cx))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(User.ops(cx))) == statics(Template.ops_of(Template.lower(l3, cx)))
+	shape(Template.ops_of(User.ops(cx, |_, _| {}))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(User.ops(cx, |_, _| {}))) == statics(Template.ops_of(Template.lower(l3, cx)))
 }
 
 # The static render keeps the attributes.

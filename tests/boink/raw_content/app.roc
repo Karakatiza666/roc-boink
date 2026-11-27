@@ -38,6 +38,6 @@ data = |t| Template.ops_of(t).keep_if(|o| !(o.code == 7 and o.n != 0)).map(|o| (
 # style text is one static text op (code 2).
 expect {
 	cx = |_| Ctx.none({})
-	got = data(Raw.ops(cx))
+	got = data(Raw.ops(cx, |_, _| {}))
 	got == data(Template.lower(view, cx)) and got.contains((2, 0, css, ""))
 }

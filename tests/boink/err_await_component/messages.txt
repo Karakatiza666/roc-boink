@@ -1,0 +1,7 @@
+── ● AWAIT COMPONENT ── Bad.boink:12:6
+
+12 | <div>{#await |io| load!(q, io) then s}<p>{label}: {s}</p>{/await}</div>
+          ^
+
+`{#await}` in a component: not yet; put it in the template that uses the component.
+

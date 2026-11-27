@@ -35,8 +35,8 @@ view = el(
 	],
 )
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |_cx| Template.{
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = |_cx, _settle!| Template.{
 	ops: [
 		op(1, 7, "div", ""),
 		# The derive: a node (an anchor, no child op). `a` its place, `b` what it reads.

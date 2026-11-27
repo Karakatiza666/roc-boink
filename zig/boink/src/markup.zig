@@ -483,6 +483,8 @@ pub const Verdict = union(enum) {
 pub fn compare(a: std.mem.Allocator, old: Split, new: Split) !Verdict {
     if (old.component or new.component) return .{ .build = "a component module" };
     if (old.nested or new.nested) return .{ .build = "a component or a plain view in the root" };
+    // The engine's dev swap has no op 17 yet (docs/BOINK_TASK_WRITES.md "AW3 result").
+    for ([_][]const Op{ old.spec0, new.spec0 }) |list| for (list) |o| if (o.c == 17) return .{ .build = "an await in the root list" };
     if (new.unread.len > 0) return .{ .build = new.unread };
     if (old.unread.len > 0) return .{ .build = old.unread };
     if (!std.mem.eql(u8, old.code, new.code)) return .{ .build = "the code changed" };
@@ -795,4 +797,14 @@ test "foldStatic: the engine modules' own expects (each fold template of the sch
     }
     // html.Anim's slide has no `axis` hole: `axis: X` is level 1.
     try std.testing.expect(try foldWith(a, "Anim.intro(Anim.slide({ axis: X }))", directiveOf("Anim.intro(").?, "html.Anim") == .no);
+}
+
+test "compare: an await in the root list (op 17) needs a build: the dev swap has no op 17 yet (AW3)" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const old = (try split(a, sample)).?;
+    const aw = try std.mem.replaceOwned(u8, a, sample, "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n", "\t{ c: 17, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n");
+    const v = try compare(a, old, (try split(a, aw)).?);
+    try std.testing.expectEqualStrings("an await in the root list", v.build);
 }

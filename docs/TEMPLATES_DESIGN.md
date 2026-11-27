@@ -169,6 +169,10 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `<boink:port name="p" on={\|e\| ...} />`, `<boink:every ms="1000" ...>`, `<boink:window event="resize" ...>`, `<boink:url ...>`, `<boink:media feature="..." ...>`, `<boink:frame ...>` | `Sub(kind, arg, On(event, mode, ...))` (4.7) | 3 (done; `frame`: A9) |
 | `<boink:effect name="n" on={\|_\| ctx.at(p).run!(...)} />`, `<boink:effect key={e} ...>` | a task node: `Sub("task", "name key", With(...))`; with `key`, under `Switch` on the key (kind 0, a template per key; `View.effect` is kind 2, one template). Before step X2: `<boink:task>` | 3 (done) |
 | `ctx.at(hits, busy, start: (busy, error)).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | a task with writers (4.8): `boink_ctx.run!(boink_at_N(\|io, w\| t))`, writer tokens in the op | X2 (done) |
+| `{#await t}...{:then v}...{:catch e}...{/await}` | `View.await(key, task, then, catch)` (the L3 node) in the view, op 17 (`AWAIT`) in the op list: `i` is the key hole, `j` the await, `b` the key read set, then the specs of the pending part. `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`; a `Canceled` error settles nothing. It reads the model at the start. The key hole is `Str.inspect` of the field and `model` names that `t` reads (`""` when it reads none), so a write to one of them starts a new task and cancels the old one. At the settle the platform lowers the `{:then}` or `{:catch}` part from its view (`Template.settled_await`). The pending part (the text before `{:then}`) and each of the other parts may be empty. `{:catch}` without a name binds nothing | AW3 (done) |
+| `{#await t then v}...{/await}` | the short form: no pending part, the body is the `{:then}` part. A `{:then}` in it is an error | AW3 (done) |
+| `{#await t key={e}}`, `{#await t then v key={e}}` | the key hole is `e`, a `Str`; its read set is the names of `e` (retry: `key={"${id}/${retry}"}`). The task is `t` with the default key's bindings | AW3 (done) |
+| Errors of `{#await}` | `AWAIT` (parse: no task, `key=` without `{...}` or empty, a part other than `{:then}` and `{:catch}`, a part twice, `{:then}` after `{:catch}`); `AWAIT TASK` (the task reads an `{#each}` item, its index, `selected` or a prop); `AWAIT COMPONENT` (in a component); `AWAIT TARGET` (a target that lowers a view, such as DVUI); `EACH SOURCE` (an `{#each}` over a part value) | AW3 (done) |
 | `{@html e}` | needs a raw HTML hole in the host | later |
 
 ### 4.4 Names in expressions
@@ -185,6 +189,7 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | The index of an `{#each}` (`i`) | `env.get(d + depth) ?? 0` | its body |
 | `selected` | `boink_sel_K(m, env, d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
+| `{:then v}`, `{:catch e}`, `{#await t then v}` | the value of the task, or its error: a parameter of the part's function, constant in the part. The task of an await nested in the part can read it; it is not in that await's default key, since a new value mounts the part again | the part, and the awaits nested in it |
 | A snippet parameter | its argument: a path is an alias, any other expression a constant | the snippet body; the body sees no other template names (lexical scope) |
 | In a component: a field of `Model` | `(scope.get)(m, env, d).f` | anywhere |
 | In a component: a field of `Props` | `(props.f)(m, env, d)` | anywhere; props are read only |

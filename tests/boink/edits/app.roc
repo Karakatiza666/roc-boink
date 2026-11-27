@@ -31,5 +31,5 @@ marks = |t| Template.ops_of(t).keep_if(|o| o.code == 7 and o.n == 1 and o.a == "
 
 expect {
 	cx = |_| Ctx.none({})
-	shape(Edits.ops(cx)) == shape(Template.lower(view, cx)) and marks(Edits.ops(cx)) == 1
+	shape(Edits.ops(cx, |_, _| {})) == shape(Template.lower(view, cx)) and marks(Edits.ops(cx, |_, _| {})) == 1
 }

@@ -22,5 +22,5 @@ init! = |flags, ctx| Outer.init!(flags, ctx)
 view : View(Model)
 view = Outer.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Outer.ops

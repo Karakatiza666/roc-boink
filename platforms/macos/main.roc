@@ -7,15 +7,17 @@
 ## The app gives its view as template ops (`ops`, decision D7): the host compiles
 ## them, and the `View` tree is not built for it. A `.boink` app exposes the module's
 ## `ops` (`ops = Counter.ops`); an L3 app lowers its view
-## (`ops = |ctx_for| Template.lower_checked(view, ctx_for)`). `view` stays for the
-## static render (`roc_render`), which the replay tests compare with.
+## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). `view` stays for
+## the static render (`roc_render`), which the replay tests compare with. The second
+## argument of `ops` is the settle of an await part; this host has no await yet (AW2 is
+## web, desktop and DVUI), so it settles nothing and an await stays pending.
 ##
 ## Effects, stage 1: timers (`Host.roc`). No `Io` tasks yet (T4f, T17). Apps import
 ## the platform as `pf`.
 platform ""
 	requires {
 		[Model : model] for init! : Str, Ctx(Model) => Model,
-		ops : (U32 -> Ctx(Model)) -> Template(Model),
+		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model),
 		view : View(Model)
 	}
 	exposes []
@@ -74,7 +76,7 @@ init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 ## The view as template ops (D7). The engine adapter compiles them (T13).
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| ops(ctx_for)
+view_for_host = |{}| ops(ctx_for, |_, _| {})
 
 ## The static render of the model: the node tree as markup (`View.render`), for
 ## the replay tests (T13) and the scripted runs.

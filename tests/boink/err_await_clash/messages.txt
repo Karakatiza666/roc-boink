@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.boink:13:9
+
+13 | 	{:then q}
+     	       ^
+
+`q` is already bound here: name the value differently.
+

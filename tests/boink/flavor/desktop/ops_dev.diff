@@ -6,7 +6,7 @@
  		[Model : model] for init! : Str, Ctx(Model) => Model,
 -		view : View(Model)
 +		view : View(Model),
-+		ops : (U32 -> Ctx(Model)) -> Template(Model)
++		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
  	}
  	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket, Window]
  	packages {
@@ -24,7 +24,7 @@
  
  view_for_host : {} -> Template(Model)
 -view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)
-+view_for_host = |{}| ops(ctx_for)
++view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
  
  render_for_host : Box(Model) -> Str
  render_for_host = |b| View.render(view, Box.unbox(b))

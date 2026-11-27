@@ -11,6 +11,7 @@
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
  *   {#each rows as row (row.id) window={win}} (options in any order, each at most once)
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
+ *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   <Counter state={total} label="Total" />   a component
  *   <boink:port name="ping" on={|e| ...} />     a subscription
@@ -53,6 +54,9 @@ module.exports = grammar({
       $.else_tag,
       $.each_start,
       $.key_start,
+      $.await_start,
+      $.then_tag,
+      $.catch_tag,
       $.snippet_start,
       $.block_end,
       $.const_tag,
@@ -143,6 +147,16 @@ module.exports = grammar({
       optional(seq('as', field('name', $._binder))),
       '}',
     ),
+    // `{#await task}`, `{#await task then v}`, with `key={e}` at the end (AW3).
+    await_start: $ => seq(
+      '{#', token.immediate('await'),
+      field('task', $.expression),
+      optional(seq('then', optional(field('value', $._binder)))),
+      optional(seq('key', '=', '{', field('key', $.expression), '}')),
+      '}',
+    ),
+    then_tag: $ => seq('{:', token.immediate('then'), optional(field('value', $._binder)), '}'),
+    catch_tag: $ => seq('{:', token.immediate('catch'), optional(field('error', $._binder)), '}'),
     snippet_start: $ => seq(
       '{#', token.immediate('snippet'),
       field('name', $._binder),

@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:10:32
+
+10 | <div>{#await |io| load!(q, io) key={}}<p>x</p>{/await}</div>
+                                    ^
+
+`key={}` needs an expression: `key={"${id}/${retry}"}`.
+

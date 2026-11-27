@@ -80,5 +80,5 @@ expect {
 # The op list boink emits has the static ops of its L3 twin.
 expect {
 	shape = |ops| ops.keep_if(|o| o.code != 7).map(|o| (o.code, o.a))
-	shape(Template.ops_of(Sheet.ops(cx))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(Sheet.ops(cx))) == statics(Template.ops_of(Template.lower(l3, cx)))
+	shape(Template.ops_of(Sheet.ops(cx, |_, _| {}))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(Sheet.ops(cx, |_, _| {}))) == statics(Template.ops_of(Template.lower(l3, cx)))
 }

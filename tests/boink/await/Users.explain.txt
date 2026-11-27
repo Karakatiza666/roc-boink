@@ -1,0 +1,18 @@
+Users.boink:29:10  hole  {#await} key (the model names the task reads)  reads id
+Users.boink:30:15  hole  text  reads id
+Users.boink:33:8  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:33:24  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:34:25  handler  click, no list  writes all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:35:25  handler  click, no list  writes all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:37:5  keys  {#each tags as t (t)}  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:38:11  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:38:18  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:42:12  hole  {#await} key (the model names the task reads)  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:45:9  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:45:22  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:49:21  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:49:60  handler  click, no list  writes all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:52:40  hole  {#await} key=  reads id retry
+Users.boink:58:10  hole  {#await} key (the model names the task reads)  reads nothing
+Users.boink:59:7  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)
+Users.boink:59:11  hole  text  reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)

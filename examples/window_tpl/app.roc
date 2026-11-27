@@ -20,5 +20,5 @@ init! = |flags, ctx| Rows.init!(flags, ctx)
 view : View(Model)
 view = Rows.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Rows.ops

@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Io
+
+Model : { q : Str, rows : List(Str) }
+
+load! : Str, Io({}) => Try(List(Str), [Canceled])
+load! = |q, _io| Ok([q])
+</script>
+
+<div>{#await}<p>x</p>{/await}</div>

@@ -60,7 +60,7 @@ expect {
 # and its read and write sets in `b` of the hole and handler ops).
 expect {
 	shape = |ops| ops.keep_if(|o| o.code != 7).map(|o| (o.code, o.a))
-	shape(Template.ops_of(Dialog.ops(cx))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(Dialog.ops(cx))) == statics(Template.ops_of(Template.lower(l3, cx)))
+	shape(Template.ops_of(Dialog.ops(cx, |_, _| {}))) == shape(Template.ops_of(Template.lower(l3, cx))) and statics(Template.ops_of(Dialog.ops(cx, |_, _| {}))) == statics(Template.ops_of(Template.lower(l3, cx)))
 }
 
 # The static render keeps the attributes.

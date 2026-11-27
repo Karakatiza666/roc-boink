@@ -84,6 +84,16 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	settled : View(s), (U32 -> Ctx(s)), (View(s) -> List(View(s))) -> Template(s)
 	settled = |part, ctx, roots| lower_node(roots(part), { ctx, settle!: |_, _| {}, roots }, stubs({}), lower_attr)
 
+	## The table of a settled part for a platform that settles (`settled` with the settle of
+	## `lower_await`): an await in the part settles too. The op list flavor of a platform
+	## gives a template's `ops` a settle that lowers the part with it (boink, step AW3).
+	settled_await : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
+	settled_await = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!, roots }, stubs({}), lower_attr)
+
+	## `settled_await` with the checked attribute lowering (`lower_await_checked`).
+	settled_await_checked : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
+	settled_await_checked = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!, roots }, stubs({}), lower_attr_checked)
+
 	## `lower` for a host that reports an item action outside its list
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
 	## action is op 15 (`a` the event, `b` the function) instead of nothing. The

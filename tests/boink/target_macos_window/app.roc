@@ -26,7 +26,7 @@ init! = |_args, _ctx| { rows: (0.U64..<100).iter().map(|i| "r${i.to_str()}").col
 view : View(Model)
 view = Rows.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Rows.ops
 
 # 100 rows, 3 rows in sight, an overscan of 2 (the model of the Mac.roc expects).

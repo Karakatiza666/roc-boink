@@ -19,5 +19,5 @@ init! = |flags, ctx| Writers.init!(flags, ctx)
 view : View(Model)
 view = Writers.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Writers.ops

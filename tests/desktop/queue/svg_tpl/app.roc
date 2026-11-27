@@ -19,5 +19,5 @@ init! = |_flags, _ctx| { paths: [{ k: 0, d: "M0 0h20v20h-20Z" }, { k: 1, d: "M40
 view : View(Model)
 view = Pic.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Pic.ops

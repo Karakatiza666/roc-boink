@@ -596,7 +596,7 @@ const Scope = struct {
             .item => if (s.typeAt(k)) |t| t.text else "item",
             .index => "U64, the index",
             .selected => "Bool: this item's key is the selected one",
-            .constant, .key, .param => b.detail,
+            .constant, .key, .param, .value => b.detail,
         };
     }
 
@@ -733,16 +733,22 @@ pub fn complete(a: Allocator, io: Io, req: Request) Allocator.Error![]const Item
             for (t.words) |w| try out.append(a, .{ .label = w, .kind = K.constant, .detail = t.doc });
         },
         .block_word => |b| switch (b.sigil) {
-            '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
+            '#' => for ([_][2][]const u8{ .{ "if", "{#if cond}...{/if}" }, .{ "each", "{#each list as item (key)}...{/each}" }, .{ "key", "{#key value}...{/key}" }, .{ "await", "{#await task}...{:then v}...{:catch e}...{/await}" }, .{ "snippet", "{#snippet name(param)}...{/snippet}" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
-            ':' => {
+            ':' => if (innermostOpen(req.schema, src, off, .block)) |name| if (std.mem.eql(u8, name, "await")) {
+                try out.append(a, .{ .label = "then", .kind = K.keyword, .detail = "{:then value}" });
+                try out.append(a, .{ .label = "catch", .kind = K.keyword, .detail = "{:catch error}" });
+            } else {
+                try out.append(a, .{ .label = "else", .kind = K.keyword, .detail = "{:else}" });
+                try out.append(a, .{ .label = "else if", .kind = K.keyword, .detail = "{:else if cond}" });
+            } else {
                 try out.append(a, .{ .label = "else", .kind = K.keyword, .detail = "{:else}" });
                 try out.append(a, .{ .label = "else if", .kind = K.keyword, .detail = "{:else if cond}" });
             },
             '/' => {
                 if (innermostOpen(req.schema, src, off, .block)) |name| {
                     try out.append(a, .{ .label = name, .kind = K.keyword, .detail = "close the open block" });
-                } else for ([_][]const u8{ "if", "each", "key", "snippet" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
+                } else for ([_][]const u8{ "if", "each", "key", "await", "snippet" }) |w| try out.append(a, .{ .label = w, .kind = K.keyword });
             },
             '@' => for ([_][2][]const u8{ .{ "const", "{@const name = expr}" }, .{ "render", "{@render snippet(args)} or {@render Mod.view at path}" }, .{ "html", "{@html expr} (not yet in boink)" } }) |w|
                 try out.append(a, .{ .label = w[0], .kind = K.keyword, .detail = w[1] }),
@@ -881,6 +887,11 @@ fn itemRootAt(a: Allocator, req: Request, off: u32) bool {
                 },
                 .key => |x| walk(src, x.body, false, at, b),
                 .snippet => |x| walk(src, x.body, false, at, b),
+                .await_ => |x| {
+                    walk(src, x.pending, false, at, b);
+                    if (x.then_) |pt| walk(src, pt.body, false, at, b);
+                    if (x.catch_) |pt| walk(src, pt.body, false, at, b);
+                },
                 .text, .expr, .const_, .render => {},
             };
         }
@@ -981,6 +992,11 @@ fn collectSnippets(a: Allocator, nodes: []const parse.Node, out: *std.ArrayList(
             if (x.else_) |e| try collectSnippets(a, e, out);
         },
         .key => |x| try collectSnippets(a, x.body, out),
+        .await_ => |x| {
+            try collectSnippets(a, x.pending, out);
+            if (x.then_) |pt| try collectSnippets(a, pt.body, out);
+            if (x.catch_) |pt| try collectSnippets(a, pt.body, out);
+        },
         else => {},
     };
 }
@@ -1248,6 +1264,7 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
                     if (b.kind == .index) try md.print(a, "```roc\n{s} : U64\n```\nthe index of the item\n", .{word});
                     if (b.kind == .constant or b.kind == .key) try md.print(a, "```roc\n{s} = {s}\n```\n", .{ word, b.detail });
                     if (b.kind == .selected) try md.print(a, "```roc\n{s} : Bool\n```\nthis item's key is the selected one\n", .{word});
+                    if (b.kind == .value) try md.print(a, "`{s}`: {s}, constant in its part\n", .{ word, b.detail });
                 } else for (an.self.names) |n| if (std.mem.eql(u8, n.text(an.self.src), word)) {
                     const ann = annotation(an.self.src, n);
                     if (ann.len > 0) try md.print(a, "```roc\n{s}\n```\n", .{ann});

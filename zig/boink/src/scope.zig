@@ -23,7 +23,7 @@ const gen = @import("gen.zig");
 const schemam = @import("schema.zig");
 const Allocator = std.mem.Allocator;
 
-pub const Kind = enum { item, index, selected, constant, key, param };
+pub const Kind = enum { item, index, selected, constant, key, param, value };
 
 pub const Binding = struct {
     name: []const u8,
@@ -127,6 +127,18 @@ const Walk = struct {
             .key => |x| {
                 if (x.as_) |as_| if (off > x.e.span.end) try w.push(.{ .name = as_.text(w.src), .kind = .key, .at = as_.start, .detail = x.e.span.text(w.src) });
                 try w.walk(x.body, end);
+            },
+            .await_ => |*x| {
+                // In the block tag: the task and the key see no part value.
+                if (off <= x.tag_end) return;
+                var pick: ?parse.AwaitPart = null;
+                for ([_]?parse.AwaitPart{ x.then_, x.catch_ }) |op| if (op) |pt| if (pt.at <= off) {
+                    pick = pt;
+                };
+                const pt = pick orelse return w.walk(x.pending, end);
+                if (pt.name) |nm| if (!std.mem.eql(u8, nm.text(w.src), "_") and off > nm.end)
+                    try w.push(.{ .name = nm.text(w.src), .kind = .value, .at = nm.start, .detail = if (x.then_ != null and x.then_.?.at == pt.at) "the value of the task (`{:then}`)" else "the error of the task (`{:catch}`)" });
+                try w.walk(pt.body, end);
             },
             .snippet => |x| {
                 w.names.clearRetainingCapacity();
@@ -265,6 +277,11 @@ fn usesIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.Ar
         },
         .key => |x| try usesIn(a, src, x.body, out),
         .snippet => |x| try usesIn(a, src, x.body, out),
+        .await_ => |x| {
+            try usesIn(a, src, x.pending, out);
+            if (x.then_) |pt| try usesIn(a, src, pt.body, out);
+            if (x.catch_) |pt| try usesIn(a, src, pt.body, out);
+        },
         else => {},
     };
 }
@@ -280,6 +297,7 @@ pub fn nodeStart(n: parse.Node) u32 {
         .const_ => |x| x.open,
         .snippet => |x| x.open,
         .render => |x| x.open,
+        .await_ => |x| x.open,
     };
 }
 

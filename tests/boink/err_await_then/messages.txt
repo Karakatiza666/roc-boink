@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:13:2
+
+13 | 	{:then ys}
+     	^
+
+A `{:then}` in `{#await ... then ...}`, which is its `then` part already.
+

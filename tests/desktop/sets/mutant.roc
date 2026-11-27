@@ -23,8 +23,8 @@ init! = |flags, ctx| TodoMvc.init!(flags, ctx)
 view : View(Model)
 view = TodoMvc.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |cx| wrong(TodoMvc.ops(cx))
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = |cx, settle!| wrong(TodoMvc.ops(cx, settle!))
 
 wrong : Template(Model) -> Template(Model)
 wrong = |t| Template.{ ops: Template.ops_of(t).map(wrong_op), gates: Template.gates_of(t) }

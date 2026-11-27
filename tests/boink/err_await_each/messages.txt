@@ -1,0 +1,7 @@
+── ● EACH SOURCE ── Bad.boink:14:14
+
+14 | 		<ul>{#each xs as x (x)}<li>{x}</li>{/each}</ul>
+     		           ^
+
+`xs` is the value of an `{#await}` part: an `{#each}` over it is not built yet. Show it in a hole, or keep the list in the model.
+

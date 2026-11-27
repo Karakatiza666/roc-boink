@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:13:2
+
+13 | 	{:else}
+     	^
+
+`{:else}` in `{#await}`: its parts are `{:then value}` and `{:catch error}`.
+

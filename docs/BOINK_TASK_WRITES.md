@@ -337,7 +337,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | AW0b (new) | Find the cause of AW0's cost and a carrier near K1's arm. **Done** ("AW0b result"): the cause was a `View` inside a type the host sees, plus task code in a box the host calls. Carrier C5 (4.3) costs +224 to +356 B in plain apps with no await |
 | AW1 | Core and the web platform (both flavors), as 4.3: `View.Await`, `View.await`, `View.render_in`, the `Lift` arm, op 17 and `Template.lower_await`, `Template.settled`, `Law.settle_roots`, `Html.await` (4.4), `Host.settle!` declared. `TestHost` mounts the pending part and settles from a script: it runs the start with a Ctx whose `send!` runs the task at once with `Await.scripted`, and the settle continues (as `.tmp/aw0b/probe/`). Gate: `roc test` of core; an L3 test app; the 12-step swap test with law failures 0, and `no_swap` (10) and `stale` (3) caught; `accept_stale` stays uncaught, as documented. No `View`, `Await` or `Io` in a host-visible type: `roc_platform_abi.zig` has no new layout except `Box(Template)` in `roc_settle`. Sizes against the commit before AW1, for apps with no await: `counter`, `jsbench` and `shared` at most +400 B each; `stress` at most +1.4 KB; `todomvc` at most +2.3 KB; `widgets` at most +3.9 KB. A larger growth is a finding. These go over the `todomvc` and `widgets` budgets in `perf/sizes.tsv`, so the user decides on raising them, as for K1. First await (`aw_one` against `aw_base`) at most +23.3 KB | **Done** ("AW1 result"): every gate holds but the budgets: `counter`, `jsbench`, `todomvc` and `stress` go over theirs (the growth is AW0c's, the budgets shrank since)
 | AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) | **Done** ("AW2 result"): every gate holds but six size budgets (+731 to +874 B per web app)
-| AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B |
+| AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B | Done ("AW3 result"): every gate holds; template apps +0 B. The `ops` of every app takes a second argument, the settle. Holes of a settled part read all and its handlers write all (AW3.4). `devSwap` op 17 is a separate patch (AW3.6)
 | AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law |
 
 ## 6. Open questions
@@ -1343,7 +1343,7 @@ The growth is the engine's, the same in every app (template apps too). The relea
 
 | Row | What |
 |---|---|
-| AW3 | boink's `{#await}`. The dev swap (`devSwap`) does not handle op 17 yet: a swap of a template with an await is not tested |
+| AW3 | boink's `{#await}`. The dev swap (`devSwap`) does not handle op 17 yet: a swap of a template with an await is not tested. Done: "AW3 result"; the `devSwap` hunk is not applied (AW3.6) |
 | AW2c | Settled parts are compiled per settle, not cached. Done: "AW2c result" |
 | Later | `Template.lower_await_checked` is a new public core function (desktop, DVUI) |
 
@@ -1417,3 +1417,136 @@ Per app (`scripts/perf-record.sh sizes`, release): an app with no await pays +99
 | `dvui-check`, `dvui-test-engine`, `dvui-tpl`, `dvui-test-sched` | pass (84, 98, 71, 134 s) |
 | `sizes` | every size-build app +99 B, within budget; `web/speed/jsbench_tpl.wasm` 103,627 -> 103,782 B (+155 B), over its budget of 103,680 B by 102 B; the user raised it to 104,832 B (measured + 1 %, rounded up to 64 B; 2026-11-27) |
 | `test` (rerun on `231c8ab` + AW2c with the last engine-test step) | pass, 259 s |
+
+## AW3 result: `{#await}` in boink
+
+Built 2026-11-27 on `a29219c` (AW2c), as 4.1 and the AW3 row of section 5. boink parses `{#await}`, emits the `View` node `Await` (as `View.await` of L3) and op 17 in the op list, and its settle goes through a new second argument of `ops`.
+
+### AW3.1 Syntax
+
+| Form | Meaning |
+|---|---|
+| `{#await t}pending{:then v}ok{:catch e}error{/await}` | `t` is a task `\|io\| ...` of type `Io({}) => Try(v, [Canceled, ..e])`. Each part may be empty or left out (then nothing shows); `{:catch}` without a name binds nothing |
+| `{#await t then v}ok{/await}` | The short form: no pending part. A `{:then}` in it is an error |
+| `key={e}` after the task (both forms) | The key hole is `e` (a `Str`); its read set is the names of `e` |
+| No `key=` | The key hole is `Str.inspect` of the field and `model` names that `t` reads (`Str.inspect((a, b))` for two, `""` for none); its read set is those names |
+| `v`, `e` | A parameter of the part's function, constant in the part. The task of an await nested in the part can read it; it is not in that await's default key (a new value mounts the part again) |
+
+Errors (each with an error golden `tests/boink/err_await_*`):
+
+| Title | When | Golden |
+|---|---|---|
+| `AWAIT` | no task (`{#await}`) | `err_await_empty` |
+| `AWAIT` | `key=` without braces, unclosed or empty | `err_await_key` |
+| `AWAIT` | a part other than `{:then}` and `{:catch}` (`{:else}`) | `err_await_part` |
+| `AWAIT` | `{:then}` in the short form | `err_await_then` |
+| `AWAIT` | `{:then}` after `{:catch}` (`err_await_order`); a part twice (no golden) | `err_await_order` |
+| `AWAIT TASK` | the task reads an `{#each}` item, its index, `selected` or a prop | `err_await_task` |
+| `AWAIT COMPONENT` | an await in a component | `err_await_component` |
+| `NAME CLASH` | a part value with the name of a field or a template name | `err_await_clash` |
+| `EACH SOURCE` | an `{#each}` over a part value | `err_await_each` |
+| `AWAIT TARGET` | a target that lowers a view (DVUI) | unit test in `gen.zig` |
+
+### AW3.2 What was built
+
+| Part | Change |
+|---|---|
+| `parse.zig` | `Node.await_` (`task`, `key`, `pending`, `then_`, `catch_`, `short`); `awaitBlock` reads the head (the task ends at a top-level `then` or `key=`) and the parts; the messages above. UNKNOWN BLOCK lists `{#await}` |
+| `gen.zig` | `analyseAwait`: the task's bindings, the key hole (default or `key=`), the parts with their value as a binding of kind `part`. View: `Await(key, pending, boink_await_K)` with `boink_start(task, then, catch)` (a start that reads the model with `io.read!`, runs the task with `Io.effects`, settles `then(v)` or `catch(e)`, and settles nothing on `Canceled`). Ops: `{ c: 17, ..., i: key hole, j: await }` then the pending part; `boink_op` arm 17 boxes the start through `boink_aw(j, ctx, settle!)`. Each part is a function `boink_part_P(v...)` with its own tables `boink_texts_pP`, `boink_keys_pP`, `boink_acts_pP`; nested parts take the chain of outer values. `boink explain` gives the key row of each await (its read set) and marks holes and handlers of a part as all (AW3.4) |
+| `ops` | `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)` for every app: the second argument is the platform's settle of a part `View`. A template with no await ignores it (`boink_template = \|boink_cx, _boink_settle!\|`) and imports no `Io` |
+| `flavor.zig` | The web ops flavors call `ops(ctx_for, \|block, part\| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))`; desktop the same with `Template.settled_await_checked` and `settle_roots`. Flavor goldens made again |
+| Core | `Template.settled_await` and `settled_await_checked`: lower a settled part `View` with the settle and the roots, as `Template.settled` does |
+| macOS | `platforms/macos/main.roc`: `ops(ctx_for, \|_, _\| {})` (no await on macOS yet) |
+| Apps | Every `ops` annotation and hand-written `ops` takes the settle (template apps, `examples/derived.roc`, `examples/macos/counter`, desktop `labels.roc`, `mutant.roc`, the `tests/boink` apps) |
+| `scope.zig`, `lsp_analyze.zig` | Part values in scope (kind `value`); hover "the value of the task (`{:then}`), constant in its part"; completion of `#await`, `:then` and `:catch` in an await, and `await` after `{/` |
+| `markup.zig` | Dev level 2: an op 17 in the root list needs a build (`.build = "an await in the root list"`), as long as `devSwap` does not take op 17 (AW3.6) |
+| Grammar | `editors/tree-sitter-boink`: `await_start`, `then_tag`, `catch_tag`, highlights (Zed copy the same), a corpus case. The corpus passes 16 of 16 |
+| Example | `examples/search_tpl` (search with error and retry), `tests/e2e/search_tpl_test.roc` (part 2, `e2e-templates`, `parts.txt`) |
+| Goldens | `tests/boink/await` (`Users.boink`: a default key, a `{:then}` part with handlers, a `ctx` handler, an each over the model, a nested await that reads the outer value, a catch with retry, `key=`, a bare `{:catch}`, the short form; `TestHost` gives the keys `["1", "1/0", ""]` and the law), 9 error goldens, the unit test `await (AW3)` |
+
+### AW3.3 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+
+| Step | Checked |
+|---|---|
+| Mount | 2 starts, 2 settles (`a: "after 300" n=0`, `"after 100"`), tasks 0, law |
+| Query "slow", then "b" | `Searching slow`, tasks 1; `Searching b` at once; then `b: "after 300" n=0`; starts, settles, last settle calls 4, 3, 2 (the settle calls only the 2 holes of the `{:then}` part); tasks 0 (the slow task was canceled); law |
+| `inc` after the settle | `n=1`, `count 1`; 4 hole calls: `count`, and the 3 holes of the two settled parts, which read all (AW3.4); law |
+| Query "fail" | `Status(404)` in the `{:catch}` part; starts, settles, last settle calls 5, 4, 1; law |
+| Retry | `Searching fail` at once, 5 hole calls (the handler is in a part, so it writes all); then `fail: "after 300" n=1`, starts 6, settles 5, settle calls 2, no `#error`; law |
+| Short form | `key={"once"}`: one start for the whole test |
+
+### AW3.4 Choices made here, and why
+
+| Choice | Why |
+|---|---|
+| The settle is a second argument of `ops` | The op list is built once from `ops(ctx_for)`; a part's start needs the platform's settle, which only the platform knows (web `settle_for!` with `Law.settle_roots`, desktop the checked form). An app with no await ignores it: +0 B (AW3.5) |
+| A settled part is lowered from its `View` at the settle (`Template.settled_await`), not from boink's part tables | It is the path AW1 and AW2 built and tested, with the render law of a settled block. Cost: the holes of a part read all, and its handlers write all, so a write of any field calls every hole of a settled part (AW3.3 `inc`: 3 part holes). `boink explain` says so: "reads all (in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets)". The part tables (`boink_texts_pP`) have the sets; settling them as ops is a later row |
+| The default key is `Str.inspect` of the names | A key hole gives a `Str`; `Str.inspect` of a tuple is one hole for any number of names, and its read set is the names, so a write of another field calls no key hole |
+| The task reads the model at the start (`io.read!`) | The task runs after the start; reading through the `Io` gives the model of that moment, with no capture of a stale one |
+| No await in components and on DVUI; in an `{#each}` item the task cannot read the item | A component's place and an item's env are not known when the start reads the model; the DVUI view lowering has no settle path. Each is an error that names the limit |
+
+### AW3.5 Size (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+| App | Record (`a29219c`, B) | AW3 (B) | Δ |
+|---|---|---|---|
+| `counter` | 73,575 | 73,575 | 0 |
+| `jsbench` | 97,666 | 97,666 | 0 |
+| `todomvc` | 121,259 | 121,259 | 0 |
+| `stress` | 148,946 | 148,946 | 0 |
+| `shared` | 100,126 | 100,126 | 0 |
+| `outer_tpl` | 72,388 | 72,388 | 0 |
+| `widgets` | 326,670 | 326,670 | 0 |
+| `jsbench_tpl` | 84,589 | 84,589 | 0 |
+| `todomvc_tpl` | 102,188 | 102,188 | 0 |
+| `jsbench_tpl` (speed) | 103,782 | 103,782 | 0 |
+| `runtime.js` | 82,122 raw, 22,847 Brotli | the same | 0 |
+
+Every size equals the record: the template apps with no await are +0 B (the second argument of `ops` is unused and goes away), and so are the L3 apps. `--update` changes nothing in `perf/sizes.tsv`.
+
+### AW3.6 devSwap and op 17
+
+`devSwap` does not take op 17 in this patch: the coordinator asked to keep any engine hunk out of it while AW2c changed the engine. Until it lands, `boink dev` gives a build, not a swap, when the root list of a template has an await (`markup.zig`: "an await in the root list").
+
+The proposed hunk is `.tmp/aw3/devswap.patch` (made on `a29219c` + AW3; it applies after `aw3.patch` with `git apply`):
+
+| File | Change |
+|---|---|
+| `hostlib/engine/engine.zig` | 6 lines: `devFind` gets the kind `await_` (an `AWAIT` op with the same `j`); `.text` also finds an `AWAIT` op by its key hole `i`; `devSwap` gives a new op 17 the key hole (`text`) and the start box (`act`) of the running build |
+| `hostlib/engine/engine_dev_test.zig` | `HostOf(with_sets, tag)` (a separate engine for the test), a fake `startAwait` that counts starts and drops the key; test "dev swap of a template with an await (AW3)": a swap that adds a section keeps the await's key hole and start box (a second start with act 9), and a swap whose await is not in the running build fails |
+| `zig/boink/src/markup.zig` | The build guard goes; op 17 maps its key hole (`text_i`) and its await number must be in the running build |
+
+Engine tests with the hunk on `a29219c`: 99 of 99 pass (`.tmp/aw3/devswap-test.res`); without the engine hunk the new test fails.
+
+### AW3.7 Gates (each capped, one at a time; base `a29219c`)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run-shim) | pass (84 unit tests; `await`, 9 `err_await_*`, `flavor`, `target_macos`, `target_macos_window`) |
+| `boink-lsp-test` | pass (`lsp: 0 failed`, worker and in-process; the 9 error goldens, completion and hover of `{#await}`) |
+| `e2e-templates` (zig step, roc-run-shim) | pass (23 of 23, with `search_tpl_test`), 465 s |
+| `e2e-web-1`, `e2e-web-2` (`scripts/ci.sh`) | pass (400, 423 s) |
+| `parts check` | pass |
+| `test` (`scripts/ci.sh`) | pass, 200 s |
+| `desktop-host`, `dvui-tpl` (`scripts/ci.sh`; core changed) | pass (191, 86 s) |
+| `sizes` | pass: every size equals the record (AW3.5) |
+| `l3-sets` | not run: no engine change in this patch |
+
+Mutants (each capped and time-limited; `.tmp/aw3/mut/`):
+
+| Mutant | Caught by |
+|---|---|
+| `default_key_empty`: the default key is always `""` | `search_tpl_test` (`Slow`: no new task for "slow"); the app build also warns (unused prelude names) |
+| `default_key_first_only`: the default key keeps only the first name the task reads (`query`, not `retry`) | `search_tpl_test` (`RetryPending`: a retry starts no task) |
+| `then_catch_swapped`: `boink_start(task, catch, then)` | `search_tpl` build (a type error: the error type has no `to_str`); `search_tpl_test` (no page) |
+| `key_ignored`: `key=` is dropped, the default key is used | `boink-test`: the `tests/boink/await` golden (24 lines) and its `roc test` (`awaits` gives `""`, not `"1/0"`). `search_tpl_test` does not catch it: its only `key=` (`"once"`) gives the same restarts as the default key |
+| `no_op17`: the op list has no op 17 (only the pending part) | `search_tpl_test` (`Mount`: nothing settles) |
+| `flavor_no_settle`: the web ops flavor passes `\|_, _\| {}` as the settle | `search_tpl_test` (`Mount`), with `platforms/web/ops.roc` made by the mutant boink; `boink-test` `flavor` (the golden diff) |
+
+### AW3.8 Left for later rows
+
+| Row | What |
+|---|---|
+| Later | Settle a part from its op tables with read and write sets, so a write calls only the part holes that read it |
+| Later | A task that reads an `{#each}` item; `{#await}` in a component, on DVUI and macOS. An await in an item whose task reads only the model is accepted, but no test runs one |
+| Later | `{#each}` over a part value |
+| AW3 devswap | `devSwap` op 17 (`.tmp/aw3/devswap.patch`, AW3.6), and with it a dev swap (level 2) of a template with an await |

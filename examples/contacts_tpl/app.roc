@@ -21,5 +21,5 @@ init! = |flags, ctx| Contacts.init!(flags, ctx)
 view : View(Model)
 view = Contacts.view
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Contacts.ops

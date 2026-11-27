@@ -21,7 +21,7 @@ Plain :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (U32 -> Ctx(Model)) -> Template(Model)
+	ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -218,5 +218,5 @@ boink_op = |boink_o, boink_cx, boink_st| {
 boink_list : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (U32 -> Ctx(Model)), _ -> List(Template.Op(Model))
 boink_list = |boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_o, boink_cx, boink_st))
 
-boink_template : (U32 -> Ctx(Model)) -> Template(Model)
-boink_template = |boink_cx| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }
+boink_template : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({})), gates: [] }

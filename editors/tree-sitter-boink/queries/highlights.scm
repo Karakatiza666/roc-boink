@@ -35,19 +35,25 @@
 (else_tag "}" @punctuation.special)
 (each_start "}" @punctuation.special)
 (key_start "}" @punctuation.special)
+(await_start "}" @punctuation.special)
+(then_tag "}" @punctuation.special)
+(catch_tag "}" @punctuation.special)
 (snippet_start "}" @punctuation.special)
 (block_end "}" @punctuation.special)
 (const_tag "}" @punctuation.special)
 (render_tag "}" @punctuation.special)
 (html_tag "}" @punctuation.special)
 
-["if" "else" "each" "as" "key" "snippet" "select" "window" "const" "render" "at" "html"] @keyword
+["if" "else" "each" "as" "key" "await" "then" "catch" "snippet" "select" "window" "const" "render" "at" "html"] @keyword
 (block_name) @keyword
 
 ; Names a template binds
 (each_start item: (identifier) @variable.parameter)
 (each_start index: (identifier) @variable.parameter)
 (key_start name: (identifier) @variable.parameter)
+(await_start value: (identifier) @variable.parameter)
+(then_tag value: (identifier) @variable.parameter)
+(catch_tag error: (identifier) @variable.parameter)
 (const_tag name: (identifier) @variable)
 (snippet_start name: (identifier) @function)
 (snippet_start parameter: (identifier) @variable.parameter)

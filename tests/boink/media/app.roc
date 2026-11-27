@@ -57,5 +57,5 @@ expect {
 # The op list boink emits (`Media.ops`) is the one `Template.lower` makes from the view.
 expect {
 	cx = |_| Ctx.none({})
-	subs(Media.ops(cx)) == subs(Template.lower(view, cx))
+	subs(Media.ops(cx, |_, _| {})) == subs(Template.lower(view, cx))
 }

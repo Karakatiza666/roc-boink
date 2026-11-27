@@ -9,7 +9,7 @@ design that removes it, and the steps S1 to S8.
 
 | Axis | Letter | Edit | Platforms |
 |---|---|---|---|
-| ops | O | requires `ops`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop) | web, desktop |
+| ops | O | requires `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)`; `view_for_host` calls it in place of `Template.lower` (web) or `Template.lower_checked` (desktop). The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await` (web) or `Template.settled_await_checked` (desktop) and calls `settle_for!` (AW3) | web, desktop |
 | gates | G | Gone since C3 (`docs/BOINK_CONSOLIDATE.md`; `boink flavor` gives `error.UnknownAxis`). It provided `roc_drop_diff` and its stub, with a host in `targets/gates/` | (none) |
 | keep | K | requires `keep : Ctx.Keep(Model)`; the two keep stubs call it | web, desktop |
 | dev | D | host in `targets/dev/`; web also exports `dev_specs` | web, desktop |
@@ -62,7 +62,7 @@ keeps the generators before S2, for the record.
 | # | What | Where (count) | Needless? |
 |---|---|---|---|
 | 1 | keep edit (`keep` in `requires`, the 2 stubs) | build.zig, roc-build-app.sh (sed), desktop.sh (python) (3) | Yes. Per platform only the place in `requires` differs |
-| 2 | ops edit (`ops` in `requires`, `view_for_host = ops(ctx_for)`) | roc-build-app.sh, build.zig, desktop.sh (3) | Yes. Per platform: `Template.lower` against `Template.lower_checked` |
+| 2 | ops edit (`ops` in `requires`, `view_for_host = ops(ctx_for, settle)`; the settle argument since AW3) | roc-build-app.sh, build.zig, desktop.sh (3) | Yes. Per platform: `Template.lower` against `Template.lower_checked` |
 | 3 | release strip (law, debug exports, keep provides, keep stubs) | build.zig, release.sh (2) | Yes. The stub comment of main.roc is copied into both, so a comment edit in main.roc breaks two generators |
 | 4 | gates edit (`roc_drop_diff` provide and stub) | build.zig, release.sh (2) | Yes |
 | 5 | dev edit (`inputs_dir: "targets/dev/"`) | build.zig, desktop.sh (2) | The shape is shared; the web `dev_specs` export is per platform |

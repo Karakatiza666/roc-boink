@@ -1,0 +1,7 @@
+── ● AWAIT TASK ── Bad.boink:12:26
+
+12 | 		<li>{#await |io| load!(row, io)}...{:then xs}{xs.len()}{/await}</li>
+     		                       ^
+
+The task of `{#await}` reads `row`, an `{#each}` item: the task reads the model when it starts, where no item or event is known. Read model fields, `{@const}` names of them, or the value of a `{:then}` part around it.
+

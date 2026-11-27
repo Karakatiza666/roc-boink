@@ -93,5 +93,5 @@ shape = |t, depth|
 
 expect {
 	cx = |_| Ctx.none({})
-	shape(Board.ops(cx), 0) == shape(Template.lower(view, cx), 0)
+	shape(Board.ops(cx, |_, _| {}), 0) == shape(Template.lower(view, cx), 0)
 }

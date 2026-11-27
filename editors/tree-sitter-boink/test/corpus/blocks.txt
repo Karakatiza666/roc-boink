@@ -176,3 +176,59 @@ key, const, snippet, render, html
     (expression))
   (html_tag
     (expression)))
+
+============================================================
+await, then, catch, the short form, key=
+============================================================
+
+{#await |io| search!(query, io) key={"${query}/${retry}"}}
+	<p>Searching</p>
+{:then hits}
+	<p>{hits}</p>
+{:catch err}
+	<p>{Str.inspect(err)}</p>
+{/await}
+{#await |io| io.get_text!("/a") then text}{text}{/await}
+{#await |io| load!(io)}{:then}{/await}
+
+---
+
+(document
+  (await_start
+    (expression)
+    (expression))
+  (start_tag
+    (tag_name))
+  (text)
+  (end_tag
+    (tag_name))
+  (then_tag
+    (identifier))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (catch_tag
+    (identifier))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (await_start
+    (expression)
+    (identifier))
+  (hole
+    (expression))
+  (block_end
+    (block_name))
+  (await_start
+    (expression))
+  (then_tag)
+  (block_end
+    (block_name)))

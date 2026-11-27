@@ -25,8 +25,8 @@ init! = |_flags, _ctx| { count: 0 }
 view : View(Model)
 view = el("div", [], [el("button", [attr("id", "inc"), Html.on_click(|m| { count: m.count + 1 })], [text("+")]), el("p", [attr("id", "count")], [text_of(|m| m.count.to_str())])])
 
-ops : (U32 -> Ctx(Model)) -> Template(Model)
-ops = |_cx| Template.{
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = |_cx, _settle!| Template.{
 	ops: [
 		op(1, 2, "div", ""),
 		op(7, 1, "settings", ""),

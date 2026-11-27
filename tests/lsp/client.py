@@ -362,6 +362,22 @@ def check_complete(srv):
     srv.edit(feat, (ln, col), (ln, col + 10), "<p in:css|global>x</p>", 12)
     expect_hover("hover: a static directive shows the Roc call", srv.at("textDocument/hover", feat, ln, col + 4), ["Anim.intro(Anim.css({}).global())"])
     srv.close(feat)
+    # `{#await}` (AW3): the block name, its parts and its close; a part value in a hole.
+    users = os.path.join(ROOT, "tests/boink/await/Users.boink")
+    text = srv.open(users)
+    srv.diagnostics(uri(users), 10)
+    ln, col = pos_of(text, "<p>Loading {id}</p>", -len("<p>Loading {id}</p>"))
+    srv.edit(users, (ln, col), (ln, col), "{#", 2)
+    expect_labels("complete: await after {#", srv.at("textDocument/completion", users, ln, col + 2), ["await", "if", "each"])
+    srv.edit(users, (ln, col), (ln, col + 2), "{:", 3)
+    expect_labels("complete: the parts of an await after {:", srv.at("textDocument/completion", users, ln, col + 2), ["then", "catch"], ["else"])
+    srv.edit(users, (ln, col), (ln, col + 2), "{/", 4)
+    expect_labels("complete: the open await after {/", srv.at("textDocument/completion", users, ln, col + 2), ["await"], ["each"])
+    srv.edit(users, (ln, col), (ln, col + 2), "", 5)
+    ln, col = pos_of(text, "<p>{user.name} has")
+    srv.edit(users, (ln, col), (ln, col), " {us", 6)
+    expect_labels("complete: a part value in its part", srv.at("textDocument/completion", users, ln, col + 4), ["user", "id"])
+    srv.close(users)
     shop = os.path.join(ROOT, "tests/boink/m2/Shop.boink")
     text = srv.open(shop)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
@@ -506,6 +522,15 @@ def check_hover(srv):
     expect_hover("hover: the window path and its handlers", W("window={wi"), ["win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusout, window unpin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`"])
     expect_hover("hover: the window parts of an each", W("{#each ro"), ["**keys of** `window keys` reads `win`, `rows`", "**hole** `window top` reads `win`, `rows`", "**hole** `window gap` reads `win`"])
     srv.close(rows)
+    # `{#await}` (AW3): the key read set of each await, a part value, a hole in a part.
+    users = os.path.join(ROOT, "tests/boink/await/Users.boink")
+    text = srv.open(users)
+    A = lambda needle, after=0, nth=0: srv.at("textDocument/hover", users, *pos_of(text, needle, after, nth))
+    expect_hover("hover: the default key of an await", A("{#await |io| fetch_user!(i"), ["**hole** `{#await} key (the model names the task reads)` reads `id`"])
+    expect_hover("hover: an explicit key of an await", A('key={"${id.to_'), ["**hole** `{#await} key=` reads `id`, `retry`"])
+    expect_hover("hover: a part value", A("<p>{us"), ["`user`: the value of the task"])
+    expect_hover("hover: a hole of a settled part reads all", A("<p>{user.na"), ["reads all of the model (in an `{:then}`"])
+    srv.close(users)
 
 
 # ---- robustness, debounce, and a save check that does not block ----

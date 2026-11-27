@@ -1,0 +1,14 @@
+<script lang="roc">
+import core.Io
+
+Model : { q : Str, rows : List(Str) }
+
+load! : Str, Io({}) => Try(List(Str), [Canceled])
+load! = |q, _io| Ok([q])
+</script>
+
+<ul>
+	{#each rows as row (row)}
+		<li>{#await |io| load!(row, io)}...{:then xs}{xs.len()}{/await}</li>
+	{/each}
+</ul>

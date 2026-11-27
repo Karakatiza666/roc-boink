@@ -109,9 +109,9 @@ Line counts of the upstream host files [measured, `wc -l`]:
 
 | Kind | Symbol | Roc side | Note |
 |---|---|---|---|
-| requires | `init!`, `ops`, `view` | the app | `ops` is the op list (D7): `Foo.ops` of a `.boink` module, or `Template.lower_checked(view, c)` in an L3 app. An app without `ops` fails `roc check` |
+| requires | `init!`, `ops`, `view` | the app | `ops` is the op list (D7): `Foo.ops` of a `.boink` module, or `\|c, _\| Template.lower_checked(view, c)` in an L3 app. An app without `ops` fails `roc check` |
 | provides | `roc_init` | `init!` of the app with the `Ctx` of block 0 | gives `Box(Model)` |
-| provides | `roc_view` | `ops(ctx_for)` | the template ops; the `View` tree is not built |
+| provides | `roc_view` | `ops(ctx_for, \|_, _\| {})` | the template ops; the `View` tree is not built. The second argument is the settle of an `{#await}` part (AW3); the macOS platform has no await yet, so it settles nothing |
 | provides | `roc_render` | `View.render(view, model)` | the static markup, for the T13 replay and scripted runs |
 | provides | `roc_inspect` | `Str.inspect(model)` | for `expect model` in test scripts |
 | provides | `roc_drop_hole`, `roc_drop_diff`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_str` | no work | as on the desktop: their types make the glue emit the layouts of `Template.Call` and `Template.Pair` |

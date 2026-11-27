@@ -47,5 +47,5 @@ shape = |t, depth|
 
 expect {
 	cx = |_| Ctx.none({})
-	shape(Features.ops(cx), 0) == shape(Template.lower(view, cx), 0)
+	shape(Features.ops(cx, |_, _| {}), 0) == shape(Template.lower(view, cx), 0)
 }

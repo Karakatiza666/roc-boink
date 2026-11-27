@@ -29,6 +29,7 @@ pub const Node = union(enum) {
     const_: Const,
     snippet: Snippet,
     render: Render,
+    await_: Await,
 };
 
 pub const Element = struct {
@@ -58,6 +59,21 @@ pub const Snippet = struct { name: Span, params: []Span, body: []Node, open: u32
 /// `{@render e}`: a snippet call `name(args)`, or a plain Roc view `M.view` (`at path`).
 pub const Render = struct { e: Expr, open: u32 };
 pub const Const = struct { name: Span, e: Expr, open: u32 };
+/// `{#await t}...{:then v}...{:catch e}...{/await}`, or `{#await t then v}...{/await}`
+/// (docs/BOINK_TASK_WRITES.md 4.1, step AW3). `pending` is the body before `{:then}` or
+/// `{:catch}` (empty in the short form, whose body is the `then` part).
+pub const Await = struct {
+    task: Expr,
+    key: ?Expr, // `key={e}`
+    pending: []Node,
+    then_: ?AwaitPart,
+    catch_: ?AwaitPart,
+    short: bool, // `{#await t then v}`
+    open: u32, // offset of `{#await`
+    tag_end: u32, // offset after the closing `}` of the block tag
+};
+/// A `{:then v}` or `{:catch e}` part: its value's name (null for `{:then}` alone), body, place.
+pub const AwaitPart = struct { name: ?Span, body: []Node, at: u32 };
 
 /// The grammar form of an attribute name (docs/BOINK_SCHEMA.md 2.1). The parser knows no
 /// directive name: gen gives a meaning to each prefix.
@@ -560,7 +576,83 @@ pub const Parser = struct {
             try ps.closeBlock("snippet", open);
             return .{ .snippet = .{ .name = .{ .start = t[0].start, .end = t[0].end }, .params = try params.toOwnedSlice(ps.gpa), .body = body, .open = @intCast(open) } };
         }
-        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}` and `{{#snippet}}`.", .{w});
+        if (std.mem.eql(u8, w, "await")) return .{ .await_ = try ps.awaitBlock(open) };
+        return ps.fail(open, "UNKNOWN BLOCK", "`{{#{s}}}`: the blocks are `{{#if}}`, `{{#each}}`, `{{#key}}`, `{{#await}}` and `{{#snippet}}`.", .{w});
+    }
+
+    /// `{#await TASK [then NAME] [key={EXPR}]}`, then the parts up to `{/await}` (AW3).
+    fn awaitBlock(ps: *Parser, open: usize) error{ Reported, OutOfMemory }!Await {
+        while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
+        if (ps.p < ps.src.len and ps.src[ps.p] == '}') return ps.fail(open, "AWAIT", "`{{#await}}` needs a task: `{{#await |io| load!(id, io)}}`.", .{});
+        const whole = try ps.exprTo(ps.p, '}');
+        const tag_end = whole.span.end;
+        const t = whole.toks;
+        // The task ends at the first `then` or `key=` outside brackets.
+        var end: usize = t.len;
+        for (t, 0..) |tk, k| {
+            if (tk.kind != .lower or depthAt(t, k) != 0) continue;
+            const word_ = ps.src[tk.start..tk.end];
+            if (std.mem.eql(u8, word_, "then") or (std.mem.eql(u8, word_, "key") and k + 1 < t.len and t[k + 1].kind == .eq)) {
+                end = k;
+                break;
+            }
+        }
+        if (end == 0) return ps.fail(open, "AWAIT", "`{{#await}}` has no task before `{s}`: `{{#await |io| load!(id, io)}}`.", .{ps.src[t[0].start..t[0].end]});
+        const task: Expr = .{ .span = trimSpan(ps.src, whole.span.start, if (end < t.len) t[end].start else whole.span.end), .toks = t[0..end] };
+        var k = end;
+        var short = false;
+        var then_name: ?Span = null;
+        if (k < t.len and std.mem.eql(u8, ps.src[t[k].start..t[k].end], "then") and !(k + 1 < t.len and t[k + 1].kind == .eq)) {
+            short = true;
+            k += 1;
+            if (k < t.len and t[k].kind == .lower and !(k + 1 < t.len and t[k + 1].kind == .eq)) {
+                then_name = .{ .start = t[k].start, .end = t[k].end };
+                k += 1;
+            }
+        }
+        var key: ?Expr = null;
+        if (k < t.len and t[k].kind == .lower and std.mem.eql(u8, ps.src[t[k].start..t[k].end], "key") and k + 1 < t.len and t[k + 1].kind == .eq) {
+            if (k + 2 >= t.len or t[k + 2].kind != .lbrace) return ps.fail(t[k].start, "AWAIT", "`key=` takes an expression in braces: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
+            const close = lex.matching(t, k + 2) orelse return ps.fail(t[k].start, "AWAIT", "Unclosed `key={{...}}`.", .{});
+            if (close == k + 3) return ps.fail(t[k].start, "AWAIT", "`key={{}}` needs an expression: `key={{\"${{id}}/${{retry}}\"}}`.", .{});
+            key = .{ .span = trimSpan(ps.src, t[k + 2].end, t[close].start), .toks = t[k + 3 .. close] };
+            k = close + 1;
+        }
+        if (k < t.len) return ps.fail(t[k].start, "AWAIT", "Unexpected text: `{{#await task}}`, `{{#await task then value}}`, optionally `key={{expression}}` at the end.", .{});
+        ps.p = tag_end + 1;
+        const first = try ps.nodesUntil(.block);
+        var pending: []Node = first;
+        var then_: ?AwaitPart = null;
+        var catch_: ?AwaitPart = null;
+        if (short) {
+            pending = &.{};
+            then_ = .{ .name = then_name, .body = first, .at = @intCast(open) };
+        }
+        while (true) {
+            const tg = ps.peekTag();
+            if (tg.sym != ':') break;
+            const is_then = std.mem.eql(u8, tg.word, "then");
+            if (!is_then and !std.mem.eql(u8, tg.word, "catch"))
+                return ps.fail(tg.at, "AWAIT", "`{{:{s}}}` in `{{#await}}`: its parts are `{{:then value}}` and `{{:catch error}}`.", .{tg.word});
+            if (is_then and short) return ps.fail(tg.at, "AWAIT", "A `{{:then}}` in `{{#await ... then ...}}`, which is its `then` part already.", .{});
+            if (is_then and then_ != null) return ps.fail(tg.at, "AWAIT", "A second `{{:then}}`: an `{{#await}}` has one.", .{});
+            if (!is_then and catch_ != null) return ps.fail(tg.at, "AWAIT", "A second `{{:catch}}`: an `{{#await}}` has one.", .{});
+            if (is_then and catch_ != null) return ps.fail(tg.at, "AWAIT", "`{{:then}}` after `{{:catch}}`: the `then` part comes first.", .{});
+            _ = ps.word();
+            while (ps.p < ps.src.len and (ps.src[ps.p] == ' ' or ps.src[ps.p] == '\t')) ps.p += 1;
+            var name: ?Span = null;
+            if (ps.p < ps.src.len and (std.ascii.isLower(ps.src[ps.p]) or ps.src[ps.p] == '_')) {
+                const ns = ps.p;
+                while (ps.p < ps.src.len and (std.ascii.isAlphanumeric(ps.src[ps.p]) or ps.src[ps.p] == '_')) ps.p += 1;
+                name = .{ .start = @intCast(ns), .end = @intCast(ps.p) };
+            }
+            try ps.expectClose(if (is_then) "{:then}" else "{:catch}");
+            const body = try ps.nodesUntil(.block);
+            const part: AwaitPart = .{ .name = name, .body = body, .at = @intCast(tg.at) };
+            if (is_then) then_ = part else catch_ = part;
+        }
+        try ps.closeBlock("await", open);
+        return .{ .task = task, .key = key, .pending = pending, .then_ = then_, .catch_ = catch_, .short = short, .open = @intCast(open), .tag_end = tag_end + 1 };
     }
 
     fn atTag(ps: *Parser) !Node {

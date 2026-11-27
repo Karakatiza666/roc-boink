@@ -1,0 +1,100 @@
+# `{#await}` in a template (examples/search_tpl, docs/BOINK_TASK_WRITES.md 4.1, step AW3),
+# on the check host. The default key of the search is the model names its task reads
+# (`query`, `retry`), so a new query or a retry starts a new task and cancels the old one.
+# `stat_all` 4 to 6 (check host) count the tasks awaits started, the settles that swapped a
+# part in, and the hole calls of the last settle; `app.stats.calls` is the hole calls of the
+# last update.
+# - At the mount: the search ("a") and the short form's await start; both settle.
+# - Query "slow" (a task of 2 s), then "b" before it ends: the slow task is canceled, "b"
+#   settles; the settle calls only the two holes of the `{:then}` part.
+# - Query "fail": the `{:catch}` part shows the error; "Retry" writes `retry`, a new key, so
+#   the search runs again and its `{:then}` part shows.
+# - A write of `count` after a settle refreshes the settled part.
+# - The render law holds after every update.
+app [main!] {
+	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
+}
+
+import pf.Sleep
+import Browser
+
+calls = "app.stats.calls"
+
+main! = |_args| {
+	{ browser, page } = Browser.open!("search_tpl", "#q")?
+
+	# At the mount: two starts, two settles.
+	wait_eq!(page, "${text_of("hits")} + '|' + ${text_of("short-got")}", "a: \"after 300\" n=0|\"after 100\"", Mount, 40)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks()", "2|2|0", MountCounts)?
+	law!(page, LawMount)?
+
+	# A new key: pending again; then another key while the task runs: it is canceled.
+	page.find("#q").fill!("slow")?
+	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", Slow, 40)?
+	law!(page, LawSlow)?
+	page.find("#q").fill!("b")?
+	expect_eq!(page, text_of("loading"), "Searching b", KeyB)?
+	wait_eq!(page, text_of("hits"), "b: \"after 300\" n=0", SettledB, 40)?
+	# 4 starts (a, short, slow, b), 3 settles (no settle of "slow"), the two holes of the part.
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")} + '|' + app.tasks()", "4|3|2|0", SettleB)?
+	law!(page, LawB)?
+
+	# A write after the settle refreshes the settled part.
+	page.find("#inc").click!()?
+	expect_eq!(page, "${text_of("hits")} + '|' + ${text_of("count")}", "b: \"after 300\" n=1|count 1", Count)?
+	# 4 hole calls: `count`, and the 3 holes of the two settled parts (`hits`, `count`,
+	# `text`), which read all (a part is lowered from its view at the settle). The key
+	# holes read `query` and `retry`, or nothing: not called.
+	expect_eq!(page, calls, "4", CountCalls)?
+	law!(page, LawCount)?
+
+	# The catch part: a 404.
+	page.find("#q").fill!("fail")?
+	wait_eq!(page, text_of("why"), "Status(404)", Catch, 40)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")}", "5|4|1", CatchCounts)?
+	law!(page, LawCatch)?
+
+	# Retry: `retry` is in the key, so the search runs again and settles its `{:then}` part.
+	page.find("#retry").click!()?
+	# 5 hole calls: the Retry handler is in a part, so it writes all (the part is lowered
+	# from its view): the key hole and the new pending part, and 3 holes outside the await.
+	expect_eq!(page, "${text_of("loading")} + '|' + ${calls}", "Searching fail|5", RetryPending)?
+	wait_eq!(page, text_of("hits"), "fail: \"after 300\" n=1", Retried, 40)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")} + '|' + !document.getElementById('error')", "6|5|2|true", RetryCounts)?
+	law!(page, LawRetry)?
+
+	# The short form's await has a constant key: no new start in all of this.
+	expect_eq!(page, text_of("short-got"), "\"after 100\"", Short)?
+	browser.close!()?
+	Ok({})
+}
+
+text_of = |id| "(document.getElementById('${id}') || {}).textContent"
+
+# `stat_all` 4 to 6 (check host): the tasks awaits started, the settles, the hole calls
+# of the last settle.
+awaits = |k| "app.exports.stat_all(4 + ${k})"
+
+law! = |page, label| {
+	got = Browser.law!(page)?
+	if got.starts_with("ok ") Ok({}) else Err(RenderLaw(label, got))
+}
+
+expect_eq! = |page, js, want, label| {
+	got = Browser.eval!(page, js)?
+	if got == want Ok({}) else Err(Mismatch(label, got))
+}
+
+# Poll every 100 ms, `tries` times.
+wait_eq! = |page, js, want, label, tries| {
+	got = Browser.eval!(page, js)?
+	if got == want {
+		Ok({})
+	} else if tries == 0 {
+		Err(Mismatch(label, got))
+	} else {
+		Sleep.millis!(100)?
+		wait_eq!(page, js, want, label, tries - 1)
+	}
+}

@@ -36,7 +36,7 @@ Shop :: [].{
 	view = boink_view
 
 	## The view as template ops: the release-ops platform flavor uses it in place of `Template.lower(view)`.
-	ops : (U32 -> Ctx(Model)) -> Template(Model)
+	ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 	ops = boink_template
 }
 
@@ -356,5 +356,5 @@ boink_tmpl = |boink_spec, boink_cx, boink_st| {
 }
 
 
-boink_template : (U32 -> Ctx(Model)) -> Template(Model)
-boink_template = |boink_cx| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}))
+boink_template : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+boink_template = |boink_cx, _boink_settle!| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}))

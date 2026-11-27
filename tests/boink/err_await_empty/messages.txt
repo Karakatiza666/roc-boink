@@ -1,0 +1,7 @@
+── ● AWAIT ── Bad.boink:10:6
+
+10 | <div>{#await}<p>x</p>{/await}</div>
+          ^
+
+`{#await}` needs a task: `{#await |io| load!(id, io)}`.
+
