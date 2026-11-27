@@ -339,6 +339,7 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 | AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) | **Done** ("AW2 result"): every gate holds but six size budgets (+731 to +874 B per web app)
 | AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B | Done ("AW3 result"): every gate holds; template apps +0 B. The `ops` of every app takes a second argument, the settle. Holes of a settled part read all and its handlers write all (AW3.4). `devSwap` op 17 is a separate patch (AW3.6), applied as AW3b
 | AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law | Done (2026-11-27): `docs/TEMPLATES_DESIGN.md` 4.3 has the rules and limits of `{#await}` as built, the README has "Promises: `{#await}`", the DVUI and macOS docs say that `{#await}` is not supported there yet, and this section 4.3 takes the AW2c and AW3 results. Links checked
+| AW5 | The sets of a settled part: boink writes label scopes and handler labels into each part view (option B2 of `.tmp/design/aw5-aw6.md`). Gate: `search_tpl_test` `CountCalls` 2 and `RetryPending` 2; settles_test unchanged; apps with no await at +0 B | Done ("AW5 result"): `inc` 4 to 2 hole calls, Retry 5 to 2
 
 ## 6. Open questions
 
@@ -1546,7 +1547,87 @@ Mutants (each capped and time-limited; `.tmp/aw3/mut/`):
 
 | Row | What |
 |---|---|
-| Later | Settle a part from its op tables with read and write sets, so a write calls only the part holes that read it |
+| Later | Settle a part from its op tables with read and write sets, so a write calls only the part holes that read it. Done: AW5 (labels in the part view, "AW5 result") |
 | Later | A task that reads an `{#each}` item; `{#await}` in a component, on DVUI and macOS. An await in an item whose task reads only the model is accepted, but no test runs one |
 | Later | `{#each}` over a part value |
 | AW3 devswap | `devSwap` op 17 (`.tmp/aw3/devswap.patch`, AW3.6), and with it a dev swap (level 2) of a template with an await. Done: AW3b (`13e7865`) |
+
+## AW5 result: the sets of a settled part
+
+Built 2026-11-28 on `5a736b2` + AW6a, as option B2 of `.tmp/design/aw5-aw6.md` (decision D1), steps B1 to B8. Only `zig/boink/src/gen.zig` changed in the compiler; the engine has a new test and no code change. Core, the flavors, the apps, the engine and the hosts are unchanged.
+
+### AW5.1 What was built
+
+| Part | Change |
+|---|---|
+| Part view | `emitAwaits` writes each part tree with `g.part_tree` set. `viewLabels()` is true there, so the part view gets label scopes and handler labels by the rules of the DVUI view lowering (docs/BOINK_SCHEMA.md 20.2): absolute labels, a scope only where the set changes |
+| Part root | `boink_scope("/@part", ...)`. `@part` is not a Roc field name, and no handler writes it. A node in the part that reads nothing (only part values) is in `/@part` (`partLit`), so no field write calls it |
+| Text holes | Each direct text hole of an element in a part has its own scope (B3). The element's scope is the union of its attribute holes only. The attribute holes of one element share one set (`scope` row in `boink explain`) |
+| Handlers | Each handler in a part states its write labels (`click /retry`); a handler that writes all, or nothing, states `/` (B2) |
+| `Ctx` handlers | An element with a `Ctx` handler (`With`) is in the root scope `/`. The engine gives the replies and tasks of a handler the scope around it (`Handler.reply`); in `/@part` they would write only `@part` |
+| Nested awaits | An await in a part is in a scope of its key's read set, so its key hole is called by a write of a field it reads |
+| Branches | A switch branch in a part starts at the root scope (a branch compiles alone), as in the view lowering |
+| Root view and op list | No change: the root view and the op list have no label scope. Every golden with no await is byte-identical |
+| `boink explain` | `part_why` and the `in_part` flag are gone. A part row gives its own set (`reads nothing`, `reads count`, `writes retry`). A new `scope` row for each part root: `scope  {:then} part  reads nothing (its root scope /@part: ...)` |
+| Engine test (B4) | `engine_await_test.zig` "label scopes in a settled part (AW5)": a settled table `scope("\u(1)/@part", <p>a {v} n={scope("\u(1)/count", count)} z</p>)`. The HTML tree is `<p>a <!----> n=<!----> z</p>` (the scopes make no node, the static texts stay apart). A write of another field calls 0 part holes, a write of `count` calls 1 (`count`), a write of all calls the key and both holes |
+
+### AW5.2 The `@part` read bit
+
+`@part` is a path, so the engine gives it one read bit (`pathSet`) in each app whose view has an await part. With the other paths of the app, at most 63 paths have their own bit (compile.zig, OVERFLOW). An app at that limit gets one path fewer.
+
+### AW5.3 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+
+| Step | AW3 | AW5 | Why |
+|---|---|---|---|
+| `inc` (writes `count`), `CountCalls` | 4 | 2 | `count` and the part's `{count}` (scope `/count`). `{hits}` and the short form's `{text}` are in `/@part` |
+| Retry (writes `retry`), `RetryPending` | 5 | 2 | The handler states `click /retry`: the key hole and the hole of the new pending part. The new key drops the `{:catch}` part before its holes are called |
+| Every other step | the same | the same | Starts, settles and settle calls are unchanged |
+
+`settles_test` (L3, `Html.await`) is unchanged: an L3 part has no labels unless the app puts a `Lift.scope` in it.
+
+### AW5.4 Choices
+
+| Choice | Why |
+|---|---|
+| B2, not B1 | B4 shows that a scope around a text hole between static texts keeps the HTML tree, so each text hole can have its own set (inc 2, not 3) |
+| B2, not option A | No public API change, no new core function, no change of the `ops` type; the labels use the path that the DVUI view lowering uses (AW6.1 uses it too) |
+| A handler that writes nothing states `/` | As in the view lowering: `labelsOf` gives the same "" for nothing and for all. Wider, never wrong |
+| `Ctx` handler at the root scope | Its replies write all, as at the root of the op list. Its element's attribute holes then read all (wider, never wrong) |
+
+### AW5.5 Size (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,461, `stress` 145,987, `shared` 99,930, `outer_tpl` 72,388, `widgets` 323,818, `jsbench_tpl` 84,589, `todomvc_tpl` 102,188, `jsbench_tpl` speed 103,782 B; `runtime.js` 82,122 raw, 22,847 Brotli). No app in the list has an await, so the labels add 0 B there. The part views of an app with an await (`search_tpl`) are larger by their scopes; no size row records that app. `--update` was not run: no number changed.
+
+### AW5.6 Gates (each capped, one at a time; base `5a736b2` + AW6a)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await (AW5)" and the changed "await (AW3)"), the `tests/boink/await` golden (view, map, explain) with its `roc check` and `roc test`; every other golden unchanged |
+| `boink-lsp-test` | pass (`lsp: 0 failed`); the hover test of a part hole now wants its set (`reads count`), not "all" |
+| engine tests (`zig test hostlib/engine/engine_await_test.zig`) | 97 of 97 pass, with the new B4 test |
+| `e2e-templates` (zig step, roc-run-shim) | `boink e2e: passed 23, failed 0` (with `search_tpl_test`: `CountCalls` 2, `RetryPending` "Searching fail\|2") |
+| `e2e-web-2` (`scripts/ci.sh`; part 2 holds `search_tpl_test`, `tests/e2e/parts.txt`) | pass, 31 of 31 browser tests, 330 s |
+| `desktop-host` (`scripts/ci.sh`) | pass, 413 s |
+| `sizes` | pass: every size equals the record |
+
+### AW5.7 Mutants (each capped and time-limited; `.tmp/aw5/mut/`, results `.tmp/aw5/mut-*.res`)
+
+| Mutant (step) | Caught by |
+|---|---|
+| `no_root_scope` (B1): the part root has no `/@part` scope | `search_tpl_test` `CountCalls` (4, not 2) |
+| `scope_on_root` (B1): labels in the root view too (`viewLabels()` for every html template) | `boink-test` unit tests (4 fail, the html goldens in `gen.zig`) |
+| `handler_no_labels` (B2): a part handler without labels (it writes only `@part`) | `search_tpl_test` `RetryPending` (no new task: `undefined\|2`) |
+| `union_per_element` (B3): the text holes of an element share its scope | `search_tpl_test` `CountCalls` (3, not 2) |
+| `relative_labels` (B3): scopes in a part without the leading `/` (joined to `@part`) | `search_tpl_test` `Count` (`n=0` after `inc`: the part's `count` hole is not called) |
+| `part_empty` (B4): the engine test's `/@part` scope is `""` | engine test "label scopes in a settled part (AW5)" (the other field's write calls the part's holes) |
+| `explain_all` (B5): `boink explain` gives part rows all | `boink-test` unit tests "await (AW3)" and "await (AW5)" |
+| `ctx_scope`: no root scope around an element with a `Ctx` handler | `boink-test` unit test "await (AW5)" |
+
+### AW5.8 Left for later rows
+
+| Row | What |
+|---|---|
+| AW6.1 | DVUI templates with `{#await}`: the part trees as flat views with these labels |
+| Later | A `Ctx` handler in a part: its element reads all (the root scope). An engine reply set from the handler's own labels would keep the element's scope |
+| Later | A handler that writes nothing states `/` (all), as in the view lowering |
+| Later | L3 `Html.await` parts have no labels; an app can put `Lift.scope` in a part |

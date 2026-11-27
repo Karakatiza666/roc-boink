@@ -529,7 +529,8 @@ def check_hover(srv):
     expect_hover("hover: the default key of an await", A("{#await |io| fetch_user!(i"), ["**hole** `{#await} key (the model names the task reads)` reads `id`"])
     expect_hover("hover: an explicit key of an await", A('key={"${id.to_'), ["**hole** `{#await} key=` reads `id`, `retry`"])
     expect_hover("hover: a part value", A("<p>{us"), ["`user`: the value of the task"])
-    expect_hover("hover: a hole of a settled part reads all", A("<p>{user.na"), ["reads all of the model (in an `{:then}`"])
+    # A hole of a settled part has its own read set (AW5: labels in the part view).
+    expect_hover("hover: a hole of a settled part reads its fields", A("has {cou"), ["**hole** `text` reads `count`"])
     srv.close(users)
 
 

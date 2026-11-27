@@ -234,11 +234,13 @@ An await block shows a pending part while a task runs, then the part for its res
 | The key | By default, the model fields that the task reads. A write to one of them cancels the running task, shows the pending part again and starts a new task. `key={e}` (a `Str`) sets the key: `{#await t key={"${id}/${retry}"}}` |
 | Cancel | A new key, a hidden `{#if}` branch or a removed `{#each}` item cancels the task and its `io.run!` children. A canceled task settles nothing. This cancel, not the render law, guards against a stale settle |
 | The settle | The host replaces the pending part with the settled part, and calls only the holes of that part |
+| Sets of a settled part | A write calls only the holes of a settled part that read the field it writes: boink writes the read and write labels into the part's view (AW5) |
 | Retry | Read a counter in the task or in `key=`, and increment it in `{:catch}` (as above) |
 
 | Limit | Plan row |
 |---|---|
-| The holes of a settled part read all, and its handlers write all: a write of any field calls every hole of a settled part | AW5 |
+| In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
+| The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
 | Not in a component (`AWAIT COMPONENT`); the task cannot read an `{#each}` item (`AWAIT TASK`); not in DVUI or macOS templates (`AWAIT TARGET`) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.

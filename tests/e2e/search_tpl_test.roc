@@ -9,7 +9,8 @@
 #   settles; the settle calls only the two holes of the `{:then}` part.
 # - Query "fail": the `{:catch}` part shows the error; "Retry" writes `retry`, a new key, so
 #   the search runs again and its `{:then}` part shows.
-# - A write of `count` after a settle refreshes the settled part.
+# - A write of `count` after a settle refreshes the settled part, and calls only the holes
+#   that read `count` (AW5: labels in the part's view).
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -43,10 +44,11 @@ main! = |_args| {
 	# A write after the settle refreshes the settled part.
 	page.find("#inc").click!()?
 	expect_eq!(page, "${text_of("hits")} + '|' + ${text_of("count")}", "b: \"after 300\" n=1|count 1", Count)?
-	# 4 hole calls: `count`, and the 3 holes of the two settled parts (`hits`, `count`,
-	# `text`), which read all (a part is lowered from its view at the settle). The key
-	# holes read `query` and `retry`, or nothing: not called.
-	expect_eq!(page, calls, "4", CountCalls)?
+	# 2 hole calls: `count`, and the `count` hole of the settled part. boink writes the
+	# labels into a part's view (AW5): the part root has the scope `/@part`, and each text
+	# hole its own scope, so `{hits}` and the short form's `{text}` read nothing a write of
+	# `count` changes. The key holes read `query` and `retry`, or nothing: not called.
+	expect_eq!(page, calls, "2", CountCalls)?
 	law!(page, LawCount)?
 
 	# The catch part: a 404.
@@ -57,9 +59,10 @@ main! = |_args| {
 
 	# Retry: `retry` is in the key, so the search runs again and settles its `{:then}` part.
 	page.find("#retry").click!()?
-	# 5 hole calls: the Retry handler is in a part, so it writes all (the part is lowered
-	# from its view): the key hole and the new pending part, and 3 holes outside the await.
-	expect_eq!(page, "${text_of("loading")} + '|' + ${calls}", "Searching fail|5", RetryPending)?
+	# 2 hole calls: the Retry handler in the part writes `retry` (its label in the part's
+	# view, AW5): the key hole and the hole of the new pending part. The new key drops the
+	# `{:catch}` part before its holes are called.
+	expect_eq!(page, "${text_of("loading")} + '|' + ${calls}", "Searching fail|2", RetryPending)?
 	wait_eq!(page, text_of("hits"), "fail: \"after 300\" n=1", Retried, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + ${awaits("2")} + '|' + !document.getElementById('error')", "6|5|2|true", RetryCounts)?
 	law!(page, LawRetry)?

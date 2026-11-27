@@ -194,20 +194,26 @@ boink_acts_with_p0! = |boink_i, boink_v0, m, _env, _d, _ev, boink_ctx|
 	}
 
 boink_part_0 = |boink_v0|
-	View.el(
-		"div",
-		[],
-		[
-			View.el("p", [], [TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d)), View.text(" has "), TextOf(|m, env, d| boink_texts_p0(3, boink_v0, m, env, d)), View.text(" items")]),
-			View.el("button", [On("click", 0, Pure(|m, env, d, ev| boink_acts_p0(0, boink_v0, m, env, d, ev)))], [View.text("Pick")]),
-			View.el("button", [On("click", 0, With(|m, env, d, ev, ctx| boink_acts_with_p0!(0, boink_v0, m, env, d, ev, ctx)))], [View.text("Log")]),
-			View.el("ul", [], [Each(|m, env, d| boink_keys_p0(0, boink_v0, m, env, d), View.el("li", [], [TextOf(|m, env, d| boink_texts_p0(4, boink_v0, m, env, d)), View.text(" of "), TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d))]))]),
-			Await(
-				|m, env, d| boink_texts_p0(5, boink_v0, m, env, d),
-				View.el("i", [], [View.text("posts...")]),
-				boink_start(|m| boink_task_1(boink_v0, m), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
-			),
-		],
+	boink_scope(
+		"/@part",
+		View.el(
+			"div",
+			[],
+			[
+				View.el("p", [], [boink_scope("/tags", TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d))), View.text(" has "), boink_scope("/count", TextOf(|m, env, d| boink_texts_p0(3, boink_v0, m, env, d))), View.text(" items")]),
+				View.el("button", [On("click /picked", 0, Pure(|m, env, d, ev| boink_acts_p0(0, boink_v0, m, env, d, ev)))], [View.text("Pick")]),
+				boink_scope("/", View.el("button", [On("click", 0, With(|m, env, d, ev, ctx| boink_acts_with_p0!(0, boink_v0, m, env, d, ev, ctx)))], [View.text("Log")])),
+				View.el("ul", [], [boink_scope("/tags", boink_scope("=", Each(|m, env, d| boink_keys_p0(0, boink_v0, m, env, d), View.el("li", [], [TextOf(|m, env, d| boink_texts_p0(4, boink_v0, m, env, d)), View.text(" of "), TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d))]))))]),
+				boink_scope(
+					"/lang",
+					Await(
+						|m, env, d| boink_texts_p0(5, boink_v0, m, env, d),
+						View.el("i", [], [View.text("posts...")]),
+						boink_start(|m| boink_task_1(boink_v0, m), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
+					),
+				),
+			],
+		),
 	)
 
 # ---- {:then} Users.boink:44:4: the part's tables and view; `boink_v1` is its value ----
@@ -228,7 +234,10 @@ boink_texts_p1 = |boink_i, boink_v0, boink_v1, _m, _env, _d|
 	}
 
 boink_part_1 = |boink_v0, boink_v1|
-	View.el("b", [], [TextOf(|m, env, d| boink_texts_p1(6, boink_v0, boink_v1, m, env, d)), View.text(" posts of "), TextOf(|m, env, d| boink_texts_p1(7, boink_v0, boink_v1, m, env, d))])
+	boink_scope(
+		"/@part",
+		View.el("b", [], [TextOf(|m, env, d| boink_texts_p1(6, boink_v0, boink_v1, m, env, d)), View.text(" posts of "), TextOf(|m, env, d| boink_texts_p1(7, boink_v0, boink_v1, m, env, d))]),
+	)
 
 # ---- {:catch} Users.boink:48:2: the part's tables and view; `boink_v2` is its value ----
 
@@ -254,12 +263,18 @@ boink_acts_p2 = |boink_i, _boink_v2, m, _env, _d, _ev|
 	}
 
 boink_part_2 = |boink_v2|
-	View.el("p", [Static("class", "error")], [TextOf(|m, env, d| boink_texts_p2(8, boink_v2, m, env, d)), View.text(" "), View.el("button", [On("click", 0, Pure(|m, env, d, ev| boink_acts_p2(1, boink_v2, m, env, d, ev)))], [View.text("Retry")])])
+	boink_scope(
+		"/@part",
+		View.el("p", [Static("class", "error")], [TextOf(|m, env, d| boink_texts_p2(8, boink_v2, m, env, d)), View.text(" "), View.el("button", [On("click /retry", 0, Pure(|m, env, d, ev| boink_acts_p2(1, boink_v2, m, env, d, ev)))], [View.text("Retry")])]),
+	)
 
 # ---- {:catch} Users.boink:54:2: the part's tables and view; `boink_v3` is its value ----
 
 boink_part_3 = |_boink_v3|
-	View.el("p", [], [View.text("Failed")])
+	boink_scope(
+		"/@part",
+		View.el("p", [], [View.text("Failed")]),
+	)
 
 # ---- {:then} Users.boink:58:2: the part's tables and view; `boink_v4` is its value ----
 
@@ -279,11 +294,19 @@ boink_texts_p4 = |boink_i, boink_v4, m, _env, _d|
 	}
 
 boink_part_4 = |boink_v4|
-	View.el("p", [], [TextOf(|m, env, d| boink_texts_p4(11, boink_v4, m, env, d)), View.text(" "), TextOf(|m, env, d| boink_texts_p4(12, boink_v4, m, env, d))])
+	boink_scope(
+		"/@part",
+		View.el("p", [], [TextOf(|m, env, d| boink_texts_p4(11, boink_v4, m, env, d)), View.text(" "), boink_scope("/picked", TextOf(|m, env, d| boink_texts_p4(12, boink_v4, m, env, d)))]),
+	)
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
 boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+
+# A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
+# in another does not join; `=` alone is the stored mark of the each after it (W5).
+boink_scope : Str, View(Model) -> View(Model)
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
 boink_view : View(Model)
 boink_view =

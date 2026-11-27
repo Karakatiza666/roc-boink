@@ -643,10 +643,7 @@ pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u
 
 /// A handler or a label scope, for `boink explain`: where, what, its set (writes or labels).
 /// `kind` and `len` for the leaves and runs of a handler body (`write`, `run`; the length of its text).
-const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0, in_part: bool = false };
-
-/// Why a hole or handler of an await part is all (`boink explain`, AW3).
-const part_why = "in an `{:then}` or `{:catch}` part, which the platform lowers from its view at the settle; a view has no sets";
+const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0 };
 
 const NamePos = struct { name: []const u8, pos: u32 };
 
@@ -809,6 +806,11 @@ pub const Gen = struct {
     /// root); `used_scope`: the view has a scope (`boink_scope`).
     view_scope: []const u8 = "/",
     used_scope: bool = false,
+    /// AW5: the tree of an `{:then}` or `{:catch}` part is being written. The platform lowers
+    /// a part from its view at the settle, so boink writes the labels into it, as in the
+    /// view lowering: the part root has the scope `/@part` (no field write changes it), each
+    /// node a scope of its read set, each direct text hole its own, each handler its labels.
+    part_tree: bool = false,
     /// The element whose kids `lower` is lowering (null: the body of a block or the root),
     /// and the elements around the node being lowered: the scroll box of a windowed each.
     kids_of: ?*const parse.Element = null,
@@ -2385,15 +2387,15 @@ pub const Gen = struct {
     /// labels: what a hole reads, what a handler writes (and its write mode), what a
     /// component or plain view reads and writes at its place. "all" says why.
     fn explainReport(g: *Gen) E![]const u8 {
-        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0, in_part: bool = false };
+        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0 };
         var rows: std.ArrayList(Row) = .empty;
         for ([_]struct { []const u8, []const Arm }{ .{ "hole", g.texts.items }, .{ "keys", g.keys.items } }) |tbl| {
             for (tbl[1]) |arm| {
-                try rows.append(g.a, .{ .pos = arm.loc, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .in_part = arm.part != null });
-                for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .in_part = arm.part != null });
+                try rows.append(g.a, .{ .pos = arm.loc, .kind = tbl[0], .what = arm.what, .deps = arm.deps });
+                for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps });
             }
         }
-        for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps, .in_part = h.in_part });
+        for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
@@ -2407,7 +2409,7 @@ pub const Gen = struct {
         if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file).\n", .{g.opts.file});
         for (rows.items, 0..) |r, k| {
             const lc = diagm.lineCol(g.src, r.pos);
-            const labels = if (r.in_part) "" else try g.labelsOf(r.deps);
+            const labels = try g.labelsOf(r.deps);
             const writes = isWriteKind(r.kind);
             const verb = if (r.verb.len > 0) r.verb else if (writes) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
             const why_kind = if (r.verb.len > 0) "hole" else if (writes) "handler" else r.kind;
@@ -2415,11 +2417,11 @@ pub const Gen = struct {
                 try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ g.opts.file, lc.line, lc.col, r.kind });
                 try jsonStr(g.a, &o, r.what);
                 try o.print(g.a, ", \"{s}\": ", .{verb});
-                if (r.deps == 0 and !r.in_part) {
+                if (r.deps == 0) {
                     try o.appendSlice(g.a, "[]");
                 } else if (labels.len == 0) {
                     try o.appendSlice(g.a, "null, \"why\": ");
-                    try jsonStr(g.a, &o, if (r.in_part) part_why else g.allWhy(why_kind));
+                    try jsonStr(g.a, &o, g.allWhy(why_kind));
                 } else {
                     try o.append(g.a, '[');
                     var it = std.mem.splitScalar(u8, labels, ' ');
@@ -2445,9 +2447,9 @@ pub const Gen = struct {
                     try o.print(g.a, "{s}:{d}:{d}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, verb })
                 else
                     try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
-                if (r.deps == 0 and !r.in_part) {
+                if (r.deps == 0) {
                     try o.appendSlice(g.a, "nothing");
-                } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{if (r.in_part) part_why else g.allWhy(why_kind)}) else try o.appendSlice(g.a, labels);
+                } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{g.allWhy(why_kind)}) else try o.appendSlice(g.a, labels);
                 if (r.note.len > 0) try o.print(g.a, " ({s})", .{r.note});
                 try o.append(g.a, '\n');
             }
@@ -3589,7 +3591,7 @@ pub const Gen = struct {
             try o.print(g.a, " {s}", .{ats.tokens});
             ev = o.items;
         }
-        try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps, .in_part = g.cur_part != null });
+        try g.ex_handlers.append(g.a, .{ .pos = at.value.expr.span.start, .what = what, .deps = deps });
         try g.explainLeaves(&body, at.value.expr.span.start, arms != null);
         if (with) {
             try g.addImport("import core.Ctx");
@@ -3886,7 +3888,15 @@ pub const Gen = struct {
     }
 
     fn viewLabels(g: *const Gen) bool {
-        return g.viewLowering() and !g.component;
+        return (g.viewLowering() and !g.component) or g.part_tree;
+    }
+
+    /// The labels of a scope of the read set `mask` in the view: in a part tree, a node that
+    /// reads nothing (only part values) has the part root's `/@part`, so a scope it is in
+    /// that reads a field does not call it.
+    fn partLit(g: *Gen, mask: u64) E!?[]const u8 {
+        if (mask == 0 and g.part_tree) return "/@part";
+        return g.scopeLit(mask);
     }
 
     /// The labels of a scope of the set `mask`, absolute: `/todos /dark`; `/`: all; null:
@@ -3918,17 +3928,22 @@ pub const Gen = struct {
     /// element's holes and direct text holes (they share it), the read set of a text hole,
     /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
     /// watched hole), the write set of a subscription, the place of a component or plain
-    /// view. null: none (no hole).
+    /// view. null: none (no hole). In a part tree (AW5) a direct text hole has its own
+    /// scope, so the element's is the union of its attribute holes only, and an await has
+    /// the read set of its key.
     fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
         return switch (n) {
             .el => |el| blk: {
+                // In a part tree, a handler with a `Ctx` replies in the scope around it; the
+                // root (`/`) lets its replies and tasks write all, as in the op list.
+                if (g.part_tree) for (el.attrs) |at| if (at == .on and at.on.with) break :blk "/";
                 var m: u64 = 0;
                 var names: std.ArrayList([]const u8) = .empty;
                 for (el.attrs) |at| if (at == .hole) {
                     m |= g.holeDeps(at.hole.idx);
                     try names.append(g.a, at.hole.name);
                 };
-                for (el.kids) |k| if (k == .text_of) {
+                if (!g.part_tree) for (el.kids) |k| if (k == .text_of) {
                     m |= g.holeDeps(k.text_of);
                     try names.append(g.a, "text");
                 };
@@ -3936,15 +3951,15 @@ pub const Gen = struct {
                 // `boink explain`: the holes of one element share one set (a hole of the
                 // view has no own set).
                 if (names.items.len > 1) try g.ex_scopes.append(g.a, .{ .pos = el.pos, .what = try g.print("<{s}>", .{el.tag}), .deps = m, .verb = "reads", .note = try g.print("{s} share it", .{try joinAnd(g.a, names.items)}) });
-                break :blk try g.scopeLit(m);
+                break :blk try g.partLit(m);
             },
-            .text_of => |h| g.scopeLit(g.holeDeps(h)),
-            .show => |x| g.scopeLit(g.holeDeps(x.hole)),
-            .key => |k| g.scopeLit(g.holeDeps(k.hole)),
-            .switch_ => |sw| g.scopeLit(g.holeDeps(sw.hole)),
+            .text_of => |h| g.partLit(g.holeDeps(h)),
+            .show => |x| g.partLit(g.holeDeps(x.hole)),
+            .key => |k| g.partLit(g.holeDeps(k.hole)),
+            .switch_ => |sw| g.partLit(g.holeDeps(sw.hole)),
             .each => |e| blk: {
                 const kd = g.keys.items[e.keys].deps;
-                const by = e.by orelse break :blk g.scopeLit(kd);
+                const by = e.by orelse break :blk g.partLit(kd);
                 const hd = g.holeDeps(by.hole);
                 const kl = (try g.scopeLit(kd)) orelse "/";
                 const hl = (try g.scopeLit(hd)) orelse "/";
@@ -3956,8 +3971,10 @@ pub const Gen = struct {
             .sub => |x| if (x.key) |kh| g.scopeLit(g.holeDeps(kh)) else g.scopeLit(x.on.deps),
             .raw => |b| try g.placeLit(b.labels),
             .comp => |c| try g.placeLit(c.labels),
-            // No await in the view lowering (`AWAIT TARGET`).
-            .text, .await_ => null,
+            // An await in a part tree: its key's read set. No await in the view lowering
+            // (`AWAIT TARGET`).
+            .await_ => |x| if (g.part_tree) g.partLit(g.holeDeps(g.awaits.items[x.id].key)) else null,
+            .text => null,
         };
     }
 
@@ -4689,9 +4706,10 @@ pub const Gen = struct {
         try o.s(g.a, ")");
     }
 
-    /// A child of an element: a text hole has the element's scope (`viewScope`).
+    /// A child of an element: a text hole has the element's scope (`viewScope`), or in a
+    /// part tree its own (AW5).
     fn emitKid(g: *Gen, o: *Buf, kid: VNode) E!void {
-        if (kid == .text_of) return g.flatBare(o, kid);
+        if (kid == .text_of and !g.part_tree) return g.flatBare(o, kid);
         return g.emitTree(o, kid);
     }
 
@@ -4845,7 +4863,7 @@ pub const Gen = struct {
                 try o.s(g.a, "], [");
                 for (el.kids, 0..) |kid, i| {
                     if (i > 0) try o.s(g.a, ", ");
-                    if (kid == .text_of) try g.flatBare(o, kid) else try g.flat(o, kid);
+                    if (kid == .text_of and !g.part_tree) try g.flatBare(o, kid) else try g.flat(o, kid);
                 }
                 try o.s(g.a, "])");
             },
@@ -4993,8 +5011,21 @@ pub const Gen = struct {
                 try o.ln(a, 0, "");
                 try g.partTable(o, t.name, null, ps.items, t.list, t.what, p);
             }
+            // The part's view with its labels (AW5): the root in the scope `/@part`.
+            const saved = .{ g.part_tree, g.view_scope };
+            g.part_tree = true;
+            g.view_scope = "/@part";
+            g.used_scope = true;
+            try g.ex_scopes.append(a, .{ .pos = pt.pos, .what = if (pt.then_) "{:then} part" else "{:catch} part", .deps = 0, .verb = "reads", .note = "its root scope `/@part`: a hole that reads only part values reads nothing a field write changes" });
+            var kb: Buf = .{};
+            try g.emitTree(&kb, pt.tree);
+            g.part_tree = saved[0];
+            g.view_scope = saved[1];
+            try kb.s(a, ",");
             var tb: Buf = .{};
-            try g.emitTree(&tb, pt.tree);
+            try tb.s(a, "boink_scope(\n\t\"/@part\",\n");
+            try g.indentedN(&tb, kb, 1);
+            try tb.s(a, ")");
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, try g.partParams(chain, tb.text.items) }));
             try o.lines(a, 1, tb);
@@ -7118,8 +7149,9 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
     };
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "hole  {#await} key (the model names the task reads)  reads q") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "hole  {#await} key=  reads n") != null);
-    // A hole of a part reads all at run time: the platform lowers the part at the settle.
-    try std.testing.expect(std.mem.indexOf(u8, out.explain, "hole  text  reads all (in an `{:then}` or `{:catch}` part") != null);
+    // A hole of a part has its own read set (AW5): `{s}` reads nothing, `{n}` reads n.
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "hole  text  reads nothing") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "in an `{:then}`") == null);
     // A template with no await: no op 17, the settle unused.
     const plain = head ++ "<p>{q}</p>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
@@ -7153,4 +7185,53 @@ test "await target (AW6.5a): `{#await}` on a schema with no `awaits` is AWAIT TA
     const web = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then s}<p>{s}</p>{/await}</div>";
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
     _ = try compile(a, web, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d3);
+}
+
+test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a scope per text hole, handler labels" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str, count : U64, retry : U64, cls : Str }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
+    const src = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then hits}<div><p class={cls}>{hits} n={count}</p><button onclick={|_| retry = retry + 1}>Retry</button><button onclick={|_| model}>All</button><button onclick={|_| ctx.log!(hits)}>Log</button></div>{:catch e}<p>{Str.inspect(e)}</p>{/await}<p>{count}</p></div>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.html, .explain = .text }, &d);
+    for ([_][]const u8{
+        // The part root: `/@part`.
+        "boink_part_0 = |boink_v0|\n\tboink_scope(\n\t\t\"/@part\",",
+        // The element has the set of its attribute hole; each direct text hole its own:
+        // `{hits}` reads nothing (the `/@part` scope), `{count}` reads count.
+        "boink_scope(\"/cls\", View.el(\"p\", [Hole(",
+        "[boink_scope(\"/@part\", TextOf(|m, env, d| boink_texts_p0(",
+        "View.text(\" n=\"), boink_scope(\"/count\", TextOf(",
+        // Handler labels: absolute; one that writes all says `/`.
+        "On(\"click /retry\", 0, Pure(",
+        "On(\"click /\", 0, Pure(",
+        // A handler with a Ctx: its element at the root scope, so its replies write all.
+        "boink_scope(\"/\", View.el(\"button\", [On(\"click\", 0, With(",
+        // The catch part: its root scope, and a hole that reads nothing has no scope of its own.
+        "boink_part_1 = |boink_v1|\n\tboink_scope(\n\t\t\"/@part\",\n\t\tView.el(\"p\", [], [TextOf(",
+        "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    // The root view and the op list have no label scope (`boink_view` and `boink_spec_0`).
+    const view_at = std.mem.indexOf(u8, out.roc, "boink_view =").?;
+    try std.testing.expect(std.mem.indexOf(u8, out.roc[view_at..], "boink_scope(") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "@part\", n:") == null);
+    // `boink explain`: the part rows have their sets; the part root row.
+    for ([_][]const u8{
+        "scope  {:then} part  reads nothing (its root scope `/@part`",
+        "hole  text  reads count",
+        "handler  click, no list  writes retry",
+        "hole  class  reads cls",
+    }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // A template with no await: no label scope.
+    const plain = head ++ "<p class={cls}>{q} n={count}</p>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
+    const out2 = try compile(a, plain, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "boink_scope") == null);
 }

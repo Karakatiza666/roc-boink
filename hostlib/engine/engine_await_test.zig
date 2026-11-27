@@ -85,12 +85,15 @@ const F_VAL = 200;
 /// The key and start of a nested await in a settled part.
 const F_NKEY = 300;
 const F_NSTART = 301;
+/// The `count` hole of a settled part (AW5): "c<COUNT>".
+const F_COUNT = 400;
 
 /// The model: the title, the key, the items of the `each`, the flag of the `show`.
 var TITLE: []const u8 = "t0";
 var KEY: []const u8 = "a";
 var ITEMS: []const []const u8 = &.{};
 var SHOWN_PART = true;
+var COUNT: u32 = 0;
 /// The functions called, in order (text holes only).
 var CALLS: std.ArrayList(u32) = .empty;
 /// Live tables (each one allocation of the test allocator).
@@ -179,6 +182,7 @@ const H = struct {
             F_KEY => std.fmt.bufPrint(&b, "{s}{s}", .{ KEY, env }) catch unreachable,
             F_SHOW => if (SHOWN_PART) "y" else "",
             F_NKEY => "n",
+            F_COUNT => std.fmt.bufPrint(&b, "c{d}", .{COUNT}) catch unreachable,
             else => if (f >= F_VAL) std.fmt.bufPrint(&b, "v{d}{s}", .{ f - F_VAL, env }) catch unreachable else if (f >= F_RENDER)
                 // The law render of the part: as its live DOM, with a nested await marked.
                 std.fmt.bufPrint(&b, "<b>v{d}{s}</b>{s}", .{ f - F_RENDER, env, if (f - F_RENDER == NESTED_V) "\x02<u>...</u>\x03" else "" }) catch unreachable
@@ -331,6 +335,7 @@ fn reset() void {
     NESTED_V = NONE;
     LABEL = "";
     ITEMS = &.{};
+    COUNT = 0;
     E.REPORT.clearRetainingCapacity();
 }
 
@@ -608,4 +613,83 @@ test "op AWAIT: settled parts of one shape in two items share one entry, each wi
     defer out.deinit(A);
     E.lawPage("<ul><li>\x02<i>...</i>\x03</li><li>\x02<i>...</i>\x03</li></ul>", &out);
     try tt.expectEqualStrings("<ul><li><b>v3/0</b></li><li><b>v4/1</b></li></ul>", out.items);
+}
+
+/// The `@part` scope of a settled part (AW5): the label of the part root. "" for the mutant.
+var PART_SCOPE: []const u8 = "\x01/@part";
+
+/// The table of a part as boink writes it in AW5: op 0 its render closure, then
+/// `scope("/@part", <p>a {v} n={scope("/count", count)} z</p>)`: a hole of the part value
+/// (no own scope: it reads only `@part`) and a hole of `count` in its own scope, each between
+/// static texts.
+fn scopedTable(v: u32) TTemplate {
+    const ops = A.alloc(TOp, 9) catch @panic("oom");
+    ops[0] = .{ .code = compile.TEXT_OF, .text = F_RENDER + v };
+    ops[1] = .{ .code = compile.KEYED, .a = .{ .s = PART_SCOPE } };
+    ops[2] = .{ .code = compile.EL, .n = 5, .a = .{ .s = "p" } };
+    ops[3] = .{ .code = compile.TEXT, .a = .{ .s = "a " } };
+    ops[4] = .{ .code = compile.TEXT_OF, .text = F_VAL + v };
+    ops[5] = .{ .code = compile.TEXT, .a = .{ .s = " n=" } };
+    ops[6] = .{ .code = compile.KEYED, .a = .{ .s = "\x01/count" } };
+    ops[7] = .{ .code = compile.TEXT_OF, .text = F_COUNT };
+    ops[8] = .{ .code = compile.TEXT, .a = .{ .s = " z" } };
+    const rc = A.create(u32) catch @panic("oom");
+    rc.* = 1;
+    TABLES += 1;
+    return .{ .ops = .{ .elements_ptr = ops.ptr, .length = ops.len, .capacity_or_alloc_ptr = ops.len }, .rc = rc };
+}
+
+/// <div [set: key shown] [inc: count] [other: other] [all]> {await key: <p>Loading</p>} </div>
+fn scopedViewOps() [8]TOp {
+    return .{
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+        .{ .code = compile.ON, .a = .{ .s = "set key shown" } },
+        .{ .code = compile.ON, .a = .{ .s = "inc count" } },
+        .{ .code = compile.ON, .a = .{ .s = "other other" } },
+        .{ .code = compile.ON, .a = .{ .s = "all" } },
+        .{ .code = compile.AWAIT, .b = .{ .s = "key" }, .text = F_KEY, .act = F_START },
+        .{ .code = compile.EL, .n = 1, .a = .{ .s = "p" } },
+        .{ .code = compile.TEXT, .a = .{ .s = "Loading" } },
+    };
+}
+
+/// A write of handler `k` of the root, as `runActs` would refresh after its acts; the text
+/// hole calls of the refresh (the debug check, which calls every hole, is off).
+fn writeBy(root: u32, k: usize) []const u32 {
+    CALLS.clearRetainingCapacity();
+    E.CHECK = false;
+    defer E.CHECK = H.check_default;
+    E.DEPS = E.Compiler.writeMask(E.tmpl(root).handlers[k].deps);
+    E.writeFrom(0);
+    E.refreshAll(.full);
+    return CALLS.items;
+}
+
+test "op AWAIT: label scopes in a settled part (AW5): `@part` and `/count` around text holes between static texts" {
+    reset();
+    defer cleanup();
+    var o = scopedViewOps();
+    const root = mountView(&o);
+    try tt.expectEqual(@as(?bool, true), E.settle(STARTS.items[0].bh, scopedTable(3)));
+    const kid = E.blk(0).slots[0].kids.items[0];
+    const t = E.tmpl(E.blk(kid).tmpl);
+    // The HTML tree: the scopes make no node; the static texts stay apart, one anchor per hole.
+    try tt.expectEqualStrings("<p>a <!----> n=<!----> z</p>", t.html);
+    try tt.expectEqual(@as(usize, 2), t.holes.len);
+    try tt.expect(t.holes[0].ref != t.holes[1].ref);
+    try tt.expectEqualStrings("v3", SHOWN[E.blk(kid).base + t.holes[0].ref]);
+    try tt.expectEqualStrings("c0", SHOWN[E.blk(kid).base + t.holes[1].ref]);
+    // A write of a field the part does not read calls none of its holes.
+    try tt.expectEqualSlices(u32, &.{}, writeBy(root, 2));
+    // A write of `count` calls only the `count` hole.
+    COUNT = 1;
+    try tt.expectEqualSlices(u32, &.{F_COUNT}, writeBy(root, 1));
+    try tt.expectEqualStrings("c1", SHOWN[E.blk(kid).base + t.holes[1].ref]);
+    try tt.expectEqualStrings("v3", SHOWN[E.blk(kid).base + t.holes[0].ref]);
+    // A write of all calls every hole: the key, and both holes of the part.
+    COUNT = 2;
+    const all = writeBy(root, 3);
+    try tt.expectEqual(@as(usize, 3), all.len);
+    try tt.expect(std.mem.indexOfScalar(u32, all, F_COUNT) != null and std.mem.indexOfScalar(u32, all, F_VAL + 3) != null and std.mem.indexOfScalar(u32, all, F_KEY) != null);
+    try tt.expectEqualStrings("c2", SHOWN[E.blk(kid).base + t.holes[1].ref]);
 }
