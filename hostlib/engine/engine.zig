@@ -2505,14 +2505,16 @@ pub fn Engine(comptime H: type) type {
 
         /// The op of the first list whose function of kind `f` has number `num` (and `j`
         /// for a handler), from the base spec; null when the base has none.
-        fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch, derive }, num: u64, j: u64) ?usize {
+        fn devFind(base: []const DevSpec, comptime f: enum { text, keys, act, branch, derive, await_ }, num: u64, j: u64) ?usize {
             for (base, 0..) |o, k| {
                 const hit = switch (f) {
-                    .text => (isTextCode(o.c) and o.i == num) or (o.c == OP_EACH_SEL and o.j == num),
+                    .text => (isTextCode(o.c) and o.i == num) or (o.c == OP_EACH_SEL and o.j == num) or (o.c == compile.AWAIT and o.i == num),
                     .keys => (o.c == OP_EACH or o.c == OP_EACH_SEL) and o.i == num,
                     .act => isActCode(o.c) and o.i == num and o.j == j,
                     .branch => o.c == OP_SWITCH and o.j == num,
                     .derive => o.c == compile.DERIVE and o.i == num,
+                    // An await (AW3): `j` is boink's await number, `act` its start box.
+                    .await_ => o.c == compile.AWAIT and o.j == num,
                 };
                 if (hit) return k;
             }
@@ -2553,6 +2555,10 @@ pub fn Engine(comptime H: type) type {
                 if (isActCode(x.c)) o.act = first[devFind(base, .act, x.i, x.j) orelse return devUndo(out)].act;
                 if (x.c == OP_SWITCH) o.branch = first[devFind(base, .branch, x.j, 0) orelse return devUndo(out)].branch;
                 if (x.c == compile.DERIVE) o.branch = first[devFind(base, .derive, x.i, 0) orelse return devUndo(out)].branch;
+                if (x.c == compile.AWAIT) {
+                    o.text = first[devFind(base, .text, x.i, 0) orelse return devUndo(out)].text;
+                    o.act = first[devFind(base, .await_, x.j, 0) orelse return devUndo(out)].act;
+                }
                 o.code = x.c;
                 o.n = x.n;
             }

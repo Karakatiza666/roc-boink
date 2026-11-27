@@ -483,8 +483,6 @@ pub const Verdict = union(enum) {
 pub fn compare(a: std.mem.Allocator, old: Split, new: Split) !Verdict {
     if (old.component or new.component) return .{ .build = "a component module" };
     if (old.nested or new.nested) return .{ .build = "a component or a plain view in the root" };
-    // The engine's dev swap has no op 17 yet (docs/BOINK_TASK_WRITES.md "AW3 result").
-    for ([_][]const Op{ old.spec0, new.spec0 }) |list| for (list) |o| if (o.c == 17) return .{ .build = "an await in the root list" };
     if (new.unread.len > 0) return .{ .build = new.unread };
     if (old.unread.len > 0) return .{ .build = old.unread };
     if (!std.mem.eql(u8, old.code, new.code)) return .{ .build = "the code changed" };
@@ -534,7 +532,7 @@ pub fn same(old: Split, new: Split) bool {
     return true;
 }
 
-const Kind = struct { text_i: bool = false, text_j: bool = false, keys_i: bool = false, act: bool = false, branch: bool = false };
+const Kind = struct { text_i: bool = false, text_j: bool = false, keys_i: bool = false, act: bool = false, branch: bool = false, await_: bool = false };
 
 fn kindOf(c: u8) Kind {
     return switch (c) {
@@ -543,6 +541,9 @@ fn kindOf(c: u8) Kind {
         4 => .{ .keys_i = true },
         9 => .{ .keys_i = true, .text_j = true },
         8, 20...27 => .{ .act = true },
+        // An await (AW3): `i` its key hole, `j` the await, whose start box the engine takes
+        // from the op 17 of the same `j` in the running build.
+        17 => .{ .text_i = true, .await_ = true },
         else => .{},
     };
 }
@@ -565,6 +566,11 @@ fn has(old: []const Op, o: Op) bool {
     if (k.branch) {
         for (old) |x| {
             if (x.c == 6 and x.j == o.j) break;
+        } else return false;
+    }
+    if (k.await_) {
+        for (old) |x| {
+            if (x.c == 17 and x.j == o.j) break;
         } else return false;
     }
     return true;
@@ -799,12 +805,17 @@ test "foldStatic: the engine modules' own expects (each fold template of the sch
     try std.testing.expect(try foldWith(a, "Anim.intro(Anim.slide({ axis: X }))", directiveOf("Anim.intro(").?, "html.Anim") == .no);
 }
 
-test "compare: an await in the root list (op 17) needs a build: the dev swap has no op 17 yet (AW3)" {
+test "compare: an await (op 17) maps its key hole; its await number must be in the running build (AW3)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const old = (try split(a, sample)).?;
-    const aw = try std.mem.replaceOwned(u8, a, sample, "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n", "\t{ c: 17, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n");
-    const v = try compare(a, old, (try split(a, aw)).?);
-    try std.testing.expectEqualStrings("an await in the root list", v.build);
+    const line = "\t{ c: 3, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n";
+    const aw = try std.mem.replaceOwned(u8, a, sample, line, "\t{ c: 17, n: 0, a: \"\", b: \"2\", i: 1, j: 0 },\n");
+    const old = (try split(a, aw)).?;
+    const edited = try std.mem.replaceOwned(u8, a, aw, "a: \"p\"", "a: \"div\"");
+    const v = try compare(a, old, (try split(a, edited)).?);
+    try std.testing.expectEqual(@as(u8, 17), v.markup[4].c);
+    // A second await number the running build does not have: a build.
+    const other = try std.mem.replaceOwned(u8, a, aw, "c: 17, n: 0, a: \"\", b: \"2\", i: 1, j: 0", "c: 17, n: 0, a: \"\", b: \"2\", i: 1, j: 1");
+    try std.testing.expect((try compare(a, old, (try split(a, other)).?)) == .build);
 }

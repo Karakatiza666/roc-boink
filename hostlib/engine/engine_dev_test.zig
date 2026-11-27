@@ -52,10 +52,20 @@ var HOLE_VALUE: []const u8 = "one";
 var WRITTEN: [16]u8 = undefined;
 var WRITTEN_LEN: usize = 0;
 var REMOVED: u32 = 0;
+/// The starts of await tasks (op 17), and the start box of the last one.
+var AW_STARTS: u32 = 0;
+var AW_ACT: u32 = 0;
 
 /// The fake host, with or without read and write sets.
 fn Host(comptime with_sets: bool) type {
+    return HostOf(with_sets, 0);
+}
+
+/// `tag`: a distinct host type, so its engine has globals of its own (a test that runs
+/// after another engine's lists were freed).
+fn HostOf(comptime with_sets: bool, comptime tag: u8) type {
     return struct {
+        pub const host_tag = tag;
         pub const sets = with_sets;
         pub const RocStr = TS;
         pub const Callable = u32;
@@ -145,6 +155,12 @@ fn Host(comptime with_sets: bool) type {
             return 0;
         }
         pub fn actEnd(_: u32) void {}
+        /// A real host's start box takes the key (`ev`); here it is dropped.
+        pub fn startAwait(_: u32, f: u32, arg: anytype) void {
+            AW_STARTS += 1;
+            AW_ACT = f;
+            dropStr(arg.ev);
+        }
         pub fn refreshed() void {}
         pub fn checked() void {}
     };
@@ -153,6 +169,7 @@ fn Host(comptime with_sets: bool) type {
 const H = Host(false);
 const E = Engine(H);
 const ES = Engine(Host(true));
+const EA = Engine(HostOf(false, 1));
 
 /// The first root op list: <div>hi<p>{7}</p></div>.
 const FIRST = [_]TOp{
@@ -255,4 +272,45 @@ test "dev swap keeps the paths and write sets: a write set id made before a swap
     ES.STEPS.deinit(A);
     ES.STEP_BYTES.deinit(A);
     ES.SEL_OLD.deinit(A);
+}
+
+/// A root op list with an await (op 17, AW3): <div>{await 7: start box 9, pending "wait"}</div>.
+const FIRST_AW = [_]TOp{
+    .{ .code = compile.EL, .n = 1, .a = .{ .s = "div" } },
+    .{ .code = compile.AWAIT, .text = 7, .act = 9 },
+    .{ .code = compile.TEXT, .a = .{ .s = "wait" } },
+};
+
+fn makeAwaitView() TTemplate {
+    const ops = A.dupe(TOp, &FIRST_AW) catch H.oom();
+    return .{ .ops = .{ .elements_ptr = ops.ptr, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+}
+
+test "dev swap of a template with an await (AW3): op 17 takes its key hole and its start box from the running build" {
+    AW_STARTS = 0;
+    HOLE_VALUE = "k";
+    const first = makeAwaitView();
+    const root = EA.addTemplates(first);
+    try tt.expectEqual(@as(u32, 0), EA.mountBlock(root, NONE, .root, "", 0, NONE));
+    try tt.expectEqual(@as(u32, 1), AW_STARTS);
+    // The base (boink's await 0, its key hole 7), then a new root with a text before the await.
+    const base = "B3;1,1,0,0,3,0;div17,0,7,0,0,0;2,0,0,0,4,0;wait";
+    try tt.expect(EA.devSwap(base ++ "N4;1,2,0,0,7,0;section2,0,0,0,1,0;x17,0,7,0,0,0;2,0,0,0,4,0;wait", makeAwaitView()));
+    // The new root mounts the pending part and starts the task with the build's start box.
+    try tt.expectEqual(@as(u32, 2), AW_STARTS);
+    try tt.expectEqual(@as(u32, 9), AW_ACT);
+    // An await number the running build does not have: no change.
+    const other = makeAwaitView();
+    try tt.expect(!EA.devSwap("B3;1,1,0,0,3,0;div17,0,7,1,0,0;2,0,0,0,4,0;wait" ++ "N1;17,0,7,0,0,0;", other));
+    dropView(other);
+    EA.removeRoot();
+    EA.devDeinit();
+    try tt.expectEqual(@as(u32, 0), EA.LIVE_TMPLS);
+    dropView(first);
+    EA.BLOCKS.deinit(A);
+    EA.FREE_BLOCKS.deinit(A);
+    EA.ENV.deinit(A);
+    EA.STEPS.deinit(A);
+    EA.STEP_BYTES.deinit(A);
+    EA.SEL_OLD.deinit(A);
 }
