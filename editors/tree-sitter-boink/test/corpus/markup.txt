@@ -212,3 +212,51 @@ a less-than that starts no tag is text (boink rejects it)
   (text)
   (end_tag
     (tag_name)))
+
+============================================================
+a directive with more than one modifier (anim_always)
+============================================================
+
+<p in:fade|always out:fly|global|always={{ y: 20 }}>a</p>
+
+---
+
+(document
+  (start_tag
+    (tag_name)
+    (attribute
+      name: (attribute_name)
+      argument: (attribute_argument)
+      modifier: (modifier))
+    (attribute
+      name: (attribute_name)
+      argument: (attribute_argument)
+      modifier: (modifier)
+      modifier: (modifier)
+      value: (hole
+        expression: (expression))))
+  (text)
+  (end_tag
+    (tag_name)))
+
+============================================================
+a method whose name is a template keyword stays in the expression (ctx.at)
+============================================================
+
+<button onclick={|_| ctx.at(hits, start: (busy, error)).run!(go!)}>go</button>
+{x.as(y)}
+
+---
+
+(document
+  (start_tag
+    (tag_name)
+    (attribute
+      name: (attribute_name)
+      value: (hole
+        expression: (expression))))
+  (text)
+  (end_tag
+    (tag_name))
+  (hole
+    expression: (expression)))

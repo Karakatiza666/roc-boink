@@ -14,7 +14,7 @@
         ]
       },
       "modifier": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
@@ -274,7 +274,7 @@
         ]
       },
       "select": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
@@ -294,7 +294,7 @@
         ]
       },
       "window": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {

@@ -232,3 +232,47 @@ await, then, catch, the short form, key=
   (then_tag)
   (block_end
     (block_name)))
+
+============================================================
+a second each option parses (boink reports EACH)
+============================================================
+
+{#each rows as row (row.id) window={win} window={win}}{/each}
+
+---
+
+(document
+  (each_start
+    source: (expression)
+    item: (identifier)
+    key: (expression)
+    window: (expression)
+    window: (expression))
+  (block_end
+    name: (block_name)))
+
+============================================================
+keywords after a dot in block tags
+============================================================
+
+{#each a.at(b) as r}{/each}
+{@render a.at(b) at c.as(d)}
+{#await t.key(x) then v key={k.then(1)}}{/await}
+
+---
+
+(document
+  (each_start
+    source: (expression)
+    item: (identifier))
+  (block_end
+    name: (block_name))
+  (render_tag
+    target: (expression)
+    path: (expression))
+  (await_start
+    task: (expression)
+    value: (identifier)
+    key: (expression))
+  (block_end
+    name: (block_name)))

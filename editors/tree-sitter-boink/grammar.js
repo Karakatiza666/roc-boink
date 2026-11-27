@@ -6,10 +6,12 @@
  *   <script lang="roc"> ... </script>      Roc (editors inject the Roc grammar)
  *   <script module lang="roc"> ... </script>
  *   <li class:done={todo.done} onclick|shape={|_| todos = todos.append(x)}>
+ *   <p in:fade|always out:fly|global|always={{ y: 20 }}>   (modifiers: any number)
  *   {todo.title}                            a hole: a Roc expression
  *   {#if c} {:else if c2} {:else} {/if}
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
- *   {#each rows as row (row.id) window={win}} (options in any order, each at most once)
+ *   {#each rows as row (row.id) window={win}} (options in any order; that each is there
+ *                                              at most once is boink's check, EACH)
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
  *   {#await t key={k}} {:then v} {:catch e} {/await}   {#await t then v} {/await}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
@@ -94,11 +96,13 @@ module.exports = grammar({
 
     // `a`, `a="text {e} text"`, `a=text`, `a={e}`, `bind:value={p}`,
     // `class:done={c}`, `style:color={e}`, `onclick={|e| stmts}`, `onkeydown|shape={|_| ...}`
+    // `in:fly|global|always={...}` (a directive takes any number of modifiers; which
+    // ones and their order are boink's check, gen.zig `checkMods`).
     // (a handler's `|e|` is part of its expression, a Roc token stream, here)
     attribute: $ => seq(
       field('name', $.attribute_name),
       optional(seq(token.immediate(':'), field('argument', alias(token.immediate(ATTR_PART), $.attribute_argument)))),
-      optional(seq(token.immediate('|'), field('modifier', alias(token.immediate(/[a-z]+/), $.modifier)))),
+      repeat(seq(token.immediate('|'), field('modifier', alias(token.immediate(/[a-z]+/), $.modifier)))),
       optional(seq('=', field('value', choice(
         $.quoted_value,
         $.unquoted_value,
@@ -132,11 +136,9 @@ module.exports = grammar({
       field('item', $._binder),
       optional(seq(',', field('index', $._binder))),
       optional(seq('(', field('key', $.expression), ')')),
-      // The options after the key, in any order, each at most once.
-      optional(choice(
-        seq($._each_select, optional($._each_window)),
-        seq($._each_window, optional($._each_select)),
-      )),
+      // The options after the key, in any order. A second `select=` or `window=` is
+      // boink's error (EACH), not a syntax error, so it parses here.
+      repeat(choice($._each_select, $._each_window)),
       '}',
     ),
     _each_select: $ => seq('select', '=', '{', field('select', $.expression), '}'),
@@ -183,6 +185,7 @@ module.exports = grammar({
     expression: $ => repeat1($._roc_item),
     _roc_item: $ => choice(
       $._word,
+      $._field,
       $._upper,
       $._number,
       $._operator,
@@ -197,6 +200,11 @@ module.exports = grammar({
     // parameters). Names inside an expression are the Roc grammar's.
     _binder: $ => alias($._word, $.identifier),
     _word: $ => NAME,
+    // `.at`, `.as!`, `.then`: a field or method name with its dot is one token, so a
+    // name that is also a template keyword (`at`, `as`, `then`, `key`, `select`,
+    // `window`, `if`) does not end the expression: `ctx.at(hits).run!(go!)` is one
+    // expression. Only a keyword with no dot before it (`{@render M.view at p}`) does.
+    _field: $ => token(seq('.', NAME)),
     _upper: $ => /[A-Z][A-Za-z0-9_]*/,
     _number: $ => /[0-9][0-9A-Za-z_.]*/,
     _operator: $ => /[^\sA-Za-z0-9_(){}\[\],"']+/,
