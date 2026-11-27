@@ -44,6 +44,41 @@ Emit := [].{
 		Ok(Emit.join(spec, placed.map(|p| Emit.step(p.step))))
 	}
 
+	## What the desktop or DVUI driver gets for a spec (docs/BOINK_SPECS.md
+	## 6.2). `Lines`: the lines of `for_host` with only the app of the
+	## runner's vocabulary (`Step.app_for`), each step line ending with
+	## ` # L:C`, its place in the `.scm`: a comment to the drivers'
+	## tokenizers, which their `fail` lines give back. `Verdict`: the runner's
+	## verdict lines (3.4) when it runs nothing: the spec does not parse, the
+	## runner refuses a step, or the spec has no app of its vocabulary.
+	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
+	driver = |source, host| {
+		spec = match Step.parse(source) {
+			Ok(sp) => sp
+			Err(p) => return Verdict("error ${Scm.describe(p)}\n")
+		}
+		refused = |p| Verdict("test ${Emit.quote(spec.name)}\nerror ${Scm.describe(p)}\n")
+		placed = match Step.for_host(spec, host) {
+			Ok(ps) => ps
+			Err(p) => return refused(p)
+		}
+		match Step.app_for(spec, host) {
+			Err(why) => refused({ pos: { line: 1, column: 1 }, message: why })
+			Ok(_) => {
+				want = Step.view_of(host)
+				kept = spec.setup.keep_if(
+					|s|
+						match s {
+							App({ view, .. }) => view == want
+							_ => Bool.True
+						},
+				)
+				steps = placed.map(|p| "${Emit.step(p.step)} # ${p.pos.line.to_str()}:${p.pos.column.to_str()}")
+				Lines(Emit.join({ ..spec, setup: kept }, steps))
+			}
+		}
+	}
+
 	join : Step.Spec, List(Str) -> Str
 	join = |spec, steps| {
 		head = ["test ${Emit.quote(spec.name)}"].concat(spec.setup.map(Emit.setup))
@@ -359,14 +394,64 @@ expect {
 ## The lines of one host: no prefixes, the other hosts' steps gone.
 expect {
 	text =
-		\\(test "h" (setup (args "-v")) (steps (click (label "a")) (only web (back)) (only dvui (scheme dark))))
+		\\(test "h" (setup (args "-v")) (steps (click (label "a")) (only web (back)) (only desktop (scheme dark))))
 	want =
 		\\test "h"
 		\\args "-v"
 		\\click label "a"
 		\\scheme dark
 		\\
-	(Step.parse(text) ?? { name: "", setup: [], steps: [] }) |> Emit.for_host(Dvui) == Ok(want)
+	(Step.parse(text) ?? { name: "", setup: [], steps: [] }) |> Emit.for_host(Desktop) == Ok(want)
+}
+
+## The driver lines: the runner's app only, each step with its place.
+expect {
+	text =
+		\\(test "d"
+		\\  (setup (app "a.roc") (app "b.roc" dvui))
+		\\  (steps
+		\\    (click (role button :name "+"))
+		\\    (only dvui (expect-calls 1))))
+	desktop =
+		\\test "d"
+		\\app "a.roc" html
+		\\click role button "+" # 4:5
+		\\
+	dvui =
+		\\test "d"
+		\\app "b.roc" dvui
+		\\click role button "+" # 4:5
+		\\expect-calls 1 # 5:16
+		\\
+	Emit.driver(text, Desktop) == Lines(desktop) and Emit.driver(text, Dvui) == Lines(dvui)
+}
+
+## The driver lines read back as the runner's steps (the places are comments).
+expect {
+	text = "(test \"r\" (setup (app \"a.roc\")) (steps (click (css \"#a\" :nth 1)) (expect-text (label \"x # y\") \"1\")))"
+	match Emit.driver(text, Desktop) {
+		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
+		Verdict(_) => Bool.False
+	}
+}
+
+## A runner that runs nothing gets its verdict lines: a refused step, no app of
+## its vocabulary, a spec that does not parse.
+expect {
+	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\")) (steps\n  (navigate \"/a\")))", Desktop)
+	no_app = Emit.driver("(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))", Dvui)
+	bad = Emit.driver("(test \"b\" (steps (clik)))", Dvui)
+	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on desktop: the desktop driver reads it from SP4 on; put it in (only ...) for the other hosts\n")
+		and no_app == Verdict("test \"n\"\nerror 1:1: the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))\n")
+		and bad == Verdict("error 1:18: unknown step clik\n")
+}
+
+## Two apps of one vocabulary are one too many.
+expect {
+	match Step.parse("(test \"t\" (setup (app \"a.roc\") (app \"b.roc\" html)) (steps (expect-law)))") {
+		Err(p) => Scm.describe(p) == "1:32: app is given more than once"
+		Ok(_) => Bool.False
+	}
 }
 
 ## Every quoted text survives, whatever it holds.

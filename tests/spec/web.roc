@@ -130,14 +130,15 @@ clock! = |page, call| {
 	}
 }
 
-## The app's name on the dev server: NAME for `DIR/NAME.roc` and `DIR/NAME/app.roc`
+## The app's name on the dev server: NAME for `DIR/NAME.roc` and `DIR/NAME/app.roc`, the
+## spec's app of the html vocabulary
 ## (the server serves `build/OPT/NAME.wasm` at `/NAME/`).
 app_of : List(Step.Setup) -> Try(Str, Str)
 app_of = |setup| {
 	path = match setup.fold(
 		Err(NoApp),
 		|acc, s| match s {
-			App(a) => Ok(a.path)
+			App(a) if a.view == Html => Ok(a.path)
 			_ => acc
 		},
 	) {

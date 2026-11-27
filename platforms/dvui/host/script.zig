@@ -158,13 +158,13 @@ const NONE = tree_mod.NONE;
 /// At most this many script lines (a bound on the run).
 const MAX_STEPS = 10_000;
 
-var out: std.ArrayList(u8) = .empty;
+pub var out: std.ArrayList(u8) = .empty;
 
-fn print(comptime fmt: []const u8, args: anytype) void {
+pub fn print(comptime fmt: []const u8, args: anytype) void {
     out.print(gpa, fmt, args) catch roc.guard.fatal("out of memory");
 }
 
-fn flush() void {
+pub fn flush() void {
     var rest = out.items;
     while (rest.len > 0) {
         const n = linux.write(1, rest.ptr, rest.len);
@@ -174,7 +174,7 @@ fn flush() void {
     out.clearRetainingCapacity();
 }
 
-fn readFile(path: []const u8) ?[]u8 {
+pub fn readFile(path: []const u8) ?[]u8 {
     const z = gpa.dupeSentinel(u8, path, 0) catch return null;
     defer gpa.free(z);
     const rc = linux.open(z, .{ .ACCMODE = .RDONLY }, 0);
@@ -197,7 +197,7 @@ fn readFile(path: []const u8) ?[]u8 {
 
 // ---------------------------------------------------------------- tokens
 
-const Tokens = struct {
+pub const Tokens = struct {
     items: [16][]const u8 = undefined,
     n: usize = 0,
     /// The `@n` pick, if any.
@@ -207,13 +207,13 @@ const Tokens = struct {
     /// Unescaped quoted tokens live here.
     arena: std.ArrayList(u8) = .empty,
 
-    fn deinit(t: *Tokens) void {
+    pub fn deinit(t: *Tokens) void {
         t.arena.deinit(gpa);
     }
 };
 
 /// Split a line into tokens. Null on a syntax error.
-fn tokenize(line: []const u8, t: *Tokens) ?void {
+pub fn tokenize(line: []const u8, t: *Tokens) ?void {
     // Quoted tokens are unescaped into the arena; reserve so slices stay valid.
     t.arena.ensureTotalCapacity(gpa, line.len) catch return null;
     var i: usize = 0;
@@ -263,7 +263,7 @@ fn tokenize(line: []const u8, t: *Tokens) ?void {
 
 // ---------------------------------------------------------------- the run
 
-const Run = struct {
+pub const Run = struct {
     tree: *Tree,
     line: usize = 0,
     text: []const u8 = "",
@@ -286,7 +286,7 @@ const Run = struct {
     /// Failed inline expects already reported.
     expects_seen: usize = 0,
 
-    fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
+    pub fn fail(r: *Run, comptime fmt: []const u8, args: anytype) void {
         if (r.probing) {
             r.probe_failed = true;
             return;
@@ -338,7 +338,7 @@ const Run = struct {
         return checks.isSub(r.tree, h);
     }
 
-    fn fire(r: *Run, h: u32, event: []const u8, data: []const u8) void {
+    pub fn fire(r: *Run, h: u32, event: []const u8, data: []const u8) void {
         r.tree.ops = 0;
         const ok = if (r.isSub(h)) E.fire(r.tree.node(h).sub_block, r.tree.node(h).sub_index, data) else blk: {
             const hd = r.tree.handlerOf(h, event).?;
@@ -353,7 +353,7 @@ const Run = struct {
     }
 
     /// The checks after the mount and after every event.
-    fn afterStep(r: *Run) void {
+    pub fn afterStep(r: *Run) void {
         // Phase 10: run the tasks the step started (no-op without `sim`).
         tasks.afterEvent();
         if (tasks.takeFailure()) |m| r.fail("tasks: {s}", .{m});
@@ -387,7 +387,7 @@ const Run = struct {
         r.fail("{d} inline expect(s) failed (standard error has the message)", .{n});
     }
 
-    fn law(r: *Run) void {
+    pub fn law(r: *Run) void {
         var dump: std.ArrayList(u8) = .empty;
         defer dump.deinit(gpa);
         r.tree.dump(&dump);

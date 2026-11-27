@@ -1,6 +1,6 @@
 # Print the canonical step lines of `.scm` specs (docs/BOINK_SPECS.md 4).
 #
-#   emit [--host native|web|desktop|dvui] [--out DIR] FILE.scm...
+#   emit [--host native|web|desktop|dvui] [--driver] [--out DIR] FILE.scm...
 #
 # Without --host: every step, `only` blocks as `only HOST...` prefixes.
 # With --host: the lines that runner reads (core steps and its own `only`
@@ -9,6 +9,13 @@
 # `test "NAME"` line; with --out each FILE.scm is written to DIR/FILE.txt.
 # An error prints `FILE:LINE:COLUMN: message` on stderr; the exit status is 1
 # when a spec failed, 2 on a bad command line.
+#
+# --driver (with --host and --out; docs/BOINK_SPECS.md 6.2): the input of the
+# desktop or DVUI driver (`Emit.driver`): DIR/FILE.txt holds the step lines
+# with only the runner's app, each step with its place (` # L:C`). A spec the
+# runner runs nothing of (it does not parse, a step is refused, no app of the
+# runner's vocabulary) gets DIR/FILE.refused instead: the runner's verdict
+# lines. Either way the spec counts as written (exit 0).
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	spec: "../../packages/spec/main.roc",
@@ -24,12 +31,13 @@ import spec.Step
 import spec.Emit
 
 usage : Str
-usage = "usage: emit [--host native|web|desktop|dvui] [--out DIR] FILE.scm..."
+usage = "usage: emit [--host native|web|desktop|dvui] [--driver] [--out DIR] FILE.scm..."
 
 main! = |raw_args| {
 	var $host = Err(All)
 	var $out = Err(Stdout)
 	var $files = []
+	var $driver = Bool.False
 	var $rest = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
 	# Each pass takes one or two arguments, so the list bounds the loop.
 	while !$rest.is_empty() {
@@ -41,6 +49,10 @@ main! = |raw_args| {
 					}
 					Err(_) => return bad_usage!("unknown host ${h}")
 				}
+				$rest = more
+			}
+			["--driver", .. as more] => {
+				$driver = Bool.True
 				$rest = more
 			}
 			["--out", dir, .. as more] => {
@@ -57,6 +69,28 @@ main! = |raw_args| {
 	}
 	if $files.is_empty() {
 		return bad_usage!("no spec file")
+	}
+	if $driver {
+		match ($host, $out) {
+			(Ok(h), Ok(dir)) => {
+				match Path.create_all!(Path.unix(dir)) {
+					Ok({}) => {}
+					Err(PathErr(e, _)) => return Err(Exit(fail!("${dir}: ${IOErr.to_str(e)}")))
+				}
+				var $bad = Bool.False
+				for file in $files {
+					match driver!(file, h, dir) {
+						Ok({}) => {}
+						Err(message) => {
+							_ = fail!(message)
+							$bad = Bool.True
+						}
+					}
+				}
+				return if ($bad) Err(Exit(1)) else Ok({})
+			}
+			_ => return bad_usage!("--driver needs --host and --out")
+		}
 	}
 	match $out {
 		Ok(dir) =>
@@ -106,6 +140,25 @@ lines_of! = |file, host| {
 	match host {
 		Err(All) => Ok(Emit.lines(parsed))
 		Ok(h) => Emit.for_host(parsed, h).map_err(located)
+	}
+}
+
+## Write the driver input of one spec: DIR/NAME.txt, or DIR/NAME.refused.
+driver! : Str, Step.Host, Str => Try({}, Str)
+driver! = |file, host, dir| {
+	bytes = match Path.read_bytes!(Path.unix(file)) {
+		Ok(b) => b
+		Err(PathErr(e, _)) => return Err("${file}: ${IOErr.to_str(e)}")
+	}
+	text = Str.from_utf8(bytes) ? |_| "${file}: not UTF-8"
+	base = "${dir}/${(file.split_on("/").last() ?? file).drop_suffix(".scm")}"
+	(target, content) = match Emit.driver(text, host) {
+		Lines(l) => ("${base}.txt", l)
+		Verdict(v) => ("${base}.refused", v)
+	}
+	match Path.write_bytes!(Path.unix(target), content.to_utf8()) {
+		Ok({}) => Ok({})
+		Err(PathErr(e, _)) => Err("${target}: ${IOErr.to_str(e)}")
 	}
 }
 

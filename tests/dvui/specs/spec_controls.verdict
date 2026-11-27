@@ -1,0 +1,20 @@
+test "Controls: fill, check, select and marks on DVUI"
+ok 1 fill label "Name" "Ada"
+ok 2 expect-text css "#greeting" "Hello Ada"
+ok 3 check role checkbox "I agree"
+ok 4 expect-checked role checkbox "I agree" true
+ok 5 expect-text css "#agreed" "agreed true"
+ok 6 uncheck role checkbox "I agree"
+ok 7 expect-checked role checkbox "I agree" false
+ok 8 select-option css "#size" "l"
+ok 9 expect-text css "#size-shown" "size l"
+ok 10 mark-node role button "Send" "send"
+ok 11 click text "Send"
+ok 12 expect-text css "#sent" "sent Ada"
+ok 13 expect-same-node role button "Send" "send"
+ok 14 expect-attr css "#greeting" "id" "greeting"
+ok 15 expect-no-attr css "#greeting" "class"
+ok 16 expect-disabled role button "Send" false
+ok 17 expect-count css "label" 4
+ok 18 expect-law
+passed 18 of 18

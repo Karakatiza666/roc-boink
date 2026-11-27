@@ -5,7 +5,8 @@
 #
 # The golden is DIR/NAME.verdict, shared by every runner: the lines up to each line's ` # `
 # (the reason after it is the runner's own words). A runner that refuses a step of the spec
-# (`Step.refusal`) prints `test "..."` and one `error` line in place of the step lines; that
+# (`Step.refusal`), or has no app of its vocabulary (`Step.app_for`: "the HOST runner needs"),
+# prints `test "..."` and one `error` line in place of the step lines; that
 # runner's golden is DIR/NAME.HOST.verdict, which exists only while HOST refuses the spec.
 # GOLDEN, when given, replaces the golden (the gates' mutant of a changed golden line).
 # Exit 0 when the lines equal the golden, 1 when they differ (a diff on stderr), 2 on misuse.
@@ -19,7 +20,7 @@ base=${spec%.scm}
 [ -f "$output" ] || { echo "spec-verdict: $spec: no output $output" >&2; exit 1; }
 lines=$(sed 's/ # .*//' "$output")
 refused=0
-printf '%s\n' "$lines" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: [a-z-]+ does not run on $host: " && refused=1
+printf '%s\n' "$lines" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: ([a-z-]+ does not run on $host: |the $host runner needs )" && refused=1
 
 if [ -n "${BLESS:-}" ] && [ $# -lt 4 ]; then
 	if [ $refused = 1 ]; then

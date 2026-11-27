@@ -1,0 +1,2 @@
+test "Ports: three messages raise the level, then the subscription leaves"
+error 7:5: expect-port-sent does not run on desktop: effects on the desktop driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts

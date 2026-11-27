@@ -16,6 +16,7 @@
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
+//!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
@@ -356,6 +357,15 @@ pub fn build(b: *std.Build) void {
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+    }
+    {
+        // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
+        // (tests/spec/emit.roc --driver) on the spec host (cargo feature `spec`, built by
+        // scripts/desktop.sh spec-host), each html app on the headless Blitz harness; the
+        // verdict lines equal each spec's golden, and a counter without +1 fails.
+        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe });
+        run.has_side_effects = true;
+        b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
@@ -800,6 +810,9 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     // headless host. `boink build` compiles each app's templates in a staged copy.
     addDvuiTpl(b, roc, target, dvui_optimize);
 
+    // SP3 (docs/BOINK_SPECS.md 6.2): the DVUI spec driver on the engine-only host.
+    addSpecDvui(b, roc, target, dvui_optimize);
+
     // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
     // builds one app (`-Dapp=examples/dvui/todos.roc`, arguments after `--`) to
     // zig-out/dvui/<name> and runs it in a window; `dvui-test-window` runs counter,
@@ -875,6 +888,26 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
 /// The modules every desktop host build imports: the TLS record layer and the engine
 /// shared with the block host (hostlib/engine/, as module `boink_engine`; the target and
 /// optimize mode are the host's).
+/// `spec-dvui` (docs/BOINK_SPECS.md 6.2, SP3): the spec host (`main_spec.zig`: `main.zig`
+/// with the test-only spec driver `specsteps.zig`, `--boink-spec FILE`; no DVUI) as one
+/// object; scripts/spec-driver.sh emits each spec's step lines (tests/spec/emit.roc
+/// --driver), links each spec's app of the dvui vocabulary with it and compares the verdict
+/// lines with the spec's golden; a counter without +1 must fail. The release hosts do not
+/// compile the spec driver.
+fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const host_obj = b.addObject(.{ .name = "dvui-host-spec", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_spec.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    addTls(b, host_obj.root_module);
+    const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui", roc, b.graph.zig_exe });
+    run.addFileArg(host_obj.getEmittedBin());
+    run.has_side_effects = true;
+    b.step("spec-dvui", "Run the specs on the DVUI spec driver (engine only) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+}
+
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));

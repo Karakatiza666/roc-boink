@@ -11,6 +11,7 @@ import core.Ctx
 import spec.Native
 import "specs/locators.scm" as locators_spec : Str
 import "specs/steps.scm" as steps_spec : Str
+import "specs/fields.scm" as fields_spec : Str
 
 # The test page of the spec runners (docs/BOINK_SPECS.md 6.1). specs/locators.scm: one
 # element for each locator kind (role, label by `<label for>`, `aria-label` and
@@ -18,7 +19,8 @@ import "specs/steps.scm" as steps_spec : Str
 # subscription (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
 # (focus, blur, select-option, submit, pointer-down, marks) and press. Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
-# with equal verdict lines.
+# with equal verdict lines. specs/fields.scm: the steps of the desktop spec driver (6.2),
+# on the desktop runner too (scripts/spec-driver.sh).
 Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64 }
 
 start : Model
@@ -63,7 +65,7 @@ view =
 # The specs on the test host: `roc test tests/spec/spec_page.roc`. A failing spec
 # prints its verdict lines.
 expect {
-	reports = [locators_spec, steps_spec].map(|source| Native.check(source, view, start))
+	reports = [locators_spec, steps_spec, fields_spec].map(|source| Native.check(source, view, start))
 	for report in reports {
 		if !report.ok {
 			dbg Native.text(report)

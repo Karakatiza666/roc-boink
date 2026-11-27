@@ -1,0 +1,23 @@
+test "Fields: fill, press, focus and the checks of a page"
+ok 1 expect-absent text "Hello Ada"
+ok 2 click role button "Add"
+ok 3 expect-text label "clicks" "1"
+ok 4 fill label "Name" "Ada"
+ok 5 expect-value label "Name" "Ada"
+ok 6 expect-focused label "Name"
+ok 7 expect-text test-id "greeting" "Hello Ada"
+ok 8 expect-visible text "Hello Ada"
+ok 9 press label "Name" "Backspace"
+ok 10 expect-value label "Name" "Ad"
+ok 11 fill label "Name" "Bo"
+ok 12 expect-text test-id "greeting" "Hello Bo"
+ok 13 focus role button "Add"
+ok 14 expect-focused role button "Add"
+ok 15 click text "Add"
+ok 16 expect-text css "span[aria-label]" "2"
+ok 17 expect-count css "p" 5
+ok 18 expect-attr css "input" "id" "who"
+ok 19 expect-no-attr css "input" "disabled"
+ok 20 expect-disabled role button "Add" false
+ok 21 expect-law
+passed 21 of 21

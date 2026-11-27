@@ -185,7 +185,12 @@ Step := [
 					$files = $files.append(f.name)
 				}
 				other => {
-					n = Step.setup_name(other)
+					# One app per view vocabulary: the HTML runners run the html one,
+					# DVUI the dvui one (docs/BOINK_SPECS.md 7).
+					n = match other {
+						App({ view: Dvui, .. }) => "app (dvui)"
+						_ => Step.setup_name(other)
+					}
 					if $seen.contains(n) {
 						return Err({ pos: s.pos, message: "${n} is given more than once" })
 					}
@@ -292,6 +297,36 @@ Step := [
 		Ok($out)
 	}
 
+	## The view vocabulary of a runner's app: DVUI runs `window`, `row`,
+	## `button`...; the other runners run HTML.
+	view_of : Host -> [Html, Dvui]
+	view_of = |host| if (host == Dvui) Dvui else Html
+
+	## The app a runner runs: the spec's `(app PATH)` of the runner's view
+	## vocabulary (`view_of`).
+	app_for : Spec, Host -> Try(Str, Str)
+	app_for = |spec, host| {
+		want = Step.view_of(host)
+		found = spec.setup.fold(
+			Err(NoApp),
+			|acc, s| match s {
+				App({ path, view }) if view == want => Ok(path)
+				_ => acc
+			},
+		)
+		match found {
+			Ok(path) => Ok(path)
+			Err(NoApp) =>
+				Err(
+					if (want == Dvui) {
+						"the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
+					} else {
+						"the ${Step.host_name(host)} runner needs an html app: (setup (app \"PATH.roc\"))"
+					},
+				)
+		}
+	}
+
 	## Why a step cannot run on a host (docs/BOINK_SPECS.md 5 and 6.1): the one
 	## list of every runner's refusals, so every runner refuses with the same
 	## `error` line.
@@ -315,7 +350,44 @@ Step := [
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
+			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
+			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			_ => Err(Runs)
+		}
+
+	## The steps the desktop driver reads (the Blitz harness, `--boink-spec`;
+	## docs/BOINK_SPECS.md 6.2). A step not listed is refused (`refusal`), so a
+	## new step is refused until the driver reads it.
+	desktop_runs : Step -> Bool
+	desktop_runs = |step|
+		match step {
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
+			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
+			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
+			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
+			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
+			_ => Bool.False
+		}
+
+	## The steps the DVUI driver reads (the engine-only script driver,
+	## `--boink-spec`; docs/BOINK_SPECS.md 6.2).
+	dvui_runs : Step -> Bool
+	dvui_runs = |step|
+		match step {
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
+			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
+			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
+			_ => Bool.False
+		}
+
+	## Why the desktop or DVUI driver refuses a step it does not read yet: the
+	## old script verbs move to the canonical lines in SP4.
+	not_yet : Step, Str -> Str
+	not_yet = |step, host|
+		match step {
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) | EmitPort(_) | AnswerPort(_) | ExpectPortSent(_) | Advance(_) =>
+				"effects on the ${host} driver come with SP4 (its task layer's verbs)"
+			_ => "the ${host} driver reads it from SP4 on"
 		}
 
 	# ------------------------------------------------------------- the steps

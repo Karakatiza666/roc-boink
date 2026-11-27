@@ -1,0 +1,2 @@
+test "Fetch: stubbed requests answered by run-effect"
+error 8:5: expect-pending-effects does not run on dvui: effects on the DVUI driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts

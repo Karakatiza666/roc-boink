@@ -1,0 +1,2 @@
+test "Controls: fill, check, select and marks on DVUI"
+error 15:5: select-option does not run on desktop: the desktop driver reads it from SP4 on; put it in (only ...) for the other hosts

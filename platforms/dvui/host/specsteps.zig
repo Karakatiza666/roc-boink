@@ -1,0 +1,578 @@
+//! The spec driver of the DVUI host (docs/BOINK_SPECS.md 6.2, step SP3): `<app> --boink-spec
+//! FILE`, where FILE holds the canonical step lines of one `.scm` spec for the dvui runner
+//! (`tests/spec/emit.roc --host dvui --driver`, `Emit.driver`). It prints the spec's verdict
+//! lines (BOINK_SPECS 3.4), the lines every runner prints.
+//!
+//! Test-only: only the spec host has it (the root `main_spec.zig` declares `spec_steps`;
+//! `zig build spec-dvui`). The release hosts (`main.zig`, `main_dvui.zig`) do not compile
+//! this file, so it costs them 0 B.
+//!
+//! The app runs on the engine and the retained tree with no DVUI, as `--script`
+//! (`script.zig`, whose `Run` this driver uses: the render law, the engine and tree
+//! checks and the inline expects after the mount and after every event). One verb per
+//! step: each line is a canonical step (`Emit.step`), read positionally with the script
+//! tokenizer, then ` # L:C`, its place in the `.scm`. The steps it reads are
+//! `Step.dvui_runs`; `Step.refusal` refuses the others before a run.
+//!
+//! Locators, from the root:
+//!
+//!     role R "N"    the role DVUI gives AccessKit for the node's kind (`roleOf`) and the
+//!                   accessible name: `Dvui.a11y` or a `field`'s caption, else the text
+//!                   for the roles named by their content (button, checkbox, tab, ...)
+//!     label "T"     the accessible name (`Dvui.a11y`, a `field`'s caption)
+//!     text "T"      the deepest elements whose whole text is T (whitespace collapsed)
+//!     test-id "T"   the `data-testid` attribute
+//!     css "SEL"     the DVUI CSS selector engine (`css/selector.zig`), with the HTML type
+//!                   aliases of `style.zig` (`div` matches a `row`): the DVUI vocabulary
+//!
+//! Without `@n` a locator must match one element; `@n` (zero-based) picks one.
+//!
+//! Exit status: 0 when every step passed, 1 when one failed, 2 on a bad file, 3 when the
+//! run passed or failed but the end was not clean (live Roc allocations, tree nodes, tasks
+//! left; on stderr).
+const std = @import("std");
+const roc = @import("roc.zig");
+const script = @import("script.zig");
+const hosted = @import("hosted.zig");
+const tasks = @import("tasks.zig");
+const tree_mod = @import("tree.zig");
+const style = @import("style.zig");
+const css = @import("css/root.zig");
+const engine_mod = @import("engine/engine.zig");
+
+const Tree = tree_mod.Tree;
+const Kind = tree_mod.Kind;
+const E = engine_mod.Engine(Tree);
+const gpa = std.heap.c_allocator;
+const NONE = tree_mod.NONE;
+const print = script.print;
+const eq = std.mem.eql;
+
+/// At most this many lines (a bound on the run).
+const MAX_LINES = 10_000;
+
+fn oom() noreturn {
+    roc.guard.fatal("out of memory");
+}
+
+/// One step line: its text (the canonical step, without its place), its place and tokens.
+const Line = struct { step: []const u8, place: []const u8, toks: script.Tokens };
+
+const By = union(enum) { role: [2][]const u8, label: []const u8, text: []const u8, test_id: []const u8, css: []const u8 };
+const Loc = struct { by: By, nth: ?usize };
+
+/// The driver's state beside `script.Run`: the `mark-node` marks and the failure of a step.
+const Spec = struct {
+    r: *script.Run,
+    marks: std.ArrayList(struct { name: []const u8, h: u32, gen: u32 }) = .empty,
+    /// The reason of the step's failure (owned).
+    why: ?[]u8 = null,
+
+    fn fail(s: *Spec, comptime fmt: []const u8, args: anytype) void {
+        if (s.why != null) return;
+        s.why = std.fmt.allocPrint(gpa, fmt, args) catch oom();
+    }
+
+    /// Run a step through `script.Run` and keep the reason of its `FAIL` (out of the output).
+    fn takeRunFailure(s: *Spec, mark: usize) void {
+        if (!s.r.failed) return;
+        const said = script.out.items[mark..];
+        // `FAIL line N: TEXT\n  MESSAGE\n`: the message, on one line.
+        const at = std.mem.indexOf(u8, said, "\n  ") orelse 0;
+        const msg = std.mem.trim(u8, said[@min(at + 3, said.len)..], " \n");
+        var one: std.ArrayList(u8) = .empty;
+        normalizeInto(msg, &one);
+        if (s.why == null) s.why = one.toOwnedSlice(gpa) catch oom() else one.deinit(gpa);
+        script.out.shrinkRetainingCapacity(mark);
+    }
+
+    // ------------------------------------------------------------ locators
+
+    fn loc(s: *Spec, w: []const []const u8, i: usize, nth: ?usize) ?struct { Loc, usize } {
+        if (i + 1 >= w.len) return null;
+        const k = w[i];
+        if (eq(u8, k, "role")) {
+            if (i + 2 >= w.len) return null;
+            return .{ .{ .by = .{ .role = .{ w[i + 1], w[i + 2] } }, .nth = nth }, i + 3 };
+        }
+        const v = w[i + 1];
+        const by: By = if (eq(u8, k, "label")) .{ .label = v } else if (eq(u8, k, "text")) .{ .text = v } else if (eq(u8, k, "test-id")) .{ .test_id = v } else if (eq(u8, k, "css")) .{ .css = v } else {
+            s.fail("unknown locator kind {s}", .{k});
+            return null;
+        };
+        return .{ .{ .by = by, .nth = nth }, i + 2 };
+    }
+
+    /// Every element the locator kind finds, in document order (`@n` not applied).
+    fn find(s: *Spec, by: By, list: *std.ArrayList(u32)) bool {
+        const t = s.r.tree;
+        switch (by) {
+            .css => |sel| {
+                var arena = std.heap.ArenaAllocator.init(gpa);
+                defer arena.deinit();
+                const a = arena.allocator();
+                var why: []const u8 = "";
+                const toks = css.tokenizer.tokenize(a, sel) catch {
+                    s.fail("not a CSS selector: {s}", .{sel});
+                    return false;
+                };
+                const parsed = css.selector.parse(a, toks, null, &why) catch {
+                    s.fail("not a CSS selector: {s} ({s})", .{ sel, why });
+                    return false;
+                };
+                const e = style.TreeE{ .t = t };
+                var m = css.selector.Matcher(style.TreeE){ .e = &e };
+                walk(t, 0, struct {
+                    fn keep(ctx: anytype, h: u32) bool {
+                        return ctx.m.matchesList(ctx.l.*, h);
+                    }
+                }.keep, .{ .m = &m, .l = parsed }, list);
+            },
+            .text => |want| {
+                var hits: std.ArrayList(u32) = .empty;
+                defer hits.deinit(gpa);
+                walk(t, 0, struct {
+                    fn keep(ctx: anytype, h: u32) bool {
+                        return textIs(ctx.t, h, ctx.want);
+                    }
+                }.keep, .{ .t = t, .want = want }, &hits);
+                // The deepest: an element is left out when one inside it matches too.
+                for (hits.items) |h| {
+                    const inner = for (hits.items) |x| {
+                        if (x != h and isAncestor(t, h, x)) break true;
+                    } else false;
+                    if (!inner) list.append(gpa, h) catch oom();
+                }
+            },
+            .label => |want| walk(t, 0, struct {
+                fn keep(ctx: anytype, h: u32) bool {
+                    const nm = ctx.t.accessibleName(h) orelse return false;
+                    return normalizedEq(nm, ctx.want);
+                }
+            }.keep, .{ .t = t, .want = want }, list),
+            .test_id => |want| walk(t, 0, struct {
+                fn keep(ctx: anytype, h: u32) bool {
+                    const v = ctx.t.attrOf(h, "data-testid") orelse return false;
+                    return eq(u8, v, ctx.want);
+                }
+            }.keep, .{ .t = t, .want = want }, list),
+            .role => |rn| walk(t, 0, struct {
+                fn keep(ctx: anytype, h: u32) bool {
+                    const role = roleOf(ctx.t.node(h).kind) orelse return false;
+                    if (!eq(u8, role, ctx.role)) return false;
+                    var name: std.ArrayList(u8) = .empty;
+                    defer name.deinit(gpa);
+                    nameOf(ctx.t, h, role, &name);
+                    return normalizedEq(name.items, ctx.name);
+                }
+            }.keep, .{ .t = t, .role = rn[0], .name = rn[1] }, list),
+        }
+        return s.why == null;
+    }
+
+    /// The one element a locator names, as the native runner's `Dom.resolve`.
+    fn resolve(s: *Spec, l: Loc) ?u32 {
+        var list: std.ArrayList(u32) = .empty;
+        defer list.deinit(gpa);
+        if (!s.find(l.by, &list)) return null;
+        if (l.nth) |k| {
+            if (k < list.items.len) return list.items[k];
+            s.fail("no match {d} (zero-based): {d} element(s) match", .{ k, list.items.len });
+            return null;
+        }
+        if (list.items.len == 1) return list.items[0];
+        if (list.items.len == 0) s.fail("no element matches", .{}) else s.fail("{d} elements match; add :nth K", .{list.items.len});
+        return null;
+    }
+
+    /// An element an action can use: found, and not disabled.
+    fn actionable(s: *Spec, l: Loc) ?u32 {
+        const h = s.resolve(l) orelse return null;
+        if (s.r.tree.node(h).flags.disabled) {
+            s.fail("the element is disabled", .{});
+            return null;
+        }
+        return h;
+    }
+
+    // ------------------------------------------------------------ events
+
+    /// Fire `event` at `h` and at each ancestor with a handler for it, nearest first (the
+    /// web host's bubbling, as `TestHost.dispatch`): one dispatch each. The number fired.
+    fn bubble(s: *Spec, h: u32, event: []const u8, data: []const u8) usize {
+        const t = s.r.tree;
+        var path: std.ArrayList([2]u32) = .empty;
+        defer path.deinit(gpa);
+        var at = h;
+        while (at != NONE and at != 0) : (at = t.node(at).parent) {
+            if (t.handlerOf(at, event) != null and !t.isLeaving(at)) path.append(gpa, .{ at, t.node(at).gen }) catch oom();
+        }
+        var n: usize = 0;
+        for (path.items) |p| {
+            // An earlier handler may have unmounted it.
+            const nd = t.node(p[0]);
+            if (!nd.live or nd.gen != p[1] or t.handlerOf(p[0], event) == null) continue;
+            s.r.fire(p[0], event, data);
+            n += 1;
+            if (s.r.failed) break;
+        }
+        return n;
+    }
+
+    fn setCheck(s: *Spec, l: Loc, want: bool) void {
+        const h = s.actionable(l) orelse return;
+        const t = s.r.tree;
+        switch (t.node(h).kind) {
+            .checkbox, .toggle => {},
+            else => return s.fail("check needs a checkbox or a toggle, got <{s}>", .{t.tagOf(h)}),
+        }
+        if (t.node(h).flags.checked == want) return;
+        const gen = t.node(h).gen;
+        if (s.bubble(h, "change", if (want) "true" else "false") == 0) return s.fail("no change handler on the element or above it", .{});
+        if (s.r.failed) return;
+        const nd = t.node(h);
+        if (nd.live and nd.gen == gen and nd.flags.checked != want) s.fail("the change did not change the checked state", .{});
+    }
+
+    // ------------------------------------------------------------ steps
+
+    fn num(s: *Spec, word: []const u8) ?u64 {
+        return std.fmt.parseInt(u64, word, 10) catch {
+            s.fail("not a number: {s}", .{word});
+            return null;
+        };
+    }
+
+    fn expectNum(s: *Spec, word: []const u8, got: u64) void {
+        const want = s.num(word) orelse return;
+        if (want != got) s.fail("got {d}", .{got});
+    }
+
+    fn step(s: *Spec, w: []const []const u8, nth: ?usize) void {
+        const t = s.r.tree;
+        const cmd = w[0];
+        // A step with a locator first: its locator and the words after it.
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node" }) |c| {
+            if (eq(u8, c, cmd)) break true;
+        } else false;
+        if (located) {
+            const at = s.loc(w, 1, nth) orelse {
+                if (s.why == null) s.fail("{s} needs a locator", .{cmd});
+                return;
+            };
+            const l = at[0];
+            const rest = w[at[1]..];
+            if (eq(u8, cmd, "expect-count")) {
+                if (rest.len != 1) return s.fail("usage: expect-count LOC N", .{});
+                var list: std.ArrayList(u32) = .empty;
+                defer list.deinit(gpa);
+                if (!s.find(l.by, &list)) return;
+                const want = s.num(rest[0]) orelse return;
+                if (want != list.items.len) s.fail("{d} element(s) match", .{list.items.len});
+                return;
+            }
+            if (eq(u8, cmd, "click")) {
+                const h = s.actionable(l) orelse return;
+                s.r.focus = h;
+                _ = s.bubble(h, "click", "");
+                return;
+            }
+            if (eq(u8, cmd, "fill")) {
+                if (rest.len != 1) return s.fail("usage: fill LOC \"text\"", .{});
+                const h = s.actionable(l) orelse return;
+                switch (t.node(h).kind) {
+                    .text_input, .text_area => {},
+                    else => return s.fail("fill needs a text_input or text_area, got <{s}>", .{t.tagOf(h)}),
+                }
+                // The entry's own buffer (what DVUI edits) takes the text first, as `type`.
+                const n = t.node(h);
+                n.edit.clearRetainingCapacity();
+                n.edit.appendSlice(gpa, rest[0]) catch oom();
+                s.r.focus = h;
+                _ = s.bubble(h, "input", rest[0]);
+                return;
+            }
+            if (eq(u8, cmd, "check")) return s.setCheck(l, true);
+            if (eq(u8, cmd, "uncheck")) return s.setCheck(l, false);
+            if (eq(u8, cmd, "select-option")) {
+                if (rest.len != 1) return s.fail("usage: select-option LOC \"value\"", .{});
+                const h = s.actionable(l) orelse return;
+                if (t.node(h).kind != .select) return s.fail("select-option needs a select, got <{s}>", .{t.tagOf(h)});
+                if (s.bubble(h, "change", rest[0]) == 0) s.fail("no change handler on the element or above it", .{});
+                return;
+            }
+            if (eq(u8, cmd, "submit")) {
+                const h = s.resolve(l) orelse return;
+                if (s.bubble(h, "submit", "") == 0) s.fail("no submit handler on the element or above it", .{});
+                return;
+            }
+            const h = s.resolve(l) orelse return;
+            if (eq(u8, cmd, "expect-text")) {
+                if (rest.len != 1) return s.fail("usage: expect-text LOC \"text\"", .{});
+                var txt: std.ArrayList(u8) = .empty;
+                defer txt.deinit(gpa);
+                t.textOf(h, &txt);
+                var got: std.ArrayList(u8) = .empty;
+                defer got.deinit(gpa);
+                normalizeInto(txt.items, &got);
+                if (!normalizedEq(txt.items, rest[0])) s.fail("got \"{s}\"", .{got.items});
+                return;
+            }
+            if (eq(u8, cmd, "expect-attr")) {
+                if (rest.len != 2) return s.fail("usage: expect-attr LOC NAME \"value\"", .{});
+                const v = t.attrOf(h, rest[0]) orelse return s.fail("no attribute {s}", .{rest[0]});
+                if (!eq(u8, v, rest[1])) s.fail("{s} is \"{s}\"", .{ rest[0], v });
+                return;
+            }
+            if (eq(u8, cmd, "expect-no-attr")) {
+                if (rest.len != 1) return s.fail("usage: expect-no-attr LOC NAME", .{});
+                if (t.attrOf(h, rest[0])) |v| s.fail("{s} is \"{s}\"", .{ rest[0], v });
+                return;
+            }
+            if (eq(u8, cmd, "expect-checked") or eq(u8, cmd, "expect-disabled")) {
+                if (rest.len != 1 or !(eq(u8, rest[0], "true") or eq(u8, rest[0], "false"))) return s.fail("usage: {s} LOC true|false", .{cmd});
+                const want = eq(u8, rest[0], "true");
+                const f = t.node(h).flags;
+                if (eq(u8, cmd, "expect-checked")) {
+                    if (f.checked != want) s.fail("{s}", .{if (f.checked) "it is checked" else "it is not checked"});
+                } else if (f.disabled != want) s.fail("{s}", .{if (f.disabled) "it is disabled" else "it is enabled"});
+                return;
+            }
+            if (eq(u8, cmd, "mark-node") or eq(u8, cmd, "expect-same-node")) {
+                if (rest.len != 1) return s.fail("usage: {s} LOC \"NAME\"", .{cmd});
+                const gen = t.node(h).gen;
+                for (s.marks.items) |*m| {
+                    if (!eq(u8, m.name, rest[0])) continue;
+                    if (eq(u8, cmd, "mark-node")) {
+                        m.h = h;
+                        m.gen = gen;
+                    } else if (m.h != h or m.gen != gen) s.fail("it is another element than the one marked {s}", .{rest[0]});
+                    return;
+                }
+                if (eq(u8, cmd, "expect-same-node")) return s.fail("no element was marked {s}", .{rest[0]});
+                s.marks.append(gpa, .{ .name = gpa.dupe(u8, rest[0]) catch oom(), .h = h, .gen = gen }) catch oom();
+                return;
+            }
+            return;
+        }
+        if (eq(u8, cmd, "expect-law") and w.len == 1) {
+            const mark = script.out.items.len;
+            s.r.law();
+            return s.takeRunFailure(mark);
+        }
+        if (eq(u8, cmd, "expect-calls") and w.len == 2) return s.expectNum(w[1], E.Core.STAT_CALLS);
+        if (eq(u8, cmd, "expect-writes") and w.len == 2) return s.expectNum(w[1], t.ops);
+        if (eq(u8, cmd, "expect-blocks") and w.len == 2) return s.expectNum(w[1], E.liveBlocks());
+        s.fail("the dvui driver does not read this step (Step.dvui_runs and this driver disagree)", .{});
+    }
+};
+
+/// The elements under `h` (not `h`) that `keep` keeps, in document order.
+fn walk(t: *Tree, h: u32, comptime keep: anytype, ctx: anytype, list: *std.ArrayList(u32)) void {
+    var c = t.node(h).first;
+    while (c != NONE) : (c = t.node(c).next) {
+        const n = t.node(c);
+        if (n.live and n.pkind == .element and !n.flags.hidden and keep(ctx, c)) list.append(gpa, c) catch oom();
+        walk(t, c, keep, ctx, list);
+    }
+}
+
+fn isAncestor(t: *Tree, a: u32, h: u32) bool {
+    var at = t.node(h).parent;
+    while (at != NONE and at != 0) : (at = t.node(at).parent) if (at == a) return true;
+    return false;
+}
+
+fn textIs(t: *Tree, h: u32, want: []const u8) bool {
+    var txt: std.ArrayList(u8) = .empty;
+    defer txt.deinit(gpa);
+    t.textOf(h, &txt);
+    return normalizedEq(txt.items, want);
+}
+
+/// The role DVUI gives AccessKit for a node of `kind` (the roles tests/dvui/a11y reads over
+/// AT-SPI), as an ARIA role name; null for the kinds with no role of their own.
+fn roleOf(kind: Kind) ?[]const u8 {
+    return switch (kind) {
+        .button => "button",
+        .text_input, .text_area => "textbox",
+        .checkbox => "checkbox",
+        .toggle => "switch",
+        .slider, .range => "slider",
+        .select => "combobox",
+        .option => "option",
+        .image => "img",
+        .dialog => "dialog",
+        .menu_bar => "menubar",
+        .menu => "menu",
+        .menu_item => "menuitem",
+        .tabs => "tablist",
+        .tab => "tab",
+        .text_link => "link",
+        .radio_group => "group",
+        .progress => "progressbar",
+        .table => "table",
+        .tree_view => "tree",
+        .tree_row => "treeitem",
+        else => null,
+    };
+}
+
+/// The accessible name: `Dvui.a11y` or a `field`'s caption, else the text for a role named
+/// by its content.
+fn nameOf(t: *Tree, h: u32, role: []const u8, out: *std.ArrayList(u8)) void {
+    if (t.accessibleName(h)) |nm| return out.appendSlice(gpa, nm) catch oom();
+    const from_content = for ([_][]const u8{ "button", "checkbox", "switch", "link", "menuitem", "option", "tab", "treeitem" }) |r| {
+        if (eq(u8, r, role)) break true;
+    } else false;
+    if (from_content) t.textOf(h, out);
+}
+
+/// `s` with each run of whitespace one space, trimmed (the native runner's `Dom.normalize`).
+fn normalizeInto(s: []const u8, out: *std.ArrayList(u8)) void {
+    var it = std.mem.tokenizeAny(u8, s, " \t\n\r");
+    var first = true;
+    while (it.next()) |word| {
+        if (!first) out.append(gpa, ' ') catch oom();
+        out.appendSlice(gpa, word) catch oom();
+        first = false;
+    }
+}
+
+fn normalizedEq(a: []const u8, b: []const u8) bool {
+    var x: std.ArrayList(u8) = .empty;
+    defer x.deinit(gpa);
+    var y: std.ArrayList(u8) = .empty;
+    defer y.deinit(gpa);
+    normalizeInto(a, &x);
+    normalizeInto(b, &y);
+    return eq(u8, x.items, y.items);
+}
+
+/// Split ` # L:C` off a step line: the canonical step and its place.
+fn splitPlace(line: []const u8) [2][]const u8 {
+    const trimmed = std.mem.trim(u8, line, " \t\r");
+    if (std.mem.lastIndexOf(u8, trimmed, " # ")) |at| return .{ trimmed[0..at], trimmed[at + 3 ..] };
+    return .{ trimmed, "1:1" };
+}
+
+/// Run the step lines of `path` on the linked app and print the verdict lines.
+pub fn run(path: []const u8) u8 {
+    defer script.flush();
+    const src = script.readFile(path) orelse {
+        print("error 1:1: cannot read {s}\n", .{path});
+        return 2;
+    };
+    defer gpa.free(src);
+
+    // The lines: `test "NAME"`, the setup lines, then the steps.
+    var lines: std.ArrayList(Line) = .empty;
+    defer {
+        for (lines.items) |*l| l.toks.deinit();
+        lines.deinit(gpa);
+    }
+    var head: []const u8 = "";
+    var flags: []const u8 = "";
+    var flag_toks = script.Tokens{};
+    defer flag_toks.deinit();
+    var it = std.mem.splitScalar(u8, src, '\n');
+    var count: usize = 0;
+    while (it.next()) |raw| {
+        count += 1;
+        if (count > MAX_LINES) {
+            print("error 1:1: more than {d} lines\n", .{MAX_LINES});
+            return 2;
+        }
+        var t = script.Tokens{};
+        if (script.tokenize(raw, &t) == null) {
+            t.deinit();
+            print("error 1:1: line {d} of {s} does not tokenize\n", .{ count, path });
+            return 2;
+        }
+        if (t.n == 0) {
+            t.deinit();
+            continue;
+        }
+        const w = t.items[0..t.n];
+        if (head.len == 0) {
+            defer t.deinit();
+            if (!(eq(u8, w[0], "test") and t.n == 2)) {
+                print("error 1:1: the step lines start with test \"NAME\"\n", .{});
+                return 2;
+            }
+            head = std.mem.trim(u8, raw, " \t\r");
+            continue;
+        }
+        if (lines.items.len == 0 and (eq(u8, w[0], "app") or eq(u8, w[0], "args") or eq(u8, w[0], "seed") or eq(u8, w[0], "initial-location") or eq(u8, w[0], "file"))) {
+            if (eq(u8, w[0], "args") and t.n == 2) {
+                flag_toks.deinit();
+                flag_toks = t;
+                flags = flag_toks.items[1];
+                continue;
+            }
+            defer t.deinit();
+            if (eq(u8, w[0], "app")) continue;
+            print("{s}\nerror 1:1: the dvui driver does not read the setup item {s} yet (SP4)\n", .{ head, w[0] });
+            return 1;
+        }
+        const sp = splitPlace(raw);
+        lines.append(gpa, .{ .step = sp[0], .place = sp[1], .toks = t }) catch oom();
+    }
+    if (head.len == 0) {
+        print("error 1:1: no test line in {s}\n", .{path});
+        return 2;
+    }
+    print("{s}\n", .{head});
+
+    var tree = Tree.init(gpa) catch oom();
+    var r = script.Run{ .tree = &tree, .dir = std.fs.path.dirname(path) orelse "." };
+    var s = Spec{ .r = &r };
+    E.start(&tree, flags);
+    r.line = 0;
+    r.text = "(mount)";
+    var mark = script.out.items.len;
+    r.afterStep();
+    s.takeRunFailure(mark);
+    var failed: usize = 0;
+    if (s.why) |why| {
+        print("error 1:1: the mount failed: {s}\n", .{why});
+        failed = 1;
+    } else {
+        for (lines.items, 1..) |*l, n| {
+            if (failed != 0) {
+                print("skip {d} {s}\n", .{ n, l.step });
+                continue;
+            }
+            r.line = n;
+            r.text = l.step;
+            r.nth_given = l.toks.given;
+            mark = script.out.items.len;
+            s.step(l.toks.items[0..l.toks.n], if (l.toks.given) l.toks.nth else null);
+            s.takeRunFailure(mark);
+            if (s.why) |why| {
+                print("fail {d} {s} # {s}: {s}\n", .{ n, l.step, l.place, why });
+                failed = n;
+            } else print("ok {d} {s}\n", .{ n, l.step });
+            script.flush();
+        }
+        if (failed == 0) print("passed {d} of {d}\n", .{ lines.items.len, lines.items.len }) else print("failed at step {d} of {d}\n", .{ failed, lines.items.len });
+    }
+    script.flush();
+    if (s.why) |why| gpa.free(why);
+    for (s.marks.items) |m| gpa.free(m.name);
+    s.marks.deinit(gpa);
+    r.marked.deinit(gpa);
+
+    // The end, as `--script`: no task, no Roc allocation and no tree node left.
+    const tasks_ok = tasks.shutdown();
+    const abandoned = tasks.abandoned();
+    E.deinit();
+    tasks.deinit();
+    hosted.dropStarted();
+    const tree_live = tree.liveCount();
+    tree.deinit();
+    const clean = tasks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
+    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}\n", .{ !tasks_ok, roc.live, tree_live });
+    if (!clean) return 3;
+    return if (failed == 0 and lines.items.len > 0) 0 else 1;
+}

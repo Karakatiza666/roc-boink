@@ -27,6 +27,8 @@
 //! app --boink-ui FILE [--boink-check]      a harness script on Blitz, no window (uiscript;
 //!                                      BOINK_BLESS=1 writes its goldens)
 //! app --script FILE [--boink-check]      a task script of the DVUI suites (script)
+//! app --boink-spec FILE [--boink-check]  the step lines of a spec (uiscript's spec driver;
+//!                                      only the spec host, cargo feature `spec`)
 //! app --boink-script FILE [--boink-check]  an M0 script on the text DOM (headless)
 //! app --boink-headless [ARGS...]         start, print the text DOM, exit
 //! app --boink-run [ARGS...]              the real host with no window until idle or
@@ -104,6 +106,15 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
         };
         let check = args.iter().any(|a| a == "--boink-check");
         return script::run(path, check);
+    }
+    // The spec driver (docs/BOINK_SPECS.md 6.2): only the spec host (cargo feature `spec`).
+    #[cfg(feature = "spec")]
+    if let Some(k) = args.iter().position(|a| a == "--boink-spec") {
+        let Some(path) = args.get(k + 1) else {
+            eprintln!("[host] --boink-spec needs a file");
+            return 2;
+        };
+        return uiscript::run_spec(path, args.iter().any(|a| a == "--boink-check"));
     }
     if let Some(k) = args.iter().position(|a| a == "--boink-ui") {
         let Some(path) = args.get(k + 1) else {

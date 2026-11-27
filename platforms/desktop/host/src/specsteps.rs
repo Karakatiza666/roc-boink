@@ -1,0 +1,690 @@
+//! The spec driver of the desktop host (docs/BOINK_SPECS.md 6.2, step SP3): `app --boink-spec
+//! FILE [--boink-check]`, where FILE holds the canonical step lines of one `.scm` spec for the
+//! desktop runner (`tests/spec/emit.roc --host desktop --driver`, `Emit.driver`). It prints the
+//! spec's verdict lines (BOINK_SPECS 3.4), the lines every runner prints.
+//!
+//! Test-only: compiled only with the cargo feature `spec` (`scripts/desktop.sh spec-host`, the
+//! host in `platforms/desktop/targets/spec/`), so the release hosts pay 0 B for it.
+//!
+//! The app runs on the headless Blitz harness (`uiscript`, a child module of it): a real
+//! Blitz document with no window, the bundled font, synthetic input through Blitz's event
+//! driver and the router, the render law and the engine's debug check after every step
+//! (`Run::settle`). One verb per step: each line is a canonical step (`Emit.step`), read
+//! positionally with the script tokenizer, then ` # L:C`, its place in the `.scm`. The steps
+//! it reads are `Step.desktop_runs`; `Step.refusal` refuses the others before a run. The host
+//! steps without a locator (`size`, `scheme`, `motion`, `ime`, `wait`, `screenshot`, `mark`,
+//! `delta`, `labels`) are the harness's own verbs.
+//!
+//! Locators, in every open window (the main one first), in document order:
+//!
+//! ```text
+//! role R "N"    the AccessKit role Blitz gives the element (its ARIA name) and its
+//!               accessible name (Blitz's `accessible_name`), on an element with a box
+//! label "T"     `aria-label`, or the accessible name of a form field (`<label>` for or around)
+//! text "T"      the deepest elements whose whole text is T (whitespace collapsed)
+//! test-id "T"   the `data-testid` attribute
+//! css "SEL"     Blitz's `query_selector_all`
+//! ```
+//!
+//! Without `@n` a locator must match one element; `@n` (zero-based) picks one.
+//!
+//! Exit status: 0 when every step passed, 1 when one failed, 2 on a bad file, 3 when the end
+//! was not clean (live Roc allocations, nodes or windows left, tasks left; on stdout as `FAIL`
+//! lines after the verdict).
+
+use super::*;
+use accesskit::Role;
+
+enum By {
+    Role(String, String),
+    Label(String),
+    Text(String),
+    TestId(String),
+    Css(String),
+}
+
+struct Loc {
+    by: By,
+    nth: Option<usize>,
+}
+
+/// Collapse each run of whitespace to one space and trim (the native runner's `Dom.normalize`).
+fn normalize(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The ARIA name of an AccessKit role Blitz gives (`role_from_name` in Blitz's
+/// accessibility.rs, and the implicit roles of its elements).
+fn aria_name(role: Role) -> Option<&'static str> {
+    Some(match role {
+        Role::Button | Role::DefaultButton => "button",
+        Role::Link => "link",
+        Role::CheckBox => "checkbox",
+        Role::RadioButton => "radio",
+        Role::Switch => "switch",
+        Role::TextInput | Role::MultilineTextInput | Role::EmailInput | Role::PasswordInput | Role::PhoneNumberInput | Role::UrlInput => "textbox",
+        Role::SearchInput => "searchbox",
+        Role::NumberInput | Role::SpinButton => "spinbutton",
+        Role::ComboBox => "combobox",
+        Role::ListBox => "listbox",
+        Role::ListBoxOption => "option",
+        Role::Slider => "slider",
+        Role::Heading => "heading",
+        Role::List => "list",
+        Role::ListItem => "listitem",
+        Role::Image => "img",
+        Role::Dialog => "dialog",
+        Role::AlertDialog => "alertdialog",
+        Role::Alert => "alert",
+        Role::Status => "status",
+        Role::Tab => "tab",
+        Role::TabList => "tablist",
+        Role::TabPanel => "tabpanel",
+        Role::Menu => "menu",
+        Role::MenuBar => "menubar",
+        Role::MenuItem => "menuitem",
+        Role::MenuItemCheckBox => "menuitemcheckbox",
+        Role::MenuItemRadio => "menuitemradio",
+        Role::ProgressIndicator => "progressbar",
+        Role::Table => "table",
+        Role::Row => "row",
+        Role::Cell => "cell",
+        Role::ColumnHeader => "columnheader",
+        Role::RowHeader => "rowheader",
+        Role::Grid => "grid",
+        Role::GridCell => "gridcell",
+        Role::Tree => "tree",
+        Role::TreeItem => "treeitem",
+        Role::Group => "group",
+        Role::RadioGroup => "radiogroup",
+        Role::Toolbar => "toolbar",
+        Role::Navigation => "navigation",
+        Role::Main => "main",
+        Role::Banner => "banner",
+        Role::ContentInfo => "contentinfo",
+        Role::Complementary => "complementary",
+        Role::Form => "form",
+        Role::Region => "region",
+        Role::Search => "search",
+        Role::Article => "article",
+        Role::Tooltip => "tooltip",
+        Role::Log => "log",
+        Role::Timer => "timer",
+        Role::Splitter => "separator",
+        Role::ScrollBar => "scrollbar",
+        _ => return None,
+    })
+}
+
+/// A step line: the canonical step (without its place), its place and its tokens.
+struct Line {
+    step: String,
+    place: String,
+    t: Tokens,
+}
+
+struct Spec {
+    r: Run,
+    /// `applied` (ops applied since the start) when the last action step began.
+    ops0: usize,
+}
+
+impl Spec {
+    /// The elements (window, node) of window `k` under `n` in document order, with `keep`.
+    fn walk(k: usize, n: NodeId, keep: &mut dyn FnMut(&BlitzView, NodeId) -> bool, out: &mut Vec<(usize, NodeId)>) {
+        let Some(v) = ui::win(k) else { return };
+        let Some(node) = v.doc.get_node(n) else { return };
+        if let Some(e) = node.element_data() {
+            if matches!(&*e.name.local, "head" | "script" | "style" | "template") {
+                return;
+            }
+            if keep(v, n) {
+                out.push((k, n));
+            }
+        }
+        let children: Vec<NodeId> = node.children.iter().copied().collect();
+        for c in children {
+            Self::walk(k, c, keep, out);
+        }
+    }
+
+    fn all_with(keep: &mut dyn FnMut(&BlitzView, NodeId) -> bool) -> Vec<(usize, NodeId)> {
+        view::flush();
+        let mut out = Vec::new();
+        for k in ui::all().open() {
+            let Some(v) = ui::win(k) else { continue };
+            let root = v.doc.root_node().id;
+            Self::walk(k, root, keep, &mut out);
+        }
+        out
+    }
+
+    /// Whether `n` has a non-empty box.
+    fn has_box(v: &mut BlitzView, n: NodeId) -> bool {
+        v.resolve();
+        v.doc.get_client_bounding_rect(n).is_some_and(|r| r.width > 0.0 && r.height > 0.0)
+    }
+
+    /// Every element the locator kind finds (`@n` not applied).
+    fn find(by: &By) -> Result<Vec<(usize, NodeId)>, String> {
+        match by {
+            By::Css(sel) => {
+                view::flush();
+                ui::all().query_all(sel)
+            }
+            By::TestId(id) => Ok(Self::all_with(&mut |v, n| v.attr(n, "data-testid").as_deref() == Some(id.as_str()))),
+            By::Text(t) => {
+                let want = normalize(t);
+                let hits = Self::all_with(&mut |v, n| normalize(&v.text_content(n)) == want);
+                // The deepest: an element is left out when one inside it matches too.
+                let inside = |(k, a): (usize, NodeId), (k2, h): (usize, NodeId)| {
+                    let Some(v) = ui::win(k) else { return false };
+                    let mut at = v.doc.get_node(h).and_then(|x| x.parent);
+                    while let Some(p) = at {
+                        if p == a {
+                            return k == k2;
+                        }
+                        at = v.doc.get_node(p).and_then(|x| x.parent);
+                    }
+                    false
+                };
+                Ok(hits.iter().copied().filter(|&h| !hits.iter().any(|&x| x != h && inside(h, x))).collect())
+            }
+            By::Label(t) => {
+                let want = normalize(t);
+                let names = Self::names();
+                Ok(Self::all_with(&mut |v, n| {
+                    if v.attr(n, "aria-label").is_some_and(|l| normalize(&l) == want) {
+                        return true;
+                    }
+                    let field = matches!(v.tag(n).as_deref(), Some("input" | "textarea" | "select"));
+                    field && names.get(&n.as_u64()).is_some_and(|(_, name)| *name == want)
+                }))
+            }
+            By::Role(role, name) => {
+                let want = normalize(name);
+                let names = Self::names();
+                let found = Self::all_with(&mut |_, n| names.get(&n.as_u64()).is_some_and(|(r, nm)| r == role && *nm == want));
+                // A role locator finds what is shown (the native runner's `Dom.visible`).
+                Ok(found.into_iter().filter(|&(k, n)| ui::win(k).is_some_and(|v| Self::has_box(v, n))).collect())
+            }
+        }
+    }
+
+    /// The ARIA role and accessible name of each node of every open window, from the
+    /// AccessKit tree Blitz builds (`a11y::tree`). Node ids of different windows may
+    /// coincide; the main window's come last, so they win (a spec seldom has two).
+    fn names() -> HashMap<u64, (String, String)> {
+        view::flush();
+        let mut out = HashMap::new();
+        let mut open = ui::all().open();
+        open.reverse();
+        for k in open {
+            let Some(v) = ui::win(k) else { continue };
+            v.resolve();
+            let tree = crate::a11y::tree(v, "");
+            for (id, node) in tree.nodes.iter() {
+                if let Some(r) = aria_name(node.role()) {
+                    out.insert(id.0, (r.to_string(), normalize(node.label().unwrap_or(""))));
+                }
+            }
+        }
+        out
+    }
+
+    /// The one element a locator names (the native runner's `Dom.resolve`); its window
+    /// becomes the current one.
+    fn resolve(&mut self, l: &Loc) -> Result<NodeId, String> {
+        let found = Self::find(&l.by)?;
+        let (k, n) = match l.nth {
+            Some(i) => *found.get(i).ok_or_else(|| format!("no match {i} (zero-based): {} element(s) match", found.len()))?,
+            None => match found.as_slice() {
+                [one] => *one,
+                [] => return Err("no element matches".into()),
+                _ => return Err(format!("{} elements match; add :nth K", found.len())),
+            },
+        };
+        set_cur(k);
+        Ok(n)
+    }
+
+    /// An element an action can use: found, shown and enabled.
+    fn actionable(&mut self, l: &Loc) -> Result<NodeId, String> {
+        let n = self.resolve(l)?;
+        if !Self::has_box(b(), n) {
+            return Err("the element is not visible".into());
+        }
+        if disabled(n) {
+            return Err("the element is disabled".into());
+        }
+        Ok(n)
+    }
+
+    /// `Run::centre`: the centre of `n`, after checking that a pointer there hits it.
+    fn centre(&mut self, n: NodeId) -> Result<(f32, f32), String> {
+        let what = describe(b(), n);
+        let f0 = self.r.failures;
+        let at = self.r.centre(&what, n);
+        self.taken(f0)?;
+        at.ok_or_else(|| format!("{what} cannot be clicked"))
+    }
+
+    /// The `FAIL` lines the harness wrote since `f0` failures, as one reason.
+    fn taken(&mut self, f0: usize) -> Result<(), String> {
+        if self.r.failures == f0 {
+            return Ok(());
+        }
+        let msgs: Vec<String> = self.r.out.lines().filter_map(|l| l.strip_prefix("FAIL ").map(str::to_string)).collect();
+        self.r.failures = f0;
+        Err(normalize(&msgs.join("; ")))
+    }
+
+    fn set_check(&mut self, l: &Loc, want: bool) -> Result<(), String> {
+        let n = self.actionable(l)?;
+        let checked = |n| b().get(n).element_data().and_then(|e| e.checkbox_input_checked());
+        let Some(now) = checked(n) else { return Err(format!("{} is not a checkbox or radio button", describe(b(), n))) };
+        if now == want {
+            return Ok(());
+        }
+        if !want && b().attr(n, "type").as_deref() == Some("radio") {
+            return Err("a radio button cannot be unchecked".into());
+        }
+        let (x, y) = self.centre(n)?;
+        self.r.click_at(x, y);
+        if checked(n) != Some(want) {
+            return Err("the click did not change the checked state".into());
+        }
+        Ok(())
+    }
+
+    /// Move the focus to `n` (focus and blur events, no click: Playwright's `locator.focus`,
+    /// the native runner's `move_focus`), as an assistive technology's Focus action does.
+    fn focus(&mut self, n: NodeId) -> Result<(), String> {
+        if focused() != Some(n) {
+            let k = cur();
+            let pending = ui::focus_node(k, n);
+            ui::run(k, pending, &mut self.r.log);
+            self.r.settle();
+        }
+        if focused() != Some(n) {
+            return Err(format!("{} did not take the focus", describe(b(), n)));
+        }
+        Ok(())
+    }
+
+    /// A harness verb, as an old script line would give it.
+    fn verb(&mut self, w: Vec<String>, t: &Tokens) {
+        self.r.step(&Tokens { w, nth: t.nth, given: t.given });
+    }
+
+    fn step(&mut self, t: &Tokens) -> Result<(), String> {
+        let w = &t.w;
+        let cmd = w[0].as_str();
+        let nth = t.given.then_some(t.nth);
+        let num = |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s}"));
+        if !cmd.starts_with("expect-") && cmd != "mark" && cmd != "labels" {
+            self.ops0 = view::v().applied;
+        }
+        // The locator of a step that has one first, and the words after it.
+        let loc = |i: usize| -> Result<(Loc, &[String]), String> {
+            let kind = w.get(i).ok_or_else(|| format!("{cmd} needs a locator"))?;
+            let arg = |j: usize| w.get(j).cloned().ok_or_else(|| format!("{cmd}: the locator {kind} needs a value"));
+            let (by, next) = match kind.as_str() {
+                "role" => (By::Role(arg(i + 1)?, arg(i + 2)?), i + 3),
+                "label" => (By::Label(arg(i + 1)?), i + 2),
+                "text" => (By::Text(arg(i + 1)?), i + 2),
+                "test-id" => (By::TestId(arg(i + 1)?), i + 2),
+                "css" => (By::Css(arg(i + 1)?), i + 2),
+                k => return Err(format!("unknown locator kind {k}")),
+            };
+            Ok((Loc { by, nth }, &w[next.min(w.len())..]))
+        };
+        let f0 = self.r.failures;
+        match cmd {
+            "click" => {
+                let (l, _) = loc(1)?;
+                let n = self.actionable(&l)?;
+                let (x, y) = self.centre(n)?;
+                self.r.click_at(x, y);
+            }
+            "fill" => {
+                let (l, rest) = loc(1)?;
+                let [text] = rest else { return Err("usage: fill LOC \"text\"".into()) };
+                let n = self.actionable(&l)?;
+                if b().get(n).element_data().and_then(|e| e.text_input_data()).is_none() {
+                    return Err(format!("fill needs a text field, got {}", describe(b(), n)));
+                }
+                if b().attr(n, "readonly").is_some() {
+                    return Err("the field is read-only".into());
+                }
+                self.focus(n)?;
+                // The field's text goes first (select all, then delete), then each character.
+                if !crate::router::value_of(b().base(), n).is_empty() {
+                    let (k, c, m) = parse_key("ctrl+a").unwrap();
+                    self.r.key(k, c, m);
+                    let (k, c, m) = parse_key("Backspace").unwrap();
+                    self.r.key(k, c, m);
+                }
+                for ch in text.chars() {
+                    let s = ch.to_string();
+                    let (key, code, _) = parse_key(&s).unwrap_or((Key::Character(s.clone()), Code::Unidentified, Modifiers::empty()));
+                    self.r.key(key, code, Modifiers::empty());
+                }
+            }
+            "check" | "uncheck" => {
+                let (l, _) = loc(1)?;
+                self.set_check(&l, cmd == "check")?;
+            }
+            "press" => {
+                let chord = if w.get(1).map(String::as_str) == Some("focused") {
+                    w.get(2).cloned()
+                } else {
+                    let (l, rest) = loc(1)?;
+                    let n = self.actionable(&l)?;
+                    self.focus(n)?;
+                    rest.first().cloned()
+                };
+                let chord = chord.ok_or("usage: press LOC|focused \"KEY\"")?;
+                let (key, code, mods) = parse_key(&chord).ok_or_else(|| format!("not a key: {chord}"))?;
+                self.r.key(key, code, mods);
+            }
+            "focus" => {
+                let (l, _) = loc(1)?;
+                let n = self.resolve(&l)?;
+                // An element that cannot take the focus keeps it where it was (as natively).
+                let _ = self.focus(n);
+            }
+            "pointer-move" => {
+                let (l, _) = loc(1)?;
+                let n = self.actionable(&l)?;
+                let (x, y) = self.centre(n)?;
+                let ev = UiEvent::PointerMove(pointer(b(), x, y, MouseEventButtons::empty()));
+                self.r.send(vec![ev]);
+            }
+            "expect-text" | "expect-value" => {
+                let (l, rest) = loc(1)?;
+                let [want] = rest else { return Err(format!("usage: {cmd} LOC \"text\"")) };
+                let n = self.resolve(&l)?;
+                if cmd == "expect-text" {
+                    let got = normalize(&b().text_content(n));
+                    if got != normalize(want) {
+                        return Err(format!("got {got:?}"));
+                    }
+                } else {
+                    let got = crate::router::value_of(b().base(), n);
+                    if got != *want {
+                        return Err(format!("got {got:?}"));
+                    }
+                }
+            }
+            "expect-visible" => {
+                let (l, _) = loc(1)?;
+                let n = self.resolve(&l)?;
+                if !Self::has_box(b(), n) {
+                    return Err("the element is hidden".into());
+                }
+            }
+            "expect-absent" => {
+                let (l, _) = loc(1)?;
+                let found = Self::find(&l.by)?;
+                let picked: Vec<(usize, NodeId)> = match l.nth {
+                    Some(i) => found.get(i).copied().into_iter().collect(),
+                    None => found,
+                };
+                let shown = picked.into_iter().filter(|&(k, n)| ui::win(k).is_some_and(|v| Self::has_box(v, n))).count();
+                if shown > 0 {
+                    return Err(format!("{shown} visible element(s) match"));
+                }
+            }
+            "expect-attr" | "expect-no-attr" => {
+                let (l, rest) = loc(1)?;
+                let n = self.resolve(&l)?;
+                let name = rest.first().ok_or_else(|| format!("usage: {cmd} LOC NAME ..."))?;
+                let got = b().attr(n, name);
+                match (cmd, got, rest.get(1)) {
+                    ("expect-attr", Some(v), Some(want)) if v == *want => {}
+                    ("expect-attr", Some(v), Some(_)) => return Err(format!("{name} is {v:?}")),
+                    ("expect-attr", None, Some(_)) => return Err(format!("no attribute {name}")),
+                    ("expect-no-attr", Some(v), None) => return Err(format!("{name} is {v:?}")),
+                    ("expect-no-attr", None, None) => {}
+                    _ => return Err(format!("usage: {cmd} LOC NAME ...")),
+                }
+            }
+            "expect-checked" | "expect-disabled" => {
+                let (l, rest) = loc(1)?;
+                let want = match rest {
+                    [v] if v == "true" => true,
+                    [v] if v == "false" => false,
+                    _ => return Err(format!("usage: {cmd} LOC true|false")),
+                };
+                let n = self.resolve(&l)?;
+                if cmd == "expect-checked" {
+                    let got = b().get(n).element_data().and_then(|e| e.checkbox_input_checked()).unwrap_or_else(|| b().attr(n, "aria-checked").as_deref() == Some("true"));
+                    if got != want {
+                        return Err((if got { "it is checked" } else { "it is not checked" }).into());
+                    }
+                } else {
+                    let got = disabled(n);
+                    if got != want {
+                        return Err((if got { "it is disabled" } else { "it is enabled" }).into());
+                    }
+                }
+            }
+            "expect-focused" => {
+                let (l, _) = loc(1)?;
+                let n = self.resolve(&l)?;
+                if focused() != Some(n) {
+                    return Err("it does not have the focus".into());
+                }
+            }
+            "expect-count" => {
+                let (l, rest) = loc(1)?;
+                let [want] = rest else { return Err("usage: expect-count LOC N".into()) };
+                let got = Self::find(&l.by)?.len() as u64;
+                if got != num(want)? {
+                    return Err(format!("{got} element(s) match"));
+                }
+            }
+            "expect-law" => {
+                if let Some((got, want)) = view::law() {
+                    return Err(format!("the live DOM {got:?} is not the render {want:?}"));
+                }
+            }
+            "expect-calls" | "expect-writes" | "expect-blocks" | "expect-subs" => {
+                let [_, want] = w.as_slice() else { return Err(format!("usage: {cmd} N")) };
+                view::flush();
+                let got = match cmd {
+                    "expect-calls" => engine::stats().last_calls,
+                    "expect-writes" => (view::v().applied - self.ops0) as u64,
+                    "expect-blocks" => engine::live_blocks() as u64,
+                    _ => view::v().dom.subs.len() as u64,
+                };
+                if got != num(want)? {
+                    return Err(format!("got {got}"));
+                }
+            }
+            // The harness's own verbs: the same words.
+            "wait" | "size" | "scheme" | "motion" | "ime" | "screenshot" | "mark" | "labels" => self.verb(w.clone(), t),
+            "delta" => {
+                let mut e = vec!["expect".to_string()];
+                e.extend(w.iter().cloned());
+                self.verb(e, t);
+            }
+            _ => return Err(format!("the desktop driver does not read {cmd} (Step.desktop_runs and this driver disagree)")),
+        }
+        self.taken(f0)
+    }
+}
+
+/// `disabled` (with its fieldset), or `aria-disabled="true"`.
+fn disabled(n: NodeId) -> bool {
+    let bv = b();
+    if bv.attr(n, "aria-disabled").as_deref() == Some("true") {
+        return true;
+    }
+    let mut at = Some(n);
+    while let Some(a) = at {
+        if bv.doc.get_node(a).and_then(|x| x.element_data()).is_some() && bv.attr(a, "disabled").is_some() {
+            return a == n || bv.tag(a).as_deref() == Some("fieldset");
+        }
+        at = bv.doc.get_node(a).and_then(|x| x.parent);
+    }
+    false
+}
+
+/// Split ` # L:C` off a step line: the canonical step and its place.
+fn split_place(line: &str) -> (String, String) {
+    let line = line.trim();
+    match line.rfind(" # ") {
+        Some(at) => (line[..at].to_string(), line[at + 3..].to_string()),
+        None => (line.to_string(), "1:1".to_string()),
+    }
+}
+
+/// Run the step lines of `path` on the linked app and print the verdict lines.
+pub fn run(path: &str, check: bool) -> i32 {
+    let src = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("error 1:1: cannot read {path}: {e}");
+            return 2;
+        }
+    };
+    // The lines: `test "NAME"`, the setup lines, then the steps.
+    let mut head = None;
+    let mut flags = String::new();
+    let mut lines = Vec::new();
+    for (i, raw) in src.lines().enumerate() {
+        if i >= MAX_STEPS {
+            println!("error 1:1: more than {MAX_STEPS} lines");
+            return 2;
+        }
+        let Some(t) = tokenize(raw) else {
+            println!("error 1:1: line {} of {path} does not tokenize", i + 1);
+            return 2;
+        };
+        if t.w.is_empty() {
+            continue;
+        }
+        if head.is_none() {
+            if t.w.len() != 2 || t.w[0] != "test" {
+                println!("error 1:1: the step lines start with test \"NAME\"");
+                return 2;
+            }
+            head = Some(raw.trim().to_string());
+            continue;
+        }
+        if lines.is_empty() && matches!(t.w[0].as_str(), "app" | "args" | "seed" | "initial-location" | "file") {
+            match t.w[0].as_str() {
+                "app" => {}
+                "args" if t.w.len() == 2 => flags = t.w[1].clone(),
+                other => {
+                    println!("{}\nerror 1:1: the desktop driver does not read the setup item {other} yet (SP4)", head.unwrap_or_default());
+                    return 1;
+                }
+            }
+            continue;
+        }
+        let (step, place) = split_place(raw);
+        lines.push(Line { step, place, t });
+    }
+    let Some(head) = head else {
+        println!("error 1:1: no test line in {path}");
+        return 2;
+    };
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "{head}");
+
+    engine::init(check);
+    crate::anim::use_virtual();
+    ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
+    engine::start(&flags);
+    tasks::enable_real_with(crate::completion::Waker::headless());
+    let r = Run {
+        exit_heap: Some(0),
+        marks: HashMap::new(),
+        failures: 0,
+        out: String::new(),
+        log: Vec::new(),
+        dir: std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+        bless: false,
+        main_gone: false,
+        updates0: 0,
+        script: std::path::PathBuf::from(path),
+        limits: None,
+    };
+    // `expect-writes` before the first action: the ops of the start.
+    let mut s = Spec { r, ops0: 0 };
+    s.r.settle();
+    let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
+    let mut failed = 0;
+    if let Err(why) = s.taken(0) {
+        let _ = writeln!(stdout, "error 1:1: the start failed: {why}");
+        failed = usize::MAX;
+    } else {
+        for (i, l) in lines.iter().enumerate() {
+            let n = i + 1;
+            if failed != 0 {
+                let _ = writeln!(stdout, "skip {n} {}", l.step);
+                continue;
+            }
+            s.r.out.clear();
+            let res = if Instant::now() > deadline { Err(format!("the spec is over its limit of {MAX_SECONDS} s")) } else { s.step(&l.t) };
+            if !l.t.w[0].starts_with("expect-") {
+                s.r.finish_blitz_animations();
+            }
+            let res = res.and_then(|()| s.taken(0));
+            match res {
+                Ok(()) => {
+                    let _ = writeln!(stdout, "ok {n} {}", l.step);
+                }
+                Err(why) => {
+                    let _ = writeln!(stdout, "fail {n} {} # {}: {why}", l.step, l.place);
+                    failed = n;
+                }
+            }
+            let _ = stdout.flush();
+        }
+        let total = lines.len();
+        let _ = if failed == 0 { writeln!(stdout, "passed {total} of {total}") } else { writeln!(stdout, "failed at step {failed} of {total}") };
+    }
+    // The end, as the harness's: no task, node, window or Roc allocation left.
+    let mut dirty = Vec::new();
+    if !tasks::shutdown() {
+        dirty.push("tasks left at exit".to_string());
+    }
+    engine::unmount();
+    view::flush();
+    let left = ui::all().canon();
+    if !left.is_empty() {
+        dirty.push(format!("nodes left in <body> after unmount: {left:?}"));
+    }
+    if ui::all().open().len() > 1 {
+        dirty.push("windows open after unmount".to_string());
+    }
+    view::v().blitz = None;
+    engine::deinit();
+    tasks::deinit();
+    let heap = engine::stats().heap;
+    if heap > 0 {
+        dirty.push(format!("engine heap after deinit: {heap} bytes"));
+    }
+    let live = roc::live();
+    if live != 0 && engine::keep_abandoned() == 0 {
+        dirty.push(format!("live Roc allocations at exit: {live}"));
+    }
+    if roc::EXPECTS_FAILED.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        dirty.push("an inline expect failed".to_string());
+    }
+    for d in &dirty {
+        let _ = writeln!(stdout, "FAIL {d}");
+    }
+    let _ = stdout.flush();
+    if !dirty.is_empty() {
+        3
+    } else if failed == 0 && !lines.is_empty() {
+        0
+    } else {
+        1
+    }
+}

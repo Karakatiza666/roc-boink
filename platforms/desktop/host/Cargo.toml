@@ -23,6 +23,9 @@ crate-type = ["staticlib"]
 # host's `dev-specs` watch. Only the dev host (`scripts/desktop.sh dev-host`) has it.
 [features]
 dev = []
+# The spec driver (docs/BOINK_SPECS.md 6.2, SP3): `--boink-spec FILE` reads the canonical step
+# lines of a `.scm` spec. Test-only: only the spec host (`scripts/desktop.sh spec-host`) has it.
+spec = []
 
 [dependencies]
 boink-sched = { path = "../sched" }

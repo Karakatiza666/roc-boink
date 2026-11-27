@@ -163,6 +163,13 @@ use std::io::Write;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+/// The spec driver (`--boink-spec`, docs/BOINK_SPECS.md 6.2): test-only, cargo feature `spec`.
+#[cfg(feature = "spec")]
+#[path = "specsteps.rs"]
+mod spec;
+#[cfg(feature = "spec")]
+pub use spec::run as run_spec;
+
 const MAX_STEPS: usize = 10_000;
 const MAX_SECONDS: u64 = 120;
 /// The longest the harness waits for one of Blitz's animations on real time (a smooth

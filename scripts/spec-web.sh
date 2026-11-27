@@ -21,7 +21,7 @@ opt=$2 port=$3 mutant=1
 cd "$root" || exit 2
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
 [ -n "${BLESS:-}" ] && mutant=0
 work=$root/.tmp/spec-web
 rm -rf "$work"
@@ -30,8 +30,8 @@ pw="$root/tools/playwright/node_modules/.bin"
 [ -x "$pw/playwright" ] || { echo "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
 export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port"
 
-# The app of a spec: its `(setup (app "PATH"))`.
-app_of() { sed -n 's/.*(app "\([^"]*\)".*/\1/p' "$1" | head -1; }
+# The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one).
+app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(app "\([^"]*\)".*/\1/' | head -1; }
 
 # The apps on the check host, and the dev server.
 # A spec the web runner refuses (a NAME.web.verdict) opens no page, so its app is not built.

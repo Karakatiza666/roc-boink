@@ -7,3 +7,5 @@ ops_dev.roc
 ops_keep_dev.roc
 # The mutant of `scripts/desktop.sh edits` (say! kind 10 dropped).
 edits_mutant.roc
+# The platform of the spec host (scripts/desktop.sh spec-host: inputs in targets/spec/).
+spec.roc

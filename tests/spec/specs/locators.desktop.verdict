@@ -1,0 +1,2 @@
+test "Locators: each kind once, the clock and navigate"
+error 14:5: advance does not run on desktop: effects on the desktop driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts

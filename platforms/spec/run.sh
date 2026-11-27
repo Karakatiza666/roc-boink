@@ -14,8 +14,8 @@ if ! "$zig" build-obj platforms/spec/host/main.zig -lc -O ReleaseSafe -femit-bin
   echo "spec-native: the spec host did not build" >&2
   exit 1
 fi
-# The app of a spec: its `(setup (app "PATH"))`.
-app_of() { sed -n 's/.*(app "\([^"]*\)".*/\1/p' "$1" | head -1; }
+# The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one).
+app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(app "\([^"]*\)".*/\1/' | head -1; }
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm)
 fail=0
 built=" "

@@ -98,6 +98,10 @@
 #   scripts/desktop.sh dev-host         the dev host (cargo feature `dev`: dev mode level 2) in
 #                                       platforms/desktop/targets/dev/<rt>/ for the `ops_dev` and
 #                                       `ops_keep_dev` flavors (BOINK_DEV_HOST=1 build)
+#   scripts/desktop.sh spec-host        the spec host (cargo feature `spec`: the spec driver,
+#                                       `--boink-spec`, docs/BOINK_SPECS.md 6.2) in
+#                                       platforms/desktop/targets/spec/<rt>/ and spec.roc, the
+#                                       platform that links it; prints spec.roc's path
 #   scripts/desktop.sh dev-specs [--window]   dev mode level 2 alone (part of dev): new markup
 #                                       from dev-specs swapped with no build (specs_test)
 #   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
@@ -784,6 +788,28 @@ dev_host() {
 	echo "$ROOT/$dir/libhost.a"
 }
 
+# The spec host (docs/BOINK_SPECS.md 6.2, SP3): the host with cargo feature `spec` (the spec
+# driver, `--boink-spec FILE`) in $PF/targets/spec/<rt>/ with the C runtime of `host`, and
+# $PF/spec.roc, main.roc with that inputs_dir (`--replace-dep` of a spec's app;
+# scripts/spec-driver.sh). As `dev_host`: the same target directory, then the plain build
+# again, so target/release/libhost.a stays the plain host (its size is the release row).
+spec_host() {
+	host > /dev/null || return 1
+	local dir=$PF/targets/spec/$RT
+	(cd "$PF/host" && "$CARGO" build --release -j6 --features spec) >&2 || return 1
+	mkdir -p "$dir"
+	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.tmp"
+	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
+	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "desktop: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
+	local f
+	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || cp -p "$f" "$dir/"; done
+	if cmp -s "$dir/libhost.a.tmp" "$dir/libhost.a"; then rm -f "$dir/libhost.a.tmp"; else mv "$dir/libhost.a.tmp" "$dir/libhost.a"; fi
+	sed 's#inputs_dir: "targets/"#inputs_dir: "targets/spec/"#' "$PF/main.roc" > "$PF/spec.roc.tmp"
+	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec.roc.tmp" || { echo "desktop: spec-host: no inputs_dir in $PF/main.roc" >&2; return 1; }
+	if cmp -s "$PF/spec.roc.tmp" "$PF/spec.roc"; then rm -f "$PF/spec.roc.tmp"; else mv "$PF/spec.roc.tmp" "$PF/spec.roc"; fi
+	echo "$ROOT/$PF/spec.roc"
+}
+
 host() {
 	[ -n "$RT" ] || { echo "desktop: no host target for $OS $(uname -m)"; return 1; }
 	blitz
@@ -922,6 +948,15 @@ build_app() { # src -> prints the binary path
 	echo "$exe"
 }
 
+# The Zig engine the plain host links: its build script's out dir, as cargo names it (the
+# `dev` and `spec` hosts have their own, so the newest engine need not be the plain host's).
+plain_engine() {
+	(cd "$PF/host" && "$CARGO" build --release -j6 --message-format=json 2> /dev/null) | python3 -I -c 'import json, os, sys
+dirs = [m["out_dir"] for m in map(json.loads, sys.stdin) if m.get("reason") == "build-script-executed" and "#boink-desktop-host@" in m["package_id"]]
+assert dirs, "no build script output of the host"
+print(os.path.join(dirs[-1], "libboink_engine.a"))'
+}
+
 # The compiler-rt check (scripts/desktop-crt.py): no global symbol defined strong by two of
 # the Roc app and builtins, the Zig engine and Rust. The app object comes from a copy of the
 # platform whose x64glibc target is `output: Archive` (roc keeps no object of an Exe build),
@@ -945,7 +980,7 @@ crt() { # app sources...; the linked binaries are $OUT/bin/<name>
 		"$ROC" build --output="$dir/$name.a" "$dir/$name.roc" > "$dir/$name.log" 2>&1 || { cat "$dir/$name.log"; return 1; }
 		args+=(--app "$dir/$name.a" --bin "$OUT/bin/$name")
 	done
-	engine=$(newest "$CARGO_TARGET_DIR/release/build" libboink_engine.a)
+	engine=$(plain_engine) || return 1
 	local fmt nmb=nm
 	fmt=$(crt_format_of "$NATIVE")
 	case $fmt in elf-x86_64) ;; *) nmb=$LLVM_BIN/llvm-nm ;; esac
@@ -2064,6 +2099,7 @@ perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
 dev-host) dev_host ;;
+spec-host) spec_host ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;
