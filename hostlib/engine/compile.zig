@@ -382,7 +382,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// it removes its own item from a stored list, or nothing (docs/BOINK_WRITES.md 3.3).
         /// `edits`: the lists it changes only by edit reports (`=path` among its labels, W5;
         /// they are in `deps` too: every other reader of the list refreshes).
-        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {} };
+        /// `arms`: its arm tables, a record of `WIDS` (`armTables`), or 0: it does not
+        /// narrow (docs/BOINK_RUN_WRITES.md 3.3, V1).
+        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {}, arms: u32 = 0 };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item or part. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -573,6 +575,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         const NO_SET: u32 = 0xFFFF_FFFF;
         /// Writers past this many in one handler or node write all (`writerSet`).
         const MAXW = 32;
+        /// Arm table entries of one handler (`armTables`).
+        const MAXA = 128;
         /// The path ids of the write set being made: `pathSet` adds, `newSet` takes them.
         /// Empty between two sets.
         var ACC: std.ArrayList(u32) = .empty;
@@ -649,8 +653,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return record(gpa, ACC.items);
         }
 
-        /// A new record of `WIDS`: its length, then `items`. Gives its id (where it starts + 1).
+        /// The record of `WIDS` with `items`: its length, then `items`. A record equal to
+        /// one already kept is that one (a switch branch compiled again and a join made
+        /// again add nothing, so `WIDS` holds the distinct sets and tables of the app, V1).
+        /// Gives its id (where it starts + 1).
         noinline fn record(gpa: Allocator, items: []const u32) u64 {
+            const w = WIDS.items;
+            var at: usize = 0;
+            while (at < w.len) : (at += 1 + w[at]) if (std.mem.eql(u32, w[at + 1 ..][0..w[at]], items)) return at + 1;
             const id = WIDS.items.len + 1;
             WIDS.append(gpa, @intCast(items.len)) catch @trap();
             WIDS.appendSlice(gpa, items) catch @trap();
@@ -726,8 +736,56 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (tag == 0) return 0;
             const at: usize = @intCast((w >> 32) - 1);
             if (tag > WIDS.items[at]) return ALL;
-            const s = WIDS.items[at + tag];
+            return wid(at + tag);
+        }
+
+        /// V1: write set `w` joined with the sets of the entries of an arm table (at `at`
+        /// in `WIDS`) that the bits of `mask` name, as one set. `record` keeps one of each,
+        /// so a mix of arms that ran before, or one arm alone, makes no new set.
+        pub fn joinArms(gpa: Allocator, w: u64, at: usize, mask: u64) u64 {
+            var m: u64 = if (w == ALL) ALL else 0;
+            for (setIds(w)) |k| addId(gpa, &ACC, k);
+            var x = mask;
+            while (x != 0) : (x &= x - 1) {
+                const s = wid(at + @ctz(x));
+                if (s == ALL) m = ALL;
+                for (setIds(s)) |k| addId(gpa, &ACC, k);
+            }
+            return newSet(gpa, m);
+        }
+
+        /// Entry `at` of `WIDS` as a `Deps`: NO_SET is ALL.
+        pub fn wid(at: usize) u64 {
+            const s = WIDS.items[at];
             return if (s == NO_SET) ALL else s;
+        }
+
+        /// V1 (docs/BOINK_RUN_WRITES.md 3.3): the arm tables of the acts of `event` in ops
+        /// `k..end`, as one record of `WIDS` (shared with an equal one). For each act: its
+        /// count, then the set of its base (the `#b<mask>` token after token 0 of its `b`,
+        /// the static set) and of each arm (the `#<mask>` tokens after it). 0 when an act
+        /// has no `#b` token: the handler does not narrow. An act's entries past the 63rd
+        /// or the handler's past MAXA are left out: a report of one takes the static set.
+        noinline fn armTables(c: *Self, k: usize, end: usize, event: []const u8) u32 {
+            var tb: [MAXA]u32 = undefined;
+            var n: usize = 0;
+            for (k..end) |j| {
+                if (!isAct(c.ops[j].code) or !sameStr(eventOf(c.str(j, "a")), event)) continue;
+                const b = c.str(j, "b");
+                const at = n;
+                n += 1;
+                var t: usize = 1;
+                while (n < MAXA and t < 64) : (t += 1) {
+                    const tk = tokenOf(b, t);
+                    if (tk.len < 2 or tk[0] != '#' or (t == 1) != (tk[1] == 'b')) break;
+                    // One set at a time (`ACC`); ALL is kept as NO_SET (`wid`).
+                    tb[n] = @intCast(c.writeSet(c.setOf(tk[if (t == 1) 2 else 1..], ALL, false)) & NO_SET);
+                    n += 1;
+                }
+                if (n == at + 1) return 0;
+                tb[at] = @intCast(n - at - 1);
+            }
+            return @intCast(record(c.gpa, tb[0..n]));
         }
 
         /// The writer list of the writer tokens of `labels` (split by a space, up to the
@@ -1397,6 +1455,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             if (isAct(c.ops[j].code) and ja.len > event.len and std.mem.eql(u8, eventOf(ja), event)) ws |= c.editsSet(ja[event.len + 1 ..]);
                         }
                         h.edits = c.writeSet(ws);
+                        h.arms = c.armTables(k, attrs.end, event);
                     }
                     // Select (shape) only when all are selects (shape) and all have the same origin (all up or none up).
                     const one_origin = (all & MODE_UP) == (h.mode & MODE_UP);

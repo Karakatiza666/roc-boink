@@ -656,6 +656,34 @@ test "write sets: the acts of one event join theirs; a join with all is all, wit
     try tt.expectEqual(@as(u64, 0), CS.writeMask(0));
 }
 
+test "arm tables: `#b` and `#` tokens after token 0 give each act its count, base and arm sets; no `#b` (`7 #5`) or an act with no table: no arms; a branch compiled three times keeps its table once (V1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // Labels a b c. click: static a b c, base nothing, arm 0 a, arm 1 b c; input: no `#b`;
+    // keydown: two acts, the second with no table.
+    const ops = [_]TOp{ table("a b c"), el("p", 3), op(ON, "click", "7 #b0 #1 #6", 5), op(ON, "input", "7 #5", 6), op(ON, "keydown", "7 #b0 #1", 7), op(ON, "keydown", "6", 8), op(TEXT_OF, "", "1", 1), op(TEXT_OF, "", "2", 2), op(TEXT_OF, "", "4", 3) };
+    const r = try CS.compile(tt.allocator, &ops, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const h = t.handlers[0];
+    // Token 0 stays the static set.
+    try tt.expectEqual(t.holes[0].deps | t.holes[1].deps | t.holes[2].deps, wm(h.deps));
+    try tt.expect(h.arms != 0);
+    try tt.expectEqual(@as(u64, 3), CS.wid(h.arms));
+    try tt.expectEqual(@as(u64, 0), CS.wid(h.arms + 1));
+    try tt.expectEqual(t.holes[0].deps, wm(CS.wid(h.arms + 2)));
+    try tt.expectEqual(t.holes[1].deps | t.holes[2].deps, wm(CS.wid(h.arms + 3)));
+    try tt.expectEqual(@as(u32, 0), t.handlers[1].arms);
+    try tt.expectEqual(@as(u32, 2), t.handlers[2].len);
+    try tt.expectEqual(@as(u32, 0), t.handlers[2].arms);
+    // The engine compiles a switch branch again each time it shows: the same table.
+    for (0..2) |_| {
+        const again = try CS.compile(tt.allocator, &ops, &TGATES, &out, OutS.add);
+        try tt.expectEqual(h.arms, out.list.items[again].handlers[0].arms);
+        try tt.expectEqual(h.deps, out.list.items[again].handlers[0].deps);
+    }
+}
+
 test "a handler is drop self when every op of its event has n 1 (W4)" {
     var out = OutS{};
     defer out.deinit();

@@ -600,7 +600,8 @@ export fn boink_engine_writer_set(writes: u64, tag: u32) u64 {
 /// An edit report of the running handler (`Ctx.edit!`, `Host.edit!`; WRITES W5, 3.4):
 /// `op` (`append`, `remove`, ...) and its numbers split by a space, kept by the engine
 /// for the refresh after the handler's acts (`E.addEdit`: only while a handler that
-/// names a list with `=` runs, and only with the sets; else ignored). The host calls it
+/// names a list with `=` runs, and only with the sets; else ignored), or `arm <mask>`, the
+/// arms of the running act (docs/BOINK_RUN_WRITES.md 3.3, V1). The host calls it
 /// from the hosted function, during the act, never after: `runActs` sets and clears the
 /// reports around the acts. Allowed while the engine runs (that is when it is called);
 /// from outside a handler it changes nothing. The strings are borrowed.

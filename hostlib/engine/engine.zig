@@ -1574,8 +1574,6 @@ pub fn Engine(comptime H: type) type {
             // An `on_list` or `on_select` handler writes at the list around its item: the origin is the scope of the list.
             // A subscription has its handler's mode and write set too (E2).
             const mode: u8 = if (sub) t.subs[n].mode else t.handlers[n].mode;
-            // The read bits of the paths it writes, also of read paths compiled after it (W1).
-            const deps: u64 = if (!SETS) compile.ALL else Compiler.writeMask(if (sub) t.subs[n].deps else t.handlers[n].deps);
             if (DEBUG) DBG_EVENT = if (sub) slice(t.subs[n].kind) else t.handlers[n].name;
             if (mode & compile.MODE_UP != 0) setOrigin(listScope(i));
             const acts: []const Callable = if (sub) (&t.subs[n].act)[0..1] else t.acts[t.handlers[n].off..][0..t.handlers[n].len];
@@ -1584,8 +1582,6 @@ pub fn Engine(comptime H: type) type {
             // Its replies and task writes write in its label scope (its zoom), or all. A
             // subscription's (a task node's) set is its scope's already, `@local` too.
             if (SETS) ACT_DEPS = if (sub) t.subs[n].deps else t.handlers[n].reply;
-            // A write set with no item path gives a `KDEPS` equal to `DEPS` (W7: no test here).
-            if (SETS) WPATHS = if (sub) 0 else t.handlers[n].deps;
             // Its edit reports arrive while it runs (`addEdit`); the refresh applies them.
             if (SETS) {
                 EDIT_NUMS.clearRetainingCapacity();
@@ -1594,15 +1590,36 @@ pub fn Engine(comptime H: type) type {
             const token = H.actStart(scope, mode);
             // The handlers of one event run in order. Each call consumes its argument.
             // The model goes without an extra reference, so it is written in place.
+            // V1 (docs/BOINK_RUN_WRITES.md 3.3, 3.4): a handler with arm tables (`o`, the
+            // place of the running act's table in `WIDS`) narrows its write to the join of
+            // the sets of the entries its acts reported (`ARMS`: bit 0 the base, bit k + 1
+            // arm k). An act with no base report (a host that drops kind 10) or a report
+            // past its table gives the static set, and "no edit report" is not trusted:
+            // the lists refresh in full.
+            var o: usize = if (SETS and !sub) t.handlers[n].arms else 0;
+            var part: u64 = 0;
             for (acts, 0..) |act, k| {
                 if (k + 1 < acts.len) ev.incref(1);
+                ARMS = 0;
                 var arg = CallArg{ .model = H.box(MODEL), .env = envArg(), .ev = ev, .block = scope };
                 H.callErased(act, @ptrCast(&MODEL), &arg);
+                if (o == 0) continue;
+                const cnt: u6 = @intCast(Compiler.wid(o));
+                if (ARMS & 1 == 0 or ARMS >> cnt != 0) {
+                    o = 0;
+                    EDITS = 0;
+                    continue;
+                }
+                part = Compiler.joinArms(gpa, part, o + 1, ARMS);
+                o += 1 + cnt;
             }
             H.actEnd(token);
             if (SETS) {
                 ACT_DEPS = compile.ALL;
-                DEPS = deps;
+                const w = if (o != 0) part else if (sub) t.subs[n].deps else t.handlers[n].deps;
+                DEPS = Compiler.writeMask(w);
+                // W6: a write set with no item path gives a `KDEPS` equal to `DEPS` (W7: no test here).
+                WPATHS = if (sub) 0 else w;
             }
             if (!sub and t.handlers[n].drop_self) dropSelf(i);
             defer DROP_BLK = NONE;
@@ -1630,23 +1647,34 @@ pub fn Engine(comptime H: type) type {
         /// The items the `update` reports of this list name.
         var EDIT_UPDATED: std.ArrayList(u32) = .empty;
 
-        /// A report: `op` its name (`append`, `remove`, ...), `nums` its numbers split by a
-        /// space (a count, indexes, `i j`). An unknown name or number makes the list
-        /// refresh in full (the report is kept as `clear` of nothing: see `applyEdits`).
+        /// The arm table entries the running act reported (`arm <mask>`, the masks OR-ed;
+        /// V1, docs/BOINK_RUN_WRITES.md 3.3); bit 63: a bad report, past every table.
+        var ARMS: u64 = 0;
+        const BAD_ARM: u64 = 1 << 63;
+
+        /// A report not understood: the lists refresh in full, the act takes its static set.
+        fn bad() void {
+            EDITS = 0;
+            ARMS = BAD_ARM;
+        }
+
+        /// A report: `op` its name (`append`, `remove`, ..., or `arm`), `nums` its numbers
+        /// split by a space (a count, indexes, `i j`, an arm mask). An unknown name or
+        /// number makes the list refresh in full (the report is kept as `clear` of nothing:
+        /// see `applyEdits`) and the act take its static set.
         pub fn addEdit(op: []const u8, nums: []const u8) void {
-            if (!SETS or EDITS == 0) return;
+            if (!SETS) return;
             // Plain loops, no `std.mem.eql` or `tokenizeScalar`: smaller wasm (W6).
             var kind: u8 = 0;
             while (true) : (kind += 1) {
-                const nm = compile.tokenOf("append prepend insert remove swap move update clear", kind);
-                if (nm.len == 0) {
-                    EDITS = 0; // not understood: the lists refresh in full
-                    return;
-                }
+                const nm = compile.tokenOf("append prepend insert remove swap move update clear arm", kind);
+                if (nm.len == 0) return bad();
                 if (compile.sameStr(op, nm)) break;
             }
+            const arm = kind == 8;
+            if (!arm and EDITS == 0) return;
             const off = EDIT_NUMS.items.len;
-            EDIT_NUMS.append(gpa, kind) catch H.oom();
+            if (!arm) EDIT_NUMS.append(gpa, kind) catch H.oom();
             // The numbers, split by spaces: digits only, at most 18 (no 128-bit overflow
             // check: wasm32 has no `__multi3`).
             var v: u64 = 0;
@@ -1654,18 +1682,19 @@ pub fn Engine(comptime H: type) type {
             for (0..nums.len + 1) |at| {
                 const ch = if (at < nums.len) nums[at] else ' ';
                 if (ch == ' ') {
-                    if (nd > 0) EDIT_NUMS.append(gpa, v) catch H.oom();
+                    if (nd > 0) {
+                        if (arm) ARMS |= v else EDIT_NUMS.append(gpa, v) catch H.oom();
+                    }
                     v = 0;
                     nd = 0;
                 } else if (ch < '0' or ch > '9' or nd == 18) {
-                    EDITS = 0;
-                    return;
+                    return bad();
                 } else {
                     v = v * 10 + (ch - '0');
                     nd += 1;
                 }
             }
-            EDIT_NUMS.items[off] |= (EDIT_NUMS.items.len - off - 1) << 3;
+            if (!arm) EDIT_NUMS.items[off] |= (EDIT_NUMS.items.len - off - 1) << 3;
         }
 
         /// The reports of the running handler apply to this each.
@@ -2432,4 +2461,5 @@ test {
     _ = @import("engine_anim_test.zig");
     _ = @import("engine_derive_test.zig");
     _ = @import("engine_writers_test.zig");
+    _ = @import("engine_arms_test.zig");
 }

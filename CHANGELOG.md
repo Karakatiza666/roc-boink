@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### V1: run-time write sets, the engine (docs/BOINK_RUN_WRITES.md 3.3, 14)
+
+- Engine (`hostlib/engine/compile.zig`): token 0 of a handler op's `b` stays the static write set; `#b<mask>` after it is the act's base set and each `#<mask>` an arm's set. `armTables` makes each handler's arm tables (per act: count, base, arms, each a set id) one record of `WIDS`, `Handler.arms`. A handler narrows only when each of its acts has a `#b` token. `record` now returns an equal record already kept, so a switch branch compiled again, an equal table and an arm mix that ran before add nothing.
+- Engine (`engine.zig`): the `arm <mask>` report (`Ctx.edit!`, kind 10) sets the bits of the entries that ran (bit 0 the base). After each act, a missing base report, a bit past the act's table, a bad number or an unknown report word gives the event its static set and turns off the edit reports (the lists refresh in full: "no edit report" is trusted only after the base report); else `DEPS` and `WPATHS` are the join of the entries that ran (`joinArms`). A host that drops kind 10 (DVUI) and an op with no `#` token keep the static set, as before.
+- No op has `#` tokens yet (boink emits them only with `--arm-reports` until V2), so hole calls are unchanged. With `boink gen --arm-reports`: TodoMVC with its keydowns as statements 0/12/0/9 (key `a`, Enter, edit key `x`, Escape; 8/12/12/11 without), the calc_tpl keydown `match` 2/6/11/2/1/8/1/0.
+- Tests: `hostlib/engine/engine_arms_test.zig` and a compiler test in `compile_html_test.zig`; mutants killed: no base check, no table compare, edits trusted without the base report.
+- Sizes: +991 B in every web app without an edit statement (`counter`, `outer_tpl`, `todomvc_tpl`), +1,103 to +1,116 B with one (`jsbench`, `stress`, `jsbench_tpl`; the `arm` word, +112 B), +1,226 B for `jsbench_tpl` at speed. Within BOINK_RUN_WRITES 12.5 option B (engine at most +1,000 B, `arm` word at most +200 B), and the 9 web budgets it put over (all but `widgets`) are raised under the user's V1 decision (2026-11-27; BOINK_RUN_WRITES 12.5 option B), measured + 1 % rounded up to 64 B; `sizes --update`.
+
 ### LW7: the contacts apps and the user guide of the windowed list (docs/TEMPLATES_DESIGN.md 5.13)
 
 - New app `examples/contacts_tpl` (web): 10,000 contacts of 24 px in a 240 px box, `{#each contacts.keep_if(|c| matches(query, c)) as c (c.id) window={win}}`. A search field (`bind:value={query}`) writes the filter's field. A click on a row writes `sel`, an outer field that the rows read (`class:selected={c.id == sel}`). A detail pane shows the selected contact and renames it. Each row has a text field, so the focus pin is in use.
