@@ -257,6 +257,16 @@ Html :: [].{
 	load : (s -> Str), Lens(s, Remote(a, [Canceled, ..e])), (Str, Io(s) => Try(a, [Canceled, ..e])) -> View(s)
 	load = |key, lens, load!| View.load(key, lens, load!)
 
+	## An await block (`View.await`, docs/BOINK_TASK_WRITES.md 4.4): `pending` shows while
+	## `task!` runs with the key `key(model)`, then `then(v)` for `Ok(v)`, or `catch(e)` for
+	## an error other than `Canceled`. The task gets `Io({})`: HTTP, time, child tasks, but
+	## nothing of the model, so it writes nothing. The parts can read the model and have
+	## handlers, which can use the value. A new key cancels the running task and shows
+	## `pending` again; to retry, put a counter in the key. The static render is `pending`.
+	## `await(|m| m.id, |id, io| io.get_text!("/user/${id}"), text("Loading..."), |name| text(name), |e| text(Str.inspect(e)))`
+	await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), ([Canceled, ..e] -> View(s)) -> View(s)
+	await = |key, task!, pending, then, catch| View.await(key, task!, pending, then, catch)
+
 	## Remove the item of the nearest `each` when `p` is true. Outside an `each` it does nothing.
 	remove_if : Str, (Str, s -> Bool) -> Attr(s)
 	remove_if = |event, p| RemoveIf(event, |s, _, _, ev| p(ev, s))

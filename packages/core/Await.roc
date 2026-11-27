@@ -30,11 +30,16 @@ Await :: { wait! : U32, U64, Str, Str, List(U8) => { status : U16, body : List(U
 	## algorithm ("SHA-256"), the port name or "". `sleep!` returns at once.
 	## Run a task with it from an effectful program:
 	## `TestHost.run_task!(h, task!, Await.scripted(script))`.
+	## The `Io` of a task that runs on it (`Io.of_task`: a `Ctx` task, an await block's
+	## task in `TestHost.settle!`) answers as `Io.scripted` does: HTTP from the script
+	## (status 0, a network error, when no entry has its method and URL), the rest at once.
 	scripted : List({ method : Str, url : Str, status : U16, body : Str }) -> Await
 	scripted = |script| {
 		wait!: |kind, _, a, b, _|
 			if kind == 2 {
 				{ status: 200, body: [] }
+			} else if kind >= 100 {
+				io_answer(kind - 100, a, script)
 			} else {
 				(method, url) = scripted_key(kind, a, b)
 				match script.find_first(|e| e.method == method and e.url == url) {
@@ -105,6 +110,35 @@ algorithm_name = |alg|
 		Sha512 => "SHA-512"
 	}
 
+# The answer of `Io` kind `kind` (`Io.of_task` waits for kind 100 + k) from a script, as
+# `Io.scripted` gives it: HTTP (kind 1, `text` "METHOD URL" then the headers) from the
+# script, `when!` (13) canceled, a line of input (10) none, the rest done.
+io_answer : U32, Str, List({ method : Str, url : Str, status : U16, body : Str }) -> { status : U16, body : List(U8) }
+io_answer = |kind, text, script|
+	if kind == 1 {
+		first = text.split_on("\n").first() ?? ""
+		match script.find_first(|e| "${e.method} ${e.url}" == first) {
+			Ok(e) => packed(e.status, e.body.to_utf8(), "")
+			Err(_) => packed(0, [], "no script entry")
+		}
+	} else if kind == 13 {
+		packed(2, [], "")
+	} else if kind == 10 {
+		packed(0, [], "")
+	} else {
+		packed(200, [], "")
+	}
+
+# An `Io` answer as `Io.of_task` unpacks it: the body, the text, the number (8 bytes, 0)
+# and the text length (4 bytes), little endian.
+packed : U16, List(U8), Str -> { status : U16, body : List(U8) }
+packed = |status, body, text| {
+	t = text.to_utf8()
+	n = t.len()
+	len = [n, n // 256, n // 65536, n // 16777216].map(|x| (x % 256).to_u8_wrap())
+	{ status, body: body.concat(t).concat([0, 0, 0, 0, 0, 0, 0, 0]).concat(len) }
+}
+
 # The script key of a wait: (method, URL).
 scripted_key : U32, Str, Str -> (Str, Str)
 scripted_key = |kind, a, b|
@@ -122,3 +156,11 @@ expect scripted_key(3, "SHA-1", "") == ("DIGEST", "SHA-1")
 expect scripted_key(1, "GET", "/a") == ("GET", "/a")
 
 expect algorithm_name(Sha256) == "SHA-256"
+
+# An `Io` HTTP wait (kind 1 of `Io`) answers from the script, packed for `Io.of_task`.
+expect {
+	script = [{ method: "GET", url: "/a", status: 200, body: "hello, world!" }]
+	r = io_answer(1, "GET /a\nx\ty", script)
+	miss = io_answer(1, "GET /b\n", script)
+	r.status == 200 and r.body == "hello, world!".to_utf8().concat([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) and miss.status == 0 and miss.body.len() == 15 + 12 and miss.body.last() == Ok(0) and miss.body.get(miss.body.len() - 4) == Ok(15)
+}

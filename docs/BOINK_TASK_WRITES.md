@@ -319,7 +319,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 
 ### 4.4 L3 form
 
-`Html.await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), (e -> View(s)) -> View(s)`: key, task, pending view, then view, catch view. Only `View` and `Io` in the signature. The then and catch views are functions of the value, as O5's L3 child form (`View.computed`). Not checked: it needs the new carrier. The task shape `fetch_user! : Str, Io({}) => Try(Str, [...])` is in the sketch [checked].
+`Html.await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), (e -> View(s)) -> View(s)`: key, task, pending view, then view, catch view. Only `View` and `Io` in the signature. The then and catch views are functions of the value, as O5's L3 child form (`View.computed`). The catch view gets the task's whole error type (`[Canceled, ..e]`; it is never called with `Canceled`). Built in AW1 [checked: `tests/e2e/await_block_test.roc`]. The task shape `fetch_user! : Str, Io({}) => Try(Str, [...])` is in the sketch [checked].
 
 ## 5. Steps
 
@@ -335,7 +335,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | `writes=` | Goes. It is never built |
 | AW0 (new) | Probe after K1: the `Settle` carrier, the settle swap, the render law of a settled block (Q5). Gate: a probe app type-checks and runs; sizes recorded. **Done** ("AW0 result"): the 4.3 carrier cannot be built; its replacement cost +21,675 B with no await |
 | AW0b (new) | Find the cause of AW0's cost and a carrier near K1's arm. **Done** ("AW0b result"): the cause was a `View` inside a type the host sees, plus task code in a box the host calls. Carrier C5 (4.3) costs +224 to +356 B in plain apps with no await |
-| AW1 | Core and the web platform (both flavors), as 4.3: `View.Await`, `View.await`, `View.render_in`, the `Lift` arm, op 17 and `Template.lower_await`, `Template.settled`, `Law.settle_roots`, `Html.await` (4.4), `Host.settle!` declared. `TestHost` mounts the pending part and settles from a script: it runs the start with a Ctx whose `send!` runs the task at once with `Await.scripted`, and the settle continues (as `.tmp/aw0b/probe/`). Gate: `roc test` of core; an L3 test app; the 12-step swap test with law failures 0, and `no_swap` (10) and `stale` (3) caught; `accept_stale` stays uncaught, as documented. No `View`, `Await` or `Io` in a host-visible type: `roc_platform_abi.zig` has no new layout except `Box(Template)` in `roc_settle`. Sizes against the commit before AW1, for apps with no await: `counter`, `jsbench` and `shared` at most +400 B each; `stress` at most +1.4 KB; `todomvc` at most +2.3 KB; `widgets` at most +3.9 KB. A larger growth is a finding. These go over the `todomvc` and `widgets` budgets in `perf/sizes.tsv`, so the user decides on raising them, as for K1. First await (`aw_one` against `aw_base`) at most +23.3 KB |
+| AW1 | Core and the web platform (both flavors), as 4.3: `View.Await`, `View.await`, `View.render_in`, the `Lift` arm, op 17 and `Template.lower_await`, `Template.settled`, `Law.settle_roots`, `Html.await` (4.4), `Host.settle!` declared. `TestHost` mounts the pending part and settles from a script: it runs the start with a Ctx whose `send!` runs the task at once with `Await.scripted`, and the settle continues (as `.tmp/aw0b/probe/`). Gate: `roc test` of core; an L3 test app; the 12-step swap test with law failures 0, and `no_swap` (10) and `stale` (3) caught; `accept_stale` stays uncaught, as documented. No `View`, `Await` or `Io` in a host-visible type: `roc_platform_abi.zig` has no new layout except `Box(Template)` in `roc_settle`. Sizes against the commit before AW1, for apps with no await: `counter`, `jsbench` and `shared` at most +400 B each; `stress` at most +1.4 KB; `todomvc` at most +2.3 KB; `widgets` at most +3.9 KB. A larger growth is a finding. These go over the `todomvc` and `widgets` budgets in `perf/sizes.tsv`, so the user decides on raising them, as for K1. First await (`aw_one` against `aw_base`) at most +23.3 KB | **Done** ("AW1 result"): every gate holds but the budgets: `counter`, `jsbench`, `todomvc` and `stress` go over theirs (the growth is AW0c's, the budgets shrank since)
 | AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) |
 | AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B |
 | AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law |
@@ -990,3 +990,83 @@ Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no bo
 | Token emission: no writer tokens in the handler's `a` | `Mismatch(BusyCalls, "7")` |
 | Token emission: writer index off by one in the wrapper | `Mismatch(Busy, "")` |
 | Token emission: no writer tokens leading a task node's `b` | `Mismatch(Load, "")` |
+
+## AW1 result: the await block in core and the web platform
+
+Built 2026-11-27 on `f2d69fa` and rebased on `5940965` (V1), as 4.3 and the AW1 row of section 5, with C5's separate `Await` variant (AW0c decision (a)). Core and the web platform only: no engine or host code changes (AW2).
+
+### AW1.1 What was built
+
+| Part | Change |
+|---|---|
+| `View` | `Await(Out.Text(s), View(s), (Str, Ctx(s), (View(s) => {}) => {}))`; `View.await(key, task!, pending, then, catch)`; `View.render_in(view, model, env, law)` (law mode: each await part between the bytes 2 and 3). The static render shows the pending part |
+| `View.await`'s task | Runs with `ctx.run!` on the pending block's `Ctx` and gets `io.effects()` (X2b's `Io.effects`: it reads `{}` and writes nothing, with no host call). AW0b's prototype zoomed the `Ctx` to `{}` with a unit zoom; that zoom called the host's `access!` through every lifted zoom with depth 0, which reads the wrong item (or crashes "stale each index") under two nested `each`. `Io.effects` makes no such call, so the depth the `Lift` arm passes is never used |
+| `Lift` | The `Await` arm: the key and the pending part lifted, the start given the part's `Ctx`, the settled part lifted |
+| `Template` | Op 17 (`text` the key, `act` the start box, the pending part its child), `lower_await(view, ctx, settle!, roots)`, `settled(part, ctx, roots)`. `lower` and `lower_checked` keep their signatures; under them an await stays pending. `Template` and `Template.Op` keep their fields |
+| Web platform | `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), declared, not defined by the host (AW2). `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)`. `Law.settle_roots`: check flavor `[part, TextOf(the law render of the part)]`, the render boxed (AW1.4); release `[part, View.text("")]` (the release `Law` package gets the `core` dependency) |
+| `zig/boink/src/flavor.zig` | The `ops` flavor edit finds the new `view_for_host` line (the flavor build stops when its anchor is missing); the snapshot `tests/boink/flavor/web/main.roc` and its five `ops` diffs take the new line. boink's compile output does not change |
+| `Html` | `Html.await` (4.4) |
+| `Await.scripted` | Also answers the `Io` of a task that runs on it (`Io.of_task`, kind 100 + k): HTTP from the script, packed as `of_task` unpacks it (a body of 12 bytes or more was misread before), the rest as `Io.scripted` |
+| `TestHost` | `LAwait` mounts the pending part; a new key mounts it again (the host cancels the task). `TestHost.awaits(h)` lists the awaits ("key", "key settled"). `TestHost.settle!(h, n, aw, next!)` runs await `n`'s start with a `Ctx` whose `send!` runs the task at once with `aw`; the settle mounts the part and calls `next!` (continuation passing: Roc has no mutable cell). A task that ends `Canceled` does not call `next!`. `lawful` checks the law per block (Q5): the page with each settled part masked against the static render in law mode, and each settled part against `View.render_in` of that part at its env |
+
+### AW1.2 Gates
+
+| Gate | Result |
+|---|---|
+| `roc test` of core | 104 passed (one new expect: `Await.scripted`'s `Io` answer) |
+| L3 test app | `tests/e2e/await_block_test.roc` (basic-cli, e2e part 1): 14 steps, the render law at each: pending, settle, a part that reads the model, a handler that captured the value, a new key (pending again), the catch part (404), a canceled task settles nothing, an await under `Html.focus`, two in `each` items (one reads its item, one a network error) |
+| Swap test | `tests/e2e/await_swap_test.roc` (AW0b's probe on the repo core, e2e part 1): correct host 0 law failures, `no_swap` 10, `stale` 3, `accept_stale` 0 (not caught, as documented: only AW2's cancel guards a stale settle). Each count is asserted |
+| TestHost mutants (each capped) | The settled part not refreshed on a write: caught at step 4 (by the text check and, with it removed, by `lawful`); no swap at settle: caught by `lawful` at step 3 |
+| Host-visible types | The web glue regenerated (`roc glue` ZigGlue, into `.tmp/aw1/glue`) against master's with the same generator: the only new layout is `roc_settle(u32, *Template)` and its `Box(Template)` release; no `View`, `Await` or `Io`. The glue file is not committed: the committed one is older than the generator (unrelated changes), and AW2 defines `roc_settle` |
+| First await | `aw_one` 93,420 B against `aw_base` 72,112 B: +21,308 B (gate +23.3 KB). `aw_one` imports no `roc_settle`: the release host does not define it, and the link drops the call with no error (AW0b.3); AW2 must define it |
+
+### AW1.3 Size (`scripts/perf-record.sh sizes`, release, `--opt=size`, on `5940965`)
+
+| App | Record (B) | AW1 (B) | Δ | Budget | AW1 row limit |
+|---|---|---|---|---|---|
+| `counter` | 72,487 | 72,725 | +238 | 73,216 | +400 |
+| `jsbench` | 96,461 | 96,817 | +356 | 97,472 | +400 |
+| `todomvc` | 119,062 | 120,409 | +1,347 | 120,256 (**over** by 153) | +2.3 KB |
+| `stress` | 146,748 | 148,115 | +1,367 | 148,224 | +1.4 KB |
+| `shared` | 98,948 | 99,296 | +348 | 99,968 | +400 |
+| `widgets` | 325,311 | 325,824 | +513 | 328,768 | +3.9 KB |
+| template apps (`outer_tpl`, `jsbench_tpl`, `todomvc_tpl`, size and speed), `runtime.js` | - | equal | 0 | - | AW3: +0 |
+
+The growth is AW0c's C5 growth to the byte (+238, +356, +1,330, +1,367, +348, +513; `todomvc` +17), the same as on `f2d69fa`: V1's raised budgets cover all but `todomvc`, which is over by 153 B. The boxed law render (AW1.4) is in the check flavor only, so these release sizes do not change with it. The budget is not edited: the user decides (06).
+
+Where the bytes go (variants on this tree; each variant built and measured, then undone):
+
+| Variant | counter | jsbench | todomvc | stress | shared | widgets |
+|---|---|---|---|---|---|---|
+| The platform passes no-op settle and roots (`lower`) | 0 | 0 | 0 | 0 | 0 | 0 |
+| The settled part lowered by the platform (`settle!` gets the `View`; `Template.settled` in `main.roc`) | 0 | 0 | 0 | 0 | 0 | 0 |
+| The op 17 arm made by `op_with` | 0 | 0 | 0 | 0 | 0 | 0 |
+| No `Pf` record and no start box (op 17 with a stub `act`) | -38 | -87 | -153 | -163 | -87 | -79 |
+| No op 17 arm in `lower_node` (an await lowers to op 0) | -157 | -274 | -607 | -385 | -212 | -338 |
+| ... and no `Lift` arm | -157 | -274 | -959 | -809 | -212 | -338 |
+| What is left: the variant in the other `View` matches | +81 | +82 | +388 | +558 | +136 | +175 |
+
+A `--debug` function diff of `counter` puts all of it in the host's `start` (+218 B, the lowering inlined there); no new function. The settle closures, the platform's settle function and `Law.settle_roots` cost 0 in an app with no await (rule 2 of AW0b.2 does not bite: they are only reachable from the start box). No variant cuts a whole arm without dropping the feature: the cost is the arms, as AW0b.4 and AW0c found (no dead-variant removal in Roc). The `Pf` record and the start box are the smallest part (38 to 163 B), and the start box is the carrier itself.
+
+### AW1.4 Allocations: the law render's closure, now boxed
+
+The first AW1 build failed three allocation limits in `e2e-web-2` and `l3-sets` (`tests/e2e/alloc_limits.txt`), in apps with no await:
+
+| Scenario | master (calls, bytes) | first AW1 build | AW1 | Limit |
+|---|---|---|---|---|
+| `todomvc.add` | 18, 2,048 | 20, 1,744 | 18, 2,048 | 18, 2,048 |
+| `todomvc.toggle` | 19, 2,064 | 21, 1,760 | 19, 2,064 | 19, 2,064 |
+| `stress.inc` | 135, 28,681 | 140, 24,257 | 135, 28,681 | 135, 29,864 |
+
+These are the updates that lower a part at run time (the derive table of TodoMVC's count, the first "odd" branch of `stress`), on the check flavor (the speed builds of the e2e suite). Found with a trace of each Roc allocation in the update (a temporary host export, not committed): master's lowering allocates blocks of a 152-byte element (160 B, 1,528 B for ten), the first AW1 build the same element at 80 B plus small extra blocks. Measured, each on the speed build: `lower` in place of `lower_await` gives master's counts to the call and the byte; so does the check flavor's `Law.settle_roots` with op 0 as `View.text("")`. The cause is the closure of op 0: `TextOf(|m, env, _| View.render_in(part, m, env, Bool.True))` captures a `View`, and joins the lambda set of every text hole of the app, so the captures of the lowering's closures got a new layout, used in every update that lowers a part, await or not. The fix: the check flavor boxes the render (`Box.box(|m, env| View.render_in(part, ...))`) and the hole's closure captures only the box. All three are back to master's counts; the limits are not changed. The release flavor's op 0 is `View.text("")` and never had the cost.
+
+An earlier bisection in this row blamed "any twelfth `View` variant". It was wrong: each of its steps kept the check flavor's `settle_roots`. AW0c's shared form (`Hold([Derive, Await])`, eleven variants) was tried too: `todomvc.add` 22 calls, worse.
+
+### AW1.5 Left for later rows
+
+| Row | What |
+|---|---|
+| AW2 | `roc_settle` in the web, desktop and DVUI hosts; op 17 in the engine (the engine has no op 17 yet, so an app with `Html.await` runs on no host yet: AW1 adds no web example with an await); the cancel gate. The web glue is made again then |
+| AW2 | The desktop platform lowers with `lower_checked`, so its awaits stay pending until it uses a settling lowering |
+| Later | `Lift.up_all` (`each_policy`) and `Lift.writer_in` (`memo`) do not look into an await's parts, as for `Derive` |
+

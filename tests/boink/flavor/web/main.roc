@@ -140,7 +140,7 @@ after_task = |reply| |r| apply(r.model, reply, r.env)
 
 ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower(view, ctx_for)
+view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)
 
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str

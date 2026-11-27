@@ -43,6 +43,7 @@ platform ""
 		"roc_port": Host.port!,
 		"roc_push_url": Host.push_url!,
 		"roc_replace_url": Host.replace_url!,
+		"roc_settle": Host.settle!,
 		"roc_show_modal": Host.show_modal!,
 		"roc_spawn": Host.spawn!,
 		"roc_take": Host.take!,
@@ -140,7 +141,12 @@ after_task = |reply| |r| apply(r.model, reply, r.env)
 
 ## The view as template ops. The host compiles them (platforms/web/host/compile.zig).
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower(view, ctx_for)
+view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)
+
+# The end of an await task (BOINK_TASK_WRITES 4.3): the table of the settled part goes to
+# the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : U32, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
 
 ## The static render of the model, for the render law check. "" in a release build.
 render_for_host : Box(Model) -> Str

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### AW1: await blocks in core and the web platform (docs/BOINK_TASK_WRITES.md 4.3, "AW1 result")
+
+- Core `View`: new variant `Await(key, pending, start)` (carrier C5, a variant separate from `Derive`, AW0c decision (a)); `View.await(key, task!, pending, then, catch)`: the pending part shows while the task runs with the key it started with; its end swaps in `then(v)` or `catch(e)` (nothing for `Canceled`); a new key cancels the task and shows the pending part again. The task gets `io.effects()` (`Io({})`: it reads `{}` and writes nothing). `View.render_in(view, model, env, law)`; `View.render` shows the pending part.
+- `Lift`: the `Await` arm. `Template`: op 17 (key hole, start box, pending child), `lower_await(view, ctx, settle!, roots)` and `settled(part, ctx, roots)`; `lower` and `lower_checked` keep their signatures, and `Template` its fields.
+- `Html.await` (BOINK_TASK_WRITES 4.4).
+- Web platform: `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`) declared; the host defines it in AW2. `view_for_host` lowers with `Template.lower_await`; `Law.settle_roots` gives a settled table its op 0 (the check flavor's law render; `Text("")` in release, whose `Law` package now depends on `core`). `zig/boink/src/flavor.zig`: the `ops` flavor edit finds the new `view_for_host` line.
+- `Await.scripted` also answers the `Io` of a task that runs on it (kind 100 + k, packed as `Io.of_task` reads it).
+- `TestHost`: an await mounts its pending part; `TestHost.settle!(h, n, aw, next!)` runs await `n`'s task with `aw` and gives `next!` the host with the settled part (continuation passing); `TestHost.awaits`; `lawful` checks each settled part against its own static render (Q5).
+- Tests: `tests/e2e/await_block_test.roc` (L3, 14 steps, the render law at each: settle, a part that reads the model, a handler with the value, a new key, the catch part, a canceled task, under `focus`, in `each` items) and `tests/e2e/await_swap_test.roc` (the 12-step swap test on the op list: law failures 0; mutants `no_swap` 10 and `stale` 3 caught, `accept_stale` 0, guarded only by AW2's cancel), both in e2e part 1. Two `TestHost` mutants killed.
+- Allocations: the check flavor's `Law.settle_roots` boxes the law render of a settled part, so its text hole captures only the box. Unboxed, that closure captured a `View` and joined every text hole's lambda set, and the updates that lower a part at run time allocated more in apps with no await: `todomvc.add` 20 calls (limit 18), `todomvc.toggle` 21 (19), `stress.inc` 140 (135). Now 18, 19 and 135, as on master; the limits are not changed (BOINK_TASK_WRITES AW1.4).
+- `tests/boink/flavor/web/main.roc` and its `ops` diffs take the new `view_for_host` line.
+- Sizes (`scripts/perf-record.sh sizes`, no `--update`, on `5940965`): `counter` +238 B, `jsbench` +356, `todomvc` +1,347, `stress` +1,367, `shared` +348, `widgets` +513; the template apps and `runtime.js` +0. `todomvc` is over its budget (120,409 B against 120,256, by 153 B): AW0c's measured C5 growth. Budgets raised under the user's AW1 decision (2026-11-27): `todomvc` 121,664 B and `stress` 149,632 B (measured + 1 %, rounded up to 64 B). First await (`aw_one` against `aw_base`): +21,308 B.
+
 ### V3: the template TodoMVC keydowns as statements (docs/BOINK_RUN_WRITES.md 16)
 
 - `examples/todomvc_tpl/TodoMvc.boink`: the new-todo keydown is statements (`if e == "Enter" and !draft.trim().is_empty() { todos = ...; draft = ""; next_id = next_id + 1 }`) and the edit field keydown is `if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }` (option 2f, BOINK_RUN_WRITES 12.7). The script functions `add_key` and `edit_key` are removed. Each act now has arms, so the merged edit field handler narrows; the Escape arm is one item update (2f) that writes `todos.editing todos.draft`.

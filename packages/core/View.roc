@@ -66,7 +66,48 @@ View(s) := [
 	## child as of the new value and the next derive (a `Derive` that holds it). The
 	## static meaning is the child of the value from nothing. `View.computed` makes it.
 	Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same]))),
+
+	## An await block (docs/BOINK_TASK_WRITES.md 4.3): key hole, pending part, and the
+	## start of its task. The host calls the start with the key, the `Ctx` of the
+	## pending part's block (the task's owner: a new key or a freed block cancels it)
+	## and the settle of that block; the task ends with `settle!(part)` (`then(v)` or
+	## `catch(e)`). All the task code is in the closure that `View.await` makes, so an
+	## app with no await links none of it. The static meaning is the pending part.
+	Await(Out.Text(s), View(s), (Str, Ctx(s), (View(s) => {}) => {})),
 ].{
+
+	## An await block (docs/BOINK_TASK_WRITES.md 4.4): the key, the task, the pending
+	## part, the part of `Ok(v)` and the part of an error other than `Canceled`. The task
+	## runs while the pending part is mounted, with the key it started with; it gets only
+	## the effects of the model (`Io.effects`: it reads `{}` and writes nothing). Its end
+	## swaps the part of its result in for the pending part. A new key cancels the running
+	## task and shows the pending part again; a canceled task settles nothing.
+	await : (s -> Str), (Str, Io({}) => Try(v, [Canceled, ..e])), View(s), (v -> View(s)), ([Canceled, ..e] -> View(s)) -> View(s)
+	await = |key, task!, pending, then, catch|
+		Await(
+			View.str_fn(key),
+			pending,
+			|k, ctx, settle!|
+				ctx.run!(
+					|io|
+						match task!(k, io.effects()) {
+							Ok(v) => {
+								settle!(then(v))
+								Ok({})
+							}
+							Err(Canceled) => Err(Canceled)
+							Err(e) => {
+								settle!(catch(e))
+								Ok({})
+							}
+						},
+				),
+		)
+
+	## The static render at an env, for a settled part (its render closure). `law`: an
+	## await part is printed between the bytes 2 and 3 (the law check masks it).
+	render_in : View(s), s, List(U64), Bool -> Str
+	render_in = |view, model, env, law| render_at(view, model, env, law)
 
 	## Static text.
 	text : Str -> View(s)
@@ -205,7 +246,7 @@ View(s) := [
 	## print of its tree (HTML for the views of the `Html` frontend). The
 	## render law compares a live tree with it.
 	render : View(s), s -> Str
-	render = |view, model| render_at(view, model, [])
+	render = |view, model| render_at(view, model, [], Bool.False)
 
 	## The open tag of an element. Both backends print with it.
 	open_tag : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> Str
@@ -325,8 +366,8 @@ is_blank = |node|
 # Each hole kind is called at one place, so its dispatch code is not
 # repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
 # listed first, then called in one `map`.
-render_at : View(s), s, List(U64) -> Str
-render_at = |node, model, env| {
+render_at : View(s), s, List(U64), Bool -> Str
+render_at = |node, model, env, law| {
 	texts = holes_of(node).map(|h| h(model, env, 0))
 	text = texts.first() ?? ""
 	match node {
@@ -334,33 +375,35 @@ render_at = |node, model, env| {
 		TextOf(_) => View.escape_text(text)
 		El(tag, attrs, cs) => {
 			raw = View.is_raw_text(tag)
-			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env) else render_at(c, model, env)))
+			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env, law) else render_at(c, model, env, law)))
 			"${View.open_tag(tag, resolve(attrs, texts))}${inner}${View.close_tag(tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
-			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)))))
-		Show(_, c) => if (text != "") render_at(c, model, env) else ""
-		Switch(_, _, branch) => render_at(branch(text), model, env)
-		Keyed(_, c) | Gate(_, c) => render_at(c, model, env)
+			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law)))
+		Show(_, c) => if (text != "") render_at(c, model, env, law) else ""
+		Switch(_, _, branch) => render_at(branch(text), model, env, law)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law)
 		Sub(_, _, _) => ""
 		# From nothing: the first call of a derive always gives its child.
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => render_at(c, model, env)
+				Ok((c, _)) => render_at(c, model, env, law)
 				Err(_) => ""
 			}
+		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3.
+		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law)}\u(3)" else render_at(p, model, env, law)
 	}
 }
 
 # A child of a raw text element (`style`, `script`): its text as it is, since the HTML
 # parser reads raw text with no character references (the engine writes templates so too).
-render_raw : View(s), s, List(U64) -> Str
-render_raw = |node, model, env|
+render_raw : View(s), s, List(U64), Bool -> Str
+render_raw = |node, model, env, law|
 	match node {
 		Text(t) => t
 		TextOf(h) => h(model, env, 0)
-		_ => render_at(node, model, env)
+		_ => render_at(node, model, env, law)
 	}
 
 # The holes of a node, in order (a flag is a text hole).

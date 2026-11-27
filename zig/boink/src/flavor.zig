@@ -125,7 +125,7 @@ const Text = struct {
 
 const web_text: Text = .{
     .keep_after = "\t\t[Model : model] for init! : Str, Ctx(Model) => Model,\n",
-    .lower = "view_for_host = |{}| Template.lower(view, ctx_for)\n",
+    .lower = "view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)\n",
     .dev_export = "\"start\", ",
     .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", ",
 };
@@ -432,7 +432,7 @@ test "make: desktop ops, keep and dev in one requires block" {
 test "make: a missing anchor names the axis" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    // The web text has `Template.lower`, not `lower_checked`.
+    // The web text has `Template.lower_await`, not `lower_checked`.
     try std.testing.expectError(error.Anchor, make(a, .web, test_main, "main.roc", .{ .ops = true }, &fail));
     try std.testing.expectEqualStrings("ops", fail.axis);
     try std.testing.expectEqual(@as(usize, 0), fail.count);

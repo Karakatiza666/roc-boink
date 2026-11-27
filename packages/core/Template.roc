@@ -44,7 +44,12 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## which holds the new value) and then the readers. `n` 1: the readers are holes of
 	## the template, marked `n` = (derive + 1) x 256 + reader (boink; `b` its read set,
 	## `a` its place); `n` 0: the readers are the child part (`View.Derive`). No child op.
-	## Op 16 is not an attribute, though its code is above 10.
+	## 17 an await (docs/BOINK_TASK_WRITES.md 4.3): `text` gives the key, `act` starts the
+	## task (the host calls it with the pending part's block and the key in `ev`; it gives
+	## the model back unchanged), and the pending part is its one child. The task's end
+	## hands the host the table of the settled part (`lower_await`): op 0 its render
+	## closure, which the host never mounts, then the part.
+	## Ops 16 and 17 are not attributes, though their codes are above 10.
 	## Mode bits can be combined (`Attr.keeps_items`, drop self 8), so handler
 	## codes are 20 to 27. Each, each with a watched hole, a gate, show and scope
 	## have one child node after them. Codes 10 and up are attributes. Fields an
@@ -65,15 +70,27 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
 	lower : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower = |node, ctx| lower_node([node], ctx, stubs({}), lower_attr)
+	lower = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {}, roots: |part| [part] }, stubs({}), lower_attr)
+
+	## `lower` for a platform that settles await blocks: `settle!(block, table)` hands the
+	## host the table of a settled part, for the await whose pending part is the block
+	## `block`. `roots(part)` gives the roots of that table, a stack: the part, then op 0
+	## (the platform's law flavor: a text hole that renders the part; release: `Text("")`).
+	lower_await : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
+	lower_await = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!, roots }, stubs({}), lower_attr)
+
+	## The table of a settled part: op 0 is its render closure (a text hole the host
+	## never mounts; the platform's law render, "" in a release build), then the part.
+	settled : View(s), (U32 -> Ctx(s)), (View(s) -> List(View(s))) -> Template(s)
+	settled = |part, ctx, roots| lower_node(roots(part), { ctx, settle!: |_, _| {}, roots }, stubs({}), lower_attr)
 
 	## `lower` for a host that reports an item action outside its list
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
 	## action is op 15 (`a` the event, `b` the function) instead of nothing. The
-	## desktop platform uses it; the web platform uses `lower`, so its apps carry
+	## desktop platform uses it; the web platform uses `lower_await`, so its apps carry
 	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower_checked = |node, ctx| lower_node([node], ctx, stubs({}), lower_attr_checked)
+	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {}, roots: |part| [part] }, stubs({}), lower_attr_checked)
 
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
@@ -85,6 +102,9 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 }
 
 Act(s) : [Pure(Out.Fn(s)), With(Ctx.Act(s))]
+
+# The platform for the lowering: the Ctx of a block, and the settle of an await.
+Pf(s) : { ctx : U32 -> Ctx(s), settle! : U32, Template(s) => {}, roots : View(s) -> List(View(s)) }
 
 Stubs(s) : { text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Template.Call(s) -> Template(s))) }
 
@@ -103,11 +123,11 @@ stubs : {} -> Stubs(s)
 stubs = |{}| { text: no_text({}), keys: no_keys({}), act: no_act({}), branch: no_branch({}) }
 
 # How an attribute becomes ops: `lower_attr`, or `lower_attr_checked` (desktop).
-LowerAttr(s) : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
+LowerAttr(s) : Attr(s), Pf(s), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
 
 # `roots` is a stack: the last root is lowered first.
-lower_node : List(View(s)), (U32 -> Ctx(s)), Stubs(s), LowerAttr(s) -> Template(s)
-lower_node = |roots, ctx, st, la| {
+lower_node : List(View(s)), Pf(s), Stubs(s), LowerAttr(s) -> Template(s)
+lower_node = |roots, pf, st, la| {
 	var $acc = []
 	var $gates = []
 	var $todo = roots
@@ -124,31 +144,34 @@ lower_node = |roots, ctx, st, la| {
 			EachBy(kind, keys, watch, _) => { code: 9, n: kind.to_u32(), a: "", b: "", text: text_box(watch), keys: keys_box(keys), act: st.act, branch: st.branch }
 			Show(f, _) => op_with(5, "", "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch })
 			# `n` 1 (`View.remount`): the branch does not read the key; the host compiles it one time.
-			Switch(n, k, br) => { code: 6, n: n.to_u32(), a: "", b: "", text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, ctx, la) }
+			Switch(n, k, br) => { code: 6, n: n.to_u32(), a: "", b: "", text: text_box(k), keys: st.keys, act: st.act, branch: branch_box(br, pf, la) }
 			Keyed(key, _) => op(st, 7, 0, key, "")
 			# A gate: code 9 with `n` 2 + its number in `gates`, then its child.
 			Gate(_, _) => op(st, 9, 2 + $gates.len().to_u32_wrap(), "", "")
 			# A derive (code 16, `n` 0): its `branch` gives the table, its child is in it.
-			Derive(g) => { code: 16, n: 0, a: "", b: "", text: st.text, keys: st.keys, act: st.act, branch: derive_box(g, ctx, la) }
+			Derive(g) => { code: 16, n: 0, a: "", b: "", text: st.text, keys: st.keys, act: st.act, branch: derive_box(g, pf, la) }
+			# An await (code 17): its key hole, the start of its task (`act`, called with the
+			# pending part's block and the key in `ev`), its pending part after it.
+			Await(k, _, t) => { code: 17, n: 0, a: "", b: "", text: text_box(k), keys: st.keys, act: await_box(t, pf, la), branch: st.branch }
 			# A subscription is not a DOM node.
 			Sub(kind, arg, a) =>
 				match a {
 					# `n`: the handler's mode, as a handler's code has it (E2).
-					On(_, mode, h) => { code: 8, n: mode.to_u32(), a: kind, b: arg, text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }
+					On(_, mode, h) => { code: 8, n: mode.to_u32(), a: kind, b: arg, text: st.text, keys: st.keys, act: act_box(h, pf.ctx), branch: st.branch }
 					_ => op(st, 0, 0, "", "")
 				}
 		}
 		$acc = $acc.append(o)
 		match node {
 			El(_, attrs, cs) => {
-				$acc = attrs.fold($acc, |a, at| la(at, ctx, st, a))
+				$acc = attrs.fold($acc, |a, at| la(at, pf, st, a))
 				$todo = $todo.concat(cs.rev())
 			}
 			Gate(g, c) => {
 				$gates = $gates.append(diff_box(g))
 				$todo = $todo.append(c)
 			}
-			Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) => {
+			Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Await(_, c, _) => {
 				$todo = $todo.append(c)
 			}
 			_ => {}
@@ -161,27 +184,27 @@ lower_node = |roots, ctx, st, la| {
 # nothing. Inside, `each` made it an `On`. Outside, `lower_checked` makes it op
 # 15, which the desktop host reports when it compiles the template (at startup,
 # or when a switch branch first shows).
-lower_attr : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
-lower_attr = |at, ctx, st, a|
+lower_attr : Attr(s), Pf(s), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
+lower_attr = |at, pf, st, a|
 	match at {
 		Static(n, v) => a.append(op(st, 10, 0, n, v))
 		# Codes 11 to 14: the hole kind is the code.
 		Hole(k, n, f) => a.append(op_with(k, n, "", { text: text_box(f), keys: st.keys, act: st.act, branch: st.branch }))
 		# Codes 20 to 27: the handler mode (bits 1, 2, 4) is the code minus 20. Mode bit 8,
 		# drop self (a `remove_if` in a stored list), is `n` 1 (docs/BOINK_WRITES.md 3.3).
-		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7), e, "", { text: st.text, keys: st.keys, act: act_box(h, ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
+		On(e, m, h) => a.append({ ..op_with(20 + m.bitwise_and(7), e, "", { text: st.text, keys: st.keys, act: act_box(h, pf.ctx), branch: st.branch }), n: m.div_trunc_by(8).to_u32() })
 		_ => a
 	}
 
 # `lower_attr`, and an item action outside its list is op 15 (`a` the event,
 # `b` the function) for the desktop host's startup check.
-lower_attr_checked : Attr(s), (U32 -> Ctx(s)), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
-lower_attr_checked = |at, ctx, st, a|
+lower_attr_checked : Attr(s), Pf(s), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
+lower_attr_checked = |at, pf, st, a|
 	match at {
 		RemoveIf(e, _) => a.append(op(st, 15, 0, e, "remove_if"))
 		OnList(e, _) => a.append(op(st, 15, 0, e, "on_list"))
 		Select(e) => a.append(op(st, 15, 0, e, "on_select"))
-		_ => lower_attr(at, ctx, st, a)
+		_ => lower_attr(at, pf, st, a)
 	}
 
 # Boxed functions for the host. Roc only makes them; the host calls them.
@@ -193,13 +216,13 @@ keys_box : Out.Keys(s) -> Box((Template.Call(s) -> List(Str)))
 keys_box = |f| Box.box(|c| f(Box.unbox(c.model), c.env, 0))
 
 # A switch branch is lowered when the host asks for its key (in `ev`).
-branch_box : (Str -> View(s)), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
-branch_box = |br, ctx, la| part_box(|c| Ok([br(c.ev)]), ctx, la)
+branch_box : (Str -> View(s)), Pf(s), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+branch_box = |br, pf, la| part_box(|c| Ok([br(c.ev)]), pf, la)
 
 # The table of a derive: [] when its value did not change, else op 16 (the next derive,
 # which holds the new value) and the child lowered with the new value.
-derive_box : (s, List(U64), U64 -> Try((View(s), View(s)), [Same])), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
-derive_box = |g, ctx, la|
+derive_box : (s, List(U64), U64 -> Try((View(s), View(s)), [Same])), Pf(s), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+derive_box = |g, pf, la|
 	part_box(
 		|c|
 			match g(Box.unbox(c.model), c.env, 0) {
@@ -207,7 +230,7 @@ derive_box = |g, ctx, la|
 				Ok((child, Derive(next))) => Ok([child, Derive(next)])
 				_ => Err(Same)
 			},
-		ctx,
+		pf,
 		la,
 	)
 
@@ -216,12 +239,12 @@ derive_box = |g, ctx, la|
 # one copy of `lower_node` in it (a second body cost about 5 KB in an app with switches).
 # The derive's op 16 comes from its `Derive` root, not from a list concat (a concat of
 # ops cost 5 to 7 KB).
-part_box : (Template.Call(s) -> Try(List(View(s)), [Same])), (U32 -> Ctx(s)), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
-part_box = |f, ctx, la|
+part_box : (Template.Call(s) -> Try(List(View(s)), [Same])), Pf(s), LowerAttr(s) -> Box((Template.Call(s) -> Template(s)))
+part_box = |f, pf, la|
 	Box.box(
 		|c|
 			match f(c) {
-				Ok(roots) => lower_node(roots, ctx, stubs({}), la)
+				Ok(roots) => lower_node(roots, pf, stubs({}), la)
 				Err(_) => { ops: [], gates: [] }
 			},
 	)
@@ -239,6 +262,20 @@ act_box = |h, ctx|
 					With(k) => k(m, env, 0, ev, ctx(block))
 				},
 			)
+		},
+	)
+
+# The start of an await's task, for the host: it calls it with the pending part's
+# block (the task's owner) and the key in `ev`. The task code is in `t` (made by
+# `View.await`), so an app with no await builds this box but links no task code.
+await_box : (Str, Ctx(s), (View(s) => {}) => {}), Pf(s), LowerAttr(s) -> Box((Template.Call(s) => Box(s)))
+await_box = |t, pf, la|
+	Box.box(
+		|c| {
+			# The settle lowers the part here (op 0: its render closure), in the closure that only
+			# `t` calls, so an app with no await links no settle code.
+			t(c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, lower_node((pf.roots)(part), pf, stubs({}), la)))
+			c.model
 		},
 	)
 

@@ -1,3 +1,5 @@
+import core.Template
+
 ## Functions the host implements, one for each JS feature. Private to the
 ## platform: only `Ctx` calls them (through `ctx_for` in main.roc), so a reply
 ## is typed on the model of its block (docs/BOINK_SIGNALS.md, 7).
@@ -74,4 +76,10 @@ Host :: [].{
 
 	## The result of a child that ended (`Task.await!`). The host adds a reference.
 	take! : U64 => Box(({} -> a))
+
+	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
+	## its settled part (op 0 its render closure, then the part), for the await whose
+	## pending part is block `block`, the task's owner. The host swaps it in for the
+	## pending part, or drops it when that block is no longer the await's pending block.
+	settle! : U32, Box(Template(a)) => {}
 }

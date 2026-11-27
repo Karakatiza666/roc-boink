@@ -68,7 +68,16 @@ Live(s) := [
 
 	## A derive: the next derive (it holds the value) and the live child of the value.
 	LDerive(View(s), Live(s)),
+
+	## An await: key hole, pending part, the start of its task, the key it mounted with,
+	## the settled part (`Err(Pending)` while the task runs) and the live part it shows.
+	LAwait(Out.Text(s), View(s), Start(s), Str, Try(View(s), [Pending]), Live(s)),
 ]
+
+# The start of an await's task (`View.Await`): key, the Ctx of its block, the settle.
+Start(s) : (Str, Ctx(s), (View(s) => {}) => {})
+
+
 
 # A mounted element, as a selector sees it, with its identity (`node`).
 Elem : { node : U64, tag : Str, id : Str, classes : List(Str) }
@@ -90,9 +99,38 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	html : TestHost(s) -> Str
 	html = |h| print(h.live)
 
-	## The render law: the live DOM equals a static render of the model.
+	## The render law: the live DOM equals a static render of the model. The static
+	## render shows an await's pending part; a settled await's part is checked against
+	## the static render of that part (docs/BOINK_TASK_WRITES.md 4.2, Q5).
 	lawful : TestHost(s) -> Bool
-	lawful = |h| print(h.live) == View.render(h.view, h.model)
+	lawful = |h| law_ok(h.live, View.render_in(h.view, h.model, [], Bool.True), h.model, [])
+
+	## The awaits mounted now, in document order (those in settled parts too), as
+	## "key" while the task runs and "key settled" after it settled.
+	awaits : TestHost(s) -> List(Str)
+	awaits = |h| awaits_of(h.live, []).map(|a| if (a.settled) "${a.key} settled" else a.key)
+
+	## Run the task of await number `n` (in the order of `awaits`) with `aw`, for example
+	## `Await.scripted`, as a host runs a pending block's task: at once, with the key it
+	## mounted with. When the task ends with a value or an error, `next!` gets the host
+	## with that part mounted in place of the pending part; a task that ends `Canceled`
+	## settles nothing, and `next!` is not called. Roc has no mutable cell, so the steps
+	## after a settle go in `next!` (continuation passing), and `settle!` returns when the
+	## task ends. `roc test` cannot run it: an `expect` cannot call an effectful function.
+	settle! : TestHost(s), U64, Await, (TestHost(s) => {}) => {}
+	settle! = |h, n, aw, next!|
+		match awaits_of(h.live, []).get(n) {
+			Ok(a) =>
+				(a.start)(
+					a.key,
+					task_ctx(h.model, a.env, aw),
+					|part| {
+						(live, stats, _) = settle_in(h.live, n, part, h.model, [], [], { evals: 0, writes: 0, next: h.stats.next }, 0)
+						next!({ view: h.view, model: h.model, live, stats })
+					},
+				)
+			Err(_) => crash "no await with this number"
+		}
 
 	## The task nodes mounted now, in document order, as "name key" (a
 	## `task` has the key "", an `effect` the name ""): which tasks this
@@ -302,7 +340,7 @@ block_env = |live, want, path, env|
 			LText(_) | LHole(_, _) | LSub(_, _, _, _) => Err(Gone)
 			LEl(_, _, _, lcs) => first_env(lcs, want, path, env)
 			LShow(_, _, cur) => first_env(cur, want, path, env)
-			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => block_env(lc, want, path, env)
+			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => block_env(lc, want, path, env)
 			LEach(_, _, items, _) =>
 				match want.get(path.len()) {
 					Ok(Item(key)) => {
@@ -358,7 +396,7 @@ dom_of = |live|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => dom_of(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => dom_of(lc)
 		LSub(node, kind, arg, _) => [Sub({ node, kind, arg })]
 	}
 
@@ -448,6 +486,11 @@ mount = |node, model, env, path, st|
 			(LGate(d, lc), st1)
 		}
 		Sub(kind, arg, k) => (LSub(st.next, kind, arg, k), { ..st, next: st.next + 1 })
+		# An await mounts its pending part; its task runs when a test settles it (`settle!`).
+		Await(k, p, t) => {
+			(lc, st1) = mount(p, model, env, path, { ..st, evals: st.evals + 1 })
+			(LAwait(k, p, t, Out.str(k, model, env), Err(Pending), lc), st1)
+		}
 		# A derive mounts its child as of the model (its first call always gives one).
 		Derive(g) =>
 			match g(model, env, 0) {
@@ -626,6 +669,19 @@ refresh = |live, model, env, path, origin, w, g, st|
 					}
 				_ => (live, st)
 			}
+		# A new key frees the part (the host cancels the task) and mounts the pending part
+		# again; the same key refreshes the part it shows.
+		LAwait(k, p, t, old_key, part, lc) => {
+			key = Out.str(k, model, env)
+			st1 = { ..st, evals: st.evals + 1 }
+			if key == old_key {
+				(lc2, st2) = refresh(lc, model, env, path, origin, w, g, st1)
+				(LAwait(k, p, t, key, part, lc2), st2)
+			} else {
+				(lc2, st2) = mount(p, model, env, path, { ..st1, writes: st1.writes + 1 })
+				(LAwait(k, p, t, key, Err(Pending), lc2), st2)
+			}
+		}
 		LGate(d, lc) =>
 			if !g.on {
 				(lc2, st1) = refresh(lc, model, env, path, origin, w, g, st)
@@ -755,7 +811,12 @@ resolved = |las|
 	)
 
 print : Live(s) -> Str
-print = |live|
+print = |live| printed(live, Bool.False)
+
+# The live DOM. `law`: an await's part is between the bytes 2 and 3, and a settled
+# part is byte 5 (`law_ok` checks it against its own static render).
+printed : Live(s), Bool -> Str
+printed = |live, law|
 	match live {
 		LText(t) | LHole(_, t) => View.escape_text(t)
 		LEl(_, tag, las, lcs) => {
@@ -767,17 +828,182 @@ print = |live|
 						acc,
 						match c {
 							LText(t) | LHole(_, t) if raw => t
-							_ => print(c)
+							_ => printed(c, law)
 						},
 					),
 			)
 			"${View.open_tag(tag, resolved(las))}${inner}${View.close_tag(tag)}"
 		}
-		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, print(li)))
-		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, print(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => print(lc)
+		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed(li, law)))
+		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed(c, law)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => printed(lc, law)
+		LAwait(_, _, _, _, part, lc) =>
+			if !law {
+				printed(lc, law)
+			} else {
+				match part {
+					Ok(_) => "\u(2)\u(5)\u(3)"
+					Err(Pending) => "\u(2)${printed(lc, law)}\u(3)"
+				}
+			}
 		LSub(_, _, _, _) => ""
 	}
+
+# ---- awaits ----
+
+# The render law of `live` against `stat`, the static render of its view at `env` with
+# await parts marked: the live DOM with each settled part as byte 5 equals `stat` with
+# the same parts masked, and each settled part's live DOM equals its own static render.
+law_ok : Live(s), Str, s, List(U64) -> Bool
+law_ok = |live, stat, model, env| {
+	outer = awaits_of(live, env).keep_if(|a| a.outer)
+	page = printed(live, Bool.True) == mask(stat, outer.map(|a| a.settled))
+	page and settled_parts(live, env).all(|(part, lc, e)| law_ok(lc, View.render_in(part, model, e, Bool.True), model, e))
+}
+
+# The static render with the await parts that settled (`settled`, by await in
+# document order) replaced by byte 5. An await in a masked part has no entry.
+mask : Str, List(Bool) -> Str
+mask = |stat, settled| {
+	var $out = []
+	var $k = 0
+	# The depth inside a masked part (0: not in one).
+	var $skip = 0
+	for b in stat.to_utf8() {
+		if $skip > 0 {
+			if b == 2 {
+				$skip = $skip + 1
+			} else if b == 3 {
+				$skip = $skip - 1
+				if $skip == 0 {
+					$out = $out.append(3)
+				}
+			}
+		} else if b == 2 {
+			$out = $out.append(2)
+			if settled.get($k) ?? Bool.False {
+				$out = $out.append(5)
+				$skip = 1
+			}
+			$k = $k + 1
+		} else {
+			$out = $out.append(b)
+		}
+	}
+	Str.from_utf8_lossy($out)
+}
+
+# A mounted await, as `awaits` lists it. `outer`: not in a settled part.
+Found(s) : { key : Str, start : Start(s), env : List(U64), settled : Bool, outer : Bool }
+
+# The awaits of `live` in document order, those in settled parts too.
+awaits_of : Live(s), List(U64) -> List(Found(s))
+awaits_of = |live, env|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(awaits_of(c, env)))
+		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(awaits_of(li, env.append(View.item_at(k, i)))))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(awaits_of(c, env)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => awaits_of(lc, env)
+		LAwait(_, _, t, key, part, lc) => {
+			settled = part.is_ok()
+			inner = awaits_of(lc, env).map(|a| if (settled) { ..a, outer: Bool.False } else a)
+			[{ key, start: t, env, settled, outer: Bool.True }].concat(inner)
+		}
+	}
+
+# The settled parts of `live` that are in no settled part, with their live DOM and env.
+settled_parts : Live(s), List(U64) -> List((View(s), Live(s), List(U64)))
+settled_parts = |live, env|
+	match live {
+		LText(_) | LHole(_, _) | LSub(_, _, _, _) => []
+		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(settled_parts(c, env)))
+		LEach(_, _, items, _) => items.fold_with_index([], |acc, (k, li), i| acc.concat(settled_parts(li, env.append(View.item_at(k, i)))))
+		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(settled_parts(c, env)))
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => settled_parts(lc, env)
+		LAwait(_, _, _, _, part, lc) =>
+			match part {
+				Ok(p) => [(p, lc, env)]
+				Err(Pending) => settled_parts(lc, env)
+			}
+	}
+
+# Await number `n` of `live` (document order, `i` the awaits before `live`) with `part`
+# mounted in place of what it shows. Gives the live tree, the stats and the awaits seen.
+settle_in : Live(s), U64, View(s), s, List(U64), List(Step), Stats, U64 -> (Live(s), Stats, U64)
+settle_in = |live, n, part, model, env, path, st, i|
+	if i > n {
+		(live, st, i)
+	} else {
+		match live {
+			LText(_) | LHole(_, _) | LSub(_, _, _, _) => (live, st, i)
+			LEl(id, tag, las, lcs) => {
+				(lcs2, st1, i1) = settle_list(lcs, n, part, model, env, path, st, i)
+				(LEl(id, tag, las, lcs2), st1, i1)
+			}
+			LEach(keys, item, items, sel) => {
+				(items2, st1, i1, _) = items.fold(
+					([], st, i, 0),
+					|(acc, s1, j, x), (k, li)| {
+						(li2, s2, j2) = settle_in(li, n, part, model, env.append(View.item_at(k, x)), path.append(Item(k)), s1, j)
+						(acc.append((k, li2)), s2, j2, x + 1)
+					},
+				)
+				(LEach(keys, item, items2, sel), st1, i1)
+			}
+			LShow(f, tmpl, cur) => {
+				(cur2, st1, i1) = settle_list(cur, n, part, model, env, path, st, i)
+				(LShow(f, tmpl, cur2), st1, i1)
+			}
+			LSwitch(k, br, cache, key, lc) => {
+				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
+				(LSwitch(k, br, cache, key, lc2), st1, i1)
+			}
+			LGate(d, lc) => {
+				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
+				(LGate(d, lc2), st1, i1)
+			}
+			LDerive(nx, lc) => {
+				(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i)
+				(LDerive(nx, lc2), st1, i1)
+			}
+			LAwait(k, p, t, key, old, lc) =>
+				if i == n {
+					(lc2, st1) = mount(part, model, env, path, { ..st, writes: st.writes + 1 })
+					(LAwait(k, p, t, key, Ok(part), lc2), st1, i + 1)
+				} else {
+					(lc2, st1, i1) = settle_in(lc, n, part, model, env, path, st, i + 1)
+					(LAwait(k, p, t, key, old, lc2), st1, i1)
+				}
+		}
+	}
+
+settle_list : List(Live(s)), U64, View(s), s, List(U64), List(Step), Stats, U64 -> (List(Live(s)), Stats, U64)
+settle_list = |lives, n, part, model, env, path, st, i|
+	lives.fold(
+		([], st, i),
+		|(acc, s1, j), c| {
+			(c2, s2, j2) = settle_in(c, n, part, model, env, path, s1, j)
+			(acc.append(c2), s2, j2)
+		},
+	)
+
+# The Ctx of an await's block in `settle!`: `send!` runs a task at once with `aw` and
+# drops its end write (an await task writes nothing); effects with a reply and the
+# effects without one do nothing; reads see the model and the env of the block.
+task_ctx : s, List(U64), Await -> Ctx(s)
+task_ctx = |model, env, aw| {
+	send!: |q|
+		match q {
+			Task(g) => {
+				_ = g(aw)
+				{}
+			}
+			Reply(_, _) => {}
+		},
+	say!: |_, _, _| {},
+	access!: |_, _| (model, env),
+}
 
 task_list : Live(s) -> List(Str)
 task_list = |live|
@@ -790,7 +1016,7 @@ task_list = |live|
 		LEl(_, _, _, lcs) => lcs.fold([], |acc, c| acc.concat(task_list(c)))
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(task_list(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(task_list(c)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => task_list(lc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => task_list(lc)
 	}
 
 # ---- handlers and selectors ----
@@ -852,7 +1078,7 @@ walk = |live, env, path, chain, acc|
 		LEach(_, _, items, _) =>
 			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => walk(lc, env, path, chain, acc)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => walk(lc, env, path, chain, acc)
 		LSub(node, kind, arg, a) => {
 			event = if (kind == "window") arg else kind
 			me = chain.append({ node, tag: kind, id: "", classes: [] })
@@ -876,7 +1102,7 @@ elems = |live, chain|
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(elems(li, chain)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(elems(c, chain)))
-		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) => elems(lc, chain)
+		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => elems(lc, chain)
 		LSub(node, kind, _, _) => [chain.append({ node, tag: kind, id: "", classes: [] })]
 	}
 
