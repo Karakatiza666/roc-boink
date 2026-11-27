@@ -1070,3 +1070,69 @@ An earlier bisection in this row blamed "any twelfth `View` variant". It was wro
 | AW2 | The desktop platform lowers with `lower_checked`, so its awaits stay pending until it uses a settling lowering |
 | Later | `Lift.up_all` (`each_policy`) and `Lift.writer_in` (`memo`) do not look into an await's parts, as for `Derive` |
 
+
+## Y0c result: where `Writer(a)`'s bytes at `--opt=speed` go
+
+Measured 2026-11-27 on `d764c9b`, roc nightly-2026-11-15-f25da45, release flavor, every build capped (16 GB, no swap) in the shared lock. No tracked file changed except this section and the Y0c row. Files (untracked), all in `.tmp/y0c/`: `apps/` (Y0's `sm`, `sw`, `sww` on today's core; minimal probes `m1` to `w6`; reproduction attempts `r1` to `r5`); `probe.patch` (Y0's `Io.writer`, for `sw` only); `funcs.py` (function sizes from the name section), `dis.py` (a wasm call graph and body listing), `cmp.py` (a function diff); `irbuild.sh` (a build that copies roc's bitcode from `ROC_CACHE_DIR` before roc deletes it, then `zig clang -cc1 -emit-llvm` turns it into text) and `ir/dupsw.py` (switches whose cases all call one function); `Io.f2.roc`, `Io.f3.roc`, `Io.fix1.roc` (the workarounds below); `repro/` (the reproduction).
+
+### Y0c.1 The deltas on today's master
+
+| App | `--opt=size` | Against `sm` | `--opt=speed` | Against `sm` |
+|---|---|---|---|---|
+| `sm` (one `Io(Model)` task) | 90,527 | - | 113,133 | - |
+| `sw` (`Io(a)` writers) | 92,107 | +1,580 | 114,045 | +912 |
+| `sww` (`Writer(a)`) | 90,575 | +48 | 114,886 | **+1,753** |
+
+Every app is about 3.2 kB larger than in Y0b (the host has grown since `5eec6e2`); the deltas are those of Y0b to the byte.
+
+### Y0c.2 Function diff (`--debug`, speed)
+
+`--debug` keeps the name section. Its builds differ slightly from the plain ones (one function more, code 657 B larger in `sm`), so the totals are those of the `--debug` builds; the deltas agree within 20 B. Roc functions have hashed names, so they are matched by size and by their callees.
+
+| Part (wasm code bytes) | `sm` | `sww` | Δ |
+|---|---|---|---|
+| `roc_builtins_str_split` as its own function | 0 (inlined once) | 1,388 | **+1,388** |
+| Refcount helpers (`roc_llvm_rc_*`) | 4,667 | 5,160 | +493 |
+| Roc functions | 34,199 | 34,048 | -151 (the task +98, the reply dispatcher -247) |
+| Code section | 108,263 | 109,993 | +1,730 |
+
+The search's `shown` write calls `Str.split_on`. In `sm` the reply dispatcher has it once, and LLVM inlines `str_split` there. In `sww` the dispatcher has the same `shown` write body twice, with identical code and only the branch depths different. So `str_split` has two call sites, and LLVM keeps it as its own function. The dispatcher's `br_table` has 9 entries in `sww`: 8 arms for 4 written writer types, plus the default.
+
+### Y0c.3 Cause: the Roc compiler makes two identical members of one lambda set
+
+In the bitcode before LLVM's passes, the closure that `Io.of_task` gives the host (`|a, env, _| f(a, env)`, applied through the platform's boxed `after_task`) switches on the lambda-set tag of `f`. In `sww`, `f` has two members for each writer type, tags 0 and 1. Both members call the same specialization of `writer_access`'s inner closure `|s, _| lens.modify(s, f)`, with the same arguments. The default case is `roc_runtime_error`. The minimal one-writer probe `w1` has one such pair, and `sww` has four. `m1` (`Io(Model)`), `sw` (`Io(a)`) and `w6` (`Io.focus`) have none. Every web app, `sm` too, has one other such pair in platform or core code; it is not attributed here.
+
+| What changes (`w1`: one `Writer`; `w4`: `Io.writer_access` called from the app; `sww`) | Duplicate member |
+|---|---|
+| As in core: `tag = 256 * (k + 1)`, then `(io.write!)(mode + tag, \|s, _\| lens.modify(s, f))` | Yes |
+| Only the write path (modes 2 to 4 removed) | Yes |
+| No `tag` (`mode + 256`, `mode`, or `0`) | No |
+| `tag` kept; the inner closure gets `\|a\| f(a)` in place of `f` | No |
+| `256 * (k + 1)` computed inside the call (F3); or the inner closure made by a top-level `through(lens, f)` (F2) | No |
+| `read!` and `when!` removed from `Writer` | Yes (`w1` the same to the byte) |
+| `Writer.write!` passes `\|a\| f(a)` | Yes, and larger (`--debug`: `w1` +66 B, `sww` +428 B) |
+
+What triggers it: a returned closure that captures a let-bound value (`tag`) and passes its own argument into the closure that it hands to a stored function, where that closure is later called through a box. `.tmp/y0c/repro/` reproduces it without core. `dup.roc` has the duplicate pair and `nodup.roc` does not; the two differ in one line, the captured `tag`. Without the box (`apps/r5.roc`) there is no duplicate. This is the compiler's lambda-set specialization, not our code. Nothing was filed upstream.
+
+### Y0c.4 Attribution of +1,753 B, and the workarounds
+
+| Build of `sww` | `--opt=size` | Against `sm` | `--opt=speed` | Against `sm` |
+|---|---|---|---|---|
+| Core as on master | 90,575 | +48 | 114,886 | +1,753 |
+| F3: `(io.write!)(mode + 256 * (k + 1), ...)`, no `tag` | 90,931 | +404 | **113,455** | **+322** |
+| F2: the inner closure from a top-level helper | 90,931 | +404 | 113,455 | +322 |
+| The inner closure gets `\|a\| f(a)` | 92,269 | +1,742 | 114,012 | +879 |
+
+| Part of the speed delta | Bytes |
+|---|---|
+| The duplicate lambda-set members (master minus F3): `str_split` out of line (+1,388), and each written writer type's body twice in the reply dispatcher | **1,431** |
+| What a writer costs without them (F3 against `sm`): code +290 (refcount helpers for the writer closures' captures +406, Roc functions -168, `--debug` figures), data +26, other sections +6 | 322 |
+| Total | 1,753 |
+
+At `--opt=size` the duplicates are in the bitcode too. LLVM keeps each body out of line once and calls it from both arms, so they cost little: +48 B against `Io(Model)`. Without the duplicates (F3), LLVM inlines each single-use body into the dispatcher, and that is 356 B larger (`--debug`: one 3,372 B function in place of 1,356 + 1,049 + 389 + 189 B).
+
+`Io(a)` writers, +912 B at speed: no duplicate members (checked in the bitcode). The reply dispatcher is +607 B (one arm per `Io(a)` type, through the focus chain), the task +156 B and the refcount helpers +104 B. This is Y0's cause: one `Io(a)` instance per field type.
+
+### Y0c.5 Decision: no code change
+
+The cause is in the compiler. The workarounds found trade size for speed: F3 saves 1,431 B at speed and costs 356 B at `--opt=size`, the setting of every budget except `jsbench_tpl`. No budgeted app builds a `Writer` today (only `examples/writers.roc` and the test apps), so neither form moves a gate. F3 is one line in `Io.writer_access`, keeps the API and the design, and is ready (`.tmp/y0c/Io.f3.roc`) if speed builds of writer apps matter more than size builds. It can also go once the compiler no longer duplicates the member; `repro/` checks that.
