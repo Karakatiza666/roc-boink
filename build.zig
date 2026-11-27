@@ -465,12 +465,15 @@ fn addTailwind(b: *std.Build) void {
         const gen = b.addSystemCommand(&.{ "sh", "scripts/tailwind.sh", "-i", b.fmt("{s}/app.css", .{dir}), "-o", b.fmt("{s}/tw.css", .{dir}) });
         gen.has_side_effects = true;
         gen_step.dependOn(&gen.step);
-        const fresh = b.addSystemCommand(&.{ "sh", "-c",
+        const fresh = b.addSystemCommand(&.{
+            "sh", "-c",
             \\set -e
             \\sh scripts/tailwind.sh -i "$1/app.css" -o "$2" 2>/dev/null
             \\if cmp -s "$2" "$1/tw.css"; then echo "[tailwind] $1/tw.css is current"; else
             \\  echo "[tailwind] $1/tw.css is stale (run: zig build tailwind)"; diff "$1/tw.css" "$2" | head -20; exit 1; fi
-        , "sh", dir });
+            ,
+            "sh", dir,
+        });
         _ = fresh.addOutputFileArg("tw.css");
         fresh.has_side_effects = true;
         fresh.stdio = .inherit;
