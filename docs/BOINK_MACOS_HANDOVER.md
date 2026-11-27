@@ -106,7 +106,7 @@ Line counts of the upstream host files [measured, `wc -l`]:
 | `docs/BOINK_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
 | `docs/BOINK_RUN_WRITES.md` | 3 (arms and arm reports) | run-time write sets; they reach the engine through `roc_edit` |
 | `docs/BOINK_TASK_WRITES.md` | 3 (writers: `io : Io({})`, `Writer(T)`, `ctx.at`), 4.3 (await in engine and core), "User decisions after Y0, Y0b and AW0b" | what tasks and `{#await}` need from a host (T17, AW6) |
-| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners (O10) |
+| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners; a macOS runner is planned (T17s, O10) |
 | `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | for T18 only; A10 is done, but T18 comes after T17: do not start it in this PR |
 | `docs/ANIMATION_ENGINES.md` | 6.4 (macOS fit) | for T18 only: the `MacAnim` engine module and the Core Animation players |
 | `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |
@@ -145,7 +145,7 @@ A reply is a boxed function, as on the web platform: the host calls it with `{ m
 | Glue | `roc_platform_abi.zig` | `roc glue platforms/desktop/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 
-Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18), no `startAwait` hook (AW6.5b), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. `hint_quiet` at adapter.zig:124 is a leftover: the engine reads no such option since C4c (quiet is gone); remove it when you next change the file.
+Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18), no `startAwait` hook (AW6.5b), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
 
 | Entry | Use |
 |---|---|
@@ -163,7 +163,7 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (T14) |
 | C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
 | C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
-| SLOT kinds | `boink_engine.h:136-144` names kinds 0, 1, 2, 4, 5 and 6. The engine also has slot kinds 16 (a derived value, K1 and K2) and 17 (an await block), which reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); the header has no names for them yet |
+| SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too slot kinds 16 (a derived value, K1 and K2) and 17 (an await block), which reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
 | C3 | a windowed list (`Mac.each_window`, T13b): the `list` children are `row` and `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted (no view). The first gap's `rows` is the start index, the `row` children after it are the rows in sight, the last gap's `rows` is the rows after them; `numberOfRows` is the sum. No value is in points |
 
 Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
@@ -232,7 +232,7 @@ The shared parts changed a lot after the first version of this brief. Most chang
 | Await blocks: `{#await}`, op 17, `View.Await`, `ops` takes the settle argument | AW0 to AW7, `docs/BOINK_TASK_WRITES.md` 4.3 | boink error `AWAIT TARGET` (`awaits = false`) | Must: accept a SLOT of kind 17 if an L3 app builds `View.Await` (its pending part stays). Later (AW6 step 6.5b, after T17): `startAwait(bh, f, arg)` in the adapter, so the pending block owns the task; a hosted `roc_settle` (`Host.settle! : U32, Box(Template(a)) => {}`) that hands the table to `Engine.settle`; `roc_view` as `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)`, as on the desktop; then `awaits = true` [source: hostlib/engine/engine.zig:57-61, :1046, :1073; platforms/desktop/main.roc:49, :115-132; platforms/dvui/host/engine/engine.zig:229-234] |
 | Task writers: a task gets `io : Io({})` and one opaque `Writer(T)` per written place (`ctx.at(p).run!(\|io, w\| ...)`); no `Io(T)` task form | X2, X2b, Y0, Y0b; `docs/BOINK_TASK_WRITES.md` 3 and its user decisions | no tasks in stage 1: the first task start crashes (1.6) | Later (T17): the host's `access` maps `mode >> 8` (writer tag) to the writer's set id; a task keeps one `u64` (a set id, or its writer list in bits 32 and up); a child task keeps its parent's list. The desktop and DVUI `Host.write!` are the models (`docs/BOINK_TASK_WRITES.md` 3.3) |
 | Animation bits in the `.tree` output: a template knows its `ANIM_*` bits | E8a (done), `hostlib/engine/compile.zig:137-141, :473-475` | ready; unused (no `leave` hook) | Must: nothing; the engine removes every block at once without `leave`. Later (T18): the hooks `intro`, `leave`, `revive`, `flip`, `onLeave` and a `left` entry (`Engine.left`, engine.zig:678), records for them (`docs/ANIMATION_DESIGN.md` 4.6), `packages/macos/MacAnim.roc` and `.engine` in the schema (`docs/ANIMATION_ENGINES.md` 6.4). The DVUI adapter (E8c, E8e) is the reference: `platforms/dvui/host/engine/engine.zig:195-215`. A windowed each plays no animation (`docs/ANIMATION_DESIGN.md` 4.7) |
-| `.scm` specs: one spec format and four runners (native TestHost, web, desktop, DVUI) | SP0 to SP3 (done), SP3b to SP6, `docs/BOINK_SPECS.md` | no macOS runner; no plan row | May: port upstream's `tests/specs/*.scm` as scripted runs (3, "Should"). A macOS runner is open (O10) |
+| `.scm` specs: one spec format and four runners (native TestHost, web, desktop, DVUI) | SP0 to SP3 (done), SP3b to SP6, `docs/BOINK_SPECS.md` | no macOS runner yet; plan row T17s (user decision 2026-11-28) | May: port upstream's `tests/specs/*.scm` as scripted runs (3, "Should"). The planned runner reads the canonical step lines of `Emit.driver` (T17s, O10) |
 | Size record: `perf/sizes.tsv`, CI step `sizes` | BM0, BM1, BM1r, `docs/BOINK_BENCHMARKS.md` 3, 4 | no macOS row; web wasm only | Must, for a shared-part change: the `sizes` step passes (4.2). A macOS row is not planned |
 | Windowed list in `.boink`: `{#each ... window={win}}`, `keep_if` | LW1 to LW7, `docs/TEMPLATES_DESIGN.md` 5.13 | done on Linux (1.7) | Must: the Swift side of 1.7 |
 
@@ -505,7 +505,7 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 | O7 | Did the shared engine, core or boink change? If yes, the evidence of 4.2 |
 | O8 | Did upstream change after the commit in `UPSTREAM.md`? What did you take from it? |
 | O9 | Binary size and time to first window against upstream |
-| O10 | Can the upstream specs (`tests/specs/*.scm`, with `expect-dump`) run on this platform as they are, or is a new dump format better? Boink now has its own `.scm` format (roc-signals syntax plus Boink checks, `docs/BOINK_SPECS.md` 1, 3) with four runners. No plan row names a macOS runner. Would a fifth driver on the engine adapter, as the DVUI driver (`platforms/dvui/host/specsteps.zig`, canonical step lines from `Emit.driver`), fit? |
+| O10 | Can the upstream specs (`tests/specs/*.scm`, with `expect-dump`) run on this platform as they are, or is a new dump format better? Boink now has its own `.scm` format (roc-signals syntax plus Boink checks, `docs/BOINK_SPECS.md` 1, 3) with four runners. **Answered yes (user, 2026-11-28):** a fifth runner on the engine adapter, as the DVUI driver (`platforms/dvui/host/specsteps.zig`) reads the canonical step lines from `Emit.driver`; plan row T17s of `docs/TEMPLATE_TARGETS.md` (after T17 and SP3b). |
 | O11 | What did T18 (animation) and AW6 step 6.5b (`{#await}`) need from the adapter, beyond 1.8? Only if you started them |
 
 ## 7. Licence

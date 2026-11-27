@@ -140,7 +140,9 @@ enum {
     BOINK_SLOT_SWITCH = 2,
     BOINK_SLOT_EACH_SEL = 4,
     BOINK_SLOT_EACH_DEPS = 5,
-    BOINK_SLOT_GATE = 6
+    BOINK_SLOT_GATE = 6,
+    BOINK_SLOT_DERIVE = 16, /* a derived value (K1, K2): an anchor with no view */
+    BOINK_SLOT_AWAIT = 17   /* an await block (AW): an anchor with no view */
 };
 
 /* HANDLER mode bits. */

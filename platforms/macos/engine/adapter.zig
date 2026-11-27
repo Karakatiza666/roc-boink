@@ -121,7 +121,6 @@ pub fn Adapter(comptime R: type) type {
             pub const style_groups = false;
             pub const mount_writes_false = false;
             pub const empty_str = R.empty_str;
-            pub const hint_quiet = "";
             pub const hint_shape = "a .keeps_items() hint";
             pub const hint_gate = "each or focus";
 

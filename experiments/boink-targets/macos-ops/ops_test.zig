@@ -333,7 +333,6 @@ fn Recorder(comptime Fix: type) type {
             /// As the DVUI tree host: a mount writes a false boolean hole too.
             pub const mount_writes_false = true;
             pub const empty_str = &EMPTY;
-            pub const hint_quiet = "";
             pub const hint_shape = "";
             pub const hint_gate = "";
 

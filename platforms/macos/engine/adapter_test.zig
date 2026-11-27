@@ -1855,3 +1855,25 @@ fn winTexts(R: *Replay) ![]const u8 {
 test {
     _ = ops;
 }
+
+// The header names every slot kind the engine emits, with the engine's value (non-Zig hosts
+// hard-code no number).
+fn headerValue(comptime name: []const u8) !u32 {
+    const h = @embedFile("boink_engine.h");
+    const at = std.mem.indexOf(u8, h, name ++ " = ") orelse return error.NameMissing;
+    var i = at + name.len + 3;
+    var v: u32 = 0;
+    while (i < h.len and h[i] >= '0' and h[i] <= '9') : (i += 1) v = v * 10 + (h[i] - '0');
+    return v;
+}
+
+test "boink_engine.h: the SLOT kind names equal the engine's" {
+    try tt.expectEqual(@as(u32, compile.SLOT_EACH), try headerValue("BOINK_SLOT_EACH"));
+    try tt.expectEqual(@as(u32, compile.SLOT_SHOW), try headerValue("BOINK_SLOT_SHOW"));
+    try tt.expectEqual(@as(u32, compile.SLOT_SWITCH), try headerValue("BOINK_SLOT_SWITCH"));
+    try tt.expectEqual(@as(u32, compile.SLOT_EACH_SEL), try headerValue("BOINK_SLOT_EACH_SEL"));
+    try tt.expectEqual(@as(u32, compile.SLOT_EACH_DEPS), try headerValue("BOINK_SLOT_EACH_DEPS"));
+    try tt.expectEqual(@as(u32, compile.SLOT_GATE), try headerValue("BOINK_SLOT_GATE"));
+    try tt.expectEqual(@as(u32, compile.DERIVE), try headerValue("BOINK_SLOT_DERIVE"));
+    try tt.expectEqual(@as(u32, compile.AWAIT), try headerValue("BOINK_SLOT_AWAIT"));
+}

@@ -9,7 +9,7 @@ Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `
 | Format | RS's `.scm` syntax: `(test NAME (setup ...) (steps ...))`, the same file extension, the same names for the steps Boink shares with RS. Boink adds its own checks (law, calls, allocs, same node) and host steps in `(only HOST ...)` blocks |
 | Where | Beside each app: `examples/<app>/specs/*.scm`; for a test app, `tests/<suite>/specs/*.scm` beside it (as RS `examples/*/specs/`) |
 | Parser | One parser, in Roc: a new package `packages/spec` (`Scm.roc`, `Step.roc`). The TestHost and web runners import it. The same package emits a canonical step-line form; the desktop (Rust) and DVUI (Zig) drivers read that form with the tokenizer they have today |
-| Runners | Four: TestHost (Roc model, no browser), web (`roc-playwright`), desktop (Blitz harness and task driver), DVUI (`script.zig`). One verdict line per step; the gate compares them |
+| Runners | Four: TestHost (Roc model, no browser), web (`roc-playwright`), desktop (Blitz harness and task driver), DVUI (`script.zig`). A macOS runner is planned (T17s of `docs/TEMPLATE_TARGETS.md`, user decision 2026-11-28; it reads the lines of `Emit.driver`). One verdict line per step; the gate compares them |
 | Walks, soak | DVUI's monkey mode becomes the shared `--walk SEED STEPS`; soak is a walk with a high step count and an allocation bound, outside the default gates |
 | Fuzz | Seeded loops with a step limit in `zig build test` (keyed plan, LIS, read pages after H3), each against a slow model. Zig `--fuzz` only by hand, never in a gate |
 

@@ -1043,7 +1043,8 @@ pub fn Engine(comptime H: type) type {
                 ACT_DEPS = compile.ALL;
             };
             var arg = CallArg{ .model = H.box(MODEL), .env = envArg(), .ev = H.rocStr(key), .block = handleOf(kid) };
-            if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, &MODEL, &arg);
+            // A host with no `startAwait` (macOS): boink rejects `{#await}` there (AWAIT TARGET, AW6a), so this branch is not reached today.
+            if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, @as(*anyopaque, @ptrCast(&MODEL)), &arg);
             if (DEBUG) STAT_AWAITS += 1;
         }
 
