@@ -1,0 +1,128 @@
+# The search template (examples/dvui_tpl/search/Search.boink; step AW6.1b of
+# docs/BOINK_TASK_WRITES.md): boink's `{#await}` on the DVUI host, at run time. Each step
+# checks the hole calls it makes (`expect calls`: the last event, or the last settle of an
+# `advance`) and the render law. A settle frees the pending block, which cancels the
+# settling task (R7: its end writes nothing), so `canceled` counts each settle too.
+# `dropped` counts the end write of each canceled task, so it equals `canceled`; a stale
+# settle (a task that was not canceled when its block went) would add a "settle dropped (not
+# a pending block)" to it.
+# The routes come first: the awaits start their tasks at the mount.
+route GET http://search.test/q/a 200 "A" 100
+route GET http://search.test/q/slow 200 "SLOW" 2000
+route GET http://search.test/q/fail 404 "" 100
+route GET http://search.test/q/once 200 "O" 50
+route GET http://search.test/q/side 200 "S" 500
+route GET http://search.test/detail 200 "D" 100
+sim
+# The mount starts the search of "a" and the short form's task.
+expect text #loading "Searching a"
+expect counters started=2 canceled=0 running=2
+expect law
+# A field no await reads: its label only; the key hole (`/query`) and the short form's
+# key (`/@part`) are not called.
+click #other
+expect calls 1
+expect text #o "1"
+expect counters started=2
+expect law
+# The short form `{#await t then v}` settles: its one hole.
+advance 50
+expect calls 1
+expect text #short "O"
+expect law
+# The `{:then}` part: `{hits}`, `{count}`, the nested key and the nested pending part's
+# `{retry}`.
+advance 50
+expect calls 4
+expect text #got "A"
+expect text #n "n=0"
+expect text #detail "detail 0"
+expect law
+# `count`, which the part reads: that hole only (`{hits}` is in `/@part`).
+click #inc
+expect calls 1
+expect text #n "n=1"
+expect law
+# The nested await settles: its `{info}` hole.
+advance 100
+expect calls 1
+expect text #detail "D 0 of A"
+expect law
+# A handler in the part writes `retry` (`click /retry`): the nested `key=` await restarts,
+# the nested key hole and the hole of its new pending part.
+click #again
+expect calls 2
+expect text #detail "detail 1"
+expect counters started=4
+expect law
+advance 100
+expect calls 1
+expect text #detail "D 1 of A"
+expect law
+# A `Ctx` handler in the settled part: its element is in the root scope, so the write of
+# its task writes all: every live hole (9), and `{count}` shows it. No key changes, so no
+# await starts again (started 5: the bump task only).
+click #bump
+expect calls 9
+expect text #n "n=11"
+expect text #got "A"
+expect counters started=5 running=0
+expect law
+# A new key: the key hole and the hole of the new pending part; the slow task starts.
+click #slow
+expect calls 2
+expect text #loading "Searching slow"
+expect counters started=6 running=1
+expect law
+advance 100
+# A `Ctx` handler in the pending part (inside the key scope `/query`): its write writes
+# all too, every live hole (6); the key is still "slow", so the slow task runs on.
+click #bump
+expect calls 6
+expect model "count: 21"
+expect text #loading "Searching slow"
+expect counters started=7 canceled=4 running=1
+expect law
+# A new key cancels the slow task (canceled 5: the 4 settles and the slow task).
+click #a
+expect calls 2
+expect text #loading "Searching a"
+expect counters started=8 canceled=5 running=1
+expect law
+# Past the slow route's 2 s: "a" settles, then its nested await; the slow task never
+# settles (canceled 7 and dropped 7: no stale settle).
+advance 2000
+expect calls 1
+expect text #got "A"
+expect text #detail "D 1 of A"
+expect counters started=9 canceled=7 dropped=7 running=0
+expect law
+# The `{:catch}` part settles: its one hole.
+click #fail
+expect calls 2
+expect text #loading "Searching fail"
+expect law
+advance 100
+expect calls 1
+expect text #why "Status(404)"
+expect count #got 0
+expect law
+# An await in `{#if}`: shown, it starts its task; hidden while the task runs, the task is
+# canceled with its block and the part never settles.
+click #toggle
+expect calls 2
+expect text #side "side..."
+expect counters started=11 running=1
+expect law
+advance 100
+click #toggle
+expect calls 1
+expect count #side 0
+expect counters canceled=9 running=0
+expect law
+advance 1000
+expect count #side 0
+expect running 0
+expect counters started=11 canceled=9 dropped=9
+expect blocks 3
+expect law

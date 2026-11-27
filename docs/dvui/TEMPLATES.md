@@ -17,7 +17,7 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
 | `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
-| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
+| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
 | `zig build dvui-test-walk -Ddvui` | also builds window and fade with boink and runs their scripts on the DVUI walk host, with the `dvui` lines (docs/dvui/TESTING.md) |
 
 ## The vocabulary
@@ -130,13 +130,13 @@ Rules that follow from this:
 
 ## `{#await}` on DVUI (AW6.1a)
 
-`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`).
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`).
 
 | Part | What boink writes into the view |
 |---|---|
 | The await | `Await(key, pending, start)` in a label scope of the key's read set (`/key`): only a write of a field that the key reads calls the key hole. A key that reads nothing (the short form, a constant `key=`) is in `/@part`, so no write calls it |
 | A settled part | The labels of AW5: the part root in `/@part`, a scope for each direct text hole that reads a field (`/count`), handler labels (`click /retry`). A hole that reads only part values is not called by a write |
-| A `Ctx` handler | Its element is in the root scope `/`, so its replies and tasks write all (in the pending part too) |
+| A `Ctx` handler | Its element is in the root scope `/`, so its replies and tasks write all (in the pending part too): every live hole is called (`search.txt`: 9 in the settled part, 6 in the pending part) |
 
 | Limit | Plan row |
 |---|---|

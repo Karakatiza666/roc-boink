@@ -915,15 +915,16 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
-/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade and window as `.boink` templates). Each app
-/// is built with `boink build` (the templates into `.boink/`, then `roc build`), linked with
-/// the headless host and run on its script with `--boink-test` (a time limit of 60 s each).
-/// Then boink's DVUI target tests (DL1: tests/boink/target_dvui form, target_dvui_typed
-/// typed, target_dvui_labels labels): their app.roc imports the generated module that
-/// the test dir keeps (its run.sh checks it equals `boink gen`), so `roc build` builds
-/// them; each runs on its script the same way.
+/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade, window and search as `.boink`
+/// templates). Each app is built with `boink build` (the templates into `.boink/`, then
+/// `roc build`), linked with the headless host and run on its script with `--boink-test`
+/// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
+/// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
+/// loads): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
+/// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -938,6 +939,9 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "fade", .module = "Fade" },
         // LW5: a windowed each (`window={win}`, mode `host`): a plain keyed each that the host culls.
         .{ .name = "window", .module = "Rows" },
+        // AW6.1b: `{#await}` (search with a nested await, a catch, the short form, `Ctx`
+        // handlers in the parts and an await in an `{#if}`).
+        .{ .name = "search", .module = "Search" },
     };
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
@@ -967,6 +971,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "form", .dir = "tests/boink/target_dvui", .module = "Form" },
         .{ .name = "typed", .dir = "tests/boink/target_dvui_typed", .module = "Typed" },
         .{ .name = "labels", .dir = "tests/boink/target_dvui_labels", .module = "Labels" },
+        .{ .name = "loads", .dir = "tests/boink/target_dvui_await", .module = "Loads" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });

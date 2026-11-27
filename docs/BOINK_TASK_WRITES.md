@@ -1688,3 +1688,62 @@ Built 2026-11-28 on `8954ac7`, as step 6.1a of `.tmp/design/aw5-aw6.md` 4.3. boi
 | AW6.1b | A DVUI example app with an await (`examples/dvui_tpl`), its script with `expect calls`, and the dvui-tpl entry for `tests/boink/target_dvui_await/loads.txt` (one line in the `targets` list of `addDvuiTpl` in `build.zig`) |
 | AW6.2 | An item task. On DVUI it stays `AWAIT TASK` |
 | Later | A `Ctx` handler's element reads all (the root scope), as in AW5 |
+
+## AW6.1b result: a DVUI template app with `{#await}`, run on the DVUI host
+
+Built 2026-11-28 on `7c53060` (AW6.1a), as step 6.1b of `.tmp/design/aw5-aw6.md` 4.3. It checks AW6.1a's await lowering at run time on the headless DVUI host. No compiler, core, engine or host change: a new example, its script, and two entries in `addDvuiTpl` (`build.zig`).
+
+### AW6.1b.1 What was built
+
+| Part | Change |
+|---|---|
+| Example | `examples/dvui_tpl/search` (`Search.boink`, `app.roc`, `search.txt`): a search keyed by `query` (default key), a `{:then}` part with `{hits}`, `{count}`, a handler that writes `retry` and a nested await with `key={retry.to_str()}`, a `{:catch}` part, the short form `{#await t then v}`, a `Ctx` handler (`ctx.run!(bump!)`, a task that writes `count`) in the pending part and in the settled part, and an await with a constant key inside `{#if shown}` |
+| Script | `search.txt` (`--boink-test`, `sim`): routes for each URL (the "slow" query takes 2 s, "fail" is a 404), then each step with `expect calls` (the last event, or the last settle of an `advance`), `expect text`, `expect counters` (started, canceled, dropped, running) and `expect law` |
+| `build.zig` | `addDvuiTpl`: the app `search` (module `Search`) and the target `loads` (`tests/boink/target_dvui_await`, module `Loads`), so `dvui-tpl` runs `search.txt` and `loads.txt` |
+| Docs | `docs/dvui/TEMPLATES.md`: the example, the `dvui-tpl` row, the hole calls of a `Ctx` handler |
+
+### AW6.1b.2 Hole calls and tasks (`search.txt`, headless DVUI host)
+
+| Step | Calls | Checked, and why |
+|---|---|---|
+| Mount | 5 | `{other}`, the key hole (`/query`), the pending part's `{query}`, the short form's key, the `{#if}` hole. 2 tasks started |
+| `click #other` (writes `other`) | 1 | Its label only: the key hole (`/query`) and the short form's key (`/@part`) are not called; no task starts |
+| The short form settles | 1 | `{t}` |
+| The `{:then}` part settles | 4 | `{hits}`, `{count}`, the nested key, the nested pending part's `{retry}` |
+| `click #inc` (writes `count`) | 1 | The part's `{count}` (`/count`); `{hits}` is in `/@part` |
+| `click #again` (the part's handler, `click /retry`) | 2 | The nested `key=` await restarts: its key hole and the hole of its new pending part; one task starts |
+| `click #bump` in the settled part (a `Ctx` task writes `count`) | 9 | Every live hole: the element of a `Ctx` handler is in the root scope `/`, so the task's write writes all. `{count}` shows it (`n=11`). The keys are the same, so no await starts again |
+| `click #slow` (writes `query`) | 2 | The key hole and the new pending part's hole; the slow task starts |
+| `click #bump` in the pending part (inside the key scope `/query`) | 6 | Every live hole too; the key is still "slow", so the slow task runs on |
+| `click #a` (writes `query`) | 2 | The slow task is canceled (`canceled` 4 to 5) |
+| 2 s later | 1 | "a" settles, then its nested await (the last settle, `{info}`). The slow task never settles: `canceled` 7 and `dropped` 7 (each canceled task's end write), no "settle dropped (not a pending block)" |
+| `click #fail`, then its settle | 2, 1 | The `{:catch}` part: `{Str.inspect(err)}` gives `Status(404)` |
+| `click #toggle` (shows the `{#if}`) | 2 | The `{#if}` hole and the mount of the await in it; its task starts |
+| `click #toggle` 100 ms later (hides it) | 1 | The `{#if}` hole. Its task is canceled with its block; 1 s later (past its 500 ms route) the part has not settled, nothing runs, `canceled` 9 and `dropped` 9, 3 live blocks, and the run ends with no live Roc allocation and no tree node left |
+
+A settle frees the pending block, which cancels the settling task (R7), so `canceled` counts each settle too. The calls equal what AW5 and AW6.1a give on the web and in `loads.txt`; none differs from the design. The new numbers are the `Ctx` handlers: their writes call every live hole (9 and 6), wider than a labeled handler (1), as AW5.4 chose ("wider, never wrong"). The script also passes at seeds 0 to 20 (`--boink-seeds 0..20`, the same driver lines; run by hand, not in `dvui-tpl`).
+
+### AW6.1b.3 Mutant (capped, time-limited; `.tmp/aw6b/mut-no-act.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `no_act`: the DVUI host's `startAwait` (`platforms/dvui/host/engine/engine.zig`) sets no `ACT`, so the pending block does not own its task (the design's row 6.1b mutant) | `search.txt` line 84: `counters: canceled=0 (expected 4)`; no settle cancels its task and no key change cancels the old one. Reverted |
+
+### AW6.1b.4 Gates (each capped, one at a time; base `7c53060`; `.tmp/aw6b/*.res`)
+
+| Gate | Result |
+|---|---|
+| `dvui-tpl` (`scripts/ci.sh`) | pass, 65 s: `search.txt` (10 events, law after each, live 0) and `loads.txt` (7 events) with the other 7 scripts |
+| `dvui-test-sched` (`scripts/ci.sh`) | pass, 431 s |
+| `dvui-check` (`scripts/ci.sh`) | pass, 82 s |
+| `dvui-test-engine` (`scripts/ci.sh`) | pass, 85 s |
+| `boink-test` (zig step, roc-run-shim) | pass (with `target_dvui_await`: roc check, roc test) |
+| `test` (`scripts/ci.sh`) | pass, 165 s |
+| `sizes` | pass: every size equals the record (no app in the list has an await) |
+
+### AW6.1b.5 Left for later rows
+
+| Row | What |
+|---|---|
+| AW6.2 | An item task. On DVUI it stays `AWAIT TASK` |
+| Later | A `Ctx` handler's writes call every live hole (its element is in the root scope); an engine reply set from the handler's own labels would narrow them |
