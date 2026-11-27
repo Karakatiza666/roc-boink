@@ -95,30 +95,35 @@ view =
 			Dvui.column(
 				[Dvui.gap(4)],
 				[
-					# Labels: each label names the field it reads; each button `.writes` what it and its
-					# tasks write (a task keeps the write set of its starter).
+					# Labels: each label names the field it reads; each button `.writes` what its own
+					# write changes. A task keeps the write set of its starter: a task node its scope,
+					# a handler's task the `Dvui.scope` around the handler (not its `.writes`, which
+					# covers the handler's own write; C4h), so the buttons that start tasks are in one.
 					Dvui.scope("ticks", Dvui.label([Dvui.id("ticks")], [Dvui.text_of(|m| m.ticks.to_str())])),
 					Dvui.button([Dvui.id("tick"), Dvui.on_click(|m| { ..m, ticking: !m.ticking }).writes("ticking")], [Dvui.text("Tick")]),
 					Dvui.scope("ticking ticks", Dvui.show(|m| m.ticking, Dvui.task("ticker", ticker!))),
 					Dvui.scope("timer", Dvui.label([Dvui.id("timer")], [Dvui.text_of(|m| m.timer)])),
-					Dvui.button(
-						[
-							Dvui.id("restart"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.latest!(
-										"timer",
-										|io| {
-											io.sleep!(200)?
-											io.write!(|x| { ..x, timer: "fired" })
-											Ok({})
-										},
-									)
-									{ ..m, timer: "armed" }
-								},
-							).writes("timer"),
-						],
-						[Dvui.text("Restart")],
+					Dvui.scope(
+						"timer",
+						Dvui.button(
+							[
+								Dvui.id("restart"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.latest!(
+											"timer",
+											|io| {
+												io.sleep!(200)?
+												io.write!(|x| { ..x, timer: "fired" })
+												Ok({})
+											},
+										)
+										{ ..m, timer: "armed" }
+									},
+								),
+							],
+							[Dvui.text("Restart")],
+						),
 					),
 					Dvui.button(
 						[
@@ -134,108 +139,123 @@ view =
 					),
 					# A task that starts a task under the same key: `io.latest!` and
 					# `ctx.latest!` share the key table of the top level.
-					Dvui.button(
-						[
-							Dvui.id("relay"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											io.latest!(
-												"timer",
-												|c| {
-													c.sleep!(50)?
-													c.write!(|x| { ..x, timer: "relayed" })
-													Ok({})
-												},
-											)
-											Ok({})
-										},
-									)
-									m
-								},
-							).writes("timer"),
-						],
-						[Dvui.text("Relay")],
+					Dvui.scope(
+						"timer",
+						Dvui.button(
+							[
+								Dvui.id("relay"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												io.latest!(
+													"timer",
+													|c| {
+														c.sleep!(50)?
+														c.write!(|x| { ..x, timer: "relayed" })
+														Ok({})
+													},
+												)
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[Dvui.text("Relay")],
+						),
 					),
 					# An `io.run!` child outlives the task that started it.
-					Dvui.button(
-						[
-							Dvui.id("spawn"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											io.run!(
-												|c| {
-													c.sleep!(300)?
-													c.write!(|x| { ..x, timer: "child done" })
-													Ok({})
-												},
-											)
-											Ok({})
-										},
-									)
-									m
-								},
-							).writes("timer"),
-						],
-						[Dvui.text("Spawn")],
+					Dvui.scope(
+						"timer",
+						Dvui.button(
+							[
+								Dvui.id("spawn"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												io.run!(
+													|c| {
+														c.sleep!(300)?
+														c.write!(|x| { ..x, timer: "child done" })
+														Ok({})
+													},
+												)
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[Dvui.text("Spawn")],
+						),
 					),
 					# R4: the handler's write is seen by the task's first read.
-					Dvui.button(
-						[
-							Dvui.id("flag"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.run!(
-										|io| {
-											saw = io.read!(|x| if x.flag "flag set" else "flag not set")
-											io.write!(|x| { ..x, saw })
-											Ok({})
-										},
-									)
-									{ ..m, flag: Bool.True }
-								},
-							).writes("flag saw"),
-						],
-						[Dvui.text("Flag")],
+					Dvui.scope(
+						"flag saw",
+						Dvui.button(
+							[
+								Dvui.id("flag"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.run!(
+											|io| {
+												saw = io.read!(|x| if x.flag "flag set" else "flag not set")
+												io.write!(|x| { ..x, saw })
+												Ok({})
+											},
+										)
+										{ ..m, flag: Bool.True }
+									},
+								),
+							],
+							[Dvui.text("Flag")],
+						),
 					),
 					Dvui.scope("saw", Dvui.label([Dvui.id("saw")], [Dvui.text_of(|m| m.saw)])),
 					# `defer!`: busy goes back to false however the task ends.
-					Dvui.button(
-						[
-							Dvui.id("busy"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.latest!(
-										"busy",
-										|io| {
-											io.write!(|x| { ..x, busy: Bool.True })
-											io.defer!(|x| { ..x, busy: Bool.False })
-											io.sleep!(500)?
-											io.write!(|x| { ..x, sum: x.sum + 1000 })
-											Ok({})
-										},
-									)
-									m
-								},
-							).writes("busy sum"),
-						],
-						[Dvui.text("Busy")],
+					Dvui.scope(
+						"busy sum",
+						Dvui.button(
+							[
+								Dvui.id("busy"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.latest!(
+											"busy",
+											|io| {
+												io.write!(|x| { ..x, busy: Bool.True })
+												io.defer!(|x| { ..x, busy: Bool.False })
+												io.sleep!(500)?
+												io.write!(|x| { ..x, sum: x.sum + 1000 })
+												Ok({})
+											},
+										)
+										m
+									},
+								),
+							],
+							[Dvui.text("Busy")],
+						),
 					),
 					Dvui.scope("busy", Dvui.label([Dvui.id("busyflag")], [Dvui.text_of(|m| if m.busy "busy" else "free")])),
-					Dvui.button(
-						[
-							Dvui.id("compute"),
-							Dvui.on_click_with(
-								|m, ctx| {
-									ctx.run!(compute!)
-									m
-								},
-							).writes("sum"),
-						],
-						[Dvui.text("Compute")],
+					Dvui.scope(
+						"sum",
+						Dvui.button(
+							[
+								Dvui.id("compute"),
+								Dvui.on_click_with(
+									|m, ctx| {
+										ctx.run!(compute!)
+										m
+									},
+								),
+							],
+							[Dvui.text("Compute")],
+						),
 					),
 					Dvui.scope("sum", Dvui.label([Dvui.id("sum")], [Dvui.text_of(|m| m.sum.to_str())])),
 					Dvui.scope("presses reached", Dvui.task("watch", watch!)),

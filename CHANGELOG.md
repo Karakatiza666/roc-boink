@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### C4h: the rules app's task writes in label scopes (docs/BOINK_CONSOLIDATE.md C4h, 9.14)
+
+- Finding: the 9.14 cause was wrong. A task node mounted at init (the `watch` task, a `when!`) already writes its label scope on DVUI, web and desktop: its starter runs through `fire`, so its tasks keep the node's `Sub.deps` (its scope or writer list). No host or engine change.
+- The 7 calls came from the tasks of handlers at the root. A handler's tasks keep the label scope around the handler (`Handler.reply`, docs/BOINK_WRITES.md 3.5), not its own `.writes`. `tests/dvui/apps/rules.roc`: the restart, relay, spawn, flag, busy and compute buttons are each in a `Dvui.scope` of what they and their tasks write, with no `.writes`. The comment there now says so.
+- Hole calls (`tests/dvui/sched/rules.expected`): relay 7 to 1, spawn 7 to 1, flag 7 to 1, busy 7 to 2 (twice), compute 7 to 1; the script's sum 169 to 133. The task trace is equal. Mutants: dropping the flag scope fails the golden (flag 7); dropping the scope around `watch` gives press 3 7 calls, not 1.
+- Sizes: no host, engine or web file changed.
+
 ### X2b: the writers of a task, a write set per write (docs/BOINK_TASK_WRITES.md 3.3, X2b)
 
 - Core: `Writer(a)` (`packages/core/Writer.roc`), a writer of one place of a task: `Writer.of(io, k, lens)`, `write!`, `defer!`, `read!`, `when!`, over one stored function (`Io.writer_access`). `Io.effects : Io(s) -> Io({})`, the effects of a task with writers: it reads `{}`, drops writes with no host call, and gives its children effects too. A write through writer `k` carries the tag `k + 1` in the mode bits from 8 up.

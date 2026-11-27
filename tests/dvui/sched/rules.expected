@@ -71,7 +71,7 @@ ok 28: click #restart (1 hole calls, 1 tree ops)
   @1250 t6 take key timer
   @1250 t6 sleep 200
   @1250 t1 when: park
-ok 29: click #relay (7 hole calls, 0 tree ops)
+ok 29: click #relay (1 hole calls, 0 tree ops)
   @1250 t7 start [on click]
   @1250 t8 start [on click > run]
   @1250 t7 write
@@ -91,7 +91,7 @@ ok 30: advance 60
 ok 31: expect text #timer "relayed"
 ok 32: advance 300
 ok 33: expect text #timer "relayed"
-ok 35: click #spawn (7 hole calls, 0 tree ops)
+ok 35: click #spawn (1 hole calls, 0 tree ops)
   @1610 t9 start [on click]
   @1610 t10 start [on click > run]
   @1610 t9 write
@@ -107,14 +107,14 @@ ok 38: advance 1
   @1910 t1 when: park
 ok 39: expect text #timer "child done"
 ok 40: expect running 1
-ok 42: click #flag (7 hole calls, 1 tree ops)
+ok 42: click #flag (1 hole calls, 1 tree ops)
   @1910 t11 start [on click]
   @1910 t11 write
   @1910 t11 write
   @1910 t11 end
   @1910 t1 when: park
 ok 43: expect text #saw "flag set"
-ok 45: click #busy (7 hole calls, 1 tree ops)
+ok 45: click #busy (2 hole calls, 1 tree ops)
   @1910 cancel key busy
   @1910 t12 start [on click]
   @1910 t12 take key busy
@@ -123,7 +123,7 @@ ok 45: click #busy (7 hole calls, 1 tree ops)
   @1910 t1 when: park
 ok 46: expect text #busyflag "busy"
 ok 47: advance 100
-ok 48: click #busy (7 hole calls, 2 tree ops)
+ok 48: click #busy (2 hole calls, 2 tree ops)
   @2010 cancel key busy
   @2010 t12 cancel (key)
   @2010 t13 start [on click]
@@ -144,7 +144,7 @@ ok 50: advance 500
   @2510 t1 when: park
 ok 51: expect text #busyflag "free"
 ok 52: expect text #sum "1000"
-ok 54: click #compute (7 hole calls, 1 tree ops)
+ok 54: click #compute (1 hole calls, 1 tree ops)
   @2510 t14 start [on click]
   @2510 frame (turn 2)
   @2510 t1 when: park
