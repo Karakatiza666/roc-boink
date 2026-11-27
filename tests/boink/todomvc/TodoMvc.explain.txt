@@ -1,33 +1,44 @@
-TodoMvc.boink:53:76  hole  bind:value  reads draft
-TodoMvc.boink:53:76  handler  bind:value (input), no list  writes draft
-TodoMvc.boink:53:104  handler  keydown|shape  writes all (it writes `model`, or a place boink cannot follow)
+TodoMvc.boink:33:76  hole  bind:value  reads draft
+TodoMvc.boink:33:76  handler  bind:value (input), no list  writes draft
+TodoMvc.boink:33:104  handler  keydown|shape  writes draft todos next_id
+TodoMvc.boink:33:104  rest  writes nothing
+TodoMvc.boink:33:151  write  todos = todos.append(new_todo(next_id, draft ...  writes todos
+TodoMvc.boink:33:151  arm 0  writes draft todos next_id
+TodoMvc.boink:33:206  write  draft = ""  writes draft
+TodoMvc.boink:33:218  write  next_id = next_id + 1  writes next_id
+TodoMvc.boink:35:7  hole  {#if}  reads todos
+TodoMvc.boink:37:71  hole  checked  reads todos.done
+TodoMvc.boink:37:108  handler  change, full  writes todos
+TodoMvc.boink:40:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
+TodoMvc.boink:41:10  static  animate:flip = Anim.animate(Anim.flip({})) (html.Anim)  reads nothing
+TodoMvc.boink:41:40  hole  class:completed, TodoMvc.boink:41:66 class:editing  reads todos todos.done todos.editing
+TodoMvc.boink:43:60  hole  bind:checked  reads todos todos.done
+TodoMvc.boink:43:60  handler  bind:checked (change), item  writes todos.done
+TodoMvc.boink:44:31  handler  dblclick, item  writes todos
+TodoMvc.boink:44:90  hole  text  reads todos todos.title
+TodoMvc.boink:45:45  handler  click, item  writes todos
+TodoMvc.boink:47:12  hole  {#if}  reads todos todos.editing
+TodoMvc.boink:48:40  hole  bind:value  reads todos todos.draft
+TodoMvc.boink:48:40  handler  bind:value (input), item  writes todos.draft
+TodoMvc.boink:48:67  handler  keydown, item  writes todos todos.editing todos.draft
+TodoMvc.boink:48:67  rest  writes nothing
+TodoMvc.boink:48:85  write  todo = commit(todo)  writes todos
+TodoMvc.boink:48:85  arm 0  writes todos
+TodoMvc.boink:48:131  write  todo.editing = Bool.False  writes todos.editing
+TodoMvc.boink:48:131  arm 1  writes todos.editing todos.draft
+TodoMvc.boink:48:158  write  todo.draft = todo.title  writes todos.draft
+TodoMvc.boink:48:200  handler  keydown, item  writes todos
+TodoMvc.boink:48:200  rest  writes nothing
+TodoMvc.boink:48:251  arm 0  writes todos
+TodoMvc.boink:48:277  handler  blur, item  writes todos
 TodoMvc.boink:55:7  hole  {#if}  reads todos
-TodoMvc.boink:57:71  hole  checked  reads todos.done
-TodoMvc.boink:57:108  handler  change, full  writes todos
-TodoMvc.boink:60:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
-TodoMvc.boink:61:10  static  animate:flip = Anim.animate(Anim.flip({})) (html.Anim)  reads nothing
-TodoMvc.boink:61:40  hole  class:completed, TodoMvc.boink:61:66 class:editing  reads todos todos.done todos.editing
-TodoMvc.boink:63:60  hole  bind:checked  reads todos todos.done
-TodoMvc.boink:63:60  handler  bind:checked (change), item  writes todos.done
-TodoMvc.boink:64:31  handler  dblclick, item  writes todos
-TodoMvc.boink:64:90  hole  text  reads todos todos.title
-TodoMvc.boink:65:45  handler  click, item  writes todos
-TodoMvc.boink:67:12  hole  {#if}  reads todos todos.editing
-TodoMvc.boink:68:40  hole  bind:value  reads todos todos.draft
-TodoMvc.boink:68:40  handler  bind:value (input), item  writes todos.draft
-TodoMvc.boink:68:67  handler  keydown, item  writes todos
-TodoMvc.boink:68:108  handler  keydown, item  writes todos
-TodoMvc.boink:68:108  rest  writes nothing
-TodoMvc.boink:68:159  arm 0  writes todos
-TodoMvc.boink:68:185  handler  blur, item  writes todos
-TodoMvc.boink:75:7  hole  {#if}  reads todos
-TodoMvc.boink:77:38  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
-TodoMvc.boink:77:60  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
-TodoMvc.boink:79:38  hole  class:selected  reads filter
-TodoMvc.boink:79:68  handler  click, full  writes filter
-TodoMvc.boink:80:44  hole  class:selected  reads filter
-TodoMvc.boink:80:77  handler  click, full  writes filter
-TodoMvc.boink:81:47  hole  class:selected  reads filter
-TodoMvc.boink:81:83  handler  click, full  writes filter
-TodoMvc.boink:83:9  hole  {#if}  reads todos.done
-TodoMvc.boink:84:50  handler  click, shape  writes todos
+TodoMvc.boink:57:38  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
+TodoMvc.boink:57:60  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
+TodoMvc.boink:59:38  hole  class:selected  reads filter
+TodoMvc.boink:59:68  handler  click, full  writes filter
+TodoMvc.boink:60:44  hole  class:selected  reads filter
+TodoMvc.boink:60:77  handler  click, full  writes filter
+TodoMvc.boink:61:47  hole  class:selected  reads filter
+TodoMvc.boink:61:83  handler  click, full  writes filter
+TodoMvc.boink:63:9  hole  {#if}  reads todos.done
+TodoMvc.boink:64:50  handler  click, shape  writes todos

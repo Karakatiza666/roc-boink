@@ -38,9 +38,9 @@ export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
 # run only on templates, so their defaults are their counts here.
-# The template calls 15 holes for an add, not 12: its list is a derived index list,
-# `todos.keep_if(|t| visible(filter, t))` (docs/TEMPLATES_DESIGN.md 5.12).
-export TODOMVC_ADD_CALLS=15
+# An add calls 12 holes, as on the L3 app (the test's default): the new-todo keydown is
+# statements that write `todos`, `draft` and `next_id`, not `model` (docs/BOINK_RUN_WRITES.md 16).
+# Before, `model = add_key(e, model)` wrote the root, and an add called 15.
 # "Update every 10th row" is no statement form of the template (docs/TEMPLATES_DESIGN.md 4.5):
 # the list refreshes in full.
 export JSBENCH_UPDATE_KEYS=1000 JSBENCH_UPDATE_CALLS=3002
@@ -59,6 +59,10 @@ export JSBENCH_SWAP_CALLS=0 JSBENCH_APPEND_KEYS=1000 JSBENCH_APPEND_CALLS=3001
 # (docs/BOINK_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
 # `{#if}`, which read `todos.done`: 10 holes, not 12 (W1's root fields) or 16 (no sets).
 export TODOMVC_EDIT_CALLS=10
+# The keydowns of the template are statements (docs/BOINK_RUN_WRITES.md 16): each act reports
+# the arms that ran. A key that runs no arm calls no hole (`a`, `x`); Escape writes only
+# `todos.editing` and `todos.draft`. examples/todomvc/tests/key_calls_test.roc.
+export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"
 node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### V3: the template TodoMVC keydowns as statements (docs/BOINK_RUN_WRITES.md 16)
+
+- `examples/todomvc_tpl/TodoMvc.boink`: the new-todo keydown is statements (`if e == "Enter" and !draft.trim().is_empty() { todos = ...; draft = ""; next_id = next_id + 1 }`) and the edit field keydown is `if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }` (option 2f, BOINK_RUN_WRITES 12.7). The script functions `add_key` and `edit_key` are removed. Each act now has arms, so the merged edit field handler narrows; the Escape arm is one item update (2f) that writes `todos.editing todos.draft`.
+- Hole calls on the check host (capped runs): key `a` 11 to 0, Enter (add) 15 to 12, edit key `x` 12 to 0, Escape 11 to 9, Enter (commit) 11, Enter on an empty draft (drop) 7; render law 14/0, no broken promises.
+- New test `examples/todomvc/tests/key_calls_test.roc` (e2e-web part 1): sends each key as a keydown alone, checks the page after it, and compares the hole calls with `TODOMVC_KEY_CALLS` when set. `scripts/boink-e2e.sh` sets `TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"` and no longer sets `TODOMVC_ADD_CALLS=15` (an add calls 12, the test's default). On the L3 app the test checks the behavior only (it calls 6, 12, 10, 9, 9, 7).
+- Goldens: `tests/boink/todomvc` regenerated.
+- Bytes: `web/size/todomvc_tpl.wasm` 100,680 to 101,339 B (+659 B). The 12.7 gates are met (rewrite +700 B, arms and engine +1,648 B, total +2,348 B), but the `perf/sizes.tsv` budget is 100,992 B: over by 347 B, so `perf/sizes.tsv` is not updated. The user decides on the budget.
+- Mutants (capped): the template before V3 and the merged edit field handler with an arm-less act (`key_calls_test` fails on the counts), Enter that keeps the new-todo draft (`key_calls_test` and `add_test` fail). Escape without the draft reset is an equivalent mutant (the double-click sets the draft again).
+- Not changed: `examples/desktop/todomvc_tpl/TodoMvc.boink` (the desktop copy; its tests have their own counts and alloc limits) and boink.
+- Gates: e2e-templates (21 of 21), e2e-web-1, e2e-web-2, l3-sets, parity-web, boink-test pass; sizes fails on the one budget above.
+
 ### V2 (boink 0.17.0): arm sets from boink, run reports on (docs/BOINK_RUN_WRITES.md 15)
 
 - Run reports are on by default. The command flag `--arm-reports` is removed; `Options.arm_reports` stays for boink's own tests.

@@ -21,8 +21,8 @@ main! = |_args| {
 	assert!(page.find(".todo-count").has_text("2 items left")) ? |e| CountShouldBePlural(Str.inspect(e))
 	# The add is a shape write: the root holes it wakes, the keys hole and the 4 holes of the new todo. The kept todo is not
 	# visited. With the labels of the L3 app 12, not 16: the draft, the todo count and the filter links are in scopes
-	# that the add writes or misses. The TodoMVC template (examples/todomvc_tpl) filters in its keys hole, with no
-	# watched hole: TODOMVC_ADD_CALLS=15 (scripts/boink-e2e.sh).
+	# that the add writes or misses. The TodoMVC template (examples/todomvc_tpl) calls 12 too: its keydown writes
+	# `todos`, `draft` and `next_id` (docs/BOINK_RUN_WRITES.md 16).
 	want = Env.var_str!("TODOMVC_ADD_CALLS") ?? "12"
 	calls = page.evaluate!("String(app.stats.calls)")?
 	(if calls == want Ok({}) else Err(AddShouldSkipKeptTodos(calls)))?

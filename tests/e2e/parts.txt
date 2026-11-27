@@ -13,6 +13,7 @@
 2 examples/todomvc/tests/empty_state_test.roc
 2 examples/todomvc/tests/filters_interaction_test.roc
 2 examples/todomvc/tests/filters_test.roc
+1 examples/todomvc/tests/key_calls_test.roc
 2 examples/todomvc/tests/toggle_all_mixed_test.roc
 2 examples/todomvc/tests/toggle_all_reflects_test.roc
 2 examples/todomvc/tests/toggle_all_test.roc

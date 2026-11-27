@@ -1,6 +1,6 @@
 # Boink: write sets from what a template handler did
 
-Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. V2 (boink) built 2026-11-27: section 15; it changes 3.2 (two act tables stay, one report per act from a mask, 15.2). It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
+Status: design, 2026-11-26; revised by V0f (section 12) the same day: 3.2 to 3.5 and the V1 to V3 gates follow 12. V1 (the engine) built 2026-11-27: section 14, and 3.3 as built. V2 (boink) built 2026-11-27: section 15; it changes 3.2 (two act tables stay, one report per act from a mask, 15.2). V3 (the template TodoMVC keydowns as statements) done 2026-11-27: section 16. It answers row 1 of section 2.9 of `docs/BOINK_COMPARISONS.md` (compare doc) and the row "Write labels at run time" of section 8 of `docs/BOINK_WRITES.md` (writes doc). Step prefix: V.
 
 Evidence labels: [source] read at path:line; [measured] run here; [inferred] reasoning, not checked.
 
@@ -175,7 +175,7 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | V0f | Size pass and encoding fix: where the V0 bytes go (function sizes), two encodings prototyped and measured, the `#b` token, the old-host test, size budgets (section 12). Done 2026-11-26 | `.tmp/v0f/` | design subagent | Section 12; 3.2 to 3.5 and V1 to V3 updated | V0 |
 | V1 [E] | Engine of 3.3 (E2b of 12.3, from `.tmp/v0f/engine-e2b.patch`): `#b` and `#` tokens after token 0, `ARMSETS` with equal tables shared, `Handler.arms`, the `arm <mask>` word, `ARMS`, narrowed `DEPS` and `WPATHS`; "no edit report" trusted only after the base report; `freePaths` frees `ARMSETS` | `hostlib/engine/compile.zig`, `engine.zig`, `compile_html_test.zig`, an engine test | desktop session | New unit tests: an act with 2 arms, `arm 5` (base and arm 1) gives base and arm 1's sets; `arm 2` (no base report) gives the static set; `arm 9` of a 2-arm act gives the static set; `arm 1` with an empty base gives 0 and 0 hole calls; an op `"7 #5"` (no `#b`) is not a reporting act; a handler of 2 acts where one has no table gives the static set; a switch branch with arms compiled 3 times adds its table once. Mutants: ignore bit 0, the no-base test fails; skip the table compare, the branch test fails. `zig build test`; calls on every example identical (no op has `#` yet); sizes: the V1 option of 12.5 (default B: web release engine at most +1,000 B on the TodoMVC template, `addEdit` at most +200 B more in an app that reports); allocs; web; desktop; DVUI | V0f |
 | V2 | Done 2026-11-27 (boink 0.17.0, section 15). boink: arm analysis; one act table per module where every act gets the `Ctx` (3.2, 12.3); `#b` and `#` tokens; `arm` report lines (a shared helper `boink_arm!(ctx, mask)` if it measures smaller); the base report also in every act with an edit statement; `boink explain` arm lines; LSP hover shows arm sets | `zig/boink/src/gen.zig`, `lsp_analyze.zig`, goldens (new `tests/boink/arms`) | boink session | `zig build boink-test`; `boink-lsp-test` (a new check that fails without the change); goldens change for the one table (byte identity is not a goal), every example builds; sizes per 12.5: a module with no reporting act within +50 B, each report line at most 60 B; mutant: drop one arm's report, the check host fails the TodoMVC e2e | V1 |
-| V3 | Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
+| V3 | Done 2026-11-27 (section 16). Apps and tests: template TodoMVC keydowns as statements (12.5 option, default 2; 2f by the user decision of 12.7); a new e2e count `TODOMVC_KEY_CALLS` for a key that is not Enter; the stress template's no-op paths if any | `examples/todomvc_tpl/TodoMvc.boink`, `examples/todomvc/tests/`, `scripts/boink-e2e.sh`, `tests/e2e/alloc_limits.txt`, `perf/sizes.tsv` | desktop session (with the boink session for the `.boink` file) | A non-Enter keydown makes 0 hole calls (the input event's own calls unchanged); TodoMVC add calls equal or lower; render law; sizes: the V3 option of 12.5, split in two lines (the statement rewrite without reports, then the arms on top); allocs | V2 |
 | V4 | Docs: writes doc 3.4 last paragraph, 8 row, 10 row; `docs/TEMPLATES_DESIGN.md` 4.5 and 5.11; compare doc 2.1 "Write precision"; CHANGELOG | docs | either | Links and line numbers checked | V3 |
 
 ## 9. Open questions
@@ -790,3 +790,84 @@ The other 9 sizes and runtime.js are unchanged.
 | 3 | Q1 (rename `Ctx.edit!` to a report name) not done | Later |
 | 4 | DVUI keeps the static set (Q5): the view lowering has no tokens and no reports, and its host is unchanged | DVUI row |
 | 5 | Q3 (arms of `<boink:every>` and other subscriptions) not done: no reports there | After V3 |
+
+## 16. V3 result
+
+Built 2026-11-27 on master `c347eb9` (boink 0.17.0, not changed) in a worktree, every build and test a capped job (16 GB, 600 s) [measured]. Files: `.tmp/v3/` (`mk.py` makes the rewrite, `smoke.sh` with the V3p `smoke.mjs`, `mut.py` and `mut.sh` the mutants, `logs/`).
+
+### 16.1 What changed
+
+| Part | Change | Where |
+|---|---|---|
+| New-todo keydown | `model = add_key(e, model)` is now statements: `if e == "Enter" and !draft.trim().is_empty() { todos = todos.append(new_todo(next_id, draft.trim())); draft = ""; next_id = next_id + 1 }`. The script function `add_key` is removed | `examples/todomvc_tpl/TodoMvc.boink` |
+| Edit field keydown | `todo = edit_key(e, todo)` is now `if e == "Enter" { todo = commit(todo) } else if e == "Escape" { todo.editing = Bool.False; todo.draft = todo.title }` (the s2 form of 12.7). The script function `edit_key` is removed. The drop keydown and the blur handler do not change | `examples/todomvc_tpl/TodoMvc.boink` |
+| Hole call test | New `key_calls_test.roc`: sends each key as a keydown event alone and reads the hole calls of its update (key `a`, Enter, edit key `x`, Escape, Enter that commits, Enter on an empty draft that drops), and checks the page after each key. It compares the counts with `TODOMVC_KEY_CALLS` when that variable is set, and prints them (`key calls: ...`) | `examples/todomvc/tests/`, `tests/e2e/parts.txt` (part 1) |
+| Template counts | `TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"`. `TODOMVC_ADD_CALLS=15` is removed: an add now calls 12 holes, the default of `add_test.roc` (the L3 app's count) | `scripts/boink-e2e.sh`, `examples/todomvc/tests/add_test.roc` (comment) |
+| Goldens | `tests/boink/todomvc` (a link to the template): `TodoMvc.roc`, `.roc.map`, `.explain.txt` regenerated | `tests/boink/todomvc/` |
+
+`boink explain` of the template (each act now has arms, so the merged edit field handler narrows; 15.8 row 2):
+
+| Handler | `rest` | Arms |
+|---|---|---|
+| New-todo keydown (33:104), writes `draft todos next_id` | nothing | arm 0: `draft todos next_id` |
+| Edit field keydown, first act (48:67), writes `todos todos.editing todos.draft` | nothing | arm 0 (Enter): `todos`; arm 1 (Escape): `todos.editing todos.draft` |
+| Edit field keydown, the drop act (48:200), writes `todos` | nothing | arm 0: `todos` |
+
+The Escape arm is one item update (2f, 15.1): `boink_over_0($boink_m, env, d, |todo| { ..todo, editing: Bool.False, draft: todo.title })`. Op `b` of the edit field keydown: `"7 #b0 #7"`.
+
+### 16.2 Hole calls
+
+Check host (`ops` flavor, render law and `verify` on), Chromium. The smoke is `.tmp/v3p/smoke.mjs` (3 todos at the start); the test is `key_calls_test.roc` (2 todos at the start):
+
+| Run | Key `a` | Enter (adds) | Edit key `x` | Escape | Enter (commits) | Enter, empty (drops) | Law, promises, errors |
+|---|---|---|---|---|---|---|---|
+| Smoke, template before V3 (capped re-measure, 12.7) | 11 | 15 | 12 | 11 | 11 | 7 | 14/0, 0, 0 |
+| Smoke, template after V3 | 0 | 12 | 0 | 9 | 11 | 7 | 14/0, 0, 0 |
+| `key_calls_test`, template before V3 | 11 | 15 | 12 | 11 | 11 | 7 | The test fails (`KeyCalls`) |
+| `key_calls_test`, template after V3 | 0 | 12 | 0 | 9 | 11 | 7 | Pass |
+| `key_calls_test`, L3 TodoMVC (`examples/todomvc`, e2e-web-1) | 6 | 12 | 10 | 9 | 9 | 7 | Pass (no counts checked) |
+| `add_test` (second add, 1 todo kept) | | 15 to 12 | | | | | Pass |
+
+The capped re-measure agrees with 12.7 and 15.4. The template now makes fewer calls than its L3 twin for key `a` and edit key `x`, the same for Enter, Escape and the drop, and 2 more for the commit (16.6 row 2). Every run ends in the same page state as before V3 (the smoke and the test read it after each key). `typed` (the input events of the new-todo field) stays 3.
+
+### 16.3 Bytes
+
+Release wasm (`--opt=size`, `release-ops`, `scripts/perf-record.sh sizes`):
+
+| Size | Before V3 (record) | V3 | Delta | Budget in `perf/sizes.tsv` | Result |
+|---|---|---|---|---|---|
+| `web/size/todomvc_tpl.wasm` | 100,680 | 101,339 | +659 | 100,992 | Over by 347 B: `perf/sizes.tsv` not updated |
+
+The other web sizes and runtime.js do not change. 101,339 B is the same as the V2 probe "TodoMVC s2" of 15.3, so the split of 15.3 holds:
+
+| Line (12.5: two lines) | Bytes | Gate of 12.7 | Result |
+|---|---|---|---|
+| The statement rewrite, without reports (s2 at reports off, against 99,982 B, the template before V2) | +700 | At most +720 B | Met |
+| The arms on top (+657 B) and the V1 engine (+991 B, 14.4) | +1,648 | At most +2,040 B | Met |
+| Total | +2,348 | At most +2,750 B | Met |
+
+The budget of `perf/sizes.tsv` (100,992 B) was set in V2 for the template before V3 and does not include the 12.7 gate. The user decides: raise it to the 12.7 total (for example 101,376 B, the next 64 B above 101,339) or keep it.
+
+### 16.4 Gates
+
+On `c347eb9` with the V3 change, each a capped job, one at a time: `e2e-templates` (21 of 21, with the build-and-exec roc shim), `e2e-web-1` (with the new test on the L3 app), `e2e-web-2`, `l3-sets`, `parity-web` (the todos scripts on the L3 app and on the template), `boink-test` (after the goldens of 16.1): all pass. The alloc gate of `add_test` (`boink-speed/todomvc.add`) passes. boink and the desktop copy `examples/desktop/todomvc_tpl/TodoMvc.boink` do not change, so the desktop gates were not run (16.6 row 1). Then moved to `b27b425` (`perf/sizes.tsv` host rows only; the web rows and the budget above are unchanged).
+
+### 16.5 Mutants
+
+Each a capped build of the template on the check host and the named tests (`.tmp/v3/mut.sh`):
+
+| Mutant | Result |
+|---|---|
+| The template of HEAD (before V3) | Killed: `key_calls_test` (`a 11, Enter 15, x 12, Escape 11, commit 11, drop 7`), `add_test` (15 calls) |
+| The merged edit field handler put back (`todo = edit_key(e, todo)`, an act with no arm) | Killed: `key_calls_test` (`x 12, Escape 11`) |
+| Enter does not clear the new-todo draft (`draft = ""` dropped) | Killed: `key_calls_test` (`InputShouldClear`), `add_test` (`InputShouldClearForTheNextTodo`) |
+| Escape does not reset the draft (`todo.draft = todo.title` dropped) | Not killed: an equivalent mutant (16.6 row 3) |
+
+### 16.6 Findings and not done
+
+| # | Item | For |
+|---|---|---|
+| 1 | `examples/desktop/todomvc_tpl/TodoMvc.boink` is a copy of the web template and is not changed: the desktop tests use it (`tests/desktop/sets/todomvc.txt` with its hole call sums, `tests/desktop/alloc_limits.txt`, the dev and mutant scripts of `scripts/desktop.sh`). Its comment "a copy of examples/todomvc_tpl/TodoMvc.boink" is now not true | Desktop session: copy the V3 form and run desktop-host, desktop-test-2 and desktop-test-3 |
+| 2 | The commit (Enter in the edit field) calls 11 holes, the L3 app 9: `todo = commit(todo)` writes the whole item. As statements (`todo.title = todo.draft.trim(); todo.editing = Bool.False`, inside `if todo.editing`) it would write `todos.title todos.editing` only. Not done: it is outside option 2f, and it costs bytes | A later step, if wanted |
+| 3 | The Escape write `todo.draft = todo.title` has no effect that a user can see: the edit field shows only while `editing`, and the double-click sets `draft` again. Before V3, `edit_key` wrote it too, and the L3 app does the same. Kept | None |
+| 4 | The stress template has no keydown and no handler with a no-op path (its clicks always write), so V3 changes nothing there | None |
