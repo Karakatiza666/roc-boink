@@ -1136,3 +1136,52 @@ At `--opt=size` the duplicates are in the bitcode too. LLVM keeps each body out 
 ### Y0c.5 Decision: no code change
 
 The cause is in the compiler. The workarounds found trade size for speed: F3 saves 1,431 B at speed and costs 356 B at `--opt=size`, the setting of every budget except `jsbench_tpl`. No budgeted app builds a `Writer` today (only `examples/writers.roc` and the test apps), so neither form moves a gate. F3 is one line in `Io.writer_access`, keeps the API and the design, and is ready (`.tmp/y0c/Io.f3.roc`) if speed builds of writer apps matter more than size builds. It can also go once the compiler no longer duplicates the member; `repro/` checks that.
+
+## Y0d result: the "one more pair" in every web app, and the pairs in other apps
+
+Measured 2026-11-27 on `7a29bf2`, roc nightly-2026-11-15-f25da45, release flavor, every build capped (16 GB, no swap) in the shared lock. No tracked file changed except this section and the Y0d row. Files (untracked), all in `.tmp/y0d/`: `dupsw2.py` (a stricter `dupsw.py`, below), `where.py` (a function's or a block's source places from the `!dbg` metadata, with the `inlinedAt` chain), `attr.sh` (both, for every hit), `irb.sh`/`inner.sh` (Y0c's `irbuild.sh` for any app path, the bitcode grabbed inside the lock), `dbgb.sh`; probe apps `apps/e1` to `e7`; `Template.v1.roc`, `Template.b1.roc`, `Lift.l1.roc` (the variants below); `batch*.out` (the sizes).
+
+### Y0d.1 The pair Y0c saw is not a duplicate lambda-set member
+
+Y0c's `dupsw.py` matches the switch cases by the sequence of functions they call, not by their arguments. In `sm` its one two-case hit is `Template.lower_attr` (`packages/core/Template.roc` 188-197): the `Hole` and `On` arms both call `op_with` and `List.append`, with different arguments (the `On` arm also builds `act_box`). Two distinct `match` arms, so nothing to remove. Its two three-case hits are the arms of `lower_node`'s first `match` (lines 139-161) that call `op` or `op_with`; also distinct.
+
+`dupsw2.py` compares the instructions of each case's first block, with `!dbg` dropped and the values defined in the block and the allocas renamed by order of first use (other values keep their names). It finds every duplicate Y0c found (`w1` one pair, `sww` four, the repro's `dup.roc` one) and not the three hits above.
+
+### Y0d.2 What every L3 web app does have: one or-pattern, copied per alternative
+
+`dupsw2.py` finds one group in every app with `lower_node` (`sm`, `sw`, `sww`, `m1`, `w1`, the repro apps, `counter`, `jsbench`, `todomvc`, `stress`, the `each` probes): `lower_node`'s second `match`, line 174,
+`Each(_, c) | EachBy(_, _, _, c) | Show(_, c) | Keyed(_, c) | Await(_, c, _) => $todo = $todo.append(c)`.
+Roc lowers an or-pattern as one switch case per alternative, each taking `c` out of its box (load, copy 64 B, `incref`, `decref` the box), then one jump to the shared body. Where the alternatives keep the child at the same offset, the cases are identical. This is not a lambda-set member: it is the pattern compiler, and LLVM does not merge the cases (the `--opt=size` wasm of `sm` has four copies of about 70 B behind four `br_table` targets; at speed, four of about 195 B). Template apps (`todomvc_tpl`, `outer_tpl`) lower no view at run time and do not have it.
+
+Which alternatives are identical depends on the app's `View` layout: in `sm` and `counter` `Await`, `Each`, `EachBy` and `Show` (child at offset 0; `Keyed` has its `Str` first); in an app with `each` (`e1` to `e7`, `jsbench`), `Await`, `EachBy` and `Show` (offset 16), and `Each` differs too.
+
+| Variant of line 174 | `sm` size | `counter` | `jsbench` | `todomvc` | `stress` | `shared` | `widgets` | `todomvc_tpl` | `sm` speed | `todomvc` speed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Master | 90,527 | 72,725 | 96,817 | 120,409 | 148,115 | 99,296 | 325,824 | 101,339 | 113,133 | 166,450 |
+| V1: `Keyed(_, c)` as its own arm | -147 | -142 | -88 | **+27** | **+27** | -88 | **+27** | 0 | -417 | **+132** |
+
+V1 changes only `lower_node` (`--debug` function diff: `sm` 7,744 to 7,597 B at size, 12,756 to 12,339 at speed; `todomvc` 8,294 to 8,321 at size). With `Keyed` out, the rest of the cases sink into the shared body where they are identical, which is every app without `each`; in an app with `each` they are not, and the second `append` path costs 27 B. No static grouping fits both layouts. So V1 is not free at `--opt=size` (three budgeted apps +27 B) and is not proposed; it is in `.tmp/y0d/v1-not-proposed.patch` if the trade is wanted. `View.is_row`'s or-pattern (`View.roc` 320) gives the same kind of group in apps that build tables at run time (`todomvc`, `stress`, `e4`, `e6`).
+
+### Y0d.3 Real duplicate lambda-set members: run-time `lift`
+
+Per app, with `dupsw2.py` on the speed `--debug` bitcode (pairs of identical members; the or-pattern groups of Y0d.2 not counted):
+
+| App | Pairs | Where |
+|---|---|---|
+| `sm`, `counter`, `todomvc_tpl` | 0 | |
+| `e1`, `e2`, `e3` (an `each` at the top level), `e5` (with an item handler), `e7` (the item chosen by an `if`) | 0 | |
+| `e4`, `e6` (an `each` inside a `View.switch` branch) | 10 | Below |
+| `todomvc` (the same shape: `todo_list`, its `Html.each` in the filter switch's branch) | 11 | Below; the eleventh is a second pair in `part_box`'s dispatcher (`Template.roc` 228) |
+| `jsbench` | 2 | `item_put`'s closure in `lens.modify` (`Lift.roc` 733), reached from `each_sel`'s `put` (168) |
+| `stress` | 12 | `Lift.focus` (34) and `each` lifted at run time: `Lens.read` (`Lens.roc` 39) through `lift`'s attribute map and `lift_text` (818), `lift_keys` (821), the branch closure (882), `item_put` (733), `sel_map` (777) through `Ctx.roc` 248 |
+| `outer_tpl` | 2 | `Iter.collect` in the generated `Outer.init!` (builtins, app code) |
+
+In `todomvc` (and `e6`, the minimal form) each dispatcher of a lifted closure has the same lifted function twice: `text_box` (`Template.roc` 213) has `lift_text`'s closure (`Lift.roc` 818) twice; `keys_box` (216) has `each_of`'s keys closure (576) and `lift_keys`'s (821) twice each; `diff_box` (283) `lift_diff`'s (826); `act_box` (256) `lift_fn`'s (830); `part_box` (228) `lift_derive`'s (895); the branch dispatcher `lift`'s `|key| lift(branch(key), z)` (882); the zoom's `over` and `take!` (582, 722, 729, 733) and `Lens.modify` (`Lens.roc` 43) twice.
+
+The trigger is `lift` running at run time. A top-level view is evaluated when the app is compiled: in `e2` the bitcode has 5 subprograms from `Lift.roc`, and no pair; inside a switch branch (`e6`) it has 120, and every lifted closure has two members. This is Y0c.3's mechanism in another place (closures that capture the zoom record and pass their arguments into its closures, later called from a boxed host closure); the cause is in the compiler's lambda-set specialization. Two shape changes do not remove it: B1, `branch_box` with its root closure from a top-level `branch_roots` (Y0c's F2 form), and L1, `lift`'s `El` arm with loops in place of `attrs.map(|a| ...)` and `cs.map(|c| ...)`. Both builds of `e6` have the same 10 pairs.
+
+Cost: not measured, as no variant without the pairs exists. At `--opt=size` the duplicate members call one out-of-line function, but each keeps its own arm: in `todomvc`, `text_box`'s dispatcher (2,939 B) has its two `lift_text` arms at 165 B each, and inside them the lifted text's own lambda set again twice. So the pairs are likely worth several hundred bytes in `todomvc` and `stress`, more at speed.
+
+### Y0d.4 Decision: no code change
+
+The pair Y0c reported does not exist (a `dupsw.py` false positive). The identical code every L3 app has is `lower_node`'s or-pattern; splitting it saves 88 to 147 B in apps without `each` and costs 27 B in `todomvc`, `stress` and `widgets`, so it is not free at size. The real duplicate members are in apps that lift at run time (`todomvc`, `stress`, `jsbench`); the two shapes tried leave them. A new row (Y0e) can look for a shape of `Lift`'s closures that avoids them, with `e6` as the probe and a measured size of `todomvc` as its gate. Nothing filed upstream.
