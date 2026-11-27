@@ -222,6 +222,16 @@ pub fn Engine(comptime Sink: type) type {
                 if (on_free) |f| f(handleOf(i));
             }
             pub fn onWriteFrom(_: u32) void {}
+            /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): while it
+            /// runs, `ACT` is the pending block `bh` (index NONE), so `Host.start!` makes that
+            /// block the task's owner (a freed block cancels it, R6); the engine sets
+            /// `ACT_DEPS` (`actWrites`) to the empty set around it.
+            pub fn startAwait(bh: u32, f: abi.RocErasedCallable, arg: *abi.__AnonStruct_68bb6c7b15edbf44) void {
+                const before = ACT;
+                ACT = .{ .block = bh, .sub = false, .index = NONE, .event = "await" };
+                defer ACT = before;
+                roc.callErased(f, @ptrCast(&Core.MODEL), arg);
+            }
             pub fn gateReady() bool {
                 return GATE_OK;
             }
@@ -474,13 +484,35 @@ pub fn Engine(comptime Sink: type) type {
             return Core.EPOCH;
         }
 
-        /// The static render of the current model (`View.render`), for the render law.
-        /// The caller frees it with `gpa`.
+        /// The static render of the current model for the render law (`View.render_in` in
+        /// law mode), with each settled await part replaced by the render of its op 0
+        /// (`Core.lawPage`). The caller frees it with `gpa`.
         pub fn render() []u8 {
             abi.increfBox(Core.MODEL, 1);
             const s = abi.roc_render(Core.MODEL);
             defer s.decref(&roc.host);
-            return gpa.dupe(u8, s.asSlice()) catch oom();
+            var page: std.ArrayList(u8) = .empty;
+            Core.lawPage(s.asSlice(), &page);
+            return page.toOwnedSlice(gpa) catch oom();
+        }
+
+        /// The end of an await's task (`Host.settle!`, on the main stack): the table of the
+        /// settled part, in a box this takes, for the await whose pending part is block
+        /// handle `bh` (docs/BOINK_TASK_WRITES.md 4.3). The part replaces the pending part;
+        /// false (the table dropped; the check reports it) when `bh` is not a live pending
+        /// block. `drop`: the task was canceled, so the table is only dropped (R6).
+        pub fn settle(bh: u32, table: *RocTemplate, drop: bool) bool {
+            const t = table.*;
+            if (!abi.isUniqueBox(table)) t.incref(1);
+            abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, &roc.host);
+            if (drop) {
+                t.decref(&roc.host);
+                return false;
+            }
+            Core.DBG_EVENT = "settle";
+            const ok = Core.settle(bh, t);
+            flushReport();
+            return ok;
         }
 
         /// Live blocks.

@@ -55,8 +55,10 @@ export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(
     defer args.release();
     return tasks.call(kind, num, &args);
 }
-/// A task start recorded by the phase-7 stub: its block, key and box (owned).
-pub const Start = struct { block: u32, key: []u8, task: abi.RocErasedCallable };
+/// A task start recorded by the phase-7 stub: its block, key and box (owned), and the act
+/// that started it with its write set (an await's task: its pending block; the event
+/// owned).
+pub const Start = struct { block: u32, key: []u8, task: abi.RocErasedCallable, act: ?tasks.RecordedAct };
 pub var started: std.ArrayList(Start) = .empty;
 pub var canceled: u32 = 0;
 
@@ -65,6 +67,7 @@ pub fn dropStarted() void {
     for (started.items) |s| {
         roc.decref(s.task);
         std.heap.c_allocator.free(s.key);
+        if (s.act) |a| std.heap.c_allocator.free(a.act.event);
     }
     started.deinit(std.heap.c_allocator);
     started = .empty;
@@ -128,7 +131,14 @@ export fn roc_start(block: u32, key: abi.RocStr, task: abi.RocErasedCallable) ca
     }
     const k = std.heap.c_allocator.dupe(u8, key.asSlice()) catch guard.fatal("out of memory");
     key.decref(&roc.host);
-    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task }) catch guard.fatal("out of memory");
+    started.append(std.heap.c_allocator, .{ .block = block, .key = k, .task = task, .act = tasks.recordAct() }) catch guard.fatal("out of memory");
+}
+/// `Host.settle!`: the end of an await's task, with the table of its settled part (owned).
+export fn roc_settle(block: u32, table: @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?) callconv(.c) void {
+    enter();
+    defer guard.leaveHost();
+    if (tasks.mode == .record) guard.fatal("Host.settle! with no scheduler running (a script needs `sim`)");
+    tasks.settleAwait(block, table);
 }
 export fn roc_take(id: u64) callconv(.c) abi.RocErasedCallable {
     enter();

@@ -314,7 +314,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | Platform | One hosted function, `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), on web, desktop and DVUI. `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)`. `Law.settle_roots` in the check flavor is `[part, TextOf(\|m, env, _\| View.render_in(part, m, env, Bool.True))]`. Op 0 is the settled block's render closure (Q5). In the release flavor it is `[part, View.text("")]`, so a release build has no render hole. The release `Law` package gets the `core` dependency for it |
 | Engine | Op 17 is a slot, like a remount switch. Its key hole has the key's read set. At mount and at each key change, the host frees the old child block. Freeing it cancels the task and the task's `io.run!` children: that is the existing rule for tasks a block owns. The host then compiles and mounts the pending part and calls `act` with the new block and the key. `roc_settle(block, table)` comes from the running task of `block`. If `block` is not the live pending block of an await, the host drops the table; with a working cancel this cannot happen, and the check host reports it. Otherwise the host compiles the table, frees the pending block, and mounts the settled block from op 1. The check host keeps op 0 as the block's render closure. The settle is the task's last act: freeing its own block ends the task there, and does not cancel it again (as host rule R7). The host compiles each settled table (AW0.6 row 10) |
 | Write set | The await task's `Io({})` writes nothing. In X2b, a task that op 17 starts gets an empty write set |
-| Stale settle | The render law cannot catch one (AW0.3, AW0b.6). The only guard is that a key change or a block free cancels the task (AW2's gate) |
+| Stale settle | The render law cannot catch one (AW0.3, AW0b.6). The guard is that a key change or a block free cancels the task (AW2's gate). AW2 adds a check: a settle for a block that is not the live pending part of an await is dropped, and the check host reports it ("AW2 result") |
 | Cost | Measured (AW0b.3, AW0b.4), Roc side, for an app with no await: +224 to +356 B in plain L3 apps (K1's `Derive` arm: about +265 B), and +1.4 to +3.9 KB in apps with many lifts (the `Await` arm in each `View` match, the same cause as K1's +0.9 to +2.2 KB). The first await costs about +23 KB (HTTP, the `Io` parts, the three parts): `aw_one` is 3,146 B below today's `View.load` form. The engine is not measured yet (AW2); expect about K1's derive slot, about +1.3 to +1.6 KB, which cannot be stripped |
 
 ### 4.4 L3 form
@@ -336,7 +336,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | AW0 (new) | Probe after K1: the `Settle` carrier, the settle swap, the render law of a settled block (Q5). Gate: a probe app type-checks and runs; sizes recorded. **Done** ("AW0 result"): the 4.3 carrier cannot be built; its replacement cost +21,675 B with no await |
 | AW0b (new) | Find the cause of AW0's cost and a carrier near K1's arm. **Done** ("AW0b result"): the cause was a `View` inside a type the host sees, plus task code in a box the host calls. Carrier C5 (4.3) costs +224 to +356 B in plain apps with no await |
 | AW1 | Core and the web platform (both flavors), as 4.3: `View.Await`, `View.await`, `View.render_in`, the `Lift` arm, op 17 and `Template.lower_await`, `Template.settled`, `Law.settle_roots`, `Html.await` (4.4), `Host.settle!` declared. `TestHost` mounts the pending part and settles from a script: it runs the start with a Ctx whose `send!` runs the task at once with `Await.scripted`, and the settle continues (as `.tmp/aw0b/probe/`). Gate: `roc test` of core; an L3 test app; the 12-step swap test with law failures 0, and `no_swap` (10) and `stale` (3) caught; `accept_stale` stays uncaught, as documented. No `View`, `Await` or `Io` in a host-visible type: `roc_platform_abi.zig` has no new layout except `Box(Template)` in `roc_settle`. Sizes against the commit before AW1, for apps with no await: `counter`, `jsbench` and `shared` at most +400 B each; `stress` at most +1.4 KB; `todomvc` at most +2.3 KB; `widgets` at most +3.9 KB. A larger growth is a finding. These go over the `todomvc` and `widgets` budgets in `perf/sizes.tsv`, so the user decides on raising them, as for K1. First await (`aw_one` against `aw_base`) at most +23.3 KB | **Done** ("AW1 result"): every gate holds but the budgets: `counter`, `jsbench`, `todomvc` and `stress` go over theirs (the growth is AW0c's, the budgets shrank since)
-| AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) |
+| AW2 | Engine and hosts: op 17 (4.3 Engine) and `roc_settle` on web, desktop and DVUI; cancel on key change and on block free. Gate: a key that changes 3 times gives 2 cancels and 1 settle; no settle after a block free (the stale settle: the only guard, see AW0.3); an `io.run!` child of an await task is canceled with it; no hole outside the block is called at settle; a settled part with a nested await; a settle under `focus` and in an `each` item; the check host compares a settled block with op 0. Engine size measured with `--debug`; target at most K1's derive slot (+1.6 KB web host) | **Done** ("AW2 result"): every gate holds but six size budgets (+731 to +874 B per web app)
 | AW3 | boink: `{#await}`, `{:then}`, `{:catch}`, `{#await t then v}`, `key=`; the default key from the bindings of `t`; `boink explain` shows the key read set. boink's `{#await}` emits the `Await` node, as L3 does. No `Template` literal change: `Template` keeps its fields (AW0.6 row 8 no longer applies). Gate: goldens; an e2e test of search, error and retry; template apps with no await at +0 B |
 | AW4 | Docs: `docs/TEMPLATES_DESIGN.md` 4.3, the README. They state that a stale settle is guarded by cancellation, not by the render law |
 
@@ -1185,3 +1185,94 @@ Cost: not measured, as no variant without the pairs exists. At `--opt=size` the 
 ### Y0d.4 Decision: no code change
 
 The pair Y0c reported does not exist (a `dupsw.py` false positive). The identical code every L3 app has is `lower_node`'s or-pattern; splitting it saves 88 to 147 B in apps without `each` and costs 27 B in `todomvc`, `stress` and `widgets`, so it is not free at size. The real duplicate members are in apps that lift at run time (`todomvc`, `stress`, `jsbench`); the two shapes tried leave them. A new row (Y0e) can look for a shape of `Lift`'s closures that avoids them, with `e6` as the probe and a measured size of `todomvc` as its gate. Nothing filed upstream.
+
+## AW2 result: the await block in the engine and the hosts
+
+Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Engine op 17, `roc_settle` in the web, desktop and DVUI hosts, the cancel on a key change and on a block free, and the render law of a settled block. The size budgets of six web apps do not hold (AW2.4): the user decides.
+
+### AW2.1 What was built
+
+| Part | Change |
+|---|---|
+| `compile.zig` | `AWAIT` (17): a slot like `SHOW` and `DERIVE` (no pair reset, not an attribute). Its `text` is the key hole, its child the pending part; the start box (`act`) is kept in `Slot.branch` |
+| `engine.zig` | `awaitKey` at mount and refresh: the key hole is called; the same key refreshes the part; a new key frees the part (`dropPart`), mounts the pending part (`awaitPart`, with its intro on a refresh) and calls the start with the pending block's handle and the key, through the optional hook `H.startAwait`, with `ACT_DEPS` 0 (the task writes nothing, X2b). `settle(bh, table)`: see AW2.2. `lawPage(static, out)` (check hosts): see AW2.2. `writeFrom` split into `setEnv` and `setOrigin`; `introOf` taken out of `mountNew`; `addEntry` no longer sets `IN_DERIVE` (its derive caller does). The debug check verifies the key of an await. Debug counts `STAT_AWAITS`, `STAT_SETTLES`, `STAT_SETTLE_CALLS` |
+| `engine_await_test.zig` (new) | A fake host: 3 key changes give 2 cancels (frees of pending blocks) and 1 settle that calls 1 hole; a settle after a `show` hid the await is dropped and reported; a nested await and `lawPage`; awaits in `each` items with their env and `lawPage` |
+| Web host | `startAwait`: the task's owner is the pending block (`CUR_OWNER`), and it is no child of the running task (`CUR_TASK` NONE), so an await mounted by a settle is not canceled when the settling task ends. `roc_settle(block, table)` moves the table out of its box and calls `E.settle`. `render_static` gives the law page (check flavor). The glue `roc_platform_abi.zig` is made again (`roc glue`, as AW1's); it has no gate pair any more, so `PairArg` is a local struct, and keep results are read with `payload_ok`/`payload_err`. `stat_all(4 + k)` (check flavor) gives the await counts: no new export name, which would be a new entry in `main.roc`'s export list and in boink's flavor anchors |
+| Desktop | `Native.startAwait` sets `ACT` to the pending block (index NONE, event "await"), so `Host.start!` makes it the owner; `boink_engine_act_writes` is 0 for it. `boink_engine_settle`; `roc_settle` (`hosted.rs`) goes to `tasks::settle_await`, which drops the table of a canceled task and calls the engine on the main stack. `boink_engine_render` gives the law page. A start in record mode (before `sim` or `real`) keeps its act, so an await mounted at init is owned by its pending block, not the root. Glue made again (`scripts/desktop.sh glue`) |
+| DVUI | The same: `Desk.startAwait`, `settle`, `tasks.settleAwait`, `roc_settle` in `hosted.zig`, the law page in `render()`, record mode keeps the act (`tasks.recordAct`, the event copied). Glue made again |
+| Desktop and DVUI platforms | `Host.settle!`, `"roc_settle"` hosted; `view_for_host` is `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)` (new in core: `lower_await` with the checked attribute lowering); `render_for_host` renders in law mode. `zig/boink/src/flavor.zig`'s desktop anchor and `tests/boink/flavor/desktop/` take the new line |
+| `scripts/hosted-check.py` (new) | Each name in a platform's `hosted { }` block must be a global symbol the host defines (wasm object: its linking symbol table; native: `nm -g --defined-only`). Run by `scripts/e2e-web.sh` (the four web host flavors), `scripts/desktop.sh host` and `dvui-test-engine`. On the main checkout's web host it reports `defines no roc_settle` |
+| Tests | `examples/settles.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.txt` (`dvui-test-sched`) and its desktop port `tests/desktop/sched/apps/awaits.roc` (`scripts/desktop.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
+
+### AW2.2 Choices made here, and why
+
+| Choice | Why |
+|---|---|
+| The pending block owns the task | The existing rule for tasks a block owns does the cancel: a new key frees the pending block, a `show`, an item removal or a parent free frees it too, and each host's free cancels the block's tasks and their `io.run!` children. No new cancel path in any host |
+| The start goes through a host hook (`startAwait`), not a handler act | The engine calls the start with the block handle; only the host knows how it names a task's owner (web `CUR_OWNER`, desktop and DVUI `ACT`). The hook is optional, so a host without tasks needs nothing |
+| A settle frees the pending block, which cancels the settling task (R7) | The settle is the task's last act; its end is `end (canceled)` and writes nothing. A separate "settled" task state would be a new host rule for the same result |
+| Stale guard: the block must be the live pending part (its slot of kind await, the slot's child template, the slot's kid); else the table is dropped and the check host reports a broken promise | The cancel is the real guard (AW0.3); the check catches a host whose cancel is broken, which the render law cannot (`accept_stale`). The kid test is redundant with the other two (an equivalent mutant, AW2.3); it stays as a cheap assertion |
+| The settled part is an entry of the slot (`addEntry`, from op 1), compiled per settle | The switch cache's eviction frees it with no new code. Each settle has a new table (a closure over a new value), so there is nothing to look up by key (4.3, AW0.6 row 10) |
+| Only the settled part's holes are called | `STAT_CALLS` is reset and only the part mounts, at the slot's anchor with the env of the await's block. The web test asserts 2 (its count hole and its nested await's key hole); the engine test 1 |
+| Await parts never revive | A revived pending block would bring back a task that was canceled |
+| Nested awaits started while a settle mounts are no children of the settling task | That task ends right after the settle and would cancel them (web: `CUR_TASK` NONE in `startAwait`; desktop and DVUI: `ACT` wins over the current task) |
+| Render law: `lawPage` | The static render in law mode marks each await part (bytes 2 and 3); the engine replaces each mark, in document order with the live awaits, by the render of the settled table's op 0 at its block's env (recursively, for nested awaits), and strips the marks. Hosts compare the live view with that page, so the JS and Rust canons do not change |
+| The settled table is moved out of its box | The engine keeps the table; the box is freed (incref of the lists first when the box is shared) |
+| Record mode keeps the act of a start | An await mounted before `sim` would otherwise be owned by the root, and a key change would not cancel it (the first desktop run showed it: `t1 start [init]`, no cancel) |
+
+### AW2.3 Gates (each capped, one at a time; base `4cae492`)
+
+| Gate | Result |
+|---|---|
+| `test` | pass, 169 s (engine 94 tests with `engine_await_test.zig`) |
+| `e2e-web-1` | pass, 407 s (`settles_test`: 4 starts and 3 settles at mount; key b then c: `Loading b`, tasks 1, then `c:"after 300" n=0`; starts, settles, settle calls 7, 4, 2; compiles +1; the nested await settles; tasks 0, so the `io.run!` child of "a" (5 s) was canceled; a write after the settle; a new key under `focus`; a hidden await: no settle after 1.7 s; law ok) |
+| `e2e-web-2`, `l3-sets`, `parity-web` | pass (297, 298, 56 s) |
+| `e2e-templates`, `boink-test` (zig steps, roc-run-shim) | pass (21 of 21; 285, 60 s) |
+| `desktop-host` | pass (hosted-check: 15 hosted functions of `libhost.a`) |
+| `desktop-test-1`, `-2`, `-3` | pass (288, 154, 119 s; `awaits`: golden equal at seed 0 and to the DVUI golden, steps at seeds 1 to 20) |
+| `dvui-check`, `dvui-test-engine`, `dvui-tpl` | pass (80, 79, 62 s; hosted-check: 14 hosted functions of the DVUI host object) |
+| `dvui-test-sched` (zig step) | pass (30 runs, `awaits` at speed and dev) |
+| `await_swap_test` | correct host 0; `no_swap` 10, `stale` 3 (law); `accept_stale` 1 broken promise (the engine's stale guard) |
+| `sizes` | **fail**: 6 apps over budget (AW2.4) |
+
+Mutants (each capped, with a time limit; `.tmp/aw2/mutant-*.log`):
+
+| Mutant | Caught by |
+|---|---|
+| The settle frees no pending block | engine tests |
+| `lawPage` keeps the pending render of a settled part | engine tests |
+| A key change frees no part | engine tests |
+| The settle refreshes the whole parent block | engine tests, `settles_test` (`7\|4\|9`) |
+| Web: the task's owner is not the pending block | `settles_test` (KeyB) |
+| Web: an await started in a settle is a child of the settling task | `settles_test` (Nested) |
+| Web: `render_static` without the law page | `settles_test` (RenderLaw) |
+| Desktop: `startAwait` sets no `ACT` | desktop sched `awaits` |
+| Desktop: record mode drops the act | desktop sched `awaits` |
+| DVUI: `startAwait` sets no `ACT` | `dvui-test-sched` `awaits` |
+| `accept_stale` (`await_swap_test` host) | the modeled stale guard (1) |
+| The stale guard without its kid test | not caught: equivalent (a live pending block whose slot and template match is that slot's kid) |
+
+### AW2.4 Size (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+| App | Record (B) | AW2 (B) | Δ | Budget |
+|---|---|---|---|---|
+| `counter` | 72,725 | 73,476 | +751 | 73,216 (**over** by 260) |
+| `jsbench` | 96,817 | 97,567 | +750 | 97,472 (**over** by 95) |
+| `todomvc` | 120,409 | 121,160 | +751 | 121,664 |
+| `stress` | 148,115 | 148,847 | +732 | 149,632 |
+| `shared` | 99,296 | 100,027 | +731 | 99,968 (**over** by 59) |
+| `outer_tpl` | 71,538 | 72,289 | +751 | 72,256 (**over** by 33) |
+| `widgets` | 325,824 | 326,571 | +747 | 328,768 |
+| `jsbench_tpl` | 83,740 | 84,490 | +750 | 84,480 (**over** by 10) |
+| `todomvc_tpl` | 101,339 | 102,089 | +750 | 101,376 (**over** by 713) |
+| `jsbench_tpl` (speed) | 102,753 | 103,627 | +874 | 103,680 |
+
+The growth is the engine's, the same in every app (template apps too). The release web host object's code (function bodies by symbol, `.tmp/aw2/objfuncs.py`, against the main checkout's host, whose host code equals `4cae492`'s): +1,605 B. By function: `awaitKey` +567, `settle` +387, `roc_settle` +205, `decrefBoxWith` +132 (the box release), `awaitPart` +129, `introOf` +120 (out of `mountNew`, -88), `setEnv` +476 and `writeFrom` -464 (+12), `RocListWith.incref` +59; the rest renames. An app with no await links no `roc_settle`, `settle` or box release (about 780 B), so it pays about +750 B: under K1's derive slot (about +1.6 KB per web app), over the user's default of +1,000 B engine growth only in the object, not in any app. Six budgets do not hold; they are not edited. The user decides (raise them, or ask for a smaller await slot).
+
+### AW2.5 Left for later rows
+
+| Row | What |
+|---|---|
+| AW3 | boink's `{#await}`. The dev swap (`devSwap`) does not handle op 17 yet: a swap of a template with an await is not tested |
+| Later | Settled parts are compiled per settle, not cached |
+| Later | `Template.lower_await_checked` is a new public core function (desktop, DVUI) |

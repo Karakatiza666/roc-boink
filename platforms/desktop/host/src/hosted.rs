@@ -11,7 +11,7 @@
 
 use crate::engine;
 use crate::roc::{self, host};
-use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr};
+use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, Template};
 use crate::tasks::{self, Args, Mode};
 use boink_sched::guard;
 
@@ -92,6 +92,15 @@ pub extern "C" fn roc_edit(op: RocStr, nums: RocStr) {
         op.decref(host());
         nums.decref(host());
     }
+    leave();
+}
+
+/// `Host.settle!`: the end of an await's task, with the table of its settled part (owned):
+/// the engine swaps it in for the pending part of `block` (docs/BOINK_TASK_WRITES.md 4.3).
+#[unsafe(no_mangle)]
+pub extern "C" fn roc_settle(block: u32, table: *mut Template) {
+    enter();
+    tasks::settle_await(block, table);
     leave();
 }
 

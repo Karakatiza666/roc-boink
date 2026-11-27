@@ -4,8 +4,8 @@ One engine in Zig for every Boink host. A host gives it a comptime type `H`; the
 
 | File | Lines | Content |
 |---|---|---|
-| `engine.zig` | 2,147 | Blocks, cells, precompiled hole tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
-| `compile.zig` | 1,237 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
+| `engine.zig` | 2,636 | Blocks, cells, precompiled hole tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
+| `compile.zig` | 1,539 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
 | `keyed.zig` | 175 | Keyed reconcile plan for an `each` |
 | `lis.zig` | 59 | Longest increasing subsequence |
 | `root.zig` | 17 | Module entry |
@@ -110,7 +110,7 @@ All that a host differs in. Source: `engine.zig` lines 14 to 44.
 | Errors | `oom()`, `fail(msg)` (noreturn) |
 | Options | `output`, `gates`, `debug`, `check_default`, `style_groups`, `mount_writes_false`, `empty_str`, `hint_shape`, `hint_gate` |
 | Output calls | `sendTemplate`, `clone`, `writeHole`, `writeStyle`, `on`, `sub`, `unsub`, `move`, `remove` |
-| Hooks | `lowered`, `onFree`, `onWriteFrom`, `gateReady`, `increfBefore`, `beforeModel`, `actStart`, `actEnd`, `refreshed`, `checked` |
+| Hooks | `lowered`, `onFree`, `onWriteFrom`, `gateReady`, `increfBefore`, `beforeModel`, `actStart`, `actEnd`, `refreshed`, `checked`, `startAwait` (the start of an await's task, owned by its pending block) |
 
 Empty or inline hooks cost nothing. One engine per process.
 
@@ -153,6 +153,7 @@ The next target is macOS (AppKit), TEMPLATE_TARGETS 3.5. Its estimates (TEMPLATE
 | Keyed reconcile with one LIS | `keyed.zig`, `lis.zig` |
 | Gates and handler modes (`up`, select, `shape`) | `engine.zig` header, lines 9 to 12 |
 | Subscriptions and task nodes bound to their block | `engine.zig:690` (`H.sub`), `503` (`H.unsub`) |
+| Await blocks (op 17): the pending part, its task owned by the pending block (a new key or a free cancels it), the settled part swapped in by `settle` (only its holes called), a stale settle dropped and reported, the render law of settled parts (`lawPage`) | `awaitKey`, `settle`, `lawPage` in `engine.zig`; [docs/BOINK_TASK_WRITES.md](../../docs/BOINK_TASK_WRITES.md) "AW2 result" |
 | Handles with a generation: a late reply to a removed block is dropped | `engine.zig:408` to `459` |
 | Debug check of the conventions (keys, hints, gates) | `engine.zig:1842` (`verify`) |
 | One meaning on all targets: `View.render` and `TestHost` are the reference | `packages/core/View.roc`, `packages/core/TestHost.roc` |

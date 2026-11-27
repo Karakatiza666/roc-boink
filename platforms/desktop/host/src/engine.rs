@@ -9,8 +9,8 @@
 
 use crate::roc;
 use crate::roc_platform_abi::{
-    KeepLoadForHostResultTag, KeepSaveForHostResultTag, RocBox, RocErasedCallable, RocHost, RocListWith, RocStr, incref_box, roc_drop_model, roc_inspect,
-    roc_keep_load, roc_keep_save,
+    KeepLoadForHostResultTag, KeepSaveForHostResultTag, RocBox, RocErasedCallable, RocHost, RocListWith, RocStr, Template, incref_box, roc_drop_model,
+    roc_inspect, roc_keep_load, roc_keep_save,
 };
 use std::fmt;
 
@@ -43,6 +43,7 @@ unsafe extern "C" {
     fn boink_engine_arena(len: *mut usize) -> *const u8;
     fn boink_engine_ops_clear();
     fn boink_engine_render() -> RocStr;
+    fn boink_engine_settle(block: u32, table: *mut Template, drop: bool) -> bool;
     fn boink_engine_check_report(len: *mut usize) -> *const u8;
     fn boink_engine_deinit();
     fn boink_engine_unmount();
@@ -339,7 +340,16 @@ pub fn take_ops() -> Vec<Op> {
     out
 }
 
-/// The static render of the model (`View.render`), for the render law.
+/// On the main stack: the table (owned, a box) of an await's settled part, for the await
+/// whose pending part is `block` (docs/BOINK_TASK_WRITES.md 4.3): swapped in for the
+/// pending part (ops to the buffer). False when `block` is not a live pending block (the
+/// table is dropped; the check reports it), or with `drop` (a canceled task, R6).
+pub fn settle(block: u32, table: *mut Template, drop: bool) -> bool {
+    unsafe { boink_engine_settle(block, table, drop) }
+}
+
+/// The static render of the model in law mode, each settled await part replaced by the
+/// render of its table's op 0 (`View.render_in`), for the render law.
 pub fn render() -> String {
     roc::take_str(unsafe { boink_engine_render() })
 }

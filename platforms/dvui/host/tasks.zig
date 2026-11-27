@@ -436,13 +436,15 @@ fn enable(t: *tree_mod.Tree, seed: u64) void {
     E.on_free = &onFree;
     vnow = 0;
     woke_epoch = E.epoch();
-    // Tasks that init! started while nothing ran (recorded): owned by the root.
+    // Tasks that init! started while nothing ran (recorded): owned by the root, or by
+    // the act that started them (an await mounted before `sim`: its pending block).
     const hosted = @import("hosted.zig");
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTask(r.block, r.key, r.task);
+        startTaskAs(r.block, r.key, r.task, r.act);
         gpa.free(r.key);
+        if (r.act) |x| gpa.free(x.act.event);
     }
     settle();
 }
@@ -528,8 +530,9 @@ pub fn enableReal(t: *tree_mod.Tree) void {
     const rec = hosted.started.toOwnedSlice(gpa) catch oom();
     defer gpa.free(rec);
     for (rec) |r| {
-        startTask(r.block, r.key, r.task);
+        startTaskAs(r.block, r.key, r.task, r.act);
         gpa.free(r.key);
+        if (r.act) |x| gpa.free(x.act.event);
     }
     realSettle();
 }
@@ -1228,10 +1231,28 @@ fn nearestId(block: u32, index: u32) ?[]const u8 {
 
 /// Start a task (`Host.start!`). Takes the key and the box.
 pub fn startTask(block: u32, key: []const u8, box: Callable) void {
+    startTaskAs(block, key, box, if (E.ACT) |a| .{ .act = a, .writes = E.actWrites() } else null);
+}
+
+/// The act a start had (record mode keeps it until `sim` or `real`), with its write set.
+pub const RecordedAct = struct { act: E.Act, writes: u64 };
+
+/// The act that runs now, for a start that record mode keeps (its event copied).
+pub fn recordAct() ?RecordedAct {
+    const a = E.ACT orelse return null;
+    var r: RecordedAct = .{ .act = a, .writes = E.actWrites() };
+    r.act.event = gpa.dupe(u8, a.event) catch oom();
+    return r;
+}
+
+/// `startTask` with the act that started the task (null: a task or `init!` did).
+fn startTaskAs(block: u32, key: []const u8, box: Callable, act: ?RecordedAct) void {
     var owner: Owner = .{ .block = 0, .sub = NONE };
     var path: std.ArrayList(u8) = .empty;
     var writes: u64 = E.actWrites();
-    if (E.ACT) |a| {
+    if (act) |r| {
+        const a = r.act;
+        writes = r.writes;
         owner = .{ .block = a.block, .sub = if (a.sub) a.index else NONE };
         if (a.sub) {
             // Batch 3C: named by the nearest `Dvui.id` around the task node.
@@ -1549,6 +1570,32 @@ pub fn write(block: u32, tagged: u32, box: Callable) void {
     var c = WriteCall{ .block = block, .box = box, .info = cur, .writes = writes };
     sched.callOnMain(&doWrite, &c);
     roc.decref(box);
+}
+
+/// `Host.settle!`: the end of an await's task (docs/BOINK_TASK_WRITES.md 4.3). Takes the box
+/// of the settled part's table. A canceled task settles nothing: its table is dropped (R6).
+/// Else, on the main stack, the engine swaps the part in for the pending part of `block`.
+pub fn settleAwait(block: u32, table: *abi.Template) void {
+    const cur = currentInfo();
+    var c = SettleCall{ .block = block, .table = table, .info = cur, .drop = false };
+    if (cur) |i| if (i.canceled) {
+        counts.dropped += 1;
+        note("t{d} settle dropped (canceled)", .{i.serial});
+        c.drop = true;
+    };
+    sched.callOnMain(&doSettle, &c);
+}
+
+const SettleCall = struct { block: u32, table: *abi.Template, info: ?*Info, drop: bool };
+fn doSettle(ctx: *anyopaque) void {
+    const c: *SettleCall = @ptrCast(@alignCast(ctx));
+    const who = if (c.info) |i| i.serial else 0;
+    if (E.settle(c.block, c.table, c.drop)) {
+        note("t{d} settle ({d} hole calls)", .{ who, E.Core.STAT_CALLS });
+    } else if (!c.drop) {
+        counts.dropped += 1;
+        note("t{d} settle dropped (not a pending block)", .{who});
+    }
 }
 
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).

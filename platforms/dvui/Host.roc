@@ -1,3 +1,5 @@
+import core.Template
+
 ## The hosted functions of the desktop platform. Private: only `main.roc`
 ## (`io_for`, `ctx_for`), `Task` and `WebSocket` call them. A type variable
 ## appears only inside a `Box`: the host passes pointers and drops a value it
@@ -49,6 +51,11 @@ Host :: [].{
 	## children and connections that still run, and wait until they have ended.
 	scope_open! : {} => U64
 	scope_close! : U64 => {}
+	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
+	## its settled part (op 0 its render closure, then the part), for the await whose
+	## pending part is block `block`, the task's owner. The host swaps it in for the
+	## pending part, or drops it when that block is no longer the await's pending block.
+	settle! : U32, Box(Template(a)) => {}
 
 	## WebSocket operations on host-owned connections, by kind (`docs/gpu/DESIGN.md` 5.3).
 	ws! : U32, U64, U64, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }

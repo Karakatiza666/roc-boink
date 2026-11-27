@@ -111,7 +111,7 @@ init_for_host! : Str => Box(Model)
 init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_checked(view, ctx_for)
+view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)
 
 render_for_host : Box(Model) -> Str
 render_for_host = |b| View.render(view, Box.unbox(b))

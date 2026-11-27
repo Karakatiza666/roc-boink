@@ -25,6 +25,10 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
 export JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$opt"
 
 cd "$root"
+# Each web host flavor defines every hosted function of platforms/web/main.roc (AW2).
+for d in "" release/ nosets-release/ dev/; do
+  python3 -I scripts/hosted-check.py platforms/web/main.roc "platforms/web/targets/${d}wasm32/host.wasm"
+done
 # Imports (H0b): each web host object bundles compiler-rt (build.zig), so it imports no
 # `__` symbol but the linker's and defines `__multi3`; each app imports only what
 # runtime.js's imports() gives (an `i.name === '...'` there).

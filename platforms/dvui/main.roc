@@ -40,6 +40,7 @@ platform ""
 		"roc_model": Host.model!,
 		"roc_scope_close": Host.scope_close!,
 		"roc_scope_open": Host.scope_open!,
+		"roc_settle": Host.settle!,
 		"roc_spawn": Host.spawn!,
 		"roc_start": Host.start!,
 		"roc_take": Host.take!,
@@ -74,10 +75,26 @@ init_for_host! : Str => Box(Model)
 init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| Template.lower_checked(view, ctx_for)
+view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)
 
+# The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
+# to the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : U32, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
+
+# The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
+# renders the part in law mode, for the render law (the engine's `lawPage`). The render is
+# boxed, so the hole's closure captures only the box (BOINK_TASK_WRITES, AW1.4).
+settle_roots : View(Model) -> List(View(Model))
+settle_roots = |part| {
+	show = Box.box(|m, env| View.render_in(part, m, env, Bool.True))
+	[part, TextOf(|m, env, _| Box.unbox(show)(m, env))]
+}
+
+# The static render in law mode (each await part between the bytes 2 and 3), for the
+# render law: the engine puts the render of each settled part in its place.
 render_for_host : Box(Model) -> Str
-render_for_host = |b| View.render(view, Box.unbox(b))
+render_for_host = |b| View.render_in(view, Box.unbox(b), [], Bool.True)
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts
 # (`--boink-test`, docs/dvui/TESTING.md).

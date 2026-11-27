@@ -81,6 +81,8 @@ pub const RocErasedCallableOnDrop = *const fn (?[*]u8, *RocHost) callconv(.c) vo
 pub const RocErasedCallablePayload = extern struct {
     callable_fn_ptr: RocErasedCallableFn,
     on_drop: ?RocErasedCallableOnDrop,
+    on_copy: ?*const fn (?[*]u8, isize) callconv(.c) void = null,
+    capture_size: usize = 0,
 };
 
 /// Runtime representation of `Box(function)`.
@@ -118,7 +120,7 @@ pub fn rocErasedCallableAllocate(
     const rc: *isize = @ptrFromInt(@intFromPtr(data) - @sizeOf(isize));
     rc.* = 1;
     const payload: *RocErasedCallablePayload = @ptrCast(@alignCast(data));
-    payload.* = .{ .callable_fn_ptr = callable_fn_ptr, .on_drop = on_drop };
+    payload.* = .{ .callable_fn_ptr = callable_fn_ptr, .on_drop = on_drop, .capture_size = capture_size };
     return data;
 }
 
@@ -562,6 +564,86 @@ pub fn RocListWith(comptime T: type, comptime elements_refcounted: bool) type {
     };
 }
 
+/// A Roc list whose items have a type only the application knows.
+///
+/// This host knows neither the size of an item nor whether items are
+/// refcounted, so it cannot read an item, allocate such a list, or release
+/// one. It can move the list, retain it, and pass it back to Roc. To release
+/// it, pass it to a Roc function that takes ownership of it.
+pub const RocOpaqueList = extern struct {
+    elements_ptr: ?*anyopaque,
+    length: usize,
+    capacity_or_alloc_ptr: usize,
+
+    /// Return the number of items in the list.
+    pub fn len(self: RocOpaqueList) usize {
+        return self.length;
+    }
+
+    /// Return true if the list has zero items.
+    pub fn isEmpty(self: RocOpaqueList) bool {
+        return self.length == 0;
+    }
+
+    /// Increment the reference count by `amount`.
+    pub fn incref(self: RocOpaqueList, amount: isize) void {
+        retainListAllocation(self.elements_ptr, self.capacity_or_alloc_ptr, amount);
+    }
+};
+
+/// A Roc list whose items hold opaque Roc values.
+///
+/// The items have a known layout, so the host can read them. Whether the
+/// opaque values inside them are refcounted is known only to Roc, and the
+/// list's allocation header depends on it, so the host cannot allocate such
+/// a list or release one. It can move the list, retain it, and pass it back
+/// to Roc. To release it, pass it to a Roc function that takes ownership of
+/// it.
+pub fn RocHeldList(comptime T: type) type {
+    return extern struct {
+        elements_ptr: ?[*]T,
+        length: usize,
+        capacity_or_alloc_ptr: usize,
+
+        const Self = @This();
+
+        /// Return the list items as a `[]const T` slice.
+        pub fn items(self: Self) []const T {
+            if (self.elements_ptr) |ptr| return ptr[0..self.length];
+            return &[_]T{};
+        }
+
+        /// Return the number of items in the list.
+        pub fn len(self: Self) usize {
+            return self.length;
+        }
+
+        /// Return true if the list has zero items.
+        pub fn isEmpty(self: Self) bool {
+            return self.length == 0;
+        }
+
+        /// Increment the reference count by `amount`.
+        pub fn incref(self: Self, amount: isize) void {
+            retainListAllocation(@ptrCast(self.elements_ptr), self.capacity_or_alloc_ptr, amount);
+        }
+    };
+}
+
+/// Add `amount` references to a list's allocation. The refcount slot sits
+/// directly before the allocation's first item whatever the item type is,
+/// and a seamless slice names its allocation in `capacity_or_alloc_ptr`.
+fn retainListAllocation(elements_ptr: ?*anyopaque, capacity_or_alloc_ptr: usize, amount: isize) void {
+    const alloc_addr = if ((capacity_or_alloc_ptr & 1) != 0)
+        capacity_or_alloc_ptr & ~@as(usize, 1)
+    else
+        @intFromPtr(elements_ptr);
+    if (alloc_addr == 0) return;
+    const rc: *isize = @ptrFromInt(alloc_addr - @sizeOf(isize));
+    if (rc.* == 0) return; // REFCOUNT_STATIC_DATA
+    _ = @atomicRmw(isize, rc, .Add, amount, .monotonic);
+}
+
 pub fn RocNoopRelease(comptime T: type) type {
     return struct {
         pub fn release(value: T, roc_host: *RocHost) void {
@@ -758,15 +840,9 @@ pub const __AnonStruct_b8e8ab7c4654697 = if (@sizeOf(usize) == 4) extern struct 
     @"model": RocBox,
     @"value": RocStr,
     @"status": u16,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"body".decref(roc_host);
-        value.@"env".decref(roc_host);
-        decrefListOf__AnonStruct_82a96c5d55d63488(value.@"headers", roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-        value.@"value".decref(roc_host);
-    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
@@ -785,15 +861,9 @@ pub const __AnonStruct_b8e8ab7c4654697 = if (@sizeOf(usize) == 4) extern struct 
     @"model": RocBox,
     @"value": RocStr,
     @"status": u16,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"body".decref(roc_host);
-        value.@"env".decref(roc_host);
-        decrefListOf__AnonStruct_82a96c5d55d63488(value.@"headers", roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-        value.@"value".decref(roc_host);
-    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
@@ -821,12 +891,9 @@ comptime {
 pub const __AnonStruct_64f74e7884c6c089 = if (@sizeOf(usize) == 4) extern struct {
     @"env": RocListWith(u64, false),
     @"model": RocBox,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"env".decref(roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
@@ -837,12 +904,9 @@ pub const __AnonStruct_64f74e7884c6c089 = if (@sizeOf(usize) == 4) extern struct
 } else extern struct {
     @"env": RocListWith(u64, false),
     @"model": RocBox,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"env".decref(roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
 
     /// Increment Roc-owned fields.
     pub fn incref(self: @This(), amount: isize) void {
@@ -902,108 +966,6 @@ comptime {
     if (@sizeOf(usize) == 4) {
         if (@sizeOf(__AnonStruct_b2089083ec4d1f54) != 16) @compileError("__AnonStruct_b2089083ec4d1f54 size mismatch");
         if (@alignOf(__AnonStruct_b2089083ec4d1f54) != 4) @compileError("__AnonStruct_b2089083ec4d1f54 alignment mismatch");
-    }
-}
-
-/// Element type for __AnonStruct_68bb6c7b15edbf44
-pub const __AnonStruct_68bb6c7b15edbf44 = if (@sizeOf(usize) == 4) extern struct {
-    @"env": RocListWith(u64, false),
-    @"ev": RocStr,
-    @"model": RocBox,
-    @"block": u32,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"env".decref(roc_host);
-        value.@"ev".decref(roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.@"env".incref(amount);
-        value.@"ev".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
-    }
-} else extern struct {
-    @"env": RocListWith(u64, false),
-    @"ev": RocStr,
-    @"model": RocBox,
-    @"block": u32,
-    /// Recursively decrement Roc-owned fields.
-    pub fn decref(self: @This(), roc_host: *RocHost) void {
-        const value = self;
-        value.@"env".decref(roc_host);
-        value.@"ev".decref(roc_host);
-        decrefBox(@ptrCast(value.@"model"), roc_host);
-    }
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.@"env".incref(amount);
-        value.@"ev".incref(amount);
-        increfBox(@ptrCast(value.@"model"), amount);
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 64) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
-        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 8) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 32) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
-        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 4) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
-    }
-}
-
-/// Element type for __AnonStruct_e035cbf1eb8ca6c7
-pub const __AnonStruct_e035cbf1eb8ca6c7 = if (@sizeOf(usize) == 4) extern struct {
-    @"env": RocListWith(u64, false),
-    @"map": RocListWith(u64, false),
-    @"new": RocBox,
-    @"old": RocBox,
-    // No `decref`: this value holds an opaque Roc value, which only Roc can
-    // release. Release its other parts one at a time and pass the opaque value
-    // to a Roc function that takes ownership of it.
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.@"env".incref(amount);
-        value.@"map".incref(amount);
-        increfBox(@ptrCast(value.@"new"), amount);
-        increfBox(@ptrCast(value.@"old"), amount);
-    }
-} else extern struct {
-    @"env": RocListWith(u64, false),
-    @"map": RocListWith(u64, false),
-    @"new": RocBox,
-    @"old": RocBox,
-    // No `decref`: this value holds an opaque Roc value, which only Roc can
-    // release. Release its other parts one at a time and pass the opaque value
-    // to a Roc function that takes ownership of it.
-
-    /// Increment Roc-owned fields.
-    pub fn incref(self: @This(), amount: isize) void {
-        const value = self;
-        value.@"env".incref(amount);
-        value.@"map".incref(amount);
-        increfBox(@ptrCast(value.@"new"), amount);
-        increfBox(@ptrCast(value.@"old"), amount);
-    }
-};
-
-comptime {
-    if (@sizeOf(usize) == 8) {
-        if (@sizeOf(__AnonStruct_e035cbf1eb8ca6c7) != 64) @compileError("__AnonStruct_e035cbf1eb8ca6c7 size mismatch");
-        if (@alignOf(__AnonStruct_e035cbf1eb8ca6c7) != 8) @compileError("__AnonStruct_e035cbf1eb8ca6c7 alignment mismatch");
-    }
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(__AnonStruct_e035cbf1eb8ca6c7) != 32) @compileError("__AnonStruct_e035cbf1eb8ca6c7 size mismatch");
-        if (@alignOf(__AnonStruct_e035cbf1eb8ca6c7) != 4) @compileError("__AnonStruct_e035cbf1eb8ca6c7 alignment mismatch");
     }
 }
 
@@ -1127,6 +1089,203 @@ comptime {
     }
 }
 
+/// Element type for __AnonStruct_68bb6c7b15edbf44
+pub const __AnonStruct_68bb6c7b15edbf44 = if (@sizeOf(usize) == 4) extern struct {
+    @"env": RocListWith(u64, false),
+    @"ev": RocStr,
+    @"model": RocBox,
+    @"block": u32,
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.@"env".incref(amount);
+        value.@"ev".incref(amount);
+        increfBox(@ptrCast(value.@"model"), amount);
+    }
+} else extern struct {
+    @"env": RocListWith(u64, false),
+    @"ev": RocStr,
+    @"model": RocBox,
+    @"block": u32,
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned fields.
+    pub fn incref(self: @This(), amount: isize) void {
+        const value = self;
+        value.@"env".incref(amount);
+        value.@"ev".incref(amount);
+        increfBox(@ptrCast(value.@"model"), amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 64) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
+        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 8) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(__AnonStruct_68bb6c7b15edbf44) != 32) @compileError("__AnonStruct_68bb6c7b15edbf44 size mismatch");
+        if (@alignOf(__AnonStruct_68bb6c7b15edbf44) != 4) @compileError("__AnonStruct_68bb6c7b15edbf44 alignment mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Keep_load_for_hostResultTag = enum(u8) {
+    @"Err" = 0,
+    @"Ok" = 1,
+};
+
+/// Payload union for Try.
+pub const Keep_load_for_hostResultPayload = extern union {
+        @"err": RocStr,
+        @"ok": RocBox,
+};
+
+/// Tag union: Try
+pub const Keep_load_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Keep_load_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocBox {
+        const ptr: *const RocBox = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_load_for_hostResult(self, amount);
+    }
+} else extern struct {
+    payload: Keep_load_for_hostResultPayload,
+    tag: Keep_load_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.@"err";
+    }
+    pub fn payload_ok(self: *const @This()) RocBox {
+        return self.payload.@"ok";
+    }
+    // No `decref`: this value holds an opaque Roc value, which only Roc can
+    // release. Release its other parts one at a time and pass the opaque value
+    // to a Roc function that takes ownership of it.
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_load_for_hostResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Keep_load_for_hostResult) != 32) @compileError("Keep_load_for_hostResult size mismatch");
+        if (@alignOf(Keep_load_for_hostResult) != 8) @compileError("Keep_load_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_load_for_hostResult, "tag") != 24) @compileError("Keep_load_for_hostResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Keep_load_for_hostResult) != 16) @compileError("Keep_load_for_hostResult size mismatch");
+        if (@alignOf(Keep_load_for_hostResult) != 4) @compileError("Keep_load_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_load_for_hostResult, "tag") != 12) @compileError("Keep_load_for_hostResult tag offset mismatch");
+    }
+}
+
+/// Tag discriminant for Try.
+pub const Keep_save_for_hostResultTag = enum(u8) {
+    @"Err" = 0,
+    @"Ok" = 1,
+};
+
+/// Payload union for Try.
+pub const Keep_save_for_hostResultPayload = extern union {
+        @"err": RocStr,
+        @"ok": RocStr,
+};
+
+/// Tag union: Try
+pub const Keep_save_for_hostResult = if (@sizeOf(usize) == 4) extern struct {
+    payload: [12]u8 align(4),
+    tag: Keep_save_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    pub fn payload_ok(self: *const @This()) RocStr {
+        const ptr: *const RocStr = @ptrCast(@alignCast(&self.payload));
+        return ptr.*;
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKeep_save_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_save_for_hostResult(self, amount);
+    }
+} else extern struct {
+    payload: Keep_save_for_hostResultPayload,
+    tag: Keep_save_for_hostResultTag,
+    pub fn payload_err(self: *const @This()) RocStr {
+        return self.payload.@"err";
+    }
+    pub fn payload_ok(self: *const @This()) RocStr {
+        return self.payload.@"ok";
+    }
+    /// Recursively decrement Roc-owned payloads.
+    pub fn decref(self: @This(), roc_host: *RocHost) void {
+        decrefKeep_save_for_hostResult(self, roc_host);
+    }
+
+    /// Increment Roc-owned payloads.
+    pub fn incref(self: @This(), amount: isize) void {
+        increfKeep_save_for_hostResult(self, amount);
+    }
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(Keep_save_for_hostResult) != 32) @compileError("Keep_save_for_hostResult size mismatch");
+        if (@alignOf(Keep_save_for_hostResult) != 8) @compileError("Keep_save_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_save_for_hostResult, "tag") != 24) @compileError("Keep_save_for_hostResult tag offset mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(Keep_save_for_hostResult) != 16) @compileError("Keep_save_for_hostResult size mismatch");
+        if (@alignOf(Keep_save_for_hostResult) != 4) @compileError("Keep_save_for_hostResult alignment mismatch");
+        if (@offsetOf(Keep_save_for_hostResult, "tag") != 12) @compileError("Keep_save_for_hostResult tag offset mismatch");
+    }
+}
+
+/// Return type record for Host.access!
+/// Fields ordered by compiler-emitted ABI offsets.
+pub const HostAccessRetRecord = if (@sizeOf(usize) == 4) extern struct {
+    @"env": RocListWith(u64, false),
+    @"model": RocBox,
+} else extern struct {
+    @"env": RocListWith(u64, false),
+    @"model": RocBox,
+};
+
+comptime {
+    if (@sizeOf(usize) == 8) {
+        if (@sizeOf(HostAccessRetRecord) != 32) @compileError("HostAccessRetRecord size mismatch");
+        if (@alignOf(HostAccessRetRecord) != 8) @compileError("HostAccessRetRecord alignment mismatch");
+    }
+    if (@sizeOf(usize) == 4) {
+        if (@sizeOf(HostAccessRetRecord) != 16) @compileError("HostAccessRetRecord size mismatch");
+        if (@alignOf(HostAccessRetRecord) != 4) @compileError("HostAccessRetRecord alignment mismatch");
+    }
+}
+
 /// Return type record for Host.wait!
 /// Fields ordered by compiler-emitted ABI offsets.
 pub const HostWaitRetRecord = if (@sizeOf(usize) == 4) extern struct {
@@ -1147,6 +1306,14 @@ comptime {
         if (@alignOf(HostWaitRetRecord) != 4) @compileError("HostWaitRetRecord alignment mismatch");
     }
 }
+
+/// Arguments for Host.access!
+/// Roc signature: U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => { env : List(U64), model : Box(rigid) }
+/// Refcounted fields are owned by the hosted function.
+pub const HostAccessArgs = extern struct {
+    arg0: u32,
+    arg1: RocErasedCallable,
+};
 
 /// Arguments for Host.cancel!
 /// Roc signature: Str => {}
@@ -1180,6 +1347,14 @@ pub const HostDigest_fileArgs = extern struct {
     arg1: RocStr,
     arg2: u32,
     arg3: RocErasedCallable,
+};
+
+/// Arguments for Host.edit!
+/// Roc signature: Str, Str => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostEditArgs = extern struct {
+    arg0: RocStr,
+    arg1: RocStr,
 };
 
 /// Arguments for Host.http!
@@ -1243,11 +1418,33 @@ pub const HostReplace_urlArgs = extern struct {
     arg0: RocStr,
 };
 
+/// Arguments for Host.settle!
+/// Roc signature: U32, Box(Template(rigid)) => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostSettleArgs = extern struct {
+    arg0: u32,
+    arg1: *Template,
+};
+
 /// Arguments for Host.show_modal!
 /// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
 pub const HostShow_modalArgs = extern struct {
     arg0: RocStr,
+};
+
+/// Arguments for Host.spawn!
+/// Roc signature: Box({} => Box({} -> rigid)) => U64
+/// Refcounted fields are owned by the hosted function.
+pub const HostSpawnArgs = extern struct {
+    arg0: RocErasedCallable,
+};
+
+/// Arguments for Host.take!
+/// Roc signature: U64 => Box({} -> rigid)
+/// Refcounted fields are owned by the hosted function.
+pub const HostTakeArgs = extern struct {
+    arg0: u64,
 };
 
 /// Arguments for Host.task!
@@ -1289,10 +1486,12 @@ pub const HostWaitArgs = extern struct {
 
 // Platform Type Aliases
 
+pub const HostAccess = __AnonStruct_64f74e7884c6c089;
 pub const HostHttpArg3 = __AnonStruct_82a96c5d55d63488;
 pub const HostHttp_fileArg3 = __AnonStruct_82a96c5d55d63488;
-pub const HostWait = __AnonStruct_b2089083ec4d1f54;
+pub const HostSettleArg1 = Template;
 pub const TemplateOps = __AnonStruct_abc85d7b07eebe63;
+pub const HostWait = __AnonStruct_b2089083ec4d1f54;
 
 // Generated Refcount Helpers
 
@@ -1302,26 +1501,8 @@ pub const __AnonStruct_82a96c5d55d63488Release = struct {
     }
 };
 
-pub const __AnonStruct_b8e8ab7c4654697Release = struct {
-    pub fn release(value: __AnonStruct_b8e8ab7c4654697, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_64f74e7884c6c089Release = struct {
-    pub fn release(value: __AnonStruct_64f74e7884c6c089, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
 pub const __AnonStruct_b2089083ec4d1f54Release = struct {
     pub fn release(value: __AnonStruct_b2089083ec4d1f54, roc_host: *RocHost) void {
-        value.decref(roc_host);
-    }
-};
-
-pub const __AnonStruct_68bb6c7b15edbf44Release = struct {
-    pub fn release(value: __AnonStruct_68bb6c7b15edbf44, roc_host: *RocHost) void {
         value.decref(roc_host);
     }
 };
@@ -1338,20 +1519,51 @@ pub const __AnonStruct_abc85d7b07eebe63Release = struct {
     }
 };
 
+fn increfKeep_load_for_hostResult(value: Keep_load_for_hostResult, amount: isize) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().incref(amount);
+        },
+        .@"Ok" => {
+        increfBox(@ptrCast(value.payload_ok()), amount);
+        },
+    }
+}
+
+fn decrefKeep_save_for_hostResult(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().decref(roc_host);
+        },
+        .@"Ok" => {
+        value.payload_ok().decref(roc_host);
+        },
+    }
+}
+
+fn increfKeep_save_for_hostResult(value: Keep_save_for_hostResult, amount: isize) void {
+    switch (value.tag) {
+        .@"Err" => {
+        value.payload_err().incref(amount);
+        },
+        .@"Ok" => {
+        value.payload_ok().incref(amount);
+        },
+    }
+}
+
+pub const Keep_save_for_hostResultRelease = struct {
+    pub fn release(value: Keep_save_for_hostResult, roc_host: *RocHost) void {
+        value.decref(roc_host);
+    }
+};
+
 /// Release one owned reference to a `RocList(__AnonStruct_82a96c5d55d63488)`.
 ///
 /// The allocation's final reference is claimed atomically before any element
 /// is read, so concurrent owners cannot skip or duplicate element teardown.
 pub fn decrefListOf__AnonStruct_82a96c5d55d63488(value: RocList(__AnonStruct_82a96c5d55d63488), roc_host: *RocHost) void {
     value.deinitWith(__AnonStruct_82a96c5d55d63488Release, roc_host);
-}
-
-/// Release one owned reference to a `RocList(RocStr)`.
-///
-/// The allocation's final reference is claimed atomically before any element
-/// is read, so concurrent owners cannot skip or duplicate element teardown.
-pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
-    value.deinitWith(RocStrRelease, roc_host);
 }
 
 /// Release one owned reference to a `RocList(RocErasedCallable)`.
@@ -1370,6 +1582,19 @@ pub fn decrefListOf__AnonStruct_abc85d7b07eebe63(value: RocList(__AnonStruct_abc
     value.deinitWith(__AnonStruct_abc85d7b07eebe63Release, roc_host);
 }
 
+/// Release one owned reference to a `RocList(RocStr)`.
+///
+/// The allocation's final reference is claimed atomically before any element
+/// is read, so concurrent owners cannot skip or duplicate element teardown.
+pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
+    value.deinitWith(RocStrRelease, roc_host);
+}
+
+fn decrefBoxPayloadType71(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+    const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
+    payload.*.decref(roc_host);
+}
+
 
 fn rocReleasePolicy(comptime T: type) type {
     if (T == RocStr) return RocStrRelease;
@@ -1377,17 +1602,15 @@ fn rocReleasePolicy(comptime T: type) type {
     if (T == __AnonStruct_82a96c5d55d63488) return __AnonStruct_82a96c5d55d63488Release;
     if (T == RocListWith(u8, false)) return RocListSpineRelease(RocListWith(u8, false));
     if (T == RocErasedCallable) return RocErasedCallableRelease;
-    if (T == __AnonStruct_b8e8ab7c4654697) return __AnonStruct_b8e8ab7c4654697Release;
     if (T == RocListWith(u64, false)) return RocListSpineRelease(RocListWith(u64, false));
-    if (T == __AnonStruct_64f74e7884c6c089) return __AnonStruct_64f74e7884c6c089Release;
     if (T == __AnonStruct_b2089083ec4d1f54) return __AnonStruct_b2089083ec4d1f54Release;
-    if (T == RocListWith(bool, false)) return RocListSpineRelease(RocListWith(bool, false));
-    if (T == __AnonStruct_68bb6c7b15edbf44) return __AnonStruct_68bb6c7b15edbf44Release;
-    if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
+    if (T == *Template) return RocBoxRelease(*Template, Template, TemplateRelease);
     if (T == Template) return TemplateRelease;
     if (T == RocList(RocErasedCallable)) return RocListRelease(RocList(RocErasedCallable), RocErasedCallableRelease);
     if (T == RocList(__AnonStruct_abc85d7b07eebe63)) return RocListRelease(RocList(__AnonStruct_abc85d7b07eebe63), __AnonStruct_abc85d7b07eebe63Release);
     if (T == __AnonStruct_abc85d7b07eebe63) return __AnonStruct_abc85d7b07eebe63Release;
+    if (T == RocList(RocStr)) return RocListRelease(RocList(RocStr), RocStrRelease);
+    if (T == Keep_save_for_hostResult) return Keep_save_for_hostResultRelease;
     @compileError("generated glue has no recursive release policy for " ++ @typeName(T));
 }
 
@@ -1453,6 +1676,14 @@ pub extern fn roc_digest(arg0: u32, arg1: RocStr, arg2: RocListWith(u8, false), 
 ///     decrefErasedCallable(arg3, roc_host);
 pub extern fn roc_digest_file(arg0: u32, arg1: RocStr, arg2: u32, arg3: RocErasedCallable) callconv(.c) void;
 
+/// Hosted symbol for Host.edit!
+/// Roc signature: Str, Str => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+///     arg1.decref(roc_host);
+pub extern fn roc_edit(arg0: RocStr, arg1: RocStr) callconv(.c) void;
+
 /// Hosted symbol for Host.http!
 /// Roc signature: U32, Str, Str, List({ name : Str, value : Str }), List(U8), U64, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -1510,12 +1741,31 @@ pub extern fn roc_push_url(arg0: RocStr) callconv(.c) void;
 ///     arg0.decref(roc_host);
 pub extern fn roc_replace_url(arg0: RocStr) callconv(.c) void;
 
+/// Hosted symbol for Host.settle!
+/// Roc signature: U32, Box(Template(rigid)) => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType71, roc_host);
+pub extern fn roc_settle(arg0: u32, arg1: *Template) callconv(.c) void;
+
 /// Hosted symbol for Host.show_modal!
 /// Roc signature: Str => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 pub extern fn roc_show_modal(arg0: RocStr) callconv(.c) void;
+
+/// Hosted symbol for Host.spawn!
+/// Roc signature: Box({} => Box({} -> rigid)) => U64
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     decrefErasedCallable(arg0, roc_host);
+pub extern fn roc_spawn(arg0: RocErasedCallable) callconv(.c) u64;
+
+/// Hosted symbol for Host.take!
+/// Roc signature: U64 => Box({} -> rigid)
+/// The result is owned by Roc: return exactly one owned reference.
+pub extern fn roc_take(arg0: u64) callconv(.c) RocErasedCallable;
 
 /// Hosted symbol for Host.task!
 /// Roc signature: U32, Box(U32 => Box({ env : List(U64), model : Box(rigid) } -> Box(rigid))) => {}
@@ -1692,38 +1942,8 @@ pub fn makeRocHost(env: *RocEnv) RocHost {
 /// Entrypoint: drop_hole_for_host
 pub extern fn roc_drop_hole(arg0: RocErasedCallable) callconv(.c) void;
 
-/// Entrypoint: drop_diff_for_host
-pub extern fn roc_drop_diff(arg0: RocErasedCallable) callconv(.c) void;
-
 /// Entrypoint: drop_keys_for_host
 pub extern fn roc_drop_keys(arg0: RocList(RocStr)) callconv(.c) void;
-
-/// The tag of `Try` in the keep results.
-pub const KeepTag = enum(u8) {
-    @"Err" = 0,
-    @"Ok" = 1,
-};
-
-/// The result of `roc_keep_save`, `Try(Str, Str)`. The layout is the one `roc glue`
-/// gives (platforms/desktop/glue/ZigGlue.roc; the desktop's Keep_save_for_hostResult).
-/// Added by hand: a full glue run also changes the erased callables of this file.
-pub const KeepSaveResult = extern struct {
-    payload: extern union { err: RocStr, ok: RocStr },
-    tag: KeepTag,
-};
-
-/// The result of `roc_keep_load`, `Try(Box(Model), Str)`. As `KeepSaveResult`.
-pub const KeepLoadResult = extern struct {
-    payload: extern union { err: RocStr, ok: RocBox },
-    tag: KeepTag,
-};
-
-comptime {
-    if (@sizeOf(usize) == 4) {
-        if (@sizeOf(KeepSaveResult) != 16 or @offsetOf(KeepSaveResult, "tag") != 12) @compileError("KeepSaveResult layout mismatch");
-        if (@sizeOf(KeepLoadResult) != 16 or @offsetOf(KeepLoadResult, "tag") != 12) @compileError("KeepLoadResult layout mismatch");
-    }
-}
 
 /// Entrypoint: drop_model_for_host
 pub extern fn roc_drop_model(arg0: RocBox) callconv(.c) void;
@@ -1735,10 +1955,10 @@ pub extern fn roc_drop_str(arg0: RocStr) callconv(.c) void;
 pub extern fn roc_init(arg0: RocStr) callconv(.c) RocBox;
 
 /// Entrypoint: keep_load_for_host
-pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) KeepLoadResult;
+pub extern fn roc_keep_load(arg0: RocStr, arg1: RocBox) callconv(.c) Keep_load_for_hostResult;
 
 /// Entrypoint: keep_save_for_host
-pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) KeepSaveResult;
+pub extern fn roc_keep_save(arg0: RocBox) callconv(.c) Keep_save_for_hostResult;
 
 /// Entrypoint: render_for_host
 pub extern fn roc_render(arg0: RocBox) callconv(.c) RocStr;

@@ -132,7 +132,7 @@ const web_text: Text = .{
 
 const desktop_text: Text = .{
     .keep_after = null,
-    .lower = "view_for_host = |{}| Template.lower_checked(view, ctx_for)\n",
+    .lower = "view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)\n",
     .dev_export = null,
     .debug_exports = null,
 };
@@ -387,7 +387,7 @@ const test_main = "platform \"\"\n" ++
     "\t\tinputs_dir: \"targets/\",\n" ++
     "\t}\n" ++
     "\n" ++
-    "view_for_host = |{}| Template.lower_checked(view, ctx_for)\n" ++
+    "view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)\n" ++
     "\n" ++
     "# The stubs.\n" ++
     "keep_save_for_host : Box(Model) -> Try(Str, Str)\n" ++
@@ -432,7 +432,7 @@ test "make: desktop ops, keep and dev in one requires block" {
 test "make: a missing anchor names the axis" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    // The web text has `Template.lower_await`, not `lower_checked`.
+    // The web text has `Template.lower_await(view, ...)`, not the desktop's `lower_await_checked`.
     try std.testing.expectError(error.Anchor, make(a, .web, test_main, "main.roc", .{ .ops = true }, &fail));
     try std.testing.expectEqualStrings("ops", fail.axis);
     try std.testing.expectEqual(@as(usize, 0), fail.count);

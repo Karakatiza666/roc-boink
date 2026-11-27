@@ -73,6 +73,13 @@ pub const CHILD_READER: u32 = 0xFFFF_FFFF;
 /// `Hole` and `Slot` do not grow (a larger `Hole` costs about 400 B of wasm). At most 255
 /// derives in a template, 255 readers each.
 pub const READER_MIN: u32 = 256;
+/// An await block (docs/BOINK_TASK_WRITES.md 4.3, step AW2): `text` its key hole, `act` the
+/// start of its task, and one child op, its pending part. A node (an anchor and a slot of kind
+/// AWAIT, whose `branch` is the op's `act`). The engine mounts the pending part and calls the
+/// start with the pending part's block and the key; the task's end hands the host the table
+/// of the settled part (op 0 its render closure, then the part), which the engine compiles at
+/// run time and mounts in place of the pending part (`Engine.settle`).
+pub const AWAIT: u8 = 17;
 /// An item action outside its list (`remove_if`, `on_list`, `on_select` outside an
 /// `each`/`each_sel`, from `Template.lower_checked`): `a` the event, `b` the function. It does nothing; the
 /// tree compiler tells `misplaced` (set by the host) one time per op, in every build.
@@ -1129,7 +1136,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
                     for (0..o.n) |_| c.skip(p);
                 },
-                EACH, EACH_SEL, SHOW, KEYED => c.skip(p),
+                EACH, EACH_SEL, SHOW, KEYED, AWAIT => c.skip(p),
                 else => {},
             }
         }
@@ -1242,7 +1249,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     try c.element(b, w, i, p);
                     if (html) w.* = .{ .n = w.n + 1 };
                 },
-                EACH, EACH_SEL, SHOW, SWITCH, DERIVE => {
+                EACH, EACH_SEL, SHOW, SWITCH, DERIVE, AWAIT => {
                     // The derives of `n` 1 are the first slots of their template (slot k is derive k):
                     // one after another slot is a malformed template. `n` 0 (the child form) is any slot.
                     if (o.code == DERIVE and (o.n > 1 or (o.n == 1 and b.slots.items.len != b.nderives))) return error.OutOfMemory;
@@ -1275,12 +1282,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         EACH_SEL => if (o.n == 1) SLOT_EACH_DEPS else SLOT_EACH_SEL,
                         SHOW => SLOT_SHOW,
                         DERIVE => DERIVE,
+                        AWAIT => AWAIT,
                         else => SLOT_SWITCH,
                     };
                     // An each other than the one of the pair scope: its items are outside the pair.
                     const pair = c.pair;
                     const labelled = use_sets and ((i == c.pair_at and pair[1].len > 0) or tokenOf(c.str(i, "b"), 1).len > 0);
-                    if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE) c.pair = .{ "", "" };
+                    if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE and o.code != AWAIT) c.pair = .{ "", "" };
                     // Read before the items: the stored mark of an inner each sets it again.
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
                     const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p);
@@ -1300,7 +1308,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .keys = o.keys,
                         .child = child,
                         .key = &o.a,
-                        .branch = o.branch,
+                        // An await keeps the start of its task here (a slot has no `act`).
+                        .branch = if (o.code == AWAIT) o.act else o.branch,
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n != 0,
                         .deps = deps,
@@ -1491,9 +1500,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             try b.html.append(gpa, '>');
         }
 
-        /// An attribute op (10 to 15, 20 and up): it follows its element. Op DERIVE (16) is a node.
+        /// An attribute op (10 to 15, 20 and up): it follows its element. Ops DERIVE (16) and
+        /// AWAIT (17) are nodes.
         fn isAttr(code: u8) bool {
-            return code >= STATIC and code != DERIVE;
+            return code >= STATIC and code != DERIVE and code != AWAIT;
         }
 
         /// Only `on_select` (mode 3, up and quiet: the select mode) keeps the quiet bit:

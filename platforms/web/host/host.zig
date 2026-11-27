@@ -49,8 +49,9 @@ const Op = mem.ListElem(@FieldType(RocTemplate, "ops"));
 const KeyList = @typeInfo(@TypeOf(abi.roc_drop_keys)).@"fn".param_types[0].?;
 // The one argument of a boxed hole, handler or subscription (Template.Call), and of all replies.
 const CallArg = abi.__AnonStruct_68bb6c7b15edbf44;
-// The argument of a gate (Template.Pair).
-const PairArg = abi.__AnonStruct_e035cbf1eb8ca6c7;
+// The argument of a gate (Template.Pair). The web platform has no gates since C3 (`GATES`),
+// so the glue has no such record: this layout is for the engine's type only.
+const PairArg = extern struct { env: EnvList, map: EnvList, new: abi.RocBox, old: abi.RocBox };
 const ReplyArg = abi.__AnonStruct_b8e8ab7c4654697;
 // Experimental direct-style task (docs 5.3): the reply argument, and the response of a wait.
 const TaskArg = abi.__AnonStruct_64f74e7884c6c089;
@@ -66,11 +67,6 @@ comptime {
     _ = mem.fieldOff(Op, "act", Callable);
     _ = mem.fieldOff(Op, "branch", Callable);
     if (mem.ListElem(@FieldType(RocTemplate, "gates")) != Callable) @compileError("Template.gates is not a list of boxed functions");
-    _ = mem.fieldOff(PairArg, "old", abi.RocBox);
-    _ = mem.fieldOff(PairArg, "new", abi.RocBox);
-    _ = mem.fieldOff(PairArg, "env", EnvList);
-    _ = mem.fieldOff(PairArg, "map", EnvList);
-    if (@typeInfo(@TypeOf(abi.roc_drop_diff)).@"fn".param_types[0].? != Callable) @compileError("roc_drop_diff");
     _ = mem.fieldOff(CallArg, "model", abi.RocBox);
     _ = mem.fieldOff(CallArg, "env", EnvList);
     _ = mem.fieldOff(CallArg, "ev", RocStr);
@@ -268,6 +264,10 @@ const Web = struct {
     }
 
     pub inline fn onFree(_: u32) void {}
+    /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): the pending block
+    /// `bh` owns it, so a new key or a freed block cancels it and its `io.run!` children
+    /// (`taskLive`). Not a child of a running task: a task write or a settle can mount an await.
+    pub const startAwait = host_.startAwait;
     /// A handler's block owns the tasks it starts (5.1). A reply or a task write
     /// starts none, so their blocks do no harm here.
     pub inline fn onWriteFrom(bh: u32) void {
@@ -327,6 +327,16 @@ const sayQ = E.sayQ;
 // The callee consumes its one argument, so the host adds a reference to the
 // model when it keeps it. The model is an opaque Box(Model).
 // ---------------------------------------------------------------------------
+
+fn startAwait(bh: u32, f: Callable, arg: *CallArg) void {
+    const owner = CUR_OWNER;
+    const task = CUR_TASK;
+    CUR_OWNER = bh;
+    CUR_TASK = NONE;
+    callErased(f, @ptrCast(&E.MODEL), arg);
+    CUR_OWNER = owner;
+    CUR_TASK = task;
+}
 
 /// Call boxed function `f` with the argument at `arg`. The result goes to `ret`.
 fn callErased(f: Callable, ret: *anyopaque, arg: *anyopaque) void {
@@ -945,6 +955,27 @@ export fn task_saved() usize {
     return TASK_SAVED;
 }
 
+/// The end of an await's task (`Host.settle!`, docs/BOINK_TASK_WRITES.md 4.3): the table of
+/// its settled part, in a box the host takes. The engine swaps it in for the pending part
+/// of block `block`, or drops it when that is not a live pending block (the check host
+/// reports it). JS applies the ops when the task's run returns (`endTask`, `flush`).
+export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
+    // Move the table out of its box: the engine keeps it with the compiled part.
+    const t = table.*;
+    if (!abi.isUniqueBox(table)) {
+        t.ops.incref(1);
+        t.gates.incref(1);
+    }
+    abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, ROC_HOST);
+    if (DEBUG) E.DBG_EVENT = "settle";
+    _ = E.settle(block, t);
+    STAT_OPS = ops.count();
+}
+const SettleBox = @typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].?;
+comptime {
+    if (@typeInfo(SettleBox).pointer.child != RocTemplate) @compileError("roc_settle does not take a Box(Template)");
+}
+
 /// Apply the reply of task `id` (or a defer), as `reply_*` does. Returns 1 when there are ops to apply.
 export fn finish_task(id: u32) u32 {
     const r = takeReply(id, .task) orelse return 0;
@@ -1116,13 +1147,22 @@ export fn stat_dropped() u32 {
 }
 
 var RENDER_BUF: usize = 0;
+var LAW_PAGE: std.ArrayList(u8) = .empty;
+
+fn lawPage(static: []const u8) []const u8 {
+    LAW_PAGE.clearRetainingCapacity();
+    E.lawPage(static, &LAW_PAGE);
+    return LAW_PAGE.items;
+}
 
 /// The static render of the model (`Html.render`), as [len, bytes]. For the render law check.
 export fn render_static() usize {
     if (RENDER_BUF != 0) lib.alloc.hostDealloc(RENDER_BUF);
     mem.incref(E.MODEL);
     const s = abi.roc_render(@ptrFromInt(E.MODEL));
-    const v = slice(&s);
+    // The check flavor renders in law mode: each settled await part becomes the render of
+    // its op 0 (`E.lawPage`), so JS compares the live page with it as it is.
+    const v = if (DEBUG) lawPage(slice(&s)) else slice(&s);
     RENDER_BUF = lib.alloc.allocOrTrap(4 + v.len, 4);
     mem.wr32(RENDER_BUF, @intCast(v.len));
     mem.copyBytes(RENDER_BUF + 4, @intFromPtr(v.ptr), v.len);
@@ -1156,7 +1196,7 @@ fn keepOut(buf: *usize, code: u32, v: []const u8) usize {
 fn keepSave() callconv(.c) usize {
     mem.incref(E.MODEL);
     const r = abi.roc_keep_save(@ptrFromInt(E.MODEL));
-    const s = if (r.tag == .Ok) r.payload.ok else r.payload.err;
+    const s = if (r.tag == .Ok) r.payload_ok() else r.payload_err();
     const out = keepOut(&KEEP_SAVED, @intFromEnum(r.tag), slice(&s));
     abi.roc_drop_str(s);
     return out;
@@ -1190,12 +1230,13 @@ fn keepLoad() void {
     const r = abi.roc_keep_load(text, @ptrFromInt(E.MODEL));
     if (r.tag == .Ok) {
         abi.roc_drop_model(@ptrFromInt(E.MODEL));
-        E.MODEL = @intFromPtr(r.payload.ok);
+        E.MODEL = @intFromPtr(r.payload_ok());
         KEEP_STATE = 1;
     } else {
+        const err = r.payload_err();
         KEEP_STATE = 2;
-        _ = keepOut(&KEEP_LOADED, 2, slice(&r.payload.err));
-        abi.roc_drop_str(r.payload.err);
+        _ = keepOut(&KEEP_LOADED, 2, slice(&err));
+        abi.roc_drop_str(err);
     }
 }
 
@@ -1234,6 +1275,15 @@ fn liveTemplates() callconv(.c) u32 {
 /// Switch branches compiled so far. Check host.
 fn statCompiles() callconv(.c) u32 {
     return E.STAT_COMPILES;
+}
+/// Await blocks (check host): `k` 0 the tasks started by awaits so far, 1 the settles
+/// that swapped a part in, 2 the hole calls of the last such settle.
+fn statAwaits(k: u32) callconv(.c) u32 {
+    return switch (k) {
+        0 => E.STAT_AWAITS,
+        1 => E.STAT_SETTLES,
+        else => E.STAT_SETTLE_CALLS,
+    };
 }
 /// Switch cache entries looked at by lookups so far. Check host.
 fn statProbes() callconv(.c) u32 {
@@ -1592,9 +1642,11 @@ comptime {
 }
 
 /// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
-/// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2).
+/// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2); `k` 4 to 6 the
+/// await counts (`statAwaits`). One export for both: a new export name is a new entry in
+/// the platform's export list and in boink's flavor anchors.
 fn statAll(k: u32) callconv(.c) u32 {
-    return E.allReport()[k & 3];
+    return if (k >= 4) statAwaits(k - 4) else E.allReport()[k & 3];
 }
 
 /// Roc allocation calls of the last update (check host; docs/TEMPLATES_DESIGN.md 12.3).

@@ -1,0 +1,38 @@
+# Await blocks (AW2, docs/BOINK_TASK_WRITES.md 4.3) on tests/desktop/sched/apps/awaits.roc (a port of the DVUI suite's): engine
+# op 17 and `roc_settle`. The key changes 3 times: the tasks of "a" (with its `io.run!`
+# child) and "b" are canceled, the task of "c" settles; the settle calls only the holes of
+# the settled part (the trace's "settle (N hole calls)": 2, its count hole and the key
+# hole of its nested await). A settle frees the pending block, which cancels the settling
+# task (R7: its end writes nothing). A hidden await's task is canceled and never settles.
+# The routes come first: the awaits start their tasks at the mount.
+route GET http://a.test/k/a 200 "A" 2000
+route GET http://a.test/k/b 200 "B" 2000
+route GET http://a.test/k/c 200 "C" 300
+route GET http://a.test/child 200 "" 5000
+route GET http://a.test/nested 200 "N" 1000
+route GET http://a.test/side 200 "S" 1500
+sim
+expect text #loading "Loading a"
+advance 100
+click #b
+expect text #loading "Loading b"
+advance 100
+click #c
+expect text #loading "Loading c"
+advance 300
+expect text #got "c:C n=0"
+expect text #nested "nested..."
+advance 1000
+expect text #nested "N"
+expect running 0
+click #inc
+expect text #got "c:C n=1"
+click #toggle
+expect text #side "side..."
+advance 100
+click #toggle
+advance 2000
+expect running 0
+click #toggle
+advance 1500
+expect text #side "S"

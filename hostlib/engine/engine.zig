@@ -54,6 +54,11 @@
 //!   `actEnd(token)` around the acts of a handler, `refreshed()` after a refresh,
 //!   `checked()` after its check. The write paths around `runActs` (keeping the model
 //!   before a write, replies, task writes) are the host's.
+//! - Await blocks (optional; docs/BOINK_TASK_WRITES.md 4.3, step AW2): `startAwait(bh, f,
+//!   arg)` calls the start box `f` of an await (it gives the model back) with `arg`, whose
+//!   `block` is the handle `bh` of the pending part: the host makes that block the owner of
+//!   the task it starts, so freeing the block cancels the task. A host without it calls `f`
+//!   as it is. The host hands a settled table to `settle`.
 //!
 //! Hooks that are empty or inline cost nothing; the web build of this file is the same
 //! code, byte for byte in size, as the block host's engine before the extraction.
@@ -91,6 +96,7 @@ pub fn Engine(comptime H: type) type {
         const SLOT_EACH_SEL = compile.SLOT_EACH_SEL;
         const SLOT_EACH_DEPS = compile.SLOT_EACH_DEPS;
         const SLOT_GATE = compile.SLOT_GATE;
+        const SLOT_AWAIT = compile.AWAIT;
 
         /// The read and write sets of a template (docs/TEMPLATES_DESIGN.md 5.11); a host without `sets` has none.
         const SETS = @hasDecl(H, "sets") and H.sets;
@@ -288,9 +294,7 @@ pub fn Engine(comptime H: type) type {
             var made: std.ArrayList(u32) = .empty;
             CREATED = &made;
             H.lowered(lowered);
-            if (SETS) Compiler.IN_DERIVE = from > 0;
             const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
-            if (SETS) Compiler.IN_DERIVE = false;
             CREATED = null;
             STAT_COMPILES += 1;
             const id: u32 = FREE_ENTRIES.pop() orelse blk: {
@@ -693,8 +697,13 @@ pub fn Engine(comptime H: type) type {
                 revive(id);
                 return id;
             };
-            const id = mountBlock(ti, parent, kind, key, index, before);
-            if (ANIM and (tmpl(ti).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
+            return introOf(mountBlock(ti, parent, kind, key, index, before));
+        }
+
+        /// Block `id`, mounted by a refresh, plays its intro (4.3), or one of the global
+        /// intros under it.
+        fn introOf(id: u32) u32 {
+            if (ANIM and (tmpl(blk(id).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
             return id;
         }
 
@@ -991,7 +1000,152 @@ pub fn Engine(comptime H: type) type {
                 SLOT_GATE => if (GATES) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor)),
                 // The child form of a derive (`n` 0): its first table, and its child from it.
                 compile.DERIVE => if (si >= tmpl(ti).nderives) deriveChild(i, si, null, true),
+                SLOT_AWAIT => awaitKey(i, si, sl, false),
                 else => {},
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // Await blocks (docs/BOINK_TASK_WRITES.md 4.3, step AW2). An await is a slot, like a
+        // remount switch: its state keeps its key, its one kid is the pending part (the
+        // slot's child template) or the settled part (an entry of the slot, compiled from the
+        // table the task's end gave). At its mount and at each key change the old kid goes
+        // (freeing it cancels its task and the task's children: the pending block is their
+        // owner), the pending part mounts, and the start box (`branch`) is called with the
+        // pending block's handle and the key. The task's end hands the host a table, and the
+        // host calls `settle`: only for the live pending block of an await is it compiled and
+        // mounted in place of the pending part; any other block means a task that was not
+        // canceled, which the check host reports. A part never revives (4.4): a revived
+        // pending block would bring its canceled task back.
+        // -------------------------------------------------------------------
+
+        /// The key hole of await slot `si` (template slot `sl`) of block `i`: at its mount
+        /// (`refresh` false) and when the key changed, the pending part mounts and its task starts.
+        noinline fn awaitKey(i: u32, si: u32, sl: *const Slot, refresh: bool) void {
+            const s = callText(sl.text);
+            defer H.dropStr(s);
+            const key = slice(&s);
+            const st = &blk(i).slots[si];
+            if (refresh and std.mem.eql(u8, st.key.items, key)) {
+                if (st.kids.items.len > 0) refreshBlock(st.kids.items[0], null);
+                return;
+            }
+            st.key.clearRetainingCapacity();
+            st.key.appendSlice(gpa, key) catch H.oom();
+            if (refresh) dropPart(i, si);
+            const kid = awaitPart(i, si, sl.child, refresh);
+            // The task writes nothing (`Io.effects`): the replies and tasks it starts get the
+            // empty write set (X2b).
+            if (SETS) ACT_DEPS = 0;
+            defer if (SETS) {
+                ACT_DEPS = compile.ALL;
+            };
+            var arg = CallArg{ .model = H.box(MODEL), .env = envArg(), .ev = H.rocStr(key), .block = handleOf(kid) };
+            if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, &MODEL, &arg);
+            if (DEBUG) STAT_AWAITS += 1;
+        }
+
+        /// Mount template `ct` as the part of await slot `si` of block `i`; a mount by a refresh
+        /// or a settle plays its intro, and none revives.
+        fn awaitPart(i: u32, si: u32, ct: u32, intro: bool) u32 {
+            const id = mountBlock(ct, i, .part, "", 0, anchorOf(i, &tmpl(blk(i).tmpl).slots[si]));
+            appendKid(i, si, id);
+            return if (intro) introOf(id) else id;
+        }
+
+        /// Await starts and settles that the engine took, for the check host's tests.
+        pub var STAT_AWAITS: u32 = 0;
+        pub var STAT_SETTLES: u32 = 0;
+        /// The hole calls of the last settle (debug): the holes of the settled part only.
+        pub var STAT_SETTLE_CALLS: u32 = 0;
+
+        /// The end of an await's task (`roc_settle`): table `t` (owned) of the settled part,
+        /// for the await whose pending part is block handle `bh`. When `bh` is the live
+        /// pending block of an await, the part is compiled (an entry of the slot, which keeps
+        /// `t`; its op 0, the render closure, is not mounted), the pending block is freed and
+        /// the part mounts in its place: only its holes are called. Else `t` is dropped and the
+        /// check host reports it: a task whose block went was not canceled. False then.
+        pub noinline fn settle(bh: u32, t: RocTemplate) bool {
+            const i = liveBlock(bh) orelse return staleSettle(t);
+            const p = blk(i).parent;
+            if (blk(i).kind != .part or p == NONE) return staleSettle(t);
+            const ti = blk(p).tmpl;
+            const si = for (blk(p).slots, tmpl(ti).slots, 0..) |*st, *sl, k| {
+                if (sl.kind == SLOT_AWAIT and sl.child == blk(i).tmpl and st.kids.items.len > 0 and st.kids.items[0] == i) break k;
+            } else return staleSettle(t);
+            if (t.ops.items().len < 2) H.fail("engine: a settled table without its part");
+            STAT_CALLS = 0;
+            if (DEBUG) STAT_SETTLES += 1;
+            const ct = addEntry(ti, @intCast(si), "", t, 1);
+            // The part reads with the env of the await's block.
+            setEnv(p);
+            dropPart(p, @intCast(si));
+            _ = awaitPart(p, @intCast(si), ct, true);
+            if (DEBUG) STAT_SETTLE_CALLS = STAT_CALLS;
+            return true;
+        }
+
+        noinline fn staleSettle(t: RocTemplate) bool {
+            dropTable(t);
+            if (DEBUG and CHECK and begin()) say("await: a settle reached a block that is not the pending part of an await: its task was not canceled when the block went or its key changed\n");
+            return false;
+        }
+
+        /// The render law of a page with await blocks (BOINK_TASK_WRITES 4.3, Q5), for a
+        /// check host: `static` is the static render in law mode (each await part between the
+        /// bytes 2 and 3, the pending part). Each such part is the next await of the live
+        /// tree (in document order): a settled one is replaced by the render of its table's
+        /// op 0 at its env (the part as of the model now), a pending one keeps its render;
+        /// the awaits inside either are the ones after it. The marks go. The host compares
+        /// the live view with `out`, so a settled block is checked against its op 0.
+        pub fn lawPage(static: []const u8, out: *std.ArrayList(u8)) void {
+            if (!DEBUG) @compileError("lawPage: a host without `debug`");
+            var kids: std.ArrayList(u32) = .empty;
+            defer kids.deinit(gpa);
+            if (rootBlock()) |r| awaitsOf(r, &kids);
+            const calls = STAT_CALLS;
+            defer STAT_CALLS = calls;
+            var at: usize = 0;
+            var k: usize = 0;
+            lawSpan(static, &at, kids.items, &k, out);
+        }
+
+        /// The kids of the await slots under block `i`, in document order.
+        fn awaitsOf(i: u32, out: *std.ArrayList(u32)) void {
+            for (blk(i).slots, tmpl(blk(i).tmpl).slots) |*st, *sl| for (st.kids.items) |kid| {
+                if (sl.kind == SLOT_AWAIT) out.append(gpa, kid) catch H.oom();
+                awaitsOf(kid, out);
+            };
+        }
+
+        /// Copy `s` from `at.*` to its end or to the byte 3 that closes the span it is in.
+        fn lawSpan(s: []const u8, at: *usize, kids: []const u32, k: *usize, out: *std.ArrayList(u8)) void {
+            while (at.* < s.len) {
+                const c = s[at.*];
+                at.* += 1;
+                if (c == 3) return;
+                if (c != 2) {
+                    out.append(gpa, c) catch H.oom();
+                    continue;
+                }
+                const kid: ?u32 = if (k.* < kids.len) kids[k.*] else null;
+                k.* += 1;
+                const entry = if (kid) |x| TMPLS.items[blk(x).tmpl].entry else NONE;
+                if (entry == NONE) {
+                    lawSpan(s, at, kids, k, out);
+                    continue;
+                }
+                // A settled part: skip the pending render, put the render of op 0 in its place.
+                var depth: usize = 1;
+                while (at.* < s.len and depth > 0) : (at.* += 1) {
+                    if (s[at.*] == 2) depth += 1;
+                    if (s[at.*] == 3) depth -= 1;
+                }
+                setEnv(kid.?);
+                const r = callText(SWITCH.items[entry].lowered.ops.items()[0].text);
+                defer H.dropStr(r);
+                var j: usize = 0;
+                lawSpan(slice(&r), &j, kids, k, out);
             }
         }
 
@@ -1141,6 +1295,10 @@ pub fn Engine(comptime H: type) type {
                 if (isChildReader(o.code)) @constCast(o).n = compile.CHILD_READER;
             }
             if (@hasDecl(RocTemplate, "incref")) t.incref(1);
+            if (SETS) Compiler.IN_DERIVE = true;
+            defer if (SETS) {
+                Compiler.IN_DERIVE = false;
+            };
             return addEntry(ti, si, "", t, 1);
         }
 
@@ -1264,7 +1422,7 @@ pub fn Engine(comptime H: type) type {
         fn refreshSlot(i: u32, si: u32, on: ?u32) void {
             const ti = blk(i).tmpl;
             const sl = &tmpl(ti).slots[si];
-            if (SETS and (sl.kind == SLOT_SHOW or sl.kind == SLOT_SWITCH or sl.kind == compile.DERIVE) and sl.deps & DEPS == 0) {
+            if (SETS and (sl.kind == SLOT_SHOW or sl.kind == SLOT_SWITCH or sl.kind == compile.DERIVE or sl.kind == SLOT_AWAIT) and sl.deps & DEPS == 0) {
                 // The flag, key or derive reads no written field: the part, branch or value stays as it is.
                 if (DEBUG) DBG_SKIP = true;
                 const kids = blk(i).slots[si].kids.items;
@@ -1308,6 +1466,7 @@ pub fn Engine(comptime H: type) type {
                     refreshBlock(kid, on);
                 },
                 compile.DERIVE => if (si >= tmpl(ti).nderives) deriveChild(i, si, on, false),
+                SLOT_AWAIT => awaitKey(i, si, sl, true),
                 else => {},
             }
         }
@@ -1921,6 +2080,13 @@ pub fn Engine(comptime H: type) type {
         /// Set the env of block `i` and the origin of the write, before a handler, a
         /// reply or a task write runs.
         pub noinline fn writeFrom(i: u32) void {
+            setEnv(i);
+            H.onWriteFrom(handleOf(i));
+            setOrigin(i);
+        }
+
+        /// The env of block `i`: the item indexes of the `each` blocks around it.
+        fn setEnv(i: u32) void {
             ENV.clearRetainingCapacity();
             var at = i;
             while (at != NONE) : (at = blk(at).parent) {
@@ -1928,8 +2094,6 @@ pub fn Engine(comptime H: type) type {
             }
             std.mem.reverse(u64, ENV.items);
             ENV_OK = false;
-            H.onWriteFrom(handleOf(i));
-            setOrigin(i);
         }
 
         /// The nearest item or root at or above block `i`. A
@@ -2223,6 +2387,12 @@ pub fn Engine(comptime H: type) type {
                     verifyDerive(st, si);
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
+                SLOT_AWAIT => {
+                    const s = callText(sl.text);
+                    defer H.dropStr(s);
+                    if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the key of an await", st.key.items, slice(&s));
+                    if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
+                },
                 else => {},
             }
         }
@@ -2462,4 +2632,5 @@ test {
     _ = @import("engine_derive_test.zig");
     _ = @import("engine_writers_test.zig");
     _ = @import("engine_arms_test.zig");
+    _ = @import("engine_await_test.zig");
 }

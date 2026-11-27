@@ -733,6 +733,14 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
+    {
+        // The host defines every hosted function of platforms/dvui/main.roc (AW2).
+        const hosted = b.addSystemCommand(&.{ "python3", "-I", "scripts/hosted-check.py", "platforms/dvui/main.roc" });
+        hosted.addFileArg(host_obj.getEmittedBin());
+        hosted.addFileInput(b.path("platforms/dvui/main.roc"));
+        hosted.step.dependOn(engine_last);
+        engine_last = &hosted.step;
+    }
     const engine_apps = [_]struct { name: []const u8, src: []const u8 }{
         .{ .name = "counter", .src = "examples/dvui/counter.roc" },
         .{ .name = "todos", .src = "examples/dvui/todos.roc" },
@@ -1036,6 +1044,8 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .{ .name = "notes", .src = "examples/dvui/notes.roc" },
         // X2b: the writers of a task, a write set per write.
         .{ .name = "writers", .src = "tests/dvui/apps/writers.roc" },
+        // AW2: await blocks, engine op 17 and `roc_settle`.
+        .{ .name = "awaits", .src = "tests/dvui/apps/awaits.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {

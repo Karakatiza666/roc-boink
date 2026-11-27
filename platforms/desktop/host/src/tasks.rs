@@ -89,7 +89,7 @@ use crate::completion::{self, Completion};
 use crate::engine;
 use crate::hostio::{self, Cancel};
 use crate::roc::{self, host};
-use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, incref_box, roc_drop_model};
+use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, Template, incref_box, roc_drop_model};
 use crate::view;
 use boink_sched::fiber::Config;
 use boink_sched::guard::{self, Reason};
@@ -312,8 +312,9 @@ struct State {
     failure: Option<String>,
     /// The anchor of each block a defer was registered for (the block may go first).
     defer_anchors: Vec<(u32, u32)>,
-    /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box.
-    recorded: Vec<(u32, String, RocErasedCallable)>,
+    /// Tasks `Host.start!` gave before `sim`/`real` (record mode): block, key, box, and
+    /// the act that started it with its write set (an await's task: its pending block).
+    recorded: Vec<(u32, String, RocErasedCallable, Option<(engine::Act, u64)>)>,
     /// Main-stack writes made while the engine ran: block, box, writer's serial (0: none),
     /// write set (`engine::act_writes`).
     queued: Vec<(u32, RocErasedCallable, u32, u64)>,
@@ -604,11 +605,12 @@ fn enable_sim(seed: u64) {
     settle();
 }
 
-/// Tasks that `init!` (or a step) started while nothing ran: owned by the root.
+/// Tasks that `init!` (or a step) started while nothing ran: owned by the root, or by
+/// the act that started them (an await mounted before `sim`: its pending block).
 fn start_recorded() {
     let rec = std::mem::take(&mut ts().recorded);
-    for (block, key, task) in rec {
-        start_task(block, &key, task);
+    for (block, key, task, act) in rec {
+        start_task_as(block, &key, task, act);
     }
 }
 
@@ -1037,7 +1039,7 @@ pub fn abandoned() -> usize {
 /// After the engine is torn down: drop what is left (recorded boxes, snapshots).
 pub fn deinit() {
     let s = ts();
-    for (_, _, task) in std::mem::take(&mut s.recorded) {
+    for (_, _, task, _) in std::mem::take(&mut s.recorded) {
         roc::decref_fn(task);
     }
     for (_, f, _, _) in std::mem::take(&mut s.queued) {
@@ -1196,16 +1198,22 @@ fn snap_of(bh: u32) -> Option<usize> {
 
 /// Start a task (`Host.start!`). Takes the box.
 pub fn start_task(block: u32, key: &str, task: RocErasedCallable) {
+    let act = engine::act().map(|a| (a, engine::act_writes()));
     if mode() == Mode::Record {
-        ts().recorded.push((block, key.to_string(), task));
+        ts().recorded.push((block, key.to_string(), task, act));
         return;
     }
+    start_task_as(block, key, task, act);
+}
+
+/// `start_task` with the act that started the task (None: a task or `init!` did).
+fn start_task_as(block: u32, key: &str, task: RocErasedCallable, act: Option<(engine::Act, u64)>) {
     let mut owner = Owner { block: 0, sub: NONE };
     let mut path = String::new();
     let mut writes = engine::ALL_WRITES;
-    if let Some(a) = engine::act() {
+    if let Some((a, w)) = act {
         owner = Owner { block: a.block, sub: if a.sub { a.index } else { NONE } };
-        writes = engine::act_writes();
+        writes = w;
         if a.sub {
             // Named by the nearest `id` around the task node.
             if let Some(id) = view::nearest_id(a.block) {
@@ -1595,6 +1603,31 @@ pub fn write(block: u32, tagged: u32, f: RocErasedCallable) {
     }
     do_write(block, f, who, writes);
     roc::decref_fn(f);
+}
+
+/// `Host.settle!`: the end of an await's task (docs/BOINK_TASK_WRITES.md 4.3). Takes the box
+/// of the settled part's table. A canceled task settles nothing: its table is dropped (R6).
+/// Else, on the main stack, the engine swaps the part in for the pending part of `block`.
+pub fn settle_await(block: u32, table: *mut Template) {
+    if mode() == Mode::Record {
+        guard::fatal("Host.settle! with no scheduler running (a script needs `sim`)");
+    }
+    let cur = current_info();
+    let who = cur.map(|i| inf(i).serial).unwrap_or(0);
+    let drop = cur.is_some_and(|i| inf(i).canceled);
+    if drop {
+        ts().counts.dropped += 1;
+        note(format!("t{who} settle dropped (canceled)"));
+    }
+    let mut on_main = move || {
+        if engine::settle(block, table, drop) {
+            note(format!("t{who} settle ({} hole calls)", engine::stats().last_calls));
+        } else if !drop {
+            ts().counts.dropped += 1;
+            note(format!("t{who} settle dropped (not a pending block)"));
+        }
+    };
+    sched::call_on_main(&mut on_main);
 }
 
 /// `Host.model!`: the model now, or the snapshot of a freed block (R9).

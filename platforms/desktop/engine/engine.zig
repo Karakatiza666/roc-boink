@@ -312,6 +312,15 @@ const Native = struct {
         boink_host_on_free(E.handleOf(i));
     }
     pub fn onWriteFrom(_: u32) void {}
+    /// The start of an await's task (docs/BOINK_TASK_WRITES.md 4.3, AW2): while it runs,
+    /// the acting "handler" is the pending block `bh` (index NONE), so `Host.start!` makes
+    /// that block the task's owner (a freed block cancels it, R6) with the empty write set.
+    pub fn startAwait(bh: u32, f: file.Callable, arg: *file.CallArg) void {
+        const before = ACT;
+        ACT = .{ .block = bh, .sub = false, .index = NONE, .event = "await" };
+        defer ACT = before;
+        file.callErased(f, @ptrCast(&E.MODEL), arg);
+    }
     pub fn gateReady() bool {
         return GATE_OK;
     }
@@ -581,6 +590,8 @@ fn writeDeps(writes: u64) void {
 export fn boink_engine_act_writes() u64 {
     if (!Native.sets) return compile.ALL;
     const a = ACT orelse return compile.ALL;
+    // An await's start: its task writes nothing (X2b).
+    if (!a.sub and a.index == NONE) return 0;
     const i = liveBlock(a.block) orelse return compile.ALL;
     const t = E.tmpl(blk(i).tmpl);
     if (a.sub) return if (a.index < t.subs.len) t.subs[a.index].deps else compile.ALL;
@@ -735,13 +746,42 @@ export fn boink_engine_ops_clear() void {
     BUF.clear();
 }
 
-/// The static render of the model (`View.render`), for the render law. The caller
+/// The static render of the model for the render law (`View.render_in` in law mode), with
+/// each settled await part replaced by the render of its op 0 (`E.lawPage`). The caller
 /// owns the result.
 export fn boink_engine_render() RocStr {
     enter("boink_engine_render");
     defer leave();
     abi.increfBox(E.MODEL, 1);
-    return abi.roc_render(E.MODEL);
+    const s = abi.roc_render(E.MODEL);
+    defer s.decref(ROC_HOST);
+    var page: std.ArrayList(u8) = .empty;
+    defer page.deinit(gpa);
+    E.lawPage(s.asSlice(), &page);
+    return str(page.items);
+}
+
+/// The end of an await's task (`Host.settle!`, on the main stack): the table of the settled
+/// part, in a box the engine takes, for the await whose pending part is block handle `bh`
+/// (docs/BOINK_TASK_WRITES.md 4.3). The part replaces the pending part (ops to the buffer);
+/// false (the table dropped, the check reports it) when `bh` is not a live pending block.
+/// `drop`: the task was canceled, so the table is only dropped (R6).
+export fn boink_engine_settle(bh: u32, table: *RocTemplate, drop: bool) bool {
+    enter("boink_engine_settle");
+    defer leave();
+    const t = table.*;
+    if (!abi.isUniqueBox(table)) t.incref(1);
+    abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, ROC_HOST);
+    if (drop) {
+        t.decref(ROC_HOST);
+        return false;
+    }
+    E.DBG_EVENT = "settle";
+    E.STAT_CALLS = 0;
+    const ok = E.settle(bh, t);
+    LAST_CALLS = E.STAT_CALLS;
+    TOTAL_CALLS += E.STAT_CALLS;
+    return ok;
 }
 
 /// The broken promises the convention check reported since the last call (lines),

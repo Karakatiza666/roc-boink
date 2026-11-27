@@ -5,9 +5,11 @@
 # lowers the part handed to settle as the platform does (`Template.settled` with the
 # check flavor's law render as op 0), swaps it in, and checks the render law. Roc has no
 # mutable cell, so the settle continues the script (continuation passing). Mutants of the
-# host show what the law catches: `no_swap` (10 failures) and `stale` (3) are caught;
-# `accept_stale` (a canceled task settles) is not, as documented: only the host's cancel
-# on a key change or a block free guards it (AW2's gate).
+# host show what the checks catch: `no_swap` (10 law failures) and `stale` (3) are caught
+# by the law; `accept_stale` (the host does not cancel a task whose key changed, so it
+# settles) by the engine's stale guard (AW2, `settle` in hostlib/engine/engine.zig): a
+# settle for a block that is not the live pending part of an await is dropped, and the
+# check host reports a broken promise (1). The law alone does not catch it.
 # A program, not an `expect`: an `expect` cannot call an effectful function.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -81,7 +83,8 @@ view =
 
 Blk : { key : Str, gen : U64, state : [Pending, Settled(Template(Model), Model)] }
 
-Host : { model : Model, blks : List(Blk), law_fails : U64 }
+# `broken`: the broken promises the engine's stale guard reported.
+Host : { model : Model, blks : List(Blk), law_fails : U64, broken : U64 }
 
 # Mutants of the host, to see what the law catches.
 Mode : { no_swap : Bool, stale : Bool, accept_stale : Bool }
@@ -336,7 +339,9 @@ Step : [Write((Model -> Model), Str), Settle(U64, U64, Str, Bool, Str), Click(U6
 # Run the script. A settle starts the block's task (its start function, as the host
 # calls op 17's `act`), and the settle function it gets continues the script with the
 # part swapped in. A task the host canceled (a new key, a freed block: AW2's cancel
-# gate) never runs to its end, so nothing settles; `accept_stale` runs it anyway.
+# gate) never runs to its end, so nothing settles; `accept_stale` runs it anyway, and the
+# settle meets the engine's stale guard: the task's block (generation `gen`) is no longer
+# the pending part, so the table is dropped and a broken promise reported.
 # `canceled`: the script's task is canceled before it ends (status 2 in AW0).
 go! : Host, List(Step), Mode, Bool, (Host => {}) => {}
 go! = |h, steps, mode, quiet, done!|
@@ -352,7 +357,12 @@ go! = |h, steps, mode, quiet, done!|
 							t(
 								key,
 								host_ctx(h.model),
-								|part| {
+								|part| if b.gen != gen {
+									if !quiet {
+										echo!("  block ${n.to_str()}: a settle for generation ${gen.to_str()} (now ${b.gen.to_str()}): dropped, broken promise\n")
+									}
+									go!(step!({ ..h, broken: h.broken + 1 }, mode, quiet, name), rest, mode, quiet, done!)
+								} else {
 									table = Template.settled(part, |_| Ctx.none({}), law_roots)
 									if !quiet {
 										echo!("  block ${n.to_str()}: settled, ${Template.ops_of(table).len().to_str()} ops (op 0 the render closure); the pending part is dropped\n")
@@ -421,20 +431,21 @@ script = [
 	Settle(1, 1, "fr", Bool.False, "12 settle block 1 again (fr)"),
 ]
 
-# Run the script with a host mode; `want` law failures, else the program crashes.
+# Run the script with a host mode; `want` law failures and broken promises in all, else
+# the program crashes.
 run! : Mode, Bool, Str, U64 => {}
 run! = |mode, quiet, label, want| {
 	m0 = { id: "1", count: 0, picked: "", prefs: { lang: "en" } }
-	h0 = { model: m0, blks: keys(m0).map(|k| { key: k, gen: 0, state: Pending }), law_fails: 0 }
+	h0 = { model: m0, blks: keys(m0).map(|k| { key: k, gen: 0, state: Pending }), law_fails: 0, broken: 0 }
 	go!(
 		step!(h0, mode, quiet, "1 mount"),
 		script,
 		mode,
 		quiet,
 		|h| {
-			echo!("${label}: law failures ${h.law_fails.to_str()}\n")
-			if h.law_fails != want {
-				crash "await_swap: ${label}: ${h.law_fails.to_str()} law failures, want ${want.to_str()}"
+			echo!("${label}: law failures ${h.law_fails.to_str()}, broken promises ${h.broken.to_str()}\n")
+			if h.law_fails + h.broken != want {
+				crash "await_swap: ${label}: ${h.law_fails.to_str()} law failures and ${h.broken.to_str()} broken promises, want ${want.to_str()} in all"
 			}
 		},
 	)
@@ -447,6 +458,6 @@ main! = |_args| {
 	run!(ok_mode, Bool.False, "correct host", 0)
 	run!({ no_swap: Bool.True, stale: Bool.False, accept_stale: Bool.False }, Bool.True, "mutant no_swap (the host keeps the pending DOM after a settle)", 10)
 	run!({ no_swap: Bool.False, stale: Bool.True, accept_stale: Bool.False }, Bool.True, "mutant stale (the settled part's holes are not refreshed)", 3)
-	run!({ no_swap: Bool.False, stale: Bool.False, accept_stale: Bool.True }, Bool.True, "mutant accept_stale (a canceled task of key 1 settles while the key is 2): not caught by the law", 0)
+	run!({ no_swap: Bool.False, stale: Bool.False, accept_stale: Bool.True }, Bool.True, "mutant accept_stale (a task of key 1 is not canceled and settles while the key is 2): caught by the engine's stale guard", 1)
 	Ok({})
 }

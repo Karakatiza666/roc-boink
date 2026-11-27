@@ -363,7 +363,7 @@ script_of() {
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
 # the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
 # tests/desktop/sched/apps/APP.roc of another name.
-SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes writers)
+SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes writers awaits)
 # Hole call limits of sched scripts (seed 0, BOINK_SCRIPT_CALLS=1): NAME MAX. The ticker's
 # rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md
 # 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's
@@ -790,6 +790,8 @@ host() {
 	(cd "$PF/host" && "$CARGO" build --release -j6)
 	mkdir -p "$TARGET"
 	cp "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
+	# libhost.a defines every hosted function of main.roc (AW2).
+	python3 -I scripts/hosted-check.py "$PF/main.roc" "$TARGET/libhost.a"
 	case $OS in
 	# roc links a glibc executable from the inputs in main.roc only (no -lc).
 	Linux) crt_files "$TARGET" "$(uname -m)" ;;

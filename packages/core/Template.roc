@@ -92,6 +92,11 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
 	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {}, roots: |part| [part] }, stubs({}), lower_attr_checked)
 
+	## `lower_checked` for a platform that settles await blocks, as `lower_await` is for
+	## `lower` (the desktop platforms).
+	lower_await_checked : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
+	lower_await_checked = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!, roots }, stubs({}), lower_attr_checked)
+
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
 	gates_of : Template(s) -> List(Box((Template.Pair(s) -> List(Bool))))
