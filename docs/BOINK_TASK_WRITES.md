@@ -1186,6 +1186,76 @@ Cost: not measured, as no variant without the pairs exists. At `--opt=size` the 
 
 The pair Y0c reported does not exist (a `dupsw.py` false positive). The identical code every L3 app has is `lower_node`'s or-pattern; splitting it saves 88 to 147 B in apps without `each` and costs 27 B in `todomvc`, `stress` and `widgets`, so it is not free at size. The real duplicate members are in apps that lift at run time (`todomvc`, `stress`, `jsbench`); the two shapes tried leave them. A new row (Y0e) can look for a shape of `Lift`'s closures that avoids them, with `e6` as the probe and a measured size of `todomvc` as its gate. Nothing filed upstream.
 
+## Y0e result: lifted closures capture the zoom fields they call
+
+Measured 2026-11-27 on `a29219c`, roc nightly-2026-11-15-f25da45, release flavor, every build capped (16 GB, no swap) in the shared lock. One code change, in `packages/core/Lift.roc`. Files (untracked), all in `.tmp/y0e/`: Y0d's tools for this worktree (`irb.sh`, `inner.sh`, `dupsw2.py`, `where.py`, `attr.sh`), `try.sh` (a `--debug` speed build and its pair count), `Lift.d1.roc` to `Lift.d7.roc` (diagnostic variants, not shapes to keep), `Lift.c1.roc` to `Lift.c5.roc` (the shapes below), `apps/` (Y0d's `e1` to `e7`; new `p1` to `p3`), `spec_constr.zig` (the compiler pass, read at `f25da45`), `gates/` (the gate logs).
+
+### Y0e.1 Cause: SpecConstr clones a closure whose captures it knows
+
+The compiler's call-pattern specialization (`src/postcheck/monotype_lifted/spec_constr.zig` at `f25da45`, "SpecConstr") writes a worker of a small function (a body under 200 expressions) for a call that passes a known record, tag or closure in an argument the function takes apart. In the worker the argument is a known value. When the worker (or a body the pass rewrites with a known value) makes a closure whose captures are such known values and not plain locals, the pass makes a "callable worker": a new function id for that closure, keyed by its template and its capture ABI. The new id and the original have the same code and layout, so they become one procedure, but they are two members of the closure's lambda set. Where the original stays reachable (from a call the pass could not specialize), both reach one dispatcher: the pair Y0d.3 counted.
+
+In `Lift`, the zoom is that known value: `each_of` passes `item_zoom(...)`, a record of closures, to `lift`; the lifted closures of `lift_text`, `lift_keys`, `lift_diff`, `lift_fn` and `lift_attr` captured the whole zoom `z` and read `z.get`, `z.over` and `z.step` on every call. Y0c.3's trigger (a captured let-bound `tag`) is the same mechanism.
+
+Diagnostic variants on `e6` (speed `--debug`, pairs found by `dupsw2.py`, or-pattern groups not counted; master 10):
+
+| Variant (not kept) | Pairs | What it shows |
+|---|---|---|
+| D1: no `Derive` and `Await` arms in `lift` | 9 | |
+| D3: D1 and no `Switch` arm | 5 | `lift_text` and `lift_keys` pairs gone |
+| D5: no zoom reads in `lift_attr` | 12 | not the reads at lift time |
+| D6: `lift`'s body padded past 200 expressions | 4 | no `lift` worker, no `lift_*` pairs: SpecConstr's |
+| D7: the zoom passed boxed (`Box.unbox(Box.box(item_zoom(...)))`) | 6 | no `lift_*` pairs, but `todomvc` +817 B at size |
+| p1 to p3 (`e6` with the lens and item made in the branch; a plain `text_of` in a branch) | 10, 10, 0 | not top-level constants; closures not lifted have no pair |
+
+The newer local compiler (`d13b9d6`, a debug build) did not finish `e6` within the 600 s cap, so whether upstream still does this is not known.
+
+### Y0e.2 The shape: capture the fields, read them at lift time
+
+Each lifted closure captures the zoom fields it calls, read once when `lift` runs, not the zoom: `lift_text = |f, z| { get = z.get; step = z.step; |s, env, d| f(get(s, env, d), env, d + step) }`; the same for `lift_keys`, `lift_diff` (`get`, `step`), `lift_fn` (`over`, `step`) and both closures of `RemoveIf` in `lift_attr`. The API, the types and the zoom are unchanged; a call does one field read less.
+
+| Shape (cumulative) | `e6` pairs | `e6` speed | `todomvc` size | `stress` size |
+|---|---|---|---|---|
+| Master | 10 | 128,294 | 121,259 | 148,946 |
+| C1: `lift_text`, `lift_keys`, `lift_fn` | 7 | 126,915 | 121,005 | |
+| **C2: C1 and `lift_diff`, `RemoveIf` (taken)** | **6** | **126,551** | **119,461** | **145,987** |
+| C3: C2 and the branch and derive closures rebuild the zoom from its fields | 5 | 126,548 | 119,461 | |
+| C4: C2 and `lift_act_with` (`take!`, `put`, `step`) | 5 | 126,036 | 121,117 | |
+| C5: C2 without the `lift_fn` change | | | 120,455 | 147,810 |
+
+C3 removes one more pair and saves nothing, at the cost of a record rebuilt in every branch call: not taken. C4 costs 1,656 B in `todomvc`: not taken.
+
+Pairs per app (speed `--debug`, the count of Y0d.3):
+
+| App | Master | Y0e | Wasm (`--debug` speed) |
+|---|---|---|---|
+| `todomvc` | 11 | 7 | 187,028 to 178,783 (-8,245) |
+| `stress` | 12 | 10 | 255,300 to 247,475 (-7,825) |
+| `jsbench` | 2 | 0 | 148,702 to 143,375 (-5,327) |
+
+What stays: `each_of`'s keys closure and the item zoom's `over`/`put` closures (they capture the list `lens`, a `Lens` whose fields `Lift` cannot read), `Lens.modify`, `lift`'s branch closure and `lift_derive` (they pass the whole zoom on to `lift`).
+
+### Y0e.3 Sizes (`scripts/perf-record.sh sizes`, against `perf/sizes.tsv`)
+
+| Key | Recorded | Y0e | Δ | Budget |
+|---|---|---|---|---|
+| web/size/counter.wasm | 73,575 | 73,575 | 0 | 74,240 |
+| web/size/jsbench.wasm | 97,666 | 95,754 | **-1,912** | 98,560 |
+| web/size/todomvc.wasm | 121,259 | 119,461 | **-1,798** | 121,664 |
+| web/size/stress.wasm | 148,946 | 145,987 | **-2,959** | 149,632 |
+| web/size/shared.wasm | 100,126 | 99,930 | -196 | 101,056 |
+| web/size/outer_tpl.wasm | 72,388 | 72,388 | 0 | 73,024 |
+| web/size/widgets.wasm | 326,670 | 323,818 | **-2,852** | 328,768 |
+| web/size/jsbench_tpl.wasm | 84,589 | 84,589 | 0 | 85,376 |
+| web/size/todomvc_tpl.wasm | 102,188 | 102,188 | 0 | 103,168 |
+| web/speed/jsbench_tpl.wasm | 103,782 | 103,782 | 0 | 104,832 |
+| web/runtime.js (raw, Brotli) | 82,122, 22,847 | the same | 0 | |
+
+No size grows. The template apps and `counter` lift nothing at run time and are unchanged to the byte. `perf/sizes.tsv` is not updated here (the gate says 5 sizes differ from the record: `sizes --update` when this is committed).
+
+### Y0e.4 Gates
+
+All on `a29219c` + Y0e, in the worktree, one at a time under the shared lock (logs in `.tmp/y0e/gates/`): `test` pass (188 s), `e2e-web-1` pass (428 s), `e2e-web-2` pass (339 s; the allocation limits of `tests/e2e/alloc_limits.txt` unchanged and met), `l3-sets` pass (327 s), `parity-web` pass (59 s), `zig build e2e-templates` with the roc-run-shim pass (22 of 22), `sizes` pass (no size over its budget), `dvui-check` pass (107 s), `desktop-host` pass (191 s), `desktop-test-2` pass (192 s). Nothing filed upstream.
+
 ## AW2 result: the await block in the engine and the hosts
 
 Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Engine op 17, `roc_settle` in the web, desktop and DVUI hosts, the cancel on a key change and on a block free, and the render law of a settled block. The size budgets of six web apps do not hold (AW2.4): the user decides.

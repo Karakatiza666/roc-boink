@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Y0e: lifted closures capture the zoom fields they call (docs/BOINK_TASK_WRITES.md "Y0e result")
+
+- Core (`Lift`): the closures that `lift_text`, `lift_keys`, `lift_diff`, `lift_fn` and a lifted `remove_if` make capture the zoom's `get`, `over` and `step`, read when the view is lifted, not the zoom. When `lift` runs at run time (an `each` in a `switch` branch), the compiler's call-pattern specialization cloned each closure that captured the known zoom record, and the clone and the original were two identical members of one lambda set. No API change.
+- Size (`--opt=size`): `jsbench` -1,912 B, `todomvc` -1,798, `stress` -2,959, `widgets` -2,852, `shared` -196; `counter` and the template apps unchanged. Duplicate lambda-set members: `todomvc` 11 to 7, `stress` 12 to 10, `jsbench` 2 to 0.
+
 ### AW2c: settled await parts kept by shape (docs/BOINK_TASK_WRITES.md "AW2c result")
 
 - Engine (`hostlib/engine`): a settle whose table has the shape of a part compiled before (the same op codes and static texts, K2's `sameShape`) uses that part's template and compiles nothing. The entry's key is a hash of the shape. A settled block keeps its own table (new block kind `settled`, the table in its `key`), its reader ops call that table, and its free drops it; the entry keeps a reference to the table it was compiled from and lives as a switch branch does. A part with a handler, list, switch, subscription, derive or nested await still compiles per settle. `lawPage` renders op 0 of each block's own table. `partEntry` is shared with the derive child.

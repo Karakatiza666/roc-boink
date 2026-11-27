@@ -813,21 +813,43 @@ update_at = |xs, i, f|
 	}
 
 # Read holes: read the part, call the hole of the part.
+#
+# A lifted closure captures the zoom fields it calls (read at lift time), not the zoom
+# (Y0e, docs/BOINK_TASK_WRITES.md): when `lift` runs at run time, the compiler's
+# call-pattern specialization (SpecConstr) clones a closure that captures a zoom record
+# it knows, and the clone and the original are two identical members of one lambda set.
+# Captured fields are plain values in the clone, so the closure is not cloned again.
 
 lift_text : Out.Text(a), Zoom(s, a) -> Out.Text(s)
-lift_text = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+lift_text = |f, z| {
+	get = z.get
+	step = z.step
+	|s, env, d| f(get(s, env, d), env, d + step)
+}
 
 lift_keys : Out.Keys(a), Zoom(s, a) -> Out.Keys(s)
-lift_keys = |f, z| |s, env, d| f((z.get)(s, env, d), env, d + z.step)
+lift_keys = |f, z| {
+	get = z.get
+	step = z.step
+	|s, env, d| f(get(s, env, d), env, d + step)
+}
 
 # A gate reads the part in the old and the new model with the same env: the
 # host calls it only in a block whose env did not change in this refresh.
 lift_diff : Out.Diff(a), Zoom(s, a) -> Out.Diff(s)
-lift_diff = |g, z| |o, n, env, d, map| g((z.get)(o, env, d), (z.get)(n, env, d), env, d + z.step, map)
+lift_diff = |g, z| {
+	get = z.get
+	step = z.step
+	|o, n, env, d, map| g(get(o, env, d), get(n, env, d), env, d + step, map)
+}
 
 # A handler writes the part in place with `over`.
 lift_fn : Out.Fn(a), Zoom(s, a) -> Out.Fn(s)
-lift_fn = |k, z| |s, env, d, ev| (z.over)(s, env, d, |a| k(a, env, d + z.step, ev))
+lift_fn = |k, z| {
+	over = z.over
+	step = z.step
+	|s, env, d, ev| over(s, env, d, |a| k(a, env, d + step, ev))
+}
 
 # An effectful handler cannot run inside `over`, so it takes the part out
 # first and puts it back after. Its Ctx is lifted by the same zoom
@@ -852,11 +874,16 @@ lift_attr = |attr, z|
 		Hole(k, n, h) => Hole(k, n, lift_text(h, z))
 		On(e, m, Pure(k)) => On(e, m, Pure(lift_fn(k, z)))
 		On(e, m, With(k)) => On(e, m, With(lift_act_with(k, z)))
-		RemoveIf(e, p) =>
+		RemoveIf(e, p) => {
+			step = z.step
 			match z.drop {
-				Ok(dw) => On(e, if (z.drop_self) 8 else 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + z.step, ev))))
-				Err(Pass) => RemoveIf(e, |s, env, d, ev| p((z.get)(s, env, d), env, d + z.step, ev))
+				Ok(dw) => On(e, if (z.drop_self) 8 else 0, Pure(|s, env, d, ev| dw(s, env, d, |x| p(x, env, d + step, ev))))
+				Err(Pass) => {
+					get = z.get
+					RemoveIf(e, |s, env, d, ev| p(get(s, env, d), env, d + step, ev))
+				}
 			}
+		}
 		OnList(e, f) =>
 			match z.list {
 				Ok(lw) => On(e, 1, Pure(|s, env, d, ev| lw(s, env, d, |i, xs| f(ev, i, xs))))
