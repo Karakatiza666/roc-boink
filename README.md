@@ -170,6 +170,47 @@ Task.scope!(io, |s| {
 
 Examples: `counter`, `todomvc/`, `shared/` (shared state with composables), `jsbench` (js-framework-benchmark), effects (`fetch`, `time`, `debounce`, `keyboard`, `ports`, `navigation`, `modal`, `upload`), `subs`, `hydrate/` (server render plus hydration), `search` (`Io` task handlers), `structured` (`pf.Task`), `sockets` and `chat` (`pf.WebSocket`), `await` (experimental JSPI tasks with `Await`).
 
+### Windowed lists
+
+A windowed list mounts only the rows in view of its scroll box, plus an overscan, between a top and a bottom spacer. Use it for long lists (10,000 rows and more). In a `.boink` template, add `window={win}` after the key of an `{#each}`:
+
+```
+<input bind:value={query} />
+<div style="height: 240px; overflow-y: auto">
+	{#each contacts.keep_if(|c| c.name.contains(query)) as c (c.id) window={win}}
+		<div class="row" style="height: 24px" onclick={|_| sel = c.id}>{c.name}</div>
+	{:else}
+		<p>No contacts</p>
+	{/each}
+</div>
+```
+
+| Part | Rule |
+|---|---|
+| The window field | A model field (or field path) of type `Lift.Window`, one for each windowed list. Set it in `init!`: `Html.list_window(row_px, box_px)` on web, `Mac.list_window(rows)` on macOS, `Lift.window(row, height)` on DVUI |
+| Place | The each is the only child of its scroll box. In a table (`div > table > tbody > {#each}`) the box is the `div` |
+| A scroll | The box sends `scroll`; the generated handler writes only the window field (mode 4). The rows that stay keep their nodes, and their holes are not called |
+| Focus | On web, the row that has the focus stays mounted while it is out of view |
+| `keep_if` | `{#each xs.keep_if(f) ...}`: the window counts the kept items. Each spacer and keys hole runs the filter once over the list, so a scroll costs 4 passes over the list on web and 3 on macOS (214 us for each scroll event at 10,000 rows with a `contains` filter, native) |
+| Rows | Give the rows one height and set `row` to it. With other heights the spacers are approximate |
+| Not in version 1 | `select=` with `window=` (read the selection as an outer field), a windowed each in a component or in another `{#each}`, an index with `keep_if` |
+
+| Target | Window mode | What it mounts | Who writes the window |
+|---|---|---|---|
+| html | `lift` | the rows in view and an overscan, between `div` spacers (`tr` in a table), sizes in px; fillers keep the row stripe | the scroll handler on the box, the focus handlers on the row |
+| macos | `lift` | the rows in view and an overscan, between `list-gap` elements with a row count (no px, no fillers, no focus handlers) | the scroll handler on the `list` |
+| dvui | `host` | every row: a plain keyed each that the DVUI host culls when it draws (in a `scroll`, 64 rows and more) | nothing: the field keeps its value from `init!` |
+
+| Error | When |
+|---|---|
+| `EACH` | `window={}` is empty or not closed, or a second `window=` |
+| `WINDOW` | the path is not a model field path; the each is in a component or in another `{#each}`; `select=` with `window=` |
+| `WINDOW TYPE` | the script declares the field type and it is not a window type (`Lift.Window`, `Html.ListWindow`, `Mac.ListWindow`) |
+| `WINDOW PLACE` | the each is not the only child of its parent, or the parent is not an allowed scroll box (macOS: a `list`; DVUI: a `scroll`, `column` or `row`) |
+| `WINDOW ITEM ROOT` | on web, the item is not one element (it gets the focus handlers) |
+
+Examples: `examples/contacts_tpl` (10,000 contacts, a search filter, a selection and a detail pane; `examples/macos/contacts_tpl` is the macOS twin), `examples/window_tpl` (100,000 rows). The L3 form is `Html.each_window` (`Mac.each_window` on macOS). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md) 5.13.
+
 ## Precompiled hole tracking
 
 Precompiled hole tracking is the reactivity model of Boink. It replaces signals. A hole is a dynamic part of a template.

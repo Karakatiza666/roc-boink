@@ -55,7 +55,7 @@ T16 fills the "state" column (done, partial, not started) and the commit. Trust 
 |---|---|---|---|---|
 | Schema support in boink (T5 to T7) | `zig/boink/src/` | (fill at T16) | | |
 | T4 op-count numbers (C1, C5 evidence) | TEMPLATE_TARGETS 5.2 T4 | (fill at T16) | | |
-| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b and LW4 tests in `platforms/macos/engine/adapter_test.zig`, the `.boink` form (`tests/boink/target_macos_window`) | (fill at T16) | | |
+| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b and LW4 tests in `platforms/macos/engine/adapter_test.zig`, the `.boink` form (`tests/boink/target_macos_window`), the app `examples/macos/contacts_tpl` (LW7) | (fill at T16) | | |
 | Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | (fill at T16) | | |
 | Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/boink.zon` | (fill at T16) | | |
 | Key design (C4) | `packages/macos/boink.zon` | (fill at T16) | | |
@@ -203,6 +203,8 @@ The `.boink` form (LW4, docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes th
 | Output | the C3 form of `Mac.each_window`: a top `list-gap`, the rows each (a switch of the item and a gap `list-gap`), a bottom `list-gap`; each gap has a `rows` hole (kind 11) with no unit. The `list` has the scroll handler (mode 4, it writes only the window) |
 | Not in the form | fillers (`fill` is false), the focus pin (the macos schema entry has no `pin` until T14 says the host sends `focusin` and `focusout`) |
 | Tests | golden `tests/boink/target_macos_window` (`roc test`: the gaps of the `Mac.each_window` expects, parity with `Mac.each_window`); `zig build macos-engine-test`: the two LW4 tests replay the op list of that golden's `Rows.roc` (read when the test compiles) for the T13b steps, with the same table checks; a one-row scroll is 6 records, as T13b [measured] |
+| `keep_if` (LW6) | `{#each contacts.keep_if(\|c\| matches(query, c)) as c (c.id) window={win}}`: the window counts the kept rows; a scroll runs the filter 3 times over the list (keys, top, bottom) [measured, the adapter test] |
+| App (LW7) | `examples/macos/contacts_tpl`: 10,000 contacts, a `text-field` search (`bind:value={query}`), the windowed list in a `list` (`Mac.list_window(30)`), a row `onselect` selection (an outer field `sel`), a detail pane with a rename field. `zig build boink-test` runs `boink check` on it (with `roc check`); the window steps of the Swift side (T14: `list-gap` makes no view, the `list` sends `scroll` in rows) are not checked on Linux. The web twin `examples/contacts_tpl` runs in the browser suite |
 
 ## 2. Your role and working method
 
@@ -257,7 +259,7 @@ Upstream at `15f3a0e` (2026-11-24) had 9 examples and 2 benchmarks [source: gh a
 | `examples/about` | `examples/macos/about` | L3 | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
 | `examples/stopwatch` | `examples/macos/stopwatch` | L3 | an interval only while running (`<boink:every>` under a condition in the `.boink` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
 | `examples/gallery` | `examples/macos/gallery_tpl` | `.boink` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
-| `examples/contacts` | `examples/macos/contacts_tpl` | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3) |
+| `examples/contacts` | `examples/macos/contacts_tpl` | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3). The template exists (LW7, `boink check` on Linux): the `.boink` window form with `keep_if`; T14 makes it run |
 | `examples/http-fetch` | `examples/macos/http_fetch_tpl` | `.boink` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
 | `examples/file-inspector` | `examples/macos/file_inspector_tpl` | `.boink` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
 | `examples/workers` | `examples/macos/workers_tpl` | `.boink` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |

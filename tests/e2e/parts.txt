@@ -23,6 +23,7 @@
 1 tests/e2e/calculator_test.roc
 1 tests/e2e/chat_test.roc
 1 tests/e2e/computed_test.roc
+2 tests/e2e/contacts_tpl_test.roc
 1 tests/e2e/copies_test.roc
 1 tests/e2e/counter_test.roc
 1 tests/e2e/debounce_test.roc
