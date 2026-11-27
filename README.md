@@ -239,7 +239,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | Limit | Plan row |
 |---|---|
 | The holes of a settled part read all, and its handlers write all: a write of any field calls every hole of a settled part | AW5 |
-| Not in a component (`AWAIT COMPONENT`); the task cannot read an `{#each}` item (`AWAIT TASK`); not in DVUI templates (`AWAIT TARGET`); on macOS the pending part stays | AW6 |
+| Not in a component (`AWAIT COMPONENT`); the task cannot read an `{#each}` item (`AWAIT TASK`); not in DVUI or macOS templates (`AWAIT TARGET`) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
 

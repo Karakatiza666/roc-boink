@@ -201,7 +201,7 @@ The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 resu
 | An await in a component | error `AWAIT COMPONENT`: put the await in the template that uses the component | AW6 |
 | A task that reads an `{#each}` item, its index, `selected` or a prop | error `AWAIT TASK`. An await in an item whose task reads only the model is accepted, but no test runs one | AW6 |
 | DVUI templates | error `AWAIT TARGET`: the DVUI view lowering has no settle path. The L3 `View.await` runs on the DVUI host (`tests/dvui/apps/awaits.roc`) | AW6 |
-| macOS | boink accepts the block, but the macOS platform settles nothing and its engine adapter starts no task: the pending part stays | AW6 |
+| macOS | error `AWAIT TARGET` (AW6.5a): the macOS platform settles nothing and its engine adapter starts no task yet | AW6 |
 | An `{#each}` over a part value | error `EACH SOURCE` | later (docs/BOINK_TASK_WRITES.md AW3.8) |
 
 ### 4.4 Names in expressions

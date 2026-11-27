@@ -307,6 +307,10 @@ pub const Schema = struct {
     /// (`Template.lower_checked`, DVUI, decision D7). With `view` boink writes the labels
     /// into the view (label scopes and handler labels) and writes no op list.
     lowering: Lowering = .ops,
+    /// `{#await}` (docs/BOINK_TASK_WRITES.md 4.1, AW6.5a): true when the platform settles an
+    /// await part. False: `{#await}` is the error `AWAIT TARGET` (macOS has no settle yet,
+    /// the DVUI view lowering has no await scope yet). It is the frontend's own.
+    awaits: bool = true,
     /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
     /// schema's own: an included schema cannot set it.
     window: ?Window = null,
@@ -491,6 +495,7 @@ pub fn resolve(comptime s: Schema) Schema {
         if (r.engine.len == 0) r.engine = f.engine;
         // The lowering is the platform's: a schema that others include does not set it.
         if (f.lowering != .ops) @compileError("boink schema `" ++ inc ++ "`: `lowering` is for a frontend; an included schema cannot set it");
+        if (!f.awaits) @compileError("boink schema `" ++ inc ++ "`: `awaits` is for a frontend; an included schema cannot set it");
         if (f.window != null) @compileError("boink schema `" ++ inc ++ "`: `window` is for a frontend; an included schema cannot set it");
     }
     // A static directive with no `module` imports the engine.
@@ -930,6 +935,12 @@ test "schema: the lowering (DL): dvui lowers its view, html and core their ops" 
     try std.testing.expect(t.lowering == .view);
     const u: Schema = comptime resolve(.{ .name = "test2", .include = &.{"core"} });
     try std.testing.expect(u.lowering == .ops);
+}
+
+test "schema: awaits (AW6.5a): html settles await parts; macos and dvui do not yet" {
+    try std.testing.expect(html.awaits and core.awaits and !macos.awaits and !dvui.awaits);
+    const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .awaits = false });
+    try std.testing.expect(!t.awaits);
 }
 
 test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; list is a table" {

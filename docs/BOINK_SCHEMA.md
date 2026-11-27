@@ -1009,6 +1009,7 @@ The DVUI platform lowers the `view` of a template at run time (`Template.lower_c
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `lowering` | `ops` or `view` | `ops` | what the platform lowers. `ops`: boink writes the op list with masks (`ops = boink_template`) and no labels in the view (HTML). `view`: boink writes label scopes and handler labels into the view and writes no op list, no spec lists and no `ops` (DVUI) |
+| `awaits` (AW6.5a, 2026-11-27) | bool | `true` | the platform settles an `{#await}` part. `false`: `{#await}` is the error `AWAIT TARGET`. `packages/macos/boink.zon` (no settle before T17) and `packages/dvui/boink.zon` (no await scope in the view lowering yet, AW6.1) set `false`. A frontend's own field: an included schema cannot set it |
 
 `lowering` is the schema's own. An included schema cannot set it (a compile error in `resolve`). `packages/dvui/boink.zon` has `.lowering = .view` (one line, inside freeze exception 3.4 of `docs/TEMPLATE_TARGETS.md`).
 

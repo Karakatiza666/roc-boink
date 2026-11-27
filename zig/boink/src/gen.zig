@@ -1772,7 +1772,7 @@ pub const Gen = struct {
     /// `{#await}` (AW3): the task and the key read names here; each part's value is a
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
-        if (g.viewLowering()) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html target has it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
+        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html target has it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
         if (g.component) return g.fail(aw.open, "AWAIT COMPONENT", "`{{#await}}` in a component: not yet; put it in the template that uses the component.", .{});
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
@@ -7133,4 +7133,24 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     try std.testing.expectError(error.Reported, compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3));
     try std.testing.expectEqualStrings("AWAIT TARGET", d3.items.items[0].title);
+}
+
+test "await target (AW6.5a): `{#await}` on a schema with no `awaits` is AWAIT TARGET; html compiles it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
+    const mac = head ++ "<vstack>{#await |io| load!(q, io)}<text>...</text>{:then s}<text>{s}</text>{/await}</vstack>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = mac };
+    try std.testing.expectError(error.Reported, compile(a, mac, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+    try std.testing.expectEqualStrings("AWAIT TARGET", d.items.items[0].title);
+    try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "macos schema") != null);
+    // The same template with no await compiles on macOS.
+    const plain = head ++ "<vstack><text>{q}</text></vstack>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
+    _ = try compile(a, plain, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d2);
+    // The html schema (awaits true) compiles the await.
+    const web = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then s}<p>{s}</p>{/await}</div>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
+    _ = try compile(a, web, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d3);
 }

@@ -47,7 +47,7 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 | T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
 | T16 | this brief and `platforms/macos/README.md` | yes |
 
-`{#await}` (docs/TEMPLATES_DESIGN.md 4.3) is not supported on macOS yet. boink accepts the block in a macOS template, but `platforms/macos/main.roc` passes a settle that does nothing (`ops(ctx_for, |_, _| {})`), and the engine adapter has no `startAwait` hook. So the task does not start, and the pending part stays. Plan row: AW6 of `docs/BOINK_CONSOLIDATE.md`.
+`{#await}` (docs/TEMPLATES_DESIGN.md 4.3) is not supported on macOS yet. boink gives the error `AWAIT TARGET` for an `{#await}` in a macOS template (AW6.5a: the schema field `.awaits = false` in `packages/macos/boink.zon`). The reason: `platforms/macos/main.roc` passes a settle that does nothing (`ops(ctx_for, |_, _| {})`), and the engine adapter has no `startAwait` hook, so a task could not start and the pending part would stay. The field becomes true when the host settles (after T17). Plan row: AW6 of `docs/BOINK_CONSOLIDATE.md`.
 
 ### 1.3 State at handoff
 

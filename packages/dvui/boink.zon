@@ -14,6 +14,8 @@
     // `View.node`: no HTML rule (no `tbody` in a `table`).
     .builder = .{ .call = "View.node" },
     .lowering = .view,
+    // `{#await}` is the error AWAIT TARGET: the view lowering has no await scope yet (AW6.1).
+    .awaits = false,
     // The windowed list (docs/BOINK_SCHEMA.md 22): `host`, a plain keyed each that the host
     // culls (cull.zig). boink checks and types the window path; nothing writes it.
     .window = .{
