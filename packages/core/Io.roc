@@ -136,6 +136,43 @@ Io(s) :: {
 		start!: |key, child!| (io.start!)(key, |c| child!(Io.focus(c, lens))),
 	}
 
+	## The effects of a task with writers (docs/BOINK_TASK_WRITES.md R1): HTTP,
+	## time, files, child tasks, but nothing of the model. It reads `{}`, and a
+	## write through it is dropped with no host call, so it wakes nothing. A
+	## child task it starts gets the effects too; it writes through the writers
+	## it captures.
+	effects : Io(s) -> Io({})
+	effects = |io| {
+		call!: io.call!,
+		write!: |_, _| {},
+		model!: |{}| ({}, []),
+		start!: |key, child!| (io.start!)(key, |c| child!(Io.effects(c))),
+	}
+
+	## For core `Writer` (its one stored function; `Io`'s fields are hidden
+	## outside this module): writer `k` of `io`'s task, through `lens`. Mode 0
+	## writes now and 1 at the end of the scope, each with the writer's tag
+	## `k + 1` in the mode bits from 8 up (`mode + 256 * (k + 1)`), so the host
+	## gives the write the set of the task's writer `k` (BOINK_TASK_WRITES 3.3).
+	## Mode 2 reads the part, 3 waits for a model write and then reads it, 4
+	## yields (a cancellation point). A write gives `Wrote`, a read `Value`.
+	writer_access : Io(s), U32, Lens(s, a) -> (U32, (a -> a) => [Value(a), Wrote, Canceled])
+	writer_access = |io, k, lens| {
+		tag = 256 * (k + 1)
+		|mode, f|
+			if mode < 2 {
+				(io.write!)(mode + tag, |s, _| lens.modify(s, f))
+				Wrote
+			} else if mode == 4 {
+				if ((io.call!)(3, 0, "", []).status == 2) Canceled else Wrote
+			} else if mode == 3 and (io.call!)(13, 0, "", []).status == 2 {
+				Canceled
+			} else {
+				(s, _) = (io.model!)({})
+				Value(lens.read(s))
+			}
+	}
+
 	# ------------------------------------------------------------ time
 
 	## Wait `ms` milliseconds.

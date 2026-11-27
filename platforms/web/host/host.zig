@@ -479,8 +479,9 @@ const E_WROTE: u32 = 18;
 const ReplyKind = enum(u8) { http, time, bytes, str, task_fn, task };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
-/// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths), made a mask
-/// when the reply is applied (a host with sets; nothing on the others).
+/// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
+/// writer list, `Compiler.writerSet`), made a mask when the reply is applied (a host with
+/// sets; nothing on the others). A task's child keeps its parent's.
 const Deps = if (SETS) u64 else void;
 const ALL_DEPS: Deps = if (SETS) std.math.maxInt(u64) else {};
 const Reply = struct { block: u32, f: Callable, kind: ReplyKind, owner: u32 = NONE, io: bool = false, deps: Deps = ALL_DEPS };
@@ -527,7 +528,9 @@ fn eHeaders(hs: HeaderList) void {
 
 /// Keep a reply and push the head of its entry: code, reply id. Returns the id.
 fn eReply(code: u32, block: u32, f: Callable, kind: ReplyKind) u32 {
-    const r = Reply{ .block = block, .f = f, .kind = kind, .deps = if (SETS) E.ACT_DEPS else {} };
+    // A reply or task started while a task runs (a child) keeps the task's set: the writers
+    // it captures name the task's writer list (docs/BOINK_TASK_WRITES.md R5).
+    const r = Reply{ .block = block, .f = f, .kind = kind, .deps = if (SETS) (if (CUR_TASK != NONE) REPLIES.items[CUR_TASK].deps else E.ACT_DEPS) else {} };
     const id: u32 = if (FREE_REPLIES.pop()) |free| blk: {
         REPLIES.items[free] = r;
         break :blk free;
@@ -807,12 +810,16 @@ fn endIo(id: u32) void {
 /// `Ctx.access!` of an `Io` task (core `Io.of_task`): mode 0 applies `f` now
 /// (dropped when the task is canceled), 1 keeps it for the task's end (`defer!`,
 /// applied by JS through `finish_task` while the env block is mounted, R8), 2
-/// only reads. Gives the model after it and the env of the task's block now (none
+/// only reads. The bits from 8 up are a writer tag (core `Writer`): the write, or the
+/// defer, has the set of that writer of the task (`Compiler.writerSet`, X2b). Gives
+/// the model after it and the env of the task's block now (none
 /// once the block is gone: a read through an `each` item then traps in the task,
 /// "stale each index"; it was canceled, so JS ends it quietly; R9 on the web).
-export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
+export fn roc_access(tagged: u32, f: Callable) callconv(.c) TaskArg {
     const id = CUR_TASK;
     if (id == NONE) trap(); // an `Io` call outside a task
+    const mode = tagged & 0xff;
+    const deps: Deps = if (SETS) E.Compiler.writerSet(REPLIES.items[id].deps, tagged >> 8) else {};
     if (DEBUG and !REPLIES.items[id].io) {
         REPLIES.items[id].io = true;
         IO_TASKS += 1;
@@ -821,12 +828,12 @@ export fn roc_access(mode: u32, f: Callable) callconv(.c) TaskArg {
         if (liveBlock(REPLIES.items[id].block)) |i| {
             writeFrom(i);
             var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
-            applyReply(f, &arg, REPLIES.items[id].deps);
+            applyReply(f, &arg, deps);
             epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
     } else if (mode == 1) {
         const d = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
-        REPLIES.items[d].deps = REPLIES.items[id].deps;
+        REPLIES.items[d].deps = deps;
         epush(id);
     } else abi.decrefErasedCallable(f, ROC_HOST);
     // The env of the block now (the write may have moved or freed it).

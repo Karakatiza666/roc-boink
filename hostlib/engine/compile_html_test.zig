@@ -495,6 +495,55 @@ test "the task node of a `View.effect` branch (a switch of n 2) writes the label
     try tt.expectEqual(compile.ALL, out.list.items[r].slots[0].keys_deps);
 }
 
+test "writer tokens: a handler's `>path` labels and the leading tokens of a task node's `b` give a writer list of sets made at compile time; the own set is empty; a group is one set; `>/` is all (X2b)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // <div [click: writes busy; writers hits, busy, error, busy+error, /]> {hits} {busy} {error} {other}
+    //   {task node: writers hits, busy+error; name "load", key "k"} {task node "sock" with no writers}
+    const r = try CS.compile(tt.allocator, &.{ el("div", 7), op(ON, "click busy >hits >busy >error >busy+error >/", "", 5), op(ON, "click >other", "", 6), op(TEXT_OF, "", "hits", 1), op(TEXT_OF, "", "busy", 2), op(TEXT_OF, "", "error", 3), op(TEXT_OF, "", "other", 4), op(SUB, "task", ">hits >busy+error load >k", 7), op(SUB, "task", "sock k", 8), op(SUB, "port", ">x", 9) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const hits = t.holes[0].deps;
+    const busy = t.holes[1].deps;
+    const err = t.holes[2].deps;
+    const h = t.handlers[0];
+    // Its own write: its labels less the writer tokens.
+    try tt.expectEqual(busy, wm(h.deps));
+    try tt.expectEqual(@as(usize, 1), CS.setIds(h.deps).len);
+    // Its tasks: the empty own set, and writers in token order of its first act (the
+    // second act's `>other` is no writer and no write).
+    try tt.expectEqual(@as(u64, 0), CS.writeMask(h.reply));
+    try tt.expectEqual(@as(usize, 0), CS.setIds(h.reply).len);
+    try tt.expectEqual(@as(u64, 0), CS.writerSet(h.reply, 0));
+    try tt.expectEqual(hits, wm(CS.writerSet(h.reply, 1)));
+    try tt.expectEqual(busy, wm(CS.writerSet(h.reply, 2)));
+    try tt.expectEqual(err, wm(CS.writerSet(h.reply, 3)));
+    // A group is one set of both paths: one write, one refresh of both.
+    try tt.expectEqual(busy | err, wm(CS.writerSet(h.reply, 4)));
+    try tt.expectEqual(@as(usize, 2), CS.setIds(CS.writerSet(h.reply, 4)).len);
+    try tt.expectEqual(compile.ALL, CS.writerSet(h.reply, 5));
+    // Past the list: all.
+    try tt.expectEqual(compile.ALL, CS.writerSet(h.reply, 6));
+    // A task node: only its leading tokens (">k" after its name is its key).
+    const s = t.subs[0];
+    try tt.expectEqual(@as(u64, 0), CS.writeMask(s.deps));
+    try tt.expectEqual(hits, wm(CS.writerSet(s.deps, 1)));
+    try tt.expectEqual(busy | err, wm(CS.writerSet(s.deps, 2)));
+    try tt.expectEqual(compile.ALL, CS.writerSet(s.deps, 3));
+    // No writers: the old sets, whatever the tag.
+    try tt.expectEqual(compile.ALL, t.subs[1].deps);
+    try tt.expectEqual(compile.ALL, CS.writerSet(t.subs[1].deps, 2));
+    // Only a task node has writer tokens: a port's argument is its name.
+    try tt.expectEqual(compile.ALL, t.subs[2].deps);
+    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01feed"), el("a", 0), op(ON, "click >items", "", 5) }, &TGATES, &out, OutS.add);
+    const plain = out.list.items[r2].handlers[0];
+    try tt.expectEqualStrings("feed.items", CS.pathAt(CS.setIds(CS.writerSet(plain.reply, 1))[0]));
+    const scoped = try CS.compile(tt.allocator, &.{ scopeOp("\x01feed"), el("a", 0), op(ON, "click", "", 5) }, &TGATES, &out, OutS.add);
+    const w = out.list.items[scoped].handlers[0].reply;
+    try tt.expectEqual(w, CS.writerSet(w, 0));
+    try tt.expectEqual(w, CS.writerSet(w, 3));
+}
+
 test "a handler's write labels follow its event after a space; the host gets the event alone; under a scope a handler without labels writes the scope (W2)" {
     var out = OutS{};
     defer out.deinit();

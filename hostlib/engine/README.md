@@ -97,7 +97,7 @@ No glitches (inferred from the design): one top-down pass after each write calls
 | No free-standing cells | by design | One model. A value lives in the model or in a hole's cell |
 | Dirty state belongs to mounted blocks | by design | A value that no mounted hole reads is not computed |
 | `computed` has no user constructor | engine built, API not built | K1 (`5eec6e2`) built the derive: op 16, its table and readers, the place joined into the write (`runDerives`, `joinWrite` in `engine.zig`; [examples/derived.roc](../../examples/derived.roc)). `View.computed` and `Html.computed` are step K2 ([docs/BOINK_CONSOLIDATE.md:224](../../docs/BOINK_CONSOLIDATE.md)) |
-| No `effect` with writers | not built yet | `View.effect(key, task!)` (X1): a keyed task node that cancels and restarts when the key changes (an effect with cleanup), op 6 with `n` 2: one template for all keys, its task writes the label scope around the switch (`BRANCH_REPLY`). Writers per place are X2b ([docs/BOINK_TASK_WRITES.md](../../docs/BOINK_TASK_WRITES.md)) |
+| Writers of a task: engine and core built, no boink syntax yet | X2b built; `ctx.at(...)` is X2 | `View.effect(key, task!)` (X1): a keyed task node that cancels and restarts when the key changes, op 6 with `n` 2: one template for all keys, its task writes the label scope around the switch (`BRANCH_REPLY`). X2b: writer tokens (`>path`, `>a+b`, `>/`) among a handler's labels or leading a task node's `b` give its tasks a writer list (`writerSet`) and the empty own set; each write through a core `Writer` has its writer's set (`mode >> 8`). L3 writes the tokens and `Writer.of(io, k, lens)` apart, a promise (`examples/writers.roc`; [docs/BOINK_TASK_WRITES.md](../../docs/BOINK_TASK_WRITES.md) 3.3) |
 
 ## The `H` interface
 

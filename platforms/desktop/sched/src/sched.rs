@@ -112,11 +112,13 @@ pub enum Body {
     Native(Native),
 }
 
-/// A write applied when its scope ends; `tag` is the host's (a block).
+/// A write applied when its scope ends; `tag` is the host's (a block), and so is `writes`
+/// (the write set it refreshes: of its task, or of its writer).
 #[derive(Clone, Copy)]
 pub struct Defer {
     pub tag: u32,
     pub f: Callable,
+    pub writes: u64,
 }
 
 pub struct Scope {
@@ -1705,7 +1707,7 @@ mod tests {
         DEFERS.with(|v| v.borrow_mut().push(d.tag));
     }
     fn fake_defer(tag: u32) -> Defer {
-        Defer { tag, f: fake(noop) }
+        Defer { tag, f: fake(noop), writes: u64::MAX }
     }
     fn long_sleeper() {
         note('l');

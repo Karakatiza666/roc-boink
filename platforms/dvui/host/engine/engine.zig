@@ -383,6 +383,13 @@ pub fn Engine(comptime Sink: type) type {
             return Core.ACT_DEPS;
         }
 
+        /// The write set of one write through writer tag `tag` (the bits from 8 up of the
+        /// `Host.write!` mode; 0: no writer) of a task that keeps `writes` (`actWrites`):
+        /// its writer's set when `writes` is a writer list, else `writes` (X2b).
+        pub fn writerSet(writes: u64, tag: u32) u64 {
+            return Core.Compiler.writerSet(writes, tag);
+        }
+
         /// The read bits that write set `writes` (paths) wakes, for the refresh after a
         /// task write, made now: a read path that a branch brought in the meantime is woken too.
         fn writeDeps(writes: u64) void {

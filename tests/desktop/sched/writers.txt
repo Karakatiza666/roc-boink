@@ -1,0 +1,28 @@
+# The writers of a task (X2b, docs/BOINK_TASK_WRITES.md 3.3) on tests/desktop/sched/apps/writers.roc (a port of the DVUI suite's).
+# Each `next` lets the task make one write; `expect calls` counts the holes of that write.
+sim
+# The click writes nothing itself, and the task's own set is empty: no hole.
+click #go
+expect calls 0
+# `busy`: only the busy hole (not the hits hole).
+click #next
+expect text #busy "yes"
+expect text #hits ""
+expect calls 1
+# The group `busy+error`: one write, one refresh of both.
+click #next
+expect text #busy "start"
+expect text #error "none"
+expect calls 2
+# A child task writes `hits` through the writer it captures.
+click #next
+expect text #hits "3 hits"
+expect calls 1
+# The root writer `/`: every hole.
+click #next
+expect text #other "root"
+expect calls 5
+# The task ends: the defer of `busy` writes `busy`.
+click #next
+expect text #busy "done"
+expect running 1

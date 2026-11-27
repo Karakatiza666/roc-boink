@@ -1020,6 +1020,8 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .{ .name = "ticker", .src = "examples/dvui/ticker.roc" },
         // Batch 3C: files, a chooser, a child, the clipboard, a watch, timers (simulated).
         .{ .name = "notes", .src = "examples/dvui/notes.roc" },
+        // X2b: the writers of a task, a write set per write.
+        .{ .name = "writers", .src = "tests/dvui/apps/writers.roc" },
     };
     var last: *std.Build.Step = &unit.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {

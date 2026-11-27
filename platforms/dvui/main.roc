@@ -128,10 +128,11 @@ ctx_for = |block| {
 			# Navigation, ports and modals have no desktop meaning.
 			_ => {}
 		},
-	# Mode 0 now, 1 at the end of the scope, 2 a read only. The env is for
-	# the parts (`Ctx.zoom` reads the part with it).
+	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up
+	# name a writer (`Writer`, docs/BOINK_TASK_WRITES.md 3.3), which the host
+	# maps to its write set. The env is for the parts (`Ctx.zoom` reads the part with it).
 	access!: |mode, r| {
-		if mode < 2 {
+		if U32.bitwise_and(mode, 255) < 2 {
 			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
 		}
 		(Box.unbox(Host.model!(block)), Host.env!(block))

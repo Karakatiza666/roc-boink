@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn boink_engine_write_commit(block: u32, out: RocBox, writes: u64) -> bool;
     fn boink_engine_defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool;
     fn boink_engine_act_writes() -> u64;
+    fn boink_engine_writer_set(writes: u64, tag: u32) -> u64;
     fn boink_engine_model(block: u32) -> RocBox;
     fn boink_engine_env(block: u32) -> RocListWith<u64, false>;
     fn boink_engine_live(handle: u32) -> bool;
@@ -251,6 +252,13 @@ pub fn defer_apply(block: u32, f: RocErasedCallable, writes: u64) -> bool {
 /// subscription, no act, an engine without sets).
 pub fn act_writes() -> u64 {
     unsafe { boink_engine_act_writes() }
+}
+
+/// The write set of one write through writer tag `tag` (`Host.write!`'s mode from bit 8;
+/// 0: no writer) of a task that keeps `writes`: its writer's set when `writes` is a writer
+/// list (docs/BOINK_TASK_WRITES.md 3.3, X2b), else `writes`.
+pub fn writer_set(writes: u64, tag: u32) -> u64 {
+    unsafe { boink_engine_writer_set(writes, tag) }
 }
 
 /// The handler or subscription whose acts run now.

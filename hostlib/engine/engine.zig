@@ -2431,4 +2431,5 @@ test {
     _ = @import("engine_each_with_test.zig");
     _ = @import("engine_anim_test.zig");
     _ = @import("engine_derive_test.zig");
+    _ = @import("engine_writers_test.zig");
 }

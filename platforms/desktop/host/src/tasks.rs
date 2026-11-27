@@ -1407,9 +1407,7 @@ fn run_defer(t: *mut Task, d: Defer) {
     } else {
         ts().defer_anchors.iter().find(|a| a.0 == block).map(|a| a.1).unwrap_or(block)
     };
-    // The task is still there: a task ends only after its body scope closed.
-    let writes = info_of(t).map_or(engine::ALL_WRITES, |i| inf(i).writes);
-    if engine::defer_apply(at, d.f, writes) {
+    if engine::defer_apply(at, d.f, d.writes) {
         ts().counts.defers += 1;
         note(format!("t{who} defer applied"));
         after_write();
@@ -1529,16 +1527,32 @@ fn after_write() {
     }
 }
 
-/// `Host.write!`. Takes the box.
-pub fn write(block: u32, wmode: u32, f: RocErasedCallable) {
+/// `Host.write!`. Takes the box. `tagged`: the mode (0 now, 1 at the end of the scope) in
+/// bits 0 to 7, a writer tag (core `Writer`) from bit 8: the write has that writer's set
+/// (`engine::writer_set`, X2b).
+pub fn write(block: u32, tagged: u32, f: RocErasedCallable) {
     if mode() == Mode::Record {
         guard::fatal("Host.write! with no scheduler running (a script needs `sim`)");
     }
     let cur = current_info();
+    let wmode = tagged & 0xff;
+    // The running task's set; else a handler's (its label scope) while its acts run; else all.
+    let writes = engine::writer_set(
+        match cur {
+            Some(i) => inf(i).writes,
+            None => engine::act_writes(),
+        },
+        tagged >> 8,
+    );
     if wmode == 1 && sched::on_task() {
-        // R8: applied when the current scope of the running task ends.
+        // R8: applied when the current scope of the running task ends. The task is still
+        // there then: a task ends only after its body scope closed.
         remember_anchor(block);
-        sched::add_defer(Defer { tag: block, f });
+        sched::add_defer(Defer {
+            tag: block,
+            f,
+            writes: if cur.is_some() { writes } else { engine::ALL_WRITES },
+        });
         return;
     }
     if let Some(i) = cur {
@@ -1564,7 +1578,6 @@ pub fn write(block: u32, wmode: u32, f: RocErasedCallable) {
             return;
         };
         let serial = inf(i).serial;
-        let writes = inf(i).writes;
         let mut commit = move || {
             ts().counts.writes += 1;
             note(format!("t{serial} write"));
@@ -1575,11 +1588,6 @@ pub fn write(block: u32, wmode: u32, f: RocErasedCallable) {
         return;
     }
     let who = cur.map(|i| inf(i).serial).unwrap_or(0);
-    // The running task's set; else a handler's (its label scope) while its acts run; else all.
-    let writes = match cur {
-        Some(i) => inf(i).writes,
-        None => engine::act_writes(),
-    };
     if engine::running() {
         // A handler's `access!` (inside `boink_engine_dispatch`): after the handler returned.
         ts().queued.push((block, f, who, writes));

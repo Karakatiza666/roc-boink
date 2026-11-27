@@ -158,6 +158,15 @@ pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
 /// gets a bit (`Deps` of a hole or slot), and a write is the set of paths it writes (a
 /// set id, `Compiler.writeSet`), whose read bits come from the paths they overlap
 /// (`Compiler.writeMask`).
+///
+/// Writer tokens (docs/BOINK_TASK_WRITES.md 3.3, step X2b): among a handler's labels,
+/// or leading the `b` of a task node (op SUB of kind "task", before its "name key"), a
+/// token `>path` names writer `k` of the tasks it starts (`k` from 0, in token order; a
+/// handler's from the first act of its event, which all its acts share); `>a+b` is a
+/// group, one set of both paths; `>/` the
+/// root (all). Their write sets are made when the template compiles. A handler or node
+/// with writer tokens gives its tasks a writer list (`Compiler.writerSet`) and the empty
+/// own set: its node start, its task's end reply and a write with no writer wake nothing.
 pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
@@ -366,7 +375,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `name`: the event, without the write labels that follow it after a space
         /// (`"input draft"`, docs/BOINK_WRITES.md 3.1); `event` is the op's whole text.
         /// `reply`: the write set of its replies and task writes: the labels of the label
-        /// scope around it (its zoom, docs/BOINK_WRITES.md 3.5), or all. Not `deps`: a
+        /// scope around it (its zoom, docs/BOINK_WRITES.md 3.5), or all; with writer tokens
+        /// among its labels, their writer list (`writerSet`). Not `deps`: a
         /// template's write set covers the handler's own statements only.
         /// `drop_self`: every act of the event is a drop-self `remove_if` (`n` 1 on its op):
         /// it removes its own item from a stored list, or nothing (docs/BOINK_WRITES.md 3.3).
@@ -395,7 +405,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false, fold: bool = false };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
-        /// bit 3 set: the write set in bits 4 and up), as for a handler (E2).
+        /// bit 3 set: the write set in bits 4 and up), as for a handler (E2). A task node
+        /// with writer tokens leading its `b`: their writer list, as `Handler.reply`.
         pub const Sub = if (html)
             struct { kind: *const S, arg: *const S, act: F, mode: u8 = 0, deps: Deps = all_deps }
         else
@@ -551,8 +562,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         // bytes in `PTEXT`, and its id is where it starts; a set is its length and its path
         // ids in `WIDS`, and its id is where it starts + 1.
 
+        //
+        // A writer list (X2b) is a record in `WIDS` too: its length and the set id of each
+        // writer (NO_SET for ALL). Its value, the `Deps` a task keeps, is its id shifted to
+        // bits 32 and up, so it is never a set id, 0 or ALL. As a set it is the empty own set
+        // of its task: `writeMask` gives 0 and `setIds` none.
+
         var PTEXT: std.ArrayList(u8) = .empty;
         var WIDS: std.ArrayList(u32) = .empty;
+        const NO_SET: u32 = 0xFFFF_FFFF;
+        /// Writers past this many in one handler or node write all (`writerSet`).
+        const MAXW = 32;
         /// The path ids of the write set being made: `pathSet` adds, `newSet` takes them.
         /// Empty between two sets.
         var ACC: std.ArrayList(u32) = .empty;
@@ -626,9 +646,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             defer ACC.clearRetainingCapacity();
             if (m == ALL) return ALL;
             if (ACC.items.len == 0) return 0;
+            return record(gpa, ACC.items);
+        }
+
+        /// A new record of `WIDS`: its length, then `items`. Gives its id (where it starts + 1).
+        noinline fn record(gpa: Allocator, items: []const u32) u64 {
             const id = WIDS.items.len + 1;
-            WIDS.append(gpa, @intCast(ACC.items.len)) catch @trap();
-            WIDS.appendSlice(gpa, ACC.items) catch @trap();
+            WIDS.append(gpa, @intCast(items.len)) catch @trap();
+            WIDS.appendSlice(gpa, items) catch @trap();
             return id;
         }
 
@@ -642,9 +667,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return newSet(gpa, 0);
         }
 
-        /// The path ids of write set `w` (none for 0 and ALL).
+        /// The path ids of write set `w` (none for 0, ALL and a writer list).
         pub fn setIds(w: u64) []const u32 {
-            if (w == 0 or w == ALL) return &.{};
+            if (w == 0 or w == ALL or w >> 32 != 0) return &.{};
             const at: u32 = @intCast(w - 1);
             return WIDS.items[at + 1 ..][0..WIDS.items[at]];
         }
@@ -661,7 +686,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// `writeMask`, or with `keys` `keysMask` (one loop for both, W7: smaller wasm).
         noinline fn maskOf(w: u64, keys: bool) u64 {
             if (w == ALL) return ALL;
-            if (w == 0) return 0;
+            // A writer list: the empty own set of its task.
+            if (w == 0 or w >> 32 != 0) return 0;
             var m: u64 = OVERFLOW;
             var r: u32 = 0;
             while (r < PTEXT.items.len) : (r = nextPath(r)) {
@@ -688,6 +714,51 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// (`keepsList`), unless another path of `w` wakes it.
         pub fn keysMask(w: u64) u64 {
             return maskOf(w, true);
+        }
+
+        /// The write set of one write of a task that keeps `w` (`Handler.reply`, `Sub.deps`)
+        /// through writer tag `tag` (`mode >> 8` of an `Io` write: writer `tag - 1`; 0 no
+        /// writer). For a writer list: the set of that writer, 0 for tag 0 (the own set), ALL
+        /// past its end. For any other `w`: `w`, whatever the tag (a writer that the start site
+        /// names no token for writes inside the task's place, so the task's set covers it).
+        pub fn writerSet(w: u64, tag: u32) u64 {
+            if (w == ALL or w >> 32 == 0) return w;
+            if (tag == 0) return 0;
+            const at: usize = @intCast((w >> 32) - 1);
+            if (tag > WIDS.items[at]) return ALL;
+            const s = WIDS.items[at + tag];
+            return if (s == NO_SET) ALL else s;
+        }
+
+        /// The writer list of the writer tokens of `labels` (split by a space, up to the
+        /// first empty token), or 0 when it has none. `lead`: only the tokens before the
+        /// first one that is not a writer (a task node's `b`, where its name and key
+        /// follow). One set per token, made now: its paths split by `+`, each under the label
+        /// scope, as a handler label.
+        noinline fn writersOf(c: *Self, labels: []const u8, lead: bool) u64 {
+            var ids: [MAXW]u32 = undefined;
+            var n: usize = 0;
+            var k: usize = 0;
+            while (true) : (k += 1) {
+                const t = tokenOf(labels, k);
+                if (t.len == 0) break;
+                if (t[0] != '>') {
+                    if (lead) break;
+                    continue;
+                }
+                var m: u64 = 0;
+                var from: usize = 1;
+                for (1..t.len + 1) |e| if (e == t.len or t[e] == '+') {
+                    m |= c.setOf(t[from..e], ALL, false);
+                    from = e + 1;
+                };
+                const w = newSet(c.gpa, m);
+                if (n < MAXW) {
+                    ids[n] = if (w == ALL) NO_SET else @intCast(w);
+                    n += 1;
+                }
+            }
+            return if (n == 0) 0 else record(c.gpa, ids[0..n]) << 32;
         }
 
         /// Free the paths and the write sets (a host that tears down at exit).
@@ -741,6 +812,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             var k: usize = 0;
             while (tokenOf(labels, k).len > 0) : (k += 1) {
                 const t = tokenOf(labels, k);
+                // A writer token is not a write of the handler (`writersOf`).
+                if (t[0] == '>') continue;
                 m |= c.setOf(if (t[0] == '=') t[1..] else t, ALL, false);
             }
             return m;
@@ -1186,7 +1259,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: boink scopes a set that does not fit in `n`).
                     // At the root of the branch of a `View.effect`: the scope around its switch.
-                    const deps: Deps = if (use_sets) (if (o.n & 8 == 0 and c.scope.len == 0 and !c.opaque_) BRANCH_REPLY else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false))) else {};
+                    // A task node with writer tokens (leading its `b`): its writer list (X2b).
+                    const wl: u64 = if (use_sets and !c.opaque_ and sameStr(c.str(i, "a"), "task")) c.writersOf(c.str(i, "b"), true) else 0;
+                    const deps: Deps = if (!use_sets) {} else if (wl != 0) wl else if (o.n & 8 == 0 and c.scope.len == 0 and !c.opaque_) BRANCH_REPLY else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false));
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {
@@ -1283,7 +1358,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     } else false;
                     if (seen) continue;
                     var h = Handler{ .ref = r, .event = &c.ops[k].a, .name = event, .off = @intCast(b.acts.items.len), .len = 0, .mode = 0 };
-                    if (use_sets and c.scope.len > 0 and !c.opaque_) h.reply = c.writeSet(c.underScope("", false));
+                    if (use_sets and !c.opaque_) {
+                        // The writer tokens of its first act give the tasks that its acts
+                        // start one writer list and the empty own set (X2b); else its
+                        // replies and tasks write its scope. The event is no writer token.
+                        const wl = c.writersOf(c.str(k, "a"), false);
+                        if (wl != 0) h.reply = wl else if (c.scope.len > 0) h.reply = c.writeSet(c.underScope("", false));
+                    }
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     var drop_self = true;
                     // The write set of the event: the paths of all its acts, one set.

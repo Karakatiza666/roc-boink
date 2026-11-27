@@ -588,6 +588,15 @@ export fn boink_engine_act_writes() u64 {
     return t.handlers[a.index].reply;
 }
 
+/// The write set of one write through writer tag `tag` (the bits from 8 up of the
+/// `Host.write!` mode; 0: no writer) of a task that keeps `writes` (`boink_engine_act_writes`):
+/// its writer's set when `writes` is a writer list, else `writes` (docs/BOINK_TASK_WRITES.md
+/// 3.3, X2b). ALL without sets. A read entry.
+export fn boink_engine_writer_set(writes: u64, tag: u32) u64 {
+    if (!Native.sets) return compile.ALL;
+    return E.Compiler.writerSet(writes, tag);
+}
+
 /// An edit report of the running handler (`Ctx.edit!`, `Host.edit!`; WRITES W5, 3.4):
 /// `op` (`append`, `remove`, ...) and its numbers split by a space, kept by the engine
 /// for the refresh after the handler's acts (`E.addEdit`: only while a handler that

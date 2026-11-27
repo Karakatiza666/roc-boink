@@ -101,8 +101,9 @@ pub fn Sched(comptime R: type) type {
             native: Native,
         };
 
-        /// A write applied when its scope ends; `tag` is the host's (a block).
-        pub const Defer = struct { tag: u32, f: Callable };
+        /// A write applied when its scope ends; `tag` is the host's (a block), and so is
+        /// `writes` (the write set it refreshes, of its task or its writer; all by default).
+        pub const Defer = struct { tag: u32, f: Callable, writes: u64 = std.math.maxInt(u64) };
 
         pub const Scope = struct {
             id: u64,

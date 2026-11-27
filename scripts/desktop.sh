@@ -363,7 +363,7 @@ script_of() {
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
 # the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
 # tests/desktop/sched/apps/APP.roc of another name.
-SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes)
+SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes writers)
 # Hole call limits of sched scripts (seed 0, BOINK_SCRIPT_CALLS=1): NAME MAX. The ticker's
 # rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md
 # 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's

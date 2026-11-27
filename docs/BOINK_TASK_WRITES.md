@@ -52,10 +52,10 @@ So most of the mechanism exists. The gaps: the set is per task, L3 scope labels 
 | Rule | Text |
 |---|---|
 | R1 | A task gets an effects `Io({})` and one writer per name of its place. It gets no other `Io`, so by its types it can write only through its writers. `Io({})` reads and writes nothing of the model |
-| R2 | A writer is an `Io(T)` made by a lens and tagged with an index. The host maps the index to a `u32` set id (H1), fixed when the handler or node is compiled. Every write through the writer has that set, and nothing else |
+| R2 | A writer is a `Writer(T)` (core type module, user decision 1 after Y0b), made by `Writer.of(io, k, lens)` over `Io.writer_access` and tagged with its index `k`. Its methods: `write!`, `defer!`, `read!`, `when!`. The host maps the index to a `u32` set id (H1), fixed when the handler or node is compiled. Every write through the writer has that set, and nothing else |
 | R3 | A group writer names several paths. It gives an `Io` of the record of those paths. One write through it is one host call and one refresh, and its set is the union of its paths, made at compile time (`joinSets` once, not per write) |
-| R4 | One path gives one writer, and the task gets it as its only `Io` (`Io(T)`, no `Io({})`) |
-| R5 | A child task (`io.run!`, `Task.all!`) and a narrowed writer (`Io.focus`, `Io.restrict`) keep the index of their writer, so the same set. A narrower `Io` never makes a wider set |
+| R4 | One path gives `io : Io({})` and one `Writer(T)` (`clock! : Io({}), Writer(I64) => ...`), the same form as several writers; there is no `Io(T)` task form (user decision 2 after Y0b) |
+| R5 | A child task is started on `io` (`io.run!`, `Task.all!`) and writes through the writers it captures, with their sets: the host gives a child its parent's writer list. No narrowed writer until a `Writer.focus` is needed (Y0b.3). A narrower `Io` never makes a wider set |
 | R6 | The root model is a writer too: `model` in `ctx.at(...)` gives `w.model : Io(Model)`, and each write through it is "all" for that write only. `ctx.run!` with no `.at` is the same with `model` as the only writer. Both are legal and listed by `boink explain` (3.6) |
 | R7 | The same mechanism serves a task that a handler starts (an async handler, X2b), a task node (`<boink:effect>`, `Html.effect_at`), and their replies (`.get!`, `.after!`): each carries its writer list, and the host keeps it with the task |
 
@@ -65,11 +65,11 @@ R1 to R7 do not depend on where the task's code lives. boink reads the start sit
 
 | Form | Meaning |
 |---|---|
-| `ctx.at(p)` | One writer: the task gets `Io(T)` of path `p` (a model path, or an item path in `{#each}`) |
-| `ctx.at(p1, p2)` | Several writers: the task gets `(io, w)`, `io : Io({})`, `w : { n1 : Io(T1), n2 : Io(T2) }`; `nk` is the last field name of `pk` |
+| `ctx.at(p)` | One writer: the task gets `(io, w)` with `w : Writer(T)` of path `p` (a model path, or an item path in `{#each}`), R4 |
+| `ctx.at(p1, p2)` | Several writers: the task gets `(io, w)`, `io : Io({})`, `w : { n1 : Writer(T1), n2 : Writer(T2) }`; `nk` is the last field name of `pk` |
 | `ctx.at(hits: search.results, ...)` | A name for a path (revision 1 Q2) |
-| `ctx.at(..., start: (busy, error))` | A group writer `start : Io({ busy : Bool, error : Str })` |
-| `ctx.at(..., model)` | The root writer `model : Io(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
+| `ctx.at(..., start: (busy, error))` | A group writer `start : Writer({ busy : Bool, error : Str })` |
+| `ctx.at(..., model)` | The root writer `model : Writer(Model)` (3.6). `model` is already the template name of the whole model (`model = ...`, `docs/TEMPLATES_DESIGN.md` 4.5) |
 | `ctx.at(...).run!(\|io, w\| t)`, `.latest!(k, \|io, w\| t)` | Start a task with these writers |
 | `<boink:effect key={e} on={\|_\| ctx.at(...).run!(...)} />` | A keyed task node; with no `key`, it runs while mounted. It replaces `<boink:task>` |
 | A path the task only reads (`ctx.at(presses, reached)`) | A writer that is never written costs no wake (revision 1 Q3 default, now free) |
@@ -86,10 +86,10 @@ What boink writes for `ctx.at(hits, busy, error, start: (busy, error))`: the gen
 
 | Part | Change |
 |---|---|
-| Writer list of a handler or node | Tokens `>path` in the handler's labels (after the event) or in a task node's `b`, one token per writer, in index order. A group is one token with `+`: `>busy+error`. `compile.zig` makes one set id per token (H1 `WSETS`; a group with `joinSets` at compile time) and keeps the list beside `Handler.reply` [inferred: one branch in the token loop at `compile.zig:1159`] |
-| `Io` | A writer's `write!` adds its index to the mode: `mode + 256 * (k + 1)`. Index 0 (no tag) is the root place. `Io.focus` with an index is a core function for boink (`Io.writer`); no new `Io` field [inferred] |
-| Host per task | The task keeps the handler's or node's writer list (an offset and a length into a `u32` table) in place of one `deps` |
-| Host per write | `roc_access(mode, f)`: `k = mode >> 8`; set id = `list[k - 1]`, or the task's root set for `k = 0`; `DEPS = setid`; `applyReply` as today. One shift and one load more than today; no join, no string [inferred] |
+| Writer list of a handler or node | Tokens `>path` among the handler's labels (after the event; those of the first act of the event, whose acts start their tasks with one list) or leading a task node's `b` (before its name and key, which may hold any text), one token per writer, in index order. A group is one token with `+`: `>busy+error`. `compile.zig` makes one set id per token when the template compiles (a group is one set of its paths, made as a handler's labels are: no `joinSets`) and keeps the list in `Handler.reply` or `Sub.deps` |
+| `Io`, `Writer` | A writer's `write!` and `defer!` add its tag to the mode: `mode + 256 * (k + 1)` for writer index `k` from 0 (Y0.6 row 7). Tag 0 (no writer) is the task's own set. The one stored function of a `Writer` is `Io.writer_access(io, k, lens)` (`Io`'s fields are hidden outside `Io.roc`); no new `Io` field. `Io.effects(io)` drops writes with no host call (Y0.6 row 6) |
+| Host per task | The task keeps one `u64` as today (`Reply.deps`, `Info.writes`): a set id, or the value of its writer list (where it starts in a `u32` table + 1, in bits 32 and up). The list value is the empty own set for `writeMask`, so the hosts keep it as an opaque value; a child task keeps its parent's |
+| Host per write | `roc_access(mode, f)`: `tag = mode >> 8`; set id = `Compiler.writerSet(task set, tag)`: writer `tag - 1` of the list, or the task's own set for tag 0; `DEPS = writeMask(set)`; `applyReply` as today. One shift and one load more than today; no join, no string |
 | Defer | `w.busy.defer!(...)` keeps its writer's set id with the deferred write (`E_DEFER`), as `deps` today [source] `host.zig:828-831` |
 | Desktop, DVUI | The same mode rule in their `access` (`platforms/dvui/host/engine/engine.zig:338-343` keeps `actWrites` today) [inferred] |
 
@@ -101,7 +101,7 @@ Cost per write against today [inferred, measured in Y0]: the same host call, plu
 |---|---|---|
 | `Html.effect` | `(s -> Str), (Str, Io(s) => Try({}, [Canceled, ..e])) -> View(s)` | As in X1. One writer: the place around it (`Html.focus(lens, Html.scope(labels, ...))`) |
 | `Html.effect_at` | `(s -> Str), Str, Lens(s, a), (Str, Io(a) => Try({}, [Canceled, ..e])) -> View(s)` | One writer from a lens and its labels. Body: `View.switch(key, \|k\| Html.focus(lens, Html.scope(labels, Html.task("", \|io\| task!(k, io)))))` [checked] |
-| Several writers | `Html.effect_at(key, ">hits >busy >error >busy+error", Lens.id, \|k, io\| search!(k, Io.effects(io), { hits: io.writer(1, hits_l), ... }))` | The index and the label are written apart: a promise (Q2). Same engine path as templates |
+| Several writers | A task node whose `b` starts with the tokens `">hits >busy >error >busy+error "`, or a handler `.writes(">hits >busy >error >busy+error")`, and `\|k, io\| search!(k, Io.effects(io), { hits: Writer.of(io, 0, hits_l), ... })` (`examples/writers.roc`) | The index and the label are written apart: a promise (Q2). Same engine path as templates |
 
 ### 3.5 Examples
 
@@ -211,18 +211,18 @@ board! = |uid, io, w| {
 ```
 
 ```roc
-clock! : Io(I64) => Try({}, [Canceled])
-clock! = |io| {
-	while io.read!(|t| t >= 0) {
+clock! : Io({}), Writer(I64) => Try({}, [Canceled])
+clock! = |io, w| {
+	while w.read!(|t| t >= 0) {
 		t = io.now!()
-		io.write!(|_| t)
+		w.write!(|_| t)
 		io.sleep!(1000)?
 	}
 	Ok({})
 }
 ```
 
-Set: `now` (R4: one path, one `Io`). It stops when its block goes. A watcher that waits on `presses` and writes `reached`: `ctx.at(presses, reached)`; `w.presses.when!(...)` reads, `w.reached.write!` writes `reached` only.
+Set: `now` (R4: one path, `Io({})` and one `Writer`). It stops when its block goes. A watcher that waits on `presses` and writes `reached`: `ctx.at(presses, reached)`; `w.presses.when!(...)` reads, `w.reached.write!` writes `reached` only.
 
 #### 3.5.5 An async handler (X2b)
 
@@ -241,9 +241,9 @@ The user's question: `io.write!` writes the place (R1 already), and a separate `
 | `io.write_global!` on the same `Io(s)` | No. The field needs the root type, which `Io(s)` does not name. `Wr(s) := { ..., write_global! : (r -> r) => {} }` with a free `r`: roc gives "undeclared type variable r" [checked: `.tmp/task-writes/global/bad.roc`] | - | Not possible |
 | `Io(s, root)` | Yes: `Wr(s, r)` type-checks [checked: `.tmp/task-writes/global/two.roc`] | A second framework type parameter in every signature with `Io` (and `Ctx`, `View`, which build it) | Reject (writes doc 10) |
 | An erased root update (`write_global! : (a -> a) => {}`, any `a`) | No: roc gives "undeclared type variable a"; a record field cannot be generic, and Roc has no existential types [checked: `.tmp/task-writes/global/erased.roc`]; `Io.roc:16` says the same of `Io` | - | Reject |
-| A root writer at the start site: `ctx.at(hits, busy, model)` gives `w.model : Io(Model)` | Yes: an `Io` of the user's own `Model` [checked: `w.model` is a writer like the others in the sketch's `boink_user!`, which writes `Io(Model)`] | No new type; `Io(Model)` is in the user's code today | Take |
+| A root writer at the start site: `ctx.at(hits, busy, model)` gives `w.model : Writer(Model)` | Yes: an `Io` of the user's own `Model` [checked: `w.model` is a writer like the others in the sketch's `boink_user!`, which writes `Io(Model)`] | No new type; `Io(Model)` is in the user's code today | Take |
 
-Decision: the root writer `model` in `ctx.at(...)`. The task names it in its writer record, so a global write is visible in the task's signature (`{ hits : Io(List(Str)), model : Io(Model) }`) and at the start site.
+Decision: the root writer `model` in `ctx.at(...)`. The task names it in its writer record, so a global write is visible in the task's signature (`{ hits : Writer(List(Str)), model : Writer(Model) }`) and at the start site.
 
 | Point | Rule |
 |---|---|
@@ -251,7 +251,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | boink code | The same writer the other names get, with the identity lens. No special case |
 | LSP | `model` completes inside `ctx.at(...)` as any root field does; no new resolution |
 | `boink explain` | Lists each writer with its set, and `model: all` with the start site's line |
-| L3 | `io.writer(k, Lens.new(\|m\| m, \|m, f\| f(m)))` with token `>/` |
+| L3 | `Writer.of(io, k, Lens.new(\|m\| m, \|m, f\| f(m)))` with token `>/` |
 | Docs | A row in the template docs (4.5) and in `Html.scope`'s doc text, beside the per-place writers |
 
 ### 3.7 Costs and limits
@@ -261,7 +261,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | 1 | A group writer's record lens shares a list with the model, so an in-place change (`concat`) copies it [inferred] | O(n) per write for a list in a group | Write lists through one-path writers (3.5.2). Y0 measures it; later, boink may move the field out with a placeholder when it knows the type (Q3) |
 | 2 | One `Io` record per writer per task start [inferred] | A few small allocations per start, not per write | Y0 measures `stat_allocs` |
 | 3 | Effects through `Io({})`, writes through `w` | Two arguments for a task with several writers | R4 keeps one argument for one writer |
-| 4 | L3 indexes and labels are written apart | A wrong index or label is a broken promise | `boink check` L2 reads the literal `io.writer(k, ...)` and the token list (Q2); the check host |
+| 4 | L3 indexes and labels are written apart | A wrong index or label is a broken promise | `boink check` L2 reads the literal `Writer.of(io, k, ...)` and the token list (Q2); the check host |
 | 5 | `init!` gets `Ctx(Model)` | A task started in `init!` writes all | Start it from a root `<boink:effect>` (revision 1 Q6) |
 
 ## 4. Promises in templates: `{#await}`
@@ -328,7 +328,7 @@ Revised after AW0 and AW0b (section "AW0b result"). The carrier is a `View` vari
 | X0 | None |
 | X1 | Add `Html.effect_at` (3.4). The C4b finding (a task node in a `switch` branch has no scope) is fixed by the writer tokens on the node itself |
 | Y0 (new, before X2b) | Probe: the sketch built in release. Measure (a) the size of one `Io(Model)` task against the writers form, (b) `stat_allocs` per task start (3.7 row 2), (c) `stat_alloc_bytes` of a group write of a list (3.7 row 1), (d) hole calls of the search script, per task set against per writer. Gate: a table here, and the per-write cost of 3.3 confirmed |
-| X2b | Core `Io.writer` and `Io.effects`; `compile.zig` `>path` and `>a+b` tokens to a writer list of set ids (H1); `roc_access` maps `mode >> 8` to a set id; the same in desktop and DVUI. The same code serves handlers and task nodes. Gate: an engine test: a `busy` write does not call a `hits` hole; a group write is one refresh; web, desktop, DVUI |
+| X2b | Core `Writer` (over `Io.writer_access`) and `Io.effects`; `compile.zig` `>path` and `>a+b` tokens to a writer list of set ids (H1); `roc_access` maps `mode >> 8` to a set id; the same in desktop and DVUI. The same code serves handlers and task nodes; a handler or node with writer tokens gives its task the empty own set (Y0b.5). Gate: an engine test: a `busy` write does not call a `hits` hole; a group write is one refresh; web, desktop, DVUI. **Done** ("X2b result") |
 | X2 | boink: `ctx.at(...)` (paths, names, groups, the PLACE checks), the wrapper that builds `Io({})` and the writers, the tokens on element handlers and on `<boink:effect>`; no `writes=`. Gate: goldens; `stress_tpl` calls equal or lower; a mutant that writes outside its writers does not compile (a type error) |
 | X3 | Docs: README "Limits" row for a root task (R6), and `Html.scope` doc lines in `Html.roc:303-312` |
 | C4h | Becomes the DVUI part of R2: a task node takes its node's writer list when it mounts, also at init. Same gate |
@@ -892,3 +892,45 @@ Bold: over the budget in `perf/sizes.tsv`.
 Recommendation: (a). Sharing one `View` variant does not make the second kind free in Roc as it is; it costs more bytes and reads worse. The budgets for (a) need no raise today; `stress` is the one that the next change to `Lift` or `View` will push over first. The user decides (session 06).
 
 User decision (2026-11-26, relayed by session 06): AW0c option (a). `Derive` (K1) and `Await` (C5) stay two separate `View` variants, with no budget change. AW1 goes ahead in its plan order with C5 and the budgets of section 5.
+
+## X2b result: writer lists in the engine, `Writer` and `Io.effects` in core
+
+Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 after Y0b: the opaque `Writer(a)`, effects through `io : Io({})`, one form for one or several writers, and the empty own set of a task with writers.
+
+### X2b.1 What was built
+
+| Part | Where | What |
+|---|---|---|
+| `Writer(a)` | `packages/core/Writer.roc` | Y0b's form: one stored function `access!`; `Writer.of(io, k, lens)`, `write!`, `defer!`, `read!`, `when!` |
+| `Io.writer_access`, `Io.effects` | `packages/core/Io.roc` | The stored function of writer `k` (modes 0 to 4, tag `256 * (k + 1)`); the effects `Io({})`, whose writes are dropped with no host call and whose children get effects too |
+| Writer tokens | `hostlib/engine/compile.zig` (`writersOf`) | `>path`, `>a+b`, `>/` among a handler's labels or leading a task node's `b`. One set per token when the template compiles (a group is one set of its paths); the list is a record in `WIDS` (length, set ids; NO_SET for all), and its value (`id << 32`) is the handler's `reply` or the node's `deps`. `labelsSet` skips writer tokens |
+| `Compiler.writerSet(w, tag)` | `compile.zig` | The set of one write: writer `tag - 1` of the list; 0 for tag 0 (the own set); all past the list; `w` itself when `w` is no list (a plain set, all) |
+| Empty own set | `compile.zig` (`maskOf`, `setIds`) | A list value is the empty set: the node's start act, the task's end reply and a write with no writer wake nothing (Y0b.5) |
+| Web | `platforms/web/host/host.zig` | `roc_access` takes `tagged & 0xff` as the mode and `writerSet(task set, tagged >> 8)` for the write and for a defer; a reply or task started while a task runs keeps the task's set (`eReply`), so a child's captured writers map through its parent's list. Before, a child of a task kept `ACT_DEPS` (all): the desktop and DVUI hosts already gave a child its parent's set |
+| DVUI | `platforms/dvui/host/tasks.zig`, `engine/engine.zig`, `sched.zig`, `platforms/dvui/main.roc` | `Host.write!` splits the mode, the write gets `E.writerSet(...)`; a `Defer` keeps its write set (`writes`) from when it was made |
+| Desktop | `platforms/desktop/host/src/tasks.rs`, `engine.rs`, `platforms/desktop/engine/engine.zig`, `platforms/desktop/sched/src/sched.rs`, `platforms/desktop/main.roc` | The same, through the engine export `boink_engine_writer_set` |
+
+### X2b.2 Choices made here (section 5 left them open)
+
+| # | Choice | Why |
+|---|---|---|
+| 1 | A task node's writer tokens lead its `b` (`">hits >busy+error name key"`), and only those before the first other token count | The name and key follow and a key can hold any text (boink's `"name ${key}"`), so trailing tokens could be data. Only a node of kind "task" reads them: another subscription's `b` is its argument (a port name, a period). The host traces and `expect tasks` show the whole `b`, writers included |
+| 2 | A handler's writer tokens are those of the first act of its event | All acts of one event start their tasks with one list (`ACT_DEPS` is per event), and each task numbers its writers from 0, so one list per event is the only consistent rule; reading the first act only also saved about 170 B of host code against a pass over every act |
+| 3 | The writer list is a `WIDS` record and a `u64` value in bits 32 and up, not a field beside `Handler.reply` and a second value per task | The hosts already keep one opaque `u64` per task and per defer; a list value needs no new host state, and `writeMask` gives the empty own set for it with no host change |
+| 4 | A write through a writer of a task with no list gets the task's own set | A writer's lens is inside the task's place, so the own set covers it; a tag past the list is all |
+| 5 | At most 32 writers per handler or node keep their sets; more write all | The list is built in a fixed array on the stack (no list code in the wasm) |
+| 6 | No L3 constructor for a task node with writers (`Html.effect_at`) | Not in X2b's row; boink (X2) writes the node literal. L3 uses `.writes(">...")` on a handler or the node's `b`, with `Writer.of` indexes written apart (Q2) |
+
+### X2b.3 Gates
+
+| Gate | Result |
+|---|---|
+| Engine test (section 5) | `engine_writers_test.zig`: a `busy` write calls the busy hole only, not the hits hole; the group `busy+error` is one refresh of both holes (2 calls); `>/` calls all; the click's and the node's own refresh call nothing. `compile_html_test.zig`: the lists, the group set, the own set, lead tokens, `>/`, past the list, a port's `b` |
+| Mutants (each in a capped scope with a time limit: `zig test` 300 s, a host suite 600 s) | All 13 killed. Engine: the `+` split ignored, writer tokens kept in the handler's own set, a list that is not the empty set, a handler or task node that ignores its tokens, a task node that reads tokens past its lead, a writer index off by one, tag 0 that keeps the list, a subscription other than a task node with writers. Hosts: the tag ignored on the web (`Mismatch(Busy, "")`, the write woke nothing), on DVUI and on the desktop (`writers` fails at its first `next`); a web child that keeps all (`Mismatch(ChildCalls, "5")`) |
+| Web | `examples/writers.roc` and `tests/e2e/writers_test.roc` (part 1, check host): the click 0 hole calls, `busy` 1, the group 2, a child's `hits` 1, the root 5, the `busy` defer at the end; render law ok |
+| DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.txt` (speed and dev, seeds 0 to 20) and its desktop port `tests/desktop/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
+| Suites | `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-tpl`, `desktop-host`, `desktop-test-1` (sched seeds 0 to 20, `SCHED_CALLS` ticker 202), `desktop-test-2`, `desktop-test-3` pass. boink output is unchanged (no boink source changed), so `boink-test` was not run |
+
+### X2b.4 Size
+
+`scripts/perf-record.sh sizes`: every app within its budget, +529 to +561 B against `8124634` (`counter` 70,962 to 71,496 B, `outer_tpl` 70,006 to 70,547 B against its budget 70,592 B, `jsbench_tpl` at speed +540 B). All of it is host code; the Roc side adds nothing to an app that builds no writer. Over the +150 to +300 B that 3.3 inferred. By function (release host object): `writersOf` +360, `node` +194 (the handler and task node branches), `record` +89 (the `WIDS` record that `newSet` now shares, `newSet` -84), `roc_access` +86 (`writerSet` inlined), `maskOf` +31, `eReply` +12. Cuts made: the first act's tokens only (-170 B, choice 2), the list in `WIDS` (-140 B against an arena of its own), the child's set in `eReply` (-59 B against two sites).

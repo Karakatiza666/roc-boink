@@ -1385,8 +1385,7 @@ fn runDefer(t: *S.Task, d: S.Defer) void {
         for (defer_anchors.items) |a| if (a.block == block) break :blk a.anchor;
         break :blk block;
     };
-    const writes = if (t.info != null) infoOf(t).writes else std.math.maxInt(u64);
-    if (E.taskWrite(at, d.f, writes)) {
+    if (E.taskWrite(at, d.f, d.writes)) {
         counts.defers += 1;
         note("t{d} defer applied", .{who});
         afterWrite();
@@ -1490,13 +1489,14 @@ fn doWrite(ctx: *anyopaque) void {
     afterWrite();
 }
 
-/// The second half of a task's write, on the main stack: the new model, the refresh.
-const Commit = struct { block: u32, out: abi.RocBox, info: *Info };
+/// The second half of a task's write, on the main stack: the new model, the refresh
+/// with the write's set (`writes`).
+const Commit = struct { block: u32, out: abi.RocBox, info: *Info, writes: u64 };
 fn doCommit(ctx: *anyopaque) void {
     const c: *Commit = @ptrCast(@alignCast(ctx));
     counts.writes += 1;
     note("t{d} write", .{c.info.serial});
-    _ = E.taskWriteCommit(c.block, c.out, c.info.writes);
+    _ = E.taskWriteCommit(c.block, c.out, c.writes);
     afterWrite();
 }
 
@@ -1508,14 +1508,19 @@ fn afterWrite() void {
     for (ps) |p| sched.wakeIf(p.id, p.seq);
 }
 
-/// `Host.write!`. Takes the box.
-pub fn write(block: u32, wmode: u32, box: Callable) void {
+/// `Host.write!`. Takes the box. `tagged`: the mode (0 now, 1 at the end of the scope)
+/// in bits 0 to 7, a writer tag (core `Writer`) from bit 8: the write has that writer's
+/// set (`E.writerSet`, X2b).
+pub fn write(block: u32, tagged: u32, box: Callable) void {
     if (mode == .record) guard.fatal("Host.write! with no scheduler running (a script needs `sim`)");
     const cur = currentInfo();
+    const wmode = tagged & 0xff;
+    // The running task's set; else a handler's (its label scope) while its acts run; else all.
+    const writes = E.writerSet(if (cur) |i| i.writes else E.actWrites(), tagged >> 8);
     if (wmode == 1 and sched.current != null) {
         // R8: applied when the current scope of the running task ends.
         rememberAnchor(block);
-        sched.addDefer(.{ .tag = block, .f = box });
+        sched.addDefer(.{ .tag = block, .f = box, .writes = if (cur != null) writes else std.math.maxInt(u64) });
         return;
     }
     if (cur) |i| if (i.canceled) {
@@ -1536,12 +1541,12 @@ pub fn write(block: u32, wmode: u32, box: Callable) void {
             return;
         };
         roc.decref(box);
-        var c = Commit{ .block = block, .out = out, .info = i };
+        var c = Commit{ .block = block, .out = out, .info = i, .writes = writes };
         sched.callOnMain(&doCommit, &c);
         return;
     }
     // A write from a handler's acts (a Ctx write) keeps the handler's label scope.
-    var c = WriteCall{ .block = block, .box = box, .info = cur, .writes = if (cur) |i| i.writes else E.actWrites() };
+    var c = WriteCall{ .block = block, .box = box, .info = cur, .writes = writes };
     sched.callOnMain(&doWrite, &c);
     roc.decref(box);
 }

@@ -1,0 +1,44 @@
+mount: 1 blocks, 15 nodes
+ok 3: sim
+ok 5: click #go (0 ops)
+  @0 t1 start [on click]
+  @0 t1 when: park
+ok 6: expect calls 0
+ok 8: click #next (2 ops)
+  @0 t1 write
+  @0 t1 when: park
+ok 9: expect text #busy "yes"
+ok 10: expect text #hits ""
+ok 11: expect calls 1
+ok 13: click #next (3 ops)
+  @0 t1 write
+  @0 t1 when: park
+ok 14: expect text #busy "start"
+ok 15: expect text #error "none"
+ok 16: expect calls 2
+ok 18: click #next (2 ops)
+  @0 t2 start [on click > run]
+  @0 t1 when: park
+  @0 t2 write
+  @0 t2 sleep 600000
+  @0 t1 when: park
+ok 19: expect text #hits "3 hits"
+ok 20: expect calls 1
+ok 22: click #next (2 ops)
+  @0 t1 write
+  @0 t1 when: park
+ok 23: expect text #other "root"
+ok 24: expect calls 5
+ok 26: click #next (2 ops)
+  @0 t1 write
+  @0 t1 defer applied
+  @0 t1 end
+ok 27: expect text #busy "done"
+ok 28: expect running 1
+  @0 exit: cancel 1 task(s)
+  @0 t2 cancel (exit)
+  @0 t2 sleep: canceled
+  @0 t2 write dropped (canceled)
+  @0 t2 end (canceled)
+  @0 exit: 2 task(s) started, 0 left, 0 fiber stack(s) in use
+passed: 6 events, law after each; live 0, tree nodes left 0
