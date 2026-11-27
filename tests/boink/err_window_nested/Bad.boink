@@ -1,0 +1,17 @@
+<script lang="roc">
+import html.Html
+
+Row : { id : U64, name : Str }
+
+Group : { id : U64, rows : List(Row) }
+
+Model : { groups : List(Group), win : Html.ListWindow }
+</script>
+
+{#each groups as g (g.id)}
+	<div>
+		{#each g.rows as row (row.id) window={win}}
+			<p>{row.name}</p>
+		{/each}
+	</div>
+{/each}

@@ -1,0 +1,11 @@
+<script lang="roc">
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), win : Lift.Window }
+</script>
+
+<scroll>
+	{#each rows as row (row.id) window={win}}
+		<label>{row.name}</label>
+	{/each}
+</scroll>

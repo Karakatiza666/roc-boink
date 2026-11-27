@@ -1,0 +1,6 @@
+── ● WINDOW ── Bad.boink:10:38
+
+10 | 	{#each rows as row (row.id) window={row.win}}
+     	                                    ^
+
+`window={row.win}` takes a model field (or a field path) that holds the window, of type `Lift.Window`.

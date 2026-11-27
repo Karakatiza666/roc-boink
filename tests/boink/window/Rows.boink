@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Row : { id : U64, name : Str, n : I64 }
+
+Model : { rows : List(Row), win : Html.ListWindow, mark : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: (0.U64..<100).iter().map(|i| { id: i, name: "r${i.to_str()}", n: 0 }).collect(), win: { ..Html.list_window(10, 30), overscan: 2 }, mark: "" }
+</script>
+
+<!-- A windowed list (docs/TEMPLATES_DESIGN.md 5.13): only the rows in view of the box
+     are mounted, between two spacers; the box's scroll handler moves the window. An
+     index, an item write, a drop, an outer field (`mark`) and an `{:else}`. -->
+<main>
+	<div class="box" id="list">
+		{#each rows as row, i (row.id) window={win}}
+			<p id={row.name} class="row" onclick={|_| row.n = row.n + 1}>{i}: {row.name} {row.n}{mark}<button class="drop" onclick={|_| drop(row)}>x</button></p>
+		{:else}
+			<p class="none">No rows</p>
+		{/each}
+	</div>
+	<button class="mark" onclick={|_| mark = "!"}>mark</button>
+</main>

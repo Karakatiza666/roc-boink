@@ -1,0 +1,6 @@
+── ● WINDOW PLACE ── Bad.boink:10:2
+
+10 | 	<h2>Rows</h2>
+     	^
+
+A windowed each is the only child of its parent element (white space and `{@const}` aside): the spacers size from the top of the scroll box.

@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+import html.Html
+
+Row : { id : U64, name : Str, note : Str, n : U64 }
+
+Model : { rows : List(Row), win : Html.ListWindow }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |flags, _ctx| {
+	n = U64.from_str(flags) ?? 100000
+	{ rows: (0.U64..<n).iter().map(|i| { id: i, name: "r${i.to_str()}", note: "", n: 0 }).collect(), win: Html.list_window(24, 240) }
+}
+</script>
+
+<!-- A windowed list of 100,000 rows of 24 px (docs/TEMPLATES_DESIGN.md 5.13): only the
+     rows in view of the box, and an overscan of 4, are mounted. A row's text field keeps
+     its focus while the row is scrolled out. Tests: tests/e2e/window_tpl_test.roc. -->
+<main>
+	<p id="status">{rows.len()} rows; focus {win.focus}</p>
+	<div id="list" style="height: 240px; overflow-y: auto">
+		{#each rows as row, i (row.id) window={win}}
+			<div id={row.name} class="row" style="height: 24px; box-sizing: border-box">
+				<button class="inc" onclick={|_| row.n = row.n + 1}>{i}: {row.name} {row.n}</button>
+				<input class="note" bind:value={row.note} />
+			</div>
+		{/each}
+	</div>
+</main>

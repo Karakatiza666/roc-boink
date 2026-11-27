@@ -1,0 +1,6 @@
+── ● NAME CLASH ── Bad.boink:10:17
+
+10 | 	{#each rows as win (win.id) window={win}}
+     	               ^
+
+`win` is already bound here: name the item differently.

@@ -1,0 +1,6 @@
+── ● EACH ── Bad.boink:10:30
+
+10 | 	{#each rows as row (row.id) window={}}
+     	                            ^
+
+`window={}` needs the field that holds the window: `window={win}`.

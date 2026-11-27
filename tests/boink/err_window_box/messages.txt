@@ -1,0 +1,6 @@
+── ● WINDOW PLACE ── Bad.boink:10:2
+
+10 | 	{#each rows as row (row.id) window={win}}
+     	^
+
+A windowed each in `<tbody>` needs a scroll box around it: `<tbody>` gives the scroll handler to the element around it.

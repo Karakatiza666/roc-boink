@@ -451,6 +451,8 @@ const EachInfo = struct {
     /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
     keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
+    /// `window={path}` (a windowed list, docs/TEMPLATES_DESIGN.md 5.13): a root field path.
+    win: ?Place = null,
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
     used_item: bool = false,
@@ -597,6 +599,9 @@ pub const Output = struct { roc: []const u8, map: []const u8, explain: []const u
 const Explained = struct { pos: u32, what: []const u8, deps: u64, mode: []const u8 = "", verb: []const u8 = "", note: []const u8 = "", kind: []const u8 = "", len: u32 = 0 };
 
 const NamePos = struct { name: []const u8, pos: u32 };
+
+/// The scroll handler of a windowed each, for the attributes of its scroll box.
+const PendingScroll = struct { box: *const parse.Element, on: HRef };
 
 // ---- the arg of a static directive (docs/ANIMATION_ENGINES.md 5.1, step E5) ----
 
@@ -750,6 +755,13 @@ pub const Gen = struct {
     /// root); `used_scope`: the view has a scope (`boink_scope`).
     view_scope: []const u8 = "/",
     used_scope: bool = false,
+    /// The element whose kids `lower` is lowering (null: the body of a block or the root),
+    /// and the elements around the node being lowered: the scroll box of a windowed each.
+    kids_of: ?*const parse.Element = null,
+    el_stack: std.ArrayList(*const parse.Element) = .empty,
+    /// The scroll handlers of windowed eaches, each for its scroll box (an element around
+    /// the each), which `lower` appends to the box's attributes.
+    pending_scroll: std.ArrayList(PendingScroll) = .empty,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -1465,6 +1477,7 @@ pub const Gen = struct {
                 if (g.resolve(u.name) != null) return g.fail(u.start, "SELECT", "The key of an `{{#each ... select=}}` may read only its item.", .{});
             }
         }
+        if (ea.window) |we| info.win = try g.windowPlace(ea, info, we);
         // Types, when the script declares them.
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
@@ -1487,7 +1500,7 @@ pub const Gen = struct {
     /// Not an inner each: its keys read the lists around it, so an edit of the outer list
     /// would reach every inner list (the host matches a report by the keys' read set).
     fn isStoredEach(g: *Gen, info: EachInfo) bool {
-        return !g.component and info.depth == 0 and info.keep == null and info.src.root == .field and info.src.path.len == 0;
+        return !g.component and info.depth == 0 and info.keep == null and info.win == null and info.src.root == .field and info.src.path.len == 0;
     }
 
     /// Push the names an item sees: the item, its index, `selected`.
@@ -1641,6 +1654,12 @@ pub const Gen = struct {
                 }
                 if (ea.else_) |el| try g.analyse(el);
                 if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
+                // The window field: a root write of it refreshes the window's keys (not `no list`).
+                if (ea.window) |we| {
+                    try g.note(g.exprCode(we), we.span.start);
+                    const wf = g.eaches.items[id].win.?.root.field;
+                    if (!inList(g.key_fields.items, wf)) try g.key_fields.append(g.a, wf);
+                }
                 const before = try g.pushItemScope(id);
                 const kc = g.exprCode(ea.key.?);
                 try g.note(kc, kc.start);
@@ -3430,7 +3449,7 @@ pub const Gen = struct {
     fn onlyDropsSelf(g: *Gen, body: *const Body) bool {
         const id = g.innermostEach() orelse return false;
         const info = g.eaches.items[id];
-        if (info.keep != null or body.effect or body.leaves.len == 0) return false;
+        if (info.keep != null or info.win != null or body.effect or body.leaves.len == 0) return false;
         for (body.leaves) |lf| switch (lf.kind) {
             .drop => |t| if (!std.mem.eql(u8, t.root, info.item_name) or t.path.len != 0) return false,
             else => return false,
@@ -3861,6 +3880,11 @@ pub const Gen = struct {
         var out: std.ArrayList(VNode) = .empty;
         const saved = g.scope.items.len;
         defer g.scope.shrinkRetainingCapacity(saved);
+        // The element whose kids these nodes are; null for a block body (`kids_of` is set
+        // only around the lowering of an element's kids).
+        const parent = g.kids_of;
+        g.kids_of = null;
+        defer g.kids_of = parent;
         for (nodes) |*n| switch (n.*) {
             .element => |*el| {
                 const tag = el.tag.text(g.src);
@@ -3872,9 +3896,15 @@ pub const Gen = struct {
                     try out.append(g.a, try g.lowerSub(el));
                     continue;
                 }
-                const attrs = try g.lowerAttrs(el);
+                var attrs = try g.lowerAttrs(el);
                 // Raw content (`<style>`): the parser gives one text node; it goes verbatim.
+                try g.el_stack.append(g.a, el);
+                g.kids_of = el;
                 const kids = if (g.opts.schema.isRawContent(tag)) try g.rawKids(el.kids) else try g.lower(el.kids, pre or g.opts.schema.isRawText(tag));
+                g.kids_of = null;
+                _ = g.el_stack.pop();
+                // The scroll handler of a windowed each in it, when this is its scroll box.
+                if (g.pending_scroll.items.len > 0) attrs = try g.scrollAttrs(el, attrs);
                 try out.append(g.a, .{ .el = .{ .tag = tag, .attrs = attrs, .kids = kids, .pos = el.open } });
             },
             .text => |t| {
@@ -3924,7 +3954,7 @@ pub const Gen = struct {
                     try out.append(g.a, .{ .switch_ = .{ .hole = h, .branches = try branches.toOwnedSlice(g.a) } });
                 }
             },
-            .each => |*ea| try g.lowerEach(&out, ea, pre),
+            .each => |*ea| try g.lowerEach(&out, ea, pre, parent, nodes),
             .key => |kb| {
                 const h = try g.simpleHole(kb.e.span.start, "{#key}", "boink_str", kb.e);
                 if (kb.as_) |as_| try g.scope.append(g.a, .{ .name = as_.text(g.src), .kind = .{ .const_ = .{ .code = g.exprCode(kb.e), .scope_len = g.scope.items.len, .each_from = null } } });
@@ -3971,7 +4001,7 @@ pub const Gen = struct {
         return out.toOwnedSlice(g.a);
     }
 
-    fn lowerEach(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, pre: bool) E!void {
+    fn lowerEach(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
         const id = try g.pushEach(ea);
         const info = &g.eaches.items[id];
         var by: @FieldType(@FieldType(VNode, "each"), "by") = null;
@@ -3995,6 +4025,7 @@ pub const Gen = struct {
             g.next_deps = if (g.component) ALL_FIELDS else od;
             by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
+        if (info.win != null) return g.lowerWindow(out, ea, id, by, pre, parent, siblings);
         // Keys hole.
         g.table = .keys;
         const list = try g.listExpr(id, "m");
@@ -4035,6 +4066,12 @@ pub const Gen = struct {
         const kid = try g.a.create(VNode);
         kid.* = try g.single(body, ea.open, "an `{#each}` item");
         try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = kid, .stored = stored } });
+        try g.lowerElse(out, ea, id, pre);
+    }
+
+    /// The `{:else}` of an each: a `Show` of each of its nodes, on "no item".
+    fn lowerElse(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, pre: bool) E!void {
+        const info = &g.eaches.items[id];
         if (ea.else_) |el| {
             g.table = .texts;
             var r: Buf = .{};
@@ -4058,6 +4095,227 @@ pub const Gen = struct {
                 try out.append(g.a, .{ .show = .{ .hole = h, .kid = p } });
             }
         }
+    }
+
+    // ---- the windowed list (docs/TEMPLATES_DESIGN.md 5.13, docs/BOINK_SCHEMA.md 22) ----
+
+    /// The checks of `window={path}` that need no parent (pass 1): the target has a window
+    /// entry that boink lowers, the each is at the root of an app template with no
+    /// `select=` and no `keep_if` (version 1), and the path is a root field path of a
+    /// type in the entry's `types` when the script declares it. The window place.
+    fn windowPlace(g: *Gen, ea: *const parse.Each, info: EachInfo, we: parse.Expr) E!Place {
+        const sc = g.opts.schema;
+        const pos = we.span.start;
+        const w = sc.window orelse return g.fail(pos, "WINDOW TARGET", "The {s} schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", .{sc.name});
+        if (w.mode == .host) return g.fail(pos, "WINDOW TARGET", "The {s} target culls the rows of a list in its host (window mode `host`): boink does not lower `window=` for it yet (step LW5). Use a plain keyed `{{#each}}` in a `scroll`.", .{sc.name});
+        // Until step LW4 gives the macOS output its golden and its adapter test.
+        if (std.mem.eql(u8, sc.name, "macos")) return g.fail(pos, "WINDOW TARGET", "The macos windowed list is not lowered yet (step LW4): use `Mac.each_window` in a plain Roc view (`{{@render}}`).", .{});
+        if (g.component or info.depth > 0) return g.fail(pos, "WINDOW", "A windowed each is at the root of an app template (version 1): not in a component and not in another `{{#each}}`.", .{});
+        if (ea.select) |se| return g.fail(se.span.start, "WINDOW", "`select=` and `window=` together: read the selection as an outer field (`{{#if c.id == sel}}`); only the mounted rows refresh.", .{});
+        if (info.keep) |pc| return g.fail(pc.start, "WINDOW", "`keep_if` with `window=` comes in a later version (step LW6).", .{});
+        const bad = "`window={{{s}}}` takes a model field (or a field path) that holds the window, of type `{s}`.";
+        const pp = try g.asPath(g.src, we.toks) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
+        const p = try g.place(pp.root, pp.path) orelse return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
+        if (p.root != .field) return g.fail(pos, "WINDOW", bad, .{ we.span.text(g.src), w.types[0] });
+        var ty: ?[]const u8 = g.fieldType(p.root.field);
+        for (p.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
+        if (ty) |t0| {
+            const t = std.mem.trim(u8, t0, " \t\r\n");
+            // A type alias of the script names its body (`W : Lift.Window`).
+            var body = t;
+            for (g.aliases) |al| if (std.mem.eql(u8, al.name, t)) {
+                body = std.mem.trim(u8, al.body, " \t\r\n");
+            };
+            if (!has(w.types, t) and !has(w.types, body)) {
+                var names: std.ArrayList([]const u8) = .empty;
+                for (w.types) |x| try names.append(g.a, try g.print("`{s}`", .{x}));
+                return g.fail(pos, "WINDOW TYPE", "`{s}` is a `{s}`; a windowed each needs a {s} (the `types` of the {s} schema's `window`).", .{ we.span.text(g.src), t, try joinOr(g.a, names.items), sc.name });
+            }
+        }
+        return p;
+    }
+
+    /// The checks of the place of a windowed each (pass 2): it is the only child of an
+    /// element (white space and `{@const}` aside), in the entry's `parents`, and an element
+    /// not in `through` is around it. The scroll box.
+    fn windowBox(g: *Gen, ea: *const parse.Each, parent: ?*const parse.Element, siblings: []const parse.Node) E!*const parse.Element {
+        const sc = g.opts.schema;
+        const w = sc.window.?;
+        const only = "A windowed each is the only child of its parent element (white space and `{{@const}}` aside): the spacers size from the top of the scroll box.";
+        const el = parent orelse return g.fail(ea.open, "WINDOW PLACE", only, .{});
+        for (siblings) |*n| switch (n.*) {
+            .each => |*x| if (x != ea) return g.fail(x.open, "WINDOW PLACE", only, .{}),
+            .text => |t| if (!isWs(t.text(g.src))) return g.fail(t.start, "WINDOW PLACE", only, .{}),
+            .const_ => {},
+            else => return g.fail(nodeStart(n.*), "WINDOW PLACE", only, .{}),
+        };
+        const tag = el.tag.text(g.src);
+        if (w.parents.len > 0 and !has(w.parents, tag)) {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (w.parents) |x| try names.append(g.a, try g.print("`<{s}>`", .{x}));
+            return g.fail(ea.open, "WINDOW PLACE", "On {s} a windowed each is the only child of a {s}, not of `<{s}>`.", .{ sc.name, try joinOr(g.a, names.items), tag });
+        }
+        // The scroll box: the parent, or the first element around it not in `through`.
+        var k = g.el_stack.items.len;
+        while (k > 0) {
+            k -= 1;
+            const box = g.el_stack.items[k];
+            if (!has(w.through, box.tag.text(g.src))) return box;
+        }
+        return g.fail(ea.open, "WINDOW PLACE", "A windowed each in `<{s}>` needs a scroll box around it: `<{s}>` gives the scroll handler to the element around it.", .{ tag, tag });
+    }
+
+    /// The attributes of `el` with the scroll handlers of the windowed eaches whose box it is.
+    fn scrollAttrs(g: *Gen, el: *const parse.Element, attrs: []const AttrIR) E![]const AttrIR {
+        var out: std.ArrayList(AttrIR) = .empty;
+        var rest: std.ArrayList(PendingScroll) = .empty;
+        try out.appendSlice(g.a, attrs);
+        for (g.pending_scroll.items) |p| {
+            if (p.box == el) try out.append(g.a, .{ .on = p.on }) else try rest.append(g.a, p);
+        }
+        if (out.items.len == attrs.len) return attrs;
+        g.pending_scroll = rest;
+        return out.toOwnedSlice(g.a);
+    }
+
+    /// `Str.concat(e.to_str(), "px")`: a size of the window with the schema's suffix.
+    fn sizeText(g: *Gen, e: []const u8) ![]const u8 {
+        const suffix = g.opts.schema.window.?.suffix;
+        if (suffix.len == 0) return g.print("{s}.to_str()", .{e});
+        return g.print("Str.concat({s}.to_str(), {s})", .{ e, try g.strLit(suffix) });
+    }
+
+    /// A spacer element of the schema's entry, its size from text hole `idx`.
+    fn spacerNode(g: *Gen, sp: *const schemam.Spacer, idx: u32) E!VNode {
+        var attrs: std.ArrayList(AttrIR) = .empty;
+        for (sp.statics) |x| try attrs.append(g.a, .{ .static = .{ .name = x.name, .lit = try g.strLit(x.value) } });
+        try attrs.append(g.a, .{ .hole = .{ .kind = sp.hole, .name = sp.name, .idx = idx } });
+        return .{ .el = .{ .tag = sp.tag, .attrs = try attrs.toOwnedSlice(g.a), .kids = &.{} } };
+    }
+
+    /// A window handler (scroll, pin, unpin): mode 4, it writes the window path only.
+    fn windowHandler(g: *Gen, event: []const u8, pos: u32, what: []const u8, lines: []const Buf, rhs: []const u8, wbits: u64) E!HRef {
+        const p = g.eaches.items[g.innermostEach().?].win.?;
+        var full: std.ArrayList([]const u8) = .empty;
+        try full.append(g.a, p.root.field);
+        try full.appendSlice(g.a, p.path);
+        const result = try g.pathUpdate("m", full.items, try Buf.of(g.a, rhs));
+        g.next_deps = wbits;
+        const idx = try g.addArm(&g.acts, false, pos, what, lines, result);
+        try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = wbits });
+        return .{ .event = event, .mode = 4, .idx = idx, .with = false, .deps = wbits };
+    }
+
+    /// A windowed each in `lift` mode (docs/TEMPLATES_DESIGN.md 5.13): the parts of
+    /// `Lift.each_window` from the schema's `window` entry, on the helpers of `Lift` (one
+    /// plan for the L3 form and this one). In order: the top spacer, the fillers (`fill`),
+    /// the rows (an each of a switch: "0" the item, "1" a gap spacer), the bottom spacer,
+    /// then the `{:else}`. The scroll handler goes on the scroll box; the item's root
+    /// element gets the pin handlers (`pin`). Every handler has mode 4 and writes only the
+    /// window path, so a scroll calls no hole of a row that stays.
+    fn lowerWindow(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, by: @FieldType(@FieldType(VNode, "each"), "by"), pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
+        const w = g.opts.schema.window.?;
+        const box = try g.windowBox(ea, parent, siblings);
+        const sp = w.spacerOf(parent.?.tag.text(g.src)).?;
+        try g.addImport("import core.Lift");
+        const info = g.eaches.items[id];
+        const win = info.win.?;
+        const we = ea.window.?;
+        const list = try g.listExpr(id, "m");
+        const wexpr = try g.readPlace(win, "m");
+        const wbits = try g.placeBits(win);
+        // The key as a function of the item, and the names it reads besides the item.
+        const kc = g.exprCode(ea.key.?);
+        try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
+        const kb = try g.bindings(&.{kc}, info.item_name);
+        g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
+        const ldeps = (try g.boundBits(kb)) | (try g.placeBits(info.src)) | wbits;
+        var keyfn: Buf = .{};
+        try keyfn.f(g.a, "|{s}| ", .{info.item_name});
+        try keyfn.buf(g.a, try g.wrapped("boink_str", kc));
+        // `Lift.<helper>(LIST, WIN, KEY)` with the key's prelude: a hole of the plan.
+        const Plan = struct {
+            fn hole(gg: *Gen, table: *std.ArrayList(Arm), tbl: Table, helper: []const u8, what: []const u8, e: *const parse.Each, kbs: []const Bound, l: []const u8, wx: []const u8, kf: Buf, deps: u64, size: bool) E!u32 {
+                gg.table = tbl;
+                const lines = try gg.prelude(kbs, "m");
+                var c: Buf = .{};
+                try c.f(gg.a, "Lift.{s}({s}, {s}, ", .{ helper, l, wx });
+                try c.buf(gg.a, kf);
+                try c.s(gg.a, ")");
+                var r: Buf = .{};
+                if (size) {
+                    const suffix = gg.opts.schema.window.?.suffix;
+                    if (suffix.len > 0) try r.s(gg.a, "Str.concat(");
+                    try r.buf(gg.a, c);
+                    try r.s(gg.a, ".to_str()");
+                    if (suffix.len > 0) try r.f(gg.a, ", {s})", .{try gg.strLit(suffix)});
+                } else r = c;
+                gg.next_deps = deps;
+                return gg.addArm(table, false, e.open, what, lines, r);
+            }
+        };
+        const top = try Plan.hole(g, &g.texts, .texts, "window_top", "window top", ea, kb, list, wexpr, keyfn, ldeps, true);
+        try out.append(g.a, try g.spacerNode(sp, top));
+        if (w.fill) {
+            // Zero-size spacers after the top spacer keep the row stripe (`Lift.Window.stripe`).
+            const fkeys = try Plan.hole(g, &g.keys, .keys, "window_fill_keys", "window fill", ea, kb, list, wexpr, keyfn, ldeps, false);
+            g.table = .texts;
+            g.next_deps = 0;
+            const zero = try g.addArm(&g.texts, true, ea.open, "window filler", &.{}, try Buf.of(g.a, try g.strLit(try g.print("0{s}", .{w.suffix}))));
+            const fk = try g.a.create(VNode);
+            fk.* = try g.spacerNode(sp, zero);
+            try out.append(g.a, .{ .each = .{ .keys = fkeys, .by = null, .kid = fk } });
+        }
+        // The rows: indexed keys (a row's env entry is its index in the list, a gap's is
+        // above every index, `Lift.window_keys`), so the place and gap holes read the env.
+        const keys = try Plan.hole(g, &g.keys, .keys, "window_keys", "window keys", ea, kb, list, wexpr, keyfn, ldeps, false);
+        g.table = .texts;
+        g.markEnv();
+        g.next_deps = 0;
+        const at_place = try g.addArm(&g.texts, false, ea.open, "window place", &.{}, try Buf.of(g.a, "if (Lift.window_is_gap(env, d)) \"1\" else \"0\""));
+        g.table = .texts;
+        g.markEnv();
+        g.next_deps = wbits;
+        const gap = try g.addArm(&g.texts, false, ea.open, "window gap", &.{}, try Buf.of(g.a, try g.sizeText(try g.print("Lift.window_gap(env, d, {s})", .{wexpr}))));
+        // The item, with the pin handlers on its root element. The window handlers sit at
+        // `window={...}`, where the item and its index are in scope.
+        if (w.pin != null and itemRoot(g.src, ea.body) == null)
+            return g.fail(ea.open, "WINDOW ITEM ROOT", "The item of a windowed each is one element: it gets the focus handlers (`{s}`, `{s}`) that keep a focused row mounted.", .{ w.pin.?.in, w.pin.?.out });
+        const before = try g.pushItemScope(id);
+        const body = try g.lower(ea.body, pre);
+        var item = try g.single(body, ea.open, "an `{#each}` item");
+        g.table = .acts;
+        g.uses_ev[@intFromEnum(Table.acts)] = true;
+        const scroll = try g.windowHandler(w.scroll, we.span.start, try g.print("{s}, window", .{w.scroll}), &.{}, try g.print("Lift.window_scrolled({s}, ev)", .{wexpr}), wbits);
+        try g.pending_scroll.append(g.a, .{ .box = box, .on = scroll });
+        if (w.pin) |pin| {
+            if (item != .el) return g.fail(ea.open, "WINDOW ITEM ROOT", "The item of a windowed each is one element: it gets the focus handlers (`{s}`, `{s}`) that keep a focused row mounted. A component is not one.", .{ pin.in, pin.out });
+            g.table = .acts;
+            const pb = try g.bindings(&.{kc}, null);
+            const plines = try g.prelude(pb, "m");
+            var key: Buf = .{};
+            try key.buf(g.a, try g.wrapped("boink_str", kc));
+            const at = try g.envIdx(0);
+            const pin_on = try g.windowHandler(pin.in, we.span.start, try g.print("{s}, window pin", .{pin.in}), plines, try g.print("Lift.window_pinned({s}, {s}, {s})", .{ wexpr, key.text.items, at }), wbits);
+            g.table = .acts;
+            const unpin_on = try g.windowHandler(pin.out, we.span.start, try g.print("{s}, window unpin", .{pin.out}), &.{}, try g.print("Lift.window_unpinned({s}, {s})", .{ wexpr, try g.envIdx(0) }), wbits);
+            var attrs: std.ArrayList(AttrIR) = .empty;
+            try attrs.appendSlice(g.a, item.el.attrs);
+            try attrs.append(g.a, .{ .on = pin_on });
+            try attrs.append(g.a, .{ .on = unpin_on });
+            item.el.attrs = try attrs.toOwnedSlice(g.a);
+        }
+        g.popItemScope(before);
+        const branches = try g.a.alloc(VNode, 2);
+        branches[0] = item;
+        branches[1] = try g.spacerNode(sp, gap);
+        const sw = try g.a.create(VNode);
+        sw.* = .{ .switch_ = .{ .hole = at_place, .branches = branches } };
+        try out.append(g.a, .{ .each = .{ .keys = keys, .by = by, .kid = sw } });
+        const bottom = try Plan.hole(g, &g.texts, .texts, "window_bottom", "window bottom", ea, kb, list, wexpr, keyfn, ldeps, true);
+        try out.append(g.a, try g.spacerNode(sp, bottom));
+        try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: scroll box <{s}>, spacer <{s}>", .{ we.span.text(g.src), box.tag.text(g.src), sp.tag }), .deps = wbits });
+        try g.lowerElse(out, ea, id, pre);
     }
 
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
@@ -5047,6 +5305,13 @@ fn joinAnd(a: Allocator, names: []const []const u8) ![]const u8 {
     return o.items;
 }
 
+/// `a`, `a or b`, `a, b or c`.
+fn joinOr(a: Allocator, names: []const []const u8) ![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (names, 0..) |n, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else if (k + 1 == names.len) " or " else ", ", n });
+    return o.items;
+}
+
 fn isFlat(n: VNode) bool {
     return switch (n) {
         .text, .text_of, .raw, .comp, .sub => true,
@@ -6016,4 +6281,62 @@ test "handler bodies (R1): statement starts and the record rule (3.2)" {
             return e;
         };
     }
+}
+
+test "windowed list (LW3): the lowering from the schema's `window` entry; the target and place errors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A macOS-like `lift` entry: a `gap` spacer with a rows hole, no suffix, no fillers, no
+    // pin, a `list` parent. The lowering follows the entry: no `px`, no filler each, no
+    // focus handlers.
+    const rows_schema: Schema = comptime schemam.resolve(.{
+        .name = "test",
+        .window = .{
+            .spacers = &.{.{ .tag = "gap", .hole = 11, .name = "rows" }},
+            .scroll = "moved",
+            .parents = &.{"list"},
+            .types = &.{"Lift.Window"},
+            .doc = "d",
+        },
+    });
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), win : Lift.Window }\n</script>\n";
+    const src = head ++ "<list>{#each rows as r (r.id) window={win}}<item>{r.name}</item>{/each}</list>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &rows_schema }, &d);
+    for ([_][]const u8{
+        "\"list\",\n\t\t[boink_on(\"moved\", 4, 0)],",
+        "View.node(\"gap\", [Hole(11, \"rows\", boink_t(0))], [])",
+        "Lift.window_top(m.rows, m.win, |r| boink_str(r.id)).to_str()",
+        "Lift.window_keys(m.rows, m.win, |r| boink_str(r.id))",
+        "Lift.window_gap(env, d, m.win).to_str()",
+        "{ ..m, win: Lift.window_scrolled(m.win, ev) }",
+    }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    for ([_][]const u8{ "px", "window_fill_keys", "window_pinned", "focusin" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
+    // The parent must be in `parents`.
+    const s2 = head ++ "<div>{#each rows as r (r.id) window={win}}<item>{r.name}</item>{/each}</div>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
+    try std.testing.expectError(error.Reported, compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &rows_schema }, &d2));
+    try std.testing.expectEqualStrings("WINDOW PLACE", d2.items.items[0].title);
+    try std.testing.expectEqualStrings("On test a windowed each is the only child of a `<list>`, not of `<div>`.", d2.items.items[0].body);
+    // A schema with no `window` entry.
+    const none: Schema = comptime schemam.resolve(.{ .name = "plain" });
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &none }, &d3));
+    try std.testing.expectEqualStrings("WINDOW TARGET", d3.items.items[0].title);
+    try std.testing.expectEqualStrings("The plain schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", d3.items.items[0].body);
+    // html: no each is stored, no drop self, the spacers and fillers in px.
+    const s4 = head ++ "<div>{#each rows as r (r.id) window={win}}<p onclick={|_| drop(r)}>{r.name}</p>{/each}</div>";
+    var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s4 };
+    const o4 = try compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4);
+    for ([_][]const u8{ "boink_on(\"click\", 0, 0)", "Lift.window_fill_keys(", "\"0px\"", "boink_on(\"focusin\", 4, 2)" }) |n|
+        if (std.mem.indexOf(u8, o4.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, o4.roc });
+            return error.TestUnexpectedResult;
+        };
+    try std.testing.expect(std.mem.indexOf(u8, o4.roc, "c: 7, n: 1, a: \"=\"") == null and std.mem.indexOf(u8, o4.roc, "boink_range") == null);
 }

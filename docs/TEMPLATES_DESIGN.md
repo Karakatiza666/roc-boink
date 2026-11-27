@@ -156,6 +156,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 | `{#each p as x (key)}` | `Each(keys, item)`, or `EachBy(1, keys, "", item)` when items use outer fields (the watched hole is `""` since boink 0.14.1, C2). The key is required in version 1 | 1 |
 | `{#each p as x, i (key)}` | `i` is `env.get(d + depth) ?? 0`. The key must not read `i` (`(i)`, `(i.to_str())`, `(x.n + i)`): boink error `EACH KEY` at the use, which names the fix, a key by a field of the item (`(x.id)`). Why: a key by index follows the place, not the item, so it gives the identity of an each with no key, and the keys hole maps the items only (`.map(\|x\| key)`), so `i` is not bound there (until this rule, roc's `boxy_lowering` crashed on it with no message) | 2 (done) |
 | `{#each p as x (key) select={f}}` | `EachBy(0, keys, f, item)` (L3 `each_sel`): in the item, `selected` is `key == f`, and the statement `select` writes `f = key` with mode 3. Items may read only the item, its index and `selected`: a select refreshes only the old and the new selected item | 2 (done) |
+| `{#each p as x (key) window={w}}` | a windowed list (5.13): only the rows in view of the scroll box are mounted, between two spacers, on the plan of `Lift.each_window`; the parts come from the schema's `window` entry (docs/BOINK_SCHEMA.md 22). The options after the key (`select=`, `window=`) are in any order, each at most once. `w` is a root field path of type `Lift.Window` (`Html.ListWindow`) | LW3 (html) |
 | `{#each ...}{:else}...{/each}` | `Show` of the empty case after the list | 1 |
 | `{#key e}...{/key}` | `Switch(1, e, \|_\| ...)` (`View.remount`): remount on change, one template for every key (op 6 with `n` 1; E8 of the signals doc 8.1) | 1 |
 | `{#key e as k}` | `k` is a constant for `e` in the block (a prelude line `k = e`); no fingerprint, since the block remounts when `e` changes | 2 (done) |
@@ -585,6 +586,50 @@ Costs: the indexed keys in the engine, 336 bytes in every web host (L3 jsbench r
 
 E4 (docs/BOINK_SIGNALS.md 8.1) stays: a toggle of one todo still runs the filter over the list (the keys call), O(n) predicate calls; the item blocks, their holes and the DOM are only touched for the changed item.
 
+### 5.13 A windowed list: `{#each xs as x (x.id) window={win}}` (LW3)
+
+The template form of `Lift.each_window` (`Html.each_window`). The box around the each mounts only the rows in view, plus an overscan, between a top and a bottom spacer. A scroll moves the window. The rows that stay in the window keep their blocks, and their holes are not called. The focused row stays mounted while it is out of view. The design is `.tmp/design/boink-window.md` (steps W1 to W7). LW3 does the html target (window mode `lift`).
+
+```
+<div class="h-80 overflow-y-auto" id="list">
+	{#each rows as row, i (row.id) window={win}}
+		<div class="row" onclick={|_| row.n = row.n + 1}>{i}: {row.name} {row.n}</div>
+	{:else}
+		<p>No rows</p>
+	{/each}
+</div>
+```
+
+| Part | Rule |
+|---|---|
+| Header | `{#each SRC as NAME[, I] (KEY)`, then zero or more options in any order, each at most once: `select={path}`, `window={path}` |
+| The window | a model field (or a field path, `ui.win`) of type `Lift.Window`, one for each windowed each. `init!` sets it with `Html.list_window(row_px, height_px)`. It is in the model, so the static render and the render law see the mounted rows |
+| Lowering | one lowering for all targets: the schema's `window` entry gives the spacer tag, its hole kind and name, its statics, the size suffix, the fillers, the scroll event and the pin events. gen has no target name in the lowering |
+| Parts, in the box | the top spacer (`Lift.window_top`), the fillers when `fill` (an each of zero-size spacers, `Lift.window_fill_keys`: the row stripe), the rows (an each over `Lift.window_keys` of a switch: "0" the item, "1" a gap spacer, `Lift.window_is_gap`, `Lift.window_gap`), the bottom spacer (`Lift.window_bottom`), then the `{:else}` |
+| Keys | indexed keys (as 5.12): the env entry of a row is its index in the list, the entry of a gap is above every index. So the item accessors are the plain ones (`xs.get(env[d])`), and the index `i` is the index in the list |
+| Scroll handler | on the scroll box: the parent of the each, or the first element around it that is not in `through` (html: `tbody` and `table` give it to their parent). `Lift.window_scrolled(w, ev)`, mode 4, writes the window path only |
+| Pin handlers | when the entry has `pin` (html: `focusin`, `focusout`): on the root element of the item, `Lift.window_pinned(w, key, index)` and `Lift.window_unpinned(w, index)`, mode 4, write the window path only |
+| Read sets | the keys, fill and spacer holes read the list, the key and the window; the gap hole reads the window; the place hole reads nothing (the env only). A scroll writes only the window, so the rows that stay are not refreshed |
+| Outer fields | allowed: the rows each is `EachBy(1, ...)`. A write of an outer field refreshes the mounted rows only (O(window)) |
+| Not stored | a windowed each gets no stored mark (W5) and no drop self: `drop(x)` is a plain write of the list, and an edit report does not match it |
+| Root writes of the window | the window field is a key field: a root handler that writes it (`win = { ..win, overscan: 8 }`) calls the keys holes. A write of `top` does not scroll the box: the window follows the box |
+| `boink explain` | the rows `window` (the path, the scroll box, the spacer), `handler` `scroll, window`, `focusin, window pin`, `focusout, window unpin` (at the path), the holes `window top`, `window bottom`, `window gap`, `window place`, `window filler`, the keys `window keys`, `window fill` (at the `{#each`) |
+| Language server | the hover of `window=` gives the entry's `doc` and the accepted types; the hover of the path gives its type and the window rows of `boink explain` |
+
+Version 1 rules (boink errors at the place):
+
+| Code | When |
+|---|---|
+| `EACH` | `window={}` is empty or not closed, or a second `window=` (or `select=`) |
+| `WINDOW` | the path is not a root field path (an item field, a local, an expression); the each is in a component or in another `{#each}`; with `select=` (read the selection as an outer field); with `keep_if` (step LW6) |
+| `WINDOW TYPE` | the script declares the field type and it is not in the entry's `types` (html: `Lift.Window`, `Html.ListWindow`; a type alias of the script counts as its body) |
+| `WINDOW TARGET` | the schema has no `window` entry; the entry has mode `host` (DVUI, step LW5); the macos target (step LW4) |
+| `WINDOW PLACE` | the each is not the only child of an element (white space and `{@const}` aside); the parent is not in the entry's `parents`; no element around a `through` parent is a scroll box |
+| `WINDOW ITEM ROOT` | the entry has `pin` and the item is not one element (it gets the focus handlers); a component item |
+| `NAME CLASH` | the item or index has the name of the window field, as for every field |
+
+Tests: the goldens `window` (`Rows.boink`: an index, an item write, `drop`, an outer field, `{:else}`; `Plain.boink`: the parity case) and `window_table` (`div > table > tbody`, a field path `ui.win`), with TestHost expects: the mounted rows and spacers at the start and after scrolls, the focused row pinned above and below, the item write at the list index, the drop, the outer field, the render law after each step, and the render equal to `Html.each_window` (`Html.window_rows` in a `tbody`) on the same models. A one-row scroll calls 7 holes on TestHost, as `Html.each_window`. The `err_window_*` cases give each error; `err_window_target` runs `--target=dvui` and `--target=macos`.
+
 ## 6. Build
 
 | Part | Rule |
@@ -617,6 +662,8 @@ Format as the Roc compiler: a title, `Foo.boink:line:col`, the line, a caret, on
 | copies (warning) | `todo = f(todo, model)` captures the model: this write copies the list |
 | component prop | `Tally` takes the prop `unit : Str` (Tally.boink), and this use does not give it (an error); `colour` is not a prop of `Tally` (Tally.boink): the props of `Tally` are `label`, `unit` (a warning) |
 | statement (edit) | `xs = xs.swap(...)`: its arguments may not read `xs`, which the statement writes in place |
+| window (LW3) | `select=` and `window=` together: read the selection as an outer field (`{#if c.id == sel}`); only the mounted rows refresh |
+| window place (LW3) | A windowed each is the only child of its parent element (white space and `{@const}` aside): the spacers size from the top of the scroll box |
 
 ## 8. Tests
 

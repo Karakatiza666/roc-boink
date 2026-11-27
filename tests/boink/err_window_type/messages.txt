@@ -1,0 +1,6 @@
+── ● WINDOW TYPE ── Bad.boink:10:38
+
+10 | 	{#each rows as row (row.id) window={win}}
+     	                                    ^
+
+`win` is a `Str`; a windowed each needs a `Lift.Window` or `Html.ListWindow` (the `types` of the html schema's `window`).

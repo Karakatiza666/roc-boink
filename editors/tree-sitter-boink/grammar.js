@@ -9,6 +9,7 @@
  *   {todo.title}                            a hole: a Roc expression
  *   {#if c} {:else if c2} {:else} {/if}
  *   {#each todos as todo, i (todo.id) select={sel}} {:else} {/each}
+ *   {#each rows as row (row.id) window={win}} (options in any order, each at most once)
  *   {#key e as k} {/key}   {#snippet name(a, b)} {/snippet}
  *   {@const x = e}   {@render name(x)}   {@render Mod.view at path}   {@html e}
  *   <Counter state={total} label="Total" />   a component
@@ -127,9 +128,15 @@ module.exports = grammar({
       field('item', $._binder),
       optional(seq(',', field('index', $._binder))),
       optional(seq('(', field('key', $.expression), ')')),
-      optional(seq('select', '=', '{', field('select', $.expression), '}')),
+      // The options after the key, in any order, each at most once.
+      optional(choice(
+        seq($._each_select, optional($._each_window)),
+        seq($._each_window, optional($._each_select)),
+      )),
       '}',
     ),
+    _each_select: $ => seq('select', '=', '{', field('select', $.expression), '}'),
+    _each_window: $ => seq('window', '=', '{', field('window', $.expression), '}'),
     key_start: $ => seq(
       '{#', token.immediate('key'),
       field('value', $.expression),

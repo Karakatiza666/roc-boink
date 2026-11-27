@@ -490,6 +490,15 @@ def check_hover(srv):
     text = srv.open(shop)
     expect_hover("hover: a component's label scope", srv.at("textDocument/hover", shop, *pos_of(text, "<Counter state={tot", -12)), ["**label scope of** `<Counter>` reads and writes `total`"])
     srv.close(shop)
+    # A windowed each (LW3): `window=` gives the schema's doc; the path, its type and the
+    # window rows of `boink explain` (the scroll and pin handlers write only the path).
+    rows = os.path.join(ROOT, "tests/boink/window/Rows.boink")
+    text = srv.open(rows)
+    W = lambda needle: srv.at("textDocument/hover", rows, *pos_of(text, needle))
+    expect_hover("hover: `window=` of a windowed each", W("(row.id) wind"), ["**`window=`** a windowed list", "`Lift.Window` or `Html.ListWindow`"])
+    expect_hover("hover: the window path and its handlers", W("window={wi"), ["win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusout, window unpin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`"])
+    expect_hover("hover: the window parts of an each", W("{#each ro"), ["**keys of** `window keys` reads `win`, `rows`", "**hole** `window top` reads `win`, `rows`", "**hole** `window gap` reads `win`"])
+    srv.close(rows)
 
 
 # ---- robustness, debounce, and a save check that does not block ----

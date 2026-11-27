@@ -1,0 +1,13 @@
+Table.boink:16:4  hole  window top  reads ui.win rows
+Table.boink:16:4  hole  window filler  reads nothing
+Table.boink:16:4  hole  window place  reads nothing
+Table.boink:16:4  hole  window gap  reads ui.win
+Table.boink:16:4  hole  window bottom  reads ui.win rows
+Table.boink:16:4  keys  window fill  reads ui.win rows
+Table.boink:16:4  keys  window keys  reads ui.win rows
+Table.boink:16:40  handler  scroll, window  writes ui.win
+Table.boink:16:40  handler  focusin, window pin  writes ui.win
+Table.boink:16:40  handler  focusout, window unpin  writes ui.win
+Table.boink:16:40  window  ui.win: scroll box <div>, spacer <tr>  reads ui.win
+Table.boink:17:13  hole  id  reads rows rows.name
+Table.boink:17:28  hole  id  reads rows rows.name

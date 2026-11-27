@@ -1257,6 +1257,13 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
             }
         }
     }
+    // `window=` in an `{#each}` header (LW3): the schema's doc of its windowed list.
+    if (md.items.len == 0 and std.mem.eql(u8, word, "window") and std.mem.startsWith(u8, src[we..], "={") and inEachHeader(src, ws)) {
+        if (req.schema.window) |w| {
+            try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. A scroll writes it (mode 4): the rows that stay in view are not refreshed.\n", .{ w.doc, try typeList(a, w.types) });
+        } else try md.print(a, "**`window=`**: the {s} schema has no windowed list\n", .{req.schema.name});
+        range = rangeOf(src, ws, we);
+    }
     // A static directive's name: its entry, its call, the kind and the modifiers (D3).
     if (ctx == .attr_name) if (try directiveHover(a, req.schema, src, ctx.attr_name.start, an.self.arg_names)) |h| {
         try md.appendSlice(a, h.md);
@@ -1269,6 +1276,27 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     }
     if (md.items.len == 0) return null;
     return .{ .contents = .{ .value = md.items }, .range = range };
+}
+
+/// `pos` is in the header of an `{#each}`, at the depth of its own braces: the last `{#`
+/// before it opens `{#each`, and every brace after that is closed.
+fn inEachHeader(src: []const u8, pos: u32) bool {
+    const open = std.mem.lastIndexOf(u8, src[0..pos], "{#") orelse return false;
+    if (!std.mem.startsWith(u8, src[open..], "{#each")) return false;
+    var depth: i32 = 0;
+    for (src[open..pos]) |c| switch (c) {
+        '{' => depth += 1,
+        '}' => depth -= 1,
+        else => {},
+    };
+    return depth == 1;
+}
+
+/// `` `A` or `B` ``.
+fn typeList(a: Allocator, names: []const []const u8) Allocator.Error![]const u8 {
+    var o: std.ArrayList(u8) = .empty;
+    for (names, 0..) |n, k| try o.print(a, "{s}`{s}`", .{ if (k == 0) "" else if (k + 1 == names.len) " or " else ", ", n });
+    return o.items;
 }
 
 /// The hover of the `static` directive whose name starts at `start` (`in:css|global`): the
@@ -1824,4 +1852,37 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
     };
     try testing.expectEqual(@as(usize, 1), errs); // `title` not given
     try testing.expectEqual(@as(usize, 1), warns); // `label` not a prop
+}
+
+test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the window rows of `boink explain`, the fields" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\<script lang="roc">
+        \\import html.Html
+        \\
+        \\Row : { id : U64, name : Str }
+        \\
+        \\Model : { rows : List(Row), win : Html.ListWindow }
+        \\</script>
+        \\
+        \\<div>
+        \\  {#each rows as row (row.id) window={win}}
+        \\    <p>{row.name}</p>
+        \\  {/each}
+        \\</div>
+        \\
+    ;
+    const kw = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "(row.id) wind") })).?;
+    try testing.expect(std.mem.indexOf(u8, kw.contents.value, "**`window=`** a windowed list") != null);
+    try testing.expect(std.mem.indexOf(u8, kw.contents.value, "`Lift.Window` or `Html.ListWindow`") != null);
+    const path = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "window={w") })).?;
+    for ([_][]const u8{ "win : Html.ListWindow", "**handler** `scroll, window` writes `win`", "**handler** `focusin, window pin` writes `win`", "**window** `win: scroll box <div>, spacer <div>` reads `win`" }) |want|
+        if (std.mem.indexOf(u8, path.contents.value, want) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ want, path.contents.value });
+            return error.TestUnexpectedResult;
+        };
+    const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "window={") });
+    try testing.expect(hasLabel(fields, "win") and hasLabel(fields, "rows"));
 }

@@ -1,0 +1,21 @@
+<script lang="roc">
+import html.Html
+
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), ui : { win : Html.ListWindow } }
+</script>
+
+<!-- A windowed list in a table (docs/TEMPLATES_DESIGN.md 5.13): the spacers are `tr`s,
+     and the scroll handler goes past the `tbody` and the `table` (the schema's `through`)
+     to the `div`, the scroll box. The window is a field path (`ui.win`). -->
+<div class="box" id="box">
+	<table>
+		<thead><tr><th>Name</th></tr></thead>
+		<tbody>
+			{#each rows as row (row.id) window={ui.win}}
+				<tr id={row.name}><td>{row.name}</td></tr>
+			{/each}
+		</tbody>
+	</table>
+</div>

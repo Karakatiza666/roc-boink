@@ -1,0 +1,6 @@
+── ● EACH ── Bad.boink:10:43
+
+10 | 	{#each rows as row (row.id) window={win} window={win}}
+     	                                         ^
+
+A second `window=`: each option of `{#each}` is there at most once.

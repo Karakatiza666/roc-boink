@@ -1,0 +1,13 @@
+<script lang="roc">
+import html.Html
+
+Row : { id : U64, name : Str }
+
+Model : { rows : List(Row), win : Html.ListWindow }
+</script>
+
+<div>
+	{#each rows as win (win.id) window={win}}
+		<p>{win.name}</p>
+	{/each}
+</div>

@@ -1,0 +1,6 @@
+── ● WINDOW ITEM ROOT ── Bad.boink:10:2
+
+10 | 	{#each rows as row (row.id) window={win}}
+     	^
+
+The item of a windowed each is one element: it gets the focus handlers (`focusin`, `focusout`) that keep a focused row mounted.

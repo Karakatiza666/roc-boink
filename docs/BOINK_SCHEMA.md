@@ -1275,3 +1275,23 @@ Worktree on master `55d5901`; each job in a 16 GB, 600 s scope.
 | `spacerOf` ignores the entry for the parent | unit test "the window entries" |
 | the closed-schema check of `parents` and `through` off | unit test "the window checks" |
 | `packages/dvui/boink.zon`: a `host` window with a spacer | compile error of `resolve` |
+
+### 22.6 The readers of the entry (LW3, 2026-11-27)
+
+gen reads the entry for `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DESIGN.md 5.13). There is no target name in the lowering: each field gives one part.
+
+| Field | What gen makes of it |
+|---|---|
+| no entry | `WINDOW TARGET` at the path |
+| `mode` | `lift`: the lowering. `host`: `WINDOW TARGET` until step LW5 |
+| `spacers` | the top, bottom, gap and filler spacers: `spacerOf(<parent tag>)`, its statics, then `Hole(hole, name, ...)` |
+| `suffix` | the size text: `Str.concat(n.to_str(), "px")`; empty: `n.to_str()` |
+| `fill` | the filler each (`Lift.window_fill_keys`) and its constant spacer (`0` and the suffix) |
+| `scroll` | the event of the scroll handler on the scroll box |
+| `pin` | the `in` and `out` handlers on the item's root element; with `pin`, an item that is not one element is `WINDOW ITEM ROOT` |
+| `parents` | `WINDOW PLACE` when the parent of the each is not in it |
+| `through` | the scroll box is the first element around the each that is not in it |
+| `types` | `WINDOW TYPE` when the script declares the field type and it is not in it |
+| `doc` | the language server hover of `window=` |
+
+The macos entry is not read yet: `window=` on macos is `WINDOW TARGET` until step LW4 (its golden and the adapter test).

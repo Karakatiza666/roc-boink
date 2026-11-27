@@ -76,6 +76,54 @@ each with an index, a key, select and else
     (block_name)))
 
 ============================================================
+each with window and select in either order
+============================================================
+
+<div>
+	{#each rows as row (row.id) window={win}}
+		<p>{row.name}</p>
+	{/each}
+	{#each rows as row (row.id) window={ui.win} select={sel}}
+		<p>{row.name}</p>
+	{/each}
+</div>
+
+---
+
+(document
+  (start_tag
+    (tag_name))
+  (each_start
+    (expression)
+    (identifier)
+    (expression)
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (each_start
+    (expression)
+    (identifier)
+    (expression)
+    (expression)
+    (expression))
+  (start_tag
+    (tag_name))
+  (hole
+    (expression))
+  (end_tag
+    (tag_name))
+  (block_end
+    (block_name))
+  (end_tag
+    (tag_name)))
+
+============================================================
 key, const, snippet, render, html
 ============================================================
 

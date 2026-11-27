@@ -1,0 +1,6 @@
+── ● WINDOW ── Bad.boink:10:38
+
+10 | 	{#each rows as row (row.id) window={win}}
+     	                                    ^
+
+A windowed each is at the root of an app template (version 1): not in a component and not in another `{#each}`.
