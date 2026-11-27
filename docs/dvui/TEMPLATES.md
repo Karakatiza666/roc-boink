@@ -17,7 +17,7 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
 | `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
-| `zig build dvui-tpl` | builds both examples with boink and runs their scripts on the headless host |
+| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window) with boink and runs their scripts on the headless host |
 
 ## The vocabulary
 
@@ -34,6 +34,7 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | `bind:checked={p}` | `checkbox`, `toggle` (`Bool`) | the same |
 | `bind:selected={p}` | `select`, `radio_group`, `tabs` (`Str`, the key) | the same |
 | `class="..."`, `class:name={cond}` | the classes of the host's stylesheet | - |
+| `{#each xs as x (x.id) window={win}}` | a windowed list (window mode `host`, docs/TEMPLATES_DESIGN.md 5.13): a plain keyed each. The host culls an each in a `scroll` (or in the only `column` or `row` of a `scroll`) with 64 or more items; the scroll offset is host state. `win` is a model field of type `Lift.Window` (`Lift.window(row, height)` in `init!`). Nothing writes `win` on DVUI: it keeps its value from `init!`, and the engine mounts every row (the cull is in the walk only). The same template on web and macOS mounts only the rows in the window. Example: examples/dvui_tpl/window | `WINDOW PLACE`: the parent is not a `scroll`, `column` or `row`, or the each is not its only child; `WINDOW`, `WINDOW TYPE` as on the other targets |
 
 A typed value needs the package alias `dvui` in `app.roc`: the generated module imports `dvui.Style` and `dvui.Color`.
 

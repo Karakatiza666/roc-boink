@@ -4,8 +4,8 @@ Row : { id : U64, name : Str }
 Model : { rows : List(Row), win : Lift.Window }
 </script>
 
-<scroll>
+<window>
 	{#each rows as row (row.id) window={win}}
 		<label>{row.name}</label>
 	{/each}
-</scroll>
+</window>

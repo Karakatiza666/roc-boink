@@ -1283,7 +1283,7 @@ gen reads the entry for `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DE
 | Field | What gen makes of it |
 |---|---|
 | no entry | `WINDOW TARGET` at the path |
-| `mode` | `lift`: the lowering. `host`: `WINDOW TARGET` until step LW5 |
+| `mode` | `lift`: the lowering. `host` (LW5): the place checks of `parents` (and the only-child rule), then a plain keyed each with no spacer, no handler and no write of the window; an explain row `window` that says nothing writes the path |
 | `spacers` | the top, bottom, gap and filler spacers: `spacerOf(<parent tag>)`, its statics, then `Hole(hole, name, ...)` |
 | `suffix` | the size text: `Str.concat(n.to_str(), "px")`; empty: `n.to_str()` |
 | `fill` | the filler each (`Lift.window_fill_keys`) and its constant spacer (`0` and the suffix) |
@@ -1295,3 +1295,13 @@ gen reads the entry for `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DE
 | `doc` | the language server hover of `window=` |
 
 The macos entry is read since step LW4: `list-gap` spacers with a `rows` hole (kind 11), the suffix empty, no fillers, no pin, the each the only child of a `list` (C3, the table form of docs/TEMPLATE_TARGETS.md T13b). Golden: `tests/boink/target_macos_window`.
+
+The dvui entry is read since step LW5 (mode `host`). gen reads `mode`, `parents` and `types` only: the other fields are empty for `host` (22.3). The each is the plain keyed each of the same template without `window=`, and the DVUI host culls it (platforms/dvui/host/cull.zig). Nothing writes the window field on DVUI (risk R3 of the design): app code that reads `win.top` sees the value from `init!`, and the engine mounts every row.
+
+| Part | dvui (mode `host`) |
+|---|---|
+| Lowering | the plain keyed each (a stored each); `import core.Lift` for the window type, as in mode `lift` |
+| Checks | `WINDOW`, `WINDOW TYPE` (`types`: `Lift.Window`), `WINDOW PLACE` (`parents`: `scroll`, `column`, `row`; the only child of the parent). The rule "a `column` or `row` parent is the only child of a `scroll`" (cull.zig) is not checked: such an each is a plain each that the host does not cull |
+| `boink explain` | `window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win  reads nothing` |
+| Language server | the hover of `window=` says that the host culls the rows and that nothing writes the field |
+| Tests | gen unit test "windowed list (LW5)"; goldens `target_dvui_window` (equal to the plain each, `boink check`, `roc test`) and `err_window_dvui_place`; `zig build dvui-tpl` runs examples/dvui_tpl/window |

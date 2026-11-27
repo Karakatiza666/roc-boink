@@ -451,7 +451,9 @@ const EachInfo = struct {
     /// `{#each xs.keep_if(f) ...}`: `f`. The keys hole gives indexed keys (5.12).
     keep: ?Code = null,
     sel: ?Place = null, // `select={path}`
-    /// `window={path}` (a windowed list, docs/TEMPLATES_DESIGN.md 5.13): a root field path.
+    /// `window={path}` (a windowed list, docs/TEMPLATES_DESIGN.md 5.13): a root field path,
+    /// when the schema's window mode is `lift`. Mode `host` keeps it null: the each lowers
+    /// as a plain keyed each (`lowerEach`).
     win: ?Place = null,
     outer: std.ArrayList([]const u8) = .empty,
     outer_pos: std.ArrayList(u32) = .empty, // the first read of each outer field
@@ -1477,7 +1479,10 @@ pub const Gen = struct {
                 if (g.resolve(u.name) != null) return g.fail(u.start, "SELECT", "The key of an `{{#each ... select=}}` may read only its item.", .{});
             }
         }
-        if (ea.window) |we| info.win = try g.windowPlace(ea, info, we);
+        if (ea.window) |we| {
+            const p = try g.windowPlace(ea, info, we);
+            if (g.opts.schema.window.?.mode == .lift) info.win = p;
+        }
         // Types, when the script declares them.
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
@@ -1655,10 +1660,10 @@ pub const Gen = struct {
                 if (ea.else_) |el| try g.analyse(el);
                 if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
                 // The window field: a root write of it refreshes the window's keys (not `no list`).
-                if (ea.window) |we| {
-                    try g.note(g.exprCode(we), we.span.start);
-                    const wf = g.eaches.items[id].win.?.root.field;
-                    if (!inList(g.key_fields.items, wf)) try g.key_fields.append(g.a, wf);
+                // In mode `host` nothing reads it.
+                if (ea.window) |we| try g.note(g.exprCode(we), we.span.start);
+                if (g.eaches.items[id].win) |wp| {
+                    if (!inList(g.key_fields.items, wp.root.field)) try g.key_fields.append(g.a, wp.root.field);
                 }
                 const before = try g.pushItemScope(id);
                 const kc = g.exprCode(ea.key.?);
@@ -4026,6 +4031,14 @@ pub const Gen = struct {
             by = .{ .kind = 1, .hole = try g.addArm(&g.texts, false, ea.open, what, &.{}, r) };
         }
         if (info.win != null) return g.lowerWindow(out, ea, id, by, pre, parent, siblings);
+        // A windowed each in mode `host` (DVUI): the place checks, then a plain keyed each;
+        // the host culls its rows. Nothing writes the window field (docs/TEMPLATES_DESIGN.md 5.13).
+        if (ea.window) |we| {
+            const box = try g.windowBox(ea, parent, siblings);
+            // The window type (`Lift.Window`) resolves as in mode `lift`: the template is the same on every target.
+            try g.addImport("import core.Lift");
+            try g.ex_leaves.append(g.a, .{ .pos = we.span.start, .kind = "window", .what = try g.print("{s}: mode host, the {s} host culls the rows in <{s}>; nothing writes {s}", .{ we.span.text(g.src), g.opts.schema.name, box.tag.text(g.src), we.span.text(g.src) }), .deps = 0 });
+        }
         // Keys hole.
         g.table = .keys;
         const list = try g.listExpr(id, "m");
@@ -4107,7 +4120,6 @@ pub const Gen = struct {
         const sc = g.opts.schema;
         const pos = we.span.start;
         const w = sc.window orelse return g.fail(pos, "WINDOW TARGET", "The {s} schema has no windowed list: `window=` needs a frontend schema with a `window` entry (docs/BOINK_SCHEMA.md 22).", .{sc.name});
-        if (w.mode == .host) return g.fail(pos, "WINDOW TARGET", "The {s} target culls the rows of a list in its host (window mode `host`): boink does not lower `window=` for it yet (step LW5). Use a plain keyed `{{#each}}` in a `scroll`.", .{sc.name});
         if (g.component or info.depth > 0) return g.fail(pos, "WINDOW", "A windowed each is at the root of an app template (version 1): not in a component and not in another `{{#each}}`.", .{});
         if (ea.select) |se| return g.fail(se.span.start, "WINDOW", "`select=` and `window=` together: read the selection as an outer field (`{{#if c.id == sel}}`); only the mounted rows refresh.", .{});
         if (info.keep) |pc| return g.fail(pc.start, "WINDOW", "`keep_if` with `window=` comes in a later version (step LW6).", .{});
@@ -6337,4 +6349,35 @@ test "windowed list (LW3): the lowering from the schema's `window` entry; the ta
             return error.TestUnexpectedResult;
         };
     try std.testing.expect(std.mem.indexOf(u8, o4.roc, "c: 7, n: 1, a: \"=\"") == null and std.mem.indexOf(u8, o4.roc, "boink_range") == null);
+}
+
+test "windowed list (LW5): mode `host` (dvui) lowers a plain keyed each after the place checks" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str }\nModel : { rows : List(Row), win : Lift.Window }\n</script>\n";
+    const src = head ++ "<window><scroll>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    // A stored keyed each (the range keys of a plain each); the type's module is imported.
+    for ([_][]const u8{ "import core.Lift\n", "boink_range(m.rows, env, d).map(|r| boink_str(r.id))", "Each(boink_k(0)" }) |n|
+        if (std.mem.indexOf(u8, out.roc, n) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+            return error.TestUnexpectedResult;
+        };
+    // No part of the `lift` lowering: no helper, no handler, no write of the window.
+    for ([_][]const u8{ "Lift.window_", "boink_on(", "win:" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
+    try std.testing.expect(std.mem.indexOf(u8, out.explain, "window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win") != null);
+    // The place checks of the entry hold: a parent in `parents`, the only child.
+    const bad = [_]struct { body: []const u8, text: []const u8 }{
+        .{ .body = "<window>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</window>", .text = "On dvui a windowed each is the only child of a `<scroll>`, `<column>` or `<row>`, not of `<window>`." },
+        .{ .body = "<window><scroll><label>top</label>{#each rows as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>", .text = "A windowed each is the only child of its parent element (white space and `{@const}` aside): the spacers size from the top of the scroll box." },
+    };
+    for (bad) |c| {
+        const s = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s };
+        try std.testing.expectError(error.Reported, compile(a, s, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2));
+        try std.testing.expectEqualStrings("WINDOW PLACE", d2.items.items[0].title);
+        try std.testing.expectEqualStrings(c.text, d2.items.items[0].body);
+    }
 }

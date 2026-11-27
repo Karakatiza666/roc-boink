@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# LW3 (docs/TEMPLATES_DESIGN.md 5.13): `window=` on a target whose windowed list boink does
-# not lower yet is a WINDOW TARGET error at the path. Usage: run.sh <boink> <roc> <work dir>
-#   `--target=dvui` (window mode `host`, step LW5) on List.boink fails with exactly dvui.txt.
-#   The macos target lowers `window=` since step LW4 (tests/boink/target_macos_window). Not a
+# LW5 (docs/TEMPLATES_DESIGN.md 5.13): on the dvui target (window mode `host`) a windowed
+# each keeps the place checks of the schema's `window` entry: its parent is a `scroll`, a
+# `column` or a `row`. Usage: run.sh <boink> <roc> <work dir>
+#   `--target=dvui` on List.boink (the each in a `window`) fails with exactly dvui.txt. Not a
 #   messages.txt case: tests/lsp/client.py reads those with the html schema.
 set -u
 boink=$1 work=$3

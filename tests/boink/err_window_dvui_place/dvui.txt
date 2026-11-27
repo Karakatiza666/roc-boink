@@ -1,0 +1,7 @@
+── ● WINDOW PLACE ── List.boink:8:2
+
+8 | 	{#each rows as row (row.id) window={win}}
+    	^
+
+On dvui a windowed each is the only child of a `<scroll>`, `<column>` or `<row>`, not of `<window>`.
+

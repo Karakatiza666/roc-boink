@@ -1,7 +1,0 @@
-── ● WINDOW TARGET ── List.boink:8:38
-
-8 | 	{#each rows as row (row.id) window={win}}
-    	                                    ^
-
-The dvui target culls the rows of a list in its host (window mode `host`): boink does not lower `window=` for it yet (step LW5). Use a plain keyed `{#each}` in a `scroll`.
-

@@ -1259,8 +1259,10 @@ pub fn hover(a: Allocator, io: Io, req: Request) Allocator.Error!?Hover {
     }
     // `window=` in an `{#each}` header (LW3): the schema's doc of its windowed list.
     if (md.items.len == 0 and std.mem.eql(u8, word, "window") and std.mem.startsWith(u8, src[we..], "={") and inEachHeader(src, ws)) {
-        if (req.schema.window) |w| {
-            try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. A scroll writes it (mode 4): the rows that stay in view are not refreshed.\n", .{ w.doc, try typeList(a, w.types) });
+        if (req.schema.window) |w| switch (w.mode) {
+            .lift => try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. A scroll writes it (mode 4): the rows that stay in view are not refreshed.\n", .{ w.doc, try typeList(a, w.types) }),
+            // LW5: a plain keyed each; the host culls the rows (risk R3).
+            .host => try md.print(a, "**`window=`** {s}\n\nThe field that holds the window, of type {s}. The {s} host culls the rows: nothing writes the field, so it keeps its value from `init!`.\n", .{ w.doc, try typeList(a, w.types), req.schema.name }),
         } else try md.print(a, "**`window=`**: the {s} schema has no windowed list\n", .{req.schema.name});
         range = rangeOf(src, ws, we);
     }
@@ -1885,4 +1887,28 @@ test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the win
         };
     const fields = try complete(a, testing.io, .{ .op = "complete", .path = "/x/Win.boink", .text = src, .position = pointAfter(src, "window={") });
     try testing.expect(hasLabel(fields, "win") and hasLabel(fields, "rows"));
+    // LW5: on DVUI (mode `host`) the field is not written, and the explain row says so.
+    const dsrc =
+        \\<script lang="roc">
+        \\Row : { id : U64, name : Str }
+        \\
+        \\Model : { rows : List(Row), win : Lift.Window }
+        \\</script>
+        \\
+        \\<window><scroll>
+        \\  {#each rows as row (row.id) window={win}}
+        \\    <label>{row.name}</label>
+        \\  {/each}
+        \\</scroll></window>
+        \\
+    ;
+    const dkw = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = dsrc, .position = pointAfter(dsrc, "(row.id) wind"), .schema = &schemam.dvui })).?;
+    try testing.expect(std.mem.indexOf(u8, dkw.contents.value, "The dvui host culls the rows: nothing writes the field") != null);
+    const dpath = (try hover(a, testing.io, .{ .op = "hover", .path = "/x/Win.boink", .text = dsrc, .position = pointAfter(dsrc, "window={w"), .schema = &schemam.dvui })).?;
+    for ([_][]const u8{ "win : Lift.Window", "**window** `win: mode host, the dvui host culls the rows in <scroll>; nothing writes win`" }) |want|
+        if (std.mem.indexOf(u8, dpath.contents.value, want) == null) {
+            std.debug.print("missing {s} in:\n{s}\n", .{ want, dpath.contents.value });
+            return error.TestUnexpectedResult;
+        };
+    try testing.expect(std.mem.indexOf(u8, dpath.contents.value, "writes `win`") == null);
 }

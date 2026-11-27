@@ -1,0 +1,38 @@
+# A windowed list template (examples/dvui_tpl/window/Rows.boink): `window={win}` on DVUI
+# (window mode `host`) is a plain keyed each that the host culls (docs/dvui/TEMPLATES.md).
+# The engine mounts all rows (risk R3): the cull is the walk's, so a scroll calls no hole.
+# Lines with `dvui` run only in the DVUI walk (the cull is a fact of the walk): link the app
+# with the walk host (`zig build dvui-test-walk -Ddvui -Ddvui-only=none` installs
+# zig-out/dvui-walk/libdvui-host-walk.a) and run `<exe> --boink-test window.txt`.
+expect count button.row 200
+expect text button.row "row 0: 0" @0
+expect text button.row "row 199: 0" @199
+expect attr window title "Window (200)"
+# The first rows walked, the rest culled.
+dvui expect culled #list 0 15
+dvui expect walked_max #list 20
+# A scroll is host state: no event, no hole call, the model keeps its window. About rows
+# 84 to 100 are walked (one row of overscan on each side; the range depends on the layout).
+dvui scroll #list 2400
+dvui expect calls 0
+dvui expect walked_max #list 20
+dvui expect shown button.row true @90
+dvui expect shown button.row false @0
+dvui expect shown button.row false @199
+expect model "top: 0"
+# An item write: the item's 2 text holes and the title hole (it reads `rows`); no keys hole
+# and no other item.
+click text "row 90: 0"
+expect calls 3
+expect text button.row "row 90: 1" @90
+# An append (`onclick|shape`: the items keep their values): the title hole, the keys hole
+# and the new item's 2 holes.
+click #add
+expect calls 4
+expect count button.row 201
+expect text button.row "row 200: 0" @200
+expect attr window title "Window (201)"
+dvui scroll #list 0
+dvui expect culled #list 0 15
+expect model "top: 0"
+expect law

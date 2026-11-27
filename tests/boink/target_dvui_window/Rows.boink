@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Lift
+
+# LW5 (docs/TEMPLATES_DESIGN.md 5.13): a windowed each on the DVUI target. The DVUI schema's
+# window mode is `host`: `window={win}` lowers to a plain keyed each (no spacers, no scroll
+# handler, no pin), and the host culls the rows in the `scroll` (cull.zig). The window path
+# is checked and typed; nothing writes it (risk R3). boink imports core.Lift for it as on the
+# other targets; this script imports it too, so run.sh can compare the output with the same
+# template without `window=`.
+Row : { id : U64, name : Str, n : U64 }
+
+Model : { rows : List(Row), win : Lift.Window }
+</script>
+
+<window title="Rows">
+	<scroll id="list" axis="y" height="400">
+		{#each rows as row (row.id) window={win}}
+			<button class="row" onclick={|_| row.n = row.n + 1}>{row.name}: {row.n}</button>
+		{/each}
+	</scroll>
+</window>
