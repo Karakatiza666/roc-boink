@@ -21,6 +21,10 @@ import BoinkEngineTest
 final class Transcript {
     static var current: Transcript?
     private var bytes: [UInt8] = []
+    /// Spec mode (test/Spec.swift): stdout has the verdict lines only; the log goes to stderr.
+    var spec = false
+    /// Convention reports and failed `expect`s seen so far (the `expect-law` step).
+    var violations = 0
 
     func put(_ s: String) { bytes.append(contentsOf: s.utf8) }
     func put(bytes more: UnsafeBufferPointer<UInt8>) { bytes.append(contentsOf: more) }
@@ -42,6 +46,15 @@ final class Transcript {
             }
         }
         put("\"")
+    }
+
+    /// The bytes written so far.
+    var count: Int { bytes.count }
+
+    /// Move what was written since `start` to stderr (the `dump` step of a spec).
+    func moveToStderr(from start: Int) {
+        FileHandle.standardError.write(Data(bytes[start...]))
+        bytes.removeSubrange(start...)
     }
 
     func flush() {
@@ -83,6 +96,19 @@ final class FakeClock {
     func cancel(_ id: UInt32) {
         if let i = timers.firstIndex(where: { $0.id == id }) { timers.remove(at: i) }
     }
+
+    /// `every` subscriptions: fire `boink_engine_fire(block, index)` each `period` ms.
+    var everies: [(block: UInt32, index: UInt32, period: Int64, due: Int64)] = []
+    /// SUB records less UNSUB records (the `expect-subs` step).
+    var subs = 0
+
+    func addEvery(_ block: UInt32, _ index: UInt32, _ ms: Int64) {
+        everies.append((block, index, ms, now + ms))
+    }
+
+    func removeEvery(_ block: UInt32, _ index: UInt32) {
+        if let i = everies.firstIndex(where: { $0.block == block && $0.index == index }) { everies.remove(at: i) }
+    }
 }
 
 /// One run of a step list.
@@ -95,6 +121,8 @@ final class StepRun {
     let probe = Probe()
     let clock = FakeClock()
     var started = false
+    /// The reason of the last failed step (spec mode; the step list mode prints `FAIL:` lines).
+    var reason = ""
 
     enum Stop: Error { case bad, failed }
 
@@ -124,6 +152,7 @@ final class StepRun {
             return 2
         }
         let text = String(decoding: data, as: UTF8.self)
+        if StepRun.isSpec(text) { return spec(text) }
         var n = 0
         var lineNo = 0
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -160,11 +189,19 @@ final class StepRun {
     /// The words of a line: bare words, and quoted strings (with `\"`, `\\`, `\n`, `\t`),
     /// which keep their opening `"` to tell them apart.
     static func words(_ line: String) throws -> [String] {
+        try wordsCut(line).words
+    }
+
+    /// `words`, and the byte index of a bare `#`, which starts a comment (the place ` # L:C`
+    /// of the canonical lines), or the line's length.
+    static func wordsCut(_ line: String) throws -> (words: [String], cut: Int) {
         let b = Array(line.utf8)
         var out: [String] = []
         var i = 0
+        var cut = b.count
         while i < b.count {
             if b[i] == 0x20 || b[i] == 0x09 { i += 1; continue }
+            if b[i] == 0x23 { cut = i; break }
             if b[i] == 0x22 {
                 var w: [UInt8] = [0x22]
                 i += 1
@@ -191,7 +228,7 @@ final class StepRun {
                 i = j
             }
         }
-        return out
+        return (out, cut)
     }
 
     static func isQuoted(_ w: String) -> Bool { w.hasPrefix("\"") }
@@ -322,16 +359,20 @@ final class StepRun {
 
     /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
     /// HANDLER of the node's proto, in the block of its CLONE.
+    /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
+    func fail(_ message: String) -> Stop {
+        if out.spec { reason = message } else { out.line("FAIL: \(message)") }
+        return Stop.failed
+    }
+
     func send(_ n: Node, _ event: String, _ data: String) throws {
         guard let listener = n.listeners[event], let block = n.block else {
-            out.line("FAIL: no \(event) handler on \(StepRun.tag(n)) (node \(n.id ?? noHandle))")
-            throw Stop.failed
+            throw fail("no \(event) handler on \(StepRun.tag(n)) (node \(n.id ?? noHandle))")
         }
         let bytes = Array(data.utf8)
         let ran = host.turn(.event) { bytes.withUnsafeBufferPointer { boink_engine_dispatch(block, listener.handler, $0.baseAddress, $0.count) } }
         if ran == 0 {
-            out.line("FAIL: \(event) dropped (block \(block) is gone)")
-            throw Stop.failed
+            throw fail("\(event) dropped (block \(block) is gone)")
         }
     }
 
@@ -339,20 +380,32 @@ final class StepRun {
         let end = clock.now + ms
         var fires = 0
         while true {
-            var best: Int?
+            // The earliest due of the timers and the `every` subscriptions (a timer first on a tie).
+            var bestTimer: Int?
             for (i, t) in clock.timers.enumerated() where t.due <= end {
-                if best == nil || t.due < clock.timers[best!].due { best = i }
+                if bestTimer == nil || t.due < clock.timers[bestTimer!].due { bestTimer = i }
             }
-            guard let i = best else { break }
+            var bestEvery: Int?
+            for (i, e) in clock.everies.enumerated() where e.due <= end {
+                if bestEvery == nil || e.due < clock.everies[bestEvery!].due { bestEvery = i }
+            }
+            if bestTimer == nil && bestEvery == nil { break }
             fires += 1
-            if fires > StepRun.maxFires {
-                out.line("FAIL: more than \(StepRun.maxFires) timer fires in one advance")
-                throw Stop.failed
+            if fires > StepRun.maxFires { throw fail("more than \(StepRun.maxFires) timer fires in one advance") }
+            if let i = bestTimer, bestEvery == nil || clock.timers[i].due <= clock.everies[bestEvery!].due {
+                let t = clock.timers.remove(at: i)
+                clock.now = t.due
+                let now = clock.now
+                host.turn(.timer) { boink_engine_timer(t.id, now) }
+            } else if let i = bestEvery {
+                let e = clock.everies[i]
+                clock.now = e.due
+                clock.everies[i].due += e.period
+                let data = Array(String(clock.now).utf8)
+                let ran = host.turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(e.block, e.index, $0.baseAddress, $0.count) } }
+                // The block is gone: its subscription with it.
+                if ran == 0 { clock.removeEvery(e.block, e.index) }
             }
-            let t = clock.timers.remove(at: i)
-            clock.now = t.due
-            let now = clock.now
-            host.turn(.timer) { boink_engine_timer(t.id, now) }
         }
         clock.now = end
     }

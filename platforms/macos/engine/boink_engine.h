@@ -53,6 +53,18 @@ extern "C" {
  * MOVE     a=first, b=last, c=before: the top-level node range a..b (siblings) goes
  *          before node c
  * REMOVE   a=first, b=last: the sibling range a..b and every node under it go
+ * INTRO   a=first, b=last, d=base handle: a block mounted by a refresh plays its intros
+ *          (the nodes first..last, the elements with data-boink-t or data-boink-in)
+ * LEAVE    a=block handle, b=first, c=last, d=base handle: the block was removed and has
+ *          an outro (data-boink-t or data-boink-out). Its nodes stay, with no REMOVE,
+ *          until the host calls boink_engine_left(a) (at once when it has nothing to
+ *          play); that call makes the REMOVE of first..last
+ * REVIVE   a=first, b=last, c=block handle, d=base handle: leaving block c is mounted
+ *          again, its nodes in place (a MOVE may come before): the outro turns into the
+ *          intro from where it is. A later boink_engine_left(c) does nothing
+ * FLIP     a=anchor node: a keyed each whose item root has data-boink-animate will insert,
+ *          remove or move items in this batch. Keep the places of the marked nodes before
+ *          the anchor now; play their moves after the batch's layout
  * TIMER    a=timer id, b=ms (low 32 bits), c=ms (high 32 bits): call
  *          boink_engine_timer(id, now) after that delay
  * TIMER_CANCEL a=timer id: the timer is canceled (or replaced by a new one with its key)
@@ -111,6 +123,10 @@ enum {
     BOINK_OP_UNSUB = 13,
     BOINK_OP_MOVE = 14,
     BOINK_OP_REMOVE = 15,
+    BOINK_OP_INTRO = 16,
+    BOINK_OP_LEAVE = 17,
+    BOINK_OP_REVIVE = 18,
+    BOINK_OP_FLIP = 19,
     BOINK_OP_TIMER = 32,
     BOINK_OP_TIMER_CANCEL = 33
 };
@@ -170,6 +186,11 @@ uint32_t boink_engine_fire(uint32_t block, uint32_t sub, const uint8_t *data, si
 /* Timer `id` (a TIMER record) is due; `now_ms`: ms since the Unix epoch. 1: its reply
  * ran; 0: canceled, already run, or its block is gone. */
 uint32_t boink_engine_timer(uint32_t id, int64_t now_ms);
+
+/* The outro of leaving block `block` (a LEAVE record) ended. 1: its nodes go (a REMOVE
+ * record in the buffer) and the block is freed; 0: no such leaving block (it revived, was
+ * freed with a block around it, or is live): nothing happens. */
+uint32_t boink_engine_left(uint32_t block);
 
 /* 1 when block handle `block` is mounted. */
 uint32_t boink_engine_live(uint32_t block);

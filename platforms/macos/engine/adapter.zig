@@ -24,7 +24,8 @@
 //!
 //! Engine options: sets on (the labels of `.boink` output), gates off (as the web since
 //! C3), the debug check a runtime flag, no style groups (each style hole is its own
-//! attribute), no animation hooks (T18), and a mount does not write a false boolean
+//! attribute), the animation hooks (T18a: INTRO, LEAVE, REVIVE and FLIP records, and
+//! `left`), and a mount does not write a false boolean
 //! hole (a node starts with every boolean false: one write fewer per row, C1).
 const std = @import("std");
 const shared = @import("boink_engine");
@@ -210,6 +211,31 @@ pub fn Adapter(comptime R: type) type {
                 if (PENDING.items.len > 0) resolve(i);
             }
             pub fn onWriteFrom(_: u32) void {}
+
+            // Animation (T18a, docs/ANIMATION_DESIGN.md 4.6; the DVUI adapter's hooks).
+            /// A block mounted by a refresh with an intro.
+            pub fn intro(i: u32) void {
+                _ = emit(ops.INTRO, .{ E.firstNode(i), E.lastNode(i), 0, E.blk(i).base }, .{}, .{});
+            }
+            /// A removed block with an outro leaves: no REMOVE until `left`.
+            pub fn leave(i: u32) void {
+                _ = emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+            }
+            /// A leaving block was mounted again.
+            pub fn revive(i: u32) void {
+                _ = emit(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), E.handleOf(i), E.blk(i).base }, .{}, .{});
+            }
+            /// A keyed each with `animate` is about to insert, remove or move items.
+            pub fn flip(anchor: u32) void {
+                _ = emit(ops.FLIP, .{ anchor, 0, 0, 0 }, .{}, .{});
+            }
+            /// Each block of a leaving subtree, as it freezes. It is not live any more, so
+            /// `resolveAll` would skip it: its CLONE gets its handle now. (The DVUI adapter
+            /// cancels the block's tasks here; macOS has none until M9.)
+            pub fn onLeave(i: u32) void {
+                if (PENDING.items.len > 0) resolve(i);
+            }
+
             pub fn gateReady() bool {
                 return false;
             }
@@ -295,6 +321,16 @@ pub fn Adapter(comptime R: type) type {
             if (n >= (if (sub) t.subs.len else t.handlers.len)) R.fatal("engine: no such handler");
             E.runActs(i, n, R.rocStr(ev), sub);
             return true;
+        }
+
+        /// The outro of leaving block `bh` (a LEAVE record) ended: its nodes go (a REMOVE
+        /// record) and it is freed. False, with no record, for any other handle: a live
+        /// block, a block under a leaving one, a block that revived, or one freed with a
+        /// block around it.
+        pub fn left(bh: u32) bool {
+            enter("boink_engine_left");
+            defer finish();
+            return E.left(bh);
         }
 
         /// Timer `id` (a TIMER record) is due: its reply runs with `time` (ms since the

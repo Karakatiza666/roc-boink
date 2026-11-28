@@ -22,7 +22,7 @@ const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log" };
 const LIBSYSTEM = [_][]const u8{ "malloc", "free", "realloc", "memcpy", "memmove", "memset", "bzero", "__stack_chk_fail", "__stack_chk_guard" };
 /// Defined by the library.
 const DEFINED = [_][]const u8{
-    "boink_engine_start",     "boink_engine_dispatch",   "boink_engine_fire",         "boink_engine_timer",
+    "boink_engine_start",     "boink_engine_dispatch",   "boink_engine_fire",         "boink_engine_timer",   "boink_engine_left",
     "boink_engine_live",      "boink_engine_live_blocks", "boink_engine_ops",          "boink_engine_arena",
     "boink_engine_ops_clear", "boink_engine_render",     "boink_engine_check_report", "boink_engine_deinit",
     "roc_alloc",              "roc_dealloc",             "roc_realloc",               "roc_dbg",

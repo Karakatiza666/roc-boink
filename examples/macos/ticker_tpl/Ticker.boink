@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+# A ticker: `every` counts seconds while it runs (the subscription is under `{#if running}`,
+# so Stop is an UNSUB record), Reset gives 0.
+Model : { ticks : I64, running : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { ticks: 0, running: Bool.True }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Center}>
+	<text text-style={LargeTitle} design={MonospacedDigits}>{ticks}</text>
+	<hstack spacing={8}>
+		<button onclick={|_| running = !running}>Stop</button>
+		<button onclick={|_| ticks = 0}>Reset</button>
+	</hstack>
+	{#if running}
+		<boink:every ms="1000" on={|_| ticks = ticks + 1} />
+	{/if}
+</vstack>

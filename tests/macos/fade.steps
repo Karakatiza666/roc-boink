@@ -1,0 +1,27 @@
+# examples/macos/fade_tpl on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig). The animation records of the engine (T18a): the
+# twin of examples/dvui_tpl/fade/fade.txt with record counts instead of tween values.
+# `in:fade` and `out:fade` on the text: INTRO when the part mounts, LEAVE when it goes (its
+# nodes stay in the dump until `left`), REVIVE when it comes back before `left`.
+start
+dump
+# Show: the part is mounted by a refresh, so its intro plays (the first mount plays none).
+click button "toggle"
+dump
+# Hide: the text leaves. LEAVE, no REMOVE; it stays in the dump, one block waits for `left`.
+click button "toggle"
+dump
+# The outro ended: REMOVE, the block is freed.
+left
+dump
+# Show and hide again, then show before the outro ended: REVIVE (no CLONE, no INTRO, no REMOVE).
+click button "toggle"
+click button "toggle"
+click button "toggle"
+dump
+# The late end of the outro of the revived block is a no-op.
+left late
+# Hide and let the outro end once more.
+click button "toggle"
+left
+dump

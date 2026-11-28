@@ -124,6 +124,13 @@ extension Host {
         case UInt32(BOINK_OP_SUB):
             subscribe(op.b, op.c, s1(), s2())
         case UInt32(BOINK_OP_UNSUB):
+            #if BOINK_TEST
+            if let clock = fakeClock {
+                clock.subs -= 1
+                clock.removeEvery(op.b, op.c)
+                break
+            }
+            #endif
             sources.removeValue(forKey: Host.sourceKey(op.b, op.c))?.invalidate()
         case UInt32(BOINK_OP_MOVE):
             move(op.a, op.b, before: op.c)
@@ -372,10 +379,14 @@ extension Host {
 
     /// SUB: start the host source of subscription `index` of `block`. `every` (the
     /// argument in ms) fires with the time in ms since the Unix epoch. In the step mode
-    /// no source runs (the Linux test host's rule; the spec runner's fake clock is M3).
+    /// an `every` source runs on the fake clock, on `advance` (the Linux test host's rule).
     private func subscribe(_ block: UInt32, _ index: UInt32, _ kind: String, _ arg: String) {
         #if BOINK_TEST
-        if fakeClock != nil { return }
+        if let clock = fakeClock {
+            clock.subs += 1
+            if kind == "every", let ms = Int64(arg), ms > 0 { clock.addEvery(block, index, ms) }
+            return
+        }
         #endif
         let key = Host.sourceKey(block, index)
         switch kind {
