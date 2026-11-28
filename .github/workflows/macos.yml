@@ -316,21 +316,20 @@ jobs:
             done
           done
           exit $fails
-      - name: the rows spec before the applier change (a88ba3c's Host, Applier, Lists), three times
+      - name: the bench specs with the apply split (BOINK_SPLIT) and without counters (BOINK_NO_COUNTERS), three times each
         if: always()
         shell: bash
         run: |
-          set -o pipefail
-          git fetch --no-tags --depth=10 origin "$GITHUB_REF"
-          git checkout a88ba3c -- platforms/macos/host/Host.swift platforms/macos/host/Applier.swift platforms/macos/host/Lists.swift
-          scripts/macos.sh host test 2>&1 | tee host-test-before.log
-          scripts/macos.sh build bench_rows_tpl < /dev/null 2>&1 | tee build-test-before.log
           for i in 1 2 3; do
-            scripts/macos.sh spec bench_rows_tpl rows < /dev/null > "spec-before-rows-$i.log" 2>&1 || true
-            echo "== before: bench_rows_tpl rows pass $i: $(grep -m1 '^macos: spec' "spec-before-rows-$i.log")" | tee -a timing-before.log
-            grep 'boink-macos: appkit' .tmp/macos/bench_rows_tpl.rows.err | tee -a timing-before.log
+            for mode in BOINK_SPLIT BOINK_NO_COUNTERS; do
+              for spec in "bench_rows_tpl rows" "bench_grid_tpl grid"; do
+                set -- $spec
+                env "$mode=1" scripts/macos.sh spec "$1" "$2" < /dev/null > "spec-$mode-$1-$2-$i.log" 2>&1 || true
+                echo "== $mode $1 $2 pass $i" | tee -a timing-modes.log
+                grep 'boink-macos: \(appkit\|split\)' ".tmp/macos/$1.$2.err" | tee -a timing-modes.log
+              done
+            done
           done
-          git checkout HEAD -- platforms/macos/host
       - uses: actions/upload-artifact@v4
         if: always()
         with:

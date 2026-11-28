@@ -78,8 +78,25 @@ extension Host {
             let records = UnsafeBufferPointer(start: ops, count: count)
             let strings = UnsafeBufferPointer(start: arena, count: arena == nil ? 0 : size)
             var k = 0
+            #if BOINK_TEST
+            if Probe.splitting, let probe {
+                // BOINK_SPLIT (test builds): the apply time by record code, and the batch end.
+                while k < records.count {
+                    let t0 = Bench.now(), code = records[k].code
+                    k = record(records, k, strings)
+                    probe.split[code, default: 0] += Bench.now() - t0
+                }
+                let t0 = Bench.now()
+                finishBatch()
+                probe.split[UInt32.max, default: 0] += Bench.now() - t0
+            } else {
+                while k < records.count { k = record(records, k, strings) }
+                finishBatch()
+            }
+            #else
             while k < records.count { k = record(records, k, strings) }
             finishBatch()
+            #endif
         }
         applying = false
         boink_engine_ops_clear()
@@ -109,7 +126,7 @@ extension Host {
     /// Count a record for the step mode's transcript (test builds only).
     private func counted(_ op: boink_op) {
         #if BOINK_TEST
-        probe?.count(op.code)
+        if Probe.counting { probe?.count(op.code) }
         #endif
     }
 
@@ -253,7 +270,7 @@ extension Host {
             nodes[h] = n
             made.append(n)
             #if BOINK_TEST
-            probe?.add(n)
+            if Probe.counting { probe?.add(n) }
             #endif
             if p.parent == noHandle {
                 let before: Node? = op.c == noHandle ? nil : node(op.c)

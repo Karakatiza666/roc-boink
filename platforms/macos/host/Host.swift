@@ -135,7 +135,7 @@ enum SpecScreen {
 @inline(__always)
 func appkitCount(_ name: String, _ by: Int = 1) {
     #if BOINK_TEST
-    Probe.current?.appkit[name, default: 0] += by
+    if Probe.counting { Probe.current?.appkit[name, default: 0] += by }
     #endif
 }
 

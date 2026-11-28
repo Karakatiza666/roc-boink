@@ -67,6 +67,14 @@ final class Transcript {
 final class Probe {
     /// The probe of the running step list, for `appkitCount` (Host.swift).
     static var current: Probe?
+    /// `BOINK_NO_COUNTERS` (the timings job): no record or AppKit counts, so a timed pass
+    /// shows what the counters cost (its count checks then fail).
+    static let counting = ProcessInfo.processInfo.environment["BOINK_NO_COUNTERS"] == nil
+    /// `BOINK_SPLIT` (the timings job): the apply time by record code (`split`).
+    static let splitting = ProcessInfo.processInfo.environment["BOINK_SPLIT"] != nil
+    /// Apply seconds by record code since the last action; `UInt32.max` is the batch end
+    /// (`finishBatch`: the views of the new nodes).
+    var split: [UInt32: Double] = [:]
     /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
     var appkit: [String: Int] = [:]
     /// The turns' engine, apply and layout time since the last action, in seconds, and
@@ -95,6 +103,7 @@ final class Probe {
         apply = 0
         layout = 0
         check = 0
+        split = [:]
     }
 }
 

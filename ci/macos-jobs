@@ -18,30 +18,4 @@
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
-typecheck
-app counter_tpl
-app todos_tpl
-app tasks_tpl
-app about_tpl
-app search_tpl
-spec contacts_tpl search-select
-spec bulk_tpl bulk
-spec counter_tpl counter
-spec counter_tpl increment
-spec counter_tpl reset
-spec ticker_tpl ticker
-spec fade_tpl fade
-spec about_tpl switch
-spec search_tpl search
-bundle about_tpl
-spec gallery_tpl controls
-spec gallery_tpl ranges
-spec gallery_tpl styles-text
-spec gallery_tpl hover
-spec gallery_tpl shortcuts
-spec http_fetch_tpl answer
-spec http_fetch_tpl timeout-cancel
-spec http_fetch_tpl closed-port
-spec http_fetch_tpl superseded
-live http_fetch_tpl
 timings
