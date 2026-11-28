@@ -47,6 +47,11 @@
 #                                      ping and a refused connection (port 9); the `await-http` step
 #                                      runs the run loop until the answers are in; the tree dumps
 #                                      are checked for the badges and texts (.tmp/macos/APP.live.out)
+#   scripts/macos.sh timing APP FLAGS  a timed launch (tests/macos/bench.md): the app built by
+#                                      `build APP`, on the host build in targets/arm64mac (release
+#                                      or test), launched with FLAGS and BOINK_TIMING=1, so it
+#                                      quits after its first turn (the mount); its `boink-timing:`
+#                                      line (engine, apply and layout µs, records). At most 60 s
 #   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
 #                                      capitalized): Contents/MacOS/NAME, Info.plist,
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
@@ -257,6 +262,22 @@ app() { # app
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 
+# A timed launch: BOINK_TIMING=1 quits the app after its first turn (Host.swift `turnTiming`).
+timing() { # app flags
+	local app=$1 flags=$2 exe=$ROOT/$OUT/$1 code=0
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	# At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_TIMING=1 \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$exe" $flags > "$OUT/$app.timing.out" 2> "$OUT/$app.timing.err" || code=$?
+	echo "macos: timing $app ($(cat "$TARGET/variant") build, flags '$flags'): exit $code"
+	if ! grep '^boink-timing:' "$OUT/$app.timing.err"; then
+		sed 's/^/  /' "$OUT/$app.timing.err" | head -40
+		echo "macos: FAIL timing $app: no boink-timing line"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL timing $app: exit $code"; return 1; }
+}
+
 # Live HTTP (step M12): requests of the app go to a local `python3 -m http.server` for real
 # (URLSession), and the answers come back through the engine. The Linux test host has no
 # transport, so the checks are on the dumps here, not a golden.
@@ -433,6 +454,7 @@ typecheck) typecheck ;;
 host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
 app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
+timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;

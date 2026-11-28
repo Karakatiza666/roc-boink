@@ -16,6 +16,10 @@ extern "C" {
 /* The hole calls of the engine's last mount or refresh. */
 uint32_t boink_engine_test_calls(void);
 
+/* ns the convention check (BOINK_START_CHECK) took in the last entry: a benchmark's engine
+ * time leaves it out. */
+uint64_t boink_engine_test_check_ns(void);
+
 /* The task trace since the last call (lines `  @MS tN ...`), valid until the next entry. */
 const uint8_t *boink_engine_test_trace(size_t *len);
 

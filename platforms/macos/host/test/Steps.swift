@@ -67,19 +67,32 @@ final class Transcript {
 final class Probe {
     /// The probe of the running step list, for `appkitCount` (Host.swift).
     static var current: Probe?
+    /// `BOINK_NO_COUNTERS` (the timings job): no record or AppKit counts, so a timed pass
+    /// shows what the counters cost (its count checks then fail).
+    static let counting = ProcessInfo.processInfo.environment["BOINK_NO_COUNTERS"] == nil
+    /// `BOINK_SPLIT` (the timings job): the apply time by record code (`split`).
+    static let splitting = ProcessInfo.processInfo.environment["BOINK_SPLIT"] != nil
+    /// Apply seconds by record code since the last action; `UInt32.max` is the batch end
+    /// (`finishBatch`: the views of the new nodes).
+    var split: [UInt32: Double] = [:]
     /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
     var appkit: [String: Int] = [:]
-    /// The turns' engine, apply and layout time since the last action, in seconds.
-    var engine = 0.0, apply = 0.0, layout = 0.0
+    /// The turns' engine, apply and layout time since the last action, in seconds, and
+    /// the part of the engine time that was the convention check (`BOINK_START_CHECK`,
+    /// which a spec run turns on and a release run never does).
+    var engine = 0.0, apply = 0.0, layout = 0.0, check = 0.0
     var counts: [UInt32: Int] = [:]
     /// The elements the step's CLONE records made (a `list-gap` makes no view).
     var made: [Node] = []
     var calls: UInt32 = 0
 
     func count(_ code: UInt32) { counts[code, default: 0] += 1 }
-    func add(_ n: Node) { if n.name != nil, n.name != Host.elementName("list-gap") { made.append(n) } }
+    func add(_ n: Node) { if n.name != nil, n.name != Host.listGapName { made.append(n) } }
     /// An engine entry ran: its hole calls.
-    func ran() { calls += boink_engine_test_calls() }
+    func ran() {
+        calls += boink_engine_test_calls()
+        check += Double(boink_engine_test_check_ns()) / 1e9
+    }
 
     func reset() {
         counts = [:]
@@ -89,6 +102,8 @@ final class Probe {
         engine = 0
         apply = 0
         layout = 0
+        check = 0
+        split = [:]
     }
 }
 

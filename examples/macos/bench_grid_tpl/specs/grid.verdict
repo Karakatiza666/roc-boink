@@ -3,8 +3,8 @@ ok 1 expect-visible text "0 lines"
 ok 2 click role button "Build"
 ok 3 expect-visible text "100 lines"
 ok 4 expect-count css "hover" 10000
-ok 5 expect-appkit makeView 20000 20200
-ok 6 expect-appkit constraints 59000 61000
+ok 5 expect-appkit makeView 10000 10200
+ok 6 expect-appkit constraints 19000 21000
 ok 7 expect-appkit stringValue 0 2
 ok 8 expect-appkit handler 0 4
 ok 9 expect-appkit ops 60000 60500

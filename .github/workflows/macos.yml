@@ -33,6 +33,7 @@ jobs:
       specs: ${{ steps.pick.outputs.specs }}
       bundles: ${{ steps.pick.outputs.bundles }}
       lives: ${{ steps.pick.outputs.lives }}
+      timings: ${{ steps.pick.outputs.timings }}
     steps:
       - uses: actions/checkout@v4
       - id: pick
@@ -51,6 +52,7 @@ jobs:
             echo "specs=$(list spec)"
             echo "bundles=$(list bundle)"
             echo "lives=$(list live)"
+            echo "timings=$(has timings)"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -265,6 +267,60 @@ jobs:
             .tmp/macos/*.err
             .tmp/macos/*.png
           include-hidden-files: true
+          retention-days: 7
+
+  # The benchmark's times (tests/macos/bench.md): the two bench apps launched with their
+  # mount flag and BOINK_TIMING=1 (`scripts/macos.sh timing`), three times each, on the
+  # release build of the host and then on its test build (no probe: the counters are off),
+  # then the two bench specs three times each on the test build (the counters on, the
+  # convention check's time apart). Times are noted, not judged; one job, so they compare.
+  timings:
+    needs: select
+    if: needs.select.outputs.timings == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: release host, timed launches
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/macos.sh host 2>&1 | tee host-release.log
+          for app in bench_rows_tpl bench_grid_tpl; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-release-$app.log"; done
+          for i in 1 2 3; do
+            scripts/macos.sh timing bench_rows_tpl create < /dev/null 2>&1 | tee -a timing-release.log
+            scripts/macos.sh timing bench_grid_tpl build < /dev/null 2>&1 | tee -a timing-release.log
+          done
+      - name: test host, timed launches and the bench specs
+        shell: bash
+        run: |
+          set -o pipefail
+          scripts/macos.sh host test 2>&1 | tee host-test.log
+          for app in bench_rows_tpl bench_grid_tpl; do scripts/macos.sh build "$app" < /dev/null 2>&1 | tee "build-test-$app.log"; done
+          for i in 1 2 3; do
+            scripts/macos.sh timing bench_rows_tpl create < /dev/null 2>&1 | tee -a timing-test.log
+            scripts/macos.sh timing bench_grid_tpl build < /dev/null 2>&1 | tee -a timing-test.log
+          done
+          fails=0
+          for i in 1 2 3; do
+            for spec in "bench_rows_tpl rows" "bench_grid_tpl grid"; do
+              set -- $spec
+              scripts/macos.sh spec "$1" "$2" < /dev/null > "spec-$1-$2-$i.log" 2>&1 || fails=$((fails + 1))
+              echo "== $1 $2 pass $i: $(grep -m1 '^macos: spec' "spec-$1-$2-$i.log")" | tee -a timing-specs.log
+              grep 'boink-macos: appkit' ".tmp/macos/$1.$2.err" | tee -a timing-specs.log
+            done
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timings
+          path: '*.log'
           retention-days: 7
 
   # Live HTTP of the `live <app>` lines (step M12): the test build of libhost.a, each app built,

@@ -310,7 +310,19 @@ extension StepRun {
                 got = probe.appkit[counter] ?? 0
             }
             func ms(_ s: Double) -> String { String(format: "%.2f", s * 1000) }
-            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
+            // The engine time leaves out the convention check, which is printed after it.
+            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine - probe.check)) ms check \(ms(probe.check)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
+            if Probe.splitting {
+                let names: [(UInt32, String)] = [
+                    (UInt32(BOINK_OP_TEMPLATE), "TEMPLATE"), (UInt32(BOINK_OP_CLONE), "CLONE"), (UInt32(BOINK_OP_TEXT), "TEXT"),
+                    (UInt32(BOINK_OP_ATTR), "ATTR"), (UInt32(BOINK_OP_PROP), "PROP"), (UInt32(BOINK_OP_BOOL), "BOOL"),
+                    (UInt32(BOINK_OP_MOVE), "MOVE"), (UInt32(BOINK_OP_REMOVE), "REMOVE"), (UInt32.max, "finish"),
+                ]
+                let known = Set(names.map(\.0))
+                let other = probe.split.filter { !known.contains($0.key) }.values.reduce(0, +)
+                let parts = names.map { "\($0.1) \(ms(probe.split[$0.0] ?? 0))" } + ["other \(ms(other))"]
+                fputs("boink-macos: split \(counter) | \(parts.joined(separator: " ")) ms\n", __stderrp)
+            }
             let fewest = Int(try num(rest[1]))
             let most = Int(try num(rest[2]))
             if got < fewest || got > most { throw fail("\(counter): got \(got)") }

@@ -133,7 +133,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         runs = []
         var at = 0
         for child in owner.children where child.name != nil {
-            if child.name == Host.elementName("list-gap") {
+            if child.name == Host.listGapName {
                 let n = Int(child.attrs["rows"] ?? "") ?? 0
                 if n > 0 {
                     runs.append(Run(first: at, count: n, node: nil))
@@ -250,35 +250,36 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func inserted(_ n: Node, in parent: Node) {
-        if n.name == Host.elementName("list-gap") {
+        if n.name == Host.listGapName {
             windowed = true
             owner = parent
         }
         guard n.name != nil, begin() else { return }
-        var model = next ?? rows
         let at = index(of: n, in: parent)
-        model.insert(n, at: at)
-        next = model
+        // The batch's model is copied from `rows` once and then changed in place (a copy
+        // per change was O(n) each).
+        if next == nil { next = rows }
+        next?.insert(n, at: at)
         queued.append(.insert(n, at))
     }
 
     func removed(_ n: Node) {
-        var model = next ?? rows
         let fade = fading.remove(ObjectIdentifier(n)) != nil
-        guard n.name != nil, begin(), let at = model.firstIndex(where: { $0 === n }) else { return }
-        model.remove(at: at)
-        next = model
+        guard n.name != nil, begin() else { return }
+        if next == nil { next = rows }
+        guard let at = next?.firstIndex(where: { $0 === n }) else { return }
+        next?.remove(at: at)
         cells.removeValue(forKey: ObjectIdentifier(n))
         queued.append(.remove(at, fade))
     }
 
     func moved(_ n: Node, in parent: Node) {
-        var model = next ?? rows
-        guard n.name != nil, begin(), let from = model.firstIndex(where: { $0 === n }) else { return }
-        model.remove(at: from)
+        guard n.name != nil, begin() else { return }
+        if next == nil { next = rows }
+        guard let from = next?.firstIndex(where: { $0 === n }) else { return }
+        next?.remove(at: from)
         let to = index(of: n, in: parent)
-        model.insert(n, at: to)
-        next = model
+        next?.insert(n, at: to)
         queued.append(.move(from, to))
     }
 
@@ -312,7 +313,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     func finish(_ owner: Node) {
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the gaps of a windowed list.
-        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.elementName("list-gap") }) { windowed = true }
+        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.listGapName }) { windowed = true }
         if bulk {
             queued = []
             next = nil

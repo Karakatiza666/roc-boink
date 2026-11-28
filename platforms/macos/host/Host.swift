@@ -27,6 +27,19 @@ import BoinkEngine
 /// run never shows an alert or takes focus.
 let driven = ProcessInfo.processInfo.environment["BOINK_SPEC"] != nil || ProcessInfo.processInfo.environment["BOINK_STEPS"] != nil
 
+/// `BOINK_TIMING=N` (any build, the benchmark notes tests/macos/bench.md): each turn's engine,
+/// apply and layout time and its record count go to stderr (`boink-timing:` lines), and the
+/// app quits after turn N (0: it does not). Unset, a turn reads this constant and nothing else.
+let turnTiming: Int? = ProcessInfo.processInfo.environment["BOINK_TIMING"].map { Int($0) ?? 0 }
+
+/// Whether a turn reads the clock: always in a test build (its step mode's `Probe`),
+/// else only with `BOINK_TIMING`.
+#if BOINK_TEST
+let timed = true
+#else
+let timed = turnTiming != nil
+#endif
+
 /// A line for the log (`Host.log!`, `dbg`, a failed `expect`, a convention report):
 /// stderr, or in a test build's step mode the transcript.
 func logLine(_ line: String) {
@@ -122,7 +135,7 @@ enum SpecScreen {
 @inline(__always)
 func appkitCount(_ name: String, _ by: Int = 1) {
     #if BOINK_TEST
-    Probe.current?.appkit[name, default: 0] += by
+    if Probe.counting { Probe.current?.appkit[name, default: 0] += by }
     #endif
 }
 
@@ -204,11 +217,26 @@ final class Node {
 
     func append(_ child: Node) { insert(child, before: nil) }
 
+    /// The index of `child` among the children, searched from both ends at once. A
+    /// list's rows go in before its last child (the each's anchor) and a batch removes
+    /// them from either end, so these finds take a step or two; a search from the front
+    /// took one step per row before it, O(n²) for a batch of n rows.
+    func index(of child: Node) -> Int? {
+        var low = 0, high = children.count - 1
+        while low <= high {
+            if children[high] === child { return high }
+            if children[low] === child { return low }
+            low += 1
+            high -= 1
+        }
+        return nil
+    }
+
     /// Insert `child` before `before` (one of this node's children), or last.
     func insert(_ child: Node, before: Node?) {
         child.detach()
         child.parent = self
-        if let before, before.parent === self, let at = children.firstIndex(where: { $0 === before }) {
+        if let before, before.parent === self, let at = index(of: before) {
             children.insert(child, at: at)
         } else {
             children.append(child)
@@ -217,8 +245,14 @@ final class Node {
 
     func detach() {
         guard let parent else { return }
-        if let at = parent.children.firstIndex(where: { $0 === self }) { parent.children.remove(at: at) }
+        if let at = parent.index(of: self) { parent.children.remove(at: at) }
         self.parent = nil
+    }
+
+    /// Take the children in `range` out, in one step (the caller forgets them).
+    func removeChildren(_ range: ClosedRange<Int>) {
+        for child in children[range] { child.parent = nil }
+        children.removeSubrange(range)
     }
 
     /// Drop every child (the caller forgets them).
@@ -290,6 +324,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// Whether `boink_engine_start` ran, and whether `stop` did.
     var started = false
     var stopped = false
+    /// The last batch's apply and layout time (s) and record count, and the turns timed
+    /// so far (`turnTiming`).
+    var lastApply = 0.0, lastLayout = 0.0, lastRecords = 0, timedTurns = 0
 
     #if BOINK_TEST
     /// The step mode's record counts and fake clock (test/Steps.swift); nil otherwise.
@@ -478,16 +515,33 @@ final class Host: NSObject, NSTextFieldDelegate {
         if halted { return 0 }
         // The tasks run at the end of each entry, on fibers of the main thread: a task
         // that waits suspends while this pool is open, and resumes in a later entry's.
-        #if BOINK_TEST
-        let began = Bench.now()
-        #endif
+        let began = timed ? Bench.now() : 0
         let ran = autoreleasepool { call() }
+        let engine = timed ? Bench.now() - began : 0
         #if BOINK_TEST
         if ran != 0 { probe?.ran() }
-        probe?.engine += Bench.now() - began
+        probe?.engine += engine
         #endif
         apply(layout: layout)
+        if let limit = turnTiming { reportTurn(kind, engine: engine, limit: limit) }
         return ran
+    }
+
+    /// The `boink-timing:` line of the turn that just ran (µs), and the quit after the
+    /// last one (`turnTiming`).
+    func reportTurn(_ kind: Bench.Kind, engine: Double, limit: Int) {
+        timedTurns += 1
+        func us(_ s: Double) -> Int { Int((s * 1_000_000).rounded()) }
+        let name: String
+        switch kind {
+        case .mount: name = "mount"
+        case .event: name = "event"
+        case .hover: name = "hover"
+        case .timer: name = "timer"
+        case .scroll: name = "scroll"
+        }
+        fputs("boink-timing: turn \(timedTurns) \(name) engine_us \(us(engine)) apply_us \(us(lastApply)) layout_us \(us(lastLayout)) records \(lastRecords)\n", __stderrp)
+        if limit > 0, timedTurns == limit { DispatchQueue.main.async { NSApp.terminate(nil) } }
     }
 
     /// A byte range of the batch's arena (`s1`, `s2` of a record) as text.

@@ -418,6 +418,11 @@ fn testCalls() callconv(.c) u32 {
     return A.E.STAT_CALLS;
 }
 
+/// ns of the convention check in the last entry: the benchmark's engine time leaves it out.
+fn testCheckNs() callconv(.c) u64 {
+    return A.CHECK_NS;
+}
+
 /// The task trace since the last call (`tasks.zig`), valid until the next entry.
 fn testTrace(len: *usize) callconv(.c) [*]const u8 {
     const t = tasks.takeTrace();
@@ -462,6 +467,7 @@ comptime {
         @export(&testRunEffect, .{ .name = "boink_engine_test_run_effect" });
         @export(&testPendingEffects, .{ .name = "boink_engine_test_pending_effects" });
         @export(&testCalls, .{ .name = "boink_engine_test_calls" });
+        @export(&testCheckNs, .{ .name = "boink_engine_test_check_ns" });
         @export(&testTrace, .{ .name = "boink_engine_test_trace" });
         @export(&testTasks, .{ .name = "boink_engine_test_tasks" });
     }

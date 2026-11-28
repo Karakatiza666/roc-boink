@@ -109,6 +109,7 @@ extern fn boink_engine_render(len: *usize) [*]const u8;
 extern fn boink_engine_check_report(len: *usize) [*]const u8;
 extern fn boink_engine_deinit() void;
 extern fn boink_engine_test_calls() u32;
+extern fn boink_engine_test_check_ns() u64;
 extern fn boink_engine_test_trace(len: *usize) [*]const u8;
 extern fn boink_engine_test_tasks() u32;
 extern fn boink_engine_test_http_sim(on: u32) void;
@@ -186,6 +187,18 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
 /// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
 var SPEC = false;
 var VIOLATIONS: u32 = 0;
+/// `BOINK_TIME=1`: each event's engine and sink times go to stderr (`time EVENT engine_us N
+/// sync_us N`), for the benchmark notes (tests/macos/bench.md); the transcript is unchanged.
+var TIME = false;
+/// `BOINK_NOCHECK=1`: the engine starts without the convention check (a release build's
+/// turns), for the same timings; a spec's `expect-law` then checks nothing.
+var NOCHECK = false;
+
+fn monoNs() i64 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i64, ts.sec) * 1_000_000_000 + ts.nsec;
+}
 
 fn errPrint(comptime f: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
@@ -1117,11 +1130,17 @@ fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
     const r = s.route(h, event) orelse {
         return failf("no {s} handler on {s} (node {d})", .{ event, s.node(h).name, h });
     };
+    const t0 = monoNs();
     if (boink_engine_dispatch(r[0], r[1], data.ptr, data.len) == 0) {
         return failf("{s} dropped (block {d} is gone)", .{ event, r[0] });
     }
+    const t1 = monoNs();
     s.calls += boink_engine_test_calls();
     s.sync();
+    if (TIME) {
+        const check: i64 = @intCast(boink_engine_test_check_ns());
+        errPrint("time {s} engine_us {d} check_us {d} sync_us {d}\n", .{ event, @divTrunc(t1 - t0 - check, 1000), @divTrunc(check, 1000), @divTrunc(monoNs() - t1, 1000) });
+    }
 }
 
 /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
@@ -1342,7 +1361,7 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         if (STARTED or w.len > 2 or (w.len == 2 and !isQuoted(w[1]))) return error.BadStep;
         const flags = if (w.len == 2) w[1][1..] else "";
         STARTED = true;
-        boink_engine_start(flags.ptr, flags.len, 1);
+        boink_engine_start(flags.ptr, flags.len, if (NOCHECK) 0 else 1);
         s.calls += boink_engine_test_calls();
         s.sync();
         return;
@@ -1899,7 +1918,7 @@ fn runSpec(text: []const u8) u8 {
     NOW = &s.now;
     s.anim_on = true;
     STARTED = true;
-    boink_engine_start(flags.ptr, flags.len, 1);
+    boink_engine_start(flags.ptr, flags.len, if (NOCHECK) 0 else 1);
     s.calls += boink_engine_test_calls();
     s.sync();
     print("test {s}\n", .{name});
@@ -1995,6 +2014,8 @@ pub export fn main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
         return 2;
     }
     boink_engine_test_http_sim(1);
+    TIME = std.c.getenv("BOINK_TIME") != null;
+    NOCHECK = std.c.getenv("BOINK_NOCHECK") != null;
     const code = run(argv[1]);
     flushOut();
     return code;

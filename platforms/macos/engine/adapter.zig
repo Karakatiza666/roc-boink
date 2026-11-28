@@ -284,8 +284,14 @@ pub fn Adapter(comptime R: type) type {
             pub fn actEnd(_: void) void {
                 ACT_BLOCK = NONE;
             }
-            pub fn refreshed() void {}
-            pub fn checked() void {}
+            /// The convention check runs between these two (`refreshAll`): a test
+            /// build times it (`CHECK_NS`).
+            pub fn refreshed() void {
+                if (timed) CHECK_T0 = monoNs();
+            }
+            pub fn checked() void {
+                if (timed) CHECK_NS += monoNs() - CHECK_T0;
+            }
         };
 
         pub const E = shared.Engine(H);
@@ -305,9 +311,25 @@ pub fn Adapter(comptime R: type) type {
         var IN_ENGINE = false;
         var STARTED = false;
 
+        /// A test build (a root module that declares `boink_test_entries`: the Linux test
+        /// host, the test variant of the Swift library) times the convention check, so
+        /// the benchmark's engine time leaves it out (`boink_engine_test_check_ns`). The
+        /// release library has none of it.
+        const timed = @hasDecl(@import("root"), "boink_test_entries");
+        /// ns of the convention check in the current (or last) entry.
+        pub var CHECK_NS: u64 = 0;
+        var CHECK_T0: u64 = 0;
+
+        fn monoNs() u64 {
+            var ts: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.MONOTONIC, &ts);
+            return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+        }
+
         fn enter(comptime what: []const u8) void {
             if (IN_ENGINE) R.fatal("engine: " ++ what ++ " called while the engine runs (not reentrant)");
             IN_ENGINE = true;
+            if (timed) CHECK_NS = 0;
         }
 
         /// The end of an entry: the failed replies it made run now (they may make more),
