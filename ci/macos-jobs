@@ -5,4 +5,4 @@
 #   typecheck  swiftc -typecheck of the Swift host (scripts/macos.sh typecheck)
 #   host       libhost.a (scripts/macos.sh host), counter_tpl linked, its symbol check
 # Hooks for later steps (not implemented): app <name>, spec <name>.
-typecheck
+host
