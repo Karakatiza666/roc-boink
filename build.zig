@@ -15,6 +15,7 @@
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
+//!   zig build e2e-deploy  the deploy examples (examples/ssr) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
@@ -371,6 +372,16 @@ pub fn build(b: *std.Build) void {
         mutants.has_side_effects = true;
         mutants.step.dependOn(host_step);
         b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+    }
+    {
+        // The deploy tests (scripts/e2e-deploy.sh, BOINK_CONSOLIDATE DP2): each deploy example
+        // built by its script, served by its own server on a free port, its specs on the web
+        // runner. A skip with a warning when .roc-version is not basic-webserver's nightly.
+        const run = b.addSystemCommand(&.{ "scripts/e2e-deploy.sh", "--roc", roc });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        run.step.dependOn(&boink_install.step);
+        b.step("e2e-deploy", "Build and serve the deploy examples (examples/ssr) and run their specs on the web runner").dependOn(&run.step);
     }
     {
         // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines

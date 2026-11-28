@@ -1,0 +1,16 @@
+test "ssr: the request gives the model"
+ok 1 expect-status "/items/3?name=Ada" 200
+ok 2 expect-header "/items/3?name=Ada" "content-type" "text/html; charset=utf-8"
+ok 3 expect-body-has "/items/3?name=Ada" "<h1 id=\"hello\" title=\"Ada\">Hello, Ada!</h1>"
+ok 4 expect-body-has "/items/3?name=Ada" "<li id=\"item-3\">item 3</li></ul>"
+ok 5 expect-body-has "/items/5?name=Bo" "<h1 id=\"hello\" title=\"Bo\">Hello, Bo!</h1>"
+ok 6 expect-body-has "/items/5?name=Bo" "<li id=\"item-5\">item 5</li></ul>"
+ok 7 expect-adopted
+ok 8 expect-count css "#items li" 3
+ok 9 expect-text css "#hello" "Hello, Ada!"
+ok 10 expect-text css "#path" "/items/3"
+ok 11 click css "#inc"
+ok 12 click css "#inc"
+ok 13 expect-text css "#count" "2"
+ok 14 expect-text css "#item-3" "item 3"
+passed 14 of 14

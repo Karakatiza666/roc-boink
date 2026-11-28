@@ -32,6 +32,10 @@
 #   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
 #                      --mutants: each must fail its spec's golden; split from spec-web, which
 #                      with them came near the 600 s cap, DP0; no Playwright: skip)
+#   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh check, then
+#                      examples/ssr built and served per flavor by its basic-webserver server and
+#                      its specs on the web runner; a skip with a warning when .roc-version is not
+#                      the nightly of the basic-webserver release; no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:
 #   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 10 apps; all 26 in
 #                      one job went past the 600 s cap, CI2; no Playwright: skip)
@@ -180,7 +184,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -313,7 +317,7 @@ chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
 	# 8798 cannot fail it or answer its tests. Only a wanted step probes.
-	for s in e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-templates-1 e2e-templates-2; do
+	for s in e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2; do
 		wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" -De2e-web-port="$(scripts/free-port.sh 1 8788)" "$s"
 	done
 	wanted l3-sets && capped l3-sets scripts/l3-sets.sh "$SHIM" speed "$(scripts/free-port.sh 3 8790)"
@@ -324,6 +328,7 @@ else
 	skip e2e-web-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web-mutants "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-deploy "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"

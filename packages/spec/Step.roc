@@ -89,6 +89,7 @@ Step := [
 	ExpectBodyHas({ url : Str, text : Str }),
 	ExpectBodyLacks({ url : Str, text : Str }),
 	ExpectHydrated,
+	ExpectAdopted,
 	Host({ words : List(Str), nth : [Unique, Nth(U64)] }),
 ].{
 	is_eq : _
@@ -512,7 +513,7 @@ Step := [
 	served : Step -> Bool
 	served = |step|
 		match step {
-			ExpectStatus(_) | ExpectHeader(_) | ExpectBodyHas(_) | ExpectBodyLacks(_) | ExpectHydrated => Bool.True
+			ExpectStatus(_) | ExpectHeader(_) | ExpectBodyHas(_) | ExpectBodyLacks(_) | ExpectHydrated | ExpectAdopted => Bool.True
 			Until({ check, .. }) => Step.served(check)
 			_ => Bool.False
 		}
@@ -613,6 +614,7 @@ Step := [
 			ExpectBodyHas(_) => "expect-body-has"
 			ExpectBodyLacks(_) => "expect-body-lacks"
 			ExpectHydrated => "expect-hydrated"
+			ExpectAdopted => "expect-adopted"
 			Host(_) => "host"
 		}
 
@@ -1769,6 +1771,7 @@ Step := [
 		{ name: "expect-body-has", arity: Exactly(2), parse: Step.on_url(|r| ExpectBodyHas(r)) },
 		{ name: "expect-body-lacks", arity: Exactly(2), parse: Step.on_url(|r| ExpectBodyLacks(r)) },
 		{ name: "expect-hydrated", arity: Exactly(0), parse: Step.bare(ExpectHydrated) },
+		{ name: "expect-adopted", arity: Exactly(0), parse: Step.bare(ExpectAdopted) },
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
 
@@ -2100,6 +2103,17 @@ expect {
 		Ok(spec) =>
 			Step.runs_on(spec, Native)
 				and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-hydrated does not run on native: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts")
+				and Step.for_host(spec, Web).is_ok()
+		Err(_) => Bool.False
+	}
+}
+
+## `expect-adopted` (DP2): a served-page check with no argument, refused off the web.
+expect {
+	match Step.parse("(test \"s\" (steps (expect-adopted)))") {
+		Ok(spec) =>
+			spec.steps.map(|p| p.step) == [ExpectAdopted]
+				and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-adopted does not run on native: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts")
 				and Step.for_host(spec, Web).is_ok()
 		Err(_) => Bool.False
 	}

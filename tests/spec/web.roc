@@ -488,6 +488,12 @@ step! = |page, st, s|
 			why = page.evaluate!(hydrated_js).map_err(Str.inspect)?
 			if (why.is_empty()) Ok(st) else Err(why)
 		}
+		# The runtime adopted the server's nodes (`app.hydration.hydrated`), with no test hook
+		# read, so a release page (no `window.serverNodes`) is checked too (DP2).
+		ExpectAdopted => {
+			why = page.evaluate!(adopted_js).map_err(Str.inspect)?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
 
@@ -498,6 +504,10 @@ get! = |base, url| {
 	request = Request.from_method(GET).with_uri(whole).with_timeout(TimeoutMilliseconds(5000))
 	Http.send!(request, {}).map_err(|e| "GET ${whole}: ${Str.inspect(e)}")
 }
+
+## Why the runtime did not adopt the server's nodes, or "" (it reads no test hook).
+adopted_js : Str
+adopted_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; return h.hydrated === true ? '' : 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated) })()"
 
 ## Why the page did not hydrate with the server's nodes, or "".
 hydrated_js : Str
