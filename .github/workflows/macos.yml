@@ -1,0 +1,93 @@
+# macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 5.2). Runs only on a push to
+# macos-ci or macos-ci/**, never on master, tags or pull requests. ci/macos-jobs lists the jobs.
+# A commit message with [skip mac] skips the run; a docs-only push does not start it.
+name: macos
+on:
+  push:
+    branches: [macos-ci, 'macos-ci/**']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+jobs:
+  select:
+    if: ${{ !contains(github.event.head_commit.message, '[skip mac]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      engine: ${{ steps.pick.outputs.engine }}
+      check: ${{ steps.pick.outputs.check }}
+      host: ${{ steps.pick.outputs.host }}
+      apps: ${{ steps.pick.outputs.apps }}
+      specs: ${{ steps.pick.outputs.specs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pick
+        run: |
+          jobs=$(sed 's/#.*//; s/[[:space:]]*$//; /^$/d' ci/macos-jobs)
+          echo "$jobs"
+          has() { printf '%s\n' "$jobs" | grep -qx "$1" && echo true || echo false; }
+          list() { printf '%s\n' "$jobs" | sed -n "s/^$1 //p" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'; }
+          {
+            echo "engine=$(has engine)"
+            echo "check=$(has check)"
+            echo "host=$(has host)"
+            echo "apps=$(list app)"
+            echo "specs=$(list spec)"
+          } >> "$GITHUB_OUTPUT"
+      # Hooks for later jobs: host (scripts/macos.sh host), app <name> and spec <name> run as
+      # matrix jobs over the apps and specs outputs. Not implemented yet.
+
+  engine:
+    needs: select
+    if: needs.select.outputs.engine == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - name: macos-engine
+        shell: bash
+        run: tools/zig/zig build macos-engine 2>&1 | tee engine-build.log
+      - name: macos-engine-test
+        shell: bash
+        run: tools/zig/zig build macos-engine-test 2>&1 | tee engine-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-engine
+          path: '*.log'
+          retention-days: 7
+
+  check:
+    needs: select
+    if: needs.select.outputs.check == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: boink check
+        env:
+          ROC: ${{ github.workspace }}/tools/roc/roc
+        shell: bash
+        run: |
+          for f in examples/macos/*_tpl/app.roc; do
+            echo "== $f"
+            zig-out/bin/boink check "$f"
+          done 2>&1 | tee boink-check.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-check
+          path: '*.log'
+          retention-days: 7

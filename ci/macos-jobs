@@ -1,0 +1,7 @@
+# Jobs the macOS workflow runs on a push to macos-ci. One name per line; # starts a comment.
+# Edit this file in the same push to choose the jobs. Known names:
+#   engine   zig build macos-engine and macos-engine-test (native aarch64-macos)
+#   check    boink check of each examples/macos/*_tpl/app.roc
+# Hooks for later steps (not implemented): host, app <name>, spec <name>.
+engine
+check

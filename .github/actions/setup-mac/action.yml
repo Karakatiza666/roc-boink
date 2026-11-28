@@ -1,0 +1,31 @@
+name: setup-mac
+description: Zig and Roc into tools/ (cached on the Zig version and .roc-version), and the Zig global cache.
+runs:
+  using: composite
+  steps:
+    - name: Pins
+      id: pins
+      shell: bash
+      run: |
+        echo "zig=$(sed -n 's/^ZIG_VERSION=//p' scripts/fetch-tools.sh)" >> "$GITHUB_OUTPUT"
+        echo "roc=$(cat .roc-version)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      id: tools
+      with:
+        path: |
+          tools/zig
+          tools/roc
+        key: tools-macos-arm64-zig${{ steps.pins.outputs.zig }}-${{ steps.pins.outputs.roc }}
+    - uses: actions/cache@v4
+      with:
+        path: .zig-global-cache
+        key: zigcache-macos-arm64-${{ steps.pins.outputs.zig }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+        restore-keys: zigcache-macos-arm64-${{ steps.pins.outputs.zig }}-
+    - name: Fetch tools
+      if: steps.tools.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/fetch-tools.sh
+    - shell: bash
+      run: |
+        tools/zig/zig version
+        tools/roc/roc version
