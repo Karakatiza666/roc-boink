@@ -86,6 +86,12 @@ head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 "$roc" build --output="$work/web.bin" tests/spec/web.roc >"$work/web.build" 2>&1
 [ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "e2e-deploy: the web runner (tests/spec/web.roc) did not build" >&2; exit 1; }
 
+# The boink tool and the web hosts (with the platform flavors), built once before any
+# example's `check`: ssr.sh check runs `boink gen`, and a fresh checkout has no zig-out/
+# (DP2b). Each script's `build` runs the same zig build again, which is then up to date.
+tools/zig/zig build host boink >"$work/zig.build" 2>&1 ||
+	{ cat "$work/zig.build" >&2; echo "e2e-deploy: zig build host boink failed" >&2; exit 1; }
+
 bad=0
 for line in "${examples[@]}"; do
 	IFS='|' read -r name script all ready <<<"$line"
