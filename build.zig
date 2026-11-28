@@ -1047,7 +1047,6 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "todos", .module = "Todos" },
         // E8: the gate app, a fade in and a leave on the simulation's clock (E8c plays it).
         .{ .name = "fade", .module = "Fade" },
-        .{ .name = "about", .module = "About" },
         // LW5: a windowed each (`window={win}`, mode `host`): a plain keyed each that the host culls.
         .{ .name = "window", .module = "Rows" },
         // AW6.1b: `{#await}` (search with a nested await, a catch, the short form, `Ctx`
