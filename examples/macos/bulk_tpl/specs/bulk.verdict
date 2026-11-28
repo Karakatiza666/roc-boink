@@ -1,0 +1,16 @@
+test "bulk"
+ok 1 expect-visible text "1000 rows"
+ok 2 expect-count css "row" 1000
+ok 3 expect-rows css "list" 1000
+ok 4 expect-views css "list" 1 40
+ok 5 click role button "Odd"
+ok 6 expect-visible text "500 rows"
+ok 7 expect-count css "row" 500
+ok 8 expect-rows css "list" 500
+ok 9 expect-views css "list" 1 40
+ok 10 click role button "All"
+ok 11 expect-visible text "1000 rows"
+ok 12 expect-count css "row" 1000
+ok 13 expect-rows css "list" 1000
+ok 14 expect-views css "list" 1 40
+passed 14 of 14

@@ -31,6 +31,11 @@
 //!     choose LOC "TITLE"         `change` with TITLE (segmented, dropdown)
 //!     submit LOC                 `submit` (a form)
 //!     send EVENT LOC "DATA"      any event
+//!     type LOC "TEXT"            typing TEXT (ASCII) into a text field: the field gets the
+//!                                focus, with the caret at its end, unless it has it; TEXT
+//!                                goes in at the caret; `input` with the new value
+//!     select LOC N               the field gets the focus (as `type`), then the caret goes to N
+//!     caret LOC                  prints `caret focused N` (the caret) or `caret not focused`
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
 //!     left                       the outro of every leaving block ended (LEAVE order):
 //!                                `boink_engine_left` for each, which must remove its nodes
@@ -39,15 +44,27 @@
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
 //!
-//! After each step the transcript has the step, then one `=` line: the records of the
-//! step by kind, `views` (elements made in the step that are still there at its end, so
-//! the views an applier makes at the batch end, C1; a `list-gap` makes none), `calls` (hole
-//! calls) and `blocks` (mounted blocks), then `leaving` (blocks waiting for `left`) when
-//! there are any, and `tasks N` (live tasks, M9) when there are any. Then the task trace of
-//! the step (`  @MS tN start`, `sleep`, `write (calls N)`, `cancel (why)`, `end`; MS since
-//! the start on the fake clock). The scheduler's wake is a TIMER record with the id
-//! `BOINK_TASK_TIMER`, so `advance` runs the tasks too. Log lines, convention reports and a
-//! fatal error go to the transcript too.
+//! The Swift host's step mode does `type`, `select` and `caret` with the field editor
+//! (C6: an equal value write leaves the caret where it is); here the caret is a model of
+//! it: it moves with what `type` inserts, and stays within the value the engine writes.
+//!
+//! After each step but `dump`, `render`, `select` and `caret` the transcript has the step,
+//! then one `=` line: the records of the step by kind, `views` (elements made in the step
+//! that are still there at its end, so the views an applier makes at the batch end, C1; a
+//! `list-gap` makes none), `calls` (hole calls) and `blocks` (mounted blocks), then
+//! `leaving` (blocks waiting for `left`) when there are any, and `tasks N` (live tasks, M9)
+//! when there are any. Then the task trace of the step (`  @MS tN start`, `sleep`, `write
+//! (calls N)`, `cancel (why)`, `end`; MS since the start on the fake clock). The scheduler's
+//! wake is a TIMER record with the id `BOINK_TASK_TIMER`, so `advance` runs the tasks too.
+//! Log lines, convention reports and a fatal error go to the transcript too.
+//!
+//! Spec mode (step M3): a file whose first line is `test "NAME"` is a spec in the canonical
+//! step lines of `packages/spec` (`Emit.driver`, host `macos`: `tests/spec/emit.roc --host
+//! macos --driver`), which the other runners read too. The host runs the spec and prints its
+//! verdict lines (docs/BOINK_SPECS.md 3.4) on stdout, the `dump` step's tree and the engine's
+//! log on stderr. Locators: `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"`, each with
+//! an optional `@N`; the steps are listed at `specStep`. The fake clock fires TIMER records
+//! and `every` subscriptions (SUB records) on `advance`, in time order.
 //!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
@@ -55,6 +72,7 @@
 const std = @import("std");
 const engine = @import("root.zig");
 const ops = @import("ops.zig");
+const anim = @import("anim_eval.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -80,6 +98,7 @@ const MAX_FIRES = 10_000;
 extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
 extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
+extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_left(block: u32) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
@@ -149,12 +168,24 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
     std.process.exit(3);
 }
 
+/// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
+var SPEC = false;
+var VIOLATIONS: u32 = 0;
+
+fn errPrint(comptime f: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    const t = std.fmt.bufPrint(&buf, f, args) catch buf[0..];
+    _ = std.c.write(2, t.ptr, t.len);
+}
+
 export fn boink_host_log(level: u32, ptr: [*]const u8, len: usize) void {
     const what = switch (level) {
         0 => "log",
         1 => "dbg",
         else => "expect failed",
     };
+    if (level >= 2) VIOLATIONS += 1;
+    if (SPEC) return errPrint("{s}: {s}\n", .{ what, ptr[0..len] });
     print("{s}: {s}\n", .{ what, ptr[0..len] });
 }
 
@@ -184,15 +215,35 @@ const Node = struct {
 };
 
 const Timer = struct { id: u32, due: i64 };
+/// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
+const Every = struct { block: u32, index: u32, period: i64, due: i64 };
 
 /// A block of a LEAVE record: its handle and its first and last node.
 const Leaving = struct { block: u32, first: u32, last: u32 };
+
+/// Spec mode (step M16): one play of a node, as the Core Animation player of the Swift host
+/// plays it (platforms/macos/host/Anim.swift), on the fake clock. `t0` is the clock time
+/// (ms) of progress 0, before the delay; `block` the leaving block of an outro.
+const Play = struct {
+    node: u32,
+    gen: u32,
+    spec: *const anim.Spec,
+    side: anim.Side,
+    t0: f64,
+    block: u32 = NONE,
+    flip: bool = false,
+};
+
+/// A FLIP mark's place before the batch: its index among its parent's children (the Linux
+/// host has no layout: a stack of rows, so a move is a change of index).
+const FlipFirst = struct { node: u32, gen: u32, index: usize };
 
 const Sink = struct {
     tmpls: std.ArrayList(?Tmpl) = .empty,
     nodes: std.ArrayList(?Node) = .empty,
     gens: std.ArrayList(u32) = .empty,
     timers: std.ArrayList(Timer) = .empty,
+    everies: std.ArrayList(Every) = .empty,
     /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
     /// revived (REVIVE) since the last `left late`.
     leaving: std.ArrayList(Leaving) = .empty,
@@ -204,6 +255,19 @@ const Sink = struct {
     counts: [TIMER_CANCEL + 1]u32 = @splat(0),
     made: std.ArrayList([2]u32) = .empty,
     calls: u32 = 0,
+    /// The text field with the focus (handle, gen), and its caret (bytes).
+    focus: [2]u32 = .{ NONE, 0 },
+    caret: usize = 0,
+    /// Spec mode: the animation player (the Swift host's rules, `anim_eval.zig` values).
+    /// Off in the step list mode, whose `left` step ends the outros.
+    anim_on: bool = false,
+    specs: std.StringHashMapUnmanaged(?*anim.Spec) = .empty,
+    plays: std.ArrayList(Play) = .empty,
+    flip_first: std.ArrayList(FlipFirst) = .empty,
+    /// Leaving blocks with nothing to play: given back after the batch.
+    due_left: std.ArrayList(u32) = .empty,
+    /// Reduced motion (the `motion` step): a spec without `always` does not play.
+    reduced: bool = false,
 
     fn init() Sink {
         var s = Sink{};
@@ -276,12 +340,18 @@ const Sink = struct {
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
         boink_engine_ops_clear();
+        defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
         const r = boink_engine_check_report(&rn)[0..rn];
         if (r.len > 0) {
-            put("check: ");
-            put(r);
-            if (r[r.len - 1] != '\n') put("\n");
+            VIOLATIONS += 1;
+            if (SPEC) {
+                errPrint("check: {s}\n", .{r});
+            } else {
+                put("check: ");
+                put(r);
+                if (r[r.len - 1] != '\n') put("\n");
+            }
         }
     }
 
@@ -366,11 +436,29 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.set[op.b] = op.c != 0;
             },
-            ops.INTRO, ops.FLIP => {},
+            ops.SUB => {
+                s.subs += 1;
+                if (std.mem.eql(u8, S.s1(arena, op), "every")) {
+                    const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
+                    if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
+                }
+            },
+            ops.UNSUB => {
+                s.subs -= 1;
+                for (s.everies.items, 0..) |e, i| if (e.block == op.b and e.index == op.c) {
+                    _ = s.everies.orderedRemove(i);
+                    break;
+                };
+            },
+            ops.INTRO => if (s.anim_on) {
+                _ = s.animRange(.intro, NONE, op.a, op.b, op.d);
+            },
+            ops.FLIP => if (s.anim_on) s.flipFirst(op.a),
             ops.LEAVE => {
                 // The nodes stay: no REMOVE until `left`.
                 _ = s.node(op.b);
                 s.leaving.append(gpa, .{ .block = op.a, .first = op.b, .last = op.c }) catch oom();
+                if (s.anim_on and !s.animRange(.leave, op.a, op.b, op.c, op.d)) s.due_left.append(gpa, op.a) catch oom();
             },
             ops.REVIVE => {
                 var found = false;
@@ -381,9 +469,14 @@ const Sink = struct {
                 };
                 if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.c});
                 s.revived.append(gpa, op.c) catch oom();
+                if (s.anim_on) {
+                    for (s.due_left.items, 0..) |b, i| if (b == op.c) {
+                        _ = s.due_left.orderedRemove(i);
+                        break;
+                    };
+                    _ = s.animRange(.revive, op.c, op.a, op.b, op.d);
+                }
             },
-            ops.SUB => s.subs += 1,
-            ops.UNSUB => s.subs -= 1,
             ops.MOVE => {
                 const range = s.takeRange(op.a, op.b);
                 defer gpa.free(range);
@@ -446,6 +539,211 @@ const Sink = struct {
             const tr = boink_engine_test_trace(&n);
             if (n > 0) put(tr[0..n]);
         }
+    }
+
+    // -------------------------------------------------------------------
+    // Spec mode: the animation player (the rules of Anim.swift, step M16)
+    // -------------------------------------------------------------------
+
+    /// The spec of a `data-boink-*` text, parsed once per distinct text; null when it does
+    /// not play (a check line, once).
+    fn specOf(s: *Sink, tag: []const u8, name: []const u8, text: []const u8) ?*const anim.Spec {
+        if (s.specs.get(text)) |sp| return sp;
+        const parsed = anim.parse(text, gpa) catch oom();
+        const sp: ?*anim.Spec = switch (parsed) {
+            .ok => |v| blk: {
+                const b = gpa.create(anim.Spec) catch oom();
+                b.* = v;
+                break :blk b;
+            },
+            .bad => |why| blk: {
+                VIOLATIONS += 1;
+                errPrint("check: <{s}> {s}: {s}, it does not play (\"{s}\")\n", .{ tag, name, why, text });
+                break :blk null;
+            },
+        };
+        s.specs.put(gpa, dupe(text), sp) catch oom();
+        return sp;
+    }
+
+    /// The spec node `h` plays on `side`: its `data-boink-in` (`-out`), else `data-boink-t`.
+    fn specFor(s: *Sink, h: u32, side: anim.Side) ?*const anim.Spec {
+        const n = s.node(h);
+        const name = if (side == .in) "data-boink-in" else "data-boink-out";
+        if (attrOf(n, name)) |v| return s.specOf(n.name, name, v);
+        const v = attrOf(n, "data-boink-t") orelse return null;
+        return s.specOf(n.name, "data-boink-t", v);
+    }
+
+    fn findPlay(s: *Sink, h: u32) ?usize {
+        for (s.plays.items, 0..) |pl, k| if (pl.node == h) return k;
+        return null;
+    }
+
+    /// The live play of node `h`, if any.
+    fn playOf(s: *Sink, h: u32) ?*Play {
+        const k = s.findPlay(h) orelse return null;
+        const pl = &s.plays.items[k];
+        if (h >= s.nodes.items.len or s.nodes.items[h] == null or s.nodes.items[h].?.gen != pl.gen) return null;
+        return pl;
+    }
+
+    fn progress(s: *const Sink, pl: *const Play) f64 {
+        if (pl.spec.duration_ms <= 0) return 1;
+        const f = (@as(f64, @floatFromInt(s.now)) - pl.t0 - pl.spec.delay_ms) / pl.spec.duration_ms;
+        return std.math.clamp(f, 0, 1);
+    }
+
+    fn putPlay(s: *Sink, pl: Play) void {
+        if (s.findPlay(pl.node)) |k| s.plays.items[k] = pl else s.plays.append(gpa, pl) catch oom();
+    }
+
+    fn dropPlay(s: *Sink, h: u32) void {
+        if (s.findPlay(h)) |k| _ = s.plays.swapRemove(k);
+    }
+
+    fn playsNow(s: *const Sink, sp: *const anim.Spec) bool {
+        return !s.reduced or sp.always;
+    }
+
+    const AnimOp = enum { intro, leave, revive };
+
+    /// A record's range `first ..= last` (top nodes, with their subtrees): the marked
+    /// elements of the block (handle = base + proto index), and those inside it whose spec
+    /// is `global`. True when an outro started.
+    fn animRange(s: *Sink, op: AnimOp, block: u32, first: u32, last: u32, base: u32) bool {
+        const p = s.node(first).parent;
+        const kids = gpa.dupe(u32, s.node(p).kids.items) catch oom();
+        defer gpa.free(kids);
+        var started = false;
+        var on = false;
+        for (kids) |h| {
+            if (h == first) on = true;
+            if (on) s.animNode(op, block, h, base, &started);
+            if (h == last) break;
+        }
+        return started;
+    }
+
+    fn animNode(s: *Sink, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
+        const n = s.node(h);
+        if (n.kind == ops.PROTO_ELEMENT) {
+            const own = n.base == base;
+            const now: f64 = @floatFromInt(s.now);
+            switch (op) {
+                .intro => if (s.specFor(h, .in)) |sp| if (own or sp.global) {
+                    if (s.playsNow(sp)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
+                },
+                .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) {
+                    if (!s.playsNow(sp)) {
+                        s.dropPlay(h);
+                    } else {
+                        // Over a running intro: on from where it is (p0 = 1 - p), at once.
+                        var t0 = now;
+                        if (s.playOf(h)) |pl| if (pl.side == .in and !pl.flip) {
+                            t0 = now - sp.delay_ms - (1 - s.progress(pl)) * sp.duration_ms;
+                        };
+                        s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .out, .t0 = t0, .block = block });
+                        started.* = true;
+                    }
+                },
+                .revive => if (s.playOf(h)) |pl| if (pl.side == .out and pl.block == block) {
+                    const si = s.specFor(h, .in);
+                    if (si != null and (own or si.?.global) and s.playsNow(si.?)) {
+                        const p0 = 1 - s.progress(pl);
+                        s.putPlay(.{ .node = h, .gen = n.gen, .spec = si.?, .side = .in, .t0 = now - si.?.delay_ms - p0 * si.?.duration_ms });
+                    } else s.dropPlay(h);
+                },
+            }
+        }
+        const kids = gpa.dupe(u32, n.kids.items) catch oom();
+        defer gpa.free(kids);
+        for (kids) |c| s.animNode(op, block, c, base, started);
+    }
+
+    /// FLIP: the places (indexes) of the marked nodes before `anchor`, kept for the batch's end.
+    fn flipFirst(s: *Sink, anchor: u32) void {
+        const p = s.node(anchor).parent;
+        for (s.node(p).kids.items, 0..) |h, i| {
+            if (h == anchor) break;
+            const n = s.node(h);
+            if (n.kind != ops.PROTO_ELEMENT or attrOf(n, "data-boink-animate") == null) continue;
+            const kept = for (s.flip_first.items) |f| {
+                if (f.node == h and f.gen == n.gen) break true;
+            } else false;
+            if (!kept) s.flip_first.append(gpa, .{ .node = h, .gen = n.gen, .index = i }) catch oom();
+        }
+    }
+
+    /// The batch's end: the moves of the FLIP marks play, then the leaving blocks with
+    /// nothing to play are given back (`boink_engine_left`, its batch applied).
+    fn afterBatch(s: *Sink) void {
+        const firsts = gpa.dupe(FlipFirst, s.flip_first.items) catch oom();
+        defer gpa.free(firsts);
+        s.flip_first.clearRetainingCapacity();
+        for (firsts) |f| {
+            if (f.node >= s.nodes.items.len or s.nodes.items[f.node] == null) continue;
+            const n = s.node(f.node);
+            if (n.gen != f.gen or n.parent == NONE) continue;
+            if (s.indexIn(n.parent, f.node) == f.index) continue;
+            const v = attrOf(n, "data-boink-animate") orelse continue;
+            const sp = s.specOf(n.name, "data-boink-animate", v) orelse continue;
+            // One play per node: an intro or an outro is not replaced.
+            if (s.playOf(f.node)) |pl| if (!pl.flip) continue;
+            if (!s.playsNow(sp)) {
+                s.dropPlay(f.node);
+                continue;
+            }
+            s.putPlay(.{ .node = f.node, .gen = n.gen, .spec = sp, .side = .in, .t0 = @floatFromInt(s.now), .flip = true });
+        }
+        while (s.due_left.items.len > 0) {
+            const b = s.due_left.orderedRemove(0);
+            s.giveBack(b);
+        }
+    }
+
+    /// The outro of leaving block `b` ended: `boink_engine_left`, which must remove it.
+    fn giveBack(s: *Sink, b: u32) void {
+        for (s.leaving.items, 0..) |x, i| if (x.block == b) {
+            _ = s.leaving.orderedRemove(i);
+            break;
+        };
+        if (boink_engine_left(b) == 0) std.debug.panic("sink: left {d}: not a leaving block", .{b});
+        s.sync();
+    }
+
+    /// The clock is at `s.now`: the plays that reached progress 1 end; a leaving block whose
+    /// last outro ended is given back.
+    fn animTick(s: *Sink) void {
+        if (!s.anim_on) return;
+        var ended: std.ArrayList(u32) = .empty;
+        defer ended.deinit(gpa);
+        var k: usize = 0;
+        while (k < s.plays.items.len) {
+            const pl = s.plays.items[k];
+            const gone = pl.node >= s.nodes.items.len or s.nodes.items[pl.node] == null or s.nodes.items[pl.node].?.gen != pl.gen;
+            if (!gone and s.progress(&pl) < 1) {
+                k += 1;
+                continue;
+            }
+            if (pl.side == .out and !gone) ended.append(gpa, pl.block) catch oom();
+            _ = s.plays.swapRemove(k);
+        }
+        for (ended.items) |b| {
+            const waits = for (s.plays.items) |pl| {
+                if (pl.side == .out and pl.block == b) break true;
+            } else false;
+            const leaving = for (s.leaving.items) |x| {
+                if (x.block == b) break true;
+            } else false;
+            if (!waits and leaving) s.giveBack(b);
+        }
+    }
+
+    /// The fields of node `h` now: its play's, else the own state.
+    fn animValues(s: *Sink, h: u32) [anim.N]f64 {
+        const pl = s.playOf(h) orelse return anim.OWN;
+        return anim.values(pl.spec, pl.side, s.progress(pl));
     }
 
     // -------------------------------------------------------------------
@@ -548,14 +846,21 @@ const Sink = struct {
 
 const Bad = error{ BadStep, Failed };
 
-/// The words of a line: bare words and quoted strings (with `\"`, `\\`, `\n`).
-fn words(line: []const u8) Bad![][]const u8 {
+/// The words of a line: bare words and quoted strings (with `\"`, `\\`, `\n`). A bare `#`
+/// starts a comment (the place ` # L:C` of the canonical lines): `cut` is its index, or the
+/// line's length.
+fn wordsCut(line: []const u8, cut: *usize) Bad![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
+    cut.* = line.len;
     while (i < line.len) {
         if (line[i] == ' ' or line[i] == '\t') {
             i += 1;
             continue;
+        }
+        if (line[i] == '#') {
+            cut.* = i;
+            break;
         }
         if (line[i] == '"') {
             var w: std.ArrayList(u8) = .empty;
@@ -581,6 +886,11 @@ fn words(line: []const u8) Bad![][]const u8 {
         }
     }
     return out.items;
+}
+
+fn words(line: []const u8) Bad![][]const u8 {
+    var cut: usize = 0;
+    return wordsCut(line, &cut);
 }
 
 fn isQuoted(w: []const u8) bool {
@@ -629,6 +939,19 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
 
 var STARTED = false;
 
+var REASON_BUF: [256]u8 = undefined;
+var REASON: []const u8 = "";
+
+/// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
+fn failf(comptime f: []const u8, args: anytype) Bad {
+    if (SPEC) {
+        REASON = std.fmt.bufPrint(&REASON_BUF, f, args) catch REASON_BUF[0..];
+    } else {
+        print("FAIL: " ++ f ++ "\n", args);
+    }
+    return error.Failed;
+}
+
 /// `checked` is on: a set boolean, or the attribute value "true" (the checkbox's bind).
 fn checked(n: *const Node) bool {
     for (n.attrs, n.set) |a, set| {
@@ -640,12 +963,10 @@ fn checked(n: *const Node) bool {
 
 fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
     const r = s.route(h, event) orelse {
-        print("FAIL: no {s} handler on {s} (node {d})\n", .{ event, s.node(h).name, h });
-        return error.Failed;
+        return failf("no {s} handler on {s} (node {d})", .{ event, s.node(h).name, h });
     };
     if (boink_engine_dispatch(r[0], r[1], data.ptr, data.len) == 0) {
-        print("FAIL: {s} dropped (block {d} is gone)\n", .{ event, r[0] });
-        return error.Failed;
+        return failf("{s} dropped (block {d} is gone)", .{ event, r[0] });
     }
     s.calls += boink_engine_test_calls();
     s.sync();
@@ -655,23 +976,70 @@ fn advance(s: *Sink, ms: i64) Bad!void {
     const end = s.now + ms;
     var fires: usize = 0;
     while (true) {
-        var best: ?usize = null;
+        // The earliest due of the timers and the `every` subscriptions (a timer first on a tie).
+        var best_timer: ?usize = null;
         for (s.timers.items, 0..) |t, i| {
             if (t.due > end) continue;
-            if (best == null or t.due < s.timers.items[best.?].due) best = i;
+            if (best_timer == null or t.due < s.timers.items[best_timer.?].due) best_timer = i;
         }
-        const i = best orelse break;
+        var best_every: ?usize = null;
+        for (s.everies.items, 0..) |e, i| {
+            if (e.due > end) continue;
+            if (best_every == null or e.due < s.everies.items[best_every.?].due) best_every = i;
+        }
+        if (best_timer == null and best_every == null) break;
         fires += 1;
-        if (fires > MAX_FIRES) {
-            print("FAIL: more than {d} timer fires in one advance\n", .{MAX_FIRES});
-            return error.Failed;
+        if (fires > MAX_FIRES) return failf("more than {d} timer fires in one advance", .{MAX_FIRES});
+        const use_timer = best_timer != null and (best_every == null or s.timers.items[best_timer.?].due <= s.everies.items[best_every.?].due);
+        if (use_timer) {
+            const t = s.timers.orderedRemove(best_timer.?);
+            s.now = t.due;
+            s.animTick();
+            if (boink_engine_timer(t.id, s.now) != 0) s.calls += boink_engine_test_calls();
+            s.sync();
+        } else {
+            const e = &s.everies.items[best_every.?];
+            const block = e.block;
+            const index = e.index;
+            s.now = e.due;
+            s.animTick();
+            e.due += e.period;
+            var buf: [24]u8 = undefined;
+            const data = std.fmt.bufPrint(&buf, "{d}", .{s.now}) catch unreachable;
+            if (boink_engine_fire(block, index, data.ptr, data.len) != 0) {
+                s.calls += boink_engine_test_calls();
+            } else {
+                // The block is gone: its subscription with it.
+                for (s.everies.items, 0..) |x, i| if (x.block == block and x.index == index) {
+                    _ = s.everies.orderedRemove(i);
+                    break;
+                };
+            }
+            s.sync();
         }
-        const t = s.timers.orderedRemove(i);
-        s.now = t.due;
-        if (boink_engine_timer(t.id, s.now) != 0) s.calls += boink_engine_test_calls();
-        s.sync();
     }
     s.now = end;
+    s.animTick();
+}
+
+/// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
+fn focusField(s: *Sink, h: u32) Bad![]const u8 {
+    const n = s.node(h);
+    if (!std.mem.eql(u8, n.name, "text-field")) {
+        print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
+        return error.Failed;
+    }
+    const value = Sink.attrOf(n, "value") orelse "";
+    if (!hasFocus(s, h)) {
+        s.focus = .{ h, n.gen };
+        s.caret = value.len;
+    }
+    s.caret = @min(s.caret, value.len);
+    return value;
+}
+
+fn hasFocus(s: *Sink, h: u32) bool {
+    return s.focus[0] == h and h < s.nodes.items.len and s.nodes.items[h] != null and s.nodes.items[h].?.gen == s.focus[1];
 }
 
 /// The host's end of the outros: `boink_engine_left` for each leaving block, or, with `late`,
@@ -740,6 +1108,34 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
         if (ms < 0) return error.BadStep;
         try advance(s, ms);
+    } else if (eq(u8, verb, "type")) {
+        if (w.len < 3 or !isQuoted(w[w.len - 1])) return error.BadStep;
+        const l = try locate(s, w[1 .. w.len - 1]);
+        if (1 + l.used + 1 != w.len) return error.BadStep;
+        const value = try focusField(s, l.h);
+        const text = w[w.len - 1][1..];
+        const data = std.mem.concat(gpa, u8, &.{ value[0..s.caret], text, value[s.caret..] }) catch oom();
+        defer gpa.free(data);
+        s.caret += text.len;
+        try send(s, l.h, "input", data);
+    } else if (eq(u8, verb, "select")) {
+        if (w.len < 3) return error.BadStep;
+        const l = try locate(s, w[1 .. w.len - 1]);
+        if (1 + l.used + 1 != w.len) return error.BadStep;
+        const at = std.fmt.parseInt(usize, w[w.len - 1], 10) catch return error.BadStep;
+        const value = try focusField(s, l.h);
+        if (at > value.len) {
+            print("FAIL: caret {d} is past the value's {d}\n", .{ at, value.len });
+            return error.Failed;
+        }
+        s.caret = at;
+    } else if (eq(u8, verb, "caret")) {
+        const l = try locate(s, w[1..]);
+        if (1 + l.used != w.len) return error.BadStep;
+        if (hasFocus(s, l.h)) {
+            const value = Sink.attrOf(s.node(l.h), "value") orelse "";
+            print("caret focused {d}\n", .{@min(s.caret, value.len)});
+        } else put("caret not focused\n");
     } else if (eq(u8, verb, "left")) {
         if (w.len > 2 or (w.len == 2 and !eq(u8, w[1], "late"))) return error.BadStep;
         try left(s, w.len == 2);
@@ -778,6 +1174,404 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
     }
 }
 
+/// The steps that change nothing and have no `=` line.
+fn quietStep(verb: []const u8) bool {
+    for ([_][]const u8{ "dump", "render", "select", "caret" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Spec mode: the canonical step lines of `Emit.driver` (host macos)
+// ---------------------------------------------------------------------------
+
+const By = enum { role, label, text, test_id, css };
+const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
+
+/// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
+fn roleTags(role: []const u8) ?[]const []const u8 {
+    const eq = std.mem.eql;
+    if (eq(u8, role, "button")) return &.{"button"};
+    if (eq(u8, role, "checkbox")) return &.{"checkbox"};
+    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
+    if (eq(u8, role, "slider")) return &.{"slider"};
+    if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
+    if (eq(u8, role, "progressbar")) return &.{"progress"};
+    if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
+    if (eq(u8, role, "separator")) return &.{"divider"};
+    if (eq(u8, role, "list")) return &.{"list"};
+    if (eq(u8, role, "listitem")) return &.{"row"};
+    return null;
+}
+
+/// The locator at the front of `w` and the words it used: `role R "NAME"`, `label "T"`,
+/// `text "T"`, `test-id "T"` or `css "TAG"`, then an optional `@N`.
+fn specLoc(w: []const []const u8) Bad!struct { loc: Loc, used: usize } {
+    if (w.len < 2) return error.BadStep;
+    var l = Loc{ .by = .text, .name = "", .arg = "", .nth = null };
+    var used: usize = 2;
+    const eq = std.mem.eql;
+    if (eq(u8, w[0], "role")) {
+        if (w.len < 3 or isQuoted(w[1]) or !isQuoted(w[2])) return error.BadStep;
+        l = .{ .by = .role, .name = w[1], .arg = w[2][1..], .nth = null };
+        used = 3;
+    } else {
+        if (!isQuoted(w[1])) return error.BadStep;
+        const by: By = if (eq(u8, w[0], "label")) .label else if (eq(u8, w[0], "text")) .text else if (eq(u8, w[0], "test-id")) .test_id else if (eq(u8, w[0], "css")) .css else return error.BadStep;
+        l = .{ .by = by, .name = w[0], .arg = w[1][1..], .nth = null };
+    }
+    if (w.len > used and w[used].len > 1 and w[used][0] == '@') {
+        l.nth = std.fmt.parseInt(usize, w[used][1..], 10) catch return error.BadStep;
+        used += 1;
+    }
+    return .{ .loc = l, .used = used };
+}
+
+fn specMatch(s: *Sink, h: u32, l: Loc) bool {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT or h == 0) return false;
+    switch (l.by) {
+        .css => return std.mem.eql(u8, n.name, l.arg),
+        .role => {
+            const tags = roleTags(l.name) orelse return false;
+            for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.textOf(h), l.arg);
+            return false;
+        },
+        .label => {
+            const t = Sink.attrOf(n, "title") orelse Sink.attrOf(n, "placeholder") orelse return false;
+            return std.mem.eql(u8, t, l.arg);
+        },
+        // The innermost element whose text is exactly the string.
+        .text => {
+            if (!std.mem.eql(u8, s.textOf(h), l.arg)) return false;
+            for (n.kids.items) |k| {
+                if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.textOf(k), l.arg)) return false;
+            }
+            return true;
+        },
+        .test_id => return false,
+    }
+}
+
+fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
+    if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
+    for (s.node(h).kids.items) |k| specAll(s, k, l, out);
+}
+
+fn locText(l: Loc) []const u8 {
+    return l.name;
+}
+
+/// The one element of the locator (with `@N`, the Nth).
+fn specOne(s: *Sink, l: Loc) Bad!u32 {
+    if (l.by == .test_id) return failf("the macOS runner has no test ids", .{});
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    specAll(s, 0, l, &found);
+    if (l.nth) |k| {
+        if (k >= found.items.len) return failf("{s} \"{s}\" @{d}: {d} found", .{ locText(l), l.arg, k, found.items.len });
+        return found.items[k];
+    }
+    if (found.items.len != 1) return failf("{s} \"{s}\": {d} found, 1 expected", .{ locText(l), l.arg, found.items.len });
+    return found.items[0];
+}
+
+fn specCount(s: *Sink, l: Loc) Bad!usize {
+    if (l.by == .test_id) return failf("the macOS runner has no test ids", .{});
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    specAll(s, 0, l, &found);
+    return if (l.nth) |k| @intFromBool(k < found.items.len) else found.items.len;
+}
+
+/// The records of the last action that write the tree.
+fn writes(s: *const Sink) u32 {
+    var n: u32 = 0;
+    for ([_]u32{ ops.CLONE, ops.TEXT, ops.ATTR, ops.PROP, ops.BOOL, ops.STYLE, ops.MOVE, ops.REMOVE }) |c| n += s.counts[c];
+    return n;
+}
+
+fn expectNum(what: []const u8, got: u64, want: u64) Bad!void {
+    if (got != want) return failf("{s}: got {d}", .{ what, got });
+}
+
+fn expectStr(got: []const u8, want: []const u8) Bad!void {
+    if (!std.mem.eql(u8, got, want)) return failf("got \"{s}\"", .{got});
+}
+
+/// `expect-anim`: each `NAME=NUMBER` of `want` equals the field to 2 decimals; the reason
+/// names every field as it is (`got opacity=0.25`).
+fn expectAnim(v: [anim.N]f64, want: []const u8) Bad!void {
+    var ok = true;
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    var it = std.mem.tokenizeScalar(u8, want, ' ');
+    while (it.next()) |w| {
+        const eqi = std.mem.indexOfScalar(u8, w, '=') orelse return error.BadStep;
+        const p = anim.propOf(w[0..eqi]) orelse return error.BadStep;
+        const x = std.fmt.parseFloat(f64, w[eqi + 1 ..]) catch return error.BadStep;
+        const have = v[@intFromEnum(p)];
+        if (@round(have * 100) != @round(x * 100)) ok = false;
+        var buf: [32]u8 = undefined;
+        if (got.items.len > 0) got.append(gpa, ' ') catch oom();
+        got.print(gpa, "{s}={s}", .{ w[0..eqi], anim.fmt2(have, &buf) }) catch oom();
+    }
+    if (!ok) return failf("got {s}", .{got.items});
+}
+
+fn num(w: []const u8) Bad!u64 {
+    return std.fmt.parseInt(u64, w, 10) catch error.BadStep;
+}
+
+fn text1(w: []const []const u8, at: usize) Bad![]const u8 {
+    if (at >= w.len or !isQuoted(w[at])) return error.BadStep;
+    return w[at][1..];
+}
+
+/// The rows a list shows in this host, which has no table (`expect-views`).
+const LIST_SIGHT: u64 = 30;
+
+/// The table rows of list `h` (C3): each `list-gap` is its `rows`, each `row` is one.
+fn listRows(s: *Sink, h: u32) u64 {
+    var total: u64 = 0;
+    for (s.node(h).kids.items) |k| {
+        const c = s.node(k);
+        if (c.kind != ops.PROTO_ELEMENT) continue;
+        if (std.mem.eql(u8, c.name, "list-gap")) {
+            total += std.fmt.parseInt(u64, Sink.attrOf(c, "rows") orelse "0", 10) catch 0;
+        } else total += 1;
+    }
+    return total;
+}
+
+/// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
+/// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
+fn specStep(s: *Sink, w: []const []const u8) Bad!void {
+    const verb = w[0];
+    const eq = std.mem.eql;
+    const rest = w[1..];
+    if (eq(u8, verb, "advance")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        return advance(s, @intCast(try num(rest[0])));
+    }
+    if (eq(u8, verb, "expect-law")) {
+        if (rest.len != 0) return error.BadStep;
+        if (VIOLATIONS != 0) return failf("{d} convention reports", .{VIOLATIONS});
+        return;
+    }
+    if (eq(u8, verb, "dump")) {
+        if (rest.len != 0) return error.BadStep;
+        const before = OUT.items.len;
+        s.dump();
+        _ = std.c.write(2, OUT.items[before..].ptr, OUT.items.len - before);
+        OUT.shrinkRetainingCapacity(before);
+        return;
+    }
+    if (eq(u8, verb, "expect-calls") or eq(u8, verb, "expect-writes") or eq(u8, verb, "expect-blocks") or eq(u8, verb, "expect-subs")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = try num(rest[0]);
+        if (eq(u8, verb, "expect-calls")) return expectNum("calls", s.calls, want);
+        if (eq(u8, verb, "expect-writes")) return expectNum("writes", writes(s), want);
+        if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
+        return expectNum("subs", s.subs, want);
+    }
+    if (eq(u8, verb, "expect-leaving")) {
+        if (rest.len != 1) return error.BadStep;
+        return expectNum("leaving", s.leaving.items.len, try num(rest[0]));
+    }
+    if (eq(u8, verb, "screenshot")) {
+        // The Swift host writes a PNG for a person to look at; here there is nothing to draw.
+        if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
+        return;
+    }
+    if (eq(u8, verb, "motion")) {
+        if (rest.len != 1) return error.BadStep;
+        s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
+        return;
+    }
+    const lr = try specLoc(rest);
+    const l = lr.loc;
+    const args = rest[lr.used..];
+    // Checks that need no single element.
+    if (eq(u8, verb, "expect-absent")) {
+        if (args.len != 0) return error.BadStep;
+        const n = try specCount(s, l);
+        if (n != 0) return failf("{d} found", .{n});
+        return;
+    }
+    if (eq(u8, verb, "expect-count")) {
+        if (args.len != 1) return error.BadStep;
+        return expectNum("count", try specCount(s, l), try num(args[0]));
+    }
+    const h = try specOne(s, l);
+    const n = s.node(h);
+    if (eq(u8, verb, "expect-visible")) {
+        if (args.len != 0) return error.BadStep;
+        return;
+    } else if (eq(u8, verb, "expect-text")) {
+        if (args.len != 1) return error.BadStep;
+        return expectStr(s.textOf(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-value")) {
+        if (args.len != 1) return error.BadStep;
+        return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-attr")) {
+        if (args.len != 2) return error.BadStep;
+        const got = Sink.attrOf(n, try text1(args, 0)) orelse return failf("no attribute \"{s}\"", .{args[0][1..]});
+        return expectStr(got, try text1(args, 1));
+    } else if (eq(u8, verb, "expect-no-attr")) {
+        if (args.len != 1) return error.BadStep;
+        if (Sink.attrOf(n, try text1(args, 0))) |v| return failf("attribute \"{s}\" is \"{s}\"", .{ args[0][1..], v });
+        return;
+    } else if (eq(u8, verb, "expect-rows")) {
+        // The rows of a list (C3): its gaps' `rows` and its `row` children (`numberOfRows`).
+        if (args.len != 1) return error.BadStep;
+        return expectNum("rows", listRows(s, h), try num(args[0]));
+    } else if (eq(u8, verb, "expect-views")) {
+        // A list's views: this host has no table, so the mounted rows count, at most LIST_SIGHT.
+        if (args.len != 2) return error.BadStep;
+        var mounted: u64 = 0;
+        for (n.kids.items) |k| {
+            if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.node(k).name, "row")) mounted += 1;
+        }
+        const got = @min(mounted, LIST_SIGHT);
+        if (got < try num(args[0]) or got > try num(args[1])) return failf("views: got {d}", .{got});
+        return;
+    } else if (eq(u8, verb, "expect-anim")) {
+        if (args.len != 1) return error.BadStep;
+        return expectAnim(s.animValues(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-checked") or eq(u8, verb, "expect-disabled")) {
+        if (args.len != 1) return error.BadStep;
+        const want = if (eq(u8, args[0], "true")) true else if (eq(u8, args[0], "false")) false else return error.BadStep;
+        const got = if (eq(u8, verb, "expect-checked")) checked(n) else if (Sink.attrOf(n, "enabled")) |e| eq(u8, e, "false") else false;
+        if (got != want) return failf("got {s}", .{if (got) "true" else "false"});
+        return;
+    }
+    // Actions: one event at the element.
+    s.resetCounts();
+    if (eq(u8, verb, "click")) {
+        if (args.len != 0) return error.BadStep;
+        // A click on a table row selects it.
+        return send(s, h, if (eq(u8, n.name, "row")) "select" else "click", "");
+    } else if (eq(u8, verb, "scroll")) {
+        // The list's own report: "FIRST COUNT", the first row in sight and the rows in sight (A5).
+        if (args.len != 2) return error.BadStep;
+        var buf: [48]u8 = undefined;
+        const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ try num(args[0]), try num(args[1]) }) catch return error.BadStep;
+        return send(s, h, "scroll", ev);
+    } else if (eq(u8, verb, "submit")) {
+        if (args.len != 0) return error.BadStep;
+        return send(s, h, "submit", "");
+    } else if (eq(u8, verb, "fill")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "input", try text1(args, 0));
+    } else if (eq(u8, verb, "select-option")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "change", try text1(args, 0));
+    } else if (eq(u8, verb, "slide")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "change", args[0]);
+    } else if (eq(u8, verb, "check") or eq(u8, verb, "uncheck")) {
+        if (args.len != 0) return error.BadStep;
+        const want = eq(u8, verb, "check");
+        if (checked(n) == want) return;
+        return send(s, h, "change", if (want) "true" else "false");
+    }
+    return error.BadStep;
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file" };
+
+const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
+
+fn isSpec(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        return std.mem.startsWith(u8, line, "test ");
+    }
+    return false;
+}
+
+/// Run a spec: the verdict lines of docs/BOINK_SPECS.md 3.4 on stdout. Exit 0 passed, 1 a
+/// failed step, 2 a bad file.
+fn runSpec(text: []const u8) u8 {
+    SPEC = true;
+    var name: []const u8 = "";
+    var flags: []const u8 = "";
+    var list: std.ArrayList(SpecStep) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var line_no: usize = 0;
+    while (lines.next()) |raw| {
+        line_no += 1;
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        var cut: usize = 0;
+        const w = wordsCut(line, &cut) catch {
+            errPrint("bad line {d}\n", .{line_no});
+            return 2;
+        };
+        if (w.len == 0) continue;
+        if (std.mem.eql(u8, w[0], "test")) {
+            if (w.len != 2 or !isQuoted(w[1]) or name.len != 0) return badLine(line_no);
+            name = std.mem.trim(u8, line["test ".len..cut], " \t");
+            continue;
+        }
+        var setup = false;
+        for (SetupVerbs) |v| if (std.mem.eql(u8, w[0], v)) {
+            setup = true;
+        };
+        if (setup) {
+            if (std.mem.eql(u8, w[0], "args") and w.len == 2 and isQuoted(w[1])) flags = w[1][1..];
+            continue;
+        }
+        if (list.items.len >= MAX_STEPS) {
+            errPrint("more than {d} steps\n", .{MAX_STEPS});
+            return 2;
+        }
+        const place = std.mem.trim(u8, if (cut < line.len) line[cut + 1 ..] else "", " \t");
+        list.append(gpa, .{ .text = std.mem.trim(u8, line[0..cut], " \t"), .place = place, .w = w }) catch oom();
+    }
+    if (name.len == 0 or list.items.len == 0) return badLine(line_no);
+    var s = Sink.init();
+    NOW = &s.now;
+    s.anim_on = true;
+    STARTED = true;
+    boink_engine_start(flags.ptr, flags.len, 1);
+    s.calls += boink_engine_test_calls();
+    s.sync();
+    print("test {s}\n", .{name});
+    var failed: ?usize = null;
+    for (list.items, 1..) |st, k| {
+        if (failed != null) {
+            print("skip {d} {s}\n", .{ k, st.text });
+            continue;
+        }
+        const r = specStep(&s, st.w);
+        if (r) |_| {
+            print("ok {d} {s}\n", .{ k, st.text });
+        } else |e| {
+            failed = k;
+            const why: []const u8 = if (e == error.BadStep) "the macOS runner does not read this step" else REASON;
+            print("fail {d} {s} # {s}: {s}\n", .{ k, st.text, st.place, why });
+        }
+    }
+    boink_engine_ops_clear();
+    boink_engine_deinit();
+    if (failed) |k| {
+        print("failed at step {d} of {d}\n", .{ k, list.items.len });
+        return 1;
+    }
+    print("passed {d} of {d}\n", .{ list.items.len, list.items.len });
+    return 0;
+}
+
+fn badLine(line_no: usize) u8 {
+    errPrint("bad spec near line {d}\n", .{line_no});
+    return 2;
+}
+
 fn readFile(path: [*:0]const u8) ?[]u8 {
     const f = std.c.fopen(path, "rb") orelse return null;
     defer _ = std.c.fclose(f);
@@ -796,6 +1590,7 @@ fn run(path: [*:0]const u8) u8 {
         print("cannot read {s}\n", .{path});
         return 2;
     };
+    if (isSpec(text)) return runSpec(text);
     var s = Sink.init();
     NOW = &s.now;
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -823,8 +1618,7 @@ fn run(path: [*:0]const u8) u8 {
             },
             error.Failed => return 1,
         };
-        const verb = w[0];
-        if (!std.mem.eql(u8, verb, "dump") and !std.mem.eql(u8, verb, "render")) s.summary();
+        if (!quietStep(w[0])) s.summary();
     }
     if (STARTED) {
         boink_engine_ops_clear();

@@ -31,7 +31,11 @@ let driven = ProcessInfo.processInfo.environment["BOINK_SPEC"] != nil || Process
 /// stderr, or in a test build's step mode the transcript.
 func logLine(_ line: String) {
     #if BOINK_TEST
-    if let transcript = Transcript.current { transcript.line(line); return }
+    if let transcript = Transcript.current {
+        if line.hasPrefix("check:") || line.hasPrefix("expect failed:") { transcript.violations += 1 }
+        if transcript.spec { fputs("\(line)\n", __stderrp) } else { transcript.line(line) }
+        return
+    }
     #endif
     fputs("\(line)\n", __stderrp)
 }
@@ -280,6 +284,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
     var timers: [UInt32: Timer] = [:]
     var sources: [UInt64: Timer] = [:]
+    /// The animation player (Anim.swift).
+    lazy var anim = AnimPlayer(self)
     /// Whether `boink_engine_start` ran, and whether `stop` did.
     var started = false
     var stopped = false

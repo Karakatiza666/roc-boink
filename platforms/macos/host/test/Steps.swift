@@ -21,6 +21,10 @@ import BoinkEngineTest
 final class Transcript {
     static var current: Transcript?
     private var bytes: [UInt8] = []
+    /// Spec mode (test/Spec.swift): stdout has the verdict lines only; the log goes to stderr.
+    var spec = false
+    /// Convention reports and failed `expect`s seen so far (the `expect-law` step).
+    var violations = 0
 
     func put(_ s: String) { bytes.append(contentsOf: s.utf8) }
     func put(bytes more: UnsafeBufferPointer<UInt8>) { bytes.append(contentsOf: more) }
@@ -42,6 +46,15 @@ final class Transcript {
             }
         }
         put("\"")
+    }
+
+    /// The bytes written so far.
+    var count: Int { bytes.count }
+
+    /// Move what was written since `start` to stderr (the `dump` step of a spec).
+    func moveToStderr(from start: Int) {
+        FileHandle.standardError.write(Data(bytes[start...]))
+        bytes.removeSubrange(start...)
     }
 
     func flush() {
@@ -85,6 +98,19 @@ final class FakeClock {
     func cancel(_ id: UInt32) {
         if let i = timers.firstIndex(where: { $0.id == id }) { timers.remove(at: i) }
     }
+
+    /// `every` subscriptions: fire `boink_engine_fire(block, index)` each `period` ms.
+    var everies: [(block: UInt32, index: UInt32, period: Int64, due: Int64)] = []
+    /// SUB records less UNSUB records (the `expect-subs` step).
+    var subs = 0
+
+    func addEvery(_ block: UInt32, _ index: UInt32, _ ms: Int64) {
+        everies.append((block, index, ms, now + ms))
+    }
+
+    func removeEvery(_ block: UInt32, _ index: UInt32) {
+        if let i = everies.firstIndex(where: { $0.block == block && $0.index == index }) { everies.remove(at: i) }
+    }
 }
 
 /// One run of a step list.
@@ -97,6 +123,8 @@ final class StepRun {
     let probe = Probe()
     let clock = FakeClock()
     var started = false
+    /// The reason of the last failed step (spec mode; the step list mode prints `FAIL:` lines).
+    var reason = ""
 
     enum Stop: Error { case bad, failed }
 
@@ -106,7 +134,20 @@ final class StepRun {
         host.fakeClock = clock
         FakeClock.current = clock
         Transcript.current = out
+        clockOrigin = clock.now
+        // The animation player runs on the fake clock too (Anim.swift).
+        host.anim.fakeTime = animTime(clock.now)
+        // A run does not depend on the Mac's setting: motion is on until a `motion reduce` step
+        // (a runner may have Reduce motion set).
+        fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
+        host.anim.reduceOverride = false
     }
+
+    /// The fake clock's start: the animation player's time is seconds since then, plus 1000
+    /// (a CAAnimation `beginTime` of 0 would mean "now").
+    var clockOrigin: Int64 = 0
+
+    func animTime(_ ms: Int64) -> Double { 1000 + Double(ms - clockOrigin) / 1000 }
 
     /// Run the steps of file `path`; the exit status.
     func run(_ path: String) -> Int32 {
@@ -127,6 +168,7 @@ final class StepRun {
             return 2
         }
         let text = String(decoding: data, as: UTF8.self)
+        if StepRun.isSpec(text) { return spec(text) }
         var n = 0
         var lineNo = 0
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -147,7 +189,7 @@ final class StepRun {
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
                 lists()
-                if w[0] != "dump" && w[0] != "render" { summary() }
+                if !["dump", "render", "select", "caret"].contains(w[0]) { summary() }
             } catch Stop.bad {
                 out.line("bad step at line \(lineNo)")
                 return 2
@@ -163,11 +205,19 @@ final class StepRun {
     /// The words of a line: bare words, and quoted strings (with `\"`, `\\`, `\n`, `\t`),
     /// which keep their opening `"` to tell them apart.
     static func words(_ line: String) throws -> [String] {
+        try wordsCut(line).words
+    }
+
+    /// `words`, and the byte index of a bare `#`, which starts a comment (the place ` # L:C`
+    /// of the canonical lines), or the line's length.
+    static func wordsCut(_ line: String) throws -> (words: [String], cut: Int) {
         let b = Array(line.utf8)
         var out: [String] = []
         var i = 0
+        var cut = b.count
         while i < b.count {
             if b[i] == 0x20 || b[i] == 0x09 { i += 1; continue }
+            if b[i] == 0x23 { cut = i; break }
             if b[i] == 0x22 {
                 var w: [UInt8] = [0x22]
                 i += 1
@@ -194,7 +244,7 @@ final class StepRun {
                 i = j
             }
         }
-        return out
+        return (out, cut)
     }
 
     static func isQuoted(_ w: String) -> Bool { w.hasPrefix("\"") }
@@ -325,16 +375,20 @@ final class StepRun {
 
     /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
     /// HANDLER of the node's proto, in the block of its CLONE.
+    /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
+    func fail(_ message: String) -> Stop {
+        if out.spec { reason = message } else { out.line("FAIL: \(message)") }
+        return Stop.failed
+    }
+
     func send(_ n: Node, _ event: String, _ data: String) throws {
         guard let listener = n.listeners[event], let block = n.block else {
-            out.line("FAIL: no \(event) handler on \(StepRun.tag(n)) (node \(n.id ?? noHandle))")
-            throw Stop.failed
+            throw fail("no \(event) handler on \(StepRun.tag(n)) (node \(n.id ?? noHandle))")
         }
         let bytes = Array(data.utf8)
         let ran = host.turn(.event) { bytes.withUnsafeBufferPointer { boink_engine_dispatch(block, listener.handler, $0.baseAddress, $0.count) } }
         if ran == 0 {
-            out.line("FAIL: \(event) dropped (block \(block) is gone)")
-            throw Stop.failed
+            throw fail("\(event) dropped (block \(block) is gone)")
         }
     }
 
@@ -342,22 +396,37 @@ final class StepRun {
         let end = clock.now + ms
         var fires = 0
         while true {
-            var best: Int?
+            // The earliest due of the timers and the `every` subscriptions (a timer first on a tie).
+            var bestTimer: Int?
             for (i, t) in clock.timers.enumerated() where t.due <= end {
-                if best == nil || t.due < clock.timers[best!].due { best = i }
+                if bestTimer == nil || t.due < clock.timers[bestTimer!].due { bestTimer = i }
             }
-            guard let i = best else { break }
+            var bestEvery: Int?
+            for (i, e) in clock.everies.enumerated() where e.due <= end {
+                if bestEvery == nil || e.due < clock.everies[bestEvery!].due { bestEvery = i }
+            }
+            if bestTimer == nil && bestEvery == nil { break }
             fires += 1
-            if fires > StepRun.maxFires {
-                out.line("FAIL: more than \(StepRun.maxFires) timer fires in one advance")
-                throw Stop.failed
+            if fires > StepRun.maxFires { throw fail("more than \(StepRun.maxFires) timer fires in one advance") }
+            if let i = bestTimer, bestEvery == nil || clock.timers[i].due <= clock.everies[bestEvery!].due {
+                let t = clock.timers.remove(at: i)
+                clock.now = t.due
+                host.anim.advance(to: animTime(clock.now))
+                let now = clock.now
+                host.turn(.timer) { boink_engine_timer(t.id, now) }
+            } else if let i = bestEvery {
+                let e = clock.everies[i]
+                clock.now = e.due
+                host.anim.advance(to: animTime(clock.now))
+                clock.everies[i].due += e.period
+                let data = Array(String(clock.now).utf8)
+                let ran = host.turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(e.block, e.index, $0.baseAddress, $0.count) } }
+                // The block is gone: its subscription with it.
+                if ran == 0 { clock.removeEvery(e.block, e.index) }
             }
-            let t = clock.timers.remove(at: i)
-            clock.now = t.due
-            let now = clock.now
-            host.turn(.timer) { boink_engine_timer(t.id, now) }
         }
         clock.now = end
+        host.anim.advance(to: animTime(clock.now))
     }
 
     func step(_ w: [String]) throws {
@@ -388,6 +457,8 @@ final class StepRun {
             if 2 + used + 1 != w.count { throw Stop.bad }
             try send(n, w[1], StepRun.unquoted(w[w.count - 1]))
         default:
+            // type, select, caret: the field editor (Editing.swift).
+            if try editStep(w) { return }
             // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
             let verbs: [String: (event: String, data: Bool)] = [
                 "click": ("click", false), "submit": ("submit", false), "toggle": ("change", false),
@@ -424,15 +495,16 @@ final class StepRun {
             (UInt32(BOINK_OP_TEXT), "TEXT"), (UInt32(BOINK_OP_ATTR), "ATTR"), (UInt32(BOINK_OP_PROP), "PROP"),
             (UInt32(BOINK_OP_BOOL), "BOOL"), (UInt32(BOINK_OP_STYLE), "STYLE"), (UInt32(BOINK_OP_SUB), "SUB"),
             (UInt32(BOINK_OP_UNSUB), "UNSUB"), (UInt32(BOINK_OP_MOVE), "MOVE"), (UInt32(BOINK_OP_REMOVE), "REMOVE"),
-            (UInt32(BOINK_OP_TIMER), "TIMER"), (UInt32(BOINK_OP_TIMER_CANCEL), "TIMER_CANCEL"),
+            (UInt32(BOINK_OP_INTRO), "INTRO"), (UInt32(BOINK_OP_LEAVE), "LEAVE"), (UInt32(BOINK_OP_REVIVE), "REVIVE"),
+            (UInt32(BOINK_OP_FLIP), "FLIP"), (UInt32(BOINK_OP_TIMER), "TIMER"), (UInt32(BOINK_OP_TIMER_CANCEL), "TIMER_CANCEL"),
         ]
         out.put("=")
         for (code, name) in names {
             if let c = probe.counts[code], c > 0 { out.put(" \(name) \(c)") }
         }
-        out.put(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())")
+        let leaving = host.anim.leaving.count
         let tasks = boink_engine_test_tasks()
-        out.line(tasks > 0 ? " tasks \(tasks)" : "")
+        out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())" + (leaving > 0 ? " leaving \(leaving)" : "") + (tasks > 0 ? " tasks \(tasks)" : ""))
         // The task trace of the step (M9), as the Linux test host prints it.
         var n = 0
         if let trace = boink_engine_test_trace(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: trace, count: n)) }
@@ -451,7 +523,9 @@ final class StepRun {
     // MARK: Screenshot
 
     /// A PNG of the window's content (`NSView.cacheDisplay`), for a person to look at.
-    func screenshot(_ path: String) {
+    /// `layers`: the layer tree as it is drawn now (`presentation()`, with the animations at
+    /// the fake time), which `cacheDisplay` does not show.
+    func screenshot(_ path: String, layers: Bool = false) {
         guard let view = host.window.contentView else { return }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -460,6 +534,18 @@ final class StepRun {
             return
         }
         view.cacheDisplay(in: view.bounds, to: rep)
+        if layers, let layer = view.layer, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            CATransaction.flush()
+            let c = ctx.cgContext
+            c.clear(CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh))))
+            c.saveGState()
+            // The bitmap has the backing scale; the layer tree is in points.
+            let scale = Double(rep.pixelsWide) / max(Double(view.bounds.size.width), 1)
+            c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            (layer.presentation() ?? layer).render(in: c)
+            c.restoreGState()
+            fputs("boink-macos: screenshot of the layer tree (presentation \(layer.presentation() != nil))\n", __stderrp)
+        }
         guard let png = rep.representation(using: .png, properties: [:]) else {
             fputs("boink-macos: screenshot: no PNG\n", __stderrp)
             return

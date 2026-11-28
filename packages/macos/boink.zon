@@ -203,13 +203,16 @@
     },
     // The windowed list (docs/BOINK_SCHEMA.md 22): the form of `Mac.each_window`. A
     // `list-gap` with `rows` = n is n table rows that are not mounted (no px, no fillers: C3).
-    // The each is the only child of a `list`. No `pin` until the host sends focus events (T14).
+    // The each is the only child of a `list`. A row sends `focusin` and `focusout` (the table's
+    // cell views, Lists.swift), so the item's root `row` keeps its row mounted while it has the
+    // focus.
     .window = .{
         .mode = .lift,
         .spacers = .{
             .{ .tag = "list-gap", .hole = 11, .name = "rows" },
         },
         .scroll = "scroll",
+        .pin = .{ .in = "focusin", .out = "focusout" },
         .parents = .{"list"},
         .types = .{ "Lift.Window", "Mac.ListWindow" },
         .doc = "a windowed list: mounts only the rows in view of its list (Mac.list_window(rows))",

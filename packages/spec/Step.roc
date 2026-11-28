@@ -77,6 +77,13 @@ Step := [
 	Delta({ mark : Str, field : Str, min : I64, max : I64 }),
 	BenchWheel({ target : Loc, dy : I64, frames : U64 }),
 	Labels,
+	Slide(Loc, Dec),
+	Dump,
+	Scroll({ target : Loc, first : U64, count : U64 }),
+	ExpectRows(Loc, U64),
+	ExpectViews({ target : Loc, min : U64, max : U64 }),
+	ExpectAnim(Loc, Str),
+	ExpectLeaving(U64),
 ].{
 	is_eq : _
 
@@ -94,10 +101,10 @@ Step := [
 	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, key : Str }
 
 	## The runners (docs/BOINK_SPECS.md 1).
-	Host : [Native, Web, Desktop, Dvui]
+	Host : [Native, Web, Desktop, Dvui, Macos]
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
-	Setup : [App({ path : Str, view : [Html, Dvui] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str })]
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str })]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -189,6 +196,7 @@ Step := [
 					# DVUI the dvui one (docs/BOINK_SPECS.md 7).
 					n = match other {
 						App({ view: Dvui, .. }) => "app (dvui)"
+						App({ view: Macos, .. }) => "app (macos)"
 						_ => Step.setup_name(other)
 					}
 					if $seen.contains(n) {
@@ -216,7 +224,7 @@ Step := [
 				while $i < rest.len() {
 					match Scm.arg(rest, $i) {
 						Sym(h, hpos) => {
-							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop or dvui" }
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop, dvui or macos" }
 							if $hosts.contains(host) {
 								return Err({ pos: hpos, message: "host ${h} is named twice" })
 							}
@@ -227,7 +235,7 @@ Step := [
 					}
 				}
 				if $hosts.is_empty() {
-					return Err({ pos, message: "only names at least one host: native, web, desktop or dvui" })
+					return Err({ pos, message: "only names at least one host: native, web, desktop, dvui or macos" })
 				}
 				sub = rest.drop_first($i)
 				if sub.is_empty() {
@@ -255,6 +263,7 @@ Step := [
 			"web" => Ok(Web)
 			"desktop" => Ok(Desktop)
 			"dvui" => Ok(Dvui)
+			"macos" => Ok(Macos)
 			_ => Err(NotAHost)
 		}
 
@@ -265,6 +274,7 @@ Step := [
 			Web => "web"
 			Desktop => "desktop"
 			Dvui => "dvui"
+			Macos => "macos"
 		}
 
 	## The steps one runner runs: the core steps and those of its `only`
@@ -299,8 +309,13 @@ Step := [
 
 	## The view vocabulary of a runner's app: DVUI runs `window`, `row`,
 	## `button`...; the other runners run HTML.
-	view_of : Host -> [Html, Dvui]
-	view_of = |host| if (host == Dvui) Dvui else Html
+	view_of : Host -> [Html, Dvui, Macos]
+	view_of = |host|
+		match host {
+			Dvui => Dvui
+			Macos => Macos
+			_ => Html
+		}
 
 	## The app a runner runs: the spec's `(app PATH)` of the runner's view
 	## vocabulary (`view_of`).
@@ -320,6 +335,8 @@ Step := [
 				Err(
 					if (want == Dvui) {
 						"the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
+					} else if (want == Macos) {
+						"the macos runner needs an app of the macos vocabulary: (setup (app \"PATH.roc\" macos))"
 					} else {
 						"the ${Step.host_name(host)} runner needs an html app: (setup (app \"PATH.roc\"))"
 					},
@@ -352,6 +369,7 @@ Step := [
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
+			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			_ => Err(Runs)
 		}
 
@@ -377,6 +395,22 @@ Step := [
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
+			_ => Bool.False
+		}
+
+	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
+	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.3).
+	## `Press` waits for the shortcut matcher (step M4), `Focus` and `Blur` for the
+	## focus events, `Wait` and `Until` for real time, which the runner has not.
+	macos_runs : Step -> Bool
+	macos_runs = |step|
+		match step {
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) => Bool.True
+			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
+			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
+			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
+			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
+			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -456,6 +490,13 @@ Step := [
 			Delta(_) => "delta"
 			BenchWheel(_) => "bench"
 			Labels => "labels"
+			Slide(_, _) => "slide"
+			Dump => "dump"
+			Scroll(_) => "scroll"
+			ExpectRows(_, _) => "expect-rows"
+			ExpectViews(_) => "expect-views"
+			ExpectAnim(_, _) => "expect-anim"
+			ExpectLeaving(_) => "expect-leaving"
 		}
 
 	## A check: every check is named `expect-...`.
@@ -471,7 +512,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1377,7 +1418,91 @@ Step := [
 			},
 		},
 		{ name: "labels", arity: Exactly(0), parse: Step.bare(Labels) },
+		{
+			name: "slide",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(v, c2) = Step.dec(c1, "the slider value")?
+				Ok((Slide(l, v), c2))
+			},
+		},
+		{ name: "dump", arity: Exactly(0), parse: Step.bare(Dump) },
+		{
+			name: "scroll",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(first, c2) = Step.uint(c1, "the first row in sight")?
+				(shown, c3) = Step.uint(c2, "the number of rows in sight")?
+				Ok((Scroll({ target, first, count: shown }), c3))
+			},
+		},
+		{
+			name: "expect-rows",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(k, c2) = Step.uint(c1, "the number of rows")?
+				Ok((ExpectRows(l, k), c2))
+			},
+		},
+		{
+			name: "expect-views",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(min, c2) = Step.uint(c1, "the fewest views")?
+				(max, c3) = Step.uint(c2, "the most views")?
+				Ok((ExpectViews({ target, min, max }), c3))
+			},
+		},
+		{
+			name: "expect-anim",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(i, c2) = Step.item(c1, "the values")?
+				v = match i {
+					F(sx) => Scm.string(sx, "the values")?
+					T(t) => t.text
+				}
+				_ = Step.anim_values(v) ? |why| Scm.bad(Step.sx_of(i), why)
+				Ok((ExpectAnim(l, v), c2))
+			},
+		},
+		{ name: "expect-leaving", arity: Exactly(1), parse: Step.count(|n| ExpectLeaving(n), "the leaving block count") },
 	]
+
+	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
+	## names the frame fields of the macOS animation wire (`MacAnim.Frame`).
+	anim_values : Str -> Try({}, Str)
+	anim_values = |v| {
+		names = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
+		var $seen = []
+		if v == "" {
+			return Err("expect-anim needs at least one NAME=NUMBER value")
+		}
+		for w in v.split_on(" ") {
+			match w.split_on("=") {
+				[n, num] => {
+					if !names.contains(n) {
+						return Err("unknown animated value ${n}; expected ${Step.or_list(names)}")
+					}
+					if $seen.contains(n) {
+						return Err("expect-anim names ${n} twice")
+					}
+					match Dec.from_str(num) {
+						Ok(_) => {}
+						Err(_) => return Err("the value of ${n} is not a number: ${num}")
+					}
+					$seen = $seen.append(n)
+				}
+				_ => return Err("an expect-anim value is NAME=NUMBER, got \"${w}\"")
+			}
+		}
+		Ok({})
+	}
 
 	## An attribute name: a bare word or a string in a form.
 	attr_name : Cur -> Try((Str, Cur), Scm.Problem)
@@ -1406,7 +1531,7 @@ Step := [
 			arity: Between(1, 2),
 			parse: |c| {
 				(path, c1) = Step.name_text(c, "the app's path")?
-				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui)])? else (Html, c1)
+				(view, c2) = if (Step.has_more(c1)) Step.choice(c1, "view", [("html", Html), ("dvui", Dvui), ("macos", Macos)])? else (Html, c1)
 				Ok((App({ path, view }), c2))
 			},
 		},
@@ -1583,7 +1708,8 @@ expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") ==
 expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
-expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop or dvui"
+expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui or macos"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
 expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"
@@ -1594,6 +1720,12 @@ expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: pr
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
+
+## The macOS animation checks (host steps).
+expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
+expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy or rotate"
+expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"opacity=x\"))))") == "1:56: the value of opacity is not a number: x"
+expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-leaving is a host step; put it in (only HOST ...)"
 
 # Why `Native.check` refuses the effect steps (`Native.run!` runs them).
 no_effects : Str

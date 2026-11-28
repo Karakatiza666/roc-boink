@@ -6,29 +6,29 @@ import AppKit
 
 /// The table keeps its own row model (`rows`) in step with the node tree:
 /// each child insert, remove or move the engine commands is one
-/// `insertRows`, `removeRows` or `moveRow` inside one `beginUpdates` per
-/// batch. A batch that changes more than `bulkLimit` rows (a mount, a new
-/// query, a `CLEAR`) instead reloads the table once from the node tree.
+/// `insertRows`, `removeRows` or `moveRow`, queued during the batch and
+/// made at its end, each its own update. (Not one `beginUpdates` per
+/// batch: with automatic row heights, the `endUpdates` of two new rows not
+/// yet measured makes NSTableView cache one row's height inside the caching
+/// of the other's, which it reports as a reentrant operation.) A batch that
+/// changes more than `bulkLimit` rows (a mount, a new query, a `CLEAR`)
+/// instead reloads the table once from the node tree.
 /// A row's own view is its cell view; the table creates nothing. A row
 /// from a row template has no views until the table first asks
 /// for it (`Host.realize`), so a list of thousands of rows creates views
 /// only for the rows scrolled into sight.
 ///
-/// A windowed list (`Ui.table_list`, which sets `window-start`) holds only
-/// the rows of the engine's window: the engine draws `window` rows of its
-/// view from `window-start` on and tells the list how many rows the view
-/// keeps (`view-rows`). The table has that many rows; table row `i` is the
-/// window's row `i - start`, and a row outside the window is a placeholder
-/// until the window reaches it. As the visible rows near the window's edge
-/// the list asks the engine for a new window (a `window` event, `start
-/// count`), a screenful beyond the visible rows on each side, at most once
-/// per pass of the run loop.
+/// A windowed list (`Mac.each_window`, C3) has `list-gap` children among its rows: a
+/// `list-gap` with `rows` = n stands for n table rows that are not mounted (it has no
+/// view). The table's rows are the sum along the children: a gap adds its `rows`, a `row`
+/// is the next index; so `numberOfRows` is the length of the whole list, and a row
+/// outside the mounted ones is a placeholder until the engine mounts it. The list sends
+/// `scroll` with "FIRST COUNT", the first row in sight and the rows in sight, once the
+/// run loop is idle after the visible rows or the row count changed (A5). Each row sends
+/// `focusin` and `focusout`, so the engine keeps the focused row mounted (the `pin` of
+/// the schema's `window`).
 final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     static let bulkLimit = 64
-    /// The fewest rows a windowed list draws beyond the visible ones, on
-    /// each side; a screenful when that is more.
-    static let overscan = 20
-
     let table = NSTableView()
     unowned let host: Host
     /// The rows the list holds: every row, or a windowed list's window.
@@ -43,32 +43,51 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         for (key, entry) in cells where entry.row.parent !== owner { gone.append(key) }
         for key in gone { cells.removeValue(forKey: key) }
     }
-    private var updating = false
     private var bulk = false
+    /// A row change of the batch, made at its end (`finish`).
+    private enum Change {
+        case insert(Node, Int)
+        /// The row index, and whether the row fades out (an outro, Anim.swift).
+        case remove(Int, Bool)
+        case move(Int, Int)
+    }
+    /// Rows of a LEAVE record: their removal fades them out (step M16).
+    private var fading = Set<ObjectIdentifier>()
+    func fadeOut(_ n: Node) { fading.insert(ObjectIdentifier(n)) }
+    private var queued: [Change] = []
+    /// The rows after the batch's changes so far; nil before the first.
+    private var next: [Node]?
     private var changes = 0
     /// Set while the host changes rows, so selection changes it causes are
     /// not reported as the user's.
     private var quiet = false
 
-    // A windowed list (`window-start` set).
+    // A windowed list (it has a `list-gap` child): its table rows, in runs.
     private(set) var windowed = false
-    /// The table row of the window's first row, and how many rows the
-    /// view keeps (the table's row count).
-    private(set) var start = 0
+    /// A run of table rows: one mounted `row`, or the rows of a `list-gap`.
+    private struct Run {
+        let first: Int
+        let count: Int
+        let node: Node?
+    }
+    private var runs: [Run] = []
+    /// The length of the whole list (`numberOfRows`).
     private(set) var total = 0
     /// The row count the table was last told.
     private var shownTotal = 0
-    /// The list element, which hears the `window` event.
+    /// The list element, which hears the `scroll` event.
     private weak var owner: Node?
-    /// The window last asked for, so an answer that draws less than it
-    /// (at the end of the view) is not asked again.
-    private var asked: (start: Int, count: Int)?
+    /// The report last sent, so the same one is not sent again.
+    private var asked: (first: Int, count: Int, total: Int)?
     private var reportQueued = false
-    /// A row the user selected outside the window: selected for the
+    /// A row the user selected outside the mounted ones: selected for the
     /// engine once the window holds it.
     private var pendingSelection: Int?
     /// A placeholder row's height: the first drawn row's.
     private var estimate = 0.0
+    /// The row that holds the focus (`focusin` sent, no `focusout` yet).
+    private weak var focused: Node?
+    private var focusWatch: NSKeyValueObservation?
 
     init(host: Host) {
         self.host = host
@@ -92,30 +111,44 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     // MARK: The window
 
-    /// `window-start` on the list element: the list is windowed, and the
-    /// engine's window starts at table row `at`.
-    func windowStart(_ at: Int, owner n: Node) {
-        windowed = true
-        owner = n
-        start = at
-    }
-
-    /// `view-rows`: how many rows the engine's view keeps.
-    func viewRows(_ count: Int) { total = count }
-
     /// The node table row `i` shows, or nil for a placeholder.
     func node(at i: Int) -> Node? {
-        let at = windowed ? i - start : i
-        return at >= 0 && at < rows.count ? rows[at] : nil
+        guard windowed else { return i >= 0 && i < rows.count ? rows[i] : nil }
+        var lo = 0, hi = runs.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if runs[mid].first + runs[mid].count <= i { lo = mid + 1 } else { hi = mid }
+        }
+        return lo < runs.count && runs[lo].first <= i ? runs[lo].node : nil
     }
 
     /// The table row of the held row `n`.
     func index(of n: Node) -> Int? {
-        rows.firstIndex(where: { $0 === n }).map { windowed ? $0 + start : $0 }
+        if windowed { return runs.first(where: { $0.node === n })?.first }
+        return rows.firstIndex(where: { $0 === n })
     }
 
-    /// Ask, once this pass of the run loop is over, whether the window
-    /// still covers the visible rows.
+    /// The table rows along `owner`'s children: a `list-gap` is its `rows`, a `row` is one.
+    private func walkRuns(_ owner: Node) {
+        runs = []
+        var at = 0
+        for child in owner.children where child.name != nil {
+            if child.name == Host.elementName("list-gap") {
+                let n = Int(child.attrs["rows"] ?? "") ?? 0
+                if n > 0 {
+                    runs.append(Run(first: at, count: n, node: nil))
+                    at += n
+                }
+            } else {
+                runs.append(Run(first: at, count: 1, node: child))
+                at += 1
+            }
+        }
+        total = at
+    }
+
+    /// Ask, once this pass of the run loop is over, whether the engine's window
+    /// still covers the rows in sight.
     func queueReport() {
         guard windowed, !reportQueued else { return }
         reportQueued = true
@@ -126,28 +159,73 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         }
     }
 
-    /// Ask the engine for a window around the visible rows when they come
-    /// within half the overscan of the window's edge (where the view goes
-    /// on past it).
-    private func report() {
-        guard windowed, let owner, total > 0, !halted else { return }
+    /// Send the engine the first row in sight and the rows in sight ("FIRST COUNT"),
+    /// unless it has them (A5); true when it sent them.
+    @discardableResult
+    func report() -> Bool {
+        guard windowed, let owner, total > 0, !halted else { return false }
         let visible = table.rows(in: table.visibleRect)
-        guard visible.length > 0 else { return }
-        let first = visible.location, shown = visible.length
-        let over = max(shown, ListBox.overscan)
-        let end = start + rows.count
-        let nearTop = start > 0 && first < start + over / 2
-        let nearEnd = end < total && first + shown > end - over / 2
-        guard nearTop || nearEnd else { return }
-        let want = (start: max(first - over, 0), count: shown + 2 * over)
-        if let asked, asked == want { return }
+        guard visible.length > 0 else { return false }
+        let want = (first: visible.location, count: visible.length, total: total)
+        if let asked, asked == want { return false }
         asked = want
-        host.dispatch("window", at: owner, text: "\(want.start) \(want.count)")
+        host.dispatch("scroll", at: owner, text: "\(want.first) \(want.count)")
+        return true
     }
 
     override func reflectScrolledClipView(_ clip: NSClipView) {
         super.reflectScrolledClipView(clip)
         queueReport()
+    }
+
+    override func layout() {
+        super.layout()
+        queueReport()
+    }
+
+    /// The rows in sight, and the rows that have a view (the test build's counts).
+    var inSight: Int { table.rows(in: table.visibleRect).length }
+    var viewCount: Int {
+        (0..<table.numberOfRows).filter { i in
+            table.view(atColumn: 0, row: i, makeIfNecessary: false).map { $0.identifier != ListBox.placeholderID } ?? false
+        }.count
+    }
+
+    /// One log line of the list's counts, for a spec's stderr (the test build).
+    func countsLine(_ list: Node) -> String {
+        let mounted = list.children.filter { $0.name == Host.elementName("row") }.count
+        return "boink-macos: list rows \(table.numberOfRows), views \(viewCount), in sight \(inSight), mounted \(mounted)\n"
+    }
+
+    // MARK: Focus (`focusin`, `focusout`)
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focusWatch = nil
+        guard let window else { return }
+        focusWatch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+            DispatchQueue.main.async { self?.focusMoved(window.firstResponder) }
+        }
+    }
+
+    /// The row whose cell holds `responder`: a view of a cell, or the field editor of one.
+    private func row(holding responder: NSResponder?) -> Node? {
+        var view = (responder as? NSTextView)?.delegate as? NSView ?? responder as? NSView
+        while let v = view {
+            if v is NSTableCellView { return cells.values.first(where: { $0.cell === v })?.row }
+            view = v.superview
+        }
+        return nil
+    }
+
+    /// The focus moved: the row it left sends `focusout`, the row it entered `focusin`.
+    private func focusMoved(_ responder: NSResponder?) {
+        guard windowed, !host.applying, !halted else { return }
+        let now = row(holding: responder)
+        if now === focused { return }
+        if let old = focused, old.parent === owner { host.dispatch("focusout", at: old) }
+        focused = now
+        if let now { host.dispatch("focusin", at: now) }
     }
 
     // MARK: Row changes from the command stream
@@ -157,11 +235,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         changes += 1
         if changes > ListBox.bulkLimit || windowed { bulk = true }
         if bulk { return false }
-        if !updating {
-            quiet = true
-            table.beginUpdates()
-            updating = true
-        }
+        quiet = true
         return true
     }
 
@@ -176,67 +250,74 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func inserted(_ n: Node, in parent: Node) {
+        if n.name == Host.elementName("list-gap") {
+            windowed = true
+            owner = parent
+        }
         guard n.name != nil, begin() else { return }
+        var model = next ?? rows
         let at = index(of: n, in: parent)
-        rows.insert(n, at: at)
-        table.insertRows(at: IndexSet(integer: at), withAnimation: [])
+        model.insert(n, at: at)
+        next = model
+        queued.append(.insert(n, at))
     }
 
     func removed(_ n: Node) {
-        guard n.name != nil, begin(), let at = rows.firstIndex(where: { $0 === n }) else { return }
-        rows.remove(at: at)
+        var model = next ?? rows
+        let fade = fading.remove(ObjectIdentifier(n)) != nil
+        guard n.name != nil, begin(), let at = model.firstIndex(where: { $0 === n }) else { return }
+        model.remove(at: at)
+        next = model
         cells.removeValue(forKey: ObjectIdentifier(n))
-        table.removeRows(at: IndexSet(integer: at), withAnimation: [])
+        queued.append(.remove(at, fade))
     }
 
     func moved(_ n: Node, in parent: Node) {
-        guard n.name != nil, begin(), let from = rows.firstIndex(where: { $0 === n }) else { return }
-        rows.remove(at: from)
+        var model = next ?? rows
+        guard n.name != nil, begin(), let from = model.firstIndex(where: { $0 === n }) else { return }
+        model.remove(at: from)
         let to = index(of: n, in: parent)
-        rows.insert(n, at: to)
-        table.moveRow(at: from, to: to)
+        model.insert(n, at: to)
+        next = model
+        queued.append(.move(from, to))
+    }
+
+    /// Make the batch's queued row changes, one update each, in order: the
+    /// row model and the table step together.
+    private func flush() {
+        let todo = queued
+        queued = []
+        next = nil
+        for change in todo {
+            switch change {
+            case let .insert(n, at):
+                rows.insert(n, at: at)
+                table.insertRows(at: IndexSet(integer: at), withAnimation: [])
+            case let .remove(at, fade):
+                rows.remove(at: at)
+                table.removeRows(at: IndexSet(integer: at), withAnimation: fade ? .effectFade : [])
+            case let .move(from, to):
+                rows.insert(rows.remove(at: from), at: to)
+                table.moveRow(at: from, to: to)
+            }
+        }
     }
 
     func cleared() { bulk = true }
 
-    /// End the batch: close the updates, or reload from the node tree.
+    /// End the batch: make its row changes, or reload from the node tree.
     func finish(_ owner: Node) {
-        if updating {
-            table.endUpdates()
-            updating = false
+        // A list made in this batch had no `inserted` calls: its mount is a reload, which
+        // finds the gaps of a windowed list.
+        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.elementName("list-gap") }) { windowed = true }
+        if bulk {
+            queued = []
+            next = nil
+        } else {
+            flush()
         }
         if windowed {
-            quiet = true
-            rows = owner.children.filter { $0.name != nil }
-            keepCells(of: owner)
-            if shownTotal != total {
-                // The view kept more or fewer rows: the table's rows are new.
-                shownTotal = total
-                table.reloadData()
-            } else {
-                // The window moved or its rows changed: redraw the rows the
-                // table holds views for (those in sight and the few it
-                // prepared around them) whose row is not the one shown.
-                let visible = table.rows(in: table.visibleRect)
-                let from = max(visible.location - visible.length - 4, 0)
-                let to = min(visible.location + 2 * visible.length + 4, shownTotal)
-                for i in from..<max(to, from) {
-                    guard let shown = table.view(atColumn: 0, row: i, makeIfNecessary: false) else { continue }
-                    let stale: Bool
-                    if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.cell } else { stale = shown.identifier != ListBox.placeholderID }
-                    if stale {
-                        table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
-                    }
-                }
-            }
-            quiet = false
-            bulk = false
-            changes = 0
-            if let p = pendingSelection, let n = node(at: p) {
-                pendingSelection = nil
-                if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
-            }
-            queueReport()
+            finishWindowed(owner)
             return
         }
         if bulk {
@@ -249,6 +330,52 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         bulk = false
         changes = 0
         quiet = false
+    }
+
+    /// End a windowed list's batch: its runs from the node tree, then the table: a reload
+    /// when the list was just mounted or more than `bulkLimit` rows changed, else the new
+    /// row count (A6) and a redraw of the rows in sight whose view is not the row's.
+    private func finishWindowed(_ owner: Node) {
+        self.owner = owner
+        quiet = true
+        walkRuns(owner)
+        keepCells(of: owner)
+        if shownTotal != total {
+            let reload = shownTotal == 0 || changes > ListBox.bulkLimit
+            shownTotal = total
+            if reload {
+                table.reloadData()
+            } else {
+                table.noteNumberOfRowsChanged()
+                redrawStale()
+            }
+        } else {
+            redrawStale()
+        }
+        quiet = false
+        bulk = false
+        changes = 0
+        if let p = pendingSelection, let n = node(at: p) {
+            pendingSelection = nil
+            if table.selectedRow == p { DispatchQueue.main.async { [weak self] in self?.host.dispatch("select", at: n) } }
+        }
+        queueReport()
+    }
+
+    /// Redraw the rows the table holds views for (those in sight and the few it prepared
+    /// around them) whose view is not the one the row's node has.
+    private func redrawStale() {
+        let visible = table.rows(in: table.visibleRect)
+        let from = max(visible.location - visible.length - 4, 0)
+        let to = min(visible.location + 2 * visible.length + 4, shownTotal)
+        for i in from..<max(to, from) {
+            guard let shown = table.view(atColumn: 0, row: i, makeIfNecessary: false) else { continue }
+            let stale: Bool
+            if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.cell } else { stale = shown.identifier != ListBox.placeholderID }
+            if stale {
+                table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
+            }
+        }
     }
 
     // MARK: Data source and delegate

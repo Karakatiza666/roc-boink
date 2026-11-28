@@ -80,7 +80,7 @@ boink_keys = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, m, env, d, ev|
 	match boink_i {
 		# Keep.boink:12:23 click, full
 		0 => {
@@ -90,6 +90,13 @@ boink_acts = |boink_i, m, _env, _d, ev|
 		}
 		# Keep.boink:14:57 scroll, window
 		1 => { ..m, win: Lift.window_scrolled(m.win, ev) }
+		# Keep.boink:14:57 focusin, window pin
+		2 => {
+			r = boink_item_0(m, env, d)
+			{ ..m, win: Lift.window_pinned(m.win, boink_str(r), env.get(d) ?? 0) }
+		}
+		# Keep.boink:14:57 focusout, window unpin
+		3 => { ..m, win: Lift.window_unpinned(m.win, env.get(d) ?? 0) }
 		_ => crash "boink: no handler ${boink_i.to_str()} in Keep.boink"
 	}
 
@@ -122,7 +129,7 @@ boink_view =
 							boink_t(1),
 							|boink_key|
 								if boink_key == "0" {
-									View.node("row", [], [View.node("text", [], [TextOf(boink_t(3))])])
+									View.node("row", [boink_on("focusin", 4, 2), boink_on("focusout", 4, 3)], [View.node("text", [], [TextOf(boink_t(3))])])
 								} else {
 									View.node("list-gap", [Hole(11, "rows", boink_t(2))], [])
 								},
@@ -164,6 +171,8 @@ boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "row", b: "", i: 0, j: 0 },
+	{ c: 24, n: 0, a: "focusin", b: "2", i: 2, j: 0 },
+	{ c: 24, n: 0, a: "focusout", b: "2", i: 3, j: 0 },
 	{ c: 1, n: 1, a: "text", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "4", i: 3, j: 0 },
 ]

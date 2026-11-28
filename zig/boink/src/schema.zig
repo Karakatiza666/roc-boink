@@ -1001,9 +1001,9 @@ test "schema: the window entries (LW2): html and macos lift, dvui host, core non
     try std.testing.expectEqualStrings("div", h.spacerOf("section").?.tag);
     try std.testing.expect(d.statics.len == 2 and eql(d.statics[0].name, "class") and eql(d.statics[0].value, "boink-spacer"));
     try std.testing.expect(eql(d.statics[1].name, "aria-hidden") and eql(d.statics[1].value, "true"));
-    // macOS: rows in a `list-gap`, no px, no fillers, no pin; only in a `list`.
+    // macOS: rows in a `list-gap`, no px, no fillers, a pin on the row's focus events (M6); only in a `list`.
     const m = macos.window.?;
-    try std.testing.expect(m.mode == .lift and !m.fill and m.pin == null and m.suffix.len == 0 and m.through.len == 0);
+    try std.testing.expect(m.mode == .lift and !m.fill and m.pin != null and std.mem.eql(u8, m.pin.?.in, "focusin") and std.mem.eql(u8, m.pin.?.out, "focusout") and m.suffix.len == 0 and m.through.len == 0);
     try std.testing.expect(m.parents.len == 1 and eql(m.parents[0], "list"));
     const g = m.spacerOf("list").?;
     try std.testing.expect(g.hole == 11 and eql(g.tag, "list-gap") and eql(g.name, "rows") and g.statics.len == 0);

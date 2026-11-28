@@ -1,0 +1,26 @@
+test "search-select"
+ok 1 expect-visible text "10000 of 10000 contacts"
+ok 2 expect-visible text "No contact selected"
+ok 3 expect-rows css "list" 10000
+ok 4 expect-views css "list" 1 40
+ok 5 expect-visible text "Ada.Hopper0@example.com"
+ok 6 fill css "text-field" "Ada"
+ok 7 expect-visible text "1000 of 10000 contacts"
+ok 8 expect-rows css "list" 1000
+ok 9 expect-views css "list" 1 40
+ok 10 expect-visible text "Ada.Knuth10@example.com"
+ok 11 click role listitem "Ada Knuth Ada.Knuth10@example.com"
+ok 12 expect-absent text "No contact selected"
+ok 13 expect-count text "Ada.Knuth10@example.com" 2
+ok 14 scroll css "list" 500 17
+ok 15 expect-rows css "list" 1000
+ok 16 expect-views css "list" 1 40
+ok 17 expect-visible text "Ada.Hopper5000@example.com"
+ok 18 expect-count text "Ada.Knuth10@example.com" 1
+ok 19 scroll css "list" 0 17
+ok 20 expect-count text "Ada.Knuth10@example.com" 2
+ok 21 fill css "text-field" @0 ""
+ok 22 expect-visible text "10000 of 10000 contacts"
+ok 23 expect-rows css "list" 10000
+ok 24 expect-views css "list" 1 40
+passed 24 of 24

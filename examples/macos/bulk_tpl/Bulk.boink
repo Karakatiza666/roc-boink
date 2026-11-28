@@ -1,0 +1,32 @@
+<script lang="roc">
+import core.Ctx
+
+# Step M6: a list of 1,000 rows mounted at once (a table of 1,000 `row` elements made in
+# one batch, with views only for the rows in sight, C2), then a bulk change over 64 rows:
+# "Odd" removes 500 rows in one batch, "All" mounts them again. A batch of more than 64 row
+# changes reloads the table once instead of one update for each row (Lists.swift).
+Model : { rows : List(U64), only_odd : Bool }
+
+shown : Bool, U64 -> Bool
+shown = |only_odd, r| !only_odd or r % 2 == 1
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: (0.U64..<1000).iter().map(|i| i).collect(), only_odd: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Fill} width={AtLeast(360)}>
+	<hstack spacing={8}>
+		<button onclick={|_| only_odd = Bool.True}>Odd</button>
+		<button onclick={|_| only_odd = Bool.False}>All</button>
+		<text color={SecondaryLabel}>{rows.keep_if(|r| shown(only_odd, r)).len()} rows</text>
+	</hstack>
+	<list opening-height={320} width={Fill} height={Fill}>
+		{#each rows.keep_if(|r| shown(only_odd, r)) as r (r)}
+			<row spacing={8}>
+				<text>Row {r}</text>
+			</row>
+		{/each}
+	</list>
+</vstack>
