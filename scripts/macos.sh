@@ -14,10 +14,11 @@
 #                                      (libobjc, the frameworks and the Swift runtime
 #                                      libraries; never downloaded, never shipped)
 #                                      and platforms/macos/targets/macos-sysroot (sysroot)
-#   scripts/macos.sh sysroot           platforms/macos/targets/macos-sysroot: a link to this
-#                                      Mac's SDK, which roc's linker takes as -syslibroot, so
-#                                      the stubs' re-exports (Foundation of libswiftFoundation,
-#                                      libobjc of the frameworks) resolve by install name
+#   scripts/macos.sh sysroot           platforms/macos/targets/macos-sysroot, which roc's
+#                                      linker takes as -syslibroot and links every stub of:
+#                                      libSystem and the stubs above with every stub they
+#                                      re-export, at their SDK paths (scripts/macos-sysroot.py),
+#                                      so each re-export resolves by its install name
 #   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
 #                                      host, into .tmp/macos/APP
 #   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
@@ -121,11 +122,12 @@ undefined_by_owner() { # lib
 }
 
 sysroot() {
-	local sdk
+	local sdk roots f
 	sdk=$(sdk_path)
-	rm -rf "$PF/targets/macos-sysroot"
-	ln -s "$sdk" "$PF/targets/macos-sysroot"
-	echo "macos: $PF/targets/macos-sysroot -> $sdk"
+	roots="usr/lib/libSystem.tbd $SDK_LIBS"
+	for f in $SDK_FRAMEWORKS; do roots="$roots System/Library/Frameworks/$f.framework/$f.tbd"; done
+	# shellcheck disable=SC2086
+	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
 }
 
 build() { # app
