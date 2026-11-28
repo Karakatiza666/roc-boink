@@ -2176,11 +2176,12 @@ pub const Gen = struct {
             first = false;
         }
         try ccall.s(g.a, if (first) "})" else " })");
-        // The op list: the same arguments, then the Ctx maker and the stubs.
+        // The op list: the same arguments, then the Ctx maker, the stubs and the settle of the
+        // template's `ops` (AW6.3a: every component's `ops` takes it).
         var ops: Buf = .{};
         try ops.f(g.a, "{s}.ops{s}", .{ tag, ccall.text.items[tag.len + ".view".len ..] });
         ops.text.items.len -= 1;
-        try ops.s(g.a, ", boink_cx, boink_st)");
+        try ops.s(g.a, ", boink_cx, boink_st, boink_settle!)");
         const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
         return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps) } };
@@ -5800,9 +5801,9 @@ pub const Gen = struct {
         const M = g.model;
         const sp = if (C) "scope, props, " else "";
         const any_with = mainArms(g.acts_with.items) > 0;
-        // An await in the op list (op 17), or a plain view (its awaits, AW11): `ops` takes the
-        // platform's settle, and each op gets it.
-        const settles = g.op_settle or g.raw_ops.items.len > 0;
+        // An await in the op list (op 17), a plain view (its awaits, AW11) or a component (its
+        // `ops` takes the settle, AW6.3a): `ops` takes the platform's settle, and each op gets it.
+        const settles = g.op_settle or g.raw_ops.items.len > 0 or g.comp_ops.items.len > 0;
         const sx = if (settles) ", boink_settle!" else "";
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----");
@@ -5872,7 +5873,7 @@ pub const Gen = struct {
         if (g.comp_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The ops of the components used here.");
-            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st|", .{sp}));
+            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st, boink_settle!|", .{sp}));
             try o.ln(a, 1, "match boink_n {");
             for (g.comp_ops.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
             try o.ln(a, 2, "_ => []");
@@ -5960,7 +5961,7 @@ pub const Gen = struct {
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                "Template.{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st), gates: [] }"
+                try g.print("Template.{{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{sx})
             else if (g.raw_ops.items.len > 0)
                 try g.print("boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s})", .{sx})
             else
@@ -5998,7 +5999,7 @@ pub const Gen = struct {
             try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }");
             if (has_comp) {
                 try o.ln(a, 3, "} else if (boink_o.c == 100) {");
-                try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st)), gates: boink_a.gates }");
+                try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }");
             }
             try o.ln(a, 3, "} else {");
             try o.ln(a, 4, try g.print("{{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st{s})), gates: boink_a.gates }}", .{sx}));
@@ -6009,20 +6010,22 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
 
         } else {
-            if (!C) try o.ln(a, 0, try g.print("boink_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ M, if (g.op_settle) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
+            if (!C) try o.ln(a, 0, try g.print("boink_list : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> List(Template.Op({s}))", .{ M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
             if (has_comp) {
                 try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}|", .{ sp, sx }));
-                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s})))", .{ sp, sp, sx }));
+                try o.ln(a, 1, try g.print("boink_spec.fold([], |boink_a, boink_o| if (boink_o.c == 100) boink_a.concat(boink_comp({s}boink_o.i, boink_cx, boink_st, boink_settle!)) else boink_a.append(boink_op({s}boink_o, boink_cx, boink_st{s})))", .{ sp, sp, sx }));
             } else {
                 try o.ln(a, 0, try g.print("boink_list = |{s}boink_spec, boink_cx, boink_st{s}| boink_spec.map(|boink_o| boink_op({s}boink_o, boink_cx, boink_st{s}))", .{ sp, sx, sp, sx }));
             }
         }
         try o.ln(a, 0, "");
+        const st = if (settles) "boink_settle!" else "_boink_settle!";
         if (C) {
-            try o.ln(a, 0, "boink_template = |scope, props, boink_cx, boink_st| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)");
+            // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
+            // nothing in it settles.
+            try o.ln(a, 0, try g.print("boink_template = |scope, props, boink_cx, boink_st, {s}| boink_list(scope, props, boink_spec_0, boink_cx, boink_st{s})", .{ st, sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
-            const st = if (settles) "boink_settle!" else "_boink_settle!";
             if (has_raw) {
                 try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, sx }));
             } else {
@@ -7304,6 +7307,50 @@ test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mo
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = isrc };
     try std.testing.expectError(error.Reported, compile(a, isrc, .{ .file = "M.boink", .module = "M" }, &d3));
     try std.testing.expectEqualStrings("EACH", d3.items.items[0].title);
+}
+
+test "component settle (AW6.3a, D1): every component's `ops` takes the settle; the parent passes its own" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A component with no await and no component: it names the settle `_boink_settle!`.
+    const child = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n<b>{label}: {count}</b>";
+    var d: Diag = .{ .gpa = a, .file = "Counter.boink", .src = child };
+    const c = try compile(a, child, .{ .file = "Counter.boink", .module = "Counter", .schema = &schemam.html }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)\n") != null);
+    // markup.zig finds a component module by this line start.
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\nboink_template = |scope, props") != null);
+    // A template that uses it: its `ops` names the settle and gives it to the component's `ops`.
+    const parent = "<script lang=\"roc\">\nimport Counter\nModel : { total : Counter.Model, n : U64 }\n</script>\n<main><p>{n}</p><Counter state={total} label=\"T\" /></main>";
+    var d2: Diag = .{ .gpa = a, .file = "P.boink", .src = parent };
+    const p = try compile(a, parent, .{ .file = "P.boink", .module = "P", .schema = &schemam.html }, &d2);
+    for ([_][]const u8{
+        "boink_template = |boink_cx, boink_settle!| Template.{ ops: boink_list(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!), gates: [] }",
+        "boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|",
+        "boink_a.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!))",
+        "0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)",
+    }) |n| if (std.mem.indexOf(u8, p.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, p.roc });
+        return error.TestUnexpectedResult;
+    };
+    // A component that uses a component passes the settle of its own `ops` on.
+    const mid = "<script lang=\"roc\" component>\nimport Counter\nModel : { total : Counter.Model }\n</script>\n<div><Counter state={total} label=\"T\" /></div>";
+    var d3: Diag = .{ .gpa = a, .file = "Mid.boink", .src = mid };
+    const m = try compile(a, mid, .{ .file = "Mid.boink", .module = "Mid", .schema = &schemam.html }, &d3);
+    for ([_][]const u8{
+        "boink_template = |scope, props, boink_cx, boink_st, boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+        "boink_comp = |scope, props, boink_n, boink_cx, boink_st, boink_settle!|",
+        "boink_comp(scope, props, boink_o.i, boink_cx, boink_st, boink_settle!)",
+        "boink_cx, boink_st, boink_settle!)\n",
+    }) |n| if (std.mem.indexOf(u8, m.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, m.roc });
+        return error.TestUnexpectedResult;
+    };
+    // A template with no component and no await keeps `_boink_settle!`.
+    const plain = "<script lang=\"roc\">\nModel : { n : U64 }\n</script>\n<p>{n}</p>";
+    var d4: Diag = .{ .gpa = a, .file = "Q.boink", .src = plain };
+    const q = try compile(a, plain, .{ .file = "Q.boink", .module = "Q", .schema = &schemam.html }, &d4);
+    try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
 }
 
 test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, the default key" {

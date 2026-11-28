@@ -10,6 +10,8 @@
 #                          counter, jsbench, todomvc, stress, shared, outer_tpl, widgets
 #                          (the CONSOLIDATE gate word "sizes"), jsbench_tpl, todomvc_tpl
 #   web/speed/jsbench_tpl.wasm   the same at --opt=speed (the jfb entry)
+#   web/size/parts_tpl.wasm   release-ops, --opt=size, recorded only (budget "-", in NOBUDGET):
+#                          the components app (BOINK_TASK_WRITES "AW6.3a result")
 #   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib)
 #   desktop/libhost-<profile>.a, dvui/headless/libhost.a   host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
@@ -21,7 +23,8 @@
 #   size != recorded, size <= budget    pass, with a line that asks for --update
 #   a key with no line, a line with no key   FAIL
 # --update writes perf/sizes.tsv: the new sizes, the kept budgets, and for a new key the
-# budget recorded + 1 %, rounded up to 64 B (BOINK_BENCHMARKS Q2). Host lines and their
+# budget recorded + 1 %, rounded up to 64 B (BOINK_BENCHMARKS Q2), or "-" for a key in
+# NOBUDGET. Host lines and their
 # header line are kept unless --hosts measured them.
 #
 # Run from anywhere; it works in the repo it lives in. It runs `zig build host boink` first
@@ -73,7 +76,10 @@ web/size/outer_tpl.wasm size examples/outer_tpl/app.roc
 web/size/widgets.wasm size examples/widgets/app.roc
 web/size/jsbench_tpl.wasm size examples/jsbench_tpl/app.roc
 web/size/todomvc_tpl.wasm size examples/todomvc_tpl/app.roc
-web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc"
+web/speed/jsbench_tpl.wasm speed examples/jsbench_tpl/app.roc
+web/size/parts_tpl.wasm size examples/parts_tpl/app.roc"
+# Keys recorded with no budget ("-"): a new line of one gets "-", not recorded + 1 %.
+NOBUDGET="web/size/parts_tpl.wasm"
 
 t0=$(date +%s)
 rm -rf "$WORK"
@@ -201,6 +207,8 @@ if [ $UPDATE -eq 1 ]; then
 			*)
 				if [ -n "$line" ]; then
 					bud=${line#*$'\t'}
+				elif [[ " $NOBUDGET " == *" $key "* ]]; then
+					bud=-
 				else
 					bud=$(((bytes * 101 + 99) / 100))
 					bud=$(((bud + 63) / 64 * 64))

@@ -141,4 +141,4 @@ boink_op = |scope, props, boink_o, _boink_cx, boink_st| {
 
 boink_list = |scope, props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(scope, props, boink_o, boink_cx, boink_st))
 
-boink_template = |scope, props, boink_cx, boink_st| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)
+boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)

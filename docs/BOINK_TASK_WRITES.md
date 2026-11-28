@@ -2224,3 +2224,71 @@ Every row equals the record (the record of `497efcb`, which AW9.2 also equals): 
 | Finding: the part's holes in an each | A hole of a `{:then}` part in an `{#each}` that reads only the part value (`{got}`) is in the list's scope (`/rows`, from `enclosingBits`), not in `/@part`. So any item write calls it (`bump` of a settled row: 2 calls). Not changed here: it changes every part in an each |
 | Finding: an item write calls every hole of the item | The other holes of an item are in `/rows /rows.x`; the label `/rows` overlaps every item write (`rows[].n`), so on DVUI an item write calls all holes of the item, as `labels.txt` and `todos.txt` show. Only the await's key scope leaves the list out (this step) |
 | Finding: `rows = rows.swap(0, 1)` on DVUI | In this golden, a handler `rows = rows.swap(0, 1)` (a shape edit, `click =/rows`, mode 4) failed the DVUI engine check: "broken promise: read set: after the "click" handler, whose write set the template states, a key of an each changed from "1" to "2"". The golden uses `rows = flip(rows)` (a plain write). Not isolated from item awaits; for the desktop session (engine, host) |
+
+## AW6.3a result: the settle interface for components (D1)
+
+Built 2026-11-28 on `b86ab1d` (BOINK_CONSOLIDATE row AW6, step 6.3a of `.tmp/design/aw63.md`, decision U1). Before, a component's `ops` had no settle: the parent called `Tag.ops(scope, props, boink_cx, boink_st)`. An await in a component (step 6.3b) needs the platform's settle in the component's op list. Each `.boink` compiles alone, so the parent does not know if a component has an await.
+
+### AW6.3a.1 The interface (D1)
+
+| Part | Form |
+|---|---|
+| Component (`boink_template`) | `\|scope, props, boink_cx, boink_st, boink_settle!\|`, a 5th parameter. `_boink_settle!` when nothing in the component settles (no await, no component). markup.zig still finds a component module by `"\nboink_template = \|scope, props"` |
+| Use (parent) | `Tag.ops(boink_scope_N, { ... }, boink_cx, boink_st, boink_settle!)`: the settle of the parent's own `ops` |
+| Parent op list | A template that uses a component names the settle in `boink_template` and gives it to `boink_list` or `boink_tmpl`, and they give it to `boink_comp = \|..., boink_n, boink_cx, boink_st, boink_settle!\|`. `boink_op` names it `_boink_settle!` when no await and no switch branch reads it (as in AW11) |
+| Component in a component | The middle component names `boink_settle!` and passes it on; a switch branch in a component gives it to `boink_list` too |
+| Today | No component can have an await (`AWAIT COMPONENT` stays until 6.3b). So every component gets the settle; a component that uses no component names it `_boink_settle!` |
+| Type | The settle has the type of the root's: `(U32, View(Model) => {})`. A component module has no annotations; `roc check` of the use types it |
+
+### AW6.3a.2 The ladder (build and measure D1; D2 only if D1 costs)
+
+Measured as `scripts/perf-record.sh sizes` builds: `scripts/roc-build-app.sh <roc> size <app> <out> release` (release-ops for a template app, `--opt=size`). The m2 app is `tests/boink/m2` (the golden `Shop.boink`, `Counter.boink`, `Plain.roc`). Its `app.roc` exposes no `ops`, so the measure used a copy of the case with `ops = Shop.ops` (`tests/boink/zz_m2size` in the worktree, deleted after the measure; not in the patch). Logs: `.tmp/aw63a/ladder-before.res`, `ladder-after.res`.
+
+| App | Base `b86ab1d` (B) | D1 (B) | Δ |
+|---|---|---|---|
+| `examples/parts_tpl` | 107,841 | 107,841 | 0 |
+| m2 app (`tests/boink/m2`, with `ops`) | 114,105 | 114,105 | 0 |
+
+The two wasm files of each app differ in 4 bytes at the same size. D2 (sibling scan, `Options.await_comps`, scope.zig `hasAwait`) was not built: D1 met the rule of U1 (+0 B on parts_tpl and the m2 app, every recorded row equal).
+
+Every recorded row with D1 (`scripts/perf-record.sh sizes`, no `--update`; `.tmp/aw63a/sizes.res`), against `perf/sizes.tsv` (record of `37eb364`, equal to `b86ab1d`):
+
+| Key | Record (B) | D1 (B) | Δ |
+|---|---|---|---|
+| `web/size/counter.wasm`, `jsbench`, `todomvc`, `stress`, `shared` | 73,588, 95,767, 119,455, 146,236, 99,943 | equal | 0 |
+| `web/size/outer_tpl.wasm`, `widgets` | 72,388, 324,008 | equal | 0 |
+| `web/size/jsbench_tpl.wasm`, `todomvc_tpl` | 84,589, 102,188 | equal | 0 |
+| `web/speed/jsbench_tpl.wasm` | 103,782 | equal | 0 |
+| `web/runtime.js.raw`, `web/runtime.js.br` | 82,122, 22,847 | equal | 0 |
+| `web/size/parts_tpl.wasm` (new, budget `-`) | new line | 107,841 | - |
+
+Before the record had the new key, the run exited 1 for one reason: `web/size/parts_tpl.wasm` had no line. `scripts/perf-record.sh sizes --update` then wrote it as the line `web/size/parts_tpl.wasm 107841 -` (tab-separated) (`.tmp/aw63a/sizes-update.res`). The diff of `perf/sizes.tsv` changes only the header lines `commit`, `date` and `machine`, and adds that line (`.tmp/aw63a/sizes-diff.res`). After the update, `sizes` passes: every size equals the record (`sizes-after-update.res`). For a row with budget `-` the check skips only the budget test: with the recorded value of parts_tpl set to 107,000 for one run, `sizes` passed and reported `web/size/parts_tpl.wasm: 107841 B, recorded 107000 B (841 B), budget - B` and "1 size(s) differ from the record" (`sizes-differs-probe.res`; the file was restored, cmp equal). No app of the record has a component, so D1 does not reach them.
+
+### AW6.3a.3 Decision
+
+D1. The size rule of U1 holds, and D1 has one `ops` type for every component and no cross-file work: the parent's output does not depend on the component's content. D2 stays the fall-back if a later component app shows a cost.
+
+### AW6.3a.4 Tests and mutant
+
+| Test | Check |
+|---|---|
+| Goldens | `tests/boink/m2/Counter.roc` (the 5-parameter `boink_template`) and `tests/boink/m2/Shop.roc` (`boink_comp` and `Counter.ops` with the settle). No other golden has a component, so no other golden changed. With the base gen.zig the goldens differ (`.tmp/aw63a/revert-check.res`), so `boink-test` fails |
+| Unit test "component settle (AW6.3a, D1)" | The component's `boink_template` with `_boink_settle!`; the parent's `boink_template`, `boink_comp` and the call `Counter.ops(..., boink_cx, boink_st, boink_settle!)`; a component that uses a component passes `boink_settle!` on; a template with no component keeps `_boink_settle!` |
+
+| Mutant | Caught by |
+|---|---|
+| The parent passes `\|_, _\| {}` to the component in place of its settle (`Tag.ops(..., boink_cx, boink_st, \|_, _\| {})`; `.tmp/aw63a/mut-noop-settle.res`) | The unit test "component settle (AW6.3a, D1)": `missing 0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)`; 90 pass, 1 fail of 91 |
+
+There is no e2e test yet: no component has an await, so no settle reaches a component. Step 6.3c adds it.
+
+### AW6.3a.5 Gates (each capped, one at a time; base `b86ab1d`; `.tmp/aw63a/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 217 PASS, 0 FAIL; only `m2/Shop.roc` and `m2/Counter.roc` changed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` (roc through the build-and-exec shim `.tmp/rocwrap/roc`: with the plain roc every test exits 2 on the Playwright package warning, `.tmp/aw63a/e2e-templates-1-plainroc.res`) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (the same shim) |
+| `scripts/ci.sh --only dvui-check` | pass |
+| `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
+| `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts_tpl.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts_tpl 107841, budget `-`. After: pass, every size equals the record |
