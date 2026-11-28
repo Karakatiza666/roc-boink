@@ -586,6 +586,16 @@ final class StepRun {
             c.restoreGState()
             fputs("boink-macos: screenshot of the layer tree (presentation \(layer.presentation() != nil))\n", __stderrp)
         }
+        // The window's background behind the views, in the window's appearance (the views draw
+        // none): a dark run's light text then shows on its dark background.
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            let c = ctx.cgContext
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                c.setBlendMode(.destinationOver)
+                c.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                c.fill(CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh))))
+            }
+        }
         guard let png = rep.representation(using: .png, properties: [:]) else {
             fputs("boink-macos: screenshot: no PNG\n", __stderrp)
             return
