@@ -432,7 +432,8 @@ final class StepRun {
         guard let view = host.window.contentView else { return }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-            fputs("boink-macos: screenshot: no bitmap for \(view.bounds)\n", __stderrp)
+            // No interpolation of the rect: its CGFloat metadata is in libswiftCoreGraphics, which the app does not link.
+            fputs("boink-macos: screenshot: no bitmap\n", __stderrp)
             return
         }
         view.cacheDisplay(in: view.bounds, to: rep)

@@ -8,6 +8,5 @@
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
 #              one line per app
 # Hook for a later step (not implemented): spec <name>.
-host
 app counter_tpl
 app todos_tpl
