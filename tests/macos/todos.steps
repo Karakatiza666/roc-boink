@@ -1,0 +1,22 @@
+# examples/macos/todos_tpl on the Linux test host (zig build macos-linux-test), as
+# upstream's add-toggle-filter.scm: add, toggle, filter, delete. A row is one CLONE (C2)
+# with its views; a filter step removes and mounts rows; a delete is one REMOVE.
+start
+dump
+fill text-field "milk"
+submit form
+fill text-field "eggs"
+submit form
+fill text-field "bread"
+submit form
+dump
+toggle checkbox "eggs"
+dump
+choose segmented "Active"
+dump
+choose segmented "Done"
+dump
+choose segmented "All"
+click button "Delete" @0
+dump
+render

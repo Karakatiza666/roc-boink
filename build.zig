@@ -20,6 +20,7 @@
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
+//!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; counter_tpl and todos_tpl on it (tests/macos/)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
@@ -392,6 +393,7 @@ pub fn build(b: *std.Build) void {
     addDvui(b, roc);
     addTailwind(b);
     addMacosEngine(b);
+    addMacosLinux(b, roc);
 }
 
 // ==================================================================== macOS engine adapter (T13)
@@ -446,6 +448,70 @@ fn addMacosEngine(b: *std.Build) void {
     const nm = b.addRunArtifact(b.addTest(.{ .name = "macos-engine-nm", .root_module = nm_mod }));
     nm.has_side_effects = true;
     test_step.dependOn(&nm.step);
+}
+
+// The Linux test target of the macOS platform (decision O1, step M0): a real `.boink`
+// macOS app built for x64glibc (an archive, platforms/macos/main.roc) and linked with the
+// Linux test host (platforms/macos/engine/linux_host.zig: root.zig, the same adapter and
+// engine, with a recording sink instead of the Swift host).
+//   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
+//   zig build macos-linux-test
+//                            examples/macos/counter_tpl and todos_tpl with `boink build
+//                            --target=x64glibc`, linked with it, each run on its step list
+//                            tests/macos/<app>.steps; the transcript (records by kind, views
+//                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
+//                            (-Dmacos-update writes the transcripts there instead)
+fn addMacosLinux(b: *std.Build, roc: []const u8) void {
+    const linux = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .gnu });
+    const update = b.option(bool, "macos-update", "zig build macos-linux-test: write the transcripts to tests/macos/<app>.out") orelse false;
+    const host = b.addLibrary(.{ .linkage = .static, .name = "host", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/macos/engine/linux_host.zig"),
+        .target = linux,
+        .optimize = .ReleaseSafe,
+        .link_libc = true,
+        .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) }},
+    }) });
+    const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
+    b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
+
+    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl and todos_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const apps = [_]struct { name: []const u8, module: []const u8 }{
+        .{ .name = "counter", .module = "Counter" },
+        .{ .name = "todos", .module = "Todos" },
+    };
+    var last: *std.Build.Step = &host.step;
+    for (apps) |app| {
+        const dir = b.fmt("examples/macos/{s}_tpl", .{app.name});
+        const build_app = b.addSystemCommand(&.{ boink_path, "build", b.fmt("--roc={s}", .{roc}), "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("macos-{s}.a", .{app.name}));
+        build_app.addFileArg(b.path(b.fmt("{s}/app.roc", .{dir})));
+        build_app.addFileInput(b.path(b.fmt("{s}/{s}.boink", .{ dir, app.module })));
+        for ([_][]const u8{ "main.roc", "Host.roc" }) |f| build_app.addFileInput(b.path(b.fmt("platforms/macos/{s}", .{f})));
+        build_app.has_side_effects = true;
+        if (boink_step) |s| build_app.step.dependOn(s);
+        // One Roc build at a time (memory).
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-target", "x86_64-linux-gnu", "-o" });
+        const exe = link.addOutputFileArg(b.fmt("macos-{s}", .{app.name}));
+        link.addFileArg(host.getEmittedBin());
+        link.addFileArg(app_a);
+        const run = b.addSystemCommand(&.{ "sh", "-c",
+            \\echo "[macos-linux] $5"
+            \\timeout 60 "$1" "$2" > "$4"; c=$?
+            \\if [ "$6" = 1 ]; then cp "$4" "$3"; else diff -u "$3" "$4" || exit 1; fi
+            \\exit $c
+        , "sh" });
+        run.addFileArg(exe);
+        run.addFileArg(b.path(b.fmt("tests/macos/{s}.steps", .{app.name})));
+        run.addFileArg(b.path(b.fmt("tests/macos/{s}.out", .{app.name})));
+        _ = run.addOutputFileArg(b.fmt("{s}.out", .{app.name}));
+        run.addArg(app.name);
+        run.addArg(if (update) "1" else "0");
+        run.has_side_effects = true;
+        run.stdio = .inherit;
+        last = &run.step;
+    }
+    step.dependOn(last);
 }
 
 fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
