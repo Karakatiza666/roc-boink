@@ -219,7 +219,9 @@ extension StepRun {
             }
             func ms(_ s: Double) -> String { String(format: "%.2f", s * 1000) }
             fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
-            if got < Int(try num(rest[1])) || got > Int(try num(rest[2])) { throw fail("\(counter): got \(got)") }
+            let fewest = Int(try num(rest[1]))
+            let most = Int(try num(rest[2]))
+            if got < fewest || got > most { throw fail("\(counter): got \(got)") }
             return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
             guard rest.count == 1 else { throw Stop.bad }
