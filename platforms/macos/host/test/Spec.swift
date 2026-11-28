@@ -192,7 +192,9 @@ extension StepRun {
             guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
             let name = StepRun.unquoted(rest[0])
             let dir = ProcessInfo.processInfo.environment["BOINK_SHOT_DIR"] ?? FileManager.default.currentDirectoryPath
-            screenshot(name.hasPrefix("/") ? name : dir + "/" + name, layers: true)
+            // The layer tree shows the animations in flight; without one, `cacheDisplay` draws the
+            // views (a progress bar draws only there).
+            screenshot(name.hasPrefix("/") ? name : dir + "/" + name, layers: !host.anim.plays.isEmpty || !host.anim.leaving.isEmpty)
             return
         case "press":
             // A chord at the focus (C4): `press focused "Meta+n"`; the locator form is not read.
