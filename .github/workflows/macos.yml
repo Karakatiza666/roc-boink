@@ -35,7 +35,7 @@ jobs:
       lives: ${{ steps.pick.outputs.lives }}
       timings: ${{ steps.pick.outputs.timings }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: pick
         run: |
           jobs=$(sed 's/#.*//; s/[[:space:]]*$//; /^$/d' ci/macos-jobs)
@@ -63,7 +63,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - name: macos-engine
         shell: bash
@@ -71,7 +71,7 @@ jobs:
       - name: macos-engine-test
         shell: bash
         run: tools/zig/zig build macos-engine-test 2>&1 | tee engine-test.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-engine
@@ -84,7 +84,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - name: build boink
         shell: bash
@@ -98,7 +98,7 @@ jobs:
             echo "== $f"
             zig-out/bin/boink check "$f"
           done 2>&1 | tee boink-check.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-check
@@ -113,12 +113,12 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/select-xcode
       - name: typecheck
         shell: bash
         run: scripts/macos.sh typecheck 2>&1 | tee typecheck.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-typecheck
@@ -134,10 +134,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
@@ -155,7 +155,7 @@ jobs:
       - name: nm
         shell: bash
         run: scripts/macos.sh nm .tmp/macos/counter_tpl 2>&1 | tee nm.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-host
@@ -175,10 +175,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
@@ -202,7 +202,7 @@ jobs:
             { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
           done
           exit $fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: apps
@@ -224,10 +224,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
@@ -257,7 +257,7 @@ jobs:
             scripts/macos.sh spec "$app" "$name" < /dev/null 2>&1 | tee "spec-$app-$name.log" || fails=$((fails + 1))
           done < spec-list.txt
           exit $fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: specs
@@ -280,7 +280,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: build boink
@@ -316,7 +316,7 @@ jobs:
             done
           done
           exit $fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: timings
@@ -333,10 +333,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
@@ -360,7 +360,7 @@ jobs:
             { scripts/macos.sh build "$app" && scripts/macos.sh live "$app"; } < /dev/null 2>&1 | tee "live-$app.log" || fails=$((fails + 1))
           done
           exit $fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: lives
@@ -381,10 +381,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
@@ -414,7 +414,7 @@ jobs:
             done
           done
           exit $fails
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: bundles
@@ -435,7 +435,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
       - name: build and run the probe
@@ -450,7 +450,7 @@ jobs:
             platforms/macos/probe/main.swift .tmp/probe/libprobe.a -o .tmp/probe/probe
           perl -e 'alarm 60; exec @ARGV' .tmp/probe/probe 2>&1 | tee probe.log
           test "${PIPESTATUS[0]}" = 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: log-probe

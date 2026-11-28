@@ -114,20 +114,24 @@ test "libboink_engine.a (aarch64-macos): undefined symbols are Roc entry points,
     try archive(gpa, LIB, &syms);
     try tt.expect(syms.objects > 0);
     var bad: usize = 0;
-    std.debug.print("\nlibboink_engine.a: {d} Mach-O objects, {d} defined, undefined:\n", .{ syms.objects, syms.def.count() });
+    // The report goes to stderr only when the check fails: a passing test that writes to
+    // stderr makes `zig build` print a "failed command" line although the step succeeded.
+    var report: std.ArrayList(u8) = .empty;
+    try report.print(gpa, "\nlibboink_engine.a: {d} Mach-O objects, {d} defined, undefined:\n", .{ syms.objects, syms.def.count() });
     for (syms.undef.keys()) |name| {
         if (syms.def.contains(name)) continue;
         const group = if (inList(name, &ROC_ENTRIES)) "roc entry" else if (inList(name, &HOST_CALLBACKS)) "host callback" else if (inList(name, &LIBSYSTEM)) "libSystem" else blk: {
             bad += 1;
             break :blk "NOT ALLOWED";
         };
-        std.debug.print("  {s} ({s})\n", .{ name, group });
+        try report.print(gpa, "  {s} ({s})\n", .{ name, group });
     }
     for (DEFINED) |name| {
         if (!syms.def.contains(name)) {
-            std.debug.print("  missing definition: {s}\n", .{name});
+            try report.print(gpa, "  missing definition: {s}\n", .{name});
             bad += 1;
         }
     }
+    if (bad != 0) std.debug.print("{s}", .{report.items});
     try tt.expectEqual(@as(usize, 0), bad);
 }

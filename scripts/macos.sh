@@ -95,7 +95,7 @@ SWIFT_FLAGS=(
 )
 
 # The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
-SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftFoundation.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
+SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
 SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
 
 sdk_path() {

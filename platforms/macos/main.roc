@@ -61,11 +61,11 @@ platform ""
 	targets: {
 		inputs_dir: "targets/",
 		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
-		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries
+		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries (Core, Dispatch, ObjectiveC; the Foundation overlay is in Foundation.tbd)
 		# and the frameworks of AppKit, whose .tbd stubs come from the Mac's own SDK
 		# (never downloaded, never shipped; docs/BOINK_MACOS_HANDOVER.md O3).
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftFoundation.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
 			output: Exe,
 		},
 		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig

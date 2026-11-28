@@ -67,7 +67,7 @@ struct HttpRequest {
             let name = String(line[..<tab])
             let value = String(line[line.index(after: tab)...])
             if name == "boink-max-bytes" {
-                maxBytes = Int(value) ?? maxHttpBodyBytes
+                maxBytes = max(0, Int(value) ?? maxHttpBodyBytes)
             } else {
                 headers.append((name, value))
             }
@@ -98,9 +98,9 @@ struct HttpRequest {
 struct HttpAnswer {
     let status: UInt16
     let head: [UInt8]
-    let body: [UInt8]
+    let body: Data
 
-    static func failure(_ message: String) -> HttpAnswer { HttpAnswer(status: 0, head: Array(message.utf8), body: []) }
+    static func failure(_ message: String) -> HttpAnswer { HttpAnswer(status: 0, head: Array(message.utf8), body: Data()) }
 }
 
 /// One request in flight, owned by the main thread.
@@ -132,6 +132,8 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
     private var transfers: [Int: Transfer] = [:]
     private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: queue)
     private var live = false
+    /// Set by `cancelAll` (main thread): the session is invalidated and takes no task.
+    private var stopped = false
 
     /// Main thread: the requests that were started and have not answered or been canceled.
     private var flights: [UInt32: HttpFlight] = [:]
@@ -161,6 +163,12 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
             DispatchQueue.main.async { self.finish(id, flight, answer) }
             return
         }
+        if stopped {
+            // After `cancelAll` the session is invalidated: a late start fails, one turn later.
+            let answer = HttpAnswer.failure("the HTTP transport is stopped")
+            DispatchQueue.main.async { self.finish(id, flight, answer) }
+            return
+        }
         live = true
         let task = session.dataTask(with: q)
         flight.task = task
@@ -183,6 +191,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         for flight in flights.values { flight.task?.cancel() }
         flights.removeAll()
         if live { session.invalidateAndCancel() }
+        stopped = true
     }
 
     /// An answer from the transfer queue (or a refused URL), on the main thread. It enters
@@ -193,8 +202,8 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         guard let host else { return }
         host.turn(.event) {
             answer.head.withUnsafeBufferPointer { head in
-                answer.body.withUnsafeBufferPointer { body in
-                    boink_engine_http_done(id, answer.status, head.baseAddress, head.count, body.baseAddress, body.count)
+                answer.body.withUnsafeBytes { (body: UnsafeRawBufferPointer) in
+                    boink_engine_http_done(id, answer.status, head.baseAddress, head.count, body.bindMemory(to: UInt8.self).baseAddress, body.count)
                 }
             }
             return 1
@@ -280,7 +289,7 @@ final class HttpTransport: NSObject, URLSessionDataDelegate {
         headers.sort { $0.0 < $1.0 }
         var head = ""
         for (name, value) in headers { head += "\(name)\t\(value)\n" }
-        return HttpAnswer(status: UInt16(clamping: response.statusCode), head: Array(head.utf8), body: [UInt8](body))
+        return HttpAnswer(status: UInt16(clamping: response.statusCode), head: Array(head.utf8), body: body)
     }
 }
 

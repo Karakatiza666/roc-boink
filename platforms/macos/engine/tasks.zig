@@ -196,7 +196,7 @@ pub fn deinit() void {
     parked.deinit(gpa);
     for (http_waits.items) |w| {
         gpa.free(w.head);
-        gpa.free(w.body);
+        w.body.decref(&engine.HOST);
     }
     http_waits.deinit(gpa);
     if (TRACE) simDeinit();
@@ -591,7 +591,7 @@ extern fn boink_host_http_start(id: u32, req: [*]const u8, req_len: usize, body:
 extern fn boink_host_http_cancel(id: u32) void;
 
 /// A task waiting for request `id`, until `httpDone` fills it.
-const HttpWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, head: []u8 = &.{}, body: []u8 = &.{} };
+const HttpWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, head: []u8 = &.{}, body: Bytes = Bytes.empty() };
 var http_waits: std.ArrayList(HttpWait) = .empty;
 var http_serial: u32 = 0;
 
@@ -617,11 +617,14 @@ fn http(i: *Info, timeout_ms: u64, req: []const u8, body: []const u8) Answer {
     const n = httpFind(id) orelse guard.fatal("http: a wait without its entry");
     const w = http_waits.swapRemove(n);
     defer gpa.free(w.head);
-    defer gpa.free(w.body);
+    var got = w.body;
+    // Handed to the answer when it is used, released otherwise.
+    defer got.decref(&engine.HOST);
     if (ok and w.done) {
         note("t{d} http {d} answered {d}", .{ i.serial, id, w.status });
         var a = answer(w.status, 0, w.head);
-        a.body = if (w.body.len == 0) Bytes.empty() else Bytes.fromSlice(w.body, &engine.HOST);
+        a.body = got;
+        got = Bytes.empty();
         return a;
     }
     // Canceled, or timed out: the transfer stops and its answer, if it comes, is dropped.
@@ -639,7 +642,8 @@ fn httpDone(id: u32, status: u16, head: []const u8, body: []const u8) void {
     w.done = true;
     w.status = status;
     w.head = gpa.dupe(u8, head) catch oom();
-    w.body = gpa.dupe(u8, body) catch oom();
+    // The Roc list is made here, straight from the host's bytes (one copy of the body).
+    w.body = if (body.len == 0) Bytes.empty() else Bytes.fromSlice(body, &engine.HOST);
     sched.wakeIf(w.task, w.seq);
 }
 
