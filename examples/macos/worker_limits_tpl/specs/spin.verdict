@@ -1,0 +1,18 @@
+test "workers: a job that never allocates"
+ok 1 worker-pool 2
+ok 2 click role button "Spin"
+ok 3 click role button "Cancel"
+ok 4 click role button "Spin"
+ok 5 click role button "Cancel"
+ok 6 click role button "Spin"
+ok 7 expect-workers "limit" 2 "live" 0 "running" 0 "queued" 1 "started" 2 "stopped" 2
+ok 8 click role button "Cancel"
+ok 9 click role button "Spin"
+ok 10 click role button "Cancel"
+ok 11 click role button "Spin"
+ok 12 expect-workers "limit" 2 "live" 0 "running" 0 "queued" 1 "started" 2 "stopped" 2 "answered" 0
+ok 13 expect-visible text "Spinning…"
+ok 14 await-work
+ok 15 expect-workers "limit" 2 "live" 1 "running" 0 "queued" 0 "started" 3 "answered" 1 "stopped" 2 "lost" 0
+ok 16 expect-law
+passed 16 of 16

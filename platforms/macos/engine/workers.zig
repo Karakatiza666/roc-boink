@@ -15,12 +15,21 @@
 //! - **Stop** (`on_cancel: Stop`, and a timeout): the worker's stop flag. The job unwinds at
 //!   its next allocation (`roc_alloc`, `roc_realloc` on the worker thread): the thread
 //!   switches from the job's fiber back to its own context and never resumes the job's
-//!   frames, then ends. The worker leaves the pool at once (`live` drops); a new thread
-//!   takes its place when a job needs one. What the dead frames held leaks (deviation W1).
+//!   frames, then ends. The worker leaves the pool at once (`live` drops), but its thread
+//!   counts toward the limit until the main thread hears that it ended (a reply with the
+//!   outcome `ended`): a job that never allocates cannot be stopped, and the pool must not
+//!   start a new thread for each one (deviation W10). What the dead frames held leaks
+//!   (deviation W1).
 //! - **Finish** (`on_cancel: Finish`): a canceled running job runs on, until its timeout or
 //!   ten minutes; its answer is dropped.
 //! - **Containment**: `roc_crashed` in a job, an allocation failure and a stack canary hit
 //!   unwind the same way and the job is lost (`Lost` with the message); the worker stays.
+//!   What the thread itself releases (the thunk of an unwound or unstarted job, an answer
+//!   nobody takes) is released on the job's fiber too (`dropOnFiber`): a deep value would
+//!   overflow the thread's own small stack (`THREAD_STACK`).
+//! - **No thread**: when no thread can be started (`pthread_create`, or the fiber stack's
+//!   `mmap`) and the pool has none that could take a job, the queued jobs are lost with
+//!   the reason, so no asker waits for ever.
 //! - **Answers**: a worker thread queues its reply under the lock and calls
 //!   `boink_host_work_wake` (Swift: an async turn on the main thread that calls
 //!   `boink_engine_work_done`). Test builds never call it: the step `await-work` delivers
@@ -46,6 +55,9 @@ const TRACE = @hasDecl(@import("root"), "boink_test_entries");
 
 /// A job's fiber stack: reserved, committed as it is used.
 const JOB_STACK = 16 * 1024 * 1024;
+/// The worker thread's own stack (libSystem's default for a secondary thread; the same on
+/// the Linux test host): it only waits and switches, every Roc call runs on the fiber.
+const THREAD_STACK = 512 * 1024;
 const JOB_GUARD = 256 * 1024;
 /// A job with less stack than this left is lost at its next allocation (the canary).
 const CANARY = 64 * 1024;
@@ -65,8 +77,11 @@ extern fn sysconf(name: c_int) c_long;
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 extern fn write(fd: c_int, p: [*]const u8, n: usize) isize;
 extern fn clock_gettime(id: c_int, ts: *Timespec) c_int;
-extern fn pthread_create(t: *usize, attr: ?*const anyopaque, f: *const fn (?*anyopaque) callconv(.c) ?*anyopaque, arg: ?*anyopaque) c_int;
+extern fn pthread_create(t: *usize, attr: ?*const c.pthread_attr_t, f: *const fn (?*anyopaque) callconv(.c) ?*anyopaque, arg: ?*anyopaque) c_int;
 extern fn pthread_detach(t: usize) c_int;
+extern fn pthread_attr_init(a: *c.pthread_attr_t) c_int;
+extern fn pthread_attr_destroy(a: *c.pthread_attr_t) c_int;
+extern fn pthread_attr_setstacksize(a: *c.pthread_attr_t, n: usize) c_int;
 extern fn pthread_mutex_lock(m: *c.pthread_mutex_t) c_int;
 extern fn pthread_mutex_unlock(m: *c.pthread_mutex_t) c_int;
 extern fn pthread_cond_wait(cv: *c.pthread_cond_t, m: *c.pthread_mutex_t) c_int;
@@ -75,7 +90,8 @@ extern fn pthread_cond_signal(cv: *c.pthread_cond_t) c_int;
 
 // ---------------------------------------------------------------- the state
 
-const Outcome = enum(u8) { none, done, lost, stopped };
+/// `ended`: not an answer; a thread out of the pool has ended (`zombies` drops).
+const Outcome = enum(u8) { none, done, lost, stopped, ended };
 
 const Worker = struct {
     serial: u32,
@@ -91,11 +107,13 @@ const Worker = struct {
     stop: std.atomic.Value(bool) = .init(false),
     // Main thread only: the job it runs, until its reply is delivered.
     current: ?*Job = null,
-    // The worker thread only.
+    // The worker thread only (the stack is mapped by the main thread before it starts).
+    stack: fiber.Stack,
     base: fiber.Context = undefined,
     fib: fiber.Fiber = undefined,
-    stack: ?fiber.Stack = null,
     run_thunk: Callable = null,
+    /// What `dropOnFiber` releases.
+    drop: Callable = null,
     in_job: bool = false,
     outcome: Outcome = .none,
     result: Callable = null,
@@ -141,6 +159,10 @@ var jobs: std.ArrayList(*Job) = .empty;
 var job_serial: u64 = 0;
 var worker_serial: u32 = 0;
 var limit_set: u32 = 0;
+/// Threads out of the pool (stopped) that have not ended yet, as far as the main thread
+/// knows: they count toward the limit. A thread that ended says so with an `ended` reply,
+/// so in a test build the count changes only at `await-work`.
+var zombies: u32 = 0;
 /// Some worker thread was started: the runtime symbols look at the thread-local worker.
 pub var ANY: bool = false;
 
@@ -344,7 +366,11 @@ fn settle(j: *Job, status: u16) void {
 
 fn pump() void {
     while (queue.items.len > 0) {
-        const w = idleWorker() orelse return;
+        const w = idleWorker() orelse {
+            // No thread could be started and none will take a job: the queue is lost.
+            if (pool.items.len == 0 and zombies == 0) loseQueue("no worker thread could be started");
+            return;
+        };
         const j = queue.orderedRemove(0);
         lock();
         w.thunk = j.thunk;
@@ -361,17 +387,40 @@ fn pump() void {
 
 fn idleWorker() ?*Worker {
     for (pool.items) |w| if (w.current == null) return w;
-    if (pool.items.len >= limit()) return null;
+    if (pool.items.len + zombies >= limit()) return null;
     return spawn();
 }
 
+/// Every queued job is answered lost with `why` (no thread can take it).
+fn loseQueue(why: []const u8) void {
+    while (queue.items.len > 0) {
+        const j = queue.orderedRemove(0);
+        if (j.thunk != null) abi.decrefErasedCallable(j.thunk, &engine.HOST);
+        j.thunk = null;
+        bump("lost");
+        j.msg = gpa.dupe(u8, why) catch oom();
+        trace("work {d} {s}: lost ({s})", .{ j.id, j.name, why });
+        settle(j, 11);
+    }
+}
+
 fn spawn() ?*Worker {
+    const stack = fiber.Stack.map(JOB_STACK, JOB_GUARD) catch {
+        engine.log("workers: no stack for a worker thread");
+        return null;
+    };
     worker_serial += 1;
     const w = gpa.create(Worker) catch oom();
-    w.* = .{ .serial = worker_serial };
+    w.* = .{ .serial = worker_serial, .stack = stack };
     ANY = true;
+    var attr: c.pthread_attr_t = undefined;
+    _ = pthread_attr_init(&attr);
+    _ = pthread_attr_setstacksize(&attr, THREAD_STACK);
     var t: usize = 0;
-    if (pthread_create(&t, null, &threadMain, w) != 0) {
+    const rc = pthread_create(&t, &attr, &threadMain, w);
+    _ = pthread_attr_destroy(&attr);
+    if (rc != 0) {
+        stack.unmap();
         gpa.destroy(w);
         engine.log("workers: no thread could be started");
         return null;
@@ -391,6 +440,7 @@ fn stopWorker(w: *Worker, why: []const u8) void {
     };
     if (w.current) |j| j.worker = null;
     w.current = null;
+    zombies += 1;
     bump("stopped");
     trace("worker {d}: stopped ({s})", .{ w.serial, why });
     lock();
@@ -464,6 +514,11 @@ pub fn deliver() void {
     defer gpa.free(rs);
     for (rs) |r| {
         defer gpa.free(r.msg);
+        if (r.outcome == .ended) {
+            zombies -= 1;
+            trace("worker {d}: ended", .{r.worker});
+            continue;
+        }
         const w = for (pool.items) |x| {
             if (x.serial == r.worker) break x;
         } else null;
@@ -549,6 +604,7 @@ pub fn deinit() void {
     while (pool.items.len > 0) stopWorker(pool.items[0], "teardown");
     while (jobs.items.len > 0) freeJob(jobs.items[0]);
     queue.clearRetainingCapacity();
+    zombies = 0;
 }
 
 // ---------------------------------------------------------------- the worker thread
@@ -556,15 +612,17 @@ pub fn deinit() void {
 fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
     const w: *Worker = @ptrCast(@alignCast(arg.?));
     WT = w;
-    w.stack = fiber.Stack.map(JOB_STACK, JOB_GUARD) catch null;
     lock();
     while (true) {
         while (w.thunk == null and !w.quit) _ = pthread_cond_wait(&w.cond, &M);
         if (w.quit) {
             // Stopped before its job ran, or the pool is closing: the thunk is this
             // thread's since the main thread handed it over.
-            if (w.thunk != null) abi.decrefErasedCallable(w.thunk, &engine.HOST);
+            const t = w.thunk;
             w.thunk = null;
+            unlock();
+            dropOnFiber(w, t);
+            lock();
             break;
         }
         const thunk = w.thunk;
@@ -574,8 +632,11 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
         runJob(w, thunk);
         lock();
         if (closed or w.detached) {
-            if (w.result != null) abi.decrefErasedCallable(w.result, &engine.HOST);
+            const r = w.result;
             w.result = null;
+            unlock();
+            dropOnFiber(w, r);
+            lock();
             break;
         }
         replies.append(gpa, .{ .worker = w.serial, .job = id, .outcome = w.outcome, .result = w.result, .msg = gpa.dupe(u8, w.msg[0..w.msg_len]) catch oom() }) catch oom();
@@ -587,8 +648,17 @@ fn threadMain(arg: ?*anyopaque) callconv(.c) ?*anyopaque {
         if (!TRACE and ask) boink_host_work_wake();
         lock();
     }
+    // Out of the pool: the main thread counts this thread until it hears that it ended.
+    var ask = false;
+    if (w.detached and !closed) {
+        replies.append(gpa, .{ .worker = w.serial, .job = 0, .outcome = .ended, .result = null, .msg = &.{} }) catch oom();
+        _ = pthread_cond_signal(&DONE);
+        ask = !TRACE and !wake_asked;
+        wake_asked = true;
+    }
     unlock();
-    if (w.stack) |s| s.unmap();
+    if (!TRACE and ask) boink_host_work_wake();
+    w.stack.unmap();
     WT = null;
     gpa.destroy(w);
     return null;
@@ -599,22 +669,35 @@ fn runJob(w: *Worker, thunk: Callable) void {
     w.outcome = .none;
     w.result = null;
     w.msg_len = 0;
-    const s = w.stack orelse {
-        setMsg(w, "no stack for the job");
-        w.outcome = .lost;
-        abi.decrefErasedCallable(thunk, &engine.HOST);
-        return;
-    };
+    const s = w.stack;
     w.run_thunk = thunk;
     w.fib.prepare(s, &fiberMain);
     w.in_job = true;
     fiber.switchTo(&w.base, &w.fib.ctx);
     w.in_job = false;
-    // An unwound job's frames borrowed the thunk; they never run again.
-    if (w.outcome != .done) abi.decrefErasedCallable(thunk, &engine.HOST);
     w.run_thunk = null;
+    // An unwound job's frames borrowed the thunk; they never run again.
+    if (w.outcome != .done) dropOnFiber(w, thunk);
     // The stack's pages go back, but for the top.
     s.trim(64 * 1024);
+}
+
+/// Release `v` on the job's fiber, not on the thread's own small stack: the last reference
+/// to a deep value (a job's input, an answer nobody takes) may take deep recursion to free.
+/// The fiber is free here (no job on it, or an unwound one that never resumes).
+fn dropOnFiber(w: *Worker, v: Callable) void {
+    if (v == null) return;
+    w.drop = v;
+    w.fib.prepare(w.stack, &fiberDrop);
+    fiber.switchTo(&w.base, &w.fib.ctx);
+}
+
+fn fiberDrop(f: *fiber.Fiber) noreturn {
+    const w: *Worker = @fieldParentPtr("fib", f);
+    abi.decrefErasedCallable(w.drop, &engine.HOST);
+    w.drop = null;
+    fiber.switchTo(&w.fib.ctx, &w.base);
+    unreachable;
 }
 
 const Unit = extern struct { _: u8 = 0 };
@@ -664,7 +747,7 @@ pub inline fn onWorkerThread() bool {
 /// At each allocation of a job: a stop request or a canary hit unwinds it.
 pub fn check(w: *Worker) void {
     if (w.stop.load(.acquire)) unwind(w, .stopped, "stopped");
-    if (w.stack) |s| if (fiber.stackPointer() < s.limit() + CANARY) unwind(w, .lost, "stack overflow (the canary)");
+    if (fiber.stackPointer() < w.stack.limit() + CANARY) unwind(w, .lost, "stack overflow (the canary)");
 }
 
 pub fn outOfMemory(w: *Worker) noreturn {

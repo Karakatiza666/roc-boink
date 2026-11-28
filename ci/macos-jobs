@@ -18,7 +18,10 @@
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
+engine
+check
 typecheck
+host
 app counter_tpl
 app todos_tpl
 app tasks_tpl
@@ -56,3 +59,4 @@ spec workers_tpl policies
 spec workers_tpl crash
 spec workers_tpl draw
 spec workers_tpl quit
+spec worker_limits_tpl spin

@@ -25,8 +25,9 @@ Worker :: [].{
 	## Why a job has no answer: `Canceled` when the asking task was canceled.
 	Error : [Timeout, Lost(Str), Refused, Canceled]
 
-	## A job that was asked for: wait for it with `await!`.
-	Job(a) : { id : U64, take! : U64 => Box(({} -> a)) }
+	## A job that was asked for: wait for it with `await!`. Opaque: its answer is taken only
+	## by `await!`, after the host says it is there.
+	Job(a) :: { id : U64, take! : U64 => Box(({} -> a)) }
 
 	## Ask for `f(input)` on a worker thread, and go on: wait for it later with `await!`.
 	submit! : Io(s), Worker.Spec, (i -> a), i => Worker.Job(a)
