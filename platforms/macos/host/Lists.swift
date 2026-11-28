@@ -6,9 +6,13 @@ import AppKit
 
 /// The table keeps its own row model (`rows`) in step with the node tree:
 /// each child insert, remove or move the engine commands is one
-/// `insertRows`, `removeRows` or `moveRow` inside one `beginUpdates` per
-/// batch. A batch that changes more than `bulkLimit` rows (a mount, a new
-/// query, a `CLEAR`) instead reloads the table once from the node tree.
+/// `insertRows`, `removeRows` or `moveRow`, queued during the batch and
+/// made at its end, each its own update. (Not one `beginUpdates` per
+/// batch: with automatic row heights, the `endUpdates` of two new rows not
+/// yet measured makes NSTableView cache one row's height inside the caching
+/// of the other's, which it reports as a reentrant operation.) A batch that
+/// changes more than `bulkLimit` rows (a mount, a new query, a `CLEAR`)
+/// instead reloads the table once from the node tree.
 /// A row's own view is its cell view; the table creates nothing. A row
 /// from a row template has no views until the table first asks
 /// for it (`Host.realize`), so a list of thousands of rows creates views
@@ -43,8 +47,16 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         for (key, entry) in cells where entry.row.parent !== owner { gone.append(key) }
         for key in gone { cells.removeValue(forKey: key) }
     }
-    private var updating = false
     private var bulk = false
+    /// A row change of the batch, made at its end (`finish`).
+    private enum Change {
+        case insert(Node, Int)
+        case remove(Int)
+        case move(Int, Int)
+    }
+    private var queued: [Change] = []
+    /// The rows after the batch's changes so far; nil before the first.
+    private var next: [Node]?
     private var changes = 0
     /// Set while the host changes rows, so selection changes it causes are
     /// not reported as the user's.
@@ -157,11 +169,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         changes += 1
         if changes > ListBox.bulkLimit || windowed { bulk = true }
         if bulk { return false }
-        if !updating {
-            quiet = true
-            table.beginUpdates()
-            updating = true
-        }
+        quiet = true
         return true
     }
 
@@ -177,33 +185,62 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func inserted(_ n: Node, in parent: Node) {
         guard n.name != nil, begin() else { return }
+        var model = next ?? rows
         let at = index(of: n, in: parent)
-        rows.insert(n, at: at)
-        table.insertRows(at: IndexSet(integer: at), withAnimation: [])
+        model.insert(n, at: at)
+        next = model
+        queued.append(.insert(n, at))
     }
 
     func removed(_ n: Node) {
-        guard n.name != nil, begin(), let at = rows.firstIndex(where: { $0 === n }) else { return }
-        rows.remove(at: at)
+        var model = next ?? rows
+        guard n.name != nil, begin(), let at = model.firstIndex(where: { $0 === n }) else { return }
+        model.remove(at: at)
+        next = model
         cells.removeValue(forKey: ObjectIdentifier(n))
-        table.removeRows(at: IndexSet(integer: at), withAnimation: [])
+        queued.append(.remove(at))
     }
 
     func moved(_ n: Node, in parent: Node) {
-        guard n.name != nil, begin(), let from = rows.firstIndex(where: { $0 === n }) else { return }
-        rows.remove(at: from)
+        var model = next ?? rows
+        guard n.name != nil, begin(), let from = model.firstIndex(where: { $0 === n }) else { return }
+        model.remove(at: from)
         let to = index(of: n, in: parent)
-        rows.insert(n, at: to)
-        table.moveRow(at: from, to: to)
+        model.insert(n, at: to)
+        next = model
+        queued.append(.move(from, to))
+    }
+
+    /// Make the batch's queued row changes, one update each, in order: the
+    /// row model and the table step together.
+    private func flush() {
+        let todo = queued
+        queued = []
+        next = nil
+        for change in todo {
+            switch change {
+            case let .insert(n, at):
+                rows.insert(n, at: at)
+                table.insertRows(at: IndexSet(integer: at), withAnimation: [])
+            case let .remove(at):
+                rows.remove(at: at)
+                table.removeRows(at: IndexSet(integer: at), withAnimation: [])
+            case let .move(from, to):
+                rows.insert(rows.remove(at: from), at: to)
+                table.moveRow(at: from, to: to)
+            }
+        }
     }
 
     func cleared() { bulk = true }
 
-    /// End the batch: close the updates, or reload from the node tree.
+    /// End the batch: make its row changes, or reload from the node tree.
     func finish(_ owner: Node) {
-        if updating {
-            table.endUpdates()
-            updating = false
+        if bulk {
+            queued = []
+            next = nil
+        } else {
+            flush()
         }
         if windowed {
             quiet = true
