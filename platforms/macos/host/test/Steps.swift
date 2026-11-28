@@ -65,6 +65,12 @@ final class Transcript {
 
 /// The step's counts: records by code, elements made, hole calls.
 final class Probe {
+    /// The probe of the running step list, for `appkitCount` (Host.swift).
+    static var current: Probe?
+    /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
+    var appkit: [String: Int] = [:]
+    /// The turns' engine, apply and layout time since the last action, in seconds.
+    var engine = 0.0, apply = 0.0, layout = 0.0
     var counts: [UInt32: Int] = [:]
     /// The elements the step's CLONE records made (a `list-gap` makes no view).
     var made: [Node] = []
@@ -79,6 +85,10 @@ final class Probe {
         counts = [:]
         made = []
         calls = 0
+        appkit = [:]
+        engine = 0
+        apply = 0
+        layout = 0
     }
 }
 
@@ -116,6 +126,8 @@ final class FakeClock {
 /// One run of a step list.
 final class StepRun {
     static let maxSteps = 1_000
+    /// The AppKit counters `expect-appkit` reads beside `ops` and `handler` (`Step.appkit_counters`).
+    static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
 
     let host: Host
@@ -131,6 +143,7 @@ final class StepRun {
     init(_ host: Host) {
         self.host = host
         host.probe = probe
+        Probe.current = probe
         host.fakeClock = clock
         FakeClock.current = clock
         Transcript.current = out
@@ -468,6 +481,16 @@ final class StepRun {
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
+        case "await-http":
+            // Live HTTP (step M12, scripts/macos.sh live): the run loop runs, with the real
+            // clock, until every request has answered (at most 20 s). The Linux test host has
+            // no such step: its requests are the simulation's.
+            guard w.count == 1 else { throw Stop.bad }
+            let deadline = Date().addingTimeInterval(20)
+            while http.pending > 0 {
+                if Date() > deadline { throw fail("await-http: \(http.pending) requests still in flight after 20 s") }
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
         case "send":
             if w.count < 4 || StepRun.isQuoted(w[1]) || !StepRun.isQuoted(w[w.count - 1]) { throw Stop.bad }
             let (n, used) = try locate(w[2..<(w.count - 1)])

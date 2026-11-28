@@ -1,0 +1,111 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import macos.Mac
+
+# The http-fetch example of roc-native-macos (examples/http-fetch) as a .boink template on the
+# macOS platform (step M12): a URL field, Fetch and Cancel, a checkbox for a 2 s timeout, a
+# badge with the status, and the start of the body. Fetch starts a task under the key "fetch"
+# (`latest!`): a second Fetch cancels the first task, which cancels its request. Cancel cancels
+# the task by its key. The task reads the page with `io.request!` (kind 1 of `Host.call!`: URLSession
+# off the main thread, the answer back on the main thread). Ping sends a GET through
+# `ctx.get!` (the `Ctx` effect `Http`), which the platform runs as a task of the block too.
+Got : { badge : Str, fill : Mac.Color, status : Str, preview : Str }
+
+Model : { url : Str, timeout : Bool, serial : U64, active : Bool, got : Got, ping : Str }
+
+Fetch : { got : Writer(Got), active : Writer(Bool), serial : Writer(U64) }
+
+idle : Got
+idle = { badge: "IDLE", fill: Gray, status: "Enter a URL and press Fetch.", preview: "" }
+
+# A byte count for people: bytes, KB or MB (1000s, as the Finder counts).
+size : U64 -> Str
+size = |bytes|
+	if bytes < 1000 {
+		"${bytes.to_str()} bytes"
+	} else if bytes < 1_000_000 {
+		"${(bytes // 1000).to_str()}.${((bytes % 1000) // 100).to_str()} KB"
+	} else {
+		"${(bytes // 1_000_000).to_str()}.${((bytes % 1_000_000) // 100_000).to_str()} MB"
+	}
+
+# Up to 400 bytes of the response text, flattened onto one line.
+preview : List(U8) -> Str
+preview = |body| Str.join_with(Str.from_utf8_lossy(body.take_first(400)).split_on("\n").map(|line| line.trim()), " ")
+
+# Green for 2xx, red for 4xx and 5xx, gray otherwise.
+look : U16 -> Mac.Color
+look = |code| if code >= 200 and code < 300 Green else if code >= 400 Red else Gray
+
+failed : U64, Str, Str -> Got
+failed = |n, badge, why| { badge, fill: Orange, status: "#${n.to_str()}: ${why}", preview: "" }
+
+fetch! : Str, Bool, Io({}), Fetch => Try({}, [Canceled])
+fetch! = |url, timed, io, w| {
+	n = w.serial.read!(|s| s)
+	w.got.write!(|_| { badge: "...", fill: Gray, status: "Fetching ${url} (#${n.to_str()})...", preview: "" })
+	got = match io.request!({ url, timeout_ms: if timed 2000 else 0 }) {
+		Ok(r) => { badge: r.status.to_str(), fill: look(r.status), status: "#${n.to_str()}: ${size(r.body.len())} from ${url}", preview: preview(r.body) }
+		Err(HttpErr(Timeout)) => failed(n, "TIMEOUT", "no answer within 2 s")
+		Err(HttpErr(Network(why))) => failed(n, "NETWORK", why)
+		Err(Canceled) => return Err(Canceled)
+	}
+	w.got.write!(|_| got)
+	w.active.write!(|_| Bool.False)
+	Ok({})
+}
+
+pinged : Try(Ctx.Response, Ctx.HttpErr) -> Str
+pinged = |r|
+	match r {
+		Ok(res) => "Ping: ${res.status.to_str()}, ${size(res.body.len())}"
+		Err(HttpErr(Timeout)) => "Ping: timeout"
+		Err(HttpErr(NetworkError)) => "Ping: network error"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { url: "https://example.com/", timeout: Bool.False, serial: 0, active: Bool.False, got: idle, ping: "" }
+</script>
+
+<vstack spacing={14} align={Fill} padding={All(6)} width={AtLeast(520)}>
+	<text text-style={Title2} weight={Semibold}>HTTP fetch</text>
+	<box fill={ControlBackground} radius={12} padding={All(12)}>
+		<vstack spacing={8} align={Fill}>
+			<form spacing={8} align={Fill} onsubmit={|_|
+				serial = serial + 1
+				active = Bool.True
+				ctx.at(got, active, serial).latest!("fetch", |io, w| fetch!(url, timeout, io, w))
+			}>
+				<hstack spacing={8}>
+					<image symbol="globe" color={SecondaryLabel} />
+					<text-field bind:value={url} placeholder="https://" bezel={Rounded} width={Fill} />
+					<button submit>Fetch</button>
+					<button enabled={active} onclick={|_|
+						ctx.cancel!("fetch")
+						active = Bool.False
+						got = { badge: "IDLE", fill: Gray, status: "Cancelled #${serial.to_str()}", preview: "" }
+					}>Cancel</button>
+				</hstack>
+			</form>
+			<hstack spacing={8}>
+				<checkbox title="Time out after 2 s" bind:checked={timeout} />
+				<button onclick={|_| ctx.get!(url, |r| |s| { ..s, ping: pinged(r) })}>Ping</button>
+				<text color={SecondaryLabel}>{ping}</text>
+			</hstack>
+		</vstack>
+	</box>
+	<text text-style={Headline}>Response</text>
+	<hstack spacing={10}>
+		<box fill={got.fill} radius={5} padding={Axes({ horizontal: 7, vertical: 2 })}>
+			<text text-style={Caption1} weight={Bold} color={Adaptive({ light: 0xffffff, dark: 0xffffff })}>{got.badge}</text>
+		</box>
+		<text color={SecondaryLabel} overflow={TruncateMiddle} squeeze={Yield}>{got.status}</text>
+	</hstack>
+	<box fill={TextBackground} border={Line({ color: Separator, width: 1 })} radius={12} padding={All(14)} width={Fill}>
+		<text design={Monospaced} text-style={Callout} overflow={WrapUpTo(8)} width={Fill}>{if got.preview.is_empty() "The start of the body appears here." else got.preview}</text>
+	</box>
+</vstack>

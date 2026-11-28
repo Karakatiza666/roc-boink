@@ -116,6 +116,16 @@ enum SpecScreen {
     static var room = NSSize(width: 1440, height: 840)
 }
 
+/// Count one piece of AppKit work for the step mode's `expect-appkit` (step M17): views
+/// made, constraints activated, table row updates, text sets. The body is empty outside a
+/// test build, so a release build has no counter code.
+@inline(__always)
+func appkitCount(_ name: String, _ by: Int = 1) {
+    #if BOINK_TEST
+    Probe.current?.appkit[name, default: 0] += by
+    #endif
+}
+
 /// Benchmark counters (`BOINK_BENCH`, step M17). Off until then: `Host.bench` is nil.
 final class Bench {
     static func now() -> Double { ProcessInfo.processInfo.systemUptime }
@@ -331,6 +341,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         ])
         window.contentView = content
         listenForShortcuts()
+        // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
+        http.host = self
     }
 
     // MARK: Turns
@@ -356,6 +368,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         halted = true
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        http.cancelAll()
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }
         timers.removeAll()
@@ -433,9 +446,13 @@ final class Host: NSObject, NSTextFieldDelegate {
         if halted { return 0 }
         // The tasks run at the end of each entry, on fibers of the main thread: a task
         // that waits suspends while this pool is open, and resumes in a later entry's.
+        #if BOINK_TEST
+        let began = Bench.now()
+        #endif
         let ran = autoreleasepool { call() }
         #if BOINK_TEST
         if ran != 0 { probe?.ran() }
+        probe?.engine += Bench.now() - began
         #endif
         apply(layout: layout)
         return ran

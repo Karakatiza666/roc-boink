@@ -31,6 +31,7 @@ final class ScrollBox: Box {
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         documentView = document
+        appkitCount("constraints", 6)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
@@ -126,6 +127,7 @@ class Surface: NSView {
             trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: insets[3]),
             bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: insets[2]),
         ]
+        appkitCount("constraints", pins.count)
         NSLayoutConstraint.activate(pins)
     }
 
@@ -300,6 +302,7 @@ extension Host {
             hugHeight: view.contentHuggingPriority(for: .vertical),
             resist: view.contentCompressionResistancePriority(for: .horizontal))
         n.view = view
+        appkitCount("makeView")
         byView[ObjectIdentifier(view)] = n
     }
 
@@ -425,7 +428,7 @@ extension Host {
                 ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
         // Controls
         case (let field as NSTextField, "value"):
-            if field.stringValue != (value ?? "") { field.stringValue = value ?? "" }
+            if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
         case (let field as NSTextField, "bezel"):
@@ -807,6 +810,7 @@ extension Host {
         // A view its stack places by frame keeps the constraint for when
         // it is arranged again (Frames.swift).
         c.isActive = !framedViews.contains(id)
+        if c.isActive { appkitCount("constraints") }
         constraints[id, default: [:]][key] = c
     }
 
@@ -824,11 +828,13 @@ extension Host {
         if let c = constraints[id]?["fill"] {
             c.constant = inset
             c.isActive = true
+            appkitCount("constraints")
         } else {
             let c = vertical
                 ? view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: inset)
                 : view.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: inset)
             c.isActive = true
+            appkitCount("constraints")
             constraints[id, default: [:]]["fill"] = c
         }
     }
@@ -968,6 +974,7 @@ extension Host {
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
+            appkitCount("stringValue")
             label.stringValue = owner.textContent
         default:
             break
@@ -997,6 +1004,7 @@ extension Host {
             case .text:
                 if child.text.isEmpty { return nil }
                 if child.view == nil { child.view = NSTextField(labelWithString: "") }
+                appkitCount("stringValue")
                 (child.view as? NSTextField)?.stringValue = child.text
                 return child.view
             }
@@ -1026,6 +1034,7 @@ extension Host {
                 ? v.widthAnchor.constraint(equalTo: spacers[0].widthAnchor)
                 : v.heightAnchor.constraint(equalTo: spacers[0].heightAnchor)
             c.isActive = true
+            appkitCount("constraints")
             constraints[id, default: [:]]["share"] = c
         }
     }

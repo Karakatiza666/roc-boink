@@ -68,6 +68,9 @@ extension Host {
     /// Apply every record of the op buffer in order, make the new nodes' views (C1),
     /// clear the buffer, report the convention check, then lay out.
     func apply(layout: Bool = true) {
+        #if BOINK_TEST
+        let applied = Bench.now()
+        #endif
         var count = 0
         var size = 0
         let ops = boink_engine_ops(&count)
@@ -95,7 +98,14 @@ extension Host {
             if text.hasSuffix("\n") { text.removeLast() }
             logLine("check: \(text)")
         }
+        #if BOINK_TEST
+        let laidOut = Bench.now()
+        probe?.apply += laidOut - applied
+        #endif
         if layout { sync() }
+        #if BOINK_TEST
+        probe?.layout += Bench.now() - laidOut
+        #endif
     }
 
     /// Count a record for the step mode's transcript (test builds only).

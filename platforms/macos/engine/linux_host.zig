@@ -111,6 +111,20 @@ extern fn boink_engine_deinit() void;
 extern fn boink_engine_test_calls() u32;
 extern fn boink_engine_test_trace(len: *usize) [*]const u8;
 extern fn boink_engine_test_tasks() u32;
+extern fn boink_engine_test_http_sim(on: u32) void;
+extern fn boink_engine_test_stub_http(l: [*]const u8, ln: usize, u: [*]const u8, un: usize, status: u32, h: [*]const u8, hn: usize, b: [*]const u8, bn: usize) void;
+extern fn boink_engine_test_stub_reject(l: [*]const u8, ln: usize, kind: u32, d: [*]const u8, dn: usize) void;
+extern fn boink_engine_test_run_effect(n: u64, len: *usize) [*]const u8;
+extern fn boink_engine_test_pending_effects() u32;
+
+/// HTTP (M12): this host has no transport, every request waits in the engine's simulation
+/// (`boink_engine_test_http_sim`, always on), so the real entries are never reached.
+export fn boink_host_http_start(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize) void {
+    std.process.exit(3);
+}
+export fn boink_host_http_cancel(_: u32) void {
+    std.process.exit(3);
+}
 
 /// The fake clock of the running step list (`Sink.now`), for `boink_host_now`.
 var NOW: ?*const i64 = null;
@@ -1554,6 +1568,43 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.resetCounts();
         return advance(s, @intCast(try num(rest[0])));
     }
+    if (eq(u8, verb, "stub-http")) {
+        // `stub-http "LABEL" "URL" STATUS "BODY" ["NAME" "VALUE"]...`
+        if (rest.len < 4 or (rest.len - 4) % 2 != 0) return error.BadStep;
+        for ([_]usize{ 0, 1, 3 }) |k| if (!isQuoted(rest[k])) return error.BadStep;
+        var head: std.ArrayList(u8) = .empty;
+        defer head.deinit(gpa);
+        var k: usize = 4;
+        while (k < rest.len) : (k += 2) {
+            if (!isQuoted(rest[k]) or !isQuoted(rest[k + 1])) return error.BadStep;
+            head.print(gpa, "{s}\t{s}\n", .{ rest[k][1..], rest[k + 1][1..] }) catch oom();
+        }
+        const l, const u, const b = .{ rest[0][1..], rest[1][1..], rest[3][1..] };
+        boink_engine_test_stub_http(l.ptr, l.len, u.ptr, u.len, @intCast(try num(rest[2])), head.items.ptr, head.items.len, b.ptr, b.len);
+        return;
+    }
+    if (eq(u8, verb, "stub-http-reject")) {
+        // `stub-http-reject "LABEL" network|timeout "DETAIL"`
+        if (rest.len != 3 or !isQuoted(rest[0]) or !isQuoted(rest[2])) return error.BadStep;
+        const kind: u32 = if (eq(u8, rest[1], "network")) 1 else if (eq(u8, rest[1], "timeout")) 2 else return error.BadStep;
+        const l, const d = .{ rest[0][1..], rest[2][1..] };
+        boink_engine_test_stub_reject(l.ptr, l.len, kind, d.ptr, d.len);
+        return;
+    }
+    if (eq(u8, verb, "run-effect")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        var n: usize = 0;
+        const why = boink_engine_test_run_effect(try num(rest[0]), &n)[0..n];
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        if (why.len != 0) return failf("{s}", .{why});
+        return;
+    }
+    if (eq(u8, verb, "expect-pending-effects")) {
+        if (rest.len != 1) return error.BadStep;
+        return expectNum("pending effects", boink_engine_test_pending_effects(), try num(rest[0]));
+    }
     if (eq(u8, verb, "expect-law")) {
         if (rest.len != 0) return error.BadStep;
         if (VIOLATIONS != 0) return failf("{d} convention reports", .{VIOLATIONS});
@@ -1574,6 +1625,21 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (eq(u8, verb, "expect-writes")) return expectNum("writes", writes(s), want);
         if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
         return expectNum("subs", s.subs, want);
+    }
+    if (eq(u8, verb, "expect-appkit")) {
+        // `expect-appkit COUNTER MIN MAX` (step M17). This host has no AppKit: it counts the
+        // records (`ops`, `handler`) and passes the counters of views, constraints and the
+        // table (the Mac runner checks those).
+        if (rest.len != 3) return error.BadStep;
+        const lo = try num(rest[1]);
+        const hi = try num(rest[2]);
+        const counter = rest[0];
+        const appkit_only = [_][]const u8{ "makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue" };
+        for (appkit_only) |name| if (eq(u8, counter, name)) return;
+        const got: u64 = if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
+        errPrint("boink-macos: appkit {s} {d}\n", .{ counter, got });
+        if (got < lo or got > hi) return failf("{s}: got {d}", .{ counter, got });
+        return;
     }
     if (eq(u8, verb, "expect-leaving")) {
         if (rest.len != 1) return error.BadStep;
@@ -1879,6 +1945,7 @@ pub export fn main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
         flushOut();
         return 2;
     }
+    boink_engine_test_http_sim(1);
     const code = run(argv[1]);
     flushOut();
     return code;

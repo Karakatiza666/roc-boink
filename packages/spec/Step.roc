@@ -82,6 +82,7 @@ Step := [
 	Scroll({ target : Loc, first : U64, count : U64 }),
 	ExpectRows(Loc, U64),
 	ExpectViews({ target : Loc, min : U64, max : U64 }),
+	ExpectAppKit({ counter : Str, min : U64, max : U64 }),
 	ExpectAnim(Loc, Str),
 	ExpectLeaving(U64),
 	Frame(U64),
@@ -405,7 +406,9 @@ Step := [
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
 	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.3).
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
-	## Option) and `PointerMove` (the hover chain) are read since step M7. `Focus` and
+	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
+	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of
+	## `Native.roc`: `tasks.zig` of the engine adapter) since step M12. `Focus` and
 	## `Blur` wait for the focus events, `Wait` and `Until` for real time, which the
 	## runner has not.
 	macos_runs : Step -> Bool
@@ -415,8 +418,9 @@ Step := [
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
-			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
+			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) | ExpectAppKit(_) => Bool.True
 			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			_ => Bool.False
 		}
@@ -502,6 +506,7 @@ Step := [
 			Scroll(_) => "scroll"
 			ExpectRows(_, _) => "expect-rows"
 			ExpectViews(_) => "expect-views"
+			ExpectAppKit(_) => "expect-appkit"
 			ExpectAnim(_, _) => "expect-anim"
 			ExpectLeaving(_) => "expect-leaving"
 			Frame(_) => "frame"
@@ -523,7 +528,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "frame", "step-source", "expect-surfaces", "expect-scene"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1469,6 +1474,16 @@ Step := [
 			},
 		},
 		{
+			name: "expect-appkit",
+			arity: Exactly(3),
+			parse: |c| {
+				(counter, c1) = Step.choice(c, "AppKit counter", Step.appkit_counters.map(|n| (n, n)))?
+				(min, c2) = Step.uint(c1, "the fewest")?
+				(max, c3) = Step.uint(c2, "the most")?
+				Ok((ExpectAppKit({ counter, min, max }), c3))
+			},
+		},
+		{
 			name: "expect-anim",
 			arity: Exactly(2),
 			parse: |c| {
@@ -1519,6 +1534,15 @@ Step := [
 			},
 		},
 	]
+
+	## The counters of `expect-appkit` (step M17), counted from the start of the last action:
+	## `makeView` (views made), `constraints` (Auto Layout constraints activated),
+	## `insertRows`, `removeRows`, `moveRow` (the table's row updates), `reload` (its
+	## `reloadData` calls), `stringValue` (text sets on a view) and, on both hosts, `ops`
+	## (the batch's tree-writing records) and `handler` (HANDLER records). The Linux test
+	## host has no AppKit: it counts `ops` and `handler` and passes the rest.
+	appkit_counters : List(Str)
+	appkit_counters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue", "ops", "handler"]
 
 	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
 	## names the frame fields of the macOS animation wire (`MacAnim.Frame`).
