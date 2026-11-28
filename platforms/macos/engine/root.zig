@@ -288,10 +288,10 @@ export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
 export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(u8, false)) callconv(.c) tasks.Answer {
     tasks.enter();
     defer tasks.leave();
-    // No kind of this stage reads the body; a kind that waits holds nothing of Roc's.
-    body.decref(&HOST);
+    // A kind that waits holds nothing of Roc's: `tasks.call` copies what it keeps.
+    defer body.decref(&HOST);
     defer text.decref(&HOST);
-    return tasks.call(kind, num, bytesOf(&text));
+    return tasks.call(kind, num, bytesOf(&text), body.items());
 }
 export fn roc_write(block: u32, mode: u32, f: abi.RocErasedCallable) callconv(.c) void {
     tasks.enter();
@@ -386,6 +386,14 @@ export fn boink_engine_check_report(len: *usize) callconv(.c) [*]const u8 {
     return r.ptr;
 }
 
+/// An HTTP answer (M12, `Http.swift`; main thread): request `id` of `boink_host_http_start`
+/// got status `status` (0 a network error, with the message as `head`; 1 a timeout), the
+/// response headers as `name\tvalue\n` lines in `head`, and the body. An answer for a request
+/// that is not waited for any more is dropped.
+export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, head_len: usize, body_ptr: ?[*]const u8, body_len: usize) callconv(.c) void {
+    tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
+}
+
 export fn boink_engine_deinit() callconv(.c) void {
     tasks.deinit();
     A.deinit();
@@ -415,8 +423,37 @@ fn testTasks() callconv(.c) u32 {
     return tasks.liveCount();
 }
 
+/// Simulated HTTP (the spec steps of `Step.macos_runs`; `tasks.zig`): on, every request waits
+/// in the simulation instead of going to `boink_host_http_start`.
+fn testHttpSim(on: u32) callconv(.c) void {
+    tasks.simSet(on != 0);
+}
+/// `stub-http`: label, url, status, headers (`name\tvalue\n` lines), body.
+fn testStubHttp(l: ?[*]const u8, ln: usize, u: ?[*]const u8, un: usize, status: u32, h: ?[*]const u8, hn: usize, b: ?[*]const u8, bn: usize) callconv(.c) void {
+    tasks.simStub(bytes(l, ln), bytes(u, un), @intCast(status), bytes(h, hn), bytes(b, bn));
+}
+/// `stub-http-reject`: label, kind (1 network, 2 timeout), detail.
+fn testStubReject(l: ?[*]const u8, ln: usize, kind: u32, d: ?[*]const u8, dn: usize) callconv(.c) void {
+    tasks.simReject(bytes(l, ln), @intCast(kind), bytes(d, dn));
+}
+/// `run-effect N`: "" when it ran, else the reason.
+fn testRunEffect(n: u64, len: *usize) callconv(.c) [*]const u8 {
+    const r = tasks.simRun(n);
+    len.* = r.len;
+    return r.ptr;
+}
+/// `expect-pending-effects`: the requests waiting for `run-effect`.
+fn testPendingEffects() callconv(.c) u32 {
+    return tasks.simPending();
+}
+
 comptime {
     if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
+        @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
+        @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });
+        @export(&testRunEffect, .{ .name = "boink_engine_test_run_effect" });
+        @export(&testPendingEffects, .{ .name = "boink_engine_test_pending_effects" });
         @export(&testCalls, .{ .name = "boink_engine_test_calls" });
         @export(&testTrace, .{ .name = "boink_engine_test_trace" });
         @export(&testTasks, .{ .name = "boink_engine_test_tasks" });

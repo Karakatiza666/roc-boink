@@ -16,7 +16,7 @@ const LIB = @embedFile("lib");
 /// The entry points of the Roc app the library calls.
 const ROC_ENTRIES = [_][]const u8{ "roc_init", "roc_view", "roc_render", "roc_inspect", "roc_drop_hole", "roc_drop_diff", "roc_drop_keys", "roc_drop_model", "roc_drop_str" };
 /// The host callbacks (Swift, T14).
-const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now" };
+const HOST_CALLBACKS = [_][]const u8{ "boink_host_fatal", "boink_host_log", "boink_host_now", "boink_host_http_start", "boink_host_http_cancel" };
 /// libSystem: the heap of the Roc runtime and the engine (libsystem_malloc), the memory
 /// functions Zig emits (libsystem_platform), the stack protector (libsystem_c); for the
 /// task scheduler (M9): the fiber stacks (`mmap`, `mprotect`, `madvise`, `munmap`,
@@ -32,7 +32,7 @@ const LIBSYSTEM = [_][]const u8{
 const DEFINED = [_][]const u8{
     "boink_engine_start",     "boink_engine_dispatch",   "boink_engine_fire",         "boink_engine_timer",   "boink_engine_left",
     "boink_engine_live",      "boink_engine_live_blocks", "boink_engine_ops",          "boink_engine_arena",
-    "boink_engine_ops_clear", "boink_engine_render",     "boink_engine_check_report", "boink_engine_deinit",
+    "boink_engine_ops_clear", "boink_engine_render",     "boink_engine_check_report", "boink_engine_deinit",   "boink_engine_http_done",
     "roc_alloc",              "roc_dealloc",             "roc_realloc",               "roc_dbg",
     "roc_expect_failed",      "roc_crashed",             "roc_timer",                 "roc_cancel",
     "roc_fail",               "roc_log",                 "roc_edit",                  "roc_call",

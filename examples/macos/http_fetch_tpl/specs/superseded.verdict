@@ -1,0 +1,17 @@
+test "HTTP fetch: a new Fetch supersedes the old one"
+ok 1 fill css "text-field" "https://example.com/a"
+ok 2 submit css "form"
+ok 3 expect-pending-effects 1
+ok 4 fill css "text-field" "https://example.com/b"
+ok 5 submit css "form"
+ok 6 expect-pending-effects 1
+ok 7 expect-visible text "Fetching https://example.com/b (#2)..."
+ok 8 stub-http "a" "https://example.com/a" 200 "first"
+ok 9 stub-http "b" "https://example.com/b" 404 "no such page"
+ok 10 run-effect 2
+ok 11 expect-pending-effects 0
+ok 12 expect-visible text "404"
+ok 13 expect-visible text "#2: 12 bytes from https://example.com/b"
+ok 14 expect-visible text "no such page"
+ok 15 expect-law
+passed 15 of 15

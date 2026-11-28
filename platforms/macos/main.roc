@@ -112,8 +112,10 @@ ctx_for = |block| {
 				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
 				match e {
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
-					# Effects stage 2 (T17): until then, a failed reply.
-					Http(_, _, _, _, _) | HttpFile(_, _, _, _) | Digest(_, _) | DigestFile(_, _) | Url => Host.fail!(block, r)
+					# HTTP (M12): a task of the block does the request and writes the reply.
+					Http(method, url, headers, body, timeout) => Host.start!(block, "", Box.box(|{}| http_task!(block, r, method, url, headers, body, timeout)))
+					# Files, digests and the URL (M11, M13): until then, a failed reply.
+					HttpFile(_, _, _, _) | Digest(_, _) | DigestFile(_, _) | Url => Host.fail!(block, r)
 				}
 			}
 			# An `Io` task (`Ctx.run!`, `Ctx.latest!`): core builds its `Io` from
@@ -153,6 +155,34 @@ ctx_for = |block| {
 		(Box.unbox(Host.model!(block)), Host.env!(block))
 	},
 }
+
+# The task of an HTTP effect (`ctx.get!`, `ctx.request!`): kind 1 of `Host.call!` as `Io.request!`
+# does it (a timeout of 0 is none), then the reply in a write of the block. The answer status 0
+# is a network error and 1 a timeout (`Ctx.http_try`); 2, the task was canceled (its block went,
+# or the app canceled it), writes nothing.
+http_task! : U32, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), Str, Str, List({ name : Str, value : Str }), List(U8), U64 => {}
+http_task! = |block, r, method, url, headers, body, timeout| {
+	head = Str.join_with(headers.map(|h| "${h.name}\t${h.value}"), "\n")
+	a = Host.call!(1, timeout, "${method} ${url}\n${head}", body)
+	if a.status == 2 {
+		{}
+	} else {
+		status = if a.status == 3 0 else a.status
+		hs = if a.status >= 100 header_list(a.text) else []
+		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status, headers: hs, body: a.body, time: 0, value: "" })))
+	}
+}
+
+# `name\tvalue` lines as headers.
+header_list : Str -> List({ name : Str, value : Str })
+header_list = |text|
+	text.split_on("\n").keep_oks(
+		|line|
+			match line.split_first("\t") {
+				Ok({ before, after }) => Ok({ name: before, value: after })
+				Err(e) => Err(e)
+			},
+	)
 
 # The `Await` of a direct-style task of `block` (as the desktop platform's): kind 99 the
 # env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,

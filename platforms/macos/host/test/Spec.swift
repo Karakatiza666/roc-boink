@@ -169,6 +169,63 @@ extension StepRun {
             probe.reset()
             try advance(Int64(try num(rest[0])))
             return
+        case "stub-http":
+            // `stub-http "LABEL" "URL" STATUS "BODY" ["NAME" "VALUE"]...`: simulated HTTP (tasks.zig).
+            guard rest.count >= 4, (rest.count - 4) % 2 == 0, StepRun.isQuoted(rest[0]), StepRun.isQuoted(rest[1]), StepRun.isQuoted(rest[3]) else { throw Stop.bad }
+            var head = ""
+            var k = 4
+            while k < rest.count {
+                guard StepRun.isQuoted(rest[k]), StepRun.isQuoted(rest[k + 1]) else { throw Stop.bad }
+                head += StepRun.unquoted(rest[k]) + "\t" + StepRun.unquoted(rest[k + 1]) + "\n"
+                k += 2
+            }
+            let status = try num(rest[2])
+            let label = Array(StepRun.unquoted(rest[0]).utf8), url = Array(StepRun.unquoted(rest[1]).utf8)
+            let body = Array(StepRun.unquoted(rest[3]).utf8), headers = Array(head.utf8)
+            label.withUnsafeBufferPointer { l in
+                url.withUnsafeBufferPointer { u in
+                    headers.withUnsafeBufferPointer { h in
+                        body.withUnsafeBufferPointer { b in
+                            boink_engine_test_stub_http(l.baseAddress, l.count, u.baseAddress, u.count, UInt32(status), h.baseAddress, h.count, b.baseAddress, b.count)
+                        }
+                    }
+                }
+            }
+            return
+        case "stub-http-reject":
+            // `stub-http-reject "LABEL" network|timeout "DETAIL"`
+            guard rest.count == 3, StepRun.isQuoted(rest[0]), StepRun.isQuoted(rest[2]) else { throw Stop.bad }
+            let kind: UInt32
+            switch rest[1] {
+            case "network": kind = 1
+            case "timeout": kind = 2
+            default: throw Stop.bad
+            }
+            let label = Array(StepRun.unquoted(rest[0]).utf8), detail = Array(StepRun.unquoted(rest[2]).utf8)
+            label.withUnsafeBufferPointer { l in
+                detail.withUnsafeBufferPointer { d in
+                    boink_engine_test_stub_reject(l.baseAddress, l.count, kind, d.baseAddress, d.count)
+                }
+            }
+            return
+        case "run-effect":
+            // Request N (one-based, in send order) gets its stub: an engine entry, so a turn.
+            guard rest.count == 1 else { throw Stop.bad }
+            let n = try num(rest[0])
+            probe.reset()
+            var why = ""
+            host.turn(.event) {
+                var len = 0
+                let p = boink_engine_test_run_effect(n, &len)
+                why = len == 0 ? "" : String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
+                return 1
+            }
+            if !why.isEmpty { throw fail(why) }
+            return
+        case "expect-pending-effects":
+            guard rest.count == 1 else { throw Stop.bad }
+            try expectNum("pending effects", Int(boink_engine_test_pending_effects()), try num(rest[0]))
+            return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }
             if out.violations != 0 { throw fail("\(out.violations) convention reports") }
@@ -524,6 +581,8 @@ extension StepRun {
             return 2
         }
         started = true
+        // Requests wait in the engine's simulation for `run-effect`; none goes out (Http.swift).
+        boink_engine_test_http_sim(1)
         host.start(flags: flags, check: true)
         out.line("test \(name)")
         var failed: Int?

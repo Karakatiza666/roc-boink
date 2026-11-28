@@ -1,0 +1,21 @@
+test "HTTP fetch: timeout and cancel"
+ok 1 check label "Time out after 2 s"
+ok 2 expect-checked label "Time out after 2 s" true
+ok 3 fill css "text-field" "https://example.com/slow"
+ok 4 submit css "form"
+ok 5 expect-pending-effects 1
+ok 6 advance 1999
+ok 7 expect-pending-effects 1
+ok 8 advance 1
+ok 9 expect-pending-effects 0
+ok 10 expect-visible text "TIMEOUT"
+ok 11 expect-visible text "#1: no answer within 2 s"
+ok 12 submit css "form"
+ok 13 expect-pending-effects 1
+ok 14 click role button "Cancel"
+ok 15 expect-pending-effects 0
+ok 16 expect-visible text "Cancelled #2"
+ok 17 advance 5000
+ok 18 expect-visible text "Cancelled #2"
+ok 19 expect-law
+passed 19 of 19

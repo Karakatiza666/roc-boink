@@ -22,7 +22,7 @@ Host :: [].{
 	## Drop the timer with this key.
 	cancel! : Str => {}
 
-	## An effect that this stage of the host does not run (HTTP, a digest, the URL).
+	## An effect that this stage of the host does not run (a digest, the URL, a file upload).
 	## The host calls the reply after the turn with status 0 and empty fields, as a
 	## failed request, so the app does not wait for ever.
 	fail! : U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
@@ -36,9 +36,11 @@ Host :: [].{
 	edit! : Str, Str => {}
 
 	## Every core `Io` operation, by kind (`docs/gpu/DESIGN.md` 5.3): 2 sleep, 3 yield,
-	## 5 the time, 11 and 14 a log line, 12 and 17 keys, 13 the wait for a write. Status 2
-	## is "canceled" for every kind that waits. The others answer status 0 (HTTP, files
-	## and storage come in M11 to M13).
+	## 5 the time, 11 and 14 a log line, 12 and 17 keys, 13 the wait for a write, 1 HTTP
+	## (M12: text `METHOD URL` and a `name\tvalue` line for each header, the body, the timeout
+	## in ms; the answer is a status, 0 a network error with the message as text, 1 a timeout,
+	## else the response's status with its headers as text). Status 2 is "canceled" for every
+	## kind that waits. The others answer status 0 (files and storage come in M11 and M13).
 	call! : U32, U64, Str, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }
 
 	## Apply a write to the model through `block`'s env, now (mode 0) or when the current

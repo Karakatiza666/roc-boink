@@ -1,0 +1,22 @@
+test "HTTP fetch: a 200 answer"
+ok 1 expect-visible text "IDLE"
+ok 2 expect-disabled role button "Cancel" true
+ok 3 fill css "text-field" "https://example.com/"
+ok 4 submit css "form"
+ok 5 expect-pending-effects 1
+ok 6 expect-visible text "Fetching https://example.com/ (#1)..."
+ok 7 expect-disabled role button "Cancel" false
+ok 8 stub-http "hello" "https://example.com/" 200 "Hello, world." "content-type" "text/plain"
+ok 9 run-effect 1
+ok 10 expect-pending-effects 0
+ok 11 expect-visible text "200"
+ok 12 expect-visible text "#1: 13 bytes from https://example.com/"
+ok 13 expect-visible text "Hello, world."
+ok 14 expect-disabled role button "Cancel" true
+ok 15 click role button "Ping"
+ok 16 expect-pending-effects 1
+ok 17 run-effect 2
+ok 18 expect-pending-effects 0
+ok 19 expect-visible text "Ping: 200, 13 bytes"
+ok 20 expect-law
+passed 20 of 20

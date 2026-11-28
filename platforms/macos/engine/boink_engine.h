@@ -216,6 +216,16 @@ const uint8_t *boink_engine_render(size_t *len);
  * `*len` 0 when none. */
 const uint8_t *boink_engine_check_report(size_t *len);
 
+/* An HTTP answer (M12, the task layer of Io.request!): request `id` that the engine gave
+ * boink_host_http_start. Call it on the main thread, outside the engine, once per request that
+ * was not canceled. status 0: a network error, `head` is the message; 1: a timeout (the
+ * engine times a request out itself, on the scheduler's clock, and calls
+ * boink_host_http_cancel); else the HTTP status, `head` the response headers as lines
+ * "name\tvalue\n", and the body (UTF-8 is not required). An answer for a request that is not
+ * waited for any more is dropped. The tasks run before it returns. */
+void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, size_t head_len,
+                            const uint8_t *body, size_t body_len);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 
@@ -233,6 +243,16 @@ void boink_host_log(uint32_t level, const uint8_t *msg, size_t len);
  * The task scheduler's clock (sleeps, `io.now!`); called on the main thread, also from a
  * task's fiber. */
 int64_t boink_host_now(void);
+
+/* Start an HTTP request (Io.request!, kind 1). `req` is "METHOD URL" and then one line
+ * "name\tvalue" per header (separated by \n); `body` the request body. Perform it off the
+ * main thread and answer it on the main thread with boink_engine_http_done. Called on the
+ * main thread, from a task's fiber. */
+void boink_host_http_start(uint32_t id, const uint8_t *req, size_t req_len, const uint8_t *body, size_t body_len);
+
+/* The request `id` is not wanted any more (its task was canceled, or its timeout ran out):
+ * cancel the transfer and answer nothing. */
+void boink_host_http_cancel(uint32_t id);
 
 #ifdef __cplusplus
 }

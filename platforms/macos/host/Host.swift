@@ -348,6 +348,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         ])
         window.contentView = content
         listenForShortcuts()
+        // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
+        http.host = self
     }
 
     // MARK: Turns
@@ -372,6 +374,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         halted = true
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        http.cancelAll()
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }
         timers.removeAll()
