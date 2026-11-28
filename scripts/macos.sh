@@ -41,6 +41,12 @@
 #                                      test host's golden; scripts/spec-verdict.sh), the tree dumps
 #                                      and the log in .tmp/macos/APP.SPEC.err; a `screenshot`
 #                                      step writes its PNG into .tmp/macos/
+#   scripts/macos.sh live APP          live HTTP (step M12): the app built by `build APP` in the step
+#                                      mode, its requests going out for real to `python3 -m http.server`
+#                                      on 127.0.0.1 (a free port, never the internet): a fetch, a
+#                                      ping and a refused connection (port 9); the `await-http` step
+#                                      runs the run loop until the answers are in; the tree dumps
+#                                      are checked for the badges and texts (.tmp/macos/APP.live.out)
 #   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
 #                                      capitalized): Contents/MacOS/NAME, Info.plist,
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
@@ -251,6 +257,54 @@ app() { # app
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 
+# Live HTTP (step M12): requests of the app go to a local `python3 -m http.server` for real
+# (URLSession), and the answers come back through the engine. The Linux test host has no
+# transport, so the checks are on the dumps here, not a golden.
+live() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 www=$ROOT/$OUT/live-www
+	local steps=$ROOT/$OUT/$1.live.steps out=$ROOT/$OUT/$1.live.out port server code=0 url i bad=0
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	rm -rf "$www"
+	mkdir -p "$www"
+	printf 'Hello, world.' > "$www/hello.txt"
+	port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+	(cd "$www" && exec python3 -m http.server "$port" --bind 127.0.0.1 > "$ROOT/$OUT/live-server.log" 2>&1) &
+	server=$!
+	url=http://127.0.0.1:$port/hello.txt
+	for i in $(seq 1 50); do
+		curl -s -o /dev/null "$url" && break
+		sleep 0.2
+	done
+	cat > "$steps" <<-EOF
+		start
+		fill text-field "$url"
+		submit form
+		await-http
+		dump
+		click button "Ping"
+		await-http
+		dump
+		fill text-field "http://127.0.0.1:9/"
+		submit form
+		await-http
+		dump
+	EOF
+	rm -f "$out" "$ROOT/$OUT/$app.live.err"
+	env -u ROC_ASSETS BOINK_STEPS="$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 90 "$exe" > "$out" 2> "$ROOT/$OUT/$app.live.err" || code=$?
+	kill "$server" 2> /dev/null || true
+	echo "macos: live $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines), server log:"
+	sed 's/^/  /' "$ROOT/$OUT/live-server.log" | head -10
+	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed 's/^/  /' "$ROOT/$OUT/$app.live.err" | head -60; }
+	# The first fetch: the badge, the size and the URL, the preview; then the ping; then a refused connection.
+	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"'; do
+		if grep -qF -- "$want" "$out"; then echo "  ok   the dumps have $want"; else echo "  FAIL the dumps lack $want"; bad=1; fi
+	done
+	[ "$code" -eq 0 ] || { echo "macos: FAIL live $app: exit $code"; return 1; }
+	[ $bad -eq 0 ] || { echo "macos: FAIL live $app"; return 1; }
+	echo "macos: live $app: pass"
+}
+
 # A spec of an app (examples/macos/APP/specs/SPEC.scm) in the spec mode of the test host.
 spec() { # app spec
 	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0
@@ -378,6 +432,7 @@ versions) versions ;;
 typecheck) typecheck ;;
 host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
 app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
+live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;

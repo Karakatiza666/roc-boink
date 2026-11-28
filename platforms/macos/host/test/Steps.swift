@@ -464,6 +464,16 @@ final class StepRun {
         case "advance":
             guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
             try advance(ms)
+        case "await-http":
+            // Live HTTP (step M12, scripts/macos.sh live): the run loop runs, with the real
+            // clock, until every request has answered (at most 20 s). The Linux test host has
+            // no such step: its requests are the simulation's.
+            guard w.count == 1 else { throw Stop.bad }
+            let deadline = Date().addingTimeInterval(20)
+            while http.pending > 0 {
+                if Date() > deadline { throw fail("await-http: \(http.pending) requests still in flight after 20 s") }
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
         case "send":
             if w.count < 4 || StepRun.isQuoted(w[1]) || !StepRun.isQuoted(w[w.count - 1]) { throw Stop.bad }
             let (n, used) = try locate(w[2..<(w.count - 1)])

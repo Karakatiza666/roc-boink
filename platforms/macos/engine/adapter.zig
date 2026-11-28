@@ -392,6 +392,15 @@ pub fn Adapter(comptime R: type) type {
             return true;
         }
 
+        /// An entry of the host that is no event of a block: an HTTP answer (M12, `tasks.zig`).
+        /// `f` runs on the main thread, then the tasks run as at the end of any entry.
+        pub fn external(comptime what: []const u8, f: *const fn (*anyopaque) void, ctx: *anyopaque) void {
+            enter(what);
+            defer finish();
+            E.STAT_CALLS = 0;
+            f(ctx);
+        }
+
         /// The outro of leaving block `bh` (a LEAVE record) ended: its nodes go (a REMOVE
         /// record) and it is freed. False, with no record, for any other handle: a live
         /// block, a block under a leaving one, a block that revived, or one freed with a

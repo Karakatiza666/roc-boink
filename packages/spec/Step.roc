@@ -401,7 +401,9 @@ Step := [
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
 	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.3).
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
-	## Option) and `PointerMove` (the hover chain) are read since step M7. `Focus` and
+	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
+	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of
+	## `Native.roc`: `tasks.zig` of the engine adapter) since step M12. `Focus` and
 	## `Blur` wait for the focus events, `Wait` and `Until` for real time, which the
 	## runner has not.
 	macos_runs : Step -> Bool
@@ -413,6 +415,7 @@ Step := [
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
 			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			_ => Bool.False
 		}
 

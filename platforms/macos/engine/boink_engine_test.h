@@ -22,6 +22,23 @@ const uint8_t *boink_engine_test_trace(size_t *len);
 /* Live tasks. */
 uint32_t boink_engine_test_tasks(void);
 
+/* Simulated HTTP (the spec steps stub-http, stub-http-reject, run-effect and
+ * expect-pending-effects; tasks.zig). `on` 1: every request waits in the simulation and never
+ * reaches boink_host_http_start; 0 (the default): real requests. */
+void boink_engine_test_http_sim(uint32_t on);
+/* stub-http: label, url, status, headers ("name\tvalue\n" lines), body. */
+void boink_engine_test_stub_http(const uint8_t *label, size_t label_len, const uint8_t *url, size_t url_len,
+                                 uint32_t status, const uint8_t *head, size_t head_len,
+                                 const uint8_t *body, size_t body_len);
+/* stub-http-reject: label, kind (1 network, 2 timeout), detail. */
+void boink_engine_test_stub_reject(const uint8_t *label, size_t label_len, uint32_t kind,
+                                   const uint8_t *detail, size_t detail_len);
+/* run-effect N (one-based): "" (`*len` 0) when the request ran, else the reason; valid until
+ * the next call. It is an engine entry: read the ops after it. */
+const uint8_t *boink_engine_test_run_effect(uint64_t n, size_t *len);
+/* expect-pending-effects: the requests waiting for run-effect. */
+uint32_t boink_engine_test_pending_effects(void);
+
 #ifdef __cplusplus
 }
 #endif

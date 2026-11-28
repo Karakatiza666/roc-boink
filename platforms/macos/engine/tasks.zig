@@ -17,10 +17,13 @@
 //! - **Waits** are cancellation points (status 2 when canceled): kind 2 sleep, 3 yield
 //!   (R13, a budget of 64 resumes or at-once yields per turn), 13 park until the next
 //!   model write (`when!`). Kinds 12 and 17 cancel and take keys, 5 is the time, 11 and
-//!   14 go to the host log. Every other kind answers status 0 at once: HTTP, files and
-//!   storage come in M11 to M13, as a waiting kind that registers a wait under the
-//!   task's wait token (`beginWait`) and a C entry by which Swift gives the answer
-//!   (`wakeIf`), the way the DVUI real host's completions do.
+//!   14 go to the host log. Kind 1 (HTTP, M12) is a waiting kind that registers a wait
+//!   under the task's wait token (`beginWait`), hands the request to Swift
+//!   (`boink_host_http_start`) and gets the answer through a C entry
+//!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
+//!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
+//!   cancels its request (`boink_host_http_cancel`). Every other kind answers status 0 at
+//!   once: files and storage come in M11 and M13, the same way.
 //! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
 //!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
 //!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
@@ -182,6 +185,12 @@ pub fn deinit() void {
     for (keys.items) |k| gpa.free(k.key);
     keys.deinit(gpa);
     parked.deinit(gpa);
+    for (http_waits.items) |w| {
+        gpa.free(w.head);
+        gpa.free(w.body);
+    }
+    http_waits.deinit(gpa);
+    if (TRACE) simDeinit();
     TRACE_BUF.deinit(gpa);
     TRACE_OUT.deinit(gpa);
     ON = false;
@@ -448,8 +457,8 @@ fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "");
 }
 
-/// `Host.call!` (DESIGN 5.3). Borrows `text`; the caller drops both arguments.
-pub fn call(kind: u32, num: u64, text: []const u8) Answer {
+/// `Host.call!` (DESIGN 5.3). Borrows `text` and `body`; the caller drops both arguments.
+pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     switch (kind) {
         0 => return answer(0, 0, ""),
         5 => return answer(200, @bitCast(nowMs()), ""),
@@ -482,10 +491,198 @@ pub fn call(kind: u32, num: u64, text: []const u8) Answer {
             if (!i.canceled) enterKey(i, text);
             return answer(200, 0, "");
         },
+        1 => return http(i, num, text, body),
         else => {
-            // HTTP (1), files and storage: M11 to M13.
+            // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
             return answer(0, 0, "not on the macOS host yet");
         },
     }
+}
+
+// ---------------------------------------------------------------- HTTP (kind 1, M12)
+//
+// `Io.request!`: `call!(1, timeout_ms, "METHOD URL\nname\tvalue\n...", body)`. The answer:
+// status 0 a network error (text: the message), 1 a timeout, 2 canceled, else the HTTP
+// status with the response headers as text (`name\tvalue` lines) and the body. A task waits
+// in place; Swift performs the transfer off the main thread and answers on the main thread
+// through `boink_engine_http_done`.
+
+/// Swift (`Http.swift`): start request `id` (the text and the body are borrowed for the call).
+extern fn boink_host_http_start(id: u32, req: [*]const u8, req_len: usize, body: [*]const u8, body_len: usize) void;
+/// Swift: the request is no longer wanted (canceled or timed out): stop it, answer nothing.
+extern fn boink_host_http_cancel(id: u32) void;
+
+/// A task waiting for request `id`, until `httpDone` fills it.
+const HttpWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, head: []u8 = &.{}, body: []u8 = &.{} };
+var http_waits: std.ArrayList(HttpWait) = .empty;
+var http_serial: u32 = 0;
+
+fn httpFind(id: u32) ?usize {
+    for (http_waits.items, 0..) |w, n| if (w.id == id) return n;
+    return null;
+}
+
+fn firstLine(req: []const u8) []const u8 {
+    return req[0 .. std.mem.indexOfScalar(u8, req, '\n') orelse req.len];
+}
+
+fn http(i: *Info, timeout_ms: u64, req: []const u8, body: []const u8) Answer {
+    const seq = sched.beginWait() orelse return answer(2, 0, "");
+    http_serial += 1;
+    const id = http_serial;
+    http_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    if (timeout_ms > 0) sched.timerIn(timeout_ms *| ns_per_ms, seq);
+    note("t{d} http {d} {s}", .{ i.serial, id, firstLine(req) });
+    const sim = TRACE and sim_on;
+    if (sim) simStart(id, firstLine(req)) else boink_host_http_start(id, req.ptr, req.len, body.ptr, body.len);
+    const ok = sched.endWait();
+    const n = httpFind(id) orelse guard.fatal("http: a wait without its entry");
+    const w = http_waits.swapRemove(n);
+    defer gpa.free(w.head);
+    defer gpa.free(w.body);
+    if (ok and w.done) {
+        note("t{d} http {d} answered {d}", .{ i.serial, id, w.status });
+        var a = answer(w.status, 0, w.head);
+        a.body = if (w.body.len == 0) Bytes.empty() else Bytes.fromSlice(w.body, &engine.HOST);
+        return a;
+    }
+    // Canceled, or timed out: the transfer stops and its answer, if it comes, is dropped.
+    if (sim) simGone(id) else boink_host_http_cancel(id);
+    note("t{d} http {d} {s}", .{ i.serial, id, if (ok) "timed out" else "canceled" });
+    return answer(if (ok) 1 else 2, 0, "");
+}
+
+/// The answer of request `id`, on the main thread through the adapter's entry. Dropped when
+/// the request is not waited for any more.
+fn httpDone(id: u32, status: u16, head: []const u8, body: []const u8) void {
+    const n = httpFind(id) orelse return;
+    const w = &http_waits.items[n];
+    if (w.done) return;
+    w.done = true;
+    w.status = status;
+    w.head = gpa.dupe(u8, head) catch oom();
+    w.body = gpa.dupe(u8, body) catch oom();
+    sched.wakeIf(w.task, w.seq);
+}
+
+const DoneArgs = struct { id: u32, status: u16, head: []const u8, body: []const u8 };
+fn doDone(ctx: *anyopaque) void {
+    const a: *DoneArgs = @ptrCast(@alignCast(ctx));
+    httpDone(a.id, a.status, a.head, a.body);
+}
+
+/// `boink_engine_http_done`: an entry of the main thread, then the tasks run.
+pub fn httpAnswer(id: u32, status: u16, head: []const u8, body: []const u8) void {
+    var a = DoneArgs{ .id = id, .status = status, .head = head, .body = body };
+    A.external("boink_engine_http_done", &doDone, &a);
+}
+
+// ---------------------------------------------------------------- simulated HTTP (test runs)
+//
+// The spec steps `stub-http`, `stub-http-reject`, `run-effect` and `expect-pending-effects`
+// (packages/spec `Step.macos_runs`; the rules of `Native.roc`): a request waits, in send
+// order, until `run-effect N` answers it from the last stub for its URL; a timeout and a
+// cancel take it out of the waiting. The Linux host and the Swift test host both call these
+// entries (`boink_engine_test_*`), so the two runners cannot differ. Test runs only: the
+// release library has none of it.
+
+const SimState = enum { pending, ran, gone };
+const SimReq = struct { id: u32, method: []u8, url: []u8, state: SimState = .pending };
+/// A stub: `reject` 0 answers `status`, `head` and `body` to `url`; 1 (network) and 2
+/// (timeout) are a `stub-http-reject` of the stub labeled `label` (or of `url`), with `head`
+/// the detail.
+const Stub = struct { label: []u8, url: []u8, reject: u8 = 0, status: u16 = 0, head: []u8 = &.{}, body: []u8 = &.{} };
+var sim_on = false;
+var sim_reqs: std.ArrayList(SimReq) = .empty;
+var sim_stubs: std.ArrayList(Stub) = .empty;
+var sim_msg: []u8 = &.{};
+
+pub fn simSet(on: bool) void {
+    if (TRACE) sim_on = on;
+}
+
+fn simDeinit() void {
+    for (sim_reqs.items) |r| {
+        gpa.free(r.method);
+        gpa.free(r.url);
+    }
+    sim_reqs.deinit(gpa);
+    for (sim_stubs.items) |s| {
+        gpa.free(s.label);
+        gpa.free(s.url);
+        gpa.free(s.head);
+        gpa.free(s.body);
+    }
+    sim_stubs.deinit(gpa);
+    gpa.free(sim_msg);
+    sim_msg = &.{};
+    sim_on = false;
+}
+
+fn simStart(id: u32, line: []const u8) void {
+    const sp = std.mem.indexOfScalar(u8, line, ' ') orelse line.len;
+    const url = if (sp < line.len) line[sp + 1 ..] else "";
+    sim_reqs.append(gpa, .{ .id = id, .method = gpa.dupe(u8, line[0..sp]) catch oom(), .url = gpa.dupe(u8, url) catch oom() }) catch oom();
+}
+
+fn simGone(id: u32) void {
+    for (sim_reqs.items) |*r| if (r.id == id) {
+        r.state = .gone;
+    };
+}
+
+/// `stub-http`: `head` is `name\tvalue\n` lines.
+pub fn simStub(label: []const u8, url: []const u8, status: u16, head: []const u8, body: []const u8) void {
+    sim_stubs.append(gpa, .{ .label = gpa.dupe(u8, label) catch oom(), .url = gpa.dupe(u8, url) catch oom(), .status = status, .head = gpa.dupe(u8, head) catch oom(), .body = gpa.dupe(u8, body) catch oom() }) catch oom();
+}
+
+/// `stub-http-reject`: `kind` 1 network, 2 timeout.
+pub fn simReject(label: []const u8, kind: u8, detail: []const u8) void {
+    sim_stubs.append(gpa, .{ .label = gpa.dupe(u8, label) catch oom(), .url = &.{}, .reject = kind, .head = gpa.dupe(u8, detail) catch oom() }) catch oom();
+}
+
+/// The stub of `url`: the last stub for the URL wins, and a reject names that stub's label
+/// or the URL itself (`stub_for` of Native.roc).
+fn simStubFor(url: []const u8) ?*const Stub {
+    var found: ?*const Stub = null;
+    var label = url;
+    for (sim_stubs.items) |*s| {
+        if (s.reject == 0 and std.mem.eql(u8, s.url, url)) {
+            found = s;
+            label = s.label;
+        } else if (s.reject != 0 and (std.mem.eql(u8, s.label, label) or std.mem.eql(u8, s.label, url))) {
+            found = s;
+        }
+    }
+    return found;
+}
+
+pub fn simPending() u32 {
+    var n: u32 = 0;
+    for (sim_reqs.items) |r| {
+        if (r.state == .pending) n += 1;
+    }
+    return n;
+}
+
+fn simFail(comptime f: []const u8, args: anytype) []const u8 {
+    gpa.free(sim_msg);
+    sim_msg = std.fmt.allocPrint(gpa, f, args) catch oom();
+    return sim_msg;
+}
+
+/// `run-effect N`: request N (one-based, in send order) gets its stub. The reason, or "".
+pub fn simRun(n: u64) []const u8 {
+    if (n == 0 or n > sim_reqs.items.len) return simFail("no effect {d}: {d} sent", .{ n, sim_reqs.items.len });
+    const r = &sim_reqs.items[n - 1];
+    if (r.state != .pending) return simFail("effect {d} ({s} {s}) already ran", .{ n, r.method, r.url });
+    const s = simStubFor(r.url) orelse return simFail("no stub for {s} {s}", .{ r.method, r.url });
+    r.state = .ran;
+    switch (s.reject) {
+        0 => httpAnswer(r.id, s.status, s.head, s.body),
+        1 => httpAnswer(r.id, 0, s.head, ""),
+        else => httpAnswer(r.id, 1, "", ""),
+    }
+    return "";
 }
