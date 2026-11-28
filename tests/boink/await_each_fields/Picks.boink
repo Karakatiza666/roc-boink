@@ -1,0 +1,38 @@
+<script lang="roc">
+# AW10 (docs/BOINK_TASK_WRITES.md "AW10 result"): an item of an `{#each}` over a part
+# value, with two fields in the part's holes: `{h.name}`, `{h.id}` and `h.id == picked`
+# (an item field compared with a model field). The part's tables have no annotation, so
+# their texts are method calls (`h.name.to_str()`): with `boink_str(h.name)`, `roc check`
+# gave "missing method to_str".
+import core.Ctx
+import core.Io
+
+Hit : { id : U64, name : Str }
+
+Model : { q : Str, picked : U64 }
+
+find! : Str, Io({}) => Try(List(Hit), [Canceled])
+find! = |q, io| {
+	io.sleep!(10)?
+	Ok([{ id: 1, name: q }, { id: 2, name: "two" }])
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "x", picked: 0 }
+</script>
+
+<main>
+	{#await |io| find!(q, io) then hits}
+		<ul>
+			{#each hits as h (h.id)}
+				<li class:on={h.id == picked}>
+					{h.name} #{h.id}
+					{#if h.id == picked}<b>picked</b>{/if}
+					<button onclick={|_| picked = h.id}>pick</button>
+				</li>
+			{/each}
+		</ul>
+	{/await}
+</main>

@@ -144,22 +144,22 @@ boink_texts_p0 = |boink_i, boink_v0, m, _env, _d|
 		# Loads.boink:28:22 text
 		3 => {
 			body = boink_v0
-			boink_str(body)
+			body.to_str()
 		}
 		# Loads.boink:28:31 text
 		4 => {
 			count = m.count
-			boink_str(count)
+			count.to_str()
 		}
 		# Loads.boink:30:43 {#await} key=
 		5 => {
 			retry = m.retry
-			boink_str(retry.to_str())
+			(retry.to_str()).to_str()
 		}
 		# Loads.boink:31:33 text
 		6 => {
 			retry = m.retry
-			boink_str(retry)
+			retry.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Loads.boink"
 	}
@@ -203,12 +203,12 @@ boink_texts_p1 = |boink_i, boink_v0, boink_v1, _m, _env, _d|
 		# Loads.boink:33:26 text
 		7 => {
 			n = boink_v1
-			boink_str(n)
+			n.to_str()
 		}
 		# Loads.boink:33:33 text
 		8 => {
 			body = boink_v0
-			boink_str(body)
+			body.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Loads.boink"
 	}
@@ -226,7 +226,7 @@ boink_texts_p2 = |boink_i, boink_v2, _m, _env, _d|
 		# Loads.boink:37:23 text
 		9 => {
 			e = boink_v2
-			boink_str(Str.inspect(e))
+			(Str.inspect(e)).to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Loads.boink"
 	}
@@ -244,7 +244,7 @@ boink_texts_p3 = |boink_i, boink_v3, _m, _env, _d|
 		# Loads.boink:40:23 text
 		11 => {
 			t = boink_v3
-			boink_str(t)
+			t.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Loads.boink"
 	}

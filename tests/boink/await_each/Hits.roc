@@ -138,17 +138,17 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 		# Hits.boink:34:7 text
 		3 => {
 			h = boink_item_0(boink_v0, env, d)
-			boink_str(h.name)
+			h.name.to_str()
 		}
 		# Hits.boink:34:18 text
 		4 => {
 			count = m.count
-			boink_str(count)
+			count.to_str()
 		}
 		# Hits.boink:36:33 text
 		5 => {
 			t = boink_item_1(boink_v0, env, d)
-			boink_str(t)
+			t.to_str()
 		}
 		# Hits.boink:32:4 {#each} {:else}
 		6 => boink_flag(List.is_empty(boink_v0))
@@ -158,9 +158,9 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 boink_keys_p0 = |boink_i, boink_v0, _m, env, d|
 	match boink_i {
 		# Hits.boink:32:4 {#each hits as h (h.id)}
-		0 => boink_range(boink_v0, env, d).map(|h| boink_str(h.id))
+		0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())
 		# Hits.boink:36:6 {#each h.tags as t (t)}
-		1 => boink_range(boink_item_0(boink_v0, env, d).tags, env, d + 1).map(|t| boink_str(t))
+		1 => boink_range(boink_item_0(boink_v0, env, d).tags, env, d + 1).map(|t| t.to_str())
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Hits.boink"
 	}
 

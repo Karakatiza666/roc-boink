@@ -103,7 +103,7 @@ boink_texts_p0 = |boink_i, boink_v0, _m, env, d|
 		# Finds.boink:23:43 text
 		2 => {
 			h = boink_item_0(boink_v0, env, d)
-			boink_str(h.name)
+			h.name.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Finds.boink"
 	}
@@ -111,7 +111,7 @@ boink_texts_p0 = |boink_i, boink_v0, _m, env, d|
 boink_keys_p0 = |boink_i, boink_v0, _m, env, d|
 	match boink_i {
 		# Finds.boink:22:5 {#each hits as h (h.id)}
-		0 => boink_range(boink_v0, env, d).map(|h| boink_str(h.id))
+		0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Finds.boink"
 	}
 

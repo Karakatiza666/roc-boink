@@ -1808,8 +1808,71 @@ The short form's task gives a list (`words!`), shown with `{#each words as w (w)
 
 | Row | What |
 |---|---|
-| Later | Roc's type inference: in a part, `h.id == picked` (an item field of a part value compared with a model field) leaves the field types of the value unresolved (`missing method to_str`), while `n == picked` (the value itself) and `{h.name}` type-check. The golden uses `{h.name} n={count}`. An item's field compared with a model field needs a typed helper in the `<script>` until then |
+| AW10 (done) | Roc's type inference: in a part, `h.id == picked` (an item field of a part value compared with a model field) left the field types of the value unresolved (`missing method to_str`), while `n == picked` (the value itself) and `{h.name}` type-checked. The cause is wider: any two fields of an item in the part's holes ("AW10 result"). Since AW10, the part's texts are method calls and these holes type-check (golden `tests/boink/await_each_fields`) |
 | AW6.2 | A task that reads an item (op list) |
+
+## AW10 result: two fields of an item in a part (a Roc gap in type inference)
+
+Found in AW6.4 (AW6.4.6), done 2026-11-28 on `a461e24`, rebased on `5581966` (after AW9.1: the goldens were generated again from the rebased boink). boink only: `zig/boink/src/gen.zig` (`partStr`). Core, the flavors, the engine, the hosts and `build.zig` are unchanged. The repro with no boink is in `.tmp/aw10/repro/`. Nothing is filed upstream: the user decides that.
+
+### AW10.1 The gap
+
+| Item | Finding |
+|---|---|
+| Roc | `nightly-2026-11-15-f25da45` (`tools/roc/roc version`) |
+| Command | `roc check Repro.roc` (`.tmp/aw10/repro/`, a type module of 17 lines) |
+| Error | Two `missing method`: "This to_str call is on a value of type a, which never resolved to a concrete type, so it has no to_str method", at `str = \|v\| v.to_str()` and at the use of `part` (`view = part({ id: 1, name: "a" })`) |
+| Shape | `text = \|h\| if (h.id == 1) str(h.name) else ""` with `str : a -> Str where [a.to_str : a -> Str]`, and `part = \|h\| { id: h.id, text: \|_m\| text(h) }`, neither annotated. `part` is used at a known type |
+| Needed for the error | All of these: (1) `text` gives one field of the record to a function with a `where` clause; (2) `text` reads another field (`h.id == 1`, `h.id > 0`, `Str.inspect(h.id)`, `same(h.id, 1)` with `same : U64, U64 -> Bool`, or `str(h.id)`); (3) a lambda in `part` calls `text`; (4) `part` reads a field of the record outside the lambda |
+| No error | `h.name.to_str()` (the method) in place of `str(h.name)`; an annotation on `text` or on `part`; `text(h)` not in a lambda; `part` reads no field outside the lambda; the body of `text` written in the lambda |
+| Cause (as far as we can tell) | The `to_str` constraint that the call of `str` puts on the type of the field `name` is lost when the record type of `h` goes through the two functions with no annotation (generalized) and the closure: the field's type never resolves to `Str`. A method call (`h.name.to_str()`) puts the same constraint on the field directly, and it resolves |
+| In boink | The tables of a part (`boink_texts_p0`, `boink_keys_p0`, `boink_acts_p0`) have no annotation: the type of the part value is known only where the part is used (`boink_start`). A text hole `boink_str(h.name)`, another hole that reads `h.id` in the same table, and the handler or keys table that reads `.id` give the shape. Holes that read two fields of an item failed: `{h.name}` and `{h.id}`, or `{h.name}` and `h.id == picked`. The row of AW6.4.6 named only the comparison |
+
+### AW10.2 What was built
+
+| Part | Change |
+|---|---|
+| `partStr` (gen.zig) | In the tables of a `{:then}` or `{:catch}` part (`cur_part` set), the text of a hole is the method call `e.to_str()`, not `boink_str(e)`. An `e` that is not a lower-case name or field path is in parentheses (`(Str.inspect(err)).to_str()`): `Red.to_str()` would be a function of a module `Red`. The same for the schema's default pattern `boink_str({value})` (`pattern`). The meaning is the same: `boink_str` is `\|v\| v.to_str()` |
+| Scope | Only the part tables change. The root tables have annotations and keep `boink_str`. `boink_start`, `boink_await_K` and `boink_aw` are unchanged |
+| Goldens | New `tests/boink/await_each_fields` (`Picks.boink`: `class:on={h.id == picked}`, `{h.name} #{h.id}`, `{#if h.id == picked}`; `roc check`, `roc test`). Changed: `await/Users.roc`, `await_each/Hits.roc`, `target_dvui_await/Loads.roc`, `target_dvui_await_each/Finds.roc` and their maps (only the texts of the part tables). Every other golden is byte-identical |
+| Unit tests | AW3: `s.to_str()` and `(Str.inspect(e)).to_str()` in the part tables. AW6.4: `h.id.to_str()` (keys) and `h.name.to_str()` (text) |
+
+### AW10.3 Workarounds for template authors and Roc code
+
+boink avoids the gap in the code it writes. A hole of a part that calls a generic function of the `<script>` on an item field has the shape again: `{fmt(h.name)}` with `fmt : a -> Str where [a.to_str : a -> Str]` and `{#if h.id == picked}` in the same part fails (3 errors). Checked on the AW10 boink:
+
+| Workaround | Result |
+|---|---|
+| An annotation with concrete types on the function (`fmt : Str -> Str`) | pass |
+| A typed helper that takes the whole item (`is_picked : Hit, U64 -> Bool`, `{#if is_picked(h, picked)}`) | pass |
+| The method in place of the generic function (`{h.name.to_str()}`, or `{h.name}`) | pass |
+| A typed helper on the field (`same(h.id, picked)`), `Str.inspect(h.id)` | fail: they still read a second field |
+
+### AW10.4 Gates (each capped, one at a time; base `a461e24`; `.tmp/aw10/*.res`)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run shim) | pass: 216 PASS, 0 FAIL (unit tests, `await_each_fields` with roc check and roc test, every await golden, `boink check` of the examples); every golden outside the four await goldens is byte-identical |
+| `boink-lsp-test` | pass (`lsp: 0 failed`) |
+| `e2e-templates-1` | pass: `boink e2e part 1: passed 16, failed 0` |
+| `e2e-templates-2` | pass: `boink e2e part 2: passed 8, failed 0` (with `search_tpl_test` and `rows_tpl_test`) |
+| `sizes` (`scripts/perf-record.sh sizes`) | pass: every size equals the record (no app in the list has an await) |
+| Repro (`.tmp/aw10/repro/check-all.sh`) | `Repro.roc`, `FailTwoStr.roc`, `FailTyped.roc`: 2 errors each. `OkMethod.roc`, `OkAnnot.roc`, `OkWhole.roc`, `OkNoLambda.roc`, `OkOneField.roc`: no errors |
+
+On `5581966` (the rebase, after AW9.1; `.tmp/aw10/*-r.res`). The four await goldens of AW9.1 generated again from the rebased boink equal the merged files; `await_each_fields/Picks.roc` was generated again (AW9.1's `boink_start` and `boink_aw`).
+
+| Gate | Result |
+|---|---|
+| `boink-test` | pass: 216 PASS, 0 FAIL |
+| `boink-lsp-test` | pass (`lsp: 0 failed`) |
+| `e2e-templates-2` | pass: `boink e2e part 2: passed 8, failed 0` |
+| `sizes` | pass: every size equals the record |
+
+### AW10.5 Mutant (capped; `.tmp/aw10/mut-m1.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `m1_no_part_str`: `wrapped` without its part branch (the part texts are `boink_str(e)` again) | `await_each_fields`: the golden differs, and `roc check` of the output gives 6 `missing method` errors |
 
 ## AW6.2 result: a task that reads an `{#each}` item
 
