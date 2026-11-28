@@ -1,0 +1,43 @@
+<script lang="roc">
+# macOS M10 (AW6 step 6.5b): `{#await}` on the macOS schema, whose platform lowers the op
+# list (op 17, the settle argument of `ops`). Here: the default key (`key`), a nested await
+# with `key=` in the `{:then}` part, a `{:catch}` part with a handler, and the short form.
+# The tasks sleep on the engine adapter's scheduler (no HTTP on the macOS host before M12).
+import core.Io
+
+Fail : [Canceled, NotFound(Str)]
+
+Model : { key : Str, count : U64, retry : U64, other : U64 }
+
+load! : Str, Io({}) => Try(Str, Fail)
+load! = |k, io| {
+	io.sleep!(100)?
+	if k == "bad" Err(NotFound(k)) else Ok("got ${k}")
+}
+</script>
+
+<vstack spacing={4}>
+	<button onclick={|_| key = "b"}>b</button>
+	<button onclick={|_| key = "bad"}>bad</button>
+	<button onclick={|_| count = count + 1}>inc</button>
+	<button onclick={|_| other = other + 1}>other</button>
+	<text>{other}</text>
+	{#await |io| load!(key, io)}
+		<text>Loading {key}</text>
+	{:then body}
+		<vstack spacing={4}>
+			<text>{body} n={count}</text>
+			<button onclick={|_| retry = retry + 1}>retry</button>
+			{#await |io| load!("nested", io) key={retry.to_str()}}
+				<text>nested {retry}</text>
+			{:then n}
+				<text>{n} of {body}</text>
+			{/await}
+		</vstack>
+	{:catch e}
+		<text>{Str.inspect(e)}</text>
+	{/await}
+	{#await |io| load!("short", io) then t}
+		<text>{t}</text>
+	{/await}
+</vstack>

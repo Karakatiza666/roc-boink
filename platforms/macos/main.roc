@@ -9,8 +9,9 @@
 ## `ops` (`ops = Counter.ops`); an L3 app lowers its view
 ## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). `view` stays for
 ## the static render (`roc_render`), which the replay tests compare with. The second
-## argument of `ops` is the settle of an await part; this host has no await yet (AW2 is
-## web, desktop and DVUI), so it settles nothing and an await stays pending.
+## argument of `ops` is the settle of an await part (step M10, AW6 step 6.5b): it lowers
+## the settled part with `Template.settled_await_checked` (the desktop platform's ops
+## flavor) and hands the table to the host (`Host.settle!`).
 ##
 ## Effects, stage 1: timers and log (`Host.roc`). Tasks (step M9, decision D6): `Io`
 ## tasks (`ctx.run!`, `ctx.at(...).run!` with writers) run on the Zig scheduler of the
@@ -50,6 +51,7 @@ platform ""
 		"roc_fail": Host.fail!,
 		"roc_log": Host.log!,
 		"roc_model": Host.model!,
+		"roc_settle": Host.settle!,
 		"roc_start": Host.start!,
 		"roc_timer": Host.timer!,
 		"roc_write": Host.write!,
@@ -91,12 +93,27 @@ init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 ## The view as template ops (D7). The engine adapter compiles them (T13).
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| ops(ctx_for, |_, _| {})
+view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
 
-## The static render of the model: the node tree as markup (`View.render`), for
-## the replay tests (T13) and the scripted runs.
+# The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
+# to the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : U32, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
+
+# The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
+# renders the part in law mode, for the render law (the engine's `lawPage`). The render is
+# boxed, so the hole's closure captures only the box (BOINK_TASK_WRITES, AW1.4).
+settle_roots : View(Model) -> List(View(Model))
+settle_roots = |part| {
+	show = Box.box(|m, env| View.render_in(part, m, env, Bool.True))
+	[part, TextOf(|m, env, _| Box.unbox(show)(m, env))]
+}
+
+## The static render of the model: the node tree as markup, for the replay tests (T13)
+## and the scripted runs. In law mode (each await part between the bytes 2 and 3): the
+## engine puts the render of each settled part in its place (`lawPage`).
 render_for_host : Box(Model) -> Str
-render_for_host = |b| View.render(view, Box.unbox(b))
+render_for_host = |b| View.render_in(view, Box.unbox(b), [], Bool.True)
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts.
 inspect_for_host : Box(Model) -> Str

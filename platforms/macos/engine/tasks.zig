@@ -28,7 +28,11 @@
 //!   The scheduler's clock is ns since the first start.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
-//!   that went reads the model now), `<boink:effect>` task nodes, `{#await}` (M10).
+//!   that went reads the model now), `<boink:effect>` task nodes.
+//! - **Awaits** (step M10): an await's task is a task like any other; the adapter's
+//!   `startAwait` makes the pending part's block its owner, so a new key (the pending part
+//!   goes) or a hidden await cancels it. Its end is `Host.settle!` (`settle`): the engine
+//!   swaps the settled part in, on the main stack.
 //!
 //! Test runs (a root that declares `boink_test_entries`): a trace of task events (`tN
 //! start`, `sleep`, `write (calls N)`, `cancel`, `end`), read by `boink_engine_test_trace`.
@@ -386,6 +390,32 @@ pub fn write(block: u32, tagged: u32, box: Callable) void {
     var c = MainWrite{ .block = block, .box = box, .writes = writes };
     sched.callOnMain(&doWrite, &c);
     Glue.decref(box);
+}
+
+/// `Host.settle!` (step M10, docs/BOINK_TASK_WRITES.md 4.3): the end of an await's task.
+/// Takes the box of the settled part's table. A canceled task settles nothing: its table is
+/// dropped (R6). Else, on the main stack, the engine swaps the part in for the pending part
+/// of `block`; a block that is no longer the pending part drops the table.
+pub fn settle(block: u32, table: *abi.Template) void {
+    const t = table.*;
+    if (!abi.isUniqueBox(table)) t.incref(1);
+    abi.decrefBoxWith(table, @alignOf(abi.Template), true, null, &engine.HOST);
+    var c = Settle{ .block = block, .table = t, .info = current() };
+    if (c.info) |i| if (i.canceled) {
+        note("t{d} settle dropped (canceled)", .{i.serial});
+        t.decref(&engine.HOST);
+        return;
+    };
+    if (sched.current != null) sched.callOnMain(&doSettle, &c) else doSettle(&c);
+}
+
+const Settle = struct { block: u32, table: abi.Template, info: ?*Info };
+fn doSettle(ctx: *anyopaque) void {
+    const c: *Settle = @ptrCast(@alignCast(ctx));
+    const who = if (c.info) |i| i.serial else 0;
+    if (A.settle(c.block, c.table)) {
+        note("t{d} settle (calls {d})", .{ who, A.statCalls() });
+    } else note("t{d} settle dropped (not a pending block)", .{who});
 }
 
 /// `Host.model!`: the model now, one reference for Roc.

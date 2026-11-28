@@ -1,0 +1,27 @@
+<script lang="roc">
+# macOS M10 (AW6.4 on the macOS schema): a read-only `{#each}` over the value of a `{:then}`
+# part in the op list. The item accessor reads the part value by its env index; the keys
+# hole and the item's holes read nothing a write changes.
+import core.Io
+
+Hit : { id : U64, name : Str }
+
+Model : { q : Str, picked : U64 }
+
+find! : Str, Io({}) => Try(List(Hit), [Canceled])
+find! = |q, io| {
+	io.sleep!(10)?
+	Ok([{ id: 1, name: q }, { id: 2, name: "two" }])
+}
+</script>
+
+<vstack spacing={4}>
+	{#await |io| find!(q, io) then hits}
+		<vstack spacing={4}>
+			{#each hits as h (h.id)}
+				<button onclick={|_| picked = h.id}>{h.name}</button>
+			{/each}
+		</vstack>
+	{/await}
+	<text>{picked}</text>
+</vstack>

@@ -18,6 +18,7 @@ app counter_tpl
 app todos_tpl
 app tasks_tpl
 app about_tpl
+app search_tpl
 spec contacts_tpl search-select
 spec bulk_tpl bulk
 spec counter_tpl counter
@@ -26,6 +27,7 @@ spec counter_tpl reset
 spec ticker_tpl ticker
 spec fade_tpl fade
 spec about_tpl switch
+spec search_tpl search
 bundle about_tpl
 spec gallery_tpl controls
 spec gallery_tpl ranges

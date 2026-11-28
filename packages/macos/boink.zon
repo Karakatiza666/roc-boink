@@ -18,9 +18,9 @@
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
     // boink error at its place.
     .closed = true,
-    // `{#await}` is the error AWAIT TARGET: the macOS platform settles no await part yet
-    // (no Io tasks before T17; docs/BOINK_TASK_WRITES.md AW6.5).
-    .awaits = false,
+    // `{#await}` (step M10, docs/BOINK_TASK_WRITES.md AW6.5b): the macOS platform settles
+    // await parts (`Host.settle!`; the task runs on the engine adapter's scheduler).
+    .awaits = true,
     // Each element of the host, with its attributes besides `attributes` (the frame). The
     // attributes are those that upstream `platform/Ui.roc` sends for the element.
     .elements = .{

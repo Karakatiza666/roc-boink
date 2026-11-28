@@ -1,0 +1,36 @@
+# examples/macos/search_tpl on the Linux test host (step M10; the step verbs:
+# platforms/macos/engine/linux_host.zig). `{#await}` on the macOS platform: each await's task
+# is owned by its pending part's block (the adapter's `startAwait`) and runs on the fake
+# clock; its end settles the part (`Host.settle!`: the pending part's REMOVE, the part's
+# TEMPLATE and CLONE). The short form's words settle at 100 ms (an `{#each}` over the part
+# value), the search of "a" at 300 ms. `inc` writes `count`: the settled part's hole
+# `n={count}` is called. "slow" takes 2 s: "b" at 1000 ms is a new key, so the pending part
+# of "slow" goes and its task is canceled (no settle at 2000 ms); "b" settles at 1300 ms.
+# "fail" settles its catch part; Retry is a new key (`retry`), and the retry finds it.
+# `later` writes the query "late" from a task at 50 ms: the await's task starts in that
+# write's refresh, owned by its pending part, so "b" right after cancels it (no settle).
+start
+dump
+advance 100
+dump
+advance 200
+dump
+click button "inc"
+fill text-field "slow"
+advance 1000
+fill text-field "b"
+advance 300
+dump
+advance 1000
+fill text-field "fail"
+advance 300
+dump
+click button "Retry"
+advance 300
+dump
+click button "later"
+advance 50
+fill text-field "b"
+advance 300
+dump
+render

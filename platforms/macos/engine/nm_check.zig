@@ -37,7 +37,7 @@ const DEFINED = [_][]const u8{
     "roc_expect_failed",      "roc_crashed",             "roc_timer",                 "roc_cancel",
     "roc_fail",               "roc_log",                 "roc_edit",                  "roc_call",
     "roc_write",              "roc_model",               "roc_env",                   "roc_start",
-    "roc_cancel_key",
+    "roc_cancel_key",         "roc_settle",
 };
 
 const Syms = struct {
