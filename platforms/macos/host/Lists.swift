@@ -133,7 +133,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         runs = []
         var at = 0
         for child in owner.children where child.name != nil {
-            if child.name == Host.elementName("list-gap") {
+            if child.name == Host.listGapName {
                 let n = Int(child.attrs["rows"] ?? "") ?? 0
                 if n > 0 {
                     runs.append(Run(first: at, count: n, node: nil))
@@ -250,7 +250,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func inserted(_ n: Node, in parent: Node) {
-        if n.name == Host.elementName("list-gap") {
+        if n.name == Host.listGapName {
             windowed = true
             owner = parent
         }
@@ -313,7 +313,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     func finish(_ owner: Node) {
         // A list made in this batch had no `inserted` calls: its mount is a reload, which
         // finds the gaps of a windowed list.
-        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.elementName("list-gap") }) { windowed = true }
+        if bulk, !windowed, owner.children.contains(where: { $0.name == Host.listGapName }) { windowed = true }
         if bulk {
             queued = []
             next = nil

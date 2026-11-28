@@ -48,6 +48,19 @@ struct Proto {
     let name: String
     let defs: [AttrDef]
     var listeners: [String: Listener] = [:]
+    /// The static attributes (`BOINK_ATTR_STATIC`) by name, made once per TEMPLATE: each
+    /// CLONE of the proto shares the dictionary until it writes a value.
+    let statics: [String: String]
+
+    init(kind: UInt32, parent: UInt32, name: String, defs: [AttrDef]) {
+        self.kind = kind
+        self.parent = parent
+        self.name = name
+        self.defs = defs
+        var statics: [String: String] = [:]
+        for d in defs where d.code == UInt32(BOINK_ATTR_STATIC) { statics[d.name] = d.value }
+        self.statics = statics
+    }
 }
 
 /// One TEMPLATE record: its protos. Its SLOT records are checked, and the slots' anchors
@@ -59,6 +72,9 @@ struct Template {
 extension Host {
     /// The mirror's name of the schema's element `tag` (upstream's `ui-` names).
     static func elementName(_ tag: String) -> String { "ui-" + tag }
+    /// The names the applier compares with for each node or record, made once.
+    static let listGapName = elementName("list-gap")
+    static let hoverName = elementName("hover")
 
     /// Milliseconds since the Unix epoch, as `boink_engine_timer` and `every` take them.
     static func nowMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
@@ -256,7 +272,7 @@ extension Host {
             case UInt32(BOINK_PROTO_ELEMENT):
                 n = Node(.element(p.name))
                 n.defs = p.defs
-                for d in p.defs where d.code == UInt32(BOINK_ATTR_STATIC) { n.attrs[d.name] = d.value }
+                n.attrs = p.statics
                 n.listeners = p.listeners
             case UInt32(BOINK_PROTO_TEXT), UInt32(BOINK_PROTO_HOLE_TEXT):
                 n = Node(.text)
@@ -355,7 +371,7 @@ extension Host {
         if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
             // A `list-gap` has no view: a new `rows` changes its list's table rows (C3).
-            if n.name == Host.elementName("list-gap"), let list = n.parent { markChildren(list) }
+            if n.name == Host.listGapName, let list = n.parent { markChildren(list) }
             return
         }
         setAttr(n, name, value)
@@ -372,7 +388,7 @@ extension Host {
             guard let id = top.id, nodes[id] === top, let parent = top.parent else { continue }
             // A `hover` has no view: its child's stands in its place (Hover.swift).
             var owner = parent
-            while owner.name == Host.elementName("hover"), let up = owner.parent { owner = up }
+            while owner.name == Host.hoverName, let up = owner.parent { owner = up }
             if owner !== root {
                 guard let view = owner.view, !(view is ListBox) else { continue }
             }
@@ -385,7 +401,7 @@ extension Host {
     /// attributes in their ATTRDEF order. A `list-gap` makes no view, and a list's rows
     /// are the table's (`realize`).
     private func build(_ n: Node) {
-        if n.view == nil, let name = n.name, name != Host.elementName("list-gap") {
+        if n.view == nil, let name = n.name, name != Host.listGapName {
             makeView(n)
             relayout = true
             for d in n.defs where !AnimPlayer.isSpec(d.name) { if let value = n.attrs[d.name] { applyAttr(n, d.name, value) } }

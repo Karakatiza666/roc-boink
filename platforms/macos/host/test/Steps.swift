@@ -87,7 +87,7 @@ final class Probe {
     var calls: UInt32 = 0
 
     func count(_ code: UInt32) { counts[code, default: 0] += 1 }
-    func add(_ n: Node) { if n.name != nil, n.name != Host.elementName("list-gap") { made.append(n) } }
+    func add(_ n: Node) { if n.name != nil, n.name != Host.listGapName { made.append(n) } }
     /// An engine entry ran: its hole calls.
     func ran() {
         calls += boink_engine_test_calls()
