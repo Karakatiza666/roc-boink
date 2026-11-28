@@ -293,23 +293,36 @@ final class StepRun {
         out.put(")")
     }
 
-    /// The text nodes under `n`, whitespace collapsed, into `words`.
-    func textWords(_ n: Node, _ words: inout [String]) {
+    /// The text nodes under `n`, whitespace collapsed, into `out`: text nodes next to each
+    /// other join as they are (`n={count}` is "n=0"), and an element's edge is one space, as
+    /// whitespace (the Linux test host's `textInto`).
+    func textWords(_ n: Node, _ out: inout String, _ gap: inout Bool) {
         switch n.kind {
         case .text:
-            words.append(contentsOf: n.text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).map(String.init))
+            for c in n.text {
+                if c == " " || c == "\t" || c == "\n" {
+                    gap = true
+                    continue
+                }
+                if gap && !out.isEmpty { out.append(" ") }
+                gap = false
+                out.append(c)
+            }
         case .comment:
             break
         case .element:
-            for child in n.children { textWords(child, &words) }
+            gap = true
+            for child in n.children { textWords(child, &out, &gap) }
+            gap = true
         }
     }
 
     /// An element's text: its text nodes, else its `title`, else its `placeholder`.
     func text(_ n: Node) -> String {
-        var words: [String] = []
-        textWords(n, &words)
-        if !words.isEmpty { return words.joined(separator: " ") }
+        var out = ""
+        var gap = false
+        textWords(n, &out, &gap)
+        if !out.isEmpty { return out }
         return n.attrs["title"] ?? n.attrs["placeholder"] ?? ""
     }
 

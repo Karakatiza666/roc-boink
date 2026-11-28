@@ -20,7 +20,7 @@
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
-//!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; counter_tpl and todos_tpl on it (tests/macos/)
+//!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
@@ -468,7 +468,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl and about_tpl with `boink build
+//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl and search_tpl with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -489,13 +489,14 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl and tasks_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl, about_tpl and search_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     const apps = [_]struct { name: []const u8, module: []const u8 }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
         .{ .name = "tasks", .module = "Tasks" },
         .{ .name = "about", .module = "About" },
+        .{ .name = "search", .module = "Search" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {

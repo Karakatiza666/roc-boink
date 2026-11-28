@@ -48,7 +48,7 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 | T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
 | T16 | this brief and `platforms/macos/README.md` | yes |
 
-`{#await}` (docs/TEMPLATES_DESIGN.md 4.3) is not supported on macOS yet. boink gives the error `AWAIT TARGET` for an `{#await}` in a macOS template (AW6.5a: the schema field `.awaits = false` in `packages/macos/boink.zon:17-19`; `docs/BOINK_SCHEMA.md` 20.1). The reason: `platforms/macos/main.roc:79` passes a settle that does nothing (`ops(ctx_for, |_, _| {})`), the platform has no `roc_settle`, and the engine adapter has no `startAwait` hook, so a task could not start and the pending part would stay. Web, desktop and DVUI settle await parts (AW2, AW6.1a). The macOS host part is step 6.5b of plan row AW6 of `docs/BOINK_CONSOLIDATE.md`, after T17 (1.8).
+`{#await}` (docs/TEMPLATES_DESIGN.md 4.3) works on macOS since step M10 (AW6 step 6.5b, 2026-11-28): `.awaits = true` in `packages/macos/boink.zon`; `platforms/macos/main.roc` passes `ops` a settle that lowers the part (`Template.settled_await_checked`, the desktop ops flavor) and hands its table to `Host.settle!` (`roc_settle`); the engine adapter's `startAwait` hook makes the pending part's block the owner of the await's task (a freed block cancels it, R6), and `tasks.zig` `settle` swaps the part in on the main stack (`Engine.settle`). The static render is in law mode, with `lawPage`. Tests: goldens `tests/boink/target_macos_await` and `target_macos_await_each` (roc check, roc test), `examples/macos/search_tpl` with `tests/macos/search.steps` and `specs/search.scm`. Before M10 an `{#await}` was the error `AWAIT TARGET` (AW6.5a).
 
 ### 1.3 State at handoff
 
@@ -69,7 +69,7 @@ The states below are those of master `98ae9f0` (2026-11-28), read from the tree 
 | Example `counter_tpl`, `todos_tpl` | `examples/macos/` | done (`boink check`, `roc check` on Linux) | `b582e68` | also `counter` (L3) and `contacts_tpl` (`f2d69fa`); never run |
 | Guide | `platforms/macos/README.md` | not started | | T16 |
 | Effects stage 2 (HTTP, files, storage) | none | not started | | decided by T4f (5.2) |
-| Tasks and `{#await}` on macOS | none | not started | | T17, then AW6 step 6.5b (1.8) |
+| Tasks and `{#await}` on macOS | `platforms/macos/engine/tasks.zig`, `adapter.zig` `startAwait` | done (M9 tasks, M10 awaits) | | R9 snapshots, `<boink:effect>` task nodes open |
 | Animation host part (T18) | none | not started | | A10 is done (`f6a6820`); T18 waits for T17 (TEMPLATE_TARGETS 5.2). E8a (`2b6780c`) gives the `.tree` templates their animation bits |
 
 ### 1.4 Not tested: never compiled on a Mac
@@ -145,7 +145,7 @@ A reply is a boxed function, as on the web platform: the host calls it with `{ m
 | Glue | `roc_platform_abi.zig` | `roc glue platforms/desktop/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 
-Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18), no `startAwait` hook (AW6.5b), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
+Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18; since M14 they are there), no `startAwait` hook (AW6.5b; since M10 it is there), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
 
 | Entry | Use |
 |---|---|

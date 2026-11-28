@@ -14,16 +14,9 @@
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
 typecheck
-app counter_tpl
-app todos_tpl
+app search_tpl
 app tasks_tpl
-app about_tpl
+spec search_tpl search
 spec contacts_tpl search-select
-spec bulk_tpl bulk
 spec counter_tpl counter
-spec counter_tpl increment
-spec counter_tpl reset
-spec ticker_tpl ticker
-spec fade_tpl fade
 spec about_tpl switch
-bundle about_tpl

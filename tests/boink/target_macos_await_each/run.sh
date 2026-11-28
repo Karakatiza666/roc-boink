@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# macOS M10 (AW6 step 6.5b): a read-only `{#each}` over the value of a `{:then}` part on the macOS schema (AW6.4):
+#      the item accessor reads the part value by its env index.
+# Usage: run.sh <boink> <roc> <work dir>
+#   1. the platform line of app.roc picks the macos schema: Finds.roc and Finds.roc.map;
+#   2. `boink explain` (the scope check) equals Finds.explain.txt;
+#   3. `roc check` and `roc test` of app.roc on the macOS platform (its `ops` settle lowers
+#      the part and hands the table to `Host.settle!`; the expects mount the pending parts
+#      and check the render law).
+# The tasks and settles run on the Linux test host: tests/macos/search.steps (examples/macos/search_tpl).
+set -u
+boink=$1 roc=$2 work=$3
+case=$(cd "$(dirname "$0")" && pwd)
+rm -rf "$work"
+mkdir -p "$work"
+cp "$case/Finds.boink" "$case/app.roc" "$work/"
+fail=0
+(cd "$work" && timeout 20 "$boink" gen Finds.boink) || { echo "boink gen failed"; exit 1; }
+for f in Finds.roc Finds.roc.map; do
+  diff -u "$case/$f" "$work/$f" | head -60 || true
+  cmp -s "$case/$f" "$work/$f" || { echo "$f differs"; fail=1; }
+done
+if ! (cd "$work" && timeout 20 "$boink" explain Finds.boink) | diff -u "$case/Finds.explain.txt" -; then echo "Finds.explain.txt differs (or the scope check failed)"; fail=1; fi
+out=$(timeout 300 "$roc" check "$case/app.roc" 2>&1)
+if printf '%s\n' "$out" | grep -q '^No errors found'; then echo "PASS roc check $case/app.roc"; else echo "FAIL roc check"; printf '%s\n' "$out" | head -40; fail=1; fi
+if out=$(timeout 300 "$roc" test "$case/app.roc" 2>&1) && printf '%s\n' "$out" | grep -q '^All ([0-9]*) tests passed'; then echo "PASS roc test $case/app.roc"; else echo "FAIL roc test"; printf '%s\n' "$out" | tail -40; fail=1; fi
+exit $fail

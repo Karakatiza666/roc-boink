@@ -1,3 +1,5 @@
+import core.Template
+
 ## The hosted functions of the macOS platform (docs/TEMPLATE_TARGETS.md 3.5). Private to
 ## the platform: only `ctx_for` and `await_for` in main.roc call them, so a reply is typed
 ## on the model of its block. A type variable appears only inside a `Box`: the host passes
@@ -13,6 +15,9 @@
 ## desktop platform's (platforms/dvui/Host.roc). `block` is the handle of a mounted block
 ## (0 is the root block). From a running task, `start!` and `call!` find the task through
 ## the host's current fiber.
+##
+## Awaits (step M10, AW6 step 6.5b): an await's task is owned by its pending part's block
+## (the adapter's `startAwait`), and its end hands the settled part's table to `settle!`.
 Host :: [].{
 
 	## block, key ("": none), delay in ms. The reply gets the time. A new timer with
@@ -57,4 +62,11 @@ Host :: [].{
 
 	## Cancel the task with this key in `block`'s key table.
 	cancel_key! : U32, Str => {}
+
+	## The end of an await task (`View.await`, docs/BOINK_TASK_WRITES.md 4.3): the table of
+	## its settled part (op 0 its render closure, then the part), for the await whose
+	## pending part is block `block`, the task's owner. The host swaps it in for the
+	## pending part, or drops it when that block is no longer the await's pending block
+	## (or the task was canceled).
+	settle! : U32, Box(Template(a)) => {}
 }

@@ -801,18 +801,29 @@ const Sink = struct {
         return null;
     }
 
-    /// The text nodes under `h`, whitespace collapsed.
+    /// The text nodes under `h`, whitespace collapsed: text nodes next to each other join as
+    /// they are (`n={count}` is "n=0"), and an element's edge is one space, as whitespace.
     fn textInto(s: *Sink, h: u32, out: *std.ArrayList(u8)) void {
+        var gap = false;
+        s.textWalk(h, out, &gap);
+    }
+    fn textWalk(s: *Sink, h: u32, out: *std.ArrayList(u8), gap: *bool) void {
         const n = s.node(h);
         if (n.kind == ops.PROTO_TEXT or n.kind == ops.PROTO_HOLE_TEXT) {
-            var it = std.mem.tokenizeAny(u8, n.name, " \t\n");
-            while (it.next()) |w| {
-                if (out.items.len > 0) out.append(gpa, ' ') catch oom();
-                out.appendSlice(gpa, w) catch oom();
+            for (n.name) |c| {
+                if (c == ' ' or c == '\t' or c == '\n') {
+                    gap.* = true;
+                    continue;
+                }
+                if (gap.* and out.items.len > 0) out.append(gpa, ' ') catch oom();
+                gap.* = false;
+                out.append(gpa, c) catch oom();
             }
             return;
         }
-        for (n.kids.items) |k| s.textInto(k, out);
+        gap.* = true;
+        for (n.kids.items) |k| s.textWalk(k, out, gap);
+        gap.* = true;
     }
 
     fn textOf(s: *Sink, h: u32) []const u8 {

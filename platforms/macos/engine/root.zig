@@ -9,7 +9,8 @@
 //!   `malloc` (16-byte aligned on arm64 macOS, the largest alignment Roc asks for);
 //! - the hosted functions of platforms/macos/Host.roc: stage 1 (`roc_timer`,
 //!   `roc_cancel`, `roc_fail`, `roc_log`, `roc_edit`) and the tasks of M9 (`roc_call`,
-//!   `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key`: `tasks.zig`);
+//!   `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key`: `tasks.zig`) and
+//!   the await settle of M10 (`roc_settle`);
 //! - the C entries `boink_engine_*`.
 //!
 //! It calls (undefined in the library, checked by `nm_check.zig`): the Roc entry points
@@ -46,6 +47,7 @@ comptime {
     if (@typeInfo(@TypeOf(abi.roc_timer)).@"fn".param_types[3].? != abi.RocErasedCallable) @compileError("Host.timer! reply");
     if (@FieldType(Real.WriteArg, "env") != Real.EnvList or @FieldType(Real.WriteArg, "model") != abi.RocBox) @compileError("Host.write! argument layout");
     if (@typeInfo(@TypeOf(abi.roc_call)).@"fn".return_type.? != tasks.Answer) @compileError("Host.call! answer");
+    if (@typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].? != *abi.Template) @compileError("Host.settle! table");
     if (@sizeOf(ops.Op) != 36) @compileError("boink_op layout (boink_engine.h)");
 }
 
@@ -320,6 +322,13 @@ export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
     defer key.decref(&HOST);
     tasks.cancelKeyOf(block, bytesOf(&key));
 }
+/// `Host.settle!` (step M10): the end of an await's task, with the box of its settled
+/// part's table (owned).
+export fn roc_settle(block: u32, table: *abi.Template) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    tasks.settle(block, table);
+}
 
 // ---------------------------------------------------------------------------
 // The C entries (boink_engine.h)
@@ -368,12 +377,10 @@ export fn boink_engine_ops_clear() callconv(.c) void {
 
 var RENDER_OUT: std.ArrayList(u8) = .empty;
 
-/// The static render (`View.render`) of the model, valid until the next call.
+/// The static render of the model (`View.render_in` in law mode, each settled await part
+/// as the render of its table's op 0), valid until the next call.
 export fn boink_engine_render(len: *usize) callconv(.c) [*]const u8 {
-    const s = A.render();
-    RENDER_OUT.clearRetainingCapacity();
-    RENDER_OUT.appendSlice(heap, bytesOf(&s)) catch fatal("engine: out of memory");
-    s.decref(&HOST);
+    A.render(&RENDER_OUT);
     len.* = RENDER_OUT.items.len;
     return RENDER_OUT.items.ptr;
 }

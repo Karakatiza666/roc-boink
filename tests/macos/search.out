@@ -1,0 +1,165 @@
+> start
+= TEMPLATE 3 PROTO 15 ATTRDEF 4 HANDLER 3 SLOT 2 CLONE 3 TEXT 2 ATTR 2 PROP 1 TIMER 1 | views 6 calls 7 blocks 3 tasks 2
+  @0 t1 start
+  @0 t2 start
+  @0 t1 sleep 300
+  @0 t2 sleep 100
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "a" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "0")
+    (text "Searching " "a")))
+> advance 100
+= TEMPLATE 2 PROTO 4 ATTRDEF 1 SLOT 1 CLONE 3 TEXT 2 ATTR 1 REMOVE 1 TIMER 1 | views 3 calls 4 blocks 5 tasks 1
+  @100 t2 cancel (block gone)
+  @100 t2 settle (calls 4)
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "a" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "0")
+    (text "Searching " "a")
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> advance 200
+= TEMPLATE 1 PROTO 4 CLONE 1 TEXT 2 REMOVE 1 | views 1 calls 2 blocks 5
+  @300 t1 cancel (block gone)
+  @300 t1 settle (calls 2)
+  @300 t1 write dropped (canceled)
+  @300 t1 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "a" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "0")
+    (text "a: found" " n=" "0")
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> click button "inc"
+= TEXT 2 | views 0 calls 2 blocks 5
+> fill text-field "slow"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 | views 1 calls 3 blocks 5 tasks 1
+  @300 t3 start
+  @300 t3 sleep 2000
+> advance 1000
+= | views 0 calls 0 blocks 5 tasks 1
+> fill text-field "b"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 TIMER_CANCEL 1 | views 1 calls 3 blocks 5 tasks 1
+  @1300 t3 cancel (block gone)
+  @1300 t4 start
+  @1300 t3 sleep: canceled
+  @1300 t3 write dropped (canceled)
+  @1300 t3 end (canceled)
+  @1300 t4 sleep 300
+> advance 300
+= CLONE 1 TEXT 2 REMOVE 1 | views 1 calls 2 blocks 5
+  @1600 t4 cancel (block gone)
+  @1600 t4 settle (calls 2)
+  @1600 t4 write dropped (canceled)
+  @1600 t4 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "b" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "1")
+    (text "b: found" " n=" "1")
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> advance 1000
+= | views 0 calls 0 blocks 5
+> fill text-field "fail"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 | views 1 calls 3 blocks 5 tasks 1
+  @2600 t5 start
+  @2600 t5 sleep 300
+> advance 300
+= TEMPLATE 1 PROTO 5 ATTRDEF 1 HANDLER 1 CLONE 1 TEXT 1 ATTR 1 REMOVE 1 | views 3 calls 2 blocks 5
+  @2900 t5 cancel (block gone)
+  @2900 t5 settle (calls 2)
+  @2900 t5 write dropped (canceled)
+  @2900 t5 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "fail" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "1")
+    (vstack :spacing "4"
+      (text "NotFound(\"fail\")")
+      (button "Retry"))
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> click button "Retry"
+= CLONE 1 TEXT 1 REMOVE 1 TIMER 1 | views 1 calls 2 blocks 5 tasks 1
+  @2900 t6 start
+  @2900 t6 sleep 300
+> advance 300
+= CLONE 1 TEXT 2 REMOVE 1 | views 1 calls 2 blocks 5
+  @3200 t6 cancel (block gone)
+  @3200 t6 settle (calls 2)
+  @3200 t6 write dropped (canceled)
+  @3200 t6 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "fail" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "1")
+    (text "fail: found" " n=" "1")
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> click button "later"
+= TIMER 1 | views 0 calls 0 blocks 5 tasks 1
+  @3200 t7 start
+  @3200 t7 sleep 50
+> advance 50
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 TIMER 1 | views 1 calls 3 blocks 5 tasks 1
+  @3250 t8 start
+  @3250 t7 write (calls 3)
+  @3250 t7 write (calls 0)
+  @3250 t7 end
+  @3250 t8 sleep 300
+> fill text-field "b"
+= CLONE 1 TEXT 1 PROP 1 REMOVE 1 | views 1 calls 3 blocks 5 tasks 1
+  @3250 t8 cancel (block gone)
+  @3250 t9 start
+  @3250 t8 sleep: canceled
+  @3250 t8 write dropped (canceled)
+  @3250 t8 end (canceled)
+  @3250 t9 sleep 300
+> advance 300
+= CLONE 1 TEXT 2 REMOVE 1 | views 1 calls 2 blocks 5
+  @3550 t9 cancel (block gone)
+  @3550 t9 settle (calls 2)
+  @3550 t9 write dropped (canceled)
+  @3550 t9 end (canceled)
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (text-field :value "b" :placeholder "Search")
+    (button "inc")
+    (button "later")
+    (text "count " "1")
+    (text "b: found" " n=" "1")
+    (hstack :spacing "4"
+      (text "got")
+      (text "words"))))
+> render
+<vstack spacing="8" padding="16 16 16 16"><text-field value="b" placeholder="Search"></text-field><button>inc</button><button>later</button><text>count 1</text><text>b: found n=1</text><hstack spacing="4"><text>got</text><text>words</text></hstack></vstack>

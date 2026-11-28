@@ -1,0 +1,68 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# `{#await}` on the macOS platform (step M10; docs/BOINK_TASK_WRITES.md 4.1): the twin of
+# the web examples/search_tpl, with a sleep on the engine adapter's scheduler in place of
+# the HTTP request (HTTP comes in M12). The await's key is what its task reads (`query` and
+# `retry`): a new key mounts the pending part again, and the pending part that goes cancels
+# its task, so a superseded search never settles. A query "slow" takes 2 s, any other
+# 300 ms; a query "fail" fails until the first retry.
+Model : { query : Str, retry : U64, count : U64 }
+
+Fail : [Canceled, NotFound(Str)]
+
+search! : Str, U64, Io({}) => Try(Str, Fail)
+search! = |q, retry, io| {
+	io.sleep!(if q == "slow" 2000 else 300)?
+	if q == "fail" and retry == 0 Err(NotFound(q)) else Ok("${q}: found")
+}
+
+# `later` starts a task that writes the query after 50 ms: the await's new pending part
+# mounts in the refresh of a task's write, and its task is still owned by that part (the
+# adapter's `startAwait`), not by the writing task's owner.
+later! : Io({}), Writer(Str) => Try({}, [Canceled])
+later! = |io, w| {
+	io.sleep!(50)?
+	w.write!(|_| "late")
+	Ok({})
+}
+
+# The short form's task gives a list (AW6.4): the `{:then}` part shows it with a read-only
+# `{#each}`, whose keys and items read nothing a write changes.
+words! : Io({}) => Try(List(Str), [Canceled])
+words! = |io| {
+	io.sleep!(100)?
+	Ok(["got", "words"])
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { query: "a", retry: 0, count: 0 }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<text-field bind:value={query} placeholder="Search" />
+	<button onclick={|_| count = count + 1}>inc</button>
+	<button onclick={|_| ctx.at(query).run!(later!)}>later</button>
+	<text>count {count}</text>
+	{#await |io| search!(query, retry, io)}
+		<text>Searching {query}</text>
+	{:then hits}
+		<text>{hits} n={count}</text>
+	{:catch err}
+		<vstack spacing={4}>
+			<text>{Str.inspect(err)}</text>
+			<button onclick={|_| retry = retry + 1}>Retry</button>
+		</vstack>
+	{/await}
+	{#await |io| words!(io) then words key={"once"}}
+		<hstack spacing={4}>
+			{#each words as w (w)}
+				<text>{w}</text>
+			{/each}
+		</hstack>
+	{/await}
+</vstack>

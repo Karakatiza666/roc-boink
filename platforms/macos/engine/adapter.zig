@@ -28,6 +28,9 @@
 //!   wake is a TIMER record with the reserved id `TASK_TIMER`: when it is due, the host
 //!   calls `boink_engine_timer(TASK_TIMER, now)` as for any timer, and that entry runs the
 //!   tasks again. So the Swift host and the fake clocks need nothing for tasks.
+//! - Awaits (step M10): `startAwait` makes the pending part's block the owner of the
+//!   await's task (`ACT_BLOCK`), and `settle` (from `Host.settle!`) swaps the settled
+//!   part in. The parts come as ordinary records (a run-time TEMPLATE, CLONE, REMOVE).
 //!
 //! Engine options: sets on (the labels of `.boink` output), gates off (as the web since
 //! C3), the debug check a runtime flag, no style groups (each style hole is its own
@@ -232,6 +235,17 @@ pub fn Adapter(comptime R: type) type {
                 if (E.blk(i).live) if (on_free) |f| f(E.handleOf(i));
             }
             pub fn onWriteFrom(_: u32) void {}
+            /// The start of an await's task (step M10, docs/BOINK_TASK_WRITES.md 4.3, AW2;
+            /// the DVUI adapter's hook): while it runs, `ACT_BLOCK` is the pending part's
+            /// block `bh`, so `Host.start!` makes that block the task's owner (a freed
+            /// block cancels it, R6). The engine sets `ACT_DEPS` to the empty set around
+            /// it, so the task keeps no write set (`Io.effects`).
+            pub fn startAwait(bh: u32, f: R.Callable, arg: *R.CallArg) void {
+                const before = ACT_BLOCK;
+                ACT_BLOCK = bh;
+                defer ACT_BLOCK = before;
+                R.callErased(f, @ptrCast(&E.MODEL), @ptrCast(arg));
+            }
 
             // Animation (T18a, docs/ANIMATION_DESIGN.md 4.6; the DVUI adapter's hooks).
             /// A block mounted by a refresh with an intro.
@@ -624,6 +638,17 @@ pub fn Adapter(comptime R: type) type {
             TASK_CALLS += E.STAT_CALLS;
         }
 
+        /// The end of an await's task (`Host.settle!`, on the main stack): table `t` (owned)
+        /// of the settled part, for the await whose pending part is block handle `bh`. The
+        /// part replaces the pending part (its records go to the op buffer). False, with
+        /// `t` dropped, when `bh` is not a live pending block (the check reports it).
+        pub fn settle(bh: u32, t: R.RocTemplate) bool {
+            E.DBG_EVENT = "settle";
+            const ok = E.settle(bh, t);
+            if (ok) TASK_CALLS += E.STAT_CALLS;
+            return ok;
+        }
+
         /// Hole calls of the last refresh (the task layer's trace in test runs).
         pub fn statCalls() u32 {
             return E.STAT_CALLS;
@@ -637,12 +662,16 @@ pub fn Adapter(comptime R: type) type {
             return E.liveBlock(bh) != null;
         }
 
-        /// The static render of the model (`View.render`), owned by the caller.
-        pub fn render() R.RocStr {
+        /// The static render of the model (`View.render_in` in law mode) into `out`, with
+        /// each settled await part replaced by the render of its op 0 (`E.lawPage`).
+        pub fn render(out: *std.ArrayList(u8)) void {
             enter("boink_engine_render");
             defer IN_ENGINE = false;
             R.increfModel(E.MODEL);
-            return R.render(E.MODEL);
+            const s = R.render(E.MODEL);
+            defer R.dropStr(s);
+            out.clearRetainingCapacity();
+            E.lawPage(R.slice(&s), out);
         }
 
         pub fn opsClear() void {
