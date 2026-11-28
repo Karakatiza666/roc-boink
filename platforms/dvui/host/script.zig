@@ -239,6 +239,10 @@ pub fn tokenize(line: []const u8, t: *Tokens) ?void {
                     t.arena.appendAssumeCapacity(switch (line[i]) {
                         'n' => '\n',
                         't' => '\t',
+                        // The canonical step lines (`Emit.quote`) also escape a carriage return;
+                        // only the spec host (root `spec_steps`) reads them, so the release
+                        // hosts keep their bytes.
+                        'r' => if (comptime @hasDecl(@import("root"), "spec_steps")) '\r' else 'r',
                         else => line[i],
                     });
                 } else t.arena.appendAssumeCapacity(d);
@@ -396,7 +400,7 @@ pub const Run = struct {
         if (!std.mem.eql(u8, dump.items, want)) r.fail("render law broken\n  tree:   {s}\n  render: {s}", .{ dump.items, want });
     }
 
-    fn step(r: *Run, t: *Tokens) void {
+    pub fn step(r: *Run, t: *Tokens) void {
         const eq = std.mem.eql;
         // `VERB text "..." ...`: a text selector in place of SEL.
         var sel_buf: std.ArrayList(u8) = .empty;

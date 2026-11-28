@@ -1,0 +1,10 @@
+test "Pointer: rect, drag, wheel, bench and title on the desktop"
+ok 1 expect-rect css "#box" 8 8 200 100
+ok 2 drag css "#pad" 0.1 0.5 0.9 0.5
+ok 3 expect-text css "#pad" "moves 5"
+ok 4 wheel css "#list" 40
+ok 5 expect-text css "#scrolled" "scroll 40 60"
+ok 6 bench wheel css "#list" 10 3
+ok 7 expect-document-title "Pointer"
+ok 8 expect-law
+passed 8 of 8

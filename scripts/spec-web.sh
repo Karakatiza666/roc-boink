@@ -22,7 +22,7 @@ cd "$root" || exit 2
 scripts/free-port.sh --check "$port" 1 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
 [ -n "${BLESS:-}" ] && mutant=0
 work=$root/.tmp/spec-web
 rm -rf "$work"

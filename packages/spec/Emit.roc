@@ -62,7 +62,11 @@ Emit := [].{
 			Ok(ps) => ps
 			Err(p) => return refused(p)
 		}
-		match Step.app_for(spec, host) {
+		ready = match Step.app_for(spec, host) {
+			Ok(_) => Step.setup_refusal(spec, host)
+			Err(why) => Err(why)
+		}
+		match ready {
 			Err(why) => refused({ pos: { line: 1, column: 1 }, message: why })
 			Ok(_) => {
 				want = Step.view_of(host)
@@ -179,6 +183,13 @@ Emit := [].{
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
 			BenchWheel({ target, dy, frames }) => ["wheel", Emit.loc(target), dy.to_str(), frames.to_str()]
+			Host({ words, nth }) =>
+				words.map(q).concat(
+					match nth {
+						Unique => []
+						Nth(k) => ["@${k.to_str()}"]
+					},
+				)
 		}
 		Str.join_with([n].concat(args), " ")
 	}
@@ -351,7 +362,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 74 and spec.setup.len() == 5
+		Ok(spec) => spec.steps.len() == 77 and spec.setup.len() == 5
 		Err(_) => Bool.False
 	}
 }
@@ -441,7 +452,7 @@ expect {
 	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\")) (steps\n  (navigate \"/a\")))", Desktop)
 	no_app = Emit.driver("(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))", Dvui)
 	bad = Emit.driver("(test \"b\" (steps (clik)))", Dvui)
-	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on desktop: the desktop driver reads it from SP4 on; put it in (only ...) for the other hosts\n")
+	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on desktop: the desktop platform has no location; put it in (only ...) for the other hosts\n")
 		and no_app == Verdict("test \"n\"\nerror 1:1: the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))\n")
 		and bad == Verdict("error 1:18: unknown step clik\n")
 }
@@ -452,6 +463,33 @@ expect {
 		Err(p) => Scm.describe(p) == "1:32: app is given more than once"
 		Ok(_) => Bool.False
 	}
+}
+
+## A host line: its words quoted, its pick bare, so a driver's tokenizer sees the
+## old script line; `until` repeats a host check.
+expect {
+	text = "(test \"h\" (setup (app \"a.roc\")) (steps (only desktop (host route GET \"/x\" 200 \"a b\" 40) (host toggle \"#x\" @2) (until 50 (host expect running 0)))))"
+	want =
+		\\test "h"
+		\\app "a.roc" html
+		\\host "route" "GET" "/x" "200" "a b" "40" # 1:54
+		\\host "toggle" "#x" @2 # 1:89
+		\\until 50 host "expect" "running" "0" # 1:111
+		\\
+	Emit.driver(text, Desktop) == Lines(want)
+}
+
+## A verb with a spec step is not a host line; a host step is in `only`; DVUI's
+## walk steps and a location are refused on the drivers.
+expect {
+	typed = Step.parse("(test \"t\" (steps (only desktop (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
+	bare = Step.parse("(test \"t\" (steps (host route GET \"/x\" 200 \"\")))").map_err(Scm.describe)
+	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (only dvui (host dvui click \"#a\"))))", Dvui)
+	place = Emit.driver("(test \"l\" (setup (app \"a.roc\") (initial-location \"/a\")) (steps (expect-law)))", Desktop)
+	typed == Err("1:32: host expect has a spec step: write (expect-text ...)")
+		and bare == Err("1:18: host is a host step; put it in (only HOST ...)")
+		and walk == Verdict("test \"w\"\nerror 1:56: host does not run on dvui: a step of the DVUI walk (dvui-test-walk); the DVUI spec driver runs on the engine\n")
+		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on desktop: the desktop platform has no location\n")
 }
 
 ## Every quoted text survives, whatever it holds.

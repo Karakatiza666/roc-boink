@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3): every
-# spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm) goes through
+# spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm and
+# tests/desktop/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
 # lines (`--boink-spec`), and the verdict lines must equal the spec's golden (DIR/NAME.verdict,
 # or DIR/NAME.HOST.verdict while HOST refuses the spec), the golden of the native and web
 # runners: scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
-# Then a mutant must fail the compare: the counter's app without its +1 (its first spec).
+# Then mutants must fail the compare: the counter's app without its +1, the timers app with
+# a timer of 5 s (`kill_mutant`).
 #
-# The specs of tests/dvui/specs/ have a dvui app only (the html runners refuse them).
+# The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
+# tests/desktop/specs/ on the desktop (the native and web gates do not take them).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui ROC ZIG HOST_OBJ [--no-mutant]
@@ -39,7 +42,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/desktop/specs/*.scm)
 
 # The step lines of every spec for this runner.
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
@@ -102,31 +105,39 @@ for s in "${specs[@]}"; do
 done
 [ $bad = 0 ] || { echo "spec-$host: FAIL" >&2; exit 1; }
 
-if [ $mutant = 1 ]; then
-	# The counter's app without its +1, in a copy of the tree's layout (the packages and
-	# platforms linked), must fail the counter spec.
-	s=examples/counter/specs/counter.scm
-	lines=$work/lines/counter.txt
+# mutant SPEC OLD NEW WHAT: the spec's app of this runner with OLD made NEW (once), in a
+# copy of the tree's layout (the packages and platforms linked), must fail the spec.
+kill_mutant() {
+	local s=$1 old=$2 new=$3 what=$4 name lines app m out
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$name.txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
-	m=$work/mutant
+	m=$work/mutant-$name
+	rm -rf "$m"
 	mkdir -p "$m/$(dirname "$app")"
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
-	[ -e "$m/examples/counter/specs" ] || { mkdir -p "$m/examples/counter" && ln -s "$root/examples/counter/specs" "$m/examples/counter/specs"; }
-	python3 -I - "$app" "$m/$app" <<-'PY' || exit 1
+	python3 -I - "$app" "$m/$app" "$old" "$new" <<-'PY' || return 1
 		import sys
-		src, dst = sys.argv[1:]
+		src, dst, old, new = sys.argv[1:]
 		s = open(src).read()
-		old = "count: m.count + 1"
 		assert s.count(old) == 1, "the mutant does not apply (" + src + " changed)"
-		open(dst, "w").write(s.replace(old, "count: m.count + 0"))
+		open(dst, "w").write(s.replace(old, new))
 	PY
-	build_app "$m" "$app" "$work/bin/mutant" || exit 1
-	run_lines "$work/bin/mutant" "$lines" "$work/out/counter.mutant" || exit 1
-	if scripts/spec-verdict.sh "$host" "$s" "$work/out/counter.mutant" 2>/dev/null; then
-		echo "spec-$host: the mutant (the counter without +1) was not killed" >&2
-		exit 1
+	build_app "$m" "$app" "$work/bin/mutant-$name" || return 1
+	out=$work/out/$name.mutant
+	run_lines "$work/bin/mutant-$name" "$lines" "$out" || return 1
+	if scripts/spec-verdict.sh "$host" "$s" "$out" 2>/dev/null; then
+		echo "spec-$host: the mutant ($what) was not killed" >&2
+		return 1
 	fi
-	echo "spec-$host: mutant (the counter without +1) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/counter.mutant" | sed 's/ # .*//')"
+	echo "spec-$host: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+}
+
+if [ $mutant = 1 ]; then
+	# The counter without its +1 (SP3), and the timers app with a timer of 5 s, not 500 ms
+	# (SP3b: `advance` moves the simulation's clock, the seed starts it).
+	kill_mutant examples/counter/specs/counter.scm "count: m.count + 1" "count: m.count + 0" "the counter without +1" || exit 1
+	kill_mutant tests/spec/specs/timers.scm "ctx.after!(500," "ctx.after!(5000," "the timer of 5 s" || exit 1
 fi
 echo "spec-$host: ok"

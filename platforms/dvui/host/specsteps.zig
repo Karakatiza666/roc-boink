@@ -12,7 +12,11 @@
 //! checks and the inline expects after the mount and after every event). One verb per
 //! step: each line is a canonical step (`Emit.step`), read positionally with the script
 //! tokenizer, then ` # L:C`, its place in the `.scm`. The steps it reads are
-//! `Step.dvui_runs`; `Step.refusal` refuses the others before a run.
+//! `Step.dvui_runs`; `Step.refusal` refuses the others before a run. A `(host ...)` line
+//! (BOINK_SPECS 6.3) is a line of the script driver's own vocabulary (`script.Run.step`:
+//! the task layer's `route`, `ws`, `real`, `expect running`, ...); `advance`, `wait`,
+//! `expect-tasks` and `press` (Enter) are its verbs too, and `until` repeats any spec check.
+//! The setup: `args`, `seed N` (the simulation, the old `sim N`), `file NAME TYPE TEXT`.
 //!
 //! Locators, from the root:
 //!
@@ -363,7 +367,99 @@ const Spec = struct {
         if (eq(u8, cmd, "expect-calls") and w.len == 2) return s.expectNum(w[1], E.Core.STAT_CALLS);
         if (eq(u8, cmd, "expect-writes") and w.len == 2) return s.expectNum(w[1], t.ops);
         if (eq(u8, cmd, "expect-blocks") and w.len == 2) return s.expectNum(w[1], E.liveBlocks());
+        // A line of the script driver's own vocabulary (`(host ...)`, BOINK_SPECS 6.3), the
+        // task layer's verbs included. `dvui STEP` (a step of the walk) is refused before a run.
+        if (eq(u8, cmd, "host")) {
+            if (w.len < 2) return s.fail("usage: host VERB ...", .{});
+            if (eq(u8, w[1], "dvui")) return s.fail("a step of the DVUI walk; this driver runs on the engine", .{});
+            return s.line(w[1..], nth);
+        }
+        // `expect-tasks "name key"...`: the script's `expect tasks`; `wait MS`: its real-mode wait.
+        if (eq(u8, cmd, "expect-tasks")) return s.prefixed("expect", "tasks", w[1..], nth);
+        if (eq(u8, cmd, "wait") and w.len == 2) return s.line(w, nth);
+        if (eq(u8, cmd, "advance") and w.len == 2) {
+            // The simulation's clock (its timers, `ctx.after!`, the tween plays). Without
+            // `(seed N)` there is no virtual clock: nothing moves, the checks run.
+            if (tasks.mode == .sim) return s.line(w, nth);
+            const mark = script.out.items.len;
+            s.r.afterStep();
+            return s.takeRunFailure(mark);
+        }
+        if (eq(u8, cmd, "press")) {
+            // The engine driver has `key enter` only: `submit` at the focused text input.
+            var chord: []const u8 = "";
+            if (w.len == 3 and eq(u8, w[1], "focused")) chord = w[2] else {
+                const at = s.loc(w, 1, nth) orelse return s.fail("usage: press LOC|focused \"KEY\"", .{});
+                if (at[1] + 1 != w.len) return s.fail("usage: press LOC|focused \"KEY\"", .{});
+                const h = s.actionable(at[0]) orelse return;
+                s.r.focus = h;
+                chord = w[at[1]];
+            }
+            if (!std.ascii.eqlIgnoreCase(chord, "Enter")) return s.fail("the DVUI engine driver presses Enter only (the DVUI walk has the other keys), got {s}", .{chord});
+            return s.line(&.{ "key", "enter" }, null);
+        }
+        if (eq(u8, cmd, "until")) return s.until(w, nth);
         s.fail("the dvui driver does not read this step (Step.dvui_runs and this driver disagree)", .{});
+    }
+
+    /// Run words as a line of the script driver (`script.Run.step`), with the step's pick.
+    fn line(s: *Spec, w: []const []const u8, nth: ?usize) void {
+        var t = script.Tokens{};
+        if (w.len > t.items.len) return s.fail("a host line takes at most {d} words", .{t.items.len});
+        for (w, 0..) |x, i| t.items[i] = x;
+        t.n = w.len;
+        t.nth = nth orelse 0;
+        t.given = nth != null;
+        s.r.nth_given = t.given;
+        s.r.step(&t);
+    }
+
+    /// `line` of the words `a b rest...`.
+    fn prefixed(s: *Spec, a: []const u8, b: []const u8, rest: []const []const u8, nth: ?usize) void {
+        var ws: [16][]const u8 = undefined;
+        if (rest.len + 2 > ws.len) return s.fail("too many words", .{});
+        ws[0] = a;
+        ws[1] = b;
+        for (rest, 2..) |x, i| ws[i] = x;
+        s.line(ws[0 .. rest.len + 2], nth);
+    }
+
+    /// `until MS CHECK`: the check again and again, the real loop running 10 ms in between,
+    /// until it holds or MS ms went (the script's `until`, for any spec check).
+    fn until(s: *Spec, w: []const []const u8, nth: ?usize) void {
+        if (w.len < 3) return s.fail("usage: until MS CHECK", .{});
+        // A host check is the script's own `until MS expect ...` (its probes of the task layer,
+        // whose failures stay).
+        if (w.len >= 4 and eq(u8, w[2], "host")) {
+            var ws: [16][]const u8 = undefined;
+            if (w.len - 1 > ws.len) return s.fail("too many words", .{});
+            ws[0] = "until";
+            ws[1] = w[1];
+            for (w[3..], 2..) |x, i| ws[i] = x;
+            return s.line(ws[0 .. w.len - 1], nth);
+        }
+        const ms = s.num(w[1]) orelse return;
+        if (tasks.mode != .real) return s.fail("until needs the real task layer: (host real) first", .{});
+        const deadline = roc.sched.now() + ms * std.time.ns_per_ms;
+        while (true) {
+            const mark = script.out.items.len;
+            s.step(w[2..], nth);
+            s.takeRunFailure(mark);
+            const why = s.why orelse break;
+            s.why = null;
+            s.r.failed = false;
+            if (roc.sched.now() >= deadline) {
+                s.fail("after {d} ms: {s}", .{ ms, why });
+                gpa.free(why);
+                return;
+            }
+            gpa.free(why);
+            tasks.runFor(10 * std.time.ns_per_ms);
+            if (tasks.takeFailure()) |m| return s.fail("tasks: {s}", .{m});
+        }
+        const mark = script.out.items.len;
+        s.r.afterStep();
+        s.takeRunFailure(mark);
     }
 };
 
@@ -475,6 +571,15 @@ pub fn run(path: []const u8) u8 {
     var flags: []const u8 = "";
     var flag_toks = script.Tokens{};
     defer flag_toks.deinit();
+    // `seed N`: the task layer's simulation (the old `sim N`); `file NAME TYPE TEXT`: a file
+    // of its simulated file system (the old `file PATH "text"`).
+    var seed_toks = script.Tokens{};
+    defer seed_toks.deinit();
+    var files: std.ArrayList(script.Tokens) = .empty;
+    defer {
+        for (files.items) |*f| f.deinit();
+        files.deinit(gpa);
+    }
     var it = std.mem.splitScalar(u8, src, '\n');
     var count: usize = 0;
     while (it.next()) |raw| {
@@ -510,9 +615,18 @@ pub fn run(path: []const u8) u8 {
                 flags = flag_toks.items[1];
                 continue;
             }
+            if (eq(u8, w[0], "seed") and t.n == 2) {
+                seed_toks.deinit();
+                seed_toks = t;
+                continue;
+            }
+            if (eq(u8, w[0], "file") and t.n == 4) {
+                files.append(gpa, t) catch oom();
+                continue;
+            }
             defer t.deinit();
             if (eq(u8, w[0], "app")) continue;
-            print("{s}\nerror 1:1: the dvui driver does not read the setup item {s} yet (SP4)\n", .{ head, w[0] });
+            print("{s}\nerror 1:1: the dvui driver does not read the setup item {s}\n", .{ head, w[0] });
             return 1;
         }
         const sp = splitPlace(raw);
@@ -533,9 +647,21 @@ pub fn run(path: []const u8) u8 {
     var mark = script.out.items.len;
     r.afterStep();
     s.takeRunFailure(mark);
+    // The setup's task layer, after the mount as the old `sim` and `file` lines.
+    if (s.why == null and seed_toks.n == 2) {
+        r.text = "(seed)";
+        s.line(&.{ "sim", seed_toks.items[1] }, null);
+        s.takeRunFailure(mark);
+    }
+    for (files.items) |*f| {
+        if (s.why != null) break;
+        r.text = "(file)";
+        s.line(&.{ "file", f.items[1], f.items[3] }, null);
+        s.takeRunFailure(mark);
+    }
     var failed: usize = 0;
     if (s.why) |why| {
-        print("error 1:1: the mount failed: {s}\n", .{why});
+        print("error 1:1: the start failed: {s}\n", .{why});
         failed = 1;
     } else {
         for (lines.items, 1..) |*l, n| {
