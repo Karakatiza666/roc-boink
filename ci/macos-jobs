@@ -14,3 +14,5 @@
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
 typecheck
+spec bench_rows_tpl rows
+spec bench_grid_tpl grid
