@@ -18,7 +18,7 @@ case "$os-$arch" in
   Darwin-arm64) zig_arch=aarch64; zig_os=macos; roc_asset=macos_apple_silicon ;;
   *) echo "unsupported platform: $os $arch" >&2; exit 1 ;;
 esac
-sha256_check() { if command -v sha256sum >/dev/null; then sha256sum -c --quiet; else shasum -a 256 -c --quiet; fi; }
+sha256_check() { if [ "$os" = Linux ]; then sha256sum -c --quiet; else shasum -a 256 -c --quiet; fi; }
 mkdir -p "$root/tools"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
