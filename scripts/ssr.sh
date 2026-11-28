@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The SSR example (examples/ssr, docs/BOINK_CONSOLIDATE.md DP1): a library with the page
+# (lib/, boink gen), a web client (client/app.roc) and a basic-webserver server (server/).
+#
+# Usage, from anywhere (paths are from the repo root):
+#   scripts/ssr.sh check                    boink gen of lib/, then roc check and roc test of
+#                                           lib, client and server (no wasm, no server build)
+#   scripts/ssr.sh build [check|release]    the client wasm of the flavor, runtime.js and the
+#                                           flavor's boot.js into build/ssr/<flavor>/www/, and the
+#                                           server into build/ssr/server (one binary for both
+#                                           flavors; default flavor: check)
+#   scripts/ssr.sh serve <flavor> <port>    run build/ssr/server on 127.0.0.1:<port> (HOST
+#                                           overrides) with BOINK_WWW=build/ssr/<flavor>/www
+#
+# The check flavor is the client on the check host with the template's op list (`ops`), the
+# render law, and boot-check.js (check: true and the test hook that records the server's
+# nodes); the release flavor is `release-ops` with boot.js. `build` needs zig (it runs
+# `zig build host boink`, which also makes the web platform flavors). ROC overrides tools/roc/roc.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 2
+roc=${ROC:-$root/tools/roc/roc}
+boink=${BOINK:-$root/zig-out/bin/boink}
+ex=examples/ssr
+out=build/ssr
+export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
+mkdir -p "$TMPDIR"
+
+die() { echo "ssr.sh: $*" >&2; exit 1; }
+
+# roc exits 0 even when it reports errors, and 2 when it only warns. A warning in a
+# downloaded release (roc/packages/<hash>/) is not ours and does not fail the step.
+ours_clean() {
+  local all upstream
+  all=$(printf '%s\n' "$1" | grep -c '^── ● ')
+  upstream=$(printf '%s\n' "$1" | grep -cE '^── ● .*roc/packages/[A-Za-z0-9]+/')
+  [ "$all" -eq "$upstream" ] && ! printf '%s\n' "$1" | grep -q '^── ✗ '
+}
+
+gen() {
+  [ -x "$boink" ] || die "no $boink: run tools/zig/zig build boink"
+  "$boink" gen --target=html "$ex/lib" || die "boink gen $ex/lib failed"
+}
+
+check() {
+  gen
+  local f o fail=0
+  for f in "$ex/lib/main.roc" "$ex/client/app.roc" "$ex/server/main.roc"; do
+    o=$("$roc" check "$f" 2>&1)
+    if printf '%s\n' "$o" | grep -q '^No errors found' || { printf '%s\n' "$o" | grep -qE '^── 0 errors? and' && ours_clean "$o"; }; then
+      echo "ok   roc check $f"
+    else
+      printf '%s\n' "$o" >&2; echo "FAIL roc check $f" >&2; fail=1
+    fi
+    o=$("$roc" test "$f" 2>&1)
+    if printf '%s\n' "$o" | grep -qE '^All \([0-9]+\) tests passed' && ours_clean "$o"; then
+      echo "ok   roc test $f: $(printf '%s\n' "$o" | grep -oE '^All \([0-9]+\) tests passed')"
+    else
+      printf '%s\n' "$o" >&2; echo "FAIL roc test $f" >&2; fail=1
+    fi
+  done
+  return $fail
+}
+
+build() {
+  local flavor=${1:-check} word boot
+  case $flavor in
+  check) word= boot=boot-check.js ;;
+  release) word=release boot=boot.js ;;
+  *) die "unknown flavor $flavor (check or release)" ;;
+  esac
+  "$root/tools/zig/zig" build host boink || die "zig build host boink failed"
+  gen
+  local www=$out/$flavor/www
+  rm -rf "$www"
+  mkdir -p "$www"
+  scripts/roc-build-app.sh "$roc" size "$ex/client/app.roc" "$www/app.wasm" $word || die "client build ($flavor) failed"
+  cp platforms/web/www/runtime.js "$www/runtime.js"
+  cp "$ex/client/$boot" "$www/boot.js"
+  # One server binary for both flavors: it serves whichever www/ BOINK_WWW names.
+  local o
+  rm -f "$out/server"
+  o=$("$roc" build --opt=speed --output="$out/server" "$ex/server/main.roc" 2>&1)
+  if [ ! -x "$out/server" ] || ! ours_clean "$o"; then
+    printf '%s\n' "$o" >&2; die "server build failed"
+  fi
+  echo "built $www (app.wasm $(wc -c <"$www/app.wasm") B) and $out/server"
+}
+
+serve() {
+  local flavor=${1:-} port=${2:-}
+  [ -n "$flavor" ] && [ -n "$port" ] || die "usage: scripts/ssr.sh serve <check|release> <port>"
+  [ -x "$out/server" ] && [ -f "$out/$flavor/www/app.wasm" ] || die "run scripts/ssr.sh build $flavor first"
+  BOINK_WWW=$root/$out/$flavor/www PORT=$port HOST=${HOST:-127.0.0.1} exec "$out/server"
+}
+
+case ${1:-} in
+check) check ;;
+build) build "${2:-check}" ;;
+serve) serve "${2:-}" "${3:-}" ;;
+*) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac
