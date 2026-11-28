@@ -83,6 +83,11 @@ pub const Native = struct {
 };
 
 pub fn now() u64 {
+    if (comptime @import("builtin").os.tag.isDarwin()) {
+        var dts: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &dts);
+        return @as(u64, @intCast(dts.sec)) * std.time.ns_per_s + @as(u64, @intCast(dts.nsec));
+    }
     var ts: std.os.linux.timespec = undefined;
     _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));

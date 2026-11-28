@@ -1,0 +1,27 @@
+# examples/macos/tasks_tpl on the Linux test host (step M9; the step verbs:
+# platforms/macos/engine/linux_host.zig). Io tasks on the Zig scheduler of the engine
+# adapter, on the fake clock: the scheduler's wake is a TIMER record (BOINK_TASK_TIMER),
+# so `advance` runs the tasks. `Load` writes "loading" and starts a task under the key
+# "load" (latest!) that sleeps 100 ms, then writes `value` through its writer: the write
+# calls only the holes of `value` (1 call, 1 TEXT). A second click at 50 ms cancels the
+# first task, so nothing is written at 100 ms, and the new task writes at 150 ms. `Slow`
+# is inside {#if shown}: `Hide` frees its block, which cancels its task before its write.
+# `Deep` recurses until its stack runs out: the task is abandoned (R14), and a click after
+# it still runs.
+start
+dump
+click button "Load"
+advance 50
+click button "Load"
+advance 50
+advance 50
+dump
+click button "Slow"
+click button "Hide"
+advance 300
+dump
+click button "Deep"
+click button "Load"
+advance 100
+dump
+render

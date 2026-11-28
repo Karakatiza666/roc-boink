@@ -1,11 +1,18 @@
-## The hosted functions of the macOS platform, stage 1 (docs/TEMPLATE_TARGETS.md 3.5:
-## timers). Private to the platform: only `ctx_for` in main.roc calls them, so a reply
-## is typed on the model of its block. The host (the Zig engine adapter of T13 and the
-## Swift backend of T14) implements them as the web host does: no fibers, a reply is a
-## boxed function that the host calls at reply time, if the block is still mounted,
-## with the model, the env of the block and the payload, and that gives the new model.
-## All replies take one record type, so Roc boxes them at one place. Effects stage 2
-## (HTTP, files, storage; T17, after the probe T4f) adds functions here.
+## The hosted functions of the macOS platform (docs/TEMPLATE_TARGETS.md 3.5). Private to
+## the platform: only `ctx_for` and `await_for` in main.roc call them, so a reply is typed
+## on the model of its block. A type variable appears only inside a `Box`: the host passes
+## pointers and drops a value it holds through the erased-callable drop, never by its layout.
+##
+## Stage 1 (timers, log, edits): as the web host, no fibers. A reply is a boxed function
+## that the host calls at reply time, if the block is still mounted, with the model, the
+## env of the block and the payload, and that gives the new model. All replies take one
+## record type, so Roc boxes them at one place.
+##
+## Tasks (step M9, decision D6): `Io` tasks on the Zig scheduler of the engine adapter
+## (`engine/tasks.zig`, on fibers, main thread only), with the names and types of the
+## desktop platform's (platforms/dvui/Host.roc). `block` is the handle of a mounted block
+## (0 is the root block). From a running task, `start!` and `call!` find the task through
+## the host's current fiber.
 Host :: [].{
 
 	## block, key ("": none), delay in ms. The reply gets the time. A new timer with
@@ -27,4 +34,27 @@ Host :: [].{
 	## host passes it to the engine during the handler (outside one, the engine
 	## ignores it).
 	edit! : Str, Str => {}
+
+	## Every core `Io` operation, by kind (`docs/gpu/DESIGN.md` 5.3): 2 sleep, 3 yield,
+	## 5 the time, 11 and 14 a log line, 12 and 17 keys, 13 the wait for a write. Status 2
+	## is "canceled" for every kind that waits. The others answer status 0 (HTTP, files
+	## and storage come in M11 to M13).
+	call! : U32, U64, Str, List(U8) => { status : U16, num : U64, text : Str, body : List(U8) }
+
+	## Apply a write to the model through `block`'s env, now (mode 0) or when the current
+	## scope of the running task ends (mode 1, `Io.defer!`). The bits from 8 up of the mode
+	## name a writer (docs/BOINK_TASK_WRITES.md 3.3). The host calls the box with the model
+	## and the env at the time it applies it.
+	write! : U32, U32, Box(({ model : Box(m), env : List(U64) } -> Box(m))) => {}
+
+	## The model now (the host adds a reference) and the env of `block`.
+	model! : U32 => Box(m)
+	env! : U32 => List(U64)
+
+	## Start a task. From a handler: owned by `block`. From a task: owned by the owner of
+	## the running task. Key "" for none.
+	start! : U32, Str, Box(({} => {})) => {}
+
+	## Cancel the task with this key in `block`'s key table.
+	cancel_key! : U32, Str => {}
 }

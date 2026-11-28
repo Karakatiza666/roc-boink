@@ -12,8 +12,10 @@
 ## argument of `ops` is the settle of an await part; this host has no await yet (AW2 is
 ## web, desktop and DVUI), so it settles nothing and an await stays pending.
 ##
-## Effects, stage 1: timers (`Host.roc`). No `Io` tasks yet (T4f, T17). Apps import
-## the platform as `pf`.
+## Effects, stage 1: timers and log (`Host.roc`). Tasks (step M9, decision D6): `Io`
+## tasks (`ctx.run!`, `ctx.at(...).run!` with writers) run on the Zig scheduler of the
+## engine adapter, as on the desktop platform. HTTP, files and storage come in M11 to
+## M13. Apps import the platform as `pf`.
 platform ""
 	requires {
 		[Model : model] for init! : Str, Ctx(Model) => Model,
@@ -40,11 +42,17 @@ platform ""
 		"roc_view": view_for_host,
 	}
 	hosted {
+		"roc_call": Host.call!,
 		"roc_cancel": Host.cancel!,
+		"roc_cancel_key": Host.cancel_key!,
 		"roc_edit": Host.edit!,
+		"roc_env": Host.env!,
 		"roc_fail": Host.fail!,
 		"roc_log": Host.log!,
+		"roc_model": Host.model!,
+		"roc_start": Host.start!,
 		"roc_timer": Host.timer!,
+		"roc_write": Host.write!,
 	}
 	targets: {
 		inputs_dir: "targets/",
@@ -68,6 +76,7 @@ platform ""
 import core.View
 import core.Ctx
 import core.Out
+import core.Await
 import core.Template
 import Host
 
@@ -107,20 +116,82 @@ ctx_for = |block| {
 					Http(_, _, _, _, _) | HttpFile(_, _, _, _) | Digest(_, _) | DigestFile(_, _) | Url => Host.fail!(block, r)
 				}
 			}
-			Task(_) => crash "macOS platform: no tasks in stage 1 (docs/TEMPLATE_TARGETS.md T4f, T17)"
+			# An `Io` task (`Ctx.run!`, `Ctx.latest!`): core builds its `Io` from
+			# `await_for` and `access!` (`Io.of_task`). The end write is the identity.
+			Task(task!) =>
+				Host.start!(
+					block,
+					"",
+					Box.box(
+						|{}| {
+							reply = task!(await_for(block))
+							Host.write!(block, 0, Box.box(|{ model, env }| Box.box(reply(Box.unbox(model), env, 0.U64))))
+						},
+					),
+				)
 		},
 	say!: |kind, a, b|
 		match kind {
-			1 => Host.cancel!(a)
+			# `ctx.cancel!`: the timer and the task with this key.
+			1 => {
+				Host.cancel!(a)
+				Host.cancel_key!(block, a)
+			}
 			2 => Host.log!(a)
 			# An edit report (W5): the host passes it to the engine during the handler.
 			10 => Host.edit!(a, b)
 			# Navigation, ports, modals and focus by selector have no macOS meaning yet.
 			_ => {}
 		},
-	# No `Io` tasks in stage 1, so nothing calls it (Ctx.access!: a platform without
-	# tasks gives a function that crashes).
-	access!: |_, _| crash "macOS platform: no tasks in stage 1 (docs/TEMPLATE_TARGETS.md T4f, T17)",
+	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up name a
+	# writer (`Writer`, docs/BOINK_TASK_WRITES.md 3.3), which the host maps to its write
+	# set. The env is for the parts (`Ctx.zoom` reads the part with it).
+	access!: |mode, r| {
+		if U32.bitwise_and(mode, 255) < 2 {
+			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
+		}
+		(Box.unbox(Host.model!(block)), Host.env!(block))
+	},
+}
+
+# The `Await` of a direct-style task of `block` (as the desktop platform's): kind 99 the
+# env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,
+# text, num in 8 bytes, text length in 4 bytes, little endian); the experimental `Await`
+# kinds 2 (sleep) and 5 (the time).
+await_for : U32 -> Await
+await_for = |block|
+	Await.new(
+		|kind, n, a, _b, c|
+			if kind == 99 {
+				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+			} else if kind >= 100 {
+				r = Host.call!(kind - 100, n, a, c)
+				text = r.text.to_utf8()
+				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+			} else {
+				match kind {
+					2 => {
+						_ = Host.call!(2, n, "", [])
+						{ status: 200, body: [] }
+					}
+					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			},
+	)
+
+# The `n` low bytes of `x`, little endian.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |x, n| {
+	var $out = []
+	var $v = x
+	var $i = 0
+	while $i < n {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+		$i = $i + 1
+	}
+	$out
 }
 
 # Apply a reply. The model box is consumed, so the write is in place.

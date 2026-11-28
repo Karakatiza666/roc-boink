@@ -89,7 +89,19 @@ public func boinkHostLog(_ level: UInt32, _ msg: UnsafePointer<UInt8>?, _ len: I
     case 1: tag = "dbg"
     default: tag = "expect failed"
     }
-    logLine("\(tag): \(utf8(msg, len))")
+    // A task's log line comes on its fiber (the main thread): what it autoreleases goes
+    // in a pool of its own, which never stays open across a fiber switch.
+    autoreleasepool { logLine("\(tag): \(utf8(msg, len))") }
+}
+
+/// The time in ms since the Unix epoch, the task scheduler's clock (sleeps, `io.now!`):
+/// the fake clock in the step mode. Called on the main thread, also from a task's fiber.
+@_cdecl("boink_host_now")
+public func boinkHostNow() -> Int64 {
+    #if BOINK_TEST
+    if let clock = FakeClock.current { return clock.now }
+    #endif
+    return Host.nowMs()
 }
 
 // MARK: - Parts later steps fill
@@ -422,7 +434,9 @@ final class Host: NSObject, NSTextFieldDelegate {
     @discardableResult
     func turn(_ kind: Bench.Kind = .event, layout: Bool = true, _ call: () -> UInt32) -> UInt32 {
         if halted { return 0 }
-        let ran = call()
+        // The tasks run at the end of each entry, on fibers of the main thread: a task
+        // that waits suspends while this pool is open, and resumes in a later entry's.
+        let ran = autoreleasepool { call() }
         #if BOINK_TEST
         if ran != 0 { probe?.ran() }
         #endif

@@ -208,6 +208,9 @@ app() { # app
 		sed 's/^/  /' "$OUT/$app.err" | head -100
 	fi
 	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
+	# The stack probes of the app's code (M9): a frame over a page calls ___chkstk_darwin.
+	# Task stacks have a 256 KiB guard, so only a frame over 256 KiB needs one to fault there.
+	echo "macos: app $app: ___chkstk_darwin call sites: $(otool -tV "$exe" | grep -c 'bl.*___chkstk_darwin' || true)"
 	if ! diff -u "$golden" "$OUT/$app.out"; then
 		echo "macos: FAIL app $app: the transcript differs from $golden"
 		return 1

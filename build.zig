@@ -460,7 +460,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter_tpl, todos_tpl and fade_tpl with `boink build
+//                            examples/macos/counter_tpl, todos_tpl, fade_tpl and tasks_tpl with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -473,16 +473,20 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .target = linux,
         .optimize = .ReleaseSafe,
         .link_libc = true,
-        .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) }},
+        .imports = &.{
+            .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
+            .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
+        },
     }) });
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
     b.step("macos-linux", "Build the Linux test host of the macOS platform (the engine adapter with a recording sink) into zig-out/macos-linux/libhost.a").dependOn(&install.step);
 
-    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl and fade_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
+    const step = b.step("macos-linux-test", "Build examples/macos/counter_tpl, todos_tpl, fade_tpl and tasks_tpl for x64glibc with boink, link them with the Linux test host, run tests/macos/<app>.steps and compare with tests/macos/<app>.out");
     const apps = [_]struct { name: []const u8, module: []const u8 }{
         .{ .name = "counter", .module = "Counter" },
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
+        .{ .name = "tasks", .module = "Tasks" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -521,13 +525,28 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
 
 /// `test_entries`: the test variant (root `test_root.zig`, which declares `boink_test_entries`).
 fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, test_entries: bool) *std.Build.Step.Compile {
-    const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_engine", .root_module = b.createModule(.{
-        .root_source_file = b.path(if (test_entries) "platforms/macos/engine/test_root.zig" else "platforms/macos/engine/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) }},
-    }) });
+    const lib = b.addLibrary(.{
+        .linkage = .static,
+        .name = "boink_engine",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(if (test_entries) "platforms/macos/engine/test_root.zig" else "platforms/macos/engine/root.zig"),
+            .target = target,
+            .optimize = optimize,
+            // libSystem on macOS (the scheduler's clock, the fiber stacks, the guard's signals).
+            .link_libc = target.result.os.tag.isDarwin(),
+            .imports = &.{
+                .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) },
+                .{ .name = "sched", .module = macosSched(b, target, optimize) },
+            },
+        }),
+    });
     return lib;
+}
+
+/// The task scheduler of the macOS adapter (M9): the DVUI host's (sched.zig with fiber.zig
+/// and guard.zig), shared unchanged.
+fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
 }
 
 // ==================================================================== Tailwind (CSS M2)

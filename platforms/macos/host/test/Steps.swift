@@ -71,6 +71,8 @@ final class Probe {
 
 /// The fake clock of the step mode: TIMER records wait here for `advance`.
 final class FakeClock {
+    /// The clock of the running step list, for `boink_host_now` (the task scheduler's).
+    static var current: FakeClock?
     /// ms since the Unix epoch.
     var now: Int64 = 1_700_000_000_000
     var timers: [(id: UInt32, due: Int64)] = []
@@ -102,6 +104,7 @@ final class StepRun {
         self.host = host
         host.probe = probe
         host.fakeClock = clock
+        FakeClock.current = clock
         Transcript.current = out
     }
 
@@ -427,7 +430,12 @@ final class StepRun {
         for (code, name) in names {
             if let c = probe.counts[code], c > 0 { out.put(" \(name) \(c)") }
         }
-        out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())")
+        out.put(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())")
+        let tasks = boink_engine_test_tasks()
+        out.line(tasks > 0 ? " tasks \(tasks)" : "")
+        // The task trace of the step (M9), as the Linux test host prints it.
+        var n = 0
+        if let trace = boink_engine_test_trace(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: trace, count: n)) }
     }
 
     /// Each list's size and rows on stderr (not the transcript): what the table shows.

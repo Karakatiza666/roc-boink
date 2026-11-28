@@ -7,20 +7,26 @@
 //! - the Roc runtime symbols that compiled Roc code calls (`roc_alloc`, `roc_dealloc`,
 //!   `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`), over libSystem's
 //!   `malloc` (16-byte aligned on arm64 macOS, the largest alignment Roc asks for);
-//! - the hosted functions of platforms/macos/Host.roc (`roc_timer`, `roc_cancel`,
-//!   `roc_fail`, `roc_log`, `roc_edit`);
+//! - the hosted functions of platforms/macos/Host.roc: stage 1 (`roc_timer`,
+//!   `roc_cancel`, `roc_fail`, `roc_log`, `roc_edit`) and the tasks of M9 (`roc_call`,
+//!   `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key`: `tasks.zig`);
 //! - the C entries `boink_engine_*`.
 //!
 //! It calls (undefined in the library, checked by `nm_check.zig`): the Roc entry points
 //! of the app (`roc_init`, `roc_view`, `roc_render`, `roc_drop_*`), the host callbacks
-//! `boink_host_fatal` and `boink_host_log` (Swift), and libSystem names.
+//! `boink_host_fatal`, `boink_host_log` and `boink_host_now` (Swift), and libSystem names.
 //!
-//! All entries are for the main thread. Mutating entries are not reentrant (a call from
-//! inside the engine is fatal).
+//! All entries are for the main thread, and so are the tasks (fibers on the main thread).
+//! Mutating entries are not reentrant (a call from inside the engine is fatal). The Roc
+//! runtime symbols and the hosted functions start with the fiber guard's canary
+//! (`guard.enterHost`), so a task that runs out of stack is abandoned before host code
+//! runs; `roc_crashed` on a fiber abandons the task (R14), on the main stack it is fatal.
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
+const tasks = @import("tasks.zig");
+const guard = tasks.guard;
 
 comptime {
     // The layouts the engine reads, from the entry point types: a change in
@@ -38,6 +44,8 @@ comptime {
     if (@FieldType(RA, "model") != abi.RocBox or @FieldType(RA, "env") != Real.EnvList or @FieldType(RA, "time") != i64 or
         @FieldType(RA, "status") != u16 or @FieldType(RA, "value") != abi.RocStr) @compileError("reply argument layout (Host.roc)");
     if (@typeInfo(@TypeOf(abi.roc_timer)).@"fn".param_types[3].? != abi.RocErasedCallable) @compileError("Host.timer! reply");
+    if (@FieldType(Real.WriteArg, "env") != Real.EnvList or @FieldType(Real.WriteArg, "model") != abi.RocBox) @compileError("Host.write! argument layout");
+    if (@typeInfo(@TypeOf(abi.roc_call)).@"fn".return_type.? != tasks.Answer) @compileError("Host.call! answer");
     if (@sizeOf(ops.Op) != 36) @compileError("boink_op layout (boink_engine.h)");
 }
 
@@ -57,6 +65,10 @@ extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 fn fatal(msg: []const u8) noreturn {
     boink_host_fatal(msg.ptr, msg.len);
 }
+/// A line for the host log (level 0).
+pub fn log(msg: []const u8) void {
+    boink_host_log(0, msg.ptr, msg.len);
+}
 fn panicFatal(msg: []const u8, _: ?usize) noreturn {
     var buf: [600]u8 = undefined;
     fatal(std.fmt.bufPrint(&buf, "engine panic: {s}", .{msg[0..@min(msg.len, 512)]}) catch "engine panic");
@@ -69,13 +81,19 @@ pub const panic = std.debug.FullPanic(panicFatal);
 // ---------------------------------------------------------------------------
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
+    guard.enterHost();
+    defer guard.leaveHost();
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
     return malloc(len) orelse fatal("roc_alloc: out of memory");
 }
 export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
+    guard.enterHost();
+    defer guard.leaveHost();
     free(p);
 }
 export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
+    guard.enterHost();
+    defer guard.leaveHost();
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
@@ -84,8 +102,17 @@ export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
     boink_host_log(2, b, l);
 }
-/// No fibers in stage 1 (T4f): a crash ends the app.
+/// The message of the last `roc_crashed` on a fiber (the task layer logs it).
+pub var crash_msg: [512]u8 = undefined;
+pub var crash_len: usize = 0;
+
+/// On a fiber: the task is abandoned (R14). On the main stack: the app ends.
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
+    if (guard.onFiber()) {
+        crash_len = @min(l, crash_msg.len);
+        @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
+        guard.abandon(.crash);
+    }
     var buf: [600]u8 = undefined;
     fatal(std.fmt.bufPrint(&buf, "roc crashed: {s}", .{b[0..@min(l, 512)]}) catch "roc crashed");
 }
@@ -111,7 +138,7 @@ fn hCrashed(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
 
 var env_byte: u8 = 0;
 /// The context of the glue's helpers (strings, lists, drops): the same heap as Roc's.
-var HOST = abi.RocHost{
+pub var HOST = abi.RocHost{
     .env = @ptrCast(&env_byte),
     .roc_alloc = &hAlloc,
     .roc_dealloc = &hDealloc,
@@ -130,7 +157,7 @@ fn bytesOf(s: *const abi.RocStr) []const u8 {
 const EMPTY_STR = abi.RocStr.empty();
 
 /// The engine's heap: libSystem's malloc through the C allocator interface.
-const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+pub const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
     .alloc = cAlloc,
     .resize = std.mem.Allocator.noResize,
     .remap = cRemap,
@@ -218,9 +245,16 @@ const Real = struct {
     pub fn replyArg(m: abi.RocBox, env: EnvList, time: i64) ReplyArg {
         return .{ .model = m, .env = env, .status = 0, .headers = HeaderList.empty(), .body = abi.RocListWith(u8, false).empty(), .time = time, .value = abi.RocStr.empty() };
     }
+    /// The one argument of a task write (`Host.write!`): `{ model, env }`.
+    pub const WriteArg = abi.__AnonStruct_64f74e7884c6c089;
+    pub fn writeArg(m: abi.RocBox, env: []const u64) WriteArg {
+        return .{ .model = m, .env = if (env.len == 0) EnvList.empty() else EnvList.fromSlice(env, &HOST) };
+    }
 };
 
-const A = adapter.Adapter(Real);
+pub const callErased = Real.callErased;
+
+pub const A = adapter.Adapter(Real);
 
 // ---------------------------------------------------------------------------
 // The hosted functions (platforms/macos/Host.roc). Roc gives each argument owned.
@@ -248,6 +282,45 @@ export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     nums.decref(&HOST);
 }
 
+// The task hosted functions (M9, `tasks.zig`). Each one starts with the canary and the
+// watchdog (`tasks.enter`), as the DVUI host's do.
+
+export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(u8, false)) callconv(.c) tasks.Answer {
+    tasks.enter();
+    defer tasks.leave();
+    // No kind of this stage reads the body; a kind that waits holds nothing of Roc's.
+    body.decref(&HOST);
+    defer text.decref(&HOST);
+    return tasks.call(kind, num, bytesOf(&text));
+}
+export fn roc_write(block: u32, mode: u32, f: abi.RocErasedCallable) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    tasks.write(block, mode, f);
+}
+export fn roc_model(block: u32) callconv(.c) abi.RocBox {
+    tasks.enter();
+    defer tasks.leave();
+    return tasks.model(block);
+}
+export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
+    tasks.enter();
+    defer tasks.leave();
+    return tasks.env(block);
+}
+export fn roc_start(block: u32, key: abi.RocStr, f: abi.RocErasedCallable) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    defer key.decref(&HOST);
+    tasks.start(block, bytesOf(&key), f);
+}
+export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    defer key.decref(&HOST);
+    tasks.cancelKeyOf(block, bytesOf(&key));
+}
+
 // ---------------------------------------------------------------------------
 // The C entries (boink_engine.h)
 // ---------------------------------------------------------------------------
@@ -260,6 +333,7 @@ fn bytes(p: ?[*]const u8, n: usize) []const u8 {
 const FLAG_CHECK: u32 = 1;
 
 export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
+    tasks.init();
     A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
 }
 export fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
@@ -313,6 +387,7 @@ export fn boink_engine_check_report(len: *usize) callconv(.c) [*]const u8 {
 }
 
 export fn boink_engine_deinit() callconv(.c) void {
+    tasks.deinit();
     A.deinit();
     RENDER_OUT.deinit(heap);
 }
@@ -328,6 +403,22 @@ fn testCalls() callconv(.c) u32 {
     return A.E.STAT_CALLS;
 }
 
+/// The task trace since the last call (`tasks.zig`), valid until the next entry.
+fn testTrace(len: *usize) callconv(.c) [*]const u8 {
+    const t = tasks.takeTrace();
+    len.* = t.len;
+    return t.ptr;
+}
+
+/// Live tasks.
+fn testTasks() callconv(.c) u32 {
+    return tasks.liveCount();
+}
+
 comptime {
-    if (@hasDecl(@import("root"), "boink_test_entries")) @export(&testCalls, .{ .name = "boink_engine_test_calls" });
+    if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testCalls, .{ .name = "boink_engine_test_calls" });
+        @export(&testTrace, .{ .name = "boink_engine_test_trace" });
+        @export(&testTasks, .{ .name = "boink_engine_test_tasks" });
+    }
 }

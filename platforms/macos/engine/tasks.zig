@@ -1,0 +1,461 @@
+//! The task layer of the macOS engine adapter (step M9, decision D6): `Io` tasks on the
+//! fibers of the DVUI scheduler (`platforms/dvui/host/sched.zig`, shared unchanged, with
+//! `fiber.zig` and `guard.zig`), on the main thread only. Swift performs I/O only; the
+//! scheduler, the owners, the keys and the Roc calls are here.
+//!
+//! - **Starting** (`Host.start!`): a detached fiber task. Its owner is the block whose
+//!   acts run now (`A.ACT_BLOCK`: the handler's own block, so a task started in a `show`
+//!   part goes with the part), or the running task's owner (a child task is a sibling),
+//!   or the root at init. Its anchor (the owner's nearest `each` item block, or the root)
+//!   holds the key table. A block that goes (`A.on_free`, also a leaving block) cancels
+//!   every task it owns (R6, R7) and drops its key table.
+//! - **Writes** (`Host.write!`): mode 0 now, 1 when the running task's current scope
+//!   ends (`Io.defer!`), the bits from 8 up a writer tag (docs/BOINK_TASK_WRITES.md 3.3):
+//!   the write has that writer's set (`A.writerSet` of the task's kept set). On a fiber
+//!   the write function runs on the fiber (a crash abandons the task, R14) and the
+//!   refresh on the main stack (`callOnMain`). A canceled task's write is dropped.
+//! - **Waits** are cancellation points (status 2 when canceled): kind 2 sleep, 3 yield
+//!   (R13, a budget of 64 resumes or at-once yields per turn), 13 park until the next
+//!   model write (`when!`). Kinds 12 and 17 cancel and take keys, 5 is the time, 11 and
+//!   14 go to the host log. Every other kind answers status 0 at once: HTTP, files and
+//!   storage come in M11 to M13, as a waiting kind that registers a wait under the
+//!   task's wait token (`beginWait`) and a C entry by which Swift gives the answer
+//!   (`wakeIf`), the way the DVUI real host's completions do.
+//! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
+//!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
+//!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
+//! - **Time**: `boink_host_now` (ms since the Unix epoch; the fake clock in step runs).
+//!   The scheduler's clock is ns since the first start.
+//! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
+//!   snapshots of a freed block's model (a canceled task that reads through a block
+//!   that went reads the model now), `<boink:effect>` task nodes, `{#await}` (M10).
+//!
+//! Test runs (a root that declares `boink_test_entries`): a trace of task events (`tN
+//! start`, `sleep`, `write (calls N)`, `cancel`, `end`), read by `boink_engine_test_trace`.
+//! The release library has none of it.
+const std = @import("std");
+const abi = @import("roc_platform_abi.zig");
+const sched_mod = @import("sched");
+const engine = @import("root.zig");
+const adapter = @import("adapter.zig");
+
+pub const guard = sched_mod.guard;
+const A = engine.A;
+const S = sched_mod.Sched(Glue);
+const TaskId = sched_mod.TaskId;
+const Callable = abi.RocErasedCallable;
+const RocStr = abi.RocStr;
+const Bytes = abi.RocListWith(u8, false);
+const EnvList = abi.RocListWith(u64, false);
+pub const Answer = abi.__AnonStruct_9106d6e78a7e5106;
+const NONE = adapter.NONE;
+const ALL = std.math.maxInt(u64);
+const ns_per_ms = std.time.ns_per_ms;
+const gpa = engine.heap;
+
+const TRACE = @hasDecl(@import("root"), "boink_test_entries");
+
+/// Turns per entry while tasks are runnable now (then the next turn is a wake of 0 ms).
+const MAX_TURNS = 64;
+/// Budget units (resumes plus at-once yields) per turn (R13), as the DVUI simulation.
+const BUDGET = 64;
+/// A task that makes this many host calls without a wait is canceled (R15).
+const BUSY_HOSTS = 100_000;
+
+/// ms since the Unix epoch: the wall clock, or the fake clock of a step run.
+extern fn boink_host_now() i64;
+
+/// The glue `sched.Sched` needs: call a `{} => a` box, count references.
+const Glue = struct {
+    pub const Callable = abi.RocErasedCallable;
+    const Unit = extern struct { _: u8 = 0 };
+    pub fn callUnit(f: abi.RocErasedCallable, ret: *anyopaque) void {
+        var unit: Unit = .{};
+        engine.callErased(f, ret, &unit);
+    }
+    pub fn incref(f: abi.RocErasedCallable) void {
+        abi.increfErasedCallable(f, 1);
+    }
+    pub fn decref(f: abi.RocErasedCallable) void {
+        abi.decrefErasedCallable(f, &engine.HOST);
+    }
+};
+
+const Info = struct {
+    serial: u32,
+    id: TaskId = 0,
+    /// The block that owns it (a freed block cancels it).
+    owner: u32,
+    /// The owner's anchor: the key table.
+    anchor: u32,
+    key: ?[]u8 = null,
+    canceled: bool = false,
+    /// The write set its writes keep (`A.actWrites` at its start, or its parent's).
+    writes: u64,
+};
+
+var sched: S = undefined;
+var ON = false;
+var T0: i64 = 0;
+var live: std.ArrayList(*Info) = .empty;
+var serial: u32 = 0;
+const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
+var keys: std.ArrayList(KeyEntry) = .empty;
+/// Tasks parked until the next model write (kind 13).
+var parked: std.ArrayList(S.Waker) = .empty;
+
+fn oom() noreturn {
+    guard.fatal("tasks: out of memory");
+}
+
+// ---------------------------------------------------------------- the trace (test runs)
+
+var TRACE_BUF: std.ArrayList(u8) = .empty;
+
+fn note(comptime f: []const u8, args: anytype) void {
+    if (!TRACE) return;
+    TRACE_BUF.print(gpa, "  @{d} ", .{nowMs() - T0}) catch oom();
+    TRACE_BUF.print(gpa, f ++ "\n", args) catch oom();
+}
+
+/// The trace since the last call (test runs), valid until the next entry.
+pub fn takeTrace() []const u8 {
+    if (!TRACE) return "";
+    std.mem.swap(std.ArrayList(u8), &TRACE_BUF, &TRACE_OUT);
+    TRACE_BUF.clearRetainingCapacity();
+    return TRACE_OUT.items;
+}
+var TRACE_OUT: std.ArrayList(u8) = .empty;
+
+/// Live tasks (test runs).
+pub fn liveCount() u32 {
+    return @intCast(live.items.len);
+}
+
+// ---------------------------------------------------------------- setup
+
+fn nowMs() i64 {
+    return boink_host_now();
+}
+
+/// The scheduler's clock: ns since the first start.
+fn clockNs() u64 {
+    const d = nowMs() - T0;
+    return if (d <= 0) 0 else @as(u64, @intCast(d)) *| ns_per_ms;
+}
+
+/// Start the scheduler before `roc_init` (init! may start tasks).
+pub fn init() void {
+    if (ON) return;
+    ON = true;
+    T0 = nowMs();
+    sched.init(gpa, .{ .stack_size = 1024 * 1024, .guard_size = 256 * 1024, .max_free = 8 });
+    sched.clock = &clockNs;
+    sched.budget_units = BUDGET;
+    sched.busy_hosts = BUSY_HOSTS;
+    sched.propagate_crash = true;
+    sched.on_end = &onEnd;
+    sched.on_cancel = &onCancel;
+    sched.run_defer = &runDefer;
+    A.on_free = &onFree;
+    A.run_tasks = &run;
+}
+
+/// Cancel every task, run them until they end (their defers apply), drop the rest.
+pub fn deinit() void {
+    if (!ON) return;
+    for (live.items) |i| cancelTask(i, "exit");
+    var turns: usize = 0;
+    while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    A.on_free = null;
+    A.run_tasks = null;
+    sched.deinit();
+    for (live.items) |i| {
+        if (i.key) |k| gpa.free(k);
+        gpa.destroy(i);
+    }
+    live.deinit(gpa);
+    for (keys.items) |k| gpa.free(k.key);
+    keys.deinit(gpa);
+    parked.deinit(gpa);
+    TRACE_BUF.deinit(gpa);
+    TRACE_OUT.deinit(gpa);
+    ON = false;
+}
+
+// ---------------------------------------------------------------- the turns
+
+/// The end of an engine entry (`A.run_tasks`): run the runnable tasks, then the next wake.
+fn run() adapter.Wake {
+    var turns: usize = 0;
+    while (turns < MAX_TURNS) : (turns += 1) {
+        sched.wakeDue(clockNs());
+        if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0)) break;
+        _ = sched.turn();
+    }
+    if (sched.runnable() > 0 or sched.yielded() > 0) return .{ .after = .{ .at = ALL, .ms = 0 } };
+    const d = sched.nextDeadline() orelse return .none;
+    const now = clockNs();
+    return .{ .after = .{ .at = d, .ms = if (d <= now) 0 else (d - now + ns_per_ms - 1) / ns_per_ms } };
+}
+
+// ---------------------------------------------------------------- owners and keys
+
+fn infoOf(t: *S.Task) *Info {
+    return @ptrCast(@alignCast(t.info.?));
+}
+
+fn current() ?*Info {
+    const t = sched.current orelse return null;
+    return if (t.info) |p| @ptrCast(@alignCast(p)) else null;
+}
+
+fn cancelTask(i: *Info, why: []const u8) void {
+    if (i.canceled) return;
+    sched.cancel(i.id, why);
+}
+
+fn onCancel(t: *S.Task, why: []const u8) void {
+    const i = infoOf(t);
+    i.canceled = true;
+    note("t{d} cancel ({s})", .{ i.serial, why });
+}
+
+fn findKey(anchor: u32, key: []const u8) ?usize {
+    for (keys.items, 0..) |k, n| {
+        if (k.anchor == anchor and std.mem.eql(u8, k.key, key)) return n;
+    }
+    return null;
+}
+
+/// Cancel the task under `key` in `anchor`'s table (not `except`) and drop the entry.
+fn cancelKey(anchor: u32, key: []const u8, except: ?*Info) void {
+    const n = findKey(anchor, key) orelse return;
+    const id = keys.items[n].id;
+    if (except) |e| if (e.id == id) return;
+    gpa.free(keys.items[n].key);
+    _ = keys.swapRemove(n);
+    for (live.items) |i| if (i.id == id) return cancelTask(i, "key");
+}
+
+fn enterKey(i: *Info, key: []const u8) void {
+    cancelKey(i.anchor, key, i);
+    if (findKey(i.anchor, key) == null) keys.append(gpa, .{ .anchor = i.anchor, .key = gpa.dupe(u8, key) catch oom(), .id = i.id }) catch oom();
+    if (i.key) |k| gpa.free(k);
+    i.key = gpa.dupe(u8, key) catch oom();
+}
+
+/// A block goes: its tasks are canceled, its key table dropped.
+fn onFree(bh: u32) void {
+    for (live.items) |i| if (i.owner == bh) cancelTask(i, "block gone");
+    var n: usize = 0;
+    while (n < keys.items.len) {
+        if (keys.items[n].anchor == bh) {
+            gpa.free(keys.items[n].key);
+            _ = keys.swapRemove(n);
+        } else n += 1;
+    }
+}
+
+fn onEnd(t: *S.Task) void {
+    const i = infoOf(t);
+    t.info = null;
+    if (t.state == .crashed) {
+        const msg: []const u8 = switch (t.why orelse .crash) {
+            .crash => engine.crash_msg[0..engine.crash_len],
+            .guard_hit => "stack overflow (the stack guard)",
+            .canary => "stack overflow (the canary)",
+            .no_stack => "no stack",
+            .watchdog => "canceled, it did not end in time (R15)",
+            .child_crashed => "a child crashed",
+            .pure_loop => "a pure loop",
+        };
+        note("t{d} crashed: {s}", .{ i.serial, msg });
+        var buf: [600]u8 = undefined;
+        engine.log(std.fmt.bufPrint(&buf, "task t{d} crashed: {s}", .{ i.serial, msg }) catch "task crashed");
+    } else note("t{d} {s}", .{ i.serial, if (i.canceled) "end (canceled)" else "end" });
+    if (i.key) |k| {
+        if (findKey(i.anchor, k)) |n| if (keys.items[n].id == i.id) {
+            gpa.free(keys.items[n].key);
+            _ = keys.swapRemove(n);
+        };
+        gpa.free(k);
+    }
+    for (live.items, 0..) |x, n| if (x == i) {
+        _ = live.orderedRemove(n);
+        break;
+    };
+    gpa.destroy(i);
+}
+
+// ---------------------------------------------------------------- the hosted functions
+
+/// `Host.start!`. Takes the box.
+pub fn start(block: u32, key: []const u8, box: Callable) void {
+    var owner: u32 = 0;
+    var writes: u64 = A.actWrites();
+    if (A.ACT_BLOCK != NONE) {
+        owner = A.ACT_BLOCK;
+    } else if (current()) |cur| {
+        if (cur.canceled) {
+            note("t{d} start dropped (canceled)", .{cur.serial});
+            Glue.decref(box);
+            return;
+        }
+        owner = cur.owner;
+        writes = cur.writes;
+    } else owner = block;
+    const at_init = A.E.liveBlock(0) == null;
+    const anchor = if (at_init) 0 else A.taskAnchor(owner) orelse {
+        note("start dropped (owner gone)", .{});
+        Glue.decref(box);
+        return;
+    };
+    serial += 1;
+    const i = gpa.create(Info) catch oom();
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .writes = writes };
+    live.append(gpa, i) catch oom();
+    i.id = sched.spawnDetached(.{ .unit = box }, i);
+    sched.get(i.id).?.label = i.serial;
+    note("t{d} start{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key });
+    if (key.len > 0) enterKey(i, key);
+}
+
+/// `Host.cancel_key!`: the key table of the block's anchor (or the running task's).
+pub fn cancelKeyOf(block: u32, key: []const u8) void {
+    const anchor = if (current()) |i| i.anchor else A.taskAnchor(block) orelse return;
+    cancelKey(anchor, key, null);
+}
+
+/// A defer of an ended scope, on the main stack (R8): through its block; dropped when
+/// the block went.
+fn runDefer(t: *S.Task, d: S.Defer) void {
+    if (A.taskWrite(d.tag, d.f, d.writes)) {
+        note("t{d} defer applied (calls {d})", .{ t.label, A.statCalls() });
+        afterWrite();
+    } else note("t{d} defer dropped (block gone)", .{t.label});
+}
+
+const Commit = struct { block: u32, out: abi.RocBox, info: *Info, writes: u64 };
+fn doCommit(ctx: *anyopaque) void {
+    const c: *Commit = @ptrCast(@alignCast(ctx));
+    if (A.taskWriteCommit(c.block, c.out, c.writes)) {
+        note("t{d} write (calls {d})", .{ c.info.serial, A.statCalls() });
+        afterWrite();
+    } else note("t{d} write dropped (block gone)", .{c.info.serial});
+}
+
+const MainWrite = struct { block: u32, box: Callable, writes: u64 };
+fn doWrite(ctx: *anyopaque) void {
+    const c: *MainWrite = @ptrCast(@alignCast(ctx));
+    if (A.taskWrite(c.block, c.box, c.writes)) afterWrite();
+}
+
+/// After each applied write: tasks parked on kind 13 run again (R10).
+fn afterWrite() void {
+    const ps = parked.toOwnedSlice(gpa) catch oom();
+    defer gpa.free(ps);
+    for (ps) |p| sched.wakeIf(p.id, p.seq);
+}
+
+/// `Host.write!`. Takes the box.
+pub fn write(block: u32, tagged: u32, box: Callable) void {
+    const cur = current();
+    const wmode = tagged & 0xff;
+    const writes = A.writerSet(if (cur) |i| i.writes else A.actWrites(), tagged >> 8);
+    if (wmode == 1 and sched.current != null) {
+        sched.addDefer(.{ .tag = block, .f = box, .writes = if (cur != null) writes else ALL });
+        return;
+    }
+    if (cur) |i| if (i.canceled) {
+        note("t{d} write dropped (canceled)", .{i.serial});
+        Glue.decref(box);
+        return;
+    };
+    if (cur) |i| {
+        // The write function runs on the fiber (R14); the refresh on the main stack.
+        const h = guard.saveHost();
+        const out = A.taskWriteCompute(block, box);
+        guard.restoreHost(h);
+        Glue.decref(box);
+        const o = out orelse return note("t{d} write dropped (block gone)", .{i.serial});
+        var c = Commit{ .block = block, .out = o, .info = i, .writes = writes };
+        sched.callOnMain(&doCommit, &c);
+        return;
+    }
+    var c = MainWrite{ .block = block, .box = box, .writes = writes };
+    sched.callOnMain(&doWrite, &c);
+    Glue.decref(box);
+}
+
+/// `Host.model!`: the model now, one reference for Roc.
+pub fn model(_: u32) abi.RocBox {
+    return A.modelRef();
+}
+
+/// `Host.env!`: the block's env now (empty when it went).
+pub fn env(block: u32) EnvList {
+    var e: std.ArrayList(u64) = .empty;
+    defer e.deinit(gpa);
+    _ = A.envOf(block, &e);
+    return if (e.items.len == 0) EnvList.empty() else EnvList.fromSlice(e.items, &engine.HOST);
+}
+
+/// The entry of a hosted function on a fiber: the canary and the watchdog.
+pub fn enter() void {
+    guard.enterHost();
+    if (ON) sched.hostTick();
+}
+pub fn leave() void {
+    guard.leaveHost();
+}
+
+fn answer(status: u16, num: u64, text: []const u8) Answer {
+    return .{ .status = status, .num = num, .text = if (text.len == 0) RocStr.empty() else RocStr.fromSlice(text, &engine.HOST), .body = Bytes.empty() };
+}
+
+fn waitStatus(ok: bool) Answer {
+    return answer(if (ok) 200 else 2, 0, "");
+}
+
+/// `Host.call!` (DESIGN 5.3). Borrows `text`; the caller drops both arguments.
+pub fn call(kind: u32, num: u64, text: []const u8) Answer {
+    switch (kind) {
+        0 => return answer(0, 0, ""),
+        5 => return answer(200, @bitCast(nowMs()), ""),
+        11, 14 => {
+            if (current()) |i| if (i.canceled) return answer(200, 0, "");
+            engine.log(text);
+            return answer(200, 0, "");
+        },
+        else => {},
+    }
+    const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+    switch (kind) {
+        2 => {
+            note("t{d} sleep {d}", .{ i.serial, num });
+            const ok = sched.sleepFor(num *| ns_per_ms);
+            if (!ok) note("t{d} sleep: canceled", .{i.serial});
+            return waitStatus(ok);
+        },
+        3 => return waitStatus(sched.yieldTurn()),
+        13 => {
+            const seq = sched.beginWait() orelse return waitStatus(false);
+            parked.append(gpa, .{ .id = i.id, .seq = seq }) catch oom();
+            return waitStatus(sched.endWait());
+        },
+        12 => {
+            cancelKey(i.anchor, text, null);
+            return answer(200, 0, "");
+        },
+        17 => {
+            if (!i.canceled) enterKey(i, text);
+            return answer(200, 0, "");
+        },
+        else => {
+            // HTTP (1), files and storage: M11 to M13.
+            note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
+            return answer(0, 0, "not on the macOS host yet");
+        },
+    }
+}

@@ -135,7 +135,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
@@ -176,7 +176,7 @@ jobs:
         id: libhost
         with:
           path: platforms/macos/targets/arm64mac
-          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
       - name: host test
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash

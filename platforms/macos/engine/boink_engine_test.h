@@ -16,6 +16,12 @@ extern "C" {
 /* The hole calls of the engine's last mount or refresh. */
 uint32_t boink_engine_test_calls(void);
 
+/* The task trace since the last call (lines `  @MS tN ...`), valid until the next entry. */
+const uint8_t *boink_engine_test_trace(size_t *len);
+
+/* Live tasks. */
+uint32_t boink_engine_test_tasks(void);
+
 #ifdef __cplusplus
 }
 #endif

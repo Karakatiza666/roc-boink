@@ -43,8 +43,11 @@
 //! step by kind, `views` (elements made in the step that are still there at its end, so
 //! the views an applier makes at the batch end, C1; a `list-gap` makes none), `calls` (hole
 //! calls) and `blocks` (mounted blocks), then `leaving` (blocks waiting for `left`) when
-//! there are any. Log lines, convention reports and a fatal error
-//! go to the transcript too.
+//! there are any, and `tasks N` (live tasks, M9) when there are any. Then the task trace of
+//! the step (`  @MS tN start`, `sleep`, `write (calls N)`, `cancel (why)`, `end`; MS since
+//! the start on the fake clock). The scheduler's wake is a TIMER record with the id
+//! `BOINK_TASK_TIMER`, so `advance` runs the tasks too. Log lines, convention reports and a
+//! fatal error go to the transcript too.
 //!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
@@ -86,6 +89,15 @@ extern fn boink_engine_render(len: *usize) [*]const u8;
 extern fn boink_engine_check_report(len: *usize) [*]const u8;
 extern fn boink_engine_deinit() void;
 extern fn boink_engine_test_calls() u32;
+extern fn boink_engine_test_trace(len: *usize) [*]const u8;
+extern fn boink_engine_test_tasks() u32;
+
+/// The fake clock of the running step list (`Sink.now`), for `boink_host_now`.
+var NOW: ?*const i64 = null;
+
+export fn boink_host_now() i64 {
+    return if (NOW) |n| n.* else 1_700_000_000_000;
+}
 
 // ---------------------------------------------------------------------------
 // Output
@@ -424,7 +436,16 @@ const Sink = struct {
         for (names) |nm| if (s.counts[nm[0]] > 0) print(" {s} {d}", .{ nm[1], s.counts[nm[0]] });
         print(" | views {d} calls {d} blocks {d}", .{ s.views(), s.calls, boink_engine_live_blocks() });
         if (s.leaving.items.len > 0) print(" leaving {d}", .{s.leaving.items.len});
+        if (STARTED) {
+            const t = boink_engine_test_tasks();
+            if (t > 0) print(" tasks {d}", .{t});
+        }
         put("\n");
+        if (STARTED) {
+            var n: usize = 0;
+            const tr = boink_engine_test_trace(&n);
+            if (n > 0) put(tr[0..n]);
+        }
     }
 
     // -------------------------------------------------------------------
@@ -776,6 +797,7 @@ fn run(path: [*:0]const u8) u8 {
         return 2;
     };
     var s = Sink.init();
+    NOW = &s.now;
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;
     var line_no: usize = 0;

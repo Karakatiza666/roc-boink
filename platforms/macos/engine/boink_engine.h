@@ -24,6 +24,8 @@ extern "C" {
 
 /* No handle, no index. */
 #define BOINK_NONE 0xFFFFFFFFu
+/* The timer id of the task scheduler's wake (a TIMER record, M9). */
+#define BOINK_TASK_TIMER 0xFFFFFu
 
 /*
  * One record. 36 bytes, align 4. s1 and s2 are byte ranges (offset, length) in the
@@ -68,6 +70,8 @@ extern "C" {
  * TIMER    a=timer id, b=ms (low 32 bits), c=ms (high 32 bits): call
  *          boink_engine_timer(id, now) after that delay
  * TIMER_CANCEL a=timer id: the timer is canceled (or replaced by a new one with its key)
+ *          The id BOINK_TASK_TIMER is the task scheduler's wake (M9): the host treats it as
+ *          any timer; its boink_engine_timer call runs the tasks that are due
  *
  * A new node starts with its static attributes set, every hole attribute unset, and
  * every boolean false: the mount writes only the hole values that are not "" or false.
@@ -221,8 +225,14 @@ void boink_engine_deinit(void);
  * Never returns. */
 _Noreturn void boink_host_fatal(const uint8_t *msg, size_t len);
 
-/* A log line: level 0 Host.log!, 1 dbg, 2 a failed expect. */
+/* A log line: level 0 Host.log! (and a task's log or crash line), 1 dbg, 2 a failed
+ * expect. */
 void boink_host_log(uint32_t level, const uint8_t *msg, size_t len);
+
+/* The time in ms since the Unix epoch: the wall clock, or the fake clock of a step run.
+ * The task scheduler's clock (sleeps, `io.now!`); called on the main thread, also from a
+ * task's fiber. */
+int64_t boink_host_now(void);
 
 #ifdef __cplusplus
 }
