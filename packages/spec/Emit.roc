@@ -183,6 +183,12 @@ Emit := [].{
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
 			BenchWheel({ target, dy, frames }) => ["wheel", Emit.loc(target), dy.to_str(), frames.to_str()]
+			ExpectCss({ target, prop, value }) => [Emit.loc(target), q(prop), q(value)]
+			ExpectAnimating(b) => [if (b) "true" else "false"]
+			ExpectAnimations({ target, count, subtree }) => [Emit.loc(target), count.to_str()].concat(if (subtree) ["subtree"] else [])
+			ExpectKeyframes(k) | ExpectFrames(k) => [k.to_str()]
+			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
+			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
 			Host({ words, nth }) =>
 				words.map(q).concat(
 					match nth {
@@ -362,7 +368,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 77 and spec.setup.len() == 5
+		Ok(spec) => spec.steps.len() == 86 and spec.setup.len() == 5
 		Err(_) => Bool.False
 	}
 }
@@ -522,6 +528,6 @@ expect read_problem("test \"t\"\nclick label \"a\nb\n") == "2:13: unterminated s
 expect read_problem("test \"t\"\nclick label \"a\" \"b\"\n") == "2:17: click has an extra argument b"
 expect read_problem("test \"t\"\nclick\n") == "2:1: click needs a locator"
 expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the setup line args comes after a step"
-expect read_problem("test \"t\"\nsize 1 2 1\n") == "2:1: size is a host step; put it in (only HOST ...)"
+expect read_problem("test \"t\"\nlabels\n") == "2:1: labels is a host step; put it in (only HOST ...)"
 expect read_problem("test \"t\"\nonly web only dvui labels\n") == "2:10: only blocks do not nest"
 expect read_problem("test \"t\"\nrun-effect 0\n") == "2:12: the effect occurrence is one-based"

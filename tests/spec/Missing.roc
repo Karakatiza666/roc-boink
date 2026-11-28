@@ -32,6 +32,21 @@ Missing :: [].{
 		}
 	}
 
+	## `on!` for a CSS locator: page JavaScript finds the element itself
+	## (`querySelectorAll` under `#app`, as Playwright's `#app >> css=`; one
+	## match, or the match `nth`), so the page gets no numbers. The typed
+	## checks use it: they run while animation events update the app, and
+	## numbers on the page during an update would break its render law.
+	on_css! = |page, css, nth, script| {
+		k = match nth {
+			Unique => "-1"
+			Nth(n) => n.to_str()
+		}
+		js = "(() => { const all = document.querySelector('#app').querySelectorAll(${json(css)}); const k = ${k}; if (k < 0 && all.length !== 1) return 'E' + (all.length === 0 ? 'no element matches' : all.length + ' elements match; add :nth K'); const el = k < 0 ? all[0] : all[k]; if (!el) return 'Eno match ' + k + ' (zero-based): ' + all.length + ' element(s) match'; return 'V' + String((${script})(el)) })()"
+		got = page.evaluate!(js).map_err(Str.inspect)?
+		if (got.starts_with("V")) Ok(got.drop_prefix("V")) else Err(got.drop_prefix("E"))
+	}
+
 	## Give the element the focus. Stands in for `Element.focus!`
 	## (Playwright `locator.focus`).
 	focus! = |page, selector| Missing.ok!(page, selector, "(el) => (el.focus(), '')")
@@ -85,7 +100,86 @@ Missing :: [].{
 		why = Missing.on!(page, selector, script)?
 		if (why.is_empty()) Ok({}) else Err(why)
 	}
+
+	# ------------------------------------------------ calls of the Playwright protocol
+
+	## Send one call of the Playwright protocol on the page's channel, on the
+	## driver pipe the page value carries, without reading its answer. Stands
+	## in for the Page calls roc-playwright 0.15.1 has no function for:
+	## `setViewportSize` (Playwright `page.setViewportSize`), `emulateMedia`
+	## (`page.emulateMedia`) and `mouseWheel` (`page.mouse.wheel`). The answer
+	## carries the id `call_id`, not the one roc-playwright gives its own calls,
+	## so its next read passes over it, as over an event; the caller then waits
+	## in the page for the call's effect (`until!`), which also reports a call
+	## the driver refused. The frame is roc-playwright's: a 32-bit
+	## little-endian length, then the JSON.
+	call! : Playwright.Page(e), Str, Str => Try({}, Str)
+	call! = |page, method, params| {
+		message = "{\"id\":${call_id.to_str()},\"guid\":${json(page.page_guid)},\"method\":${json(method)},\"params\":${params},\"metadata\":{}}".to_utf8()
+		n = message.len()
+		frame = [n, n // 256, n // 65536, n // 16777216].map(|b| (b % 256).to_u8_wrap()).concat(message)
+		write! = page.context.browser.write_stdin!
+		write!(frame).map_err(Str.inspect)
+	}
+
+	## Wait, up to 2 s of real time, until the JavaScript condition `cond`
+	## holds in the page, then 50 ms more, so the events that follow the
+	## change (`resize`, a media query's `change`) have run; else the error
+	## `why`.
+	until! = |page, cond, why| {
+		js = "(async () => { for (let i = 0; i < 200; i++) { if (${cond}) { await new Promise((r) => setTimeout(r, 50)); return '' } await new Promise((r) => setTimeout(r, 10)) } return 'no' })()"
+		got = page.evaluate!(js).map_err(Str.inspect)?
+		if (got.is_empty()) Ok({}) else Err(why)
+	}
+
+	## The viewport W x H in CSS px (the `size` step). Stands in for
+	## Playwright `page.setViewportSize`.
+	viewport! = |page, width, height| {
+		w = width.to_str()
+		h = height.to_str()
+		Missing.call!(page, "setViewportSize", "{\"viewportSize\":{\"width\":${w},\"height\":${h}}}")?
+		Missing.until!(page, "innerWidth === ${w} && innerHeight === ${h}", "the viewport did not become ${w} x ${h} (the Playwright call setViewportSize)")
+	}
+
+	## Emulate one media feature (`scheme`, `motion`): `feature` is the
+	## Playwright option (`colorScheme`, `reducedMotion`), `value` its value,
+	## `query` the media query that then matches. Stands in for Playwright
+	## `page.emulateMedia`.
+	media! = |page, feature, value, query| {
+		Missing.call!(page, "emulateMedia", "{${json(feature)}:${json(value)}}")?
+		Missing.until!(page, "matchMedia(${json(query)}).matches", "the page does not match ${query} (the Playwright call emulateMedia)")
+	}
+
+	## The viewport and media of a new context (200 x 300 is parity.mjs's; these
+	## are Playwright's defaults), for the next spec after one that changed them.
+	reset! = |page| {
+		Missing.viewport!(page, 1280, 720)?
+		Missing.media!(page, "colorScheme", "light", "(prefers-color-scheme: light)")?
+		Missing.media!(page, "reducedMotion", "no-preference", "(prefers-reduced-motion: no-preference)")
+	}
+
+	## A wheel of `dy` px (positive scrolls down) over the element, 10 px inside
+	## its top left corner and inside the viewport (as parity.mjs), then until
+	## the page's scroll offsets rest. `on_el!` runs a script on the element
+	## (`on!` or `on_css!`). Stands in for Playwright `page.mouse.wheel`.
+	wheel! = |page, on_el!, dy| {
+		at = on_el!("(el) => { const w = window.__specWheels ??= ((s) => (addEventListener('wheel', () => s.n++, { capture: true, passive: true }), s))({ n: 0 }); const r = el.getBoundingClientRect(); return [Math.min(r.x + 10, innerWidth - 10), Math.max(Math.min(r.y + 10, innerHeight - 10), 10), w.n].map((v) => String(Math.round(v))).join(' ') }")?
+		(x, y, seen) = match at.split_on(" ").map(|v| F64.from_str(v) ?? 0) {
+			[a, b, c] => (a, b, c)
+			_ => return Err("no place for the wheel: ${at}")
+		}
+		Playwright.mouse_move!(page, x, y).map_err(Str.inspect)?
+		Missing.call!(page, "mouseWheel", "{\"deltaX\":0,\"deltaY\":${dy.to_str()}}")?
+		Missing.until!(page, "window.__specWheels.n > ${F64.to_str(seen)}", "the page got no wheel event (the Playwright call mouseWheel)")?
+		rest = "(async () => { let last = -1; for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 30)); const y = scrollX + ' ' + scrollY; if (y === last) return ''; last = y } return 'the scroll did not rest in 3 s' })()"
+		why = page.evaluate!(rest).map_err(Str.inspect)?
+		if (why.is_empty()) Ok({}) else Err(why)
+	}
 }
+
+## The id of the calls `Missing.call!` sends: not roc-playwright's (1000).
+call_id : U64
+call_id = 7001
 
 ## A JavaScript string literal.
 json : Str -> Str

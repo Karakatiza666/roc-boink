@@ -4,7 +4,8 @@
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there. A page URL with
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
-// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it.
+// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare`, the
+// shared page comes without its style (6.5).
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -225,6 +226,12 @@ http
         if (route.type === 'text/html' && body.includes('<!--ssr-->')) {
           const ssr = await readFile(`build/${opt}/${app}.html`, 'utf8').catch(() => '');
           body = body.toString().replace('<!--ssr-->', () => ssr);
+        }
+        // `bare` (the web spec runner): the shared page without its style, as the desktop
+        // window has none, so a spec's sizes, places and scroll offsets match the desktop's
+        // (docs/BOINK_SPECS.md 6.5; an app's own page keeps its style).
+        if (route.type === 'text/html' && url.searchParams.has('bare') && file === 'platforms/web/www/index.html') {
+          body = body.toString().replace(/<style>[\s\S]*?<\/style>\n?\s*/, '');
         }
         // The test clock, before any script of the page (a classic script runs before a module).
         if (route.type === 'text/html' && url.searchParams.has('manual-time')) {

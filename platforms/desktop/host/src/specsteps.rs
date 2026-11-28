@@ -16,7 +16,9 @@
 //! `delta`, `labels`) and `(host ...)` lines (BOINK_SPECS 6.3: the harness's vocabulary and the
 //! task layer's, `route`, `ws`, `expect running` ...) are the harness's own verbs; `wheel`,
 //! `drag`, `expect-rect` and `bench wheel` take a spec locator; `advance` moves the
-//! simulation's clock too; `until` repeats a check as the harness's `until`.
+//! simulation's clock too; `until` repeats a check as the harness's `until`. The typed parity
+//! checks (`expect-css`, `-animating`, `-animations`, `-keyframes`, `-frames`, `-scroll`,
+//! `-entry`; BOINK_SPECS 6.5) are the harness checks of the same meaning, on a spec locator.
 //!
 //! The setup: `args` (the init flags), `seed N` (the task layer's simulation with seed N, the
 //! old `sim N`; without it the task layer is real, as in the harness, and a first step `host
@@ -673,6 +675,76 @@ impl Spec {
                 let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
                 if !(near(r.x, want[0]) && near(r.y, want[1]) && near(r.width, want[2]) && near(r.height, want[3])) {
                     return Err(format!("the rect is {:.1} {:.1} {:.1} {:.1}", r.x, r.y, r.width, r.height));
+                }
+            }
+            // The typed parity checks (BOINK_SPECS 6.5): the harness checks of the same
+            // meaning (`expect css`, `animating`, `animations`, `keyframes`, `frames`,
+            // `scroll viewport`, `entry`), on the element a spec locator names.
+            "expect-css" => {
+                let (l, rest) = loc(1)?;
+                let [prop, want] = rest else { return Err("usage: expect-css LOC PROP \"V\"".into()) };
+                let n = self.resolve(&l)?;
+                let bv = b();
+                bv.resolve();
+                let got = bv.doc.resolved_style_value(n, prop);
+                if got != *want && six_digits(&got) != six_digits(want) {
+                    return Err(format!("{prop} is {got:?}"));
+                }
+            }
+            "expect-animating" => {
+                let want = match w.get(1).map(String::as_str) {
+                    Some("true") => true,
+                    Some("false") => false,
+                    _ => return Err("usage: expect-animating true|false".into()),
+                };
+                self.r.resolve_all();
+                // A mounted `frame` subscription needs frames too (A9).
+                let got = ui::all().is_animating() || ui::frames_mounted();
+                if got != want {
+                    return Err(format!("animating is {got}"));
+                }
+            }
+            "expect-animations" => {
+                let (l, rest) = loc(1)?;
+                let (want, subtree) = match rest {
+                    [k] => (num(k)?, false),
+                    [k, s] if s == "subtree" => (num(k)?, true),
+                    _ => return Err("usage: expect-animations LOC N [subtree]".into()),
+                };
+                let n = self.resolve(&l)?;
+                let bv = b();
+                bv.resolve();
+                let got = bv.doc.get_animations(n, subtree).len() as u64;
+                if got != want {
+                    return Err(format!("{got} animation(s)"));
+                }
+            }
+            "expect-keyframes" | "expect-frames" => {
+                let [_, want] = w.as_slice() else { return Err(format!("usage: {cmd} N")) };
+                view::flush();
+                let got = if cmd == "expect-keyframes" { ui::all().keyframes() as u64 } else { view::v().frame_fires };
+                if got != num(want)? {
+                    return Err(if cmd == "expect-keyframes" { format!("{got} built-in spec(s) registered") } else { format!("{got} frame callback(s) ran") });
+                }
+            }
+            "expect-entry" => {
+                let (l, rest) = loc(1)?;
+                let [want] = rest else { return Err("usage: expect-entry LOC \"E\"".into()) };
+                let n = self.resolve(&l)?;
+                let got = b().text_content(n);
+                if !got.split(", ").any(|e| e == want) {
+                    return Err(format!("no such entry in {got:?}"));
+                }
+            }
+            "expect-scroll" => {
+                let [_, x, y] = w.as_slice() else { return Err("usage: expect-scroll X Y".into()) };
+                let (Ok(x), Ok(y)) = (x.parse::<f64>(), y.parse::<f64>()) else { return Err("usage: expect-scroll X Y".into()) };
+                let bv = b();
+                bv.resolve();
+                let s = bv.doc.viewport_scroll();
+                let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
+                if !(near(s.x, x) && near(s.y, y)) {
+                    return Err(format!("the scroll offsets are {:.1} {:.1}", s.x, s.y));
                 }
             }
             "bench" => {

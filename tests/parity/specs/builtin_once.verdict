@@ -1,0 +1,20 @@
+test "Parity builtin_once: each built-in spec is registered once"
+ok 1 size 200 300 1
+ok 2 click css "#toggle"
+ok 3 click css "#toggle2"
+ok 4 advance 400
+ok 5 expect-keyframes 9
+ok 6 click css "#toggle"
+ok 7 click css "#toggle2"
+ok 8 advance 400
+ok 9 click css "#toggle"
+ok 10 advance 100
+ok 11 click css "#toggle"
+ok 12 advance 400
+ok 13 expect-count css "#box" 0
+ok 14 click css "#toggle"
+ok 15 advance 400
+ok 16 expect-count css "#box" 1
+ok 17 expect-keyframes 9
+ok 18 expect-law
+passed 18 of 18

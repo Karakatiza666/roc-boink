@@ -77,6 +77,13 @@ Step := [
 	Delta({ mark : Str, field : Str, min : I64, max : I64 }),
 	BenchWheel({ target : Loc, dy : I64, frames : U64 }),
 	Labels,
+	ExpectCss({ target : Loc, prop : Str, value : Str }),
+	ExpectAnimating(Bool),
+	ExpectAnimations({ target : Loc, count : U64, subtree : Bool }),
+	ExpectKeyframes(U64),
+	ExpectFrames(U64),
+	ExpectScroll({ x : Dec, y : Dec }),
+	ExpectEntry(Loc, Str),
 	Host({ words : List(Str), nth : [Unique, Nth(U64)] }),
 ].{
 	is_eq : _
@@ -372,6 +379,8 @@ Step := [
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
+			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and desktop runners have)")
+			(Native, ExpectEntry(_, _)) => Ok("the native runner does not read it yet")
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Desktop, Navigate(_)) | (Desktop, Back) | (Desktop, Forward) | (Desktop, ExpectLocation(_)) => Ok("the desktop platform has no location")
 			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
@@ -379,6 +388,7 @@ Step := [
 			(Desktop, EmitPort(_)) | (Desktop, AnswerPort(_)) | (Desktop, ExpectPortSent(_)) => Ok("the desktop platform has no ports")
 			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(DvuiWalk, EmitPort(_)) | (DvuiWalk, AnswerPort(_)) | (DvuiWalk, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
+			(Dvui, s) | (DvuiWalk, s) if Step.css_check(s) => Ok("DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions)")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
@@ -398,6 +408,7 @@ Step := [
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) => Bool.True
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
+			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Until({ check, .. }) => Step.desktop_runs(check)
 			_ => Bool.False
 		}
@@ -425,6 +436,26 @@ Step := [
 			Focus(_) | PointerMove(_) | ExpectFocused(_) | ExpectVisible(_) | Scheme(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_walk_runs(check)
 			_ => Step.dvui_runs(step)
+		}
+
+	## The checks of CSS animations, computed style and the frame clock (the
+	## typed parity checks, docs/BOINK_SPECS.md 6.5): the web and desktop
+	## runners run them; DVUI has no CSS.
+	css_check : Step -> Bool
+	css_check = |step|
+		match step {
+			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) => Bool.True
+			Until({ check, .. }) => Step.css_check(check)
+			_ => Bool.False
+		}
+
+	## The core steps that need a rendered page: a viewport, media preferences,
+	## layout, computed style or an animation clock. TestHost has none of them.
+	rendered : Step -> Bool
+	rendered = |step|
+		match step {
+			Size(_) | Scheme(_) | Motion(_) | Wheel(_, _) | ExpectRect(_) => Bool.True
+			_ => Step.css_check(step)
 		}
 
 	## The reason the desktop or DVUI driver gives for a step it does not read.
@@ -502,6 +533,13 @@ Step := [
 			Delta(_) => "delta"
 			BenchWheel(_) => "bench"
 			Labels => "labels"
+			ExpectCss(_) => "expect-css"
+			ExpectAnimating(_) => "expect-animating"
+			ExpectAnimations(_) => "expect-animations"
+			ExpectKeyframes(_) => "expect-keyframes"
+			ExpectFrames(_) => "expect-frames"
+			ExpectScroll(_) => "expect-scroll"
+			ExpectEntry(_, _) => "expect-entry"
 			Host(_) => "host"
 		}
 
@@ -524,7 +562,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "host"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "host"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1289,6 +1327,14 @@ Step := [
 					"subs" => Ok("(expect-subs ...)")
 					"rect" => Ok("(expect-rect ...)")
 					"delta" => Ok("(delta ...)")
+					"css" => Ok("(expect-css ...)")
+					"animating" => Ok("(expect-animating ...)")
+					"animations" => Ok("(expect-animations ...)")
+					"keyframes" => Ok("(expect-keyframes ...)")
+					"frames" => Ok("(expect-frames ...)")
+					"entry" => Ok("(expect-entry ...)")
+					# `expect scroll SEL X Y` of an element stays a host line.
+					"scroll" if words.get(2) == Ok("viewport") => Ok("(expect-scroll ...)")
 					_ => Err(None)
 				}
 			[verb, ..] =>
@@ -1535,21 +1581,66 @@ Step := [
 			},
 		},
 		{ name: "labels", arity: Exactly(0), parse: Step.bare(Labels) },
+		{
+			name: "expect-css",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(prop, c2) = Step.bare_name(c1, "the CSS property")?
+				(value, c3) = Step.text(c2, "the computed value")?
+				Ok((ExpectCss({ target, prop, value }), c3))
+			},
+		},
+		{
+			name: "expect-animating",
+			arity: Exactly(1),
+			parse: |c| {
+				(b, c1) = Step.boolean(c, "the expected value")?
+				Ok((ExpectAnimating(b), c1))
+			},
+		},
+		{
+			name: "expect-animations",
+			arity: Between(2, 3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(k, c2) = Step.uint(c1, "the animation count")?
+				(subtree, c3) = if (Step.has_more(c2)) Step.choice(c2, "word", [("subtree", Bool.True)])? else (Bool.False, c2)
+				Ok((ExpectAnimations({ target, count: k, subtree }), c3))
+			},
+		},
+		{ name: "expect-keyframes", arity: Exactly(1), parse: Step.count(|n| ExpectKeyframes(n), "the spec count") },
+		{ name: "expect-frames", arity: Exactly(1), parse: Step.count(|n| ExpectFrames(n), "the frame count") },
+		{
+			name: "expect-scroll",
+			arity: Exactly(2),
+			parse: |c| {
+				(x, c1) = Step.dec(c, "x")?
+				(y, c2) = Step.dec(c1, "y")?
+				Ok((ExpectScroll({ x, y }), c2))
+			},
+		},
+		{ name: "expect-entry", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectEntry(l, t), "the entry") },
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
 
 	## An attribute name: a bare word or a string in a form.
 	attr_name : Cur -> Try((Str, Cur), Scm.Problem)
-	attr_name = |c| {
-		(i, c1) = Step.item(c, "the attribute name")?
+	attr_name = |c| Step.bare_name(c, "the attribute name")
+
+	## A name that is a bare word or a string in a form (an attribute, a CSS
+	## property), not empty.
+	bare_name : Cur, Str -> Try((Str, Cur), Scm.Problem)
+	bare_name = |c, what| {
+		(i, c1) = Step.item(c, what)?
 		n = match i {
 			F(Sym(s, _)) => s
 			F(Str(s, _)) => s
-			F(sx) => return Err(Scm.bad(sx, "an attribute name is a bare word or a string"))
+			F(sx) => return Err(Scm.bad(sx, "${what} is a bare word or a string"))
 			T(t) => t.text
 		}
 		if n == "" {
-			return Err(Scm.bad(Step.sx_of(i), "the attribute name must not be empty"))
+			return Err(Scm.bad(Step.sx_of(i), "${what} must not be empty"))
 		}
 		Ok((n, c1))
 	}
@@ -1757,7 +1848,7 @@ expect problem_of("(test \"t\"\n  (steps\n    (click (label \"a\"))\n    (clik (
 expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") == "1:18: click takes 1 argument(s), got 2"
 expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
-expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui or dvui-walk"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
@@ -1768,8 +1859,51 @@ expect problem_of("(test \"t\" (steps (run-effect 0)))") == "1:30: the effect oc
 expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: press repeats Shift"
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
-expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"
 
 # Why `Native.check` refuses the effect steps (`Native.run!` runs them).
 no_effects : Str
 no_effects = "Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native)"
+
+## The typed parity checks (docs/BOINK_SPECS.md 6.5): core steps of the web and
+## desktop runners; native and DVUI refuse them, with their reasons; a desktop
+## host line of the same check is an error.
+expect {
+	text =
+		\\(test "p" (steps
+		\\  (expect-css (css "#a") opacity "1")
+		\\  (expect-animating false)
+		\\  (expect-animations (css "#a") 2 subtree)
+		\\  (expect-animations (css "#b") 0)
+		\\  (expect-keyframes 9)
+		\\  (expect-frames 4)
+		\\  (expect-scroll 0 948)
+		\\  (size 200 300)
+		\\  (expect-entry (css "#log") "a1 start")))
+	a = { by: Css("#a"), nth: Unique }
+	steps_of(text)
+		== [
+			ExpectCss({ target: a, prop: "opacity", value: "1" }),
+			ExpectAnimating(Bool.False),
+			ExpectAnimations({ target: a, count: 2, subtree: Bool.True }),
+			ExpectAnimations({ target: { by: Css("#b"), nth: Unique }, count: 0, subtree: Bool.False }),
+			ExpectKeyframes(9),
+			ExpectFrames(4),
+			ExpectScroll({ x: 0, y: 948 }),
+			Size({ width: 200, height: 300, scale: 1 }),
+			ExpectEntry({ by: Css("#log"), nth: Unique }, "a1 start"),
+		]
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps (expect-css (css \"#a\") opacity \"1\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).is_ok()
+		and Step.for_host(spec, Desktop).is_ok()
+		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-css does not run on native: TestHost has no layout, style or animation clock (the web and desktop runners have); put it in (only ...) for the other hosts")
+		and Step.for_host(spec, Dvui).map_err(Scm.describe) == Err("1:18: expect-css does not run on dvui: DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions); put it in (only ...) for the other hosts")
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps (expect-entry (css \"#a\") \"x\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).is_ok() and Step.for_host(spec, Desktop).is_ok() and Step.for_host(spec, DvuiWalk).is_err()
+}
+expect problem_of("(test \"t\" (steps (only desktop (host expect css \"#a\" opacity \"1\"))))") == "1:32: host expect has a spec step: write (expect-css ...)"
+expect problem_of("(test \"t\" (steps (only desktop (host expect entry \"#a\" \"x\"))))") == "1:32: host expect has a spec step: write (expect-entry ...)"

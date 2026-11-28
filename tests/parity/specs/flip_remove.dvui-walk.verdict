@@ -1,0 +1,2 @@
+test "Parity flip_remove: an item that removes itself leaves the flow, the next slides up"
+error 8:5: size does not run on dvui-walk: the DVUI walk driver does not read it yet; put it in (only ...) for the other hosts

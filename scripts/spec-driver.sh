@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
-# spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm and
-# tests/desktop/specs/*.scm) goes through
+# spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
+# tests/desktop/specs/*.scm and tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
 # lines (`--boink-spec`), and the verdict lines must equal the spec's golden (DIR/NAME.verdict,
@@ -10,10 +10,12 @@
 # runners: scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
-# logging another key (tests/dvui/specs/walk.scm).
+# logging another key (tests/dvui/specs/walk.scm); on the desktop also one app mutant for each
+# family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check.
 #
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
-# tests/desktop/specs/ on the desktop (the native and web gates do not take them).
+# tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
+# tests/parity/specs/ on the web and desktop runners (DVUI refuses them).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
@@ -46,7 +48,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/desktop/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/desktop/specs/*.scm tests/parity/specs/*.scm)
 
 # The step lines of every spec for this runner.
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
@@ -119,6 +121,8 @@ kill_mutant() {
 	m=$work/mutant-$name
 	rm -rf "$m"
 	mkdir -p "$m/$(dirname "$app")"
+	# The app's own files beside it (an imported stylesheet, its modules).
+	for f in "$(dirname "$app")"/*; do [ "$f" = "$app" ] || ln -s "$root/$f" "$m/$f"; done
 	ln -s "$root/platforms" "$m/platforms"
 	ln -s "$root/packages" "$m/packages"
 	python3 -I - "$app" "$m/$app" "$old" "$new" <<-'PY' || return 1
@@ -146,6 +150,16 @@ if [ $mutant = 1 ]; then
 	# SP3c: the walk's keys (a key handler that logs another key).
 	if [ "$host" = dvui-walk ]; then
 		kill_mutant tests/dvui/specs/walk.scm 'log: "key ${e.key}"' 'log: "key ${e.key}?"' "the key handler logging another key" || exit 1
+	fi
+	# SP3e: the typed parity checks, one app mutant per family, each killed at its typed check
+	# (scripts/spec-web.sh kills the same mutants on the web runner).
+	if [ "$host" = desktop ]; then
+		while IFS='|' read -r -u 3 spec old new check what; do
+			case $spec in '#'* | '') continue ;; esac
+			kill_mutant "$spec" "$old" "$new" "$what" || exit 1
+			grep -m1 -E '^(fail|error) ' "$work/out/$(basename "$spec" .scm).mutant" | grep -q "^fail [0-9]* $check " ||
+				{ echo "spec-$host: the mutant ($what) was not killed at $check" >&2; exit 1; }
+		done 3<scripts/spec-parity-mutants.txt
 	fi
 fi
 echo "spec-$host: ok"

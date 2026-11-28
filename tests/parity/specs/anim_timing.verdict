@@ -1,0 +1,17 @@
+test "Parity anim_timing: until moves the clock; scroll offsets after a jump and a wheel"
+ok 1 size 200 300 1
+ok 2 advance 1100
+ok 3 expect-text css "#log" "a1 start, a1 end"
+ok 4 click css "#go"
+ok 5 until 3000 expect-css css "#t1" "opacity" "1"
+ok 6 until 3000 expect-text css "#log" "a1 start, a1 end, run, t1 end"
+ok 7 expect-animating false
+ok 8 click css "#jump"
+ok 9 expect-animating false
+ok 10 expect-scroll 0 948
+ok 11 wheel css "#spacer" -100
+ok 12 expect-animating false
+ok 13 expect-scroll 0 848
+ok 14 expect-text css "#all" "a1 animationstart fadein, a1 animationend fadein, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity"
+ok 15 expect-law
+passed 15 of 15
