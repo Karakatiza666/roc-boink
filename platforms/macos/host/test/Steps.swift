@@ -69,8 +69,10 @@ final class Probe {
     static var current: Probe?
     /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
     var appkit: [String: Int] = [:]
-    /// The turns' engine, apply and layout time since the last action, in seconds.
-    var engine = 0.0, apply = 0.0, layout = 0.0
+    /// The turns' engine, apply and layout time since the last action, in seconds, and
+    /// the part of the engine time that was the convention check (`BOINK_START_CHECK`,
+    /// which a spec run turns on and a release run never does).
+    var engine = 0.0, apply = 0.0, layout = 0.0, check = 0.0
     var counts: [UInt32: Int] = [:]
     /// The elements the step's CLONE records made (a `list-gap` makes no view).
     var made: [Node] = []
@@ -79,7 +81,10 @@ final class Probe {
     func count(_ code: UInt32) { counts[code, default: 0] += 1 }
     func add(_ n: Node) { if n.name != nil, n.name != Host.elementName("list-gap") { made.append(n) } }
     /// An engine entry ran: its hole calls.
-    func ran() { calls += boink_engine_test_calls() }
+    func ran() {
+        calls += boink_engine_test_calls()
+        check += Double(boink_engine_test_check_ns()) / 1e9
+    }
 
     func reset() {
         counts = [:]
@@ -89,6 +94,7 @@ final class Probe {
         engine = 0
         apply = 0
         layout = 0
+        check = 0
     }
 }
 

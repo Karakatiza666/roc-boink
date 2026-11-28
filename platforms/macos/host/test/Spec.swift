@@ -275,7 +275,8 @@ extension StepRun {
                 got = probe.appkit[counter] ?? 0
             }
             func ms(_ s: Double) -> String { String(format: "%.2f", s * 1000) }
-            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
+            // The engine time leaves out the convention check, which is printed after it.
+            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine - probe.check)) ms check \(ms(probe.check)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
             let fewest = Int(try num(rest[1]))
             let most = Int(try num(rest[2]))
             if got < fewest || got > most { throw fail("\(counter): got \(got)") }
