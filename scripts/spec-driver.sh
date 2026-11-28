@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3): every
+# The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
+# walk, runner dvui-walk: 6.4, SP3c): every
 # spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm and
 # tests/desktop/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
@@ -8,28 +9,31 @@
 # or DIR/NAME.HOST.verdict while HOST refuses the spec), the golden of the native and web
 # runners: scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
-# a timer of 5 s (`kill_mutant`).
+# a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
+# logging another key (tests/dvui/specs/walk.scm).
 #
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
-#        scripts/spec-driver.sh dvui ROC ZIG HOST_OBJ [--no-mutant]
+#        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
 # desktop: the spec host comes from `scripts/desktop.sh spec-host` (cargo feature `spec`).
-# dvui: HOST_OBJ is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
-# each app is linked with it (`zig cc`). Each app runs 60 s at most. Work files:
-# .tmp/spec-HOST/. BLESS=1 writes the goldens from this runner's lines, with no mutant.
+# dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
+# dvui-walk: HOST is the walk spec host library (`main_walk_spec.zig` on DVUI's testing
+# backend; zig build spec-dvui-walk -Ddvui passes it). Each app is linked with it (`zig cc`).
+# Each app runs 60 s at most. Work files: .tmp/spec-HOST/. BLESS=1 writes the goldens from
+# this runner's lines, with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
-case $host in desktop | dvui) ;; *) echo "usage: spec-driver.sh desktop|dvui ROC ZIG [HOST_OBJ] [--no-mutant]" >&2; exit 2 ;; esac
-[ $# -ge 3 ] || { echo "usage: spec-driver.sh desktop|dvui ROC ZIG [HOST_OBJ] [--no-mutant]" >&2; exit 2; }
+case $host in desktop | dvui | dvui-walk) ;; *) echo "usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant]" >&2; exit 2 ;; esac
+[ $# -ge 3 ] || { echo "usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant]" >&2; exit 2; }
 abs() { case $1 in /*) echo "$1" ;; */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) command -v "$1" ;; esac; }
 roc=$(abs "$2") zig=$(abs "$3")
 shift 3
 host_obj=
-if [ "$host" = dvui ]; then
-	[ $# -ge 1 ] || { echo "spec-driver: dvui needs the spec host object" >&2; exit 2; }
+if [ "$host" != desktop ]; then
+	[ $# -ge 1 ] || { echo "spec-driver: $host needs the spec host (object or library)" >&2; exit 2; }
 	host_obj=$(abs "$1")
 	shift
 fi
@@ -64,7 +68,7 @@ build_app() {
 		(cd "$dir" && "$roc" build --opt=dev --replace-dep ./platforms/web/main.roc "$pf" --output="$exe" "$src") >"$log" 2>&1
 	else
 		(cd "$dir" && "$roc" build --opt=dev --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
-			"$zig" cc -o "$exe" "$host_obj" "$exe.a" >>"$log" 2>&1
+			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
 	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-$host: $src did not build" >&2; return 1; }
 }
@@ -139,5 +143,9 @@ if [ $mutant = 1 ]; then
 	# (SP3b: `advance` moves the simulation's clock, the seed starts it).
 	kill_mutant examples/counter/specs/counter.scm "count: m.count + 1" "count: m.count + 0" "the counter without +1" || exit 1
 	kill_mutant tests/spec/specs/timers.scm "ctx.after!(500," "ctx.after!(5000," "the timer of 5 s" || exit 1
+	# SP3c: the walk's keys (a key handler that logs another key).
+	if [ "$host" = dvui-walk ]; then
+		kill_mutant tests/dvui/specs/walk.scm 'log: "key ${e.key}"' 'log: "key ${e.key}?"' "the key handler logging another key" || exit 1
+	fi
 fi
 echo "spec-$host: ok"

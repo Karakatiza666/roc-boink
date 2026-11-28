@@ -1,0 +1,2 @@
+test "Walk: focus, keys, pointer and the theme through DVUI's widgets"
+error 1:1: the desktop runner needs an html app: (setup (app "PATH.roc"))

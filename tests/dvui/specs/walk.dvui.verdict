@@ -1,0 +1,2 @@
+test "Walk: focus, keys, pointer and the theme through DVUI's widgets"
+error 11:5: expect-visible does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts

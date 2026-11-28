@@ -456,7 +456,8 @@ fn runWindow(args: []const []const u8) u8 {
 
 /// The command line after the program name.
 pub fn run(args: []const []const u8) u8 {
-    // The spec driver (docs/BOINK_SPECS.md 6.2): only the spec host (`main_spec.zig`) has it.
+    // The spec driver (docs/BOINK_SPECS.md 6.2, 6.4): only the spec hosts (`main_spec.zig`,
+    // `main_walk_spec.zig`) have it.
     if (comptime @hasDecl(@import("root"), "spec_steps")) {
         if (args.len == 2 and std.mem.eql(u8, args[0], "--boink-spec")) {
             _ = setenv("BOINK_LOG", "0", 1);

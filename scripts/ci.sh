@@ -55,6 +55,9 @@
 #   dvui-hello         zig build dvui-hello -Ddvui
 #   dvui-test-walk     zig build dvui-test-walk -Ddvui (also the examples/dvui_tpl window
 #                      and fade templates, with their `dvui` lines)
+#   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
+#                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
+#                      6.4): verdict lines equal the goldens; three mutants fail
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
@@ -171,7 +174,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -347,6 +350,7 @@ capped dvui-test-sched "${Z[@]}" dvui-test-sched
 capped dvui-test-real "${Z[@]}" dvui-test-real
 capped dvui-hello "${Z[@]}" dvui-hello -Ddvui
 capped dvui-test-walk "${Z[@]}" dvui-test-walk -Ddvui
+capped spec-dvui-walk "${Z[@]}" spec-dvui-walk -Ddvui
 capped dvui-test "${Z[@]}" dvui-test -Ddvui -Dapp=examples/dvui/search.roc -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20
 capped dvui-tpl "${Z[@]}" dvui-tpl
 if [ -n "${DISPLAY:-}" ]; then

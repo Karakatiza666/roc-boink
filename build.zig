@@ -17,6 +17,7 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
@@ -819,6 +820,7 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
 
     // SP3 (docs/BOINK_SPECS.md 6.2): the DVUI spec driver on the engine-only host.
     addSpecDvui(b, roc, target, dvui_optimize);
+    addSpecDvuiWalk(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 14: the real window loop (DVUI's SDL3 backend; loop.zig). `dvui-run`
     // builds one app (`-Dapp=examples/dvui/todos.roc`, arguments after `--`) to
@@ -913,6 +915,40 @@ fn addSpecDvui(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget,
     run.addFileArg(host_obj.getEmittedBin());
     run.has_side_effects = true;
     b.step("spec-dvui", "Run the specs on the DVUI spec driver (engine only) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+}
+
+/// `spec-dvui-walk` (docs/BOINK_SPECS.md 6.4, SP3c): the walk spec host (`main_walk_spec.zig`:
+/// the walk host of `dvui-test-walk`, DVUI's testing backend, with the spec driver) as one
+/// static library; scripts/spec-driver.sh emits each spec's lines for the runner `dvui-walk`,
+/// links each spec's app of the dvui vocabulary with it, compares the verdict lines with the
+/// spec's golden and kills the mutants. Needs -Ddvui (the DVUI dependency).
+fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
+    const step = b.step("spec-dvui-walk", "Run the specs on the DVUI walk (the spec driver on DVUI's testing backend) and compare its verdict lines with their .verdict goldens (needs -Ddvui)");
+    if (!with_dvui) {
+        step.dependOn(&b.addFail("spec-dvui-walk needs DVUI: pass -Ddvui").step);
+        return;
+    }
+    const dvui_dep = b.lazyDependency("dvui", .{
+        .target = target,
+        .optimize = optimize,
+        .backend = .testing,
+        .freetype = false,
+        .@"tree-sitter" = false,
+        .@"tiny-file-dialogs" = false,
+        .accesskit = .off,
+    }) orelse return;
+    const host_lib = b.addLibrary(.{ .linkage = .static, .name = "dvui-host-walk-spec", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_walk_spec.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
+    }) });
+    addTls(b, host_lib.root_module);
+    const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "dvui-walk", roc, b.graph.zig_exe });
+    run.addFileArg(host_lib.getEmittedBin());
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
 }
 
 fn addTls(b: *std.Build, m: *std.Build.Module) void {

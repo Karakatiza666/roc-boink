@@ -267,7 +267,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, desktop or dvui" })
+			return Err({ pos, message: "only names at least one host: native, web, desktop, dvui or dvui-walk" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {
@@ -479,16 +479,18 @@ expect {
 	Emit.driver(text, Desktop) == Lines(want)
 }
 
-## A verb with a spec step is not a host line; a host step is in `only`; DVUI's
-## walk steps and a location are refused on the drivers.
+## A verb with a spec step is not a host line; a host step is in `only`; the walk's
+## steps are refused on the engine; a location is refused on the drivers.
 expect {
 	typed = Step.parse("(test \"t\" (steps (only desktop (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
 	bare = Step.parse("(test \"t\" (steps (host route GET \"/x\" 200 \"\")))").map_err(Scm.describe)
-	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (only dvui (host dvui click \"#a\"))))", Dvui)
+	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", Dvui)
+	walked = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", DvuiWalk)
 	place = Emit.driver("(test \"l\" (setup (app \"a.roc\") (initial-location \"/a\")) (steps (expect-law)))", Desktop)
 	typed == Err("1:32: host expect has a spec step: write (expect-text ...)")
 		and bare == Err("1:18: host is a host step; put it in (only HOST ...)")
-		and walk == Verdict("test \"w\"\nerror 1:56: host does not run on dvui: a step of the DVUI walk (dvui-test-walk); the DVUI spec driver runs on the engine\n")
+		and walk == Verdict("test \"w\"\nerror 1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
+		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\nfocus label \"a\" # 1:45\n")
 		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on desktop: the desktop platform has no location\n")
 }
 
