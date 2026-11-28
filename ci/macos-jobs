@@ -15,6 +15,9 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
+#   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
+#              launched with BOINK_TIMING on the release host and the test host, three times
+#              each, then their bench specs three times on the test host
 typecheck
 app counter_tpl
 app todos_tpl
@@ -41,5 +44,4 @@ spec http_fetch_tpl timeout-cancel
 spec http_fetch_tpl closed-port
 spec http_fetch_tpl superseded
 live http_fetch_tpl
-spec bench_rows_tpl rows
-spec bench_grid_tpl grid
+timings
