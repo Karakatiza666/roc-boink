@@ -10,7 +10,8 @@
 //! - the hosted functions of platforms/macos/Host.roc: stage 1 (`roc_timer`,
 //!   `roc_cancel`, `roc_fail`, `roc_log`, `roc_edit`) and the tasks of M9 (`roc_call`,
 //!   `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key`: `tasks.zig`) and
-//!   the await settle of M10 (`roc_settle`);
+//!   the await settle of M10 (`roc_settle`) and the workers of M18 (`roc_work`,
+//!   `roc_work_take`: `workers.zig`);
 //! - the C entries `boink_engine_*`.
 //!
 //! It calls (undefined in the library, checked by `nm_check.zig`): the Roc entry points
@@ -18,6 +19,8 @@
 //! `boink_host_fatal`, `boink_host_log` and `boink_host_now` (Swift), and libSystem names.
 //!
 //! All entries are for the main thread, and so are the tasks (fibers on the main thread).
+//! Worker jobs (M18) run pure Roc code on threads of their own: there the runtime symbols
+//! check the job's stop flag and canary, and a crash loses only the job.
 //! Mutating entries are not reentrant (a call from inside the engine is fatal). The Roc
 //! runtime symbols and the hosted functions start with the fiber guard's canary
 //! (`guard.enterHost`), so a task that runs out of stack is abandoned before host code
@@ -27,6 +30,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const workers = @import("workers.zig");
 const guard = tasks.guard;
 
 comptime {
@@ -67,6 +71,7 @@ extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 fn fatal(msg: []const u8) noreturn {
     boink_host_fatal(msg.ptr, msg.len);
 }
+pub const fatalMsg = fatal;
 /// A line for the host log (level 0).
 pub fn log(msg: []const u8) void {
     boink_host_log(0, msg.ptr, msg.len);
@@ -83,6 +88,12 @@ pub const panic = std.debug.FullPanic(panicFatal);
 // ---------------------------------------------------------------------------
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
+    // A worker job (M18, `workers.zig`): a stop request or the canary unwinds it here.
+    if (workers.onJob()) |w| {
+        workers.check(w);
+        if (alignment > 16) workers.outOfMemory(w);
+        return malloc(len) orelse workers.outOfMemory(w);
+    }
     guard.enterHost();
     defer guard.leaveHost();
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
@@ -94,22 +105,31 @@ export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
     free(p);
 }
 export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
+    if (workers.onJob()) |w| {
+        workers.check(w);
+        return realloc(p, n) orelse workers.outOfMemory(w);
+    }
     guard.enterHost();
     defer guard.leaveHost();
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
+    if (workers.onWorkerThread()) return workers.stderr("dbg (worker): ", b[0..l]);
     boink_host_log(1, b, l);
 }
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
+    if (workers.onWorkerThread()) return workers.stderr("expect failed (worker): ", b[0..l]);
     boink_host_log(2, b, l);
 }
 /// The message of the last `roc_crashed` on a fiber (the task layer logs it).
 pub var crash_msg: [512]u8 = undefined;
 pub var crash_len: usize = 0;
 
-/// On a fiber: the task is abandoned (R14). On the main stack: the app ends.
+/// In a worker job: the job is lost. On a fiber: the task is abandoned (R14). On the main
+/// stack: the app ends.
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
+    // In a worker job: the job is lost, the app goes on (M18).
+    if (workers.onJob()) |w| workers.crashed(w, b[0..l]);
     if (guard.onFiber()) {
         crash_len = @min(l, crash_msg.len);
         @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
@@ -330,6 +350,20 @@ export fn roc_settle(block: u32, table: *abi.Template) callconv(.c) void {
     tasks.settle(block, table);
 }
 
+/// `Host.work!` (step M18): a job for a worker thread (owned spec and thunk); its id.
+export fn roc_work(spec: abi.RocStr, thunk: abi.RocErasedCallable) callconv(.c) u64 {
+    tasks.enter();
+    defer tasks.leave();
+    defer spec.decref(&HOST);
+    return tasks.work(bytesOf(&spec), thunk);
+}
+/// `Host.work_take!`: the answer of a done job, handed over.
+export fn roc_work_take(id: u64) callconv(.c) abi.RocErasedCallable {
+    tasks.enter();
+    defer tasks.leave();
+    return workers.take(id);
+}
+
 // ---------------------------------------------------------------------------
 // The C entries (boink_engine.h)
 // ---------------------------------------------------------------------------
@@ -401,6 +435,12 @@ export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, h
     tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
 }
 
+/// Worker answers are waiting (M18: after `boink_host_work_wake`, on the main thread):
+/// deliver them; the tasks run before it returns.
+export fn boink_engine_work_done() callconv(.c) void {
+    tasks.workDone();
+}
+
 export fn boink_engine_deinit() callconv(.c) void {
     tasks.deinit();
     A.deinit();
@@ -454,8 +494,28 @@ fn testPendingEffects() callconv(.c) u32 {
     return tasks.simPending();
 }
 
+/// `worker-pool N` (M18): at most N worker threads (before the first job).
+fn testWorkerPool(n: u32) callconv(.c) void {
+    workers.setLimit(n);
+}
+/// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
+/// timed out, dropped.
+fn testWorkers(out: [*]u64) callconv(.c) void {
+    const k = workers.countsNow();
+    const v = [10]u64{ k.limit, k.live, k.running, k.queued, k.started, k.answered, k.lost, k.stopped, k.timed_out, k.dropped };
+    @memcpy(out[0..10], &v);
+}
+/// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
+/// flight, 2 none came within `ms` of real time.
+fn testWorkWait(ms: u64) callconv(.c) u32 {
+    return workers.waitReply(ms);
+}
+
 comptime {
     if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
+        @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
+        @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
         @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
         @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
         @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });

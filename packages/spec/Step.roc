@@ -89,6 +89,9 @@ Step := [
 	StepSource({ source : Str, count : U64 }),
 	ExpectSurfaces({ shown : U64, ticking : U64, time : U64 }),
 	ExpectScene(Loc, Str),
+	WorkerPool(U64),
+	AwaitWork,
+	ExpectWorkers(List({ name : Str, count : U64 })),
 ].{
 	is_eq : _
 
@@ -422,6 +425,7 @@ Step := [
 			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
+			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -513,6 +517,9 @@ Step := [
 			StepSource(_) => "step-source"
 			ExpectSurfaces(_) => "expect-surfaces"
 			ExpectScene(_, _) => "expect-scene"
+			WorkerPool(_) => "worker-pool"
+			AwaitWork => "await-work"
+			ExpectWorkers(_) => "expect-workers"
 		}
 
 	## A check: every check is named `expect-...`.
@@ -528,7 +535,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1533,7 +1540,67 @@ Step := [
 				Ok((ExpectScene(l, v), c2))
 			},
 		},
+		# Workers (macOS step M18, upstream's steps): the pool size, the wait for every job
+		# in flight, and the pool's counts.
+		{
+			name: "worker-pool",
+			arity: Exactly(1),
+			parse: |c| {
+				(n, c1) = Step.uint(c, "the worker count")?
+				if n == 0 or n > 64 {
+					return Err({ pos: c.pos, message: "the worker count must be 1 to 64" })
+				}
+				Ok((WorkerPool(n), c1))
+			},
+		},
+		{ name: "await-work", arity: Exactly(0), parse: Step.bare(AwaitWork) },
+		{ name: "expect-workers", arity: Any, parse: Step.expect_workers },
 	]
+
+	## The counts of `expect-workers` (upstream's names).
+	worker_counts : List(Str)
+	worker_counts = ["limit", "live", "running", "queued", "started", "answered", "lost", "stopped", "timed-out", "dropped"]
+
+	## `(expect-workers :running 1 :queued 7 ...)`, each count once, at least one; on a line
+	## `expect-workers "running" 1 "queued" 7 ...`.
+	expect_workers : Cur -> Try((Step, Cur), Scm.Problem)
+	expect_workers = |c| {
+		known = |count_name, sx|
+			if Step.worker_counts.contains(count_name) {
+				Ok({})
+			} else {
+				Err(Scm.bad(sx, "unknown worker count ${count_name}; expected ${Str.join_with(Step.worker_counts, ", ")}"))
+			}
+		var $out = []
+		var $c = c
+		match c.src {
+			Forms(xs) => {
+				whole = List([Sym(c.name, c.pos)].concat(xs), c.pos)
+				fields = Scm.keywords(whole, xs.drop_first(c.at))?
+				for f in fields {
+					key = f.key.drop_prefix(":")
+					known(key, f.value)?
+					if $out.any(|w| w.name == key) {
+						return Err(Scm.bad(f.value, "${f.key} is given twice"))
+					}
+					$out = $out.append({ name: key, count: Scm.unsigned(f.value, f.key)? })
+				}
+				$c = { ..c, at: xs.len() }
+			}
+			Toks(_) => {
+				while Step.has_more($c) {
+					(key, ca) = Step.text($c, "a worker count name")?
+					(k, cb) = Step.uint(ca, "the count of ${key}")?
+					$out = $out.append({ name: key, count: k })
+					$c = cb
+				}
+			}
+		}
+		if $out.is_empty() {
+			return Err({ pos: c.pos, message: "expect-workers names at least one count" })
+		}
+		Ok((ExpectWorkers($out), $c))
+	}
 
 	## The counters of `expect-appkit` (step M17), counted from the start of the last action:
 	## `makeView` (views made), `constraints` (Auto Layout constraints activated),
@@ -1795,6 +1862,9 @@ expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
 ## The drawing surface steps (host steps).
 expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
+## The worker steps (host steps, macOS M18).
+expect steps_of("(test \"s\" (steps (only macos (worker-pool 2) (await-work) (expect-workers :running 1 :timed-out 0))))") == [WorkerPool(2), AwaitWork, ExpectWorkers([{ name: "running", count: 1 }, { name: "timed-out", count: 0 }])]
+expect problem_of("(test \"t\" (steps (only macos (expect-workers :busy 1))))") == "1:52: unknown worker count busy; expected limit, live, running, queued, started, answered, lost, stopped, timed-out, dropped"
 expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy or rotate"
 expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"opacity=x\"))))") == "1:56: the value of opacity is not a number: x"
 expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-leaving is a host step; put it in (only HOST ...)"

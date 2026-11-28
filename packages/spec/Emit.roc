@@ -147,7 +147,7 @@ Emit := [].{
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | Dump => []
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork => []
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
@@ -190,6 +190,8 @@ Emit := [].{
 			StepSource({ source, count }) => [q(source), count.to_str()]
 			ExpectSurfaces({ shown, ticking, time }) => [shown.to_str(), ticking.to_str(), time.to_str()]
 			ExpectScene(l, t) => [Emit.loc(l), q(t)]
+			WorkerPool(k) => [k.to_str()]
+			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
 			ExpectAppKit({ counter, min, max }) => [counter, min.to_str(), max.to_str()]
 			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]

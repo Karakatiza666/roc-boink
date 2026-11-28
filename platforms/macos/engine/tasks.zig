@@ -29,6 +29,10 @@
 //!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
 //! - **Time**: `boink_host_now` (ms since the Unix epoch; the fake clock in step runs).
 //!   The scheduler's clock is ns since the first start.
+//! - **Workers** (step M18, `workers.zig`): `Host.work!` hands a pure job to a worker
+//!   thread; kind 40 waits for its answer (a cancellation point), and a canceled or ended
+//!   task cancels its jobs. Job timeouts are deadlines of `workers.zig` on this clock,
+//!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
 //!   that went reads the model now), `<boink:effect>` task nodes.
@@ -45,6 +49,7 @@ const abi = @import("roc_platform_abi.zig");
 const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
+const workers = @import("workers.zig");
 
 pub const guard = sched_mod.guard;
 const A = engine.A;
@@ -166,6 +171,9 @@ pub fn init() void {
     sched.run_defer = &runDefer;
     A.on_free = &onFree;
     A.run_tasks = &run;
+    workers.clock = &clockNs;
+    workers.wake = &workWake;
+    workers.note = &workNote;
 }
 
 /// Cancel every task, run them until they end (their defers apply), drop the rest.
@@ -174,6 +182,7 @@ pub fn deinit() void {
     for (live.items) |i| cancelTask(i, "exit");
     var turns: usize = 0;
     while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    workers.deinit();
     A.on_free = null;
     A.run_tasks = null;
     sched.deinit();
@@ -202,12 +211,16 @@ pub fn deinit() void {
 fn run() adapter.Wake {
     var turns: usize = 0;
     while (turns < MAX_TURNS) : (turns += 1) {
+        // Worker jobs past their timeout (M18) wake their askers first.
+        workers.expire(clockNs());
         sched.wakeDue(clockNs());
         if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0)) break;
         _ = sched.turn();
     }
     if (sched.runnable() > 0 or sched.yielded() > 0) return .{ .after = .{ .at = ALL, .ms = 0 } };
-    const d = sched.nextDeadline() orelse return .none;
+    const sd = sched.nextDeadline();
+    const wd = workers.nextDeadline();
+    const d = if (sd != null and wd != null) @min(sd.?, wd.?) else sd orelse wd orelse return .none;
     const now = clockNs();
     return .{ .after = .{ .at = d, .ms = if (d <= now) 0 else (d - now + ns_per_ms - 1) / ns_per_ms } };
 }
@@ -232,6 +245,8 @@ fn onCancel(t: *S.Task, why: []const u8) void {
     const i = infoOf(t);
     i.canceled = true;
     note("t{d} cancel ({s})", .{ i.serial, why });
+    // Its worker jobs go with it (M18: `on_cancel`).
+    workers.askerGone(t.id);
 }
 
 fn findKey(anchor: u32, key: []const u8) ?usize {
@@ -273,6 +288,7 @@ fn onFree(bh: u32) void {
 fn onEnd(t: *S.Task) void {
     const i = infoOf(t);
     t.info = null;
+    workers.askerGone(t.id);
     if (t.state == .crashed) {
         const msg: []const u8 = switch (t.why orelse .crash) {
             .crash => engine.crash_msg[0..engine.crash_len],
@@ -492,12 +508,73 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         1 => return http(i, num, text, body),
+        40 => return workWait(i, num),
         else => {
             // Files and storage: M11 and M13.
             note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
             return answer(0, 0, "not on the macOS host yet");
         },
     }
+}
+
+// ---------------------------------------------------------------- workers (kind 40, M18)
+//
+// `Worker.submit!` hands a pure job to `workers.zig` (`Host.work!`), which runs it on a
+// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 40, num the
+// job's id): status 3 done (then `Host.work_take!`), 2 canceled, 7 timed out, 11 lost (the
+// text says why), 12 refused. The wait is a cancellation point: a canceled asker cancels its
+// jobs (`onCancel`), and so does an asker that ends (`onEnd`).
+
+/// `Host.work!`: from a task only (its jobs go with it). Takes the thunk.
+pub fn work(spec: []const u8, thunk: Callable) u64 {
+    const i = current() orelse {
+        Glue.decref(thunk);
+        return 0;
+    };
+    if (i.canceled) {
+        note("t{d} work dropped (canceled)", .{i.serial});
+        Glue.decref(thunk);
+        return 0;
+    }
+    return workers.submit(i.id, spec, thunk);
+}
+
+fn workWait(i: *Info, id: u64) Answer {
+    if (id == 0) return answer(if (i.canceled) 2 else 12, 0, "");
+    while (true) {
+        if (workers.answerOf(id)) |a| {
+            const r = answer(a.status, 0, a.msg);
+            workers.release(id);
+            return r;
+        }
+        const seq = sched.beginWait() orelse {
+            workers.cancel(id);
+            return answer(2, 0, "");
+        };
+        workers.setWaiter(id, .{ .task = i.id, .seq = seq });
+        if (!sched.endWait()) {
+            workers.cancel(id);
+            return answer(2, 0, "");
+        }
+    }
+}
+
+fn workWake(w: workers.Waiter) void {
+    sched.wakeIf(w.task, w.seq);
+}
+
+fn workNote(msg: []const u8) void {
+    note("{s}", .{msg});
+}
+
+fn doWorkDone(_: *anyopaque) void {
+    workers.deliver();
+}
+
+/// `boink_engine_work_done`: an entry of the main thread; then the tasks run.
+pub fn workDone() void {
+    var unit: u8 = 0;
+    A.external("boink_engine_work_done", &doWorkDone, &unit);
 }
 
 // ---------------------------------------------------------------- HTTP (kind 1, M12)

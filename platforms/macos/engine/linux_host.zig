@@ -116,6 +116,10 @@ extern fn boink_engine_test_stub_http(l: [*]const u8, ln: usize, u: [*]const u8,
 extern fn boink_engine_test_stub_reject(l: [*]const u8, ln: usize, kind: u32, d: [*]const u8, dn: usize) void;
 extern fn boink_engine_test_run_effect(n: u64, len: *usize) [*]const u8;
 extern fn boink_engine_test_pending_effects() u32;
+extern fn boink_engine_test_worker_pool(n: u32) void;
+extern fn boink_engine_test_workers(out: *[10]u64) void;
+extern fn boink_engine_test_work_wait(ms: u64) u32;
+extern fn boink_engine_work_done() void;
 
 /// HTTP (M12): this host has no transport, every request waits in the engine's simulation
 /// (`boink_engine_test_http_sim`, always on), so the real entries are never reached.
@@ -1559,6 +1563,26 @@ fn listRows(s: *Sink, h: u32) u64 {
 
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
 /// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
+/// The counts of `expect-workers`, in the order of `boink_engine_test_workers`.
+const WORKER_COUNTS = [10][]const u8{ "limit", "live", "running", "queued", "started", "answered", "lost", "stopped", "timed-out", "dropped" };
+
+/// `await-work`: deliver worker answers, one entry each, until no job is in flight (at
+/// most 30 s of real time for each answer).
+fn awaitWork(s: *Sink) Bad!void {
+    var turns: u32 = 0;
+    while (true) : (turns += 1) {
+        if (turns == 10_000) return failf("more than 10000 worker answers in one await-work", .{});
+        switch (boink_engine_test_work_wait(30_000)) {
+            0 => return,
+            1 => {},
+            else => return failf("a worker job is still in flight after 30 s", .{}),
+        }
+        boink_engine_work_done();
+        s.calls += boink_engine_test_calls();
+        s.sync();
+    }
+}
+
 fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
@@ -1604,6 +1628,38 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     if (eq(u8, verb, "expect-pending-effects")) {
         if (rest.len != 1) return error.BadStep;
         return expectNum("pending effects", boink_engine_test_pending_effects(), try num(rest[0]));
+    }
+    if (eq(u8, verb, "worker-pool")) {
+        // Workers (M18): at most N threads, before the first job.
+        if (rest.len != 1) return error.BadStep;
+        boink_engine_test_worker_pool(@intCast(try num(rest[0])));
+        return;
+    }
+    if (eq(u8, verb, "await-work")) {
+        if (rest.len != 0) return error.BadStep;
+        s.resetCounts();
+        return awaitWork(s);
+    }
+    if (eq(u8, verb, "expect-workers")) {
+        // `expect-workers "NAME" N ...`: upstream's counts.
+        if (rest.len == 0 or rest.len % 2 != 0) return error.BadStep;
+        var got: [10]u64 = undefined;
+        boink_engine_test_workers(&got);
+        var k: usize = 0;
+        while (k < rest.len) : (k += 2) {
+            const name = try text1(rest, k);
+            const want = try num(rest[k + 1]);
+            const idx = for (WORKER_COUNTS, 0..) |n, i| {
+                if (eq(u8, n, name)) break i;
+            } else return error.BadStep;
+            if (got[idx] != want) {
+                var buf: [400]u8 = undefined;
+                var at: usize = 0;
+                for (WORKER_COUNTS, got) |n, g| at += (std.fmt.bufPrint(buf[at..], " {s} {d}", .{ n, g }) catch break).len;
+                return failf("{s}: got {d} (workers:{s})", .{ name, got[idx], buf[0..at] });
+            }
+        }
+        return;
     }
     if (eq(u8, verb, "expect-law")) {
         if (rest.len != 0) return error.BadStep;

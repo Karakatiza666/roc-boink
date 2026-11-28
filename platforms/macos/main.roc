@@ -23,7 +23,7 @@ platform ""
 		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model),
 		view : View(Model)
 	}
-	exposes []
+	exposes [Worker]
 	packages {
 		# The core package (layer 2). Apps add this same path, so the app,
 		# `packages/macos` and the platform see one nominal `View`, `Ctx` and `Template`.
@@ -54,6 +54,8 @@ platform ""
 		"roc_settle": Host.settle!,
 		"roc_start": Host.start!,
 		"roc_timer": Host.timer!,
+		"roc_work": Host.work!,
+		"roc_work_take": Host.work_take!,
 		"roc_write": Host.write!,
 	}
 	targets: {
@@ -81,6 +83,7 @@ import core.Out
 import core.Await
 import core.Template
 import Host
+import Worker
 
 # The host keeps the model as an opaque `Box(Model)`. It calls holes, handlers,
 # branches and replies as boxed functions (core.Template), so it never sees the
