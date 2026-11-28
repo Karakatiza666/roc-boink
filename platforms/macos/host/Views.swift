@@ -279,13 +279,12 @@ extension Host {
             view = makeFileView(name)  // Files.swift
         case "ui-surface":
             let surface = DrawingSurface()  // Drawing.swift
-            // The shader status, as the surface's `shader` event, after the
-            // turn or frame that changed it.
+            // The shader status, as the surface's `shader` event. It is settled at the
+            // batch's end (Drawing.swift `settleSurfaces`), so the event is queued and is
+            // the next turn after the batch's.
             surface.onShaderStatus = { [weak self, weak n] status in
-                DispatchQueue.main.async {
-                    guard let self, let n, n.view != nil else { return }
-                    self.dispatch("shader", at: n, text: status)
-                }
+                guard let self, let n, n.view != nil else { return }
+                self.dispatch("shader", at: n, text: status)
             }
             view = surface
             watchSurfaceSources()

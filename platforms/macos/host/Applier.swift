@@ -80,6 +80,8 @@ extension Host {
             while k < records.count { k = record(records, k, strings) }
             finishBatch()
         }
+        // A surface's shader status, once per batch; its `shader` event is queued (Drawing.swift).
+        settleSurfaces()
         applying = false
         boink_engine_ops_clear()
         defer {

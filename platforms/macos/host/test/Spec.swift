@@ -184,6 +184,34 @@ extension StepRun {
             guard rest.count == 1 else { throw Stop.bad }
             try expectNum("leaving", host.anim.leaving.count, try num(rest[0]))
             return
+        case "frame":
+            // The controlled frame clock on by MS, and one frame for each display-paced
+            // surface on it (Drawing.swift `FrameClock`; upstream's `frame` step).
+            guard rest.count == 1 else { throw Stop.bad }
+            probe.reset()
+            FrameClock.shared.advance(Double(try num(rest[0])) / 1000)
+            return
+        case "step-source":
+            // A synthetic source on by N steps; the on-demand surfaces that read it draw anew.
+            guard rest.count == 2, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            let name = StepRun.unquoted(rest[0])
+            guard let source = SyntheticSource.named[name] else {
+                throw fail("\(name) is not a synthetic source; they are \(SyntheticSource.named.keys.sorted().joined(separator: ", "))")
+            }
+            source.step(Int(try num(rest[1])))
+            for surface in host.allSurfaces() where !surface.ticking && surface.reads(name) { surface.wantFrame() }
+            return
+        case "expect-surfaces":
+            // The surfaces shown, those on the frame clock, and the clock's time in ms.
+            guard rest.count == 3 else { throw Stop.bad }
+            let shown = host.allSurfaces().count
+            let ticking = FrameClock.shared.tickingCount
+            let time = Int((FrameClock.shared.manualTime * 1000).rounded())
+            let want = try (num(rest[0]), num(rest[1]), num(rest[2]))
+            if UInt64(shown) != want.0 || UInt64(ticking) != want.1 || UInt64(time) != want.2 {
+                throw fail("got shown \(shown) ticking \(ticking) time \(time)")
+            }
+            return
         case "motion":
             guard rest.count == 1, rest[0] == "reduce" || rest[0] == "no-preference" else { throw Stop.bad }
             host.anim.reduceOverride = rest[0] == "reduce"
@@ -275,6 +303,13 @@ extension StepRun {
         case "expect-anim":
             guard args.count == 1 else { throw Stop.bad }
             try expectAnim(n, try text1(args, 0))
+            return
+        case "expect-scene":
+            // The surface's last frame in scene units (Drawing.swift `sceneText`).
+            guard args.count == 1 else { throw Stop.bad }
+            guard let surface = n.view as? DrawingSurface else { throw fail("\(StepRun.tag(n)) is not a surface") }
+            fputs("boink-macos: surface \(surface.dumpHead)\n\(surface.sceneForms().joined(separator: "\n"))\n", __stderrp)
+            try expectStr(surface.sceneText, try text1(args, 0))
             return
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }

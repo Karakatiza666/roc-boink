@@ -130,30 +130,11 @@ final class Bench {
     func moved(_ time: Double) {}
 }
 
-/// `ui-surface`, a drawing surface (step M19).
-final class DrawingSurface: NSView {
-    /// The shader status, as the surface's `shader` event.
-    var onShaderStatus: ((String) -> Void)?
-}
-
-/// `ui-overlay`: a foreground view over a background view (step M19).
-final class Overlay: NSView {
-    func hold(_ background: NSView?, _ foreground: NSView?) {
-        fatal("<overlay> is not supported yet (step M19)")
-    }
-}
-
 extension Host {
     /// `ui-file-button` and `ui-drop-zone` (step M13).
     func makeFileView(_ name: String) -> NSView {
         fatal("<\(name)> is not supported yet (step M13: file effects)")
     }
-
-    /// The attributes of drawing surfaces and overlays (step M19): none yet.
-    func applyDrawingAttr(_ n: Node, _ name: String, _ value: String?) -> Bool { false }
-
-    /// The sources a drawing surface reads (step M19): none yet.
-    func watchSurfaceSources() {}
 }
 
 // MARK: - The node mirror
@@ -290,6 +271,8 @@ final class Host: NSObject, NSTextFieldDelegate {
     var sources: [UInt64: Timer] = [:]
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)
+    /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
+    var dirtySurfaces: [DrawingSurface] = []
     /// Whether `boink_engine_start` ran, and whether `stop` did.
     var started = false
     var stopped = false
@@ -362,6 +345,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             bytes.withUnsafeBufferPointer { boink_engine_start($0.baseAddress, $0.count, startFlags) }
             return 1
         }
+        drain()
     }
 
     /// Teardown, once: stop every timer and subscription source, then unmount and drop

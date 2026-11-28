@@ -970,6 +970,12 @@ test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; li
     try std.testing.expect(!s.isFlag("checked") and s.typedOf("checkbox", "checked") != null);
     try std.testing.expect(s.isTable("list") and !s.isTable("row") and !s.isTable("vstack"));
     try std.testing.expect(!html.isTable("table") and !dvui.isTable("table"));
+    // M19: the drawing elements. An overlay's `vertical` is its own type; `shader` is an event.
+    try std.testing.expectEqualStrings("Mac.scene_word({value})", s.typedOf("surface", "scene").?.value);
+    try std.testing.expectEqualStrings("Mac.overlay_vertical_word({value})", s.typedOf("overlay", "vertical").?.value);
+    try std.testing.expect(s.typedOf("text", "vertical") == null);
+    try std.testing.expect(s.isAttr("surface", "shader-warp") and !s.isAttr("overlay", "scene"));
+    try std.testing.expect(s.isEvent("shader"));
 }
 
 test "schema: typed entries by tag win over the entry with no tag" {

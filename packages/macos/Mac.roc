@@ -239,6 +239,100 @@ Mac :: [].{
 	## is any other set of modifiers.
 	Shortcut : [Plain(Mac.Key), Cmd(Mac.Key), CmdShift(Mac.Key), With(List(Mac.Modifier), Mac.Key)]
 
+	## Where an overlay places its foreground across its height.
+	OverlayVertical : [Top, Center, Bottom, Fill]
+
+	# --- Drawing (step M19: the `surface` and `overlay` elements, upstream `Ui.roc` "Drawing") ---
+
+	## A point of a surface's scene, in its `space`'s units.
+	Point : { x : F64, y : F64 }
+
+	## A rectangle of a scene: its top-left corner and its size.
+	Area : { x : F64, y : F64, width : F64, height : F64 }
+
+	## A number in a scene: a constant, the latest scalar of the native
+	## source named `source` (`Source`), or the value at `index` (from 0) of
+	## its latest series (`Element`), as `offset + scale * value`. A source
+	## that is not registered, or has nothing yet, and an index past the end
+	## of the series, count as 0, so the number is `offset`.
+	Number : [
+		Value(F64),
+		Source({ source : Str, scale : F64, offset : F64 }),
+		Element({ source : Str, index : U64, scale : F64, offset : F64 }),
+	]
+
+	## One step of a `Path`, from where the last one ended.
+	Segment : [MoveTo(Mac.Point), LineTo(Mac.Point), QuadTo(Mac.Point, Mac.Point), CurveTo(Mac.Point, Mac.Point, Mac.Point), Close]
+
+	## A shape. `Wave`, `Ring` and `Bars` draw the latest series of the
+	## native source named `source`: each value `v` counts as
+	## `(v - low) / (high - low)`, 0 at `low` and 1 at `high`. `Wave` is a
+	## polyline across `area`; `Ring` a closed polyline around (`x`, `y`), the
+	## first value at the top and the rest clockwise, each `radius + depth * t`
+	## from the centre; `Bars` one column per value, `gap` apart; `Lissajous`
+	## the series `across` against the series `down`. A source that is not
+	## registered, or has nothing yet, draws nothing.
+	Shape : [
+		Rect(Mac.Area),
+		Oval(Mac.Area),
+		Polyline(List(Mac.Point)),
+		Polygon(List(Mac.Point)),
+		Path(List(Mac.Segment)),
+		Wave({ source : Str, area : Mac.Area, low : F64, high : F64 }),
+		Ring({ source : Str, x : F64, y : F64, radius : F64, depth : F64, low : F64, high : F64 }),
+		Bars({ source : Str, area : Mac.Area, low : F64, high : F64, gap : F64 }),
+		Lissajous({ across : Str, down : Str, area : Mac.Area, low : F64, high : F64 }),
+	]
+
+	## How a shape's outline is drawn: its colour and its line width, in the
+	## scene's units, with round joins and caps. A width below 0 draws as 0.
+	Pen : { color : Mac.Color, width : Mac.Number }
+
+	## One step of a surface's scene, drawn in order, as a canvas draws.
+	## `Translate`, `Rotate` (radians, clockwise), `Scale` and `Matrix` move
+	## what is drawn after them, `Opacity` multiplies its opacity; `Save` keeps
+	## the transform and opacity, and the matching `Restore` returns to them.
+	Mark : [
+		Fill(Mac.Shape, Mac.Color),
+		Stroke(Mac.Shape, Mac.Pen),
+		Save,
+		Restore,
+		Translate(Mac.Number, Mac.Number),
+		Rotate(Mac.Number),
+		Scale(Mac.Number, Mac.Number),
+		Matrix({ a : F64, b : F64, c : F64, d : F64, tx : F64, ty : F64 }),
+		Opacity(Mac.Number),
+	]
+
+	## A scene's units. `Points`: one unit is one point, from the surface's
+	## top-left corner, y down. `Fit({ width, height })`: a `width` by `height`
+	## scene scaled, without distortion, to fit the surface, and centred in it.
+	Space : [Points, Fit({ width : F64, height : F64 })]
+
+	## When a surface draws a new frame. `OnDemand`: when its scene, look or
+	## size changes, or a source it reads changed. `Display`: at every refresh
+	## of its display while it is in a window, reading its sources each time
+	## without a turn of the engine.
+	Pacing : [OnDemand, Display]
+
+	## Each new frame first draws the previous one beneath it (`Trail`), or
+	## not: `half_life_ms` to fade to half, `zoom` growth a second (1 for
+	## none), `turn` radians a second about the centre, `shift` points a second.
+	Trail : [NoTrail, Trail({ half_life_ms : F64, zoom : F64, turn : F64, shift : Mac.Point })]
+
+	## Which shader stage an error is in.
+	ShaderStage : [Warp, Composite]
+
+	## A compile error at the line and column of the stage's own source,
+	## counting from 1; 0 for an error outside it.
+	ShaderError : { stage : Mac.ShaderStage, line : U32, column : U32, message : Str }
+
+	## What a surface's shaders are doing, the payload of its `shader` event
+	## (`Mac.shader_status`): none asked for, both stages compiled and drawing,
+	## drawing with Core Graphics (the marks and the trail alone), or a stage
+	## that does not compile.
+	ShaderStatus : [NoShader, Running, Fallback, Failed(List(Mac.ShaderError))]
+
 	# --- Typed props ---
 
 	## A prop of an element of kind `w`: zero or more core attributes. `w` is a
@@ -970,6 +1064,136 @@ Mac :: [].{
 			Rounded => "rounded"
 		}
 
+	# --- Drawing encoders (upstream `Ui.roc`; docs/architecture.adoc of upstream, "Drawing surfaces") ---
+
+	## A surface's `space`: `points` or `fit WIDTH HEIGHT`.
+	space_word : Mac.Space -> Str
+	space_word = |space|
+		match space {
+			Points => "points"
+			Fit(fit) => "fit ${Mac.num(fit.width)} ${Mac.num(fit.height)}"
+		}
+
+	## An overlay's `vertical`.
+	overlay_vertical_word : Mac.OverlayVertical -> Str
+	overlay_vertical_word = |place|
+		match place {
+			Top => "top"
+			Center => "center"
+			Bottom => "bottom"
+			Fill => "fill"
+		}
+
+	## A surface's `pacing`: `on-demand` or `display`.
+	pacing_word : Mac.Pacing -> Str
+	pacing_word = |pacing|
+		match pacing {
+			OnDemand => "on-demand"
+			Display => "display"
+		}
+
+	## A surface's `trail`: `none` or `trail HALF-LIFE ZOOM TURN SHIFT-X SHIFT-Y`.
+	trail_word : Mac.Trail -> Str
+	trail_word = |trail|
+		match trail {
+			NoTrail => "none"
+			Trail({ half_life_ms, zoom, turn, shift }) => "trail ${Mac.num(half_life_ms)} ${Mac.num(zoom)} ${Mac.num(turn)} ${Mac.num(shift.x)} ${Mac.num(shift.y)}"
+		}
+
+	## A surface's `shader-params`: one `NAME NUMBER` a line, NUMBER as a scene's.
+	params_word : List((Str, Mac.Number)) -> Str
+	params_word = |params| Str.join_with(params.map(|(name, number)| "${name} ${Mac.number_word(number)}"), "\n")
+
+	## The `shader` event's payload: `none`, `running`, `fallback`, or `failed`
+	## and then one `STAGE LINE COLUMN MESSAGE` a line.
+	shader_status : Str -> Mac.ShaderStatus
+	shader_status = |word|
+		match word.split_on("\n") {
+			["running"] => Running
+			["fallback"] => Fallback
+			["failed", .. as lines] => Failed(lines.map(Mac.shader_error))
+			_ => NoShader
+		}
+
+	shader_error : Str -> Mac.ShaderError
+	shader_error = |line|
+		match line.split_on(" ") {
+			[stage, at_line, at_column, .. as words] =>
+				{
+					stage: if (stage == "composite") Composite else Warp,
+					line: U32.from_str(at_line) ?? 0,
+					column: U32.from_str(at_column) ?? 0,
+					message: Str.join_with(words, " "),
+				}
+			_ => { stage: Warp, line: 0, column: 0, message: line }
+		}
+
+	## A surface's `scene`: one mark a line.
+	scene_word : List(Mac.Mark) -> Str
+	scene_word = |marks| Str.join_with(marks.map(Mac.mark_line), "\n")
+
+	mark_line : Mac.Mark -> Str
+	mark_line = |mark|
+		match mark {
+			Fill(shape, paint) => "fill ${Mac.color_word(paint)} ${Mac.shape_words(shape)}"
+			Stroke(shape, pen) => "stroke ${Mac.color_word(pen.color)} ${Mac.number_word(pen.width)} ${Mac.shape_words(shape)}"
+			Save => "save"
+			Restore => "restore"
+			Translate(x, y) => "translate ${Mac.number_word(x)} ${Mac.number_word(y)}"
+			Rotate(angle) => "rotate ${Mac.number_word(angle)}"
+			Scale(x, y) => "scale ${Mac.number_word(x)} ${Mac.number_word(y)}"
+			Matrix({ a, b, c, d, tx, ty }) => "matrix ${Mac.nums([a, b, c, d, tx, ty])}"
+			Opacity(amount) => "opacity ${Mac.number_word(amount)}"
+		}
+
+	shape_words : Mac.Shape -> Str
+	shape_words = |shape|
+		match shape {
+			Rect(area) => "rect ${Mac.area_words(area)}"
+			Oval(area) => "oval ${Mac.area_words(area)}"
+			Polyline(points) => "line ${points.len().to_str()} ${Mac.points_words(points)}".trim()
+			Polygon(points) => "polygon ${points.len().to_str()} ${Mac.points_words(points)}".trim()
+			Path(segments) => "path ${segments.len().to_str()} ${Str.join_with(segments.map(Mac.segment_words), " ")}".trim()
+			Wave({ source, area, low, high }) => "wave ${source} ${Mac.area_words(area)} ${Mac.num(low)} ${Mac.num(high)}"
+			Ring(r) => "ring ${r.source} ${Mac.nums([r.x, r.y, r.radius, r.depth, r.low, r.high])}"
+			Bars({ source, area, low, high, gap }) => "bars ${source} ${Mac.area_words(area)} ${Mac.nums([low, high, gap])}"
+			Lissajous({ across, down, area, low, high }) => "lissajous ${across} ${down} ${Mac.area_words(area)} ${Mac.num(low)} ${Mac.num(high)}"
+		}
+
+	segment_words : Mac.Segment -> Str
+	segment_words = |segment|
+		match segment {
+			MoveTo(p) => "M ${Mac.point_words(p)}"
+			LineTo(p) => "L ${Mac.point_words(p)}"
+			QuadTo(c, p) => "Q ${Mac.point_words(c)} ${Mac.point_words(p)}"
+			CurveTo(c1, c2, p) => "C ${Mac.point_words(c1)} ${Mac.point_words(c2)} ${Mac.point_words(p)}"
+			Close => "Z"
+		}
+
+	area_words : Mac.Area -> Str
+	area_words = |area| Mac.nums([area.x, area.y, area.width, area.height])
+
+	point_words : Mac.Point -> Str
+	point_words = |{ x, y }| "${Mac.num(x)} ${Mac.num(y)}"
+
+	points_words : List(Mac.Point) -> Str
+	points_words = |points| Str.join_with(points.map(Mac.point_words), " ")
+
+	## A constant, `@source:scale:offset`, or `@source[index]:scale:offset`.
+	number_word : Mac.Number -> Str
+	number_word = |number|
+		match number {
+			Value(v) => Mac.num(v)
+			Source(n) => "@${n.source}:${Mac.num(n.scale)}:${Mac.num(n.offset)}"
+			Element(n) => "@${n.source}[${n.index.to_str()}]:${Mac.num(n.scale)}:${Mac.num(n.offset)}"
+		}
+
+	nums : List(F64) -> Str
+	nums = |values| Str.join_with(values.map(Mac.num), " ")
+
+	num : F64 -> Str
+	num = |value| value.to_str()
+
 	## The choices of a dropdown or segmented control, one title a line.
 	choices_word : List(Str) -> Str
 	choices_word = |choices| Str.join_with(choices, "\n")
@@ -1148,6 +1372,65 @@ expect {
 	cases : List(Mac.Shortcut)
 	cases = [Cmd(N), CmdShift(Z), Plain(Escape), With([Command, Control, Option], PageDown), With([], Digit1)]
 	Mac.keys_word(cases) == "cmd+n shift+cmd+z escape ctrl+option+cmd+page-down 1"
+}
+
+## A scene's marks in their grammar (upstream's expect of `scene_text`).
+expect {
+	scene : List(Mac.Mark)
+	scene = [
+		Fill(Rect({ x: 10, y: 20, width: 30.5, height: 40 }), Red),
+		Save,
+		Translate(Source({ source: "synthetic.level", scale: 200, offset: 10 }), Value(0)),
+		Scale(Element({ source: "audio.bands", index: 3, scale: 0.5, offset: 1 }), Value(1)),
+		Opacity(Value(0.5)),
+		Stroke(Polyline([{ x: 0, y: 0 }, { x: 4, y: 2 }]), { color: Adaptive({ light: 0x112233, dark: 0xffffff }), width: Value(2) }),
+		Restore,
+		Fill(Path([MoveTo({ x: 0, y: 0 }), LineTo({ x: 1, y: 0 }), Close]), Green),
+		Stroke(Wave({ source: "synthetic.wave", area: { x: 0, y: 0, width: 100, height: 50 }, low: -1, high: 1 }), { color: Green, width: Value(1.5) }),
+		Fill(Bars({ source: "audio.bands", area: { x: 0, y: 0, width: 240, height: 60 }, low: 0, high: 1, gap: 2 }), Orange),
+		Stroke(Ring({ source: "audio.waveform", x: 50, y: 50, radius: 20, depth: 8, low: -1, high: 1 }), { color: Yellow, width: Source({ source: "synthetic.level", scale: 4, offset: 1 }) }),
+		Matrix({ a: 1, b: 0, c: 0, d: 1, tx: 3, ty: 4 }),
+		Stroke(Polygon([]), { color: Blue, width: Value(1) }),
+		Stroke(Lissajous({ across: "audio.left", down: "audio.right", area: { x: 0, y: 0, width: 200, height: 200 }, low: -1, high: 1 }), { color: Green, width: Value(1) }),
+	]
+	actual = Mac.scene_word(scene)
+	expected =
+		\\fill red rect 10 20 30.5 40
+		\\save
+		\\translate @synthetic.level:200:10 0
+		\\scale @audio.bands[3]:0.5:1 1
+		\\opacity 0.5
+		\\stroke adaptive:112233:ffffff 2 line 2 0 0 4 2
+		\\restore
+		\\fill green path 3 M 0 0 L 1 0 Z
+		\\stroke green 1.5 wave synthetic.wave 0 0 100 50 -1 1
+		\\fill orange bars audio.bands 0 0 240 60 0 1 2
+		\\stroke yellow @synthetic.level:4:1 ring audio.waveform 50 50 20 8 -1 1
+		\\matrix 1 0 0 1 3 4
+		\\stroke blue 1 polygon 0
+		\\stroke green 1 lissajous audio.left audio.right 0 0 200 200 -1 1
+	actual == expected
+}
+
+## A surface's space, pacing and trail in their grammar.
+expect {
+	actual = "${Mac.space_word(Points)}|${Mac.space_word(Fit({ width: 400, height: 300 }))}|${Mac.pacing_word(Display)}|${Mac.trail_word(NoTrail)}|${Mac.trail_word(Trail({ half_life_ms: 300, zoom: 1.25, turn: 0, shift: { x: 100, y: -2 } }))}"
+	actual == "points|fit 400 300|display|none|trail 300 1.25 0 100 -2"
+}
+
+## A surface's shader params, and its status read back.
+expect {
+	params = Mac.params_word([("zoom", Value(1.5)), ("push", Source({ source: "audio.bass", scale: 0.2, offset: 1 }))])
+	statuses = ["none", "running", "fallback", "failed\nwarp 3 12 use of undeclared identifier 'x'\ncomposite 0 0 too long"].map(Mac.shader_status)
+	params == "zoom 1.5\npush @audio.bass:0.2:1"
+		and Mac.params_word([]) == ""
+		and statuses
+			== [
+				NoShader,
+				Running,
+				Fallback,
+				Failed([{ stage: Warp, line: 3, column: 12, message: "use of undeclared identifier 'x'" }, { stage: Composite, line: 0, column: 0, message: "too long" }]),
+			]
 }
 
 ## A text field's bezel and a dropdown's choices.

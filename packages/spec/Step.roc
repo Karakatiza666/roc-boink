@@ -84,6 +84,10 @@ Step := [
 	ExpectViews({ target : Loc, min : U64, max : U64 }),
 	ExpectAnim(Loc, Str),
 	ExpectLeaving(U64),
+	Frame(U64),
+	StepSource({ source : Str, count : U64 }),
+	ExpectSurfaces({ shown : U64, ticking : U64, time : U64 }),
+	ExpectScene(Loc, Str),
 ].{
 	is_eq : _
 
@@ -413,6 +417,7 @@ Step := [
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
 			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
+			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			_ => Bool.False
 		}
 
@@ -499,6 +504,10 @@ Step := [
 			ExpectViews(_) => "expect-views"
 			ExpectAnim(_, _) => "expect-anim"
 			ExpectLeaving(_) => "expect-leaving"
+			Frame(_) => "frame"
+			StepSource(_) => "step-source"
+			ExpectSurfaces(_) => "expect-surfaces"
+			ExpectScene(_, _) => "expect-scene"
 		}
 
 	## A check: every check is named `expect-...`.
@@ -514,7 +523,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "frame", "step-source", "expect-surfaces", "expect-scene"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1474,6 +1483,41 @@ Step := [
 			},
 		},
 		{ name: "expect-leaving", arity: Exactly(1), parse: Step.count(|n| ExpectLeaving(n), "the leaving block count") },
+		# Drawing surfaces (macOS step M19): the controlled frame clock, the synthetic sources,
+		# and a surface's last frame.
+		{ name: "frame", arity: Exactly(1), parse: Step.count(|n| Frame(n), "the time in ms") },
+		{
+			name: "step-source",
+			arity: Exactly(2),
+			parse: |c| {
+				(source, c1) = Step.name_text(c, "the source name")?
+				(steps, c2) = Step.uint(c1, "the steps")?
+				Ok((StepSource({ source, count: steps }), c2))
+			},
+		},
+		{
+			name: "expect-surfaces",
+			arity: Exactly(3),
+			parse: |c| {
+				(shown, c1) = Step.uint(c, "the surfaces shown")?
+				(ticking, c2) = Step.uint(c1, "the surfaces on the frame clock")?
+				(time, c3) = Step.uint(c2, "the frame clock's time in ms")?
+				Ok((ExpectSurfaces({ shown, ticking, time }), c3))
+			},
+		},
+		{
+			name: "expect-scene",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(i, c2) = Step.item(c1, "the scene")?
+				v = match i {
+					F(sx) => Scm.string(sx, "the scene")?
+					T(t) => t.text
+				}
+				Ok((ExpectScene(l, v), c2))
+			},
+		},
 	]
 
 	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
@@ -1725,6 +1769,8 @@ expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3
 
 ## The macOS animation checks (host steps).
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
+## The drawing surface steps (host steps).
+expect steps_of("(test \"s\" (steps (only macos (frame 100) (step-source \"synthetic.wave\" 2) (expect-surfaces 1 1 100) (expect-scene (css \"surface\") \"(save) (restore)\"))))") == [Frame(100), StepSource({ source: "synthetic.wave", count: 2 }), ExpectSurfaces({ shown: 1, ticking: 1, time: 100 }), ExpectScene({ by: Css("surface"), nth: Unique }, "(save) (restore)")]
 expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy or rotate"
 expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"opacity=x\"))))") == "1:56: the value of opacity is not a number: x"
 expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-leaving is a host step; put it in (only HOST ...)"

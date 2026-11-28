@@ -1140,14 +1140,15 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `platforms` | `platforms/macos` (T12 writes the platform there) |
 | `builder`, `lowering` | `View.node`; `ops` (decision D7) |
 | `closed` | true: 22 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
-| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`. Not in it: `surface`, `overlay`, `file-button`, `drop-zone` (their views are not taken in T10) |
+| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground). Not in it: `file-button`, `drop-zone` (step M13) |
 | `live_value` (kind 12) | `value` of `text-field`, `text-area`, `slider`, `dropdown`, `segmented` |
 | Flags | none: `checked` and `enabled` are the words `true` and `false` of the upstream grammar (typed, `if (e) "true" else "false"`) |
-| `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2) |
+| `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2), `shader` (M19: a surface's shader status, read by `Mac.shader_status`) |
 | `bind` | `value` on `text-field`, `text-area` (`input`), `slider` (`input`, `I64.from_str({ev}) ?? 0`), `dropdown`, `segmented` (`change`); `checked` on `checkbox` (kind 11, `change`, `{ev} == "true"`) |
 | `directives` | `bind:` only; no `class:` or `style:` |
 | `typed` | 37 entries: every look attribute with its `Mac.*_word` encoder (module `macos.Mac`) and the words of its grammar; `spacing`, `radius`, `opening-height` are `U32`, `min` and `max` `I64`; `choices` a `List(Str)`; `submit` and `indeterminate` take no value (word `""`) |
-| Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel` |
+| Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel`. M19: `horizontal` and `vertical` on `overlay`: `Mac.HorizontalAlign`, `Mac.OverlayVertical` |
+| Drawing (M19) | `scene` is `Mac.scene_word` of a `List(Mac.Mark)` (upstream's marks, one a line), `space` `Mac.space_word`, `pacing` `Mac.pacing_word`, `trail` `Mac.trail_word`, `background` `Mac.color_word`, `reset` `U64`, `shader-params` `Mac.params_word` of `List((Str, Mac.Number))`; `shader-warp` and `shader-composite` are text (upstream's one `shader` prop is three attributes here). Golden `tests/boink/target_macos_surface` |
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `label`: text.
 

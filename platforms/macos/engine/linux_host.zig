@@ -73,6 +73,7 @@ const std = @import("std");
 const engine = @import("root.zig");
 const ops = @import("ops.zig");
 const anim = @import("anim_eval.zig");
+const scene = @import("scene_eval.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -271,6 +272,15 @@ const Sink = struct {
     due_left: std.ArrayList(u32) = .empty,
     /// Reduced motion (the `motion` step): a spec without `always` does not play.
     reduced: bool = false,
+    /// Drawing surfaces (step M19, Drawing.swift): the synthetic sources, the controlled
+    /// frame clock (ms; `frame`), the last frame of each display-paced surface (by handle,
+    /// with its gen), the shader status each surface last reported, and the surfaces a batch
+    /// wrote (their status is settled at its end, as `Host.settleSurfaces` does).
+    sources: scene.Sources = .{},
+    frame_ms: u64 = 0,
+    frames: std.AutoHashMapUnmanaged(u32, struct { gen: u32, forms: []const u8 }) = .empty,
+    reported: std.AutoHashMapUnmanaged(u32, struct { gen: u32, wanted: bool }) = .empty,
+    surf_dirty: std.ArrayList(u32) = .empty,
 
     fn init() Sink {
         var s = Sink{};
@@ -343,6 +353,7 @@ const Sink = struct {
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
         boink_engine_ops_clear();
+        defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
         const r = boink_engine_check_report(&rn)[0..rn];
@@ -419,6 +430,7 @@ const Sink = struct {
                     s.place(h, .{ .kind = p.kind, .name = p.name, .attrs = attrs, .set = set, .parent = NONE, .tmpl = op.a, .base = op.b, .block = op.d, .gen = 0 });
                     if (p.kind == ops.PROTO_ELEMENT and !std.mem.eql(u8, p.name, "list-gap"))
                         s.made.append(gpa, .{ h, s.gens.items[h] }) catch oom();
+                    if (p.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, p.name, "surface")) s.surf_dirty.append(gpa, h) catch oom();
                     if (p.parent == NONE) {
                         s.insertBefore(h, op.c);
                     } else {
@@ -433,6 +445,7 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.attrs[op.b].value = S.s2(arena, op);
                 n.set[op.b] = true;
+                if (std.mem.eql(u8, n.name, "surface")) s.surf_dirty.append(gpa, op.a) catch oom();
             },
             ops.BOOL => {
                 const n = s.node(op.a);
@@ -705,6 +718,76 @@ const Sink = struct {
         }
     }
 
+    /// The shader status of each surface the batch wrote (Drawing.swift `updateShaders` on
+    /// Core Graphics): `fallback` while a stage has a source, else `none`; the first `none`
+    /// of a surface says nothing. A change is the surface's `shader` event, one turn after
+    /// the batch (the Swift host queues it while the batch applies).
+    fn settleSurfaces(s: *Sink) void {
+        if (s.surf_dirty.items.len == 0) return;
+        const dirty = gpa.dupe(u32, s.surf_dirty.items) catch oom();
+        defer gpa.free(dirty);
+        s.surf_dirty.clearRetainingCapacity();
+        var events: std.ArrayList(struct { h: u32, gen: u32, wanted: bool }) = .empty;
+        defer events.deinit(gpa);
+        for (dirty) |h| {
+            if (h >= s.nodes.items.len or s.nodes.items[h] == null) continue;
+            const n = s.node(h);
+            const none: []const u8 = "";
+            const wanted = (attrOf(n, "shader-warp") orelse none).len > 0 or (attrOf(n, "shader-composite") orelse none).len > 0;
+            const was = s.reported.get(h);
+            const known = was != null and was.?.gen == n.gen;
+            if (known and was.?.wanted == wanted) continue;
+            s.reported.put(gpa, h, .{ .gen = n.gen, .wanted = wanted }) catch oom();
+            if (!known and !wanted) continue;
+            events.append(gpa, .{ .h = h, .gen = n.gen, .wanted = wanted }) catch oom();
+        }
+        for (events.items) |e| {
+            if (e.h >= s.nodes.items.len or s.nodes.items[e.h] == null or s.node(e.h).gen != e.gen) continue;
+            const r = s.route(e.h, "shader") orelse continue;
+            const word: []const u8 = if (e.wanted) "fallback" else "none";
+            if (boink_engine_dispatch(r[0], r[1], word.ptr, word.len) == 0) continue;
+            s.calls += boink_engine_test_calls();
+            s.sync();
+        }
+    }
+
+    /// The `surface` nodes in the tree under `h`, in tree order.
+    fn surfaces(s: *Sink, h: u32, out: *std.ArrayList(u32)) void {
+        const n = s.node(h);
+        if (n.kind == ops.PROTO_ELEMENT and std.mem.eql(u8, n.name, "surface")) out.append(gpa, h) catch oom();
+        for (n.kids.items) |k| s.surfaces(k, out);
+    }
+
+    /// A surface draws at the display's pace: on the frame clock while it is in the tree.
+    fn displayPaced(n: *const Node) bool {
+        return std.mem.eql(u8, attrOf(n, "pacing") orelse "on-demand", "display");
+    }
+
+    /// The forms of surface `h`'s last frame: a display-paced surface's from its last
+    /// `frame` (none before), an on-demand one's drawn now (it draws when it is due, and it
+    /// is due whenever its scene or a source it reads changes).
+    fn lastFrame(s: *Sink, h: u32) []const u8 {
+        const n = s.node(h);
+        if (displayPaced(n)) {
+            const f = s.frames.get(h) orelse return "";
+            return if (f.gen == n.gen) f.forms else "";
+        }
+        return scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources);
+    }
+
+    /// `frame MS`: the controlled clock on by MS, and one frame for each display-paced surface.
+    fn frame(s: *Sink, ms: u64) void {
+        s.frame_ms += ms;
+        var list: std.ArrayList(u32) = .empty;
+        defer list.deinit(gpa);
+        s.surfaces(0, &list);
+        for (list.items) |h| {
+            const n = s.node(h);
+            if (!displayPaced(n)) continue;
+            s.frames.put(gpa, h, .{ .gen = n.gen, .forms = scene.resolve(gpa, attrOf(n, "scene") orelse "", &s.sources) }) catch oom();
+        }
+    }
+
     /// The outro of leaving block `b` ended: `boink_engine_left`, which must remove it.
     fn giveBack(s: *Sink, b: u32) void {
         for (s.leaving.items, 0..) |x, i| if (x.block == b) {
@@ -953,7 +1036,7 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
 
 var STARTED = false;
 
-var REASON_BUF: [256]u8 = undefined;
+var REASON_BUF: [4096]u8 = undefined;
 var REASON: []const u8 = "";
 
 /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
@@ -1501,6 +1584,31 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
         return;
     }
+    if (eq(u8, verb, "frame")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        s.frame(try num(rest[0]));
+        return;
+    }
+    if (eq(u8, verb, "step-source")) {
+        if (rest.len != 2) return error.BadStep;
+        const name = try text1(rest, 0);
+        const steps = s.sources.steps(name) orelse return failf("{s} is not a synthetic source; they are synthetic.level, synthetic.wave", .{name});
+        steps.* += @intCast(try num(rest[1]));
+        return;
+    }
+    if (eq(u8, verb, "expect-surfaces")) {
+        if (rest.len != 3) return error.BadStep;
+        var list: std.ArrayList(u32) = .empty;
+        defer list.deinit(gpa);
+        s.surfaces(0, &list);
+        var ticking: u64 = 0;
+        for (list.items) |h| ticking += @intFromBool(Sink.displayPaced(s.node(h)));
+        const want = [3]u64{ try num(rest[0]), try num(rest[1]), try num(rest[2]) };
+        if (list.items.len != want[0] or ticking != want[1] or s.frame_ms != want[2])
+            return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
+        return;
+    }
     if (eq(u8, verb, "motion")) {
         if (rest.len != 1) return error.BadStep;
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
@@ -1561,6 +1669,10 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const got = @min(mounted, LIST_SIGHT);
         if (got < try num(args[0]) or got > try num(args[1])) return failf("views: got {d}", .{got});
         return;
+    } else if (eq(u8, verb, "expect-scene")) {
+        if (args.len != 1) return error.BadStep;
+        if (!std.mem.eql(u8, n.name, "surface")) return failf("{s} is not a surface", .{n.name});
+        return expectStr(s.lastFrame(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-anim")) {
         if (args.len != 1) return error.BadStep;
         return expectAnim(s.animValues(h), try text1(args, 0));

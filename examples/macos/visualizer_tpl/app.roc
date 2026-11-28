@@ -1,0 +1,24 @@
+app [Model, init!, ops, view] {
+	core: "../../../packages/core/main.roc",
+	macos: "../../../packages/macos/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Visualizer
+
+# The visualizer of roc-native-macos (examples/visualizer) as a .boink template on the macOS
+# platform (step M19): drawing surfaces, native sources, a trail and an overlay.
+Model : Visualizer.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| Visualizer.init!(args, ctx)
+
+view : View(Model)
+view = Visualizer.view
+
+# The view as template ops: the macOS platform takes them (decision D7).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Visualizer.ops

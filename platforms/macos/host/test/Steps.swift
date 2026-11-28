@@ -400,6 +400,8 @@ final class StepRun {
         }
         let bytes = Array(data.utf8)
         let ran = host.turn(.event) { bytes.withUnsafeBufferPointer { boink_engine_dispatch(block, listener.handler, $0.baseAddress, $0.count) } }
+        // The events the batch queued (a surface's `shader` status), one turn each.
+        host.drain()
         if ran == 0 {
             throw fail("\(event) dropped (block \(block) is gone)")
         }
@@ -427,6 +429,7 @@ final class StepRun {
                 host.anim.advance(to: animTime(clock.now))
                 let now = clock.now
                 host.turn(.timer) { boink_engine_timer(t.id, now) }
+                host.drain()
             } else if let i = bestEvery {
                 let e = clock.everies[i]
                 clock.now = e.due
@@ -436,6 +439,7 @@ final class StepRun {
                 let ran = host.turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(e.block, e.index, $0.baseAddress, $0.count) } }
                 // The block is gone: its subscription with it.
                 if ran == 0 { clock.removeEvery(e.block, e.index) }
+                host.drain()
             }
         }
         clock.now = end
