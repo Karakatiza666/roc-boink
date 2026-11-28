@@ -32,8 +32,9 @@
 #   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
 #                      --mutants: each must fail its spec's golden; split from spec-web, which
 #                      with them came near the 600 s cap, DP0; no Playwright: skip)
-#   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh check, then
-#                      examples/ssr built and served per flavor by its basic-webserver server and
+#   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
+#                      then examples/ssr and examples/spa built and served per flavor by their
+#                      basic-webserver servers and
 #                      its specs on the web runner; a skip with a warning when .roc-version is not
 #                      the nightly of the basic-webserver release; no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:

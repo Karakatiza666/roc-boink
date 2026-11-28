@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The deploy tests (docs/BOINK_CONSOLIDATE.md DP2; .tmp/design/ssr.md decisions Q1, Q2, Q6):
+# The deploy tests (docs/BOINK_CONSOLIDATE.md DP2, DP3; .tmp/design/ssr.md decisions Q1, Q2, Q6):
 # each deploy example is built by its own script, served by its own server (a basic-webserver
 # app) on a free port, and its specs (examples/NAME/specs/*.scm, `(setup (page ...) (hosts
 # web))`) run on the web spec runner (tests/spec/web.roc) with `--base` that server's URL;
@@ -8,8 +8,8 @@
 #
 # Usage: scripts/e2e-deploy.sh [--roc PATH] [--no-check] [FLAVOR...]
 #   --roc PATH    the roc compiler (default tools/roc/roc; ROC also sets it)
-#   --no-check    skip each example's `check` (scripts/ssr.sh check: roc check and roc test of
-#                 lib, client and server); a mutant run uses it, so the specs alone must
+#   --no-check    skip each example's `check` (scripts/ssr.sh check, scripts/spa.sh check: roc
+#                 check and roc test of its Roc modules); a mutant run uses it, so the specs alone must
 #                 kill the mutant
 #   FLAVOR...     only these flavors (default: every flavor of each example)
 # A spec named NAME_check.scm runs on the check flavor only, NAME_release.scm on the
@@ -40,9 +40,11 @@ mkdir -p "$TMPDIR"
 
 # The deploy examples, one per line: NAME|SCRIPT|FLAVORS|READY. SCRIPT takes `check`,
 # `build FLAVOR` and `serve FLAVOR PORT` (serve runs the server in the foreground, on
-# 127.0.0.1); READY is a path the server answers 200 once it listens. DP3 adds examples/spa.
+# 127.0.0.1); READY is a path the server answers 200 once it listens. examples/ssr renders
+# on the server (DP2); examples/spa serves a release SPA with no server render (DP3).
 examples=(
 	"ssr|scripts/ssr.sh|check release|/"
+	"spa|scripts/spa.sh|release|/"
 )
 
 # The basic-webserver release the servers use, and the nightly it is built for (upstream's

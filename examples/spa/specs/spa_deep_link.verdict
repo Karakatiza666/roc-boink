@@ -1,0 +1,9 @@
+test "spa: a deep link mounts the app"
+ok 1 expect-status "/a/b" 200
+ok 2 expect-header "/a/b" "content-type" "text/html; charset=utf-8"
+ok 3 expect-body-has "/a/b" "<div id=\"app\"></div>"
+ok 4 expect-status "/a/b/" 200
+ok 5 expect-text css "#path" "/a/b"
+ok 6 click css "#inc"
+ok 7 expect-text css "#count" "1"
+passed 7 of 7
