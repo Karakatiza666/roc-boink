@@ -16,7 +16,18 @@
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
 # apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl}.wasm and
 # served under /todomvc/, ...
+# Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
+# BOINK_E2E_PART selects a part. Each part builds only its own apps:
+#   1: examples/todomvc_tpl and the 16 tests of examples/todomvc/tests/
+#      (zig build e2e-templates-1);
+#   2: the other 8 apps and their 8 tests under tests/e2e/ (zig build e2e-templates-2).
+# No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
 set -u
+part=${BOINK_E2E_PART:-}
+case $part in
+  ''|1|2) ;;
+  *) echo "BOINK_E2E_PART must be 1, 2 or empty, not '$part'" >&2; exit 2 ;;
+esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 port=$3
@@ -30,16 +41,18 @@ if [ ! -x "$pw/playwright" ]; then
   exit 1
 fi
 out=build/$dir
-for app in todomvc jsbench stress; do
-  scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
-done
-# Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
-scripts/roc-build-app.sh "$roc" "$opt" examples/outer_tpl/app.roc "$out/outer_tpl.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/parts_tpl/app.roc "$out/parts_tpl.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/writers_tpl/app.roc "$out/writers_tpl.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/calc_tpl/app.roc "$out/calc_tpl.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/search_tpl/app.roc "$out/search_tpl.wasm" || exit 1
-scripts/roc-build-app.sh "$roc" "$opt" examples/rows_tpl/app.roc "$out/rows_tpl.wasm" || exit 1
+if [ "$part" != 2 ]; then
+  scripts/roc-build-app.sh "$roc" "$opt" examples/todomvc_tpl/app.roc "$out/todomvc.wasm" || exit 1
+fi
+if [ "$part" != 1 ]; then
+  for app in jsbench stress; do
+    scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
+  done
+  # Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
+  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl; do
+    scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
+  done
+fi
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
@@ -77,13 +90,20 @@ for _ in $(seq 100); do
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   sleep 0.1
 done
+tests1="examples/todomvc/tests/*_test.roc"
+tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc"
+case $part in
+  1) tests=$tests1 ;;
+  2) tests=$tests2 ;;
+  *) tests="$tests1 $tests2" ;;
+esac
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc; do
+for t in $tests; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"
   else
     fail=$((fail + 1)); echo "FAIL $t"; printf '%s\n' "$res" | tail -8
   fi
 done
-echo "boink e2e: passed $pass, failed $fail"
+echo "boink e2e${part:+ part $part}: passed $pass, failed $fail"
 [ $fail -eq 0 ]
