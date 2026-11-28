@@ -134,6 +134,10 @@ final class StepRun {
         clockOrigin = clock.now
         // The animation player runs on the fake clock too (Anim.swift).
         host.anim.fakeTime = animTime(clock.now)
+        // A run does not depend on the Mac's setting: motion is on until a `motion reduce` step
+        // (a runner may have Reduce motion set).
+        fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
+        host.anim.reduceOverride = false
     }
 
     /// The fake clock's start: the animation player's time is seconds since then, plus 1000

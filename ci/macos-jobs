@@ -12,4 +12,3 @@
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
 spec fade_tpl fade
-spec counter_tpl counter

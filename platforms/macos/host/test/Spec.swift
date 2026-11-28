@@ -310,7 +310,7 @@ extension StepRun {
             f["dx"] = tx
             f["dy"] = ty
         }
-        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1)\n", __stderrp)
+        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced)\n", __stderrp)
         return f
     }
 
