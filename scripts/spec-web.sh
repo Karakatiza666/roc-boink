@@ -13,23 +13,36 @@
 # test clock without its seek, its frame count or its pending frames (served by a second
 # server whose platforms/web/www has the mutant test-clock.js), and the app mutants of
 # scripts/spec-parity-mutants.txt (the mutant wasm on that second server), each killed at the
-# typed check it names.
+# typed check it names. The served-page specs (BOINK_SPECS 6.6, DP0: examples/hydrate/specs)
+# run on the same server through `web --base URL`, and three runner mutants of their checks
+# (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
 #
-# Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant]. Run from the repo root after
-# `zig build host` (zig build spec-web does both). Work files: .tmp/spec-web/.
+# Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants]. Run from the repo
+# root after `zig build host`. --no-mutant runs the specs only (zig build spec-web, ci step
+# spec-web); --mutants runs the mutants only, on a runner checked on the counter spec first
+# (zig build spec-web-mutants, ci step spec-web-mutants): the two steps each stay well under the
+# 600 s cap of a ci job, which the whole script came near (DP0). With neither flag, both.
+# Work files: .tmp/spec-web/ (.tmp/spec-web-mutants/ with --mutants).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-opt=$2 port=$3 mutant=1
+opt=$2 port=$3 mutant=1 only_mutants=0
 [ "${4:-}" = --no-mutant ] && mutant=0
+[ "${4:-}" = --mutants ] && only_mutants=1
 cd "$root" || exit 2
 scripts/free-port.sh --check "$port" 1 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm tests/parity/specs/*.scm)
-[ -n "${BLESS:-}" ] && mutant=0
+# The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
+# opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
+# external one: the runner gets its URL only through --base, and the app's page holds the
+# static render (scripts/prerender.mjs, as zig build web-apps makes it).
+served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.scm examples/hydrate/specs/hydrate_header.scm examples/hydrate/specs/hydrate_lacks.scm)
+[ -n "${BLESS:-}" ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
+[ $only_mutants = 1 ] && work=$root/.tmp/spec-web-mutants
 rm -rf "$work"
 mkdir -p "$work/out"
 pw="$root/tools/playwright/node_modules/.bin"
@@ -46,6 +59,8 @@ for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of
 	# The check flavor, built here, so the gate needs only the host (zig build host).
 	scripts/roc-build-app.sh "$roc" "$opt" "$src" "build/$opt/$app.wasm" || exit 1
 done
+scripts/roc-build-app.sh "$roc" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
+node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
 node platforms/web/www/serve.mjs "$port" "$opt" >"$work/out/serve.log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -74,7 +89,13 @@ part() { awk -v h="$1" '$0 == h { on = 1 } on { print } on && /^(passed |failed 
 # The `test` line of a spec: `test "NAME"` from its `(test "NAME"` (a name with no escapes).
 head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
 
-web tests/spec "$work/out/web"
+# With --mutants, only the counter spec: the runner the served mutants use, and the counter's
+# lines for the mutant golden.
+if [ $only_mutants = 1 ]; then
+	specs=("${specs[0]}")
+	served=()
+fi
+web tests/spec "$work/out/web" "${specs[@]}"
 rc=$?
 [ $rc -le 1 ] || { cat "$work/out/web.err" "$work/out/web" >&2 2>/dev/null; echo "spec-web: the web runner did not run (exit $rc)" >&2; exit 1; }
 bad=0
@@ -82,6 +103,20 @@ for s in "${specs[@]}"; do
 	name=$(basename "$s" .scm)
 	# The web runner prints the specs one after the other; each starts with its `test` line.
 	part "$(head_of "$s")" "$work/out/web" >"$work/out/$name.web"
+	if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
+		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
+	else
+		bad=1
+	fi
+done
+# The served specs, on the runner built above, with the base URL as an argument only (the
+# environment's points nowhere): each spec's lines against its golden.
+[ ${#served[@]} = 0 ] || JOY_E2E_URL=http://127.0.0.1:9 timeout 120 "$work/out/web.bin" --base "$JOY_E2E_URL" "${served[@]}" >"$work/out/served" 2>"$work/out/served.err"
+rc=$?
+[ $rc -le 1 ] || { cat "$work/out/served.err" "$work/out/served" >&2; echo "spec-web: the web runner did not run the served specs (exit $rc)" >&2; exit 1; }
+for s in "${served[@]}"; do
+	name=$(basename "$s" .scm)
+	part "$(head_of "$s")" "$work/out/served" >"$work/out/$name.web"
 	if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
 		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
 	else
@@ -108,7 +143,10 @@ mutant() {
 		assert s.count(old) == 1, "the mutant does not apply (" + p + " changed): " + old
 		open(p, "w").write(s.replace(old, new))
 	PY
-	web "$m/tests/spec" "$work/out/mutant-$key" "$spec"
+	# A served spec gets the base URL as an argument (as above).
+	local args=("$spec")
+	grep -q '(page ' "$spec" && args=(--base "$JOY_E2E_URL" "$spec")
+	web "$m/tests/spec" "$work/out/mutant-$key" "${args[@]}"
 	[ $? -le 1 ] || { cat "$work/out/mutant-$key.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
 	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
@@ -116,7 +154,8 @@ mutant() {
 		echo "spec-web: the mutant ($what) was not killed" >&2
 		exit 1
 	fi
-	echo "spec-web: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" | sed 's/ # .*//')"
+	# The mutant's first failing line, or its last line when the spec's own failure became a pass.
+	echo "spec-web: mutant ($what) killed: $({ grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" || tail -1 "$work/out/$name.mutant-$key"; } | sed 's/ # .*//')"
 }
 if [ $mutant = 1 ]; then
 	# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
@@ -137,6 +176,12 @@ if [ $mutant = 1 ]; then
 	# SP3e: the Playwright calls that roc-playwright has no function for send nothing, so the
 	# viewport stays and the `size` step's wait fails.
 	mutant 'the Playwright calls of Missing.roc send nothing' tests/spec/Missing.roc 'write!(frame).map_err(Str.inspect)' 'Ok({})' tests/parity/specs/frame_tween.scm calls
+	# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
+	# that ignores the value, the hydration step that reads only app.hydration (not the server
+	# nodes), the lacks step that passes whatever the body holds.
+	mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate/specs/hydrate_header.scm header
+	mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate/specs/hydrate_moved.scm identity
+	mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate/specs/hydrate_lacks.scm lacks
 
 	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner built above, on a second server
 	# whose tree links the real one's files but FILE with OLD made NEW (once):

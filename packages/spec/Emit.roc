@@ -44,18 +44,43 @@ Emit := [].{
 		Ok(Emit.join(spec, placed.map(|p| Emit.step(p.step))))
 	}
 
+	## The one line of a runner that skips a spec whose setup's `(hosts ...)`
+	## does not name it (`Step.runs_on`): `skip "NAME" only HOST...`. Not a
+	## failure, and it needs no golden: `scripts/spec-verdict.sh` takes it from
+	## a runner the line does not name (docs/BOINK_SPECS.md 6.6).
+	skip : Step.Spec, Step.Host -> Try(Str, [Runs])
+	skip = |spec, host|
+		if Step.runs_on(spec, host) {
+			Err(Runs)
+		} else {
+			named = spec.setup.join_map(
+				|s|
+					match s {
+						Hosts(hs) => hs
+						_ => []
+					},
+			)
+			Ok("skip ${Emit.quote(spec.name)} only ${Str.join_with(named.map(Step.host_name), " ")}")
+		}
+
 	## What the desktop or DVUI driver gets for a spec (docs/BOINK_SPECS.md
 	## 6.2). `Lines`: the lines of `for_host` with only the app of the
 	## runner's vocabulary (`Step.app_for`), each step line ending with
 	## ` # L:C`, its place in the `.scm`: a comment to the drivers'
 	## tokenizers, which their `fail` lines give back. `Verdict`: the runner's
 	## verdict lines (3.4) when it runs nothing: the spec does not parse, the
-	## runner refuses a step, or the spec has no app of its vocabulary.
+	## runner refuses a step, or the spec has no app of its vocabulary; or the
+	## one `skip` line of a spec for other runners (`skip`). The web runner's
+	## setup (`page`, `hosts`) is not in the lines.
 	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
 	driver = |source, host| {
 		spec = match Step.parse(source) {
 			Ok(sp) => sp
 			Err(p) => return Verdict("error ${Scm.describe(p)}\n")
+		}
+		match Emit.skip(spec, host) {
+			Ok(line) => return Verdict("${line}\n")
+			Err(Runs) => {}
 		}
 		refused = |p| Verdict("test ${Emit.quote(spec.name)}\nerror ${Scm.describe(p)}\n")
 		placed = match Step.for_host(spec, host) {
@@ -74,6 +99,7 @@ Emit := [].{
 					|s|
 						match s {
 							App({ view, .. }) => view == want
+							Page(_) | Hosts(_) => Bool.False
 							_ => Bool.True
 						},
 				)
@@ -111,6 +137,8 @@ Emit := [].{
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+			Page(p) => "page ${Emit.quote(p)}"
+			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -143,7 +171,7 @@ Emit := [].{
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels => []
+			Back | Forward | ExpectLaw | DevSave | Labels | ExpectHydrated => []
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
@@ -189,6 +217,9 @@ Emit := [].{
 			ExpectKeyframes(k) | ExpectFrames(k) => [k.to_str()]
 			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
 			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
+			ExpectStatus({ url, status }) => [q(url), status.to_str()]
+			ExpectHeader({ url, name, value }) => [q(url), q(name), q(value)]
+			ExpectBodyHas({ url, text }) | ExpectBodyLacks({ url, text }) => [q(url), q(text)]
 			Host({ words, nth }) =>
 				words.map(q).concat(
 					match nth {
@@ -368,7 +399,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 86 and spec.setup.len() == 5
+		Ok(spec) => spec.steps.len() == 92 and spec.setup.len() == 7
 		Err(_) => Bool.False
 	}
 }
@@ -483,6 +514,29 @@ expect {
 		\\until 50 host "expect" "running" "0" # 1:111
 		\\
 	Emit.driver(text, Desktop) == Lines(want)
+}
+
+## A spec for the web runner only: every other runner skips it with one line,
+## before its steps are read (a served-page check refused there is not an error).
+expect {
+	text = "(test \"w\" (setup (page \"/a/\") (hosts web)) (steps (expect-status \"/a/\" 200) (expect-hydrated)))"
+	skipped = Verdict("skip \"w\" only web\n")
+	Emit.driver(text, Desktop) == skipped and Emit.driver(text, Dvui) == skipped and Emit.driver(text, DvuiWalk) == skipped
+}
+
+## The served-page checks' lines; the web setup is not in a driver's lines.
+expect {
+	text = "(test \"s\" (setup (app \"a.roc\") (page \"/p\") (hosts web desktop)) (steps (expect-header \"/p\" Content-Type \"text/html\") (expect-body-lacks \"http://x.test/\" \"a b\")))"
+	lines =
+		\\test "s"
+		\\app "a.roc" html
+		\\page "/p"
+		\\hosts web desktop
+		\\expect-header "/p" "Content-Type" "text/html"
+		\\expect-body-lacks "http://x.test/" "a b"
+		\\
+	refused = Verdict("test \"s\"\nerror 1:72: expect-header does not run on desktop: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts\n")
+	Step.parse(text).map_ok(Emit.lines) == Ok(lines) and Emit.driver(text, Desktop) == refused
 }
 
 ## A verb with a spec step is not a host line; a host step is in `only`; the walk's

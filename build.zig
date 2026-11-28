@@ -361,10 +361,16 @@ pub fn build(b: *std.Build) void {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
-        const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port });
+        // The mutants are their own step (spec-web-mutants), so each step stays well under the
+        // 600 s cap of a ci job.
+        const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(host_step);
+        b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
     }
     {
         // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines

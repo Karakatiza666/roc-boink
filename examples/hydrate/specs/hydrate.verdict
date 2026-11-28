@@ -1,0 +1,17 @@
+test "hydrate: a served page hydrates with the server's nodes"
+ok 1 expect-status "/hydrate/" 200
+ok 2 expect-header "/hydrate/" "content-type" "text/html"
+ok 3 expect-body-has "/hydrate/" "<p id=\"pair\">Adaa&lt;&amp;&gt;</p>"
+ok 4 expect-body-lacks "/hydrate/" "Adaa<&>"
+ok 5 expect-body-lacks "/hydrate/" "test-clock.js"
+ok 6 expect-status "/hydrate" 301
+ok 7 expect-header "/hydrate" "Location" "/hydrate/"
+ok 8 expect-status "/hydrate/missing.js" 404
+ok 9 expect-header "/hydrate/app.wasm" "content-type" "application/wasm"
+ok 10 expect-hydrated
+ok 11 click css "li:nth-child(2) .inc"
+ok 12 expect-attr css "li:nth-child(2)" "class" "pos"
+ok 13 fill css "#name" "Bob"
+ok 14 expect-text css "#hello" "Hello, Bob!"
+ok 15 expect-law
+passed 15 of 15

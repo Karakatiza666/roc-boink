@@ -17,7 +17,19 @@
 # Locators search `#app`. The exit
 # status is 1 when a spec failed, 2 on a bad command line.
 # scripts/spec-web.sh builds the apps, starts the server and runs this.
+#
+#   web [--base URL] FILE.scm...
+#
+# The run's base URL is URL, else `$JOY_E2E_URL`. A spec with `(setup (page PATH))`
+# (docs/BOINK_SPECS.md 6.6) opens URL + PATH as its server sends it: a page of an
+# external server, such as a basic-webserver app, with no `manual-time` and so no
+# test clock (the steps that need it are refused, `Step.page_refusal`), and needs no
+# app. The served-page checks read the raw HTTP response of a URL (basic-cli's
+# `Http.send!`: no browser, no redirect followed; `http` is the package of its types, at
+# the version basic-cli pins) and the hydration of the page. A
+# spec whose `(hosts ...)` does not name `web` gives one `skip` line.
 app [main!] {
+	http: "https://github.com/roc-lang/http/releases/download/1.0.0/6ZUwqYhCS8PU9Mo6MF7oV82ET2o7KYb57CLKDq4cq4sS.tar.zst",
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
 	spec: "../../packages/spec/main.roc",
@@ -26,6 +38,9 @@ app [main!] {
 import pf.Cmd
 import pf.Duration
 import pf.Env
+import pf.Http
+import http.Request
+import http.Response
 import pf.IOErr
 import pf.OsStr
 import pf.Path
@@ -39,12 +54,16 @@ import spec.Step
 import Missing
 
 main! = |raw_args| {
-	files = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
+	args = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
+	(base_arg, files) = match args {
+		["--base", url, .. as rest] => (Ok(url), rest)
+		_ => (Err(NoBase), args)
+	}
 	if files.is_empty() or files.any(|f| f.starts_with("--")) {
-		Stderr.line!("usage: web FILE.scm...") ?? {}
+		Stderr.line!("usage: web [--base URL] FILE.scm...") ?? {}
 		return Err(Exit(2))
 	}
-	base = Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788"
+	base = (base_arg ?? (Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788")).drop_suffix("/")
 	{ browser, page } = Playwright.launch_page_with!(
 		{ new: Cmd.new, os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
 		{ timeout: TimeoutMilliseconds(5000) },
@@ -86,29 +105,51 @@ run! = |page, base, source| {
 		Ok(s) => s
 		Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"], env: Bool.False }
 	}
+	match Emit.skip(spec, Web) {
+		Ok(line) => return { ok: Bool.True, lines: [line], env: Bool.False }
+		Err(Runs) => {}
+	}
 	head = "test ${Emit.quote(spec.name)}"
 	error = |pos, message| { ok: Bool.False, lines: [head, "error ${Scm.describe({ pos, message })}"], env: Bool.False }
-	# The steps this runner does not run yet are refused there (`Step.refusal`).
+	# The steps this runner does not run yet are refused there (`Step.refusal`), and on a
+	# served page the steps of the test clock (`Step.page_refusal`).
 	placed = match Step.for_host(spec, Web) {
-		Ok(ps) => ps
+		Ok(ps) =>
+			match Step.page_refusal(spec, Web) {
+				Ok({}) => ps
+				Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"], env: Bool.False }
+			}
 		Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"], env: Bool.False }
 	}
-	app_name = match app_of(spec.setup) {
-		Ok(name) => name
-		Err(why) => return error({ line: 1, column: 1 }, why)
-	}
 	location = spec.setup.fold(
-		"/",
+		Err(Keep),
 		|acc, s| match s {
-			InitialLocation(l) => l
+			InitialLocation(l) => Ok(l)
 			_ => acc
 		},
 	)
-	match open!(page, "${base}/${app_name}/?manual-time&bare", location) {
+	served = spec.setup.fold(
+		Err(NoPage),
+		|acc, s| match s {
+			Page(p) => Ok(p)
+			_ => acc
+		},
+	)
+	# A served page as its server sends it; else the app's page on serve.mjs, with the test
+	# clock, starting at `/` (or the spec's initial-location).
+	(url, start) = match served {
+		Ok(path) => ("${base}${path}", location)
+		Err(NoPage) =>
+			match app_of(spec.setup) {
+				Ok(name) => ("${base}/${name}/?manual-time&bare", Ok(location ?? "/"))
+				Err(why) => return error({ line: 1, column: 1 }, why)
+			}
+	}
+	match open!(page, url, start) {
 		Ok({}) => {}
 		Err(why) => return error({ line: 1, column: 1 }, "the page did not open: ${why}")
 	}
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False }
+	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -178,7 +219,7 @@ app_of = |setup| {
 		},
 	) {
 		Ok(p) => p
-		Err(NoApp) => return Err("the web runner needs the app: (setup (app \"PATH.roc\"))")
+		Err(NoApp) => return Err("the web runner needs the app: (setup (app \"PATH.roc\")), or a served page: (setup (page \"/PATH\"))")
 	}
 	match path.split_on("/").drop_last(if (path.ends_with("/app.roc")) 1 else 0).last() {
 		Ok(name) if !name.is_empty() => Ok(name.drop_suffix(".roc"))
@@ -189,10 +230,15 @@ app_of = |setup| {
 ## Load the app's page and wait for the mount. Until the
 ## mount ends, `window.app` is the `<div id="app">` (a named element), so the
 ## wait looks for `app.stats`. Then set the location the spec starts at (no
-## `popstate`: the native runner fires no `url` subscription at the start either).
+## `popstate`: the native runner fires no `url` subscription at the start either),
+## unless it is `Err(Keep)` (a served page keeps the URL it was opened at).
 open! = |page, url, location| {
 	page.navigate!(url).map_err(Str.inspect)?
-	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; history.replaceState(null, '', ${js_str(location)}); return '' })()"
+	replace = match location {
+		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
+		Err(Keep) => ""
+	}
+	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -406,8 +452,56 @@ step! = |page, st, s|
 			Missing.media!(page, "reducedMotion", v, "(prefers-reduced-motion: ${v})").map_ok(|_| { ..st, env: Bool.True })
 		}
 		Wheel(loc, dy) => Missing.wheel!(page, |script| on_loc!(page, loc, script), dy).map_ok(|_| st)
+		# The served-page checks (docs/BOINK_SPECS.md 6.6): a GET of the URL each, outside
+		# the browser, so the response is the server's own (no cache, no redirect followed).
+		ExpectStatus({ url, status }) => {
+			r = get!(st.base, url)?
+			got = r.status().to_u64()
+			if (got == status) Ok(st) else Err("the status is ${got.to_str()}")
+		}
+		# A header's value, its name in any case; a header sent more than once is its values
+		# joined with ", " (RFC 9110 5.3).
+		ExpectHeader({ url, name, value }) => {
+			r = get!(st.base, url)?
+			values = r.headers().keep_if(|h| h.name.caseless_ascii_equals(name)).map(|h| h.value)
+			got = Str.join_with(values, ", ")
+			if values.is_empty() {
+				Err("the response has no ${name} header")
+			} else if got == value {
+				Ok(st)
+			} else {
+				Err("${name} is ${Emit.quote(got)}")
+			}
+		}
+		ExpectBodyHas({ url, text }) => {
+			body = Str.from_utf8_lossy(get!(st.base, url)?.body())
+			if (body.contains(text)) Ok(st) else Err("the body (${body.count_utf8_bytes().to_str()} B) has no ${Emit.quote(text)}")
+		}
+		ExpectBodyLacks({ url, text }) => {
+			body = Str.from_utf8_lossy(get!(st.base, url)?.body())
+			if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)
+		}
+		# The runtime adopted the server's nodes: `app.hydration.hydrated`, and every element
+		# under `#app` is the one the page's test hook kept before the mount, in order
+		# (`window.serverNodes`, set by a check-flavor page script, as examples/hydrate's).
+		ExpectHydrated => {
+			why = page.evaluate!(hydrated_js).map_err(Str.inspect)?
+			if (why.is_empty()) Ok(st) else Err(why)
+		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## The raw response of a GET of `url`, a path on the run's base URL or a whole URL:
+## basic-cli's `Http.send!`, no redirect followed, 5 s at most.
+get! = |base, url| {
+	whole = if (url.starts_with("/")) "${base}${url}" else url
+	request = Request.from_method(GET).with_uri(whole).with_timeout(TimeoutMilliseconds(5000))
+	Http.send!(request, {}).map_err(|e| "GET ${whole}: ${Str.inspect(e)}")
+}
+
+## Why the page did not hydrate with the server's nodes, or "".
+hydrated_js : Str
+hydrated_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; if (h.hydrated !== true) return 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated); const kept = window.serverNodes; if (!Array.isArray(kept)) return 'the page keeps no server nodes (window.serverNodes, the test hook of a check-flavor page script)'; const now = [...document.querySelectorAll(\"#app *\")]; if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]); return k < 0 ? '' : 'element ' + k + ' under #app (<' + now[k].localName + '>) is not the server node' })()"
 
 ## Whether the numbers of `got` (space-separated) are each within 0.5 of `want`
 ## (the desktop harness's tolerance for boxes and offsets).

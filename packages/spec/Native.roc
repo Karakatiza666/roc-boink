@@ -28,6 +28,8 @@ import Dom
 ## `passed N of N` or `failed at step K of N`. A spec that does not parse, or
 ## that has a core step this runner refuses (`Step.for_host`), gives
 ## `error LINE:COLUMN: message` in place of the step lines.
+## A spec whose setup's `(hosts ...)` does not name `native` gives one line,
+## `skip "NAME" only HOST...` (`Emit.skip`), and passes.
 ##
 ## The page: `Dom` (roles, accessible names, visibility) over `TestHost.dom`,
 ## with the state a browser keeps beside the DOM: the value and checked state
@@ -86,6 +88,10 @@ Native := [].{
 	## Run a parsed spec on `view` mounted on `model`, with no effect.
 	run : Step.Spec, View(s), s -> Native.Report
 	run = |spec, view, model| {
+		match Emit.skip(spec, Native) {
+			Ok(line) => return { ok: Bool.True, lines: [line] }
+			Err(Runs) => {}
+		}
 		head = "test ${Emit.quote(spec.name)}"
 		placed = match Step.for_host(spec, Native) {
 			Ok(ps) => ps
@@ -119,6 +125,10 @@ Native := [].{
 		spec = match Step.parse(source) {
 			Ok(sp) => sp
 			Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"] }
+		}
+		match Emit.skip(spec, Native) {
+			Ok(line) => return { ok: Bool.True, lines: [line] }
+			Err(Runs) => {}
 		}
 		head = "test ${Emit.quote(spec.name)}"
 		placed = match Step.for_runner(spec, Native, Native.with_effects) {
@@ -1193,6 +1203,12 @@ expect {
 		\\(expect-law)
 	)
 	r.ok and r.lines.last() == Ok("passed 10 of 10")
+}
+
+# A spec for the web runner only: one skip line, and it passes.
+expect {
+	r = Native.check("(test \"w\" (setup (page \"/a/\") (hosts web)) (steps (expect-hydrated)))", form_view, { text: "", done: Bool.False, sent: "", log: "" })
+	r.ok and r.lines == ["skip \"w\" only web"]
 }
 
 # A failing check: its verdict line, then skips.

@@ -1,0 +1,5 @@
+test "hydrate: moved nodes are not the server's order"
+ok 1 expect-hydrated
+ok 2 click css "#reverse"
+fail 3 expect-hydrated
+failed at step 3 of 3

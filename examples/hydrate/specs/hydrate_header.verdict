@@ -1,0 +1,4 @@
+test "hydrate: a header with another value"
+ok 1 expect-header "/hydrate/" "content-type" "text/html"
+fail 2 expect-header "/hydrate/" "content-type" "text/plain"
+failed at step 2 of 2

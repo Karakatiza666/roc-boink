@@ -5,7 +5,9 @@
     (args "--size 2")
     (seed 42)
     (initial-location "/start?q=1#h")
-    (file "a.txt" "text/plain" "line 1\nline 2"))
+    (file "a.txt" "text/plain" "line 1\nline 2")
+    (page "/items/3?name=a%3Cb")
+    (hosts web native))
   (steps
     (click (role button :name "+"))
     (fill (label "Name") "Ada \"L\"")
@@ -91,6 +93,12 @@
     (expect-scroll 0 948.5)
     (until 3000 (expect-css (css "#t1") opacity "1"))
     (expect-entry (css "#all" :nth 1) "t1 transitionend opacity")
+    (expect-status "/items/3" 200)
+    (expect-header "https://a.test/x" content-type "text/html; charset=utf-8")
+    (expect-body-has "/items/3" "\\u003c/script>")
+    (expect-body-lacks "/items/3" "</script><!--")
+    (expect-hydrated)
+    (until 500 (expect-status "/" 404))
     (only desktop dvui
       (host route GET "http://a.test/x" 200 "a\rb" 40)
       (host toggle "#agree" @1)

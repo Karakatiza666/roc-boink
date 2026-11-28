@@ -40,7 +40,7 @@ Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `
 | Actions | `click`, `fill`, `check`, `uncheck`, `select-option`, `press`, `focus`, `blur`, `submit`, `navigate`, `back`, `forward`, `pointer-move`, `pointer-down` | Usage in RS specs: click 781, fill 672, focus 208, blur 200 [measured] |
 | Checks | `expect-text`, `expect-value`, `expect-visible`, `expect-absent`, `expect-attr`, `expect-no-attr`, `expect-checked`, `expect-disabled`, `expect-focused`, `expect-current-location`, `expect-document-title`, `expect-count` | `expect-count` is Boink's (today's `expect count`) |
 | Effects | `stub-http`, `stub-http-reject`, `run-effect N`, `expect-pending-effects N`, `tick-interval`, `emit-port`, `answer-port`, `expect-port-sent` | Manual, as in RS: a request waits for `run-effect` |
-| Setup | `initial-location`, `args`, `seed`, `(file NAME TYPE TEXT)` | `args` is today's first `args "..."` line |
+| Setup | `initial-location`, `args`, `seed`, `(file NAME TYPE TEXT)` | `args` is today's first `args "..."` line; Boink adds `(page PATH)` and `(hosts HOST...)` (6.6) |
 | Not taken | Workers, uploads with ranges, `mark-metrics`, report sizes, session storage, visibility, online | No Boink feature or test needs them now; added when one does |
 
 ### 3.2 Boink's additions
@@ -53,6 +53,7 @@ Design only (2026-11-26), read against the tree at `694668d`. Items 4 and 5 of `
 | `(expect-allocs SCENARIO)` | Allocation calls and bytes of the last update under the host's limit file | `Browser.allocs!`, `tests/desktop/alloc_limits.txt` |
 | `(expect-blocks N)`, `(expect-subs N)`, `(expect-tasks "k"...)` | Live blocks, subscriptions, task nodes | `expect blocks`, `app.subs()`, `TestHost.tasks` |
 | `(mark-node LOC NAME)`, `(expect-same-node LOC NAME)` | Keyed reconcile kept the element | `window.n7 = ...` in `keys_test` |
+| `(expect-status URL N)`, `(expect-header URL NAME "V")`, `(expect-body-has URL "T")`, `(expect-body-lacks URL "T")`, `(expect-hydrated)` | The raw HTTP response of a URL, and hydration with the server's nodes: web only (6.6) | `tests/e2e/hydrate_test.roc` |
 | `(advance MS)`, `(wait MS)` | Virtual time, real time | `advance`, `wait` |
 | `(dev-save)`, `(dev-error T)` | Dev mode level 3 | `dev save`, `dev error` |
 | `(until MS STEP)` | Repeat a check until it holds (real mode only) | `until MS expect ...` |
@@ -96,6 +97,7 @@ failed at step 3 of 4
 | `skip N STEP` | A step after the failure |
 | `passed N of N`, `failed at step K of N` | Last line |
 | `error L:C: MESSAGE` | The spec does not parse, or has a core step this runner refuses; no step lines |
+| `skip "NAME" only HOST...` | The only line: the spec's `(setup (hosts HOST...))` does not name this runner (6.6). It passes and needs no golden |
 
 The gate compares everything before ` # `; the reason after it is the runner's own words. Locators search the app's root (the web runner scopes them to `#app`).
 
@@ -278,6 +280,26 @@ The design, as written before SP3e:
 | DVUI | Refused (no CSS animations, no computed style); the DVUI walk has its own animation checks (`expect tween`, `expect transitions`) as host lines |
 | Goldens | The parity `.expected` files become each spec's `.verdict` lines, equal on the web and the desktop; `parity.mjs` and `parity-web` go in SP4 |
 | Size | About two days: the clock script and its gate, roc-playwright gaps through `Missing.roc` (viewport, media), seven typed steps on two runners, a mutant per runner. SP3c built (a) and left this for a follow-up row (SP3e) before SP4 converts tests/parity |
+
+### 6.6 Built (DP0): a page of an external server
+
+The deploy tests (BOINK_CONSOLIDATE DP2, DP3; `.tmp/design/ssr.md` decision Q6) are `.scm` specs on the web runner against a page that a server outside the repo's tools sends (a basic-webserver app), not serve.mjs's `/NAME/` page of an app built for the run.
+
+| Part | What it does |
+|---|---|
+| Base URL | `web [--base URL] FILE.scm...`: URL is the run's base (a trailing `/` dropped), else `$JOY_E2E_URL` as before. A spec without `page` opens `BASE/NAME/?manual-time&bare` as in 6.1 |
+| `(setup (page "/PATH"))` | The web runner opens BASE + PATH as the server sends it: no `manual-time` and no `bare`, so no test clock, and the URL is kept (no `history.replaceState` unless the spec has an `initial-location`). It needs no `app`. The wait for the mount is as in 6.1 (`app.stats`, which the release host has too) |
+| No test clock | `Step.page_refusal`: on web, a spec with `page` and a step that needs the clock (`advance`, `tick-interval`, `expect-animating`, `expect-frames`, also inside `until`) is refused with `error L:C: STEP does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)`, the refusal pattern of 3.4 (a `NAME.web.verdict` golden if a spec wants it). `until` without the clock tries every 50 ms of real time, as in 6.1 |
+| `(expect-status URL N)` | The status of a GET of URL (100 to 999) |
+| `(expect-header URL NAME "V")` | The value of header NAME (a bare word or a string; matched in any case), exactly V; a header sent more than once is its values joined with `, `. A missing header fails with "the response has no NAME header" |
+| `(expect-body-has URL "T")`, `(expect-body-lacks URL "T")` | The body (bytes as UTF-8, lossy) contains T, or does not; T must not be empty |
+| URL | A path on the base (`/...`) or a whole `http://` or `https://` URL. The response is raw: basic-cli's `Http.send!` from the runner, outside the browser (no cache, no cookies, no redirect followed: `(expect-status "/hydrate" 301)`), 5 s at most, one GET per step. Names: `expect-` and the part of the response, as `expect-attr`; `-has`/`-lacks` because a body is checked for a part, not equal to a text |
+| `(expect-hydrated)` | `app.hydration.hydrated` is `true`, and the elements under `#app` are, one by one and in order, the elements in `window.serverNodes`: the server's nodes, which a test hook keeps before the runtime starts (a page script of the check flavor, as `examples/hydrate/www/index.html`; DP2's shell writes it in its check flavor only, so release pages pay 0 B). A page without the hook fails with "the page keeps no server nodes". A check of the page after its mount: an action that adds or moves elements changes the answer |
+| `(setup (hosts HOST...))` | The only runners that run the spec (the host names of `only`). Every other runner prints one line, `skip "NAME" only HOST...` (`Emit.skip`), reads no step and passes: `Native.run`, `Native.run!`, the web runner, and `Emit.driver` (so the desktop, DVUI and walk drivers get it as their verdict); `platforms/spec/run.sh` gets the line from `tests/spec/emit.roc` for a spec with no html app. `scripts/spec-verdict.sh` takes that one line with no golden, only from a runner the line does not name. `page` and `hosts` are not in a driver's lines |
+| Refusals | The served-page checks (`Step.served`) are refused off the web: "a check of a served page (an HTTP response, hydration); the web runner reads it", for a spec without `hosts web` |
+| Specs | `examples/hydrate/specs/hydrate.scm` (web only): the page, its status, content-type, an escaped text in the body and no raw one, no test clock, a 301 with its `Location`, a 404, the wasm's content-type, `expect-hydrated`, a click and a fill on adopted nodes, the render law. Three failing specs keep a golden each, to kill the runner mutants: `hydrate_header` (a header of another value), `hydrate_moved` (`#reverse` moves the items: hydrated stays true, the nodes are out of order), `hydrate_lacks` (lacks of a text the page has) |
+| Gate | `scripts/spec-web.sh` builds `examples/hydrate` and its static render (`scripts/prerender.mjs`), then runs the four served specs on the runner it built, with serve.mjs as the external server: the URL only through `--base` (`JOY_E2E_URL` points nowhere). The mutants (these three, the SP2 and SP3e ones) run in their own step, `scripts/spec-web.sh --mutants` (`zig build spec-web-mutants`, ci step `spec-web-mutants`), so `spec-web` (`--no-mutant`) and it each stay well under the 600 s cap of a ci job. Mutants, each killed at the failing step of its spec: the header step that ignores the value, the hydration step that reads only `app.hydration`, the lacks step that always passes. The native and driver gates (`spec-native`, `spec-desktop`, `spec-dvui`, `spec-dvui-walk`) take `examples/hydrate/specs` and get the skip lines |
+| Not `Missing.roc` | The response steps use basic-cli's `Http.send!` (the app header adds `http`, the HTTP types basic-cli pins), the hydration step `evaluate!`: no Playwright call is missing |
 
 ## 7. Desktop and DVUI
 

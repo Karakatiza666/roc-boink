@@ -8,6 +8,8 @@
 # (`Step.refusal`), or has no app of its vocabulary (`Step.app_for`: "the HOST runner needs"),
 # prints `test "..."` and one `error` line in place of the step lines; that
 # runner's golden is DIR/NAME.HOST.verdict, which exists only while HOST refuses the spec.
+# A runner that a spec's `(hosts ...)` does not name prints one `skip "NAME" only HOST...`
+# line, which passes with no golden.
 # GOLDEN, when given, replaces the golden (the gates' mutant of a changed golden line).
 # Exit 0 when the lines equal the golden, 1 when they differ (a diff on stderr), 2 on misuse.
 #
@@ -19,6 +21,15 @@ host=$1 spec=$2 output=$3
 base=${spec%.scm}
 [ -f "$output" ] || { echo "spec-verdict: $spec: no output $output" >&2; exit 1; }
 lines=$(sed 's/ # .*//' "$output")
+# A spec whose setup's `(hosts ...)` does not name HOST: the runner's one line is
+# `skip "NAME" only HOST...` (Emit.skip, docs/BOINK_SPECS.md 6.6). It needs no golden, and it
+# passes only for a HOST the line does not name.
+if [ "$(printf '%s\n' "$lines" | wc -l)" = 1 ] && printf '%s\n' "$lines" | grep -Eq '^skip "([^"\\]|\\.)*" only [a-z -]+$'; then
+	case " $(printf '%s\n' "$lines" | sed 's/.* only //') " in
+		*" $host "*) echo "spec-verdict: $spec: the $host runner skipped a spec for $host" >&2; exit 1 ;;
+		*) exit 0 ;;
+	esac
+fi
 refused=0
 printf '%s\n' "$lines" | sed -n 2p | grep -Eq "^error [0-9]+:[0-9]+: ([a-z-]+ does not run on $host: |the $host runner needs )" && refused=1
 
