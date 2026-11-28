@@ -31,6 +31,7 @@ jobs:
       probe: ${{ steps.pick.outputs.probe }}
       apps: ${{ steps.pick.outputs.apps }}
       specs: ${{ steps.pick.outputs.specs }}
+      bundles: ${{ steps.pick.outputs.bundles }}
     steps:
       - uses: actions/checkout@v4
       - id: pick
@@ -47,6 +48,7 @@ jobs:
             echo "probe=$(has probe)"
             echo "apps=$(list app)"
             echo "specs=$(list spec)"
+            echo "bundles=$(list bundle)"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -260,6 +262,62 @@ jobs:
             .tmp/macos/*.verdict
             .tmp/macos/*.err
             .tmp/macos/*.png
+          include-hidden-files: true
+          retention-days: 7
+
+  # The bundles of the `bundle <app>` lines (step M8): the test build of libhost.a, each app
+  # built, put in NAME.app (scripts/macos.sh bundle: Info.plist, icon, assets/) and file-checked
+  # (no launch through Finder), then the app's specs run on the bundle's own executable with no
+  # ROC_ASSETS, so the assets are found in Contents/Resources/assets. The bundles are artifacts.
+  bundles:
+    needs: select
+    if: needs.select.outputs.bundles != '[]'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v4
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-test-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/**', 'platforms/macos/engine/**', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host test
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host test 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: bundles
+        env:
+          BUNDLES: ${{ needs.select.outputs.bundles }}
+        shell: bash
+        run: |
+          set -o pipefail
+          fails=0
+          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["BUNDLES"])))'); do
+            echo "== $app"
+            name=$(echo "${app%_tpl}" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
+            { scripts/macos.sh build "$app" && scripts/macos.sh bundle "$app"; } < /dev/null 2>&1 | tee "bundle-$app.log" || fails=$((fails + 1))
+            # Every spec of the app, on the bundle's executable (it finds its assets in the bundle).
+            for scm in examples/macos/$app/specs/*.scm; do
+              spec=$(basename "$scm" .scm)
+              BOINK_EXE="$PWD/.tmp/macos/$name.app/Contents/MacOS/$name" scripts/macos.sh spec "$app" "$spec" < /dev/null 2>&1 | tee "bundle-$app-$spec.log" || fails=$((fails + 1))
+            done
+          done
+          exit $fails
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bundles
+          path: |
+            *.log
+            .tmp/macos/*.verdict
+            .tmp/macos/*.err
+            .tmp/macos/*.png
+            .tmp/macos/*.app
           include-hidden-files: true
           retention-days: 7
 

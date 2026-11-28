@@ -8,6 +8,8 @@
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
 #              one line per app
+#   bundle APP  the bundles job (step M8): the test host, APP built and put in NAME.app
+#              (scripts/macos.sh bundle APP), file-checked, its specs run on the bundle's program
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
@@ -15,6 +17,7 @@ typecheck
 app counter_tpl
 app todos_tpl
 app tasks_tpl
+app about_tpl
 spec contacts_tpl search-select
 spec bulk_tpl bulk
 spec counter_tpl counter
@@ -22,3 +25,5 @@ spec counter_tpl increment
 spec counter_tpl reset
 spec ticker_tpl ticker
 spec fade_tpl fade
+spec about_tpl switch
+bundle about_tpl

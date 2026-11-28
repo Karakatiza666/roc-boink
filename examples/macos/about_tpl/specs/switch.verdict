@@ -1,0 +1,22 @@
+test "switch"
+ok 1 expect-count css "asset-image" 2
+ok 2 expect-attr css "asset-image" @0 "asset" "icon.png"
+ok 3 expect-attr css "asset-image" @0 "scaling" "fit"
+ok 4 expect-attr css "asset-image" @0 "label" "The chosen image"
+ok 5 expect-attr css "asset-image" @1 "asset" "mark.pdf"
+ok 6 expect-attr css "text" @0 "text-style" "title1"
+ok 7 expect-attr css "text" @0 "weight" "semibold"
+ok 8 expect-visible text "Version 1.0"
+ok 9 expect-attr text "Version 1.0" "color" "secondary-label"
+ok 10 expect-attr text "Images from assets/, beside src/" "color" "tertiary-label"
+ok 11 expect-value css "segmented" "Bitmap"
+ok 12 screenshot "about_tpl-bitmap.png"
+ok 13 select-option css "segmented" "Vector"
+ok 14 expect-value css "segmented" "Vector"
+ok 15 expect-attr css "asset-image" @0 "asset" "mark.pdf"
+ok 16 expect-attr css "asset-image" @1 "asset" "mark.pdf"
+ok 17 screenshot "about_tpl-vector.png"
+ok 18 select-option css "segmented" "Bitmap"
+ok 19 expect-attr css "asset-image" @0 "asset" "icon.png"
+ok 20 dump
+passed 20 of 20

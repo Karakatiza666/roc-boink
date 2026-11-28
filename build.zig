@@ -468,7 +468,7 @@ fn addMacosEngine(b: *std.Build) void {
 // engine, with a recording sink instead of the Swift host).
 //   zig build macos-linux    the host library into zig-out/macos-linux/libhost.a
 //   zig build macos-linux-test
-//                            examples/macos/counter_tpl, todos_tpl, fade_tpl and tasks_tpl with `boink build
+//                            examples/macos/counter_tpl, todos_tpl, fade_tpl, tasks_tpl and about_tpl with `boink build
 //                            --target=x64glibc`, linked with it, each run on its step list
 //                            tests/macos/<app>.steps; the transcript (records by kind, views
 //                            made, hole calls, tree dumps) must equal tests/macos/<app>.out
@@ -495,6 +495,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .{ .name = "todos", .module = "Todos" },
         .{ .name = "fade", .module = "Fade" },
         .{ .name = "tasks", .module = "Tasks" },
+        .{ .name = "about", .module = "About" },
     };
     var last: *std.Build.Step = &host.step;
     for (apps) |app| {
@@ -1045,6 +1046,7 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "todos", .module = "Todos" },
         // E8: the gate app, a fade in and a leave on the simulation's clock (E8c plays it).
         .{ .name = "fade", .module = "Fade" },
+        .{ .name = "about", .module = "About" },
         // LW5: a windowed each (`window={win}`, mode `host`): a plain keyed each that the host culls.
         .{ .name = "window", .module = "Rows" },
         // AW6.1b: `{#await}` (search with a nested await, a catch, the short form, `Ctx`
