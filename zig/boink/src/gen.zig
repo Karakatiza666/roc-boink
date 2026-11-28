@@ -535,6 +535,9 @@ const PartInfo = struct {
     pos: u32,
     /// The part around it, for a nested await (its value is a parameter too).
     outer: ?u32,
+    /// The eaches around the await (AW12): the depth of `each_stack` at the part. The part
+    /// is in their item's block, so `enclosingBits` leaves their lists out in the part.
+    each_base: u32 = 0,
     tree: VNode = .{ .text = "\"\"" },
 };
 
@@ -1948,7 +1951,8 @@ pub const Gen = struct {
             // label `rows[].n`, gives the same key and starts no task); an index and
             // `selected` by name. In the op list the key's read set has the list (`rows
             // rows.q`), and the write mask of `rows[].n` has the list bit, so that write
-            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3). Each prop it
+            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3). In a part,
+            // the read set has no list of the eaches around the part's await (AW12). Each prop it
             // reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
             for (bs) |b| switch (b.kind) {
@@ -1993,7 +1997,7 @@ pub const Gen = struct {
         pending.* = try g.single(try g.lower(aw.pending, pre), aw.open, "the pending part of an `{#await}`");
         for ([_]?parse.AwaitPart{ aw.then_, aw.catch_ }, 0..) |op, k| if (op) |pt| {
             const pid: u32 = @intCast(g.parts.items.len);
-            try g.parts.append(g.a, .{ .await_ = id, .then_ = k == 0, .pos = pt.at, .outer = g.cur_part });
+            try g.parts.append(g.a, .{ .await_ = id, .then_ = k == 0, .pos = pt.at, .outer = g.cur_part, .each_base = @intCast(g.each_stack.items.len) });
             if (k == 0) g.awaits.items[id].then_ = pid else g.awaits.items[id].catch_ = pid;
             const before = g.scope.items.len;
             if (pt.name) |n| if (!std.mem.eql(u8, n.text(g.src), "_"))
@@ -2671,9 +2675,14 @@ pub const Gen = struct {
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
+    /// In a `{:then}` or `{:catch}` part (AW12), only the lists of the eaches in the part: the
+    /// part is in the block of the item around its await, and that block moves and drops with
+    /// the item. A part's node reads that item only by its paths (`boundBits`, `rows.n`); an
+    /// index or a whole item reads its list (`rows`), so a write of the list calls it.
     fn enclosingBits(g: *Gen) E!u64 {
+        const from: usize = if (g.cur_part) |p| g.parts.items[p].each_base else 0;
         var m: u64 = 0;
-        for (g.each_stack.items) |id| m |= try g.placeBits(g.eaches.items[id].src);
+        for (g.each_stack.items[from..]) |id| m |= try g.placeBits(g.eaches.items[id].src);
         return m;
     }
 
@@ -7770,4 +7779,50 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
         std.debug.print("explain:\n{s}\n", .{out3.explain});
         return error.TestUnexpectedResult;
     }
+}
+
+test "await part in an each (AW12): a part hole is in the scope of what it reads, not of the lists around its await; an index stays on the list" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nRow : { id : U64, q : Str, n : U64, tags : List(Str) }\nModel : { rows : List(Row), lang : Str }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
+    // On html (a part view, AW5 labels): `{s}` reads only the part value, so it is in the part
+    // root `/@part`; `{row.n}` in `/rows.n`; the index in `/rows` (the list); an each in the
+    // part over `row.tags` keeps the bits of its own list (`/rows.tags`).
+    const src = head ++ "<main><ul>{#each rows as row, i (row.id)}<li>{#await |io| load!(row.q, io) then s}<p><b>{s}</b><i>{row.n}</i><u>{i}</u><em>{#each row.tags as t (t)}{t}{/each}</em></p>{/await}</li>{/each}</ul></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        "View.el(\"b\", [], [TextOf(|m, env, d| boink_texts_p0(",
+        "View.el(\"i\", [], [boink_scope(\"/rows.n\", TextOf(",
+        "View.el(\"u\", [], [boink_scope(\"/rows\", TextOf(",
+        "View.el(\"em\", [], [boink_scope(\"/rows.tags\", Each(",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{
+        "hole  text  reads nothing",
+        "hole  text  reads rows.n",
+        "keys  {#each row.tags as t (t)}  reads rows.tags",
+        // The key hole of the await is not in the part: it keeps the list (the op list).
+        "{#await} key (the model names and item paths the task reads)  reads rows rows.q",
+    }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // On dvui (the view lowering): the same scopes in the part view; the item's own hole
+    // outside the part keeps the list (`/rows /rows.n`, row AW13).
+    const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{row.n}</label>{#await |io| load!(row.q, io) then s}<column><label>{s}</label><label>{row.n}</label><label>{i}</label></column>{/await}</column>{/each}</column></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    for ([_][]const u8{
+        "boink_scope(\"/rows /rows.n\", View.node(\"label\"",
+        "View.node(\"label\", [], [TextOf(|m, env, d| boink_texts_p0(",
+        "View.node(\"label\", [], [boink_scope(\"/rows.n\", TextOf(",
+        "View.node(\"label\", [], [boink_scope(\"/rows\", TextOf(",
+    }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
+        return error.TestUnexpectedResult;
+    };
 }

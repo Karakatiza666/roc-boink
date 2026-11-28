@@ -40,6 +40,9 @@ flip = |rs| rs.swap(0, 1) ?? rs
 				{:then got}
 					<column class="part">
 						<label class="got">{got}</label>
+						<!-- AW12: `{got}` reads only the part value (`/@part`); `{row.n}` reads an item
+						     field (`/rows.n`): only a write of `n` (or of the list) calls it. -->
+						<label class="pn">{row.n}</label>
 						{#await |io| look!("${row.q}/2", io)}
 							<label class="wait2">wait 2</label>
 						{:then got2}

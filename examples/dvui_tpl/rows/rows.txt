@@ -43,29 +43,30 @@ expect count label.wait2 1
 expect counters started=5 running=2
 expect law
 # A field of the item that no task reads (`row.n`): no key hole is called and nothing
-# starts. In the pending row b: its label only. In the settled rows a and c: the label and
-# the `{got}` hole of the part, which is in the scope of the list around it (`/rows`).
+# starts. In each row (pending b, settled a and c): its label only. No part hole reads `n`:
+# the part's `{got}` reads only the part value, so it is in `/@part` (AW12; before, in the
+# scope of the list around it, `/rows`, and a bump of a settled row called 2).
 click button.bump @1
 expect calls 1
 expect text label.n "1" @1
 expect counters started=5 running=2
 expect law
 click button.bump @0
-expect calls 2
+expect calls 1
 expect text label.n "1" @0
 expect counters started=5 running=2
 expect law
 click button.bump @2
-expect calls 2
+expect calls 1
 expect text label.n "1" @2
 expect counters started=5 running=2
 expect law
 # Rotate (a plain write of `rows` through `rotate`, no swap): the rows move to b, c, a,
 # their keys stay, no task starts and none is canceled. A write of the list calls every hole
-# in its scope: the keys hole, and in the rows 2 (b: n, key), 4 (c: n, key, got, nested
-# key) and 4 (a: n, key, got, nested key).
+# in its scope: the keys hole, and in the rows 2 (b: n, key), 3 (c: n, key, nested key) and
+# 3 (a: n, key, nested key). Not the parts' `{got}` (AW12: `/@part`; before, 11).
 click #rotate
-expect calls 11
+expect calls 9
 expect counters started=5 canceled=3 running=2
 expect count label.wait 1
 expect texts label.got "C" "A"

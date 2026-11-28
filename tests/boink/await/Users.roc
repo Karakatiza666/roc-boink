@@ -359,7 +359,7 @@ boink_texts_p2 = |boink_i, boink_v0, boink_v2, m, env, d|
 boink_part_2 = |boink_v0, boink_v2|
 	boink_scope(
 		"/@part",
-		View.el("b", [], [boink_scope("/team", TextOf(|m, env, d| boink_texts_p2(11, boink_v0, boink_v2, m, env, d))), View.text(" posts of "), boink_scope("/team /team.name", TextOf(|m, env, d| boink_texts_p2(12, boink_v0, boink_v2, m, env, d))), View.text(" for "), boink_scope("/team", TextOf(|m, env, d| boink_texts_p2(13, boink_v0, boink_v2, m, env, d)))]),
+		View.el("b", [], [TextOf(|m, env, d| boink_texts_p2(11, boink_v0, boink_v2, m, env, d)), View.text(" posts of "), boink_scope("/team.name", TextOf(|m, env, d| boink_texts_p2(12, boink_v0, boink_v2, m, env, d))), View.text(" for "), TextOf(|m, env, d| boink_texts_p2(13, boink_v0, boink_v2, m, env, d))]),
 	)
 
 # ---- {:catch} Users.boink:61:2: the part's tables and view; `boink_v3` is its value ----
@@ -451,9 +451,9 @@ boink_part_6 = |boink_v6|
 			"b",
 			[],
 			[
-				boink_scope("/team", TextOf(|m, env, d| boink_texts_p6(21, boink_v6, m, env, d))),
+				TextOf(|m, env, d| boink_texts_p6(21, boink_v6, m, env, d)),
 				View.text(" of "),
-				boink_scope("/team /team.name", TextOf(|m, env, d| boink_texts_p6(22, boink_v6, m, env, d))),
+				boink_scope("/team.name", TextOf(|m, env, d| boink_texts_p6(22, boink_v6, m, env, d))),
 				boink_scope(
 					"/team.id",
 					Await(
@@ -481,7 +481,7 @@ boink_texts_p7 = |boink_i, _boink_v6, boink_v7, _m, _env, _d|
 boink_part_7 = |boink_v6, boink_v7|
 	boink_scope(
 		"/@part",
-		View.el("s", [], [boink_scope("/team", TextOf(|m, env, d| boink_texts_p7(24, boink_v6, boink_v7, m, env, d)))]),
+		View.el("s", [], [TextOf(|m, env, d| boink_texts_p7(24, boink_v6, boink_v7, m, env, d))]),
 	)
 
 # ---- tree ----

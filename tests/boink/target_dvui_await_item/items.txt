@@ -38,8 +38,9 @@ expect counters started=5 running=2
 expect law
 # A field of the item that no task reads (`row.n`): the key holes (`/rows.q`) are not
 # called. In the pending row b: its label only. In the settled row a: its label and the
-# `{got}` hole of its part, which is in the scope of the list around the part (`/rows`);
-# not the key hole of the nested await.
+# part's hole that reads `n` (`/rows.n`). Not the part's `{got}` (AW12: `/@part`, it reads
+# only the part value) and not the key hole of the nested await. Before AW12, 3 (`{got}` was
+# in the list's scope, `/rows`).
 click button.bump @1
 expect calls 1
 expect text label.n "1" @1
@@ -47,16 +48,19 @@ expect law
 click button.bump @0
 expect calls 2
 expect text label.n "1" @0
+expect texts label.pn "1" "0"
 expect counters started=5 running=2
 expect law
 # Swap rows a and b (`flip`, a plain write of `rows`): the items move, their keys stay, no
 # task starts. A write of the list calls every hole in its scope: the keys hole, and in the
-# rows 4 (a: n, key, got, nested key), 2 (b: n, key) and 5 (c: n, key, got, nested key, got2).
+# rows 4 (a: n, key, nested key, the part's n), 2 (b: n, key) and 4 (c: n, key, nested key,
+# the part's n). Not `{got}` and `{got2}` (AW12: `/@part`; before, 14).
 click #swap
-expect calls 12
+expect calls 11
 expect counters started=5 running=2
 expect count label.wait 1
 expect texts label.got "A" "C"
+expect texts label.pn "1" "0"
 expect law
 # A write of the field the tasks read (`q` of row c): only row c starts again, its own task,
 # then the nested task of its new part.

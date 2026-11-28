@@ -3,7 +3,7 @@ import core.Ctx
 import core.Io
 import core.Writer
 
-Row : { id : U64, q : Str, n : U64 }
+Row : { id : U64, q : Str, n : U64, t : U64 }
 
 Model : { rows : List(Row), other : U64, probe : Bool, tag : Str }
 
@@ -35,7 +35,7 @@ tagged! = |t, io| {
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 0 }, { id: 3, q: "c", n: 0 }, { id: 4, q: "slow", n: 0 }], other: 0, probe: Bool.False, tag: "" }
+init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0, t: 0 }, { id: 2, q: "slow", n: 0, t: 0 }, { id: 3, q: "c", n: 0, t: 0 }, { id: 4, q: "slow", n: 0, t: 0 }], other: 0, probe: Bool.False, tag: "" }
 </script>
 
 <main>
@@ -60,11 +60,16 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 
 				<button id="edit-{row.id}" onclick={|_| row.q = "${row.q}x"}>edit</button>
 				<button id="bump-{row.id}" onclick={|_| row.n = row.n + 1}>bump {row.n}</button>
 				<button id="drop-{row.id}" onclick={|_| drop(row)}>drop</button>
+				<!-- AW12: `t` is read only in the `{:then}` part. -->
+				<button id="tick-{row.id}" onclick={|_| row.t = row.t + 1}>tick</button>
 				{#await |io| look!(row.q, io)}
 					<i id="wait-{row.id}">wait {row.q}</i>
 				{:then got}
 					<span>
 						<b id="got-{row.id}">{got}</b>
+						<!-- AW12: `{got}` reads only the part value (`/@part`); `{row.t}` reads an
+						     item field (`/rows.t`): only a write of `t` (or of the list) calls it. -->
+						<em id="t-{row.id}">{row.t}</em>
 						<!-- AW9.2: an item task in a part: it binds the row at its start. -->
 						{#await |io| look!("${row.q}/2", io)}
 							<i id="wait2-{row.id}">wait {row.q}/2</i>

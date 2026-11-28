@@ -2458,3 +2458,104 @@ Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp
 | A component's handler is not narrowed on DVUI | A component's handlers have no write labels of their own (`boink_on(scope, props, "click", ...)`: the component does not know its place), so a write of `n` in one use calls 10 holes, the key holes among them; the keys stay, so nothing starts. Narrowing it needs the use's labels in the component's handler (the later row of design 2.5) |
 | Generator bug (not an await rule): an unused `m` | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) gets `boink_texts = \|boink_i, m, _env, _d\|` with `m` unused, and `boink build` fails on the warning. Found in the first `examples/dvui_tpl/cards`; the example has a `{unit}` label, so it has another hole. Not fixed here (`gen.zig` is the boink session's) |
 | Unused names fail a mutant's build | As in AW6.3: a mutant that leaves `env`, `label` or `props` unused fails `roc build` on the warning; the mutants rename them (`_env`, `_props`) |
+
+## AW12 result: the holes of a part in an `{#each}`
+
+Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows_tpl` and `tests/e2e/rows_tpl_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+
+### AW12.1 The problem
+
+`enclosingBits` gives a node in an `{#each}` item the bits of the lists around it: the node reads its item through the env (the item's index), and the env changes only when a list changes. A `{:then}` or `{:catch}` part inside the item got these bits too. So a hole of the part that reads only the part value (`{got}`) was in `/rows`, and the engine's `overlaps("rows[].n", "rows")` is true: every write of an item field called it.
+
+### AW12.2 The rule
+
+| Node in a part in an item | Before | AW12 |
+|---|---|---|
+| A hole that reads only part values (`{got}`) | `/rows` | no scope of its own: the part root `/@part` |
+| A hole that reads an item field (`{row.t}`) | `/rows /rows.t` | `/rows.t` |
+| A hole that reads `row.id` (`id="got-{row.id}"`) | `/rows /rows.id` | `/rows.id` |
+| A hole that reads the index (`{i}`) or the whole item (`{row}`) | `/rows` | `/rows` (no change: `boundBits` gives them the list bit) |
+| The key hole of a nested await (read set) | `rows rows.q` | `rows.q` (its scope was `/rows.q` already, AW9.3) |
+| The keys of an each in the part over `row.tags` | `rows rows.tags` | `rows.tags` |
+| A node in an each in the part | the bits of that each's list | the same |
+| The pending part, the item's other holes | `/rows /rows.n` | the same (row AW13) |
+| A component's part | reads all (AW6.3) | the same |
+
+### AW12.3 Why it is correct
+
+| Write | Before | AW12 | Why |
+|---|---|---|---|
+| `rows[].n` (an item field that no part hole reads) | every part hole of the item | no part hole | `rows[].n` does not overlap `rows.t`, `rows.id`, `rows.q` or `@part` |
+| `rows[].t` (an item field that a part hole reads) | every part hole of the item | the holes that read `t` | `rows[].t` overlaps `rows.t` |
+| `rows` (a plain write: `flip`, `rotate`) | every part hole | the part holes that read the item or the index | `rows` is a prefix of `rows.t`, so it overlaps it. A hole that reads only part values keeps its value: the part's block is in the item's block, which the engine keeps by the item's key |
+| `rows[]` (a write of the whole item) | every part hole | the part holes that read the item | `rows[]` overlaps `rows.t` |
+| A shape edit on html (`rows.swap`, a drop self) | no part hole (the host moves or drops the blocks) | the same | The host calls no hole for a moved block (`SwapCalls` 0, `DropCalls` 1, AW6.2) |
+| A write of the field the task reads (`rows[].q`) | the key hole: a new key | the same | The new key drops the part before its holes are called |
+
+The part value is a function of the await's key: the part stays only while the key is the same. A part's node reads the item only by its bound paths (`boundBits`). An index or a whole item gives the list's bit, so a write of the list still reaches such a hole. This is the rule of the await key's scope in AW9.3 (`AwaitInfo.scope_deps`), applied to the part.
+
+The implementation: `PartInfo.each_base` is the depth of `each_stack` where the part starts. In a part, `enclosingBits` counts only the eaches from `each_base`, the eaches inside the part. One change reaches every read set that uses `enclosingBits` in a part: text and attribute holes, `{#if}`, `{#key}` and switch holes, the keys of an each, `select=`, a `{@render}` place, a component use. The html part views (AW5) and the DVUI view lowering use the same read sets (`viewScope`, `holeDeps`), so both targets change the same way.
+
+### AW12.4 Hole calls
+
+`tests/e2e/rows_tpl_test.roc` (check host). The `bump` of settled row 1 (writes `rows[].n`); `.tmp/aw12/measure-*.res`, `.tmp/aw12/mut-m1.res`:
+
+| Template | Before AW12 | AW12 | Which |
+|---|---|---|---|
+| `examples/rows_tpl` of `fc13b92` (4 `id` holes) | 10 | 6 | AW12: the 4 `id` holes, the label `bump {row.n}`, the key hole. Before: and 4 part holes (`{got}`, `{got2}`, 2 `id` holes) |
+| `examples/rows_tpl` now (a `tick` button, `{row.t}` in the part) | 13 (mutant `m1`) | 7 | AW12: the 5 `id` holes, the label, the key hole. Before: and 6 part holes |
+| The same, `tick` of row 1 (writes `rows[].t`, read only in the part) | 13 (not run: `m1` stops at the bump) | 8 | AW12: the 7, and `{row.t}` |
+| `examples/rows_tpl` of `fc13b92`, `edit` of row 3 (writes `rows[].q`) | 8 | 8 | The new key drops the part |
+
+The 7 calls that stay are the op list's holes of the row. They read the list (`rows`), and the write mask of `rows[].n` has the list bit (AW9.4). Row AW13 is about these holes.
+
+DVUI scripts (the headless host; `expect calls` is exact; "before" is the script of `fc13b92`, which passes there):
+
+| Script, step | Before AW12 | AW12 |
+|---|---|---|
+| `rows.txt`, `bump` of a settled row (rows a and c) | 2 | 1 (the label `{row.n}`) |
+| `rows.txt`, `rotate` (a plain write of `rows`) | 11 | 9 (`{got}` of rows a and c not called) |
+| `items.txt` now (`{row.n}` in the part), `bump` of settled row a | 3 (not run: the label, `{got}`, `{row.n}`) | 2 (the label and the part's `{row.n}`) |
+| `items.txt` now, `swap` (`flip`) | 14 (not run) | 11 (`{got}` and `{got2}` not called) |
+
+Every other step of the three scripts has the same counts.
+
+### AW12.5 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await part in an each (AW12)" | html: `{s}` with no scope (in `/@part`), `{row.n}` in `/rows.n`, the index in `/rows`, an each in the part over `row.tags` in `/rows.tags`; explain `reads nothing`, `reads rows.n`; the root await's key keeps `reads rows rows.q`. DVUI: the same scopes in the part view, and the item's own hole in `/rows /rows.n` |
+| `rows_tpl_test` | New steps `BumpCalls` (7), `Tick` (`t-1` is 1, `t-3` is 0) and `TickCalls` (8); law after each |
+| `items.txt` | A new part hole `<label class="pn">{row.n}</label>`: `bump` of row a calls 2 and shows `pn` 1 in row a, 0 in row c; `swap` calls 11 and the `pn` values move with their rows; law |
+| `rows.txt` | The counts above; law |
+| Golden `tests/boink/await` | `Users.roc`, `Users.explain.txt`: the parts in the eaches over `team` (5 scopes and 7 explain rows: `/team` becomes no scope, `/team /team.name` becomes `/team.name`, the nested key `reads team.id`) |
+| Golden `tests/boink/target_dvui_await_item` | `Items.boink` (the `pn` hole), `Items.roc`, `Items.roc.map`, `Items.explain.txt` |
+
+### AW12.6 Mutants (each applied, run, then reverted; `.tmp/aw12/mut-*.res`, `.tmp/aw12/mut-*.diff`)
+
+| Mutant | Result |
+|---|---|
+| `m1`: in a part, `enclosingBits` counts every each (`from = 0`): the part holes are in the list's scope again | Killed by `rows_tpl_test` `BumpCalls` (`13\|0`, not `7\|0`), by `rows.txt` line 55 (a bump of row a calls 2, not 1) and by the unit test (`missing View.el("b", [], [TextOf(`) |
+| `m2`: in a part, an item path of an each around the await gives no bit (`boundBits`, `.item` with a path): a part hole that reads an item field is not in its scope | Killed by `rows_tpl_test` `Tick` (`7\|0\|0`: `t-1` stays 0, a stale part) and by `rows.txt` line 69 (`rotate` calls 7, not 9: the nested key holes are not called), and by the unit test (`missing View.el("i", [], [boink_scope("/rows.n", TextOf(`). `items.txt` was not reached (`dvui-tpl` stops at the first script that fails) |
+| `m3`: in a part, the index of an each around the await gives no bit: a write of the list no longer reaches a part hole that reads the index | Killed by the unit test "await part in an each (AW12)" (`missing View.el("u", [], [boink_scope("/rows", TextOf(`). At run time, by the probe `.tmp/aw12/probe-index/` (`items.txt` with `<label class="pi">{i}</label>` in the part, and no drop steps) line 50: the index hole has no bit, so no write calls it (a bump of row a calls 2, not 3). The probe is not committed: see finding F1 |
+
+The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 of 93 unit tests pass, the AW12 test fails). Each mutant is reverted (`reverted: gen.zig ok` in its `.res`). The DVUI target test runs the module that its directory keeps, so each run made `Items.roc` again with the mutant boink first, then put the kept files back.
+
+### AW12.7 Gates (each capped, one at a time; base `fc13b92`; `.tmp/aw12/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` (`boink-test.res`) | pass: 223 PASS lines, 0 FAIL (223 on `fc13b92`). The zig unit tests pass with the new test. Changed goldens: `tests/boink/await` (`Users.roc`, `Users.explain.txt`) and `tests/boink/target_dvui_await_item` (the template changed too). Both have an `{:then}` part in an `{#each}`. Every other golden is byte-identical |
+| `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` (`e2e-templates-1.res`) | `boink e2e part 1: passed 16, failed 0` |
+| `zig build e2e-templates-2` (`e2e-templates-2.res`) | `boink e2e part 2: passed 10, failed 0` (with `rows_tpl_test`: `BumpCalls`, `Tick`, `TickCalls`) |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, logs `ci-dvui-*.log`) | pass (25 s, 75 s, 113 s): 11 scripts, with `rows` (8 events) and `items` (7 events) |
+| ci `e2e-web-2` (`ci-e2e-web-2.res`, `ci-e2e-web-2.log`) | pass, 34 of 34 browser tests, 381 s |
+| `scripts/perf-record.sh sizes` (`sizes.res`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has an await |
+
+### AW12.8 Findings
+
+| Finding | What |
+|---|---|
+| F1: an index hole after a drop self | A hole that reads the index of an item (`{i}`) is stale after a drop self (`drop(row)`, W4) of an item before it. Measured on DVUI with the AW12 build (`.tmp/aw12/dvui-tpl-1-index-probe.log`: a first version of this `items.txt` with `{i}` in the part, line 82, the drop of row b: the tree has `pi` 1 and 2, the render 0 and 1; the law fails). So the committed `items.txt` has no index hole. The hole was in `/rows` before AW12 too, so this is not new. The cause [inferred]: a drop self calls only the one-key read (`DropCalls` 1), and `onlyDropsSelf` does not look at index reads. On html a shape edit (`rows.swap`) calls no hole either, so an index hole there is stale too [inferred, not run]. For the boink session (do not mark a drop self, or a shape edit, when the each reads its index) or the engine |
+| F2: the op list keeps the list bit | On html the item holes outside the part (the 5 `id` holes, the label, the key hole) read `rows`, and the write mask of `rows[].n` has the list bit (AW9.4), so a bump still calls 7 holes. Row AW13 (for DVUI) is the same question |

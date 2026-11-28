@@ -14,7 +14,9 @@
 #   task is canceled too. Neither settles later (the check host reports a settle of a
 #   block that is gone).
 # - Swap the rows: the items move, their keys stay, no task starts again.
-# - A write of a row field the task does not read (`n`): no new task.
+# - A write of a row field the task does not read (`n`): no new task. No part hole reads
+#   `n`, so none is called (AW12: a part hole is in the scope of what it reads); a write
+#   of `t`, which only a part hole reads, calls that hole.
 # - A write of a row field the tasks read (`q` of row 3): only that row starts again, its
 #   own task, then the nested task of its new part.
 # - Each row and each nested await shows the result of its own row (a task bound with
@@ -69,7 +71,20 @@ main! = |_args| {
 	# A field the task does not read: no start.
 	page.find("#bump-1").click!()?
 	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("bump-1")}", "7|bump 1", Bump)?
+	# AW12: no hole of row 1's parts reads `n`, so none is called. The 7 calls are row 1's holes
+	# in the op list, which read the list (`rows`: the write mask of `rows[].n` has the list
+	# bit, AW9.4): its 5 `id` holes, the label `bump {row.n}` and the key hole. Before AW12
+	# the part holes were in the list's scope (`/rows`), and the bump called 6 of them too
+	# (`{got}`, `{row.t}`, `{got2}` and 3 `id` holes): 13 calls.
+	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "7|0", BumpCalls)?
 	law!(page, LawBump)?
+
+	# A field that only a part hole reads (`t`): that hole is called (`/rows.t`) and shows
+	# the new value; the other part holes are not. 8 calls: the 7 above and `{row.t}`.
+	page.find("#tick-1").click!()?
+	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("t-1")} + '|' + ${text_of("t-3")}", "7|1|0", Tick)?
+	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "8|0", TickCalls)?
+	law!(page, LawTick)?
 
 	# A field the tasks read, in row 3 only: row 3 starts again, row 1 keeps its parts.
 	page.find("#edit-3").click!()?
