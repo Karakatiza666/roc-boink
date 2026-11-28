@@ -112,8 +112,8 @@ boink_keys = |boink_i, m, env, d|
 # The start of an await's task, as `View.await`: the task reads the model when the host
 # starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end
 # settles the part of its value or of its error. A canceled task settles nothing.
-boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Str, Ctx(Model), (View(Model) => {}) => {})
-boink_start = |boink_t, boink_then, boink_catch| |_boink_k, boink_ctx, boink_settle!|
+boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
+boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|
 	boink_ctx.run!(
 		|boink_io| {
 			boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))
@@ -167,8 +167,8 @@ boink_task_4 = |m, env, d| {
 
 # The view's start of an await whose task reads an item: the view knows no env at the start,
 # so it starts no task; the op list (`boink_aw`) binds the item from the host's call.
-boink_await_4 : Str, Ctx(Model), (View(Model) => {}) => {}
-boink_await_4 = |_boink_k, _boink_ctx, _boink_settle!| {}
+boink_await_4 : Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {}
+boink_await_4 = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {}
 
 # ---- {:then} Users.boink:31:2: the part's tables and view; `boink_v0` is its value ----
 
@@ -465,7 +465,7 @@ boink_aw = |boink_j, boink_cx, boink_settle!|
 				4 => boink_start(|_| boink_task_4(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_5, |_| View.text(""))
 				_ => crash "boink: no await ${boink_j.to_str()} in Users.boink"
 			}
-			boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
+			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
 			boink_c.model
 		},
 	)

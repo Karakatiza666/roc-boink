@@ -84,6 +84,109 @@ view =
 		],
 	)
 
+# AW9.1: a raw `View.Await` whose start reads its item from the model, env and depth of
+# its call (as a handler does), not from its key: `Html.each` lifts it, so the start gets
+# the whole model and its item's env, and `Lift`'s arm zooms it at the item's depth.
+Grid : { rows : List(Row), groups : List({ id : Str, rows : List(Row) }) }
+
+raw_row : View(Row)
+raw_row =
+	el(
+		"li",
+		[],
+		[
+			Await(
+				View.str_fn(|r| r.id),
+				text("raw..."),
+				|r, _env, _d, _k, ctx, settle!|
+					ctx.run!(
+						|_io| {
+							settle!(text("raw ${r.note}"))
+							Ok({})
+						},
+					),
+			),
+		],
+	)
+
+rows_lens = Lens.new(|g| g.rows, |g, f| { ..g, rows: f(g.rows) })
+
+# A flat each, then an each in an each: the inner item is at depth 1 of the env.
+grid_view : View(Grid)
+grid_view =
+	el(
+		"div",
+		[],
+		[
+			el("ul", [attr("id", "flat")], [Html.each(rows_lens, |r| r.id, raw_row)]),
+			el(
+				"ol",
+				[],
+				[
+					Html.each(
+						Lens.new(|g| g.groups, |g, f| { ..g, groups: f(g.groups) }),
+						|gr| gr.id,
+						el("ul", [], [Html.each(Lens.new(|gr| gr.rows, |gr, f| { ..gr, rows: f(gr.rows) }), |r| r.id, raw_row)]),
+					),
+				],
+			),
+		],
+	)
+
+grid_check! : Bool, Str, TestHost(Grid) => {}
+grid_check! = |ok, label, h|
+	if !ok {
+		crash "await_block: ${label} failed: ${h.html()}"
+	}
+
+grid_step! : TestHost(Grid), Str, Str => {}
+grid_step! = |h, label, want| {
+	grid_check!(h.html().contains(want), "${label} (shows ${want})", h)
+	grid_check!(h.lawful(), "${label} (render law)", h)
+}
+
+# The raw starts: await 1 is item 1 of the flat each; await 3 is item 1 of group 0 (env
+# [0, 1]), await 4 item 0 of group 1 (env [1, 0]): a zoom at the wrong depth reads
+# another item (or traps on a stale index).
+grid_steps! : {} => {}
+grid_steps! = |{}| {
+	g0 = {
+		rows: [{ id: "x", note: "X" }, { id: "y", note: "Y" }],
+		groups: [{ id: "g", rows: [{ id: "p", note: "P" }, { id: "q", note: "Q" }] }, { id: "h", rows: [{ id: "r", note: "R" }, { id: "s", note: "S" }] }],
+	}
+	h = TestHost.start(grid_view, g0)
+	grid_check!(View.render(grid_view, g0) == h.html(), "15 static render", h)
+	grid_check!(h.awaits() == ["x", "y", "p", "q", "r", "s"], "15 awaits", h)
+	TestHost.settle!(
+		h,
+		1,
+		script,
+		|h1| {
+			grid_step!(h1, "16 raw start reads item 1 of the flat each", "<li>raw Y</li>")
+			grid_check!(!h1.html().contains("raw X"), "16 only item 1 settled", h1)
+			TestHost.settle!(
+				h1,
+				3,
+				script,
+				|h2| {
+					grid_step!(h2, "17 nested each: group 0, item 1", "<li>raw Q</li>")
+					TestHost.settle!(
+						h2,
+						4,
+						script,
+						|h3| {
+							grid_step!(h3, "18 nested each: group 1, item 0", "<li>raw R</li>")
+							grid_check!(h3.awaits() == ["x", "y settled", "p", "q settled", "r settled", "s"], "18 awaits", h3)
+							_ = Stdout.line!("await block: raw starts, 4 steps passed, render law at each")
+							{}
+						},
+					)
+				},
+			)
+		},
+	)
+}
+
 script : Await
 script =
 	Await.scripted(
@@ -187,5 +290,6 @@ main! = |_args| {
 			)
 		},
 	)
+	grid_steps!({})
 	Ok({})
 }

@@ -309,9 +309,9 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 
 | Part | Change |
 |---|---|
-| View | `Await(Out.Text(s), View(s), (Str, Ctx(s), (View(s) => {}) => {}))`: the key hole, the pending part, and the start. `View.await(key, task!, pending, then, catch)` makes the start `\|k, ctx, settle!\| ...`: it zooms `ctx` to `{}` (reads give `{}`, writes change nothing), runs `task!(k, io)` with `Ctx.run!`, and calls `settle!(then(v))`, or `settle!(catch(e))` for an error other than `Canceled`. On `Canceled` it settles nothing. The static meaning is the pending part. `View.render_in(view, model, env, law)`: the render at an env; in law mode, each await part is printed between the bytes 2 and 3 |
-| Lift | `Await(k, p, t) => Await(lift_text(k, z), lift(p, z), \|key, cs, settle!\| t(key, Ctx.zoom(cs, z, 0), \|part\| settle!(lift(part, z))))`: the part's start gets the part's Ctx, and the part it settles is lifted |
-| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the pending part's block (the task's owner) and the key in `ev`, and it gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3) |
+| View | `Await(Out.Text(s), View(s), (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}))`: the key hole, the pending part, and the start. The start gets the model, env and depth of its call first, in the order of `Ctx.Act` (AW9.1), so a task can bind the item it reads at its start. `View.await(key, task!, pending, then, catch)` makes the start `\|_, _, _, k, ctx, settle!\| ...` (it reads none of the three): it zooms `ctx` to `{}` (reads give `{}`, writes change nothing), runs `task!(k, io)` with `Ctx.run!`, and calls `settle!(then(v))`, or `settle!(catch(e))` for an error other than `Canceled`. On `Canceled` it settles nothing. The static meaning is the pending part. `View.render_in(view, model, env, law)`: the render at an env; in law mode, each await part is printed between the bytes 2 and 3 |
+| Lift | `Await(k, p, t) => Await(lift_text(k, z), lift(p, z), \|s, env, d, key, cs, settle!\| t((z.get)(s, env, d), env, d + z.step, key, Ctx.zoom(cs, z, d), \|part\| settle!(lift(part, z))))`: the part's start gets the part's model, env and depth (as `lift_derive` gives a derive), the part's Ctx zoomed at the depth of the call (AW9.1; before, a zoom at depth 0), and the part it settles is lifted |
+| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(Box.unbox(c.model), c.env, 0, c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the model and env of the await's block, the pending part's block (the task's owner) and the key in `ev`; the start gets the model, env and depth 0, as `act_box` gives a handler (AW9.1), and the box gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3) |
 | Platform | One hosted function, `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), on web, desktop and DVUI. `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)` on web, `Template.lower_await_checked(...)` on desktop and DVUI (AW2). The macOS platform settles nothing (AW3). `Law.settle_roots` in the check flavor is `[part, TextOf(\|m, env, _\| View.render_in(part, m, env, Bool.True))]`. Op 0 is the settled block's render closure (Q5). In the release flavor it is `[part, View.text("")]`, so a release build has no render hole. The release `Law` package gets the `core` dependency for it |
 | Engine | Op 17 is a slot, like a remount switch. Its key hole has the key's read set. At mount and at each key change, the host frees the old child block. Freeing it cancels the task and the task's `io.run!` children: that is the existing rule for tasks a block owns. The host then compiles and mounts the pending part and calls `act` with the new block and the key. `roc_settle(block, table)` comes from the running task of `block`. If `block` is not the live pending block of an await, the host drops the table; with a working cancel this cannot happen, and the check host reports it. Otherwise the host compiles the table, frees the pending block, and mounts the settled block from op 1. The check host keeps op 0 as the block's render closure. The settle is the task's last act: freeing its own block ends the task there, and does not cancel it again (as host rule R7). The engine keeps a settled part's template by shape (op codes and static texts), so a second settle of one shape compiles nothing; a part with a handler, list, switch, subscription, derive or nested await compiles per settle (AW2c) |
 | Write set | The await task's `Io({})` writes nothing. In X2b, a task that op 17 starts gets an empty write set |
@@ -1877,3 +1877,83 @@ The 8 calls of an item field write are the holes of both rows that read `rows` (
 | Later | An item task in a `{:then}` or `{:catch}` part, and on DVUI: the view's start would need the env (a core change: `View.await` with the call's model and env, or `Ctx` access to the block's env) |
 | Later | The view of a template with an item task starts no task for it (`TestHost`, `Template.lower`) |
 | AW6.3 | `{#await}` in a component |
+
+## AW9.1 result: the view's await start gets the model, env and depth of its call
+
+Built 2026-11-28 on `ebcfab9`, as step 9.1 of `.tmp/design/aw9.md` (option A). Core gives `View.Await`'s start the model, env and depth of its call, as `Ctx.Act` gives a handler; boink's generated await code follows mechanically, with no change in behaviour (binding at start in a part and on DVUI is 9.2 and 9.3). No engine, host, glue or `ops` change: every host already passes the model and env in the start box's `Call` (`awaitKey` in `hostlib/engine/engine.zig`).
+
+### AW9.1.1 What was built
+
+| Part | Change |
+|---|---|
+| `View.roc` | `Await(Out.Text(s), View(s), (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}))`, argument order of `Ctx.Act`. `View.await`'s start is `\|_, _, _, k, ctx, settle!\| ...` (the body is unchanged: its task reads `{}`) |
+| `Template.roc` | `await_box` passes `Box.unbox(c.model), c.env, 0` before the key, as `act_box` does for `With(k)`; op 17 doc |
+| `Lift.roc` | `Await` arm: `\|s, env, d, key, cs, settle!\| t(get(s, env, d), env, d + step, key, Ctx.zoom(cs, z, d), ...)` with `get = z.get`, `step = z.step` taken at lift time (ladder v2b, AW9.1.3). It replaces AW1's zoom at depth 0 with the zoom at the real depth |
+| `TestHost.roc` | `Start(s)` follows; `settle!` calls the start with `h.model, a.env, 0` (`a.env` is the env of the await's block, from `awaits_of`). Test only |
+| `zig/boink/src/gen.zig` | `boink_start`'s type and lambda take `_boink_m, _boink_env, _boink_d` first; the no-op `boink_await_K` of an item task takes six parameters; `boink_aw` calls the start with `Box.unbox(boink_c.model), boink_c.env, 0`. Nothing reads the new parameters yet (9.2) |
+| Goldens | Only the await goldens change: `tests/boink/await/Users.roc`, `await_each/Hits.roc`, `target_dvui_await/Loads.roc`, `target_dvui_await_each/Finds.roc` (the `.roc.map` files are unchanged: the line count is the same) |
+| `tests/e2e/await_swap_test.roc` | Its own model host calls the starts with `h.model, [], 0` (its awaits are at the root and under `Lift.focus`) |
+| `tests/e2e/await_block_test.roc` | Steps 15 to 18: a raw `View.Await` whose start reads its item from `(m, env, d)`, in a flat `Html.each` and in an each in an each. `TestHost.settle!` of await 1 shows item 1's note (`raw Y`); of await 3 (group 0, item 1, env `[0, 1]`) `raw Q`; of await 4 (group 1, item 0) `raw R`; the awaits list and the render law after each |
+
+### AW9.1.2 Sizes (release, `--opt=size`, B; base = the record, which equals `ebcfab9`: AW6.2's gate)
+
+| App | Record (`ebcfab9`) | AW9.1 | Δ | Budget |
+|---|---|---|---|---|
+| counter | 73,575 | 73,575 | 0 | 74,240 |
+| jsbench | 95,754 | 95,754 | 0 | 98,560 |
+| todomvc | 119,461 | 119,365 | -96 | 121,664 |
+| stress | 145,987 | 146,122 | +135 | 149,632 |
+| shared | 99,930 | 99,930 | 0 | 101,056 |
+| widgets | 323,818 | 323,818 | 0 | 328,768 |
+| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | | | 0 (equal to the byte) | |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 | |
+
+No row is over its budget. The record is not updated here (the manager commits; `scripts/perf-record.sh sizes --update` with this commit). Allocations: `tests/e2e/alloc_limits.txt` unchanged, e2e-web-2 and l3-sets pass on it.
+
+### AW9.1.3 The ladder
+
+Each variant built, measured with `scripts/perf-record.sh sizes`, then undone (`.tmp/aw9/ladder/`). Lambda-set pairs: `.tmp/y0d/dupsw2.py` on the pre-pass IR of release speed `--debug` builds (`.tmp/aw9/ir/`).
+
+| Variant | Lift arm | todomvc | stress | Other apps | Pairs todomvc, stress, jsbench (base 8, 12, 1) | Correct |
+|---|---|---|---|---|---|---|
+| v1 | type change and `await_box` only; the arm zooms and reads at depth 0 | +22 | +70 | 0 | not measured | no: a nested each reads the wrong item |
+| v2 | `(z.get)(s, env, d)`, `d + z.step`, `Ctx.zoom(cs, z, d)` | +22 | +70 | 0 | 8, 12, 1 | yes |
+| v2b (kept) | v2 with `get = z.get`, `step = z.step` taken at lift time (Y0e shape) | -96 | +135 | 0 | 7, 11, 1 | yes |
+
+v2b is kept: the smaller total (+39 B against +92 B) and one lambda-set pair less in todomvc and stress (the pair removed is the existing `switch_case19`/`switch_case16`, 15 instructions; no new pair), though stress alone is 65 B larger than with v2. v1 equals v2 to the byte, so the real depth costs nothing over a depth-0 zoom. `--debug` function diff (`.tmp/v0f/fdiff.py`, speed `--debug` wasm against the base): v2 todomvc +84 B of code, stress +631 B; v2b todomvc -18 B, stress +1,135 B (renamed and re-inlined functions).
+
+### AW9.1.4 Gates (each capped, one at a time; base `ebcfab9`; `.tmp/aw9/*.res`)
+
+| Gate | Result |
+|---|---|
+| core `roc test` | `All (104) tests passed` |
+| `await_block_test` (built and run) | `await block: 14 steps passed`, `raw starts, 4 steps passed, render law at each` |
+| `await_swap_test` | correct host 0 law failures, 0 broken; mutants `no_swap` 10, `stale` 3, `accept_stale` 1 broken (unchanged) |
+| ci `test` | pass (193 s) |
+| ci `e2e-web-1` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_test`; hosted-check of the four web hosts) | pass (407 s) |
+| ci `e2e-web-2` | pass (364 s), `alloc_limits.txt` unchanged |
+| ci `l3-sets` | pass (363 s; a first run failed to start its server: port 8791 held by another agent's server) |
+| ci `parity-web` | pass (57 s) |
+| `zig build boink-test` | pass; only the four await goldens changed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| e2e-templates in two capped parts (test lists of `scripts/boink-e2e.sh`) | `boink e2e: passed 16, failed 0` (240 s) and `passed 8, failed 0` (109 s) |
+| desktop (`desktop-host`, `desktop-test-1`, `-2`, `-3`) | pass (165, 351, 175, 150 s); hosted-check of `libhost.a` 15 of 15 |
+| ci `dvui-test-sched`, `dvui-tpl`, `dvui-check` | pass (115, 65, 92 s) |
+| `roc glue` (`platforms/desktop/glue/ZigGlue.roc`, and `RustGlue.roc` for desktop) of web, desktop and DVUI `main.roc` | patch output equals base output, and equals the committed glue |
+| sizes | pass: no size over its budget; template apps equal the record (AW9.1.2) |
+
+### AW9.1.5 Mutants (each capped and reverted; `.tmp/aw9/mut-*.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `TestHost.settle!` passes env `[]` | `await_block_test` step 12, the first settle in an each item: `stale each index` (the item zoom reads `env[0]` of `[]`) |
+| `Lift` passes `d` for `d + step` | `await_block_test` step 17 (nested each): group 0, item 1 shows `raw P`, not `raw Q` (the inner zoom reads the group's index) |
+| `await_box` passes env `[]` | left for 9.2 (`rows_tpl_test`, once boink reads the env in the start) |
+
+### AW9.1.6 Left for 9.2 to 9.4
+
+| Step | What |
+|---|---|
+| 9.2 (boink session) | `boink_start` binds the task at the start from `_boink_m, _boink_env, _boink_d`; `boink_await_K` a real start for item tasks; `boink_aw` one form; `AWAIT TASK` in a part goes. The comment over the no-op `boink_await_K` ("the view knows no env at the start") is stale since 9.1 and goes with the no-op |
+| 9.3 | DVUI view lowering: item tasks, key scope |
+| 9.4 | TEMPLATES_DESIGN 4.3, docs/dvui/TEMPLATES.md and README limits rows |

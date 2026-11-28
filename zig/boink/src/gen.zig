@@ -5064,8 +5064,8 @@ pub const Gen = struct {
         try o.ln(a, 0, "# The start of an await's task, as `View.await`: the task reads the model when the host");
         try o.ln(a, 0, "# starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end");
         try o.ln(a, 0, "# settles the part of its value or of its error. A canceled task settles nothing.");
-        try o.ln(a, 0, try g.print("boink_start : ({s} -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> (Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M }));
-        try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |_boink_k, boink_ctx, boink_settle!|");
+        try o.ln(a, 0, try g.print("boink_start : ({s} -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> ({s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M, M }));
+        try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|");
         try o.ln(a, 1, "boink_ctx.run!(");
         try o.ln(a, 2, "|boink_io| {");
         try o.ln(a, 3, "boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))");
@@ -5118,8 +5118,8 @@ pub const Gen = struct {
                 try o.ln(a, 0, "");
                 try o.ln(a, 0, "# The view's start of an await whose task reads an item: the view knows no env at the start,");
                 try o.ln(a, 0, "# so it starts no task; the op list (`boink_aw`) binds the item from the host's call.");
-                try o.ln(a, 0, try g.print("boink_await_{d} : Str, Ctx({s}), (View({s}) => {{}}) => {{}}", .{ id, M, M }));
-                try o.ln(a, 0, try g.print("boink_await_{d} = |_boink_k, _boink_ctx, _boink_settle!| {{}}", .{id}));
+                try o.ln(a, 0, try g.print("boink_await_{d} : {s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}}", .{ id, M, M, M }));
+                try o.ln(a, 0, try g.print("boink_await_{d} = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {{}}", .{id}));
             } else if (aw.outer == null) {
                 try o.ln(a, 0, "");
                 try o.ln(a, 0, try g.print("boink_await_{d} = {s}", .{ id, try g.startCall(@intCast(id)) }));
@@ -5913,7 +5913,7 @@ pub const Gen = struct {
                 try o.ln(a, 1, "}");
                 try o.ln(a, 1, "Box.box(");
                 try o.ln(a, 2, "|boink_c| {");
-                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
                 try o.ln(a, 3, "boink_c.model");
                 try o.ln(a, 2, "},");
                 try o.ln(a, 1, ")");
@@ -5936,7 +5936,7 @@ pub const Gen = struct {
                 };
                 try o.ln(a, 4, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
                 try o.ln(a, 3, "}");
-                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
                 try o.ln(a, 3, "boink_c.model");
                 try o.ln(a, 2, "},");
                 try o.ln(a, 1, ")");
@@ -7535,9 +7535,9 @@ test "await item (AW6.2): a task that reads an `{#each}` item binds it at the st
         "Str.inspect((row.q, lang))",
         // The op list's start box binds at the start, from the host's call.
         "0 => boink_start(|_| boink_task_0(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_0, |_| View.text(\"\"))",
-        "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
+        "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
         // The view's start knows no env: it starts nothing.
-        "boink_await_0 = |_boink_k, _boink_ctx, _boink_settle!| {}",
+        "boink_await_0 = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {}",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
