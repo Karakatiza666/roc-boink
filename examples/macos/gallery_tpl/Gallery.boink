@@ -1,0 +1,190 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# The gallery of roc-native-macos (examples/gallery) as a .boink template on the macOS
+# platform (docs/BOINK_MACOS_HANDOVER.md 3.1, step M7): four pages behind a segmented
+# control, with native controls, text styles and semantic colours, each named while the
+# pointer is over it (`hover`), and the window shortcuts Command-N and Command-K (C4).
+Model : { tab : Str, fruit : Str, level : I64, gain : I64, zoom : I64, busy : Bool, notes : Str, presses : I64, pointed : Str }
+
+# The swatch `name` under the pointer: it names itself on `enter`, and clears the caption on
+# `leave` unless another swatch has named itself since.
+named : Str, Str, Str -> Str
+named = |event, shown, name|
+	if event == "enter" {
+		name
+	} else if shown == name {
+		""
+	} else {
+		shown
+	}
+
+caption : Str -> Str
+caption = |shown| if shown.is_empty() "Point at a colour to name it" else shown
+
+# The notes' line and byte counts.
+summary : Str -> Str
+summary = |notes| {
+	lines = notes.split_on("\n").len()
+	chars = notes.count_utf8_bytes()
+	"${lines.to_str()} lines, ${chars.to_str()} bytes"
+}
+
+expect summary("a\nb") == "2 lines, 3 bytes"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { tab: "Controls", fruit: "Apple", level: 40, gain: -6, zoom: 200, busy: Bool.False, notes: "", presses: 0, pointed: "" }
+</script>
+
+<vstack spacing={16} padding={All(6)} align={Fill} width={AtLeast(520)}>
+	<hstack spacing={10}>
+		<image symbol="square.grid.2x2.fill" text-style={Title1} color={Accent} />
+		<vstack spacing={2}>
+			<text text-style={Title2} weight={Semibold}>Gallery</text>
+			<text text-style={Caption1} color={SecondaryLabel}>Controls, typography, colors, and shortcuts</text>
+		</vstack>
+	</hstack>
+	<segmented choices={["Controls", "Text", "Styles", "Shortcuts"]} bind:value={tab} />
+	{#key tab}
+		{#if tab == "Controls"}
+			<vstack spacing={14} align={Fill}>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>CHOICE</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<vstack spacing={8}>
+							<hstack>
+								<image symbol="leaf.fill" color={Green} />
+								<text>Fruit</text>
+								<dropdown choices={["Apple", "Banana", "Cherry"]} bind:value={fruit} />
+							</hstack>
+							<text color={Accent}>You picked {fruit}</text>
+						</vstack>
+					</box>
+				</vstack>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>LEVEL</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<vstack spacing={8} align={Fill}>
+							<hstack>
+								<image symbol="speaker.wave.2.fill" color={SecondaryLabel} />
+								<slider min={0} max={100} bind:value={level} width={Fill} />
+								<text design={MonospacedDigits} text-align={Trailing} width={Fixed(32)}>{level}</text>
+							</hstack>
+							<progress max={100} value={level} />
+						</vstack>
+					</box>
+				</vstack>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>RANGES</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<vstack spacing={8} align={Fill}>
+							<hstack>
+								<text width={Fixed(40)}>Gain</text>
+								<slider min={-12} max={12} bind:value={gain} width={Fill} />
+								<text design={MonospacedDigits} text-align={Trailing} width={Fixed(40)}>{gain}</text>
+							</hstack>
+							<hstack>
+								<text width={Fixed(40)}>Zoom</text>
+								<slider min={0} max={1000} bind:value={zoom} width={Fill} />
+								<text design={MonospacedDigits} text-align={Trailing} width={Fixed(40)}>{zoom}</text>
+							</hstack>
+						</vstack>
+					</box>
+				</vstack>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>ACTIVITY</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<hstack spacing={12} width={Fill}>
+							<checkbox title="Working" bind:checked={busy} />
+							<progress indeterminate value={if busy "1" else "0"} />
+						</hstack>
+					</box>
+				</vstack>
+			</vstack>
+		{:else if tab == "Text"}
+			<vstack spacing={8} align={Fill}>
+				<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>NOTES</text>
+				<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+					<vstack spacing={6} align={Fill}>
+						<text-area bind:value={notes} height={AtLeast(140)} />
+						<text text-style={Caption1} color={SecondaryLabel}>{summary(notes)}</text>
+					</vstack>
+				</box>
+			</vstack>
+		{:else if tab == "Styles"}
+			<vstack spacing={14} align={Fill}>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>TEXT STYLES</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<vstack spacing={4}>
+							<text text-style={LargeTitle}>Large Title</text>
+							<text text-style={Title1}>Title 1</text>
+							<text text-style={Headline}>Headline</text>
+							<text>Body, the default</text>
+							<text text-style={Caption1} color={SecondaryLabel}>Caption, in the secondary label colour</text>
+							<text design={Monospaced}>Monospaced 0123456789</text>
+						</vstack>
+					</box>
+				</vstack>
+				<vstack spacing={8} align={Fill}>
+					<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>COLOURS</text>
+					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+						<vstack spacing={8}>
+							<hstack spacing={10}>
+								<hover onhover={|e| pointed = named(e, pointed, "Red")}>
+									<box fill={Red} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Orange")}>
+									<box fill={Orange} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Yellow")}>
+									<box fill={Yellow} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Green")}>
+									<box fill={Green} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Teal")}>
+									<box fill={Teal} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Blue")}>
+									<box fill={Blue} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Indigo")}>
+									<box fill={Indigo} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Purple")}>
+									<box fill={Purple} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Pink")}>
+									<box fill={Pink} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+								<hover onhover={|e| pointed = named(e, pointed, "Slate")}>
+									<box fill={Adaptive({ light: 0x24404b, dark: 0x9fc3cf })} radius={6} padding={Zero} width={Fixed(26)} height={Fixed(26)}><spacer /></box>
+								</hover>
+							</hstack>
+							<text text-style={Caption1} color={SecondaryLabel}>{caption(pointed)}</text>
+						</vstack>
+					</box>
+				</vstack>
+			</vstack>
+		{:else}
+			<vstack spacing={8} align={Fill}>
+				<text text-style={Subheadline} weight={Semibold} color={SecondaryLabel}>SHORTCUTS</text>
+				<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
+					<vstack spacing={8} align={Center} width={Fill}>
+						<text font-size={Fixed(48)} weight={Light} design={MonospacedDigits}>{presses}</text>
+						<hstack spacing={6}>
+							<image symbol="command" color={SecondaryLabel} />
+							<text text-style={Caption1} color={SecondaryLabel}>Command-N counts a press, Command-K resets it.</text>
+						</hstack>
+					</vstack>
+				</box>
+			</vstack>
+		{/if}
+	{/key}
+	<shortcut keys={[Cmd(N)]} onkey={|_| presses = presses + 1} />
+	<shortcut keys={[Cmd(K)]} onkey={|_| presses = 0} />
+</vstack>

@@ -27,3 +27,8 @@ spec ticker_tpl ticker
 spec fade_tpl fade
 spec about_tpl switch
 bundle about_tpl
+spec gallery_tpl controls
+spec gallery_tpl ranges
+spec gallery_tpl styles-text
+spec gallery_tpl hover
+spec gallery_tpl shortcuts

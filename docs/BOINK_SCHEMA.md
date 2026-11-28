@@ -1104,8 +1104,8 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | `Mac.Shortcut` | `Plain(key)`, `Cmd(key)`, `CmdShift(key)`, `With(List(Modifier), key)`; `Modifier : [Control, Option, Shift, Command]`; `Key`: A to Z, Digit0 to Digit9, F1 to F12, Return, Escape, Space, Tab, Delete, ForwardDelete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Minus, Equal, Comma, Period, Slash |
 | Wire | the shortcuts split by a space; one shortcut is its modifiers in the order `ctrl`, `option`, `shift`, `cmd`, each with `+`, then the key name: `cmd+n shift+cmd+z escape` |
 | `key` event | the text is the word of the shortcut that the host heard (`cmd+n`); `Mac.shortcut_word(Cmd(N))` gives the same text for a compare |
-| Prevent rule (host, T14) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
-| Text entry (host, T14) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
+| Prevent rule (host, M7: `platforms/macos/host/Shortcuts.swift`) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
+| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
 Why not `onkeydown` with a prevent rule:

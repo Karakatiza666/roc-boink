@@ -258,6 +258,9 @@ const Sink = struct {
     /// The text field with the focus (handle, gen), and its caret (bytes).
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// The nodes under the pointer that listen for `hover` (handle, gen), outermost first
+    /// (`pointer-move`; Hover.swift's `hovered`).
+    hovered: std.ArrayList([2]u32) = .empty,
     /// Spec mode: the animation player (the Swift host's rules, `anim_eval.zig` values).
     /// Off in the step list mode, whose `left` step ends the outros.
     anim_on: bool = false,
@@ -972,6 +975,108 @@ fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
     s.sync();
 }
 
+/// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
+/// packages/spec): the modifiers `ctrl`, `option`, `shift`, `cmd` in that order, each with a
+/// `+`, then the key of `Mac.Key` (docs/BOINK_SCHEMA.md 21.2). Null: not a key of `Mac.Key`.
+fn chordWord(chord: []const u8, buf: []u8) ?[]const u8 {
+    const eq = std.mem.eql;
+    var rest = chord;
+    var ctrl = false;
+    var alt = false;
+    var shift = false;
+    var meta = false;
+    while (true) {
+        if (std.mem.startsWith(u8, rest, "Control+") and rest.len > 8) {
+            ctrl = true;
+            rest = rest[8..];
+        } else if (std.mem.startsWith(u8, rest, "Alt+") and rest.len > 4) {
+            alt = true;
+            rest = rest[4..];
+        } else if (std.mem.startsWith(u8, rest, "Shift+") and rest.len > 6) {
+            shift = true;
+            rest = rest[6..];
+        } else if (std.mem.startsWith(u8, rest, "Meta+") and rest.len > 5) {
+            meta = true;
+            rest = rest[5..];
+        } else break;
+    }
+    const names = [_][2][]const u8{
+        .{ "Enter", "return" },       .{ "Escape", "escape" },   .{ " ", "space" },          .{ "Tab", "tab" },
+        .{ "Backspace", "delete" },   .{ "Delete", "forward-delete" }, .{ "Home", "home" },  .{ "End", "end" },
+        .{ "PageUp", "page-up" },     .{ "PageDown", "page-down" },    .{ "ArrowUp", "up" }, .{ "ArrowDown", "down" },
+        .{ "ArrowLeft", "left" },     .{ "ArrowRight", "right" },      .{ "-", "minus" },    .{ "=", "equal" },
+        .{ ",", "comma" },            .{ ".", "period" },        .{ "/", "slash" },
+    };
+    var key: []const u8 = "";
+    for (names) |p| if (eq(u8, rest, p[0])) {
+        key = p[1];
+    };
+    var one: [4]u8 = undefined;
+    if (key.len == 0 and rest.len == 1 and std.ascii.isAlphanumeric(rest[0])) {
+        one[0] = std.ascii.toLower(rest[0]);
+        key = one[0..1];
+    }
+    if (key.len == 0 and rest.len >= 2 and rest.len <= 3 and rest[0] == 'F') {
+        const k = std.fmt.parseInt(u8, rest[1..], 10) catch 0;
+        if (k >= 1 and k <= 12) key = std.fmt.bufPrint(&one, "f{d}", .{k}) catch return null;
+    }
+    if (key.len == 0) return null;
+    return std.fmt.bufPrint(buf, "{s}{s}{s}{s}{s}", .{
+        if (ctrl) "ctrl+" else "", if (alt) "option+" else "", if (shift) "shift+" else "", if (meta) "cmd+" else "", key,
+    }) catch null;
+}
+
+/// A key heard (C4): each `shortcut` element that lists the word gets `key` with it. A word
+/// with no Command and no Control key is left to a text field that has the focus.
+fn hearKey(s: *Sink, word: []const u8) Bad!void {
+    if (std.mem.indexOf(u8, word, "cmd+") == null and std.mem.indexOf(u8, word, "ctrl+") == null and
+        s.focus[0] != NONE and hasFocus(s, s.focus[0])) return;
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    s.findAll(0, "shortcut", null, &found);
+    for (found.items) |h| {
+        const keys = Sink.attrOf(s.node(h), "keys") orelse continue;
+        var it = std.mem.tokenizeScalar(u8, keys, ' ');
+        const listed = while (it.next()) |k| {
+            if (std.mem.eql(u8, k, word)) break true;
+        } else false;
+        if (listed and s.route(h, "key") != null) try send(s, h, "key", word);
+    }
+}
+
+/// The element of `h` (handle, gen) is still mounted.
+fn alive(s: *const Sink, e: [2]u32) bool {
+    return e[0] < s.nodes.items.len and s.nodes.items[e[0]] != null and s.nodes.items[e[0]].?.gen == e[1];
+}
+
+/// The pointer is over element `h`: the elements at or above it that listen for `hover`,
+/// outermost first, are the new chain; what left it gets `leave`, innermost first, then what
+/// joined it gets `enter`, outermost first (Hover.swift `hover`).
+fn pointerMove(s: *Sink, h: u32) Bad!void {
+    var next: std.ArrayList([2]u32) = .empty;
+    defer next.deinit(gpa);
+    var cur = h;
+    while (cur != NONE and cur != 0) {
+        const n = s.node(cur);
+        if (s.route(cur, "hover") != null) next.append(gpa, .{ cur, n.gen }) catch oom();
+        cur = n.parent;
+    }
+    std.mem.reverse([2]u32, next.items);
+    var live: std.ArrayList([2]u32) = .empty;
+    defer live.deinit(gpa);
+    for (s.hovered.items) |e| if (alive(s, e)) live.append(gpa, e) catch oom();
+    var kept: usize = 0;
+    while (kept < live.items.len and kept < next.items.len and live.items[kept][0] == next.items[kept][0] and live.items[kept][1] == next.items[kept][1]) kept += 1;
+    s.hovered.clearRetainingCapacity();
+    s.hovered.appendSlice(gpa, next.items) catch oom();
+    var i = live.items.len;
+    while (i > kept) {
+        i -= 1;
+        if (alive(s, live.items[i])) try send(s, live.items[i][0], "hover", "leave");
+    }
+    for (next.items[kept..]) |e| if (alive(s, e)) try send(s, e[0], "hover", "enter");
+}
+
 fn advance(s: *Sink, ms: i64) Bad!void {
     const end = s.now + ms;
     var fires: usize = 0;
@@ -1390,6 +1495,14 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
         return;
     }
+    if (eq(u8, verb, "press")) {
+        // A chord at the focus (C4): `press focused "Meta+n"`. The locator form is not read.
+        if (rest.len != 2 or !eq(u8, rest[0], "focused") or !isQuoted(rest[1])) return error.BadStep;
+        s.resetCounts();
+        var buf: [64]u8 = undefined;
+        const word = chordWord(rest[1][1..], &buf) orelse return failf("\"{s}\" is not a shortcut of Mac.Key", .{rest[1][1..]});
+        return hearKey(s, word);
+    }
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
@@ -1469,8 +1582,18 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (args.len != 1) return error.BadStep;
         return send(s, h, "change", try text1(args, 0));
     } else if (eq(u8, verb, "slide")) {
+        // The slider takes the value inside its range, as an NSSlider does, and sends `input`.
         if (args.len != 1) return error.BadStep;
-        return send(s, h, "change", args[0]);
+        const lo = std.fmt.parseFloat(f64, Sink.attrOf(n, "min") orelse "0") catch 0;
+        const hi = std.fmt.parseFloat(f64, Sink.attrOf(n, "max") orelse "100") catch 100;
+        const v = std.fmt.parseFloat(f64, args[0]) catch return error.BadStep;
+        var buf: [32]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{d}", .{@as(i64, @intFromFloat(@round(@min(@max(v, lo), hi))))}) catch return error.BadStep;
+        return send(s, h, "input", text);
+    } else if (eq(u8, verb, "pointer-move")) {
+        // The pointer is at the element: the hover chain changes (Hover.swift `hover`).
+        if (args.len != 0) return error.BadStep;
+        return pointerMove(s, h);
     } else if (eq(u8, verb, "check") or eq(u8, verb, "uncheck")) {
         if (args.len != 0) return error.BadStep;
         const want = eq(u8, verb, "check");

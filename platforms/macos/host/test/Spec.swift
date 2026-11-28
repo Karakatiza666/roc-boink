@@ -194,6 +194,14 @@ extension StepRun {
             let dir = ProcessInfo.processInfo.environment["BOINK_SHOT_DIR"] ?? FileManager.default.currentDirectoryPath
             screenshot(name.hasPrefix("/") ? name : dir + "/" + name, layers: true)
             return
+        case "press":
+            // A chord at the focus (C4): `press focused "Meta+n"`; the locator form is not read.
+            guard rest.count == 2, rest[0] == "focused", StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            probe.reset()
+            let chord = StepRun.unquoted(rest[1])
+            guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
+            try pressKey(word)
+            return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
             guard rest.count == 1 else { throw Stop.bad }
             let want = try num(rest[0])
@@ -294,6 +302,11 @@ extension StepRun {
             host.window.display()
             box.scroll(toRow: first)
             settleLists()
+        case "pointer-move":
+            // The pointer is at the element: the hover chain changes (Hover.swift `hover`),
+            // without the window server, as upstream's `hover` step does.
+            guard args.isEmpty else { throw Stop.bad }
+            host.hover(host.chain(under: host.shownView(n)), time: Bench.now())
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
             try send(n, "input", try text1(args, 0))
@@ -301,14 +314,97 @@ extension StepRun {
             guard args.count == 1 else { throw Stop.bad }
             try send(n, "change", try text1(args, 0))
         case "slide":
-            guard args.count == 1 else { throw Stop.bad }
-            try send(n, "change", args[0])
+            // The NSSlider takes the value inside its range; its value goes to `input`, as a
+            // drag does.
+            guard args.count == 1, var v = Double(args[0]) else { throw Stop.bad }
+            if let slider = n.view as? NSSlider {
+                slider.doubleValue = v
+                v = min(max(slider.doubleValue, slider.minValue), slider.maxValue)
+            }
+            try send(n, "input", String(Int(v.rounded())))
         case "check", "uncheck":
             guard args.isEmpty else { throw Stop.bad }
             let want = verb == "check"
             if checked(n) != want { try send(n, "change", want ? "true" : "false") }
         default:
             throw Stop.bad
+        }
+    }
+
+    /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
+    /// packages/spec): the modifiers `ctrl`, `option`, `shift`, `cmd`, then the key of `Mac.Key`
+    /// (docs/BOINK_SCHEMA.md 21.2). Nil: not a key of `Mac.Key`.
+    static func chordWord(_ chord: String) -> String? {
+        var rest = Substring(chord)
+        var held: Set<String> = []
+        let prefixes = [("Control+", "ctrl"), ("Alt+", "option"), ("Shift+", "shift"), ("Meta+", "cmd")]
+        scan: while true {
+            for (prefix, word) in prefixes where rest.hasPrefix(prefix) && rest.count > prefix.count {
+                held.insert(word)
+                rest = rest.dropFirst(prefix.count)
+                continue scan
+            }
+            break
+        }
+        let names: [String: String] = [
+            "Enter": "return", "Escape": "escape", " ": "space", "Tab": "tab", "Backspace": "delete",
+            "Delete": "forward-delete", "Home": "home", "End": "end", "PageUp": "page-up",
+            "PageDown": "page-down", "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left",
+            "ArrowRight": "right", "-": "minus", "=": "equal", ",": "comma", ".": "period", "/": "slash",
+        ]
+        var key: String
+        if let named = names[String(rest)] {
+            key = named
+        } else if rest.count == 1, rest.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) {
+            key = rest.lowercased()
+        } else if rest.count >= 2, rest.count <= 3, rest.hasPrefix("F"), let k = Int(rest.dropFirst()), k >= 1, k <= 12 {
+            key = "f\(k)"
+        } else {
+            return nil
+        }
+        for (_, word) in prefixes.reversed() where held.contains(word) { key = word + "+" + key }
+        return key
+    }
+
+    /// The key down of a word (`cmd+n`): modifiers, a key code for the keys with no
+    /// character, a character for the others.
+    static func keyEvent(_ word: String, windowNumber: Int) -> NSEvent? {
+        var flags: NSEvent.ModifierFlags = []
+        var key = Substring(word)
+        while let plus = key.firstIndex(of: "+") {
+            switch key[..<plus] {
+            case "ctrl": flags.insert(.control)
+            case "option": flags.insert(.option)
+            case "shift": flags.insert(.shift)
+            case "cmd": flags.insert(.command)
+            default: return nil
+            }
+            key = key[key.index(after: plus)...]
+        }
+        var code: UInt16 = 0
+        var chars = String(key)
+        if let named = Host.namedKeys.first(where: { $0.value == chars }) {
+            code = named.key
+        } else if let punctuation = Host.punctuationKeys.first(where: { $0.value == chars }) {
+            chars = punctuation.key
+        }
+        return NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: code)
+    }
+
+    /// A key down of `word` through the application's event path, so the key monitor of
+    /// Shortcuts.swift sees it first (no real keyboard; the window is not made key).
+    func pressKey(_ word: String) throws {
+        guard let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) else {
+            throw fail("no key event for \(word)")
+        }
+        let seen = host.keysHeard
+        NSApp.sendEvent(event)
+        if host.keysHeard == seen {
+            fputs("boink-macos: the key monitor did not see \(word): the matcher gets it directly\n", __stderrp)
+            _ = host.hear(event)
         }
     }
 

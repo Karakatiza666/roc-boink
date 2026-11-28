@@ -1,0 +1,28 @@
+test "Gallery: controls"
+ok 1 expect-visible text "Gallery"
+ok 2 expect-visible text "You picked Apple"
+ok 3 expect-value role combobox "" "Apple"
+ok 4 expect-value role slider "" @0 "40"
+ok 5 expect-attr role progressbar "" @0 "value" "40"
+ok 6 screenshot "gallery_tpl-controls.png"
+ok 7 select-option role combobox "" "Cherry"
+ok 8 expect-visible text "You picked Cherry"
+ok 9 expect-value role combobox "" "Cherry"
+ok 10 expect-checked label "Working" false
+ok 11 expect-attr role progressbar "" @1 "value" "0"
+ok 12 check label "Working"
+ok 13 expect-checked label "Working" true
+ok 14 expect-attr role progressbar "" @1 "value" "1"
+ok 15 uncheck label "Working"
+ok 16 expect-attr role progressbar "" @1 "value" "0"
+ok 17 press focused "Meta+n"
+ok 18 press focused "Meta+n"
+ok 19 select-option role radiogroup "" "Shortcuts"
+ok 20 expect-visible text "2"
+ok 21 expect-absent text "CHOICE"
+ok 22 expect-count role slider "" 0
+ok 23 select-option role radiogroup "" "Controls"
+ok 24 expect-visible text "You picked Cherry"
+ok 25 expect-value role combobox "" "Cherry"
+ok 26 expect-law
+passed 26 of 26

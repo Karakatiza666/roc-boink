@@ -260,6 +260,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     var hovered: [Node] = []
     /// Benchmark counters (step M17); nil when off.
     let bench: Bench? = nil
+    /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
+    /// of key downs it has seen (a spec run checks that its key reached it).
+    var keyMonitor: Any?
+    var keysHeard = 0
     /// Layout constraints the host made for a view, by view and purpose.
     var constraints: [ObjectIdentifier: [String: NSLayoutConstraint]] = [:]
     /// Views a framed stack places by frame (Frames.swift).
@@ -343,6 +347,7 @@ final class Host: NSObject, NSTextFieldDelegate {
             document.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
         ])
         window.contentView = content
+        listenForShortcuts()
     }
 
     // MARK: Turns
@@ -365,6 +370,8 @@ final class Host: NSObject, NSTextFieldDelegate {
         if stopped { return }
         stopped = true
         halted = true
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
         for timer in timers.values { timer.invalidate() }
         for source in sources.values { source.invalidate() }
         timers.removeAll()
