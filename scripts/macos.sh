@@ -41,6 +41,19 @@
 #                                      test host's golden; scripts/spec-verdict.sh), the tree dumps
 #                                      and the log in .tmp/macos/APP.SPEC.err; a `screenshot`
 #                                      step writes its PNG into .tmp/macos/
+#   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
+#                                      capitalized): Contents/MacOS/NAME, Info.plist,
+#                                      Resources/AppIcon.icns (made from assets/icon.png) and
+#                                      Resources/assets/ (a copy of the app's assets/); ad-hoc
+#                                      signed; then `bundle-check`
+#   scripts/macos.sh bundle-check APP  a file check of that bundle, no launch: the executable, the
+#                                      plist (plutil -lint, the keys), the icon (a valid icns) and
+#                                      every file of the app's assets/ in Resources/assets/
+#
+# The assets of an app (platforms/macos/host/Assets.swift) are found from ROC_ASSETS, then from
+# the bundle (Contents/Resources/assets), then beside the program. `app` and `spec` set ROC_ASSETS
+# to examples/macos/APP/assets (the example folder) for a program outside a bundle; BOINK_EXE=
+# PROGRAM runs `spec` on another program (the bundle's executable), with the bundle's own assets.
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
 set -euo pipefail
@@ -200,6 +213,16 @@ nm_check() { # exe
 	return $bad
 }
 
+# The ROC_ASSETS word for a program: the app's assets/ in the example folder; nothing for a
+# program inside a bundle (it finds its own Resources/assets) or for an app without assets/.
+assets_of() { # app exe
+	case $2 in
+	*.app/Contents/MacOS/*) return 0 ;;
+	esac
+	[ -d "examples/macos/$1/assets" ] && echo "ROC_ASSETS=$ROOT/examples/macos/$1/assets"
+	return 0
+}
+
 # The step mode of the test host (scripts/macos.sh host test) on a built app.
 app() { # app
 	local app=$1 exe=$ROOT/$OUT/$1 name=${1%_tpl} code=0
@@ -209,7 +232,7 @@ app() { # app
 	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
 	rm -f "$OUT/$app.out" "$OUT/$app.err" "$OUT/$app.png"
 	# At most 120 s (macOS has no timeout(1)): perl's alarm ends the app.
-	BOINK_STEPS="$ROOT/$steps" BOINK_SHOT="$ROOT/$OUT/$app.png" \
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$ROOT/$steps" BOINK_SHOT="$ROOT/$OUT/$app.png" \
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$OUT/$app.out" 2> "$OUT/$app.err" || code=$?
 	echo "macos: app $app: exit $code, transcript $OUT/$app.out ($(wc -l < "$OUT/$app.out" | tr -d ' ') lines)"
 	if [ -s "$OUT/$app.err" ]; then
@@ -227,7 +250,7 @@ app() { # app
 
 # A spec of an app (examples/macos/APP/specs/SPEC.scm) in the spec mode of the test host.
 spec() { # app spec
-	local app=$1 name=$2 exe=$ROOT/$OUT/$1 code=0
+	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0
 	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name
 	local verdict=$OUT/$app.$name.verdict err=$OUT/$app.$name.err
 	[ -f "$scm" ] || { echo "macos: no $scm" >&2; return 1; }
@@ -245,7 +268,7 @@ spec() { # app spec
 		cp "$work/$name.refused" "$verdict"
 	else
 		# At most 120 s (macOS has no timeout(1)); exit 1 is a failed step, which the golden may expect.
-		BOINK_STEPS="$ROOT/$work/$name.txt" BOINK_SHOT_DIR="$ROOT/$OUT" \
+		env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$ROOT/$work/$name.txt" BOINK_SHOT_DIR="$ROOT/$OUT" \
 			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
 		if [ "$code" -gt 1 ]; then
 			cat "$verdict"
@@ -272,12 +295,89 @@ spec() { # app spec
 	echo "macos: spec $app $name: pass (the verdict lines equal ${scm%.scm}.verdict)"
 }
 
+# The bundle name of an app: about_tpl is About.
+bundle_name() { # app
+	local name=${1%_tpl}
+	printf '%s%s' "$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')" "${name:1}"
+}
+
+# NAME.app of a built app: the program, Info.plist, the icon and the assets.
+bundle() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 name dir src=examples/macos/$1/assets iconset size
+	name=$(bundle_name "$app")
+	dir=$ROOT/$OUT/$name.app
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ -f "$src/icon.png" ] || { echo "macos: no $src/icon.png (the icon of the bundle)" >&2; return 1; }
+	rm -rf "${dir:?}"
+	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
+	cp "$exe" "$dir/Contents/MacOS/$name"
+	cp -R "$src" "$dir/Contents/Resources/assets"
+	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
+	iconset=$ROOT/$OUT/$name.iconset
+	rm -rf "${iconset:?}"
+	mkdir -p "$iconset"
+	for size in 16 32 128 256 512; do
+		sips -z $size $size "$src/icon.png" --out "$iconset/icon_${size}x${size}.png" > /dev/null
+		sips -z $((size * 2)) $((size * 2)) "$src/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+	done
+	iconutil -c icns "$iconset" -o "$dir/Contents/Resources/AppIcon.icns"
+	cat > "$dir/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>$name</string>
+	<key>CFBundleIdentifier</key><string>dev.boink.$name</string>
+	<key>CFBundleName</key><string>$name</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+	codesign --force --sign - "$dir"
+	echo "macos: $dir"
+	bundle_check "$app"
+}
+
+# A file check of the bundle (no launch, no Finder).
+bundle_check() { # app
+	local app=$1 name dir src=examples/macos/$1/assets bad=0 f
+	name=$(bundle_name "$app")
+	dir=$ROOT/$OUT/$name.app
+	need() { # what command...
+		local what=$1
+		shift
+		if "$@" > /dev/null 2>&1; then echo "  ok   $what"; else echo "  FAIL $what"; bad=1; fi
+	}
+	[ -d "$dir" ] || { echo "macos: no $dir (scripts/macos.sh bundle $app)" >&2; return 1; }
+	echo "macos: bundle-check $name.app"
+	need "Contents/MacOS/$name is executable" test -x "$dir/Contents/MacOS/$name"
+	need "Info.plist is a valid plist" plutil -lint "$dir/Contents/Info.plist"
+	need "CFBundleExecutable is $name" test "$(plutil -extract CFBundleExecutable raw "$dir/Contents/Info.plist")" = "$name"
+	need "CFBundleIconFile is AppIcon" test "$(plutil -extract CFBundleIconFile raw "$dir/Contents/Info.plist")" = AppIcon
+	need "Resources/AppIcon.icns is an icns" test "$(head -c 4 "$dir/Contents/Resources/AppIcon.icns")" = icns
+	rm -rf "${OUT:?}/check.iconset"
+	need "Resources/AppIcon.icns holds the 1024 px icon" sh -c "iconutil -c iconset '$dir/Contents/Resources/AppIcon.icns' -o '$OUT/check.iconset' && test -f '$OUT/check.iconset/icon_512x512@2x.png'"
+	while read -r f; do
+		need "Resources/assets/$f is $src/$f" cmp "$src/$f" "$dir/Contents/Resources/assets/$f"
+	done < <(cd "$src" && find . -type f | sed 's|^\./||' | sort)
+	need "the ad-hoc signature holds" codesign --verify --strict "$dir"
+	[ $bad -eq 0 ] || { echo "macos: FAIL bundle-check $name.app"; return 1; }
+	echo "macos: bundle-check $name.app: pass"
+}
+
 case ${1:-} in
 versions) versions ;;
 typecheck) typecheck ;;
 host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
 app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
+bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
+bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;
 build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
 nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;
