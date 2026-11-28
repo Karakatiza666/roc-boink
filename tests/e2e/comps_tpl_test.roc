@@ -1,0 +1,108 @@
+# `{#await}` in a component (examples/comps_tpl, docs/BOINK_TASK_WRITES.md "AW6.3 result"), on
+# the check host. Comps.boink uses the component Look.boink twice: use 1 at the root field `a`
+# (`label="one"`), use 2 in each item of `rows` (`label={title}`). The task of each use reads
+# the state field `q` and the prop `label`: its default key is both, and it binds them at its
+# start. The `{:then}` part has an each over the state list `tags` and a nested await.
+# `stat_all` 4 and 5 (check host) count the tasks awaits started and the settles that swapped
+# a part in; `app.tasks()` the tasks that run. A `q` that starts with "slow" takes 2 s.
+# - Mount: 4 starts (use 1, the uses of rows 1 and 2, the nested await of use 1's part);
+#   row 1 fails at once (`{:catch}`), row 2 is pending. Row 2's task shows row 2 (a start that
+#   binds another env would bind row 1).
+# - A write of `a.q` restarts use 1 only (its key), then its nested task.
+# - A write of `title` restarts the uses in the items only (their prop), not use 1.
+# - Row 2 settles: its part shows the items of its own `tags` (env index `d + scope.step`).
+# - A drop in the part (mode 8 masked by the use's modes): the tag goes, no start.
+# - A write of `a.n` starts nothing (the key is the same).
+# - Dropping row 2 cancels its running task (1 cancel), and it settles nothing later.
+# - The render law holds after every update.
+app [main!] {
+	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
+	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
+}
+
+import pf.Sleep
+import Browser
+
+main! = |_args| {
+	{ browser, page } = Browser.open!("comps_tpl", "#rows")?
+
+	# Mount: use 1 settles and starts its nested task, which settles; row 1 (empty `q`) settles
+	# its `{:catch}` part; row 2 runs (2 s).
+	wait_eq!(page, text_of("#use1 .got2"), "one a/2: \"after 300\"", Mount, 40)?
+	expect_eq!(page, "${text_of("#use1 .got")} + '|' + ${text_of("#use1 .tag")} + '|' + ${text_of("#row-1 .err")} + '|' + ${text_of("#row-2 .wait")}", "one a: \"after 300\"|x|Missing(\"T\")|wait slow", MountTexts)?
+	expect_eq!(page, counts, "4|3|1", MountCounts)?
+	law!(page, LawMount)?
+
+	# A write of `a.q`: use 1 starts again (its key), the uses in the items do not.
+	page.find("#edit-a").click!()?
+	expect_eq!(page, "${counts} + '|' + ${text_of("#use1 .wait")} + '|' + ${text_of("#row-2 .wait")}", "5|3|2|wait ax|wait slow", EditA)?
+	law!(page, LawEditA)?
+	wait_eq!(page, text_of("#use1 .got2"), "one ax/2: \"after 300\"", EditASettled, 40)?
+	expect_eq!(page, "${counts} + '|' + ${text_of("#use1 .got")}", "6|5|1|one ax: \"after 300\"", EditACounts)?
+	law!(page, LawEditASettled)?
+
+	# A write of `title`: the uses in the items start again (their prop), use 1 keeps its parts.
+	page.find("#title").click!()?
+	wait_eq!(page, text_of("#row-1 .err"), "Missing(\"T!\")", Title, 40)?
+	expect_eq!(page, "${counts} + '|' + ${text_of("#row-2 .wait")} + '|' + ${text_of("#use1 .got2")}", "8|6|1|wait slow|one ax/2: \"after 300\"", TitleCounts)?
+	law!(page, LawTitle)?
+
+	# Row 2 settles with the new title; its part shows its own tags and starts its nested task.
+	wait_eq!(page, text_of("#row-2 .got"), "T! slow: \"after 2000\"", Use2Settled, 40)?
+	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")}", "9|7|1|y,z", Use2Counts)?
+	law!(page, LawUse2)?
+
+	# A drop in the part: its mode (8, a drop self) is masked by the use's modes (1 in an item),
+	# so the host refreshes the place (24 hole calls, 4 keys calls), not one row. The tag goes;
+	# no start.
+	page.find("#row-2 em.tag:first-of-type").click!()?
+	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")} + '|' + app.stats.calls + '|' + app.stats.keys", "9|7|1|z|24|4", DropTag)?
+	law!(page, LawDropTag)?
+
+	# A write of `a.n`: the key of use 1 is the same, no start; its part shows the new `n`.
+	page.find("#bump-a").click!()?
+	expect_eq!(page, "${counts} + '|' + ${text_of("#use1 .n")}", "9|7|1|1", BumpA)?
+	law!(page, LawBumpA)?
+
+	# Drop row 2 while its nested task runs: 1 cancel, and no settle later.
+	page.find("#drop-2").click!()?
+	expect_eq!(page, "${counts} + '|' + ${rows}", "9|7|0|row-1", Dropped)?
+	law!(page, LawDropped)?
+	Sleep.millis!(2500)?
+	expect_eq!(page, counts, "9|7|0", NoStaleSettle)?
+	law!(page, LawNoStale)?
+	browser.close!()?
+	Ok({})
+}
+
+rows = "Array.from(document.querySelectorAll('#rows > li')).map((e) => e.id).join(',')"
+
+text_of = |sel| "(document.querySelector('${sel}') || {}).textContent"
+
+all_text = |sel| "Array.from(document.querySelectorAll('${sel}')).map((e) => e.textContent).join(',')"
+
+# `stat_all` 4 and 5 (check host): the tasks awaits started, the settles; then the running tasks.
+counts = "app.exports.stat_all(4) + '|' + app.exports.stat_all(5) + '|' + app.tasks()"
+
+law! = |page, label| {
+	got = Browser.law!(page)?
+	if got.starts_with("ok ") Ok({}) else Err(RenderLaw(label, got))
+}
+
+expect_eq! = |page, js, want, label| {
+	got = Browser.eval!(page, js)?
+	if got == want Ok({}) else Err(Mismatch(label, got))
+}
+
+# Poll every 100 ms, `tries` times.
+wait_eq! = |page, js, want, label, tries| {
+	got = Browser.eval!(page, js)?
+	if got == want {
+		Ok({})
+	} else if tries == 0 {
+		Err(Mismatch(label, got))
+	} else {
+		Sleep.millis!(100)?
+		wait_eq!(page, js, want, label, tries - 1)
+	}
+}

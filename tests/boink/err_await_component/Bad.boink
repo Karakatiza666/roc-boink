@@ -9,4 +9,4 @@ load! : Str, Io({}) => Try(Str, [Canceled])
 load! = |q, _io| Ok(q)
 </script>
 
-<div>{#await |io| load!(q, io) then s}<p>{label}: {s}</p>{/await}</div>
+<column>{#await |io| load!(q, io) then s}<label>{label}: {s}</label>{/await}</column>

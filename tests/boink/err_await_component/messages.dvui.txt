@@ -1,0 +1,7 @@
+── ● AWAIT COMPONENT ── Bad.boink:12:9
+
+12 | <column>{#await |io| load!(q, io) then s}<label>{label}: {s}</label>{/await}</column>
+             ^
+
+`{#await}` in a component on the dvui target: not yet (step 6.3d); the html target has it. Put it in the template that uses the component.
+

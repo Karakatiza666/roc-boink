@@ -144,7 +144,7 @@ Rules that follow from this:
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
 | Supported (AW9.3, example [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink)): a task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part; the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
 | A list method in a handler that moves keys (`rows = rows.swap(0, 1)`) states a shape edit, which the DVUI engine check refuses ("a key of an each changed"); write the list through a named function (`rotate` in `examples/dvui_tpl/rows`, `flip` in the golden), a plain write | SW1 |
-| Not in a component (`AWAIT COMPONENT`) | AW6.3 |
+| Not in a component (`AWAIT COMPONENT`). The html target has it (AW6.3) | AW6.3d |
 | An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 
 ## What a template cannot do on DVUI
@@ -155,4 +155,4 @@ Rules that follow from this:
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |
-| `{#await}` in a component (`AWAIT COMPONENT`, plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | an `{#await}` in the template that uses the component. The L3 `View.await` in a `Dvui.roc` view |
+| `{#await}` in a component (`AWAIT COMPONENT`, step 6.3d of plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md); the html target has it since AW6.3) | an `{#await}` in the template that uses the component. The L3 `View.await` in a `Dvui.roc` view |

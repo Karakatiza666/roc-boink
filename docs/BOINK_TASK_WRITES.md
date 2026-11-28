@@ -2318,3 +2318,98 @@ There is no e2e test yet: no component has an await, so no settle reaches a comp
 | `scripts/ci.sh --only dvui-check` | pass |
 | `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
 | `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts_tpl.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts_tpl 107841, budget `-`. After: pass, every size equals the record |
+
+## AW6.3 result: `{#await}` in a component (html)
+
+Built 2026-11-28 on `9fa2520`, as steps 6.3b, 6.3c and 6.3e of `.tmp/design/aw63.md` (decisions U2, U3, U4, U6). boink only: `zig/boink/src/gen.zig`, a new golden, a new example and its browser test, the e2e lists. Core, the engine, the hosts and glue are unchanged. Step 6.3a (the settle of a component's `ops`, D1) is the section "AW6.3a result".
+
+### AW6.3.1 What was built (6.3b)
+
+| Part | Change |
+|---|---|
+| The check | `AWAIT COMPONENT` only in a component on the view lowering (DVUI), with a narrower message: "not yet (step 6.3d); the html target has it". macOS has `AWAIT TARGET` first |
+| A prop in a task (U2) | A prop is a function of `(m, env, d)`, so the task binds it at its start, as a field. `lowerAwait` accepts it. `AWAIT TASK` is a guard for handler names only |
+| Default key (U2) | The prop names join the model names: `Str.inspect((q, label))` |
+| Task | `boink_task_K = \|scope, props, vs..., m, env, d\|` (`_scope`, `_props` when not read) |
+| Starts | `boink_await_K = \|scope, props\| boink_start(\|m, env, d\| boink_task_K(scope, props, m, env, d), \|boink_r\| boink_part_P(scope, props, boink_r), ...)`: a function, so each use has its own start (design 2.7). The view writes `boink_await_K(scope, props)`; a nested start (`startCall`) passes `scope, props` and the outer values |
+| `boink_start` | No annotation in a component (its module names no root model); the use types it |
+| Part tables | `boink_i, scope, props, vs..., m, env, d[, ev]` |
+| Part view (U3) | `boink_part_P = \|scope, props, vs\|`; no `/@part` root and no AW5 labels (`viewLabels` is false in a component's part tree): the part reads all, and the label scope of the use's place (op 7 in the parent) gives its labels |
+| Part refs | `tRef`, `kRef`: `\|m, env, d\| boink_texts_pP(i, scope, props, vs, m, env, d)`. `hrefEvent`: `On(event, U8.bitwise_and(mode, scope.modes), Pure(...))`, the mask of `boink_on` |
+| Root tables | The AW3 rescan (part arms in their own tables) also sets `scope`/`_scope` and `props`/`_props` from the root arms |
+| Op list | `boink_aw = \|scope, props, boink_j, boink_cx, boink_settle!\|`, `0 => boink_await_0(scope, props)`; op 17: `boink_aw(scope, props, boink_o.j, ...)`. The settle is the one of the component's `ops` (AW6.3a) |
+| An each over a part value | `boink_item_N = \|scope, boink_vP, env, d\|` in a component: its env index is `env.get(d + scope.step)` |
+| `boink explain` | A part row: `scope  {:then} part  reads all (in a component; its place gives its labels where it is used)` |
+
+### AW6.3.2 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await component (AW6.3)" | The task head and prelude (state and prop), the key `Str.inspect((q, label))`, `boink_await_0 = \|scope, props\| ...`, the view's `boink_await_0(scope, props)`, a nested start with `scope, props, boink_v0`, the part table and view heads, the two masked part handlers (mode 0 and a drop, 8), an each in the part at `d + scope.step`, `boink_aw` and op 17, `boink_template` with the settle; no `boink_start :`, no `/@part`, no `boink_scope(`; the explain row; with `key={q}` the root table is `_props` while the part reads the prop (the rescan); DVUI is `AWAIT COMPONENT` |
+| Golden `tests/boink/await_comp` | `Child.boink` (a component; its task reads `q` and the prop `label`; the `{:then}` part has a pure handler that writes `q`, an each over the state list `tags` with a drop, and a nested await; a `{:catch}` part) and `Parent.boink` (use 1 at the root field `a` with `label="one"`, use 2 in each item of `rows` with `label={title}`). Module, map, explain of both; `roc check`; `roc test`: the keys of the three uses, a write of `a.q` changes only use 1's key, a write of `title` only the item uses' keys, the component's handler writes its own use's state, a drop of an item drops its await, the op list equals `Template.lower(view)`; the law in each |
+| Golden `err_await_component` | Now a run.sh case (as `err_await_task` was): with a DVUI `app.roc` boink fails with `messages.dvui.txt`; `--target=html` compiles the same template. Not a `messages.txt` case: `tests/lsp/client.py` reads those with the html schema |
+| Other goldens | Unchanged (byte-identical) |
+
+### AW6.3.3 The browser test (6.3c)
+
+`examples/comps_tpl` (kept apart from `parts_tpl`, which stays await-free for its size row): `Comps.boink` uses `Look.boink` at `a` (`label="one"`) and in each row (`label={title}`). Row 1 has an empty `q` (its task fails at once: `{:catch}`); row 2 is at index 1 in the env and its `q` is "slow" (2 s). `tests/e2e/comps_tpl_test.roc` runs on the check host (`stat_all` 4 and 5: starts and settles; `app.tasks()`), in part 2 of `scripts/boink-e2e.sh` and of `tests/e2e/parts.txt`.
+
+| Step | Starts | Settles | Tasks | Checked |
+|---|---|---|---|---|
+| Mount | 4 | 3 | 1 | use 1 and its nested part (`one a/2`), its tag `x`; row 1 `Missing("T")`; row 2 `wait slow`; law |
+| Write `a.q` | 5 | 3 | 2 | use 1 pending again (`wait ax`), row 2 unchanged; law |
+| Use 1 settles | 6 | 5 | 1 | `one ax`, then its nested task; law |
+| Write `title` | 8 | 6 | 1 | rows 1 and 2 start again (their prop); row 1 `Missing("T!")`; use 1 keeps its parts; law |
+| Row 2 settles | 9 | 7 | 1 | `T! slow`; its tags `y,z` (its own state, at `d + scope.step`); its nested task runs; law |
+| Drop a tag in row 2's part | 9 | 7 | 1 | the tag goes; 24 hole calls, 4 keys calls (mode 8 masked to 0 by the use's modes 1: the place refreshes); law |
+| Write `a.n` | 9 | 7 | 1 | no start; use 1's part shows `n` 1; law |
+| Drop row 2 (nested task runs) | 9 | 7 | 0 | 1 cancel; law; 2.5 s later still 7 settles (no stale settle); law |
+
+The design's "mount 3 starts" became 4: the env mutant needs an item use at index 1 (the parent's `env.get(d) ?? 0` binds row 1 for a start with env `[]`), so the example has a first row.
+
+### AW6.3.4 Mutants (each applied, run, then reverted; `.tmp/aw63b/mut/*.res`, `*.diff`)
+
+The golden check (`mut/golden.res`) generates `tests/boink/await_comp` with the mutant boink; `boink-test` compares those files byte for byte.
+
+| Mutant | Result |
+|---|---|
+| `m1`: the task env `[]` (`boink_task_K(scope, props, ..., m, [], d)`) | As written, `roc build` of `comps_tpl` fails (unused `env`). `m1b` (`\|m, _env, d\|`): killed by `comps_tpl_test` `MountTexts` (row 2 binds row 1: `Missing("T")\|undefined`); `Child.roc` differs |
+| `m2`: the prop left out of the default key | Killed by `comps_tpl_test` `Title` (row 1 still `Missing("T")`); `Child.roc` differs. The golden's `roc test` and the unit test check the key too (not run on this mutant) |
+| `m3`: a part `On` without the mode mask | `comps_tpl_test` passes (equivalent on web: the drop step gives 24 calls, 4 keys with and without the mask). Caught by the golden (`Child.roc` differs, 4 lines). The unit test checks the two masked `On` strings (not run on this mutant) |
+| `m4`: no `d + scope.step` (`envIdx` in a component without `scope.step`) | Killed by `comps_tpl_test` `Use2Counts` (`z,z`); `Child.roc` differs |
+| `m5`: the parent dedups `boink_comp` arms by tag | Killed by `comps_tpl_test` `MountTexts` (the item uses run with use 1's scope); `Parent.roc` differs |
+| `m6`: the settle not threaded (the parent passes `\|_, _\| {}`) | As written, `roc build` fails (unused `boink_settle!` in `boink_comp`). `m6b` (`if Bool.False`): `roc build` fails ("unconditional condition"). `m6c` (`\|b, p\| if b == 4294967295 boink_settle!(b, p) else {}`): killed by `comps_tpl_test` `Mount` (no part ever settles: `undefined`). The AW6.3a unit test checks the call text (not run on this mutant) |
+
+### AW6.3.5 Gates (each capped, one at a time; base `9fa2520`; `.tmp/aw63b/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 223 PASS lines, 0 FAIL (the zig unit tests; `await_comp` with roc check and roc test; `err_await_component` as run.sh; `boink check examples/comps_tpl/app.roc`). Every older golden is byte-identical. Two earlier runs failed only on wrong expectations of the new unit test (`boink-test-1.res`, `boink-test-2.res`), fixed in the test |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` (roc through the build-and-exec shim `.tmp/rocwrap/roc`) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 10, failed 0` (with `comps_tpl_test`) |
+| `scripts/ci.sh --only dvui-check` | pass |
+| `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
+| `scripts/perf-record.sh sizes` | pass, every size equals the record (of `0b91f32`, MC4) |
+
+### AW6.3.6 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+| App | Record | AW6.3 | Δ |
+|---|---|---|---|
+| counter, jsbench, todomvc, stress, shared, widgets | 73,714, 95,893, 119,581, 146,362, 100,069, 324,134 | equal | 0 |
+| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | 72,514, 84,715, 102,314, 103,930 | equal | 0 |
+| parts_tpl (no budget) | 107,967 | equal | 0 |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 |
+
+No app in the list has an await in a component: `parts_tpl` has components with no await, and their output did not change.
+
+### AW6.3.7 Left and findings
+
+| Item | What |
+|---|---|
+| 6.3d (desktop session) | DVUI components: `AWAIT COMPONENT` stays in `analyseAwait` for `g.component and g.viewLowering()`. The view lowering of a component writes no labels (`viewLabels`), so a DVUI component's part already reads all. Needed: the DVUI check removed, a golden `target_dvui_await_comp` (the `await_comp` shape on the DVUI schema), a dvui script, and the mutant "start ignores env" |
+| 6.5b | macOS host (unchanged) |
+| Finding: the mask is equivalent on web | A component's part handlers have modes 0 and 8 (drop self); in an item the use's modes are 1, so the mask gives 0. Without the mask the check host gives the same calls (24 holes, 4 keys on a tag drop) and the law holds. Only the golden and the unit test see it |
+| Finding: number literals in a component | A component module has no annotations: `n = n + 1` with `n : U64` fails `roc check` at the use (`U64, Dec -> U64`). The goldens write `1.U64`. Not changed here (it is not an await rule) |
+| Finding: unused names fail an app build | A mutant that leaves `env` or `boink_settle!` unused, or an `if Bool.False`, fails `roc build` through boink's warnings, before any test runs |
+| Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps_tpl`, design 2.7): no IR dump was made |

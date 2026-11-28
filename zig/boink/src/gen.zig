@@ -944,12 +944,18 @@ pub const Gen = struct {
     }
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
-        if (g.texts.items[i].part) |p| return g.print("|m, env, d| boink_texts_p{d}({d}, {s}, m, env, d)", .{ p, i, try g.partArgs(try g.partChain(p)) });
+        if (g.texts.items[i].part) |p| return g.print("|m, env, d| boink_texts_p{d}({d}, {s}{s}, m, env, d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
         return if (g.component) g.print("boink_t(scope, props, {d})", .{i}) else g.print("boink_t({d})", .{i});
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
-        if (g.keys.items[i].part) |p| return g.print("|m, env, d| boink_keys_p{d}({d}, {s}, m, env, d)", .{ p, i, try g.partArgs(try g.partChain(p)) });
+        if (g.keys.items[i].part) |p| return g.print("|m, env, d| boink_keys_p{d}({d}, {s}{s}, m, env, d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
         return if (g.component) g.print("boink_k(scope, props, {d})", .{i}) else g.print("boink_k({d})", .{i});
+    }
+
+    /// `scope, props, ` before the part values in a component (AW6.3): the part's tables, view,
+    /// task and start take them, as the component's own functions do.
+    fn partSp(g: *const Gen) []const u8 {
+        return if (g.component) "scope, props, " else "";
     }
 
     /// The number of arms of `table` in the module's own tables (not in an await part).
@@ -1858,7 +1864,8 @@ pub const Gen = struct {
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
         if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html and dvui targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
-        if (g.component) return g.fail(aw.open, "AWAIT COMPONENT", "`{{#await}}` in a component: not yet; put it in the template that uses the component.", .{});
+        // A component on html has it (AW6.3); a DVUI component lowers its view, step 6.3d.
+        if (g.component and g.viewLowering()) return g.fail(aw.open, "AWAIT COMPONENT", "`{{#await}}` in a component on the {s} target: not yet (step 6.3d); the html target has it. Put it in the template that uses the component.", .{g.opts.schema.name});
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
         try g.analyse(aw.pending);
@@ -1911,8 +1918,9 @@ pub const Gen = struct {
         // the env of the host's call, so a task may read an item, its index or `selected`
         // (AW6.2), also in a `{:then}` or `{:catch}` part (AW9.2), and in the view lowering
         // (DVUI, AW9.3: the await's scope is its key's read set, the item paths it reads).
-        // A prop (only in a component, where `AWAIT COMPONENT` comes first) and a handler's
-        // names (only in a handler) are not in scope here: `AWAIT TASK` is a guard.
+        // A prop (only in a component, AW6.3) is a function of the model, the env and the depth,
+        // so the task binds it at its start too. A handler's names (only in a handler) are not
+        // in scope here: `AWAIT TASK` is a guard.
         var item = false;
         for (bs) |b| switch (b.kind) {
             .field, .model, .part, .const_ => {},
@@ -1921,7 +1929,7 @@ pub const Gen = struct {
                 item = true;
             },
             .item, .index, .selected => item = true,
-            .prop => return g.awaitTaskFail(tc, b.name, "a prop"),
+            .prop => {},
             .event, .ctx, .barrier => return g.awaitTaskFail(tc, b.name, "a name of a handler"),
         };
         // The task function: its prelude reads the model at the start.
@@ -1942,10 +1950,11 @@ pub const Gen = struct {
             // label `rows[].n`, gives the same key and starts no task); an index and
             // `selected` by name. In the op list the key's read set has the list (`rows
             // rows.q`), and the write mask of `rows[].n` has the list bit, so that write
-            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3).
+            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3). Each prop it
+            // reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
             for (bs) |b| switch (b.kind) {
-                .field, .model => {
+                .field, .model, .prop => {
                     try keep.append(g.a, .{ .name = b.name, .kind = b.kind });
                     try vals.append(g.a, b.name);
                 },
@@ -2001,14 +2010,15 @@ pub const Gen = struct {
         return .{ .await_ = .{ .id = id, .pending = pending } };
     }
 
-    /// `AWAIT TASK`: a guard. Since AW9.3 no template reaches it (see `lowerAwait`).
+    /// `AWAIT TASK`: a guard. Since AW9.3 no template reaches it (see `lowerAwait`); since AW6.3
+    /// a prop compiles.
     fn awaitTaskFail(g: *Gen, tc: Code, name: []const u8, what: []const u8) E {
         var pos = tc.start;
         for (try g.uses(tc)) |u| if (std.mem.eql(u8, u.name, name)) {
             pos = usePos(tc, u, tc.start);
             break;
         };
-        return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: the task reads the model when it starts, where no event or prop is known. Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it.", .{ name, what });
+        return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: the task reads the model when it starts, where no event is known. Read model fields, props, `{{@const}}` names of them, or the value of a `{{:then}}` part around it.", .{ name, what });
     }
 
     // ---- static directives (docs/BOINK_SCHEMA.md 2.3, 2.4) ----
@@ -2377,7 +2387,7 @@ pub const Gen = struct {
         g.eaches.items[id].used_item = true;
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
-        if (g.eachPart(id)) |p| return g.print("boink_item_{d}(boink_v{d}, env, d)", .{ id, p });
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, env, d)", .{ id, g.sargs(), p });
         return g.print("boink_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
     }
 
@@ -3987,9 +3997,11 @@ pub const Gen = struct {
         // A handler in an await part: its table takes the part values (AW3).
         const part = if (h.with) g.acts_with.items[h.idx].part else g.acts.items[h.idx].part;
         if (part) |p| {
-            const vs = try g.partArgs(try g.partChain(p));
-            if (h.with) return g.print("On(\"{s}\", {d}, With(|m, env, d, ev, ctx| boink_acts_with_p{d}!({d}, {s}, m, env, d, ev, ctx)))", .{ event, mode, p, h.idx, vs });
-            return g.print("On(\"{s}\", {d}, Pure(|m, env, d, ev| boink_acts_p{d}({d}, {s}, m, env, d, ev){s}))", .{ event, mode, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
+            const vs = try g.print("{s}{s}", .{ g.partSp(), try g.partArgs(try g.partChain(p)) });
+            // In a component (AW6.3) the mode is masked by `scope.modes`, as in `boink_on`.
+            const ms = if (g.component) try g.print("U8.bitwise_and({d}, scope.modes)", .{mode}) else try g.print("{d}", .{mode});
+            if (h.with) return g.print("On(\"{s}\", {s}, With(|m, env, d, ev, ctx| boink_acts_with_p{d}!({d}, {s}, m, env, d, ev, ctx)))", .{ event, ms, p, h.idx, vs });
+            return g.print("On(\"{s}\", {s}, Pure(|m, env, d, ev| boink_acts_p{d}({d}, {s}, m, env, d, ev){s}))", .{ event, ms, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
         if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
         if (g.component) return g.print("boink_on(scope, props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
@@ -4037,8 +4049,10 @@ pub const Gen = struct {
         return g.opts.schema.lowering == .view;
     }
 
+    /// A part tree has labels (AW5), except in a component (AW6.3): its parts read all, and
+    /// its place gives its labels where it is used.
     fn viewLabels(g: *const Gen) bool {
-        return (g.viewLowering() and !g.component) or g.part_tree;
+        return (g.viewLowering() and !g.component) or (g.part_tree and !g.component);
     }
 
     /// The labels of a scope of the read set `mask` in the view: in a part tree, a node that
@@ -4951,7 +4965,7 @@ pub const Gen = struct {
     /// call over the values of the parts around it.
     fn awaitStart(g: *Gen, id: u32) E![]const u8 {
         const aw = g.awaits.items[id];
-        if (aw.outer == null) return g.print("boink_await_{d}", .{id});
+        if (aw.outer == null) return if (g.component) g.print("boink_await_{d}(scope, props)", .{id}) else g.print("boink_await_{d}", .{id});
         return g.startCall(id);
     }
 
@@ -4959,7 +4973,9 @@ pub const Gen = struct {
     /// around it, if any.
     fn startCall(g: *Gen, id: u32) E![]const u8 {
         const aw = g.awaits.items[id];
-        const outer = try g.partArgs(try g.partChain(aw.outer));
+        // In a component (AW6.3) the task and the parts take `scope, props` first.
+        const vs = try g.partArgs(try g.partChain(aw.outer));
+        const outer = if (g.component) try g.print("scope, props{s}{s}", .{ if (vs.len > 0) ", " else "", vs }) else vs;
         const task = if (outer.len == 0) try g.print("boink_task_{d}", .{id}) else try g.print("|m, env, d| boink_task_{d}({s}, m, env, d)", .{ id, outer });
         var parts: [2][]const u8 = undefined;
         for ([_]?u32{ aw.then_, aw.catch_ }, 0..) |op, k| parts[k] = if (op) |p|
@@ -5101,7 +5117,8 @@ pub const Gen = struct {
         try o.ln(a, 0, "# the task binds the names it reads from the model and the env of the call (the items");
         try o.ln(a, 0, "# around the await), runs with `Io.effects` (it writes nothing), and its end settles the");
         try o.ln(a, 0, "# part of its value or of its error. A canceled task settles nothing.");
-        try o.ln(a, 0, try g.print("boink_start : ({s}, List(U64), U64 -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> ({s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M, M }));
+        // A component's module names no root model (AW6.3): no annotation; the use types it.
+        if (!g.component) try o.ln(a, 0, try g.print("boink_start : ({s}, List(U64), U64 -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> ({s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M, M }));
         try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {");
         try o.ln(a, 1, "boink_task! = boink_t(boink_m, boink_env, boink_d)");
         try o.ln(a, 1, "boink_ctx.run!(");
@@ -5139,7 +5156,10 @@ pub const Gen = struct {
                     return if (usesWord(t, w)) "" else "_";
                 }
             }.f;
-            const head = try g.print("boink_task_{d} = |{s}{s}{s}m, {s}env, {s}d|", .{ id, vs, if (vs.len > 0) ", " else "", un(bt, "m"), un(bt, "env"), un(bt, "d") });
+            // In a component (AW6.3) the task reads the component's state and props through
+            // `scope` and `props`.
+            const sp = if (g.component) try g.print("{s}scope, {s}props, ", .{ un(bt, "scope"), un(bt, "props") }) else "";
+            const head = try g.print("boink_task_{d} = |{s}{s}{s}{s}m, {s}env, {s}d|", .{ id, sp, vs, if (vs.len > 0) ", " else "", un(bt, "m"), un(bt, "env"), un(bt, "d") });
             if (aw.task_lines.len == 0) {
                 var b: Buf = .{};
                 try b.f(a, "{s} ", .{head});
@@ -5155,7 +5175,8 @@ pub const Gen = struct {
             }
             if (aw.outer == null) {
                 try o.ln(a, 0, "");
-                try o.ln(a, 0, try g.print("boink_await_{d} = {s}", .{ id, try g.startCall(@intCast(id)) }));
+                // In a component, a function of `scope, props`: each use has its own start.
+                try o.ln(a, 0, try g.print("boink_await_{d} = {s}{s}", .{ id, if (g.component) "|scope, props| " else "", try g.startCall(@intCast(id)) }));
             }
         }
         const Tbl = struct { list: []const Arm, name: []const u8, extra: []const u8, what: []const u8 };
@@ -5184,7 +5205,9 @@ pub const Gen = struct {
                 };
                 if (n == 0) continue;
                 var ps: std.ArrayList(u8) = .empty;
-                try ps.print(a, "boink_i, {s}", .{try g.partParams(chain, text.items)});
+                try ps.appendSlice(a, "boink_i, ");
+                if (g.component) for ([_][]const u8{ "scope", "props" }) |w| try ps.print(a, "{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
+                try ps.appendSlice(a, try g.partParams(chain, text.items));
                 var names = std.mem.splitScalar(u8, "m env d", ' ');
                 while (names.next()) |w| try ps.print(a, ", {s}{s}", .{ if (usesWord(text.items, w)) "" else "_", w });
                 var ex = std.mem.tokenizeScalar(u8, t.extra, ' ');
@@ -5192,23 +5215,38 @@ pub const Gen = struct {
                 try o.ln(a, 0, "");
                 try g.partTable(o, t.name, null, ps.items, t.list, t.what, p);
             }
-            // The part's view with its labels (AW5): the root in the scope `/@part`.
+            // The part's view with its labels (AW5): the root in the scope `/@part`. In a
+            // component (AW6.3) the part reads all (no labels), as the component's view: its
+            // place gives its labels where it is used.
+            const C = g.component;
             const saved = .{ g.part_tree, g.view_scope };
             g.part_tree = true;
-            g.view_scope = "/@part";
-            g.used_scope = true;
-            try g.ex_scopes.append(a, .{ .pos = pt.pos, .what = if (pt.then_) "{:then} part" else "{:catch} part", .deps = 0, .verb = "reads", .note = "its root scope `/@part`: a hole that reads only part values reads nothing a field write changes" });
+            if (!C) {
+                g.view_scope = "/@part";
+                g.used_scope = true;
+            }
+            try g.ex_scopes.append(a, if (C)
+                .{ .pos = pt.pos, .what = if (pt.then_) "{:then} part" else "{:catch} part", .deps = ALL_FIELDS, .verb = "reads" }
+            else
+                .{ .pos = pt.pos, .what = if (pt.then_) "{:then} part" else "{:catch} part", .deps = 0, .verb = "reads", .note = "its root scope `/@part`: a hole that reads only part values reads nothing a field write changes" });
             var kb: Buf = .{};
             try g.emitTree(&kb, pt.tree);
             g.part_tree = saved[0];
             g.view_scope = saved[1];
-            try kb.s(a, ",");
             var tb: Buf = .{};
-            try tb.s(a, "boink_scope(\n\t\"/@part\",\n");
-            try g.indentedN(&tb, kb, 1);
-            try tb.s(a, ")");
+            if (C) {
+                tb = kb;
+            } else {
+                try kb.s(a, ",");
+                try tb.s(a, "boink_scope(\n\t\"/@part\",\n");
+                try g.indentedN(&tb, kb, 1);
+                try tb.s(a, ")");
+            }
+            var pp: std.ArrayList(u8) = .empty;
+            if (C) for ([_][]const u8{ "scope", "props" }) |w| try pp.print(a, "{s}{s}, ", .{ if (usesWord(tb.text.items, w)) "" else "_", w });
+            try pp.appendSlice(a, try g.partParams(chain, tb.text.items));
             try o.ln(a, 0, "");
-            try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, try g.partParams(chain, tb.text.items) }));
+            try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, pp.items }));
             try o.lines(a, 1, tb);
         }
     }
@@ -5243,6 +5281,14 @@ pub const Gen = struct {
                 try text.append(g.a, '\n');
             };
             const env: []const u8 = if (usesWord(text.items, "env")) "env, d" else if (usesWord(text.items, "d")) "_env, d" else "_env, _d";
+            // In a component (AW6.3) `scope` and `props` too: the part arms mark them.
+            if (g.component) for ([_][]const u8{ "scope", "props" }) |w| {
+                const want = try g.print("{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
+                for ([_][]const u8{ try g.print("_{s}, ", .{w}), try g.print("{s}, ", .{w}) }) |have| if (std.mem.indexOf(u8, ps, try g.print(", {s}", .{have}))) |at| {
+                    ps = try g.print("{s}, {s}{s}", .{ ps[0..at], want, ps[at + 2 + have.len ..] });
+                    break;
+                };
+            };
             // The env and depth parameters, before `ev` in a handler table.
             for ([_][]const u8{ ", _env, _d", ", _env, d", ", env, d" }) |sfx| if (std.mem.indexOf(u8, ps, sfx)) |at| {
                 ps = try g.print("{s}, {s}{s}", .{ ps[0..at], env, ps[at + sfx.len ..] });
@@ -5405,7 +5451,7 @@ pub const Gen = struct {
             if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
                 // `List.get`, not the method: the value's type is known only where the part is used.
-                try o.ln(a, 0, try g.print("boink_item_{d} = |boink_v{d}, env, d| List.get({s}, {s}) ?? {s}", .{ id, p, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, env, d| List.get({s}, {s}) ?? {s}", .{ id, sa, p, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
                 sep = true;
             } else {
                 if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
@@ -5938,9 +5984,9 @@ pub const Gen = struct {
             try o.ln(a, 0, "# the pending part's block (the task's owner) and the key; the settle gives the platform");
             try o.ln(a, 0, "# that block and the part, and the platform lowers the part and swaps it in.");
             try o.ln(a, 0, "# The start gets the model and the env of the call: a task binds the items it reads there.");
-            try o.ln(a, 0, "boink_aw = |boink_j, boink_cx, boink_settle!| {");
+            try o.ln(a, 0, try g.print("boink_aw = |{s}boink_j, boink_cx, boink_settle!| {{", .{sp}));
             try o.ln(a, 1, "boink_s = match boink_j {");
-            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}", .{ id, id }));
+            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(scope, props)" else "" }));
             try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
             try o.ln(a, 1, "}");
             try o.ln(a, 1, "Box.box(");
@@ -5977,7 +6023,7 @@ pub const Gen = struct {
             try o.ln(a, 2, try g.print("6 => {{ code: 6, n: boink_o.n, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| {s}) }}", .{ tb, br }));
         }
         if (g.op_settle) {
-            try o.ln(a, 2, try g.print("17 => {{ code: 17, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw(boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{tb}));
+            try o.ln(a, 2, try g.print("17 => {{ code: 17, n: 0, a: \"\", b: boink_o.b, text: {s}, keys: boink_st.keys, act: boink_aw({s}boink_o.j, boink_cx, boink_settle!), branch: boink_st.branch }}", .{ tb, sp }));
         }
         if (mainArms(g.acts.items) > 0 or any_with) {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ sp, if (g.acts_mask) ", boink_cx" else "" });
@@ -7359,6 +7405,70 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     var d4: Diag = .{ .gpa = a, .file = "Q.boink", .src = plain };
     const q = try compile(a, plain, .{ .file = "Q.boink", .module = "Q", .schema = &schemam.html }, &d4);
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
+}
+
+test "await component (AW6.3): a task reads state and a prop; the parts, the start and the tables take `scope, props`; parts read all; dvui is AWAIT COMPONENT" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The root reads only `n`; the part reads the prop `label`, the part value and an item of
+    // the state list `tags`, and has a pure handler and a drop.
+    const head = "<script lang=\"roc\" component>\nimport core.Io\nModel : { q : Str, n : U64, tags : List(Str) }\n\nProps : { label : Str }\n\nlook! : Str, Str, Io({}) => Try(Str, [Canceled])\nlook! = |q, label, _io| Ok(\"${label}${q}\")\n</script>\n";
+    const src = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io)}<i>wait</i>{:then got}<p>{got} {label}<button onclick={|_| q = \"x\"}>again</button>{#each tags as t (t)}<em onclick={|_| drop(t)}>{t}</em>{/each}{#await |io| look!(got, label, io) then g2}<s>{g2}</s>{/await}</p>{/await}</div>";
+    var d: Diag = .{ .gpa = a, .file = "Look.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html, .explain = .text }, &d);
+    for ([_][]const u8{
+        // The task binds the state field and the prop at its start; the key has both (U2).
+        "boink_task_0 = |scope, props, m, env, d| {\n\tq = (scope.get)(m, env, d).q\n\tlabel = (props.label)(m, env, d)\n",
+        "Str.inspect((q, label))",
+        // Each use has its own start: a function of `scope, props`.
+        "boink_await_0 = |scope, props| boink_start(|m, env, d| boink_task_0(scope, props, m, env, d), |boink_r| boink_part_0(scope, props, boink_r), |_| View.text(\"\"))",
+        "boink_await_0(scope, props),\n",
+        // A nested start in the part: `scope, props` and the outer value.
+        "boink_task_1 = |_scope, props, boink_v0, m, env, d| {",
+        "boink_start(|m, env, d| boink_task_1(scope, props, boink_v0, m, env, d), |boink_r| boink_part_1(scope, props, boink_v0, boink_r), |_| View.text(\"\"))",
+        // The part's tables and view take them; no `/@part` root (the part reads all, U3).
+        "boink_texts_p0 = |boink_i, scope, props, boink_v0, m, env, d|",
+        "boink_part_0 = |scope, props, boink_v0|\n\tView.el(",
+        "TextOf(|m, env, d| boink_texts_p0(",
+        // Part handlers are masked by the use's modes; a drop (8) too.
+        "On(\"click\", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(0, scope, props, boink_v0, m, env, d, ev)))",
+        "On(\"click\", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))",
+        // An item in the part is at `d + scope.step` in the env.
+        "boink_range((scope.get)(m, env, d).tags, env, d + scope.step + 0)",
+        "env.get(d + scope.step) ?? 0",
+        // The op list: op 17 with `scope, props`, the settle of the component's `ops`.
+        "boink_aw = |scope, props, boink_j, boink_cx, boink_settle!| {",
+        "0 => boink_await_0(scope, props)",
+        "act: boink_aw(scope, props, boink_o.j, boink_cx, boink_settle!)",
+        "boink_template = |scope, props, boink_cx, boink_st, boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    // No `boink_start` annotation (a component names no root model), no label scope.
+    for ([_][]const u8{ "boink_start :", "/@part", "boink_scope(" }) |n| if (std.mem.indexOf(u8, out.roc, n) != null) {
+        std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    if (std.mem.indexOf(u8, out.explain, "scope  {:then} part  reads all (in a component; its place gives its labels where it is used)") == null) {
+        std.debug.print("explain:\n{s}\n", .{out.explain});
+        return error.TestUnexpectedResult;
+    }
+    // With `key={q}` the root table reads no prop, the part does: the rescan of AW3 leaves out
+    // the part arms' marks (`_props`).
+    const ksrc = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io) key={q}}<i>wait</i>{:then got}<p>{got} {label}</p>{/await}</div>";
+    var dk: Diag = .{ .gpa = a, .file = "Look.boink", .src = ksrc };
+    const kout = try compile(a, ksrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html }, &dk);
+    for ([_][]const u8{ "boink_texts = |boink_i, scope, _props, m, env, d|", "boink_texts_p0 = |boink_i, _scope, props, boink_v0, m, env, d|" }) |n| if (std.mem.indexOf(u8, kout.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, kout.roc });
+        return error.TestUnexpectedResult;
+    };
+    // On dvui (the view lowering) a component's await is step 6.3d.
+    const dsrc = head ++ "<column>{#await |io| look!(q, label, io) then s}<label>{s}</label>{/await}</column>";
+    var d2: Diag = .{ .gpa = a, .file = "Look.boink", .src = dsrc };
+    try std.testing.expectError(error.Reported, compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2));
+    try std.testing.expectEqualStrings("AWAIT COMPONENT", d2.items.items[0].title);
 }
 
 test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, the default key" {
