@@ -1,2 +1,2 @@
 test "Steps: focus, select, submit, pointer, marks, press"
-error 8:5: focus does not run on dvui: the DVUI driver reads it from SP4 on; put it in (only ...) for the other hosts
+error 8:5: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts

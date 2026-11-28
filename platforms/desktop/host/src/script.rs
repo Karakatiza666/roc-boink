@@ -75,6 +75,10 @@ pub(crate) fn tokenize(line: &str) -> Option<Tokens> {
                     s.push(match b[i] {
                         b'n' => b'\n',
                         b't' => b'\t',
+                        // The canonical step lines (`Emit.quote`) also escape a carriage return;
+                        // only the spec host reads them, so the release hosts keep their bytes.
+                        #[cfg(feature = "spec")]
+                        b'r' => b'\r',
                         x => x,
                     });
                 } else {

@@ -13,7 +13,15 @@
 //! positionally with the script tokenizer, then ` # L:C`, its place in the `.scm`. The steps
 //! it reads are `Step.desktop_runs`; `Step.refusal` refuses the others before a run. The host
 //! steps without a locator (`size`, `scheme`, `motion`, `ime`, `wait`, `screenshot`, `mark`,
-//! `delta`, `labels`) are the harness's own verbs.
+//! `delta`, `labels`) and `(host ...)` lines (BOINK_SPECS 6.3: the harness's vocabulary and the
+//! task layer's, `route`, `ws`, `expect running` ...) are the harness's own verbs; `wheel`,
+//! `drag`, `expect-rect` and `bench wheel` take a spec locator; `advance` moves the
+//! simulation's clock too; `until` repeats a check as the harness's `until`.
+//!
+//! The setup: `args` (the init flags), `seed N` (the task layer's simulation with seed N, the
+//! old `sim N`; without it the task layer is real, as in the harness, and a first step `host
+//! real` starts it, as the old `real` line) and `file NAME TYPE TEXT` (a file of the simulated
+//! file system, the old `file PATH "text"`).
 //!
 //! Locators, in every open window (the main one first), in document order:
 //!
@@ -312,6 +320,68 @@ impl Spec {
         Ok(())
     }
 
+    /// A wheel event over the point (x, y), as the harness's `wheel` (DY > 0 scrolls down).
+    fn wheel_at(&mut self, x: f32, y: f32, dy: f64) {
+        let bv = b();
+        let ev = BlitzWheelEvent {
+            // winit's sign: a positive delta moves the content down (scrolls up).
+            delta: BlitzWheelDelta::Pixels(0.0, -dy),
+            phase: Default::default(),
+            source: Default::default(),
+            coords: coords(bv, x, y),
+            buttons: MouseEventButtons::empty(),
+            mods: Modifiers::default(),
+            element: Default::default(),
+        };
+        self.r.send(vec![UiEvent::PointerMove(pointer(bv, x, y, MouseEventButtons::empty())), UiEvent::Wheel(ev)]);
+    }
+
+    /// `until MS CHECK`: the check again and again, the real loop running in between, until
+    /// it holds or MS ms of wall time went (the harness's `until`: the animation clock moves
+    /// with the loop's time, in frames of 16 ms while a `frame` subscription is mounted).
+    fn until(&mut self, ms: u64, check: &Tokens) -> Result<(), String> {
+        let start = Instant::now();
+        let until = start + Duration::from_millis(ms);
+        let mut moved = 0.0;
+        let mut stepped = 0u64;
+        let result = loop {
+            self.r.out.clear();
+            let why = match self.step(check) {
+                Ok(()) => break Ok(()),
+                Err(why) => why,
+            };
+            self.r.out.clear();
+            if ui::frames_mounted() {
+                if stepped + 16 > ms {
+                    break Err(format!("after {ms} ms: {why}"));
+                }
+                self.r.resolve_all();
+                crate::anim::advance(16.0);
+                self.r.frame();
+                self.r.resolve_all();
+                ui::run_queued_events(&mut self.r.log);
+                ui::run_leaves(&mut self.r.log);
+                stepped += 16;
+                continue;
+            }
+            let more = self.r.pump(until);
+            let to = (start.elapsed().as_secs_f64() * 1000.0).min(ms as f64);
+            if to > moved {
+                self.r.resolve_all();
+                crate::anim::advance(to - moved);
+                self.r.resolve_all();
+                ui::run_queued_events(&mut self.r.log);
+                ui::run_leaves(&mut self.r.log);
+                moved = to;
+            }
+            if !more {
+                break self.step(check).map_err(|why| format!("after {ms} ms: {why}"));
+            }
+        };
+        self.r.settle();
+        result
+    }
+
     /// A harness verb, as an old script line would give it.
     fn verb(&mut self, w: Vec<String>, t: &Tokens) {
         self.r.step(&Tokens { w, nth: t.nth, given: t.given });
@@ -322,7 +392,8 @@ impl Spec {
         let cmd = w[0].as_str();
         let nth = t.given.then_some(t.nth);
         let num = |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s}"));
-        if !cmd.starts_with("expect-") && cmd != "mark" && cmd != "labels" {
+        let host_check = cmd == "host" && w.get(1).map(String::as_str) == Some("expect");
+        if !cmd.starts_with("expect-") && cmd != "mark" && cmd != "labels" && !host_check {
             self.ops0 = view::v().applied;
         }
         // The locator of a step that has one first, and the words after it.
@@ -510,6 +581,113 @@ impl Spec {
                 e.extend(w.iter().cloned());
                 self.verb(e, t);
             }
+            // A line of the harness's own vocabulary (`(host ...)`, BOINK_SPECS 6.3), the task
+            // layer's verbs included (the harness passes those to `tasks::command`).
+            "host" => {
+                if w.len() < 2 {
+                    return Err("usage: host VERB ...".into());
+                }
+                self.verb(w[1..].to_vec(), t);
+            }
+            "advance" => {
+                let [_, ms] = w.as_slice() else { return Err("usage: advance MS".into()) };
+                // The simulation's clock first (its timers, `ctx.after!`), then the harness's
+                // animation clock and its frames; in real mode only the animation clock moves.
+                if tasks::mode() == tasks::Mode::Sim {
+                    tasks::command(&["advance".to_string(), ms.clone()]);
+                    tasks::after_event();
+                }
+                self.verb(vec!["advance".into(), ms.clone()], t);
+            }
+            "until" => {
+                let ms = num(w.get(1).ok_or("usage: until MS CHECK")?)?;
+                if w.get(2).map(String::as_str) == Some("host") {
+                    // A host check is the harness's own `until MS expect ...` (the task layer's
+                    // failures stay, so it is not repeated as a step).
+                    let mut u = vec!["until".to_string(), w[1].clone()];
+                    u.extend(w[3..].iter().cloned());
+                    self.verb(u, t);
+                } else {
+                    let check = Tokens { w: w[2..].to_vec(), nth: t.nth, given: t.given };
+                    self.until(ms, &check)?;
+                }
+            }
+            "expect-tasks" => {
+                view::flush();
+                let got = view::task_nodes();
+                if got.as_slice() != &w[1..] {
+                    let list: Vec<String> = got.iter().map(|a| format!("{a:?}")).collect();
+                    return Err(format!("got [{}]", list.join(", ")));
+                }
+            }
+            "expect-document-title" => {
+                let [_, want] = w.as_slice() else { return Err("usage: expect-document-title \"T\"".into()) };
+                let got = ui::blitz().shell.state().title;
+                if got.as_deref() != Some(want.as_str()) {
+                    return Err(format!("the title is {got:?}"));
+                }
+            }
+            "wheel" => {
+                let (l, rest) = loc(1)?;
+                let [dy] = rest else { return Err("usage: wheel LOC DY".into()) };
+                let dy: f64 = dy.parse().map_err(|_| format!("not a number: {dy}"))?;
+                let n = self.resolve(&l)?;
+                let (x, y) = self.centre(n)?;
+                self.wheel_at(x, y, dy);
+            }
+            "drag" => {
+                let (l, rest) = loc(1)?;
+                let f: Vec<f32> = rest.iter().filter_map(|v| v.parse::<f32>().ok()).collect();
+                if f.len() != 4 || rest.len() != 4 {
+                    return Err("usage: drag LOC FX FY TX TY (fractions of the box)".into());
+                }
+                let n = self.actionable(&l)?;
+                let bv = b();
+                bv.resolve();
+                let r = bv.doc.get_client_bounding_rect(n).ok_or("the element has no box")?;
+                let at = |fx: f32, fy: f32| (r.x as f32 + fx * r.width as f32, r.y as f32 + fy * r.height as f32);
+                let (x0, y0) = at(f[0], f[1]);
+                let (x1, y1) = at(f[2], f[3]);
+                // As the harness's `drag`: down, four moves, up; one event at a time.
+                let mut evs = vec![
+                    UiEvent::PointerMove(pointer(bv, x0, y0, MouseEventButtons::empty())),
+                    UiEvent::PointerDown(pointer(bv, x0, y0, MouseEventButtons::from(MouseEventButton::Main))),
+                ];
+                for k in 1..=4 {
+                    let q = k as f32 / 4.0;
+                    evs.push(UiEvent::PointerMove(pointer(bv, x0 + (x1 - x0) * q, y0 + (y1 - y0) * q, MouseEventButtons::from(MouseEventButton::Main))));
+                }
+                evs.push(UiEvent::PointerUp(pointer(bv, x1, y1, MouseEventButtons::empty())));
+                self.r.send(evs);
+            }
+            "expect-rect" => {
+                let (l, rest) = loc(1)?;
+                let want: Vec<f64> = rest.iter().filter_map(|v| v.parse::<f64>().ok()).collect();
+                if want.len() != 4 || rest.len() != 4 {
+                    return Err("usage: expect-rect LOC X Y W H".into());
+                }
+                let n = self.resolve(&l)?;
+                let bv = b();
+                bv.resolve();
+                let r = bv.doc.get_client_bounding_rect(n).ok_or("the element has no box")?;
+                let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
+                if !(near(r.x, want[0]) && near(r.y, want[1]) && near(r.width, want[2]) && near(r.height, want[3])) {
+                    return Err(format!("the rect is {:.1} {:.1} {:.1} {:.1}", r.x, r.y, r.width, r.height));
+                }
+            }
+            "bench" => {
+                if w.get(1).map(String::as_str) != Some("wheel") {
+                    return Err("usage: bench wheel LOC DY FRAMES".into());
+                }
+                let (l, rest) = loc(2)?;
+                let [dy, frames] = rest else { return Err("usage: bench wheel LOC DY FRAMES".into()) };
+                let dy: f64 = dy.parse().map_err(|_| format!("not a number: {dy}"))?;
+                let frames = num(frames)? as usize;
+                let n = self.resolve(&l)?;
+                let (x, y) = self.centre(n)?;
+                let what = describe(b(), n);
+                self.r.bench_wheel(&what, x, y, dy, frames.min(10_000));
+            }
             _ => return Err(format!("the desktop driver does not read {cmd} (Step.desktop_runs and this driver disagree)")),
         }
         self.taken(f0)
@@ -553,6 +731,8 @@ pub fn run(path: &str, check: bool) -> i32 {
     // The lines: `test "NAME"`, the setup lines, then the steps.
     let mut head = None;
     let mut flags = String::new();
+    let mut seed: Option<String> = None;
+    let mut files: Vec<(String, String)> = Vec::new();
     let mut lines = Vec::new();
     for (i, raw) in src.lines().enumerate() {
         if i >= MAX_STEPS {
@@ -578,8 +758,12 @@ pub fn run(path: &str, check: bool) -> i32 {
             match t.w[0].as_str() {
                 "app" => {}
                 "args" if t.w.len() == 2 => flags = t.w[1].clone(),
+                // `(seed N)`: the task layer's simulation with that seed (the old `sim N`).
+                "seed" if t.w.len() == 2 => seed = Some(t.w[1].clone()),
+                // `(file NAME TYPE TEXT)`: a file of the task layer's simulated file system.
+                "file" if t.w.len() == 4 => files.push((t.w[1].clone(), t.w[3].clone())),
                 other => {
-                    println!("{}\nerror 1:1: the desktop driver does not read the setup item {other} yet (SP4)", head.unwrap_or_default());
+                    println!("{}\nerror 1:1: the desktop driver does not read the setup item {other}", head.unwrap_or_default());
                     return 1;
                 }
             }
@@ -599,7 +783,20 @@ pub fn run(path: &str, check: bool) -> i32 {
     crate::anim::use_virtual();
     ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
     engine::start(&flags);
-    tasks::enable_real_with(crate::completion::Waker::headless());
+    // The task layer: the simulation with a `seed`; else real (the harness's mode), which a
+    // first step `host real` starts itself (as the old `real` line: the same mode, so a spec
+    // that says it runs alike on the DVUI driver, whose task layer records until then).
+    let real_first = lines.first().is_some_and(|l| l.t.w.len() == 2 && l.t.w[0] == "host" && l.t.w[1] == "real");
+    match &seed {
+        Some(n) => {
+            tasks::command(&["sim".to_string(), n.clone()]);
+        }
+        None if real_first => {}
+        None => tasks::enable_real_with(crate::completion::Waker::headless()),
+    }
+    for (name, text) in &files {
+        tasks::command(&["file".to_string(), name.clone(), text.clone()]);
+    }
     let r = Run {
         exit_heap: Some(0),
         marks: HashMap::new(),

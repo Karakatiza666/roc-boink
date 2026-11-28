@@ -1,2 +1,2 @@
 test "Fetch: stubbed requests answered by run-effect"
-error 8:5: expect-pending-effects does not run on desktop: effects on the desktop driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts
+error 8:5: expect-pending-effects does not run on desktop: the desktop task layer answers requests by its routes and runs timers on its clock: (setup (seed N)), (host route ...) and advance; a request held for run-effect is not built yet; put it in (only ...) for the other hosts

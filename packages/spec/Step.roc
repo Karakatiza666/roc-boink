@@ -92,6 +92,7 @@ Step := [
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
+	Host({ words : List(Str), nth : [Unique, Nth(U64)] }),
 ].{
 	is_eq : _
 
@@ -352,6 +353,23 @@ Step := [
 		}
 	}
 
+	## Why a runner cannot take a spec's setup: the desktop and DVUI
+	## platforms have no location for `initial-location`.
+	setup_refusal : Spec, Host -> Try({}, Str)
+	setup_refusal = |spec, host| {
+		has_location = spec.setup.any(
+			|s|
+				match s {
+					InitialLocation(_) => Bool.True
+					_ => Bool.False
+				},
+		)
+		match host {
+			Desktop | Dvui if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Dvui) "DVUI" else "desktop"} platform has no location")
+			_ => Ok({})
+		}
+	}
+
 	## Why a step cannot run on a host (docs/BOINK_SPECS.md 5 and 6.1): the one
 	## list of every runner's refusals, so every runner refuses with the same
 	## `error` line.
@@ -375,6 +393,12 @@ Step := [
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
+			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
+			(Desktop, Navigate(_)) | (Desktop, Back) | (Desktop, Forward) | (Desktop, ExpectLocation(_)) => Ok("the desktop platform has no location")
+			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
+			(Desktop, EmitPort(_)) | (Desktop, AnswerPort(_)) | (Desktop, ExpectPortSent(_)) => Ok("the desktop platform has no ports")
+			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
+			(Dvui, Host({ words: ["dvui", ..], .. })) => Ok("a step of the DVUI walk (dvui-test-walk); the DVUI spec driver runs on the engine")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
@@ -392,6 +416,9 @@ Step := [
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
+			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) => Bool.True
+			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
+			Until({ check, .. }) => Step.desktop_runs(check)
 			_ => Bool.False
 		}
 
@@ -403,6 +430,8 @@ Step := [
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
+			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) => Bool.True
+			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
 
@@ -429,14 +458,13 @@ Step := [
 			_ => Bool.False
 		}
 
-	## Why the desktop or DVUI driver refuses a step it does not read yet: the
-	## old script verbs move to the canonical lines in SP4.
+	## The reason the desktop or DVUI driver gives for a step it does not read.
 	not_yet : Step, Str -> Str
 	not_yet = |step, host|
 		match step {
-			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) | EmitPort(_) | AnswerPort(_) | ExpectPortSent(_) | Advance(_) =>
-				"effects on the ${host} driver come with SP4 (its task layer's verbs)"
-			_ => "the ${host} driver reads it from SP4 on"
+			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) =>
+				"the ${host} task layer answers requests by its routes and runs timers on its clock: (setup (seed N)), (host route ...) and advance; a request held for run-effect is not built yet"
+			_ => "the ${host} driver does not read it yet"
 		}
 
 	# ------------------------------------------------------------- the steps
@@ -520,11 +548,18 @@ Step := [
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
+			Host(_) => "host"
 		}
 
-	## A check: every check is named `expect-...`.
+	## A check: every check is named `expect-...`, and so is a host step's
+	## check (`(host expect ...)`, which `until` repeats as the old
+	## `until MS expect ...` did).
 	is_check : Step -> Bool
-	is_check = |step| Step.name(step).starts_with("expect-")
+	is_check = |step|
+		match step {
+			Host({ words, .. }) => words.first() == Ok("expect")
+			_ => Step.name(step).starts_with("expect-")
+		}
 
 	## A host step, which only an `only` block may hold.
 	is_host : Step -> Bool
@@ -535,7 +570,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1217,6 +1252,107 @@ Step := [
 		Ok((Delta({ mark, field, min, max }), c4))
 	}
 
+	## `(host VERB ARG...)`: a line of the host's own script vocabulary (the
+	## old `.txt` verbs of tests/desktop and tests/dvui, docs/BOINK_SPECS.md
+	## 6.3), for the checks and actions no other runner shares. A bare word,
+	## a string, a number or a boolean is one word of the line; a bare `@K`
+	## is the line's pick (`@n`). A verb with a spec step of its own is an
+	## error that names that step (`host_typed`).
+	host_line : Cur -> Try((Step, Cur), Scm.Problem)
+	host_line = |c0| {
+		var $c = c0
+		var $words = []
+		var $nth = match c0.src {
+			Toks(_) => c0.nth
+			Forms(_) => Unique
+		}
+		while Step.has_more($c) {
+			(i, c1) = Step.item($c, "a word")?
+			piece = match i {
+				T(t) => t.text
+				F(Sym(w, p)) =>
+					if w.starts_with("@") and w != "@" {
+						k = U64.from_str(w.drop_prefix("@")) ? |_| { pos: p, message: "host: ${w} is not a pick (@K, K a number from 0)" }
+						if $nth != Unique {
+							return Err({ pos: p, message: "host has a second pick ${w}" })
+						}
+						$nth = Nth(k)
+						""
+					} else {
+						w
+					}
+				F(Str(w, _)) => w
+				F(Int(n, _)) => n.to_str()
+				F(Num(d, _)) => d.to_str()
+				F(Bool(b, _)) => if (b) "true" else "false"
+				F(other) => return Err(Scm.bad(other, "host takes words, strings and numbers, got ${Scm.show(other)}"))
+			}
+			# A pick is not a word of the line.
+			$words = match i {
+				F(Sym(w, _)) if w.starts_with("@") and w != "@" => $words
+				_ => $words.append(piece)
+			}
+			$c = c1
+		}
+		verb = $words.first() ? |_| { pos: c0.pos, message: "host needs the verb of a host line" }
+		match c0.src {
+			Forms(xs) =>
+				match xs.first() {
+					Ok(Sym(_, _)) => {}
+					Ok(other) => return Err(Scm.bad(other, "host starts with its verb, a bare word, got ${Scm.show(other)}"))
+					Err(_) => {}
+				}
+			Toks(_) => {}
+		}
+		match Step.host_typed($words) {
+			Ok(typed) => return Err({ pos: c0.pos, message: "host ${verb} has a spec step: write ${typed}" })
+			Err(None) => {}
+		}
+		used = $nth != Unique
+		Ok((Host({ words: $words, nth: $nth }), { ..$c, used_nth: $c.used_nth or used }))
+	}
+
+	## The spec step of an old script verb, where both drivers that have the
+	## verb run that step with its meaning (docs/BOINK_SPECS.md 6.3, the map
+	## of SP4's converter). The other verbs stay host lines.
+	host_typed : List(Str) -> Try(Str, [None])
+	host_typed = |words|
+		match words {
+			["expect", what, ..] =>
+				match what {
+					"text" => Ok("(expect-text ...)")
+					"value" => Ok("(expect-value ...)")
+					"checked" => Ok("(expect-checked ...)")
+					"attr" => Ok("(expect-attr ...)")
+					"noattr" => Ok("(expect-no-attr ...)")
+					"count" => Ok("(expect-count ...)")
+					"focus" => Ok("(expect-focused ...)")
+					"visible" => Ok("(expect-visible ...)")
+					"law" => Ok("(expect-law ...)")
+					"calls" => Ok("(expect-calls ...)")
+					"blocks" => Ok("(expect-blocks ...)")
+					"subs" => Ok("(expect-subs ...)")
+					"rect" => Ok("(expect-rect ...)")
+					"delta" => Ok("(delta ...)")
+					_ => Err(None)
+				}
+			[verb, ..] =>
+				match verb {
+					"click" => Ok("(click ...)")
+					"key" => Ok("(press ...)")
+					"advance" => Ok("(advance ...)")
+					"wait" => Ok("(wait ...)")
+					"until" => Ok("(until ...)")
+					"size" => Ok("(size ...)")
+					"ime" => Ok("(ime ...)")
+					"labels" => Ok("(labels ...)")
+					"args" => Ok("(setup (args ...))")
+					"sim" => Ok("(setup (seed N))")
+					_ => Err(None)
+				}
+			[] => Err(None)
+		}
+
 	## Every step: its name, its argument count in a form and its grammar.
 	forms : List(Form)
 	forms = [
@@ -1555,6 +1691,7 @@ Step := [
 		},
 		{ name: "await-work", arity: Exactly(0), parse: Step.bare(AwaitWork) },
 		{ name: "expect-workers", arity: Any, parse: Step.expect_workers },
+		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
 
 	## The counts of `expect-workers` (upstream's names).

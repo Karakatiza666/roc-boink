@@ -1,0 +1,9 @@
+test "Timers: a click counts up after 500 ms"
+ok 1 expect-text css "#count" "count 0"
+ok 2 click role button "Later"
+ok 3 advance 499
+ok 4 expect-text css "#count" "count 0"
+ok 5 advance 1
+ok 6 expect-text css "#count" "count 1"
+ok 7 expect-law
+passed 7 of 7

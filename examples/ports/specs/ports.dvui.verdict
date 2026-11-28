@@ -1,2 +1,2 @@
 test "Ports: three messages raise the level, then the subscription leaves"
-error 7:5: expect-port-sent does not run on dvui: effects on the DVUI driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts
+error 7:5: expect-port-sent does not run on dvui: the DVUI platform has no ports; put it in (only ...) for the other hosts

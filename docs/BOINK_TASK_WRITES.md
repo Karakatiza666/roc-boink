@@ -311,7 +311,7 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 |---|---|
 | View | `Await(Out.Text(s), View(s), (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}))`: the key hole, the pending part, and the start. The start gets the model, env and depth of its call first, in the order of `Ctx.Act` (AW9.1), so a task can bind the item it reads at its start. `View.await(key, task!, pending, then, catch)` makes the start `\|_, _, _, k, ctx, settle!\| ...` (it reads none of the three): it zooms `ctx` to `{}` (reads give `{}`, writes change nothing), runs `task!(k, io)` with `Ctx.run!`, and calls `settle!(then(v))`, or `settle!(catch(e))` for an error other than `Canceled`. On `Canceled` it settles nothing. The static meaning is the pending part. `View.render_in(view, model, env, law)`: the render at an env; in law mode, each await part is printed between the bytes 2 and 3 |
 | Lift | `Await(k, p, t) => Await(lift_text(k, z), lift(p, z), \|s, env, d, key, cs, settle!\| t((z.get)(s, env, d), env, d + z.step, key, Ctx.zoom(cs, z, d), \|part\| settle!(lift(part, z))))`: the part's start gets the part's model, env and depth (as `lift_derive` gives a derive), the part's Ctx zoomed at the depth of the call (AW9.1; before, a zoom at depth 0), and the part it settles is lifted |
-| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(Box.unbox(c.model), c.env, 0, c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the model and env of the await's block, the pending part's block (the task's owner) and the key in `ev`; the start gets the model, env and depth 0, as `act_box` gives a handler (AW9.1), and the box gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3) |
+| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(Box.unbox(c.model), c.env, 0, c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the model and env of the await's block, the pending part's block (the task's owner) and the key in `ev`; the start gets the model, env and depth 0, as `act_box` gives a handler (AW9.1), and the box gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3). AW11: the lowering's settle takes the settled part as a view; `lower_await` gives it `table_settle`, which lowers the part with `roots` and hands the host the table, as before. `lower_settle(view, ctx, settle!)` takes a settle of a part view, as a boink template's `ops` gets it: boink lowers a plain view with it |
 | Platform | One hosted function, `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), on web, desktop and DVUI. `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)` on web, `Template.lower_await_checked(...)` on desktop and DVUI (AW2). The macOS platform settles nothing (AW3). `Law.settle_roots` in the check flavor is `[part, TextOf(\|m, env, _\| View.render_in(part, m, env, Bool.True))]`. Op 0 is the settled block's render closure (Q5). In the release flavor it is `[part, View.text("")]`, so a release build has no render hole. The release `Law` package gets the `core` dependency for it |
 | Engine | Op 17 is a slot, like a remount switch. Its key hole has the key's read set. At mount and at each key change, the host frees the old child block. Freeing it cancels the task and the task's `io.run!` children: that is the existing rule for tasks a block owns. The host then compiles and mounts the pending part and calls `act` with the new block and the key. `roc_settle(block, table)` comes from the running task of `block`. If `block` is not the live pending block of an await, the host drops the table; with a working cancel this cannot happen, and the check host reports it. Otherwise the host compiles the table, frees the pending block, and mounts the settled block from op 1. The check host keeps op 0 as the block's render closure. The settle is the task's last act: freeing its own block ends the task there, and does not cancel it again (as host rule R7). The engine keeps a settled part's template by shape (op codes and static texts), so a second settle of one shape compiles nothing; a part with a handler, list, switch, subscription, derive or nested await compiles per settle (AW2c) |
 | Write set | The await task's `Io({})` writes nothing. In X2b, a task that op 17 starts gets an empty write set |
@@ -2020,3 +2020,51 @@ v2b is kept: the smaller total (+39 B against +92 B) and one lambda-set pair les
 | 9.2 (boink session) | `boink_start` binds the task at the start from `_boink_m, _boink_env, _boink_d`; `boink_await_K` a real start for item tasks; `boink_aw` one form; `AWAIT TASK` in a part goes. The comment over the no-op `boink_await_K` ("the view knows no env at the start") is stale since 9.1 and goes with the no-op |
 | 9.3 | DVUI view lowering: item tasks, key scope |
 | 9.4 | TEMPLATES_DESIGN 4.3, docs/dvui/TEMPLATES.md and README limits rows |
+
+## AW11 result: an `Html.await` in a plain view in a template settles
+
+Built 2026-11-28 on `37eb364` (BOINK_CONSOLIDATE row AW11). Before, `boink_raw` lowered a plain view (`{@render V.view at f}`) with `Template.lower(view, boink_cx)`. The settle of `lower` does nothing, so an `Html.await` in the view showed its pending part and never settled.
+
+### AW11.1 What was built
+
+| Part | Change |
+|---|---|
+| `zig/boink/src/gen.zig` | `boink_raw : U64, (U32 -> Ctx(M)), (U32, View(M) => {}) -> Template(M)` lowers each plain view with `Template.lower_settle(view, boink_cx, boink_settle!)`. A template with a plain view gives the settle of its `ops` to `boink_tmpl`, `boink_raw` and `boink_op`; `boink_op` names it `_boink_settle!` when no await and no switch branch reads it. A template with no plain view is unchanged |
+| Core (`.tmp/aw11/core.patch`, not in the boink patch: the desktop session owns core) | `Pf.settle! : U32, View(s) => {}`: the lowering's settle takes the settled part as a view; `Pf` has no `roots`. `table_settle(ctx, settle!, roots, la)` makes the old settle from a table settle: it lowers the part with `roots` and this same settle, and hands `settle!` the table. `lower_await`, `lower_await_checked`, `settled_await` and `settled_await_checked` use it, so their meaning does not change. New `lower_settle(view, ctx, settle!)`: `lower` with a settle of a part view, as a boink template's `ops` gets it. `await_box` calls `pf.settle!(c.block, part)` and takes no `LowerAttr` |
+| Why core | The settle of a template's `ops` takes a part view (the platform lowers it with `settled_await`). `lower_await` takes a settle of a table and the platform's `roots`, which the template does not have. A table cannot give back its view |
+| Goldens | Only `tests/boink/m2/Shop.roc` (the one golden with a plain view); its `.roc.map` is unchanged (same line count) |
+| Example, test | `examples/plain_await_tpl` (`Page.boink` places `Lookup.view` at `look`; the await's key is `id`, its task `/after/200`). `tests/e2e/plain_await_tpl_test.roc`, in `scripts/boink-e2e.sh` part 2 and `tests/e2e/parts.txt` part 2 |
+| macOS | Its `ops` gets `\|_, _\| {}` as the settle, of the same type, so the generated code is the same shape; an await there stays pending, as before. No macOS golden or example has a plain view; `target_macos`, `target_macos_window` and the `examples/macos/*_tpl` checks pass |
+
+### AW11.2 The test (check host)
+
+| Step | Check |
+|---|---|
+| Mount | the `then` part of key 1 (`1: "after 200" n=0`); 1 start, 1 settle (`stat_all` 4, 5); no pending part; render law |
+| `bump` (writes `n`) | the settled part shows `n=1`; render law |
+| `next` (writes the key `id`) | the pending part `Loading 2`, render law; then the `then` part of key 2; 2 starts, 2 settles; render law |
+| `other` (outside the place) | the settled part stays; render law |
+
+On the base (`37eb364`, `.tmp/aw11/before.res`) the test fails at the mount: `Mismatch(Mount, "undefined")` (no `then` part after 4 s). With the fix it passes (`plain await tpl: 5 steps passed, render law after each`).
+
+### AW11.3 Gates (each capped, one at a time; base `37eb364`; `.tmp/aw11/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 217 PASS, 0 FAIL; only `m2/Shop.roc` changed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `plain_await_tpl_test`) |
+| `plain_await_tpl_test` (built and run) | `plain await tpl: 5 steps passed, render law after each`; on the base: `Mismatch(Mount, "undefined")` |
+| core `roc test` (with the core patch) | `All (104) tests passed` |
+| `zig build test` | pass |
+| `zig build e2e-web-1` | `34/34 browser tests passed` (with `await_test`, `await_block_test`, `await_swap_test`, `settles_test`) |
+| `zig build e2e-web-2` | `33/33 browser tests passed` (with `plain_await_tpl_test`) |
+| `zig build dvui-check` | pass (17 examples build) |
+| sizes | not run: the permission check denied `scripts/perf-record.sh sizes`. To do before the commit |
+
+### AW11.4 Mutants
+
+| Mutant | Caught by |
+|---|---|
+| `boink_raw` back to `Template.lower(view, boink_cx)` (`.tmp/aw11/mut-lower.res`) | `plain_await_tpl_test` at the mount: `Mismatch(Mount, "undefined")` |

@@ -1,0 +1,9 @@
+test "Real: until and wait on the wall clock"
+ok 1 host "real"
+ok 2 click role button "Later"
+ok 3 expect-text css "#count" "count 0"
+ok 4 until 3000 expect-text css "#count" "count 1"
+ok 5 wait 20
+ok 6 until 3000 host "expect" "running" "0"
+ok 7 expect-law
+passed 7 of 7

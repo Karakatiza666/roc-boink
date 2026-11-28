@@ -306,10 +306,10 @@ boink_comp = |boink_n, boink_cx, boink_st|
 	}
 
 # The plain views used here, lowered at run time.
-boink_raw : U64, (U32 -> Ctx(Model)) -> Template(Model)
-boink_raw = |boink_n, boink_cx|
+boink_raw : U64, (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+boink_raw = |boink_n, boink_cx, boink_settle!|
 	match boink_n {
-		0 => Template.lower(Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view), boink_cx)
+		0 => Template.lower_settle(Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view), boink_cx, boink_settle!)
 		_ => Template.{ ops: [], gates: [] }
 	}
 
@@ -324,32 +324,32 @@ boink_kb = |boink_i| Box.box(|boink_c| boink_keys(boink_i, Box.unbox(boink_c.mod
 boink_ab : U64 -> Box((Template.Call(Model) => Box(Model)))
 boink_ab = |boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
 
-boink_op = |boink_o, boink_cx, boink_st| {
+boink_op = |boink_o, boink_cx, boink_st, boink_settle!| {
 	boink_code = boink_o.c
 	match boink_code {
 		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
 		9 => { code: 9, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.j), keys: boink_kb(boink_o.i), act: boink_st.act, branch: boink_st.branch }
-		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st)) }
+		6 => { code: 6, n: boink_o.n, a: "", b: boink_o.b, text: boink_tb(boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: Box.box(|boink_c| boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st, boink_settle!)) }
 		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: if (boink_o.j == 1) Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block)))) else boink_ab(boink_o.i), branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}
 }
 
-boink_tmpl : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (U32 -> Ctx(Model)), _ -> Template(Model)
-boink_tmpl = |boink_spec, boink_cx, boink_st| {
+boink_tmpl : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }), (U32 -> Ctx(Model)), _, (U32, View(Model) => {}) -> Template(Model)
+boink_tmpl = |boink_spec, boink_cx, boink_st, boink_settle!| {
 	boink_acc = boink_spec.fold(
 		{ ops: [], gates: [] },
 		|boink_a, boink_o|
 			if (boink_o.c == 101) {
-				boink_lt = boink_raw(boink_o.i, boink_cx)
+				boink_lt = boink_raw(boink_o.i, boink_cx, boink_settle!)
 				boink_base = boink_a.gates.len().to_u32_wrap()
 				boink_ops = Template.ops_of(boink_lt).map(|boink_p| if (boink_p.code == 9 and boink_p.n >= 2) { ..boink_p, n: boink_p.n + boink_base } else boink_p)
 				{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }
 			} else if (boink_o.c == 100) {
 				{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st)), gates: boink_a.gates }
 			} else {
-				{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st)), gates: boink_a.gates }
+				{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }
 			},
 	)
 	Template.{ ops: boink_acc.ops, gates: boink_acc.gates }
@@ -357,4 +357,4 @@ boink_tmpl = |boink_spec, boink_cx, boink_st| {
 
 
 boink_template : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
-boink_template = |boink_cx, _boink_settle!| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}))
+boink_template = |boink_cx, boink_settle!| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({}), boink_settle!)

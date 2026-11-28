@@ -1,2 +1,2 @@
 test "Locators: each kind once, the clock and navigate"
-error 14:5: advance does not run on dvui: effects on the DVUI driver come with SP4 (its task layer's verbs); put it in (only ...) for the other hosts
+error 18:5: navigate does not run on dvui: the DVUI platform has no location; put it in (only ...) for the other hosts

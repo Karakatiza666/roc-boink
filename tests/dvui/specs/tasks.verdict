@@ -1,0 +1,14 @@
+test "Tasks: a task node, a timer and a file in the simulation"
+ok 1 expect-tasks "wait "
+ok 2 host "expect" "running" "1"
+ok 3 host "expect" "file" "notes.txt" "one\rtwo"
+ok 4 host "route" "GET" "http://a.test/x" "200" "ok"
+ok 5 click role button "Later"
+ok 6 host "expect" "running" "2"
+ok 7 advance 500
+ok 8 expect-text css "#count" "count 1"
+ok 9 host "expect" "running" "1"
+ok 10 advance 500
+ok 11 host "expect" "running" "0"
+ok 12 expect-law
+passed 12 of 12

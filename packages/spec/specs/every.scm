@@ -81,4 +81,8 @@
       (mark "start")
       (delta "start" heap 0 4096)
       (bench wheel (css "#list") 40 30)
-      (labels))))
+      (labels))
+    (only desktop dvui
+      (host route GET "http://a.test/x" 200 "a\rb" 40)
+      (host toggle "#agree" @1)
+      (until 1000 (host expect running 0)))))
