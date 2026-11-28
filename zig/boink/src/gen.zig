@@ -553,7 +553,10 @@ const Helper = struct { comment: []const u8, text: Buf };
 const AtSite = struct { ctx: usize, close: usize, arg: usize, end: usize, helper: u32 };
 
 /// `writers`: the writer tokens of its `ctx.at` tasks (`>/hits >/busy+/error`, X2b), "" for none.
-const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "" };
+/// `window`: a window move (the scroll and pin handlers of a windowed each): the op has
+/// `n` 2 (the view, mode bit 16), and the rows its refresh mounts or unmounts play no
+/// animation (docs/ANIMATION_DESIGN.md 4.7).
+const HRef = struct { event: []const u8, mode: u8, idx: u32, with: bool, deps: u64 = ALL_FIELDS, drop_self: bool = false, arms: []const u8 = "", writers: []const u8 = "", window: bool = false };
 
 /// A read or write set with every field (also: more than 64 fields, or unknown).
 const ALL_FIELDS: u64 = 0xFFFF_FFFF_FFFF_FFFF;
@@ -3977,7 +3980,7 @@ pub const Gen = struct {
     }
 
     fn hrefEvent(g: *Gen, h: HRef, event: []const u8) ![]const u8 {
-        const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0);
+        const mode = h.mode | @as(u8, if (h.drop_self) 8 else 0) | @as(u8, if (h.window) 16 else 0);
         // A handler in an await part: its table takes the part values (AW3).
         const part = if (h.with) g.acts_with.items[h.idx].part else g.acts.items[h.idx].part;
         if (part) |p| {
@@ -4709,7 +4712,8 @@ pub const Gen = struct {
         return .{ .el = .{ .tag = sp.tag, .attrs = try attrs.toOwnedSlice(g.a), .kids = &.{} } };
     }
 
-    /// A window handler (scroll, pin, unpin): mode 4, it writes the window path only.
+    /// A window handler (scroll, pin, unpin): mode 4, it writes the window path only; a
+    /// window move (mode bit 16), so its refresh plays no animation.
     fn windowHandler(g: *Gen, event: []const u8, pos: u32, what: []const u8, lines: []const Buf, rhs: []const u8, wbits: u64) E!HRef {
         const p = g.eaches.items[g.innermostEach().?].win.?;
         var full: std.ArrayList([]const u8) = .empty;
@@ -4719,7 +4723,7 @@ pub const Gen = struct {
         g.next_deps = wbits;
         const idx = try g.addArm(&g.acts, false, pos, what, lines, result);
         try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = wbits });
-        return .{ .event = event, .mode = 4, .idx = idx, .with = false, .deps = wbits };
+        return .{ .event = event, .mode = 4, .idx = idx, .with = false, .deps = wbits, .window = true };
     }
 
     /// A windowed each in `lift` mode (docs/TEMPLATES_DESIGN.md 5.13): the parts of
@@ -4728,7 +4732,8 @@ pub const Gen = struct {
     /// the rows (an each of a switch: "0" the item, "1" a gap spacer), the bottom spacer,
     /// then the `{:else}`. The scroll handler goes on the scroll box; the item's root
     /// element gets the pin handlers (`pin`). Every handler has mode 4 and writes only the
-    /// window path, so a scroll calls no hole of a row that stays.
+    /// window path, so a scroll calls no hole of a row that stays; and mode bit 16 (a
+    /// window move), so the rows a scroll mounts or unmounts play no animation.
     fn lowerWindow(g: *Gen, out: *std.ArrayList(VNode), ea: *const parse.Each, id: u32, by: @FieldType(@FieldType(VNode, "each"), "by"), pre: bool, parent: ?*const parse.Element, siblings: []const parse.Node) E!void {
         const w = g.opts.schema.window.?;
         const box = try g.windowBox(ea, parent, siblings);
@@ -5654,7 +5659,7 @@ pub const Gen = struct {
 
     fn handlerSpec(g: *Gen, h: HRef, c: u32, a: []const u8, b: []const u8) ![]const u8 {
         if (h.with) g.op_cx = true;
-        return g.spec(c, if (h.drop_self) 1 else 0, a, b, h.idx, if (h.with) 1 else 0);
+        return g.spec(c, @as(u64, if (h.drop_self) 1 else 0) | @as(u64, if (h.window) 2 else 0), a, b, h.idx, if (h.with) 1 else 0);
     }
 
     /// The `b` of a hole or handler op: its read or write sets as decimal numbers split
@@ -7206,7 +7211,7 @@ test "windowed list (LW3): the lowering from the schema's `window` entry; the ta
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &rows_schema }, &d);
     for ([_][]const u8{
-        "\"list\",\n\t\t[boink_on(\"moved\", 4, 0)],",
+        "\"list\",\n\t\t[boink_on(\"moved\", 20, 0)],",
         "View.node(\"gap\", [Hole(11, \"rows\", boink_t(0))], [])",
         "Lift.window_top(m.rows, m.win, |r| boink_str(r.id)).to_str()",
         "Lift.window_keys(m.rows, m.win, |r| boink_str(r.id))",
@@ -7234,7 +7239,7 @@ test "windowed list (LW3): the lowering from the schema's `window` entry; the ta
     const s4 = head ++ "<div>{#each rows as r (r.id) window={win}}<p onclick={|_| drop(r)}>{r.name}</p>{/each}</div>";
     var d4: Diag = .{ .gpa = a, .file = "M.boink", .src = s4 };
     const o4 = try compile(a, s4, .{ .file = "M.boink", .module = "M" }, &d4);
-    for ([_][]const u8{ "boink_on(\"click\", 0, 0)", "Lift.window_fill_keys(", "\"0px\"", "boink_on(\"focusin\", 4, 2)" }) |n|
+    for ([_][]const u8{ "boink_on(\"click\", 0, 0)", "Lift.window_fill_keys(", "\"0px\"", "boink_on(\"focusin\", 20, 2)" }) |n|
         if (std.mem.indexOf(u8, o4.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, o4.roc });
             return error.TestUnexpectedResult;

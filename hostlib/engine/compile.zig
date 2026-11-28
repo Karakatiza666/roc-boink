@@ -126,6 +126,11 @@ const NONE_AT: usize = std.math.maxInt(usize) - 1;
 pub const MODE_UP: u8 = 1;
 pub const MODE_QUIET: u8 = 2;
 pub const MODE_SHAPE: u8 = 4;
+/// The `n` bit of a handler op (ON to ON + 7) of a window move: the Roc mode bit 16 (the
+/// op's `n` is the mode over 8; bit 1 of `n` is drop self). The scroll and pin handlers
+/// of a windowed each (`Lift.each_window`, boink's `window=`) have it: they write the
+/// window only, so the rows they mount or unmount play no animation (docs/ANIMATION_DESIGN.md 4.7).
+pub const WINDOW_N: u32 = 2;
 
 pub const NONE: u32 = 0xFFFF_FFFF;
 
@@ -391,7 +396,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// they are in `deps` too: every other reader of the list refreshes).
         /// `arms`: its arm tables, a record of `WIDS` (`armTables`), or 0: it does not
         /// narrow (docs/BOINK_RUN_WRITES.md 3.3, V1).
-        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {}, arms: u32 = 0 };
+        /// `window`: every act of the event is a window move (`n` 2 on its op, mode bit 16):
+        /// it writes the window of a windowed each only, so its refresh plays no intro,
+        /// outro or FLIP (docs/ANIMATION_DESIGN.md 4.7).
+        pub const Handler = struct { ref: u32, event: *const S, name: []const u8, off: u32, len: u32, mode: u8, deps: Deps = if (use_sets) 0 else {}, reply: Deps = if (use_sets) ALL else {}, drop_self: bool = false, edits: Deps = if (use_sets) 0 else {}, arms: u32 = 0, window: bool = false };
         /// A dynamic child at an anchor (a comment, or an anchor node). `child` is the template index
         /// of the item or part. `text` is the flag of a show, the key
         /// of a switch, or the selected key of an each with a selection. Fields a
@@ -1434,6 +1442,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     }
                     var all: u8 = MODE_UP | MODE_QUIET | MODE_SHAPE;
                     var drop_self = true;
+                    var window = true;
                     // The write set of the event: the paths of all its acts, one set.
                     var ws: u64 = 0;
                     for (k..attrs.end) |j| {
@@ -1451,6 +1460,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         if (use_sets) ws |= if (ja.len > event.len) c.labelsSet(ja[event.len + 1 ..]) else if (side < 2 and c.pair[side].len > 0) c.sideSets(c.str(j, "b"), side, NONE_AT, false) else c.sets(c.str(j, "b"), 0, false);
                         const m = modeOf(c.ops[j].code);
                         drop_self = drop_self and c.ops[j].n & 1 != 0;
+                        window = window and c.ops[j].n & WINDOW_N != 0;
                         h.mode |= m & MODE_UP;
                         all &= m;
                     }
@@ -1471,6 +1481,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (one_origin) h.mode |= all & (MODE_QUIET | MODE_SHAPE);
                     h.mode = selectMode(h.mode);
                     h.drop_self = drop_self;
+                    h.window = window;
                     try b.handlers.append(gpa, h);
                 }
             }

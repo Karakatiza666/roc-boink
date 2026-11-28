@@ -95,7 +95,7 @@ boink_view : View(Model)
 boink_view =
 	View.el(
 		"div",
-		[Static("class", "box"), Static("id", "box"), boink_on("scroll", 4, 0)],
+		[Static("class", "box"), Static("id", "box"), boink_on("scroll", 20, 0)],
 		[
 			View.el(
 				"table",
@@ -115,7 +115,7 @@ boink_view =
 									boink_t(2),
 									|boink_key|
 										if boink_key == "0" {
-											View.el("tr", [Hole(11, "id", boink_t(4)), boink_on("focusin", 4, 1), boink_on("focusout", 4, 2)], [View.el("td", [], [TextOf(boink_t(4))])])
+											View.el("tr", [Hole(11, "id", boink_t(4)), boink_on("focusin", 20, 1), boink_on("focusout", 20, 2)], [View.el("td", [], [TextOf(boink_t(4))])])
 										} else {
 											View.el("tr", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(3))], [])
 										},
@@ -144,7 +144,7 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "box", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "box", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "scroll", b: "1", i: 0, j: 0 },
+	{ c: 24, n: 2, a: "scroll", b: "1", i: 0, j: 0 },
 	{ c: 1, n: 2, a: "table", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "thead", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "tr", b: "", i: 0, j: 0 },
@@ -173,8 +173,8 @@ boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "tr", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "id", b: "6", i: 4, j: 0 },
-	{ c: 24, n: 0, a: "focusin", b: "1", i: 1, j: 0 },
-	{ c: 24, n: 0, a: "focusout", b: "1", i: 2, j: 0 },
+	{ c: 24, n: 2, a: "focusin", b: "1", i: 1, j: 0 },
+	{ c: 24, n: 2, a: "focusout", b: "1", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "td", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "6", i: 4, j: 0 },
 ]

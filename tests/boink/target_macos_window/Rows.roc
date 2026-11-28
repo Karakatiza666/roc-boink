@@ -101,7 +101,7 @@ boink_view =
 			View.node("button", [boink_on("click", 4, 0)], [View.text("edit")]),
 			View.node(
 				"list",
-				[boink_on("scroll", 4, 1)],
+				[boink_on("scroll", 20, 1)],
 				[
 					View.node("list-gap", [Hole(11, "rows", boink_t(0))], []),
 					Each(
@@ -140,7 +140,7 @@ boink_spec_0 = [
 	{ c: 24, n: 0, a: "click", b: "1", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "edit", b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "list", b: "", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "scroll", b: "2", i: 1, j: 0 },
+	{ c: 24, n: 2, a: "scroll", b: "2", i: 1, j: 0 },
 	{ c: 1, n: 0, a: "list-gap", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "rows", b: "3", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "3", i: 0, j: 0 },
