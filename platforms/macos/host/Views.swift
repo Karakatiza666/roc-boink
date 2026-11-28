@@ -212,7 +212,9 @@ extension Host {
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
         case "ui-text":
-            view = Label(labelWithString: "")
+            let label = Label(labelWithString: "")
+            setOverflow(label, "truncate-tail")  // upstream's default, which a template that omits `overflow` relies on
+            view = label
         case "ui-button":
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":

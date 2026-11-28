@@ -73,7 +73,7 @@ init! = |_args, _ctx| { tab: "Controls", fruit: "Apple", level: 40, gain: -6, zo
 								<slider min={0} max={100} bind:value={level} width={Fill} />
 								<text design={MonospacedDigits} text-align={Trailing} width={Fixed(32)}>{level}</text>
 							</hstack>
-							<progress max={100} value={level} />
+							<progress max={100} value={level} width={FillAtLeast(160)} />
 						</vstack>
 					</box>
 				</vstack>
@@ -99,7 +99,7 @@ init! = |_args, _ctx| { tab: "Controls", fruit: "Apple", level: 40, gain: -6, zo
 					<box fill={TextBackground} padding={All(14)} border={Line({ color: Separator, width: 1 })} radius={12} width={Fill}>
 						<hstack spacing={12} width={Fill}>
 							<checkbox title="Working" bind:checked={busy} />
-							<progress indeterminate value={if busy "1" else "0"} />
+							<progress indeterminate value={if busy "1" else "0"} width={FillAtLeast(160)} />
 						</hstack>
 					</box>
 				</vstack>

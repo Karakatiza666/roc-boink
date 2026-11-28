@@ -13,6 +13,8 @@
     (expect-value (role combobox :name "") "Apple")
     (expect-value (role slider :name "" :nth 0) "40")
     (expect-attr (role progressbar :name "" :nth 0) "value" "40")
+    (expect-attr (role progressbar :name "" :nth 0) "width" "fill-at-least:160")
+    (expect-attr (role progressbar :name "" :nth 1) "width" "fill-at-least:160")
     (only macos (screenshot "gallery_tpl-controls.png"))
     (select-option (role combobox :name "") "Cherry")
     (expect-visible (text "You picked Cherry"))
