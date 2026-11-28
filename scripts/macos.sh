@@ -211,8 +211,8 @@ app() { # app
 	if grep -q reentrant "$OUT/$app.err"; then
 		sudo DevToolsSecurity -enable > /dev/null 2>&1 || true
 		BOINK_STEPS="$ROOT/$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 \
-			lldb --batch -o 'breakpoint set -r eentran -C bt -C continue' -o 'breakpoint set -n NSLog -C bt -C continue' -o run -- "$exe" 2>&1 \
-			| grep -v '^boink-macos: list' | head -400 > "$OUT/$app.lldb.err" || true
+			lldb --batch -o 'breakpoint set -r "NSTableView.*[Rr]eentr" -C bt -C continue' -o 'breakpoint set -n NSLog -n NSLogv -n _NSLogv -C bt -C continue' -o run -- "$exe" 2>&1 \
+			| grep -v '^boink-macos: list' | head -2000 > "$OUT/$app.lldb.err" || true
 		echo "macos: app $app: lldb:"; cat "$OUT/$app.lldb.err"
 	fi
 	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
