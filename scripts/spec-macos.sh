@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.3, step M3): every spec of
+# The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.4, step M3): every spec of
 # examples/macos/*/specs/*.scm goes through tests/spec/emit.roc (`--host macos --driver`: the
 # canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
 # is built for x64glibc with boink and linked with the Linux test host

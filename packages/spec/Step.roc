@@ -436,7 +436,7 @@ Step := [
 		}
 
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
-	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.3).
+	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.4).
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
 	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
 	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of

@@ -532,7 +532,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     }
     step.dependOn(last);
 
-    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.3): every spec of
+    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.4): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
     const spec = b.addSystemCommand(&.{ "scripts/spec-macos.sh", roc, boink_path, b.graph.zig_exe });
     spec.addFileArg(host.getEmittedBin());
