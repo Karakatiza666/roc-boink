@@ -1,0 +1,90 @@
+# AW9.3 scripted run (zig build dvui-tpl): item tasks on the DVUI host. Each row's await
+# binds its row at the start (the model and the env of the await's block), and its key
+# scope is the item path its task reads (`/rows.q`). The nested await in each row's
+# `{:then}` part binds the row too. A settle frees the pending block, which cancels the
+# settling task (R7), so `canceled` counts each settle too; `dropped` counts the end write
+# of each canceled task, so it equals `canceled` when no settle is stale.
+# Row b is slow (2 s); the nested task of row a is slow (2 s).
+route GET http://items.test/q/a 200 "A" 100
+route GET http://items.test/q/b 200 "B" 2000
+route GET http://items.test/q/c 200 "C" 100
+route GET http://items.test/q/a/2 200 "A2" 2000
+route GET http://items.test/q/b/2 200 "B2" 100
+route GET http://items.test/q/c/2 200 "C2" 100
+route GET http://items.test/q/cx 200 "CX" 100
+route GET http://items.test/q/cx/2 200 "CX2" 100
+sim
+# The mount starts the task of each row, bound to its own row.
+expect counters started=3 canceled=0 running=3
+expect count label.wait 3
+expect requests "GET http://items.test/q/a" "GET http://items.test/q/b" "GET http://items.test/q/c"
+expect law
+# A field no await reads: its label only.
+click #other
+expect calls 1
+expect text #o "1"
+expect counters started=3
+expect law
+# Rows a and c settle; each `{:then}` part starts its nested task, bound to its own row.
+advance 100
+expect texts label.got "A" "C"
+expect count label.wait2 2
+expect requests "GET http://items.test/q/a" "GET http://items.test/q/b" "GET http://items.test/q/c" "GET http://items.test/q/a/2" "GET http://items.test/q/c/2"
+expect counters started=5 running=3
+expect law
+advance 100
+expect texts label.got2 "C2"
+expect counters started=5 running=2
+expect law
+# A field of the item that no task reads (`row.n`): the key holes (`/rows.q`) are not
+# called. In the pending row b: its label only. In the settled row a: its label and the
+# `{got}` hole of its part, which is in the scope of the list around the part (`/rows`);
+# not the key hole of the nested await.
+click button.bump @1
+expect calls 1
+expect text label.n "1" @1
+expect law
+click button.bump @0
+expect calls 2
+expect text label.n "1" @0
+expect counters started=5 running=2
+expect law
+# Swap rows a and b (`flip`, a plain write of `rows`): the items move, their keys stay, no
+# task starts. A write of the list calls every hole in its scope: the keys hole, and in the
+# rows 4 (a: n, key, got, nested key), 2 (b: n, key) and 5 (c: n, key, got, nested key, got2).
+click #swap
+expect calls 12
+expect counters started=5 running=2
+expect count label.wait 1
+expect texts label.got "A" "C"
+expect law
+# A write of the field the tasks read (`q` of row c): only row c starts again, its own task,
+# then the nested task of its new part.
+click button.edit @2
+expect counters started=6
+expect count label.wait 2
+expect law
+advance 100
+expect counters started=7
+expect texts label.got "A" "CX"
+expect law
+advance 100
+expect texts label.got2 "CX2"
+expect law
+# Drop row b (index 0 after the swap) while its task runs: the task is canceled.
+click button.drop @0
+expect counters started=7 running=1
+expect count column.row 2
+expect law
+# Drop row a while its nested task runs: the nested task is canceled.
+click button.drop @0
+expect counters started=7 running=0
+expect count column.row 1
+expect law
+# No stale settle: the canceled tasks settle nothing. `canceled` counts the 5 settles and
+# the 2 drops; `dropped` (the end writes of canceled tasks) equals it.
+advance 2000
+expect counters started=7 canceled=7 dropped=7 running=0
+expect texts label.got "CX"
+expect texts label.got2 "CX2"
+expect law

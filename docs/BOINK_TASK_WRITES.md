@@ -2151,3 +2151,76 @@ No app in the list has an await, so boink's await code does not reach them.
 | 9.4 | docs/dvui/TEMPLATES.md and README limits rows |
 | 9.4, known gap | The nested owner is not tested on web. The host's `startAwait` sets the owner, so the test must be a check on the host side |
 | Finding | The owner of a nested task on web is the block the host passes to `startAwait` (`CUR_OWNER`), not the `Ctx` block of `Template.await_box`; a core mutant of that `Ctx` block is equivalent on web |
+
+## AW9.3 result: an item task on DVUI (the view lowering)
+
+Built 2026-11-28 on `b86ab1d` (AW9.2), as the boink part of step 9.3 of `.tmp/design/aw9.md`. boink only: `zig/boink/src/gen.zig`, one new golden, `build.zig` (one `dvui-tpl` entry) and a comment in `scripts/ci.sh`. Core, the engine, the hosts and glue are unchanged. The DVUI example `examples/dvui_tpl/rows` is the desktop session's.
+
+### AW9.3.1 What was built
+
+| Part | Change |
+|---|---|
+| The check | `lowerAwait` accepts a task that reads an `{#each}` item, its index or `selected` in the view lowering (DVUI), at the root and in a `{:then}` or `{:catch}` part. The start is the one of AW9.2: it binds the item from the call (the model and the env of the await's block) |
+| `AWAIT TASK` | A guard with one message (a prop or a handler name). No template reaches it: a prop is only in a component, where `AWAIT COMPONENT` comes first (`analyseAwait`); a handler's names (`.event`, `ctx`) are in scope only in a handler body; a path argument of a snippet always has a place (`pushSnippet`, and `prelude` asserts it). The `item` parameter and the DVUI message are gone |
+| `err_await_task` | Removed. It was the DVUI item case, which compiles now, and no other case is reachable |
+| Key scope of an item task | New field `AwaitInfo.scope_deps`: for an item task with the default key, the bits of the paths its task reads (`boundBits`, so `rows.q`), without the lists of the eaches around it (`enclosingBits`, which the key's read set has). `viewScope` puts the await in that scope (`/rows.q`; `/lang /rows.q` when it also reads `lang`). A write of another field of the item (`rows[].n`) does not overlap `rows.q`, so it does not call the key hole. A write of the list (`rows`), of the item (`rows[]`) or of `rows[].q` overlaps it. An index or a whole item reads its list, so its bit stays. With `key=`, the scope is the read set of `key=`, as before |
+| Part views on html | `viewScope` is also the scope of a part view on html (AW5 part tree). An item task in a part there gets the same scope: in `tests/boink/await`, `/lang /team /team.id` becomes `/lang /team.id` and `/team /team.id` becomes `/team.id` |
+| `boink explain` | In the view lowering, a `scope` row for the await of an item task: `scope  {#await} key  reads rows.q (its scope: the paths its task reads, not the lists around it; ...)`. The `hole` row of the key keeps its read set (`reads rows rows.q`) |
+
+### AW9.3.2 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await item (AW6.2, AW9.2, AW9.3)" | On DVUI: the task binds the row (`boink_task_0 = \|m, env, d\|` with `row = boink_item_0(m, env, d)`), `boink_await_0 = boink_start(boink_task_0, ...)`, the await in `boink_scope("/lang /rows.q", Await(...))`, the item's other hole in `/rows /rows.n`, no op list; explain: the hole row `reads lang rows rows.q` and the scope row `reads lang rows.q` |
+| Golden `tests/boink/target_dvui_await_item` | `Items.boink`: 3 rows; in each row a `bump` (writes `row.n`), an `edit` (writes `row.q`), a `drop`, the label `{row.n}`, and `{#await \|io\| look!(row.q, io)}` with a static pending part; in its `{:then got}` part a nested `{#await \|io\| look!("${row.q}/2", io)}`. `swap` writes `rows = flip(rows)`. run.sh: `Items.roc`, `Items.roc.map`, `Items.explain.txt`, `roc check`, `roc test` (the keys `["\"a\"", "\"b\"", "\"c\""]`, after `bump` the same, after `edit` of row b `"\"bx\""`, after `drop` 2 keys; law) |
+| `items.txt` in `dvui-tpl` | The DVUI host (simulation), below. `build.zig` `addDvuiTpl` has the entry `items` |
+| Other goldens | Only `tests/boink/await/Users.roc` changes (2 scope strings). Every other golden is byte-identical |
+
+`items.txt` (row b takes 2 s; the nested task of row a takes 2 s; the law after every step):
+
+| Step | Calls | Started | Checked |
+|---|---|---|---|
+| Mount | | 3 | requests `q/a`, `q/b`, `q/c`: each task bound to its own row |
+| `#other` | 1 | 3 | its label only |
+| 100 ms | | 5 | rows a and c settle; their parts start the nested tasks, requests `q/a/2`, `q/c/2` (bound to their own rows) |
+| 100 ms | | 5 | row c's nested task settles (`C2`) |
+| `bump` of row b (pending) | 1 | 5 | the label `{row.n}` only; not the key hole |
+| `bump` of row a (settled) | 2 | 5 | the label and the part's `{got}` hole (in `/rows`, the list around the part); not the nested key hole |
+| `swap` | 12 | 5 | a plain write of `rows`: every hole in its scope; no task starts; the parts stay |
+| `edit` of row c | | 6 | only row c starts again; then its new part starts the nested task (7), which settles |
+| `drop` of row b (outer task runs) | 1 | 7 | the task is canceled |
+| `drop` of row a (nested task runs) | 1 | 7 | the nested task is canceled |
+| 2000 ms | | 7 | no stale settle: `canceled=7 dropped=7 running=0` (5 settles, 2 drops) |
+
+### AW9.3.3 Mutants (each capped and reverted; `.tmp/aw93/mut-*.res`, `.tmp/aw93/mut/*.diff`)
+
+| Mutant | Result |
+|---|---|
+| `m1`: the DVUI start ignores env and binds item 0 (`boink_t(boink_m, boink_env.map(\|_\| 0), boink_d)` in the view lowering) | Killed by `items.txt` line 20: requests `q/a` 3 times |
+| `m2`: no item-path key scope (`viewScope` uses the key's read set: `/rows /rows.q`) | Killed by `items.txt` line 44: `bump` of row b calls 2 holes (the label and the key hole), not 1. (The unit test also checks the scope string; it was not run on this mutant.) |
+
+### AW9.3.4 Gates (each capped, one at a time; base `b86ab1d`; `.tmp/aw93/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 219 PASS lines, 0 FAIL (217 on `b86ab1d`: `err_await_task` gone, 3 lines of `target_dvui_await_item` new). The zig unit tests pass (a first run failed 2 of 90: the AW6.1a test still expected `AWAIT TASK`, and a tab count in the new check; both fixed in the tests only, `boink-test-1.res`). Of the old goldens only `tests/boink/await/Users.roc` changes |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| ci `dvui-tpl` | pass, 10 scripts (5 examples, 5 target tests with `items.txt`) |
+| ci `dvui-check` | pass |
+| ci `dvui-test-sched` | pass |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (`rows_tpl_test` with the new part-view scope `/rows.q` of its nested await) |
+| `scripts/perf-record.sh sizes` | pass, every size equals the record |
+
+### AW9.3.5 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+Every row equals the record (the record of `497efcb`, which AW9.2 also equals): counter 73,588, jsbench 95,767, todomvc 119,455, stress 146,236, shared 99,943, widgets 324,008, outer_tpl 72,388, jsbench_tpl 84,589, todomvc_tpl 102,188, jsbench_tpl (speed) 103,782; runtime.js 82,122 raw, 22,847 Brotli. No app in the list has an await.
+
+### AW9.3.6 Left and findings
+
+| Item | What |
+|---|---|
+| Desktop session | `examples/dvui_tpl/rows` with its script and two `addDvuiTpl` entries (design 9.3). The golden's names: `boink_await_0 = boink_start(boink_task_0, boink_part_0, ...)` for the row's await, `boink_task_1` with `\|m, env, d\| boink_task_1(boink_v0, m, env, d)` in `boink_part_0` for the nested one, the scopes `/rows.q` |
+| 9.4 | README limits row (it still says an item task in a part or on DVUI is `AWAIT TASK`); BOINK_TASK_WRITES 4.3 rows |
+| Finding: the part's holes in an each | A hole of a `{:then}` part in an `{#each}` that reads only the part value (`{got}`) is in the list's scope (`/rows`, from `enclosingBits`), not in `/@part`. So any item write calls it (`bump` of a settled row: 2 calls). Not changed here: it changes every part in an each |
+| Finding: an item write calls every hole of the item | The other holes of an item are in `/rows /rows.x`; the label `/rows` overlaps every item write (`rows[].n`), so on DVUI an item write calls all holes of the item, as `labels.txt` and `todos.txt` show. Only the await's key scope leaves the list out (this step) |
+| Finding: `rows = rows.swap(0, 1)` on DVUI | In this golden, a handler `rows = rows.swap(0, 1)` (a shape edit, `click =/rows`, mode 4) failed the DVUI engine check: "broken promise: read set: after the "click" handler, whose write set the template states, a key of an each changed from "1" to "2"". The golden uses `rows = flip(rows)` (a plain write). Not isolated from item awaits; for the desktop session (engine, host) |

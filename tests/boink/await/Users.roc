@@ -293,7 +293,7 @@ boink_part_0 = |boink_v0|
 										[],
 										[
 											boink_scope(
-												"/lang /team /team.id",
+												"/lang /team.id",
 												Await(
 													|m, env, d| boink_texts_p0(9, boink_v0, m, env, d),
 													View.el("i", [], [boink_scope("/team /team.name", TextOf(|m, env, d| boink_texts_p0(10, boink_v0, m, env, d))), View.text("...")]),
@@ -455,7 +455,7 @@ boink_part_6 = |boink_v6|
 				View.text(" of "),
 				boink_scope("/team /team.name", TextOf(|m, env, d| boink_texts_p6(22, boink_v6, m, env, d))),
 				boink_scope(
-					"/team /team.id",
+					"/team.id",
 					Await(
 						|m, env, d| boink_texts_p6(23, boink_v6, m, env, d),
 						View.text(""),
