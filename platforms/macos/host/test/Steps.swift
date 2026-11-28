@@ -143,6 +143,7 @@ final class StepRun {
                 // One display pass, as the window server would give a shown window: a
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
+                lists()
                 if w[0] != "dump" && w[0] != "render" { summary() }
             } catch Stop.bad {
                 out.line("bad step at line \(lineNo)")
@@ -427,6 +428,16 @@ final class StepRun {
             if let c = probe.counts[code], c > 0 { out.put(" \(name) \(c)") }
         }
         out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())")
+    }
+
+    /// Each list's size and rows on stderr (not the transcript): what the table shows.
+    func lists() {
+        host.root.walk { n in
+            guard let box = n.view as? ListBox else { return }
+            let f = box.frame, t = box.table.frame
+            let shown = (0..<box.table.numberOfRows).filter { box.table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }.count
+            fputs("boink-macos: list \(n.id ?? noHandle): box \(Double(f.width))x\(Double(f.height)), table \(Double(t.width))x\(Double(t.height)), rows \(box.table.numberOfRows), views \(shown), window \(box.window != nil), hidden \(box.isHiddenOrHasHiddenAncestor)\n", __stderrp)
+        }
     }
 
     // MARK: Screenshot
