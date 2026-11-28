@@ -313,3 +313,17 @@ export fn boink_engine_deinit() callconv(.c) void {
     A.deinit();
     RENDER_OUT.deinit(heap);
 }
+
+// ---------------------------------------------------------------------------
+// Test entries: only when the root module declares `boink_test_entries` (the Linux test
+// host, `linux_host.zig`). The Swift library has none, so they cost it 0 B.
+// ---------------------------------------------------------------------------
+
+/// The hole calls of the engine's last mount or refresh.
+fn testCalls() callconv(.c) u32 {
+    return A.E.STAT_CALLS;
+}
+
+comptime {
+    if (@hasDecl(@import("root"), "boink_test_entries")) @export(&testCalls, .{ .name = "boink_engine_test_calls" });
+}

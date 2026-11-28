@@ -57,6 +57,13 @@ platform ""
 			inputs: ["libhost.a", app, "libobjc.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
 			output: Exe,
 		},
+		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig
+		# build macos-linux-test` links it with the Linux test host (`engine/linux_host.zig`:
+		# the same engine adapter with a recording sink instead of the Swift host).
+		x64glibc: {
+			inputs: [app],
+			output: Archive,
+		},
 	}
 
 import core.View
