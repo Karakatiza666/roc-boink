@@ -99,14 +99,15 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 	}
 
 # ---- {#await} (docs/BOINK_TASK_WRITES.md 4.2) ----
-# The start of an await's task, as `View.await`: the task reads the model when the host
-# starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end
-# settles the part of its value or of its error. A canceled task settles nothing.
-boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
-boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|
+# The start of an await's task, as `View.await`: when the host starts it (the key is new),
+# the task binds the names it reads from the model and the env of the call (the items
+# around the await), runs with `Io.effects` (it writes nothing), and its end settles the
+# part of its value or of its error. A canceled task settles nothing.
+boink_start : (Model, List(U64), U64 -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
+boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {
+	boink_task! = boink_t(boink_m, boink_env, boink_d)
 	boink_ctx.run!(
-		|boink_io| {
-			boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))
+		|boink_io|
 			match boink_task!(Io.effects(boink_io)) {
 				Ok(boink_r) => {
 					boink_settle!(boink_then(boink_r))
@@ -117,12 +118,12 @@ boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d
 					boink_settle!(boink_catch(boink_e))
 					Ok({})
 				}
-			}
-		},
+			},
 	)
+}
 
 # Loads.boink:24:3 {#await |io| load!(key, io): the task, with the names it reads from the model at its start
-boink_task_0 = |m| {
+boink_task_0 = |m, _env, _d| {
 	key = m.key
 	|io| load!(key, io)
 }
@@ -130,10 +131,10 @@ boink_task_0 = |m| {
 boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_2)
 
 # Loads.boink:30:5 {#await |io| load!("nested", io): the task, with the names it reads from the model at its start
-boink_task_1 = |_boink_v0, _m| |io| load!("nested", io)
+boink_task_1 = |_boink_v0, _m, _env, _d| |io| load!("nested", io)
 
 # Loads.boink:39:3 {#await |io| load!("short", io): the task, with the names it reads from the model at its start
-boink_task_2 = |_m| |io| load!("short", io)
+boink_task_2 = |_m, _env, _d| |io| load!("short", io)
 
 boink_await_2 = boink_start(boink_task_2, boink_part_3, |_| View.text(""))
 
@@ -189,7 +190,7 @@ boink_part_0 = |boink_v0|
 					Await(
 						|m, env, d| boink_texts_p0(5, boink_v0, m, env, d),
 						View.node("label", [Static("id", "nested")], [View.text("nested "), TextOf(|m, env, d| boink_texts_p0(6, boink_v0, m, env, d))]),
-						boink_start(|m| boink_task_1(boink_v0, m), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
+						boink_start(|m, env, d| boink_task_1(boink_v0, m, env, d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
 					),
 				),
 			],

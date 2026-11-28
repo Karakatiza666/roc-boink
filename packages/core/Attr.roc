@@ -21,7 +21,10 @@ Attr(s) := [
 	## changes no item that stays in a list (`Html.on_shape`), so the refresh
 	## skips the kept items that are not around the handler (4.6); 8, drop self:
 	## a `remove_if` in a stored list, which removes its own item or nothing
-	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/BOINK_WRITES.md 3.3).
+	## (`Ctx.Zoom.drop_self`; the op has it as `n` 1, docs/BOINK_WRITES.md 3.3);
+	## 16, window move: the scroll and pin handlers of a windowed each, which write
+	## the window only, so the rows they mount or unmount play no animation (the op
+	## has it as `n` 2, docs/ANIMATION_DESIGN.md 4.7).
 	## Event names are a contract between a frontend and its platform.
 	## The function is `Pure(Out.Fn(s))`, or `With(Ctx.Act(s))` for a handler
 	## that gets a Ctx. One variant for both: each variant costs code in each lift.

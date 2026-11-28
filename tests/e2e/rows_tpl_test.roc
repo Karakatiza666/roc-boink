@@ -1,16 +1,26 @@
 # `{#await}` in an `{#each}` item whose task reads the item (examples/rows_tpl,
-# docs/BOINK_TASK_WRITES.md "AW6.2 result"), on the check host. Each row's task binds the
-# row at its start (the host's call gives the model and the item's env), and its default
-# key is the item path the task reads (`row.q`). `stat_all` 4 to 6 (check host) count the
-# tasks awaits started, the settles that swapped a part in, and the hole calls of the last
-# settle; `app.tasks()` the tasks that run.
-# - At the mount: 3 starts. Rows 1 and 3 settle; row 2 ("slow", 2 s) is pending.
-# - Drop row 2: its pending block goes, so its task is canceled (1 cancel), and it never
-#   settles (the check host reports a settle of a block that is gone).
+# docs/BOINK_TASK_WRITES.md "AW6.2 result" and "AW9.2 result"), on the check host. Each row's
+# task binds the row at its start (the host's call gives the model and the item's env), and
+# its default key is the item path the task reads (`row.q`). The `{:then}` part of each row
+# has a nested await whose task reads the row too (`"${row.q}/2"`): the platform lowers the
+# part, and the nested start binds the row from the call of the part's block. `stat_all` 4
+# to 6 (check host) count the tasks awaits started, the settles that swapped a part in, and
+# the hole calls of the last settle; `app.tasks()` the tasks that run. Rows 2 and 4 are
+# "slow" (2 s), and so are their nested tasks ("slow/2").
+# - At the mount: 4 starts; rows 1 and 3 settle and start their nested tasks (2 more),
+#   which settle. Rows 2 and 4 are pending.
+# - Drop row 2 while its task runs: its pending block goes, so its task is canceled.
+# - Row 4 settles and starts its nested task; drop row 4 while that one runs: the nested
+#   task is canceled too. Neither settles later (the check host reports a settle of a
+#   block that is gone).
 # - Swap the rows: the items move, their keys stay, no task starts again.
 # - A write of a row field the task does not read (`n`): no new task.
-# - A write of a row field the task reads (`q` of row 3): only that row starts again.
-# - Each row shows the result of its own row (a task bound with another env shows another).
+# - A write of a row field the tasks read (`q` of row 3): only that row starts again, its
+#   own task, then the nested task of its new part.
+# - Each row and each nested await shows the result of its own row (a task bound with
+#   another env shows another).
+# - Bind at start (Q2): a write between an await's start and its task's first step does not
+#   reach the task (the probe await of `#late`, whose `key=` reads no field).
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -23,40 +33,61 @@ import Browser
 main! = |_args| {
 	{ browser, page } = Browser.open!("rows_tpl", "#rows")?
 
-	# At the mount: 3 starts; rows 1 and 3 settle, row 2 runs.
-	wait_eq!(page, "${text_of("got-1")} + '|' + ${text_of("got-3")}", "a: \"after 300\"|c: \"after 300\"", Mount, 40)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait-2")}", "3|2|1|wait slow", MountCounts)?
+	# At the mount: 4 starts; rows 1 and 3 settle and start their nested tasks, which settle.
+	wait_eq!(page, "${text_of("got2-1")} + '|' + ${text_of("got2-3")}", "a/2: \"after 300\"|c/2: \"after 300\"", Mount, 40)?
+	expect_eq!(page, "${text_of("got-1")} + '|' + ${text_of("got-3")}", "a: \"after 300\"|c: \"after 300\"", MountOuter)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait-2")} + '|' + ${text_of("wait-4")}", "6|4|2|wait slow|wait slow", MountCounts)?
 	law!(page, LawMount)?
 
-	# Drop row 2 while its task runs: the task is canceled, and nothing settles later.
+	# Drop row 2 while its task runs: the task is canceled.
 	page.find("#drop-2").click!()?
-	expect_eq!(page, "${rows} + '|' + app.tasks()", "row-1,row-3|0", Dropped)?
+	expect_eq!(page, "${rows} + '|' + app.tasks()", "row-1,row-3,row-4|1", Dropped)?
 	# A drop self (W4): one keys call, one hole call.
 	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "1|1", DropCalls)?
 	law!(page, LawDropped)?
+
+	# Row 4 settles: its part starts the nested task, bound to row 4 ("slow/2", 2 s).
+	wait_eq!(page, text_of("got-4"), "slow: \"after 2000\"", Settled4, 40)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${text_of("wait2-4")}", "7|5|1|wait slow/2", NestedStart)?
+	law!(page, LawNested)?
+
+	# Drop row 4 while its nested task runs: the nested task is canceled.
+	page.find("#drop-4").click!()?
+	expect_eq!(page, "${rows} + '|' + app.tasks()", "row-1,row-3|0", DroppedNested)?
+	law!(page, LawDroppedNested)?
 	Sleep.millis!(2500)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks()", "3|2|0", NoStaleSettle)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks()", "7|5|0", NoStaleSettle)?
 	law!(page, LawNoStale)?
 
 	# Swap: the rows move, their keys stay: no start, the settled parts stay.
 	page.find("#swap").click!()?
-	expect_eq!(page, "${rows} + '|' + ${awaits("0")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got-3")}", "row-3,row-1|3|a: \"after 300\"|c: \"after 300\"", Swapped)?
+	expect_eq!(page, "${rows} + '|' + ${awaits("0")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got2-3")}", "row-3,row-1|7|a: \"after 300\"|c/2: \"after 300\"", Swapped)?
 	# The swap is an edit (W5): the host moves the two rows, with no hole call and no keys call.
 	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "0|0", SwapCalls)?
 	law!(page, LawSwap)?
 
 	# A field the task does not read: no start.
 	page.find("#bump-1").click!()?
-	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("bump-1")}", "3|bump 1", Bump)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("bump-1")}", "7|bump 1", Bump)?
 	law!(page, LawBump)?
 
-	# A field the task reads, in row 3 only: row 3 starts again, row 1 keeps its part.
+	# A field the tasks read, in row 3 only: row 3 starts again, row 1 keeps its parts.
 	page.find("#edit-3").click!()?
-	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-3")} + '|' + ${text_of("got-1")} + '|' + app.tasks()", "4|wait cx|a: \"after 300\"|1", Edit)?
+	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("wait-3")} + '|' + ${text_of("got-1")} + '|' + ${text_of("got2-1")} + '|' + app.tasks()", "8|wait cx|a: \"after 300\"|a/2: \"after 300\"|1", Edit)?
 	law!(page, LawEdit)?
-	wait_eq!(page, text_of("got-3"), "cx: \"after 300\"", Resettled, 40)?
-	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${rows}", "4|3|0|row-3,row-1", EditCounts)?
+	# Then its new part starts the nested task, bound to the new `q`.
+	wait_eq!(page, text_of("got2-3"), "cx/2: \"after 300\"", Resettled, 40)?
+	expect_eq!(page, "${text_of("got-3")} + '|' + ${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks() + '|' + ${rows}", "cx: \"after 300\"|9|7|0|row-3,row-1", EditCounts)?
 	law!(page, LawResettled)?
+
+	# Bind at start (Q2): the click shows the probe await, whose start binds `tag` (""), and in
+	# the same handler starts a task that writes `tag` before the await's task takes its first
+	# step. The await shows the value of its start; a task that read the model at its first
+	# step would show "late".
+	page.find("#late").click!()?
+	wait_eq!(page, text_of("tag-got"), "tag []", Probe, 40)?
+	expect_eq!(page, text_of("tag-now"), "late", ProbeWrite)?
+	law!(page, LawProbe)?
 	browser.close!()?
 	Ok({})
 }

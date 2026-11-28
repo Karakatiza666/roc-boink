@@ -130,18 +130,19 @@ Rules that follow from this:
 
 ## `{#await}` on DVUI (AW6.1a)
 
-`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`).
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`).
 
 | Part | What boink writes into the view |
 |---|---|
 | The await | `Await(key, pending, start)` in a label scope of the key's read set (`/key`): only a write of a field that the key reads calls the key hole. A key that reads nothing (the short form, a constant `key=`) is in `/@part`, so no write calls it |
+| The await of an item task (AW9.3) | The default key's scope is the paths the task reads (`/rows.q`), not the list around it, so a write of another field of the item (`rows[].n`) does not call the key hole. The start binds the item from the call (the model and the env of the await's block) |
 | A settled part | The labels of AW5: the part root in `/@part`, a scope for each direct text hole that reads a field (`/count`), handler labels (`click /retry`). A hole that reads only part values is not called by a write |
 | A `Ctx` handler | Its element is in the root scope `/`, so its replies and tasks write all (in the pending part too): every live hole is called (`search.txt`: 9 in the settled part, 6 in the pending part) |
 
 | Limit | Plan row |
 |---|---|
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
-| A task that reads an `{#each}` item, its index or `selected` is the error `AWAIT TASK`: the DVUI platform lowers the view, whose start knows no env (the html op list binds the item, AW6.2). An await in an item whose task reads only the model compiles | - |
+| A task that reads an `{#each}` item, its index or `selected` compiles (AW9.3): the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
 | Not in a component (`AWAIT COMPONENT`) | AW6.3 |
 | An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 
@@ -153,4 +154,4 @@ Rules that follow from this:
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |
-| `{#await}` in a component (`AWAIT COMPONENT`), or with a task that reads an `{#each}` item, its index or `selected` (`AWAIT TASK`, plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | an `{#await}` in the template that uses the component; a task that reads model fields. The L3 `View.await` in a `Dvui.roc` view |
+| `{#await}` in a component (`AWAIT COMPONENT`, plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | an `{#await}` in the template that uses the component. The L3 `View.await` in a `Dvui.roc` view |

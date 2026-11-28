@@ -298,10 +298,10 @@ boink_branch = |boink_bt, _boink_key|
 	}
 
 # The ops of the components used here.
-boink_comp = |boink_n, boink_cx, boink_st|
+boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|
 	match boink_n {
-		0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st)
-		1 => Counter.ops(boink_scope_1, { label: boink_prop_1_label }, boink_cx, boink_st)
+		0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)
+		1 => Counter.ops(boink_scope_1, { label: boink_prop_1_label }, boink_cx, boink_st, boink_settle!)
 		_ => []
 	}
 
@@ -347,7 +347,7 @@ boink_tmpl = |boink_spec, boink_cx, boink_st, boink_settle!| {
 				boink_ops = Template.ops_of(boink_lt).map(|boink_p| if (boink_p.code == 9 and boink_p.n >= 2) { ..boink_p, n: boink_p.n + boink_base } else boink_p)
 				{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }
 			} else if (boink_o.c == 100) {
-				{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st)), gates: boink_a.gates }
+				{ ops: boink_a.ops.concat(boink_comp(boink_o.i, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }
 			} else {
 				{ ops: boink_a.ops.append(boink_op(boink_o, boink_cx, boink_st, boink_settle!)), gates: boink_a.gates }
 			},

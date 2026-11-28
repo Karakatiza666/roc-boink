@@ -604,6 +604,11 @@ pub fn Engine(comptime H: type) type {
 
         /// Blocks in leaving subtrees (frozen, not counted in LIVE).
         pub var LEAVING: u32 = 0;
+        /// The refresh of a window move (`Handler.window`: a scroll or pin handler of a
+        /// windowed each): the rows it mounts or unmounts play no intro, outro or FLIP
+        /// (docs/ANIMATION_DESIGN.md 4.7). A row that a model write inserts or removes
+        /// inside the window plays as in any each.
+        pub var WINDOW_MOVE: bool = false;
         /// The ANIM_GLOBAL_* bits of all templates: a mount or a removal then looks at its subtree.
         var GLOBAL_ANIM: u8 = 0;
 
@@ -639,7 +644,7 @@ pub fn Engine(comptime H: type) type {
         }
 
         fn removeIn(i: u32, si: u32, kid: u32) void {
-            if (ANIM and hasOutro(kid)) {
+            if (ANIM and !WINDOW_MOVE and hasOutro(kid)) {
                 H.leave(kid);
                 freeze(kid);
                 blk(i).slots[si].gone.append(gpa, kid) catch H.oom();
@@ -705,7 +710,7 @@ pub fn Engine(comptime H: type) type {
         /// Block `id`, mounted by a refresh, plays its intro (4.3), or one of the global
         /// intros under it.
         fn introOf(id: u32) u32 {
-            if (ANIM and (tmpl(blk(id).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
+            if (ANIM and !WINDOW_MOVE and (tmpl(blk(id).tmpl).anim & ANIM_IN != 0 or (GLOBAL_ANIM & compile.ANIM_GLOBAL_IN != 0 and hasAnim(id, compile.ANIM_GLOBAL_IN)))) H.intro(id);
             return id;
         }
 
@@ -713,7 +718,7 @@ pub fn Engine(comptime H: type) type {
         /// about to insert, remove or move items. When its item template has the mark, the
         /// host records the places of the marked items before its anchor (`H.flip`).
         fn flipFirst(i: u32, sl: *const Slot) void {
-            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) H.flip(anchorOf(i, sl));
+            if (FLIP and !WINDOW_MOVE and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) H.flip(anchorOf(i, sl));
         }
 
         /// The plan inserts, removes or moves an item.
@@ -1828,6 +1833,10 @@ pub fn Engine(comptime H: type) type {
             }
             if (!sub and t.handlers[n].drop_self) dropSelf(i);
             defer DROP_BLK = NONE;
+            if (ANIM or FLIP) WINDOW_MOVE = !sub and t.handlers[n].window;
+            defer if (ANIM or FLIP) {
+                WINDOW_MOVE = false;
+            };
             defer if (SETS) {
                 EDITS = 0;
                 EDIT_NUMS.clearRetainingCapacity();
@@ -2685,4 +2694,5 @@ test {
     _ = @import("engine_writers_test.zig");
     _ = @import("engine_arms_test.zig");
     _ = @import("engine_await_test.zig");
+    _ = @import("engine_window_test.zig");
 }

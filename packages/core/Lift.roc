@@ -281,10 +281,11 @@ Lift :: [].{
 		# in the list, or `win_spacer` plus the rows of a gap. So the holes of a row and
 		# of a gap read no plan, and a row reads the list once for each hole (EW1).
 		# The row that holds the focus: focusin pins it, focusout unpins it. Both
-		# change no row that stays in the window (mode 4).
+		# change no row that stays in the window (mode 4) and move the window only
+		# (mode 16: the rows they mount or unmount play no animation).
 		pin = On(
 			"focusin",
-			4,
+			20,
 			Pure(
 				|s, env, d, _| {
 					i = item_at(env, d)
@@ -293,7 +294,7 @@ Lift :: [].{
 				},
 			),
 		)
-		unpin = On("focusout", 4, Pure(|s, env, d, _| win.modify(s, |w| Lift.window_unpinned(w, item_at(env, d)))))
+		unpin = On("focusout", 20, Pure(|s, env, d, _| win.modify(s, |w| Lift.window_unpinned(w, item_at(env, d)))))
 		row_view = with_attrs(lift(item, item_zoom(lens, item_read(lens), item_write(lens), Bool.False)), [pin, unpin])
 		gap_px = |s, env, d| "${Lift.window_gap(env, d, win.read(s)).to_str()}px"
 		place = |_, env, d| if (Lift.window_is_gap(env, d)) "g" else "r"
@@ -312,9 +313,11 @@ Lift :: [].{
 
 	## The scroll handler of the box around an `each_window`: the event data is
 	## "TOP HEIGHT" (the box's scroll offset and client height in px, both
-	## platforms). It changes no row that stays in a list (mode 4).
+	## platforms). It changes no row that stays in a list (mode 4) and moves the
+	## window only (mode 16): the rows a scroll mounts or unmounts play no
+	## animation (docs/ANIMATION_DESIGN.md 4.7).
 	window_scroll : Lens(s, Lift.Window) -> Attr(s)
-	window_scroll = |win| On("scroll", 4, Pure(|s, _, _, ev| win.modify(s, |w| Lift.window_scrolled(w, ev))))
+	window_scroll = |win| On("scroll", 20, Pure(|s, _, _, ev| win.modify(s, |w| Lift.window_scrolled(w, ev))))
 
 	# The window plan of `each_window`, one helper for each part, so that the L3 form and
 	# the code that boink generates for a windowed each share one plan

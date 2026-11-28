@@ -109,7 +109,7 @@ boink_view =
 			View.node("button", [boink_on("click", 4, 0)], [View.text("edit")]),
 			View.node(
 				"list",
-				[boink_on("scroll", 4, 1)],
+				[boink_on("scroll", 20, 1)],
 				[
 					View.node("list-gap", [Hole(11, "rows", boink_t(0))], []),
 					Each(
@@ -119,7 +119,7 @@ boink_view =
 							boink_t(1),
 							|boink_key|
 								if boink_key == "0" {
-									View.node("row", [boink_on("focusin", 4, 2), boink_on("focusout", 4, 3)], [View.node("text", [], [TextOf(boink_t(3))])])
+									View.node("row", [boink_on("focusin", 20, 2), boink_on("focusout", 20, 3)], [View.node("text", [], [TextOf(boink_t(3))])])
 								} else {
 									View.node("list-gap", [Hole(11, "rows", boink_t(2))], [])
 								},
@@ -148,7 +148,7 @@ boink_spec_0 = [
 	{ c: 24, n: 0, a: "click", b: "1", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "edit", b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "list", b: "", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "scroll", b: "2", i: 1, j: 0 },
+	{ c: 24, n: 2, a: "scroll", b: "2", i: 1, j: 0 },
 	{ c: 1, n: 0, a: "list-gap", b: "", i: 0, j: 0 },
 	{ c: 11, n: 0, a: "rows", b: "3", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "3", i: 0, j: 0 },
@@ -161,8 +161,8 @@ boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "row", b: "", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "focusin", b: "2", i: 2, j: 0 },
-	{ c: 24, n: 0, a: "focusout", b: "2", i: 3, j: 0 },
+	{ c: 24, n: 2, a: "focusin", b: "2", i: 2, j: 0 },
+	{ c: 24, n: 2, a: "focusout", b: "2", i: 3, j: 0 },
 	{ c: 1, n: 1, a: "text", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 3, j: 0 },
 ]

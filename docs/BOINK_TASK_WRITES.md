@@ -285,7 +285,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | `{:then v}`, `{:catch e}` | The part for `Ok(v)`, and for `Err(e)` other than `Canceled`. Either may be left out (then nothing shows) |
 | `{#await t then v}` | No pending part |
 | `key={e}` on `{#await}` | Restart when `e` changes. Default: the model bindings that `t` reads (as a hole's read set), and the item paths it reads in an `{#each}` item (`row.q`, AW6.2) |
-| When `t` reads its inputs | At the start (decision D3 of `.tmp/design/aw5-aw6.md`): a new key starts the task with the model and, in an `{#each}` item, the item of that moment. With `key=`, the inputs are those of the last key change: a write that does not change the key does not reach a running or settled task. A task of the model only reads the model with `io.read!` at its start; a task that reads an item binds it from the host's call of the start box (AW6.2, op list only) |
+| When `t` reads its inputs | At the start (decision D3 of `.tmp/design/aw5-aw6.md`): a new key starts the task with the model and, in an `{#each}` item, the item of that moment. With `key=`, the inputs are those of the last key change: a write that does not change the key does not reach a running or settled task. Since AW9.2 every task binds its inputs from the start's call (the model, the env of the await's block and the depth, `View.Await` since AW9.1): a task of the model binds the names it reads, a task that reads an item binds the item too, also in a `{:then}` or `{:catch}` part. DVUI item tasks are step AW9.3 |
 
 ### 4.2 Meaning in Boink terms
 
@@ -2068,3 +2068,227 @@ On the base (`37eb364`, `.tmp/aw11/before.res`) the test fails at the mount: `Mi
 | Mutant | Caught by |
 |---|---|
 | `boink_raw` back to `Template.lower(view, boink_cx)` (`.tmp/aw11/mut-lower.res`) | `plain_await_tpl_test` at the mount: `Mismatch(Mount, "undefined")` |
+
+## AW9.2 result: an item task in an await part (bind at start)
+
+Built 2026-11-28 on `ef71dae` (AW9.1), rebased on `37eb364` (AW10) and on `497efcb` (AW11), as step 9.2 of `.tmp/design/aw9.md` (option A; Q2 yes). boink only: `zig/boink/src/gen.zig`. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+
+### AW9.2.1 What was built
+
+| Part | Change |
+|---|---|
+| `boink_start` | It takes the start's `boink_m, boink_env, boink_d` and binds the task first: `boink_task! = boink_t(boink_m, boink_env, boink_d)`, then `boink_ctx.run!` with `Io.effects`. Its task type is `Model, List(U64), U64 -> (Io({}) => Try(v, [Canceled, ..e]))` |
+| Model tasks (Q2, a sub-step) | A task of the model binds its names at the start too: no `io.read!` in the start. The start's model is the model of the host's call |
+| Task functions | Every task takes `\|vs..., m, env, d\|` (`_env`, `_d` when it reads no item). A task that reads an item reads it in its prelude (`t = boink_item_1(m, env, d)`) |
+| The start in a part | `boink_start(\|m, env, d\| boink_task_K(boink_v0, m, env, d), ...)`: the platform lowers the part, and `Template.await_box` calls the start with the model and the env of the nested await's block |
+| `boink_await_K` | A real start for every root await (`boink_start(boink_task_K, ...)`). The no-op start of an item task and its stale comment ("the view knows no env") are gone. So `TestHost` and `Template.lower` start item tasks too |
+| `boink_aw` | One form for every template: the match on the await number, then the start with `Box.unbox(boink_c.model), boink_c.env, 0`. The AW6.2 item branch is gone |
+| The check | `lowerAwait` accepts an item task in a `{:then}` or `{:catch}` part. `awaitTaskFail` has no in-part item message; the prop and handler-name message stays; the DVUI item message stays (step 9.3), with a reason that is true after 9.1 (the view lowering has no key scope for item paths yet) |
+| Default key, `boink explain` | As AW6.2, in the part's table: `Str.inspect((t.id, lang))`, explain row `{#await} key (the model names and item paths the task reads)  reads lang team team.id` |
+
+### AW9.2.2 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await item (AW6.2, AW9.2)" | The root item task: `boink_await_0 = boink_start(boink_task_0, ...)`, `0 => boink_await_0`, no `boink_start(\|_\|`, no no-op, no `io.read!`. In a part: an each over a model list, its task reads the item and the part value; the part start passes `m, env, d`; the key has `row.q`; explain `reads rows rows.q`. DVUI stays `AWAIT TASK` |
+| Unit test "await (AW3)" | The task heads `\|m, _env, _d\|` and the start that binds before `run!` |
+| Golden `tests/boink/await` | New: an each over `team` in the `{:then user}` part, each item's task reads `t.id`; an await in the `{:then got}` part of the outer each reads the outer item `u.id` and `got.name`. `roc check`, `roc test` (the root keys `["1", "1/0", "", "5"]`, law) |
+| Golden `err_await_task` | Now the DVUI case (run.sh with a DVUI `app.roc`; `messages.dvui.txt`), and `--target=html` compiles the same template. A prop read is not reachable as a golden: `AWAIT COMPONENT` comes first (`analyseAwait`), and handler names are not in scope in markup |
+| Other await goldens | `await_each`, `await_each_fields`, `target_dvui_await`, `target_dvui_await_each`: only the `boink_start` and task heads change. Every golden with no await is byte-identical |
+| `examples/rows_tpl` | 4 rows (`a`, `slow`, `c`, `slow`); in each row's `{:then got}` part a nested `{#await \|io\| look!("${row.q}/2", io)}`. A query that starts with "slow" takes 2 s. The probe of bind at start (Q2): the `late` click shows an `{#if probe}` await with `key={"probe"}` whose task reads `tag`, and in the same handler starts `ctx.at(tag).run!(late!)`, which writes `tag` at once |
+
+`tests/e2e/rows_tpl_test.roc` (check host; starts, settles: `stat_all` 4 and 5; tasks: `app.tasks()`):
+
+| Step | Starts | Settles | Tasks | Checked |
+|---|---|---|---|---|
+| Mount | 6 (4 outer, 2 nested) | 4 | 2 | rows 1 and 3 show `a/2: "after 300"`, `c/2: "after 300"` (each nested task bound to its own row); law |
+| Drop row 2 (outer runs) | 6 | 4 | 1 | 1 cancel; 1 call, 1 keys (drop self); law |
+| Row 4 settles | 7 | 5 | 1 | its part started the nested task (`wait slow/2`); law |
+| Drop row 4 (nested runs) | 7 | 5 | 0 | the nested task is canceled; law; 2.5 s later still 5 settles (no stale settle) |
+| Swap | 7 | 5 | 0 | 0 calls, 0 keys; the parts and nested parts stay; law |
+| `row.n` of row 1 | 7 | 5 | 0 | no start; law |
+| `row.q` of row 3 | 8 | 5 | 1 | the outer task starts again, row 1 keeps both parts; law |
+| Settles of row 3 | 9 | 7 | 0 | then the nested task of the new part starts and settles: `cx/2: "after 300"`; law |
+| `late` (probe, Q2) | | | | the handler's task runs first (its effect is queued before the await's start) and writes `tag` = "late" before the await's task takes its first step; the await shows `tag []`, the value of its start; `tag-now` is "late"; law |
+
+### AW9.2.3 Mutants (each capped and reverted; `.tmp/aw92/mut-*.res`)
+
+| Mutant | Result |
+|---|---|
+| `m1`: the part start binds env `[]` (`boink_task_K(outer, m, [], d)`) | Killed by `rows_tpl_test` `Mount`: row 3's nested part shows row 1's result (`a/2: "after 300"\|a/2: "after 300"`) |
+| `m2`: item paths left out of the default key in a part (`if (item and g.cur_part == null)`) | Killed by the unit test "await item (AW6.2, AW9.2)" (the part's key has no `row = boink_item_0(m, env, d)`; the golden `tests/boink/await` differs too). `rows_tpl_test` cannot see it: the outer key reads `row.q` as well, so a write of `row.q` drops the nested block and its new start comes anyway |
+| `m3`: the nested owner is the root block (`(pf.ctx)(0)` in `Template.await_box`, core) | Equivalent on web: `rows_tpl_test` passes. The web host's `startAwait` sets the task owner (`CUR_OWNER = bh`, `platforms/web/host/host.zig` 331 to 339) for the whole start call; the `Ctx` block does not choose the owner |
+| `m4` (Q2): model tasks keep `io.read!` (the model read at the task's first step, the env bound at the start) | Killed by `rows_tpl_test` `Probe` (`tag [late]`), on `497efcb`. Before the probe it was equivalent (`rows_tpl_test` and `search_tpl_test` passed on `ef71dae` and `37eb364`): no test wrote the model between a start and its task's first step |
+| `m5` (left by AW9.1): `Template.await_box` passes env `[]` (core) | Killed by `rows_tpl_test` `Mount` (as `m1`) |
+
+### AW9.2.4 Gates (each capped, one at a time; base `497efcb`; `.tmp/aw92/*-r.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 217 PASS lines, 0 FAIL: the zig unit tests, every golden; only the await goldens changed (`await`, `await_each`, `await_each_fields`, `target_dvui_await`, `target_dvui_await_each`), and `err_await_task` is the new DVUI case |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (with `search_tpl_test`, unchanged under Q2, and `rows_tpl_test` with the probe) |
+| ci `e2e-web-2` | pass, 33 of 33 browser tests (353 s) |
+| ci `dvui-tpl` (DVUI goldens changed) | pass (18 s) |
+| `scripts/perf-record.sh sizes` | pass, every size equals the record |
+
+### AW9.2.5 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`; record of `497efcb`)
+
+| App | Record | AW9.2 | Δ |
+|---|---|---|---|
+| counter, jsbench, todomvc, stress, shared, widgets (L3) | 73,588, 95,767, 119,455, 146,236, 99,943, 324,008 | equal | 0 |
+| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | 72,388, 84,589, 102,188, 103,782 | equal | 0 |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 |
+
+No app in the list has an await, so boink's await code does not reach them.
+
+### AW9.2.6 Left
+
+| Step | What |
+|---|---|
+| 9.3 | DVUI view lowering: item tasks (`AWAIT TASK` there now), key scope of item paths |
+| 9.4 | docs/dvui/TEMPLATES.md and README limits rows |
+| 9.4, known gap | The nested owner is not tested on web. The host's `startAwait` sets the owner, so the test must be a check on the host side |
+| Finding | The owner of a nested task on web is the block the host passes to `startAwait` (`CUR_OWNER`), not the `Ctx` block of `Template.await_box`; a core mutant of that `Ctx` block is equivalent on web |
+
+## AW9.3 result: an item task on DVUI (the view lowering)
+
+Built 2026-11-28 on `b86ab1d` (AW9.2), as the boink part of step 9.3 of `.tmp/design/aw9.md`. boink only: `zig/boink/src/gen.zig`, one new golden, `build.zig` (one `dvui-tpl` entry) and a comment in `scripts/ci.sh`. Core, the engine, the hosts and glue are unchanged. The DVUI example `examples/dvui_tpl/rows` is the desktop session's.
+
+### AW9.3.1 What was built
+
+| Part | Change |
+|---|---|
+| The check | `lowerAwait` accepts a task that reads an `{#each}` item, its index or `selected` in the view lowering (DVUI), at the root and in a `{:then}` or `{:catch}` part. The start is the one of AW9.2: it binds the item from the call (the model and the env of the await's block) |
+| `AWAIT TASK` | A guard with one message (a prop or a handler name). No template reaches it: a prop is only in a component, where `AWAIT COMPONENT` comes first (`analyseAwait`); a handler's names (`.event`, `ctx`) are in scope only in a handler body; a path argument of a snippet always has a place (`pushSnippet`, and `prelude` asserts it). The `item` parameter and the DVUI message are gone |
+| `err_await_task` | Removed. It was the DVUI item case, which compiles now, and no other case is reachable |
+| Key scope of an item task | New field `AwaitInfo.scope_deps`: for an item task with the default key, the bits of the paths its task reads (`boundBits`, so `rows.q`), without the lists of the eaches around it (`enclosingBits`, which the key's read set has). `viewScope` puts the await in that scope (`/rows.q`; `/lang /rows.q` when it also reads `lang`). A write of another field of the item (`rows[].n`) does not overlap `rows.q`, so it does not call the key hole. A write of the list (`rows`), of the item (`rows[]`) or of `rows[].q` overlaps it. An index or a whole item reads its list, so its bit stays. With `key=`, the scope is the read set of `key=`, as before |
+| Part views on html | `viewScope` is also the scope of a part view on html (AW5 part tree). An item task in a part there gets the same scope: in `tests/boink/await`, `/lang /team /team.id` becomes `/lang /team.id` and `/team /team.id` becomes `/team.id` |
+| `boink explain` | In the view lowering, a `scope` row for the await of an item task: `scope  {#await} key  reads rows.q (its scope: the paths its task reads, not the lists around it; ...)`. The `hole` row of the key keeps its read set (`reads rows rows.q`) |
+
+### AW9.3.2 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await item (AW6.2, AW9.2, AW9.3)" | On DVUI: the task binds the row (`boink_task_0 = \|m, env, d\|` with `row = boink_item_0(m, env, d)`), `boink_await_0 = boink_start(boink_task_0, ...)`, the await in `boink_scope("/lang /rows.q", Await(...))`, the item's other hole in `/rows /rows.n`, no op list; explain: the hole row `reads lang rows rows.q` and the scope row `reads lang rows.q` |
+| Golden `tests/boink/target_dvui_await_item` | `Items.boink`: 3 rows; in each row a `bump` (writes `row.n`), an `edit` (writes `row.q`), a `drop`, the label `{row.n}`, and `{#await \|io\| look!(row.q, io)}` with a static pending part; in its `{:then got}` part a nested `{#await \|io\| look!("${row.q}/2", io)}`. `swap` writes `rows = flip(rows)`. run.sh: `Items.roc`, `Items.roc.map`, `Items.explain.txt`, `roc check`, `roc test` (the keys `["\"a\"", "\"b\"", "\"c\""]`, after `bump` the same, after `edit` of row b `"\"bx\""`, after `drop` 2 keys; law) |
+| `items.txt` in `dvui-tpl` | The DVUI host (simulation), below. `build.zig` `addDvuiTpl` has the entry `items` |
+| Other goldens | Only `tests/boink/await/Users.roc` changes (2 scope strings). Every other golden is byte-identical |
+
+`items.txt` (row b takes 2 s; the nested task of row a takes 2 s; the law after every step):
+
+| Step | Calls | Started | Checked |
+|---|---|---|---|
+| Mount | | 3 | requests `q/a`, `q/b`, `q/c`: each task bound to its own row |
+| `#other` | 1 | 3 | its label only |
+| 100 ms | | 5 | rows a and c settle; their parts start the nested tasks, requests `q/a/2`, `q/c/2` (bound to their own rows) |
+| 100 ms | | 5 | row c's nested task settles (`C2`) |
+| `bump` of row b (pending) | 1 | 5 | the label `{row.n}` only; not the key hole |
+| `bump` of row a (settled) | 2 | 5 | the label and the part's `{got}` hole (in `/rows`, the list around the part); not the nested key hole |
+| `swap` | 12 | 5 | a plain write of `rows`: every hole in its scope; no task starts; the parts stay |
+| `edit` of row c | | 6 | only row c starts again; then its new part starts the nested task (7), which settles |
+| `drop` of row b (outer task runs) | 1 | 7 | the task is canceled |
+| `drop` of row a (nested task runs) | 1 | 7 | the nested task is canceled |
+| 2000 ms | | 7 | no stale settle: `canceled=7 dropped=7 running=0` (5 settles, 2 drops) |
+
+### AW9.3.3 Mutants (each capped and reverted; `.tmp/aw93/mut-*.res`, `.tmp/aw93/mut/*.diff`)
+
+| Mutant | Result |
+|---|---|
+| `m1`: the DVUI start ignores env and binds item 0 (`boink_t(boink_m, boink_env.map(\|_\| 0), boink_d)` in the view lowering) | Killed by `items.txt` line 20: requests `q/a` 3 times |
+| `m2`: no item-path key scope (`viewScope` uses the key's read set: `/rows /rows.q`) | Killed by `items.txt` line 44: `bump` of row b calls 2 holes (the label and the key hole), not 1. (The unit test also checks the scope string; it was not run on this mutant.) |
+
+### AW9.3.4 Gates (each capped, one at a time; base `b86ab1d`; `.tmp/aw93/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 219 PASS lines, 0 FAIL (217 on `b86ab1d`: `err_await_task` gone, 3 lines of `target_dvui_await_item` new). The zig unit tests pass (a first run failed 2 of 90: the AW6.1a test still expected `AWAIT TASK`, and a tab count in the new check; both fixed in the tests only, `boink-test-1.res`). Of the old goldens only `tests/boink/await/Users.roc` changes |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| ci `dvui-tpl` | pass, 10 scripts (5 examples, 5 target tests with `items.txt`) |
+| ci `dvui-check` | pass |
+| ci `dvui-test-sched` | pass |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (`rows_tpl_test` with the new part-view scope `/rows.q` of its nested await) |
+| `scripts/perf-record.sh sizes` | pass, every size equals the record |
+
+### AW9.3.5 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+Every row equals the record (the record of `497efcb`, which AW9.2 also equals): counter 73,588, jsbench 95,767, todomvc 119,455, stress 146,236, shared 99,943, widgets 324,008, outer_tpl 72,388, jsbench_tpl 84,589, todomvc_tpl 102,188, jsbench_tpl (speed) 103,782; runtime.js 82,122 raw, 22,847 Brotli. No app in the list has an await.
+
+### AW9.3.6 Left and findings
+
+| Item | What |
+|---|---|
+| Desktop session | `examples/dvui_tpl/rows` with its script and two `addDvuiTpl` entries (design 9.3). The golden's names: `boink_await_0 = boink_start(boink_task_0, boink_part_0, ...)` for the row's await, `boink_task_1` with `\|m, env, d\| boink_task_1(boink_v0, m, env, d)` in `boink_part_0` for the nested one, the scopes `/rows.q` |
+| 9.4 | README limits row (it still says an item task in a part or on DVUI is `AWAIT TASK`); BOINK_TASK_WRITES 4.3 rows |
+| Finding: the part's holes in an each | A hole of a `{:then}` part in an `{#each}` that reads only the part value (`{got}`) is in the list's scope (`/rows`, from `enclosingBits`), not in `/@part`. So any item write calls it (`bump` of a settled row: 2 calls). Not changed here: it changes every part in an each |
+| Finding: an item write calls every hole of the item | The other holes of an item are in `/rows /rows.x`; the label `/rows` overlaps every item write (`rows[].n`), so on DVUI an item write calls all holes of the item, as `labels.txt` and `todos.txt` show. Only the await's key scope leaves the list out (this step) |
+| Finding: `rows = rows.swap(0, 1)` on DVUI | In this golden, a handler `rows = rows.swap(0, 1)` (a shape edit, `click =/rows`, mode 4) failed the DVUI engine check: "broken promise: read set: after the "click" handler, whose write set the template states, a key of an each changed from "1" to "2"". The golden uses `rows = flip(rows)` (a plain write). Not isolated from item awaits; for the desktop session (engine, host) |
+
+## AW6.3a result: the settle interface for components (D1)
+
+Built 2026-11-28 on `b86ab1d` (BOINK_CONSOLIDATE row AW6, step 6.3a of `.tmp/design/aw63.md`, decision U1). Before, a component's `ops` had no settle: the parent called `Tag.ops(scope, props, boink_cx, boink_st)`. An await in a component (step 6.3b) needs the platform's settle in the component's op list. Each `.boink` compiles alone, so the parent does not know if a component has an await.
+
+### AW6.3a.1 The interface (D1)
+
+| Part | Form |
+|---|---|
+| Component (`boink_template`) | `\|scope, props, boink_cx, boink_st, boink_settle!\|`, a 5th parameter. `_boink_settle!` when nothing in the component settles (no await, no component). markup.zig still finds a component module by `"\nboink_template = \|scope, props"` |
+| Use (parent) | `Tag.ops(boink_scope_N, { ... }, boink_cx, boink_st, boink_settle!)`: the settle of the parent's own `ops` |
+| Parent op list | A template that uses a component names the settle in `boink_template` and gives it to `boink_list` or `boink_tmpl`, and they give it to `boink_comp = \|..., boink_n, boink_cx, boink_st, boink_settle!\|`. `boink_op` names it `_boink_settle!` when no await and no switch branch reads it (as in AW11) |
+| Component in a component | The middle component names `boink_settle!` and passes it on; a switch branch in a component gives it to `boink_list` too |
+| Today | No component can have an await (`AWAIT COMPONENT` stays until 6.3b). So every component gets the settle; a component that uses no component names it `_boink_settle!` |
+| Type | The settle has the type of the root's: `(U32, View(Model) => {})`. A component module has no annotations; `roc check` of the use types it |
+
+### AW6.3a.2 The ladder (build and measure D1; D2 only if D1 costs)
+
+Measured as `scripts/perf-record.sh sizes` builds: `scripts/roc-build-app.sh <roc> size <app> <out> release` (release-ops for a template app, `--opt=size`). The m2 app is `tests/boink/m2` (the golden `Shop.boink`, `Counter.boink`, `Plain.roc`). Its `app.roc` exposes no `ops`, so the measure used a copy of the case with `ops = Shop.ops` (`tests/boink/zz_m2size` in the worktree, deleted after the measure; not in the patch). Logs: `.tmp/aw63a/ladder-before.res`, `ladder-after.res`.
+
+| App | Base `b86ab1d` (B) | D1 (B) | Δ |
+|---|---|---|---|
+| `examples/parts_tpl` | 107,841 | 107,841 | 0 |
+| m2 app (`tests/boink/m2`, with `ops`) | 114,105 | 114,105 | 0 |
+
+The two wasm files of each app differ in 4 bytes at the same size. D2 (sibling scan, `Options.await_comps`, scope.zig `hasAwait`) was not built: D1 met the rule of U1 (+0 B on parts_tpl and the m2 app, every recorded row equal).
+
+Every recorded row with D1 (`scripts/perf-record.sh sizes`, no `--update`; `.tmp/aw63a/sizes.res`), against `perf/sizes.tsv` (record of `37eb364`, equal to `b86ab1d`):
+
+| Key | Record (B) | D1 (B) | Δ |
+|---|---|---|---|
+| `web/size/counter.wasm`, `jsbench`, `todomvc`, `stress`, `shared` | 73,588, 95,767, 119,455, 146,236, 99,943 | equal | 0 |
+| `web/size/outer_tpl.wasm`, `widgets` | 72,388, 324,008 | equal | 0 |
+| `web/size/jsbench_tpl.wasm`, `todomvc_tpl` | 84,589, 102,188 | equal | 0 |
+| `web/speed/jsbench_tpl.wasm` | 103,782 | equal | 0 |
+| `web/runtime.js.raw`, `web/runtime.js.br` | 82,122, 22,847 | equal | 0 |
+| `web/size/parts_tpl.wasm` (new, budget `-`) | new line | 107,841 | - |
+
+Before the record had the new key, the run exited 1 for one reason: `web/size/parts_tpl.wasm` had no line. `scripts/perf-record.sh sizes --update` then wrote it as the line `web/size/parts_tpl.wasm 107841 -` (tab-separated) (`.tmp/aw63a/sizes-update.res`). The diff of `perf/sizes.tsv` changes only the header lines `commit`, `date` and `machine`, and adds that line (`.tmp/aw63a/sizes-diff.res`). After the update, `sizes` passes: every size equals the record (`sizes-after-update.res`). For a row with budget `-` the check skips only the budget test: with the recorded value of parts_tpl set to 107,000 for one run, `sizes` passed and reported `web/size/parts_tpl.wasm: 107841 B, recorded 107000 B (841 B), budget - B` and "1 size(s) differ from the record" (`sizes-differs-probe.res`; the file was restored, cmp equal). No app of the record has a component, so D1 does not reach them.
+
+### AW6.3a.3 Decision
+
+D1. The size rule of U1 holds, and D1 has one `ops` type for every component and no cross-file work: the parent's output does not depend on the component's content. D2 stays the fall-back if a later component app shows a cost.
+
+### AW6.3a.4 Tests and mutant
+
+| Test | Check |
+|---|---|
+| Goldens | `tests/boink/m2/Counter.roc` (the 5-parameter `boink_template`) and `tests/boink/m2/Shop.roc` (`boink_comp` and `Counter.ops` with the settle). No other golden has a component, so no other golden changed. With the base gen.zig the goldens differ (`.tmp/aw63a/revert-check.res`), so `boink-test` fails |
+| Unit test "component settle (AW6.3a, D1)" | The component's `boink_template` with `_boink_settle!`; the parent's `boink_template`, `boink_comp` and the call `Counter.ops(..., boink_cx, boink_st, boink_settle!)`; a component that uses a component passes `boink_settle!` on; a template with no component keeps `_boink_settle!` |
+
+| Mutant | Caught by |
+|---|---|
+| The parent passes `\|_, _\| {}` to the component in place of its settle (`Tag.ops(..., boink_cx, boink_st, \|_, _\| {})`; `.tmp/aw63a/mut-noop-settle.res`) | The unit test "component settle (AW6.3a, D1)": `missing 0 => Counter.ops(boink_scope_0, { label: boink_prop_0_label }, boink_cx, boink_st, boink_settle!)`; 90 pass, 1 fail of 91 |
+
+There is no e2e test yet: no component has an await, so no settle reaches a component. Step 6.3c adds it.
+
+### AW6.3a.5 Gates (each capped, one at a time; base `b86ab1d`; `.tmp/aw63a/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 217 PASS, 0 FAIL; only `m2/Shop.roc` and `m2/Counter.roc` changed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` (roc through the build-and-exec shim `.tmp/rocwrap/roc`: with the plain roc every test exits 2 on the Playwright package warning, `.tmp/aw63a/e2e-templates-1-plainroc.res`) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 9, failed 0` (the same shim) |
+| `scripts/ci.sh --only dvui-check` | pass |
+| `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
+| `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts_tpl.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts_tpl 107841, budget `-`. After: pass, every size equals the record |

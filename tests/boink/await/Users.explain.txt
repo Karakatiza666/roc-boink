@@ -12,18 +12,29 @@ Users.boink:42:12  hole  {#await} key (the model names the task reads)  reads la
 Users.boink:44:4  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Users.boink:45:9  hole  text  reads nothing
 Users.boink:45:22  hole  text  reads nothing
-Users.boink:48:2  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Users.boink:49:21  hole  text  reads nothing
-Users.boink:49:60  handler  click, no list  writes retry
-Users.boink:52:40  hole  {#await} key=  reads id retry
-Users.boink:54:2  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Users.boink:58:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Users.boink:58:10  hole  {#await} key (the model names the task reads)  reads nothing
-Users.boink:59:7  hole  text  reads nothing
-Users.boink:59:11  hole  text  reads picked
-Users.boink:64:3  keys  {#each team as u (u.id)}  reads team
-Users.boink:66:13  hole  {#await} key (the model names and item paths the task reads)  reads team team.id
-Users.boink:67:10  hole  text  reads team team.name
-Users.boink:68:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Users.boink:69:10  hole  text  reads team
-Users.boink:69:24  hole  text  reads team team.name
+Users.boink:50:5  hole  {#each} outer fields: lang  reads lang
+Users.boink:50:5  keys  {#each team as t (t.id)}  reads team
+Users.boink:52:15  hole  {#await} key (the model names and item paths the task reads)  reads lang team team.id
+Users.boink:53:12  hole  text  reads team team.name
+Users.boink:54:7  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:55:12  hole  text  reads team
+Users.boink:55:25  hole  text  reads team team.name
+Users.boink:55:38  hole  text  reads team
+Users.boink:61:2  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:62:21  hole  text  reads nothing
+Users.boink:62:60  handler  click, no list  writes retry
+Users.boink:65:40  hole  {#await} key=  reads id retry
+Users.boink:67:2  scope  {:catch} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:71:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:71:10  hole  {#await} key (the model names the task reads)  reads nothing
+Users.boink:72:7  hole  text  reads nothing
+Users.boink:72:11  hole  text  reads picked
+Users.boink:77:3  keys  {#each team as u (u.id)}  reads team
+Users.boink:79:13  hole  {#await} key (the model names and item paths the task reads)  reads team team.id
+Users.boink:80:10  hole  text  reads team team.name
+Users.boink:81:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:83:8  hole  text  reads team
+Users.boink:83:22  hole  text  reads team team.name
+Users.boink:85:7  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:85:15  hole  {#await} key (the model names and item paths the task reads)  reads team team.id
+Users.boink:85:64  hole  text  reads team

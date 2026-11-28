@@ -167,7 +167,7 @@ boink_view =
 		[
 			View.el(
 				"div",
-				[Static("class", "box"), Static("id", "list"), boink_on("scroll", 4, 2)],
+				[Static("class", "box"), Static("id", "list"), boink_on("scroll", 20, 2)],
 				[
 					View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(0))], []),
 					Each(boink_k(0), View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(1))], [])),
@@ -178,7 +178,7 @@ boink_view =
 							boink_t(2),
 							|boink_key|
 								if boink_key == "0" {
-									View.el("p", [Hole(11, "id", boink_t(4)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 4, 3), boink_on("focusout", 4, 4)], [TextOf(boink_t(4)), View.text(" "), TextOf(boink_t(5)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
+									View.el("p", [Hole(11, "id", boink_t(4)), Static("class", "row"), boink_on("click", 0, 0), boink_on("focusin", 20, 3), boink_on("focusout", 20, 4)], [TextOf(boink_t(4)), View.text(" "), TextOf(boink_t(5)), View.el("button", [Static("class", "drop"), boink_on("click", 0, 1)], [View.text("x")])])
 								} else {
 									View.el("div", [Static("class", "boink-spacer"), Static("aria-hidden", "true"), Hole(14, "height", boink_t(3))], [])
 								},
@@ -209,7 +209,7 @@ boink_spec_0 = [
 	{ c: 1, n: 5, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "box", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "list", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "scroll", b: "1", i: 2, j: 0 },
+	{ c: 24, n: 2, a: "scroll", b: "1", i: 2, j: 0 },
 	{ c: 1, n: 0, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "boink-spacer", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-hidden", b: "true", i: 0, j: 0 },
@@ -246,8 +246,8 @@ boink_spec_1 = [
 	{ c: 11, n: 0, a: "id", b: "12", i: 4, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "row", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "16", i: 0, j: 0 },
-	{ c: 24, n: 0, a: "focusin", b: "1", i: 3, j: 0 },
-	{ c: 24, n: 0, a: "focusout", b: "1", i: 4, j: 0 },
+	{ c: 24, n: 2, a: "focusin", b: "1", i: 3, j: 0 },
+	{ c: 24, n: 2, a: "focusout", b: "1", i: 4, j: 0 },
 	{ c: 3, n: 0, a: "", b: "12", i: 4, j: 0 },
 	{ c: 2, n: 0, a: " ", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "20", i: 5, j: 0 },
