@@ -1,0 +1,378 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import pf.Worker
+
+# The workers example of roc-native-macos (examples/workers) as a .boink template on the
+# macOS platform (step M18): Roc jobs on worker threads (`pf.Worker`, `engine/workers.zig`),
+# so the window stays responsive while they run. Draw asks for one job per band of the
+# Mandelbrot set from a task under the key "draw" (`latest!`); Cancel, a new drawing or
+# leaving the tab cancels that task, and with it its jobs: the running one stops at its next
+# allocation, the queued ones never start. The heartbeat ticks while the picture is drawn.
+#
+# The Lab: a job that crashes (it is lost; the app and the other jobs go on), 24 jobs at
+# once, a slow job with `on_cancel: Finish` (a canceled one runs to its end and its answer is
+# dropped) and a job with a 300 ms timeout (stopped, answered `Timeout`). Upstream's file
+# jobs and prepared state wait for files (M13; deviation W3 in platforms/macos/UPSTREAM.md).
+
+## The part of the plane shown, in fixed point (`one` is 1.0), and the detail: samples
+## per character along each side, and the most iterations a sample may take.
+Plane : { cx : I64, cy : I64, span : I64, samples : U64, limit : U64 }
+
+## One band of the picture: its rows, the view and how hard to look.
+Band : { index : U64, top : U64, rows : U64, view : Plane }
+
+Model : { tab : Str, view : Plane, detail : Str, drawing : Bool, bands : List(Str), done : U64, status : Str, ticks : U64, crash_status : Str, many_count : U64, many_sum : U64, slow_running : Bool, slow_status : Str, late_status : Str }
+
+Draw : { bands : Writer(List(Str)), done : Writer(U64), status : Writer(Str), drawing : Writer(Bool) }
+
+# ------------------------------------------------------------------ the tasks
+
+## Ask for every band at once, then show each answer in its place.
+draw! : Plane, Io({}), Draw => Try({}, [Canceled])
+draw! = |v, io, w| {
+	var $jobs = []
+	for i in (0.U64).until(band_count) {
+		$jobs = $jobs.append(Worker.submit!(io, { name: "band" }, render, { index: i, top: i * band_rows, rows: band_rows, view: v }))
+	}
+	var $i = 0.U64
+	for job in $jobs {
+		k = $i
+		match Worker.await!(io, job) {
+			Ok(text) => {
+				w.bands.write!(|held| held.set(k, text) ?? held)
+				w.done.write!(|d| d + 1)
+			}
+			Err(Canceled) => return Err(Canceled)
+			Err(e) => {
+				w.status.write!(|_| "A band was not drawn: ${Worker.describe(e)}.")
+				w.drawing.write!(|_| Bool.False)
+				return Ok({})
+			}
+		}
+		$i = $i + 1
+	}
+	w.status.write!(|_| "Drawn: ${band_count.to_str()} bands.")
+	w.drawing.write!(|_| Bool.False)
+	Ok({})
+}
+
+## Always crashes: the job is lost, and the app and the other workers go on.
+crasher : U64 -> U64
+crasher = |n| crash "the crash task crashed on job ${n.to_str()}, as it always does"
+
+crash! : Io({}), Writer(Str) => Try({}, [Canceled])
+crash! = |io, w| {
+	r = Worker.ask!(io, { name: "crash" }, crasher, 1)
+	if r == Err(Canceled) {
+		return Err(Canceled)
+	}
+	w.write!(|_| outcome(r.map_ok(|v| v.to_str())))
+	Ok({})
+}
+
+## 24 small sums at once.
+many! : Io({}), { many_count : Writer(U64), many_sum : Writer(U64) } => Try({}, [Canceled])
+many! = |io, w| {
+	var $jobs = []
+	for i in (0.U64).until(24) {
+		$jobs = $jobs.append(Worker.submit!(io, { name: "squares" }, sum_squares, (i + 1) * 1000))
+	}
+	for job in $jobs {
+		match Worker.await!(io, job) {
+			Ok(sum) => {
+				w.many_count.write!(|n| n + 1)
+				w.many_sum.write!(|s| s + sum)
+			}
+			Err(Canceled) => return Err(Canceled)
+			Err(_) => {}
+		}
+	}
+	Ok({})
+}
+
+## A long job that runs to its end when it is canceled; its answer is dropped.
+slow! : Io({}), { slow_status : Writer(Str), slow_running : Writer(Bool) } => Try({}, [Canceled])
+slow! = |io, w| {
+	r = Worker.ask!(io, { name: "slow", on_cancel: Finish }, spin, spin_units)
+	if r == Err(Canceled) {
+		return Err(Canceled)
+	}
+	w.slow_status.write!(|_| outcome(r.map_ok(|v| "finished (${v.to_str()})")))
+	w.slow_running.write!(|_| Bool.False)
+	Ok({})
+}
+
+## A long job with a short timeout: it is stopped and answered `Timeout`.
+late! : Io({}), Writer(Str) => Try({}, [Canceled])
+late! = |io, w| {
+	r = Worker.ask!(io, { name: "late", timeout_ms: 300 }, spin, spin_units)
+	if r == Err(Canceled) {
+		return Err(Canceled)
+	}
+	w.write!(|_| outcome(r.map_ok(|v| v.to_str())))
+	Ok({})
+}
+
+outcome : Try(Str, Worker.Error) -> Str
+outcome = |res|
+	match res {
+		Ok(text) => "Answered: ${text}"
+		Err(e) => "No answer: ${Worker.describe(e)}"
+	}
+
+many_text : U64, U64 -> Str
+many_text = |count, sum| if (count == 0) "" else "${count.to_str()} of 24 answered, total ${sum.to_str()}"
+
+# ------------------------------------------------------------------ the work (upstream's)
+
+## Fixed point: `one` is 1.0.
+frac_bits : U8
+frac_bits = 28
+
+one : I64
+one = 268_435_456
+
+## The whole set.
+home : Plane
+home = { cx: -(one * 3 // 4), cy: 0, span: one * 3, samples: 1, limit: 1 }
+
+## An eighth of the span, about a point in the seahorse valley.
+zoom : Plane -> Plane
+zoom = |v| { ..v, cx: -(one * 743_645 // 1_000_000), cy: one * 131_825 // 1_000_000, span: (v.span // 8).max(4096) }
+
+with_detail : Plane, Str -> Plane
+with_detail = |v, detail|
+	match detail {
+		"Fast" => { ..v, samples: 1, limit: 200 }
+		"Extreme" => { ..v, samples: 8, limit: 40_000 }
+		_ => { ..v, samples: 3, limit: 1_500 }
+	}
+
+columns : U64
+columns = 72
+
+band_rows : U64
+band_rows = 3
+
+band_count : U64
+band_count = 8
+
+## The bands drawn so far, as one block of text; a band not drawn yet is blank lines.
+picture : List(Str) -> Str
+picture = |bands| {
+	blank = Str.repeat(" ", columns)
+	Str.join_with(bands.map(|text| if (text.is_empty()) Str.join_with(List.repeat(blank, band_rows), "\n") else text), "\n")
+}
+
+## A band's rows, one character per cell: how much of the cell lies in the set or near it.
+render : Band -> Str
+render = |{ top, rows, view: v, .. }| {
+	shades = " .:-=+*#%@".to_utf8()
+	height = band_rows * band_count
+	# A character is about twice as tall as it is wide.
+	step_x = v.span // (columns * v.samples).to_i64_wrap()
+	step_y = step_x * 2
+	left = v.cx - v.span // 2
+	upper = v.cy - (step_y * (height * v.samples).to_i64_wrap()) // 2
+	var $lines = []
+	for row in top.until(top + rows) {
+		var $line = List.with_capacity(columns)
+		for col in (0.U64).until(columns) {
+			var $total = 0.U64
+			for sy in (0.U64).until(v.samples) {
+				for sx in (0.U64).until(v.samples) {
+					x = left + step_x * (col * v.samples + sx).to_i64_wrap()
+					y = upper + step_y * (row * v.samples + sy).to_i64_wrap()
+					$total = $total + shade_of(escape(x, y, v.limit), v.limit)
+				}
+			}
+			count = v.samples * v.samples
+			shade = ($total + count // 2) // count
+			$line = $line.append(shades.get(shade) ?? ' ')
+		}
+		$lines = $lines.append(Str.from_utf8($line) ?? "")
+	}
+	Str.join_with($lines, "\n")
+}
+
+## Shade 9 means the orbit reached the iteration limit; an escaping orbit uses the bit
+## length of its escape count, capped at 8.
+shade_of : U64, U64 -> U64
+shade_of = |n, limit|
+	if n >= limit {
+		9
+	} else {
+		var $bits = 0.U64
+		var $x = n
+		while $x > 0 {
+			$x = $x // 2
+			$bits = $bits + 1
+		}
+		$bits.min(8)
+	}
+
+## Iterations of z -> z^2 + c from zero until z leaves the radius-2 disk or reaches the limit.
+escape : I64, I64, U64 -> U64
+escape = |cr, ci, limit| {
+	var $zr = 0.I64
+	var $zi = 0.I64
+	var $n = 0.U64
+	var $going = Bool.True
+	while $going and $n < limit {
+		zr2 = ($zr * $zr).shr_wrap(frac_bits)
+		zi2 = ($zi * $zi).shr_wrap(frac_bits)
+		if zr2 + zi2 > 4 * one {
+			$going = Bool.False
+		} else {
+			$zi = ($zr * $zi).shr_wrap(frac_bits - 1) + ci
+			$zr = zr2 - zi2 + cr
+			$n = $n + 1
+		}
+	}
+	$n
+}
+
+## The units of work a slow or timed job does.
+spin_units : U64
+spin_units = 6_000
+
+## Busy work that allocates as it goes: a stopped job unwinds at its next allocation.
+spin : U64 -> U64
+spin = |units| {
+	var $acc = 7.U64
+	for unit in (0.U64).until(units) {
+		chunk = List.repeat(unit, 16)
+		for x in chunk {
+			var $i = 0.U64
+			while $i < 2_000 {
+				$acc = ($acc * 31 + x + $i) % 1_000_003
+				$i = $i + 1
+			}
+		}
+	}
+	$acc
+}
+
+sum_squares : U64 -> U64
+sum_squares = |n| (0.U64).until(n).fold(0, |sum, i| (sum + i * i) % 1_000_000_007)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	tab: "Mandelbrot",
+	view: home,
+	detail: "Fine",
+	drawing: Bool.False,
+	bands: List.repeat("", band_count),
+	done: 0,
+	status: "Press Draw.",
+	ticks: 0,
+	crash_status: "",
+	many_count: 0,
+	many_sum: 0,
+	slow_running: Bool.False,
+	slow_status: "",
+	late_status: "",
+}
+</script>
+
+<vstack spacing={14} align={Fill} padding={All(6)} width={AtLeast(560)}>
+	<hstack>
+		<text text-style={Title2} weight={Semibold}>Workers</text>
+		<spacer />
+		<text text-style={Caption1} color={SecondaryLabel}>Roc jobs off the main thread</text>
+	</hstack>
+	<segmented choices={["Mandelbrot", "Lab"]} bind:value={tab} />
+	{#if tab == "Lab"}
+		<vstack spacing={10} align={Fill}>
+			<hstack spacing={8}>
+				<button width={Fixed(110)} onclick={|_|
+					crash_status = "Running…"
+					ctx.at(crash_status).latest!("crash", crash!)
+				}>Crash a job</button>
+				<text text-style={Callout} squeeze={Yield}>{crash_status}</text>
+			</hstack>
+			<hstack spacing={8}>
+				<button width={Fixed(110)} onclick={|_|
+					many_count = 0
+					many_sum = 0
+					ctx.at(many_count, many_sum).latest!("many", many!)
+				}>Run 24 jobs</button>
+				<text text-style={Callout} squeeze={Yield}>{many_text(many_count, many_sum)}</text>
+			</hstack>
+			<hstack spacing={8}>
+				<button width={Fixed(110)} onclick={|_|
+					slow_running = Bool.True
+					slow_status = "Running…"
+					ctx.at(slow_status, slow_running).latest!("slow", slow!)
+				}>Slow job</button>
+				<button enabled={slow_running} onclick={|_|
+					ctx.cancel!("slow")
+					slow_running = Bool.False
+					slow_status = "Cancelled; the job finishes and its answer is dropped."
+				}>Cancel</button>
+				<text text-style={Callout} squeeze={Yield}>{slow_status}</text>
+			</hstack>
+			<hstack spacing={8}>
+				<button width={Fixed(110)} onclick={|_|
+					late_status = "Running…"
+					ctx.at(late_status).latest!("late", late!)
+				}>Timed job</button>
+				<text text-style={Callout} squeeze={Yield}>{late_status}</text>
+			</hstack>
+		</vstack>
+	{:else}
+		<vstack spacing={10} align={Fill}>
+			<hstack spacing={8}>
+				<button role={Default} onclick={|_|
+					bands = List.repeat("", band_count)
+					done = 0
+					ticks = 0
+					drawing = Bool.True
+					status = "Drawing ${band_count.to_str()} bands…"
+					ctx.at(bands, done, status, drawing).latest!("draw", |io, w| draw!(with_detail(view, detail), io, w))
+				}>Draw</button>
+				<button enabled={drawing} onclick={|_|
+					ctx.cancel!("draw")
+					drawing = Bool.False
+					status = "Cancelled."
+				}>Cancel</button>
+				<button onclick={|_|
+					view = zoom(view)
+					bands = List.repeat("", band_count)
+					done = 0
+					ticks = 0
+					drawing = Bool.True
+					status = "Drawing ${band_count.to_str()} bands…"
+					ctx.at(bands, done, status, drawing).latest!("draw", |io, w| draw!(with_detail(view, detail), io, w))
+				}>Zoom In</button>
+				<button onclick={|_|
+					view = home
+					bands = List.repeat("", band_count)
+					done = 0
+					ticks = 0
+					drawing = Bool.True
+					status = "Drawing ${band_count.to_str()} bands…"
+					ctx.at(bands, done, status, drawing).latest!("draw", |io, w| draw!(with_detail(view, detail), io, w))
+				}>Reset</button>
+				<spacer />
+				<segmented choices={["Fast", "Fine", "Extreme"]} bind:value={detail} />
+			</hstack>
+			<hstack spacing={10}>
+				<progress max={8} value={done.to_str()} width={Fixed(160)} />
+				<text text-style={Callout} squeeze={Yield}>{status}</text>
+				<spacer />
+				{#if drawing}
+					<text text-style={Caption1} design={MonospacedDigits} color={SecondaryLabel}>heartbeat {ticks}</text>
+					<boink:every ms="100" on={|_| ticks = ticks + 1} />
+				{/if}
+			</hstack>
+			<box fill={Adaptive({ light: 0x142326, dark: 0x142326 })} radius={12} padding={All(14)} width={Fill}>
+				<text color={Adaptive({ light: 0xAFF2DC, dark: 0xAFF2DC })} design={Monospaced} font-size={Fixed(10)} overflow={Wrap} width={Fill}>{picture(bands)}</text>
+			</box>
+		</vstack>
+	{/if}
+</vstack>

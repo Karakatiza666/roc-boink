@@ -1305,6 +1305,21 @@ pub const HostTimerArgs = extern struct {
     arg3: RocErasedCallable,
 };
 
+/// Arguments for Host.work!
+/// Roc signature: Str, Box({} -> Box({} -> rigid)) => U64
+/// Refcounted fields are owned by the hosted function.
+pub const HostWorkArgs = extern struct {
+    arg0: RocStr,
+    arg1: RocErasedCallable,
+};
+
+/// Arguments for Host.work_take!
+/// Roc signature: U64 => Box({} -> rigid)
+/// Refcounted fields are owned by the hosted function.
+pub const HostWork_takeArgs = extern struct {
+    arg0: u64,
+};
+
 /// Arguments for Host.write!
 /// Roc signature: U32, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}
 /// Refcounted fields are owned by the hosted function.
@@ -1502,6 +1517,19 @@ pub extern fn roc_start(arg0: u32, arg1: RocStr, arg2: RocErasedCallable) callco
 ///     arg1.decref(roc_host);
 ///     decrefErasedCallable(arg3, roc_host);
 pub extern fn roc_timer(arg0: u32, arg1: RocStr, arg2: u64, arg3: RocErasedCallable) callconv(.c) void;
+
+/// Hosted symbol for Host.work!
+/// Roc signature: Str, Box({} -> Box({} -> rigid)) => U64
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg0.decref(roc_host);
+///     decrefErasedCallable(arg1, roc_host);
+pub extern fn roc_work(arg0: RocStr, arg1: RocErasedCallable) callconv(.c) u64;
+
+/// Hosted symbol for Host.work_take!
+/// Roc signature: U64 => Box({} -> rigid)
+/// The result is owned by Roc: return exactly one owned reference.
+pub extern fn roc_work_take(arg0: u64) callconv(.c) RocErasedCallable;
 
 /// Hosted symbol for Host.write!
 /// Roc signature: U32, U32, Box({ env : List(U64), model : Box(rigid) } -> Box(rigid)) => {}

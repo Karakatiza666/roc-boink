@@ -71,4 +71,16 @@ Host :: [].{
 	## pending part, or drops it when that block is no longer the await's pending block
 	## (or the task was canceled).
 	settle! : U32, Box(Template(a)) => {}
+
+	## Workers (step M18, `engine/workers.zig`): ask the host to run job `f` on a worker
+	## thread. `spec` is `NAME\tTIMEOUT_MS\tON_CANCEL` (0 stop, 1 finish). `f` is pure: it
+	## runs off the main thread and reaches no hosted function. Its result is a thunk, so
+	## the host can drop an answer nobody takes without its type. From a task only; the
+	## job's id (0: refused). `call!` kind 40 waits for it: 3 done, 2 canceled, 7 timed
+	## out, 11 lost (the text says why), 12 refused.
+	work! : Str, Box(({} -> Box(({} -> a)))) => U64
+
+	## The answer of a job that kind 40 gave as done: the thunk, which the host hands over
+	## (it keeps no reference). Once per job.
+	work_take! : U64 => Box(({} -> a))
 }

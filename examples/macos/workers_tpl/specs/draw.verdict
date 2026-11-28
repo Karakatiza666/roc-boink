@@ -1,0 +1,10 @@
+test "workers: draw"
+ok 1 worker-pool 1
+ok 2 select-option css "segmented" @1 "Fast"
+ok 3 click role button "Draw"
+ok 4 await-work
+ok 5 expect-workers "limit" 1 "live" 1 "running" 0 "queued" 0 "started" 1 "answered" 8 "lost" 0 "stopped" 0 "timed-out" 0 "dropped" 0
+ok 6 expect-visible text "Drawn: 8 bands."
+ok 7 expect-disabled role button "Cancel" true
+ok 8 expect-law
+passed 8 of 8

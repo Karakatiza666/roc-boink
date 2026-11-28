@@ -1,0 +1,15 @@
+test "workers: policies"
+ok 1 worker-pool 2
+ok 2 select-option css "segmented" @0 "Lab"
+ok 3 click role button "Slow job"
+ok 4 expect-visible text "Running…"
+ok 5 click role button "Cancel"
+ok 6 expect-workers "running" 1 "answered" 0
+ok 7 click role button "Timed job"
+ok 8 advance 300
+ok 9 await-work
+ok 10 expect-workers "limit" 2 "running" 0 "queued" 0 "started" 2 "answered" 0 "lost" 0 "stopped" 1 "timed-out" 1 "dropped" 1
+ok 11 expect-visible text "Cancelled; the job finishes and its answer is dropped."
+ok 12 expect-visible text "No answer: timed out"
+ok 13 expect-law
+passed 13 of 13

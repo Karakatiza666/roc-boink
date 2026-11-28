@@ -51,3 +51,8 @@ spec visualizer_tpl echo
 spec visualizer_tpl bands
 spec visualizer_tpl shaders
 spec appearance_tpl appearance
+spec workers_tpl cancel
+spec workers_tpl policies
+spec workers_tpl crash
+spec workers_tpl draw
+spec workers_tpl quit

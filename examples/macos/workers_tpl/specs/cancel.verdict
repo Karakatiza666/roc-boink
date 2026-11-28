@@ -1,0 +1,21 @@
+test "workers: cancel"
+ok 1 worker-pool 1
+ok 2 select-option css "segmented" @1 "Fast"
+ok 3 click role button "Zoom In"
+ok 4 await-work
+ok 5 click role button "Zoom In"
+ok 6 await-work
+ok 7 expect-workers "answered" 16 "running" 0
+ok 8 expect-visible text "Drawn: 8 bands."
+ok 9 select-option css "segmented" @1 "Extreme"
+ok 10 click role button "Draw"
+ok 11 expect-workers "limit" 1 "live" 1 "running" 1 "queued" 7 "answered" 16
+ok 12 expect-visible text "Drawing 8 bands…"
+ok 13 expect-disabled role button "Cancel" false
+ok 14 click role button "Cancel"
+ok 15 await-work
+ok 16 expect-workers "limit" 1 "live" 0 "running" 0 "queued" 0 "answered" 16 "stopped" 1 "lost" 0 "timed-out" 0 "dropped" 0
+ok 17 expect-visible text "Cancelled."
+ok 18 expect-disabled role button "Cancel" true
+ok 19 expect-law
+passed 19 of 19

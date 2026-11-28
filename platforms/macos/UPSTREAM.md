@@ -52,10 +52,36 @@ Header line, the first line of each taken file (`#` in Roc):
 | `platform/Ui.roc`: `shader_source` and the `Shader` type | step M19: a surface takes its stages as three attributes (`shader-warp`, `shader-composite`, `shader-params`), so a template passes each as it is |
 | `host/SurfaceMetal.swift`, `host/SurfaceShaders.swift`, `host/AVTiming.swift` | the Metal renderer and the shader stages (D12), and the frame pacing measures: not yet; a surface draws with Core Graphics and reports `fallback` for shaders |
 | `host/Audio*.swift` | audio (D9): needs the ports (D8) |
-| `host/Effects.swift`, `host/Http.swift`, `host/Files.swift`, `host/Ports.swift`, `host/Workers.swift`, `host/Runtime.swift` | effects: stage 1 (timers) is T14, stage 2 is T17 |
+| `host/Effects.swift`, `host/Http.swift`, `host/Files.swift`, `host/Ports.swift`, `host/Runtime.swift` | effects: stage 1 (timers) is T14, stage 2 is T17 |
+| `host/Workers.swift`, `platform/Worker.roc` | step M18: the pool, the threads and the stop and crash containment are the engine's (`platforms/macos/engine/workers.zig`, new), the Roc API is `platforms/macos/Worker.roc` (new, upstream's names where they fit); `host/Workers.swift` here is new (the main-thread wake only). The deviations are listed below |
 | `host/Boot.swift`, `host/Bench.swift`, `host/Dump.swift`, `host/Script.swift`, `host/Spec.swift`, `host/Simulated.swift` | benchmark counters, spec runs: steps M3 and M17 (`Host.swift` has stubs of `Bench` and `SpecScreen` until then). The tree dump of the test build's step mode (host/test/Steps.swift) is the Linux test host's form (decision O5), not `Dump.swift`'s |
 | `host/interfaces.json`, `host/PROVENANCE.md`, `link-inputs.lock.json` | the `.tbd` link stubs (open question O3 of docs/BOINK_MACOS_HANDOVER.md) |
 | `examples/`, `bench/`, `tests/`, `cli/`, `scripts/`, `docs/`, `sbom/` | the examples are written again as boink apps (handover doc 3.1) |
+
+## Workers (step M18): deviations
+
+Upstream runs a job in a Roc instance of its own on a worker thread (its own heap, handle
+table and prepared state) and moves the input and the answer as bytes. Here a job is a pure
+Roc function and its input, run on a worker thread of the engine (`engine/workers.zig`) on a
+fiber of that thread, sharing the process heap: the Roc runtime counts references atomically
+for every value a host may see, so the shared input and answer are safe (the evidence is in
+the M18 design, `.tmp/design/macos-m18.md` section 2). What is the same: the pool and its
+limit (cores less one, 1 to 8; `BOINK_WORKERS`; the spec step `worker-pool N`), the FIFO
+queue, a stop at the next allocation, `on_cancel: Finish` (runs on, its answer dropped; ten
+minutes at most), the timeout from the request, a crash that loses only its job, and the ten
+counts of `expect-workers`.
+
+| # | Deviation | Why |
+|---|---|---|
+| W1 | No heap per worker: what a stopped or crashed job allocated leaks (upstream frees the instance's whole heap) | the job shares the process heap with the page; its allocations cannot be told apart without a header on every allocation of the app |
+| W2 | The input and the answer are shared Roc values, not bytes through the `Wire` codec: no `TooDeep`, `NanKeys` | there is no codec on this platform, and sharing is safe with atomic counts |
+| W3 | No preparations (`Worker.preparation`, kind 8), no file jobs (`Files.build!`, `File.read!`), no `TooManyFiles`; the example has no file panel | files are step M13; the schema has no `drop-zone` or `file-button` yet |
+| W4 | A job that overflows its stack without an allocation ends the app (a canary in `roc_alloc` catches one that allocates) | the guard's signal handler knows only the main thread's fibers |
+| W5 | A job is pure: it calls no hosted function (upstream: files and builders in a job) | a worker thread must not reach the scheduler or Swift |
+| W6 | A spec checks a timeout with `advance` on the fake clock (upstream: real time in `await-work`) | runner checks do not depend on wall-clock timing. An answer enters the engine only at `await-work` in a test build, so a job is still running when the clock passes its deadline, in every run |
+| W7 | The specs check texts and counts, not upstream's laid-out `expect-dump` | decision O5 |
+| W8 | The API: `Worker.submit!`, `Worker.await!` and `Worker.ask!` in an `Io` task, with `{ name, timeout_ms, on_cancel }`; upstream's `Worker.task(...)` registrations and `task.ask(input)` at an `Engine.watch_latest` site. A site's supersede and dispose are the asking task's cancel (a `latest!` key, `ctx.cancel!`, its block going) | boink has tasks, not sites |
+| W9 | Specs ported: `cancel.scm`, `policies.scm`, `crash.scm`, `draw.scm`, `quit.scm`. Not ported: `file.scm` (W3), `demo.scm` (a recorded demo with real waits) | |
 
 ## Names the taken files use but do not define
 

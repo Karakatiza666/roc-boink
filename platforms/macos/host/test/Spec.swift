@@ -222,6 +222,46 @@ extension StepRun {
             }
             if !why.isEmpty { throw fail(why) }
             return
+        case "worker-pool":
+            // Workers (M18): at most N threads, before the first job.
+            guard rest.count == 1 else { throw Stop.bad }
+            boink_engine_test_worker_pool(UInt32(try num(rest[0])))
+            return
+        case "await-work":
+            // A test build never wakes the main thread for an answer: deliver each one here,
+            // a turn each, until no job is in flight (at most 30 s of real time per answer).
+            guard rest.isEmpty else { throw Stop.bad }
+            probe.reset()
+            var answers = 0
+            while true {
+                let r = boink_engine_test_work_wait(30_000)
+                if r == 0 { break }
+                if r != 1 { throw fail("a worker job is still in flight after 30 s") }
+                answers += 1
+                if answers > 10_000 { throw fail("more than 10000 worker answers in one await-work") }
+                host.turn(.event) {
+                    boink_engine_work_done()
+                    return 1
+                }
+                host.drain()
+            }
+            return
+        case "expect-workers":
+            // `expect-workers "NAME" N ...`: upstream's counts.
+            guard !rest.isEmpty, rest.count % 2 == 0 else { throw Stop.bad }
+            let names = ["limit", "live", "running", "queued", "started", "answered", "lost", "stopped", "timed-out", "dropped"]
+            var got = [UInt64](repeating: 0, count: 10)
+            got.withUnsafeMutableBufferPointer { boink_engine_test_workers($0.baseAddress) }
+            for k in stride(from: 0, to: rest.count, by: 2) {
+                let name = try text1(rest, k)
+                guard let i = names.firstIndex(of: name) else { throw Stop.bad }
+                let want = try num(rest[k + 1])
+                if got[i] != want {
+                    let all = zip(names, got).map { "\($0) \($1)" }.joined(separator: " ")
+                    throw fail("\(name): got \(got[i]) (workers: \(all))")
+                }
+            }
+            return
         case "expect-pending-effects":
             guard rest.count == 1 else { throw Stop.bad }
             try expectNum("pending effects", Int(boink_engine_test_pending_effects()), try num(rest[0]))

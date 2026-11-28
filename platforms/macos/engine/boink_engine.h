@@ -226,6 +226,11 @@ const uint8_t *boink_engine_check_report(size_t *len);
 void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, size_t head_len,
                             const uint8_t *body, size_t body_len);
 
+/* Worker answers are waiting (M18, the Worker module): call it on the main thread, outside the
+ * engine, after boink_host_work_wake (any number of times: one call delivers every answer
+ * waiting). The tasks run before it returns. */
+void boink_engine_work_done(void);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 
@@ -253,6 +258,10 @@ void boink_host_http_start(uint32_t id, const uint8_t *req, size_t req_len, cons
 /* The request `id` is not wanted any more (its task was canceled, or its timeout ran out):
  * cancel the transfer and answer nothing. */
 void boink_host_http_cancel(uint32_t id);
+
+/* A worker thread has an answer (M18): call boink_engine_work_done soon, on the main thread,
+ * as a turn of its own. Called on a worker thread, at most once until that call. */
+void boink_host_work_wake(void);
 
 #ifdef __cplusplus
 }

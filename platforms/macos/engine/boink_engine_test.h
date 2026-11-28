@@ -43,6 +43,16 @@ const uint8_t *boink_engine_test_run_effect(uint64_t n, size_t *len);
 /* expect-pending-effects: the requests waiting for run-effect. */
 uint32_t boink_engine_test_pending_effects(void);
 
+/* Workers (M18, workers.zig). worker-pool N: at most N worker threads (before the first job). */
+void boink_engine_test_worker_pool(uint32_t n);
+/* expect-workers: `out[10]` gets limit, live, running, queued, started, answered, lost,
+ * stopped, timed out, dropped. */
+void boink_engine_test_workers(uint64_t *out);
+/* await-work: a test build never calls boink_host_work_wake; this waits (real time, at most
+ * `ms`) for a worker's reply. 1: one is waiting (call boink_engine_work_done as a turn, then
+ * again); 0: no job in flight; 2: none came in time. */
+uint32_t boink_engine_test_work_wait(uint64_t ms);
+
 #ifdef __cplusplus
 }
 #endif
