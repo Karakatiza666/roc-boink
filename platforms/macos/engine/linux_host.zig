@@ -28,15 +28,24 @@
 //!     choose LOC "TITLE"         `change` with TITLE (segmented, dropdown)
 //!     submit LOC                 `submit` (a form)
 //!     send EVENT LOC "DATA"      any event
+//!     type LOC "TEXT"            typing TEXT (ASCII) into a text field: the field gets the
+//!                                focus, with the caret at its end, unless it has it; TEXT
+//!                                goes in at the caret; `input` with the new value
+//!     select LOC N               the field gets the focus (as `type`), then the caret goes to N
+//!     caret LOC                  prints `caret focused N` (the caret) or `caret not focused`
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
 //!
-//! After each step the transcript has the step, then one `=` line: the records of the
-//! step by kind, `views` (elements made in the step that are still there at its end, so
-//! the views an applier makes at the batch end, C1; a `list-gap` makes none), `calls` (hole
-//! calls) and `blocks` (mounted blocks). Log lines, convention reports and a fatal error
-//! go to the transcript too.
+//! The Swift host's step mode does `type`, `select` and `caret` with the field editor
+//! (C6: an equal value write leaves the caret where it is); here the caret is a model of
+//! it: it moves with what `type` inserts, and stays within the value the engine writes.
+//!
+//! After each step but `dump`, `render`, `select` and `caret` the transcript has the step,
+//! then one `=` line: the records of the step by kind, `views` (elements made in the step
+//! that are still there at its end, so the views an applier makes at the batch end, C1; a
+//! `list-gap` makes none), `calls` (hole calls) and `blocks` (mounted blocks). Log lines,
+//! convention reports and a fatal error go to the transcript too.
 //!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
@@ -176,6 +185,9 @@ const Sink = struct {
     counts: [TIMER_CANCEL + 1]u32 = @splat(0),
     made: std.ArrayList([2]u32) = .empty,
     calls: u32 = 0,
+    /// The text field with the focus (handle, gen), and its caret (bytes).
+    focus: [2]u32 = .{ NONE, 0 },
+    caret: usize = 0,
 
     fn init() Sink {
         var s = Sink{};
@@ -618,6 +630,26 @@ fn advance(s: *Sink, ms: i64) Bad!void {
     s.now = end;
 }
 
+/// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
+fn focusField(s: *Sink, h: u32) Bad![]const u8 {
+    const n = s.node(h);
+    if (!std.mem.eql(u8, n.name, "text-field")) {
+        print("FAIL: {s} (node {d}) is not a text-field\n", .{ n.name, h });
+        return error.Failed;
+    }
+    const value = Sink.attrOf(n, "value") orelse "";
+    if (!hasFocus(s, h)) {
+        s.focus = .{ h, n.gen };
+        s.caret = value.len;
+    }
+    s.caret = @min(s.caret, value.len);
+    return value;
+}
+
+fn hasFocus(s: *Sink, h: u32) bool {
+    return s.focus[0] == h and h < s.nodes.items.len and s.nodes.items[h] != null and s.nodes.items[h].?.gen == s.focus[1];
+}
+
 fn step(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
@@ -645,6 +677,34 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
         if (ms < 0) return error.BadStep;
         try advance(s, ms);
+    } else if (eq(u8, verb, "type")) {
+        if (w.len < 3 or !isQuoted(w[w.len - 1])) return error.BadStep;
+        const l = try locate(s, w[1 .. w.len - 1]);
+        if (1 + l.used + 1 != w.len) return error.BadStep;
+        const value = try focusField(s, l.h);
+        const text = w[w.len - 1][1..];
+        const data = std.mem.concat(gpa, u8, &.{ value[0..s.caret], text, value[s.caret..] }) catch oom();
+        defer gpa.free(data);
+        s.caret += text.len;
+        try send(s, l.h, "input", data);
+    } else if (eq(u8, verb, "select")) {
+        if (w.len < 3) return error.BadStep;
+        const l = try locate(s, w[1 .. w.len - 1]);
+        if (1 + l.used + 1 != w.len) return error.BadStep;
+        const at = std.fmt.parseInt(usize, w[w.len - 1], 10) catch return error.BadStep;
+        const value = try focusField(s, l.h);
+        if (at > value.len) {
+            print("FAIL: caret {d} is past the value's {d}\n", .{ at, value.len });
+            return error.Failed;
+        }
+        s.caret = at;
+    } else if (eq(u8, verb, "caret")) {
+        const l = try locate(s, w[1..]);
+        if (1 + l.used != w.len) return error.BadStep;
+        if (hasFocus(s, l.h)) {
+            const value = Sink.attrOf(s.node(l.h), "value") orelse "";
+            print("caret focused {d}\n", .{@min(s.caret, value.len)});
+        } else put("caret not focused\n");
     } else if (eq(u8, verb, "send")) {
         if (w.len < 3 or isQuoted(w[1])) return error.BadStep;
         if (w.len < 4 or !isQuoted(w[w.len - 1])) return error.BadStep;
@@ -678,6 +738,12 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         }
         try send(s, l.h, v.event, data);
     }
+}
+
+/// The steps that change nothing and have no `=` line.
+fn quietStep(verb: []const u8) bool {
+    for ([_][]const u8{ "dump", "render", "select", "caret" }) |q| if (std.mem.eql(u8, verb, q)) return true;
+    return false;
 }
 
 fn readFile(path: [*:0]const u8) ?[]u8 {
@@ -724,8 +790,7 @@ fn run(path: [*:0]const u8) u8 {
             },
             error.Failed => return 1,
         };
-        const verb = w[0];
-        if (!std.mem.eql(u8, verb, "dump") and !std.mem.eql(u8, verb, "render")) s.summary();
+        if (!quietStep(w[0])) s.summary();
     }
     if (STARTED) {
         boink_engine_ops_clear();

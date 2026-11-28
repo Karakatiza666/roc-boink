@@ -2,7 +2,9 @@
 import core.Ctx
 
 # The to-do list of roc-native-macos (examples/todos): add, toggle, filter, delete and
-# a count, over a keyed list in a table (`list`: each item is one row).
+# a count, over a keyed list in a table (`list`: each item is one row). The `list` is its
+# own scroll area (an NSScrollView around the table) with its `opening-height`, as
+# upstream's lists are; inside a `scroll` it has no height (0 points in run 46096990408).
 Todo : { id : U64, title : Str, done : Bool }
 
 Model : { todos : List(Todo), draft : Str, next_id : U64, filter : Str }
@@ -43,15 +45,13 @@ init! = |_args, _ctx| { todos: [], draft: "", next_id: 0, filter: "All" }
 		<button submit role={Default}>Add</button>
 	</form>
 	<segmented choices={["All", "Active", "Done"]} bind:value={filter} />
-	<scroll opening-height={320} height={Fill}>
-		<list width={Fill}>
-			{#each todos.keep_if(|t| shows(filter, t)) as todo (todo.id)}
-				<row spacing={8} align={Center}>
-					<checkbox title={todo.title} bind:checked={todo.done} width={Fill} />
-					<button bezel={Borderless} icon={Symbol("trash")} title-display={Hidden} onclick={|_| todos = todos.drop_if(|t| t.id == todo.id)}>Delete</button>
-				</row>
-			{/each}
-		</list>
-	</scroll>
+	<list opening-height={320} width={Fill} height={Fill}>
+		{#each todos.keep_if(|t| shows(filter, t)) as todo (todo.id)}
+			<row spacing={8} align={Center}>
+				<checkbox title={todo.title} bind:checked={todo.done} width={Fill} />
+				<button bezel={Borderless} icon={Symbol("trash")} title-display={Hidden} onclick={|_| todos = todos.drop_if(|t| t.id == todo.id)}>Delete</button>
+			</row>
+		{/each}
+	</list>
 	<text color={SecondaryLabel}>{left(todos)} left</text>
 </vstack>

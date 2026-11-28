@@ -144,7 +144,7 @@ final class StepRun {
                 // table makes the views of the rows in sight then (`realize`).
                 host.window.display()
                 lists()
-                if w[0] != "dump" && w[0] != "render" { summary() }
+                if !["dump", "render", "select", "caret"].contains(w[0]) { summary() }
             } catch Stop.bad {
                 out.line("bad step at line \(lineNo)")
                 return 2
@@ -385,6 +385,8 @@ final class StepRun {
             if 2 + used + 1 != w.count { throw Stop.bad }
             try send(n, w[1], StepRun.unquoted(w[w.count - 1]))
         default:
+            // type, select, caret: the field editor (Editing.swift).
+            if try editStep(w) { return }
             // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
             let verbs: [String: (event: String, data: Bool)] = [
                 "click": ("click", false), "submit": ("submit", false), "toggle": ("change", false),
