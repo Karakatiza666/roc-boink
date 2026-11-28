@@ -233,4 +233,19 @@
         .types = .{ "Lift.Window", "Mac.ListWindow" },
         .doc = "a windowed list: mounts only the rows in view of its list (Mac.list_window(rows))",
     },
+    // The system appearance (step M20a, D10): `<boink:media feature="prefers-color-scheme">`, the
+    // web schema's entry with one feature. The handler gets `dark` or `light`: once when the
+    // subscription starts, then on each change of `NSApp.effectiveAppearance` (Host.swift).
+    .subs = .{
+        .{
+            .kind = "media",
+            .order = 6,
+            .arg = "feature",
+            .check = .words,
+            .words = .{
+                .{ .name = "prefers-color-scheme", .values = .{ "dark", "light" } },
+            },
+            .doc = "a media feature (prefers-color-scheme): feature, on",
+        },
+    },
 }

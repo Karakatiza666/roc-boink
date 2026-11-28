@@ -279,6 +279,10 @@ final class Host: NSObject, NSTextFieldDelegate {
     /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
     var timers: [UInt32: Timer] = [:]
     var sources: [UInt64: Timer] = [:]
+    /// The `media` subscriptions by SUB block and index (`prefers-color-scheme`, step M20a): the
+    /// appearance each was told last (empty: not yet), and the observer of the app's appearance.
+    var media: [UInt64: String] = [:]
+    var appearanceObserver: NSKeyValueObservation?
     /// The animation player (Anim.swift).
     lazy var anim = AnimPlayer(self)
     /// The drawing surfaces whose shader attributes the batch wrote (Drawing.swift).
@@ -343,6 +347,29 @@ final class Host: NSObject, NSTextFieldDelegate {
         listenForShortcuts()
         // The answers of HTTP requests enter the engine as turns of this host (Http.swift).
         http.host = self
+        // The app's appearance, set by the system or forced (`NSApp.appearance`): each `media`
+        // subscription is told on a change, between turns.
+        appearanceObserver = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.drain() }
+        }
+    }
+
+    /// `dark` or `light`: the appearance of the app.
+    static func scheme() -> String {
+        NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
+    }
+
+    /// Tell each `media` subscription the appearance when it differs from what it was told last
+    /// (the first time always), one turn each. A subscription whose block is gone is dropped.
+    func reportMedia() {
+        let now = Host.scheme()
+        for key in media.keys.sorted() where !halted && media[key] != nil && media[key] != now {
+            media[key] = now
+            let block = UInt32(key >> 32), index = UInt32(key & 0xFFFF_FFFF)
+            let data = Array(now.utf8)
+            let ran = turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(block, index, $0.baseAddress, $0.count) } }
+            if ran == 0 { media.removeValue(forKey: key) }
+        }
     }
 
     // MARK: Turns
@@ -373,6 +400,7 @@ final class Host: NSObject, NSTextFieldDelegate {
         for source in sources.values { source.invalidate() }
         timers.removeAll()
         sources.removeAll()
+        media.removeAll()
         if started {
             // The unmount's records are not applied: the window is going.
             boink_engine_ops_clear()
@@ -403,10 +431,14 @@ final class Host: NSObject, NSTextFieldDelegate {
 
     /// The events queued while a batch was applied, one turn each.
     func drain() {
-        while !queued.isEmpty, !halted {
-            let (block, handler, payload) = queued.removeFirst()
-            turn(.event) { Host.dispatchEntry(block, handler, payload) }
-        }
+        repeat {
+            while !queued.isEmpty, !halted {
+                let (block, handler, payload) = queued.removeFirst()
+                turn(.event) { Host.dispatchEntry(block, handler, payload) }
+            }
+            // After the events: a new `media` subscription, or a change of the appearance.
+            if !applying && !halted { reportMedia() }
+        } while !queued.isEmpty && !halted
     }
 
     /// `boink_engine_dispatch`: 1 when the handler ran, 0 when its block is gone.

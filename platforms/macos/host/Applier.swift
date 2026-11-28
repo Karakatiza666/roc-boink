@@ -143,6 +143,12 @@ extension Host {
         case UInt32(BOINK_OP_SUB):
             subscribe(op.b, op.c, s1(), s2())
         case UInt32(BOINK_OP_UNSUB):
+            if media.removeValue(forKey: Host.sourceKey(op.b, op.c)) != nil {
+                #if BOINK_TEST
+                fakeClock?.subs -= 1
+                #endif
+                break
+            }
             #if BOINK_TEST
             if let clock = fakeClock {
                 clock.subs -= 1
@@ -418,6 +424,15 @@ extension Host {
     /// argument in ms) fires with the time in ms since the Unix epoch. In the step mode
     /// an `every` source runs on the fake clock, on `advance` (the Linux test host's rule).
     private func subscribe(_ block: UInt32, _ index: UInt32, _ kind: String, _ arg: String) {
+        if kind == "media" {
+            // `FEATURE\nVALUE...`: the only feature is `prefers-color-scheme` (the schema checks).
+            guard arg.split(separator: "\n").first == "prefers-color-scheme" else { fatal("media: the feature of \(arg) is not one this host knows") }
+            media[Host.sourceKey(block, index)] = ""
+            #if BOINK_TEST
+            fakeClock?.subs += 1
+            #endif
+            return
+        }
         #if BOINK_TEST
         if let clock = fakeClock {
             clock.subs += 1

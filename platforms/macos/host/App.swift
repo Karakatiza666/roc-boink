@@ -32,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             backing: .buffered,
             defer: false)
         window.title = ProcessInfo.processInfo.processName
+        #if BOINK_TEST
+        // `BOINK_APPEARANCE=dark` forces the appearance of a test run (the Mac's setting
+        // does not decide it).
+        switch ProcessInfo.processInfo.environment["BOINK_APPEARANCE"] {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        // A run does not depend on the Mac's setting: light unless forced.
+        default: NSApp.appearance = NSAppearance(named: .aqua)
+        }
+        #endif
         let host = Host(window: window)
         self.host = host
         #if BOINK_TEST

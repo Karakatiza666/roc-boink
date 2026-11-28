@@ -233,6 +233,10 @@ const Timer = struct { id: u32, due: i64 };
 /// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
 const Every = struct { block: u32, index: u32, period: i64, due: i64 };
 
+/// A `media` subscription (step M20a, `prefers-color-scheme`): `last` is the value it was told
+/// last, null before its first report.
+const Media = struct { block: u32, index: u32, last: ?bool = null };
+
 /// A block of a LEAVE record: its handle and its first and last node.
 const Leaving = struct { block: u32, first: u32, last: u32 };
 
@@ -259,6 +263,10 @@ const Sink = struct {
     gens: std.ArrayList(u32) = .empty,
     timers: std.ArrayList(Timer) = .empty,
     everies: std.ArrayList(Every) = .empty,
+    /// The `media` subscriptions, and whether the system appearance is dark (`BOINK_APPEARANCE`,
+    /// the `scheme` step).
+    medias: std.ArrayList(Media) = .empty,
+    dark: bool = false,
     /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
     /// revived (REVIVE) since the last `left late`.
     leaving: std.ArrayList(Leaving) = .empty,
@@ -298,6 +306,8 @@ const Sink = struct {
 
     fn init() Sink {
         var s = Sink{};
+        // `BOINK_APPEARANCE=dark|light`: the system appearance of a run (light without it).
+        if (std.c.getenv("BOINK_APPEARANCE")) |v| s.dark = std.mem.eql(u8, std.mem.span(v), "dark");
         s.place(0, .{ .kind = ops.PROTO_ELEMENT, .name = "window", .attrs = &.{}, .set = &.{}, .parent = NONE, .tmpl = NONE, .base = 0, .block = NONE, .gen = 0 });
         return s;
     }
@@ -367,6 +377,9 @@ const Sink = struct {
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
         boink_engine_ops_clear();
+        // Last: the `media` reports of the batch's new subscriptions and of a changed appearance
+        // (each is a turn of its own, with its own sync).
+        defer s.reportMedia();
         defer s.settleSurfaces();
         defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
@@ -379,6 +392,29 @@ const Sink = struct {
                 put("check: ");
                 put(r);
                 if (r[r.len - 1] != '\n') put("\n");
+            }
+        }
+    }
+
+    /// Tell each `media` subscription the appearance when it differs from what it was told
+    /// last (the first time always): `dark` or `light`. A subscription whose block is gone is dropped.
+    fn reportMedia(s: *Sink) void {
+        var i: usize = 0;
+        while (i < s.medias.items.len) {
+            const m = s.medias.items[i];
+            if (m.last != null and m.last.? == s.dark) {
+                i += 1;
+                continue;
+            }
+            s.medias.items[i].last = s.dark;
+            const data: []const u8 = if (s.dark) "dark" else "light";
+            if (boink_engine_fire(m.block, m.index, data.ptr, data.len) != 0) {
+                s.calls += boink_engine_test_calls();
+                // The turn's sync may have changed the list: start again (reports are idempotent).
+                s.sync();
+                i = 0;
+            } else {
+                _ = s.medias.orderedRemove(i);
             }
         }
     }
@@ -468,6 +504,7 @@ const Sink = struct {
             },
             ops.SUB => {
                 s.subs += 1;
+                if (std.mem.eql(u8, S.s1(arena, op), "media")) s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
                 if (std.mem.eql(u8, S.s1(arena, op), "every")) {
                     const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
                     if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
@@ -475,6 +512,10 @@ const Sink = struct {
             },
             ops.UNSUB => {
                 s.subs -= 1;
+                for (s.medias.items, 0..) |m, i| if (m.block == op.b and m.index == op.c) {
+                    _ = s.medias.orderedRemove(i);
+                    break;
+                };
                 for (s.everies.items, 0..) |e, i| if (e.block == op.b and e.index == op.c) {
                     _ = s.everies.orderedRemove(i);
                     break;
@@ -1673,6 +1714,14 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const want = [3]u64{ try num(rest[0]), try num(rest[1]), try num(rest[2]) };
         if (list.items.len != want[0] or ticking != want[1] or s.frame_ms != want[2])
             return failf("got shown {d} ticking {d} time {d}", .{ list.items.len, ticking, s.frame_ms });
+        return;
+    }
+    if (eq(u8, verb, "scheme")) {
+        // `scheme dark|light`: the system appearance changes; each `media` subscription is told.
+        if (rest.len != 1 or !(eq(u8, rest[0], "dark") or eq(u8, rest[0], "light"))) return error.BadStep;
+        s.resetCounts();
+        s.dark = eq(u8, rest[0], "dark");
+        s.reportMedia();
         return;
     }
     if (eq(u8, verb, "motion")) {

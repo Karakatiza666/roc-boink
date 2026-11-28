@@ -269,6 +269,13 @@ extension StepRun {
                 throw fail("got shown \(shown) ticking \(ticking) time \(time)")
             }
             return
+        case "scheme":
+            // `scheme dark|light`: the app's appearance changes; each `media` subscription is told.
+            guard rest.count == 1, rest[0] == "dark" || rest[0] == "light" else { throw Stop.bad }
+            probe.reset()
+            NSApp.appearance = NSAppearance(named: rest[0] == "dark" ? .darkAqua : .aqua)
+            host.drain()
+            return
         case "motion":
             guard rest.count == 1, rest[0] == "reduce" || rest[0] == "no-preference" else { throw Stop.bad }
             host.anim.reduceOverride = rest[0] == "reduce"

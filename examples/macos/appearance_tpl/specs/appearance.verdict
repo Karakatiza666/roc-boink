@@ -1,0 +1,15 @@
+test "Appearance: light at mount, dark, light again"
+ok 1 expect-subs 1
+ok 2 expect-visible text "appearance: light"
+ok 3 expect-visible text "1 reports"
+ok 4 scheme dark
+ok 5 expect-visible text "appearance: dark"
+ok 6 expect-visible text "2 reports"
+ok 7 screenshot "appearance_tpl-dark.png"
+ok 8 scheme dark
+ok 9 expect-visible text "2 reports"
+ok 10 scheme light
+ok 11 expect-visible text "appearance: light"
+ok 12 expect-visible text "3 reports"
+ok 13 expect-law
+passed 13 of 13
