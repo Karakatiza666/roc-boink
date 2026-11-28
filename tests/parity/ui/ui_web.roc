@@ -12,11 +12,8 @@ import core.Ctx
 import core.Lens
 
 # The motion of the `packages/ui` components (step A10, docs/ANIMATION_DESIGN.md 8.8): one app
-# on two hosts, held to the same values by the ui_*.txt scripts of this directory. This is the
-# web copy; ui_desktop.roc is the same app on the other host (only the platform line and this
-# line differ).
-# scripts/parity-web.sh runs the scripts in headless Chromium (tests/e2e/parity.mjs), and
-# scripts/desktop.sh ui runs them on the desktop (parity/ui/ui_*).
+# on two hosts, held to the same values by the specs tests/parity/specs/ui_*.scm, which the web
+# and desktop spec runners run on this app (zig build spec-web, spec-desktop).
 #
 # The select's list, the menu's list, the dialog and its backdrop, and the toasts have
 # `Html.transition(Anim.css({}))` in packages/ui/Ui.roc; `Ui.css` gives the motion. This app

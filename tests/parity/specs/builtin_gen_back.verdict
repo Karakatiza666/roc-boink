@@ -1,0 +1,32 @@
+test "Parity builtin_gen_back"
+ok 1 size 200 300 1
+ok 2 click css "#toggle4"
+ok 3 advance 200
+ok 4 expect-animating false
+ok 5 click css "#gdrop"
+ok 6 advance 100
+ok 7 expect-css css "#gb" "opacity" "0.5"
+ok 8 expect-css css "#gb" "position" "absolute"
+ok 9 click css "#gback"
+ok 10 expect-count css "#gb" 1
+ok 11 expect-css css "#gb" "position" "static"
+ok 12 expect-no-attr css "#gb" "style"
+ok 13 expect-css css "#gb" "opacity" "0.5"
+ok 14 expect-css css "#gb" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 15 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 16 expect-css css "#gc" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 17 expect-css css "#gd" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 18 advance 100
+ok 19 expect-css css "#gb" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 20 expect-css css "#gb" "opacity" "1"
+ok 21 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 22 advance 100
+ok 23 expect-css css "#gb" "transform" "none"
+ok 24 expect-animating false
+ok 25 expect-law
+ok 26 click css "#gdrop"
+ok 27 advance 200
+ok 28 expect-count css "#gb" 0
+ok 29 expect-animating false
+ok 30 expect-law
+passed 30 of 30

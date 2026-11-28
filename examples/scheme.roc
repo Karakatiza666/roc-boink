@@ -11,7 +11,7 @@ import core.Ctx
 # The user's colour scheme and reduced motion preference in Roc (docs/COLOR_SCHEME_DESIGN.md).
 # `Html.on_scheme` and `Html.on_reduced_motion` give one turn when their node mounts, then one
 # turn for each change. The page colours come from CSS; Roc shows the values as text.
-# It is also the app of the media parity scripts (tests/parity/media/, tests/e2e/parity.mjs):
+# It is also the app of the media parity scripts (tests/parity/specs/media_*.scm):
 # `#log` lists each turn; `#hide` removes the two subscriptions; `#renew` replaces them
 # with new ones in one update.
 Model : { scheme : [Light, Dark], reduce : Bool, log : List(Str), shown : Bool, gen : U64 }

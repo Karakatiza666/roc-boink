@@ -1,2 +1,0 @@
-test "Parity anim_timing: until moves the clock; scroll offsets after a jump and a wheel"
-error 12:5: size does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts

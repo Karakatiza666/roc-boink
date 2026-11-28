@@ -1,0 +1,12 @@
+test "Parity anim_motion"
+ok 1 size 200 300 1
+ok 2 expect-css css "#rm" "color" "rgb(0, 128, 0)"
+ok 3 expect-css css "#tw-motion" "color" "oklch(0.527 0.154 150.069)"
+ok 4 motion reduce
+ok 5 expect-css css "#rm" "color" "rgb(255, 0, 0)"
+ok 6 expect-css css "#tw-motion" "color" "oklch(0.505 0.213 27.518)"
+ok 7 motion no-preference
+ok 8 expect-css css "#rm" "color" "rgb(0, 128, 0)"
+ok 9 expect-text css "#all" "a1 animationstart fadein"
+ok 10 expect-law
+passed 10 of 10

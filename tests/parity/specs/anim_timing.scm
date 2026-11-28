@@ -7,7 +7,9 @@
 ; web runner's `expect-scroll` waits for the offsets to hold, as a claim; a wheel step waits
 ; until the offsets rest.
 (test "Parity anim_timing: until moves the clock; scroll offsets after a jump and a wheel"
-  (setup (app "tests/parity/anim/anim_web.roc"))
+  (setup
+    (app "tests/parity/anim/anim_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (advance 1100)

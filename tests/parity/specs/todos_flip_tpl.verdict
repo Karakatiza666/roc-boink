@@ -1,0 +1,29 @@
+test "Parity todos_flip (examples/todomvc_tpl)"
+ok 1 size 200 300 1
+ok 2 fill css ".new-todo" "a"
+ok 3 press focused "Enter"
+ok 4 fill css ".new-todo" "b"
+ok 5 press focused "Enter"
+ok 6 fill css ".new-todo" "c"
+ok 7 press focused "Enter"
+ok 8 expect-count css ".todo-list>li" 3
+ok 9 expect-attr css ".todo-list>li" @0 "data-boink-animate" "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
+ok 10 expect-animating false
+ok 11 click css ".todo-list>li:first-child>.view>.destroy"
+ok 12 expect-count css ".todo-list>li" 2
+ok 13 expect-animating true
+ok 14 expect-animations css ".todo-list>li:first-child" 1
+ok 15 expect-animations css ".todo-list>li:last-child" 1
+ok 16 advance 200
+ok 17 expect-animating true
+ok 18 advance 200
+ok 19 expect-animating false
+ok 20 expect-animations css ".todo-list>li:first-child" 0
+ok 21 expect-css css ".todo-list>li:first-child" "transform" "none"
+ok 22 expect-css css ".todo-list>li:last-child" "transform" "none"
+ok 23 expect-law
+ok 24 click css ".todo-list>li:last-child>.view>.destroy"
+ok 25 expect-count css ".todo-list>li" 1
+ok 26 expect-animating false
+ok 27 expect-law
+passed 27 of 27

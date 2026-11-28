@@ -3,7 +3,9 @@
 ; (docs/ANIMATION_DESIGN.md 8): every CSS transition and animation moves with the host clock,
 ; here the runner's virtual clock, which moves only with `advance`.
 (test "Parity anim_clock: CSS transitions and animations on the virtual clock"
-  (setup (app "tests/parity/anim/anim_web.roc"))
+  (setup
+    (app "tests/parity/anim/anim_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (expect-css (css "#a1") opacity "0")

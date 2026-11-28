@@ -103,7 +103,12 @@ for s in "${specs[@]}"; do
 	name=$(basename "$s" .scm)
 	# The web runner prints the specs one after the other; each starts with its `test` line.
 	part "$(head_of "$s")" "$work/out/web" >"$work/out/$name.web"
-	if scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
+	# A spec that does not parse prints its `error` line with no `test` line (SP4a: a blessed
+	# golden came out empty): no lines is a failure here, never a golden.
+	if [ ! -s "$work/out/$name.web" ]; then
+		echo "spec-web: $s: no lines of its own from the web runner (does it parse? see $work/out/web)" >&2
+		bad=1
+	elif scripts/spec-verdict.sh web "$s" "$work/out/$name.web"; then
 		echo "spec-web: $s ok ($(tail -1 "$work/out/$name.web"))"
 	else
 		bad=1
@@ -162,7 +167,7 @@ if [ $mutant = 1 ]; then
 	mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
 	# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
 	# test-clock.js in the page, and the `advance` steps of locators.scm fail.
-	mutant 'no test clock' tests/spec/web.roc '/?manual-time&bare"' '/?bare"' tests/spec/specs/locators.scm clock
+	mutant 'no test clock' tests/spec/web.roc '/?manual-time&bare${hooks}"' '/?bare${hooks}"' tests/spec/specs/locators.scm clock
 	# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
 	# as its golden says (the runner opens its page, which this gate does not build or serve).
 	mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal
@@ -242,6 +247,9 @@ if [ $mutant = 1 ]; then
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
 	served_mutant 'the test clock without its frame count' tests/parity/specs/frame_tween.scm expect-frames $clock '      frames++;' ''
 	served_mutant 'the test clock without its pending frames' tests/parity/specs/frame_tween.scm expect-animating $clock 'animating: () => raf.size > 0 ||' 'animating: () =>'
+	# SP4a: the web host line `resub` (platforms/web/www/test-resub.js) that replays nothing:
+	# the scheme subscription sends no second first value, so the log lacks its last entry.
+	served_mutant 'the resub hook replays nothing' tests/parity/specs/media_resub.scm expect-text platforms/web/www/test-resub.js 'app.devApply(() => { R.ops = [ptr, w.length]; return true; });' ''
 	while IFS='|' read -r -u 3 spec old new check what; do
 		case $spec in '#'* | '') continue ;; esac
 		served_mutant "$what" "$spec" "$check" "$(app_of "$spec")" "$old" "$new"

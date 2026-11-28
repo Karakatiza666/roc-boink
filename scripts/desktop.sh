@@ -236,8 +236,9 @@ APPS=(
 # The Blitz scripts (the headless harness, `--boink-ui`): DIR/NAME and the app source; the
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
 # goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites; M4:
-# the clipboard of text fields, remote images refused and images from data. A name under
-# parity/ is a script both hosts run (tests/parity/, Q14): tests/parity/DIR/NAME.txt.
+# the clipboard of text fields, remote images refused and images from data. The scripts both
+# hosts ran (tests/parity/, Q14) are specs since SP4a: tests/parity/specs/*.scm, on the web and
+# desktop spec runners (zig build spec-web, spec-desktop).
 UI=(
 	"m2/counter examples/desktop/counter.roc"
 	"m2/lists tests/desktop/m0/lists.roc"
@@ -298,71 +299,12 @@ UI=(
 	"queue/revive tests/desktop/queue/revive.roc"
 	"queue/frames tests/desktop/queue/frames.roc"
 	"queue/buttons tests/desktop/queue/buttons.roc"
-	"parity/anim/anim_clock tests/parity/anim/anim_desktop.roc"
-	"parity/anim/anim_motion tests/parity/anim/anim_desktop.roc"
-	"parity/anim/anim_starting tests/parity/anim/anim_desktop.roc"
-	"parity/anim/anim_events tests/parity/anim/anim_desktop.roc"
-	"parity/anim/anim_mix tests/parity/anim/anim_desktop.roc"
-	"parity/anim/anim_timing tests/parity/anim/anim_desktop.roc"
-	"parity/dialog/dialog_open tests/parity/dialog/dialog_desktop.roc"
-	"parity/dialog/dialog_motion tests/parity/dialog/dialog_desktop.roc"
-	"parity/dialog/dialog_revive tests/parity/dialog/dialog_desktop.roc"
-	"parity/nest/nest_tops tests/parity/nest/nest_desktop.roc"
-	"parity/builtin/builtin_motion tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_revive tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_reduce tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_once tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_custom tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_custom_revive tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_always tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen_revive tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen_reduce tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen_flip tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen_leave tests/parity/builtin/builtin_desktop.roc"
-	"parity/builtin/builtin_gen_back tests/parity/builtin/builtin_desktop.roc"
-	"parity/engines/engines_always tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_custom tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_custom_revive tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_flip_leave tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_flip_reduce tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_flip_remove tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_flip_reorder tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_flip_revive tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_glide tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_motion tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_reduce tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_revive tests/parity/engines/engines_desktop.roc"
-	"parity/engines/engines_user tests/parity/engines/engines_desktop.roc"
-	"parity/flip/flip_reorder tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_leave tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_revive tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_reduce tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_remove tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_batch tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_size tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_delay tests/parity/flip/flip_desktop.roc"
-	"parity/flip/flip_own tests/parity/flip/flip_desktop.roc"
 	"queue/flip_window tests/desktop/queue/flip_window.roc"
-	"parity/ui/ui_popups tests/parity/ui/ui_desktop.roc"
-	"parity/ui/ui_dialog tests/parity/ui/ui_desktop.roc"
-	"parity/ui/ui_toast tests/parity/ui/ui_desktop.roc"
-	"parity/ui/ui_reduce tests/parity/ui/ui_desktop.roc"
-	"parity/frame/frame_tween tests/parity/frame/frame_desktop.roc"
-	"parity/frame/frame_stop tests/parity/frame/frame_desktop.roc"
-	"parity/frame/frame_spring tests/parity/frame/frame_desktop.roc"
-	"parity/media/media_mount examples/desktop/scheme.roc"
-	"parity/media/media_change examples/desktop/scheme.roc"
-	"parity/media/media_hide examples/desktop/scheme.roc"
-	"parity/media/media_renew examples/desktop/scheme.roc"
 )
 
 # The path of a Blitz script NAME without its extension (.txt, .expected).
 script_of() {
-	case $1 in
-	parity/*) echo "tests/$1" ;;
-	*) echo "tests/desktop/$1" ;;
-	esac
+	echo "tests/desktop/$1"
 }
 
 # The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,

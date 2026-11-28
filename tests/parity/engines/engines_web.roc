@@ -13,13 +13,12 @@ import core.Lens
 
 # Step E3 (docs/ANIMATION_ENGINES.md 9, 13): the CSS engine `html.Anim`, whose built-ins are Roc on
 # the generic `keyframes` kind, held to the values of the old kinds of `core.Anim`. One app on two
-# hosts; engines_desktop.roc is the same app on the other host (only the platform line differs).
-# tests/e2e/parity.mjs runs the engines_*.txt scripts here (scripts/parity-web.sh).
+# hosts: the web and desktop spec runners run the specs tests/parity/specs/engines_*.scm on it.
 #
 # The app is the builtin app (tests/parity/builtin/builtin_web.roc, without its `#gen` part) and the
 # flip app (tests/parity/flip/flip_web.roc) in one page (both on `html.Anim` since E6).
 # The ids and the layout are those of the two apps: the flip buttons and lists come first (`#a` at
-# 80 px), so the scripts copy the expected values of builtin_*.txt and flip_*.txt unchanged.
+# 80 px), so the specs copy the expected values of builtin_*.scm and flip_*.scm unchanged.
 #
 # Two user functions, written in this app on the generic calls:
 # - `swish` (a transition on `keyframes`, 3 frames, 200 ms linear) on `#user` (part `#box5`,

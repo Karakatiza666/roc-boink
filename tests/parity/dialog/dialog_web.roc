@@ -11,9 +11,8 @@ import html.Anim
 import "dialog_tw.css" as tw : Str
 
 # The dialog test of step A4 (docs/ANIMATION_DESIGN.md 8): one app on two hosts, held to the
-# same values by the dialog_*.txt scripts of this directory. This is the web copy;
-# dialog_desktop.roc is the same app on the other host (only the platform line differs).
-# tests/e2e/parity.mjs runs the scripts here, in headless Chromium (scripts/parity-web.sh).
+# same values by the specs tests/parity/specs/dialog_*.scm, which the web and desktop spec
+# runners run on this app (zig build spec-web, spec-desktop).
 #
 # A `show` part with two elements that have `Html.transition(Anim.css({}))`: `#dlg` with plain
 # CSS (`[data-closed]`), `#tw` with Tailwind v4 (`data-closed:opacity-0`). Both fade in

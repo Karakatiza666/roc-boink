@@ -12,9 +12,8 @@ import html.Anim
 import core.Lens
 
 # The built-in kinds of step A7 (docs/ANIMATION_DESIGN.md 8.5): one app on two hosts, held to the
-# same values by the builtin_*.txt scripts of this directory. This is the web copy;
-# builtin_desktop.roc is the same app on the other host (only the platform line differs).
-# tests/e2e/parity.mjs runs the scripts here, in headless Chromium (scripts/parity-web.sh).
+# same values by the specs tests/parity/specs/builtin_*.scm, which the web and desktop spec
+# runners run on this app (zig build spec-web, spec-desktop).
 #
 # The `show` part `#box` has one element per kind, all 200 ms and linear (so the values at
 # fixed times are exact), and three others: `#mix` (an intro and an outro of two kinds, the
@@ -33,7 +32,7 @@ import core.Lens
 # (20 px high) with a `keyframes` FLIP (`translate(var(--boink-dx), var(--boink-dy))` and
 # `scale(var(--boink-sx), var(--boink-sy))`), an intro fade `always global` and the outro of
 # `#gfade`. All 200 ms linear. `#grev` reverses the items, `#gdrop` removes `b`, `#gback` puts
-# `b` first. The builtin_gen*.txt scripts hold them to the values of the old kinds.
+# `b` first. The builtin_gen*.scm scripts hold them to the values of the old kinds.
 Item : { id : Str }
 
 Model : { open : Bool, open2 : Bool, open3 : Bool, open4 : Bool, items : List(Item) }

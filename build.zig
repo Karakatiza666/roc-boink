@@ -367,6 +367,8 @@ pub fn build(b: *std.Build) void {
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
+        // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
+        if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
         const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
         mutants.has_side_effects = true;

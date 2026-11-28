@@ -1,0 +1,26 @@
+test "Parity frame_stop"
+ok 1 size 200 300 1
+ok 2 click css "#go"
+ok 3 advance 0
+ok 4 advance 50
+ok 5 expect-text css "#bar" "250"
+ok 6 expect-frames 2
+ok 7 click css "#stop"
+ok 8 expect-subs 0
+ok 9 expect-animating false
+ok 10 advance 100
+ok 11 expect-frames 2
+ok 12 expect-text css "#bar" "250"
+ok 13 click css "#go"
+ok 14 advance 0
+ok 15 expect-frames 3
+ok 16 advance 100
+ok 17 expect-text css "#bar" "625"
+ok 18 advance 100
+ok 19 expect-text css "#bar" "1000"
+ok 20 expect-subs 0
+ok 21 expect-frames 5
+ok 22 advance 500
+ok 23 expect-frames 5
+ok 24 expect-law
+passed 24 of 24

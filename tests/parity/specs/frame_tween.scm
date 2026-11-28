@@ -5,7 +5,9 @@
 ; (its show, `#bar`, `#barbox`). The subscription goes when the value settled: no frame is
 ; asked for after it, no update runs.
 (test "Parity frame_tween: a tween stepped by a frame subscription"
-  (setup (app "tests/parity/frame/frame_web.roc"))
+  (setup
+    (app "tests/parity/frame/frame_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (expect-subs 0)

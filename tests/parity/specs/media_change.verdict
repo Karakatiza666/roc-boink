@@ -1,0 +1,20 @@
+test "Parity media_change"
+ok 1 size 200 300 1
+ok 2 expect-text css "#log" "scheme light, motion no-preference"
+ok 3 scheme dark
+ok 4 expect-text css "#scheme" "dark"
+ok 5 expect-text css "#log" "scheme light, motion no-preference, scheme dark"
+ok 6 scheme dark
+ok 7 expect-text css "#log" "scheme light, motion no-preference, scheme dark"
+ok 8 scheme light
+ok 9 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light"
+ok 10 motion reduce
+ok 11 expect-text css "#motion" "reduce"
+ok 12 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+ok 13 motion reduce
+ok 14 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce"
+ok 15 motion no-preference
+ok 16 expect-text css "#motion" "no-preference"
+ok 17 expect-text css "#log" "scheme light, motion no-preference, scheme dark, scheme light, motion reduce, motion no-preference"
+ok 18 expect-law
+passed 18 of 18

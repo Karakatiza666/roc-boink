@@ -1,0 +1,43 @@
+test "Parity engines_revive"
+ok 1 size 200 300 1
+ok 2 click css "#toggle"
+ok 3 advance 400
+ok 4 expect-animating false
+ok 5 click css "#toggle"
+ok 6 advance 100
+ok 7 expect-css css "#fade" "opacity" "0.5"
+ok 8 click css "#toggle"
+ok 9 expect-count css "#fade" 1
+ok 10 expect-count css "#box" 1
+ok 11 expect-css css "#fade" "opacity" "0.5"
+ok 12 expect-css css "#fly" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 13 expect-css css "#slide" "height" "10px"
+ok 14 expect-css css "#scale" "transform" "matrix(0.75, 0, 0, 0.75, 0, 0)"
+ok 15 expect-css css "#blur" "filter" "blur(5px)"
+ok 16 expect-css css "#def" "opacity" "0.75"
+ok 17 expect-css css "#css" "opacity" "0.5"
+ok 18 expect-css css "#mix" "opacity" "0.5"
+ok 19 expect-css css "#mix" "transform" "none"
+ok 20 advance 50
+ok 21 expect-css css "#fade" "opacity" "0.75"
+ok 22 expect-css css "#fly" "transform" "matrix(1, 0, 0, 1, 0, 5)"
+ok 23 expect-css css "#slide" "height" "15px"
+ok 24 expect-css css "#scale" "transform" "matrix(0.875, 0, 0, 0.875, 0, 0)"
+ok 25 expect-css css "#blur" "filter" "blur(2.5px)"
+ok 26 expect-css css "#def" "opacity" "0.875"
+ok 27 expect-css css "#mix" "opacity" "0.75"
+ok 28 advance 100
+ok 29 expect-css css "#fade" "opacity" "1"
+ok 30 expect-css css "#fly" "transform" "none"
+ok 31 expect-css css "#slide" "height" "20px"
+ok 32 expect-css css "#def" "opacity" "1"
+ok 33 expect-css css "#mix" "opacity" "1"
+ok 34 expect-count css "#fade" 1
+ok 35 expect-animating false
+ok 36 expect-law
+ok 37 click css "#toggle"
+ok 38 advance 400
+ok 39 expect-count css "#box" 0
+ok 40 expect-animating false
+ok 41 expect-law
+passed 41 of 41

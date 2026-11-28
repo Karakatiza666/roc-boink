@@ -10,30 +10,30 @@ import core.Ctx
 import "anim_tw.css" as tw : Str
 
 # The animation parity test (docs/ANIMATION_DESIGN.md 8.2; desktop work queue Q8 and Q14): one
-# app on two hosts, held to the same exact values by one set of scripts, the anim_*.txt of
-# this directory. This is the web copy; anim_desktop.roc is the same app on the other host
-# (only the platform line differs). tests/e2e/parity.mjs runs the scripts here, in headless
-# Chromium (scripts/parity-web.sh). A wrapper per animated element logs all eight event kinds
-# with their event data into `#all`.
+# app on two hosts, held to the same exact values by one set of specs, tests/parity/specs/anim_*.scm,
+# which the web and desktop spec runners run on this app (zig build spec-web, spec-desktop).
+# anim_desktop.roc is the same app on the desktop platform (only the platform line differs), for
+# the animation window check of scripts/desktop.sh. A wrapper per animated element logs all
+# eight event kinds with their event data into `#all`.
 #
-# - A0, the clock (anim_clock.txt): `#t1` transitions its opacity (1 s, linear) when `#go`
+# - A0, the clock (anim_clock.scm): `#t1` transitions its opacity (1 s, linear) when `#go`
 #   toggles its class; `#a1` runs `@keyframes fadein` (1 s) from the start. The harness's
 #   virtual clock moves with `advance`.
-# - A1, `prefers-reduced-motion` (anim_motion.txt): `#rm` is red under `reduce`, green
+# - A1, `prefers-reduced-motion` (anim_motion.scm): `#rm` is red under `reduce`, green
 #   under `no-preference`; `#tw-motion` uses Tailwind's `motion-safe:` and `motion-reduce:`.
-# - A2, `@starting-style` (anim_starting.txt): `#s1` (plain CSS) and `#s2` (Tailwind v4
+# - A2, `@starting-style` (anim_starting.scm): `#s1` (plain CSS) and `#s2` (Tailwind v4
 #   `starting:opacity-0`) are shown by `#show` and fade in from 0; so does the `::before`
 #   of `#s3` (Q8b: a pseudo-element's own starting style).
-# - A3, events (anim_events.txt): the `transitionend` and `animationend` handlers of `#t1`
+# - A3, events (anim_events.scm): the `transitionend` and `animationend` handlers of `#t1`
 #   and `#a1`, and a `transitionrun` handler on their parent (the events bubble), append to
 #   the log shown in `#log`.
-# - Q8a, an animation and a transition on one property (anim_mix.txt): `#m1` (plain CSS) has
+# - Q8a, an animation and a transition on one property (anim_mix.scm): `#m1` (plain CSS) has
 #   `transition: opacity` and gets `@keyframes fadein` from `#mix`; `#m2` has Tailwind's
 #   `transition` and gets `animate-bounce` (transform). The animation's values start no
 #   transition (CSS Transitions 1 3); the `transitionrun` handler of `#mixes` logs any.
 #   Q8d: `#m3::before` has the same `transition` and gets the same fade (a pseudo-element
 #   is an owning element of transitions too).
-# - Q8c, harness timing (anim_timing.txt): `until` moves the animation clock; `#jump`
+# - Q8c, harness timing (anim_timing.scm): `until` moves the animation clock; `#jump`
 #   scrolls to `#end` smoothly (`scroll-behavior: smooth`, Blitz's own animation, on real
 #   time).
 #

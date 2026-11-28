@@ -1,2 +1,0 @@
-test "Parity builtin_always: reduced motion, and a transition that always plays"
-error 8:5: size does not run on dvui-walk: the DVUI walk driver does not read it yet; put it in (only ...) for the other hosts

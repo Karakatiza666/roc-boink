@@ -3,7 +3,9 @@
 ; itself (`Html.on_click_remove`, the engine's drop-self path, not a reconcile). `#c` leaves
 ; the flow at its place; `#d` slides up.
 (test "Parity flip_remove: an item that removes itself leaves the flow, the next slides up"
-  (setup (app "tests/parity/flip/flip_web.roc"))
+  (setup
+    (app "tests/parity/flip/flip_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (click (css "#c>.rm"))

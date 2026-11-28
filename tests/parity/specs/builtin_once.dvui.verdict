@@ -1,2 +1,0 @@
-test "Parity builtin_once: each built-in spec is registered once"
-error 8:5: size does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts

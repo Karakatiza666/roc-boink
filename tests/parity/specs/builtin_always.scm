@@ -3,7 +3,9 @@
 ; under reduced motion `Anim.custom` and a `linear()` easing are instant; #glob has the spec
 ; of `transition:fade|global|always={{...}}` (`.global().always()`), so it still plays.
 (test "Parity builtin_always: reduced motion, and a transition that always plays"
-  (setup (app "tests/parity/builtin/builtin_web.roc"))
+  (setup
+    (app "tests/parity/builtin/builtin_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (motion reduce)

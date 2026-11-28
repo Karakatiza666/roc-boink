@@ -1,0 +1,43 @@
+test "Parity builtin_gen"
+ok 1 size 200 300 1
+ok 2 expect-keyframes 0
+ok 3 click css "#toggle4"
+ok 4 expect-count css "#gfade" 1
+ok 5 expect-css css "#gfade" "opacity" "0"
+ok 6 expect-no-attr css "#gfade" "data-closed"
+ok 7 expect-no-attr css "#gfade" "data-enter"
+ok 8 expect-css css "#ga" "opacity" "0"
+ok 9 advance 100
+ok 10 expect-css css "#gfade" "opacity" "0.5"
+ok 11 expect-css css "#gslide" "height" "10px"
+ok 12 expect-css css "#gslide" "overflow" "hidden"
+ok 13 expect-css css "#ga" "opacity" "0.5"
+ok 14 advance 100
+ok 15 expect-css css "#gfade" "opacity" "1"
+ok 16 expect-css css "#gslide" "height" "20px"
+ok 17 expect-css css "#gslide" "overflow" "visible"
+ok 18 expect-css css "#ga" "opacity" "1"
+ok 19 expect-animating false
+ok 20 expect-keyframes 4
+ok 21 expect-law
+ok 22 click css "#toggle4"
+ok 23 advance 100
+ok 24 expect-count css "#gfade" 1
+ok 25 expect-css css "#gfade" "opacity" "0.5"
+ok 26 expect-css css "#gslide" "height" "10px"
+ok 27 expect-css css "#gslide" "overflow" "hidden"
+ok 28 expect-css css "#ga" "opacity" "1"
+ok 29 advance 50
+ok 30 expect-css css "#gfade" "opacity" "0.25"
+ok 31 expect-css css "#gslide" "height" "5px"
+ok 32 advance 50
+ok 33 expect-count css "#gen" 0
+ok 34 expect-animating false
+ok 35 click css "#toggle4"
+ok 36 advance 200
+ok 37 click css "#toggle4"
+ok 38 advance 200
+ok 39 expect-count css "#gen" 0
+ok 40 expect-keyframes 4
+ok 41 expect-law
+passed 41 of 41

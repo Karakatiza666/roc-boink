@@ -11,8 +11,8 @@ import core.Ctx
 import html.Anim
 
 # Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP of keyed `each` items. One app on two hosts,
-# held to the same values by the flip_*.txt scripts of this directory. This is the web copy;
-# flip_desktop.roc is the same app on the other host (only the platform line differs).
+# held to the same values by the specs tests/parity/specs/flip_*.scm, which the web and desktop
+# spec runners run on this app (zig build spec-web, spec-desktop).
 #
 # `#list` has the items `#a` to `#d` (20 px high, one under the other), each with
 # `Anim.flip` (200 ms, linear) and a fade outro (200 ms, linear), so the values at fixed times
@@ -21,13 +21,13 @@ import html.Anim
 # `#drop` removes `b`, `#back` puts `b` first, `#reset` gives `a b c d`. The `.rm` button of
 # an item of `#list` removes its own item (`Html.on_click_remove`: the engine's drop-self path).
 #
-# The batch part (flip_batch.txt, after `#list2`): two keyed lists in one batch. `#xlist` has
+# The batch part (flip_batch.scm, after `#list2`): two keyed lists in one batch. `#xlist` has
 # `#x1` and `#x2`, `#ylist` under it has `#y1` to `#y3`, both with `Anim.flip` (200 ms,
 # linear). `#mix` removes `x1` and reverses the y items in one update; `#unmix` puts `x1`
 # back and gives `y1 y2 y3`. The op of `#xlist` moves `#ylist` before the FLIP op of `#ylist`
 # comes, so the old places of the y items must be kept before the batch.
 #
-# The size part (flip_size.txt, `#size` at the right): a FLIP
+# The size part (flip_size.scm, `#size` at the right): a FLIP
 # where an item does not move but changes its size (docs/ANIMATION_ENGINES.md 3.1, "FLIP skip").
 # `#slist` has `#s1` to `#s3` with `Anim.flip` (a `keyframes` FLIP, 200 ms, linear).
 # `#swap` makes the first item half as wide (class `half`, 50 px) and swaps the two others;
@@ -35,9 +35,9 @@ import html.Anim
 # place and plays a scale.
 #
 # The E4 parts (docs/ANIMATION_ENGINES.md, `#e4` under the size part at the right): `#plist` has `#p1` and `#p2` with
-# `Anim.flip` (200 ms, linear) and a delay of 100 ms (flip_delay.txt); `#olist` has `#o1` and
+# `Anim.flip` (200 ms, linear) and a delay of 100 ms (flip_delay.scm); `#olist` has `#o1` and
 # `#o2` with `Anim.flip` (200 ms, linear) on their own `transform: translateX(5px)`
-# (flip_own.txt). `#prev` and `#orev` reverse them.
+# (flip_own.scm). `#prev` and `#orev` reverse them.
 Item : { id : Str }
 
 SizeItem : { id : Str, class : Str }

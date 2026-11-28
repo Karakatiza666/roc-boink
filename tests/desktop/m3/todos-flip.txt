@@ -2,7 +2,7 @@
 # `Html.animate(Anim.flip({}))` (`html.Anim`, a `keyframes` FLIP). A remove (the item's own
 # `on_click_remove`) slides the todos after it up to their places: 400 ms, Svelte's cubic out
 # (`cubic-bezier(0.33, 1, 0.68, 1)`).
-# An add at the end moves nothing. The web half is tests/parity/todos/todos_flip.txt.
+# An add at the end moves nothing. The web half is tests/parity/specs/todos_flip.scm.
 type #new "milk"
 key Enter
 type #new "eggs"

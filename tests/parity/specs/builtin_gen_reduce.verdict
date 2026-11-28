@@ -1,0 +1,27 @@
+test "Parity builtin_gen_reduce"
+ok 1 size 200 300 1
+ok 2 motion reduce
+ok 3 click css "#toggle4"
+ok 4 expect-css css "#gfade" "opacity" "1"
+ok 5 expect-animations css "#gfade" 0
+ok 6 expect-css css "#gslide" "height" "20px"
+ok 7 expect-css css "#ga" "opacity" "0"
+ok 8 advance 100
+ok 9 expect-css css "#ga" "opacity" "0.5"
+ok 10 expect-css css "#gfade" "opacity" "1"
+ok 11 advance 100
+ok 12 expect-animating false
+ok 13 click css "#grev"
+ok 14 expect-css css "#ga" "transform" "none"
+ok 15 expect-css css "#gd" "transform" "none"
+ok 16 expect-animating false
+ok 17 click css "#gdrop"
+ok 18 expect-count css "#gb" 0
+ok 19 expect-css css "#ga" "transform" "none"
+ok 20 expect-animating false
+ok 21 click css "#toggle4"
+ok 22 expect-count css "#gen" 0
+ok 23 expect-animating false
+ok 24 expect-law
+ok 25 motion no-preference
+passed 25 of 25

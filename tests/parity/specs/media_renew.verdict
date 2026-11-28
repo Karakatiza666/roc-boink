@@ -1,0 +1,9 @@
+test "Parity media_renew"
+ok 1 size 200 300 1
+ok 2 click css "#renew"
+ok 3 expect-subs 2
+ok 4 expect-text css "#log" "scheme light, motion no-preference, scheme light, motion no-preference"
+ok 5 scheme dark
+ok 6 expect-text css "#log" "scheme light, motion no-preference, scheme light, motion no-preference, scheme dark"
+ok 7 expect-law
+passed 7 of 7

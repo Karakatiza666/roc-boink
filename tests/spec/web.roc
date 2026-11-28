@@ -141,7 +141,11 @@ run! = |page, base, source| {
 		Ok(path) => ("${base}${path}", location)
 		Err(NoPage) =>
 			match app_of(spec.setup) {
-				Ok(name) => ("${base}/${name}/?manual-time&bare", Ok(location ?? "/"))
+				Ok(name) => {
+					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
+					hooks = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
+					("${base}/${name}/?manual-time&bare${hooks}", Ok(location ?? "/"))
+				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
 			}
 	}
@@ -493,6 +497,11 @@ step! = |page, st, s|
 		ExpectAdopted => {
 			why = page.evaluate!(adopted_js).map_err(Str.inspect)?
 			if (why.is_empty()) Ok(st) else Err(why)
+		}
+		# The web host lines (`Step.web_host`): the test hooks parity.mjs had.
+		Host({ words: ["resub"], .. }) => {
+			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
+			if (got == "ok") Ok(st) else Err("resub: ${got}")
 		}
 		_ => Err("${Step.name(s)} does not run on web")
 	}

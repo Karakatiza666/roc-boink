@@ -1,0 +1,31 @@
+test "Parity anim_mix"
+ok 1 size 200 300 1
+ok 2 advance 0
+ok 3 expect-text css "#log" "a1 start"
+ok 4 click css "#mix"
+ok 5 advance 0
+ok 6 expect-animations css "#m1" 1
+ok 7 expect-animations css "#m2" 1
+ok 8 expect-animations css "#m3" 0
+ok 9 expect-animations css "#m3" 1 subtree
+ok 10 expect-css css "#m1" "opacity" "0"
+ok 11 advance 150
+ok 12 expect-css css "#m1" "opacity" "0.15"
+ok 13 advance 350
+ok 14 expect-css css "#m1" "opacity" "0.5"
+ok 15 expect-text css "#log" "a1 start"
+ok 16 advance 510
+ok 17 expect-css css "#m1" "opacity" "1"
+ok 18 expect-animations css "#m1" 0
+ok 19 expect-animations css "#m3" 0
+ok 20 expect-text css "#log" "a1 start, a1 end"
+ok 21 click css "#mix"
+ok 22 advance 100
+ok 23 expect-animations css "#m2" 0
+ok 24 expect-css css "#m2" "transform" "none"
+ok 25 expect-text css "#log" "a1 start, a1 end"
+ok 26 expect-animating false
+ok 27 expect-entry css "#all" "m3 animationstart fadein ::before"
+ok 28 expect-text css "#all" "a1 animationstart fadein, m1 animationstart fadein, m2 animationstart bounce, m3 animationstart fadein ::before, a1 animationend fadein, m1 animationend fadein, m2 animationiteration bounce, m3 animationend fadein ::before, m2 animationcancel bounce"
+ok 29 expect-law
+passed 29 of 29

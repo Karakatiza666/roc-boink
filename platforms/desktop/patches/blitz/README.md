@@ -1322,7 +1322,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-traits/src/shell.rs` (`Viewport`), `blitz-dom/src/stylo/device.rs`
   (`DeviceChanges`, `make_media_data`), `blitz-dom/src/resolve.rs` (subdocuments).
   `tests/blitz-tests/tests/reduced_motion.rs` (new), `all.rs`.
-- **Covered by:** `tests/parity/anim/anim_motion.txt` (`motion reduce|no-preference`).
+- **Covered by:** `tests/parity/specs/anim_motion.scm` (`motion reduce|no-preference`).
   **Measured** (2026-11-23): with `make_media_data` passing `false` (a mutant) the `reduce`
   lines fail. blitz-tests `reduced_motion` (3 tests; 1 fails with that mutant, 2 guard the
   default and a change back).
@@ -1346,7 +1346,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   value at once.
 - **Touches:** `blitz-dom/src/stylo/prefs.rs`. `tests/blitz-tests/tests/starting_style.rs`
   (new), `all.rs`.
-- **Covered by:** `tests/parity/anim/anim_starting.txt`. **Measured** (2026-11-23): with the
+- **Covered by:** `tests/parity/specs/anim_starting.scm`. **Measured** (2026-11-23): with the
   pref line removed every value is 1. blitz-tests `starting_style` (4 tests; 2 fail without
   the pref, 2 guard an element without a starting style and a later restyle).
 - **Rebase risk:** low.
@@ -1400,7 +1400,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/events/mod.rs`, `blitz-dom/src/lib.rs`,
   `dioxus-native-dom/src/dioxus_document.rs`. `tests/blitz-tests/tests/animation_events.rs`
   (new), `all.rs`.
-- **Covered by:** `tests/parity/anim/anim_events.txt` (the app's `transitionend`,
+- **Covered by:** `tests/parity/specs/anim_events.scm` (the app's `transitionend`,
   `transitioncancel`, `animationstart`, `animationend` handlers, a `transitionrun` handler
   on the parent: the events bubble; `expect animations`). **Measured** (2026-11-23): with the
   queueing call removed (a mutant) the log stays empty. blitz-tests `animation_events` (8

@@ -28,7 +28,9 @@
 #                      562 s, near the 600 s cap of a job; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
-#                      verdict lines equal the specs' .verdict goldens; no Playwright: skip)
+#                      verdict lines equal the specs' .verdict goldens, the animation parity
+#                      specs of tests/parity/specs among them, which parity-web ran as .txt
+#                      scripts until SP4a; no Playwright: skip)
 #   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
 #                      --mutants: each must fail its spec's golden; split from spec-web, which
 #                      with them came near the 600 s cap, DP0; no Playwright: skip)
@@ -43,9 +45,6 @@
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)
-#   parity-web         scripts/parity-web.sh     (the web half of the animation parity check,
-#                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
-#                      scripts of tests/parity/anim/ in Chromium; skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
@@ -185,7 +184,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -322,7 +321,6 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 		wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" -De2e-web-port="$(scripts/free-port.sh 1 8788)" "$s"
 	done
 	wanted l3-sets && capped l3-sets scripts/l3-sets.sh "$SHIM" speed "$(scripts/free-port.sh 3 8790)"
-	capped parity-web scripts/parity-web.sh "$SHIM" speed
 	wanted dev-web && capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" "$(scripts/free-port.sh 2 8796)"
 else
 	skip e2e-web-1 "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -333,7 +331,6 @@ else
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
-	skip parity-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release

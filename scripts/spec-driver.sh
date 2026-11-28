@@ -15,7 +15,8 @@
 #
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
-# tests/parity/specs/ on the web and desktop runners (DVUI refuses them).
+# tests/parity/specs/ on the web and desktop runners (their `(hosts web desktop)`: the DVUI
+# drivers skip them; SP4a).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]

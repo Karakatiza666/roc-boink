@@ -77,7 +77,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Touches:** `device/servo.rs` (`MediaData`, `Device::set_prefers_reduced_motion`,
   `prefers_reduced_motion`), `servo/media_features.rs` (`PrefersReducedMotion`,
   `eval_prefers_reduced_motion`, the table: 15 to 16 entries).
-- **Covered by:** `tests/parity/anim/anim_motion.txt` (plain `@media` rules and Tailwind's
+- **Covered by:** `tests/parity/specs/anim_motion.scm` (plain `@media` rules and Tailwind's
   `motion-safe:`/`motion-reduce:` in both modes). **Measured** (2026-11-23): with the
   feature's table entry removed from the patched source, every line fails (`#rm` and the
   Tailwind paragraph stay black). blitz-tests `reduced_motion` (Blitz 0035).
@@ -108,7 +108,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
   (measured below).
 - **Touches:** `matching.rs` (`maybe_resolve_starting_style`, Gecko's `process_transitions`
   call, Servo's `process_animations_for_style`).
-- **Covered by:** `tests/parity/anim/anim_starting.txt` (plain CSS and Tailwind v4's
+- **Covered by:** `tests/parity/specs/anim_starting.scm` (plain CSS and Tailwind v4's
   `starting:opacity-0`: 0, 0.5 at 500 ms, 1; and again after a re-show). **Measured**
   (2026-11-23): without 0003 in `series` every value is 1. blitz-tests `starting_style`
   (Blitz 0036).
@@ -161,7 +161,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Touches:** `matching.rs` (`process_animations_for_style`, new
   `without_stale_animation_values`), `servo/animation.rs` (new
   `properties_without_animated_value_at`).
-- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m1`: `transition: opacity 300ms` and
+- **Covered by:** `tests/parity/specs/anim_mix.scm` (`#m1`: `transition: opacity 300ms` and
   a 1 s fade added by a class; `#m2`: Tailwind's `transition` and `animate-bounce`; a
   `transitionrun` handler on their parent). **Measured** (2026-11-23): with 0004 reversed in
   the patched source, `anim_mix` fails on 5 lines: two `transitionrun` ("mix run") when the
@@ -193,7 +193,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Without it:** removing Tailwind's `animate-bounce` left the element at its last bounce
   offset (`translateY(-5px)` here) until something else restyled it.
 - **Touches:** `servo/animation.rs` (`update_animations_for_new_style`).
-- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m2` after its class is removed:
+- **Covered by:** `tests/parity/specs/anim_mix.scm` (`#m2` after its class is removed:
   `transform: none`). **Measured** (2026-11-23): with 0005 reversed, `anim_mix` fails on one line: `#m2`'s
   transform stays `matrix(1, 0, 0, 1, 0, -4.998977)`.
 - **Rebase risk:** low.
@@ -221,7 +221,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Without it:** no transition on a new pseudo-element (measured below).
 - **Touches:** `matching.rs` (`maybe_resolve_starting_style`, `process_animations`,
   `process_animations_for_pseudo`, `process_animations_for_style`).
-- **Covered by:** `tests/parity/anim/anim_starting.txt` (`#s3::before`: `opacity` from 0
+- **Covered by:** `tests/parity/specs/anim_starting.scm` (`#s3::before`: `opacity` from 0
   with a 1 s transition; `expect animations #s3 1`, its `transitionrun` at each show).
   **Measured** (2026-11-23): with 0006 reversed, `anim_starting` fails on its two new lines:
   `#s3` has no animation and its log no `s3 run`.
@@ -260,7 +260,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Touches:** `matching.rs` (`process_animations_for_pseudo`,
   `without_stale_animation_values`, `process_animations_for_style`, new
   `pseudo_style_with_animations`).
-- **Covered by:** `tests/parity/anim/anim_mix.txt` (`#m3::before`: `transition: opacity
+- **Covered by:** `tests/parity/specs/anim_mix.scm` (`#m3::before`: `transition: opacity
   300ms` and the 1 s fade added by a class on `#m3`; the `transitionrun` handler of its
   parent). **Measured** (2026-11-24, each half reversed in the patched source, the host
   rebuilt): without 0007, `anim_mix` fails on 4 lines: `#m3` has a running `transition

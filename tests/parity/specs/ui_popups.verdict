@@ -1,0 +1,70 @@
+test "Parity ui_popups"
+ok 1 size 200 300 1
+ok 2 expect-count css "#fruit-list" 0
+ok 3 click css "#fruit-button"
+ok 4 expect-count css "#fruit-list" 1
+ok 5 expect-attr css "#fruit-list" "data-enter" ""
+ok 6 expect-css css "#fruit-list" "opacity" "0"
+ok 7 expect-css css "#fruit-list" "transform" "matrix(0.95, 0, 0, 0.95, 0, 0)"
+ok 8 advance 100
+ok 9 expect-css css "#fruit-list" "opacity" "0.5"
+ok 10 expect-css css "#fruit-list" "transform" "matrix(0.975, 0, 0, 0.975, 0, 0)"
+ok 11 advance 100
+ok 12 expect-css css "#fruit-list" "opacity" "1"
+ok 13 expect-css css "#fruit-list" "transform" "none"
+ok 14 expect-no-attr css "#fruit-list" "data-enter"
+ok 15 expect-no-attr css "#fruit-list" "data-transition"
+ok 16 expect-animating false
+ok 17 expect-law
+ok 18 click css "#fruit-opt-apple"
+ok 19 expect-text css "#fruit-button" "Apple"
+ok 20 expect-attr css "#fruit-button" "aria-expanded" "false"
+ok 21 expect-count css "#fruit-list" 1
+ok 22 expect-attr css "#fruit-list" "data-leave" ""
+ok 23 advance 50
+ok 24 expect-css css "#fruit-list" "opacity" "0.5"
+ok 25 expect-css css "#fruit-list" "transform" "matrix(0.975, 0, 0, 0.975, 0, 0)"
+ok 26 advance 49
+ok 27 expect-count css "#fruit-list" 1
+ok 28 advance 1
+ok 29 expect-count css "#fruit-list" 0
+ok 30 expect-animating false
+ok 31 expect-law
+ok 32 click css "#fruit-button"
+ok 33 advance 200
+ok 34 click css "#fruit-opt-pear"
+ok 35 advance 50
+ok 36 expect-css css "#fruit-list" "opacity" "0.5"
+ok 37 click css "#fruit-button"
+ok 38 expect-count css "#fruit-list" 1
+ok 39 expect-no-attr css "#fruit-list" "data-leave"
+ok 40 expect-attr css "#fruit-list" "data-enter" ""
+ok 41 expect-css css "#fruit-list" "opacity" "0.5"
+ok 42 advance 50
+ok 43 expect-css css "#fruit-list" "opacity" "0.75"
+ok 44 advance 60
+ok 45 expect-css css "#fruit-list" "opacity" "1"
+ok 46 expect-animating false
+ok 47 expect-law
+ok 48 click css "#fruit-opt-apple"
+ok 49 advance 100
+ok 50 expect-count css "#fruit-list" 0
+ok 51 click css "#file-button"
+ok 52 expect-count css "#file-list" 1
+ok 53 expect-css css "#file-list" "opacity" "0"
+ok 54 advance 100
+ok 55 expect-css css "#file-list" "opacity" "0.5"
+ok 56 expect-css css "#file-list" "transform" "matrix(0.975, 0, 0, 0.975, 0, 0)"
+ok 57 advance 100
+ok 58 expect-css css "#file-list" "opacity" "1"
+ok 59 expect-animating false
+ok 60 click css "#file-item-1"
+ok 61 expect-text css "#log" "save"
+ok 62 expect-count css "#file-list" 1
+ok 63 advance 50
+ok 64 expect-css css "#file-list" "opacity" "0.5"
+ok 65 advance 50
+ok 66 expect-count css "#file-list" 0
+ok 67 expect-animating false
+ok 68 expect-law
+passed 68 of 68

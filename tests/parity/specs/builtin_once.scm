@@ -3,7 +3,9 @@
 ; registers the keyframes of a spec once, when its template arrives, not at each play. The
 ; app has 9 built-in specs (#p2 has the spec of #fade).
 (test "Parity builtin_once: each built-in spec is registered once"
-  (setup (app "tests/parity/builtin/builtin_web.roc"))
+  (setup
+    (app "tests/parity/builtin/builtin_web.roc")
+    (hosts web desktop))
   (steps
     (size 200 300)
     (click (css "#toggle"))

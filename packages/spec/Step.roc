@@ -424,6 +424,7 @@ Step := [
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
+			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
@@ -638,6 +639,13 @@ Step := [
 
 	host_steps : List(Str)
 	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "host"]
+
+	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
+	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
+	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
+	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7).
+	web_host : List(Str) -> Bool
+	web_host = |words| words == ["resub"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -2117,4 +2125,16 @@ expect {
 				and Step.for_host(spec, Web).is_ok()
 		Err(_) => Bool.False
 	}
+}
+
+## The web host lines (`Step.web_host`, SP4a): `resub` runs on the web in an `only web`
+## block; another host line there is refused, and native refuses `resub` too.
+expect {
+	text =
+		\\(test "r" (steps (only web (host resub)) (only web native (host toggle "#a"))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	resub = Step.parse("(test \"r\" (steps (only web native (host resub))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:59: host does not run on web: a host step of another runner")
+		and Step.for_host(resub, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([Host({ words: ["resub"], nth: Unique })])
+		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
 }
