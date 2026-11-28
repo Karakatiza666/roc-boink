@@ -15,13 +15,40 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
-engine
-check
 typecheck
-host
+app counter_tpl
+app todos_tpl
+app tasks_tpl
+app about_tpl
+app search_tpl
+spec contacts_tpl search-select
+spec bulk_tpl bulk
+spec counter_tpl counter
+spec counter_tpl increment
+spec counter_tpl reset
+spec ticker_tpl ticker
+spec fade_tpl fade
+spec about_tpl switch
+spec search_tpl search
+bundle about_tpl
+spec gallery_tpl controls
+spec gallery_tpl ranges
+spec gallery_tpl styles-text
+spec gallery_tpl hover
+spec gallery_tpl shortcuts
+spec http_fetch_tpl answer
+spec http_fetch_tpl timeout-cancel
+spec http_fetch_tpl closed-port
+spec http_fetch_tpl superseded
+live http_fetch_tpl
+spec bench_rows_tpl rows
+spec bench_grid_tpl grid
+spec visualizer_tpl scope
+spec visualizer_tpl echo
+spec visualizer_tpl bands
+spec visualizer_tpl shaders
 spec workers_tpl cancel
 spec workers_tpl policies
 spec workers_tpl crash
 spec workers_tpl draw
 spec workers_tpl quit
-spec http_fetch_tpl answer
