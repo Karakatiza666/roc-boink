@@ -1,0 +1,25 @@
+<script lang="roc">
+# AW6.3d: two uses of a component with an `{#await}` on DVUI: use 1 at the root field `a`
+# with a constant prop, and one use in each item of `rows` whose prop reads `title`.
+import Child
+
+Row : { id : U64, c : Child.Model }
+
+Model : { a : Child.Model, title : Str, other : U64, rows : List(Row) }
+</script>
+
+<window title="comps">
+	<column gap="4">
+		<button id="title" onclick={|_| title = "${title}x"}>title</button>
+		<button id="edit-a" onclick={|_| a.q = "${a.q}x"}>edit</button>
+		<button id="other" onclick={|_| other = other + 1}>other</button>
+		<label id="o">{other}</label>
+		<Child state={a} label="one" />
+		{#each rows as r (r.id)}
+			<column class="row">
+				<Child state={r.c} label={title} />
+				<button class="drop" onclick={|_| drop(r)}>drop</button>
+			</column>
+		{/each}
+	</column>
+</window>

@@ -1,0 +1,92 @@
+# AW6.3d scripted run (zig build dvui-tpl): an `{#await}` in a component on the DVUI host.
+# Child is used at the root field `a` (prop label="one") and in each row of `rows` (prop
+# label={title}). Each use's start binds its own state and props from the call (the model
+# and the env of the await's block), so each requests its own URL; its default key is the
+# prop and the state field its task reads. A settle frees the pending block, which cancels
+# the settling task (R7), so `canceled` counts each settle too; `dropped` counts the end
+# write of each canceled task, so it equals `canceled` when no settle is stale.
+# Row 2 (q "s") is slow (2 s); the nested task of use 1 is slow (2 s).
+route GET http://comp.test/one/a 200 "A" 100
+route GET http://comp.test/one/A/2 200 "A2" 2000
+route GET http://comp.test/one/ax 200 "AX" 100
+route GET http://comp.test/one/AX/2 200 "AX2" 100
+route GET http://comp.test/t/r 200 "R" 100
+route GET http://comp.test/t/R/2 200 "R2" 100
+route GET http://comp.test/t/s 200 "S" 2000
+route GET http://comp.test/tx/r 200 "RX" 100
+route GET http://comp.test/tx/RX/2 200 "RX2" 100
+route GET http://comp.test/tx/s 200 "SX" 2000
+sim
+# The mount starts the task of each use, bound to its own state and props.
+expect counters started=3 canceled=0 running=3
+expect count label.wait 3
+expect requests "GET http://comp.test/one/a" "GET http://comp.test/t/r" "GET http://comp.test/t/s"
+expect law
+# A field no task reads, outside the uses: its label only.
+click #other
+expect calls 1
+expect text #o "1"
+expect counters started=3
+expect law
+# Use 1 and row 1 settle; each `{:then}` part starts its nested task with its own prop.
+advance 100
+expect texts label.got "A" "R"
+expect requests "GET http://comp.test/one/a" "GET http://comp.test/t/r" "GET http://comp.test/t/s" "GET http://comp.test/one/A/2" "GET http://comp.test/t/R/2"
+expect counters started=5 running=3
+expect law
+advance 100
+expect texts label.got2 "R2"
+expect counters started=5 running=2
+expect law
+# A state field no task reads (`n` of row 2's use): the keys stay, nothing starts. A
+# component's handler has no write labels of its own, so the write is not narrowed to `n`:
+# 10 hole calls, the key holes among them.
+click button.bump @2
+expect calls 10
+expect text label.n "1" @2
+expect counters started=5 running=2
+expect law
+# A write of `a.q` (use 1's state): only use 1 starts again; its running nested task goes
+# with its part. The scope of the use (`/a`) calls its 2 live holes (`n` and the key);
+# the settled part goes.
+click #edit-a
+expect calls 2
+expect counters started=6 running=2
+expect count label.wait 2
+expect law
+advance 100
+expect texts label.got "AX" "R"
+expect counters started=7
+expect law
+advance 100
+expect texts label.got2 "AX2" "R2"
+expect law
+# A write of `title` (the item uses' prop): only the item uses start again, with the new
+# prop; row 2's running task is canceled. Use 1 (label="one") is not called.
+click #title
+expect calls 7
+expect counters started=9
+expect requests "GET http://comp.test/one/a" "GET http://comp.test/t/r" "GET http://comp.test/t/s" "GET http://comp.test/one/A/2" "GET http://comp.test/t/R/2" "GET http://comp.test/one/ax" "GET http://comp.test/one/AX/2" "GET http://comp.test/tx/r" "GET http://comp.test/tx/s"
+expect count label.wait 2
+expect texts label.got "AX"
+expect law
+advance 100
+expect texts label.got "AX" "RX"
+expect counters started=10
+expect law
+advance 100
+expect texts label.got2 "AX2" "RX2"
+expect law
+# Drop row 2 while its task runs: the task is canceled.
+click button.drop @1
+expect calls 4
+expect counters started=10 running=0
+expect count column.row 1
+expect law
+# No stale settle: the canceled tasks settle nothing. `canceled` counts the 7 settles and
+# the 3 cancels (use 1's nested task, row 2's task twice); `dropped` equals it.
+advance 2000
+expect counters started=10 canceled=10 dropped=10 running=0
+expect count label.wait 0
+expect texts label.got "AX" "RX"
+expect law

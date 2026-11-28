@@ -1444,7 +1444,7 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `AWAIT` | `{:then}` in the short form | `err_await_then` |
 | `AWAIT` | `{:then}` after `{:catch}` (`err_await_order`); a part twice (no golden) | `err_await_order` |
 | `AWAIT TASK` | the task reads an `{#each}` item, its index, `selected` or a prop | `err_await_task` |
-| `AWAIT COMPONENT` | an await in a component | `err_await_component` |
+| `AWAIT COMPONENT` | an await in a component (html has it since AW6.3, DVUI since AW6.3d: the error and its golden are gone) | `err_await_component` (removed) |
 | `NAME CLASH` | a part value with the name of a field or a template name | `err_await_clash` |
 | `NAME CLASH` | a part value with a name of the generated code (`d`): the message names its role in the generated code and gives another name (AW8) | `err_await_name_d` |
 | `ONE ROOT` | a part with two or more roots: the message gives the number of roots and tells you to wrap them in one element (AW8) | `err_await_two_roots` |
@@ -2407,9 +2407,54 @@ No app in the list has an await in a component: `parts_tpl` has components with 
 
 | Item | What |
 |---|---|
-| 6.3d (desktop session) | DVUI components: `AWAIT COMPONENT` stays in `analyseAwait` for `g.component and g.viewLowering()`. The view lowering of a component writes no labels (`viewLabels`), so a DVUI component's part already reads all. Needed: the DVUI check removed, a golden `target_dvui_await_comp` (the `await_comp` shape on the DVUI schema), a dvui script, and the mutant "start ignores env" |
+| 6.3d | Done: "AW6.3d result" below |
 | 6.5b | macOS host (unchanged) |
 | Finding: the mask is equivalent on web | A component's part handlers have modes 0 and 8 (drop self); in an item the use's modes are 1, so the mask gives 0. Without the mask the check host gives the same calls (24 holes, 4 keys on a tag drop) and the law holds. Only the golden and the unit test see it |
 | Finding: number literals in a component | A component module has no annotations: `n = n + 1` with `n : U64` fails `roc check` at the use (`U64, Dec -> U64`). The goldens write `1.U64`. Not changed here (it is not an await rule) |
 | Finding: unused names fail an app build | A mutant that leaves `env` or `boink_settle!` unused, or an `if Bool.False`, fails `roc build` through boink's warnings, before any test runs |
 | Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps_tpl`, design 2.7): no IR dump was made |
+
+## AW6.3d result: `{#await}` in a component on DVUI
+
+Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp/design/aw63.md`. boink: one check removed in `zig/boink/src/gen.zig`; a new golden with its DVUI script, a new DVUI example. Core, the engine, the hosts and glue are unchanged.
+
+| Part | Change |
+|---|---|
+| The check | `AWAIT COMPONENT` (in a component on the view lowering) is removed from `analyseAwait`. No target rejects an await in a component: html since AW6.3, DVUI now; macOS has `AWAIT TARGET` first. The golden `err_await_component` is removed (no template reaches the error) |
+| The view lowering | No change. The component's view already takes the AW6.3 forms: `boink_task_K = \|scope, props, m, env, d\|`, `boink_await_K = \|scope, props\| boink_start(...)` written as `boink_await_K(scope, props)` in the view, nested starts with `scope, props`, parts `boink_part_P = \|scope, props, vs\|`. A component's view writes no labels (`viewLabels`), so its parts read all; the label scope of the use's place in the parent's view gives them (`boink_scope("/title /rows /rows.c", Child.view(...))`) |
+| Unit test | "await component (AW6.3)": the DVUI case compiles, with the start a function of `scope, props`, no `boink_scope(`, no `/@part`, no op list |
+
+### AW6.3d.1 Tests
+
+| Test | What it checks |
+|---|---|
+| Golden `tests/boink/target_dvui_await_comp` (run.sh) | Child.boink (task reads `q` and the prop `label`; a `{:then}` part with a handler that writes the state and a nested await reading the part value and the prop; a `{:catch}` part) and Parent.boink (use 1 at `a` with `label="one"`, a use in each row of `rows` with `label={title}`) on the dvui schema: module, map, explain, `roc check`, `roc test` (per-use keys `("one", "a")`, `("t", "r")`, `("t", "s")`; `a.q` changes use 1's key only, `title` the item uses' keys only, `other` and a use's `n` no key; a drop takes its await away; the law after each) |
+| `comps.txt` (dvui-tpl, DVUI headless host) | Mount: 3 starts with their own URLs (`one/a`, `t/r`, `t/s`). `other`: 1 call, 0 starts. Settles start the nested tasks with their own prop (`one/A/2`, `t/R/2`). A use's `n`: 10 calls, 0 starts. `a.q`: 2 calls, use 1 restarts, its running nested task goes. `title`: 7 calls, only the item uses restart (`tx/r`, `tx/s`; row 2's running task canceled). Drop of row 2 while its task runs: canceled. End: started=10 canceled=10 dropped=10 running=0 (no stale settle); law after every step |
+| Example `examples/dvui_tpl/cards` (`cards.txt`, dvui-tpl, built by `boink build`) | Card (task reads `city` and the prop `unit`) at the root field `home` and in each row of `cards`, every use with `unit={unit}`: 3 starts; a 404 shows the `{:catch}` part; a part handler writing a field no task reads (`seen`) starts nothing; the `{:catch}` part's handler writes `city` and restarts its use only; `unit` restarts all three with the new prop and cancels the running one; a drop cancels; no stale settle; law after every step |
+
+### AW6.3d.2 Mutants (each on a copy of the golden's Child.roc, built and run on comps.txt with a 60 s limit; `.tmp/aw63d/mut/`)
+
+| Mutant | Killed by |
+|---|---|
+| The start ignores the env (`boink_task_0(scope, props, m, [], d)`): the use in row 2 binds row 1's state | comps.txt line 23 (requests `t/r` twice) |
+| The start binds the first use's props (`{ label: \|_, _, _\| "one" }`) | comps.txt line 21 (requests `one/r`, `one/s`: no route, the tasks settle at once) |
+| The prop left out of the key (`Str.inspect(q)`) | comps.txt line 67 (the `title` write calls 0 holes, not 7; the item uses do not restart) |
+
+### AW6.3d.3 Gates (each capped, one at a time; base `ae97ae7`; `.tmp/aw63d/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 225 PASS lines, 0 FAIL (`target_dvui_await_comp` with roc check and roc test; `err_await_component` gone) |
+| `zig build boink-lsp-test` | pass, 0 failed |
+| `dvui-tpl` | pass, 14 scripts (`cards.txt`, `comps.txt` new) |
+| `dvui-check`, `dvui-test-sched` | pass |
+| `e2e-templates-2` | pass, 10/10 (roc through the build-and-exec shim) |
+| sizes | pass: every size equals the record |
+
+### AW6.3d.4 Findings
+
+| Item | What |
+|---|---|
+| A component's handler is not narrowed on DVUI | A component's handlers have no write labels of their own (`boink_on(scope, props, "click", ...)`: the component does not know its place), so a write of `n` in one use calls 10 holes, the key holes among them; the keys stay, so nothing starts. Narrowing it needs the use's labels in the component's handler (the later row of design 2.5) |
+| Generator bug (not an await rule): an unused `m` | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) gets `boink_texts = \|boink_i, m, _env, _d\|` with `m` unused, and `boink build` fails on the warning. Found in the first `examples/dvui_tpl/cards`; the example has a `{unit}` label, so it has another hole. Not fixed here (`gen.zig` is the boink session's) |
+| Unused names fail a mutant's build | As in AW6.3: a mutant that leaves `env`, `label` or `props` unused fails `roc build` on the warning; the mutants rename them (`_env`, `_props`) |

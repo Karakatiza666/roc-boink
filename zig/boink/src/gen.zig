@@ -1864,8 +1864,6 @@ pub const Gen = struct {
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
         if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html and dvui targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
-        // A component on html has it (AW6.3); a DVUI component lowers its view, step 6.3d.
-        if (g.component and g.viewLowering()) return g.fail(aw.open, "AWAIT COMPONENT", "`{{#await}}` in a component on the {s} target: not yet (step 6.3d); the html target has it. Put it in the template that uses the component.", .{g.opts.schema.name});
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
         try g.analyse(aw.pending);
@@ -7407,7 +7405,7 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
 }
 
-test "await component (AW6.3): a task reads state and a prop; the parts, the start and the tables take `scope, props`; parts read all; dvui is AWAIT COMPONENT" {
+test "await component (AW6.3): a task reads state and a prop; the parts, the start and the tables take `scope, props`; parts read all; dvui too (AW6.3d)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -7464,11 +7462,19 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
         std.debug.print("missing {s} in:\n{s}\n", .{ n, kout.roc });
         return error.TestUnexpectedResult;
     };
-    // On dvui (the view lowering) a component's await is step 6.3d.
+    // On dvui (the view lowering, AW6.3d) a component's await compiles: the start is a
+    // function of `scope, props` in the view, and the view writes no labels (its parts read all).
     const dsrc = head ++ "<column>{#await |io| look!(q, label, io) then s}<label>{s}</label>{/await}</column>";
     var d2: Diag = .{ .gpa = a, .file = "Look.boink", .src = dsrc };
-    try std.testing.expectError(error.Reported, compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2));
-    try std.testing.expectEqualStrings("AWAIT COMPONENT", d2.items.items[0].title);
+    const dout = try compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2);
+    for ([_][]const u8{ "boink_await_0 = |scope, props| boink_start(", "boink_await_0(scope, props),\n", "boink_part_0 = |scope, props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, dout.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{ "boink_scope(", "/@part", "boink_template", "boink_start :" }) |n| if (std.mem.indexOf(u8, dout.roc, n) != null) {
+        std.debug.print("unexpected {s} in:\n{s}\n", .{ n, dout.roc });
+        return error.TestUnexpectedResult;
+    };
 }
 
 test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, the default key" {

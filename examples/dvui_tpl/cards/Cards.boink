@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+# Cards (step AW6.3d): a component with an `{#await}`, used at the root field `home` and in
+# each row of `cards`; every use takes the prop `unit`. The script cards.txt routes the URLs.
+Row : { id : U64, c : Card.Model }
+
+Model : { unit : Str, home : Card.Model, cards : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { unit: "c", home: { city: "oslo", seen: 0 }, cards: [{ id: 1, c: { city: "rome", seen: 0 } }, { id: 2, c: { city: "nowhere", seen: 0 } }] }
+</script>
+
+<window title="cards">
+	<column gap="4">
+		<button id="unit" onclick={|_| unit = if unit == "c" "f" else "c"}>unit</button>
+		<label id="u">{unit}</label>
+		<Card state={home} unit={unit} />
+		{#each cards as row (row.id)}
+			<column class="row">
+				<Card state={row.c} unit={unit} />
+				<button class="drop" onclick={|_| drop(row)}>drop</button>
+			</column>
+		{/each}
+	</column>
+</window>

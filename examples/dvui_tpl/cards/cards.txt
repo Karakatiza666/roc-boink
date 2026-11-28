@@ -1,0 +1,63 @@
+# The cards template (examples/dvui_tpl/cards/Cards.boink; step AW6.3d of
+# docs/BOINK_TASK_WRITES.md): a component with an `{#await}` on the DVUI host, at run time.
+# Each use's task binds its own state (`city`) and prop (`unit`) at its start. A settle
+# frees the pending block, which cancels the settling task (R7), so `canceled` counts each
+# settle too; `dropped` counts the end write of each canceled task.
+# The nowhere card (row 2) fails with 404; its fix is slow (2 s).
+route GET http://cards.test/c/oslo 200 "OSLO C" 100
+route GET http://cards.test/c/rome 200 "ROME C" 100
+route GET http://cards.test/c/nowhere 404 "" 100
+route GET http://cards.test/c/nowhere-fixed 200 "FIXED C" 2000
+route GET http://cards.test/f/oslo 200 "OSLO F" 100
+route GET http://cards.test/f/rome 200 "ROME F" 100
+route GET http://cards.test/f/nowhere-fixed 200 "FIXED F" 2000
+sim
+# The mount starts one task per use, each with its own city.
+expect counters started=3 running=3
+expect count label.wait 3
+expect requests "GET http://cards.test/c/oslo" "GET http://cards.test/c/rome" "GET http://cards.test/c/nowhere"
+expect law
+# Two settle; card 2 shows its `{:catch}` part.
+advance 100
+expect texts label.got "OSLO C" "ROME C"
+expect count button.fix 1
+expect counters started=3 running=0
+expect law
+# A part handler that writes a field no task reads (`seen` of the rome card): nothing
+# starts. A component's handler has no write labels of its own, so the write is not
+# narrowed to `seen`: 12 hole calls (docs/BOINK_TASK_WRITES.md "AW6.3d result").
+click button.seen @1
+expect calls 12
+expect text button.seen "seen 1" @1
+expect counters started=3
+expect law
+# The `{:catch}` part's handler writes the nowhere card's `city`: only that use starts again.
+click button.fix
+expect calls 12
+expect counters started=4 running=1
+expect count label.wait 1
+expect requests "GET http://cards.test/c/oslo" "GET http://cards.test/c/rome" "GET http://cards.test/c/nowhere" "GET http://cards.test/c/nowhere-fixed"
+expect law
+# The prop every use reads (`unit`): all three start again with the new prop; the
+# nowhere card's running task is canceled.
+click #unit
+expect calls 7
+expect text #u "f"
+expect counters started=7 running=3
+expect requests "GET http://cards.test/c/oslo" "GET http://cards.test/c/rome" "GET http://cards.test/c/nowhere" "GET http://cards.test/c/nowhere-fixed" "GET http://cards.test/f/oslo" "GET http://cards.test/f/rome" "GET http://cards.test/f/nowhere-fixed"
+expect law
+advance 100
+expect texts label.got "OSLO F" "ROME F"
+expect counters running=1
+expect law
+# Drop the nowhere card while its task runs: the task is canceled.
+click button.drop @1
+expect calls 3
+expect counters started=7 running=0
+expect count column.row 1
+expect law
+# No stale settle: `canceled` counts the 5 settles and the 2 cancels; `dropped` equals it.
+advance 2000
+expect counters started=7 canceled=7 dropped=7 running=0
+expect texts label.got "OSLO F" "ROME F"
+expect law
