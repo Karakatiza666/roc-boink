@@ -1,0 +1,43 @@
+<script lang="roc">
+# AW6.4 (docs/BOINK_TASK_WRITES.md "AW6.4 result"): a read-only `{#each}` over the value of
+# a `{:then}` part. The list is constant in its part, so its keys hole and the item's
+# holes read nothing a write changes (the part scope `/@part`); a hole that also reads a
+# field (`count`) is in that field's scope. A handler in the item reads the item and
+# writes a model field. A nested each goes over a list in the item.
+import core.Ctx
+import core.Io
+
+Hit : { id : U64, name : Str, tags : List(Str) }
+
+Model : { q : Str, picked : U64, count : U64 }
+
+search! : Str, Io({}) => Try(List(Hit), [Canceled])
+search! = |q, io| {
+	io.sleep!(10)?
+	Ok([{ id: 1, name: q, tags: ["a", "b"] }, { id: 2, name: "two", tags: [] }])
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { q: "x", picked: 0, count: 0 }
+</script>
+
+<main>
+	<button onclick={|_| count = count + 1}>inc</button>
+	{#await |io| search!(q, io)}
+		<p>Searching {q}</p>
+	{:then hits}
+		<ul>
+			{#each hits as h (h.id)}
+				<li>
+					{h.name} n={count}
+					<button onclick={|_| picked = h.id}>pick</button>
+					{#each h.tags as t (t)}<i>{t}</i>{/each}
+				</li>
+			{:else}
+				<li>none</li>
+			{/each}
+		</ul>
+	{/await}
+</main>

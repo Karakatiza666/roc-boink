@@ -1,0 +1,7 @@
+── ● AWAIT EACH ── Bad.boink:14:39
+
+14 | 		<ul>{#each hits as h (h.id) select={picked}}<li>{h.name}</li>{/each}</ul>
+     		                                    ^
+
+`select=` on an `{#each}` over `hits`, the value of an `{#await}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = h.id` in a handler of the item).
+

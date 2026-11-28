@@ -143,7 +143,7 @@ Rules that follow from this:
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
 | A task that reads an `{#each}` item, its index or `selected` is the error `AWAIT TASK`. An await in an item whose task reads only the model compiles | AW6.2 (DVUI keeps the error after it) |
 | Not in a component (`AWAIT COMPONENT`) | AW6.3 |
-| An `{#each}` over a part value (`EACH SOURCE`) | AW6.4 |
+| An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 
 ## What a template cannot do on DVUI
 

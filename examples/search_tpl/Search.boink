@@ -13,6 +13,14 @@ search! = |q, retry, io| {
 	body = io.get_text!(path)?
 	Ok("${q}: ${body}")
 }
+
+# The short form's task gives a list (AW6.4): the `{:then}` part shows it with a read-only
+# `{#each}`, whose keys and items read nothing a write changes.
+words! : Io({}) => Try(List(Str), [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+words! = |io| {
+	body = io.get_text!("/after/100")?
+	Ok(["got", body])
+}
 </script>
 
 <script module lang="roc">
@@ -37,8 +45,8 @@ init! = |_flags, _ctx| { query: "a", retry: 0, count: 0 }
 		{/await}
 	</section>
 	<section id="short">
-		{#await |io| io.get_text!("/after/100") then text key={"once"}}
-			<b id="short-got">{text}</b>
+		{#await |io| words!(io) then words key={"once"}}
+			<b id="short-got">{#each words as w (w)}<i>{w}</i>{/each}</b>
 		{/await}
 	</section>
 </main>

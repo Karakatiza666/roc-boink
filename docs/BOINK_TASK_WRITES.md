@@ -1747,3 +1747,63 @@ A settle frees the pending block, which cancels the settling task (R7), so `canc
 |---|---|
 | AW6.2 | An item task. On DVUI it stays `AWAIT TASK` |
 | Later | A `Ctx` handler's writes call every live hole (its element is in the root scope); an engine reply set from the handler's own labels would narrow them |
+
+## AW6.4 result: an `{#each}` over a part value
+
+Built 2026-11-28 on `b22b936`, as step 6.4 of `.tmp/design/aw5-aw6.md` 4.3 (decision D4: writes in such an each are errors, no new syntax). boink only: `zig/boink/src/gen.zig`. Core, the flavors, the engine, the hosts and `build.zig` are unchanged.
+
+### AW6.4.1 What was built
+
+| Part | Change |
+|---|---|
+| Place root `part` | `{:then hits}...{#each hits as h (h.id)}...{/each}` is no longer `EACH SOURCE`. The source of the each is the part value (`Place.root.part`), a parameter of the part's tables (`boink_vP`) |
+| Item accessor | `boink_item_K = \|boink_vP, env, d\| List.get(boink_vP, env.get(d) ?? 0) ?? crash ...`: the item is read from the value by its env index. An inner each over a list in the item reads through the outer accessor. `List.get` and `List.is_empty` (of `{:else}`), not the methods: the value's type is known only where the part is used |
+| Sets | The value is constant in its part (a new value mounts the part again), so a place in it reads nothing a write changes (`placeBits` 0): the keys hole, the `{:else}` hole and the holes that read only the item have the read set 0, so they are in the part scope `/@part`. A hole that also reads a field is in that field's scope. A handler in the item may read the item and write model fields |
+| Part ids | The analysis numbers the parts as `lowerAwait` does (`an_parts`), so the each of the first pass knows its part |
+| Errors | `AWAIT EACH` in an item of such an each: a write to the item, `drop`, `bind:` (`partWrite`), `select=` and `window=` on the each, `ctx` in the item (zoomed to the item), a component's `state=` of the item |
+| Lowerings | The op lowering (html; the part's view at the settle) and the DVUI view lowering |
+| Fix | In a template with awaits, the root handler table's env and depth parameters are `_env, _d` when only part arms use them (the suffix match missed the `ev` after them) |
+
+### AW6.4.2 Hole calls (`tests/e2e/search_tpl_test.roc`, check host)
+
+The short form's task gives a list (`words!`), shown with `{#each words as w (w)}` in its part.
+
+| Step | Checked |
+|---|---|
+| Mount | The part shows `got"after 100"`; starts and settles as before |
+| `inc` after the settles, `CountCalls` | `calls\|keys` is `2\|0`: `count` and the search part's `{count}`; no keys call and no item hole call of the part's each |
+| Every other step | The same as AW5 |
+
+### AW6.4.3 Choices
+
+| Choice | Why |
+|---|---|
+| A place root, not an alias of the value | The keys hole, the accessors and the sets go through `Place`; the root says where the list is and that it is read-only |
+| Errors for writes (D4) | A write to the value would change a constant of the part; the model is where a list that changes lives |
+| `ctx` in the item is an error | In an item, `ctx` is zoomed to the item, whose `over` would write the value |
+
+### AW6.4.4 Gates (each capped, one at a time; base `b22b936`; `.tmp/aw64/aw64-*.res`)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await each (AW6.4)"), `await_each` (roc check, roc test), `target_dvui_await_each`, the 4 `err_await_each_*` goldens, `boink check examples/search_tpl/app.roc`; every other golden unchanged |
+| `boink-lsp-test` | pass (`lsp: 0 failed`) |
+| `e2e-templates` | `boink e2e: passed 23, failed 0`, run as two capped parts (16 and 7 tests): the whole step took more than the 600 s cap (exit 124) |
+| `e2e-web-2` (`scripts/ci.sh`) | pass, 31 of 31 browser tests (with `search_tpl_test`), 304 s |
+| `dvui-tpl` (`scripts/ci.sh`) | pass |
+| `sizes` | pass: every size equals the record (no app in the list has an await) |
+
+### AW6.4.5 Mutants (each capped; `.tmp/aw64/mut-*.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `m1_keys_all`: the keys read set of an each over a part value is all | `search_tpl_test` `CountCalls`: `3\|2`, not `2\|0` |
+| `m2_item_model`: the item is read from the model (`boink_item_K(m, env, d)`) | the `search_tpl` build: 3 type errors in the generated module |
+| `m3_no_write_check`: no `AWAIT EACH` for a write to the item | `err_await_each_write` (boink stops at `unreachable` in `writePlace`) |
+
+### AW6.4.6 Left for later rows
+
+| Row | What |
+|---|---|
+| Later | Roc's type inference: in a part, `h.id == picked` (an item field of a part value compared with a model field) leaves the field types of the value unresolved (`missing method to_str`), while `n == picked` (the value itself) and `{h.name}` type-check. The golden uses `{h.name} n={count}`. An item's field compared with a model field needs a typed helper in the `<script>` until then |
+| AW6.2 | A task that reads an item (op list) |

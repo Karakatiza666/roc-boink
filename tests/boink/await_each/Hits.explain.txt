@@ -1,0 +1,12 @@
+Hits.boink:27:23  handler  click, no list  writes count
+Hits.boink:28:10  hole  {#await} key (the model names the task reads)  reads q
+Hits.boink:29:17  hole  text  reads q
+Hits.boink:30:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Hits.boink:32:4  hole  {#each} outer fields: count, picked  reads count picked
+Hits.boink:32:4  hole  {#each} {:else}  reads nothing
+Hits.boink:32:4  keys  {#each hits as h (h.id)}  reads nothing
+Hits.boink:34:7  hole  text  reads nothing
+Hits.boink:34:18  hole  text  reads count
+Hits.boink:35:27  handler  click, item  writes picked
+Hits.boink:36:6  keys  {#each h.tags as t (t)}  reads nothing
+Hits.boink:36:33  hole  text  reads nothing

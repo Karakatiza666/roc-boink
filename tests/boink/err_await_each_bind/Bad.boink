@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Io
+
+Hit : { id : U64, name : Str }
+
+Model : { q : Str, picked : U64 }
+
+load! : Str, Io({}) => Try(List(Hit), [Canceled])
+load! = |q, _io| Ok([{ id: 1, name: q }])
+</script>
+
+<div>
+	{#await |io| load!(q, io) then hits}
+		<ul>{#each hits as h (h.id)}<li><input bind:value={h.name} /></li>{/each}</ul>
+	{/await}
+</div>

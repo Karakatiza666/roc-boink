@@ -1,0 +1,7 @@
+── ● AWAIT EACH ── Bad.boink:14:54
+
+14 | 		<ul>{#each hits as h (h.id)}<li><input bind:value={h.name} /></li>{/each}</ul>
+     		                                                   ^
+
+`bind:value` writes `h`, an item of an `{#each}` over the value of an `{#await}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = h.id`), or keep the list in the model.
+

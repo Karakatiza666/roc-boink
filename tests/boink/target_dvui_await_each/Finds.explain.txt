@@ -1,0 +1,7 @@
+Finds.boink:20:3  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Finds.boink:20:11  hole  {#await} key (the model names the task reads)  reads q
+Finds.boink:22:5  hole  {#each} outer fields: picked  reads picked
+Finds.boink:22:5  keys  {#each hits as h (h.id)}  reads nothing
+Finds.boink:23:27  handler  click, item  writes picked
+Finds.boink:23:43  hole  text  reads nothing
+Finds.boink:27:23  hole  text  reads picked

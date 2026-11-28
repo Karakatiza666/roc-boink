@@ -1,0 +1,7 @@
+── ● AWAIT EACH ── Bad.boink:14:56
+
+14 | 		<ul>{#each hits as h (h.id)}<li><button onclick={|_| h.name = "x"}>{h.name}</button></li>{/each}</ul>
+     		                                                     ^
+
+This handler writes `h`, an item of an `{#each}` over the value of an `{#await}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = h.id`), or keep the list in the model.
+

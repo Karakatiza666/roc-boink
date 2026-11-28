@@ -434,9 +434,11 @@ const BindKind = union(enum) {
 
 const Binding = struct { name: []const u8, kind: BindKind };
 
-/// A place in the model: a field, an item or the model, then a path.
+/// A place in the model: a field, an item or the model, then a path. `part`: the value of
+/// an `{#await}` part (its id), the source of a read-only `{#each}` (AW6.4); a write to it
+/// is an error.
 const Place = struct {
-    root: union(enum) { field: []const u8, item: u32, model },
+    root: union(enum) { field: []const u8, item: u32, model, part: u32 },
     path: []const []const u8,
 
     fn eql(x: Place, y: Place) bool {
@@ -444,6 +446,7 @@ const Place = struct {
             .field => |f| y.root == .field and std.mem.eql(u8, y.root.field, f),
             .item => |k| y.root == .item and y.root.item == k,
             .model => y.root == .model,
+            .part => |k| y.root == .part and y.root.part == k,
         };
         if (!same_root or x.path.len != y.path.len) return false;
         for (x.path, y.path) |p, q| if (!std.mem.eql(u8, p, q)) return false;
@@ -822,6 +825,8 @@ pub const Gen = struct {
     awaits: std.ArrayList(AwaitInfo) = .empty,
     parts: std.ArrayList(PartInfo) = .empty,
     cur_part: ?u32 = null,
+    /// The parts the analysis has entered, numbered as `lowerAwait` numbers them.
+    an_parts: u32 = 0,
 
     fn fail(g: *Gen, pos: usize, title: []const u8, comptime fmt: []const u8, args: anytype) E {
         return g.diag.report(pos, title, fmt, args);
@@ -979,12 +984,37 @@ pub const Gen = struct {
         return g.placeIn(name, path, g.scope.items.len);
     }
 
+    /// The `{#await}` part whose value place `p` is in (AW6.4): its root is the part value, or
+    /// an item of an each over one. null: a place of the model.
+    fn placePart(g: *const Gen, p: Place) ?u32 {
+        return switch (p.root) {
+            .part => |k| k,
+            .item => |k| g.eachPart(k),
+            .field, .model => null,
+        };
+    }
+
+    /// The part whose value each `id` shows (directly, or as the list of an outer item), or null.
+    fn eachPart(g: *const Gen, id: u32) ?u32 {
+        return g.placePart(g.eaches.items[id].src);
+    }
+
+    /// AW6.4: a write to place `p` (`what`: the form) at `pos` is an error when `p` is in a
+    /// part value: the list of an each over it is constant in its part.
+    fn partWrite(g: *Gen, p: ?Place, pos: u32, what: []const u8) E!void {
+        const pl = p orelse return;
+        if (g.placePart(pl) == null or pl.root != .item) return;
+        const name = g.eaches.items[pl.root.item].item_name;
+        return g.fail(pos, "AWAIT EACH", "{s} writes `{s}`, an item of an `{{#each}}` over the value of an `{{#await}}` part: the value is constant in its part (a new value mounts the part again), so its items are read-only. Write a model field (`picked = {s}.id`), or keep the list in the model.", .{ what, name, name });
+    }
+
     fn readPlace(g: *Gen, p: Place, mv: []const u8) ![]const u8 {
         var o: std.ArrayList(u8) = .empty;
         switch (p.root) {
             .field => |fname| try o.print(g.a, "{s}.{s}", .{ try g.rootGet(mv), fname }),
             .item => |k| try o.appendSlice(g.a, try g.itemCall(k, mv)),
             .model => try o.appendSlice(g.a, try g.rootGet(mv)),
+            .part => |k| try o.print(g.a, "boink_v{d}", .{k}),
         }
         for (p.path) |seg| try o.print(g.a, ".{s}", .{seg});
         return o.items;
@@ -1468,15 +1498,27 @@ pub const Gen = struct {
                 for (try g.uses(c.code)) |u| try g.noteName(u.name, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
             },
             .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
+            // AW6.4: `ctx` in an item of an each over a part value is zoomed to the item, and
+            // its replies and tasks would write it.
+            .ctx => |each| if (each) |id| if (g.eachPart(id) != null) {
+                const item = g.eaches.items[id].item_name;
+                return g.fail(pos, "AWAIT EACH", "`ctx` in an item of an `{{#each}}` over the value of an `{{#await}}` part: in an item, `ctx` is zoomed to the item, and the item is read-only (the value is constant in its part). Use `ctx` outside the `{{#each}}`, or keep the list in the model. A handler in the item may write model fields and read `{s}`.", .{item});
+            },
             else => {},
         }
     }
 
     fn noteBody(g: *Gen, body: *const Body, pos: u32) E!void {
         for (body.leaves) |lf| switch (lf.kind) {
-            .write => |w| try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0),
+            .write => |w| {
+                try g.partWrite(try g.place(w.target.root, w.target.path), w.target.pos, "This handler");
+                try g.noteName(w.target.root, w.target.pos, g.scope.items.len, 0);
+            },
             .model => if (g.each_stack.items.len > 0) return g.fail(lf.pos, "MODEL IN AN ITEM", "`model = ...` in an `{{#each}}` item: write a field or the item.", .{}),
-            .drop => |t| try g.noteName(t.root, t.pos, g.scope.items.len, 0),
+            .drop => |t| {
+                try g.partWrite(try g.place(t.root, &.{}), t.pos, "`drop`");
+                try g.noteName(t.root, t.pos, g.scope.items.len, 0);
+            },
             .select => |p| {
                 const ok = g.each_stack.items.len > 0 and g.eaches.items[g.each_stack.items[g.each_stack.items.len - 1]].sel != null;
                 if (!ok) return g.fail(p, "SELECT", "`select` is for an item of an `{{#each ... select={{field}}}}`.", .{});
@@ -1513,9 +1555,14 @@ pub const Gen = struct {
             }
         }
         const sp = try g.asPath(g.src, src_toks) orelse return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
-        if (g.resolve(sp.root)) |b| if (b == .part) return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is the value of an `{{#await}}` part: an `{{#each}}` over it is not built yet. Show it in a hole, or keep the list in the model.", .{sp.root});
-        const src = try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
+        // A part value (AW6.4): a read-only list, constant in its part.
+        const part_src: ?Place = if (g.resolve(sp.root)) |b| (if (b == .part) Place{ .root = .{ .part = b.part }, .path = sp.path } else null) else null;
+        const src = part_src orelse try g.place(sp.root, sp.path) orelse return g.fail(ea.src.span.start, "EACH SOURCE", "`{s}` is not a model field or an item.", .{sp.root});
         if (src.root == .model) return g.fail(ea.src.span.start, "EACH SOURCE", bad, .{ea.src.span.text(g.src)});
+        if (g.placePart(src) != null) {
+            if (ea.select) |se| return g.fail(se.span.start, "AWAIT EACH", "`select=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: the list is constant in its part, so its items are read-only, and the selection helpers write through the item. Keep the selected key in a model field (`picked = {s}.id` in a handler of the item).", .{ sp.root, ea.item.text(g.src) });
+            if (ea.window) |we| return g.fail(we.span.start, "AWAIT EACH", "`window=` on an `{{#each}}` over `{s}`, the value of an `{{#await}}` part: a windowed list is a root field of the model.", .{sp.root});
+        }
         const item_name = ea.item.text(g.src);
         try g.templateName(item_name, ea.item.start, "item");
         var info: EachInfo = .{ .node = ea, .depth = @intCast(g.each_stack.items.len), .item_name = item_name, .src = src, .keep = keep };
@@ -1557,7 +1604,7 @@ pub const Gen = struct {
         var ty: ?[]const u8 = switch (src.root) {
             .field => |fname| g.fieldType(fname),
             .item => |j| g.eaches.items[j].item_type,
-            .model => null,
+            .model, .part => null,
         };
         for (src.path) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         info.list_type = ty;
@@ -1690,7 +1737,11 @@ pub const Gen = struct {
                     switch (g.attrKind(at.*)) {
                         .on, .bind => {
                             try g.checkHandlerValue(at, el.tag.text(g.src));
-                            if (g.attrKind(at.*) == .bind) try g.note(g.exprCode(at.value.expr), at.value.expr.span.start);
+                            if (g.attrKind(at.*) == .bind) {
+                                const be = at.value.expr;
+                                if (try g.asPath(g.src, be.toks)) |pp| try g.partWrite(try g.place(pp.root, pp.path), be.span.start, try g.print("`{s}`", .{at.name.text(g.src)}));
+                                try g.note(g.exprCode(be), be.span.start);
+                            }
                             const before = g.scope.items.len;
                             try g.pushParam(at, "", true);
                             try g.scope.append(g.a, .{ .name = "ctx", .kind = .{ .ctx = g.innermostEach() } });
@@ -1780,10 +1831,13 @@ pub const Gen = struct {
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
         try g.analyse(aw.pending);
         for ([_]?parse.AwaitPart{ aw.then_, aw.catch_ }) |op| if (op) |pt| {
+            // The part's id, in the order `lowerAwait` gives it: an each over the value keeps it (AW6.4).
+            const pid = g.an_parts;
+            g.an_parts += 1;
             const before = g.scope.items.len;
             if (pt.name) |n| if (!std.mem.eql(u8, n.text(g.src), "_")) {
                 try g.templateName(n.text(g.src), n.start, "value");
-                try g.scope.append(g.a, .{ .name = n.text(g.src), .kind = .{ .part = 0 } });
+                try g.scope.append(g.a, .{ .name = n.text(g.src), .kind = .{ .part = pid } });
             };
             try g.analyse(pt.body);
             g.scope.shrinkRetainingCapacity(before);
@@ -1981,7 +2035,7 @@ pub const Gen = struct {
                 else => {},
             }
         }
-        _ = try g.componentState(el);
+        if (try g.componentState(el)) |pl| try g.partWrite(pl, el.open, "A component's `state=`");
     }
 
     /// `Child.view(boink_scope_N, { label: boink_prop_N_label })` and the helpers it needs.
@@ -2006,7 +2060,7 @@ pub const Gen = struct {
                 modes = 5;
             },
             .model => modes = 5,
-            .item => modes = 1,
+            .item, .part => modes = 1,
         };
         var t: Buf = .{};
         const fn_head = if (g.component) "|scope| " else "";
@@ -2259,6 +2313,8 @@ pub const Gen = struct {
     fn itemCall(g: *Gen, id: u32, mv: []const u8) ![]const u8 {
         g.eaches.items[id].used_item = true;
         g.markEnv();
+        // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}(boink_v{d}, env, d)", .{ id, p });
         return g.print("boink_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
     }
 
@@ -2509,12 +2565,14 @@ pub const Gen = struct {
         return switch (p.root) {
             .field => |f| try g.joinPath(f, p.path),
             .item => |k| if (try g.placePath(g.eaches.items[k].src)) |list| try g.joinPath(list, p.path) else null,
-            .model => null,
+            .model, .part => null,
         };
     }
 
     /// The bit of a place's path (W3: the path at its depth, not its root field).
     fn placeBits(g: *Gen, p: Place) E!u64 {
+        // A part value is constant in its part (AW6.4): no write changes it.
+        if (g.placePart(p) != null) return 0;
         return if (try g.placePath(p)) |path| g.pathBit(path) else ALL_FIELDS;
     }
 
@@ -2584,7 +2642,7 @@ pub const Gen = struct {
         const base = switch (info.src.root) {
             .field => |f| try g.joinPath(f, info.src.path),
             .item => |k2| (try g.itemPathOf(k2, info.src.path)) orelse return null,
-            .model => return null,
+            .model, .part => return null,
         };
         return try g.joinPath(try g.print("{s}[]", .{base}), tail);
     }
@@ -2706,6 +2764,8 @@ pub const Gen = struct {
                 try o.s(g.a, ")");
                 return o;
             },
+            // A part value is read-only: the analysis reports a write to it (AW6.4, `partWrite`).
+            .part => unreachable,
             .field => |fname| {
                 if (p.path.len == 0 and !rhs_uses_root) return g.rootSet(mv, fname, rhs);
                 var fun: Buf = .{};
@@ -2737,11 +2797,12 @@ pub const Gen = struct {
                 return g.print("boink_over_{d}({s}{s}, env, d, boink_f)", .{ id, g.sargs(), mv });
             },
             .model => return g.print("boink_f({s})", .{mv}),
+            .part => unreachable,
         }
         const root_name = switch (p.root) {
             .field => |fname| fname,
             .item => |id| g.eaches.items[id].item_name,
-            .model => unreachable,
+            .model, .part => unreachable,
         };
         var old: std.ArrayList(u8) = .empty;
         try old.appendSlice(g.a, root_name);
@@ -2880,7 +2941,7 @@ pub const Gen = struct {
                 // A closure (`boink_over_*`, a component's scope) is given the right side.
                 const closure = g.component or switch (p.root) {
                     .field => p.path.len > 0 or rhs_uses,
-                    .item => true,
+                    .item, .part => true,
                     .model => false,
                 };
                 const rhs = try g.subst(w.rhs, luses, exclude, closure, &h);
@@ -3359,7 +3420,7 @@ pub const Gen = struct {
                 break :blk try g.concatPath(head, pl.path);
             },
             .model => &.{},
-            .item => pl.path,
+            .item, .part => pl.path,
         };
         if (g.innermostEach()) |id| {
             const item = g.eaches.items[id].item_name;
@@ -4456,7 +4517,8 @@ pub const Gen = struct {
                 elines = try g.withKeep(try g.prelude(pb, "m"), pc);
                 try r.f(g.a, "boink_flag(!({s}.any(boink_keep)))", .{try g.listExpr(id, "m")});
             } else {
-                try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+                // A part value's type is known only where the part is used: `List.is_empty` (AW6.4).
+                if (g.eachPart(id) != null) try r.f(g.a, "boink_flag(List.is_empty({s}))", .{try g.listExpr(id, "m")}) else try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
             }
             g.next_deps = if (g.component) ALL_FIELDS else edeps;
             const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", elines, r);
@@ -5076,8 +5138,9 @@ pub const Gen = struct {
                 try text.append(g.a, '\n');
             };
             const env: []const u8 = if (usesWord(text.items, "env")) "env, d" else if (usesWord(text.items, "d")) "_env, d" else "_env, _d";
-            for ([_][]const u8{ "_env, _d", "_env, d", "env, d" }) |sfx| if (std.mem.endsWith(u8, ps, sfx)) {
-                ps = try g.print("{s}{s}", .{ ps[0 .. ps.len - sfx.len], env });
+            // The env and depth parameters, before `ev` in a handler table.
+            for ([_][]const u8{ ", _env, _d", ", _env, d", ", env, d" }) |sfx| if (std.mem.indexOf(u8, ps, sfx)) |at| {
+                ps = try g.print("{s}, {s}{s}", .{ ps[0..at], env, ps[at + sfx.len ..] });
                 break;
             };
         }
@@ -5234,11 +5297,16 @@ pub const Gen = struct {
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("# ---- {s}, {s}, depth {d} ----", .{ g.src[info.node.open..info.node.tag_end], loc, info.depth }));
             var sep = false;
-            if (info.used_item) {
+            if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
+                // An each over a part value (AW6.4): the item is read from the value by its env index.
+                // `List.get`, not the method: the value's type is known only where the part is used.
+                try o.ln(a, 0, try g.print("boink_item_{d} = |boink_v{d}, env, d| List.get({s}, {s}) ?? {s}", .{ id, p, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                sep = true;
+            } else {
                 if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
                 try o.ln(a, 0, try g.print("boink_item_{d} = |{s}m, env, d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
                 sep = true;
-            }
+            };
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
                 if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
@@ -5893,7 +5961,8 @@ pub const Gen = struct {
                 }
                 return g.print("boink_over_{d}({s}m, env, d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
             },
-            .model => unreachable,
+            // An each over a part value has no write (AW6.4): the analysis reports it.
+            .model, .part => unreachable,
         }
     }
 };
@@ -7294,4 +7363,59 @@ test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a 
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
     const out2 = try compile(a, plain, .{ .file = "M.boink", .module = "M", .schema = &schemam.html }, &d2);
     try std.testing.expect(std.mem.indexOf(u8, out2.roc, "boink_scope") == null);
+}
+
+test "await each (AW6.4): an `{#each}` over a part value reads it by env index, its sets are 0; writes, `bind:`, `select=`, `ctx` are AWAIT EACH" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Ctx\nimport core.Io\nHit : { id : U64, name : Str }\nModel : { q : Str, picked : U64, count : U64 }\nload! : Str, Io({}) => Try(List(Hit), [Canceled])\nload! = |q, _io| Ok([{ id: 1, name: q }])\n</script>\n";
+    // html: the op list and the part view.
+    const html = head ++ "<main>{#await |io| load!(q, io) then hits}<ul>{#each hits as h (h.id)}<li>{h.name}<button onclick={|_| picked = h.id}>p</button></li>{/each}</ul>{/await}</main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = html };
+    const out = try compile(a, html, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        // The item accessor reads the part value (a parameter of the part's tables).
+        "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, env.get(d) ?? 0) ?? crash",
+        "0 => boink_range(boink_v0, env, d).map(|h| boink_str(h.id))",
+        "h = boink_item_0(boink_v0, env, d)",
+        "$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, env, d).id }",
+        // The keys read nothing; the item's hole reads nothing: the part scope `/@part` (the
+        // each is in `/picked`, the outer field its handler writes).
+        "EachBy(1, |m, env, d| boink_keys_p0(0, boink_v0, m, env, d), ",
+        "View.el(\"li\", [], [boink_scope(\"/@part\", TextOf(|m, env, d| boink_texts_p0(",
+        "On(\"click /picked\", 0, Pure(",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{ "keys  {#each hits as h (h.id)}  reads nothing", "hole  text  reads nothing" }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // dvui: the view lowering, the same accessor and keys.
+    const dv = head ++ "<window>{#await |io| load!(q, io) then hits}<column>{#each hits as h (h.id)}<label>{h.name}</label>{/each}</column>{/await}</window>";
+    var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out1 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d1);
+    for ([_][]const u8{ "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, ", "boink_range(boink_v0, env, d).map(|h| boink_str(h.id))" }) |n| if (std.mem.indexOf(u8, out1.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
+        return error.TestUnexpectedResult;
+    };
+    // The errors: a write to the item, `drop`, `bind:`, `select=`, `ctx`, an inner each's item.
+    const bad = [_][]const u8{
+        "<li><button onclick={|_| h.name = \"x\"}>x</button></li>",
+        "<li><button onclick={|_| drop(h)}>x</button></li>",
+        "<li><input bind:value={h.name} /></li>",
+        "<li><button onclick={|_| ctx.log!(h.name)}>x</button></li>",
+    };
+    for (bad) |body| {
+        const src = try std.fmt.allocPrint(a, "{s}<main>{{#await |io| load!(q, io) then hits}}<ul>{{#each hits as h (h.id)}}{s}{{/each}}</ul>{{/await}}</main>", .{ head, body });
+        var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M" }, &d2));
+        try std.testing.expectEqualStrings("AWAIT EACH", d2.items.items[0].title);
+    }
+    const sel = head ++ "<main>{#await |io| load!(q, io) then hits}<ul>{#each hits as h (h.id) select={picked}}<li>{h.name}</li>{/each}</ul>{/await}</main>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = sel };
+    try std.testing.expectError(error.Reported, compile(a, sel, .{ .file = "M.boink", .module = "M" }, &d3));
+    try std.testing.expectEqualStrings("AWAIT EACH", d3.items.items[0].title);
 }

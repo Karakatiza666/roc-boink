@@ -11,6 +11,8 @@
 #   the search runs again and its `{:then}` part shows.
 # - A write of `count` after a settle refreshes the settled part, and calls only the holes
 #   that read `count` (AW5: labels in the part's view).
+# - The short form's part shows its list with a read-only `{#each}` over the part value
+#   (AW6.4): a write after the settle calls no keys hole and no item hole.
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -26,7 +28,7 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("search_tpl", "#q")?
 
 	# At the mount: two starts, two settles.
-	wait_eq!(page, "${text_of("hits")} + '|' + ${text_of("short-got")}", "a: \"after 300\" n=0|\"after 100\"", Mount, 40)?
+	wait_eq!(page, "${text_of("hits")} + '|' + ${text_of("short-got")}", "a: \"after 300\" n=0|got\"after 100\"", Mount, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + app.tasks()", "2|2|0", MountCounts)?
 	law!(page, LawMount)?
 
@@ -48,7 +50,9 @@ main! = |_args| {
 	# labels into a part's view (AW5): the part root has the scope `/@part`, and each text
 	# hole its own scope, so `{hits}` and the short form's `{text}` read nothing a write of
 	# `count` changes. The key holes read `query` and `retry`, or nothing: not called.
-	expect_eq!(page, calls, "2", CountCalls)?
+	# The short form's `{#each}` over its part value (AW6.4): its keys and its items read
+	# nothing a write changes, so no keys call and no item hole call.
+	expect_eq!(page, "${calls} + '|' + app.stats.keys", "2|0", CountCalls)?
 	law!(page, LawCount)?
 
 	# The catch part: a 404.
@@ -68,7 +72,7 @@ main! = |_args| {
 	law!(page, LawRetry)?
 
 	# The short form's await has a constant key: no new start in all of this.
-	expect_eq!(page, text_of("short-got"), "\"after 100\"", Short)?
+	expect_eq!(page, text_of("short-got"), "got\"after 100\"", Short)?
 	browser.close!()?
 	Ok({})
 }

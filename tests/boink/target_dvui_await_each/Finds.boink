@@ -1,0 +1,29 @@
+<script lang="roc">
+# AW6.4 (docs/BOINK_TASK_WRITES.md "AW6.4 result"): a read-only `{#each}` over the value of
+# a `{:then}` part in the DVUI view lowering. The item accessor reads the part value by its
+# env index; the keys hole and the item's holes read nothing a write changes (`/@part`).
+import core.Io
+
+Hit : { id : U64, name : Str }
+
+Model : { q : Str, picked : U64 }
+
+find! : Str, Io({}) => Try(List(Hit), [Canceled])
+find! = |q, io| {
+	io.sleep!(10)?
+	Ok([{ id: 1, name: q }, { id: 2, name: "two" }])
+}
+</script>
+
+<window title="finds">
+	<column gap="4">
+		{#await |io| find!(q, io) then hits}
+			<column id="hits">
+				{#each hits as h (h.id)}
+					<button onclick={|_| picked = h.id}>{h.name}</button>
+				{/each}
+			</column>
+		{/await}
+		<label id="picked">{picked}</label>
+	</column>
+</window>
