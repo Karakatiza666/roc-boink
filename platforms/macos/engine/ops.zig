@@ -30,6 +30,21 @@
 //!   UNSUB    b=block handle, c=subscription index
 //!   MOVE     a=first, b=last, c=before                     REMOVE a=first, b=last
 //!
+//! Animation records (T18a, docs/ANIMATION_DESIGN.md 4.6; the engine's hooks `intro`,
+//! `leave`, `revive`, `flip`). The spec text rides in the `data-boink-t`, `-in`, `-out` and
+//! `-animate` attributes (ATTRDEF static value, or an ATTR record for a hole). `d` of
+//! INTRO, LEAVE and REVIVE is the block's base handle (the template is that of its CLONE).
+//!   INTRO    a=first, b=last, d=base: a block mounted by a refresh plays its intros
+//!   LEAVE    a=block handle, b=first, c=last, d=base: the block was removed and has an
+//!            outro. Its nodes stay (no REMOVE) until the host calls `boink_engine_left(a)`;
+//!            that call then makes the REMOVE of b..c. With no outro to play, call it at once.
+//!   REVIVE   a=first, b=last, c=block handle, d=base: leaving block c is mounted again
+//!            (its nodes are in place; a MOVE may come before it): its outro turns into the
+//!            intro from where it is. A later `left` for it does nothing.
+//!   FLIP     a=anchor handle: a keyed each with `animate` will insert, remove or move items
+//!            in this batch; keep the places of the marked items before the anchor now, and
+//!            play the moves after the batch's layout
+//!
 //! C2 (a list row as a handle range): a row is a CLONE of the child template of a SLOT
 //! with d=1. Its nodes are the handles b .. b + n protos - 1 of that template; its
 //! nested parts (a `show` or `switch` inside the row) are CLONEs of their own, before an
@@ -57,8 +72,13 @@ pub const SUB: u32 = 12;
 pub const UNSUB: u32 = 13;
 pub const MOVE: u32 = 14;
 pub const REMOVE: u32 = 15;
-/// The highest code (a reader's table size is LAST + 1).
-pub const LAST: u32 = REMOVE;
+pub const INTRO: u32 = 16;
+pub const LEAVE: u32 = 17;
+pub const REVIVE: u32 = 18;
+pub const FLIP: u32 = 19;
+/// The highest view or animation code (a reader's table size is LAST + 1; the effect
+/// records TIMER and TIMER_CANCEL, 32 and 33, are in `adapter.zig`).
+pub const LAST: u32 = FLIP;
 
 /// PROTO kinds: `compile.ProtoKind` in order.
 pub const PROTO_ELEMENT: u32 = 0;

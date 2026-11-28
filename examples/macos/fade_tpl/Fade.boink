@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# The animation gate app on macOS (docs/TEMPLATE_TARGETS.md T18d, docs/ANIMATION_ENGINES.md 6.4):
+# a fade-in and a fade-out, the twin of examples/dvui_tpl/fade. The engine is macos.MacAnim:
+# `in:fade` lowers to `MacAnim.intro(MacAnim.fade({ duration: 200 }))`. The Linux test host
+# (tests/macos/fade_tpl.steps) counts the INTRO, LEAVE and REVIVE records; the Core Animation
+# player is T18c.
+Model : { open : Bool }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>toggle</button>
+	{#if open}
+		<text in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>hello</text>
+	{/if}
+</vstack>

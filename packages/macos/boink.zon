@@ -9,6 +9,10 @@
     // release yet.
     .platforms = .{"platforms/macos"},
     .include = .{"core"},
+    // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
+    // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
+    // macOS host plays its spec with Core Animation (T18c).
+    .engine = "macos.MacAnim",
     // `View.node`: no HTML rule. The macOS platform lowers the op list (decision D7).
     .builder = .{ .call = "View.node" },
     // A closed vocabulary: an element, an attribute or an `on<event>` that is not here is a
@@ -72,9 +76,86 @@
         .{ .name = "value", .tag = "segmented", .hole = 12, .event = "change", .doc = "two-way: the selected title and a change handler" },
         .{ .name = "checked", .tag = "checkbox", .hole = 11, .value = "if ({value}) \"true\" else \"false\"", .event = "change", .decode = "{ev} == \"true\"", .doc = "two-way: checked (Bool) and a change handler" },
     },
-    // Only `bind:`. No `class:` or `style:`: the host has no class or CSS property.
+    // `bind:` and the animation directives. No `class:` or `style:`: the host has no class or CSS property.
     .directives = .{
         .{ .prefix = "bind", .form = .bind },
+        // Animation directives (E8, the fields of the html entries): each is a static
+        // attribute from a call of `macos.MacAnim`. `in:fade` lowers to `MacAnim.intro(MacAnim.fade({}))`,
+        // `in:spin` with a `<script>` function `spin` to `MacAnim.intro(spin({}))`. The value must
+        // not read the model. `|always` lowers to `.always()`, `|global` to `.global()`.
+        .{
+            .prefix = "transition",
+            .form = .static,
+            .call = "MacAnim.transition",
+            .arg = "MacAnim.{arg}",
+            .attr = "data-boink-t",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts or goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts or goes" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the intro and the outro of the element, reversible: transition:kind|global={options}",
+        },
+        .{
+            .prefix = "in",
+            .form = .static,
+            .call = "MacAnim.intro",
+            .arg = "MacAnim.{arg}",
+            .attr = "data-boink-in",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block mounts (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block mounts" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the intro of the element: in:kind|global={options}",
+        },
+        .{
+            .prefix = "out",
+            .form = .static,
+            .call = "MacAnim.outro",
+            .arg = "MacAnim.{arg}",
+            .attr = "data-boink-out",
+            .arg_set = "anim",
+            .mods = .{
+                .{ .name = "local", .doc = "play only when the element's own block goes (the default)" },
+                .{ .name = "global", .method = "global", .doc = "play also when a parent block goes" },
+                .{ .name = "always", .method = "always", .doc = "also play under reduced motion" },
+            },
+            .doc = "the outro of the element: out:kind|global={options}",
+        },
+        // FLIP: `<row animate:flip>` lowers to `MacAnim.animate(MacAnim.flip({}))`. Only on the
+        // root element of a keyed `{#each}` item.
+        .{
+            .prefix = "animate",
+            .form = .static,
+            .call = "MacAnim.animate",
+            .arg = "MacAnim.{arg}",
+            .attr = "data-boink-animate",
+            .arg_set = "animate",
+            .mods = .{
+                .{ .name = "always", .method = "always", .doc = "the items also move under reduced motion" },
+            },
+            .place = .each_item_root,
+            .doc = "the items of a keyed each slide to their new places: animate:flip={options}, only on the root element of a keyed {#each} item",
+        },
+    },
+    // The kinds that the language server completes (functions of `macos.MacAnim`; `roc check`
+    // finds a wrong one; a `<script>` name or an import comes first). No `fold`: the macOS
+    // platform has no dev level 2 (docs/BUILD_FLAVORS.md). No `css`, no `inert` and no `blur`:
+    // there are no phase attributes and a layer has no blur here.
+    .arg_sets = .{
+        .{ .name = "anim", .args = .{
+            .{ .name = "fade", .doc = "MacAnim.fade: opacity from 0; options duration (400), delay (0), easing (Linear)" },
+            .{ .name = "fly", .doc = "MacAnim.fly: from the offset x, y (points, 0) and opacity (0); options duration (400), delay, easing (OutCubic)" },
+            .{ .name = "slide", .doc = "MacAnim.slide: the layer scaled from 0 on the axis (paint only); options axis (Y or X), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "scale", .doc = "MacAnim.scale: from scale(start) and opacity; options start (0), opacity (0), duration (400), delay, easing (OutCubic)" },
+            .{ .name = "custom", .doc = "MacAnim.custom: your own frames; options frame (t, u -> a MacAnim.Frame, required), duration (400), delay, easing (Linear)" },
+        } },
+        .{ .name = "animate", .args = .{
+            .{ .name = "flip", .doc = "MacAnim.flip: each moved item slides from its old place; options duration (400), delay (0), easing (OutCubic)" },
+        } },
     },
     // Typed attributes (A+): the `*_word` encoders of `Mac.roc`, so `roc check` types each
     // value at its `.boink` line; `words`: the static values of the grammar. An entry with a

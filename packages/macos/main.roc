@@ -4,7 +4,7 @@
 ## typed props (`Mac`). Its boink schema is `boink.zon` beside this file
 ## (docs/TEMPLATE_TARGETS.md 3.5). Apps import it as `macos`.
 package
-	[Mac]
+	[Mac, MacAnim]
 	{
 		core: "../core/main.roc",
 		roc: "nightly-2026-11-15-f25da45",

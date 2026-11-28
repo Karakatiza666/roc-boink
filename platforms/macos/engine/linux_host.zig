@@ -11,7 +11,10 @@
 //!
 //! The sink applies every record of a batch to a node tree, as the Swift applier will
 //! (TEMPLATE with its PROTO, ATTRDEF, HANDLER and SLOT records, CLONE, TEXT, ATTR, PROP,
-//! BOOL, STYLE, SUB, UNSUB, MOVE, REMOVE, TIMER, TIMER_CANCEL), and counts them. Events go
+//! BOOL, STYLE, SUB, UNSUB, MOVE, REMOVE, TIMER, TIMER_CANCEL, and the animation records
+//! INTRO, LEAVE, REVIVE, FLIP), and counts them. A LEAVE keeps the block's nodes in the tree
+//! until the step `left` (the host's end of the outro: `boink_engine_left`); a REVIVE takes
+//! the block off the list of leaving blocks. Events go
 //! the way Swift sends them (C5): a node, an event name, the HANDLER record of the node's
 //! proto in its template, the block handle of the node's CLONE.
 //!
@@ -29,13 +32,18 @@
 //!     submit LOC                 `submit` (a form)
 //!     send EVENT LOC "DATA"      any event
 //!     advance MS                 the fake clock moves MS; due timers fire in time order
+//!     left                       the outro of every leaving block ended (LEAVE order):
+//!                                `boink_engine_left` for each, which must remove its nodes
+//!     left late                  the same for the blocks that revived since: each call must
+//!                                be a no-op (it returns 0 and makes no record)
 //!     dump                       the tree, structure only (no sizes; decision O5)
 //!     render                     the static render (`View.render`) of the model
 //!
 //! After each step the transcript has the step, then one `=` line: the records of the
 //! step by kind, `views` (elements made in the step that are still there at its end, so
 //! the views an applier makes at the batch end, C1; a `list-gap` makes none), `calls` (hole
-//! calls) and `blocks` (mounted blocks). Log lines, convention reports and a fatal error
+//! calls) and `blocks` (mounted blocks), then `leaving` (blocks waiting for `left`) when
+//! there are any. Log lines, convention reports and a fatal error
 //! go to the transcript too.
 //!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
@@ -69,6 +77,7 @@ const MAX_FIRES = 10_000;
 extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
 extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
+extern fn boink_engine_left(block: u32) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -164,11 +173,18 @@ const Node = struct {
 
 const Timer = struct { id: u32, due: i64 };
 
+/// A block of a LEAVE record: its handle and its first and last node.
+const Leaving = struct { block: u32, first: u32, last: u32 };
+
 const Sink = struct {
     tmpls: std.ArrayList(?Tmpl) = .empty,
     nodes: std.ArrayList(?Node) = .empty,
     gens: std.ArrayList(u32) = .empty,
     timers: std.ArrayList(Timer) = .empty,
+    /// The blocks that wait for `left` (LEAVE, in order), and the handles of those that
+    /// revived (REVIVE) since the last `left late`.
+    leaving: std.ArrayList(Leaving) = .empty,
+    revived: std.ArrayList(u32) = .empty,
     subs: u32 = 0,
     /// The fake clock (ms since the Unix epoch).
     now: i64 = 1_700_000_000_000,
@@ -338,6 +354,22 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.set[op.b] = op.c != 0;
             },
+            ops.INTRO, ops.FLIP => {},
+            ops.LEAVE => {
+                // The nodes stay: no REMOVE until `left`.
+                _ = s.node(op.b);
+                s.leaving.append(gpa, .{ .block = op.a, .first = op.b, .last = op.c }) catch oom();
+            },
+            ops.REVIVE => {
+                var found = false;
+                for (s.leaving.items, 0..) |l, i| if (l.block == op.c) {
+                    _ = s.leaving.orderedRemove(i);
+                    found = true;
+                    break;
+                };
+                if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.c});
+                s.revived.append(gpa, op.c) catch oom();
+            },
             ops.SUB => s.subs += 1,
             ops.UNSUB => s.subs -= 1,
             ops.MOVE => {
@@ -384,12 +416,15 @@ const Sink = struct {
             .{ ops.TEMPLATE, "TEMPLATE" },   .{ ops.PROTO, "PROTO" },   .{ ops.ATTRDEF, "ATTRDEF" }, .{ ops.HANDLER, "HANDLER" },
             .{ ops.SLOT, "SLOT" },           .{ ops.CLONE, "CLONE" },   .{ ops.TEXT, "TEXT" },       .{ ops.ATTR, "ATTR" },
             .{ ops.PROP, "PROP" },           .{ ops.BOOL, "BOOL" },     .{ ops.STYLE, "STYLE" },     .{ ops.SUB, "SUB" },
-            .{ ops.UNSUB, "UNSUB" },         .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ TIMER, "TIMER" },
+            .{ ops.UNSUB, "UNSUB" },         .{ ops.MOVE, "MOVE" },     .{ ops.REMOVE, "REMOVE" },   .{ ops.INTRO, "INTRO" },
+            .{ ops.LEAVE, "LEAVE" },         .{ ops.REVIVE, "REVIVE" }, .{ ops.FLIP, "FLIP" },       .{ TIMER, "TIMER" },
             .{ TIMER_CANCEL, "TIMER_CANCEL" },
         };
         put("=");
         for (names) |nm| if (s.counts[nm[0]] > 0) print(" {s} {d}", .{ nm[1], s.counts[nm[0]] });
-        print(" | views {d} calls {d} blocks {d}\n", .{ s.views(), s.calls, boink_engine_live_blocks() });
+        print(" | views {d} calls {d} blocks {d}", .{ s.views(), s.calls, boink_engine_live_blocks() });
+        if (s.leaving.items.len > 0) print(" leaving {d}", .{s.leaving.items.len});
+        put("\n");
     }
 
     // -------------------------------------------------------------------
@@ -618,6 +653,45 @@ fn advance(s: *Sink, ms: i64) Bad!void {
     s.now = end;
 }
 
+/// The host's end of the outros: `boink_engine_left` for each leaving block, or, with `late`,
+/// for each block that revived since (a no-op for the engine).
+fn left(s: *Sink, late: bool) Bad!void {
+    if (late) {
+        const hs = gpa.dupe(u32, s.revived.items) catch oom();
+        defer gpa.free(hs);
+        s.revived.clearRetainingCapacity();
+        if (hs.len == 0) {
+            put("FAIL: no revived block\n");
+            return error.Failed;
+        }
+        for (hs) |h| {
+            if (boink_engine_left(h) != 0) {
+                print("FAIL: left {d}: a live block was removed\n", .{h});
+                return error.Failed;
+            }
+            s.sync();
+        }
+        return;
+    }
+    const ls = gpa.dupe(Leaving, s.leaving.items) catch oom();
+    defer gpa.free(ls);
+    if (ls.len == 0) {
+        put("FAIL: no leaving block\n");
+        return error.Failed;
+    }
+    for (ls) |l| {
+        if (boink_engine_left(l.block) == 0) {
+            print("FAIL: left {d}: not a leaving block\n", .{l.block});
+            return error.Failed;
+        }
+        for (s.leaving.items, 0..) |x, i| if (x.block == l.block) {
+            _ = s.leaving.orderedRemove(i);
+            break;
+        };
+        s.sync();
+    }
+}
+
 fn step(s: *Sink, w: []const []const u8) Bad!void {
     const verb = w[0];
     const eq = std.mem.eql;
@@ -645,6 +719,9 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
         const ms = std.fmt.parseInt(i64, w[1], 10) catch return error.BadStep;
         if (ms < 0) return error.BadStep;
         try advance(s, ms);
+    } else if (eq(u8, verb, "left")) {
+        if (w.len > 2 or (w.len == 2 and !eq(u8, w[1], "late"))) return error.BadStep;
+        try left(s, w.len == 2);
     } else if (eq(u8, verb, "send")) {
         if (w.len < 3 or isQuoted(w[1])) return error.BadStep;
         if (w.len < 4 or !isQuoted(w[w.len - 1])) return error.BadStep;

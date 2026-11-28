@@ -1,0 +1,14 @@
+Anims.boink:23:18  hole  spacing  reads nothing
+Anims.boink:23:30  hole  padding  reads nothing
+Anims.boink:24:23  handler  click, no list  writes open
+Anims.boink:25:7  hole  {#if}  reads open
+Anims.boink:26:9  static  in:fade = MacAnim.intro(MacAnim.fade({})) (macos.MacAnim)  reads nothing
+Anims.boink:27:9  static  out:fly|global = MacAnim.outro(MacAnim.fly({ y: 20 }).global()) (macos.MacAnim)  reads nothing
+Anims.boink:28:11  static  transition:slide|always = MacAnim.transition(MacAnim.slide({ axis: X, duration: 200 }).always()) (macos.MacAnim)  reads nothing
+Anims.boink:31:9  static  in:scale = MacAnim.intro(MacAnim.scale({ start: 0.5 })) (macos.MacAnim)  reads nothing
+Anims.boink:32:9  static  in:custom = MacAnim.intro(MacAnim.custom({ frame: |t, _u| { opacity: t } })) (macos.MacAnim)  reads nothing
+Anims.boink:33:9  static  in:spin = MacAnim.intro(spin({})) (<script>)  reads nothing
+Anims.boink:35:23  handler  click, full  writes items
+Anims.boink:36:2  keys  {#each items as t (t.id)}  reads items
+Anims.boink:37:11  static  animate:flip|always = MacAnim.animate(MacAnim.flip({ duration: 200, easing: Linear }).always()) (macos.MacAnim)  reads nothing
+Anims.boink:38:11  hole  text  reads items items.id

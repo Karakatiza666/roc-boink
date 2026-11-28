@@ -1,0 +1,218 @@
+import core.Attr
+import core.AnimSpec
+
+## The macOS animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4).
+## A `MacAnim` is a spec text that the macOS host plays with Core Animation, with no Roc call at
+## run time. It is a distinct nominal type: a `Tween` or an `Anim` given to `MacAnim.intro` is a
+## type error. `MacAnim.transition`, `intro`, `outro` and `animate` put the spec in a static
+## attribute (`data-boink-t`, `-in`, `-out`, `-animate`); the engine's INTRO, LEAVE, REVIVE and
+## FLIP records name the nodes that carry them.
+##
+## Wire (the shared grammar of `AnimSpec`):
+## `keyframes duration=D delay=D easing=E frames=F [always] [global]`, `F` encoded by
+## `AnimSpec.encode`. Each frame is `T%{DECLS}` with the two properties that a layer animates
+## with Core Animation: `opacity` and `transform`. A transform is these functions in this order,
+## each only when it is not the identity: `translate(dx,dy)` (points), `shift(mx,my)` (multiples
+## of the FLIP delta, the old place minus the new one), `scale(sx,sy)`, `rotate(degrees)`.
+## `easing` is `linear` or `cubic-bezier(x1,y1,x2,y2)` (the control points of a
+## `CAMediaTimingFunction`). Every built-in is exact: 1 or 2 keyframes.
+MacAnim :: { spec : Str }.{
+
+	## The easing of the whole play: `Linear`, the three standard curves, the Svelte-like cubic
+	## curves and `OutBack`, or your own control points.
+	Easing : [Linear, EaseIn, EaseOut, EaseInOut, OutCubic, InOutCubic, OutBack, Bezier({ x1 : Dec, y1 : Dec, x2 : Dec, y2 : Dec })]
+
+	## The wire word of an easing: `linear` or `cubic-bezier(x1,y1,x2,y2)`.
+	easing_wire : Easing -> Str
+	easing_wire = |e|
+		match e {
+			Linear => "linear"
+			EaseIn => bezier(0.42, 0, 1, 1)
+			EaseOut => bezier(0, 0, 0.58, 1)
+			EaseInOut => bezier(0.42, 0, 0.58, 1)
+			OutCubic => bezier(0.33, 1, 0.68, 1)
+			InOutCubic => bezier(0.65, 0, 0.35, 1)
+			OutBack => bezier(0.34, 1.56, 0.64, 1)
+			Bezier({ x1, y1, x2, y2 }) => bezier(x1, y1, x2, y2)
+		}
+
+	## A state of the layer. Each field defaults to the layer's own value, so a frame names only
+	## what differs and `{}` is the own state. `opacity` 0 to 1 (multiplies); `dx`, `dy` points,
+	## paint only; `mx`, `my` multiples of the FLIP delta (added to `dx`, `dy`); `sx`, `sy` the
+	## scale; `rotate` degrees, counterclockwise. A misspelled field is a `roc check` error at the call.
+	Frame := { opacity : Dec ?? 1, dx : Dec ?? 0, dy : Dec ?? 0, mx : Dec ?? 0, my : Dec ?? 0, sx : Dec ?? 1, sy : Dec ?? 1, rotate : Dec ?? 0 }
+
+	## The declarations of a frame: only the properties that differ from the own state
+	## (`opacity:0;transform:translate(0,20) scale(0.5,0.5)`). The own state is "".
+	frame_wire : Frame -> Str
+	frame_wire = |f| {
+		translate = if f.dx == 0 and f.dy == 0 [] else ["translate(${num(f.dx)},${num(f.dy)})"]
+		shift = if f.mx == 0 and f.my == 0 [] else ["shift(${num(f.mx)},${num(f.my)})"]
+		scaled = if f.sx == 1 and f.sy == 1 [] else ["scale(${num(f.sx)},${num(f.sy)})"]
+		rotate = if f.rotate == 0 [] else ["rotate(${num(f.rotate)})"]
+		transform = translate.concat(shift).concat(scaled).concat(rotate)
+		opacity = if f.opacity == 1 [] else ["opacity:${num(f.opacity)}"]
+		Str.join_with(opacity.concat(if transform.len() == 0 [] else ["transform:${Str.join_with(transform, " ")}"]), ";")
+	}
+
+	## The options of `keyframes`: `frames` as (t, frame), `t` 0 to 1.
+	Keyframes := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear, frames : List((Dec, Frame)) }
+
+	## A play through the frames as given. A missing `0%` or `100%` frame is the own state.
+	keyframes : Keyframes -> MacAnim
+	keyframes = |o| { spec: wire(o.duration, o.delay, o.easing, o.frames.map(|(t, f)| (t, frame_wire(f)))) }
+
+	## The options of `between`: `closed` is the state before an intro (and after an outro),
+	## `open` the state when shown (the own state when not given).
+	Between := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear, closed : Frame, open : Frame ?? {} }
+
+	## A play between two frames: frame `0%` is `closed`, frame `100%` is `open` (no frame when
+	## `open` is the own state).
+	between : Between -> MacAnim
+	between = |o| {
+		open = frame_wire(o.open)
+		body = [(0, frame_wire(o.closed))].concat(if open == "" [] else [(1, open)])
+		{ spec: wire(o.duration, o.delay, o.easing, body) }
+	}
+
+	## The options of `custom`: `frame(t, u)`, `t` 0 to 1 and `u` is `1 - t`.
+	Custom := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear, frame : (Dec, Dec -> Frame) }
+
+	## A play of 26 samples of `frame(t, u)` (`AnimSpec.sample`), for a curve that is not
+	## affine in `t`.
+	custom : Custom -> MacAnim
+	custom = |o| { spec: wire(o.duration, o.delay, o.easing, AnimSpec.sample(|t, u| frame_wire((o.frame)(t, u)))) }
+
+	## The options of `fade`.
+	Fade := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? Linear }
+
+	## Opacity from 0 (Svelte's `fade`).
+	fade : Fade -> MacAnim
+	fade = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { opacity: 0 } })
+
+	## The options of `fly`: the offset `x`, `y` in points and the `opacity` of the closed state.
+	Fly := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, x : Dec ?? 0, y : Dec ?? 0, opacity : Dec ?? 0 }
+
+	## An offset and opacity from the closed state (Svelte's `fly`).
+	fly : Fly -> MacAnim
+	fly = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { opacity: o.opacity, dx: o.x, dy: o.y } })
+
+	## The options of `slide`: `axis` `Y` (the height, the default) or `X` (the width).
+	Slide := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, axis : [X, Y] ?? Y }
+
+	## The layer scaled from 0 on one axis (Svelte's `slide`). A layer animates paint only, so the
+	## layout does not change (the DVUI `slide` changes it).
+	slide : Slide -> MacAnim
+	slide = |o| {
+		# The branches are record literals of different fields: the annotation makes both a Frame.
+		closed : Frame
+		closed = match o.axis {
+			X => { sx: 0 }
+			Y => { sy: 0 }
+		}
+		between({ duration: o.duration, delay: o.delay, easing: o.easing, closed })
+	}
+
+	## The options of `scale`: `start` is the scale of the closed state, `opacity` its opacity.
+	Scale := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic, start : Dec ?? 0, opacity : Dec ?? 0 }
+
+	## From `scale(start)` and `opacity` (Svelte's `scale`).
+	scale : Scale -> MacAnim
+	scale = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { sx: o.start, sy: o.start, opacity: o.opacity } })
+
+	## The options of `flip`.
+	Flip := { duration : U64 ?? 400, delay : U64 ?? 0, easing : Easing ?? OutCubic }
+
+	## From the old place to the new one, by the FLIP delta (`mx: 1, my: 1`). For `MacAnim.animate`.
+	flip : Flip -> MacAnim
+	flip = |o| between({ duration: o.duration, delay: o.delay, easing: o.easing, closed: { mx: 1, my: 1 } })
+
+	## The spec also plays under reduced motion. Once; before `global`.
+	always : MacAnim -> MacAnim
+	always = |a| { spec: AnimSpec.always(a.spec) }
+
+	## The spec also plays when a parent block mounts or goes. Once; the last token.
+	global : MacAnim -> MacAnim
+	global = |a| { spec: AnimSpec.global(a.spec) }
+
+	## The spec text.
+	text : MacAnim -> Str
+	text = |a| a.spec
+
+	## The play in both directions (`transition:`): `data-boink-t`.
+	transition : MacAnim -> Attr(s)
+	transition = |a| Static("data-boink-t", a.spec)
+
+	## The play when the node comes (`in:`): `data-boink-in`.
+	intro : MacAnim -> Attr(s)
+	intro = |a| Static("data-boink-in", a.spec)
+
+	## The play when the node goes (`out:`): `data-boink-out`.
+	outro : MacAnim -> Attr(s)
+	outro = |a| Static("data-boink-out", a.spec)
+
+	## The play when a keyed item moves (`animate:`, FLIP): `data-boink-animate`.
+	animate : MacAnim -> Attr(s)
+	animate = |a| Static("data-boink-animate", a.spec)
+
+	wire : U64, U64, Easing, List((Dec, Str)) -> Str
+	wire = |duration, delay, easing, frames| "keyframes ${AnimSpec.timing(duration, delay, easing_wire(easing))} frames=${AnimSpec.encode(AnimSpec.frames(frames))}"
+
+	bezier : Dec, Dec, Dec, Dec -> Str
+	bezier = |x1, y1, x2, y2| "cubic-bezier(${num(x1)},${num(y1)},${num(x2)},${num(y2)})"
+
+	num : Dec -> Str
+	num = |d| AnimSpec.num(d)
+}
+
+# The built-ins, with their defaults.
+expect MacAnim.fade({}).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}"
+expect MacAnim.fly({ y: 20 }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0;transform:translate(0,20)}"
+expect MacAnim.slide({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:scale(1,0)}"
+expect MacAnim.scale({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0;transform:scale(0,0)}"
+expect MacAnim.flip({}).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)}"
+
+# The options of each built-in.
+expect MacAnim.fade({ duration: 200, delay: 50, easing: InOutCubic }).text() == "keyframes duration=200 delay=50 easing=cubic-bezier(0.65,0,0.35,1) frames=0%25{opacity:0}"
+expect MacAnim.fly({ x: -12.5, y: 20, opacity: 0.5, easing: Linear }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.5;transform:translate(-12.5,20)}"
+expect MacAnim.fly({ opacity: 1 }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{}"
+expect MacAnim.slide({ axis: X }).text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:scale(0,1)}"
+expect MacAnim.scale({ start: 0.5, opacity: 0.25, duration: 100 }).text() == "keyframes duration=100 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{opacity:0.25;transform:scale(0.5,0.5)}"
+expect MacAnim.flip({ duration: 200, easing: Linear }).text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}"
+
+# between: the open frame only when it is not the own state; the transform functions in their order.
+expect MacAnim.between({ closed: { opacity: 0 }, open: { opacity: 0.5 } }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0}100%25{opacity:0.5}"
+expect MacAnim.between({ closed: { opacity: 0 }, open: {} }).text() == MacAnim.fade({}).text()
+expect MacAnim.between({ closed: { rotate: 90, sy: 2, sx: 0.5, my: 2, mx: -1, dy: 3, dx: 4, opacity: 0.25 } }).text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0.25;transform:translate(4,3)%20shift(-1,2)%20scale(0.5,2)%20rotate(90)}"
+
+# keyframes: the frames as given; custom: 26 samples, the last the own state here.
+expect MacAnim.keyframes({ duration: 300, easing: OutBack, frames: [(0, { opacity: 0, dy: 10 }), (0.6, { opacity: 1 }), (1, {})] }).text() == "keyframes duration=300 delay=0 easing=cubic-bezier(0.34,1.56,0.64,1) frames=0%25{opacity:0;transform:translate(0,10)}60%25{}100%25{}"
+expect MacAnim.custom({ frame: |t, _u| { opacity: t } }).text().ends_with("96%25{opacity:0.96}100%25{}")
+expect MacAnim.custom({ duration: 200, delay: 10, easing: EaseIn, frame: |_t, u| { dx: u * 8 } }).text().starts_with("keyframes duration=200 delay=10 easing=cubic-bezier(0.42,0,1,1) frames=0%25{transform:translate(8,0)}4%25{transform:translate(7.68,0)}8%25{")
+expect MacAnim.custom({ frame: |_t, _u| {} }).text().split_on("}").len() == 27
+
+# Every easing, and a Bezier of your own.
+expect {
+	words = [Linear, EaseIn, EaseOut, EaseInOut, OutCubic, InOutCubic, OutBack, Bezier({ x1: 0.1, y1: 0.2, x2: 0.3, y2: 0.4 })].map(|e| MacAnim.easing_wire(e))
+	words == ["linear", "cubic-bezier(0.42,0,1,1)", "cubic-bezier(0,0,0.58,1)", "cubic-bezier(0.42,0,0.58,1)", "cubic-bezier(0.33,1,0.68,1)", "cubic-bezier(0.65,0,0.35,1)", "cubic-bezier(0.34,1.56,0.64,1)", "cubic-bezier(0.1,0.2,0.3,0.4)"]
+}
+
+# The modifiers: once each, `always` before `global` in any order.
+expect MacAnim.fade({ duration: 200 }).always().global().text() == "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0} always global"
+expect MacAnim.fade({}).global().always().text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0} always global"
+expect MacAnim.fade({}).global().global().always().always().text() == "keyframes duration=400 delay=0 easing=linear frames=0%25{opacity:0} always global"
+expect MacAnim.flip({}).global().text() == "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:shift(1,1)} global"
+
+# The attach functions: a static attribute with the spec.
+static_of : Attr({}) -> Try((Str, Str), [NotStatic])
+static_of = |a|
+	match a {
+		Static(n, v) => Ok((n, v))
+		_ => Err(NotStatic)
+	}
+
+expect {
+	spec = MacAnim.fade({}).text()
+	got = [MacAnim.transition(MacAnim.fade({})), MacAnim.intro(MacAnim.fade({})), MacAnim.outro(MacAnim.fade({})), MacAnim.animate(MacAnim.fade({}))].map(static_of)
+	got == [Ok(("data-boink-t", spec)), Ok(("data-boink-in", spec)), Ok(("data-boink-out", spec)), Ok(("data-boink-animate", spec))]
+}
