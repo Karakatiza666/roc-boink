@@ -4,7 +4,7 @@
 name: macos
 on:
   push:
-    branches: [macos-ci, 'macos-ci/**']
+    branches: [macos-ci, 'macos-ci/**', 'macos-ci-m5']
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -28,6 +28,7 @@ jobs:
       check: ${{ steps.pick.outputs.check }}
       typecheck: ${{ steps.pick.outputs.typecheck }}
       host: ${{ steps.pick.outputs.host }}
+      probe: ${{ steps.pick.outputs.probe }}
       apps: ${{ steps.pick.outputs.apps }}
       specs: ${{ steps.pick.outputs.specs }}
     steps:
@@ -43,6 +44,7 @@ jobs:
             echo "check=$(has check)"
             echo "typecheck=$(has typecheck)"
             echo "host=$(has host)"
+            echo "probe=$(has probe)"
             echo "apps=$(list app)"
             echo "specs=$(list spec)"
           } >> "$GITHUB_OUTPUT"
@@ -204,4 +206,34 @@ jobs:
             .tmp/macos/*.err
             .tmp/macos/*.png
           include-hidden-files: true
+          retention-days: 7
+
+  # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
+  # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
+  probe:
+    needs: select
+    if: needs.select.outputs.probe == 'true'
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: build and run the probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/probe
+          tools/zig/zig build-lib -target aarch64-macos.11.0 -O ReleaseSafe -lc \
+            --dep fiber -Mroot=platforms/macos/probe/probe.zig -Mfiber=platforms/dvui/host/fiber.zig \
+            -femit-bin=.tmp/probe/libprobe.a
+          swiftc -O -target arm64-apple-macos15.0 -import-objc-header platforms/macos/probe/probe.h \
+            platforms/macos/probe/main.swift .tmp/probe/libprobe.a -o .tmp/probe/probe
+          perl -e 'alarm 60; exec @ARGV' .tmp/probe/probe 2>&1 | tee probe.log
+          test "${PIPESTATUS[0]}" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-probe
+          path: '*.log'
           retention-days: 7

@@ -3,6 +3,7 @@
 #   engine     zig build macos-engine and macos-engine-test (native aarch64-macos)
 #   check      boink check of each examples/macos/*_tpl/app.roc
 #   typecheck  swiftc -typecheck of the Swift host and its test build (scripts/macos.sh typecheck)
+#   probe      T4f fiber probe: 100 fiber tasks under a running NSApplication (step M5)
 #   host       libhost.a (scripts/macos.sh host), counter_tpl linked, its symbol check
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
