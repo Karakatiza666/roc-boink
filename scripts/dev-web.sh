@@ -12,6 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 port=$2
 cd "$root"
+scripts/free-port.sh --check "$port" 2 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 boink=${BOINK:-zig-out/bin/boink}

@@ -301,14 +301,14 @@ exec "\$real" "\${opts[@]}" "\$@"
 SHIMEOF
 chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
-	capped e2e-web-1 "$ZIG" build -Droc="$SHIM" e2e-web-1
-	capped e2e-web-2 "$ZIG" build -Droc="$SHIM" e2e-web-2
-	capped spec-web "$ZIG" build -Droc="$SHIM" spec-web
-	capped e2e-templates-1 "$ZIG" build -Droc="$SHIM" e2e-templates-1
-	capped e2e-templates-2 "$ZIG" build -Droc="$SHIM" e2e-templates-2
-	capped l3-sets scripts/l3-sets.sh "$SHIM" speed 8790
+	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
+	# 8798 cannot fail it or answer its tests. Only a wanted step probes.
+	for s in e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2; do
+		wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" -De2e-web-port="$(scripts/free-port.sh 1 8788)" "$s"
+	done
+	wanted l3-sets && capped l3-sets scripts/l3-sets.sh "$SHIM" speed "$(scripts/free-port.sh 3 8790)"
 	capped parity-web scripts/parity-web.sh "$SHIM" speed
-	capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" 8796' dev-web "$ZIG" "$REAL_ROC"
+	wanted dev-web && capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" "$(scripts/free-port.sh 2 8796)"
 else
 	skip e2e-web-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-web-2 "no Playwright (scripts/fetch-tools.sh installs it)"

@@ -19,6 +19,7 @@ roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 port=$3 mutant=1
 [ "${4:-}" = --no-mutant ] && mutant=0
 cd "$root" || exit 2
+scripts/free-port.sh --check "$port" 1 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm)
