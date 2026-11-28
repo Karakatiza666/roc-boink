@@ -1,3 +1,4 @@
+// From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
 // HTTP requests (`Io.request!`, kind 1 of `Host.call!`; step M12), performed off the main
 // thread by URLSession. Adapted from upstream's host/Http.swift (roc-native-macos), with the
 // engine's task layer in place of upstream's effect protocol.

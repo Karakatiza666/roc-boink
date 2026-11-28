@@ -1,4 +1,4 @@
-# macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 5.2). Runs only on a push to
+# macOS work on GitHub runners (docs/BOINK_MACOS_HANDOVER.md 1.3a). Runs only on a push to
 # macos-ci or macos-ci-* (one branch per step), never on master, tags or pull requests. ci/macos-jobs lists the jobs.
 # A commit message with [skip mac] skips the run; a docs-only push does not start it.
 name: macos

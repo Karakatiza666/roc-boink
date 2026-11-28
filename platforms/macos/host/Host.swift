@@ -139,7 +139,7 @@ func appkitCount(_ name: String, _ by: Int = 1) {
     #endif
 }
 
-/// Benchmark counters (`BOINK_BENCH`, step M17). Off until then: `Host.bench` is nil.
+/// Benchmark hooks of the upstream views (`Bench.now()`, `Kind`). The M17 counters are `appkitCount` in the test build; `Host.bench` is always nil.
 final class Bench {
     static func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
@@ -283,7 +283,7 @@ final class Host: NSObject, NSTextFieldDelegate {
     var queued: [(UInt32, UInt32, [UInt8])] = []
     /// The nodes under the pointer that listen for `hover`, outermost first (Hover.swift).
     var hovered: [Node] = []
-    /// Benchmark counters (step M17); nil when off.
+    /// Upstream hook for benchmark counters; always nil here (see `appkitCount`).
     let bench: Bench? = nil
     /// The local monitor of key downs (`listenForShortcuts`, Shortcuts.swift), and the number
     /// of key downs it has seen (a spec run checks that its key reached it).
