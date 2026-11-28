@@ -9,11 +9,14 @@ app [Context, program] {
 import pf.Env
 import pf.Path
 import pf.Server
+import pf.Sleep
+import pf.Sqlite
 import pf.Stderr
 import http.Response
 import html.Html
 import site.Flags
 import site.Page
+import site.Percent
 import Route
 import Shell
 
@@ -23,7 +26,11 @@ import Shell
 # `/static/*` (runtime.js, boot.js, app.wasm of one build flavor) is served by the host
 # from BOINK_WWW. HOST (default 127.0.0.1; 0.0.0.0 in a container) and PORT (default 8080).
 # Build and run: scripts/ssr.sh build check|release, scripts/ssr.sh serve <flavor> <port>.
-Context : {}
+# `/api/greet?name=N` is the API of the page's `{#await}` (DP5): it counts the greetings of
+# each name in a SQLite table, and a test reads the count to see that the browser started
+# the task once. The table is new at each start, in the file GREETS_DB (default
+# `$TMPDIR/boink-ssr-greets-PORT.db`; SQLite's `:memory:` cannot take a journal mode).
+Context : { greets : Sqlite.Db }
 
 program = { init!, respond!, shutdown! }
 
@@ -45,8 +52,57 @@ init! = || {
 			.with_listen({ host, port })
 			.with_file_roots([www])
 			.with_native_routes({ files: [Server.static_mount({ at: "/static", files: www })], liveness: [], readiness: [] })
-	Ok({ config, context: {} })
+	greets =
+		match open_greets!(Env.var_str!("GREETS_DB") ?? "${Env.var_str!("TMPDIR") ?? "."}/boink-ssr-greets-${port_text}.db") {
+			Ok(db) => db
+			Err(e) => {
+				Stderr.line!("the greet table: ${Str.inspect(e)}") ?? {}
+				return Err(Exit(1))
+			}
+		}
+	Ok({ config, context: { greets } })
 }
+
+## The greet table in the database file `file`, empty.
+open_greets! : Str => Try(Sqlite.Db, Sqlite.QueryError)
+open_greets! = |file| {
+	db = Sqlite.open!({ ..Sqlite.default_config(Path.utf8(file)), synchronous: Normal })?
+	Sqlite.execute!({ db, query: "DROP TABLE IF EXISTS greets", params: {} })?
+	Sqlite.execute!({ db, query: "CREATE TABLE greets (name TEXT PRIMARY KEY, n INTEGER NOT NULL)", params: {} })?
+	Ok(db)
+}
+
+## The longest name `/api/greet` takes, in bytes; a longer one is a 400.
+name_limit : U64
+name_limit = 40
+
+## The time `/api/greet` takes, in ms: a slow back end, so the page shows the pending
+## part for a while (a test checks the adopted nodes before the settle).
+greet_delay : U64
+greet_delay = 500
+
+## The answer of `/api/greet?name=N`, after `greet_delay`: N's greeting count goes up by one.
+greet! : Sqlite.Db, Str => Try(Response.Response, [ServerErr(Str)])
+greet! = |db, query| {
+	name = Percent.param(query, "name")
+	if name.count_utf8_bytes() > name_limit {
+		return Ok(text(400, "the name is over ${name_limit.to_str()} bytes\n"))
+	}
+	Sleep.millis!(greet_delay)
+	row : { n : I64 }
+	row =
+		Sqlite.query!({
+			db,
+			query: "INSERT INTO greets (name, n) VALUES (:name, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1 RETURNING n",
+			params: { name },
+			limits: Sqlite.default_query_limits,
+		})
+			.map_err(|e| ServerErr("greet: ${Str.inspect(e)}"))?
+	Ok(text(200, "Hi, ${name}! (greeting ${row.n.to_str()})"))
+}
+
+text : U16, Str -> Response.Response
+text = |status, body| Response.from_status(status).add_header("Content-Type", "text/plain; charset=utf-8").with_body(Str.to_utf8(body))
 
 ## The page of a request, from its raw path and query.
 page_for : Str, Str -> Try(Str, [FlagsTooBig(U64)])
@@ -57,7 +113,7 @@ page_for = |raw_path, raw_query| {
 }
 
 respond! : Server.Request, Context => Try(Server.Outcome, [ServerErr(Str)])
-respond! = |request, _context| {
+respond! = |request, context| {
 	(path, query) =
 		match request.target() {
 			Resource({ raw_path, raw_query: Present(q) }) => (raw_path, q)
@@ -65,6 +121,7 @@ respond! = |request, _context| {
 			_ => ("/", "")
 		}
 	match request.method() {
+		GET if path == "/api/greet" => Ok(Server.respond(greet!(context.greets, query)?))
 		GET | HEAD =>
 			match page_for(path, query) {
 				Ok(page) =>

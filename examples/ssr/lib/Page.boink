@@ -3,6 +3,7 @@
 # Html.render and the browser hydrates the same nodes, so both must build the same model:
 # `init` below is the only place a model is made, from the flags only (Flags.roc).
 import html.Html
+import core.Io
 import Flags
 import Percent
 
@@ -32,6 +33,13 @@ items_of = |n| {
 	$out
 }
 
+## The greet task (docs/BOINK_TASK_WRITES.md 4.1): a GET of the server's `/api/greet`,
+## which counts the greetings of each name. The server renders the `{#await}` below (on the
+## path `/greet` only) as its pending part; the browser adopts that part and starts this
+## task once, after hydration.
+greet! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+greet! = |name, io| io.get_text!("/api/greet?name=${Percent.encode(name)}")
+
 page_of : Str, Str -> Model
 page_of = |path, query| Page.init(Flags.make({ path, query, motd: "m" }))
 
@@ -48,6 +56,12 @@ expect {
 	html = Html.render(Page.view, page_of("/items/2", "name=%22%3E%3Cimg%3E"))
 	html.contains("title=\"&quot;&gt;&lt;img&gt;\"") and html.contains("Hello, \"&gt;&lt;img&gt;!") and !html.contains("<img")
 }
+# The server renders the `{#await}` as its pending part: no task runs in Html.render.
+expect {
+	html = Html.render(Page.view, page_of("/greet", "name=Bo"))
+	html.contains("<span id=\"greet-wait\">Greeting Bo</span>") and !html.contains("greet-ok") and !html.contains("greet-err")
+}
+expect !Html.render(Page.view, page_of("/", "name=Bo")).contains("greet")
 </script>
 
 <script module lang="roc">
@@ -72,6 +86,17 @@ init = |f| {
 	<p id="motd">{motd}</p>
 	<button id="inc" onclick={|_| count = count + 1}>+</button>
 	<span id="count">{count}</span>
+	{#if path == "/greet"}
+		<p id="greet">
+			{#await |io| greet!(name, io)}
+				<span id="greet-wait">Greeting {name}</span>
+			{:then text}
+				<span id="greet-ok">{text}</span>
+			{:catch err}
+				<span id="greet-err">{Str.inspect(err)}</span>
+			{/await}
+		</p>
+	{/if}
 	<ul id="items">
 		{#each items as item (item.id)}
 			<li id="item-{item.id}">{item.label}</li>

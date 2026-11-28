@@ -1,5 +1,6 @@
 ## Percent-decoding of a request's raw path and query (RFC 3986 2.1). The server
 ## and the browser decode with these same pure functions, so both build the same model.
+## `encode` is the other way, for a value the page puts in a URL (the greet task).
 Percent :: [].{
 	## `%XX` (two hex digits, either case) becomes that byte; a `%` not followed by two
 	## hex digits stays as it is. Bytes that are not UTF-8 after decoding become U+FFFD.
@@ -34,6 +35,21 @@ Percent :: [].{
 		Str.from_utf8_lossy($out)
 	}
 
+	## Every byte but the unreserved ones (`A-Z a-z 0-9 - . _ ~`) becomes `%XX`
+	## (upper-case hex), so the result is safe as a query value or a path segment.
+	encode : Str -> Str
+	encode = |s| {
+		var $out = []
+		for b in s.to_utf8() {
+			if unreserved(b) {
+				$out = $out.append(b)
+			} else {
+				$out = $out.concat([37, digit(b // 16), digit(b % 16)])
+			}
+		}
+		Str.from_utf8_lossy($out)
+	}
+
 	## A value of an `application/x-www-form-urlencoded` query: `+` is a space.
 	decode_form : Str -> Str
 	decode_form = |s| decode(s.replace_each("+", " "))
@@ -52,6 +68,12 @@ Percent :: [].{
 		}
 	}
 }
+
+unreserved : U8 -> Bool
+unreserved = |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 46 or b == 95 or b == 126
+
+digit : U8 -> U8
+digit = |v| if v < 10 v + 48 else v + 55
 
 hex : U8 -> Try(U8, [NotHex])
 hex = |c|
@@ -84,4 +106,9 @@ expect Percent.param("x=1&name=Ada+L%26B&y=2", "name") == "Ada L&B"
 expect Percent.param("name", "name") == ""
 expect Percent.param("a=1", "name") == ""
 expect Percent.param("", "name") == ""
+expect Percent.encode("") == ""
+expect Percent.encode("Ada-L._~9") == "Ada-L._~9"
+expect Percent.encode("a b&c=%") == "a%20b%26c%3D%25"
+expect Percent.encode("Zoë<") == "Zo%C3%AB%3C"
+expect Percent.decode(Percent.encode("\"><img> Zoë 100% a+b")) == "\"><img> Zoë 100% a+b"
 expect Percent.param("n%61me=%22q%22", "name") == "\"q\""

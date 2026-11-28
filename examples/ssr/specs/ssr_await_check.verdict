@@ -1,0 +1,19 @@
+test "ssr await check: pending adopted, the task starts once, its settle"
+ok 1 expect-body-has "/greet?name=AwaitCheck" "<span id=\"greet-wait\">Greeting AwaitCheck</span>"
+ok 2 expect-body-lacks "/greet?name=AwaitCheck" "greet-ok"
+ok 3 expect-hydrated
+ok 4 expect-text css "#greet-wait" "Greeting AwaitCheck"
+ok 5 expect-law
+ok 6 until 5000 expect-text css "#greet-ok" "Hi, AwaitCheck! (greeting 1)"
+ok 7 expect-count css "#greet-wait" 0
+ok 8 expect-adopted
+ok 9 expect-law
+ok 10 wait 500
+ok 11 expect-body-has "/api/greet?name=AwaitCheck" "(greeting 2)"
+ok 12 click css "#inc"
+ok 13 expect-text css "#count" "1"
+ok 14 expect-text css "#greet-ok" "Hi, AwaitCheck! (greeting 1)"
+ok 15 expect-law
+ok 16 wait 500
+ok 17 expect-body-has "/api/greet?name=AwaitCheck" "(greeting 3)"
+passed 17 of 17
