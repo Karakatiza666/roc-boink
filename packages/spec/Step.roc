@@ -79,6 +79,9 @@ Step := [
 	Labels,
 	Slide(Loc, Dec),
 	Dump,
+	Scroll({ target : Loc, first : U64, count : U64 }),
+	ExpectRows(Loc, U64),
+	ExpectViews({ target : Loc, min : U64, max : U64 }),
 ].{
 	is_eq : _
 
@@ -404,6 +407,7 @@ Step := [
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
+			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -485,6 +489,9 @@ Step := [
 			Labels => "labels"
 			Slide(_, _) => "slide"
 			Dump => "dump"
+			Scroll(_) => "scroll"
+			ExpectRows(_, _) => "expect-rows"
+			ExpectViews(_) => "expect-views"
 		}
 
 	## A check: every check is named `expect-...`.
@@ -500,7 +507,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "scroll", "expect-rows", "expect-views"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1416,6 +1423,35 @@ Step := [
 			},
 		},
 		{ name: "dump", arity: Exactly(0), parse: Step.bare(Dump) },
+		{
+			name: "scroll",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(first, c2) = Step.uint(c1, "the first row in sight")?
+				(shown, c3) = Step.uint(c2, "the number of rows in sight")?
+				Ok((Scroll({ target, first, count: shown }), c3))
+			},
+		},
+		{
+			name: "expect-rows",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(k, c2) = Step.uint(c1, "the number of rows")?
+				Ok((ExpectRows(l, k), c2))
+			},
+		},
+		{
+			name: "expect-views",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(min, c2) = Step.uint(c1, "the fewest views")?
+				(max, c3) = Step.uint(c2, "the most views")?
+				Ok((ExpectViews({ target, min, max }), c3))
+			},
+		},
 	]
 
 	## An attribute name: a bare word or a string in a form.
@@ -1622,6 +1658,7 @@ expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") ==
 expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui or macos"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"

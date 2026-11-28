@@ -1241,7 +1241,7 @@ The spacer element and the `scroll` event are the host's. A closed schema need n
 | `suffix` | `px` | `""` | `""` |
 | `fill` | true | false | false |
 | `scroll` | `scroll` | `scroll` | `""` |
-| `pin` | `focusin`, `focusout` | null (until T14) | null |
+| `pin` | `focusin`, `focusout` | `focusin`, `focusout` (M6: the table's row cells send them) | null |
 | `parents` | empty (any) | `list` | `scroll`, `column`, `row` |
 | `through` | `tbody`, `table` | empty | empty |
 | `types` | `Lift.Window`, `Html.ListWindow` | `Lift.Window`, `Mac.ListWindow` | `Lift.Window` |

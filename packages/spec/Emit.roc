@@ -184,6 +184,9 @@ Emit := [].{
 				}
 			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
 			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]
+			Scroll({ target, first, count }) => [Emit.loc(target), first.to_str(), count.to_str()]
+			ExpectRows(l, k) => [Emit.loc(l), k.to_str()]
+			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
 			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
@@ -494,3 +497,20 @@ expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the 
 expect read_problem("test \"t\"\nsize 1 2 1\n") == "2:1: size is a host step; put it in (only HOST ...)"
 expect read_problem("test \"t\"\nonly web only dvui labels\n") == "2:10: only blocks do not nest"
 expect read_problem("test \"t\"\nrun-effect 0\n") == "2:12: the effect occurrence is one-based"
+
+## The list steps of the macOS runner (step M6): host steps of an `only macos` block, in the
+## canonical lines and back; outside an `only` block they are refused.
+expect {
+	text =
+		\\(test "l" (steps (only macos (scroll (css "list") 500 17) (expect-rows (css "list") 1000) (expect-views (css "list") 1 40))))
+	want =
+		\\test "l"
+		\\only macos scroll css "list" 500 17
+		\\only macos expect-rows css "list" 1000
+		\\only macos expect-views css "list" 1 40
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}

@@ -5,5 +5,7 @@ Keep.boink:14:3  hole  window gap  reads win
 Keep.boink:14:3  hole  window bottom  reads lo win rows
 Keep.boink:14:3  keys  window keys  reads lo win rows
 Keep.boink:14:57  handler  scroll, window  writes win
+Keep.boink:14:57  handler  focusin, window pin  writes win
+Keep.boink:14:57  handler  focusout, window unpin  writes win
 Keep.boink:14:57  window  win: scroll box <list>, spacer <list-gap>  reads win
 Keep.boink:15:16  hole  text  reads rows

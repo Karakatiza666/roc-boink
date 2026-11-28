@@ -254,6 +254,12 @@ spec() { # app spec
 		fi
 	fi
 	echo "macos: spec $app $name: exit $code, $(tail -1 "$verdict")"
+	# AppKit reports a table operation made inside another as "reentrant" (step M4, M6).
+	if grep -qi 'reentrant' "$err"; then
+		grep -i 'reentrant' "$err" | head -5
+		echo "macos: FAIL spec $app $name: AppKit reported a reentrant table operation"
+		return 1
+	fi
 	if [ -s "$err" ]; then
 		echo "macos: spec $app $name: stderr (dumps and log):"
 		sed 's/^/  /' "$err" | head -100

@@ -1524,7 +1524,7 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
         var KEPT: std.ArrayList(u64) = .empty;
         /// The plan of `Lift.window_keys`, or with `Win.KEEP` the plan of
         /// `Lift.window_kept_keys` (LW6): one pass of the filter over the rows, the places
-        /// count the kept rows. The macOS entry has no pin.
+        /// count the kept rows (the pin is not read there).
         fn plan() Plan {
             const keep = Win.KEEP orelse return Win.plan();
             KEPT = .empty;
@@ -1546,11 +1546,13 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
             @compileError("Rows.roc: no window keys hole");
         };
 
-        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, edit };
+        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, pin, unpin, edit };
         fn roleOf(comptime r: []const u8) Part {
             const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys } };
             inline for (names) |nm| if (comptime std.mem.eql(u8, r, nm[0])) return nm[1];
             if (comptime std.mem.startsWith(u8, r, "scroll,")) return .scroll;
+            if (comptime std.mem.startsWith(u8, r, "focusin,")) return .pin;
+            if (comptime std.mem.startsWith(u8, r, "focusout,")) return .unpin;
             if (comptime std.mem.startsWith(u8, r, "click,")) return .edit;
             @compileError("adapter test: a hole or handler of an unknown role in Rows.roc: " ++ r);
         }
@@ -1645,7 +1647,7 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
             };
             std.debug.panic("adapter test: no branch table {d} in Rows.roc", .{f});
         }
-        fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
+        fn act(f: u32, _: u32, env: []const u64, ev: []const u8) void {
             inline for (comptime O.arms("boink_acts")) |a| if (f == K_ACT + a.n) {
                 switch (comptime roleOf(a.role)) {
                     // `Lift.window_scrolled`: "TOP HEIGHT"; a height of 0 keeps the height.
@@ -1655,6 +1657,16 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
                         Win.WIN.top = t;
                         const h = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
                         if (h > 0) Win.WIN.height = h;
+                    },
+                    // `Lift.window_pinned` and `window_unpinned` (the `pin` of the macos window
+                    // entry): the row's env entry is its index in the list.
+                    .pin => {
+                        const i = env[env.len - 1];
+                        Win.WIN.focus = Win.ROWS.items[i];
+                        Win.WIN.focus_at = i;
+                    },
+                    .unpin => if (Win.WIN.focus_at == env[env.len - 1]) {
+                        Win.WIN.focus = "";
                     },
                     // The button writes the list or the filter's field (its write set is the
                     // op's `b`); the step's edit stands for the Roc code of the handler.
@@ -1761,6 +1773,26 @@ test "LW4 C3, 100 rows: the boink op list of a windowed each gives the gaps of t
     }.f);
     try boinkWinCheck(R, list);
     try tt.expectEqualStrings("19 72", winGaps(R));
+    try T.noReport();
+}
+
+test "LW4 C3 pin: the focus handlers of the boink op list keep a focused row mounted below the window" {
+    const T = Harness(BoinkWinAgain(2));
+    const R = &T.REPLAY;
+    Win.reset(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    const list = winList(R);
+    try T.fire(list, "scroll", "20 3");
+    // `focusin` on the row, as the table's cell sends it (M6): it stays mounted out of the window.
+    try T.fire(winRow(R, "r20"), "focusin", "");
+    try T.fire(list, "scroll", "60 3");
+    try tt.expectEqualStrings(BoinkWin.render(), R.dump());
+    try tt.expectEqualStrings("20 37 34", winGaps(R));
+    try T.fire(list, "scroll", "0 3");
+    try tt.expectEqualStrings(BoinkWin.render(), R.dump());
+    try tt.expectEqualStrings("0 14 79", winGaps(R));
+    try T.fire(winRow(R, "r20"), "focusout", "");
+    try tt.expectEqualStrings("0 94", winGaps(R));
     try T.noReport();
 }
 

@@ -305,6 +305,8 @@ extension Host {
         if n.attrs[name] == value { return }
         if n.view == nil {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
+            // A `list-gap` has no view: a new `rows` changes its list's table rows (C3).
+            if n.name == Host.elementName("list-gap"), let list = n.parent { markChildren(list) }
             return
         }
         setAttr(n, name, value)

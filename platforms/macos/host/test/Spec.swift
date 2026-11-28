@@ -231,6 +231,21 @@ extension StepRun {
             let name = try text1(args, 0)
             if let v = n.attrs[name] { throw fail("attribute \"\(name)\" is \"\(v)\"") }
             return
+        case "expect-rows":
+            // The table's rows (C3): the whole list, mounted or not.
+            guard args.count == 1 else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            fputs(box.countsLine(n), __stderrp)
+            try expectNum("rows", box.table.numberOfRows, try num(args[0]))
+            return
+        case "expect-views":
+            // The cell views the table holds (C2): only the rows in sight have one.
+            guard args.count == 2 else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            let got = box.viewCount
+            fputs(box.countsLine(n), __stderrp)
+            if got < Int(try num(args[0])) || got > Int(try num(args[1])) { throw fail("views: got \(got)") }
+            return
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
             let want = args[0] == "true"
@@ -245,7 +260,20 @@ extension StepRun {
         switch verb {
         case "click", "submit":
             guard args.isEmpty else { throw Stop.bad }
-            try send(n, verb, "")
+            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
+                // A click on a table row selects it, as the user does: the table's selection.
+                box.select(n)
+            } else {
+                try send(n, verb, "")
+            }
+        case "scroll":
+            // The list scrolled so row FIRST is the first in sight; the list then reports
+            // the rows it sees (A5). COUNT is the Linux test host's, which has no table.
+            guard args.count == 2, let first = Int(args[0]), Int(args[1]) != nil else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            host.window.display()
+            box.scroll(toRow: first)
+            settleLists()
         case "fill":
             guard args.count == 1 else { throw Stop.bad }
             try send(n, "input", try text1(args, 0))
@@ -261,6 +289,19 @@ extension StepRun {
             if checked(n) != want { try send(n, "change", want ? "true" : "false") }
         default:
             throw Stop.bad
+        }
+    }
+
+    /// Let each windowed list report the rows in sight, as it does once the run loop is idle
+    /// (`ListBox.queueReport`), until the engine has them: a report draws the rows it names.
+    func settleLists() {
+        for _ in 0..<4 {
+            var lists: [ListBox] = []
+            host.root.walk { n in if let box = n.view as? ListBox, box.windowed { lists.append(box) } }
+            host.window.display()
+            var sent = false
+            for box in lists where box.report() { sent = true }
+            if !sent { return }
         }
     }
 
@@ -319,6 +360,7 @@ extension StepRun {
                 try specStep(st.w)
                 // One display pass, as the window server would give a shown window.
                 host.window.display()
+                settleLists()
                 out.line("ok \(k) \(st.text)")
             } catch {
                 failed = k

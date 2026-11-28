@@ -1039,6 +1039,22 @@ fn text1(w: []const []const u8, at: usize) Bad![]const u8 {
     return w[at][1..];
 }
 
+/// The rows a list shows in this host, which has no table (`expect-views`).
+const LIST_SIGHT: u64 = 30;
+
+/// The table rows of list `h` (C3): each `list-gap` is its `rows`, each `row` is one.
+fn listRows(s: *Sink, h: u32) u64 {
+    var total: u64 = 0;
+    for (s.node(h).kids.items) |k| {
+        const c = s.node(k);
+        if (c.kind != ops.PROTO_ELEMENT) continue;
+        if (std.mem.eql(u8, c.name, "list-gap")) {
+            total += std.fmt.parseInt(u64, Sink.attrOf(c, "rows") orelse "0", 10) catch 0;
+        } else total += 1;
+    }
+    return total;
+}
+
 /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
 /// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
 fn specStep(s: *Sink, w: []const []const u8) Bad!void {
@@ -1104,6 +1120,20 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (args.len != 1) return error.BadStep;
         if (Sink.attrOf(n, try text1(args, 0))) |v| return failf("attribute \"{s}\" is \"{s}\"", .{ args[0][1..], v });
         return;
+    } else if (eq(u8, verb, "expect-rows")) {
+        // The rows of a list (C3): its gaps' `rows` and its `row` children (`numberOfRows`).
+        if (args.len != 1) return error.BadStep;
+        return expectNum("rows", listRows(s, h), try num(args[0]));
+    } else if (eq(u8, verb, "expect-views")) {
+        // A list's views: this host has no table, so the mounted rows count, at most LIST_SIGHT.
+        if (args.len != 2) return error.BadStep;
+        var mounted: u64 = 0;
+        for (n.kids.items) |k| {
+            if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.node(k).name, "row")) mounted += 1;
+        }
+        const got = @min(mounted, LIST_SIGHT);
+        if (got < try num(args[0]) or got > try num(args[1])) return failf("views: got {d}", .{got});
+        return;
     } else if (eq(u8, verb, "expect-checked") or eq(u8, verb, "expect-disabled")) {
         if (args.len != 1) return error.BadStep;
         const want = if (eq(u8, args[0], "true")) true else if (eq(u8, args[0], "false")) false else return error.BadStep;
@@ -1115,7 +1145,14 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
     s.resetCounts();
     if (eq(u8, verb, "click")) {
         if (args.len != 0) return error.BadStep;
-        return send(s, h, "click", "");
+        // A click on a table row selects it.
+        return send(s, h, if (eq(u8, n.name, "row")) "select" else "click", "");
+    } else if (eq(u8, verb, "scroll")) {
+        // The list's own report: "FIRST COUNT", the first row in sight and the rows in sight (A5).
+        if (args.len != 2) return error.BadStep;
+        var buf: [48]u8 = undefined;
+        const ev = std.fmt.bufPrint(&buf, "{d} {d}", .{ try num(args[0]), try num(args[1]) }) catch return error.BadStep;
+        return send(s, h, "scroll", ev);
     } else if (eq(u8, verb, "submit")) {
         if (args.len != 0) return error.BadStep;
         return send(s, h, "submit", "");
