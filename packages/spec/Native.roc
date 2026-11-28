@@ -722,6 +722,18 @@ digest = |stubs, alg, bytes|
 		_ => if (alg == "SHA-256") Crypto.SHA256.hash(bytes).to_bytes() else []
 	}
 
+# The answer to a `Call` effect, at once (`TestHost.call_op` names the kinds): the
+# URL is the location, a digest (also of a picked file, whose bytes the runner does
+# not have) is `digest`'s; any other kind answers 4, as a host without it.
+call_payload : State(s), U32, U64, Str, List(U8) -> Ctx.Payload
+call_payload = |st, kind, num, text, bytes|
+	match TestHost.call_op(kind, num, text, bytes) {
+		CurrentUrl => { ..time_payload(st.now), value: st.location }
+		Digest(alg, b) => { ..time_payload(st.now), body: digest(st.stubs, alg, b) }
+		DigestFile(alg, _) => { ..time_payload(st.now), body: digest(st.stubs, alg, []) }
+		_ => { ..time_payload(st.now), status: 4 }
+	}
+
 # Take what handlers sent, in send order (docs/BOINK_SPECS.md 16.5): requests
 # wait for `run-effect`; a timer waits for `advance` (a key replaces the timer
 # with that key; 0 ms, `now!`, is answered now with the virtual clock); the
@@ -745,9 +757,7 @@ absorb = |st, sent|
 						kept = if (key == "") s1.timers else s1.timers.keep_if(|t| t.key != key)
 						{ ..s1, timers: kept.append({ key, due: s1.now + ms, reply, block }) }
 					}
-				Sent(Reply(Url, reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), value: s1.location }), block) }
-				Sent(Reply(Digest(alg, bytes), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, bytes) }), block) }
-				Sent(Reply(DigestFile(alg, _), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, []) }), block) }
+				Sent(Reply(Call(kind, num, text, bytes), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply(call_payload(s1, kind, num, text, bytes)), block) }
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
 				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }

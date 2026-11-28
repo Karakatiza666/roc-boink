@@ -7,8 +7,8 @@ import core.Template
 ## that started it. The host calls the boxed reply at reply time, if the block
 ## is still mounted, with the model, the env of the block and the payload. It
 ## gives the new model. All replies take one record type, so Roc boxes them at
-## one place: HTTP sets `status`, `headers` and `body`, a timer `time`, a digest
-## `body`, the URL `value`. The host splits the HTTP headers from JS
+## one place: HTTP sets `status`, `headers` and `body`, a timer `time`, a `Call`
+## all but `headers`. The host splits the HTTP headers from JS
 ## ("name\tvalue" lines) into the list, so Roc has no parse code.
 Host :: [].{
 
@@ -24,14 +24,9 @@ Host :: [].{
 	## Drop the timer with this key.
 	cancel! : Str => {}
 
-	## algorithm, bytes. The reply gets the hash (no bytes on failure).
-	digest! : U32, Str, List(U8), Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
-
-	## algorithm, file id.
-	digest_file! : U32, Str, U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
-
-	## The reply gets the current URL.
-	url! : U32, Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
+	## A `Ctx.Effect` `Call`: kind, num, text, bytes (docs/gpu/DESIGN.md 5.3). The reply
+	## gets the answer: `status`, `time` the number, `value` the text, `body` the bytes.
+	call! : U32, U32, U64, Str, List(U8), Box(({ model : Box(a), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(a))) => {}
 
 	log! : Str => {}
 

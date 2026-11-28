@@ -455,8 +455,8 @@ fn runAct(bh: u32, n: u32, ptr: usize, len: usize, sub: bool) u32 {
 //   HTTP 1: id, method, url, n headers, (name, value)*, timeout lo, hi, body
 //   HTTP_FILE 2: id, method, url, n headers, (name, value)*, file id
 //   TIMER 3: id, key, ms lo, hi | CANCEL 4: key, scope (the key table of the handler)
-//   DIGEST 5: id, algorithm, bytes | DIGEST_FILE 6: id, algorithm, file id
-//   URL 7: id | LOG 8, NAVIGATE 9, PUSH_URL 10, REPLACE_URL 11: text
+//   CALL 5: id, kind, num lo, hi, text, bytes (a `Ctx.Effect` `Call`; 6 and 7 are free)
+//   LOG 8, NAVIGATE 9, PUSH_URL 10, REPLACE_URL 11: text
 //   PORT 12: name, value | SHOW_MODAL 13, CLOSE_MODAL 14: selector
 //   TASK 15: id, starter (a direct-style task; the task that started it, or NONE)
 //   DEFER 16: id, task (an `Io.defer!` write of the task, a `task` reply)
@@ -469,9 +469,7 @@ const E_HTTP: u32 = 1;
 const E_HTTP_FILE: u32 = 2;
 const E_TIMER: u32 = 3;
 const E_CANCEL: u32 = 4;
-const E_DIGEST: u32 = 5;
-const E_DIGEST_FILE: u32 = 6;
-const E_URL: u32 = 7;
+const E_CALL: u32 = 5;
 const E_LOG: u32 = 8;
 const E_NAVIGATE: u32 = 9;
 const E_PUSH_URL: u32 = 10;
@@ -485,8 +483,9 @@ const E_SPAWN: u32 = 17;
 const E_WROTE: u32 = 18;
 
 /// The payload type of a reply. Each one has its own argument record.
-/// `task_fn`: a direct-style task that did not run yet; `task`: the reply it gave.
-const ReplyKind = enum(u8) { http, time, bytes, str, task_fn, task };
+/// `call`: the answer of a `Call` (status, number, text, bytes); `task_fn`: a
+/// direct-style task that did not run yet; `task`: the reply it gave.
+const ReplyKind = enum(u8) { http, time, call, task_fn, task };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
@@ -584,21 +583,14 @@ export fn roc_cancel(key: RocStr) callconv(.c) void {
     epush(CUR_SCOPE);
 }
 
-export fn roc_digest(block: u32, algorithm: RocStr, bytes: abi.RocListWith(u8, false), f: Callable) callconv(.c) void {
-    _ = eReply(E_DIGEST, block, f, .bytes);
-    eStr(algorithm);
+/// A `Ctx.Effect` `Call` (docs/gpu/DESIGN.md 5.3): JS answers it by kind with `reply_call`.
+export fn roc_call(block: u32, kind: u32, num: u64, text: RocStr, bytes: abi.RocListWith(u8, false), f: Callable) callconv(.c) void {
+    _ = eReply(E_CALL, block, f, .call);
+    epush(kind);
+    eU64(num);
+    eStr(text);
     eBytes(bytes.items());
     bytes.decref(ROC_HOST);
-}
-
-export fn roc_digest_file(block: u32, algorithm: RocStr, file: u32, f: Callable) callconv(.c) void {
-    _ = eReply(E_DIGEST_FILE, block, f, .bytes);
-    eStr(algorithm);
-    epush(file);
-}
-
-export fn roc_url(block: u32, f: Callable) callconv(.c) void {
-    _ = eReply(E_URL, block, f, .str);
 }
 
 fn eText(code: u32, s: RocStr) void {
@@ -1080,28 +1072,21 @@ export fn reply_time(id: u32, now: f64) u32 {
     return 1;
 }
 
-/// A digest: the hash bytes JS wrote via js_alloc.
-export fn reply_bytes(id: u32, ptr: usize, len: usize) u32 {
-    const bytes = bytesFrom(ptr, len);
-    const r = takeReply(id, .bytes) orelse {
-        bytes.decref(ROC_HOST);
-        return 0;
-    };
-    var arg = replyArg();
-    arg.body = bytes;
-    applyReply(r.f, &arg, r.deps);
-    return 1;
-}
-
-/// A string reply (the current URL).
-export fn reply_str(id: u32, ptr: usize, len: usize) u32 {
-    const v = StrOps.fromParts(ptr, len);
-    const r = takeReply(id, .str) orelse {
+/// The answer of a `Call`: the status, the number (low and high words, the payload's
+/// `time`), and the text and bytes JS wrote via js_alloc.
+export fn reply_call(id: u32, status: u32, lo: u32, hi: u32, tp: usize, tl: usize, bp: usize, bl: usize) u32 {
+    const v = StrOps.fromParts(tp, tl);
+    const body = bytesFrom(bp, bl);
+    const r = takeReply(id, .call) orelse {
         abi.roc_drop_str(v);
+        body.decref(ROC_HOST);
         return 0;
     };
     var arg = replyArg();
+    arg.status = @truncate(status);
+    arg.time = @bitCast(@as(u64, hi) << 32 | lo);
     arg.value = v;
+    arg.body = body;
     applyReply(r.f, &arg, r.deps);
     return 1;
 }

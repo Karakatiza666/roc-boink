@@ -478,6 +478,9 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     switch (kind) {
         0 => return answer(0, 0, ""),
         5 => return answer(200, @bitCast(nowMs()), ""),
+        // The current URL: none on macOS.
+        6 => return answer(200, 0, ""),
+        16 => return digest(text, body),
         11, 14 => {
             if (current()) |i| if (i.canceled) return answer(200, 0, "");
             engine.log(text);
@@ -515,6 +518,27 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(0, 0, "not on the macOS host yet");
         },
     }
+}
+
+/// Kind 16: the hash of `bytes` by the algorithm named in `alg` (status 0: unknown), as
+/// the DVUI scheduler's `digest`.
+fn digest(alg: []const u8, bytes: []const u8) Answer {
+    const H = std.crypto.hash;
+    inline for (.{
+        .{ "SHA-1", H.Sha1 },
+        .{ "SHA-256", H.sha2.Sha256 },
+        .{ "SHA-384", H.sha2.Sha384 },
+        .{ "SHA-512", H.sha2.Sha512 },
+    }) |e| {
+        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
+            var out: [e[1].digest_length]u8 = undefined;
+            e[1].hash(bytes, &out, .{});
+            var a = answer(200, 0, "");
+            a.body = Bytes.fromSlice(&out, &engine.HOST);
+            return a;
+        }
+    }
+    return answer(0, 0, "unknown digest");
 }
 
 // ---------------------------------------------------------------- workers (kind 40, M18)

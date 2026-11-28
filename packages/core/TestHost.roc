@@ -315,6 +315,43 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## needs no change here.
 	Sent(s) : [Sent(Ctx.Send(s), TestHost.Block), Said(U8, Str, Str)]
 
+	## A `Call` effect (`Ctx.Effect`) by name, so a test reads `StorageGet("laps")`, not
+	## `Call(70, 0, "laps", [])`. The kinds of docs/gpu/DESIGN.md 5.3: 6 the current URL,
+	## 16 a digest, 81 the digest of a picked file, 70 to 73 storage (`num` 0 local, 1
+	## session). Test code: a release build does not reach it, so it costs no bytes there.
+	CallOp : [
+		CurrentUrl,
+		Digest(Str, List(U8)),
+		DigestFile(Str, U32),
+		StorageGet(Str),
+		StorageSet(Str, Str),
+		StorageRemove(Str),
+		StorageKeys,
+		SessionGet(Str),
+		SessionSet(Str, Str),
+		SessionRemove(Str),
+		SessionKeys,
+		Other(U32, U64, Str, List(U8)),
+	]
+
+	## The name of `Call(kind, num, text, bytes)`; `Other` for a kind it does not know.
+	call_op : U32, U64, Str, List(U8) -> TestHost.CallOp
+	call_op = |kind, num, text, bytes|
+		match (kind, num) {
+			(6, _) => CurrentUrl
+			(16, _) => Digest(text, bytes)
+			(81, _) => DigestFile(text, num.to_u32_wrap())
+			(70, 0) => StorageGet(text)
+			(70, 1) => SessionGet(text)
+			(71, 0) => StorageSet(text, Str.from_utf8_lossy(bytes))
+			(71, 1) => SessionSet(text, Str.from_utf8_lossy(bytes))
+			(72, 0) => StorageRemove(text)
+			(72, 1) => SessionRemove(text)
+			(73, 0) => StorageKeys
+			(73, 1) => SessionKeys
+			_ => Other(kind, num, text, bytes)
+		}
+
 	## A Ctx for tests: each send goes to `record!`, a task's model access to
 	## `access!`. The spec runner makes both from its platform's cell.
 	recorder : (TestHost.Sent(s) => {}), (U32, Out.Reply(s) => (s, List(U64))), TestHost.Block -> Ctx(s)
@@ -1276,4 +1313,15 @@ expect {
 			}
 		_ => Bool.False
 	}
+}
+
+# `call_op` names the `Call` effects a recording Ctx sees: `digest!` and `current_url!`
+# send kinds 16 and 6; a storage get of the design table reads as `StorageGet`.
+expect {
+	digest = TestHost.call_op(16, 0, "SHA-256", [1, 2])
+	url = TestHost.call_op(6, 0, "", [])
+	get = TestHost.call_op(70, 0, "laps", [])
+	set = TestHost.call_op(71, 1, "tab", "x".to_utf8())
+	other = TestHost.call_op(99, 3, "t", [])
+	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StorageGet("laps") and set == SessionSet("tab", "x") and other == Other(99, 3, "t", [])
 }

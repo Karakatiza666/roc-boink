@@ -495,8 +495,7 @@ After each step that can run app code (mount, every action, `navigate`, `advance
 |---|---|
 | `Sent(Reply(Http ...), env)`, `HttpFile` | A pending effect, numbered in send order (RS); waits for `run-effect` |
 | `Sent(Reply(Timer(key, ms)), env)` | A timer due at clock + `ms`; a key replaces the pending timer with that key (`debounce!`); `ms` 0 (`now!`) is answered after the step with the virtual clock |
-| `Sent(Reply(Url), env)` | Answered after the step with the location |
-| `Sent(Reply(Digest ...))`, `DigestFile` | Answered from a stub with label `DIGEST` (Q2) |
+| `Sent(Reply(Call(kind, ..)), env)` | Answered after the step by kind (`TestHost.call_op` names it): 6 (`current_url!`) the location; 16 and 81 (`digest!`, `digest_file!`) from a stub with label `DIGEST` (Q2); any other kind 4 |
 | `Sent(Task(task!), env)` | Run now to its end (below) |
 | `Said(1, key)` (cancel) | Drops the pending timer with `key` (a task has already ended) |
 | `Said(2, msg)` (log) | Kept for the failure reason |

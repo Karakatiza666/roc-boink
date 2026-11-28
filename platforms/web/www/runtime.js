@@ -1116,20 +1116,19 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     while (i < n) {
       const code = w[i++];
       const e = { code };
-      if (code === 1 || code === 2 || code === 3 || code === 5 || code === 6 || code === 7 || (code >= 15 && code <= 17)) e.id = w[i++];
+      if (code === 1 || code === 2 || code === 3 || code === 5 || (code >= 15 && code <= 17)) e.id = w[i++];
       if (code === 1) {
         Object.assign(e, { method: text(), url: text(), headers: headers(), timeout: u64() });
         [e.body, i] = inlineBytes(w, i);
       } else if (code === 2) Object.assign(e, { method: text(), url: text(), headers: headers(), file: w[i++] });
       else if (code === 3) Object.assign(e, { key: text(), ms: u64() });
       else if (code === 5) {
-        e.algorithm = text();
+        Object.assign(e, { kind: w[i++], num: u64(), text: text() });
         [e.data, i] = inlineBytes(w, i);
-      } else if (code === 6) Object.assign(e, { algorithm: text(), file: w[i++] });
-      else if (code === 12) Object.assign(e, { name: text(), value: text() });
+      } else if (code === 12) Object.assign(e, { name: text(), value: text() });
       else if (code === 4) Object.assign(e, { text: text(), scope: w[i++] });
       else if (code >= 15 && code <= 17) e.task = w[i++];
-      else if (code !== 7 && code !== 18) e.text = text();
+      else if (code !== 18) e.text = text();
       out.push(e);
     }
     x.effects_clear();
@@ -1151,13 +1150,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function replyTime(id) {
     if (guarded(() => x.reply_time(id, Date.now()))) apply();
   }
-  function replyBytes(id, b) {
-    const [p, l] = writeBytes(b);
-    if (guarded(() => x.reply_bytes(id, p, l))) apply();
-  }
-  function replyStr(id, v) {
-    const [p, l] = writeStr(v);
-    if (guarded(() => x.reply_str(id, p, l))) apply();
+  function replyCall(id, status, text = '', body = new Uint8Array(), num = 0) {
+    const [tp, tl] = writeStr(text);
+    const [bp, bl] = writeBytes(body);
+    if (guarded(() => x.reply_call(id, status, num >>> 0, Math.floor(num / 4294967296), tp, tl, bp, bl))) apply();
   }
 
   // A fetch. Status 0: no response. Status 1: the timeout ran out.
@@ -1179,11 +1175,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       );
   }
 
-  function digest(id, algorithm, data) {
-    crypto.subtle.digest(algorithm, data).then(
-      (buf) => replyBytes(id, new Uint8Array(buf)),
-      () => replyBytes(id, new Uint8Array()),
-    );
+  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest,
+  // 81 the digest of a picked file (4: no such file, 6: it failed).
+  function call(e) {
+    const failed = () => replyCall(e.id, 6);
+    const hash = (data) => crypto.subtle.digest(e.text, data).then((buf) => replyCall(e.id, 200, '', new Uint8Array(buf)), failed);
+    const f = files.get(e.num);
+    if (e.kind === 6) replyCall(e.id, 200, currentUrl());
+    else if (e.kind === 16) hash(e.data);
+    else if (e.kind !== 81) replyCall(e.id, 3, `not on the web: kind ${e.kind}`);
+    else if (f) f.arrayBuffer().then(hash, failed);
+    else replyCall(e.id, 4);
   }
 
   function dropKeyed(key) {
@@ -1254,16 +1256,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           cancelKey(e.scope, e.text);
           break;
         case 5:
-          digest(e.id, e.algorithm, e.data);
-          break;
-        case 6: {
-          const f = files.get(e.file);
-          if (f) f.arrayBuffer().then((buf) => digest(e.id, e.algorithm, buf), () => replyBytes(e.id, new Uint8Array()));
-          else replyBytes(e.id, new Uint8Array());
-          break;
-        }
-        case 7:
-          replyStr(e.id, currentUrl());
+          call(e);
           break;
         case 8:
           console.log(e.text);

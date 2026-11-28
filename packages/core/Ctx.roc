@@ -56,18 +56,21 @@ Ctx(s) := {
 	## (`Io.of_task`), on the platforms that run them.
 	Send(s) : [Reply(Ctx.Effect, (Ctx.Payload -> Out.Reply(s))), Task((Await => Out.Reply(s)))]
 
-	## An effect with a reply, for the platform.
+	## An effect with a reply, for the platform. `Call(kind, num, text, bytes)` is one
+	## host operation of the `Io.call!` table (docs/gpu/DESIGN.md 5.3), the reply twin
+	## of `Io.call!`: its payload is the answer (`status`, `time` the number, `value`
+	## the text, `body` the bytes). A new operation is a new kind, not a new case, so
+	## no platform's `ctx_for` grows. Kinds used here: 6 the current URL, 16 a digest,
+	## 81 the digest of a picked file. `TestHost.call_op` names them in tests.
 	Effect : [
 		Http(Str, Str, List({ name : Str, value : Str }), List(U8), U64),
 		HttpFile(Str, Str, List({ name : Str, value : Str }), U32),
 		Timer(Str, U64),
-		Digest(Str, List(U8)),
-		DigestFile(Str, U32),
-		Url,
+		Call(U32, U64, Str, List(U8)),
 	]
 
 	## The reply data of all effects. Each effect sets its fields: HTTP
-	## `status`, `headers`, `body`; a timer `time`; a digest `body`; the URL `value`.
+	## `status`, `headers`, `body`; a timer `time`; a `Call` all but `headers`.
 	Payload : { status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str }
 
 	## A handler with a Ctx: model, env, depth, event data, ctx.
@@ -147,15 +150,15 @@ Ctx(s) := {
 
 	## Hash `bytes` with Web Crypto. `reply` gets the hash, or no bytes on failure.
 	digest! : Ctx(s), Ctx.Algorithm, List(U8), (List(U8) -> (s -> s)) => {}
-	digest! = |ctx, alg, bytes, reply| (ctx.send!)(Reply(Digest(algorithm_name(alg), bytes), |p| to_fn(reply(body_of(p)))))
+	digest! = |ctx, alg, bytes, reply| (ctx.send!)(Reply(Call(16, 0, algorithm_name(alg), bytes), |p| to_fn(reply(body_of(p)))))
 
 	## Hash the picked file `file` (from `Html.on_file`).
 	digest_file! : Ctx(s), Ctx.Algorithm, U32, (List(U8) -> (s -> s)) => {}
-	digest_file! = |ctx, alg, file, reply| (ctx.send!)(Reply(DigestFile(algorithm_name(alg), file), |p| to_fn(reply(body_of(p)))))
+	digest_file! = |ctx, alg, file, reply| (ctx.send!)(Reply(Call(81, file.to_u64(), algorithm_name(alg), []), |p| to_fn(reply(body_of(p)))))
 
 	## The current URL: path, query and fragment.
 	current_url! : Ctx(s), (Str -> (s -> s)) => {}
-	current_url! = |ctx, reply| (ctx.send!)(Reply(Url, |p| to_fn(reply(value_of(p)))))
+	current_url! = |ctx, reply| (ctx.send!)(Reply(Call(6, 0, "", []), |p| to_fn(reply(value_of(p)))))
 
 	## Write `msg` to the browser console.
 	log! : Ctx(s), Str => {}

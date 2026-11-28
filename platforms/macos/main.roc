@@ -134,8 +134,10 @@ ctx_for = |block| {
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
 					# HTTP (M12): a task of the block does the request and writes the reply.
 					Http(method, url, headers, body, timeout) => Host.start!(block, "", Box.box(|{}| http_task!(block, r, method, url, headers, body, timeout)))
-					# Files, digests and the URL (M11, M13): until then, a failed reply.
-					HttpFile(_, _, _, _) | Digest(_, _) | DigestFile(_, _) | Url => Host.fail!(block, r)
+					# A host operation (docs/gpu/DESIGN.md 5.3): a task of the block calls it and writes the answer.
+					Call(kind, num, text, bytes) => Host.start!(block, "", Box.box(|{}| call_task!(block, r, kind, num, text, bytes)))
+					# An upload of a picked file: no file ids on macOS yet (M13), a failed reply.
+					HttpFile(_, _, _, _) => Host.fail!(block, r)
 				}
 			}
 			# An `Io` task (`Ctx.run!`, `Ctx.latest!`): core builds its `Io` from
@@ -190,6 +192,17 @@ http_task! = |block, r, method, url, headers, body, timeout| {
 		status = if a.status == 3 0 else a.status
 		hs = if a.status >= 100 header_list(a.text) else []
 		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status, headers: hs, body: a.body, time: 0, value: "" })))
+	}
+}
+
+# The task of a `Call` effect (`ctx.digest!`, `ctx.current_url!`, storage and files): `Host.call!`
+# of its kind, then the answer in a write of the block (`time` the number, `value` the text). A
+# canceled task (status 2) writes nothing.
+call_task! : U32, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
+call_task! = |block, r, kind, num, text, bytes| {
+	a = Host.call!(kind, num, text, bytes)
+	if a.status != 2 {
+		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status: a.status, headers: [], body: a.body, time: a.num.to_i64_wrap(), value: a.text })))
 	}
 }
 

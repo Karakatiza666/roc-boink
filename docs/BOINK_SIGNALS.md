@@ -327,7 +327,7 @@ runtime.js runEffects: fetch(...)                              platforms/web/www
 | `show_modal!`, `close_modal!` | none | same names | 13, 14 |
 | `spawn!(task!)` (experimental, 5.3) | the task's write | `task!` (the waits: `wait!`) | 15 |
 
-A method with a reply calls `send!` with the `Effect` tag of its hosted function (`Http`, `HttpFile`, `Timer`, `Digest`, `DigestFile`, `Url`). A method without a reply calls `say!` with a kind: 1 `cancel!`, 2 `log!`, 3 `navigate!`, 4 `push_url!`, 5 `replace_url!`, 6 `port_send!`, 7 `show_modal!`, 8 `close_modal!` (`ctx_for`, `main.roc:87`). The app API is the same as before.
+A method with a reply calls `send!` with an `Effect` tag (`Http`, `HttpFile`, `Timer`, or `Call(kind, num, text, bytes)`, one host operation of the `Io.call!` table, docs/gpu/DESIGN.md 5.3: `digest!` kind 16, `digest_file!` 81, `current_url!` 6; step C0 of M11, 2026-11-28). A method without a reply calls `say!` with a kind: 1 `cancel!`, 2 `log!`, 3 `navigate!`, 4 `push_url!`, 5 `replace_url!`, 6 `port_send!`, 7 `show_modal!`, 8 `close_modal!` (`ctx_for`, `main.roc:87`). The app API is the same as before.
 
 | Choice | Reason |
 |---|---|

@@ -462,8 +462,8 @@ of `Io.of_task` (4.1); the block platform's `access!` crashes. Methods:
 
 On the desktop every reply effect of `Ctx` is implemented in Roc as a task (`platforms/desktop/main.roc`,
 `ctx_for`): an HTTP reply is `io.request!` then a write of the reply; `after!` is a sleep; `debounce!` is
-a sleep under its key (so `ctx.cancel!` reaches it); `digest!` is call kind 16; `Url`, `HttpFile`,
-`DigestFile` answer "no result" (browser-only). The experimental `Await` (`Ctx.spawn!`) runs as a task
+a sleep under its key (so `ctx.cancel!` reaches it); a `Call` (`digest!`, `digest_file!`, `current_url!`)
+is `io.op!` of its kind, but kind 6 answers an empty URL; `HttpFile` answers "no result" (browser-only). The experimental `Await` (`Ctx.spawn!`) runs as a task
 over the same kinds. So the host has one async mechanism.
 
 ### 4.8 View nodes (`core.View`, re-exported by `Dvui`)
@@ -843,6 +843,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 2 | sleep | `num` ms | 200, or 2 | yes |
 | 3 | yield | — | 200, or 2 | yes (returns at once with budget) |
 | 5 | now | — | `num` ms since the epoch (an I64 as U64) | no |
+| 6 | current URL (`Ctx.current_url!`) | — | 200 `text` path, query and fragment (web); `""` where there is no URL | no |
 | 10 | read a line | — | 200 and `text`, 0 end of input, 2 | yes |
 | 11 | print | `num` 1 stdout, 2 stderr; `text` | 200 | no |
 | 12 | cancel a key | `text` key | 200 | no |
@@ -866,6 +867,10 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
 | 52, 55 | its next stdout line; its exit | `num` id | 52: 200 `body`, 0 end; 55: 200 `num` code | yes |
 | 53, 54, 56 | write its stdin; close it; SIGTERM | `num` id (53: `body`) | 200, 3 gone | no |
+| 81 | digest of a picked file (`Ctx.digest_file!`) | `num` the file id; `text` as 16 | 200 `body` the hash; 4 no such file, 6 unreadable (web; the other hosts answer 0 until M13) | yes |
+
+`Ctx.Effect` `Call(kind, num, text, bytes)` (step C0 of M11) sends one of these kinds from a handler
+with a reply: the reply payload is the answer (`status`, `time` the number, `value` the text, `body`).
 
 A `Ctx` task reaches these kinds through its `Await` (`Io.of_task`, 4.1): the platform's `Await.wait!`
 answers kind 100 + k with `Host.call!` kind k, packing num and text into the body, and kind 99 with the
