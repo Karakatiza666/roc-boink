@@ -130,6 +130,7 @@ final class Picture: NSView {
         aspect = widthAnchor.constraint(equalTo: heightAnchor, multiplier: ratio)
         aspect?.priority = .init(760)
         aspect?.isActive = true
+        appkitCount("constraints")
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }

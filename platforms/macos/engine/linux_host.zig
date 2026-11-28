@@ -1492,6 +1492,21 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
         return expectNum("subs", s.subs, want);
     }
+    if (eq(u8, verb, "expect-appkit")) {
+        // `expect-appkit COUNTER MIN MAX` (step M17). This host has no AppKit: it counts the
+        // records (`ops`, `handler`) and passes the counters of views, constraints and the
+        // table (the Mac runner checks those).
+        if (rest.len != 3) return error.BadStep;
+        const lo = try num(rest[1]);
+        const hi = try num(rest[2]);
+        const counter = rest[0];
+        const appkit_only = [_][]const u8{ "makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue" };
+        for (appkit_only) |name| if (eq(u8, counter, name)) return;
+        const got: u64 = if (eq(u8, counter, "ops")) writes(s) else if (eq(u8, counter, "handler")) s.counts[ops.HANDLER] else return error.BadStep;
+        errPrint("boink-macos: appkit {s} {d}\n", .{ counter, got });
+        if (got < lo or got > hi) return failf("{s}: got {d}", .{ counter, got });
+        return;
+    }
     if (eq(u8, verb, "expect-leaving")) {
         if (rest.len != 1) return error.BadStep;
         return expectNum("leaving", s.leaving.items.len, try num(rest[0]));

@@ -271,6 +271,6 @@ extension Host {
         guard framedViews.remove(id) != nil else { return }
         view.translatesAutoresizingMaskIntoConstraints = false
         (view as? Stack)?.inFrame = false
-        for (key, c) in constraints[id] ?? [:] where key != "fill" { c.isActive = true }
+        for (key, c) in constraints[id] ?? [:] where key != "fill" { appkitCount("constraints"); c.isActive = true }
     }
 }
