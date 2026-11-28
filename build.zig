@@ -339,15 +339,22 @@ pub fn build(b: *std.Build) void {
         b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
             .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
     }
-    {
-        // The TodoMVC suite (examples/todomvc/tests/) against examples/todomvc_tpl, the
-        // TodoMVC template (docs/TEMPLATES_DESIGN.md 3.1), on the check host.
+    // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
+    // check host. e2e-templates runs all 24 tests as one job; it can go past the 600 s cap, so
+    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 8 apps, 8 tests)
+    // are its two parts (BOINK_E2E_PART). Run them one at a time: they use the same port.
+    for ([_][]const u8{ "", "1", "2" }) |part| {
         const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         run.step.dependOn(&boink_install.step);
         run.setEnvironmentVariable("BOINK", boink_path);
-        b.step("e2e-templates", "Run the TodoMVC browser tests against the TodoMVC template (examples/todomvc_tpl)").dependOn(&run.step);
+        run.setEnvironmentVariable("BOINK_E2E_PART", part);
+        if (part.len == 0) {
+            b.step("e2e-templates", "Run the template browser tests (both parts, as one job)").dependOn(&run.step);
+        } else {
+            b.step(b.fmt("e2e-templates-{s}", .{part}), b.fmt("Run part {s} of the template browser tests (scripts/boink-e2e.sh)", .{part})).dependOn(&run.step);
+        }
     }
     {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
