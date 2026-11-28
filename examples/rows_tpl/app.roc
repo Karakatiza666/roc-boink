@@ -1,0 +1,24 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Rows
+
+# `{#await}` in an `{#each}` item whose task reads the item (docs/BOINK_TASK_WRITES.md
+# "AW6.2 result"): each row starts its own task, bound to the row at the start. Run with
+# tests/e2e/rows_tpl_test.roc.
+Model : Rows.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Rows.init!(flags, ctx)
+
+view : View(Model)
+view = Rows.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Rows.ops

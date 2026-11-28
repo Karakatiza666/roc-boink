@@ -4,7 +4,7 @@ import core.Io
 
 User : { id : U64, name : Str }
 
-Model : { id : U64, retry : U64, count : U64, picked : U64, tags : List(Str), lang : Str }
+Model : { id : U64, retry : U64, count : U64, picked : U64, tags : List(Str), lang : Str, team : List(User) }
 
 fetch_user! : U64, Io({}) => Try(User, [Canceled, NotFound(U64)])
 fetch_user! = |id, io| {
@@ -21,7 +21,7 @@ fetch_posts! = |id, lang, io| {
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en" }
+init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en", team: [{ id: 5, name: "e" }] }
 </script>
 
 <main>
@@ -58,4 +58,17 @@ init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang
 	{#await |io| fetch_posts!(1, "x", io) then n}
 		<p>{n} {picked}</p>
 	{/await}
+	<!-- AW6.2: an await in an `{#each}` item whose task reads the item (`u.id`): the op list's
+	     start binds the item at the start; the default key is the item path `u.id`. -->
+	<ul>
+		{#each team as u (u.id)}
+			<li>
+				{#await |io| fetch_user!(u.id, io)}
+					<i>{u.name}</i>
+				{:then got}
+					<b>{got.name} of {u.name}</b>
+				{/await}
+			</li>
+		{/each}
+	</ul>
 </main>

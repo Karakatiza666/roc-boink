@@ -35,6 +35,7 @@
 1 tests/e2e/effect_test.roc
 1 tests/e2e/settles_test.roc
 2 tests/e2e/search_tpl_test.roc
+2 tests/e2e/rows_tpl_test.roc
 1 tests/e2e/drops_test.roc
 1 tests/e2e/edits_test.roc
 1 tests/e2e/http_test.roc

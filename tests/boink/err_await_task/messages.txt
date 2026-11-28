@@ -1,7 +1,7 @@
-── ● AWAIT TASK ── Bad.boink:12:26
+── ● AWAIT TASK ── Bad.boink:14:28
 
-12 | 		<li>{#await |io| load!(row, io)}...{:then xs}{xs.len()}{/await}</li>
-     		                       ^
+14 | 				<li>{#await |io| load!(row, io) then ys}{ys.len()} of {xs.len()}{/await}</li>
+     				                       ^
 
-The task of `{#await}` reads `row`, an `{#each}` item: a task that reads an item is not built yet on the html target (it binds no item at its start). Read model fields, `{@const}` names of them, or the value of a `{:then}` part around it, or put the await outside the `{#each}`.
+The task of `{#await}` reads `row`, an `{#each}` item, in a `{:then}` or `{:catch}` part: a task that reads an item is not built yet there (the platform lowers a part from its view, whose start knows no item; an await in an `{#each}` outside a part binds the item at its start). Read model fields, `{@const}` names of them, or the value of the part, or put the `{#each}` outside the part.
 

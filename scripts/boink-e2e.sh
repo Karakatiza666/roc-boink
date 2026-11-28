@@ -8,12 +8,13 @@
 #   tests/e2e/parts_test.roc against examples/parts_tpl (components and a plain view at their place),
 #   tests/e2e/writers_tpl_test.roc against examples/writers_tpl (the writers of `ctx.at`, X2),
 #   tests/e2e/calc_tpl_test.roc against examples/calc_tpl (the hole calls of each key, V3c),
-#   tests/e2e/search_tpl_test.roc against examples/search_tpl (`{#await}`: a new key cancels, catch, retry; AW3).
+#   tests/e2e/search_tpl_test.roc against examples/search_tpl (`{#await}`: a new key cancels, catch, retry; AW3),
+#   tests/e2e/rows_tpl_test.roc against examples/rows_tpl (`{#await}` in each item, its task reads the item; AW6.2).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl}.wasm and
 # served under /todomvc/, ...
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,6 +39,7 @@ scripts/roc-build-app.sh "$roc" "$opt" examples/parts_tpl/app.roc "$out/parts_tp
 scripts/roc-build-app.sh "$roc" "$opt" examples/writers_tpl/app.roc "$out/writers_tpl.wasm" || exit 1
 scripts/roc-build-app.sh "$roc" "$opt" examples/calc_tpl/app.roc "$out/calc_tpl.wasm" || exit 1
 scripts/roc-build-app.sh "$roc" "$opt" examples/search_tpl/app.roc "$out/search_tpl.wasm" || exit 1
+scripts/roc-build-app.sh "$roc" "$opt" examples/rows_tpl/app.roc "$out/rows_tpl.wasm" || exit 1
 export PATH="$(dirname "$roc"):$pw:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$port" JOY_OPT="$dir"
 # The counts that differ from the L3 apps' (the tests' defaults). outer_test and parts_test
@@ -76,7 +78,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc; do
+for t in examples/todomvc/tests/*_test.roc tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"
   else

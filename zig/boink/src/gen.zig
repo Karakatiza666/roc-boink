@@ -518,6 +518,9 @@ const AwaitInfo = struct {
     outer: ?u32,
     /// For `boink explain`: what the key reads.
     key_deps: u64 = 0,
+    /// The task reads an `{#each}` item, its index or `selected` (AW6.2): its function takes
+    /// `m, env, d`, and the op list's start box binds them from the host's call at the start.
+    item: bool = false,
 };
 
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
@@ -1875,16 +1878,30 @@ pub const Gen = struct {
     fn lowerAwait(g: *Gen, aw: *const parse.Await, pre: bool) E!VNode {
         const tc = g.exprCode(aw.task);
         const bs = try g.bindings(&.{tc}, null);
-        // The task reads the model when it starts (`Io.read!`): no env is known there.
+        // A task of the model reads it when it starts (`Io.read!`). A task that reads an item,
+        // its index or `selected` binds them at its start (AW6.2, decision D3): the op list's
+        // start box has the host's call, with the model and the item's env. A part (lowered
+        // from its view) and the view lowering (DVUI) have no such call.
+        var item = false;
         for (bs) |b| switch (b.kind) {
             .field, .model, .part, .const_ => {},
             .alias => |al| {
                 const pl = try g.placeIn(al.root, al.path, al.scope_len);
-                if (pl == null or pl.?.root == .item) return g.awaitTaskFail(tc, b.name, "a snippet argument of an `{#each}` item", true);
+                if (pl == null) return g.awaitTaskFail(tc, b.name, "a snippet argument of an `{#each}` item", true);
+                if (pl.?.root == .item) {
+                    if (g.cur_part != null or g.viewLowering()) return g.awaitTaskFail(tc, b.name, "a snippet argument of an `{#each}` item", true);
+                    item = true;
+                }
             },
-            .item => return g.awaitTaskFail(tc, b.name, "an `{#each}` item", true),
-            .index => return g.awaitTaskFail(tc, b.name, "an `{#each}` index", true),
-            .selected => return g.awaitTaskFail(tc, b.name, "the `selected` of an `{#each}`", true),
+            .item, .index, .selected => {
+                const what = switch (b.kind) {
+                    .item => "an `{#each}` item",
+                    .index => "an `{#each}` index",
+                    else => "the `selected` of an `{#each}`",
+                };
+                if (g.cur_part != null or g.viewLowering()) return g.awaitTaskFail(tc, b.name, what, true);
+                item = true;
+            },
             .prop => return g.awaitTaskFail(tc, b.name, "a prop", false),
             .event, .ctx, .barrier => return g.awaitTaskFail(tc, b.name, "a name of a handler", false),
         };
@@ -1900,24 +1917,46 @@ pub const Gen = struct {
         } else {
             g.table = .texts;
             var keep: std.ArrayList(Bound) = .empty;
-            for (bs) |b| if (b.kind == .field or b.kind == .model) try keep.append(g.a, .{ .name = b.name, .kind = b.kind });
+            // The key's values: each model name, and each item path the task reads (AW6.2:
+            // `row.q`, not the whole item, so a write of another field of the item, as its
+            // label `rows[].n`, calls no key hole); an index and `selected` by name.
+            var vals: std.ArrayList([]const u8) = .empty;
+            for (bs) |b| switch (b.kind) {
+                .field, .model => {
+                    try keep.append(g.a, .{ .name = b.name, .kind = b.kind });
+                    try vals.append(g.a, b.name);
+                },
+                .item, .index, .selected, .alias => if (item) {
+                    if (b.kind == .alias and (try g.placeIn(b.kind.alias.root, b.kind.alias.path, b.kind.alias.scope_len)).?.root != .item) continue;
+                    var kb: Bound = .{ .name = b.name, .kind = b.kind };
+                    try kb.paths.appendSlice(g.a, b.paths.items);
+                    try keep.append(g.a, kb);
+                    const paths = if (b.kind == .item or b.kind == .alias) b.paths.items else &[_][]const []const u8{&.{}};
+                    if (paths.len == 0) try vals.append(g.a, b.name);
+                    for (paths) |q| {
+                        const v = try g.joinPath(b.name, q);
+                        if (!inList(vals.items, v)) try vals.append(g.a, v);
+                    }
+                },
+                else => {},
+            };
             var r: Buf = .{};
-            if (keep.items.len == 0) {
+            if (vals.items.len == 0) {
                 try r.s(g.a, "\"\"");
             } else {
                 try r.s(g.a, "Str.inspect(");
-                if (keep.items.len > 1) try r.s(g.a, "(");
-                for (keep.items, 0..) |b, i| try r.f(g.a, "{s}{s}", .{ if (i > 0) ", " else "", b.name });
-                if (keep.items.len > 1) try r.s(g.a, ")");
+                if (vals.items.len > 1) try r.s(g.a, "(");
+                for (vals.items, 0..) |v, i| try r.f(g.a, "{s}{s}", .{ if (i > 0) ", " else "", v });
+                if (vals.items.len > 1) try r.s(g.a, ")");
                 try r.s(g.a, ")");
             }
             const lines = try g.prelude(keep.items, "m");
             g.next_deps = try g.readSet(keep.items);
-            key = try g.addArm(&g.texts, true, aw.task.span.start, "{#await} key (the model names the task reads)", lines, r);
+            key = try g.addArm(&g.texts, true, aw.task.span.start, if (item) "{#await} key (the model names and item paths the task reads)" else "{#await} key (the model names the task reads)", lines, r);
         }
         key_deps = g.texts.items[key].deps;
         const id: u32 = @intCast(g.awaits.items.len);
-        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task_lines, .task = tc, .outer = g.cur_part, .key_deps = key_deps });
+        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task_lines, .task = tc, .outer = g.cur_part, .key_deps = key_deps, .item = item });
         const pending = try g.a.create(VNode);
         pending.* = try g.single(try g.lower(aw.pending, pre), aw.open, "the pending part of an `{#await}`");
         for ([_]?parse.AwaitPart{ aw.then_, aw.catch_ }, 0..) |op, k| if (op) |pt| {
@@ -1937,15 +1976,16 @@ pub const Gen = struct {
         return .{ .await_ = .{ .id = id, .pending = pending } };
     }
 
-    /// `AWAIT TASK`. `item`: the task reads a name of an `{#each}` item, which is not built
-    /// yet on any target (row AW6.2; on DVUI it stays an error after that row).
+    /// `AWAIT TASK`. `item`: the task reads a name of an `{#each}` item, which is built only in
+    /// the op list (AW6.2): not in a part, which the platform lowers from its view, nor on DVUI.
     fn awaitTaskFail(g: *Gen, tc: Code, name: []const u8, what: []const u8, item: bool) E {
         var pos = tc.start;
         for (try g.uses(tc)) |u| if (std.mem.eql(u8, u.name, name)) {
             pos = usePos(tc, u, tc.start);
             break;
         };
-        if (item) return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: a task that reads an item is not built yet on the {s} target (it binds no item at its start). Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it, or put the await outside the `{{#each}}`.", .{ name, what, g.opts.schema.name });
+        if (item and g.viewLowering()) return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: a task that reads an item is not built yet on the {s} target (its platform lowers the view, whose start knows no item; the op list of the html target binds the item at the start). Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it, or put the await outside the `{{#each}}`.", .{ name, what, g.opts.schema.name });
+        if (item) return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}, in a `{{:then}}` or `{{:catch}}` part: a task that reads an item is not built yet there (the platform lowers a part from its view, whose start knows no item; an await in an `{{#each}}` outside a part binds the item at its start). Read model fields, `{{@const}}` names of them, or the value of the part, or put the `{{#each}}` outside the part.", .{ name, what });
         return g.fail(pos, "AWAIT TASK", "The task of `{{#await}}` reads `{s}`, {s}: the task reads the model when it starts, where no event or prop is known. Read model fields, `{{@const}}` names of them, or the value of a `{{:then}}` part around it.", .{ name, what });
     }
 
@@ -5034,7 +5074,9 @@ pub const Gen = struct {
             const chain = try g.partChain(aw.outer);
             const vs = try g.partParams(chain, body.text.items);
             const mp = if (usesWord(body.text.items, "m")) "m" else "_m";
-            const head = try g.print("boink_task_{d} = |{s}{s}{s}|", .{ id, vs, if (vs.len > 0) ", " else "", mp });
+            // A task that reads an item takes its env (AW6.2): `m, env, d`.
+            const ep = if (!aw.item) "" else try g.print(", {s}env, {s}d", .{ if (usesWord(body.text.items, "env")) "" else "_", if (usesWord(body.text.items, "d")) "" else "_" });
+            const head = try g.print("boink_task_{d} = |{s}{s}{s}{s}|", .{ id, vs, if (vs.len > 0) ", " else "", mp, ep });
             if (aw.task_lines.len == 0) {
                 var b: Buf = .{};
                 try b.f(a, "{s} ", .{head});
@@ -5048,7 +5090,16 @@ pub const Gen = struct {
                 try o.lines(a, 1, b);
                 try o.ln(a, 0, "}");
             }
-            if (aw.outer == null) {
+            if (aw.outer == null and aw.item) {
+                // The view's start has no env (`View.await`): the op list binds the item
+                // (`boink_aw`). A template app runs the op list (W7); the view of a test host
+                // or `Template.lower` shows the pending part.
+                try o.ln(a, 0, "");
+                try o.ln(a, 0, "# The view's start of an await whose task reads an item: the view knows no env at the start,");
+                try o.ln(a, 0, "# so it starts no task; the op list (`boink_aw`) binds the item from the host's call.");
+                try o.ln(a, 0, try g.print("boink_await_{d} : Str, Ctx({s}), (View({s}) => {{}}) => {{}}", .{ id, M, M }));
+                try o.ln(a, 0, try g.print("boink_await_{d} = |_boink_k, _boink_ctx, _boink_settle!| {{}}", .{id}));
+            } else if (aw.outer == null) {
                 try o.ln(a, 0, "");
                 try o.ln(a, 0, try g.print("boink_await_{d} = {s}", .{ id, try g.startCall(@intCast(id)) }));
             }
@@ -5829,18 +5880,46 @@ pub const Gen = struct {
             try o.ln(a, 0, "# The start box of an await (op 17, docs/BOINK_TASK_WRITES.md 4.3): the host calls it with");
             try o.ln(a, 0, "# the pending part's block (the task's owner) and the key; the settle gives the platform");
             try o.ln(a, 0, "# that block and the part, and the platform lowers the part and swaps it in.");
-            try o.ln(a, 0, "boink_aw = |boink_j, boink_cx, boink_settle!| {");
-            try o.ln(a, 1, "boink_s = match boink_j {");
-            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}", .{ id, id }));
-            try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
-            try o.ln(a, 1, "}");
-            try o.ln(a, 1, "Box.box(");
-            try o.ln(a, 2, "|boink_c| {");
-            try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
-            try o.ln(a, 3, "boink_c.model");
-            try o.ln(a, 2, "},");
-            try o.ln(a, 1, ")");
-            try o.ln(a, 0, "}");
+            var any_item = false;
+            for (g.awaits.items) |aw| if (aw.outer == null and aw.item) {
+                any_item = true;
+            };
+            if (!any_item) {
+                try o.ln(a, 0, "boink_aw = |boink_j, boink_cx, boink_settle!| {");
+                try o.ln(a, 1, "boink_s = match boink_j {");
+                for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}", .{ id, id }));
+                try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
+                try o.ln(a, 1, "}");
+                try o.ln(a, 1, "Box.box(");
+                try o.ln(a, 2, "|boink_c| {");
+                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_c.model");
+                try o.ln(a, 2, "},");
+                try o.ln(a, 1, ")");
+                try o.ln(a, 0, "}");
+            } else {
+                // AW6.2: the task of an await in an `{#each}` item binds the item at its start,
+                // from the host's call: the model and the env of the await's block (depth 0).
+                try o.ln(a, 0, "# A task that reads an `{#each}` item binds it at the start (AW6.2): its function gets the");
+                try o.ln(a, 0, "# model and the env of the call, the env of the await's block in its item.");
+                try o.ln(a, 0, "boink_aw = |boink_j, boink_cx, boink_settle!|");
+                try o.ln(a, 1, "Box.box(");
+                try o.ln(a, 2, "|boink_c| {");
+                try o.ln(a, 3, "boink_s = match boink_j {");
+                for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) {
+                    if (aw.item) {
+                        var parts: [2][]const u8 = undefined;
+                        for ([_]?u32{ aw.then_, aw.catch_ }, 0..) |op, k| parts[k] = if (op) |pp| try g.print("boink_part_{d}", .{pp}) else "|_| View.text(\"\")";
+                        try o.ln(a, 4, try g.print("{d} => boink_start(|_| boink_task_{d}(Box.unbox(boink_c.model), boink_c.env, 0), {s}, {s})", .{ id, id, parts[0], parts[1] }));
+                    } else try o.ln(a, 4, try g.print("{d} => boink_await_{d}", .{ id, id }));
+                };
+                try o.ln(a, 4, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
+                try o.ln(a, 3, "}");
+                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_c.model");
+                try o.ln(a, 2, "},");
+                try o.ln(a, 1, ")");
+            }
         }
         try o.ln(a, 0, "");
         try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ sp, cx, sx }));
@@ -7418,4 +7497,43 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = sel };
     try std.testing.expectError(error.Reported, compile(a, sel, .{ .file = "M.boink", .module = "M" }, &d3));
     try std.testing.expectEqualStrings("AWAIT EACH", d3.items.items[0].title);
+}
+
+test "await item (AW6.2): a task that reads an `{#each}` item binds it at the start in the op list; the key is the item path; a part and dvui stay AWAIT TASK" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nimport core.Io\nRow : { id : U64, q : Str, n : U64 }\nModel : { rows : List(Row), lang : Str }\nload! : Str, Str, Io({}) => Try(Str, [Canceled])\nload! = |q, l, _io| Ok(\"${q}${l}\")\n</script>\n";
+    const src = head ++ "<main><ul>{#each rows as row (row.id)}<li>{#await |io| load!(row.q, lang, io)}<i>{row.n}</i>{:then s}<b>{s}</b>{/await}</li>{/each}</ul></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        // The task takes the model and the item's env; its prelude reads the item.
+        "boink_task_0 = |m, env, d| {\n\trow = boink_item_0(m, env, d)\n\tlang = m.lang\n",
+        // The key: the model name and the item path the task reads.
+        "Str.inspect((row.q, lang))",
+        // The op list's start box binds at the start, from the host's call.
+        "0 => boink_start(|_| boink_task_0(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_0, |_| View.text(\"\"))",
+        "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
+        // The view's start knows no env: it starts nothing.
+        "boink_await_0 = |_boink_k, _boink_ctx, _boink_settle!| {}",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    if (std.mem.indexOf(u8, out.explain, "{#await} key (the model names and item paths the task reads)  reads lang rows rows.q") == null) {
+        std.debug.print("explain:\n{s}\n", .{out.explain});
+        return error.TestUnexpectedResult;
+    }
+    // In a part (lowered from its view) and on dvui: AWAIT TASK, with the reason.
+    const part = head ++ "<main>{#await |io| load!(lang, lang, io) then s}<ul>{#each rows as row (row.id)}<li>{#await |io| load!(row.q, s, io) then t}<b>{t}</b>{/await}</li>{/each}</ul>{/await}</main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = part };
+    try std.testing.expectError(error.Reported, compile(a, part, .{ .file = "M.boink", .module = "M" }, &d2));
+    try std.testing.expectEqualStrings("AWAIT TASK", d2.items.items[0].title);
+    try std.testing.expect(std.mem.indexOf(u8, d2.items.items[0].body, "in a `{:then}` or `{:catch}` part") != null);
+    const dv = head ++ "<window><column>{#each rows as row (row.id)}<column>{#await |io| load!(row.q, lang, io) then t}<label>{t}</label>{/await}</column>{/each}</column></window>";
+    var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    try std.testing.expectError(error.Reported, compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d3));
+    try std.testing.expectEqualStrings("AWAIT TASK", d3.items.items[0].title);
+    try std.testing.expect(std.mem.indexOf(u8, d3.items.items[0].body, "not built yet on the dvui target") != null);
 }

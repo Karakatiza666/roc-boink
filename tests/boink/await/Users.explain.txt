@@ -21,3 +21,9 @@ Users.boink:58:2  scope  {:then} part  reads nothing (its root scope `/@part`: a
 Users.boink:58:10  hole  {#await} key (the model names the task reads)  reads nothing
 Users.boink:59:7  hole  text  reads nothing
 Users.boink:59:11  hole  text  reads picked
+Users.boink:64:3  keys  {#each team as u (u.id)}  reads team
+Users.boink:66:13  hole  {#await} key (the model names and item paths the task reads)  reads team team.id
+Users.boink:67:10  hole  text  reads team team.name
+Users.boink:68:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Users.boink:69:10  hole  text  reads team
+Users.boink:69:24  hole  text  reads team team.name

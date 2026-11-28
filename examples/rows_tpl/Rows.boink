@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+Row : { id : U64, q : Str, n : U64 }
+
+Model : { rows : List(Row), other : U64 }
+
+# The task of each row (docs/BOINK_TASK_WRITES.md "AW6.2 result"): it reads the row's `q`.
+# The dev server answers `/after/<ms>` after <ms> milliseconds: a query "slow" takes 2 s.
+look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! = |q, io| {
+	body = io.get_text!(if q == "slow" "/after/2000" else "/after/300")?
+	Ok("${q}: ${body}")
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 0 }, { id: 3, q: "c", n: 0 }], other: 0 }
+</script>
+
+<main>
+	<button id="other" onclick={|_| other = other + 1}>other {other}</button>
+	<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
+	<ul id="rows">
+		{#each rows as row (row.id)}
+			<li id="row-{row.id}">
+				<button id="edit-{row.id}" onclick={|_| row.q = "${row.q}x"}>edit</button>
+				<button id="bump-{row.id}" onclick={|_| row.n = row.n + 1}>bump {row.n}</button>
+				<button id="drop-{row.id}" onclick={|_| drop(row)}>drop</button>
+				{#await |io| look!(row.q, io)}
+					<i id="wait-{row.id}">wait {row.q}</i>
+				{:then got}
+					<b id="got-{row.id}">{got}</b>
+				{/await}
+			</li>
+		{/each}
+	</ul>
+</main>

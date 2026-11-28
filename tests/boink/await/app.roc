@@ -22,10 +22,11 @@ view : View(Model)
 view = Users.view
 
 start : Model
-start = { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en" }
+start = { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang: "en", team: [{ id: 5, name: "e" }] }
 
-# Three awaits, pending, with their keys: the names the task reads, `key=`, and none.
+# Four awaits, pending, with their keys: the names the task reads, `key=`, none, and the
+# item path the task in the `{#each}` item reads (`u.id`, AW6.2).
 expect {
 	h = TestHost.start(view, start)
-	h.awaits() == ["1", "1/0", ""] and h.lawful()
+	h.awaits() == ["1", "1/0", "", "5"] and h.lawful()
 }

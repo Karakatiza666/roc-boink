@@ -284,7 +284,8 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | `{#await t}` | `t : Io({}) => Try(v, [Canceled, ..e])`. The body up to `{:then}` is the pending part |
 | `{:then v}`, `{:catch e}` | The part for `Ok(v)`, and for `Err(e)` other than `Canceled`. Either may be left out (then nothing shows) |
 | `{#await t then v}` | No pending part |
-| `key={e}` on `{#await}` | Restart when `e` changes. Default: the model bindings that `t` reads (as a hole's read set) |
+| `key={e}` on `{#await}` | Restart when `e` changes. Default: the model bindings that `t` reads (as a hole's read set), and the item paths it reads in an `{#each}` item (`row.q`, AW6.2) |
+| When `t` reads its inputs | At the start (decision D3 of `.tmp/design/aw5-aw6.md`): a new key starts the task with the model and, in an `{#each}` item, the item of that moment. With `key=`, the inputs are those of the last key change: a write that does not change the key does not reach a running or settled task. A task of the model only reads the model with `io.read!` at its start; a task that reads an item binds it from the host's call of the start box (AW6.2, op list only) |
 
 ### 4.2 Meaning in Boink terms
 
@@ -1807,3 +1808,70 @@ The short form's task gives a list (`words!`), shown with `{#each words as w (w)
 |---|---|
 | Later | Roc's type inference: in a part, `h.id == picked` (an item field of a part value compared with a model field) leaves the field types of the value unresolved (`missing method to_str`), while `n == picked` (the value itself) and `{h.name}` type-check. The golden uses `{h.name} n={count}`. An item's field compared with a model field needs a typed helper in the `<script>` until then |
 | AW6.2 | A task that reads an item (op list) |
+
+## AW6.2 result: a task that reads an `{#each}` item
+
+Built 2026-11-28 on AW6.4 (`b22b936` + AW6.4), as steps 6.2a and 6.2b of `.tmp/design/aw5-aw6.md` 4.3 (decision D3: an item task binds its inputs at the start). boink only: `zig/boink/src/gen.zig`. Core, the flavors, the engine, the hosts and `build.zig` are unchanged: the engine's start of an await (`awaitKey`) already gives the start box a `Call` with the model, the env of the await's block and the pending block.
+
+### AW6.2.1 What was built
+
+| Part | Change |
+|---|---|
+| The check | `lowerAwait` accepts a task that reads an `{#each}` item, its index or `selected` (also through a `{@const}` or a snippet argument) in the op list. In a `{:then}` or `{:catch}` part (the platform lowers it from its view) and on DVUI (the view lowering) it stays `AWAIT TASK`, with a message that names the reason. A prop or a handler name is `AWAIT TASK` as before |
+| The task function | `boink_task_K = \|m, env, d\| { row = boink_item_1(m, env, d) ... \|io\| ... }`: the prelude reads the item as a hole does |
+| Bind at start | `boink_aw` matches the await number in the start box, so an item task's arm can read the host's call: `K => boink_start(\|_\| boink_task_K(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_P, ...)`. The task gets the model and the env of that call (the item's index at depth 0), at the start. The owner of the task is the pending block (`boink_cx(boink_c.block)`), so a removed item cancels its task. A template with no item task keeps the old `boink_aw` (every golden with no item task is byte-identical) |
+| Default key | `Str.inspect` of the model names and the item paths the task reads: `Str.inspect(row.q)`, not the whole item. Its read set is those paths at their depth (`rows.q`) and the lists around it, so a write of another field of the item (`row.n`, label `rows[].n`) does not change the key. An index and `selected` go in by name |
+| `key=` | As before; its holes may read the item. The inputs are those of the last key change (D3) |
+| The view | The view's `Await` has no env at its start (`View.await`): `boink_await_K = \|_boink_k, _boink_ctx, _boink_settle!\| {}` starts no task. A template app runs the op list (W7); a test host or `Template.lower` of the view shows the pending part |
+| `boink explain` | The key row says `{#await} key (the model names and item paths the task reads)  reads team team.id` |
+
+### AW6.2.2 Starts, cancels, settles, hole calls (`tests/e2e/rows_tpl_test.roc`, check host)
+
+`examples/rows_tpl`: 3 rows (`a`, `slow` of 2 s, `c`), each with `{#await |io| look!(row.q, io)}`.
+
+| Step | Starts | Settles | Tasks | Calls, keys | Checked |
+|---|---|---|---|---|---|
+| Mount | 3 | 2 (rows 1, 3) | 1 | 2, 3 (the last settle) | each row shows its own result; law |
+| Drop row 2 (`drop(row)`) | 3 | 2 | 0: 1 cancel | 1, 1 | law; 2.5 s later still 2 settles: no stale settle (the check host reports one as a broken promise) |
+| Swap (`rows.swap(0, 1)`, an edit) | 3 | 2 | 0 | 0, 0 | the rows move, their parts stay; law |
+| `row.n` of row 1 (not read by the task) | 3 | 2 | 0 | 8, 0 | no new start; law |
+| `row.q` of row 3 (read by the task) | 4 | 2 | 1 | 8, 0 | row 3 is pending (`wait cx`), row 1 keeps its part; law |
+| Settle of row 3 | 4 | 3 | 0 | 2, 0 | `cx: "after 300"`; law |
+
+The 8 calls of an item field write are the holes of both rows that read `rows` (the list around them) or the field: the key hole of each row is called and gives the same key for row 1.
+
+### AW6.2.3 Choices
+
+| Choice | Why |
+|---|---|
+| Bind from the start box's call (D3) | The call has the model and the item's env at the start; a read at the task's first step would need the env inside the task (`Io` gives it only to the platform) |
+| Item paths in the key, not `Str.inspect(row)` | A key of the whole item changes when any field changes (the task would restart on `row.n`), and costs an inspect of the whole item at each key-hole call |
+| A no-op start in the view | The view's start (`Str, Ctx, settle`) knows no env, so it cannot bind the item; a start that read item 0 would be wrong. The op list is what a template app runs |
+| No change of `boink_aw` with no item task | The match stays outside the box, so the other await goldens are unchanged |
+
+### AW6.2.4 Gates (each capped, one at a time; base AW6.4 on `b22b936`; `.tmp/aw64/aw62-*.res`)
+
+| Gate | Result |
+|---|---|
+| `boink-test` (zig step, roc-run-shim) | pass: unit tests (with "await item (AW6.2)"), `tests/boink/await` (view, map, explain; roc check, roc test: the pending keys `["1", "1/0", "", "5"]` and the law), `err_await_task` (now an item task in a part), `boink check examples/rows_tpl/app.roc`; every other golden unchanged |
+| `boink-lsp-test` | pass (`lsp: 0 failed`) |
+| `e2e-templates` | `boink e2e: passed 24, failed 0` (with `rows_tpl_test`), run as two capped parts (16 and 8 tests): the whole step takes more than the 600 s cap |
+| `e2e-web-2` (`scripts/ci.sh`; `rows_tpl_test` is in part 2, `tests/e2e/parts.txt`) | pass, 32 of 32 browser tests, 311 s |
+| `dvui-tpl` (`scripts/ci.sh`) | pass |
+| `sizes` | pass: every size equals the record (no app in the list has an await) |
+
+### AW6.2.5 Mutants (each capped; `.tmp/aw64/mut-*.res`)
+
+| Mutant | Caught by |
+|---|---|
+| `m4_env_empty`: the start box binds with the env `[]` | `rows_tpl_test` `Mount`: row 3 shows row 1's result (`a: "after 300"\|a: "after 300"`) |
+| `m5_key_no_items`: the item paths left out of the default key | `rows_tpl_test` `Edit`: a write of `row.q` starts no task (`3\|undefined\|...`) |
+| `m6_owner_root`: the task's owner is the root block, not the item's pending block | `rows_tpl_test` `DropCalls` (`0\|0`: the drop of row 2 is not the drop self of a row with no task of its own) |
+
+### AW6.2.6 Left for later rows
+
+| Row | What |
+|---|---|
+| Later | An item task in a `{:then}` or `{:catch}` part, and on DVUI: the view's start would need the env (a core change: `View.await` with the call's model and env, or `Ctx` access to the block's env) |
+| Later | The view of a template with an item task starts no task for it (`TestHost`, `Template.lower`) |
+| AW6.3 | `{#await}` in a component |
