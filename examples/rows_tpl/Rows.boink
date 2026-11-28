@@ -1,28 +1,59 @@
 <script lang="roc">
 import core.Ctx
 import core.Io
+import core.Writer
 
 Row : { id : U64, q : Str, n : U64 }
 
-Model : { rows : List(Row), other : U64 }
+Model : { rows : List(Row), other : U64, probe : Bool, tag : Str }
 
-# The task of each row (docs/BOINK_TASK_WRITES.md "AW6.2 result"): it reads the row's `q`.
-# The dev server answers `/after/<ms>` after <ms> milliseconds: a query "slow" takes 2 s.
+# The task of each row (docs/BOINK_TASK_WRITES.md "AW6.2 result"): it reads the row's `q`;
+# the nested task in its `{:then}` part (AW9.2) reads it too, with "/2" after it.
+# The dev server answers `/after/<ms>` after <ms> milliseconds: a query that starts with
+# "slow" takes 2 s, so the nested task of a "slow" row runs 2 s after its own task settles.
 look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 look! = |q, io| {
-	body = io.get_text!(if q == "slow" "/after/2000" else "/after/300")?
+	body = io.get_text!(if q.starts_with("slow") "/after/2000" else "/after/300")?
 	Ok("${q}: ${body}")
+}
+
+# The probe of bind at start (AW9.2, Q2): the `late` click shows an await and starts this
+# task in the same handler. This task runs first and writes `tag` before the await's task
+# takes its first step. The await's task must see `tag` as it was at its start ("").
+late! : Io({}), Writer(Str) => Try({}, [Canceled])
+late! = |_io, w| {
+	w.write!(|_| "late")
+	Ok({})
+}
+
+tagged! : Str, Io({}) => Try(Str, [Canceled])
+tagged! = |t, io| {
+	io.sleep!(10)?
+	Ok("tag [${t}]")
 }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 0 }, { id: 3, q: "c", n: 0 }], other: 0 }
+init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 0 }, { id: 3, q: "c", n: 0 }, { id: 4, q: "slow", n: 0 }], other: 0, probe: Bool.False, tag: "" }
 </script>
 
 <main>
 	<button id="other" onclick={|_| other = other + 1}>other {other}</button>
 	<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
+	<button id="late" onclick={|_| {
+		probe = Bool.True
+		ctx.at(tag).run!(late!)
+	}}>late</button>
+	<p id="tag-now">{tag}</p>
+	{#if probe}
+		<!-- `key=` reads no field, so the write of `tag` does not start the task again. -->
+		{#await |io| tagged!(tag, io) key={"probe"}}
+			<i id="tag-wait">wait</i>
+		{:then got}
+			<b id="tag-got">{got}</b>
+		{/await}
+	{/if}
 	<ul id="rows">
 		{#each rows as row (row.id)}
 			<li id="row-{row.id}">
@@ -32,7 +63,15 @@ init! = |_flags, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "slow", n: 
 				{#await |io| look!(row.q, io)}
 					<i id="wait-{row.id}">wait {row.q}</i>
 				{:then got}
-					<b id="got-{row.id}">{got}</b>
+					<span>
+						<b id="got-{row.id}">{got}</b>
+						<!-- AW9.2: an item task in a part: it binds the row at its start. -->
+						{#await |io| look!("${row.q}/2", io)}
+							<i id="wait2-{row.id}">wait {row.q}/2</i>
+						{:then got2}
+							<s id="got2-{row.id}">{got2}</s>
+						{/await}
+					</span>
 				{/await}
 			</li>
 		{/each}

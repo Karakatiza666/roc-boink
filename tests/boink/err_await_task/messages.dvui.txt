@@ -1,0 +1,7 @@
+── ● AWAIT TASK ── Bad.boink:18:33
+
+18 | 					<column>{#await |io| load!(row, io) then ys}<label>{ys.len()} of {xs.len()}</label>{/await}</column>
+     					                           ^
+
+The task of `{#await}` reads `row`, an `{#each}` item: a task that reads an item is not built yet on the dvui target (its view lowering has no key scope for item paths yet; on the html target the start binds the item). Read model fields, `{@const}` names of them, or the value of a `{:then}` part around it, or put the await outside the `{#each}`.
+

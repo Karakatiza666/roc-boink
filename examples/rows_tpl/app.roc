@@ -10,7 +10,8 @@ import core.Template
 import Rows
 
 # `{#await}` in an `{#each}` item whose task reads the item (docs/BOINK_TASK_WRITES.md
-# "AW6.2 result"): each row starts its own task, bound to the row at the start. Run with
+# "AW6.2 result"), and in the `{:then}` part of each row a nested one (AW9.2): each starts
+# its own task, bound to the row at the start. Run with
 # tests/e2e/rows_tpl_test.roc.
 Model : Rows.Model
 

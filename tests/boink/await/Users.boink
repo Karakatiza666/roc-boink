@@ -44,6 +44,19 @@ init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang
 			{:then n}
 				<b>{n} posts of {user.name}</b>
 			{/await}
+			<!-- AW9.2: an each over a model list in the part; each item's task reads the item
+			     (`t.id`) and binds it at its start from the call; the default key is `t.id`. -->
+			<ol>
+				{#each team as t (t.id)}
+					<li>
+						{#await |io| fetch_posts!(t.id, lang, io)}
+							<i>{t.name}...</i>
+						{:then k}
+							<b>{k} posts of {t.name} for {user.name}</b>
+						{/await}
+					</li>
+				{/each}
+			</ol>
 		</div>
 	{:catch err}
 		<p class="error">{Str.inspect(err)} <button onclick={|_| retry = retry + 1}>Retry</button></p>
@@ -66,7 +79,11 @@ init! = |_flags, _ctx| { id: 1, retry: 0, count: 0, picked: 0, tags: ["a"], lang
 				{#await |io| fetch_user!(u.id, io)}
 					<i>{u.name}</i>
 				{:then got}
-					<b>{got.name} of {u.name}</b>
+					<b>
+						{got.name} of {u.name}
+						<!-- AW9.2: an await in the part reads the outer item (`u.id`). -->
+						{#await |io| fetch_posts!(u.id, got.name, io) then c}<s>{c}</s>{/await}
+					</b>
 				{/await}
 			</li>
 		{/each}
