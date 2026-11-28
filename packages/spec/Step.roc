@@ -400,12 +400,14 @@ Step := [
 
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
 	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.3).
-	## `Press` waits for the shortcut matcher (step M4), `Focus` and `Blur` for the
-	## focus events, `Wait` and `Until` for real time, which the runner has not.
+	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
+	## Option) and `PointerMove` (the hover chain) are read since step M7. `Focus` and
+	## `Blur` wait for the focus events, `Wait` and `Until` for real time, which the
+	## runner has not.
 	macos_runs : Step -> Bool
 	macos_runs = |step|
 		match step {
-			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) => Bool.True
+			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) | Advance(_) | Press(_) | PointerMove(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True

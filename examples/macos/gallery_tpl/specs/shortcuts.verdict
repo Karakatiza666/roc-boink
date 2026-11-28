@@ -1,0 +1,20 @@
+test "Gallery: shortcuts"
+ok 1 press focused "Meta+n"
+ok 2 select-option role radiogroup "" "Shortcuts"
+ok 3 expect-visible text "1"
+ok 4 press focused "Meta+n"
+ok 5 press focused "Meta+n"
+ok 6 expect-visible text "3"
+ok 7 press focused "Shift+Meta+n"
+ok 8 press focused "n"
+ok 9 expect-visible text "3"
+ok 10 press focused "Meta+k"
+ok 11 expect-visible text "0"
+ok 12 press focused "Meta+n"
+ok 13 expect-visible text "1"
+ok 14 expect-count css "shortcut" 2
+ok 15 expect-attr css "shortcut" @0 "keys" "cmd+n"
+ok 16 expect-attr css "shortcut" @1 "keys" "cmd+k"
+ok 17 screenshot "gallery_tpl-shortcuts.png"
+ok 18 expect-law
+passed 18 of 18

@@ -1,0 +1,19 @@
+test "Gallery: ranges"
+ok 1 expect-value role slider "" @1 "-6"
+ok 2 expect-visible text "-6"
+ok 3 expect-value role slider "" @2 "200"
+ok 4 expect-visible text "200"
+ok 5 slide role slider "" @1 -13
+ok 6 slide role slider "" @2 750
+ok 7 expect-text text "-12" "-12"
+ok 8 expect-value role slider "" @1 "-12"
+ok 9 expect-value role slider "" @2 "750"
+ok 10 expect-visible text "750"
+ok 11 slide role slider "" @0 130
+ok 12 expect-value role slider "" @0 "100"
+ok 13 expect-attr role progressbar "" @0 "value" "100"
+ok 14 slide role slider "" @0 25
+ok 15 expect-visible text "25"
+ok 16 expect-attr role progressbar "" @0 "value" "25"
+ok 17 expect-law
+passed 17 of 17
