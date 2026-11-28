@@ -271,6 +271,9 @@ export fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize
 export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
     return @intFromBool(A.timer(id, time_ms));
 }
+export fn boink_engine_left(block: u32) callconv(.c) u32 {
+    return @intFromBool(A.left(block));
+}
 export fn boink_engine_live(block: u32) callconv(.c) u32 {
     return @intFromBool(A.live(block));
 }
