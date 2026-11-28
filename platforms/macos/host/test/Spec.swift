@@ -244,7 +244,9 @@ extension StepRun {
             guard let box = n.view as? ListBox else { throw fail("not a list") }
             let got = box.viewCount
             fputs(box.countsLine(n), __stderrp)
-            if got < Int(try num(args[0])) || got > Int(try num(args[1])) { throw fail("views: got \(got)") }
+            let fewest = Int(try num(args[0]))
+            let most = Int(try num(args[1]))
+            if got < fewest || got > most { throw fail("views: got \(got)") }
             return
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
