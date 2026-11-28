@@ -9,8 +9,9 @@
 // has none of it.
 //
 // Step list, locators, transcript, limits and exit status: as linux_host.zig. `views`
-// counts the elements made in the step that have an AppKit view at its end; a list row
-// has one once the table has shown it (`realize`, Lists.swift).
+// counts the elements made in the step that have an AppKit view at its end, after one
+// display pass of the window; a list row has one once the table has shown it (`realize`,
+// Lists.swift).
 
 import AppKit
 import BoinkEngine
@@ -139,6 +140,9 @@ final class StepRun {
             do {
                 let w = try StepRun.words(line)
                 try step(w)
+                // One display pass, as the window server would give a shown window: a
+                // table makes the views of the rows in sight then (`realize`).
+                host.window.display()
                 if w[0] != "dump" && w[0] != "render" { summary() }
             } catch Stop.bad {
                 out.line("bad step at line \(lineNo)")

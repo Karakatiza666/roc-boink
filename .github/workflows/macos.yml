@@ -203,4 +203,5 @@ jobs:
             .tmp/macos/*.out
             .tmp/macos/*.err
             .tmp/macos/*.png
+          include-hidden-files: true
           retention-days: 7
