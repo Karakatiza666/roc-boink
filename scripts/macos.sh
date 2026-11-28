@@ -13,6 +13,11 @@
 #                                      .tbd stubs of the Mac's own SDK that the link needs
 #                                      (libobjc, the frameworks and the Swift runtime
 #                                      libraries; never downloaded, never shipped)
+#                                      and platforms/macos/targets/macos-sysroot (sysroot)
+#   scripts/macos.sh sysroot           platforms/macos/targets/macos-sysroot: a link to this
+#                                      Mac's SDK, which roc's linker takes as -syslibroot, so
+#                                      the stubs' re-exports (Foundation of libswiftFoundation,
+#                                      libobjc of the frameworks) resolve by install name
 #   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
 #                                      host, into .tmp/macos/APP
 #   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
@@ -85,6 +90,7 @@ host() {
 		cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$TARGET/$f.tbd" || { echo "macos: $f.tbd is not in $sdk" >&2; return 1; }
 	done
 	echo "macos: $TARGET/libhost.a ($(du -k "$TARGET/libhost.a" | cut -f1) KB), stubs: $(cd "$TARGET" && ls *.tbd | tr '\n' ' ')"
+	sysroot
 	echo "macos: libhost.a undefined symbols by owner:"
 	undefined_by_owner "$TARGET/libhost.a" || echo "macos: (the count by owner failed; it is only a report)"
 }
@@ -114,11 +120,20 @@ undefined_by_owner() { # lib
 	sed 's/^/    /' "$OUT/left.txt"
 }
 
+sysroot() {
+	local sdk
+	sdk=$(sdk_path)
+	rm -rf "$PF/targets/macos-sysroot"
+	ln -s "$sdk" "$PF/targets/macos-sysroot"
+	echo "macos: $PF/targets/macos-sysroot -> $sdk"
+}
+
 build() { # app
 	local app=$1 exe=$ROOT/$OUT/$1
 	[ -f "examples/macos/$app/app.roc" ] || { echo "macos: no examples/macos/$app/app.roc" >&2; return 1; }
 	[ -f "$TARGET/libhost.a" ] || { echo "macos: no $TARGET/libhost.a (scripts/macos.sh host)" >&2; return 1; }
 	[ -x zig-out/bin/boink ] || "$ZIG" build boink
+	[ -e "$PF/targets/macos-sysroot" ] || sysroot
 	mkdir -p "$OUT"
 	rm -f "$exe"
 	ROC=$ROC zig-out/bin/boink build --output="$exe" "examples/macos/$app/app.roc"
@@ -156,7 +171,8 @@ case ${1:-} in
 versions) versions ;;
 typecheck) typecheck ;;
 host) host ;;
+sysroot) sysroot ;;
 build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
 nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;
-*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n '2,/^# Environment/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
