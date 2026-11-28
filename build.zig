@@ -340,8 +340,8 @@ pub fn build(b: *std.Build) void {
             .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
-    // check host. e2e-templates runs all 24 tests as one job; it can go past the 600 s cap, so
-    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 8 apps, 8 tests)
+    // check host. e2e-templates runs all 25 tests as one job; it can go past the 600 s cap, so
+    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 9 apps, 9 tests)
     // are its two parts (BOINK_E2E_PART). Run them one at a time: they use the same port.
     for ([_][]const u8{ "", "1", "2" }) |part| {
         const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });

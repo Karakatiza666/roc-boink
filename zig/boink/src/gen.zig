@@ -5800,8 +5800,10 @@ pub const Gen = struct {
         const M = g.model;
         const sp = if (C) "scope, props, " else "";
         const any_with = mainArms(g.acts_with.items) > 0;
-        // An await in the op list (op 17): `ops` takes the platform's settle, and each op gets it.
-        const sx = if (g.op_settle) ", boink_settle!" else "";
+        // An await in the op list (op 17), or a plain view (its awaits, AW11): `ops` takes the
+        // platform's settle, and each op gets it.
+        const settles = g.op_settle or g.raw_ops.items.len > 0;
+        const sx = if (settles) ", boink_settle!" else "";
         try o.ln(a, 0, "");
         try o.ln(a, 0, "# ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----");
         try o.ln(a, 0, "# The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as");
@@ -5879,10 +5881,11 @@ pub const Gen = struct {
         if (g.raw_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The plain views used here, lowered at run time.");
-            try o.ln(a, 0, try g.print("boink_raw : U64, (U32 -> Ctx({s})) -> Template({s})", .{ M, M }));
-            try o.ln(a, 0, "boink_raw = |boink_n, boink_cx|");
+            // The template's settle settles an await in the view (AW11).
+            try o.ln(a, 0, try g.print("boink_raw : U64, (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
+            try o.ln(a, 0, "boink_raw = |boink_n, boink_cx, boink_settle!|");
             try o.ln(a, 1, "match boink_n {");
-            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower({s}, boink_cx)", .{ k, r }));
+            for (g.raw_ops.items, 0..) |r, k| try o.ln(a, 2, try g.print("{d} => Template.lower_settle({s}, boink_cx, boink_settle!)", .{ k, r }));
             try o.ln(a, 2, "_ => Template.{ ops: [], gates: [] }");
             try o.ln(a, 1, "}");
         }
@@ -5967,7 +5970,9 @@ pub const Gen = struct {
             }
         }
         try o.ln(a, 0, "");
-        try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ sp, cx, sx }));
+        // Only an await or a switch branch with a plain view reads the settle in an op.
+        const ox = if (settles and !g.op_settle and g.branch_tables.items.len == 0) ", _boink_settle!" else sx;
+        try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ sp, cx, ox }));
         try o.ln(a, 1, "boink_code = boink_o.c");
         try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
@@ -6008,13 +6013,13 @@ pub const Gen = struct {
         try o.ln(a, 0, "");
         if (has_raw) {
             // A plain view brings its gates: fold ops and gates, renumbering its gate ops.
-            try o.ln(a, 0, try g.print("boink_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> Template({s})", .{ M, if (g.op_settle) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
+            try o.ln(a, 0, try g.print("boink_tmpl : List({{ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 }}), (U32 -> Ctx({s})), _{s} -> Template({s})", .{ M, if (settles) try g.print(", (U32, View({s}) => {{}})", .{M}) else "", M }));
             try o.ln(a, 0, try g.print("boink_tmpl = |boink_spec, boink_cx, boink_st{s}| {{", .{sx}));
             try o.ln(a, 1, "boink_acc = boink_spec.fold(");
             try o.ln(a, 2, "{ ops: [], gates: [] },");
             try o.ln(a, 2, "|boink_a, boink_o|");
             try o.ln(a, 3, "if (boink_o.c == 101) {");
-            try o.ln(a, 4, "boink_lt = boink_raw(boink_o.i, boink_cx)");
+            try o.ln(a, 4, "boink_lt = boink_raw(boink_o.i, boink_cx, boink_settle!)");
             try o.ln(a, 4, "boink_base = boink_a.gates.len().to_u32_wrap()");
             try o.ln(a, 4, "boink_ops = Template.ops_of(boink_lt).map(|boink_p| if (boink_p.code == 9 and boink_p.n >= 2) { ..boink_p, n: boink_p.n + boink_base } else boink_p)");
             try o.ln(a, 4, "{ ops: boink_a.ops.concat(boink_ops), gates: boink_a.gates.concat(Template.gates_of(boink_lt)) }");
@@ -6044,7 +6049,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "boink_template = |scope, props, boink_cx, boink_st| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)");
         } else {
             try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
-            const st = if (g.op_settle) "boink_settle!" else "_boink_settle!";
+            const st = if (settles) "boink_settle!" else "_boink_settle!";
             if (has_raw) {
                 try o.ln(a, 0, try g.print("boink_template = |boink_cx, {s}| boink_tmpl(boink_spec_0, boink_cx, boink_stubs({{}}){s})", .{ st, sx }));
             } else {

@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+import Lookup
+
+Model : { look : Lookup.Model, other : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { look: { id: 1, n: 0 }, other: 0 }
+</script>
+
+<main>
+	<button id="other" onclick={|_| other = other + 1}>{other}</button>
+	{@render Lookup.view at look}
+</main>

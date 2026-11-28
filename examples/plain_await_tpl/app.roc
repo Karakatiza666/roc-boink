@@ -1,0 +1,24 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Page
+
+# An `Html.await` in a plain view inside a template (BOINK_CONSOLIDATE AW11): Page.boink
+# places the plain view Lookup.roc at `look`; its await settles through the settle of the
+# template's `ops`. Run with tests/e2e/plain_await_tpl_test.roc.
+Model : Page.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Page.init!(flags, ctx)
+
+view : View(Model)
+view = Page.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Page.ops

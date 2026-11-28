@@ -27,7 +27,7 @@
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
 #                      verdict lines equal the specs' .verdict goldens; no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:
-#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 8 apps; all 24 in
+#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 9 apps; all 25 in
 #                      one job went past the 600 s cap, CI2; no Playwright: skip)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on

@@ -9,18 +9,19 @@
 #   tests/e2e/writers_tpl_test.roc against examples/writers_tpl (the writers of `ctx.at`, X2),
 #   tests/e2e/calc_tpl_test.roc against examples/calc_tpl (the hole calls of each key, V3c),
 #   tests/e2e/search_tpl_test.roc against examples/search_tpl (`{#await}`: a new key cancels, catch, retry; AW3),
-#   tests/e2e/rows_tpl_test.roc against examples/rows_tpl (`{#await}` in each item, its task reads the item; AW6.2).
+#   tests/e2e/rows_tpl_test.roc against examples/rows_tpl (`{#await}` in each item, its task reads the item; AW6.2),
+#   tests/e2e/plain_await_tpl_test.roc against examples/plain_await_tpl (an `Html.await` in a plain view settles; AW11).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl}.wasm and
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part. Each part builds only its own apps:
 #   1: examples/todomvc_tpl and the 16 tests of examples/todomvc/tests/
 #      (zig build e2e-templates-1);
-#   2: the other 8 apps and their 8 tests under tests/e2e/ (zig build e2e-templates-2).
+#   2: the other 9 apps and their 9 tests under tests/e2e/ (zig build e2e-templates-2).
 # No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
 set -u
 part=${BOINK_E2E_PART:-}
@@ -50,7 +51,7 @@ if [ "$part" != 1 ]; then
     scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
   done
   # Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
-  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl; do
+  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl; do
     scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
   done
 fi
@@ -92,7 +93,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 tests1="examples/todomvc/tests/*_test.roc"
-tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc"
+tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc"
 case $part in
   1) tests=$tests1 ;;
   2) tests=$tests2 ;;

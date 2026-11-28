@@ -71,29 +71,36 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 	## Lower a view. `ctx` gives the Ctx of a block handle.
 	lower : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {}, roots: |part| [part] }, stubs({}), lower_attr)
+	lower = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {} }, stubs({}), lower_attr)
 
 	## `lower` for a platform that settles await blocks: `settle!(block, table)` hands the
 	## host the table of a settled part, for the await whose pending part is the block
 	## `block`. `roots(part)` gives the roots of that table, a stack: the part, then op 0
 	## (the platform's law flavor: a text hole that renders the part; release: `Text("")`).
 	lower_await : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
-	lower_await = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!, roots }, stubs({}), lower_attr)
+	lower_await = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!: table_settle(ctx, settle!, roots, lower_attr) }, stubs({}), lower_attr)
+
+	## `lower` for a template whose platform lowers a settled part: `settle!(block, part)`
+	## hands the platform the settled part as a view, for the await whose pending part is
+	## the block `block` (the settle of a boink template's `ops`; a plain view in a
+	## boink template, AW11).
+	lower_settle : View(s), (U32 -> Ctx(s)), (U32, View(s) => {}) -> Template(s)
+	lower_settle = |node, ctx, settle!| lower_node([node], { ctx, settle! }, stubs({}), lower_attr)
 
 	## The table of a settled part: op 0 is its render closure (a text hole the host
 	## never mounts; the platform's law render, "" in a release build), then the part.
 	settled : View(s), (U32 -> Ctx(s)), (View(s) -> List(View(s))) -> Template(s)
-	settled = |part, ctx, roots| lower_node(roots(part), { ctx, settle!: |_, _| {}, roots }, stubs({}), lower_attr)
+	settled = |part, ctx, roots| lower_node(roots(part), { ctx, settle!: |_, _| {} }, stubs({}), lower_attr)
 
 	## The table of a settled part for a platform that settles (`settled` with the settle of
 	## `lower_await`): an await in the part settles too. The op list flavor of a platform
 	## gives a template's `ops` a settle that lowers the part with it (boink, step AW3).
 	settled_await : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
-	settled_await = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!, roots }, stubs({}), lower_attr)
+	settled_await = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!: table_settle(ctx, settle!, roots, lower_attr) }, stubs({}), lower_attr)
 
 	## `settled_await` with the checked attribute lowering (`lower_await_checked`).
 	settled_await_checked : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
-	settled_await_checked = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!, roots }, stubs({}), lower_attr_checked)
+	settled_await_checked = |part, ctx, settle!, roots| lower_node(roots(part), { ctx, settle!: table_settle(ctx, settle!, roots, lower_attr_checked) }, stubs({}), lower_attr_checked)
 
 	## `lower` for a host that reports an item action outside its list
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
@@ -101,12 +108,12 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## desktop platform uses it; the web platform uses `lower_await`, so its apps carry
 	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
-	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {}, roots: |part| [part] }, stubs({}), lower_attr_checked)
+	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {} }, stubs({}), lower_attr_checked)
 
 	## `lower_checked` for a platform that settles await blocks, as `lower_await` is for
 	## `lower` (the desktop platforms).
 	lower_await_checked : View(s), (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))) -> Template(s)
-	lower_await_checked = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!, roots }, stubs({}), lower_attr_checked)
+	lower_await_checked = |node, ctx, settle!, roots| lower_node([node], { ctx, settle!: table_settle(ctx, settle!, roots, lower_attr_checked) }, stubs({}), lower_attr_checked)
 
 	## The gates of a template, by gate number (an op with code 9 and `n` 2 + the number).
 	## A separate list, not an op field: an op field costs every app code (docs 7.2).
@@ -119,8 +126,16 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 
 Act(s) : [Pure(Out.Fn(s)), With(Ctx.Act(s))]
 
-# The platform for the lowering: the Ctx of a block, and the settle of an await.
-Pf(s) : { ctx : U32 -> Ctx(s), settle! : U32, Template(s) => {}, roots : View(s) -> List(View(s)) }
+# The platform for the lowering: the Ctx of a block, and the settle of an await, which
+# gets the pending part's block and the settled part.
+Pf(s) : { ctx : U32 -> Ctx(s), settle! : U32, View(s) => {} }
+
+# The settle of a platform that takes the table of a settled part (`lower_await`): it lowers
+# the part here (its roots by `roots`, op 0: its render closure) with this same settle, and
+# hands `settle!` the table. Only the start of an await calls it, so an app with no await
+# links no settle code.
+table_settle : (U32 -> Ctx(s)), (U32, Template(s) => {}), (View(s) -> List(View(s))), LowerAttr(s) -> (U32, View(s) => {})
+table_settle = |ctx, settle!, roots, la| |block, part| settle!(block, lower_node(roots(part), { ctx, settle!: table_settle(ctx, settle!, roots, la) }, stubs({}), la))
 
 Stubs(s) : { text : Box((Template.Call(s) -> Str)), keys : Box((Template.Call(s) -> List(Str))), act : Box((Template.Call(s) => Box(s))), branch : Box((Template.Call(s) -> Template(s))) }
 
@@ -168,7 +183,7 @@ lower_node = |roots, pf, st, la| {
 			Derive(g) => { code: 16, n: 0, a: "", b: "", text: st.text, keys: st.keys, act: st.act, branch: derive_box(g, pf, la) }
 			# An await (code 17): its key hole, the start of its task (`act`, called with the
 			# pending part's block and the key in `ev`), its pending part after it.
-			Await(k, _, t) => { code: 17, n: 0, a: "", b: "", text: text_box(k), keys: st.keys, act: await_box(t, pf, la), branch: st.branch }
+			Await(k, _, t) => { code: 17, n: 0, a: "", b: "", text: text_box(k), keys: st.keys, act: await_box(t, pf), branch: st.branch }
 			# A subscription is not a DOM node.
 			Sub(kind, arg, a) =>
 				match a {
@@ -286,13 +301,12 @@ act_box = |h, ctx|
 # the start gets the model, env and depth 0, as `act_box` gives a handler. The task
 # code is in `t` (made by `View.await`), so an app with no await builds this box but
 # links no task code.
-await_box : (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}), Pf(s), LowerAttr(s) -> Box((Template.Call(s) => Box(s)))
-await_box = |t, pf, la|
+await_box : (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}), Pf(s) -> Box((Template.Call(s) => Box(s)))
+await_box = |t, pf|
 	Box.box(
 		|c| {
-			# The settle lowers the part here (op 0: its render closure), in the closure that only
-			# `t` calls, so an app with no await links no settle code.
-			t(Box.unbox(c.model), c.env, 0, c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, lower_node((pf.roots)(part), pf, stubs({}), la)))
+			# The settle gets the pending part's block and the part (`table_settle` lowers it).
+			t(Box.unbox(c.model), c.env, 0, c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, part))
 			c.model
 		},
 	)
