@@ -25,3 +25,7 @@ left late
 click button "toggle"
 left
 dump
+# Rotate: the keyed each moves its last item first. FLIP (the places before the MOVE), no
+# other animation record; the items play their moves (specs/fade.scm checks the values).
+click button "rotate"
+dump

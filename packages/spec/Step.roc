@@ -82,6 +82,8 @@ Step := [
 	Scroll({ target : Loc, first : U64, count : U64 }),
 	ExpectRows(Loc, U64),
 	ExpectViews({ target : Loc, min : U64, max : U64 }),
+	ExpectAnim(Loc, Str),
+	ExpectLeaving(U64),
 ].{
 	is_eq : _
 
@@ -408,6 +410,7 @@ Step := [
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Slide(_, _) | Dump => Bool.True
 			Scroll(_) | ExpectRows(_, _) | ExpectViews(_) => Bool.True
+			Motion(_) | ExpectAnim(_, _) | ExpectLeaving(_) | Screenshot(_) => Bool.True
 			_ => Bool.False
 		}
 
@@ -492,6 +495,8 @@ Step := [
 			Scroll(_) => "scroll"
 			ExpectRows(_, _) => "expect-rows"
 			ExpectViews(_) => "expect-views"
+			ExpectAnim(_, _) => "expect-anim"
+			ExpectLeaving(_) => "expect-leaving"
 		}
 
 	## A check: every check is named `expect-...`.
@@ -507,7 +512,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "scroll", "expect-rows", "expect-views"]
+	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1452,7 +1457,52 @@ Step := [
 				Ok((ExpectViews({ target, min, max }), c3))
 			},
 		},
+		{
+			name: "expect-anim",
+			arity: Exactly(2),
+			parse: |c| {
+				(l, c1) = Step.loc(c)?
+				(i, c2) = Step.item(c1, "the values")?
+				v = match i {
+					F(sx) => Scm.string(sx, "the values")?
+					T(t) => t.text
+				}
+				_ = Step.anim_values(v) ? |why| Scm.bad(Step.sx_of(i), why)
+				Ok((ExpectAnim(l, v), c2))
+			},
+		},
+		{ name: "expect-leaving", arity: Exactly(1), parse: Step.count(|n| ExpectLeaving(n), "the leaving block count") },
 	]
+
+	## The values of `expect-anim`: `NAME=NUMBER` words, one space apart, each name once, the
+	## names the frame fields of the macOS animation wire (`MacAnim.Frame`).
+	anim_values : Str -> Try({}, Str)
+	anim_values = |v| {
+		names = ["opacity", "dx", "dy", "mx", "my", "sx", "sy", "rotate"]
+		var $seen = []
+		if v == "" {
+			return Err("expect-anim needs at least one NAME=NUMBER value")
+		}
+		for w in v.split_on(" ") {
+			match w.split_on("=") {
+				[n, num] => {
+					if !names.contains(n) {
+						return Err("unknown animated value ${n}; expected ${Step.or_list(names)}")
+					}
+					if $seen.contains(n) {
+						return Err("expect-anim names ${n} twice")
+					}
+					match Dec.from_str(num) {
+						Ok(_) => {}
+						Err(_) => return Err("the value of ${n} is not a number: ${num}")
+					}
+					$seen = $seen.append(n)
+				}
+				_ => return Err("an expect-anim value is NAME=NUMBER, got \"${w}\"")
+			}
+		}
+		Ok({})
+	}
 
 	## An attribute name: a bare word or a string in a form.
 	attr_name : Cur -> Try((Str, Cur), Scm.Problem)
@@ -1670,6 +1720,12 @@ expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: pr
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
+
+## The macOS animation checks (host steps).
+expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
+expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"alpha=1\"))))") == "1:56: unknown animated value alpha; expected opacity, dx, dy, mx, my, sx, sy or rotate"
+expect problem_of("(test \"t\" (steps (only macos (expect-anim (css \"text\") \"opacity=x\"))))") == "1:56: the value of opacity is not a number: x"
+expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-leaving is a host step; put it in (only HOST ...)"
 
 # Why `Native.check` refuses the effect steps (`Native.run!` runs them).
 no_effects : Str

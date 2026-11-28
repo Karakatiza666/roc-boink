@@ -180,6 +180,20 @@ extension StepRun {
             out.put("\n")
             out.moveToStderr(from: before)
             return
+        case "expect-leaving":
+            guard rest.count == 1 else { throw Stop.bad }
+            try expectNum("leaving", host.anim.leaving.count, try num(rest[0]))
+            return
+        case "motion":
+            guard rest.count == 1, rest[0] == "reduce" || rest[0] == "no-preference" else { throw Stop.bad }
+            host.anim.reduceOverride = rest[0] == "reduce"
+            return
+        case "screenshot":
+            guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            let name = StepRun.unquoted(rest[0])
+            let dir = ProcessInfo.processInfo.environment["BOINK_SHOT_DIR"] ?? FileManager.default.currentDirectoryPath
+            screenshot(name.hasPrefix("/") ? name : dir + "/" + name, layers: true)
+            return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
             guard rest.count == 1 else { throw Stop.bad }
             let want = try num(rest[0])
@@ -248,6 +262,10 @@ extension StepRun {
             let most = Int(try num(args[1]))
             if got < fewest || got > most { throw fail("views: got \(got)") }
             return
+        case "expect-anim":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectAnim(n, try text1(args, 0))
+            return
         case "expect-checked", "expect-disabled":
             guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
             let want = args[0] == "true"
@@ -305,6 +323,67 @@ extension StepRun {
             for box in lists where box.report() { sent = true }
             if !sent { return }
         }
+    }
+
+    /// The fields of node `n`'s layer now, from `presentation()` (the own state when it has
+    /// no layer): `opacity`, `dx`, `dy` (the translation), `sx`, `sy`, `rotate`; a FLIP's
+    /// translation is `mx`, `my` (multiples of its delta; nil on an axis with no delta).
+    func animFields(_ n: Node) throws -> [String: Double?] {
+        var f: [String: Double?] = ["opacity": 1, "dx": 0, "dy": 0, "mx": 0, "my": 0, "sx": 1, "sy": 1, "rotate": 0]
+        guard let layer = n.view?.layer else { return f }
+        CATransaction.flush()
+        let play = host.anim.play(of: n)
+        guard let p = layer.presentation() else {
+            if play != nil { throw fail("node \(n.id ?? noHandle) plays but its layer has no presentation()") }
+            return f
+        }
+        let t = p.transform
+        let tx = Double(t.m41), ty = Double(t.m42)
+        f["opacity"] = Double(p.opacity)
+        f["sx"] = (Double(t.m11) * Double(t.m11) + Double(t.m12) * Double(t.m12)).squareRoot()
+        f["sy"] = (Double(t.m21) * Double(t.m21) + Double(t.m22) * Double(t.m22)).squareRoot()
+        f["rotate"] = atan2(Double(t.m12), Double(t.m11)) * 180 / Double.pi
+        if let d = play?.flip {
+            f["dx"] = 0
+            f["dy"] = 0
+            // `updateValue`: a nil value is kept (a subscript set of nil removes the key).
+            f.updateValue(abs(d.x) >= 0.5 ? tx / d.x : nil, forKey: "mx")
+            f.updateValue(abs(d.y) >= 0.5 ? ty / d.y : nil, forKey: "my")
+        } else {
+            f["dx"] = tx
+            f["dy"] = ty
+        }
+        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced)\n", __stderrp)
+        return f
+    }
+
+    /// A value as `expect-anim` prints it: 2 decimals, no trailing zeros.
+    static func fmt2(_ x: Double) -> String {
+        var r = (x * 100).rounded() / 100
+        if r == 0 { r = 0 }
+        var s = String(format: "%.2f", r)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    /// `expect-anim LOC "NAME=NUMBER ..."`: each named field equals the layer's to 2 decimals.
+    func expectAnim(_ n: Node, _ want: String) throws {
+        let have = try animFields(n)
+        var ok = true
+        var got: [String] = []
+        for w in want.split(separator: " ") {
+            let parts = w.split(separator: "=", omittingEmptySubsequences: false)
+            guard parts.count == 2, let x = Double(parts[1]), let entry = have[String(parts[0])] else { throw Stop.bad }
+            guard let v = entry else {
+                ok = false
+                got.append("\(parts[0])=none (no delta on that axis)")
+                continue
+            }
+            if (v * 100).rounded() != (x * 100).rounded() { ok = false }
+            got.append("\(parts[0])=\(StepRun.fmt2(v))")
+        }
+        if !ok { throw fail("got \(got.joined(separator: " "))") }
     }
 
     /// Run a spec: the verdict lines on stdout. Exit 0 passed, 1 a failed step, 2 a bad file.

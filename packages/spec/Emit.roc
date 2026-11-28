@@ -140,7 +140,7 @@ Emit := [].{
 		q = Emit.quote
 		args = match s {
 			Click(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
-			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) => [Emit.loc(l), q(t)]
+			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
 			Press({ target, chord }) =>
 				match target {
 					Focused => ["focused", q(Step.chord_text(chord))]
@@ -154,7 +154,7 @@ Emit := [].{
 			ExpectCount(l, k) => [Emit.loc(l), k.to_str()]
 			StubHttp({ label, url, status, body, headers }) => [q(label), q(url), status.to_str(), q(body)].concat(headers.join_map(|h| [q(h.name), q(h.value)]))
 			StubHttpReject({ label, kind, detail }) => [q(label), if (kind == Network) "network" else "timeout", q(detail)]
-			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | Advance(k) | Wait(k) => [k.to_str()]
+			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | ExpectLeaving(k) | Advance(k) | Wait(k) => [k.to_str()]
 			EmitPort({ port, json }) => [q(port), q(json)]
 			AnswerPort({ occurrence, answer }) =>
 				[occurrence.to_str()].concat(

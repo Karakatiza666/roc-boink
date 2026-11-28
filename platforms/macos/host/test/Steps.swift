@@ -131,7 +131,20 @@ final class StepRun {
         host.probe = probe
         host.fakeClock = clock
         Transcript.current = out
+        clockOrigin = clock.now
+        // The animation player runs on the fake clock too (Anim.swift).
+        host.anim.fakeTime = animTime(clock.now)
+        // A run does not depend on the Mac's setting: motion is on until a `motion reduce` step
+        // (a runner may have Reduce motion set).
+        fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
+        host.anim.reduceOverride = false
     }
+
+    /// The fake clock's start: the animation player's time is seconds since then, plus 1000
+    /// (a CAAnimation `beginTime` of 0 would mean "now").
+    var clockOrigin: Int64 = 0
+
+    func animTime(_ ms: Int64) -> Double { 1000 + Double(ms - clockOrigin) / 1000 }
 
     /// Run the steps of file `path`; the exit status.
     func run(_ path: String) -> Int32 {
@@ -395,11 +408,13 @@ final class StepRun {
             if let i = bestTimer, bestEvery == nil || clock.timers[i].due <= clock.everies[bestEvery!].due {
                 let t = clock.timers.remove(at: i)
                 clock.now = t.due
+                host.anim.advance(to: animTime(clock.now))
                 let now = clock.now
                 host.turn(.timer) { boink_engine_timer(t.id, now) }
             } else if let i = bestEvery {
                 let e = clock.everies[i]
                 clock.now = e.due
+                host.anim.advance(to: animTime(clock.now))
                 clock.everies[i].due += e.period
                 let data = Array(String(clock.now).utf8)
                 let ran = host.turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(e.block, e.index, $0.baseAddress, $0.count) } }
@@ -408,6 +423,7 @@ final class StepRun {
             }
         }
         clock.now = end
+        host.anim.advance(to: animTime(clock.now))
     }
 
     func step(_ w: [String]) throws {
@@ -476,13 +492,15 @@ final class StepRun {
             (UInt32(BOINK_OP_TEXT), "TEXT"), (UInt32(BOINK_OP_ATTR), "ATTR"), (UInt32(BOINK_OP_PROP), "PROP"),
             (UInt32(BOINK_OP_BOOL), "BOOL"), (UInt32(BOINK_OP_STYLE), "STYLE"), (UInt32(BOINK_OP_SUB), "SUB"),
             (UInt32(BOINK_OP_UNSUB), "UNSUB"), (UInt32(BOINK_OP_MOVE), "MOVE"), (UInt32(BOINK_OP_REMOVE), "REMOVE"),
-            (UInt32(BOINK_OP_TIMER), "TIMER"), (UInt32(BOINK_OP_TIMER_CANCEL), "TIMER_CANCEL"),
+            (UInt32(BOINK_OP_INTRO), "INTRO"), (UInt32(BOINK_OP_LEAVE), "LEAVE"), (UInt32(BOINK_OP_REVIVE), "REVIVE"),
+            (UInt32(BOINK_OP_FLIP), "FLIP"), (UInt32(BOINK_OP_TIMER), "TIMER"), (UInt32(BOINK_OP_TIMER_CANCEL), "TIMER_CANCEL"),
         ]
         out.put("=")
         for (code, name) in names {
             if let c = probe.counts[code], c > 0 { out.put(" \(name) \(c)") }
         }
-        out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())")
+        let leaving = host.anim.leaving.count
+        out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())" + (leaving > 0 ? " leaving \(leaving)" : ""))
     }
 
     /// Each list's size and rows on stderr (not the transcript): what the table shows.
@@ -498,7 +516,9 @@ final class StepRun {
     // MARK: Screenshot
 
     /// A PNG of the window's content (`NSView.cacheDisplay`), for a person to look at.
-    func screenshot(_ path: String) {
+    /// `layers`: the layer tree as it is drawn now (`presentation()`, with the animations at
+    /// the fake time), which `cacheDisplay` does not show.
+    func screenshot(_ path: String, layers: Bool = false) {
         guard let view = host.window.contentView else { return }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -507,6 +527,18 @@ final class StepRun {
             return
         }
         view.cacheDisplay(in: view.bounds, to: rep)
+        if layers, let layer = view.layer, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            CATransaction.flush()
+            let c = ctx.cgContext
+            c.clear(CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh))))
+            c.saveGState()
+            // The bitmap has the backing scale; the layer tree is in points.
+            let scale = Double(rep.pixelsWide) / max(Double(view.bounds.size.width), 1)
+            c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            (layer.presentation() ?? layer).render(in: c)
+            c.restoreGState()
+            fputs("boink-macos: screenshot of the layer tree (presentation \(layer.presentation() != nil))\n", __stderrp)
+        }
         guard let png = rep.representation(using: .png, properties: [:]) else {
             fputs("boink-macos: screenshot: no PNG\n", __stderrp)
             return

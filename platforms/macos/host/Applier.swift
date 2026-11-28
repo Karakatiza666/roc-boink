@@ -4,8 +4,10 @@
 // nodes made at its end (C1).
 //
 // Records: TEMPLATE (with its PROTO, ATTRDEF, HANDLER and SLOT records), CLONE, TEXT,
-// ATTR, PROP, BOOL, SUB, UNSUB, MOVE, REMOVE, TIMER, TIMER_CANCEL. STYLE never comes (the
-// macOS schema has no style groups) and is fatal.
+// ATTR, PROP, BOOL, SUB, UNSUB, MOVE, REMOVE, TIMER, TIMER_CANCEL, and the animation records
+// INTRO, LEAVE, REVIVE and FLIP, which go to the player (Anim.swift, step M16). STYLE never
+// comes (the macOS schema has no style groups) and is fatal. A `data-boink-*` attribute is
+// an animation spec: the mirror keeps it for the player, no view gets it.
 //
 // Element names: a PROTO's tag is the schema's (`vstack`, `button`); the mirror holds
 // upstream's `ui-` name (`ui-vstack`, `ui-button`), which the taken view files
@@ -80,6 +82,11 @@ extension Host {
         }
         applying = false
         boink_engine_ops_clear()
+        defer {
+            // The batch's plays start after its layout; a leaving block with nothing to
+            // play is given back now (its REMOVE is a turn of its own).
+            if layout { for block in anim.finish() { giveBack(block) } }
+        }
         var reportLength = 0
         if let report = boink_engine_check_report(&reportLength), reportLength > 0 {
             var text = String(decoding: UnsafeBufferPointer(start: report, count: reportLength), as: UTF8.self)
@@ -136,6 +143,14 @@ extension Host {
             move(op.a, op.b, before: op.c)
         case UInt32(BOINK_OP_REMOVE):
             remove(op.a, op.b)
+        case UInt32(BOINK_OP_INTRO):
+            anim.intro(siblings(op.a, op.b), base: op.d)
+        case UInt32(BOINK_OP_LEAVE):
+            anim.leave(siblings(op.b, op.c), block: op.a)
+        case UInt32(BOINK_OP_REVIVE):
+            anim.revive(siblings(op.a, op.b), block: op.c)
+        case UInt32(BOINK_OP_FLIP):
+            anim.flip(before: node(op.a))
         case UInt32(BOINK_OP_TIMER):
             startTimer(op.a, UInt64(op.b) | UInt64(op.c) << 32)
         case UInt32(BOINK_OP_TIMER_CANCEL):
@@ -191,6 +206,7 @@ extension Host {
             }
             guard Int(slot.a) < protos.count else { fatal("TEMPLATE \(head.a): the slot's anchor \(slot.a) is not a proto of it") }
         }
+        anim.parseStatics(protos)
         templates[head.a] = Template(protos: protos)
         return k
     }
@@ -303,7 +319,7 @@ extension Host {
     private func write(_ n: Node, _ index: UInt32, _ name: String, _ value: String?) {
         guard Int(index) < n.defs.count else { fatal("node \(n.id ?? noHandle) has no attribute \(index) (\(name))") }
         if n.attrs[name] == value { return }
-        if n.view == nil {
+        if n.view == nil || AnimPlayer.isSpec(name) {
             if let value { n.attrs[name] = value } else { n.attrs.removeValue(forKey: name) }
             // A `list-gap` has no view: a new `rows` changes its list's table rows (C3).
             if n.name == Host.elementName("list-gap"), let list = n.parent { markChildren(list) }
@@ -339,13 +355,20 @@ extension Host {
         if n.view == nil, let name = n.name, name != Host.elementName("list-gap") {
             makeView(n)
             relayout = true
-            for d in n.defs { if let value = n.attrs[d.name] { applyAttr(n, d.name, value) } }
+            for d in n.defs where !AnimPlayer.isSpec(d.name) { if let value = n.attrs[d.name] { applyAttr(n, d.name, value) } }
             markChildren(n)
             // The table loads its rows from the node tree at the batch's end.
             (n.view as? ListBox)?.cleared()
         }
         if n.view is ListBox { return }
         for child in n.children { build(child) }
+    }
+
+    /// The outro of leaving block `block` ended (or it had none): `boink_engine_left`, one
+    /// turn; its REMOVE takes the nodes. 0 (it revived or went with a block around it): nothing.
+    func giveBack(_ block: UInt32) {
+        anim.gone(block)
+        turn(.timer) { boink_engine_left(block) }
     }
 
     // MARK: Timers and subscriptions
