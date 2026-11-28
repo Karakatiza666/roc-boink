@@ -69,6 +69,7 @@
 const std = @import("std");
 const engine = @import("root.zig");
 const ops = @import("ops.zig");
+const anim = @import("anim_eval.zig");
 
 /// `root.zig` exports the test entries.
 pub const boink_test_entries = true;
@@ -208,6 +209,23 @@ const Every = struct { block: u32, index: u32, period: i64, due: i64 };
 /// A block of a LEAVE record: its handle and its first and last node.
 const Leaving = struct { block: u32, first: u32, last: u32 };
 
+/// Spec mode (step M16): one play of a node, as the Core Animation player of the Swift host
+/// plays it (platforms/macos/host/Anim.swift), on the fake clock. `t0` is the clock time
+/// (ms) of progress 0, before the delay; `block` the leaving block of an outro.
+const Play = struct {
+    node: u32,
+    gen: u32,
+    spec: *const anim.Spec,
+    side: anim.Side,
+    t0: f64,
+    block: u32 = NONE,
+    flip: bool = false,
+};
+
+/// A FLIP mark's place before the batch: its index among its parent's children (the Linux
+/// host has no layout: a stack of rows, so a move is a change of index).
+const FlipFirst = struct { node: u32, gen: u32, index: usize };
+
 const Sink = struct {
     tmpls: std.ArrayList(?Tmpl) = .empty,
     nodes: std.ArrayList(?Node) = .empty,
@@ -228,6 +246,16 @@ const Sink = struct {
     /// The text field with the focus (handle, gen), and its caret (bytes).
     focus: [2]u32 = .{ NONE, 0 },
     caret: usize = 0,
+    /// Spec mode: the animation player (the Swift host's rules, `anim_eval.zig` values).
+    /// Off in the step list mode, whose `left` step ends the outros.
+    anim_on: bool = false,
+    specs: std.StringHashMapUnmanaged(?*anim.Spec) = .empty,
+    plays: std.ArrayList(Play) = .empty,
+    flip_first: std.ArrayList(FlipFirst) = .empty,
+    /// Leaving blocks with nothing to play: given back after the batch.
+    due_left: std.ArrayList(u32) = .empty,
+    /// Reduced motion (the `motion` step): a spec without `always` does not play.
+    reduced: bool = false,
 
     fn init() Sink {
         var s = Sink{};
@@ -300,6 +328,7 @@ const Sink = struct {
         var k: usize = 0;
         while (k < o.len) k = s.apply(arena, o, k);
         boink_engine_ops_clear();
+        defer if (s.anim_on) s.afterBatch();
         var rn: usize = 0;
         const r = boink_engine_check_report(&rn)[0..rn];
         if (r.len > 0) {
@@ -409,11 +438,15 @@ const Sink = struct {
                     break;
                 };
             },
-            ops.INTRO, ops.FLIP => {},
+            ops.INTRO => if (s.anim_on) {
+                _ = s.animRange(.intro, NONE, op.a, op.b, op.d);
+            },
+            ops.FLIP => if (s.anim_on) s.flipFirst(op.a),
             ops.LEAVE => {
                 // The nodes stay: no REMOVE until `left`.
                 _ = s.node(op.b);
                 s.leaving.append(gpa, .{ .block = op.a, .first = op.b, .last = op.c }) catch oom();
+                if (s.anim_on and !s.animRange(.leave, op.a, op.b, op.c, op.d)) s.due_left.append(gpa, op.a) catch oom();
             },
             ops.REVIVE => {
                 var found = false;
@@ -424,6 +457,13 @@ const Sink = struct {
                 };
                 if (!found) std.debug.panic("sink: REVIVE of block {d}, which is not leaving", .{op.c});
                 s.revived.append(gpa, op.c) catch oom();
+                if (s.anim_on) {
+                    for (s.due_left.items, 0..) |b, i| if (b == op.c) {
+                        _ = s.due_left.orderedRemove(i);
+                        break;
+                    };
+                    _ = s.animRange(.revive, op.c, op.a, op.b, op.d);
+                }
             },
             ops.MOVE => {
                 const range = s.takeRange(op.a, op.b);
@@ -478,6 +518,211 @@ const Sink = struct {
         print(" | views {d} calls {d} blocks {d}", .{ s.views(), s.calls, boink_engine_live_blocks() });
         if (s.leaving.items.len > 0) print(" leaving {d}", .{s.leaving.items.len});
         put("\n");
+    }
+
+    // -------------------------------------------------------------------
+    // Spec mode: the animation player (the rules of Anim.swift, step M16)
+    // -------------------------------------------------------------------
+
+    /// The spec of a `data-boink-*` text, parsed once per distinct text; null when it does
+    /// not play (a check line, once).
+    fn specOf(s: *Sink, tag: []const u8, name: []const u8, text: []const u8) ?*const anim.Spec {
+        if (s.specs.get(text)) |sp| return sp;
+        const parsed = anim.parse(text, gpa) catch oom();
+        const sp: ?*anim.Spec = switch (parsed) {
+            .ok => |v| blk: {
+                const b = gpa.create(anim.Spec) catch oom();
+                b.* = v;
+                break :blk b;
+            },
+            .bad => |why| blk: {
+                VIOLATIONS += 1;
+                errPrint("check: <{s}> {s}: {s}, it does not play (\"{s}\")\n", .{ tag, name, why, text });
+                break :blk null;
+            },
+        };
+        s.specs.put(gpa, dupe(text), sp) catch oom();
+        return sp;
+    }
+
+    /// The spec node `h` plays on `side`: its `data-boink-in` (`-out`), else `data-boink-t`.
+    fn specFor(s: *Sink, h: u32, side: anim.Side) ?*const anim.Spec {
+        const n = s.node(h);
+        const name = if (side == .in) "data-boink-in" else "data-boink-out";
+        if (attrOf(n, name)) |v| return s.specOf(n.name, name, v);
+        const v = attrOf(n, "data-boink-t") orelse return null;
+        return s.specOf(n.name, "data-boink-t", v);
+    }
+
+    fn findPlay(s: *Sink, h: u32) ?usize {
+        for (s.plays.items, 0..) |pl, k| if (pl.node == h) return k;
+        return null;
+    }
+
+    /// The live play of node `h`, if any.
+    fn playOf(s: *Sink, h: u32) ?*Play {
+        const k = s.findPlay(h) orelse return null;
+        const pl = &s.plays.items[k];
+        if (h >= s.nodes.items.len or s.nodes.items[h] == null or s.nodes.items[h].?.gen != pl.gen) return null;
+        return pl;
+    }
+
+    fn progress(s: *const Sink, pl: *const Play) f64 {
+        if (pl.spec.duration_ms <= 0) return 1;
+        const f = (@as(f64, @floatFromInt(s.now)) - pl.t0 - pl.spec.delay_ms) / pl.spec.duration_ms;
+        return std.math.clamp(f, 0, 1);
+    }
+
+    fn putPlay(s: *Sink, pl: Play) void {
+        if (s.findPlay(pl.node)) |k| s.plays.items[k] = pl else s.plays.append(gpa, pl) catch oom();
+    }
+
+    fn dropPlay(s: *Sink, h: u32) void {
+        if (s.findPlay(h)) |k| _ = s.plays.swapRemove(k);
+    }
+
+    fn playsNow(s: *const Sink, sp: *const anim.Spec) bool {
+        return !s.reduced or sp.always;
+    }
+
+    const AnimOp = enum { intro, leave, revive };
+
+    /// A record's range `first ..= last` (top nodes, with their subtrees): the marked
+    /// elements of the block (handle = base + proto index), and those inside it whose spec
+    /// is `global`. True when an outro started.
+    fn animRange(s: *Sink, op: AnimOp, block: u32, first: u32, last: u32, base: u32) bool {
+        const p = s.node(first).parent;
+        const kids = gpa.dupe(u32, s.node(p).kids.items) catch oom();
+        defer gpa.free(kids);
+        var started = false;
+        var on = false;
+        for (kids) |h| {
+            if (h == first) on = true;
+            if (on) s.animNode(op, block, h, base, &started);
+            if (h == last) break;
+        }
+        return started;
+    }
+
+    fn animNode(s: *Sink, op: AnimOp, block: u32, h: u32, base: u32, started: *bool) void {
+        const n = s.node(h);
+        if (n.kind == ops.PROTO_ELEMENT) {
+            const own = n.base == base;
+            const now: f64 = @floatFromInt(s.now);
+            switch (op) {
+                .intro => if (s.specFor(h, .in)) |sp| if (own or sp.global) {
+                    if (s.playsNow(sp)) s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .in, .t0 = now }) else s.dropPlay(h);
+                },
+                .leave => if (s.specFor(h, .out)) |sp| if (own or sp.global) {
+                    if (!s.playsNow(sp)) {
+                        s.dropPlay(h);
+                    } else {
+                        // Over a running intro: on from where it is (p0 = 1 - p), at once.
+                        var t0 = now;
+                        if (s.playOf(h)) |pl| if (pl.side == .in and !pl.flip) {
+                            t0 = now - sp.delay_ms - (1 - s.progress(pl)) * sp.duration_ms;
+                        };
+                        s.putPlay(.{ .node = h, .gen = n.gen, .spec = sp, .side = .out, .t0 = t0, .block = block });
+                        started.* = true;
+                    }
+                },
+                .revive => if (s.playOf(h)) |pl| if (pl.side == .out and pl.block == block) {
+                    const si = s.specFor(h, .in);
+                    if (si != null and (own or si.?.global) and s.playsNow(si.?)) {
+                        const p0 = 1 - s.progress(pl);
+                        s.putPlay(.{ .node = h, .gen = n.gen, .spec = si.?, .side = .in, .t0 = now - si.?.delay_ms - p0 * si.?.duration_ms });
+                    } else s.dropPlay(h);
+                },
+            }
+        }
+        const kids = gpa.dupe(u32, n.kids.items) catch oom();
+        defer gpa.free(kids);
+        for (kids) |c| s.animNode(op, block, c, base, started);
+    }
+
+    /// FLIP: the places (indexes) of the marked nodes before `anchor`, kept for the batch's end.
+    fn flipFirst(s: *Sink, anchor: u32) void {
+        const p = s.node(anchor).parent;
+        for (s.node(p).kids.items, 0..) |h, i| {
+            if (h == anchor) break;
+            const n = s.node(h);
+            if (n.kind != ops.PROTO_ELEMENT or attrOf(n, "data-boink-animate") == null) continue;
+            const kept = for (s.flip_first.items) |f| {
+                if (f.node == h and f.gen == n.gen) break true;
+            } else false;
+            if (!kept) s.flip_first.append(gpa, .{ .node = h, .gen = n.gen, .index = i }) catch oom();
+        }
+    }
+
+    /// The batch's end: the moves of the FLIP marks play, then the leaving blocks with
+    /// nothing to play are given back (`boink_engine_left`, its batch applied).
+    fn afterBatch(s: *Sink) void {
+        const firsts = gpa.dupe(FlipFirst, s.flip_first.items) catch oom();
+        defer gpa.free(firsts);
+        s.flip_first.clearRetainingCapacity();
+        for (firsts) |f| {
+            if (f.node >= s.nodes.items.len or s.nodes.items[f.node] == null) continue;
+            const n = s.node(f.node);
+            if (n.gen != f.gen or n.parent == NONE) continue;
+            if (s.indexIn(n.parent, f.node) == f.index) continue;
+            const v = attrOf(n, "data-boink-animate") orelse continue;
+            const sp = s.specOf(n.name, "data-boink-animate", v) orelse continue;
+            // One play per node: an intro or an outro is not replaced.
+            if (s.playOf(f.node)) |pl| if (!pl.flip) continue;
+            if (!s.playsNow(sp)) {
+                s.dropPlay(f.node);
+                continue;
+            }
+            s.putPlay(.{ .node = f.node, .gen = n.gen, .spec = sp, .side = .in, .t0 = @floatFromInt(s.now), .flip = true });
+        }
+        while (s.due_left.items.len > 0) {
+            const b = s.due_left.orderedRemove(0);
+            s.giveBack(b);
+        }
+    }
+
+    /// The outro of leaving block `b` ended: `boink_engine_left`, which must remove it.
+    fn giveBack(s: *Sink, b: u32) void {
+        for (s.leaving.items, 0..) |x, i| if (x.block == b) {
+            _ = s.leaving.orderedRemove(i);
+            break;
+        };
+        if (boink_engine_left(b) == 0) std.debug.panic("sink: left {d}: not a leaving block", .{b});
+        s.sync();
+    }
+
+    /// The clock is at `s.now`: the plays that reached progress 1 end; a leaving block whose
+    /// last outro ended is given back.
+    fn animTick(s: *Sink) void {
+        if (!s.anim_on) return;
+        var ended: std.ArrayList(u32) = .empty;
+        defer ended.deinit(gpa);
+        var k: usize = 0;
+        while (k < s.plays.items.len) {
+            const pl = s.plays.items[k];
+            const gone = pl.node >= s.nodes.items.len or s.nodes.items[pl.node] == null or s.nodes.items[pl.node].?.gen != pl.gen;
+            if (!gone and s.progress(&pl) < 1) {
+                k += 1;
+                continue;
+            }
+            if (pl.side == .out and !gone) ended.append(gpa, pl.block) catch oom();
+            _ = s.plays.swapRemove(k);
+        }
+        for (ended.items) |b| {
+            const waits = for (s.plays.items) |pl| {
+                if (pl.side == .out and pl.block == b) break true;
+            } else false;
+            const leaving = for (s.leaving.items) |x| {
+                if (x.block == b) break true;
+            } else false;
+            if (!waits and leaving) s.giveBack(b);
+        }
+    }
+
+    /// The fields of node `h` now: its play's, else the own state.
+    fn animValues(s: *Sink, h: u32) [anim.N]f64 {
+        const pl = s.playOf(h) orelse return anim.OWN;
+        return anim.values(pl.spec, pl.side, s.progress(pl));
     }
 
     // -------------------------------------------------------------------
@@ -728,6 +973,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
         if (use_timer) {
             const t = s.timers.orderedRemove(best_timer.?);
             s.now = t.due;
+            s.animTick();
             if (boink_engine_timer(t.id, s.now) != 0) s.calls += boink_engine_test_calls();
             s.sync();
         } else {
@@ -735,6 +981,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
             const block = e.block;
             const index = e.index;
             s.now = e.due;
+            s.animTick();
             e.due += e.period;
             var buf: [24]u8 = undefined;
             const data = std.fmt.bufPrint(&buf, "{d}", .{s.now}) catch unreachable;
@@ -751,6 +998,7 @@ fn advance(s: *Sink, ms: i64) Bad!void {
         }
     }
     s.now = end;
+    s.animTick();
 }
 
 /// The field `h` gets the focus, with the caret at the end of its value, unless it has it.
@@ -1030,6 +1278,26 @@ fn expectStr(got: []const u8, want: []const u8) Bad!void {
     if (!std.mem.eql(u8, got, want)) return failf("got \"{s}\"", .{got});
 }
 
+/// `expect-anim`: each `NAME=NUMBER` of `want` equals the field to 2 decimals; the reason
+/// names every field as it is (`got opacity=0.25`).
+fn expectAnim(v: [anim.N]f64, want: []const u8) Bad!void {
+    var ok = true;
+    var got: std.ArrayList(u8) = .empty;
+    defer got.deinit(gpa);
+    var it = std.mem.tokenizeScalar(u8, want, ' ');
+    while (it.next()) |w| {
+        const eqi = std.mem.indexOfScalar(u8, w, '=') orelse return error.BadStep;
+        const p = anim.propOf(w[0..eqi]) orelse return error.BadStep;
+        const x = std.fmt.parseFloat(f64, w[eqi + 1 ..]) catch return error.BadStep;
+        const have = v[@intFromEnum(p)];
+        if (@round(have * 100) != @round(x * 100)) ok = false;
+        var buf: [32]u8 = undefined;
+        if (got.items.len > 0) got.append(gpa, ' ') catch oom();
+        got.print(gpa, "{s}={s}", .{ w[0..eqi], anim.fmt2(have, &buf) }) catch oom();
+    }
+    if (!ok) return failf("got {s}", .{got.items});
+}
+
 fn num(w: []const u8) Bad!u64 {
     return std.fmt.parseInt(u64, w, 10) catch error.BadStep;
 }
@@ -1071,6 +1339,20 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
         return expectNum("subs", s.subs, want);
     }
+    if (eq(u8, verb, "expect-leaving")) {
+        if (rest.len != 1) return error.BadStep;
+        return expectNum("leaving", s.leaving.items.len, try num(rest[0]));
+    }
+    if (eq(u8, verb, "screenshot")) {
+        // The Swift host writes a PNG for a person to look at; here there is nothing to draw.
+        if (rest.len != 1 or !isQuoted(rest[0])) return error.BadStep;
+        return;
+    }
+    if (eq(u8, verb, "motion")) {
+        if (rest.len != 1) return error.BadStep;
+        s.reduced = if (eq(u8, rest[0], "reduce")) true else if (eq(u8, rest[0], "no-preference")) false else return error.BadStep;
+        return;
+    }
     const lr = try specLoc(rest);
     const l = lr.loc;
     const args = rest[lr.used..];
@@ -1104,6 +1386,9 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         if (args.len != 1) return error.BadStep;
         if (Sink.attrOf(n, try text1(args, 0))) |v| return failf("attribute \"{s}\" is \"{s}\"", .{ args[0][1..], v });
         return;
+    } else if (eq(u8, verb, "expect-anim")) {
+        if (args.len != 1) return error.BadStep;
+        return expectAnim(s.animValues(h), try text1(args, 0));
     } else if (eq(u8, verb, "expect-checked") or eq(u8, verb, "expect-disabled")) {
         if (args.len != 1) return error.BadStep;
         const want = if (eq(u8, args[0], "true")) true else if (eq(u8, args[0], "false")) false else return error.BadStep;
@@ -1192,6 +1477,7 @@ fn runSpec(text: []const u8) u8 {
     }
     if (name.len == 0 or list.items.len == 0) return badLine(line_no);
     var s = Sink.init();
+    s.anim_on = true;
     STARTED = true;
     boink_engine_start(flags.ptr, flags.len, 1);
     s.calls += boink_engine_test_calls();

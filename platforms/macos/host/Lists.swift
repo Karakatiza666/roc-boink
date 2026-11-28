@@ -51,9 +51,13 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     /// A row change of the batch, made at its end (`finish`).
     private enum Change {
         case insert(Node, Int)
-        case remove(Int)
+        /// The row index, and whether the row fades out (an outro, Anim.swift).
+        case remove(Int, Bool)
         case move(Int, Int)
     }
+    /// Rows of a LEAVE record: their removal fades them out (step M16).
+    private var fading = Set<ObjectIdentifier>()
+    func fadeOut(_ n: Node) { fading.insert(ObjectIdentifier(n)) }
     private var queued: [Change] = []
     /// The rows after the batch's changes so far; nil before the first.
     private var next: [Node]?
@@ -194,11 +198,12 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
 
     func removed(_ n: Node) {
         var model = next ?? rows
+        let fade = fading.remove(ObjectIdentifier(n)) != nil
         guard n.name != nil, begin(), let at = model.firstIndex(where: { $0 === n }) else { return }
         model.remove(at: at)
         next = model
         cells.removeValue(forKey: ObjectIdentifier(n))
-        queued.append(.remove(at))
+        queued.append(.remove(at, fade))
     }
 
     func moved(_ n: Node, in parent: Node) {
@@ -222,9 +227,9 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             case let .insert(n, at):
                 rows.insert(n, at: at)
                 table.insertRows(at: IndexSet(integer: at), withAnimation: [])
-            case let .remove(at):
+            case let .remove(at, fade):
                 rows.remove(at: at)
-                table.removeRows(at: IndexSet(integer: at), withAnimation: [])
+                table.removeRows(at: IndexSet(integer: at), withAnimation: fade ? .effectFade : [])
             case let .move(from, to):
                 rows.insert(rows.remove(at: from), at: to)
                 table.moveRow(at: from, to: to)

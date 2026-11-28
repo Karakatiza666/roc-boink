@@ -39,7 +39,8 @@
 #                                      the verdict lines into .tmp/macos/APP.SPEC.verdict, diffed
 #                                      against examples/macos/APP/specs/SPEC.verdict (the Linux
 #                                      test host's golden; scripts/spec-verdict.sh), the tree dumps
-#                                      and the log in .tmp/macos/APP.SPEC.err
+#                                      and the log in .tmp/macos/APP.SPEC.err; a `screenshot`
+#                                      step writes its PNG into .tmp/macos/
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
 set -euo pipefail
@@ -244,7 +245,7 @@ spec() { # app spec
 		cp "$work/$name.refused" "$verdict"
 	else
 		# At most 120 s (macOS has no timeout(1)); exit 1 is a failed step, which the golden may expect.
-		BOINK_STEPS="$ROOT/$work/$name.txt" \
+		BOINK_STEPS="$ROOT/$work/$name.txt" BOINK_SHOT_DIR="$ROOT/$OUT" \
 			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
 		if [ "$code" -gt 1 ]; then
 			cat "$verdict"
