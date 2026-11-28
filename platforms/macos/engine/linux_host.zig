@@ -38,6 +38,14 @@
 //! calls) and `blocks` (mounted blocks). Log lines, convention reports and a fatal error
 //! go to the transcript too.
 //!
+//! Spec mode (step M3): a file whose first line is `test "NAME"` is a spec in the canonical
+//! step lines of `packages/spec` (`Emit.driver`, host `macos`: `tests/spec/emit.roc --host
+//! macos --driver`), which the other runners read too. The host runs the spec and prints its
+//! verdict lines (docs/BOINK_SPECS.md 3.4) on stdout, the `dump` step's tree and the engine's
+//! log on stderr. Locators: `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"`, each with
+//! an optional `@N`; the steps are listed at `specStep`. The fake clock fires TIMER records
+//! and `every` subscriptions (SUB records) on `advance`, in time order.
+//!
 //! Limits: at most 1,000 steps, 10,000 timer fires per `advance`. Exit status: 0 when every
 //! step ran, 1 when a step failed (a locator, a dropped event), 2 on a bad step list, 3 on
 //! a fatal engine error.
@@ -69,6 +77,7 @@ const MAX_FIRES = 10_000;
 extern fn boink_engine_start(flags: ?[*]const u8, len: usize, start_flags: u32) void;
 extern fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_timer(id: u32, now_ms: i64) u32;
+extern fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize) u32;
 extern fn boink_engine_live_blocks() u32;
 extern fn boink_engine_ops(len: *usize) [*]const ops.Op;
 extern fn boink_engine_arena(len: *usize) [*]const u8;
@@ -128,12 +137,24 @@ export fn boink_host_fatal(ptr: [*]const u8, len: usize) noreturn {
     std.process.exit(3);
 }
 
+/// Spec mode: the transcript goes to stderr, stdout has the verdict lines only.
+var SPEC = false;
+var VIOLATIONS: u32 = 0;
+
+fn errPrint(comptime f: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    const t = std.fmt.bufPrint(&buf, f, args) catch buf[0..];
+    _ = std.c.write(2, t.ptr, t.len);
+}
+
 export fn boink_host_log(level: u32, ptr: [*]const u8, len: usize) void {
     const what = switch (level) {
         0 => "log",
         1 => "dbg",
         else => "expect failed",
     };
+    if (level >= 2) VIOLATIONS += 1;
+    if (SPEC) return errPrint("{s}: {s}\n", .{ what, ptr[0..len] });
     print("{s}: {s}\n", .{ what, ptr[0..len] });
 }
 
@@ -163,12 +184,15 @@ const Node = struct {
 };
 
 const Timer = struct { id: u32, due: i64 };
+/// An `every` subscription on the fake clock: fires `boink_engine_fire(block, index)` each `period` ms.
+const Every = struct { block: u32, index: u32, period: i64, due: i64 };
 
 const Sink = struct {
     tmpls: std.ArrayList(?Tmpl) = .empty,
     nodes: std.ArrayList(?Node) = .empty,
     gens: std.ArrayList(u32) = .empty,
     timers: std.ArrayList(Timer) = .empty,
+    everies: std.ArrayList(Every) = .empty,
     subs: u32 = 0,
     /// The fake clock (ms since the Unix epoch).
     now: i64 = 1_700_000_000_000,
@@ -251,9 +275,14 @@ const Sink = struct {
         var rn: usize = 0;
         const r = boink_engine_check_report(&rn)[0..rn];
         if (r.len > 0) {
-            put("check: ");
-            put(r);
-            if (r[r.len - 1] != '\n') put("\n");
+            VIOLATIONS += 1;
+            if (SPEC) {
+                errPrint("check: {s}\n", .{r});
+            } else {
+                put("check: ");
+                put(r);
+                if (r[r.len - 1] != '\n') put("\n");
+            }
         }
     }
 
@@ -338,8 +367,20 @@ const Sink = struct {
                 if (op.b >= n.attrs.len) std.debug.panic("sink: node {d} has no attribute {d}", .{ op.a, op.b });
                 n.set[op.b] = op.c != 0;
             },
-            ops.SUB => s.subs += 1,
-            ops.UNSUB => s.subs -= 1,
+            ops.SUB => {
+                s.subs += 1;
+                if (std.mem.eql(u8, S.s1(arena, op), "every")) {
+                    const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
+                    if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
+                }
+            },
+            ops.UNSUB => {
+                s.subs -= 1;
+                for (s.everies.items, 0..) |e, i| if (e.block == op.b and e.index == op.c) {
+                    _ = s.everies.orderedRemove(i);
+                    break;
+                };
+            },
             ops.MOVE => {
                 const range = s.takeRange(op.a, op.b);
                 defer gpa.free(range);
@@ -492,14 +533,21 @@ const Sink = struct {
 
 const Bad = error{ BadStep, Failed };
 
-/// The words of a line: bare words and quoted strings (with `\"`, `\\`, `\n`).
-fn words(line: []const u8) Bad![][]const u8 {
+/// The words of a line: bare words and quoted strings (with `\"`, `\\`, `\n`). A bare `#`
+/// starts a comment (the place ` # L:C` of the canonical lines): `cut` is its index, or the
+/// line's length.
+fn wordsCut(line: []const u8, cut: *usize) Bad![][]const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var i: usize = 0;
+    cut.* = line.len;
     while (i < line.len) {
         if (line[i] == ' ' or line[i] == '\t') {
             i += 1;
             continue;
+        }
+        if (line[i] == '#') {
+            cut.* = i;
+            break;
         }
         if (line[i] == '"') {
             var w: std.ArrayList(u8) = .empty;
@@ -525,6 +573,11 @@ fn words(line: []const u8) Bad![][]const u8 {
         }
     }
     return out.items;
+}
+
+fn words(line: []const u8) Bad![][]const u8 {
+    var cut: usize = 0;
+    return wordsCut(line, &cut);
 }
 
 fn isQuoted(w: []const u8) bool {
@@ -573,6 +626,19 @@ fn locate(s: *Sink, w: []const []const u8) Bad!struct { h: u32, used: usize } {
 
 var STARTED = false;
 
+var REASON_BUF: [256]u8 = undefined;
+var REASON: []const u8 = "";
+
+/// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
+fn failf(comptime f: []const u8, args: anytype) Bad {
+    if (SPEC) {
+        REASON = std.fmt.bufPrint(&REASON_BUF, f, args) catch REASON_BUF[0..];
+    } else {
+        print("FAIL: " ++ f ++ "\n", args);
+    }
+    return error.Failed;
+}
+
 /// `checked` is on: a set boolean, or the attribute value "true" (the checkbox's bind).
 fn checked(n: *const Node) bool {
     for (n.attrs, n.set) |a, set| {
@@ -584,12 +650,10 @@ fn checked(n: *const Node) bool {
 
 fn send(s: *Sink, h: u32, event: []const u8, data: []const u8) Bad!void {
     const r = s.route(h, event) orelse {
-        print("FAIL: no {s} handler on {s} (node {d})\n", .{ event, s.node(h).name, h });
-        return error.Failed;
+        return failf("no {s} handler on {s} (node {d})", .{ event, s.node(h).name, h });
     };
     if (boink_engine_dispatch(r[0], r[1], data.ptr, data.len) == 0) {
-        print("FAIL: {s} dropped (block {d} is gone)\n", .{ event, r[0] });
-        return error.Failed;
+        return failf("{s} dropped (block {d} is gone)", .{ event, r[0] });
     }
     s.calls += boink_engine_test_calls();
     s.sync();
@@ -599,21 +663,45 @@ fn advance(s: *Sink, ms: i64) Bad!void {
     const end = s.now + ms;
     var fires: usize = 0;
     while (true) {
-        var best: ?usize = null;
+        // The earliest due of the timers and the `every` subscriptions (a timer first on a tie).
+        var best_timer: ?usize = null;
         for (s.timers.items, 0..) |t, i| {
             if (t.due > end) continue;
-            if (best == null or t.due < s.timers.items[best.?].due) best = i;
+            if (best_timer == null or t.due < s.timers.items[best_timer.?].due) best_timer = i;
         }
-        const i = best orelse break;
+        var best_every: ?usize = null;
+        for (s.everies.items, 0..) |e, i| {
+            if (e.due > end) continue;
+            if (best_every == null or e.due < s.everies.items[best_every.?].due) best_every = i;
+        }
+        if (best_timer == null and best_every == null) break;
         fires += 1;
-        if (fires > MAX_FIRES) {
-            print("FAIL: more than {d} timer fires in one advance\n", .{MAX_FIRES});
-            return error.Failed;
+        if (fires > MAX_FIRES) return failf("more than {d} timer fires in one advance", .{MAX_FIRES});
+        const use_timer = best_timer != null and (best_every == null or s.timers.items[best_timer.?].due <= s.everies.items[best_every.?].due);
+        if (use_timer) {
+            const t = s.timers.orderedRemove(best_timer.?);
+            s.now = t.due;
+            if (boink_engine_timer(t.id, s.now) != 0) s.calls += boink_engine_test_calls();
+            s.sync();
+        } else {
+            const e = &s.everies.items[best_every.?];
+            const block = e.block;
+            const index = e.index;
+            s.now = e.due;
+            e.due += e.period;
+            var buf: [24]u8 = undefined;
+            const data = std.fmt.bufPrint(&buf, "{d}", .{s.now}) catch unreachable;
+            if (boink_engine_fire(block, index, data.ptr, data.len) != 0) {
+                s.calls += boink_engine_test_calls();
+            } else {
+                // The block is gone: its subscription with it.
+                for (s.everies.items, 0..) |x, i| if (x.block == block and x.index == index) {
+                    _ = s.everies.orderedRemove(i);
+                    break;
+                };
+            }
+            s.sync();
         }
-        const t = s.timers.orderedRemove(i);
-        s.now = t.due;
-        if (boink_engine_timer(t.id, s.now) != 0) s.calls += boink_engine_test_calls();
-        s.sync();
     }
     s.now = end;
 }
@@ -680,6 +768,322 @@ fn step(s: *Sink, w: []const []const u8) Bad!void {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Spec mode: the canonical step lines of `Emit.driver` (host macos)
+// ---------------------------------------------------------------------------
+
+const By = enum { role, label, text, test_id, css };
+const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
+
+/// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
+fn roleTags(role: []const u8) ?[]const []const u8 {
+    const eq = std.mem.eql;
+    if (eq(u8, role, "button")) return &.{"button"};
+    if (eq(u8, role, "checkbox")) return &.{"checkbox"};
+    if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
+    if (eq(u8, role, "slider")) return &.{"slider"};
+    if (eq(u8, role, "combobox") or eq(u8, role, "listbox")) return &.{"dropdown"};
+    if (eq(u8, role, "radiogroup") or eq(u8, role, "tablist")) return &.{"segmented"};
+    if (eq(u8, role, "progressbar")) return &.{"progress"};
+    if (eq(u8, role, "img")) return &.{ "image", "asset-image" };
+    if (eq(u8, role, "separator")) return &.{"divider"};
+    if (eq(u8, role, "list")) return &.{"list"};
+    if (eq(u8, role, "listitem")) return &.{"row"};
+    return null;
+}
+
+/// The locator at the front of `w` and the words it used: `role R "NAME"`, `label "T"`,
+/// `text "T"`, `test-id "T"` or `css "TAG"`, then an optional `@N`.
+fn specLoc(w: []const []const u8) Bad!struct { loc: Loc, used: usize } {
+    if (w.len < 2) return error.BadStep;
+    var l = Loc{ .by = .text, .name = "", .arg = "", .nth = null };
+    var used: usize = 2;
+    const eq = std.mem.eql;
+    if (eq(u8, w[0], "role")) {
+        if (w.len < 3 or isQuoted(w[1]) or !isQuoted(w[2])) return error.BadStep;
+        l = .{ .by = .role, .name = w[1], .arg = w[2][1..], .nth = null };
+        used = 3;
+    } else {
+        if (!isQuoted(w[1])) return error.BadStep;
+        const by: By = if (eq(u8, w[0], "label")) .label else if (eq(u8, w[0], "text")) .text else if (eq(u8, w[0], "test-id")) .test_id else if (eq(u8, w[0], "css")) .css else return error.BadStep;
+        l = .{ .by = by, .name = w[0], .arg = w[1][1..], .nth = null };
+    }
+    if (w.len > used and w[used].len > 1 and w[used][0] == '@') {
+        l.nth = std.fmt.parseInt(usize, w[used][1..], 10) catch return error.BadStep;
+        used += 1;
+    }
+    return .{ .loc = l, .used = used };
+}
+
+fn specMatch(s: *Sink, h: u32, l: Loc) bool {
+    const n = s.node(h);
+    if (n.kind != ops.PROTO_ELEMENT or h == 0) return false;
+    switch (l.by) {
+        .css => return std.mem.eql(u8, n.name, l.arg),
+        .role => {
+            const tags = roleTags(l.name) orelse return false;
+            for (tags) |t| if (std.mem.eql(u8, n.name, t)) return l.arg.len == 0 or std.mem.eql(u8, s.textOf(h), l.arg);
+            return false;
+        },
+        .label => {
+            const t = Sink.attrOf(n, "title") orelse Sink.attrOf(n, "placeholder") orelse return false;
+            return std.mem.eql(u8, t, l.arg);
+        },
+        // The innermost element whose text is exactly the string.
+        .text => {
+            if (!std.mem.eql(u8, s.textOf(h), l.arg)) return false;
+            for (n.kids.items) |k| {
+                if (s.node(k).kind == ops.PROTO_ELEMENT and std.mem.eql(u8, s.textOf(k), l.arg)) return false;
+            }
+            return true;
+        },
+        .test_id => return false,
+    }
+}
+
+fn specAll(s: *Sink, h: u32, l: Loc, out: *std.ArrayList(u32)) void {
+    if (specMatch(s, h, l)) out.append(gpa, h) catch oom();
+    for (s.node(h).kids.items) |k| specAll(s, k, l, out);
+}
+
+fn locText(l: Loc) []const u8 {
+    return l.name;
+}
+
+/// The one element of the locator (with `@N`, the Nth).
+fn specOne(s: *Sink, l: Loc) Bad!u32 {
+    if (l.by == .test_id) return failf("the macOS runner has no test ids", .{});
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    specAll(s, 0, l, &found);
+    if (l.nth) |k| {
+        if (k >= found.items.len) return failf("{s} \"{s}\" @{d}: {d} found", .{ locText(l), l.arg, k, found.items.len });
+        return found.items[k];
+    }
+    if (found.items.len != 1) return failf("{s} \"{s}\": {d} found, 1 expected", .{ locText(l), l.arg, found.items.len });
+    return found.items[0];
+}
+
+fn specCount(s: *Sink, l: Loc) Bad!usize {
+    if (l.by == .test_id) return failf("the macOS runner has no test ids", .{});
+    var found: std.ArrayList(u32) = .empty;
+    defer found.deinit(gpa);
+    specAll(s, 0, l, &found);
+    return if (l.nth) |k| @intFromBool(k < found.items.len) else found.items.len;
+}
+
+/// The records of the last action that write the tree.
+fn writes(s: *const Sink) u32 {
+    var n: u32 = 0;
+    for ([_]u32{ ops.CLONE, ops.TEXT, ops.ATTR, ops.PROP, ops.BOOL, ops.STYLE, ops.MOVE, ops.REMOVE }) |c| n += s.counts[c];
+    return n;
+}
+
+fn expectNum(what: []const u8, got: u64, want: u64) Bad!void {
+    if (got != want) return failf("{s}: got {d}", .{ what, got });
+}
+
+fn expectStr(got: []const u8, want: []const u8) Bad!void {
+    if (!std.mem.eql(u8, got, want)) return failf("got \"{s}\"", .{got});
+}
+
+fn num(w: []const u8) Bad!u64 {
+    return std.fmt.parseInt(u64, w, 10) catch error.BadStep;
+}
+
+fn text1(w: []const []const u8, at: usize) Bad![]const u8 {
+    if (at >= w.len or !isQuoted(w[at])) return error.BadStep;
+    return w[at][1..];
+}
+
+/// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `error.Failed`
+/// with its reason in REASON; a verb the runner does not read is `error.BadStep`.
+fn specStep(s: *Sink, w: []const []const u8) Bad!void {
+    const verb = w[0];
+    const eq = std.mem.eql;
+    const rest = w[1..];
+    if (eq(u8, verb, "advance")) {
+        if (rest.len != 1) return error.BadStep;
+        s.resetCounts();
+        return advance(s, @intCast(try num(rest[0])));
+    }
+    if (eq(u8, verb, "expect-law")) {
+        if (rest.len != 0) return error.BadStep;
+        if (VIOLATIONS != 0) return failf("{d} convention reports", .{VIOLATIONS});
+        return;
+    }
+    if (eq(u8, verb, "dump")) {
+        if (rest.len != 0) return error.BadStep;
+        const before = OUT.items.len;
+        s.dump();
+        _ = std.c.write(2, OUT.items[before..].ptr, OUT.items.len - before);
+        OUT.shrinkRetainingCapacity(before);
+        return;
+    }
+    if (eq(u8, verb, "expect-calls") or eq(u8, verb, "expect-writes") or eq(u8, verb, "expect-blocks") or eq(u8, verb, "expect-subs")) {
+        if (rest.len != 1) return error.BadStep;
+        const want = try num(rest[0]);
+        if (eq(u8, verb, "expect-calls")) return expectNum("calls", s.calls, want);
+        if (eq(u8, verb, "expect-writes")) return expectNum("writes", writes(s), want);
+        if (eq(u8, verb, "expect-blocks")) return expectNum("blocks", boink_engine_live_blocks(), want);
+        return expectNum("subs", s.subs, want);
+    }
+    const lr = try specLoc(rest);
+    const l = lr.loc;
+    const args = rest[lr.used..];
+    // Checks that need no single element.
+    if (eq(u8, verb, "expect-absent")) {
+        if (args.len != 0) return error.BadStep;
+        const n = try specCount(s, l);
+        if (n != 0) return failf("{d} found", .{n});
+        return;
+    }
+    if (eq(u8, verb, "expect-count")) {
+        if (args.len != 1) return error.BadStep;
+        return expectNum("count", try specCount(s, l), try num(args[0]));
+    }
+    const h = try specOne(s, l);
+    const n = s.node(h);
+    if (eq(u8, verb, "expect-visible")) {
+        if (args.len != 0) return error.BadStep;
+        return;
+    } else if (eq(u8, verb, "expect-text")) {
+        if (args.len != 1) return error.BadStep;
+        return expectStr(s.textOf(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-value")) {
+        if (args.len != 1) return error.BadStep;
+        return expectStr(Sink.attrOf(n, "value") orelse s.textOf(h), try text1(args, 0));
+    } else if (eq(u8, verb, "expect-attr")) {
+        if (args.len != 2) return error.BadStep;
+        const got = Sink.attrOf(n, try text1(args, 0)) orelse return failf("no attribute \"{s}\"", .{args[0][1..]});
+        return expectStr(got, try text1(args, 1));
+    } else if (eq(u8, verb, "expect-no-attr")) {
+        if (args.len != 1) return error.BadStep;
+        if (Sink.attrOf(n, try text1(args, 0))) |v| return failf("attribute \"{s}\" is \"{s}\"", .{ args[0][1..], v });
+        return;
+    } else if (eq(u8, verb, "expect-checked") or eq(u8, verb, "expect-disabled")) {
+        if (args.len != 1) return error.BadStep;
+        const want = if (eq(u8, args[0], "true")) true else if (eq(u8, args[0], "false")) false else return error.BadStep;
+        const got = if (eq(u8, verb, "expect-checked")) checked(n) else if (Sink.attrOf(n, "enabled")) |e| eq(u8, e, "false") else false;
+        if (got != want) return failf("got {s}", .{if (got) "true" else "false"});
+        return;
+    }
+    // Actions: one event at the element.
+    s.resetCounts();
+    if (eq(u8, verb, "click")) {
+        if (args.len != 0) return error.BadStep;
+        return send(s, h, "click", "");
+    } else if (eq(u8, verb, "submit")) {
+        if (args.len != 0) return error.BadStep;
+        return send(s, h, "submit", "");
+    } else if (eq(u8, verb, "fill")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "input", try text1(args, 0));
+    } else if (eq(u8, verb, "select-option")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "change", try text1(args, 0));
+    } else if (eq(u8, verb, "slide")) {
+        if (args.len != 1) return error.BadStep;
+        return send(s, h, "change", args[0]);
+    } else if (eq(u8, verb, "check") or eq(u8, verb, "uncheck")) {
+        if (args.len != 0) return error.BadStep;
+        const want = eq(u8, verb, "check");
+        if (checked(n) == want) return;
+        return send(s, h, "change", if (want) "true" else "false");
+    }
+    return error.BadStep;
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file" };
+
+const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
+
+fn isSpec(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        return std.mem.startsWith(u8, line, "test ");
+    }
+    return false;
+}
+
+/// Run a spec: the verdict lines of docs/BOINK_SPECS.md 3.4 on stdout. Exit 0 passed, 1 a
+/// failed step, 2 a bad file.
+fn runSpec(text: []const u8) u8 {
+    SPEC = true;
+    var name: []const u8 = "";
+    var flags: []const u8 = "";
+    var list: std.ArrayList(SpecStep) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var line_no: usize = 0;
+    while (lines.next()) |raw| {
+        line_no += 1;
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        var cut: usize = 0;
+        const w = wordsCut(line, &cut) catch {
+            errPrint("bad line {d}\n", .{line_no});
+            return 2;
+        };
+        if (w.len == 0) continue;
+        if (std.mem.eql(u8, w[0], "test")) {
+            if (w.len != 2 or !isQuoted(w[1]) or name.len != 0) return badLine(line_no);
+            name = std.mem.trim(u8, line["test ".len..cut], " \t");
+            continue;
+        }
+        var setup = false;
+        for (SetupVerbs) |v| if (std.mem.eql(u8, w[0], v)) {
+            setup = true;
+        };
+        if (setup) {
+            if (std.mem.eql(u8, w[0], "args") and w.len == 2 and isQuoted(w[1])) flags = w[1][1..];
+            continue;
+        }
+        if (list.items.len >= MAX_STEPS) {
+            errPrint("more than {d} steps\n", .{MAX_STEPS});
+            return 2;
+        }
+        const place = std.mem.trim(u8, if (cut < line.len) line[cut + 1 ..] else "", " \t");
+        list.append(gpa, .{ .text = std.mem.trim(u8, line[0..cut], " \t"), .place = place, .w = w }) catch oom();
+    }
+    if (name.len == 0 or list.items.len == 0) return badLine(line_no);
+    var s = Sink.init();
+    STARTED = true;
+    boink_engine_start(flags.ptr, flags.len, 1);
+    s.calls += boink_engine_test_calls();
+    s.sync();
+    print("test {s}\n", .{name});
+    var failed: ?usize = null;
+    for (list.items, 1..) |st, k| {
+        if (failed != null) {
+            print("skip {d} {s}\n", .{ k, st.text });
+            continue;
+        }
+        const r = specStep(&s, st.w);
+        if (r) |_| {
+            print("ok {d} {s}\n", .{ k, st.text });
+        } else |e| {
+            failed = k;
+            const why: []const u8 = if (e == error.BadStep) "the macOS runner does not read this step" else REASON;
+            print("fail {d} {s} # {s}: {s}\n", .{ k, st.text, st.place, why });
+        }
+    }
+    boink_engine_ops_clear();
+    boink_engine_deinit();
+    if (failed) |k| {
+        print("failed at step {d} of {d}\n", .{ k, list.items.len });
+        return 1;
+    }
+    print("passed {d} of {d}\n", .{ list.items.len, list.items.len });
+    return 0;
+}
+
+fn badLine(line_no: usize) u8 {
+    errPrint("bad spec near line {d}\n", .{line_no});
+    return 2;
+}
+
 fn readFile(path: [*:0]const u8) ?[]u8 {
     const f = std.c.fopen(path, "rb") orelse return null;
     defer _ = std.c.fclose(f);
@@ -698,6 +1102,7 @@ fn run(path: [*:0]const u8) u8 {
         print("cannot read {s}\n", .{path});
         return 2;
     };
+    if (isSpec(text)) return runSpec(text);
     var s = Sink.init();
     var lines = std.mem.splitScalar(u8, text, '\n');
     var n: usize = 0;

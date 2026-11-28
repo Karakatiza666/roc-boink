@@ -21,6 +21,7 @@
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; counter_tpl and todos_tpl on it (tests/macos/)
+//!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
@@ -516,6 +517,15 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         last = &run.step;
     }
     step.dependOn(last);
+
+    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.3): every spec of
+    // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
+    const spec = b.addSystemCommand(&.{ "scripts/spec-macos.sh", roc, boink_path, b.graph.zig_exe });
+    spec.addFileArg(host.getEmittedBin());
+    spec.has_side_effects = true;
+    spec.stdio = .inherit;
+    if (boink_step) |s| spec.step.dependOn(s);
+    b.step("macos-linux-spec", "Run the specs of examples/macos/*/specs on the macOS platform's Linux test host (spec mode) and compare their verdict lines with the .verdict goldens").dependOn(&spec.step);
 }
 
 /// `test_entries`: the test variant (root `test_root.zig`, which declares `boink_test_entries`).

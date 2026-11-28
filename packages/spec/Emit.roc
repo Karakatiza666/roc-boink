@@ -102,11 +102,19 @@ Emit := [].{
 	setup : Step.Setup -> Str
 	setup = |s|
 		match s {
-			App({ path, view }) => "app ${Emit.quote(path)} ${if (view == Dvui) "dvui" else "html"}"
+			App({ path, view }) => "app ${Emit.quote(path)} ${Emit.view_name(view)}"
 			Args(a) => "args ${Emit.quote(a)}"
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+		}
+
+	view_name : [Html, Dvui, Macos] -> Str
+	view_name = |view|
+		match view {
+			Html => "html"
+			Dvui => "dvui"
+			Macos => "macos"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -139,7 +147,7 @@ Emit := [].{
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels => []
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump => []
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
@@ -175,6 +183,7 @@ Emit := [].{
 					Commit(t) => ["commit", q(t)]
 				}
 			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
+			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]
 			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
@@ -256,7 +265,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, desktop or dvui" })
+			return Err({ pos, message: "only names at least one host: native, web, desktop, dvui or macos" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {

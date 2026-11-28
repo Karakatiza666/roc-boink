@@ -1,0 +1,22 @@
+test "Ticker: every second, Stop, Stop again, Reset"
+ok 1 expect-subs 1
+ok 2 expect-text css "text" "0"
+ok 3 advance 999
+ok 4 expect-text css "text" "0"
+ok 5 advance 1
+ok 6 expect-text css "text" "1"
+ok 7 advance 2500
+ok 8 expect-text css "text" "3"
+ok 9 expect-writes 2
+ok 10 click role button "Stop"
+ok 11 expect-subs 0
+ok 12 advance 5000
+ok 13 expect-text css "text" "3"
+ok 14 click role button "Stop"
+ok 15 expect-subs 1
+ok 16 advance 1000
+ok 17 expect-text css "text" "4"
+ok 18 click role button "Reset"
+ok 19 expect-text css "text" "0"
+ok 20 expect-law
+passed 20 of 20

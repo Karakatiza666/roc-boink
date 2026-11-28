@@ -32,6 +32,14 @@
 #                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
 #                                      against tests/macos/NAME.out (the Linux test host's
 #                                      golden), and a screenshot .tmp/macos/APP.png
+#   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
+#                                      SPEC.scm through tests/spec/emit.roc (`--host macos
+#                                      --driver`), the app built by `build APP` run on its canonical
+#                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
+#                                      the verdict lines into .tmp/macos/APP.SPEC.verdict, diffed
+#                                      against examples/macos/APP/specs/SPEC.verdict (the Linux
+#                                      test host's golden; scripts/spec-verdict.sh), the tree dumps
+#                                      and the log in .tmp/macos/APP.SPEC.err
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
 set -euo pipefail
@@ -216,11 +224,53 @@ app() { # app
 	echo "macos: app $app: pass (the transcript equals $golden)"
 }
 
+# A spec of an app (examples/macos/APP/specs/SPEC.scm) in the spec mode of the test host.
+spec() { # app spec
+	local app=$1 name=$2 exe=$ROOT/$OUT/$1 code=0
+	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name
+	local verdict=$OUT/$app.$name.verdict err=$OUT/$app.$name.err
+	[ -f "$scm" ] || { echo "macos: no $scm" >&2; return 1; }
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	# The canonical step lines: the Roc emitter of packages/spec, built once.
+	if [ ! -x "$OUT/emit" ]; then
+		"$ROC" build --output="$OUT/emit" tests/spec/emit.roc || { echo "macos: tests/spec/emit.roc did not build" >&2; return 1; }
+	fi
+	rm -rf "$work" "$verdict" "$err"
+	mkdir -p "$work"
+	"$OUT/emit" --host macos --driver --out "$work" "$scm" || { echo "macos: emit failed" >&2; return 1; }
+	if [ -f "$work/$name.refused" ]; then
+		# The runner runs nothing of the spec: its verdict lines come from Emit.driver.
+		cp "$work/$name.refused" "$verdict"
+	else
+		# At most 120 s (macOS has no timeout(1)); exit 1 is a failed step, which the golden may expect.
+		BOINK_STEPS="$ROOT/$work/$name.txt" \
+			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
+		if [ "$code" -gt 1 ]; then
+			cat "$verdict"
+			sed 's/^/  /' "$err" | head -100
+			echo "macos: FAIL spec $app $name: the runner exited $code"
+			return 1
+		fi
+	fi
+	echo "macos: spec $app $name: exit $code, $(tail -1 "$verdict")"
+	if [ -s "$err" ]; then
+		echo "macos: spec $app $name: stderr (dumps and log):"
+		sed 's/^/  /' "$err" | head -100
+	fi
+	if ! scripts/spec-verdict.sh macos "$scm" "$verdict"; then
+		echo "macos: FAIL spec $app $name: the verdict lines differ from the golden"
+		return 1
+	fi
+	echo "macos: spec $app $name: pass (the verdict lines equal ${scm%.scm}.verdict)"
+}
+
 case ${1:-} in
 versions) versions ;;
 typecheck) typecheck ;;
 host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
 app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
+spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
 sysroot) sysroot ;;
 build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
 nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;

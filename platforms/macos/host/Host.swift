@@ -31,7 +31,11 @@ let driven = ProcessInfo.processInfo.environment["BOINK_SPEC"] != nil || Process
 /// stderr, or in a test build's step mode the transcript.
 func logLine(_ line: String) {
     #if BOINK_TEST
-    if let transcript = Transcript.current { transcript.line(line); return }
+    if let transcript = Transcript.current {
+        if line.hasPrefix("check:") || line.hasPrefix("expect failed:") { transcript.violations += 1 }
+        if transcript.spec { fputs("\(line)\n", __stderrp) } else { transcript.line(line) }
+        return
+    }
     #endif
     fputs("\(line)\n", __stderrp)
 }

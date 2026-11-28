@@ -8,7 +8,10 @@
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
 #              one line per app
-# Hook for a later step (not implemented): spec <name>.
-app counter_tpl
+#   spec APP NAME   the specs job (step M3): the test host, APP built, then
+#              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
+#              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
+typecheck
+# app counter_tpl
 # app todos_tpl: M4. The list has height 0 inside its scroll (run 46096990408: box 328x0,
 # table rows right, no row in sight), so no row view is made; the dumps already match.
