@@ -17,7 +17,7 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
 | `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
-| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
+| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search, rows, swap) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
 | `zig build dvui-test-walk -Ddvui` | also builds window and fade with boink and runs their scripts on the DVUI walk host, with the `dvui` lines (docs/dvui/TESTING.md) |
 
 ## The vocabulary
@@ -31,6 +31,7 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | `on<event>` | `onclick`, `oninput`, `onchange`, `onsubmit`, ... | `UNKNOWN EVENT` |
 | static word | `align="center"`, `weight="700"`, `wrap="words"`, `axis="y"`: one of the words of the prop | `UNKNOWN VALUE` |
 | typed value | `width={Fill}`, `pad={Xy(8, 4)}`, `fg={Token(TextMuted)}`, `gap={8}`, `wrap={Words}`, `cursor={Pointer}`: the value goes through the encoder of the prop (`Style.size_wire`, `Style.wrap_wire`, `Color.to_wire`, `U32.to_str`; the list is `packages/dvui/boink.zon`, `typed`) | a `roc check` type mismatch at the `.boink` line |
+| `xs = xs.swap(i, j)`, `append`, `prepend`, `drop_at`, ... in a handler | an edit statement (docs/BOINK_WRITES.md 3.4): the handler reports each edit (`Ctx.edit!`), the platform passes it to the engine (`Host.edit!`), and the each moves, mounts or frees its items with no keys call. Example: examples/dvui_tpl/swap, also with item awaits (SW1: before it the platform dropped the reports, so the list kept its old items and the check reported "a key of an each changed") | as on the other targets |
 | `bind:value={p}` | `text_input`, `text_area` (`Str`, the input event); `slider` (`F64`, the change event) | `BIND` on another element: the message names the elements |
 | `bind:checked={p}` | `checkbox`, `toggle` (`Bool`) | the same |
 | `bind:selected={p}` | `select`, `radio_group`, `tabs` (`Str`, the key) | the same |
@@ -143,7 +144,6 @@ Rules that follow from this:
 |---|---|
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
 | Supported (AW9.3, example [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink)): a task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part; the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
-| A list method in a handler that moves keys (`rows = rows.swap(0, 1)`) states a shape edit, which the DVUI engine check refuses ("a key of an each changed"); write the list through a named function (`rotate` in `examples/dvui_tpl/rows`, `flip` in the golden), a plain write | SW1 |
 | Not in a component (`AWAIT COMPONENT`). The html target has it (AW6.3) | AW6.3d |
 | An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 

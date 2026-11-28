@@ -386,6 +386,14 @@ pub fn Engine(comptime Sink: type) type {
             return blk(i).kind;
         }
 
+        /// An edit report of the running handler (`Host.edit!`; WRITES W5, 3.4): `op`
+        /// (`append`, `remove`, ...) and its numbers split by a space, or `arm <mask>` (V1),
+        /// kept for the refresh after the handler's acts. Outside a handler it changes
+        /// nothing. The strings are borrowed.
+        pub fn addEdit(op: []const u8, nums: []const u8) void {
+            Core.addEdit(op, nums);
+        }
+
         /// The write set (paths) that a task or write started now keeps (WRITES W2, 3.5):
         /// in a handler's acts its label scope (`Handler.reply`), in a subscription's its
         /// own set; ALL outside an act. The scheduler keeps it with the task.
