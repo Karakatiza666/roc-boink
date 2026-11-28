@@ -1,8 +1,8 @@
 /*
  * boink_engine.h: the C ABI of libboink_engine.a, the Zig engine adapter of the macOS
  * platform (docs/TEMPLATE_TARGETS.md 3.5, T13; platforms/macos/engine/). The Swift
- * backend (T14, platforms/macos/host/Applier.swift) imports it through a bridging
- * header or module map. platforms/macos/engine/ops.zig and root.zig are the source;
+ * host (platforms/macos/host/) imports it as the module BoinkEngine of
+ * module.modulemap beside it. platforms/macos/engine/ops.zig and root.zig are the source;
  * this header has the same layout and codes.
  *
  * Threads: every entry is for the main thread. A mutating entry (start, dispatch,

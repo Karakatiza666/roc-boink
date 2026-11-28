@@ -1,0 +1,14 @@
+name: select-xcode
+description: Select the Xcode the workflow's XCODE names (the Swift compiler and SDK of the host) and print its versions.
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode
+      shell: bash
+      run: |
+        set -euo pipefail
+        developer="/Applications/$XCODE/Contents/Developer"
+        test -d "$developer" || { echo "::error::$XCODE is not on this runner image"; ls -d /Applications/Xcode*.app; exit 1; }
+        sudo xcode-select -s "$developer"
+        echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
+        scripts/macos.sh versions

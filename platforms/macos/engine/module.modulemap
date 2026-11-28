@@ -1,0 +1,6 @@
+// The Clang module of boink_engine.h, so Swift imports the engine adapter's C ABI as
+// `import BoinkEngine` (scripts/macos.sh: swiftc -I platforms/macos/engine).
+module BoinkEngine {
+    header "boink_engine.h"
+    export *
+}

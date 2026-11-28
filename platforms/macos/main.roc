@@ -48,13 +48,12 @@ platform ""
 	}
 	targets: {
 		inputs_dir: "targets/",
-		# The host (`libhost.a`: the Swift backend with the Zig engine adapter, made by
-		# `scripts/macos.sh host` on the Mac, T14), then libobjc and the frameworks of
-		# AppKit, whose .tbd stubs come from the Mac's own SDK (never downloaded, never
-		# shipped; docs/BOINK_MACOS_HANDOVER.md O3). The Swift runtime stubs that
-		# the Swift objects need are added by T14 when the link first runs.
+		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
+		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries
+		# and the frameworks of AppKit, whose .tbd stubs come from the Mac's own SDK
+		# (never downloaded, never shipped; docs/BOINK_MACOS_HANDOVER.md O3).
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftFoundation.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
 			output: Exe,
 		},
 	}

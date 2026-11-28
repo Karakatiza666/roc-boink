@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# The macOS platform (platforms/macos, docs/TEMPLATE_TARGETS.md 3.5): the Swift host and
+# the apps. Every command needs a Mac with Xcode (AppKit has no Linux SDK); the CI
+# workflow .github/workflows/macos.yml runs them on a GitHub macos-15 runner.
+#
+#   scripts/macos.sh versions          Xcode, Swift and the macOS SDK this script uses
+#   scripts/macos.sh typecheck         swiftc -typecheck of platforms/macos/host/*.swift with
+#                                      the engine's module map (platforms/macos/engine/
+#                                      module.modulemap); no Zig, no link
+#   scripts/macos.sh host              the Zig engine adapter (zig build macos-engine, native
+#                                      aarch64-macos), swiftc of the host files, both into
+#                                      platforms/macos/targets/arm64mac/libhost.a, and the
+#                                      .tbd stubs of the Mac's own SDK that the link needs
+#                                      (libobjc, the frameworks and the Swift runtime
+#                                      libraries; never downloaded, never shipped)
+#   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
+#                                      host, into .tmp/macos/APP
+#   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
+#                                      without a library, and each library it loads opens
+#
+# Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
+set -euo pipefail
+export LC_ALL=C
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+ROC=${ROC:-$ROOT/tools/roc/roc}
+ZIG=${ZIG:-$ROOT/tools/zig/zig}
+PF=platforms/macos
+TARGET=$PF/targets/arm64mac
+OUT=.tmp/macos
+mkdir -p "$OUT"
+
+# The Swift host's target. The engine is built for aarch64-macos 11.0 (build.zig); the
+# Swift files use AppKit API up to macOS 12 and are built, as upstream builds them, for
+# macOS 15, whose Swift runtime needs no back-deployment libraries.
+SWIFT_TARGET=arm64-apple-macos15.0
+
+# swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
+# symbols and no autolinked frameworks (the link inputs are exactly main.roc's
+# `arm64mac` list), and no `objc_msgSend$<selector>` stubs, which only ld64 synthesizes.
+SWIFT_FLAGS=(
+	-target "$SWIFT_TARGET" -parse-as-library -module-name BoinkHost
+	-Xfrontend -disable-force-load-symbols -Xfrontend -disable-autolink-frameworks
+	-Xcc -fno-objc-msgsend-selector-stubs
+	-I "$ROOT/$PF/engine"
+)
+
+# The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
+SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftFoundation.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
+SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+
+sdk_path() {
+	xcrun --sdk macosx --show-sdk-path 2> /dev/null || { echo "macos: no macOS SDK (xcode-select --install)" >&2; return 1; }
+}
+
+versions() {
+	xcodebuild -version 2> /dev/null | tr '\n' ' ' && echo
+	swiftc --version 2>&1 | head -1
+	echo "SDK $(xcrun --sdk macosx --show-sdk-version) at $(sdk_path)"
+}
+
+typecheck() {
+	local files=("$ROOT/$PF"/host/*.swift)
+	swiftc -typecheck "${SWIFT_FLAGS[@]}" "${files[@]}"
+	echo "macos: typecheck: ${#files[@]} files pass"
+}
+
+host() {
+	local files=("$ROOT/$PF"/host/*.swift) objs sdk f
+	echo "macos: engine (zig build macos-engine)"
+	"$ZIG" build macos-engine
+	echo "macos: swiftc of ${#files[@]} host files"
+	rm -rf "$OUT/host-arm64mac"
+	mkdir -p "$OUT/host-arm64mac" "$TARGET"
+	(cd "$OUT/host-arm64mac" && swiftc -c -O "${SWIFT_FLAGS[@]}" "${files[@]}")
+	objs=("$OUT"/host-arm64mac/*.o)
+	rm -f "$TARGET/libhost.a"
+	libtool -static -o "$TARGET/libhost.a" "${objs[@]}" zig-out/lib/libboink_engine.a
+	sdk=$(sdk_path)
+	for f in $SDK_LIBS; do
+		cp "$sdk/$f" "$TARGET/" || { echo "macos: $f is not in $sdk" >&2; return 1; }
+	done
+	for f in $SDK_FRAMEWORKS; do
+		cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$TARGET/$f.tbd" || { echo "macos: $f.tbd is not in $sdk" >&2; return 1; }
+	done
+	echo "macos: $TARGET/libhost.a ($(du -k "$TARGET/libhost.a" | cut -f1) KB), stubs: $(cd "$TARGET" && ls *.tbd | tr '\n' ' ')"
+	echo "macos: libhost.a undefined symbols by owner:"
+	undefined_by_owner "$TARGET/libhost.a" || echo "macos: (the count by owner failed; it is only a report)"
+}
+
+# The external symbols libhost.a leaves undefined, counted by the stub that exports them
+# (the Roc app's entry points and libSystem have no stub here).
+undefined_by_owner() { # lib
+	local lib=$1 tbd
+	# `nm -j` of an archive: a `lib.a(member.o):` line and a blank line around each member.
+	nm -g -j -u "$lib" | grep -v -e ':$' -e '^$' | sort -u > "$OUT/undefined.txt"
+	nm -g -j -U "$lib" | grep -v -e ':$' -e '^$' | sort -u > "$OUT/defined.txt"
+	comm -23 "$OUT/undefined.txt" "$OUT/defined.txt" > "$OUT/need.txt"
+	cp "$OUT/need.txt" "$OUT/left.txt"
+	for tbd in "$TARGET"/*.tbd; do
+		# A symbol of a stub: a quoted or bare name in its symbols, objc-classes or ivar lists.
+		sed -e "s/[][,:'\"]/ /g" "$tbd" | tr -s ' \t' '\n' | sort -u > "$OUT/exports.txt"
+		local n
+		n=$(comm -12 "$OUT/left.txt" "$OUT/exports.txt" | wc -l | tr -d ' ')
+		# An Objective-C class's symbols are _OBJC_CLASS_$_NAME and _OBJC_METACLASS_$_NAME.
+		awk '/^[A-Za-z_][A-Za-z0-9_]*$/ { print "_OBJC_CLASS_$_" $0; print "_OBJC_METACLASS_$_" $0 }' "$OUT/exports.txt" | sort -u > "$OUT/classes.txt"
+		n=$((n + $(comm -12 "$OUT/left.txt" "$OUT/classes.txt" | wc -l | tr -d ' ')))
+		comm -23 "$OUT/left.txt" "$OUT/exports.txt" | comm -23 - "$OUT/classes.txt" > "$OUT/left2.txt"
+		mv "$OUT/left2.txt" "$OUT/left.txt"
+		echo "  $(basename "$tbd"): $n"
+	done
+	echo "  not in a stub (the Roc app, libSystem): $(wc -l < "$OUT/left.txt" | tr -d ' ')"
+	sed 's/^/    /' "$OUT/left.txt"
+}
+
+build() { # app
+	local app=$1 exe=$ROOT/$OUT/$1
+	[ -f "examples/macos/$app/app.roc" ] || { echo "macos: no examples/macos/$app/app.roc" >&2; return 1; }
+	[ -f "$TARGET/libhost.a" ] || { echo "macos: no $TARGET/libhost.a (scripts/macos.sh host)" >&2; return 1; }
+	[ -x zig-out/bin/boink ] || "$ZIG" build boink
+	mkdir -p "$OUT"
+	rm -f "$exe"
+	ROC=$ROC zig-out/bin/boink build --output="$exe" "examples/macos/$app/app.roc"
+	[ -f "$exe" ] || { echo "macos: boink build made no $exe" >&2; return 1; }
+	echo "macos: $exe ($(du -k "$exe" | cut -f1) KB): $(file -b "$exe")"
+}
+
+nm_check() { # exe
+	local exe=$1 bad=0 lib
+	[ -f "$exe" ] || { echo "macos: no $exe" >&2; return 1; }
+	# `nm -m` names the library of each undefined symbol `(from libX)`; one without it
+	# (`dynamically looked up`, or none) is missing.
+	nm -m "$exe" | grep '(undefined)' > "$OUT/imports.txt" || true
+	echo "macos: nm: $(wc -l < "$OUT/imports.txt" | tr -d ' ') undefined symbols, by library:"
+	sed -n 's/.*(from \([^)]*\)).*/\1/p' "$OUT/imports.txt" | sort | uniq -c | sed 's/^/  /'
+	if grep -v '(from ' "$OUT/imports.txt" > "$OUT/missing.txt"; then
+		echo "macos: FAIL nm: undefined symbols with no library:"
+		sed 's/^/  /' "$OUT/missing.txt"
+		bad=1
+	fi
+	# Each library the app loads is on this Mac (in the dyld shared cache: dlopen, not a file test).
+	while read -r lib; do
+		if python3 -I -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" 2> /dev/null; then
+			echo "  loads $lib"
+		else
+			echo "macos: FAIL nm: $lib does not open"
+			bad=1
+		fi
+	done < <(otool -L "$exe" | tail -n +2 | awk '{print $1}')
+	[ $bad -eq 0 ] && echo "macos: nm: pass"
+	return $bad
+}
+
+case ${1:-} in
+versions) versions ;;
+typecheck) typecheck ;;
+host) host ;;
+build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
+nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;
+*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -15,6 +15,9 @@ concurrency:
   cancel-in-progress: true
 env:
   ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/.zig-global-cache
+  # The Xcode (and so the Swift compiler and the SDK) of the Swift host, as upstream
+  # roc-native-macos pins it: the host's symbol references depend on the compiler.
+  XCODE: Xcode_26.3.app
 jobs:
   select:
     if: ${{ !contains(github.event.head_commit.message, '[skip mac]') }}
@@ -23,6 +26,7 @@ jobs:
     outputs:
       engine: ${{ steps.pick.outputs.engine }}
       check: ${{ steps.pick.outputs.check }}
+      typecheck: ${{ steps.pick.outputs.typecheck }}
       host: ${{ steps.pick.outputs.host }}
       apps: ${{ steps.pick.outputs.apps }}
       specs: ${{ steps.pick.outputs.specs }}
@@ -37,12 +41,13 @@ jobs:
           {
             echo "engine=$(has engine)"
             echo "check=$(has check)"
+            echo "typecheck=$(has typecheck)"
             echo "host=$(has host)"
             echo "apps=$(list app)"
             echo "specs=$(list spec)"
           } >> "$GITHUB_OUTPUT"
-      # Hooks for later jobs: host (scripts/macos.sh host), app <name> and spec <name> run as
-      # matrix jobs over the apps and specs outputs. Not implemented yet.
+      # Hooks for later jobs: app <name> and spec <name> run as matrix jobs over the apps
+      # and specs outputs. Not implemented yet.
 
   engine:
     needs: select
@@ -90,4 +95,63 @@ jobs:
         with:
           name: log-check
           path: '*.log'
+          retention-days: 7
+
+  # swiftc -typecheck of the Swift host (platforms/macos/host/*.swift) with the engine's
+  # module map: the cheap loop for Swift errors (no Zig, no Roc, no link).
+  typecheck:
+    needs: select
+    if: needs.select.outputs.typecheck == 'true'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/select-xcode
+      - name: typecheck
+        shell: bash
+        run: scripts/macos.sh typecheck 2>&1 | tee typecheck.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-typecheck
+          path: '*.log'
+          retention-days: 7
+
+  # The host: libhost.a (the Zig engine adapter and the Swift host, cached on the hash of
+  # its inputs), then counter_tpl linked against it, then the symbol check of the app.
+  # The app is not started (step M2).
+  host:
+    needs: select
+    if: needs.select.outputs.host == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v4
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'hostlib/engine/**', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/fetch-tools.sh') }}
+      - name: host
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: build counter_tpl
+        shell: bash
+        run: scripts/macos.sh build counter_tpl 2>&1 | tee app-build.log
+      - name: nm
+        shell: bash
+        run: scripts/macos.sh nm .tmp/macos/counter_tpl 2>&1 | tee nm.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-host
+          path: |
+            *.log
+            .tmp/macos/*.txt
           retention-days: 7

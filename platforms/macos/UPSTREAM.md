@@ -35,6 +35,7 @@ Header line, the first line of each taken file (`#` in Roc):
 | `platforms/macos/host/Lists.swift` | `host/Lists.swift` | changed | NSTableView lists (`ListBox`, `realize`). One comment: "a row template (`INST`)" is now "a row template" (`INST` is a roc-signals op code) |
 | `platforms/macos/host/Hover.swift` | `host/Hover.swift` | kept | window-level tracking area, `ui-hover` |
 | `platforms/macos/host/Assets.swift` | `host/Assets.swift` | kept | `Assets` lookup, `Picture` (`ui-asset-image`) |
+| `platforms/macos/host/Host.swift` | `host/Host.swift`, `host/Model.swift`, `host/Runtime.swift` | changed | step M1: the `Host` class with the names the taken files use, `Node` and `Natural`, `fatal` and `halted`. Kept: the root page layout of `Host.init`, `fatal`, the shape of `Node` (its children are a plain array, without upstream's batched merge). New: the turns into `boink_engine.h` (module `BoinkEngine`), `dispatch` and `route` to a block's handler (C5), the host callbacks `boink_host_fatal` and `boink_host_log`, the entry, and stubs of `Bench`, `SpecScreen`, `DrawingSurface`, `Overlay`, `makeFileView` for later steps. Dropped: the command stream and its reader, the effect tables, the Roc runtime symbols (the adapter defines them) |
 | `packages/macos/Mac.roc` | `platform/Ui.roc` | changed | the 22 look types and 22 view `*_word` encoders (and `hex6`), with 5 of their `expect`s (T10, then in `Words.roc`); T11 merged them into the vocabulary module `Mac` and added the `View.node` builders with typed props, the shortcut keys (C4: `Shortcut`, `keys_word`, `shortcut_word`), `FieldBezel` and `choices_word` (upstream wrote these two inline), and 5 `expect`s. Changes: one type module `Mac` (upstream: types in `Ui`, encoders private at the top level); calls between encoders are `Mac.name(...)`; an encoder's parameter is `look` where its upstream name is now a prop of `Mac` (`color`, `size`). The upstream builders (`Engine.element`, `Signal` props) are not taken: the builders here are new |
 | none | `host/Keys.swift` | dropped | C4: upstream `Keys` decodes roc-signals keymaps (`Keymap`, PROP rows 4 and 5 `keymap-down` and `keymap-up`, prevent, document handlers); boink has no keymaps. T11 made the new key design: a `shortcut` element with a typed `keys` attribute (`packages/macos/boink.zon`, docs/BOINK_SCHEMA.md 21.2) |
 
@@ -42,28 +43,29 @@ Header line, the first line of each taken file (`#` in Roc):
 
 | Upstream | Why |
 |---|---|
-| `host/Host.swift`, `host/Model.swift`, `host/Templates.swift`, `host/Engine.swift`, `host/RocGlue.swift`, `host/roc_swift_abi.h`, `glue/SwiftGlue.roc` | the roc-signals wire, its node mirror and the Roc glue; T13 and T14 replace them (`Applier.swift`, the `boink_engine_*` C header) |
+| `host/Templates.swift`, `host/Engine.swift`, `host/RocGlue.swift`, `host/roc_swift_abi.h`, `glue/SwiftGlue.roc`; the rest of `host/Host.swift`, `host/Model.swift` and `host/Runtime.swift` | the roc-signals wire, its node mirror and the Roc glue; the `boink_engine_*` C header, `Host.swift` and the applier (step M2, `Applier.swift`) replace them |
 | `platform/` other than the `*_word` encoders (`Engine.roc`, `Wire.roc`, `Worker.roc`, `Layout.roc`, `main.roc`, `Hosted.roc`, `Effects.roc`, `Files.roc`, `Audio.roc`) | roc-signals facades and the upstream platform; T12 writes `platforms/macos/main.roc` |
 | `platform/Ui.roc`: `space_word`, `pacing_word`, `trail_word`, `number_word`, the scene, shader and surface encoders, and their 3 `expect`s | drawing surfaces (`ui-surface`) are not in T10 |
 | `host/Drawing.swift`, `host/Surface*.swift`, `host/Audio*.swift`, `host/AVTiming.swift` | drawing surfaces, Metal shaders and audio: not in T10 |
 | `host/Effects.swift`, `host/Http.swift`, `host/Files.swift`, `host/Ports.swift`, `host/Workers.swift`, `host/Runtime.swift` | effects: stage 1 (timers) is T14, stage 2 is T17 |
-| `host/App.swift`, `host/Boot.swift`, `host/Bench.swift`, `host/Dump.swift`, `host/Script.swift`, `host/Spec.swift`, `host/Simulated.swift` | app start, benchmark counters, spec runs: T14 and T17 |
+| `host/App.swift`, `host/Boot.swift`, `host/Bench.swift`, `host/Dump.swift`, `host/Script.swift`, `host/Spec.swift`, `host/Simulated.swift` | app start, benchmark counters, spec runs: steps M2, M3 and M17 (`Host.swift` has stubs of `Bench` and `SpecScreen` until then) |
 | `host/interfaces.json`, `host/PROVENANCE.md`, `link-inputs.lock.json` | the `.tbd` link stubs (open question O3 of docs/BOINK_MACOS_HANDOVER.md) |
 | `examples/`, `bench/`, `tests/`, `cli/`, `scripts/`, `docs/`, `sbom/` | the examples are written again as boink apps (handover doc 3.1) |
 
 ## Names the taken files use but do not define
 
-The taken Swift files are extensions of upstream's `Host` class and read its node mirror. They do not compile alone. T14 supplies these names or changes the calls.
+The taken Swift files are extensions of upstream's `Host` class and read its node mirror. `Host.swift` (step M1) supplies these names; the stubs end at the step named.
 
-| Name | Upstream file (not taken) | Used by |
-|---|---|---|
-| `Host`, `dispatch`, `send`, `route`, `applying`, `halted`, `bench`, `window` | `host/Host.swift` | all five |
-| `Node`, `Natural` (attrs, listeners, children, view) | `host/Model.swift` | all five |
-| `Bench` | `host/Bench.swift` | `Hover.swift` |
-| `DrawingSurface`, `Overlay` | `host/Drawing.swift` | `Views.swift` |
-| `makeFileView` | `host/Files.swift` | `Views.swift` |
-| `SpecScreen`, `driven` | `host/Spec.swift` | `Views.swift`, `Hover.swift` |
-| `fatal` | `host/Runtime.swift` | `Hover.swift` and others |
+| Name | Upstream file | Used by | In `Host.swift` |
+|---|---|---|---|
+| `Host`, `dispatch`, `send`, `route`, `applying`, `halted`, `bench`, `window` | `host/Host.swift` | all five | real (`bench` is nil until M17) |
+| `Node`, `Natural` (attrs, listeners, children, view) | `host/Model.swift` | all five | real |
+| `Bench` | `host/Bench.swift` | `Hover.swift` | stub until M17 |
+| `DrawingSurface`, `Overlay`, `applyDrawingAttr`, `watchSurfaceSources` | `host/Drawing.swift` | `Views.swift` | stubs until M19 |
+| `makeFileView` | `host/Files.swift` | `Views.swift` | stub until M13 (fatal) |
+| `SpecScreen`, `driven` | `host/Spec.swift` | `Views.swift`, `Hover.swift` | `driven` real (`BOINK_SPEC`); `SpecScreen` until M3 |
+| `fatal` | `host/Runtime.swift` | `Hover.swift` and others | real |
+| `materialize` | `host/Host.swift` | `Lists.swift` | real: nothing to build (C2) |
 
 ## Taking more from upstream
 
