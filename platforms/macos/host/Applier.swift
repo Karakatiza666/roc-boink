@@ -68,9 +68,7 @@ extension Host {
     /// Apply every record of the op buffer in order, make the new nodes' views (C1),
     /// clear the buffer, report the convention check, then lay out.
     func apply(layout: Bool = true) {
-        #if BOINK_TEST
-        let applied = Bench.now()
-        #endif
+        let applied = timed ? Bench.now() : 0
         var count = 0
         var size = 0
         let ops = boink_engine_ops(&count)
@@ -96,14 +94,16 @@ extension Host {
             if text.hasSuffix("\n") { text.removeLast() }
             logLine("check: \(text)")
         }
-        #if BOINK_TEST
-        let laidOut = Bench.now()
-        probe?.apply += laidOut - applied
-        #endif
+        let laidOut = timed ? Bench.now() : 0
         if layout { sync() }
+        let done = timed ? Bench.now() : 0
         #if BOINK_TEST
-        probe?.layout += Bench.now() - laidOut
+        probe?.apply += laidOut - applied
+        probe?.layout += done - laidOut
         #endif
+        lastApply = laidOut - applied
+        lastLayout = done - laidOut
+        lastRecords = count
     }
 
     /// Count a record for the step mode's transcript (test builds only).
@@ -274,14 +274,20 @@ extension Host {
         }
     }
 
-    /// The sibling range `first ... last`, in order.
-    private func siblings(_ first: UInt32, _ last: UInt32) -> [Node] {
+    /// The sibling range `first ... last`: their parent and their indexes in it.
+    private func siblingRange(_ first: UInt32, _ last: UInt32) -> (parent: Node, range: ClosedRange<Int>) {
         let a = node(first), b = node(last)
         guard let parent = a.parent, b.parent === parent,
-              let i = parent.children.firstIndex(where: { $0 === a }),
-              let j = parent.children.firstIndex(where: { $0 === b }), i <= j
+              let i = parent.index(of: a),
+              let j = a === b ? i : parent.index(of: b), i <= j
         else { fatal("nodes \(first) ... \(last) are not a sibling range") }
-        return Array(parent.children[i...j])
+        return (parent, i...j)
+    }
+
+    /// The sibling range `first ... last`, in order.
+    private func siblings(_ first: UInt32, _ last: UInt32) -> [Node] {
+        let (parent, range) = siblingRange(first, last)
+        return Array(parent.children[range])
     }
 
     /// MOVE: the range `first ... last` goes before node `before` (last in the root
@@ -309,15 +315,15 @@ extension Host {
         markChildren(into)
     }
 
-    /// REMOVE: the range `first ... last` and every node under it.
+    /// REMOVE: the range `first ... last` and every node under it, out of their parent
+    /// in one step.
     private func remove(_ first: UInt32, _ last: UInt32) {
-        for n in siblings(first, last) {
-            let parent = n.parent
-            (parent?.view as? ListBox)?.removed(n)
-            n.detach()
-            forget(n)
-            if let parent { markChildren(parent) }
-        }
+        let (parent, range) = siblingRange(first, last)
+        let gone = Array(parent.children[range])
+        if let list = parent.view as? ListBox { for n in gone { list.removed(n) } }
+        parent.removeChildren(range)
+        for n in gone { forget(n) }
+        markChildren(parent)
     }
 
     // MARK: Values

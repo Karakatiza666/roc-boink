@@ -255,30 +255,31 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             owner = parent
         }
         guard n.name != nil, begin() else { return }
-        var model = next ?? rows
         let at = index(of: n, in: parent)
-        model.insert(n, at: at)
-        next = model
+        // The batch's model is copied from `rows` once and then changed in place (a copy
+        // per change was O(n) each).
+        if next == nil { next = rows }
+        next?.insert(n, at: at)
         queued.append(.insert(n, at))
     }
 
     func removed(_ n: Node) {
-        var model = next ?? rows
         let fade = fading.remove(ObjectIdentifier(n)) != nil
-        guard n.name != nil, begin(), let at = model.firstIndex(where: { $0 === n }) else { return }
-        model.remove(at: at)
-        next = model
+        guard n.name != nil, begin() else { return }
+        if next == nil { next = rows }
+        guard let at = next?.firstIndex(where: { $0 === n }) else { return }
+        next?.remove(at: at)
         cells.removeValue(forKey: ObjectIdentifier(n))
         queued.append(.remove(at, fade))
     }
 
     func moved(_ n: Node, in parent: Node) {
-        var model = next ?? rows
-        guard n.name != nil, begin(), let from = model.firstIndex(where: { $0 === n }) else { return }
-        model.remove(at: from)
+        guard n.name != nil, begin() else { return }
+        if next == nil { next = rows }
+        guard let from = next?.firstIndex(where: { $0 === n }) else { return }
+        next?.remove(at: from)
         let to = index(of: n, in: parent)
-        model.insert(n, at: to)
-        next = model
+        next?.insert(n, at: to)
         queued.append(.move(from, to))
     }
 
