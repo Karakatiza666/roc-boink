@@ -6,7 +6,9 @@ import core.Io
 # docs/BOINK_TASK_WRITES.md). Each row of the `{#each}` has an `{#await}` whose task reads
 # the row's `q`; its `{:then}` part has a nested await whose task reads `q` too. Each task
 # binds its own row at its start, and its key is the item path it reads (`/rows.q`), so a
-# write of `n` starts nothing. The script rows.txt routes the URLs.
+# write of `n` starts nothing. Each row shows its index (`{i}`, `/rows#`): the each has the
+# index mark (IX1), so the engine refreshes it when the rows shift (rotate, swap, a drop).
+# The script rows.txt routes the URLs.
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Row : { id : U64, q : Str, n : U64 }
@@ -35,12 +37,13 @@ init! = |_args, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 },
 		<button id="rotate" onclick={|_| rows = rotate(rows)}>rotate</button>
 		<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
 		<label id="o">{other}</label>
-		{#each rows as row (row.id)}
+		{#each rows as row, i (row.id)}
 			<column class="row">
 				<button class="edit" onclick={|_| row.q = "${row.q}x"}>edit</button>
 				<button class="bump" onclick={|_| row.n = row.n + 1}>bump</button>
 				<button class="drop" onclick={|_| drop(row)}>drop</button>
 				<label class="n">{row.n}</label>
+				<label class="ix">{i}</label>
 				{#await |io| look!(row.q, io)}
 					<label class="wait">wait</label>
 				{:then got}

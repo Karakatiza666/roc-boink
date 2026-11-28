@@ -7,7 +7,9 @@
 # nested await whose task reads the row too (an item task in a part). The pending parts
 # read nothing, so the hole calls of a step show the key holes alone. The swap is an edit
 # statement (`rows.swap(0, 1)`, a shape edit `=/rows`): the handler reports the edit and the
-# DVUI platform passes the report to the engine (SW1).
+# DVUI platform passes the report to the engine (SW1). The part of each row shows the row's
+# index (`{i}`, `/rows#`, IX1): the each has the index mark, so the engine refreshes it when
+# the rows shift (the swap, a drop).
 import core.Io
 
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
@@ -25,7 +27,7 @@ look! = |q, io| io.get_text!("http://items.test/q/${q}")
 		<button id="other" onclick={|_| other = other + 1}>other</button>
 		<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
 		<label id="o">{other}</label>
-		{#each rows as row (row.id)}
+		{#each rows as row, i (row.id)}
 			<column class="row">
 				<button class="edit" onclick={|_| row.q = "${row.q}x"}>edit</button>
 				<button class="bump" onclick={|_| row.n = row.n + 1}>bump</button>
@@ -37,8 +39,10 @@ look! = |q, io| io.get_text!("http://items.test/q/${q}")
 					<column class="part">
 						<label class="got">{got}</label>
 						<!-- AW12: `{got}` reads only the part value (`/@part`); `{row.n}` reads an item
-						     field (`/rows.n`): only a write of `n` (or of the list) calls it. -->
+						     field (`/rows.n`): only a write of `n` (or of the list) calls it. `{i}`
+						     reads the index (`/rows#`, IX1): only a shift of the rows calls it. -->
 						<label class="pn">{row.n}</label>
+						<label class="pi">{i}</label>
 						{#await |io| look!("${row.q}/2", io)}
 							<label class="wait2">wait 2</label>
 						{:then got2}

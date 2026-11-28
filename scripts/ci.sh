@@ -38,7 +38,7 @@
 #                      its specs on the web runner; a skip with a warning when .roc-version is not
 #                      the nightly of the basic-webserver release; no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:
-#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 10 apps; all 26 in
+#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 11 apps; all 27 in
 #                      one job went past the 600 s cap, CI2; no Playwright: skip)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
@@ -73,7 +73,7 @@
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
 #   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
-#                      todos, fade, window, search, rows, swap, cards) built with boink, and boink's DVUI target tests
+#                      todos, fade, window, search, rows, swap, cards, index) built with boink, and boink's DVUI target tests
 #                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) built with roc, each
 #                      script on the headless host (60 s each)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)

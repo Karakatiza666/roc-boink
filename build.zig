@@ -342,8 +342,8 @@ pub fn build(b: *std.Build) void {
             .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
-    // check host. e2e-templates runs all 26 tests as one job; it can go past the 600 s cap, so
-    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 10 apps, 10 tests)
+    // check host. e2e-templates runs all 27 tests as one job; it can go past the 600 s cap, so
+    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 11 apps, 11 tests)
     // are its two parts (BOINK_E2E_PART). Run them one at a time: they use the same port.
     for ([_][]const u8{ "", "1", "2" }) |part| {
         const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });
@@ -984,7 +984,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -1009,6 +1009,9 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "swap", .module = "Swap" },
         // AW6.3d: an await in a component (Card at a root field and in each row; a part handler).
         .{ .name = "cards", .module = "Cards" },
+        // IX1: index holes (`{i}` in the item and in a part) after a drop self, edit reports,
+        // a plain write and a shape write that reorder.
+        .{ .name = "index", .module = "Index" },
     };
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
