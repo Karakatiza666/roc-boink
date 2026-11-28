@@ -5,7 +5,9 @@
 # paths its task reads (`/rows.q`), not of the list around it, so a write of another field
 # of the item (`row.n`) does not call its key hole. The `{:then}` part of each row has a
 # nested await whose task reads the row too (an item task in a part). The pending parts
-# read nothing, so the hole calls of a step show the key holes alone.
+# read nothing, so the hole calls of a step show the key holes alone. The swap is an edit
+# statement (`rows.swap(0, 1)`, a shape edit `=/rows`): the handler reports the edit and the
+# DVUI platform passes the report to the engine (SW1).
 import core.Io
 
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
@@ -16,18 +18,12 @@ Model : { rows : List(Row), other : U64 }
 
 look! : Str, Io({}) => Try(Str, Fail)
 look! = |q, io| io.get_text!("http://items.test/q/${q}")
-
-# The swap: a named function, so the write is a plain write of `rows` (`rows.swap(0, 1)` in
-# the handler states a shape edit, `=/rows`, and the DVUI engine check reports the keys that
-# changed as a broken promise).
-flip : List(Row) -> List(Row)
-flip = |rs| rs.swap(0, 1) ?? rs
 </script>
 
 <window title="items">
 	<column gap="4">
 		<button id="other" onclick={|_| other = other + 1}>other</button>
-		<button id="swap" onclick={|_| rows = flip(rows)}>swap</button>
+		<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
 		<label id="o">{other}</label>
 		{#each rows as row (row.id)}
 			<column class="row">

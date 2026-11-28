@@ -3947,8 +3947,9 @@ pub const Gen = struct {
 
     /// The V tokens of the op (`#b<base> #<arm 0> ...`, BOINK_RUN_WRITES 3.2), or null.
     fn armTokens(g: *Gen, body: *const Body, deps: u64, edits: bool) E!?[]const u8 {
-        // The view lowering (DVUI) has no op `b` for the tokens, and its host drops kind 10
-        // (BOINK_RUN_WRITES Q5): the static set, so no report.
+        // The view lowering (DVUI) has no op `b` for the tokens (`Template.lower` gives an `On`
+        // an empty `b`), so the engine has no arm table and takes the static set: no arm report.
+        // Its host forwards kind 10 (SW1), so the edit reports reach the engine (BOINK_RUN_WRITES Q5).
         if (!g.opts.arm_reports or g.component or g.viewLowering() or deps == ALL_FIELDS) return null;
         const rs = try g.runSets(body, edits) orelse return null;
         var o: std.ArrayList(u8) = .empty;
@@ -5278,15 +5279,22 @@ pub const Gen = struct {
 
     fn partTable(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps0: []const u8, arms: []const Arm, what: []const u8, part: ?u32) !void {
         var ps = ps0;
+        var text: std.ArrayList(u8) = .empty;
+        if (part == null) for (arms) |arm| if (arm.part == null) {
+            for (arm.lines) |l| {
+                try text.appendSlice(g.a, l.text.items);
+                try text.append(g.a, '\n');
+            }
+            try text.appendSlice(g.a, arm.result.text.items);
+            try text.append(g.a, '\n');
+        };
+        // BG1: the model, `_m` when no arm reads it (an `{#each}`'s outer-fields hole alone, `0 => ""`).
+        if (part == null and !usesWord(text.items, "m")) if (std.mem.indexOf(u8, ps, ", m, ")) |at| {
+            ps = try g.print("{s}, _m, {s}", .{ ps[0..at], ps[at + 5 ..] });
+        };
         // With awaits, the arms of the parts are in tables of their own (AW3), and the
         // per-table use marks count them: scan the arms of the root table instead.
         if (part == null and g.parts.items.len > 0) {
-            var text: std.ArrayList(u8) = .empty;
-            for (arms) |arm| if (arm.part == null) {
-                for (arm.lines) |l| try text.appendSlice(g.a, l.text.items);
-                try text.appendSlice(g.a, arm.result.text.items);
-                try text.append(g.a, '\n');
-            };
             const env: []const u8 = if (usesWord(text.items, "env")) "env, d" else if (usesWord(text.items, "d")) "_env, d" else "_env, _d";
             // In a component (AW6.3) `scope` and `props` too: the part arms mark them.
             if (g.component) for ([_][]const u8{ "scope", "props" }) |w| {

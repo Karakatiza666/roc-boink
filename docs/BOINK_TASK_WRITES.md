@@ -2559,3 +2559,81 @@ The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 o
 |---|---|
 | F1: an index hole after a drop self | A hole that reads the index of an item (`{i}`) is stale after a drop self (`drop(row)`, W4) of an item before it. Measured on DVUI with the AW12 build (`.tmp/aw12/dvui-tpl-1-index-probe.log`: a first version of this `items.txt` with `{i}` in the part, line 82, the drop of row b: the tree has `pi` 1 and 2, the render 0 and 1; the law fails). So the committed `items.txt` has no index hole. The hole was in `/rows` before AW12 too, so this is not new. The cause [inferred]: a drop self calls only the one-key read (`DropCalls` 1), and `onlyDropsSelf` does not look at index reads. On html a shape edit (`rows.swap`) calls no hole either, so an index hole there is stale too [inferred, not run]. For the boink session (do not mark a drop self, or a shape edit, when the each reads its index) or the engine |
 | F2: the op list keeps the list bit | On html the item holes outside the part (the 5 `id` holes, the label, the key hole) read `rows`, and the write mask of `rows[].n` has the list bit (AW9.4), so a bump still calls 7 holes. Row AW13 (for DVUI) is the same question |
+
+## SW1b and BG1 result: the swap as an edit statement on DVUI, and an unused `m`
+
+Built 2026-11-28 on `76e10c4`, rows SW1b and BG1 of docs/BOINK_CONSOLIDATE.md. The compiler change is in `zig/boink/src/gen.zig` only (two hunks: the `armTokens` comment, and the model parameter in `partTable`). Tests: the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows` with `rows.txt`, a new golden `tests/boink/each_outer_only`. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+
+### SW1b.1 The swap back in the apps
+
+SW1 made the DVUI platform forward kind 10, so `rows = rows.swap(0, 1)` in a handler works on DVUI. The two apps that used a named function (a plain write of `rows`) for the swap now use the edit statement, or have it as a new step.
+
+| App | Change |
+|---|---|
+| `tests/boink/target_dvui_await_item` (`Items.boink`) | `flip` (`rs.swap(0, 1) ?? rs`, a plain write) is removed. The `swap` button is `rows = rows.swap(0, 1)`: an edit statement, mode 4 (shape), labels `click =/rows`, in `boink_acts_with!` with the report `Ctx.edit!(boink_ctx, "swap", "0 1")` and the bounds check. The golden is made again: `Items.roc`, `Items.roc.map` (the act moves to the `Ctx` table, `boink_edited`, `boink_on_with`; every source line after the script is 4 lines up), `Items.explain.txt` (`click, shape, edits rows  writes rows`; the line numbers) |
+| `examples/dvui_tpl/rows` (`Rows.boink`) | `rotate` stays (a plain-write reorder with a keys call; IX1 needs it). New button `#swap` with `rows = rows.swap(0, 1)`. The comment over `rotate` no longer says that the DVUI engine check refuses a shape edit |
+
+### SW1b.2 Hole calls (`dvui-tpl`, the headless host; `expect calls` is exact)
+
+| Script, step | Before | SW1b | Why |
+|---|---|---|---|
+| `items.txt`, `click #swap` (rows a, b, c to b, a, c) | 11 (`flip`, 1 tree op) | 0 (2 tree ops) | Before: a plain write of `rows` called every hole in the list's scope: the keys hole, and 4 in row a (n, key, nested key, the part's n), 2 in row b (n, key), 4 in row c. Now: the act reports `swap 0 1`; the engine moves the two item blocks with no keys call, and no hole reads a value that the swap changes |
+| `rows.txt`, `click #rotate` | 9 | 9 | No change: still a plain write |
+| `rows.txt`, `click #swap` (new step, rows b, c, a to c, b, a) | - | 0 (2 tree ops) | As in `items.txt`: no keys call, no task starts or is canceled (`started=5 canceled=3 running=2`) |
+| `rows.txt`, `click button.bump @0` (new step, row c at 0) | - | 1 | The label `{row.n}` of row c only, as every other bump; `label.n` is 2, 1, 1 |
+| `rows.txt`, `click #swap` (new step, back to b, c, a) | - | 0 (2 tree ops) | Row c moves back to 1 with its n: `label.n` is 1, 2, 1 |
+| `rows.txt`, mount | 8 calls, 25 tree ops, 45 nodes | 8 calls, 26 tree ops, 47 nodes | The new button (an element and its text) |
+
+Every other step of the two scripts has the same counts as before ("before": `.tmp/aw12/ci-dvui-tpl.log`, the AW12 run; the per-step lines are in `.tmp/sw1b/base-*-steps.txt` and `.tmp/sw1b/new-*-steps.txt`). The rest of `rows.txt` runs on b, c, a as before, so its steps did not change. No script reads the index (`{i}`): an index hole is stale after a shift until IX1 is done.
+
+### SW1b.3 The `armTokens` comment
+
+It said "its host drops kind 10". Since SW1 the DVUI host forwards kind 10. The comment now says why the view lowering still has no arm report: `Template.lower` gives each `On` an empty `b`, and the engine reads the arm tokens (`#b`, `#`) only from `b` (`compile.zig` `armTables`), so it has no arm table and takes the static set.
+
+### SW1b.4 Arm reports for the view lowering (part c): not built
+
+| Item | Result |
+|---|---|
+| Can boink do it alone | No. The view lowering writes `On(event, mode, f)`. `Template.lower` (`packages/core/Template.roc`) makes the op with `a` = the event and its labels and `b` = `""`. The engine reads `#b<base> #<arm>` only from `b`. A token in the event text is read as a label. So arm reports need a change in core (`Template.lower`) or the engine, which this row may not touch |
+| Calls it could save on the list-edit steps | None [inferred from `runSets`]: an act with only edit statements and no arm has its base set equal to its static set, so a `#b` token narrows nothing. The edit steps already call 0 holes (table SW1b.2). `rotate` has no arm and no edit, so it gets no tokens |
+| Sizes | Not measured for (c): no (c) code exists. The sizes of the patch are in SW1b.7 |
+
+So (c) is left out. A later row can add it with a core change (`On` with a `b`, or `Template.lower` moving `#` tokens to `b`) if a DVUI template has a handler with arms.
+
+### SW1b.5 BG1: an unused `m`
+
+| Item | What |
+|---|---|
+| The bug | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) got `boink_texts = \|boink_i, m, _env, _d\|`. No arm reads `m`; roc warns ("Variable m is defined here and then never used"), `roc check` gives no "No errors found", and `boink build` fails. The shape: an item's handler reads an outer field (`row.name = mark`) and no other text or attribute hole exists |
+| The fix | `partTable` scans the text of the root table's arms (the lines and the result of each arm with no part) for every root table, not only with awaits. When no arm reads `m`, the parameter is `_m`. The scan with awaits now puts a newline after each line too (it joined the lines before), so it never joins two names into one |
+| `env`, `d` | The root tables take them from the per-table use marks (`envParams`). A test run that used the text scan for them in every table gave the same output for all 44 golden modules: the marks agree with the text, so no change |
+| `scope`, `props` | Components: the marks, and the text scan with awaits (AW6.3). No change |
+| Other tables | `boink_keys`: every keys arm reads the model (an each's source is a model path, or an item of an each, which reads `boink_item_K(m, env, d)`). `boink_acts`, `boink_acts_with!`: every act starts with `var $boink_m = m`. Attribute holes are in `boink_texts`. Part tables already name each parameter from their text (AW3). So only `boink_texts` can have an unused `m`, and the fix covers every root table |
+| Golden | New `tests/boink/each_outer_only`: `Rows.boink` (an each whose items have only a button whose handler reads the outer field `mark`; a button that writes `mark`), `Rows.roc`, `Rows.roc.map`, `Rows.explain.txt`, `app.roc` (web platform) with 2 expects on `TestHost`: the handler of row 2 writes `mark` into its name; a write of `mark` then the handler reads the new value; the law after each. `roc check` and `roc test` pass |
+| On the base `gen.zig` | The golden fails: `Rows.roc differs` (`m` for `_m`), and the base output with the golden's `app.roc` fails `roc check` (exit 2, "0 errors and 1 warning", the unused `m`). `.tmp/sw1b/mut-bg1-revert.res` |
+
+### SW1b.6 Mutants
+
+| Mutant | Result |
+|---|---|
+| BG1 reverted (the `gen.zig` of `76e10c4`) | Killed: `each_outer_only` fails (`Rows.roc differs`), and its base output fails `roc check` on the unused `m`. Reverted (`reverted: gen.zig ok` in `.tmp/sw1b/mut-bg1-revert.res`) |
+| The arm report left out of the view lowering | Not run: (c) is not built |
+
+The swap steps are checked by the scripts themselves: `expect calls 0` fails with the old `flip` (11), and the SW1 mutant (`roc_edit` drops the report) already fails `swap.txt` at its first swap.
+
+### SW1b.7 Gates (each capped, one at a time, under the shared lock; base `76e10c4`; `.tmp/sw1b/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` (`boink-test.res`) | pass: 228 PASS lines, 0 FAIL (225 on the base; the 3 new lines are `each_outer_only`: roc check, roc test, the case). Changed goldens: `target_dvui_await_item` (the template changed: `Items.boink`, `Items.roc`, `Items.roc.map`, `Items.explain.txt`) and the new `each_outer_only`. Every other golden is byte-identical (also checked before the gate: 44 golden modules made again, 0 differ) |
+| `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, `ci-dvui.tsv`, logs `ci-dvui-*.log`) | pass (28 s, 74 s, 104 s): 14 scripts, `rows` 11 events, `items` 7 events, law after each |
+| `zig build e2e-templates-2` (`e2e-templates-2.res`, roc through the build-and-exec shim) | `boink e2e part 2: passed 10, failed 0` |
+| `scripts/perf-record.sh sizes` (`sizes.res`, no `--update`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has the BG1 shape or a DVUI target |
+
+### SW1b.8 Findings
+
+| Finding | What |
+|---|---|
+| F1: arm reports on DVUI need core | The view lowering cannot send arm tokens: `Template.lower` gives each `On` an empty `b`, and the engine reads `#b` and `#` only from `b` (SW1b.4). A DVUI handler with arms takes the static set. This matters only for a DVUI template with a handler that has arms; no DVUI script has one now |
+| F2: `boink gen` in a golden directory | `boink gen` writes a `.gitignore` (the generated files) next to the template. Made again in place, the goldens `target_dvui_await_item` and `each_outer_only` got one; both are removed and are not in the patch |

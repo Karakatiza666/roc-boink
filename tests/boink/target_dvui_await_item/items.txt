@@ -51,12 +51,14 @@ expect text label.n "1" @0
 expect texts label.pn "1" "0"
 expect counters started=5 running=2
 expect law
-# Swap rows a and b (`flip`, a plain write of `rows`): the items move, their keys stay, no
-# task starts. A write of the list calls every hole in its scope: the keys hole, and in the
-# rows 4 (a: n, key, nested key, the part's n), 2 (b: n, key) and 4 (c: n, key, nested key,
-# the part's n). Not `{got}` and `{got2}` (AW12: `/@part`; before, 14).
+# Swap rows a and b (`rows = rows.swap(0, 1)`, an edit statement, `=/rows`): the items move,
+# their keys stay, no task starts. The handler reports the edit (`swap 0 1`, kind 10); the
+# engine moves the two item blocks with no keys call, and no hole is called (SW1b). Before
+# SW1b the swap was `flip`, a plain write of `rows`, which called the 11 holes in the list's
+# scope: the keys hole, and in the rows 4 (a: n, key, nested key, the part's n), 2 (b: n,
+# key) and 4 (c: n, key, nested key, the part's n).
 click #swap
-expect calls 11
+expect calls 0
 expect counters started=5 running=2
 expect count label.wait 1
 expect texts label.got "A" "C"

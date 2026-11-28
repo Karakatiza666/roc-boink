@@ -72,6 +72,29 @@ expect count label.wait 1
 expect texts label.got "C" "A"
 expect texts label.n "1" "1" "1"
 expect law
+# SW1b: swap rows 0 and 1 (`rows = rows.swap(0, 1)`, an edit statement, `=/rows`): the rows
+# move to c, b, a. The handler reports the edit (`swap 0 1`, kind 10); the engine moves the
+# two item blocks with no keys call, and no hole reads a value that the swap changes, so no
+# hole is called (rotate, a plain write, calls 9). The keys stay: no task starts and none is
+# canceled.
+click #swap
+expect calls 0
+expect counters started=5 canceled=3 running=2
+expect count label.wait 1
+expect texts label.got "C" "A"
+expect law
+# A bump of the row now at 0 (row c): its label only. Its n moves with it in the next swap.
+click button.bump @0
+expect calls 1
+expect texts label.n "2" "1" "1"
+expect law
+# Swap back to b, c, a: row c (n 2) is at 1 again; no hole is called, no task starts.
+click #swap
+expect calls 0
+expect counters started=5 canceled=3 running=2
+expect texts label.n "1" "2" "1"
+expect texts label.got "C" "A"
+expect law
 # A write of the field the tasks read (`q` of row c, now at 1): only row c starts again,
 # its own task, then the nested task of its new part.
 click button.edit @1
