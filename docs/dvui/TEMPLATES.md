@@ -130,7 +130,7 @@ Rules that follow from this:
 
 ## `{#await}` on DVUI (AW6.1a)
 
-`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`).
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`); item tasks: [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink) (script `rows.txt`, AW9.3: each row's task and the nested task in its `{:then}` part bound to their own row, a field the task does not read calls only its labels and starts nothing, a reorder starts nothing, a write of `q` restarts that row's task then its nested task, a drop cancels a running outer and nested task with no stale settle).
 
 | Part | What boink writes into the view |
 |---|---|
@@ -142,7 +142,8 @@ Rules that follow from this:
 | Limit | Plan row |
 |---|---|
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
-| A task that reads an `{#each}` item, its index or `selected` compiles (AW9.3): the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
+| Supported (AW9.3, example [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink)): a task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part; the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
+| A list method in a handler that moves keys (`rows = rows.swap(0, 1)`) states a shape edit, which the DVUI engine check refuses ("a key of an each changed"); write the list through a named function (`rotate` in `examples/dvui_tpl/rows`, `flip` in the golden), a plain write | SW1 |
 | Not in a component (`AWAIT COMPONENT`) | AW6.3 |
 | An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 

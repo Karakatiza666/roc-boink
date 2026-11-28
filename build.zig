@@ -958,7 +958,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
-/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade, window and search as `.boink`
+/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade, window, search and rows as `.boink`
 /// templates). Each app is built with `boink build` (the templates into `.boink/`, then
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
@@ -967,7 +967,7 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -985,6 +985,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // AW6.1b: `{#await}` (search with a nested await, a catch, the short form, `Ctx`
         // handlers in the parts and an await in an `{#if}`).
         .{ .name = "search", .module = "Search" },
+        // AW9.3: item tasks (an await in each row whose task reads the row; one in its part).
+        .{ .name = "rows", .module = "Rows" },
     };
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
