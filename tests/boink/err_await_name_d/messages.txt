@@ -1,0 +1,7 @@
+── ● NAME CLASH ── Bad.boink:13:9
+
+13 | 	{:then d}
+     	       ^
+
+`d` is a name of the generated code (the item depth parameter of the hole functions): name the value differently, for example `d_value`.
+

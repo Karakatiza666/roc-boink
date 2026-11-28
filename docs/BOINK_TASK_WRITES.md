@@ -1446,6 +1446,8 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `AWAIT TASK` | the task reads an `{#each}` item, its index, `selected` or a prop | `err_await_task` |
 | `AWAIT COMPONENT` | an await in a component | `err_await_component` |
 | `NAME CLASH` | a part value with the name of a field or a template name | `err_await_clash` |
+| `NAME CLASH` | a part value with a name of the generated code (`d`): the message names its role in the generated code and gives another name (AW8) | `err_await_name_d` |
+| `ONE ROOT` | a part with two or more roots: the message gives the number of roots and tells you to wrap them in one element (AW8) | `err_await_two_roots` |
 | `EACH SOURCE` | an `{#each}` over a part value | `err_await_each` |
 | `AWAIT TARGET` | a schema with `awaits` false (macOS; DVUI until AW6.1a) | unit test in `gen.zig` |
 

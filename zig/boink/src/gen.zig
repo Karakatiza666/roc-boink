@@ -858,6 +858,22 @@ pub const Gen = struct {
         return false;
     }
 
+    /// What a reserved name is in the generated code (AW8: the NAME CLASH hint).
+    fn reservedRole(n: []const u8) []const u8 {
+        const roles = [_][2][]const u8{
+            .{ "model", "the model parameter of a handler" },
+            .{ "ctx", "the `Ctx` parameter of a handler" },
+            .{ "m", "the model parameter of the hole functions" },
+            .{ "env", "the item index list of the hole functions" },
+            .{ "d", "the item depth parameter of the hole functions" },
+            .{ "ev", "the event data parameter of the handler functions" },
+            .{ "scope", "the scope parameter of a component's functions" },
+            .{ "props", "the props parameter of a component's functions" },
+        };
+        for (roles) |r| if (std.mem.eql(u8, r[0], n)) return r[1];
+        return "a parameter";
+    }
+
     fn isReserved(g: *Gen, n: []const u8) bool {
         if (inList(&reserved, n)) return true;
         return g.component and inList(&reserved_component, n);
@@ -1448,7 +1464,7 @@ pub const Gen = struct {
         if (std.mem.startsWith(u8, name, "boink_")) return g.fail(pos, "NAME CLASH", "Names starting with `boink_` are for the generated code: {s}.", .{what});
         if (g.isField(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a field of `{s}` ({f}): {s}.", .{ name, g.model, g.diag.loc(g.fieldPos(name)), what });
         if (g.isProp(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a prop ({f}): {s}.", .{ name, g.diag.loc(g.fieldPos(name)), what });
-        if (g.isReserved(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the generated code: {s}.", .{ name, what });
+        if (g.isReserved(name)) return g.fail(pos, "NAME CLASH", "`{s}` is the parameter of this handler and a name of the generated code ({s}): {s}, for example `{s}_arg`.", .{ name, reservedRole(name), what, name });
         if (g.resolve(name) != null) {
             var k = g.names.items.len;
             while (k > 0) {
@@ -1531,7 +1547,12 @@ pub const Gen = struct {
     }
 
     fn templateName(g: *Gen, name: []const u8, pos: u32, what: []const u8) E!void {
-        if (g.isField(name) or g.isReserved(name) or g.resolve(name) != null)
+        // AW8: a generated name gets its role in the generated code and another name.
+        if (g.isReserved(name))
+            return g.fail(pos, "NAME CLASH", "`{s}` is a name of the generated code ({s}): name the {s} differently, for example `{s}_{s}`.", .{ name, reservedRole(name), what, name, what });
+        if (std.mem.startsWith(u8, name, "boink_"))
+            return g.fail(pos, "NAME CLASH", "Names starting with `boink_` are for the generated code: name the {s} differently.", .{what});
+        if (g.isField(name) or g.resolve(name) != null)
             return g.fail(pos, "NAME CLASH", "`{s}` is already bound here: name the {s} differently.", .{ name, what });
         try g.names.append(g.a, .{ .name = name, .pos = pos });
     }
@@ -4796,7 +4817,7 @@ pub const Gen = struct {
     fn single(g: *Gen, nodes: []VNode, pos: u32, what: []const u8) E!VNode {
         if (nodes.len == 1) return nodes[0];
         if (nodes.len == 0) return .{ .text = "\"\"" };
-        return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1).", .{what});
+        return g.fail(pos, "ONE ROOT", "The body of {s} must be one element or block (version 1): it has {d} roots. Wrap them in one element, for example `<div>...</div>`.", .{ what, nodes.len });
     }
 
     /// The list of each `id` read from `mv`: `m.todos`, `boink_item_0(m, env, d).tags`.
@@ -6645,8 +6666,8 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
         .{ .body = "<main><b onclick={|a, b| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "The parameter of a handler is one name", .at = "|a" },
         // Shadowing (4.4): a field, a reserved name, a template name, a `<script>` name.
         .{ .body = "<main><b onclick={|n| s = \"\"}>x</b></main>", .title = "NAME CLASH", .text = "`n` is the parameter of this handler and a field of `Model` (M.boink:2:11)", .at = "n| s" },
-        .{ .body = "<main><b onclick={|ctx| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ctx` is the parameter of this handler and a name of the generated code", .at = "ctx|" },
-        .{ .body = "<main><b onclick={|ev| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ev` is the parameter of this handler and a name of the generated code", .at = "ev|" },
+        .{ .body = "<main><b onclick={|ctx| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ctx` is the parameter of this handler and a name of the generated code (the `Ctx` parameter of a handler): rename the parameter, for example `ctx_arg`.", .at = "ctx|" },
+        .{ .body = "<main><b onclick={|ev| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ev` is the parameter of this handler and a name of the generated code (the event data parameter of the handler functions): rename the parameter, for example `ev_arg`.", .at = "ev|" },
         .{ .body = "<main>{#key s as k}<b onclick={|k| n = 1}>x</b>{/key}</main>", .title = "NAME CLASH", .text = "`k` is the parameter of this handler and a name of the template (M.boink:7:18)", .at = "k| n" },
         .{ .body = "<main><b onclick={|boink_x| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code", .at = "boink_x" },
         .{ .body = "<main><b onclick={|if| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`if` is a Roc keyword", .at = "if|" },
