@@ -1,6 +1,6 @@
 # Boink on macOS: handover brief for the Mac developer's agent
 
-Status: brief, 2026-11-24. Revised 2026-11-28 (master `98ae9f0`): the state table of 1.3 has the states of the tree, and section 1.8 lists the features added since 2026-11-24 with what a macOS host must do for each. Written on Linux. T10 to T13 of `docs/TEMPLATE_TARGETS.md` are built; T14 to T16 are not. Step T16 checks the table of 1.3 again before handoff. If a row of 1.3 has no state, ask the repository owner before you start.
+Status: 2026-11-28, as built on branch `macos-ci` (head `7445fad`, base master `37eb364`). The brief of 2026-11-24 was worked by the Linux sessions with GitHub macOS runners, not by a developer on a Mac: section 1.3 is the state of the tree, 1.3a the way to work (the runner workflow and the Linux test target), 1.3b what is left, 1.8 what the host does for each shared feature. Sections 2 to 6 are the original brief for a Mac developer's agent; they are kept where they still hold, and the parts that the decisions below removed are marked. Scope (user, 2026-11-28): macOS is used only through `.boink` templates with the macOS schema (`packages/macos/boink.zon`); L3 for macOS (hand-written `Mac.roc` builders with `View.node`) is out of scope, so criterion S2, the L3 size records and step 7 of 5.3 are gone. `examples/macos/counter` (L3) stays in the tree as a compile check only. If a row of 1.3 has no state, ask the repository owner.
 
 Reader: a coding agent (Claude Code or similar) on an Apple silicon Mac, working for a developer who did not take part in the Linux work. This file stands alone. Read it all before you plan.
 
@@ -17,7 +17,7 @@ Evidence labels: [source: file:lines] read in the named code or doc; [measured] 
 | Layers | 1: platform (block runtime, host); 2: core (`packages/core`: `View`, `Lift`, `Lens`, `Ctx`, `Await`, `Io`, `Writer`, `Template`); 3: frontend vocabulary (`packages/html` for the web, `packages/macos` here) [source: README.md:13-19] |
 | Engine | One shared engine in Zig (`hostlib/engine`): op list, blocks, keyed reconcile (LIS), subscriptions, tasks, leaving blocks, derived values (op 16), await blocks (op 17). Its update method is "precompiled hole tracking": write sets against the read sets of the holes, as H1 set ids (`u32`), narrowed at run time by arm reports (V). A host is a comptime parameter `H`; the output is `.html` or `.tree` [source: hostlib/engine/engine.zig:14-61; hostlib/engine/compile.zig:1-30, :51-82] |
 | Templates | `.boink` files (Svelte-like, with Roc expressions), compiled by `boink` (Zig, `zig/boink/`, version 0.17.0) into Roc modules. `boink build app.roc` compiles the templates, runs `roc build` and maps errors back to `.boink` lines (`docs/TEMPLATES_DESIGN.md` 5.9, 6) |
-| L3 | The same apps written by hand in Roc with the builders of a vocabulary package and `Lift`/`View`, with no `boink` |
+| L3 | The same apps written by hand in Roc with the builders of a vocabulary package and `Lift`/`View`, with no `boink`. Out of scope for macOS (see the status) |
 | Hosts today | web (wasm), desktop (Blitz, Linux), DVUI (frozen; its templates are a freeze exception, `docs/TEMPLATE_TARGETS.md` 3.4). macOS is new |
 
 ### 1.2 What the Linux session built for macOS
@@ -42,9 +42,9 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 | T4, T4w | recording-host probes: op stream of counter and todos; table form of `each_window` | yes |
 | T10 | import of the upstream Swift views, encoders, licence files, `platforms/macos/UPSTREAM.md` | copy only |
 | T11 | `packages/macos`: `Mac.roc` (builders, typed props, encoders) and `boink.zon` | `roc test`, `roc check` |
-| T12 | `platforms/macos/main.roc` and `Host.roc` (Roc platform, `ops` path, target `arm64mac`); `examples/macos/counter_tpl`, `todos_tpl`, `counter` (L3) | `boink check`, `roc check`, `roc test`; no host, no link |
+| T12 | `platforms/macos/main.roc` and `Host.roc` (Roc platform, `ops` path, targets `arm64mac` and, since M0, `x64glibc`); `examples/macos/counter_tpl`, `todos_tpl` (and `counter`, L3, a compile check) | `boink check`, `roc check`, `roc test`; no host, no link |
 | T13 | Zig engine adapter `platforms/macos/engine/`, `zig build macos-engine` | replay test; cross-build of `libboink_engine.a` |
-| T14 | Swift backend: `Applier.swift`, event routing, C header, timers; `scripts/macos.sh` | read only (no AppKit on Linux) |
+| T14 | Swift backend: `Applier.swift`, event routing, C header, timers; `scripts/macos.sh` | no AppKit on Linux: built and checked on the runner |
 | T15 | acceptance on Linux: TEMPLATE_TARGETS 5.3 | yes |
 | T16 | this brief and `platforms/macos/README.md` | yes |
 
@@ -52,75 +52,126 @@ The AppKit views come from roc-native-macos (https://github.com/lukewilliamboswe
 
 ### 1.3 State at handoff
 
-The states below are those of master `98ae9f0` (2026-11-28), read from the tree and `git log`. T16 checks them again. Trust this table over the plan: the plan may be ahead of the tree.
+The states below are those of `macos-ci` at `7445fad` (2026-11-28), read from the tree and `git log macos-ci`. Step names M0 to M20 are the plan rows of `.tmp/design/macos-parity.md` (the plan is not in the repository; the commit messages repeat each step). A merge commit is named where the step was built on its own branch. Trust this table over the plan.
 
 | Part | Path | State | Commit | Note |
 |---|---|---|---|---|
-| Schema support in boink (T5 to T7) | `zig/boink/src/` | done | `eb61650` (T5 = D2), `72bd06c` (T6), `55cd2f4` (T7) | |
-| T4 op-count numbers (C1, C5 evidence) | TEMPLATE_TARGETS 5.2 T4 | done | `a973ffd` | probes in `experiments/boink-targets/macos-ops` |
-| T4w windowed-list form (C3) | `packages/macos/Mac.roc` (`each_window`), the T13b and LW4 tests in `platforms/macos/engine/adapter_test.zig`, the `.boink` form (`tests/boink/target_macos_window`), the app `examples/macos/contacts_tpl` (LW7) | done on Linux | `a973ffd` (T4w), `7180aaf` (T13b), `417afa5` (LW4), `f2d69fa` (LW7) | the Swift side (T14) is not written |
-| Upstream import, upstream commit used | `platforms/macos/UPSTREAM.md` | done | `85b8dbe` | upstream `1b4142f`; CI step `macos-upstream` checks it |
-| Vocabulary and schema | `packages/macos/Mac.roc`, `packages/macos/boink.zon` | done | `e4c7295` (T11) | `awaits = false` since `c85b9e8`; `window` entry since `417afa5` |
-| Key design (C4) | `packages/macos/boink.zon` | done (design and schema) | `e4c7295` | the applier part is T14 |
-| Roc platform | `platforms/macos/main.roc` | done (stage 1) | `b582e68` (T12) | `ops` takes the settle argument since `94cd394` (AW3) |
-| Zig engine adapter, ON folded into CLONE (C5) | `platforms/macos/engine/` | done (stage 1) | `f87a085` (T13a), `7180aaf` (T13b) | CI step `macos-engine`; no animation or await hooks (1.8) |
-| Swift backend | `platforms/macos/host/` | partial | `85b8dbe` | only the 5 upstream files of 1.4; no `Applier.swift`, no event routing (T14) |
-| Build script | `scripts/macos.sh` | not started | | T14 |
-| Example `counter_tpl`, `todos_tpl` | `examples/macos/` | done (`boink check`, `roc check` on Linux) | `b582e68` | also `counter` (L3) and `contacts_tpl` (`f2d69fa`); never run |
-| Guide | `platforms/macos/README.md` | not started | | T16 |
-| Effects stage 2 (HTTP, files, storage) | none | not started | | decided by T4f (5.2) |
-| Tasks and `{#await}` on macOS | `platforms/macos/engine/tasks.zig`, `adapter.zig` `startAwait` | done (M9 tasks, M10 awaits) | | R9 snapshots, `<boink:effect>` task nodes open |
-| Animation host part (T18) | none | not started | | A10 is done (`f6a6820`); T18 waits for T17 (TEMPLATE_TARGETS 5.2). E8a (`2b6780c`) gives the `.tree` templates their animation bits |
+| Schema support in boink (T5 to T7) | `zig/boink/src/` | done | `eb61650`, `72bd06c`, `55cd2f4` | |
+| T4 and T4w op-count probes (C1, C5 evidence) | `experiments/boink-targets/macos-ops` | done | `a973ffd` | test 3 fails on the current tree (MC3 of `docs/BOINK_CONSOLIDATE.md`); the adapter tests replace it |
+| Upstream import | `platforms/macos/UPSTREAM.md` | done, kept up to date | `85b8dbe`; rows added with each step | upstream `1b4142f` is still `main`; CI step `macos-upstream` |
+| Vocabulary and schema | `packages/macos/Mac.roc`, `MacAnim.roc`, `boink.zon` | done | `e4c7295` (T11); `87a6716` (M14, M15 `.engine`, the directives `transition`, `in`, `out`, `animate`); `ddf8466` (M6 `pin`); `273f05b` (M10 `awaits = true`); `f75afa6` (M19 `surface`, `overlay`, the `shader` event); `83129d6` (M20a `media`) | 24 elements; the events `click`, `input`, `change`, `submit`, `select`, `hover`, `key`, `shader` |
+| Roc platform | `platforms/macos/main.roc`, `Host.roc`, `Worker.roc` | done | `b582e68` (T12); `809dd73` (M9 tasks); `b1dd20a` (M12 HTTP, kind 1 of `Host.call!`); `bb4e626` (M18 `Worker.roc`, kind 40) | targets `arm64mac` and `x64glibc` (M0) |
+| Zig engine adapter | `platforms/macos/engine/` | done | `f87a085`, `7180aaf` (T13); `87a6716` (M14 animation records, `boink_engine_left`); `809dd73` (`tasks.zig`); `273f05b` (`startAwait`, `settle`); `bb4e626` (`workers.zig`) | the engine is `hostlib/engine`, unchanged |
+| Linux test target (O1) | `engine/linux_host.zig`, `scene_eval.zig`, `anim_eval.zig`, `tests/macos/` | done | `d8d8c40` (M0; merge `4c41ea8`) | the recording sink; `zig build macos-linux-test`, `macos-linux-spec` |
+| Swift host | `platforms/macos/host/` | done except files and Metal (1.3b) | `6b509a2` (M1 skeleton), `f8a755d` (M2 `Applier.swift`, `App.swift`), `a8cef46` (M4), `ddf8466` (M6), `2049d0a` (M7 `Shortcuts.swift`), `59ec2dc` (M16 `Anim.swift`), `b1dd20a` (`Http.swift`), `bb4e626` (`Workers.swift`), `f75afa6` (`Drawing.swift`), `83129d6` (appearance) | the five taken view files plus those; a test build has the step mode and the spec mode (`host/test/`) |
+| Build script | `scripts/macos.sh` | done | `6b509a2`; commands added per step | `versions`, `typecheck`, `host [test]`, `sysroot`, `build`, `nm`, `app`, `spec`, `live`, `timing`, `bundle`, `bundle-check` |
+| Examples (all `.boink`) | `examples/macos/` | 17 apps, below | | `counter_tpl`, `todos_tpl` (M2, M4), `contacts_tpl`, `bulk_tpl` (M6), `ticker_tpl` (M3), `gallery_tpl` (M7), `about_tpl` (M8), `tasks_tpl` (M9), `search_tpl` (M10), `http_fetch_tpl` (M12), `fade_tpl` (M16), `bench_rows_tpl`, `bench_grid_tpl` (M17), `visualizer_tpl` (M19), `appearance_tpl` (M20a), `workers_tpl`, `worker_limits_tpl` (M18) |
+| Spec runner (T17s) | `packages/spec`, `engine/linux_host.zig`, `host/test/Spec.swift` | done | `e59c2d0` (M3) | 31 specs in 15 apps; `docs/BOINK_SPECS.md` 6.3 |
+| Tasks and `{#await}` | `engine/tasks.zig`, `adapter.zig` | done | `809dd73` (M9), `273f05b` (M10) | the DVUI scheduler (`sched.zig`, `fiber.zig`, `guard.zig`) runs under the adapter, with an aarch64-macos branch; T4f probe `c5165fb` (M5) |
+| HTTP | `host/Http.swift`, `tasks.zig` | done | `b1dd20a` (M12); `7445fad` (body copied once) | `Io.request!`, `ctx.get!`; simulated in test builds; one live run on the runner's localhost |
+| Workers | `engine/workers.zig`, `Worker.roc`, `host/Workers.swift` | done, deviations W1 to W10 (`UPSTREAM.md`) | `bb4e626` (M18); `de14d79` (thread-safety fixes) | pure Roc jobs on a pool of background threads |
+| Animation (T18) | `host/Anim.swift`, `MacAnim.roc`, `adapter.zig` | done | `87a6716` (M14, M15), `59ec2dc`..`4d2daa3` (M16) | Core Animation player; the specs read values at fake times (`expect-anim`) |
+| Surface and overlay (M19 a, c) | `host/Drawing.swift`, `SurfaceSource.swift`, `engine/scene_eval.zig` | done, Core Graphics only | `f75afa6` (merge `824ed27`) | Scope, Echo, Bands and Shaders modes of `visualizer_tpl`; shaders report `fallback` (D12) |
+| Appearance (M20a) | `host/Host.swift` (`reportMedia`), `boink.zon` `.subs` | done | `83129d6`, `b4600cf` | `<boink:media feature="prefers-color-scheme">`; `BOINK_APPEARANCE=dark` in test builds |
+| Benchmark (M17) | `bench_*_tpl`, `tests/macos/bench.md` | counts checked, times recorded | `3460f74` (merge `c61aacd`); perf `a88ba3c`..`e409012` (merge `2eb67ff`) | the pass rule of 3.3 is judged on a Mac, not on the runner (3.3) |
+| Bundle (M8) | `scripts/macos.sh bundle` | done | `f8628eb` | `.app` with `Info.plist`, icon and `assets/`, file-checked |
+| Guide | `platforms/macos/README.md` | done | M20b | |
+| Storage and files (M11, M13) | none | not started | | design approved: `.tmp/design/core-storage-files.md` (1.3b) |
+| Audio, ports, Metal (D8, D9, D12) | none | not started | | 1.3b |
 
-### 1.4 Not tested: never compiled on a Mac
+### 1.3a How to work: the Linux test target and the runner workflow
 
-| Item | Why it may fail |
+Most of the work needs no Mac. Three layers, from cheap to dear:
+
+| Layer | Where | What it checks | Command |
+|---|---|---|---|
+| Roc and boink | Linux | `roc test packages/macos`, the goldens `tests/boink/target_macos*` (`zig build boink-test`), `boink check` of every `examples/macos/*_tpl` | `tools/zig/zig build boink-test` |
+| Engine adapter | Linux | the replay tests with a fake Roc, the symbol check of the aarch64-macos library | `tools/zig/zig build macos-engine-test` |
+| Linux test target (O1, M0) | Linux | a real `.boink` app on the real adapter, tasks, workers, animation values and scenes included, with a recording sink in place of Swift; steps (`tests/macos/*.steps`) and specs (`examples/macos/*/specs`) with golden transcripts and verdicts | `tools/zig/zig build macos-linux-test` and `macos-linux-spec` |
+| Swift host | GitHub `macos-15` runner | the Swift compiles and links, and the same steps and specs pass on the real AppKit applier | `scripts/macos.sh` jobs below |
+
+Rule: a spec is written and passes on the Linux test host first; the runner then only checks the Swift layer (its verdict lines must equal the Linux golden). The runner is for good fits: builds, counts, tree dumps, scripted runs with simulated effects, animation values at fake times, screenshots as artifacts. It is not for accessibility, Finder drops, file panels, TCC prompts, audio devices, interactive debugging or wall-clock timing.
+
+The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `macos-ci-*` (one branch per step; `macos-ci/x` cannot exist next to `macos-ci`), never on master, tags or pull requests. It is skipped for a docs-only push (`docs/**`, `**.md`) and for a commit message with `[skip mac]`. `ci/macos-jobs` (one name per line, in the same push) selects the jobs:
+
+| Job | Line in `ci/macos-jobs` | Content |
+|---|---|---|
+| `engine` | `engine` | `zig build macos-engine` and `macos-engine-test`, native aarch64-macos |
+| `check` | `check` | `boink check` of each `examples/macos/*_tpl/app.roc` |
+| `typecheck` | `typecheck` | `swiftc -typecheck` of the host and of its test build: the cheap loop for Swift errors, about 1 minute |
+| `probe` | `probe` | the T4f fiber probe under a running `NSApplication` (M5) |
+| `host` | `host` | `libhost.a` (cached on the hash of its inputs), `counter_tpl` linked, the symbol check |
+| `apps` | `app NAME` | the test host, the app built and run on `tests/macos/NAME.steps`, the transcript diffed with `NAME.out` |
+| `specs` | `spec APP NAME` | the app built, `APP/specs/NAME.scm` run in the spec mode, the verdict diffed with `NAME.verdict` |
+| `bundles` | `bundle APP` | `NAME.app` made and file-checked, its specs run on the bundle's executable |
+| `lives` | `live APP` | real HTTP to a `python3 -m http.server` on 127.0.0.1 (never the internet) |
+| `timings` | `timings` | timed launches of the bench apps, and their specs three times, on the release and the test host |
+
+Budget practice: one push per real attempt, with only the jobs the step needs in `ci/macos-jobs` (the full list goes back in a `[skip mac]` commit before a merge); `timeout-minutes` 15 at most per job; a cheap check first (`typecheck` before `host` or `apps`); read a failure with `gh run view ID --log-failed` and fetch artifacts with `gh run download`. Everything on the repository is public, so a runner log may not hold a secret or a private path. Locally, run every build in a capped scope (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 timeout 600`), one heavy job at a time.
+
+### 1.3b What is left
+
+| Item | State and plan |
 |---|---|
-| Swift compile of `platforms/macos/host/` | written on Linux with no Swift compiler with AppKit |
-| Link of the app (Zig engine, Roc app object, Swift, frameworks) | the Linux link stops at libobjc and the frameworks [source: docs/gpu/blitz-design.md:1203] |
-| Every run: window, events, lists, timers | no AppKit on Linux |
-| Roc calls on aarch64-macos | the same engine calls are built for `aarch64-apple-darwin` in the desktop host, but not run [source: docs/gpu/blitz-design.md:1198-1205] |
-| Fibers (the desktop task model) under the AppKit run loop | never run on macOS (probe T4f) |
-| Upstream changes after `1b4142f` | T10 imported `1b4142f` (2026-11-25), 107 commits after `15f3a0e`, the commit of the design (`platforms/macos/UPSTREAM.md`); upstream may be ahead again (table below) |
+| M11 stopwatch and storage (D2, D4) | `examples/macos/stopwatch_tpl` (`<boink:every>` under `{#if running}`, laps kept in storage; user decision Q6: `reload.scm` checks a kept lap). Needs the core storage effect |
+| M13 files (D5, V20, V21, E5) | `file-button` and `drop-zone` elements with a `files` event, `file_inspector_tpl`, `Files.swift` parts (handle table, read, SHA-256, URL, save panel). Needs the core file effects. The workers' deviation W3 (no file jobs, no preparations) closes with it |
+| Core storage and files (O3) | one generic reply effect `Ctx.Effect` case `Call(U32, U64, Str, List(U8))`, the Reply twin of `Io.call!`; storage kinds 70 to 73, file kinds 80 to 84; step C0 first (move `Digest`, `DigestFile`, `Url` onto it, with sizes before and after). Approved by the core owner and the user: the web handling goes in `runtime.js` (a budget raise is the user's call), `storage` gets its own field in `Allow` unless that costs bytes in apps that never call `restrict`, 64 live handles, a test-only decoder, spec steps on SP3b's `Step` and `Emit` shape. Core and spec hunks go to the core owner before they land. Design: `.tmp/design/core-storage-files.md`; shared change, so rule 4.2 applies (goldens, `zig build test`, `sizes`) |
+| Starter and player (M19 b, d) | audio (D9), ports (D8: `<boink:port>` and an audio session as a port service), `file_button`, storage, lyrics. The visualizer's Gallery mode waits for audio and files too |
+| Metal (D12) | `SurfaceMetal.swift`, `SurfaceShaders.swift`, `AVTiming.swift` are not taken: a surface with shader sources reports `fallback` |
+| Cleanup queue, open items | M10: a `startAwait` that does not set `ACT_BLOCK` survives its mutant (no path depends on it). M6 and M7: the focusin and focusout pin and the text-entry rule have no spec (no focus step). M16: the rotation sign and the FLIP axis direction are checked by ratios only. M12: stale timeout timers stay in the scheduler heap (harmless). Windowed each: no animation on scroll (user decision 2026-11-28): the engine must emit no animation record for rows a windowed each mounts or unmounts by scrolling (a shared-engine change, cleared with the engine owner, not built). The Linux `zig build macos-engine-test` nm-check step fails locally while the build exits 0 and the CI `engine` job is green: cause not found. Proposals for the owners: check only the blocks a select write could change in the convention check (spec runs only), a node mirror as an array by handle with attributes by index (`tests/macos/bench.md`). Unsettled: `store_struct` and `store_tag` add no visibility edge in the Roc compiler's `arc_solve.zig`, so a value stored into a struct that later crosses to a worker might keep a non-atomic count |
+| For the merge into master | `macos-ci` goes to the core owner, who rebases and gates it. M18's `de14d79` and `391e2e7` changed the shared glue generator `platforms/desktop/glue/ZigGlue.roc` (final decrements `acq_rel`, uniqueness checks as an atomic `acquire` load) and regenerated `platforms/desktop/engine/roc_platform_abi.zig` and the macOS glue; the web and DVUI glue were not regenerated and the desktop gates (`desktop-host`, `desktop-test-*`) were not run on this branch |
+
+### 1.4 What was never run on a real Mac by a person
+
+Every Swift file compiles and runs on the runner (`macos-15`, Xcode 26.3), and the step and spec modes drive the real AppKit applier there. What no check covers:
+
+| Item | Why |
+|---|---|
+| Interactive use: a real pointer, key focus rings, menus other than Quit, window resizing by hand | the runner has no display or user |
+| Accessibility labels and roles | out of the good fits |
+| Smoothness of Core Animation and frame pacing | a VM has no reliable display timing |
+| Release build timings | the runner's times are noisy (`tests/macos/bench.md`); the pass rule of 3.3 needs a Mac |
+| A launch through Finder, signing, notarization | the bundle is ad-hoc signed and file-checked only |
+| Metal, audio output | not taken (D12, D9) |
 
 Line counts of the upstream host files [measured, `wc -l`]:
 
 | Upstream file | At `15f3a0e` (design) | At `1b4142f` (T10) | Here |
 |---|---|---|---|
-| `host/Views.swift` | 1,058 | 1,106 | taken, kept |
+| `host/Views.swift` | 1,058 | 1,106 | taken, changed (UPSTREAM.md) |
 | `host/Frames.swift` | 275 | 275 | taken, kept |
-| `host/Lists.swift` | 329 | 338 | taken, changed (one comment) |
+| `host/Lists.swift` | 329 | 338 | taken, changed (M4) |
 | `host/Hover.swift` | 99 | 99 | taken, kept |
 | `host/Assets.swift` | 176 | 187 | taken, kept |
+| `host/Drawing.swift`, `SurfaceSource.swift` | | | taken at M19 (changed, kept) |
 | `host/Keys.swift` | 230 | 230 | dropped (C4) |
-| `host/Host.swift` | 468 | 532 | not taken: `Applier.swift` replaces `Host.apply` (T14) |
-| The 5 taken files | 1,937 | 2,005 | |
+| `host/Host.swift`, `App.swift` | 468 | 532 | rewritten with the upstream names (UPSTREAM.md) |
 
 ### 1.5 Read these first
 
 | Document | Sections | Why |
 |---|---|---|
-| `docs/TEMPLATE_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design you finish |
+| `docs/TEMPLATE_TARGETS.md` | 1.4, 1.5 (comparison, C1 to C6), 2 (decisions D1 to D7), 3.5, 3.6, 5.2 (T4f, T13, T14, T17, T18), 5.5 (benchmark) | the design |
 | `docs/TEMPLATES_DESIGN.md` | 4 (the language; 4.3 `{#await}`, 4.5 handler statements, 4.8 task writers), 5.9 (line map), 5.10 (ops export), 5.13 (windowed list), 6 (build) | `.boink` and `boink` |
 | `docs/BOINK_SCHEMA.md` | 20.1 (`awaits`), 21 (the macOS schema), 22 (`window`) | the schema fields of `packages/macos/boink.zon` |
 | `docs/BOINK_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
 | `docs/BOINK_RUN_WRITES.md` | 3 (arms and arm reports) | run-time write sets; they reach the engine through `roc_edit` |
 | `docs/BOINK_TASK_WRITES.md` | 3 (writers: `io : Io({})`, `Writer(T)`, `ctx.at`), 4.3 (await in engine and core), "User decisions after Y0, Y0b and AW0b" | what tasks and `{#await}` need from a host (T17, AW6) |
-| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners; a macOS runner is planned (T17s, O10) |
-| `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | for T18 only; A10 is done, but T18 comes after T17: do not start it in this PR |
-| `docs/ANIMATION_ENGINES.md` | 6.4 (macOS fit) | for T18 only: the `MacAnim` engine module and the Core Animation players |
+| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners; the macOS runner is built (6.3, T17s) |
+| `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | the animation records and the host contract; T18 is built (M14 to M16) |
+| `docs/ANIMATION_ENGINES.md` | 6.4 (macOS fit) | the `MacAnim` engine module and the Core Animation player (built) |
 | `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |
 | upstream `docs/architecture.adoc` | views, layout, lists, keys | how the views work |
 
 ### 1.6 The Roc platform interface (T12)
 
-`platforms/macos/main.roc` and `platforms/macos/Host.roc` are the authority. The host (T13 adapter and T14 Swift) must define each hosted symbol and may call each provided symbol.
+`platforms/macos/main.roc` and `platforms/macos/Host.roc` are the authority. The host (the Zig adapter and the Swift host) defines each hosted symbol and may call each provided symbol. `exposes [Worker]` makes `Worker.roc` the platform's own module (M18).
 
 | Kind | Symbol | Roc side | Note |
 |---|---|---|---|
-| requires | `init!`, `ops`, `view` | the app | `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)` is the op list (D7): `Foo.ops` of a `.boink` module, or `\|c, _\| Template.lower_checked(view, c)` in an L3 app. An app without `ops` fails `roc check` [source: platforms/macos/main.roc:18-22] |
+| requires | `init!`, `ops`, `view` | the app | `ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)` is the op list (D7): `Foo.ops` of a `.boink` module, or `\|c, _\| Template.lower_checked(view, c)` in an L3 app (out of scope). An app without `ops` fails `roc check` [source: platforms/macos/main.roc:18-22] |
 | provides | `roc_init` | `init!` of the app with the `Ctx` of block 0 | gives `Box(Model)` |
-| provides | `roc_view` | `ops(ctx_for, \|_, _\| {})` | the template ops; the `View` tree is not built. The second argument is the settle of an `{#await}` part (AW3); the macOS platform has no await yet, so it settles nothing [source: platforms/macos/main.roc:79] |
+| provides | `roc_view` | `ops(ctx_for, settle)` | the template ops; the `View` tree is not built. The second argument is the settle of an `{#await}` part: it lowers the part with `Template.settled_await_checked` (the desktop ops flavor) and hands its table to `Host.settle!` (M10) [source: platforms/macos/main.roc] |
 | provides | `roc_render` | `View.render(view, model)` | the static markup, for the T13 replay and scripted runs |
 | provides | `roc_inspect` | `Str.inspect(model)` | for `expect model` in test scripts |
 | provides | `roc_drop_hole`, `roc_drop_diff`, `roc_drop_keys`, `roc_drop_model`, `roc_drop_str` | no work | as on the desktop: their types make the glue emit the layouts of `Template.Call` and `Template.Pair` |
@@ -128,24 +179,32 @@ Line counts of the upstream host files [measured, `wc -l`]:
 | hosted | `roc_cancel` | `Host.cancel!(key)` | `ctx.cancel!` |
 | hosted | `roc_log` | `Host.log!(text)` | `ctx.log!` |
 | hosted | `roc_edit` | `Host.edit!(name, numbers)` | the edit report of the running handler (W5) and its `arm <mask>` report (V2), for the engine (`Ctx.say!` kind 10, main.roc:111). Keep passing kind 10: DVUI drops it and loses the run-time sets |
-| hosted | `roc_fail` | `Host.fail!(block, reply)` | HTTP, digest and URL effects in stage 1: the host calls the reply after the turn with status 0 |
-| target | `arm64mac` | `libhost.a`, the app, `libobjc.tbd`, `AppKit.tbd`, `CoreFoundation.tbd`, `CoreGraphics.tbd`, `Foundation.tbd`, `QuartzCore.tbd` | in `platforms/macos/targets/arm64mac/` (git-ignored); the Swift runtime stubs are not in the list yet: add them when the link first runs (T14, O3) |
+| hosted | `roc_fail` | `Host.fail!(block, reply)` | the reply effects that no host runs yet (a digest, the URL, a file upload): the host calls the reply after the turn with status 0 |
+| hosted | `roc_call` | `Host.call!(kind, num, text, body)` | every core `Io` operation by kind (`docs/gpu/DESIGN.md` 5.3): sleep, yield, the time, log lines, keys, the wait for a write, 1 HTTP (M12), 40 the wait for a worker job (M18); the others answer status 0 until M11 and M13 |
+| hosted | `roc_write`, `roc_model`, `roc_env` | `Host.write!`, `model!`, `env!` | a task's write to the model through a block's env, now or at the end of its scope, with the writer tag in `mode >> 8`; the model and the env of a block (M9) |
+| hosted | `roc_start`, `roc_cancel_key` | `Host.start!`, `cancel_key!` | start a task owned by a block or by the running task; cancel by key (M9) |
+| hosted | `roc_settle` | `Host.settle!(block, table)` | the settled part of an `{#await}`, swapped in for the pending part (M10) |
+| hosted | `roc_work`, `roc_work_take` | `Host.work!`, `work_take!` | a pure job for a worker thread, and its answer (M18) |
+| target | `arm64mac` | `libhost.a`, the app, `libobjc.tbd`, `libswiftCore.tbd`, `libswiftDispatch.tbd`, `libswiftObjectiveC.tbd`, `AppKit.tbd`, `CoreFoundation.tbd`, `CoreGraphics.tbd`, `Foundation.tbd`, `QuartzCore.tbd` | in `platforms/macos/targets/arm64mac/` (git-ignored) and `targets/macos-sysroot`, both made by `scripts/macos.sh host` from the Mac's own SDK (never downloaded, never shipped; O3 answered: the Xcode SDK) |
+| target | `x64glibc` | the app alone, an archive | the Linux test target (M0): linked with `linux_host.zig` by `zig build macos-linux-test` |
 
-A reply is a boxed function, as on the web platform: the host calls it with `{ model, env, status, headers, body, time, value }` and keeps the model it gives. There are no fibers in stage 1: `Task` (`ctx.run!`, `ctx.at(...).run!`, task nodes such as `<boink:effect>`) and `Ctx.access!` crash with a message [source: platforms/macos/main.roc:104, :117]. Effects stage 2 (T17) adds hosted functions here. The web, desktop and DVUI platforms also host `roc_settle` (AW2); `scripts/hosted-check.py` checks that their hosts define it. The macOS platform does not declare it yet (1.8).
+A reply is a boxed function, as on the web platform: the host calls it with `{ model, env, status, headers, body, time, value }` and keeps the model it gives. Tasks (`ctx.run!`, `ctx.at(...).run!`, task nodes such as `<boink:effect>`, `Ctx.access!`) run on the fibers of the DVUI scheduler under the adapter, on the main thread (M9; `tasks.zig`); `scripts/hosted-check.py` checks that the web, desktop and DVUI hosts define `roc_settle`, and the macOS platform declares it.
 
 ### 1.7 The engine adapter (T13)
 
-`platforms/macos/engine/` is the Zig engine adapter: the shared engine (`hostlib/engine`, not changed) with `.tree` output, built as `libboink_engine.a`. `boink_engine.h` is the C ABI; the Swift backend (T14) imports it. `ops.zig` and `root.zig` are the source of the header.
+`platforms/macos/engine/` is the Zig engine adapter: the shared engine (`hostlib/engine`, not changed) with `.tree` output, built as `libboink_engine.a`. `boink_engine.h` is the C ABI; the Swift host imports it. `ops.zig` and `root.zig` are the source of the header.
 
 | Part | File | Content |
 |---|---|---|
 | Adapter | `adapter.zig` | `Adapter(R)`, generic over the Roc ABI: the engine options, the op buffer writes, C5, the replies of stage 1 |
 | Library | `root.zig` | `Adapter` over the glue; the Roc runtime symbols (`roc_alloc` and the others, over libSystem `malloc`); the hosted functions of `Host.roc`; the C entries |
+| Tasks, workers | `tasks.zig`, `workers.zig` | the task layer on the DVUI scheduler (M9, HTTP wait tokens M12); the worker pool and its stop and crash containment (M18) |
+| Test host | `linux_host.zig`, `scene_eval.zig`, `anim_eval.zig`, `test_root.zig` | the Linux test target (M0): a recording sink, the step and spec modes, scene and keyframe evaluators; test entries are in `boink_engine_test.h` and cost the release library 0 B |
 | Records | `ops.zig`, `boink_engine.h` | the 36-byte `boink_op` and its codes |
 | Glue | `roc_platform_abi.zig` | `roc glue platforms/desktop/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 
-Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, no animation hooks (T18; since M14 they are there), no `startAwait` hook (AW6.5b; since M10 it is there), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
+Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, the animation hooks `intro`, `leave`, `revive`, `flip` and `onLeave` (M14), the `startAwait` hook (M10), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
 
 | Entry | Use |
 |---|---|
@@ -155,20 +214,22 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | `boink_engine_timer(id, now_ms)` | a TIMER record is due |
 | `boink_engine_ops`, `boink_engine_arena`, `boink_engine_ops_clear` | the batch of the last entry |
 | `boink_engine_render` | `View.render` of the model (scripted runs, the replay law) |
+| `boink_engine_left(block)` | the end of an outro: `Engine.left` makes the REMOVE of a leaving block (M14) |
+| `boink_engine_http_done`, `boink_engine_work_done` | an HTTP answer (M12), the delivery of the worker answers waiting (M18) |
 | `boink_engine_check_report`, `boink_engine_live`, `boink_engine_live_blocks`, `boink_engine_deinit` | the check, liveness, the end |
-| `boink_host_fatal`, `boink_host_log` | the two host callbacks Swift defines |
+| `boink_host_fatal`, `boink_host_log`, `boink_host_now`, `boink_host_http_start`, `boink_host_http_cancel`, `boink_host_work_wake` | the host callbacks Swift defines (the clock, M9; HTTP, M12; the worker wake, M18) |
 
 | Condition | What the records give |
 |---|---|
-| C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (T14) |
+| C1 | a CLONE makes nodes from the template's PROTO and ATTRDEF records; the mount writes follow; the applier makes views at the batch end (M2) |
 | C2 | a SLOT with d=1 names a list's child template; a row is a CLONE of it, the handle range base .. base + n protos - 1; MOVE and REMOVE of a row stay in its range |
 | C5 | no ON record: CLONE d is the block handle, the template's HANDLER records name the handlers |
-| SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too slot kinds 16 (a derived value, K1 and K2) and 17 (an await block), which reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
+| SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
 | C3 | a windowed list (`Mac.each_window`, T13b): the `list` children are `row` and `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted (no view). The first gap's `rows` is the start index, the `row` children after it are the rows in sight, the last gap's `rows` is the rows after them; `numberOfRows` is the sum. No value is in points |
 
 Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
 
-Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `Mac.list_window(rows)` in the model: `Lift.each_window` with `row` 1 and `stripe` 1, so the spacers count rows and there is no filler. The adapter code did not change. What the Swift applier (T14) must do:
+Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `Mac.list_window(rows)` in the model: `Lift.each_window` with `row` 1 and `stripe` 1, so the spacers count rows and there is no filler. The adapter code did not change. What the Swift applier does (M6, `Lists.swift` and `Applier.swift`):
 
 | Part | What to do |
 |---|---|
@@ -214,11 +275,11 @@ The `.boink` form (LW4, docs/TEMPLATES_DESIGN.md 5.13). A `.boink` app writes th
 | Not in the form | fillers (`fill` is false), (the focus pin: the macos schema entry has `pin`, `focusin` and `focusout` on the item's root `row`, since M6) |
 | Tests | golden `tests/boink/target_macos_window` (`roc test`: the gaps of the `Mac.each_window` expects, parity with `Mac.each_window`); `zig build macos-engine-test`: the two LW4 tests replay the op list of that golden's `Rows.roc` (read when the test compiles) for the T13b steps, with the same table checks; a one-row scroll is 6 records, as T13b [measured] |
 | `keep_if` (LW6) | `{#each contacts.keep_if(\|c\| matches(query, c)) as c (c.id) window={win}}`: the window counts the kept rows; a scroll runs the filter 3 times over the list (keys, top, bottom) [measured, the adapter test] |
-| App (LW7) | `examples/macos/contacts_tpl`: 10,000 contacts, a `text-field` search (`bind:value={query}`), the windowed list in a `list` (`Mac.list_window(30)`), a row `onselect` selection (an outer field `sel`), a detail pane with a rename field. `zig build boink-test` runs `boink check` on it (with `roc check`); the window steps of the Swift side (T14: `list-gap` makes no view, the `list` sends `scroll` in rows) are not checked on Linux. The web twin `examples/contacts_tpl` runs in the browser suite |
+| App (LW7) | `examples/macos/contacts_tpl`: 10,000 contacts, a `text-field` search (`bind:value={query}`), the windowed list in a `list` (`Mac.list_window(30)`), a row `onselect` selection (an outer field `sel`), a detail pane with a rename field. `zig build boink-test` runs `boink check` on it (with `roc check`); `specs/search-select.scm` runs on both test hosts (M6: `scroll`, `expect-rows`, `expect-views`). The web twin `examples/contacts_tpl` runs in the browser suite |
 
 ### 1.8 Features added since 2026-11-24, and what a macOS host does for each
 
-The shared parts changed a lot after the first version of this brief. Most changes need nothing from the macOS host: the adapter takes the shared engine as it is. The table says, per feature, what the macOS host must do, what it may skip, and where the plan is. "Must" is for the PR of section 4. "Later" is a plan row after it.
+The shared parts changed a lot after the first version of this brief. Most changes need nothing from the macOS host: the adapter takes the shared engine as it is. The table says, per feature, what the macOS host does, as built, and what is open. "Must" is a rule for any change to the host.
 
 | Feature | Plan row, doc | State on macOS | macOS host |
 |---|---|---|---|
@@ -228,13 +289,18 @@ The shared parts changed a lot after the first version of this brief. Most chang
 | Run-time write sets: an `arm <mask>` report narrows the set of a handler | V0 to V4, `docs/BOINK_RUN_WRITES.md` 3 | works: `Ctx.say!` kind 10 reaches `roc_edit` and the engine | Must: keep `roc_edit` as it is |
 | Explicit handler parameter: `onclick={\|_\| ...}`, `oninput={\|e\| ...}`; no implicit `event` | HP, `docs/TEMPLATES_DESIGN.md` 4.5 | the macOS examples use it | Must: write every new handler this way; a handler without `\|...\|` is the boink error `HANDLER PARAMETER` |
 | Handler bodies are Roc blocks (`match`, `if`, `for`, `var`); boink rewrites only the write leaves | R0, R1, `docs/BOINK_HANDLER_BODIES.md` 3, 9 | boink only | Must: nothing in the host. Use `match` freely in `.boink` handlers |
-| Derived values: op 16, a slot of kind 16 holding its table; `View.computed` (L3) mounts a child that the engine compiles at run time | K1, K2 (done); K3 `{@derived}` in boink (not built), `docs/BOINK_CONSOLIDATE.md` 11 | in the shared engine; no macOS test runs one. Only an L3 app with `View.computed` makes one today | Must: accept a SLOT of kind 16 as an anchor with no view; a run-time template comes as a TEMPLATE record before its first CLONE, as any other [inferred: hostlib/engine/engine.zig:186-190, :942] |
-| Await blocks: `{#await}`, op 17, `View.Await`, `ops` takes the settle argument | AW0 to AW7, `docs/BOINK_TASK_WRITES.md` 4.3 | boink error `AWAIT TARGET` (`awaits = false`) | Must: accept a SLOT of kind 17 if an L3 app builds `View.Await` (its pending part stays). Later (AW6 step 6.5b, after T17): `startAwait(bh, f, arg)` in the adapter, so the pending block owns the task; a hosted `roc_settle` (`Host.settle! : U32, Box(Template(a)) => {}`) that hands the table to `Engine.settle`; `roc_view` as `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)`, as on the desktop; then `awaits = true` [source: hostlib/engine/engine.zig:57-61, :1046, :1073; platforms/desktop/main.roc:49, :115-132; platforms/dvui/host/engine/engine.zig:229-234] |
-| Task writers: a task gets `io : Io({})` and one opaque `Writer(T)` per written place (`ctx.at(p).run!(\|io, w\| ...)`); no `Io(T)` task form | X2, X2b, Y0, Y0b; `docs/BOINK_TASK_WRITES.md` 3 and its user decisions | no tasks in stage 1: the first task start crashes (1.6) | Later (T17): the host's `access` maps `mode >> 8` (writer tag) to the writer's set id; a task keeps one `u64` (a set id, or its writer list in bits 32 and up); a child task keeps its parent's list. The desktop and DVUI `Host.write!` are the models (`docs/BOINK_TASK_WRITES.md` 3.3) |
-| Animation bits in the `.tree` output: a template knows its `ANIM_*` bits | E8a (done), `hostlib/engine/compile.zig:137-141, :473-475` | ready; unused (no `leave` hook) | Must: nothing; the engine removes every block at once without `leave`. Later (T18): the hooks `intro`, `leave`, `revive`, `flip`, `onLeave` and a `left` entry (`Engine.left`, engine.zig:678), records for them (`docs/ANIMATION_DESIGN.md` 4.6), `packages/macos/MacAnim.roc` and `.engine` in the schema (`docs/ANIMATION_ENGINES.md` 6.4). The DVUI adapter (E8c, E8e) is the reference: `platforms/dvui/host/engine/engine.zig:195-215`. A windowed each plays no animation (`docs/ANIMATION_DESIGN.md` 4.7) |
-| `.scm` specs: one spec format and four runners (native TestHost, web, desktop, DVUI) | SP0 to SP3 (done), SP3b to SP6, `docs/BOINK_SPECS.md` | no macOS runner yet; plan row T17s (user decision 2026-11-28) | May: port upstream's `tests/specs/*.scm` as scripted runs (3, "Should"). The planned runner reads the canonical step lines of `Emit.driver` (T17s, O10) |
-| Size record: `perf/sizes.tsv`, CI step `sizes` | BM0, BM1, BM1r, `docs/BOINK_BENCHMARKS.md` 3, 4 | no macOS row; web wasm only | Must, for a shared-part change: the `sizes` step passes (4.2). A macOS row is not planned |
-| Windowed list in `.boink`: `{#each ... window={win}}`, `keep_if` | LW1 to LW7, `docs/TEMPLATES_DESIGN.md` 5.13 | done on Linux (1.7) | Must: the Swift side of 1.7 |
+| Derived values: op 16, a slot of kind 16 holding its table; `View.computed` (L3) mounts a child that the engine compiles at run time | K1, K2 (done); K3 `{@derived}` in boink (not built), `docs/BOINK_CONSOLIDATE.md` 11 | in the shared engine; no macOS app makes one | Done: the applier accepts a SLOT of kind 16 as an anchor with no view; a run-time template comes as a TEMPLATE record before its first CLONE, as any other [inferred: hostlib/engine/engine.zig:186-190, :942] |
+| Await blocks: `{#await}`, op 17, `View.Await`, `ops` takes the settle argument | AW0 to AW7, `docs/BOINK_TASK_WRITES.md` 4.3 | built (M10, `273f05b`): `.awaits = true` in the schema | Done: the adapter's `startAwait` hook makes the pending part's block the owner of the await's task (a freed block cancels it, R6); `Host.settle!` (`roc_settle`) hands the settled part's table to `Engine.settle`; `roc_view` lowers the part with `Template.settled_await_checked`; the applier takes SLOT kind 17 as an anchor with no view and the parts as ordinary CLONE and REMOVE records. Examples: `search_tpl`, goldens `target_macos_await` and `target_macos_await_each`. AW9.1 (`ef71dae`: the await start gets the model, env and depth of its call) needed no host change |
+| Task writers: a task gets `io : Io({})` and one opaque `Writer(T)` per written place (`ctx.at(p).run!(\|io, w\| ...)`); no `Io(T)` task form | X2, X2b, Y0, Y0b; `docs/BOINK_TASK_WRITES.md` 3 and its user decisions | built (M9, `809dd73`): `tasks.zig` | Done: `Host.write!` maps `mode >> 8` (the writer tag) to the writer's set id; a task keeps one `u64` (a set id, or its writer list in bits 32 and up); a child task keeps its parent's list (`docs/BOINK_TASK_WRITES.md` 3.3) |
+| Animation bits in the `.tree` output: a template knows its `ANIM_*` bits | E8a (done), `hostlib/engine/compile.zig:137-141, :473-475` | built (M14 to M16) | Done: the hooks `intro`, `leave`, `revive`, `flip`, `onLeave` and the entry `boink_engine_left`; the records INTRO, LEAVE, REVIVE, FLIP (`docs/ANIMATION_DESIGN.md` 4.6); `packages/macos/MacAnim.roc` and `.engine` in the schema (`docs/ANIMATION_ENGINES.md` 6.4); the Core Animation player `host/Anim.swift` (reduced motion gives duration 0). A windowed each plays no animation (`docs/ANIMATION_DESIGN.md` 4.7); the engine rule for rows mounted by scrolling is open (1.3b) |
+| `.scm` specs: one spec format and runners for the native TestHost, web, desktop, DVUI and now macOS | SP0 to SP3 (done), SP3b to SP6, `docs/BOINK_SPECS.md` | built (M3, 6.3): the fifth runner | Done: the Linux test host and the Swift test host read the canonical step lines of `Emit.driver` (host `macos`); `scripts/macos.sh spec APP NAME`. Upstream's `expect-dump` is not used: structure-only dumps (O5) |
+| Size record: `perf/sizes.tsv`, CI step `sizes` | BM0, BM1, BM1r, `docs/BOINK_BENCHMARKS.md` 3, 4 | no macOS row; web wasm only | Must, for a shared-part change: the `sizes` step passes (4.2). A macOS row is not planned. Test code (step and spec modes, counters, evaluators) adds 0 B to the release library: it is injected by `-Dmacos-test-entries` and `-D BOINK_TEST` |
+| Windowed list in `.boink`: `{#each ... window={win}}`, `keep_if` | LW1 to LW7, `docs/TEMPLATES_DESIGN.md` 5.13 | built (M6) | Done: the Swift side of 1.7 |
+| HTTP: `Io.request!`, `ctx.get!` | `docs/gpu/DESIGN.md` 5.3 kind 1 | built (M12, `b1dd20a`) | Done: URLSession off the main thread in `Http.swift`; the timeout and the cancel are the scheduler's; answers enter by `boink_engine_http_done` as a turn of their own; test builds simulate HTTP (`stub-http`, `run-effect`) |
+| Workers: pure Roc jobs | `Worker.roc`, deviations W1 to W10 | built (M18, `bb4e626`, `de14d79`) | Done: a pool of background threads (`workers.zig`), answers by `boink_host_work_wake` and `boink_engine_work_done`. The Roc runtime counts references atomically for every value a host sees, which makes a shared job safe |
+| Surface and overlay | upstream `ui-surface`, `ui-overlay` | built (M19 a, c, `f75afa6`) | Done: `Drawing.swift` with Core Graphics, a `shader` event at each batch's end, `expect-surfaces`, `expect-scene`; Metal is not taken |
+| Media: `prefers-color-scheme` | `<boink:media>` (Q6b) | built (M20a, `83129d6`) | Done: `Host.reportMedia` tells each media SUB `dark` or `light` once and on each change of `NSApp.effectiveAppearance` |
+| Storage, file read and save | `.tmp/design/core-storage-files.md` | not built (M11, M13) | Later: the host answers the new `Call` kinds 70 to 73 and 80 to 84 (1.3b) |
 
 ## 2. Your role and working method
 
@@ -271,7 +337,7 @@ All of these, or a deviation explained in the PR.
 | # | Criterion |
 |---|---|
 | S1 | Every example of roc-native-macos, at the latest upstream commit when you start, is written again for the boink macOS platform with `.boink` templates (3.1). Logic may stay in `.roc` files; not all code has to be in `.boink` |
-| S2 | One or two examples use the L3 form instead: hand-written Roc views (`Mac.roc` builders with `Lift`/`View`, no `boink`). This proves that the macOS frontend works without `boink` |
+| S2 | (removed 2026-11-28: L3 for macOS is out of scope) |
 | S3 | The Mac benchmark (3.3) runs and the PR reports its numbers. A failed pass rule is a finding in the PR; the PR does not block on it |
 | S4 | Conditions C1 to C6 (3.4) are met, or a deviation is explained |
 | S5 | Each example opens its window and does what its upstream version does (its upstream specs `tests/specs/*.scm` say what; `demo.scm` is the demo) |
@@ -286,10 +352,10 @@ Upstream at `15f3a0e` (2026-11-24) had 9 examples and 2 benchmarks [source: gh a
 |---|---|---|---|---|
 | `examples/counter` | `examples/macos/counter_tpl` | `.boink` | one state, 3 buttons | stage 1 (first app) |
 | `examples/todos` | `examples/macos/todos_tpl` | `.boink` | add, toggle, filter (segmented), delete, count; a keyed list | stage 1; benchmark app |
-| `examples/about` | `examples/macos/about` | L3 | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
-| `examples/stopwatch` | `examples/macos/stopwatch` | L3 | an interval only while running (`<boink:every>` under a condition in the `.boink` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
+| `examples/about` | `examples/macos/about_tpl` | `.boink` | `asset_image` (PNG and PDF from `assets/`), segmented control, text styles, the app icon | assets in the bundle |
+| `examples/stopwatch` | `examples/macos/stopwatch_tpl` | `.boink` | an interval only while running (`<boink:every>` under a condition in the `.boink` form), laps list, monospaced digits, default button; a reload test | timers; storage for the reload test [inferred] |
 | `examples/gallery` | `examples/macos/gallery_tpl` | `.boink` | tabs over 4 pages, dropdown, slider, text area, symbols, progress bars, text styles, semantic colours named under the pointer (hover), Command-N and Command-K shortcuts | keys (C4), hover |
-| `examples/contacts` | `examples/macos/contacts_tpl` | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3). The template exists (LW7, `boink check` on Linux): the `.boink` window form with `keep_if`; T14 makes it run |
+| `examples/contacts` | `examples/macos/contacts_tpl` (also `bulk_tpl`) | `.boink` | 10,000 contacts in a windowed `table_list`, search filter, selection, detail pane | windowed list (C2, C3). The template exists (LW7, `boink check` on Linux): the `.boink` window form with `keep_if`; T14 makes it run |
 | `examples/http-fetch` | `examples/macos/http_fetch_tpl` | `.boink` | URL field, Fetch and Cancel, a new Fetch supersedes the old one, timeout, status, size and start of body | HTTP (stage 2), task cancel |
 | `examples/file-inspector` | `examples/macos/file_inspector_tpl` | `.boink` | open panel, Finder drop, file handles (not bytes), SHA-256 digest, preview, save panel | files (stage 2), drop |
 | `examples/workers` | `examples/macos/workers_tpl` | `.boink` | off-main-thread jobs (Mandelbrot bands), cancel, crash containment, timeout, `on_cancel: Finish`, file read, a kept preparation | long tasks; expect a deviation (3.4 note) |
@@ -299,15 +365,15 @@ Upstream at `15f3a0e` (2026-11-24) had 9 examples and 2 benchmarks [source: gh a
 | `bench/rows` | `examples/macos/bench_rows_tpl` | `.boink` | N rows (100,000 and more) in a windowed list or a full list, search, selection, a 100 ms tick on a few rows; N from storage at launch | benchmark app; windowed list; storage at boot |
 | `bench/grid` | `examples/macos/bench_grid_tpl` | `.boink` | N by N fixed-size boxes, hover makes a cell hot, a one-shot timer per cell cools it; the frame fast path | benchmark app; hover; many timers |
 
-Why L3 for `about` and `stopwatch`: they are small, so the L3 size cost (+15 to 20 %) does not matter, and together they cover assets, a control with choices, a conditional timer and a list.
+`about` and `stopwatch` are `.boink` apps like the rest (user decision 2026-11-28; the plan had them as L3).
 
-Note on `workers`: upstream runs each job in a worker instance with its own heap and a crash guard [source: upstream docs/architecture.adoc:536-688]. Boink runs tasks as fibers on the main thread [source: docs/gpu/blitz-design.md:1195-1205]. Crash containment and true parallel work are probably not possible without new engine work. Port what fits and explain the rest as a deviation.
+State of the rows (2026-11-28): built and checked on both test hosts: `counter_tpl`, `todos_tpl`, `about_tpl`, `gallery_tpl`, `contacts_tpl` and `bulk_tpl`, `http_fetch_tpl`, `workers_tpl` and `worker_limits_tpl`, `bench_rows_tpl`, `bench_grid_tpl`, plus the apps that cover engine features, not an upstream example: `ticker_tpl` (an interval), `tasks_tpl`, `search_tpl` (`{#await}`), `fade_tpl` (animation), `appearance_tpl` (media). `visualizer_tpl` has the Scope, Echo, Bands and Shaders modes (shaders on the `fallback` path); its Gallery mode waits for audio and files. Not built: `stopwatch_tpl` (M11), `file_inspector_tpl` (M13), `player_tpl` and `starter_tpl` (M19 b and d; 1.3b).
+
+Note on `workers`: upstream runs each job in a worker instance with its own heap and a crash guard [source: upstream docs/architecture.adoc:536-688]. Here a job is a pure Roc function on a pool of real background threads that share the process heap, with a stop at the next allocation, a timeout and a crash that loses only its job (M18). The deviations W1 to W10 are in `platforms/macos/UPSTREAM.md`.
 
 ### 3.2 L3 rules
 
-- The L3 apps import `packages/macos` and `packages/core` only. No `.boink`, no `boink` in their build.
-- They use the same platform (`platforms/macos/main.roc`) as the `.boink` apps.
-- Record the app object size of each L3 app beside a `.boink` version of the same app, if you write one [measured].
+Removed (2026-11-28): L3 for macOS is out of scope. `examples/macos/counter` (L3) stays as a compile check.
 
 ### 3.3 Mac benchmark
 
@@ -386,7 +452,6 @@ Base of this branch: <sha>
 | # | Criterion | Result | Evidence |
 |---|---|---|---|
 | S1 | every upstream example as a .boink app | | |
-| S2 | L3 apps: about, stopwatch | | |
 | S3 | benchmark | pass / fail (finding) | table below |
 | S4 | C1 to C6 | | |
 | S5 | each example does what upstream does | | |
@@ -439,7 +504,7 @@ If `.roc-version` changed after this brief, use the value in the file.
 
 ### 5.2 Build and run
 
-The macOS commands come from T14 and T16. Check them against `platforms/macos/README.md` and the state table (1.3).
+The commands are those of `platforms/macos/README.md` and `scripts/macos.sh`; the runner jobs are in 1.3a.
 
 | Action | Command |
 |---|---|
@@ -451,11 +516,13 @@ The macOS commands come from T14 and T16. Check them against `platforms/macos/RE
 | Upstream import check | `scripts/macos-upstream-check.sh` (CI step `macos-upstream`) |
 | Host (Swift and engine into `platforms/macos/targets/arm64mac/libhost.a`) | `scripts/macos.sh host` |
 | Check an app | `zig-out/bin/boink check examples/macos/counter_tpl/app.roc` |
-| Build an app | `zig-out/bin/boink build examples/macos/counter_tpl/app.roc` |
-| Run an app | `scripts/macos.sh run counter_tpl` |
-| L3 app | `tools/roc/roc build examples/macos/about/app.roc`, then `scripts/macos.sh run about` |
+| Build an app | `scripts/macos.sh build counter_tpl` (`boink build` against `targets/arm64mac`, into `.tmp/macos/counter_tpl`) |
+| Run an app | `scripts/macos.sh build counter_tpl` (against the release host), then `.tmp/macos/counter_tpl`; there is no `run` command |
+| Linux test target | `tools/zig/zig build macos-linux-test` and `macos-linux-spec` (1.3a) |
+| Test host, an app on the Mac | `scripts/macos.sh host test`, `build APP`, `app APP` or `spec APP NAME` |
+| Bundle | `scripts/macos.sh bundle APP` |
 
-Wrap each run in `gtimeout` while you test.
+Wrap each run in `gtimeout` while you test. The step list of section 5.3 below is the original plan; the state is in 1.3.
 
 ### 5.3 Order of work
 
@@ -467,7 +534,7 @@ Wrap each run in `gtimeout` while you test.
 | 4 | Counter (`counter_tpl`) | window opens; +, -, reset work; scripted run passes | Sonnet |
 | 5 | Todos (`todos_tpl`) | add, toggle, filter, delete, keyed moves; a field keeps focus and caret (C6) | Sonnet; Opus reviews C1, C5, C6 |
 | 6 | Benchmark apps (`bench_rows_tpl`, `bench_grid_tpl`) and the counters on both stacks | C2, C3 checks of 3.4; the benchmark table (3.3) | Sonnet; Opus reviews the numbers |
-| 7 | L3 apps: `about`, `stopwatch` | S2 | Sonnet |
+| 7 | (removed 2026-11-28: L3 apps are out of scope) | | |
 | 8 | Effects stage 2 as decided in step 2: storage, HTTP, files; tasks in the writer form (`io : Io({})`, `Writer(T)`, 1.8) | `http_fetch_tpl`, `file_inspector_tpl` run | Opus designs, Sonnet builds |
 | 9 | The rest: `gallery_tpl` (keys, C4; hover), `contacts_tpl`, `workers_tpl` | S1, S5; deviations written | Sonnet; Opus for C4 |
 | 10 | Final review of each PR part; shared-part evidence (4.2); PR description (4.3) | every criterion of 3 has a result | Opus |
@@ -496,9 +563,9 @@ Stop and ask the repository owner if a step needs a change to the shared engine 
 
 | # | Question |
 |---|---|
-| O1 | T4f: do fibers work under the AppKit run loop? Which route for effects stage 2 (the desktop fiber scheduler, or Swift effects from upstream)? |
+| O1 | T4f: do fibers work under the AppKit run loop? Which route for effects stage 2 (the desktop fiber scheduler, or Swift effects from upstream)? **Answered (M5, M9):** yes; the DVUI Zig scheduler runs under the adapter on the main thread (the probe job `probe`, then `tasks.zig`), and Swift only performs I/O. |
 | O2 | C4: T11 chose a schema attribute (`<shortcut keys={[Cmd(N)]} onkey={...} />`, docs/BOINK_SCHEMA.md 21.2). Did it work as designed? What did the applier need for it? |
-| O3 | Linking: Xcode SDK, or upstream's `.tbd` stubs (an app links on any system)? |
+| O3 | Linking: Xcode SDK, or upstream's `.tbd` stubs (an app links on any system)? **Answered (M1):** the Mac's own Xcode SDK; `scripts/macos.sh host` makes the `.tbd` stubs and a minimal sysroot, none downloaded or shipped. |
 | O4 | Element names without the `ui-` prefix (TEMPLATE_TARGETS 3.5): keep them? |
 | O5 | `workers`: what was ported, what was not, and what engine work would close the gap? |
 | O6 | Benchmark: did the pass rule hold? If not, where does the time go (engine, apply, layout)? |
