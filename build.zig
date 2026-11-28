@@ -24,7 +24,8 @@
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
-//! -Dtarget=<triple> and -Dmacos-optimize=<mode> (zig build macos-engine; default aarch64-macos.11.0, safe).
+//! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
+//! aarch64-macos.11.0, safe, no test entries).
 
 const std = @import("std");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
@@ -403,7 +404,9 @@ pub fn build(b: *std.Build) void {
 //   zig build macos-engine [-Dtarget=aarch64-macos.11.0]
 //                           libboink_engine.a into zig-out/lib/, boink_engine.h into
 //                           zig-out/include/ (default target aarch64-macos.11.0; on the Mac,
-//                           `scripts/macos.sh host` links it, T14)
+//                           `scripts/macos.sh host` links it, T14); -Dmacos-test-entries
+//                           builds the test variant (test_root.zig: the entries of
+//                           boink_engine_test.h, for the Swift host's step mode)
 //   zig build macos-engine-test
 //                           on the build machine: the op buffer test, the T4 replay on the
 //                           adapter (counter, todos, C2, C5, timers; a fake Roc; the C3
@@ -415,7 +418,8 @@ fn addMacosEngine(b: *std.Build) void {
     const mac = std.Target.Query{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 11, .minor = 0, .patch = 0 } } };
     const target = b.standardTargetOptions(.{ .default_target = mac });
     const optimize = b.option(std.builtin.OptimizeMode, "macos-optimize", "Optimize mode of libboink_engine.a (default safe: a panic goes to boink_host_fatal)") orelse .safe;
-    const lib = macosEngineLib(b, target, optimize);
+    const test_entries = b.option(bool, "macos-test-entries", "zig build macos-engine: the test variant of libboink_engine.a (the entries of boink_engine_test.h)") orelse false;
+    const lib = macosEngineLib(b, target, optimize, test_entries);
     const step = b.step("macos-engine", "Build platforms/macos/engine into zig-out/lib/libboink_engine.a and boink_engine.h into zig-out/include/ (-Dtarget, default aarch64-macos.11.0)");
     step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "include/boink_engine.h").step);
@@ -439,9 +443,9 @@ fn addMacosEngine(b: *std.Build) void {
         last = &t.step;
     }
     // The real adapter compiles for the build machine too (the glue's 64-bit layouts).
-    const native = macosEngineLib(b, b.graph.host, .safe);
+    const native = macosEngineLib(b, b.graph.host, .safe, false);
     native.step.dependOn(last.?);
-    const mac_lib = macosEngineLib(b, b.resolveTargetQuery(mac), .safe);
+    const mac_lib = macosEngineLib(b, b.resolveTargetQuery(mac), .safe, false);
     mac_lib.step.dependOn(&native.step);
     const nm_mod = b.createModule(.{ .root_source_file = b.path("platforms/macos/engine/nm_check.zig"), .target = b.graph.host });
     nm_mod.addAnonymousImport("lib", .{ .root_source_file = mac_lib.getEmittedBin() });
@@ -514,9 +518,10 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     step.dependOn(last);
 }
 
-fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+/// `test_entries`: the test variant (root `test_root.zig`, which declares `boink_test_entries`).
+fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, test_entries: bool) *std.Build.Step.Compile {
     const lib = b.addLibrary(.{ .linkage = .static, .name = "boink_engine", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/macos/engine/root.zig"),
+        .root_source_file = b.path(if (test_entries) "platforms/macos/engine/test_root.zig" else "platforms/macos/engine/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) }},

@@ -4,3 +4,10 @@ module BoinkEngine {
     header "boink_engine.h"
     export *
 }
+
+// The test entries (boink_engine_test.h): only the step mode's files import it
+// (platforms/macos/host/test/, swiftc -D BOINK_TEST).
+module BoinkEngineTest {
+    header "boink_engine_test.h"
+    export *
+}

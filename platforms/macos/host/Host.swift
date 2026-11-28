@@ -6,23 +6,35 @@
 //
 // The Zig library owns the model, the engine and every Roc call; this host owns the
 // run loop and the AppKit views. A turn is one mutating entry (`boink_engine_start`,
-// `_dispatch`, `_fire`, `_timer`), then the op buffer applied in order, then
-// `boink_engine_ops_clear`. The records are applied by the applier (step M2,
-// Applier.swift); until then `record` stops on the first one.
+// `_dispatch`, `_fire`, `_timer`), then the op buffer applied in order by the applier
+// (Applier.swift), then `boink_engine_ops_clear`.
 //
 // Changed from upstream host/Host.swift, host/Model.swift and host/Runtime.swift: the
 // root page layout, `fatal` and the shape of `Node` are theirs; the command stream, its
 // reader, the effect tables and the Roc runtime symbols are gone (the adapter defines
-// `roc_alloc` and the rest), and an event goes to a block's handler (C5).
+// `roc_alloc` and the rest), and an event goes to a block's handler (C5). The app's
+// entry is App.swift. A test build (`swiftc -D BOINK_TEST`, scripts/macos.sh host test)
+// adds the step mode of test/Steps.swift through the `#if BOINK_TEST` parts here; a
+// release build has none of them.
 
 import AppKit
 import BoinkEngine
 
 // MARK: - Run state
 
-/// Whether this run is driven by a spec's steps (`BOINK_SPEC`, step M3) rather than a
-/// person. A driven run never shows an alert or takes focus.
-let driven = ProcessInfo.processInfo.environment["BOINK_SPEC"] != nil
+/// Whether this run is driven by a spec's steps (`BOINK_SPEC`, step M3) or a test
+/// build's step list (`BOINK_STEPS`, test/Steps.swift) rather than a person. A driven
+/// run never shows an alert or takes focus.
+let driven = ProcessInfo.processInfo.environment["BOINK_SPEC"] != nil || ProcessInfo.processInfo.environment["BOINK_STEPS"] != nil
+
+/// A line for the log (`Host.log!`, `dbg`, a failed `expect`, a convention report):
+/// stderr, or in a test build's step mode the transcript.
+func logLine(_ line: String) {
+    #if BOINK_TEST
+    if let transcript = Transcript.current { transcript.line(line); return }
+    #endif
+    fputs("\(line)\n", __stderrp)
+}
 
 /// Set once the app is stopping on an error: no further turn runs, so the alert's modal
 /// loop cannot enter the engine again from a timer or a queued event.
@@ -32,6 +44,14 @@ var halted = false
 /// never block), then exit non-zero. An engine failure arrives here from inside an
 /// engine call (`boink_host_fatal`), so nothing after it calls the engine again.
 func fatal(_ message: String) -> Never {
+    #if BOINK_TEST
+    // In the step mode the error ends the transcript, as on the Linux test host.
+    if let transcript = Transcript.current {
+        transcript.line("fatal: \(message)")
+        transcript.flush()
+        exit(3)
+    }
+    #endif
     fputs("boink-macos: \(message)\n", __stderrp)
     if !halted, !driven, Thread.isMainThread {
         halted = true
@@ -65,12 +85,11 @@ public func boinkHostFatal(_ msg: UnsafePointer<UInt8>?, _ len: Int) -> Never {
 public func boinkHostLog(_ level: UInt32, _ msg: UnsafePointer<UInt8>?, _ len: Int) {
     let tag: String
     switch level {
-    case 0: tag = "[log]"
-    case 1: tag = "[dbg]"
-    case 2: tag = "[expect failed]"
-    default: tag = "[log \(level)]"
+    case 0: tag = "log"
+    case 1: tag = "dbg"
+    default: tag = "expect failed"
     }
-    fputs("\(tag) \(utf8(msg, len))\n", __stderrp)
+    logLine("\(tag): \(utf8(msg, len))")
 }
 
 // MARK: - Parts later steps fill
@@ -149,6 +168,9 @@ final class Node {
     var block: UInt32?
     var text = ""
     var attrs: [String: String] = [:]
+    /// The attributes of the node's proto (its ATTRDEF records), in order: their names
+    /// and codes. `attrs` holds the values of those that are set.
+    var defs: [AttrDef] = []
     /// Event name to handler, from the HANDLER records of the node's proto.
     var listeners: [String: Listener] = [:]
     /// How its view hugged and resisted when it was made (Views.swift).
@@ -237,6 +259,25 @@ final class Host: NSObject, NSTextFieldDelegate {
     let page = NSScrollView()
     let document = FlippedView()
 
+    // The applier's state (Applier.swift).
+    /// The TEMPLATE records by template number.
+    var templates: [UInt32: Template] = [:]
+    /// The top-level nodes of the batch's CLONE records: they get their views at the
+    /// batch's end (C1).
+    var fresh: [Node] = []
+    /// One-shot timers by TIMER id, and subscription sources by SUB block and index.
+    var timers: [UInt32: Timer] = [:]
+    var sources: [UInt64: Timer] = [:]
+    /// Whether `boink_engine_start` ran, and whether `stop` did.
+    var started = false
+    var stopped = false
+
+    #if BOINK_TEST
+    /// The step mode's record counts and fake clock (test/Steps.swift); nil otherwise.
+    var probe: Probe?
+    var fakeClock: FakeClock?
+    #endif
+
     init(window: NSWindow) {
         self.window = window
         super.init()
@@ -293,8 +334,28 @@ final class Host: NSObject, NSTextFieldDelegate {
     func start(flags: String, check: Bool = false) {
         let bytes = Array(flags.utf8)
         let startFlags: UInt32 = check ? UInt32(BOINK_START_CHECK) : 0
+        started = true
         turn(.mount) {
             bytes.withUnsafeBufferPointer { boink_engine_start($0.baseAddress, $0.count, startFlags) }
+            return 1
+        }
+    }
+
+    /// Teardown, once: stop every timer and subscription source, then unmount and drop
+    /// the engine's Roc values (`boink_engine_deinit`). No turn runs after it.
+    func stop() {
+        if stopped { return }
+        stopped = true
+        halted = true
+        for timer in timers.values { timer.invalidate() }
+        for source in sources.values { source.invalidate() }
+        timers.removeAll()
+        sources.removeAll()
+        if started {
+            // The unmount's records are not applied: the window is going.
+            boink_engine_ops_clear()
+            boink_engine_deinit()
+            boink_engine_ops_clear()
         }
     }
 
@@ -303,7 +364,7 @@ final class Host: NSObject, NSTextFieldDelegate {
     func send(_ block: UInt32, _ handler: UInt32, _ payload: [UInt8], as kind: Bench.Kind = .event) {
         if halted { return }
         if applying { queued.append((block, handler, payload)); return }
-        turn(kind) { _ = Host.dispatchEntry(block, handler, payload) }
+        turn(kind) { Host.dispatchEntry(block, handler, payload) }
         drain()
     }
 
@@ -313,16 +374,16 @@ final class Host: NSObject, NSTextFieldDelegate {
         if halted || events.isEmpty { return }
         if applying { queued.append(contentsOf: events); return }
         for (i, (block, handler, payload)) in events.enumerated() {
-            turn(kind, layout: i == events.count - 1) { _ = Host.dispatchEntry(block, handler, payload) }
+            turn(kind, layout: i == events.count - 1) { Host.dispatchEntry(block, handler, payload) }
         }
         drain()
     }
 
     /// The events queued while a batch was applied, one turn each.
-    private func drain() {
+    func drain() {
         while !queued.isEmpty, !halted {
             let (block, handler, payload) = queued.removeFirst()
-            turn(.event) { _ = Host.dispatchEntry(block, handler, payload) }
+            turn(.event) { Host.dispatchEntry(block, handler, payload) }
         }
     }
 
@@ -355,35 +416,18 @@ final class Host: NSObject, NSTextFieldDelegate {
         return cursor?.block
     }
 
-    /// One mutating engine entry, then its batch, then a layout pass unless `layout` is
-    /// false (a later turn of the same input lays out).
-    func turn(_ kind: Bench.Kind = .event, layout: Bool = true, _ call: () -> Void) {
-        if halted { return }
-        call()
+    /// One mutating engine entry, then its batch (`apply`, Applier.swift), then a layout
+    /// pass unless `layout` is false (a later turn of the same input lays out). `call`
+    /// gives the entry's result (1: it ran; 0: dropped); so does `turn`.
+    @discardableResult
+    func turn(_ kind: Bench.Kind = .event, layout: Bool = true, _ call: () -> UInt32) -> UInt32 {
+        if halted { return 0 }
+        let ran = call()
+        #if BOINK_TEST
+        if ran != 0 { probe?.ran() }
+        #endif
         apply(layout: layout)
-    }
-
-    // MARK: The batch
-
-    /// Apply every record of the op buffer in order, clear it, then lay out.
-    func apply(layout: Bool = true) {
-        var count = 0
-        var size = 0
-        let ops = boink_engine_ops(&count)
-        let arena = boink_engine_arena(&size)
-        applying = true
-        if count > 0, let ops {
-            let strings = UnsafeBufferPointer(start: arena, count: arena == nil ? 0 : size)
-            for op in UnsafeBufferPointer(start: ops, count: count) { record(op, strings) }
-        }
-        applying = false
-        boink_engine_ops_clear()
-        if layout { sync() }
-    }
-
-    /// One record (boink_engine.h). The applier is step M2 (Applier.swift).
-    func record(_ op: boink_op, _ strings: UnsafeBufferPointer<UInt8>) {
-        fatal("op \(op.code) is not applied yet: the applier is step M2")
+        return ran
     }
 
     /// A byte range of the batch's arena (`s1`, `s2` of a record) as text.
@@ -420,28 +464,5 @@ final class Host: NSObject, NSTextFieldDelegate {
             }
             if !hovered.isEmpty { hovered.removeAll { $0 === d } }
         }
-    }
-}
-
-// MARK: - Entry
-
-/// The app's entry: the application, one window, the host, the first turn. Step M2
-/// (App.swift) adds the menu, Quit and the window's refit.
-@main
-enum BoinkMain {
-    static func main() {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered, defer: false)
-        window.title = ProcessInfo.processInfo.processName
-        let host = Host(window: window)
-        host.start(flags: CommandLine.arguments.dropFirst().joined(separator: " "), check: driven)
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        if !driven { app.activate(ignoringOtherApps: true) }
-        app.run()
     }
 }

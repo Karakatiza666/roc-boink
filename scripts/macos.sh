@@ -6,14 +6,18 @@
 #   scripts/macos.sh versions          Xcode, Swift and the macOS SDK this script uses
 #   scripts/macos.sh typecheck         swiftc -typecheck of platforms/macos/host/*.swift with
 #                                      the engine's module map (platforms/macos/engine/
-#                                      module.modulemap); no Zig, no link
-#   scripts/macos.sh host              the Zig engine adapter (zig build macos-engine, native
+#                                      module.modulemap), then of the test build (with
+#                                      host/test/*.swift, -D BOINK_TEST); no Zig, no link
+#   scripts/macos.sh host [test]       the Zig engine adapter (zig build macos-engine, native
 #                                      aarch64-macos), swiftc of the host files, both into
 #                                      platforms/macos/targets/arm64mac/libhost.a, and the
 #                                      .tbd stubs of the Mac's own SDK that the link needs
 #                                      (libobjc, the frameworks and the Swift runtime
 #                                      libraries; never downloaded, never shipped)
-#                                      and platforms/macos/targets/macos-sysroot (sysroot)
+#                                      and platforms/macos/targets/macos-sysroot (sysroot).
+#                                      `test`: the test build instead (the engine's test
+#                                      entries, host/test/*.swift, -D BOINK_TEST: the step
+#                                      mode, BOINK_STEPS); targets/arm64mac/variant names it
 #   scripts/macos.sh sysroot           platforms/macos/targets/macos-sysroot, which roc's
 #                                      linker takes as -syslibroot and links every stub of:
 #                                      libSystem and the stubs above with every stub they
@@ -23,6 +27,11 @@
 #                                      host, into .tmp/macos/APP
 #   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
 #                                      without a library, and each library it loads opens
+#   scripts/macos.sh app APP           the app built by `build APP` on the test host, in its
+#                                      step mode: tests/macos/NAME.steps (NAME: APP less
+#                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
+#                                      against tests/macos/NAME.out (the Linux test host's
+#                                      golden), and a screenshot .tmp/macos/APP.png
 #
 # Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
 set -euo pipefail
@@ -67,19 +76,31 @@ versions() {
 }
 
 typecheck() {
-	local files=("$ROOT/$PF"/host/*.swift)
+	local files=("$ROOT/$PF"/host/*.swift) tests=("$ROOT/$PF"/host/test/*.swift)
 	swiftc -typecheck "${SWIFT_FLAGS[@]}" "${files[@]}"
 	echo "macos: typecheck: ${#files[@]} files pass"
+	swiftc -typecheck "${SWIFT_FLAGS[@]}" -D BOINK_TEST "${files[@]}" "${tests[@]}"
+	echo "macos: typecheck of the test build: ${#files[@]} + ${#tests[@]} files pass"
 }
 
-host() {
-	local files=("$ROOT/$PF"/host/*.swift) objs sdk f
-	echo "macos: engine (zig build macos-engine)"
-	"$ZIG" build macos-engine
+host() { # [test]
+	local variant=${1:-release} files=("$ROOT/$PF"/host/*.swift) objs sdk f
+	local zig_flags=() swift_test=()
+	case $variant in
+	release) ;;
+	test)
+		files+=("$ROOT/$PF"/host/test/*.swift)
+		zig_flags=(-Dmacos-test-entries)
+		swift_test=(-D BOINK_TEST)
+		;;
+	*) echo "macos: host $variant: not release or test" >&2; return 2 ;;
+	esac
+	echo "macos: engine (zig build macos-engine ${zig_flags[*]:-}), $variant"
+	"$ZIG" build macos-engine ${zig_flags[@]+"${zig_flags[@]}"}
 	echo "macos: swiftc of ${#files[@]} host files"
 	rm -rf "$OUT/host-arm64mac"
 	mkdir -p "$OUT/host-arm64mac" "$TARGET"
-	(cd "$OUT/host-arm64mac" && swiftc -c -O "${SWIFT_FLAGS[@]}" "${files[@]}")
+	(cd "$OUT/host-arm64mac" && swiftc -c -O "${SWIFT_FLAGS[@]}" ${swift_test[@]+"${swift_test[@]}"} "${files[@]}")
 	objs=("$OUT"/host-arm64mac/*.o)
 	rm -f "$TARGET/libhost.a"
 	libtool -static -o "$TARGET/libhost.a" "${objs[@]}" zig-out/lib/libboink_engine.a
@@ -90,7 +111,8 @@ host() {
 	for f in $SDK_FRAMEWORKS; do
 		cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$TARGET/$f.tbd" || { echo "macos: $f.tbd is not in $sdk" >&2; return 1; }
 	done
-	echo "macos: $TARGET/libhost.a ($(du -k "$TARGET/libhost.a" | cut -f1) KB), stubs: $(cd "$TARGET" && ls *.tbd | tr '\n' ' ')"
+	echo "$variant" > "$TARGET/variant"
+	echo "macos: $TARGET/libhost.a, $variant ($(du -k "$TARGET/libhost.a" | cut -f1) KB), stubs: $(cd "$TARGET" && ls *.tbd | tr '\n' ' ')"
 	sysroot
 	echo "macos: libhost.a undefined symbols by owner:"
 	undefined_by_owner "$TARGET/libhost.a" || echo "macos: (the count by owner failed; it is only a report)"
@@ -169,10 +191,36 @@ nm_check() { # exe
 	return $bad
 }
 
+# The step mode of the test host (scripts/macos.sh host test) on a built app.
+app() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 name=${1%_tpl} code=0
+	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
+	rm -f "$OUT/$app.out" "$OUT/$app.err" "$OUT/$app.png"
+	# At most 120 s (macOS has no timeout(1)): perl's alarm ends the app.
+	BOINK_STEPS="$ROOT/$steps" BOINK_SHOT="$ROOT/$OUT/$app.png" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$OUT/$app.out" 2> "$OUT/$app.err" || code=$?
+	echo "macos: app $app: exit $code, transcript $OUT/$app.out ($(wc -l < "$OUT/$app.out" | tr -d ' ') lines)"
+	if [ -s "$OUT/$app.err" ]; then
+		echo "macos: app $app: stderr:"
+		sed 's/^/  /' "$OUT/$app.err" | head -100
+	fi
+	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
+	if ! diff -u "$golden" "$OUT/$app.out"; then
+		echo "macos: FAIL app $app: the transcript differs from $golden"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL app $app: exit $code"; return 1; }
+	echo "macos: app $app: pass (the transcript equals $golden)"
+}
+
 case ${1:-} in
 versions) versions ;;
 typecheck) typecheck ;;
-host) host ;;
+host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
+app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
 sysroot) sysroot ;;
 build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
 nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;
