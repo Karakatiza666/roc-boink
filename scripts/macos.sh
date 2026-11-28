@@ -207,14 +207,6 @@ app() { # app
 		echo "macos: app $app: stderr:"
 		sed 's/^/  /' "$OUT/$app.err" | head -100
 	fi
-	# TEMPORARY (M4 diagnosis): the backtrace of the NSTableView reentrancy warning.
-	if grep -q reentrant "$OUT/$app.err"; then
-		sudo DevToolsSecurity -enable > /dev/null 2>&1 || true
-		BOINK_STEPS="$ROOT/$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 \
-			lldb --batch -o 'breakpoint set -r "NSTableView.*[Rr]eentr" -C bt -C continue' -o 'breakpoint set -n NSLog -n NSLogv -n _NSLogv -C bt -C continue' -o run -- "$exe" 2>&1 \
-			| grep -v '^boink-macos: list' | head -2000 > "$OUT/$app.lldb.err" || true
-		echo "macos: app $app: lldb:"; cat "$OUT/$app.lldb.err"
-	fi
 	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
 	if ! diff -u "$golden" "$OUT/$app.out"; then
 		echo "macos: FAIL app $app: the transcript differs from $golden"
