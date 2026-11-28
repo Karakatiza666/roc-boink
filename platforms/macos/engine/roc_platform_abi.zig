@@ -201,7 +201,7 @@ pub fn decrefBoxWith(
     const rc = boxRefcountPtr(data);
     if (rc.* == 0) return; // REFCOUNT_STATIC_DATA
 
-    const prev = @atomicRmw(isize, rc, .Sub, 1, .monotonic);
+    const prev = @atomicRmw(isize, rc, .Sub, 1, .acq_rel);
     if (prev == 1) {
         if (payload_decref) |callback| callback(data_ptr, roc_host);
         freeBoxAllocation(data, payload_alignment, payload_contains_refcounted, roc_host);
@@ -227,7 +227,7 @@ pub fn freeBoxWith(
 pub fn isUniqueBox(data_ptr: ?*anyopaque) bool {
     const data = boxDataPtr(data_ptr) orelse return true;
     const rc = boxRefcountPtr(data);
-    return rc.* == 1;
+    return @atomicLoad(isize, rc, .acquire) == 1;
 }
 
 fn boxDataPtr(data_ptr: ?*anyopaque) ?[*]u8 {
@@ -348,7 +348,7 @@ pub const RocStr = extern struct {
         const data_addr = @intFromPtr(alloc_ptr);
         const rc: *isize = @ptrFromInt(data_addr - @sizeOf(isize));
         if (rc.* == 0) return; // REFCOUNT_STATIC_DATA—bytes are in read-only memory
-        const prev = @atomicRmw(isize, rc, .Sub, 1, .monotonic);
+        const prev = @atomicRmw(isize, rc, .Sub, 1, .acq_rel);
         if (prev == 1) {
             const ptr_width = @sizeOf(usize);
             const base: *anyopaque = @ptrFromInt(data_addr - ptr_width);
@@ -371,7 +371,7 @@ pub const RocStr = extern struct {
         const alloc_ptr = self.getAllocationPtr() orelse return true;
         const rc: *const isize = @ptrFromInt(@intFromPtr(alloc_ptr) - @sizeOf(isize));
         if (rc.* == 0) return true; // REFCOUNT_STATIC_DATA—treated as unique
-        return rc.* == 1;
+        return @atomicLoad(isize, rc, .acquire) == 1;
     }
 
     fn getAllocationPtr(self: Self) ?[*]u8 {
@@ -504,7 +504,7 @@ pub fn RocListWith(comptime T: type, comptime elements_refcounted: bool) type {
             const data_addr = @intFromPtr(alloc_ptr);
             const rc: *isize = @ptrFromInt(data_addr - @sizeOf(isize));
             if (rc.* == 0) return; // REFCOUNT_STATIC_DATA—bytes are in read-only memory
-            const prev = @atomicRmw(isize, rc, .Sub, 1, .monotonic);
+            const prev = @atomicRmw(isize, rc, .Sub, 1, .acq_rel);
             if (prev == 1) {
                 const base: *anyopaque = @ptrFromInt(data_addr - header_bytes);
                 roc_host.roc_dealloc(roc_host, base, alloc_align);
@@ -552,14 +552,14 @@ pub fn RocListWith(comptime T: type, comptime elements_refcounted: bool) type {
             const alloc_ptr = self.getAllocationPtr() orelse return true;
             const rc: *const isize = @ptrFromInt(@intFromPtr(alloc_ptr) - @sizeOf(isize));
             if (rc.* == 0) return true; // REFCOUNT_STATIC_DATA—treated as unique
-            return rc.* == 1;
+            return @atomicLoad(isize, rc, .acquire) == 1;
         }
 
         /// Return true if this list's allocation has exactly one counted ref.
         pub fn hasOneRef(self: Self) bool {
             const alloc_ptr = self.getAllocationPtr() orelse return false;
             const rc: *const isize = @ptrFromInt(@intFromPtr(alloc_ptr) - @sizeOf(isize));
-            return rc.* == 1;
+            return @atomicLoad(isize, rc, .acquire) == 1;
         }
     };
 }

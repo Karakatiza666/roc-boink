@@ -4,7 +4,8 @@
 #   scripts/desktop.sh glue [--check]   regenerate both glues from platforms/desktop/main.roc
 #                                       with the pinned glue scripts (platforms/desktop/glue/,
 #                                       from the Roc source at the compiler's commit); --check
-#                                       fails when the committed glue is stale
+#                                       fails when the committed glue is stale (scripts/glue.sh
+#                                       desktop; scripts/glue.sh does every platform)
 #   scripts/desktop.sh blitz            the patched Blitz sources: a checkout of the rev pinned in
 #                                       platforms/desktop/host/Cargo.toml with the patch series of
 #                                       platforms/desktop/patches/blitz applied, in
@@ -376,22 +377,10 @@ SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads c
 # rules: 139 calls with the DVUI app's labels (C4h); 902 without them; 160 is the gate.
 SCHED_CALLS=("ticker 233" "rules 160")
 
+# The desktop glue (Zig and Rust) through scripts/glue.sh, the one entry point of every
+# platform's glue.
 glue() {
-	local dir=$OUT/glue
-	rm -rf "$dir"
-	mkdir -p "$dir/zig" "$dir/rust"
-	"$ROC" glue "$PF/glue/ZigGlue.roc" "$dir/zig" "$PF/main.roc" > "$dir/zig.log" 2>&1 || { cat "$dir/zig.log"; return 1; }
-	"$ROC" glue "$PF/glue/RustGlue.roc" "$dir/rust" "$PF/main.roc" > "$dir/rust.log" 2>&1 || { cat "$dir/rust.log"; return 1; }
-	if [ "${1:-}" = --check ]; then
-		diff -u "$PF/engine/roc_platform_abi.zig" "$dir/zig/roc_platform_abi.zig" &&
-			diff -u "$PF/host/src/roc_platform_abi.rs" "$dir/rust/roc_platform_abi.rs" ||
-			{ echo "desktop: the glue is stale; run scripts/desktop.sh glue"; return 1; }
-		echo "desktop: glue up to date"
-	else
-		cp "$dir/zig/roc_platform_abi.zig" "$PF/engine/roc_platform_abi.zig"
-		cp "$dir/rust/roc_platform_abi.rs" "$PF/host/src/roc_platform_abi.rs"
-		echo "desktop: wrote $PF/engine/roc_platform_abi.zig and $PF/host/src/roc_platform_abi.rs"
-	fi
+	ROC="$ROC" scripts/glue.sh "$@" desktop
 }
 
 # The patched Blitz sources (platforms/desktop/patches/blitz/README.md).

@@ -11,6 +11,9 @@
 #   fmt                `roc fmt --check` of packages/, platforms/, examples/ (advisory: a
 #                      failure is reported as "warn" and does not fail the run; the tree is
 #                      not formatted yet)
+#   glue               scripts/glue.sh --check: every platform's committed glue (desktop Zig and
+#                      Rust, macOS, web, DVUI) equals the output of platforms/desktop/glue/ on
+#                      its main.roc
 #   test               zig build test           (roc expects, Zig unit tests, node harnesses)
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
@@ -174,7 +177,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -271,6 +274,7 @@ fi
 Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
+capped glue env ROC="$ROC" scripts/glue.sh --check
 capped test "${Z[@]}" test
 capped boink-lsp "${Z[@]}" boink-lsp-test
 capped macos-upstream scripts/macos-upstream-check.sh
