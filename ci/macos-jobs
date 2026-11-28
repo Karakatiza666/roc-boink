@@ -11,4 +11,5 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
-typecheck
+spec fade_tpl fade
+spec counter_tpl counter
