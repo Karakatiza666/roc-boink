@@ -261,6 +261,25 @@ extension StepRun {
             guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
             try pressKey(word)
             return
+        case "expect-appkit":
+            // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
+            // and its engine, apply and layout time on stderr (reported, not judged).
+            guard rest.count == 3 else { throw Stop.bad }
+            let counter = rest[0]
+            let got: Int
+            switch counter {
+            case "ops": got = writes()
+            case "handler": got = probe.counts[UInt32(BOINK_OP_HANDLER)] ?? 0
+            default:
+                guard StepRun.appkitCounters.contains(counter) else { throw Stop.bad }
+                got = probe.appkit[counter] ?? 0
+            }
+            func ms(_ s: Double) -> String { String(format: "%.2f", s * 1000) }
+            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
+            let fewest = Int(try num(rest[1]))
+            let most = Int(try num(rest[2]))
+            if got < fewest || got > most { throw fail("\(counter): got \(got)") }
+            return
         case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
             guard rest.count == 1 else { throw Stop.bad }
             let want = try num(rest[0])

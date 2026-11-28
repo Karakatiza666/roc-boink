@@ -41,3 +41,5 @@ spec http_fetch_tpl timeout-cancel
 spec http_fetch_tpl closed-port
 spec http_fetch_tpl superseded
 live http_fetch_tpl
+spec bench_rows_tpl rows
+spec bench_grid_tpl grid

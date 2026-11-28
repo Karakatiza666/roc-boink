@@ -65,6 +65,12 @@ final class Transcript {
 
 /// The step's counts: records by code, elements made, hole calls.
 final class Probe {
+    /// The probe of the running step list, for `appkitCount` (Host.swift).
+    static var current: Probe?
+    /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
+    var appkit: [String: Int] = [:]
+    /// The turns' engine, apply and layout time since the last action, in seconds.
+    var engine = 0.0, apply = 0.0, layout = 0.0
     var counts: [UInt32: Int] = [:]
     /// The elements the step's CLONE records made (a `list-gap` makes no view).
     var made: [Node] = []
@@ -79,6 +85,10 @@ final class Probe {
         counts = [:]
         made = []
         calls = 0
+        appkit = [:]
+        engine = 0
+        apply = 0
+        layout = 0
     }
 }
 
@@ -116,6 +126,8 @@ final class FakeClock {
 /// One run of a step list.
 final class StepRun {
     static let maxSteps = 1_000
+    /// The AppKit counters `expect-appkit` reads beside `ops` and `handler` (`Step.appkit_counters`).
+    static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
 
     let host: Host
@@ -131,6 +143,7 @@ final class StepRun {
     init(_ host: Host) {
         self.host = host
         host.probe = probe
+        Probe.current = probe
         host.fakeClock = clock
         FakeClock.current = clock
         Transcript.current = out

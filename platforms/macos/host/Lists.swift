@@ -292,12 +292,15 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             switch change {
             case let .insert(n, at):
                 rows.insert(n, at: at)
+                appkitCount("insertRows")
                 table.insertRows(at: IndexSet(integer: at), withAnimation: [])
             case let .remove(at, fade):
                 rows.remove(at: at)
+                appkitCount("removeRows")
                 table.removeRows(at: IndexSet(integer: at), withAnimation: fade ? .effectFade : [])
             case let .move(from, to):
                 rows.insert(rows.remove(at: from), at: to)
+                appkitCount("moveRow")
                 table.moveRow(at: from, to: to)
             }
         }
@@ -325,6 +328,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             rows = owner.children.filter { $0.name != nil }
             // Only the rows that were shown have cells: keep those still here.
             keepCells(of: owner)
+            appkitCount("reload")
             table.reloadData()
         }
         bulk = false
@@ -344,6 +348,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             let reload = shownTotal == 0 || changes > ListBox.bulkLimit
             shownTotal = total
             if reload {
+                appkitCount("reload")
                 table.reloadData()
             } else {
                 table.noteNumberOfRowsChanged()
@@ -373,6 +378,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
             let stale: Bool
             if let n = node(at: i) { stale = shown !== cells[ObjectIdentifier(n)]?.cell } else { stale = shown.identifier != ListBox.placeholderID }
             if stale {
+                appkitCount("reload")
                 table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
             }
         }
@@ -390,6 +396,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
         if let view = n.view {
             view.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(view)
+            appkitCount("constraints", 4)
             NSLayoutConstraint.activate([
                 view.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
                 view.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4),
@@ -428,6 +435,7 @@ final class ListBox: Box, NSTableViewDataSource, NSTableViewDelegate {
     private func placeholder() -> NSView {
         let cell = NSTableCellView()
         cell.identifier = ListBox.placeholderID
+        appkitCount("constraints")
         cell.heightAnchor.constraint(equalToConstant: CGFloat(estimate > 0 ? estimate : 24)).isActive = true
         return cell
     }

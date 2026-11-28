@@ -1,0 +1,87 @@
+test "bench-rows"
+ok 1 expect-visible text "0 rows"
+ok 2 click role button "Create"
+ok 3 expect-visible text "1000 rows"
+ok 4 expect-count css "row" 1000
+ok 5 expect-rows css "list" @0 1000
+ok 6 expect-views css "list" @0 1 40
+ok 7 expect-appkit makeView 1 40
+ok 8 expect-appkit constraints 1 120
+ok 9 expect-appkit reload 1 1
+ok 10 expect-appkit insertRows 0 0
+ok 11 expect-appkit removeRows 0 0
+ok 12 expect-appkit moveRow 0 0
+ok 13 expect-appkit handler 0 0
+ok 14 expect-appkit ops 3000 3100
+ok 15 fill css "text-field" @0 "a"
+ok 16 expect-appkit makeView 0 0
+ok 17 expect-appkit constraints 0 0
+ok 18 expect-appkit insertRows 0 0
+ok 19 expect-appkit removeRows 0 0
+ok 20 expect-appkit reload 0 0
+ok 21 expect-appkit stringValue 0 2
+ok 22 expect-appkit ops 0 2
+ok 23 click role button "Create"
+ok 24 expect-visible text "1000 rows"
+ok 25 expect-visible text "Row 1000"
+ok 26 expect-rows css "list" @0 1000
+ok 27 expect-views css "list" @0 1 40
+ok 28 expect-appkit makeView 1 40
+ok 29 expect-appkit reload 1 1
+ok 30 expect-appkit insertRows 0 0
+ok 31 expect-appkit removeRows 0 0
+ok 32 expect-appkit ops 3900 4100
+ok 33 click role button "Update"
+ok 34 expect-visible text "Row 1000 !"
+ok 35 expect-appkit makeView 0 0
+ok 36 expect-appkit constraints 0 0
+ok 37 expect-appkit insertRows 0 0
+ok 38 expect-appkit removeRows 0 0
+ok 39 expect-appkit moveRow 0 0
+ok 40 expect-appkit reload 0 0
+ok 41 expect-appkit stringValue 0 6
+ok 42 expect-appkit ops 100 100
+ok 43 click role button "Swap"
+ok 44 expect-rows css "list" @0 1000
+ok 45 expect-appkit makeView 0 10
+ok 46 expect-appkit insertRows 0 2
+ok 47 expect-appkit removeRows 0 2
+ok 48 expect-appkit moveRow 1 4
+ok 49 expect-appkit reload 0 0
+ok 50 expect-appkit ops 1 4
+ok 51 click role button "Remove"
+ok 52 expect-visible text "999 rows"
+ok 53 expect-rows css "list" @0 999
+ok 54 expect-appkit makeView 0 10
+ok 55 expect-appkit insertRows 0 0
+ok 56 expect-appkit removeRows 1 1
+ok 57 expect-appkit reload 0 0
+ok 58 expect-appkit ops 1 3
+ok 59 click role button "Odd"
+ok 60 expect-visible text "500 rows"
+ok 61 expect-rows css "list" @0 500
+ok 62 expect-views css "list" @0 1 40
+ok 63 expect-appkit removeRows 0 0
+ok 64 expect-appkit reload 1 1
+ok 65 click role button "Odd"
+ok 66 expect-visible text "999 rows"
+ok 67 expect-rows css "list" @0 999
+ok 68 expect-views css "list" @0 1 40
+ok 69 expect-appkit insertRows 0 0
+ok 70 expect-appkit reload 1 1
+ok 71 click role button "Clear"
+ok 72 expect-visible text "0 rows"
+ok 73 expect-rows css "list" @0 0
+ok 74 expect-appkit makeView 0 0
+ok 75 expect-appkit reload 0 1
+ok 76 click role button "Window 100,000"
+ok 77 expect-visible text "100000 windowed rows"
+ok 78 expect-rows css "list" @1 100000
+ok 79 expect-views css "list" @1 1 40
+ok 80 expect-appkit makeView 1 40
+ok 81 expect-appkit constraints 1 120
+ok 82 expect-appkit reload 1 1
+ok 83 expect-appkit handler 0 2
+ok 84 expect-appkit ops 100 200
+ok 85 expect-law
+passed 85 of 85

@@ -1,0 +1,71 @@
+<script lang="roc">
+import core.Ctx
+import macos.Mac
+
+# The rows benchmark of step M17 (docs/BOINK_MACOS_HANDOVER.md 3.3), as a .boink template
+# on the macOS platform. The left table is the js-framework-benchmark set over 1,000 rows:
+# Create (mount), Replace (all new keys), Update (every 10th label), Swap (rows 1 and 998),
+# Remove (one row), Clear, and the Odd filter (500 rows go and come back in one batch);
+# the field beside them is the "type 1 character with 1,000 rows" scenario. The right table
+# is a windowed list of 100,000 rows (C2, C3: a start index and a row count, views only for
+# the rows in sight). The scenarios are one click or one fill each.
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), only_odd : Bool, field : Str, big : List(U64), win : Mac.ListWindow }
+
+# 1,000 rows of generation `gen`: the ids of one generation are 1000 * gen + 0 to 999, so a
+# Replace gives every row a new key.
+make : U64 -> List(Row)
+make = |gen| (0.U64..<1000).iter().map(|i| { id: 1000 * gen + i, label: "Row ${(1000 * gen + i).to_str()}" }).collect()
+
+# The generation after the one on show (0 when there are no rows).
+next_gen : List(Row) -> U64
+next_gen = |rows| rows.first().map_ok(|r| r.id // 1000 + 1) ?? 0
+
+shown : Bool, Row -> Bool
+shown = |only_odd, r| !only_odd or r.id % 2 == 1
+
+touched : List(Row) -> List(Row)
+touched = |rows| rows.map(|r| if r.id % 10 == 0 { ..r, label: "${r.label} !" } else r)
+
+swapped : List(Row) -> List(Row)
+swapped = |rows| rows.swap(1, 998) ?? rows
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [], only_odd: Bool.False, field: "", big: [], win: Mac.list_window(30) }
+</script>
+
+<hstack spacing={16} padding={All(16)} align={Top}>
+	<vstack spacing={8} align={Fill} width={AtLeast(360)}>
+		<hstack spacing={8}>
+			<button onclick={|_| rows = make(next_gen(rows))}>Create</button>
+			<button onclick={|_| rows = touched(rows)}>Update</button>
+			<button onclick={|_| rows = swapped(rows)}>Swap</button>
+			<button onclick={|_| rows = rows.drop_at(500)}>Remove</button>
+			<button onclick={|_| rows = []}>Clear</button>
+			<button onclick={|_| only_odd = !only_odd}>Odd</button>
+		</hstack>
+		<text-field bind:value={field} placeholder="Type here" width={Fill} />
+		<text color={SecondaryLabel}>{rows.keep_if(|r| shown(only_odd, r)).len()} rows</text>
+		<list opening-height={320} width={Fill} height={Fill}>
+			{#each rows.keep_if(|r| shown(only_odd, r)) as r (r.id)}
+				<row spacing={8}>
+					<text>{r.label}</text>
+				</row>
+			{/each}
+		</list>
+	</vstack>
+	<vstack spacing={8} align={Fill} width={AtLeast(240)}>
+		<button onclick={|_| big = (0.U64..<100000).iter().map(|i| i).collect()}>Window 100,000</button>
+		<text color={SecondaryLabel}>{big.len()} windowed rows</text>
+		<list opening-height={320} width={Fill} height={Fill}>
+			{#each big as n (n) window={win}}
+				<row spacing={8}>
+					<text>Row {n}</text>
+				</row>
+			{/each}
+		</list>
+	</vstack>
+</hstack>

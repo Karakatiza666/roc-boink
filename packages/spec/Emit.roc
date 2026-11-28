@@ -187,6 +187,7 @@ Emit := [].{
 			Scroll({ target, first, count }) => [Emit.loc(target), first.to_str(), count.to_str()]
 			ExpectRows(l, k) => [Emit.loc(l), k.to_str()]
 			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
+			ExpectAppKit({ counter, min, max }) => [counter, min.to_str(), max.to_str()]
 			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
@@ -508,6 +509,21 @@ expect {
 		\\only macos scroll css "list" 500 17
 		\\only macos expect-rows css "list" 1000
 		\\only macos expect-views css "list" 1 40
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## The AppKit counter check of the macOS runner (step M17).
+expect {
+	text =
+		\\(test "k" (steps (only macos (expect-appkit makeView 1 40) (expect-appkit ops 0 3000))))
+	want =
+		\\test "k"
+		\\only macos expect-appkit makeView 1 40
+		\\only macos expect-appkit ops 0 3000
 		\\
 	match Step.parse(text) {
 		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
