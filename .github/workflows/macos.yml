@@ -179,7 +179,7 @@ jobs:
             -femit-bin=.tmp/probe/libprobe.a
           swiftc -O -target arm64-apple-macos15.0 -import-objc-header platforms/macos/probe/probe.h \
             platforms/macos/probe/main.swift .tmp/probe/libprobe.a -o .tmp/probe/probe
-          timeout 60 .tmp/probe/probe 2>&1 | tee probe.log
+          perl -e 'alarm 60; exec @ARGV' .tmp/probe/probe 2>&1 | tee probe.log
           test "${PIPESTATUS[0]}" = 0
       - uses: actions/upload-artifact@v4
         if: always()
