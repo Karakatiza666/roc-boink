@@ -114,6 +114,17 @@ pub const SLOT_GATE: u8 = 6;
 /// The least `n` of an EACH_SEL op that is a gate (`n` - GATE_N is its number in `gates`).
 pub const GATE_N: u32 = 2;
 
+/// `Slot.ix` (docs/BOINK_WRITES.md 3.3, IX1): the bits of an index mark, a label scope
+/// before an each (and before its stored mark) whose token 0 is `#` (`# /rows#`, `# ^`,
+/// `# /rows.tags# ^`). IX_SELF: a label names the index read path of the each (`rows#`,
+/// read at any depth of its items; `/` alone: all), whose read bit is `Slot.ixDeps`.
+/// IX_OUTER (`^`): its items read the index of an each around it. No path starts with `#`,
+/// so a mark never clashes with a label; a hand-written L3 view makes none.
+pub const IX_SELF: u8 = 1;
+pub const IX_OUTER: u8 = 2;
+/// `Slot.ix_bit` of an index path that reads all.
+pub const IX_ALL: u8 = 0xFF;
+
 // Handler modes (docs/BOINK_SIGNALS.md, 4.6). UP: the origin is
 // the scope of the list around the item. QUIET, only with UP (`on_select`, the
 // select mode): the write is the selection and changes no list an `each` shows, so
@@ -419,7 +430,34 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// watch, when the each is directly under a pair scope (`rows|shared`, its second
         /// side) or its op's `b` states the set (boink: the outer fields the items read); else
         /// all. A write that overlaps them refreshes every item, an item write too (W4, C2).
-        pub const Slot = struct { kind: u8, ref: u32, text: F, keys: F, child: u32, key: *const S, branch: F, diff: F, gated: bool = false, once: bool = false, deps: Deps = all_deps, keys_deps: Deps = all_deps, stored: bool = false, fold: bool = false };
+        /// `ix`: the IX_SELF and IX_OUTER bits of the index mark before the each (0: none);
+        /// `ix_bit` the number of the read bit of its index path (with IX_SELF and sets;
+        /// IX_ALL for `/` or for paths of more than one bit; `ixDeps` gives the read bits).
+        /// Two bytes, not a `Deps`: they fit in the padding, so `Slot` does not grow (a larger
+        /// `Slot` costs about 800 B of wasm, IX1).
+        pub const Slot = struct {
+            kind: u8,
+            ref: u32,
+            text: F,
+            keys: F,
+            child: u32,
+            key: *const S,
+            branch: F,
+            diff: F,
+            gated: bool = false,
+            once: bool = false,
+            deps: Deps = all_deps,
+            keys_deps: Deps = all_deps,
+            stored: bool = false,
+            fold: bool = false,
+            ix: u8 = 0,
+            ix_bit: u8 = IX_ALL,
+
+            /// The read bits of the index path of the each (ALL: all).
+            pub fn ixDeps(sl: *const @This()) u64 {
+                return if (sl.ix_bit == IX_ALL) ALL else @as(u64, 1) << @intCast(sl.ix_bit);
+            }
+        };
         /// A subscription. Tree: `ref` is its zero-size node.
         /// `mode` and `deps`: those of its handler, from the op's `n` (bits 0 to 2 the mode;
         /// bit 3 set: the write set in bits 4 and up), as for a handler (E2). A task node
@@ -554,6 +592,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The each op after a stored mark (a label scope whose labels are `=`, as L3
         /// `each` puts around its op): it shows the stored list index for index (W5).
         stored_at: usize = std.math.maxInt(usize),
+        /// The index mark before the next each (IX1): its bits and read bits, which that
+        /// each takes (`Slot.ix`, `Slot.ix_bit`) before its items compile.
+        ix_next: u8 = 0,
+        ix_next_deps: Deps = if (use_sets) 0 else {},
 
         const Self = @This();
 
@@ -1175,6 +1217,23 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
+            // The labels of a label scope (`n` 1, or `n` 0 with the mark: a plain scope returned above).
+            const labels = if (marked) ka[1..] else ka;
+            // An index mark (IX1): token 0 is `#`. No scope of its own, also without sets. The
+            // each after it (after its stored mark) takes its bits and the read bits of its index
+            // path. Inline, not a function of its own: smaller wasm.
+            if (o.code == KEYED and o.n <= LABEL_SCOPE and labels.len > 0 and labels[0] == '#' and (labels.len == 1 or labels[1] == ' ')) {
+                var k: usize = 1;
+                while (tokenOf(labels, k).len > 0) : (k += 1) {
+                    const t = tokenOf(labels, k);
+                    if (t[0] == '^') c.ix_next |= IX_OUTER else {
+                        c.ix_next |= IX_SELF;
+                        if (use_sets) c.ix_next_deps |= c.setOf(t, ALL, true);
+                    }
+                }
+                if (c.pair_at == i) c.pair_at = p.*;
+                return c.node(b, w, p);
+            }
             if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
                 if (!use_sets and (o.n == LABEL_SCOPE or marked or o.n == LABEL_TABLE)) return c.node(b, w, p);
@@ -1183,7 +1242,6 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (o.n == LABEL_TABLE) {
                     c.table = ka;
                 } else if (o.n == LABEL_SCOPE or marked) {
-                    const labels = if (marked) ka[1..] else ka;
                     // `scope("@local", ...)` in an item of an `each_with` under a pair: the
                     // scope is the item's side (`@shared`: the shared side), so a handler, a
                     // reply or a task write in it writes only that side (W6). The pair stays.
@@ -1276,8 +1334,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         if (p.* < c.ops.len and c.ops[p.*].code == EACH) {
                             const e = &c.ops[p.*];
                             p.* += 1;
+                            const ix = c.takeIndex();
                             const child = try c.template(p);
-                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = c.sets(strOf(&e.b), 0, true) });
+                            try b.slots.append(gpa, .{ .kind = SLOT_EACH, .ref = r, .text = e.text, .keys = e.keys, .child = child, .key = &e.a, .branch = e.branch, .diff = diff, .gated = true, .keys_deps = c.sets(strOf(&e.b), 0, true), .ix = ix.bits, .ix_bit = ix.bit });
                         } else {
                             const child = try c.template(p);
                             try b.slots.append(gpa, .{ .kind = SLOT_GATE, .ref = r, .text = o.text, .keys = o.keys, .child = child, .key = &o.a, .branch = o.branch, .diff = diff, .gated = true });
@@ -1299,6 +1358,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     if (use_sets and i != c.pair_at and o.code != SWITCH and o.code != SHOW and o.code != DERIVE and o.code != AWAIT) c.pair = .{ "", "" };
                     // Read before the items: the stored mark of an inner each sets it again.
                     const stored = (o.code == EACH or o.code == EACH_SEL) and c.stored_at == i;
+                    // The index mark before it, read before the items too: an inner each has its own.
+                    const ix = c.takeIndex();
                     const child = if (o.code == SWITCH or o.code == DERIVE) 0 else try c.template(p);
                     if (use_sets) c.pair = pair;
                     // The sets: an each has its keys first, then its watched hole; a show or switch its hole.
@@ -1323,6 +1384,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .deps = deps,
                         .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else if (o.code == SWITCH and o.n == 2) c.writeSet(c.sets("", 0, false)) else all_deps,
                         .stored = stored,
+                        .ix = ix.bits,
+                        .ix_bit = ix.bit,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };
@@ -1346,6 +1409,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 },
                 else => {},
             }
+        }
+
+        /// The index mark for the each at hand (IX1), which it takes: none is left for the
+        /// eaches in its items. A mark sits right before its each, so no other slot has one.
+        fn takeIndex(c: *Self) struct { bits: u8, bit: u8 } {
+            defer {
+                c.ix_next = 0;
+                c.ix_next_deps = if (use_sets) 0 else {};
+            }
+            const m: u64 = if (use_sets) c.ix_next_deps else ALL;
+            return .{ .bits = c.ix_next, .bit = if (@popCount(m) == 1) @ctz(m) else IX_ALL };
         }
 
         // The element: HTML, the open tag with static attributes, holes and handlers, the

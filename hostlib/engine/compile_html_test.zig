@@ -821,3 +821,73 @@ test "`scope(\"@local\", ...)` in an item of an each_with under a pair: its hand
     try tt.expectEqual(rows, wm(item.handlers[1].reply));
     try tt.expectEqual(rows, wm(item.subs[0].deps));
 }
+
+/// An index mark (IX1): a label scope, `n` 1, whose token 0 is `#`.
+fn ixMark(labels: []const u8) TOp {
+    return .{ .code = KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = labels } };
+}
+
+/// <ul> [# /rows#] [=] {#each 2 rows} <li> {1 rows#} [# ^] {#each 3 rows.tags} <i>{4 rows#}</i>
+/// {/each} {#each 5 rows.n} <b/> {/each} </li> {/each} </ul>
+const IX_OPS = [_]TOp{
+    el("ul", 1),
+    ixMark("# /rows#"),
+    ixMark("="),
+    op(EACH, "", "/rows", 2),
+    el("li", 3),
+    op(TEXT_OF, "", "/rows#", 1),
+    ixMark("# ^"),
+    op(EACH, "", "/rows.tags", 3),
+    el("i", 1),
+    op(TEXT_OF, "", "/rows#", 4),
+    op(EACH, "", "/rows.n", 5),
+    el("b", 0),
+};
+
+test "an index mark sets `ix` and the read bit of its path on the each after it, which a stored mark between them keeps; `^` is IX_OUTER; an inner each does not inherit it; `/` is all; no sets: `ix` still (IX1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &IX_OPS, &TGATES, &out, OutS.add);
+    const outer = out.list.items[r].slots[0];
+    try tt.expectEqual(compile.IX_SELF, outer.ix);
+    try tt.expect(outer.stored);
+    const item = out.list.items[outer.child];
+    // The bit of `rows#`, the one a hole labelled `/rows#` reads; not the list's.
+    try tt.expectEqual(item.holes[0].deps, outer.ixDeps());
+    try tt.expectEqual(@as(u32, 1), @popCount(outer.ixDeps()));
+    try tt.expect(outer.ixDeps() & outer.keys_deps == 0);
+    // No write of the list reaches it: only the index pass calls it.
+    const w = try CS.compile(tt.allocator, &.{ el("p", 0), op(ON, "click /rows", "", 9) }, &TGATES, &out, OutS.add);
+    try tt.expect(CS.writeMask(out.list.items[w].handlers[0].deps) & outer.ixDeps() == 0);
+    try tt.expect(CS.writeMask(out.list.items[w].handlers[0].deps) & outer.keys_deps != 0);
+    // `# ^`: the inner each's items read the outer index; it names no path of its own.
+    try tt.expectEqual(@as(usize, 2), item.slots.len);
+    try tt.expectEqual(compile.IX_OUTER, item.slots[0].ix);
+    try tt.expectEqual(compile.IX_ALL, item.slots[0].ix_bit);
+    try tt.expect(!item.slots[0].stored);
+    // The each after it has no mark: none is left over.
+    try tt.expectEqual(@as(u8, 0), item.slots[1].ix);
+    // Both, in the marked form (`n` 0): `# /` reads all.
+    const r2 = try CS.compile(tt.allocator, &.{ el("ul", 1), scopeOp("\x01# / ^"), op(EACH, "", "", 2), el("li", 0) }, &TGATES, &out, OutS.add);
+    const all = out.list.items[r2].slots[0];
+    try tt.expectEqual(compile.IX_SELF | compile.IX_OUTER, all.ix);
+    try tt.expectEqual(compile.ALL, all.ixDeps());
+
+    // A host without sets reads the bits too.
+    var outn = Out{};
+    defer outn.deinit();
+    const rn = try C.compile(tt.allocator, &IX_OPS, &TGATES, &outn, Out.add);
+    const on = outn.list.items[rn].slots[0];
+    try tt.expectEqual(compile.IX_SELF, on.ix);
+    try tt.expect(on.stored);
+    try tt.expectEqual(compile.IX_OUTER, outn.list.items[on.child].slots[0].ix);
+    try tt.expectEqual(@as(u8, 0), outn.list.items[on.child].slots[1].ix);
+    // A gated each (a gate, a stored mark, the each: `Lift.each_eq`) takes the mark before the gate.
+    var gate = op(EACH_SEL, "", "", 0);
+    gate.n = GATE_N;
+    const rg = try C.compile(tt.allocator, &.{ el("ul", 1), ixMark("# /rows#"), gate, ixMark("="), op(EACH, "", "", 2), el("li", 0) }, &TGATES, &outn, Out.add);
+    const g = outn.list.items[rg].slots[0];
+    try tt.expect(g.gated);
+    try tt.expectEqual(compile.IX_SELF, g.ix);
+}

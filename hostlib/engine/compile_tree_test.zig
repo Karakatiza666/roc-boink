@@ -195,3 +195,46 @@ test "animation bits: an attribute hole with a data-boink-* name (E8a)" {
     // A style hole is not an attribute: only the attribute hole marks.
     try tt.expectEqual(compile.ANIM_OUT, out.list.items[r].anim);
 }
+
+const CS = Compiler(TOp, TS, u32, tstr, .{ .output = .tree, .sets = true });
+
+const OutS = struct {
+    list: std.ArrayList(CS.Template) = .empty,
+    fn add(ctx: *anyopaque, tm: CS.Template) Allocator.Error!u32 {
+        const o: *OutS = @ptrCast(@alignCast(ctx));
+        try o.list.append(tt.allocator, tm);
+        return @intCast(o.list.items.len - 1);
+    }
+    fn deinit(o: *OutS) void {
+        for (o.list.items) |*tm| tm.deinit(tt.allocator);
+        o.list.deinit(tt.allocator);
+    }
+};
+
+/// An index mark (IX1): a label scope, `n` 1, whose token 0 is `#`.
+fn ixMark(labels: []const u8) TOp {
+    return .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = labels } };
+}
+
+test "tree: an index mark sets `ix` and the read bit of its path; a stored mark after it stays; an inner each has its own (IX1)" {
+    // <column> [# /rows#] [=] {#each 2 rows} <row> {1 rows#} [# ^] {#each 3 rows.tags} <p>{4 rows#}</p> {/each} </row> {/each} </column>
+    const ops = [_]TOp{ el("column", 1), ixMark("# /rows#"), ixMark("="), op(EACH, "", "/rows", 2), el("row", 2), op(TEXT_OF, "", "/rows#", 1), ixMark("# ^"), op(EACH, "", "/rows.tags", 3), el("p", 1), op(TEXT_OF, "", "/rows#", 4) };
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &ops, &TGATES, &EMPTY, &out, OutS.add);
+    const outer = out.list.items[r].slots[0];
+    try tt.expectEqual(compile.IX_SELF, outer.ix);
+    try tt.expect(outer.stored);
+    const item = out.list.items[outer.child];
+    try tt.expectEqual(item.holes[0].deps, outer.ixDeps());
+    try tt.expect(outer.ixDeps() != compile.ALL and outer.ixDeps() & outer.keys_deps == 0);
+    try tt.expectEqual(compile.IX_OUTER, item.slots[0].ix);
+    try tt.expectEqual(compile.IX_ALL, item.slots[0].ix_bit);
+    // Without sets: the bits, no read set.
+    var outn = Out{};
+    defer outn.deinit();
+    const rn = try run(&outn, &ops);
+    try tt.expectEqual(compile.IX_SELF, outn.list.items[rn].slots[0].ix);
+    try tt.expectEqual(compile.IX_OUTER, outn.list.items[outn.list.items[rn].slots[0].child].slots[0].ix);
+}
