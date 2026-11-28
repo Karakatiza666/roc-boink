@@ -112,8 +112,8 @@ boink_keys = |boink_i, m, env, d|
 # The start of an await's task, as `View.await`: the task reads the model when the host
 # starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end
 # settles the part of its value or of its error. A canceled task settles nothing.
-boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Str, Ctx(Model), (View(Model) => {}) => {})
-boink_start = |boink_t, boink_then, boink_catch| |_boink_k, boink_ctx, boink_settle!|
+boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
+boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|
 	boink_ctx.run!(
 		|boink_io| {
 			boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))
@@ -167,8 +167,8 @@ boink_task_4 = |m, env, d| {
 
 # The view's start of an await whose task reads an item: the view knows no env at the start,
 # so it starts no task; the op list (`boink_aw`) binds the item from the host's call.
-boink_await_4 : Str, Ctx(Model), (View(Model) => {}) => {}
-boink_await_4 = |_boink_k, _boink_ctx, _boink_settle!| {}
+boink_await_4 : Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {}
+boink_await_4 = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {}
 
 # ---- {:then} Users.boink:31:2: the part's tables and view; `boink_v0` is its value ----
 
@@ -177,17 +177,17 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 		# Users.boink:33:8 text, also Users.boink:38:18
 		2 => {
 			user = boink_v0
-			boink_str(user.name)
+			user.name.to_str()
 		}
 		# Users.boink:33:24 text
 		3 => {
 			count = m.count
-			boink_str(count)
+			count.to_str()
 		}
 		# Users.boink:38:11 text
 		4 => {
 			t = boink_item_0(m, env, d)
-			boink_str(t)
+			t.to_str()
 		}
 		# Users.boink:42:12 {#await} key (the model names the task reads)
 		5 => {
@@ -200,7 +200,7 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 boink_keys_p0 = |boink_i, _boink_v0, m, env, d|
 	match boink_i {
 		# Users.boink:37:5 {#each tags as t (t)}
-		0 => boink_range(m.tags, env, d).map(|t| boink_str(t))
+		0 => boink_range(m.tags, env, d).map(|t| t.to_str())
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Users.boink"
 	}
 
@@ -256,12 +256,12 @@ boink_texts_p1 = |boink_i, boink_v0, boink_v1, _m, _env, _d|
 		# Users.boink:45:9 text
 		6 => {
 			n = boink_v1
-			boink_str(n)
+			n.to_str()
 		}
 		# Users.boink:45:22 text
 		7 => {
 			user = boink_v0
-			boink_str(user.name)
+			user.name.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Users.boink"
 	}
@@ -279,7 +279,7 @@ boink_texts_p2 = |boink_i, boink_v2, _m, _env, _d|
 		# Users.boink:49:21 text
 		8 => {
 			err = boink_v2
-			boink_str(Str.inspect(err))
+			(Str.inspect(err)).to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Users.boink"
 	}
@@ -316,12 +316,12 @@ boink_texts_p4 = |boink_i, boink_v4, m, _env, _d|
 		# Users.boink:59:7 text
 		11 => {
 			n = boink_v4
-			boink_str(n)
+			n.to_str()
 		}
 		# Users.boink:59:11 text
 		12 => {
 			picked = m.picked
-			boink_str(picked)
+			picked.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Users.boink"
 	}
@@ -339,12 +339,12 @@ boink_texts_p5 = |boink_i, boink_v5, m, env, d|
 		# Users.boink:69:10 text
 		15 => {
 			got = boink_v5
-			boink_str(got.name)
+			got.name.to_str()
 		}
 		# Users.boink:69:24 text
 		16 => {
 			u = boink_item_1(m, env, d)
-			boink_str(u.name)
+			u.name.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Users.boink"
 	}
@@ -465,7 +465,7 @@ boink_aw = |boink_j, boink_cx, boink_settle!|
 				4 => boink_start(|_| boink_task_4(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_5, |_| View.text(""))
 				_ => crash "boink: no await ${boink_j.to_str()} in Users.boink"
 			}
-			boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
+			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
 			boink_c.model
 		},
 	)

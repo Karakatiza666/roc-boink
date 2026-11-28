@@ -2430,14 +2430,37 @@ pub const Gen = struct {
         return b;
     }
 
-    /// `wrap(e)`: `boink_str(e)`, `boink_flag(e)`.
+    /// `wrap(e)`: `boink_str(e)`, `boink_flag(e)`. In an `{#await}` part, `boink_str(e)` is
+    /// the method call (`partStr`).
     fn wrapped(g: *Gen, w: []const u8, c: Code) !Buf {
+        if (g.cur_part != null and std.mem.eql(u8, w, "boink_str")) return g.partStr(c);
         if (std.mem.eql(u8, w, "boink_str")) g.used_str = true;
         if (std.mem.eql(u8, w, "boink_flag")) g.used_flag = true;
         var b: Buf = .{};
         try b.f(g.a, "{s}(", .{w});
         try b.copy(g.a, c.buf, c.start, c.end, c.mapped);
         try b.s(g.a, ")");
+        return b;
+    }
+
+    /// The text of `e` in the tables of an `{#await}` part (AW10, docs/BOINK_TASK_WRITES.md
+    /// "AW10 result"): the method call `e.to_str()` (`(e).to_str()` for an expression that is
+    /// not a lower-case name or field path), not `boink_str(e)`. The part's tables have no annotation:
+    /// the type of the part value is known only where the part is used. There, `roc check`
+    /// (nightly 2026-11-15) loses the `to_str` constraint of a `boink_str` call on a field of
+    /// an item when the same table also reads another field of that item (`{h.name}` and
+    /// `{h.id}`, or `{h.name}` and `h.id == picked`): "missing method to_str". The method call
+    /// has the same meaning and type-checks.
+    fn partStr(g: *Gen, c: Code) !Buf {
+        const t = c.text();
+        // A lower-case start: `Red.to_str()` would be a function of a module `Red`.
+        const path = t.len > 0 and std.ascii.isLower(t[0]) and for (t) |ch| {
+            if (!(std.ascii.isAlphanumeric(ch) or ch == '_' or ch == '.')) break false;
+        } else true;
+        var b: Buf = .{};
+        if (!path) try b.s(g.a, "(");
+        try b.copy(g.a, c.buf, c.start, c.end, c.mapped);
+        try b.s(g.a, if (path) ".to_str()" else ").to_str()");
         return b;
     }
 
@@ -4270,6 +4293,7 @@ pub const Gen = struct {
     /// A schema pattern as Roc: `{value}` is the copy of `c` (mapped), `{arg}` is `arg`. The
     /// generated helpers it names (`boink_str`, `boink_flag`) are emitted.
     fn pattern(g: *Gen, pat: []const u8, arg: []const u8, c: Code) !Buf {
+        if (g.cur_part != null and std.mem.eql(u8, pat, "boink_str({value})")) return g.partStr(c);
         const with_arg = try std.mem.replaceOwned(u8, g.a, pat, "{arg}", arg);
         const k = std.mem.indexOf(u8, with_arg, "{value}").?;
         if (std.mem.indexOf(u8, with_arg, "boink_str(") != null) g.used_str = true;
@@ -5064,8 +5088,8 @@ pub const Gen = struct {
         try o.ln(a, 0, "# The start of an await's task, as `View.await`: the task reads the model when the host");
         try o.ln(a, 0, "# starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end");
         try o.ln(a, 0, "# settles the part of its value or of its error. A canceled task settles nothing.");
-        try o.ln(a, 0, try g.print("boink_start : ({s} -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> (Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M }));
-        try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |_boink_k, boink_ctx, boink_settle!|");
+        try o.ln(a, 0, try g.print("boink_start : ({s} -> (Io({{}}) => Try(v, [Canceled, ..e]))), (v -> View({s})), ([Canceled, ..e] -> View({s})) -> ({s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}})", .{ M, M, M, M, M, M }));
+        try o.ln(a, 0, "boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|");
         try o.ln(a, 1, "boink_ctx.run!(");
         try o.ln(a, 2, "|boink_io| {");
         try o.ln(a, 3, "boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))");
@@ -5118,8 +5142,8 @@ pub const Gen = struct {
                 try o.ln(a, 0, "");
                 try o.ln(a, 0, "# The view's start of an await whose task reads an item: the view knows no env at the start,");
                 try o.ln(a, 0, "# so it starts no task; the op list (`boink_aw`) binds the item from the host's call.");
-                try o.ln(a, 0, try g.print("boink_await_{d} : Str, Ctx({s}), (View({s}) => {{}}) => {{}}", .{ id, M, M }));
-                try o.ln(a, 0, try g.print("boink_await_{d} = |_boink_k, _boink_ctx, _boink_settle!| {{}}", .{id}));
+                try o.ln(a, 0, try g.print("boink_await_{d} : {s}, List(U64), U64, Str, Ctx({s}), (View({s}) => {{}}) => {{}}", .{ id, M, M, M }));
+                try o.ln(a, 0, try g.print("boink_await_{d} = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {{}}", .{id}));
             } else if (aw.outer == null) {
                 try o.ln(a, 0, "");
                 try o.ln(a, 0, try g.print("boink_await_{d} = {s}", .{ id, try g.startCall(@intCast(id)) }));
@@ -5913,7 +5937,7 @@ pub const Gen = struct {
                 try o.ln(a, 1, "}");
                 try o.ln(a, 1, "Box.box(");
                 try o.ln(a, 2, "|boink_c| {");
-                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
                 try o.ln(a, 3, "boink_c.model");
                 try o.ln(a, 2, "},");
                 try o.ln(a, 1, ")");
@@ -5936,7 +5960,7 @@ pub const Gen = struct {
                 };
                 try o.ln(a, 4, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
                 try o.ln(a, 3, "}");
-                try o.ln(a, 3, "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+                try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
                 try o.ln(a, 3, "boink_c.model");
                 try o.ln(a, 2, "},");
                 try o.ln(a, 1, ")");
@@ -7315,6 +7339,8 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
     for ([_][]const u8{
         "Str.inspect(q)", // the default key: the model name the task reads
         "boink_str(n)", // `key={n}`
+        "\t\t\ts.to_str()\n", // AW10: a part's text is the method call; a name as it is
+        "(Str.inspect(e)).to_str()", // another expression in parentheses
         "boink_task_0 = |m| {",
         "boink_task_1 = |_m| |io| load!(\"x\", io)",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_1)",
@@ -7477,8 +7503,9 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
     for ([_][]const u8{
         // The item accessor reads the part value (a parameter of the part's tables).
         "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, env.get(d) ?? 0) ?? crash",
-        "0 => boink_range(boink_v0, env, d).map(|h| boink_str(h.id))",
-        "h = boink_item_0(boink_v0, env, d)",
+        // AW10: a part's texts are method calls, not `boink_str` (`partStr`).
+        "0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())",
+        "h = boink_item_0(boink_v0, env, d)\n\t\t\th.name.to_str()",
         "$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, env, d).id }",
         // The keys read nothing; the item's hole reads nothing: the part scope `/@part` (the
         // each is in `/picked`, the outer field its handler writes).
@@ -7497,7 +7524,7 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
     const dv = head ++ "<window>{#await |io| load!(q, io) then hits}<column>{#each hits as h (h.id)}<label>{h.name}</label>{/each}</column>{/await}</window>";
     var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out1 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d1);
-    for ([_][]const u8{ "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, ", "boink_range(boink_v0, env, d).map(|h| boink_str(h.id))" }) |n| if (std.mem.indexOf(u8, out1.roc, n) == null) {
+    for ([_][]const u8{ "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, ", "boink_range(boink_v0, env, d).map(|h| h.id.to_str())" }) |n| if (std.mem.indexOf(u8, out1.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
         return error.TestUnexpectedResult;
     };
@@ -7535,9 +7562,9 @@ test "await item (AW6.2): a task that reads an `{#each}` item binds it at the st
         "Str.inspect((row.q, lang))",
         // The op list's start box binds at the start, from the host's call.
         "0 => boink_start(|_| boink_task_0(Box.unbox(boink_c.model), boink_c.env, 0), boink_part_0, |_| View.text(\"\"))",
-        "boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
+        "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
         // The view's start knows no env: it starts nothing.
-        "boink_await_0 = |_boink_k, _boink_ctx, _boink_settle!| {}",
+        "boink_await_0 = |_boink_m, _boink_env, _boink_d, _boink_k, _boink_ctx, _boink_settle!| {}",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;

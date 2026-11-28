@@ -68,12 +68,14 @@ View(s) := [
 	Derive((s, List(U64), U64 -> Try((View(s), View(s)), [Same]))),
 
 	## An await block (docs/BOINK_TASK_WRITES.md 4.3): key hole, pending part, and the
-	## start of its task. The host calls the start with the key, the `Ctx` of the
-	## pending part's block (the task's owner: a new key or a freed block cancels it)
-	## and the settle of that block; the task ends with `settle!(part)` (`then(v)` or
-	## `catch(e)`). All the task code is in the closure that `View.await` makes, so an
-	## app with no await links none of it. The static meaning is the pending part.
-	Await(Out.Text(s), View(s), (Str, Ctx(s), (View(s) => {}) => {})),
+	## start of its task. The host calls the start with the model, env and depth of its
+	## call (as `Ctx.Act` gets them, so a task can bind the item it reads at its start),
+	## the key, the `Ctx` of the pending part's block (the task's owner: a new key or a
+	## freed block cancels it) and the settle of that block; the task ends with
+	## `settle!(part)` (`then(v)` or `catch(e)`). All the task code is in the closure
+	## that `View.await` makes, so an app with no await links none of it. The static
+	## meaning is the pending part.
+	Await(Out.Text(s), View(s), (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {})),
 ].{
 
 	## An await block (docs/BOINK_TASK_WRITES.md 4.4): the key, the task, the pending
@@ -87,7 +89,7 @@ View(s) := [
 		Await(
 			View.str_fn(key),
 			pending,
-			|k, ctx, settle!|
+			|_, _, _, k, ctx, settle!|
 				ctx.run!(
 					|io|
 						match task!(k, io.effects()) {

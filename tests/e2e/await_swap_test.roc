@@ -308,7 +308,7 @@ write! = |h, f, quiet| {
 
 # The start functions of the await blocks of the root view, in op order (pre-order,
 # as `lower_node`). The one under `Lift.focus` is already lifted to the root.
-starts : View(Model) -> List((Str, Ctx(Model), (View(Model) => {}) => {}))
+starts : View(Model) -> List((Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {}))
 starts = |node|
 	match node {
 		El(_, _, cs) => cs.fold([], |acc, c| acc.concat(starts(c)))
@@ -355,6 +355,9 @@ go! = |h, steps, mode, quiet, done!|
 					match starts(view).get(n) {
 						Ok(t) => {
 							t(
+								h.model,
+								[],
+								0,
 								key,
 								host_ctx(h.model),
 								|part| if b.gen != gen {
@@ -377,7 +380,7 @@ go! = |h, steps, mode, quiet, done!|
 				Ok(b) if canceled and b.gen == gen => {
 					# The task runs and gets `Canceled` (status 2): `View.await`'s closure settles nothing.
 					match starts(view).get(n) {
-						Ok(t) => t(key, host_ctx(h.model), |_| echo!("  BUG: a canceled task settled\n"))
+						Ok(t) => t(h.model, [], 0, key, host_ctx(h.model), |_| echo!("  BUG: a canceled task settled\n"))
 						Err(_) => {}
 					}
 					if !quiet {

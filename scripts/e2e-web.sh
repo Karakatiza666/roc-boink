@@ -9,6 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 opt=$2 port=$3 part=${4:-}
 cd "$root"
+scripts/free-port.sh --check "$port" 1 || exit 1
 # Every run checks the partition, so a new test in no part fails all of them.
 scripts/e2e-web-parts.sh check
 if [ -n "$part" ]; then

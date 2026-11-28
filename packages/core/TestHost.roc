@@ -74,8 +74,9 @@ Live(s) := [
 	LAwait(Out.Text(s), View(s), Start(s), Str, Try(View(s), [Pending]), Live(s)),
 ]
 
-# The start of an await's task (`View.Await`): key, the Ctx of its block, the settle.
-Start(s) : (Str, Ctx(s), (View(s) => {}) => {})
+# The start of an await's task (`View.Await`): the model, env and depth of its call, the
+# key, the Ctx of its block, the settle.
+Start(s) : (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {})
 
 
 
@@ -122,6 +123,9 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 		match awaits_of(h.live, []).get(n) {
 			Ok(a) =>
 				(a.start)(
+					h.model,
+					a.env,
+					0,
 					a.key,
 					task_ctx(h.model, a.env, aw),
 					|part| {

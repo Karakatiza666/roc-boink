@@ -45,8 +45,9 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## the template, marked `n` = (derive + 1) x 256 + reader (boink; `b` its read set,
 	## `a` its place); `n` 0: the readers are the child part (`View.Derive`). No child op.
 	## 17 an await (docs/BOINK_TASK_WRITES.md 4.3): `text` gives the key, `act` starts the
-	## task (the host calls it with the pending part's block and the key in `ev`; it gives
-	## the model back unchanged), and the pending part is its one child. The task's end
+	## task (the host calls it with the model and env of the await's block, the pending
+	## part's block and the key in `ev`; the start gets the model, env and depth 0, as a
+	## handler does, and the box gives the model back unchanged), and the pending part is its one child. The task's end
 	## hands the host the table of the settled part (`lower_await`): op 0 its render
 	## closure, which the host never mounts, then the part.
 	## Ops 16 and 17 are not attributes, though their codes are above 10.
@@ -280,16 +281,18 @@ act_box = |h, ctx|
 		},
 	)
 
-# The start of an await's task, for the host: it calls it with the pending part's
-# block (the task's owner) and the key in `ev`. The task code is in `t` (made by
-# `View.await`), so an app with no await builds this box but links no task code.
-await_box : (Str, Ctx(s), (View(s) => {}) => {}), Pf(s), LowerAttr(s) -> Box((Template.Call(s) => Box(s)))
+# The start of an await's task, for the host: it calls it with the model and env of
+# the await's block, the pending part's block (the task's owner) and the key in `ev`;
+# the start gets the model, env and depth 0, as `act_box` gives a handler. The task
+# code is in `t` (made by `View.await`), so an app with no await builds this box but
+# links no task code.
+await_box : (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}), Pf(s), LowerAttr(s) -> Box((Template.Call(s) => Box(s)))
 await_box = |t, pf, la|
 	Box.box(
 		|c| {
 			# The settle lowers the part here (op 0: its render closure), in the closure that only
 			# `t` calls, so an app with no await links no settle code.
-			t(c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, lower_node((pf.roots)(part), pf, stubs({}), la)))
+			t(Box.unbox(c.model), c.env, 0, c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, lower_node((pf.roots)(part), pf, stubs({}), la)))
 			c.model
 		},
 	)

@@ -102,8 +102,8 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 # The start of an await's task, as `View.await`: the task reads the model when the host
 # starts it (the key is new), runs with `Io.effects` (it writes nothing), and its end
 # settles the part of its value or of its error. A canceled task settles nothing.
-boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Str, Ctx(Model), (View(Model) => {}) => {})
-boink_start = |boink_t, boink_then, boink_catch| |_boink_k, boink_ctx, boink_settle!|
+boink_start : (Model -> (Io({}) => Try(v, [Canceled, ..e]))), (v -> View(Model)), ([Canceled, ..e] -> View(Model)) -> (Model, List(U64), U64, Str, Ctx(Model), (View(Model) => {}) => {})
+boink_start = |boink_t, boink_then, boink_catch| |_boink_m, _boink_env, _boink_d, _boink_k, boink_ctx, boink_settle!|
 	boink_ctx.run!(
 		|boink_io| {
 			boink_task! = boink_t(boink_io.read!(|boink_s| boink_s))
@@ -138,17 +138,17 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 		# Hits.boink:34:7 text
 		3 => {
 			h = boink_item_0(boink_v0, env, d)
-			boink_str(h.name)
+			h.name.to_str()
 		}
 		# Hits.boink:34:18 text
 		4 => {
 			count = m.count
-			boink_str(count)
+			count.to_str()
 		}
 		# Hits.boink:36:33 text
 		5 => {
 			t = boink_item_1(boink_v0, env, d)
-			boink_str(t)
+			t.to_str()
 		}
 		# Hits.boink:32:4 {#each} {:else}
 		6 => boink_flag(List.is_empty(boink_v0))
@@ -158,9 +158,9 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 boink_keys_p0 = |boink_i, boink_v0, _m, env, d|
 	match boink_i {
 		# Hits.boink:32:4 {#each hits as h (h.id)}
-		0 => boink_range(boink_v0, env, d).map(|h| boink_str(h.id))
+		0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())
 		# Hits.boink:36:6 {#each h.tags as t (t)}
-		1 => boink_range(boink_item_0(boink_v0, env, d).tags, env, d + 1).map(|t| boink_str(t))
+		1 => boink_range(boink_item_0(boink_v0, env, d).tags, env, d + 1).map(|t| t.to_str())
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Hits.boink"
 	}
 
@@ -273,7 +273,7 @@ boink_aw = |boink_j, boink_cx, boink_settle!| {
 	}
 	Box.box(
 		|boink_c| {
-			boink_s(boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
+			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
 			boink_c.model
 		},
 	)

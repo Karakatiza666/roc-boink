@@ -911,9 +911,15 @@ lift = |node, z|
 		Gate(g, c) => Gate(lift_diff(g, z), lift(c, z))
 		Sub(kind, arg, a) => Sub(kind, arg, lift_attr(a, z))
 		Derive(g) => Derive(lift_derive(g, z))
-		# The start gets the part's Ctx and the part it settles is lifted. The task reads and
-		# writes nothing of the model (`Io.effects`), so the zoom's depth (0) is never used.
-		Await(k, p, t) => Await(lift_text(k, z), lift(p, z), |key, cs, settle!| t(key, Ctx.zoom(cs, z, 0), |part| settle!(lift(part, z))))
+		# The start gets the part's model, env and depth, as `lift_derive` gives a derive, the
+		# part's Ctx (zoomed at the depth of the call) and the part it settles is lifted.
+		# `get` and `step` are taken from the zoom here, at lift time (AW9.1 size ladder
+		# v2b: fewer bytes and one lambda-set pair less than reading `z` in the start).
+		Await(k, p, t) => {
+			get = z.get
+			step = z.step
+			Await(lift_text(k, z), lift(p, z), |s, env, d, key, cs, settle!| t(get(s, env, d), env, d + step, key, Ctx.zoom(cs, z, d), |part| settle!(lift(part, z))))
+		}
 	}
 
 lift_derive : (a, List(U64), U64 -> Try((View(a), View(a)), [Same])), Zoom(s, a) -> (s, List(U64), U64 -> Try((View(s), View(s)), [Same]))
