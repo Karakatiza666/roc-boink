@@ -242,7 +242,7 @@ An await block shows a pending part while a task runs, then the part for its res
 | In a settled part, the attribute holes of one element share one read set (the union). Each text hole has its own set, and a handler its write set (AW5) | - |
 | The parts of an L3 `Html.await` read all, unless the app puts a `Lift.scope` in the part | - |
 | An `{#each}` over a part value (`{:then hits}`, `{#each hits as h (h.id)}`) is read-only: a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` (AW6.4) | - |
-| Not in a component (`AWAIT COMPONENT`); a task that reads an `{#each}` item works in the op list (AW6.2, `examples/rows_tpl`), but not in an `{:then}` or `{:catch}` part or on DVUI (`AWAIT TASK`); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](docs/dvui/TEMPLATES.md)) | AW6 |
+| Not in a component (`AWAIT COMPONENT`); a task that reads an `{#each}` item works in the op list (AW6.2), in an `{:then}` or `{:catch}` part (AW9.2, `examples/rows_tpl`) and on DVUI (AW9.3); not in macOS templates (`AWAIT TARGET`). DVUI templates have it (AW6.1a, [docs/dvui/TEMPLATES.md](docs/dvui/TEMPLATES.md)) | AW6 |
 
 The L3 form is `Html.await(key, task!, pending, then, catch)` (`View.await`). Examples: `examples/search_tpl` (template), `examples/settles.roc` (L3). Design and rules: [docs/TEMPLATES_DESIGN.md](docs/TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3, [docs/BOINK_TASK_WRITES.md](docs/BOINK_TASK_WRITES.md#4-promises-in-templates-await) 4, results [AW2](docs/BOINK_TASK_WRITES.md#aw2-result-the-await-block-in-the-engine-and-the-hosts) and [AW3](docs/BOINK_TASK_WRITES.md#aw3-result-await-in-boink). Plan rows: [docs/BOINK_CONSOLIDATE.md](docs/BOINK_CONSOLIDATE.md) AW5, AW6.
 

@@ -1939,7 +1939,10 @@ pub const Gen = struct {
             var keep: std.ArrayList(Bound) = .empty;
             // The key's values: each model name, and each item path the task reads (AW6.2:
             // `row.q`, not the whole item, so a write of another field of the item, as its
-            // label `rows[].n`, calls no key hole); an index and `selected` by name.
+            // label `rows[].n`, gives the same key and starts no task); an index and
+            // `selected` by name. In the op list the key's read set has the list (`rows
+            // rows.q`), and the write mask of `rows[].n` has the list bit, so that write
+            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3).
             var vals: std.ArrayList([]const u8) = .empty;
             for (bs) |b| switch (b.kind) {
                 .field, .model => {
