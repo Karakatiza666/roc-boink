@@ -527,7 +527,7 @@ pub fn RocListWith(comptime T: type, comptime elements_refcounted: bool) type {
             const data_addr = @intFromPtr(alloc_ptr);
             const rc: *isize = @ptrFromInt(data_addr - @sizeOf(isize));
             if (rc.* == 0) return; // REFCOUNT_STATIC_DATA—elements are in read-only memory
-            const prev = @atomicRmw(isize, rc, .Sub, 1, .monotonic);
+            const prev = @atomicRmw(isize, rc, .Sub, 1, .acq_rel);
             if (prev == 1) {
                 if (elements_refcounted) {
                     for (self.allocationItems()) |item| {
