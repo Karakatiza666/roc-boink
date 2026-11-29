@@ -173,16 +173,16 @@ view = el("div", [], [
 ])
 ```
 
-`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `packages/html/Html.roc:348`, `is_row` `:365`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
+`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `packages/core/View.roc:300`, `is_row` `:317`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
 
 ### 4.5 Backends
 
 | Backend | Interpretation of `Html(s)` | Location |
 |---|---|---|
-| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `packages/html/Html.roc:316` |
+| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `packages/html/Html.roc:517` (`View.render`, `packages/core/View.roc:250`) |
 | Live | Mount: clone templates, fill cells. Event: run the handler, refresh dirty scopes | `platforms/web/host/host.zig`, `platforms/web/www/runtime.js` (6) |
-| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `packages/core/TestHost.roc`: `write` `:125`, `run_task!` `:135`, `run_task_in!` `:143`, `mount` `:194` |
-| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `platforms/web/www/runtime.js:445` (`hydrateFrom`), 6.5 |
+| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `packages/core/TestHost.roc`: `write` `:188`, `run_task!` `:198`, `run_task_in!` `:206`, `mount` `:449` |
+| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `platforms/web/www/runtime.js:917` (`hydrateFrom`), 6.5 |
 
 ### 4.6 Update rule
 
@@ -575,8 +575,8 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 The page holds the static render of the model. The runtime adopts those nodes instead of cloning templates. The host does not change.
 
 ```
-build:   app.wasm --start, render_static--> build/<opt>/<app>.html      scripts/prerender.mjs (build.zig:103)
-serve:   www/index.html <!--ssr--> := <app>.html                         platforms/web/www/serve.mjs:81
+build:   app.wasm --start, render_static--> build/<opt>/<app>.html      scripts/prerender.mjs (build.zig:211)
+serve:   www/index.html <!--ssr--> := <app>.html                         platforms/web/www/serve.mjs:229
 browser: mount({ hydrate: true })
   start -> ops; pass SCAN: make templates, keep CLONEs and TEXT values, no DOM
   adoptBlock(root block, root.firstChild): walk the template next to the server DOM
@@ -595,7 +595,7 @@ Limits: the same model on the server and in the browser (same `init!` and flags;
 
 ### 6.6 Render law and nesting check
 
-With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:912`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
+With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:1914`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
 
 The nesting check parses the same static render with the HTML parser in the context of the root element (`createContextualFragment`). When the two differ, `firstDiff` finds the first place and one line goes to `app.promises`, one time for each place. A `div` in a `p` works in the browser (the live DOM is the view), but its server page mounts from the templates.
 

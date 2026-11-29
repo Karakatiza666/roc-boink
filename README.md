@@ -23,6 +23,8 @@ The block platform has three layers, each its own Roc package:
 
 The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type. The release name is the name of a bundle in a release (`urls.txt`, `CHANGELOG.md`); the header alias is the short name an app header gives it (Roc aliases cannot contain `-`).
 
+Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, SSR with hydration, desktop, macOS, tests): [docs/RECIPES.md](docs/RECIPES.md).
+
 ## Layout
 
 | Path | Content |
