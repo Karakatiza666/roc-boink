@@ -17,11 +17,12 @@
 //
 // Changed from upstream host/Files.swift: no handle table of `Box(U64)` slots (a handle is a
 // plain number the engine gives), no background read queue (deviation F1: the engine reads on
-// the main thread), saves answer the task (upstream's save has no result).
+// the main thread), saves answer the task (upstream's save has no result). No
+// UniformTypeIdentifiers: the link inputs have no Swift overlay for it, so types are file
+// extensions (`allowedFileTypes`, upstream's `mimeType` table).
 
 import AppKit
 import BoinkEngine
-import UniformTypeIdentifiers
 
 // MARK: - Storage
 
@@ -135,11 +136,11 @@ extension Host {
         return zone
     }
 
-    /// The content types of a `types` attribute (comma-separated extensions); empty: any.
-    static func contentTypes(_ types: String?) -> [UTType] {
+    /// The extensions of a `types` attribute (comma-separated, lowercase); empty: any.
+    static func fileTypes(_ types: String?) -> [String] {
         (types ?? "").split(separator: ",").compactMap {
-            let ext = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return ext.isEmpty ? nil : UTType(filenameExtension: ext)
+            let ext = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            return ext.isEmpty ? nil : ext
         }
     }
 
@@ -150,8 +151,8 @@ extension Host {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = n.attrs["multiple"] == "true"
-        let types = Host.contentTypes(n.attrs["types"])
-        if !types.isEmpty { panel.allowedContentTypes = types }
+        let types = Host.fileTypes(n.attrs["types"])
+        if !types.isEmpty { panel.allowedFileTypes = types }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { return }
             self.deliverFiles(panel.urls, at: n)
@@ -168,10 +169,10 @@ extension Host {
         var lines = ""
         for url in urls where url.isFileURL {
             if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey]),
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                   values.isRegularFile == true else { continue }
             let name = url.lastPathComponent
-            let mime = values.contentType?.preferredMIMEType ?? ""
+            let mime = mimeType(url.pathExtension)
             let size = UInt64(values.fileSize ?? 0)
             let p = Array(url.path.utf8), nm = Array(name.utf8), m = Array(mime.utf8)
             let id = p.withUnsafeBufferPointer { pp in
@@ -214,12 +215,9 @@ final class DropZoneView: Surface {
         let objects = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ?? []
         let urls = objects.compactMap { $0 as? URL }
         guard let host, let n = host.byView[ObjectIdentifier(self)] else { return urls }
-        let types = Host.contentTypes(n.attrs["types"])
+        let types = Host.fileTypes(n.attrs["types"])
         if types.isEmpty { return urls }
-        return urls.filter { url in
-            guard let t = UTType(filenameExtension: url.pathExtension) else { return false }
-            return types.contains { t.conforms(to: $0) }
-        }
+        return urls.filter { types.contains($0.pathExtension.lowercased()) }
     }
 
     override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
@@ -235,5 +233,34 @@ final class DropZoneView: Surface {
         guard let host, !urls.isEmpty, let n = host.byView[ObjectIdentifier(self)] else { return false }
         host.deliverFiles(urls, at: n)
         return true
+    }
+}
+
+/// The media type of a file extension (upstream host/Files.swift `mimeType`); "" unknown.
+func mimeType(_ ext: String) -> String {
+    switch ext.lowercased() {
+    case "txt", "text", "log": return "text/plain"
+    case "md", "markdown": return "text/markdown"
+    case "csv": return "text/csv"
+    case "html", "htm": return "text/html"
+    case "css": return "text/css"
+    case "js", "mjs": return "text/javascript"
+    case "json": return "application/json"
+    case "xml": return "application/xml"
+    case "pdf": return "application/pdf"
+    case "zip": return "application/zip"
+    case "gz": return "application/gzip"
+    case "png": return "image/png"
+    case "jpg", "jpeg": return "image/jpeg"
+    case "gif": return "image/gif"
+    case "webp": return "image/webp"
+    case "svg": return "image/svg+xml"
+    case "heic": return "image/heic"
+    case "mp3": return "audio/mpeg"
+    case "wav": return "audio/wav"
+    case "mp4": return "video/mp4"
+    case "mov": return "video/quicktime"
+    case "wasm": return "application/wasm"
+    default: return ""
     }
 }
