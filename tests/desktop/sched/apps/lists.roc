@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# tests/dvui/apps/lists.roc with an html view (tests/desktop/sched/lists.txt). The model,
+# tests/dvui/apps/lists.roc with an html view (tests/dvui/sched/lists.scm). The model,
 # the handlers and the task nodes are the DVUI app's, unchanged. View: window and the
 # column#main -> main#main (the root block's first element carries the id that names its
 # task nodes), row -> div, button -> button, text_input -> input, checkbox -> input

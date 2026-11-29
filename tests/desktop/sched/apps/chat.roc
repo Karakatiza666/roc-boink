@@ -15,7 +15,7 @@ import pf.WebSocket
 import ws.Ws
 import core.TestHost
 
-# examples/dvui/chat.roc with an html view (tests/desktop/sched/chat.txt); the task logic
+# examples/dvui/chat.roc with an html view (tests/dvui/sched/chat.scm); the task logic
 # is the DVUI example's, unchanged. View: lines -> label (joined by "\n"), text_input with
 # on_input_with/on_submit_with -> input with on_with("input"/"submit").
 # Chat: two websockets open for the life of the screen (messages and

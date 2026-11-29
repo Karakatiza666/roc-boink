@@ -84,6 +84,9 @@ Step := [
 	ExpectFrames(U64),
 	ExpectScroll({ x : Dec, y : Dec }),
 	ExpectEntry(Loc, Str),
+	## The app's handler for `event` on the element runs with `data`, with no input
+	## simulated (the task scripts' `type` and `fire`; docs/BOINK_SPECS.md 6.10).
+	Dispatch({ target : Loc, event : Str, data : Str }),
 	ExpectStatus({ url : Str, status : U64 }),
 	ExpectHeader({ url : Str, name : Str, value : Str }),
 	ExpectBodyHas({ url : Str, text : Str }),
@@ -465,7 +468,7 @@ Step := [
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
-			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) => Bool.True
+			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Until({ check, .. }) => Step.desktop_runs(check)
@@ -480,7 +483,7 @@ Step := [
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
-			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) => Bool.True
+			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
@@ -610,6 +613,7 @@ Step := [
 			ExpectFrames(_) => "expect-frames"
 			ExpectScroll(_) => "expect-scroll"
 			ExpectEntry(_, _) => "expect-entry"
+			Dispatch(_) => "dispatch"
 			ExpectStatus(_) => "expect-status"
 			ExpectHeader(_) => "expect-header"
 			ExpectBodyHas(_) => "expect-body-has"
@@ -638,7 +642,7 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "host"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "host", "dispatch"]
 
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
@@ -1483,7 +1487,10 @@ Step := [
 					"ime" => Ok("(ime ...)")
 					"labels" => Ok("(labels ...)")
 					"args" => Ok("(setup (args ...))")
-					"sim" => Ok("(setup (seed N))")
+					# A bare `(host sim)` starts the simulation after the host lines of its world
+					# (`route`, `ws`, `process` ...), as the old task scripts did (SP4e); with a
+					# seed it is the setup's.
+					"sim" if words.len() > 1 => Ok("(setup (seed N))")
 					_ => Err(None)
 				}
 			[] => Err(None)
@@ -1753,6 +1760,16 @@ Step := [
 			},
 		},
 		{ name: "expect-entry", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectEntry(l, t), "the entry") },
+		{
+			name: "dispatch",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(event, c2) = Step.bare_name(c1, "the event")?
+				(data, c3) = Step.text(c2, "the data")?
+				Ok((Dispatch({ target, event, data }), c3))
+			},
+		},
 		{
 			name: "expect-status",
 			arity: Exactly(2),
@@ -2138,3 +2155,17 @@ expect {
 		and Step.for_host(resub, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([Host({ words: ["resub"], nth: Unique })])
 		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
 }
+
+## `dispatch` (SP4e): a host step of the desktop and DVUI drivers, in an `only` block;
+## its canonical line reads back to the same step; web and native refuse it.
+expect {
+	text =
+		\\(test "d" (steps (only desktop dvui (dispatch (css "input" :nth 1) input "ro")) (only web native (dispatch (css "#a") focus ""))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	d = Dispatch({ target: { by: Css("input"), nth: Nth(1) }, event: "input", data: "ro" })
+	spec.steps.map(|p| p.step).first() == Ok(d)
+		and Step.for_host(spec, Desktop).is_ok()
+		and Step.for_host(spec, Dvui).is_ok()
+		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:98: dispatch does not run on web: a host step of another runner")
+}
+expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"

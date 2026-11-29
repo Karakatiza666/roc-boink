@@ -23,6 +23,10 @@
 //! (BOINK_SPECS 6.3) is a line of the script driver's own vocabulary (`script.Run.step`:
 //! the task layer's `route`, `ws`, `real`, `expect running`, ...); `advance`, `wait`,
 //! `expect-tasks` and `press` (Enter) are its verbs too, and `until` repeats any spec check.
+//! `dispatch` (SP4e) runs the element's own handler for an event with the step's data, no
+//! input simulated (the task scripts' `fire` and `type`; on both drivers). The task
+//! layer's trace (`  @T ...` lines in the simulation) goes to standard error with the
+//! script driver's other reports; the gate compares it with the spec's `NAME.trace`.
 //! The setup: `args`, `seed N` (the simulation, the old `sim N`), `file NAME TYPE TEXT`.
 //!
 //! Locators, from the root:
@@ -74,6 +78,15 @@ const Line = struct { step: []const u8, place: []const u8, toks: script.Tokens }
 
 const By = union(enum) { role: [2][]const u8, label: []const u8, text: []const u8, test_id: []const u8, css: []const u8 };
 const Loc = struct { by: By, nth: ?usize };
+
+/// The task layer's trace lines since the last call (the simulation's `  @T ...`, the old
+/// `--script` output's), to standard error: the gate compares them with `NAME.trace` (SP4e).
+fn traceOut() void {
+    var tr: std.ArrayList(u8) = .empty;
+    defer tr.deinit(gpa);
+    tasks.takeTrace(&tr);
+    if (tr.items.len > 0) std.debug.print("{s}", .{tr.items});
+}
 
 /// The driver's state beside `script.Run`: the `mark-node` marks and the failure of a step.
 const Spec = struct {
@@ -273,7 +286,7 @@ const Spec = struct {
         const t = s.r.tree;
         const cmd = w[0];
         // A step with a locator first: its locator and the words after it.
-        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible" }) |c| {
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible", "dispatch" }) |c| {
             if (eq(u8, c, cmd)) break true;
         } else false;
         if (located) {
@@ -326,6 +339,21 @@ const Spec = struct {
                 s.r.focus = h;
                 _ = s.bubble(h, "input", rest[0]);
                 return;
+            }
+            if (eq(u8, cmd, "dispatch")) {
+                // `dispatch LOC EVENT "DATA"` (SP4e): the element's own handler for EVENT runs
+                // with DATA, no input simulated, on both drivers (the old `fire`, and `type` for
+                // `input`: an entry's buffer takes the text first).
+                if (rest.len != 2) return s.fail("usage: dispatch LOC EVENT \"data\"", .{});
+                const h = s.actionable(l) orelse return;
+                if (t.handlerOf(h, rest[0]) == null or t.isLeaving(h)) return s.fail("no {s} handler on the element", .{rest[0]});
+                const n = t.node(h);
+                if (eq(u8, rest[0], "input") and (n.kind == .text_input or n.kind == .text_area)) {
+                    n.edit.clearRetainingCapacity();
+                    n.edit.appendSlice(gpa, rest[1]) catch oom();
+                    s.r.focus = h;
+                }
+                return s.r.fire(h, rest[0], rest[1]);
             }
             if (eq(u8, cmd, "check")) return s.setCheck(l, true);
             if (eq(u8, cmd, "uncheck")) return s.setCheck(l, false);
@@ -714,6 +742,7 @@ pub fn run(path: []const u8) u8 {
         s.line(&.{ "file", f.items[1], f.items[3] }, null);
         s.takeRunFailure(mark);
     }
+    traceOut();
     var failed: usize = 0;
     if (s.why) |why| {
         print("error 1:1: the start failed: {s}\n", .{why});
@@ -736,6 +765,7 @@ pub fn run(path: []const u8) u8 {
             s.step(l.toks.items[0..l.toks.n], if (l.toks.given) l.toks.nth else null);
             if (held) W.release();
             s.takeRunFailure(mark);
+            traceOut();
             if (s.why) |why| {
                 print("fail {d} {s} # {s}: {s}\n", .{ n, l.step, l.place, why });
                 failed = n;
@@ -755,6 +785,7 @@ pub fn run(path: []const u8) u8 {
     const checks_ok = r.want_checks == null;
     if (r.want_checks) |want| gpa.free(want);
     const tasks_ok = tasks.shutdown();
+    traceOut();
     const abandoned = tasks.abandoned();
     const was_real = tasks.mode == .real;
     E.deinit();

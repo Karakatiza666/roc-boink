@@ -1,0 +1,130 @@
+  @0 t1 start [clock]
+  @0 t2 start [task]
+  @0 t1 sleep 1000
+  @0 t2 file read /n/a.txt
+  @0 frame (turn 2)
+  @0 t2 write
+  @0 t2 scope s2 open
+  @0 t2 watch w1 /n/a.txt
+  @0 t2 watch w1: wait
+  @1000 t1 write
+  @1000 t1 sleep 1000
+  @2000 t1 write
+  @2000 t1 sleep 1000
+  @3000 t1 write
+  @3000 t1 sleep 1000
+  @3000 cancel key autosave
+  @3000 t3 start [on input]
+  @3000 t3 take key autosave
+  @3000 t3 sleep 1000
+  @3500 cancel key autosave
+  @3500 t3 cancel (key)
+  @3500 t4 start [on input]
+  @3500 t3 sleep: canceled
+  @3500 t3 write dropped (canceled)
+  @3500 t3 end (canceled)
+  @3500 t4 take key autosave
+  @3500 t4 sleep 1000
+  @4000 t1 write
+  @4000 t1 sleep 1000
+  @4500 t4 file write /n/a.txt
+  @4500 frame (turn 2)
+  @4500 t4 write
+  @4500 t4 write
+  @4500 t4 end
+  @4500 t2 watch w1: m a.txt
+  @4500 t2 file read /n/a.txt
+  @4500 frame (turn 3)
+  @4500 t2 write
+  @4500 t2 watch w1: wait
+  @4500 t2 watch w1: m a.txt
+  @4500 t2 file read /n/a.txt
+  @4500 frame (turn 2)
+  @4500 t2 write
+  @4500 t2 watch w1: wait
+  @4501 cancel key autosave
+  @4501 t5 start [on input]
+  @4501 t5 take key autosave
+  @4501 t5 sleep 1000
+  @4501 t2 watch w1: m a.txt
+  @4501 t2 file read /n/a.txt
+  @4501 frame (turn 2)
+  @4501 t2 write
+  @4501 t2 watch w1: wait
+  @4502 t6 start [on click]
+  @4502 t6 run wc
+  @4532 t6 run wc: exit 0
+  @4532 t6 write
+  @4532 t6 write
+  @4532 t6 end
+  @4532 t7 start [on click]
+  @4532 t7 clipboard set
+  @4532 t7 write
+  @4532 t7 write
+  @4532 t7 end
+  @4532 t8 start [on click]
+  @4532 t8 write
+  @4532 t8 write
+  @4532 t8 end
+  @4532 t9 start [on click]
+  @4532 t9 chooser
+  @4532 frame (turn 2)
+  @4532 t9 chooser: dismissed
+  @4532 t9 write
+  @4532 t9 write
+  @4532 t9 end
+  @4533 t10 start [on click]
+  @4533 t10 chooser
+  @4533 frame (turn 2)
+  @4533 t10 chooser: /n/b.txt
+  @4533 t10 write
+  @4533 t2 cancel (node gone)
+  @4533 t10 write
+  @4533 t10 end
+  @4533 t2 watch w1: canceled
+  @4533 t2 watch w1 released (scope end)
+  @4533 t2 scope s2 closed
+  @4533 t2 write dropped (canceled)
+  @4533 t2 end (canceled)
+  @4533 t11 start [task]
+  @4533 frame (turn 3)
+  @4533 t11 file read /n/b.txt
+  @4533 frame (turn 4)
+  @4533 t11 write
+  @4533 t11 scope s4 open
+  @4533 t11 watch w2 /n/b.txt
+  @4533 t11 watch w2: wait
+  @4534 t12 start [on click]
+  @4534 t12 chooser
+  @4534 frame (turn 2)
+  @4534 t12 chooser: /n/gone.txt
+  @4534 t12 write
+  @4534 t11 cancel (node gone)
+  @4534 t12 write
+  @4534 t12 end
+  @4534 t11 watch w2: canceled
+  @4534 t11 watch w2 released (scope end)
+  @4534 t11 scope s4 closed
+  @4534 t11 write dropped (canceled)
+  @4534 t11 end (canceled)
+  @4534 t13 start [task]
+  @4534 frame (turn 3)
+  @4534 t13 file read /n/gone.txt
+  @4534 frame (turn 4)
+  @4534 t13 write
+  @4534 t13 write
+  @4534 t13 end
+  @4535 t14 start [on click]
+  @4535 t14 open https://github.com/Karakatiza666/roc-shpadoinkle
+  @4535 t14 write
+  @4535 t14 end
+  @4536 exit: cancel 2 task(s)
+  @4536 t1 cancel (exit)
+  @4536 t5 cancel (exit)
+  @4536 t1 sleep: canceled
+  @4536 t1 write dropped (canceled)
+  @4536 t1 end (canceled)
+  @4536 t5 sleep: canceled
+  @4536 t5 write dropped (canceled)
+  @4536 t5 end (canceled)
+  @4536 exit: 14 task(s) started, 0 left, 0 fiber stack(s) in use

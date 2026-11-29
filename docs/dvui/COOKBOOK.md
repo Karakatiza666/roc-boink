@@ -1052,7 +1052,7 @@ view =
 
 The platform modules `pf.File`, `pf.Process`, `pf.Clipboard` and `pf.Desktop` take the task's `Io`, like `pf.WebSocket`. Every wait is a cancellation point, and what a call starts belongs to the task: canceling it ends a watch, kills a child process (SIGTERM, SIGKILL after 2 s), and leaves the old file when a write had not finished. Disk work runs on host threads, so a frame never waits for a slow disk.
 
-These are excerpts of `examples/dvui/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.txt`).
+These are excerpts of `examples/dvui/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.scm`).
 
 ```roc
 ## Open: the system's chooser (the desktop portal); the follow! task of the new path reads it.

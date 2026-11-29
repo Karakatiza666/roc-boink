@@ -1,0 +1,13 @@
+test "Sched lists"
+ok 1 host "expect" "running" "0"
+ok 2 check css "div.item input" @1
+ok 3 click css "#done"
+ok 4 click css "#all"
+ok 5 dispatch css "#query" "input" "ro"
+ok 6 dispatch css "#query" "input" "roc"
+ok 7 dispatch css "#query" "input" "roc"
+ok 8 click css "#sync"
+ok 9 click css "#sync"
+ok 10 click css "div.item button.remove" @0
+ok 11 host "expect" "running" "0"
+passed 11 of 11

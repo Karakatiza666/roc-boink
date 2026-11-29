@@ -12,7 +12,7 @@ import pf.Args
 import pf.Task
 import core.TestHost
 
-# examples/dvui/dashboard.roc with an html view (tests/desktop/sched/dashboard.txt); the
+# examples/dvui/dashboard.roc with an html view (tests/dvui/sched/dashboard.scm); the
 # task logic is the DVUI example's, unchanged. View: lines -> label (joined by "\n").
 # Five sources load at once. Each panel shows as soon as its source
 # answers; the total shows when all have answered. "Reload" restarts the whole

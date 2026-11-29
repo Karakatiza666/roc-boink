@@ -1,0 +1,19 @@
+test "Sched search-real"
+ok 1 host "real"
+ok 2 host "route" "GET" "http://a.test/?q=roc" "200" "roc-lang" "50"
+ok 3 dispatch css "#query" "input" "roc"
+ok 4 expect-text css "label" @0 "searching..."
+ok 5 host "expect" "running" "1"
+ok 6 wait 1500
+ok 7 expect-text css "label" @0 "roc-lang"
+ok 8 host "expect" "running" "0"
+ok 9 dispatch css "#query" "input" "ro"
+ok 10 wait 50
+ok 11 dispatch css "#query" "input" ""
+ok 12 expect-text css "label" @0 ""
+ok 13 host "expect" "running" "0"
+ok 14 dispatch css "input" @1 "input" "roc"
+ok 15 host "expect" "running" "1"
+ok 16 click css "button"
+ok 17 host "expect" "running" "0"
+passed 17 of 17

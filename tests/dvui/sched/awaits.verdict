@@ -1,0 +1,33 @@
+test "Sched awaits"
+ok 1 host "route" "GET" "http://a.test/k/a" "200" "A" "2000"
+ok 2 host "route" "GET" "http://a.test/k/b" "200" "B" "2000"
+ok 3 host "route" "GET" "http://a.test/k/c" "200" "C" "300"
+ok 4 host "route" "GET" "http://a.test/child" "200" "" "5000"
+ok 5 host "route" "GET" "http://a.test/nested" "200" "N" "1000"
+ok 6 host "route" "GET" "http://a.test/side" "200" "S" "1500"
+ok 7 host "sim"
+ok 8 expect-text css "#loading" "Loading a"
+ok 9 advance 100
+ok 10 click css "#b"
+ok 11 expect-text css "#loading" "Loading b"
+ok 12 advance 100
+ok 13 click css "#c"
+ok 14 expect-text css "#loading" "Loading c"
+ok 15 advance 300
+ok 16 expect-text css "#got" "c:C n=0"
+ok 17 expect-text css "#nested" "nested..."
+ok 18 advance 1000
+ok 19 expect-text css "#nested" "N"
+ok 20 host "expect" "running" "0"
+ok 21 click css "#inc"
+ok 22 expect-text css "#got" "c:C n=1"
+ok 23 click css "#toggle"
+ok 24 expect-text css "#side" "side..."
+ok 25 advance 100
+ok 26 click css "#toggle"
+ok 27 advance 2000
+ok 28 host "expect" "running" "0"
+ok 29 click css "#toggle"
+ok 30 advance 1500
+ok 31 expect-text css "#side" "S"
+passed 31 of 31

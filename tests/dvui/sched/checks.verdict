@@ -1,0 +1,57 @@
+test "Sched checks"
+ok 1 host "route" "GET" "http://a.test/validate/username?v=al" "200" "taken" "100"
+ok 2 host "route" "GET" "http://a.test/validate/username?v=ali" "200" "ok" "100"
+ok 3 host "route" "GET" "http://a.test/validate/email?v=a@b.c" "200" "ok" "50"
+ok 4 host "route" "GET" "http://a.test/validate/invite?v=x" "200" "ok" "150"
+ok 5 host "route" "POST" "http://a.test/signup" "201" "" "30"
+ok 6 host "sim"
+ok 7 dispatch css "div.field input" @0 "input" "al"
+ok 8 dispatch css "div.field input" @0 "focus" "false"
+ok 9 expect-count css "div.field" 3
+ok 10 expect-text css "div.field" @0 "checking..."
+ok 11 expect-text css "div.field" @1 ""
+ok 12 expect-text css "div.field" @2 ""
+ok 13 advance 50
+ok 14 dispatch css "div.field input" @0 "input" "ali"
+ok 15 expect-count css "div.field" 3
+ok 16 expect-text css "div.field" @0 ""
+ok 17 expect-text css "div.field" @1 ""
+ok 18 expect-text css "div.field" @2 ""
+ok 19 host "expect" "running" "0"
+ok 20 advance 100
+ok 21 dispatch css "div.field input" @0 "focus" "false"
+ok 22 advance 100
+ok 23 expect-count css "div.field" 3
+ok 24 expect-text css "div.field" @0 "ok"
+ok 25 expect-text css "div.field" @1 ""
+ok 26 expect-text css "div.field" @2 ""
+ok 27 click css "button"
+ok 28 expect-count css "div.field" 3
+ok 29 expect-text css "div.field" @0 "ok"
+ok 30 expect-text css "div.field" @1 "required"
+ok 31 expect-text css "div.field" @2 "required"
+ok 32 expect-text css "main" @0 "okrequiredrequiredSubmitIdle"
+ok 33 dispatch css "div.field input" @1 "input" "a@b.c"
+ok 34 dispatch css "div.field input" @2 "input" "x"
+ok 35 click css "button"
+ok 36 expect-count css "div.field" 3
+ok 37 expect-text css "div.field" @0 "ok"
+ok 38 expect-text css "div.field" @1 "checking..."
+ok 39 expect-text css "div.field" @2 "checking..."
+ok 40 expect-text css "main" @0 "okchecking...checking...SubmitWaiting"
+ok 41 advance 50
+ok 42 expect-count css "div.field" 3
+ok 43 expect-text css "div.field" @0 "ok"
+ok 44 expect-text css "div.field" @1 "ok"
+ok 45 expect-text css "div.field" @2 "checking..."
+ok 46 expect-text css "main" @0 "okokchecking...SubmitWaiting"
+ok 47 advance 100
+ok 48 expect-count css "div.field" 3
+ok 49 expect-text css "div.field" @0 "ok"
+ok 50 expect-text css "div.field" @1 "ok"
+ok 51 expect-text css "div.field" @2 "ok"
+ok 52 expect-text css "main" @0 "okokokSubmitPosting"
+ok 53 advance 30
+ok 54 expect-text css "main" @0 "okokokSubmitSent"
+ok 55 host "expect" "running" "0"
+passed 55 of 55

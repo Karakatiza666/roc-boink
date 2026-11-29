@@ -58,12 +58,15 @@
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
 #   dvui-test-net      zig build dvui-test-net
-#   dvui-test-engine, dvui-test-sched (with the --boink-test runner tests), dvui-test-real
+#   dvui-test-engine, dvui-test-sched (sched.zig and the --boink-test runner tests), dvui-test-real
 #                      (engine: unit tests; real: the real specs of tests/dvui/real on the spec host)
 #   spec-dvui          zig build spec-dvui: the .scm specs on the DVUI spec driver (engine only;
 #                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2), the tests/dvui/scripts
 #                      app specs among them (SP4b, 6.8), at --opt speed and dev: verdict lines
-#                      equal the specs' .verdict goldens; a counter without +1 fails
+#                      equal the specs' .verdict goldens; a counter without +1 fails. Since SP4e
+#                      (6.10) also the task specs of tests/dvui/sched: verdict lines at seeds 0
+#                      to 20 and the seed-0 task trace against NAME.trace, with a trace mutant
+#                      and a seed mutant
 #   dvui-hello         zig build dvui-hello -Ddvui
 #   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl window and fade
 #                      templates, with their `dvui` lines)
@@ -88,15 +91,15 @@
 #                      cold host build takes about 2 min 12 s; CI2)
 #   desktop-test-1     scripts/desktop.sh test in three parts (one step took 514 s, and up to
 #   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
-#   desktop-test-3     part 1 runs the sub-commands unit sched fiberpf scripted net real,
+#   desktop-test-3     part 1 runs the sub-commands unit fiberpf scripted net real,
 #                      part 2 ui sets, part 3 dev; a part runs every sub-command even
 #                      after a failure.
 #                      Together `test`: the Blitz desktop platform (platforms/desktop,
 #                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
-#                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
-#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, the
+#                      check, the scheduler's unit tests (its task scripts are specs of
+#                      spec-desktop since SP4e), fiberpf, scripted, the
 #                      release host's harness script (tests/desktop/m2/todos.txt; the harness
 #                      suites of M2 to M7 and the work queue are specs of spec-desktop since
 #                      SP4c), the read and write
@@ -115,7 +118,9 @@
 #                      Blitz documents with synthetic input, no window, rect and pixel goldens
 #                      with the bundled font, the allocation gate's limits per update
 #                      (tests/desktop/alloc_limits.txt), and the todos mutants of the limits
-#                      and the item label check
+#                      and the item label check; since SP4e (6.10) the task specs of
+#                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
+#                      tests/desktop/sched/search-real.scm
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
@@ -383,7 +388,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# The host first, in its own step: every sub-command below builds it when it is stale,
 	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
 	capped desktop-host env ROC="$ROC" scripts/desktop.sh host
-	desktop_part desktop-test-1 unit sched fiberpf scripted net real
+	desktop_part desktop-test-1 unit fiberpf scripted net real
 	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
 	capped spec-desktop "${Z[@]}" spec-desktop

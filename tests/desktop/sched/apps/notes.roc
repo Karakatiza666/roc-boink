@@ -15,7 +15,7 @@ import pf.File
 import pf.Process
 import pf.Timer
 
-# examples/dvui/notes.roc with an html view (tests/desktop/sched/notes.txt); the task logic
+# examples/dvui/notes.roc with an html view (tests/dvui/sched/notes.scm); the task logic
 # is the DVUI example's, unchanged. View: text_area -> textarea, task_or -> Html.task with
 # task_or's error handling written out.
 # A small notes editor: the platform's file, process, timer, clipboard and desktop

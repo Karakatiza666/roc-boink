@@ -700,15 +700,143 @@ def write_spec(out, intro, head, test_name, app_line, setup, hosts, steps):
     open(out, "w").write("\n".join(lines) + "\n")
 
 
+# ---------------------------------------------------------------- sched (SP4e)
+
+def sched_loc(w, pick, check):
+    """The locator of a task script's selector (the text-DOM driver's `--script` and the DVUI
+    script driver's, both CSS): an html selector, which the DVUI CSS engine matches through
+    its type aliases (`div` a `row`, `input` a `text_input`, `main` a `column`). A check of
+    the old drivers read a selector's first match: a check's locator without a pick takes
+    `:nth 0`, unless the selector is one id."""
+    if w[0] not in ("w", "s"):
+        raise Bad("a selector is missing")
+    sel = w[1]
+    if pick is not None:
+        return f"(css {sq(sel)} :nth {pick})"
+    if check and not re.fullmatch(r"#[A-Za-z][\w-]*", sel):
+        return f"(css {sq(sel)} :nth 0)"
+    return f"(css {sq(sel)})"
+
+
+def sched_expect(ws, pick):
+    """An `expect ...` line of a task script (ws without `expect`) as its spec steps."""
+    k = ws[0][1] if ws and ws[0][0] == "w" else None
+    a = ws[1:]
+    if k == "law" and not a:
+        return ["(expect-law)"]
+    if k in ("calls", "blocks") and len(a) == 1 and pick is None:
+        return [f"(expect-{k} {num(a[0])})"]
+    if k == "text" and len(a) == 2 and a[1][0] == "s":
+        return [f"(expect-text {sched_loc(a[0], pick, True)} {sq(a[1][1])})"]
+    if k == "attr" and len(a) == 3:
+        loc = sched_loc(a[0], pick, True)
+        if a[2][1] == "<none>":
+            return [f"(expect-no-attr {loc} {sq(a[1][1])})"]
+        return [f"(expect-attr {loc} {sq(a[1][1])} {sq(a[2][1])})"]
+    if k == "texts" and a and pick is None:
+        # `expect texts SEL "a" "b"`: the count of the matches, then each one's text.
+        if any(w[0] != "s" for w in a[1:]):
+            raise Bad("expect texts takes strings")
+        sel = sq(a[0][1])
+        return [f"(expect-count (css {sel}) {len(a) - 1})"] + [f"(expect-text (css {sel} :nth {i}) {sq(w[1])})" for i, w in enumerate(a[1:])]
+    if k == "tasks" and pick is None:
+        if any(w[0] != "s" for w in a):
+            raise Bad("expect tasks takes strings")
+        return ["(expect-tasks" + "".join(" " + sq(w[1]) for w in a) + ")"]
+    if k in ("running", "sent", "conns", "abandoned", "clipboard", "file", "started", "task_log", "model"):
+        return [host_line([("w", "expect")] + ws, pick)]
+    raise Bad(f"expect {k} is not in the sched map")
+
+
+def sched_step(ws, pick):
+    """One task script line as its spec steps (the actions of the text-DOM driver: an event at
+    the element's handler, no input simulated)."""
+    v = ws[0][1]
+    a = ws[1:]
+    if ws[0][0] != "w":
+        raise Bad("a line starts with its verb")
+    if v == "expect":
+        if not a:
+            raise Bad("expect without a check")
+        return sched_expect(a, pick)
+    if v == "until":
+        if len(a) < 3 or a[1] != ("w", "expect"):
+            raise Bad("until MS expect ...")
+        inner = sched_expect(a[2:], pick)
+        if len(inner) != 1:
+            raise Bad("until of more than one check")
+        return [f"(until {num(a[0])} {inner[0]})"]
+    if v == "click" and len(a) == 1:
+        return [f"(click {sched_loc(a[0], pick, False)})"]
+    if v == "type" and len(a) == 2 and a[1][0] == "s":
+        return [f"(dispatch {sched_loc(a[0], pick, False)} input {sq(a[1][1])})"]
+    if v == "fire" and len(a) == 3 and a[2][0] == "s":
+        return [f"(dispatch {sched_loc(a[0], pick, False)} {bare(a[1])} {sq(a[2][1])})"]
+    if v == "toggle" and len(a) == 1:
+        return [f"(check {sched_loc(a[0], pick, False)})"]
+    if v in ("advance", "wait") and len(a) == 1 and pick is None:
+        return [f"({v} {num(a[0])})"]
+    if v in ("route", "ws", "process", "chooser", "file", "max_tasks", "real", "sim", "clipboard"):
+        return [host_line(ws, pick)]
+    raise Bad(f"{v} is not in the sched map")
+
+
+# The steps the parser wants in an `only` block (`Step.host_steps`).
+SCHED_HOST_STEP = re.compile(r"^\((until \d+ \()?(host|dispatch)[ )]")
+
+
+def sched(path, app, dvui_app, out, test_name, intro):
+    """A task script of tests/desktop/sched (the text-DOM driver's, html selectors; the
+    DVUI suite's twin has the same lines with DVUI selectors) as one spec for the desktop and
+    DVUI drivers. `args` first and a `sim [N]` before any other step are setup items; a `sim`
+    after the host lines of its world (routes, peers, files, processes) stays there, a host
+    line, since the simulation then starts the mount's tasks. With no DVUI_APP (a script the
+    desktop alone ran: search-real) the spec is the desktop's."""
+    only = "desktop dvui" if dvui_app else "desktop"
+    src = open(path).read().split("\n")
+    head, body, seen_step, setup = [], [], False, []
+    for n, raw in enumerate(src, 1):
+        line = raw.strip()
+        try:
+            if line == "":
+                continue
+            if line.startswith("#") and (len(line) == 1 or line[1] in " \t"):
+                c = line[1:].strip()
+                (body.append(("c", c)) if seen_step else head.append(c))
+                continue
+            ws, pick, comment = dvui_words(line)
+            if not ws:
+                raise Bad("a line with no words")
+            v = ws[0]
+            if not seen_step and v == ("w", "args") and len(ws) == 2 and ws[1][0] == "s":
+                setup.append(f"(args {sq(ws[1][1])})")
+                continue
+            if not seen_step and v == ("w", "sim") and len(ws) <= 2:
+                setup.append(f"(seed {num(ws[1]) if len(ws) == 2 else 0})")
+                continue
+            seen_step = True
+            if comment:
+                body.append(("c", comment))
+            for st in sched_step(ws, pick):
+                body.append(("s", st, only if SCHED_HOST_STEP.match(st) else None))
+        except Bad as e:
+            raise Bad(f"{path}:{n}: {e}") from None
+    apps = f"    (app {q(app)})" + (f"\n    (app {q(dvui_app)} dvui)" if dvui_app else "")
+    write_spec(out, intro, head, test_name, apps, setup, only.split(), body)
+
+
 def main(argv):
-    usage = "usage: spec-from-txt.py parity|dvui|desktop TXT APP OUT [--name NAME] [--hosts HOST...] [--first N,...] [--intro TEXT]"
-    if len(argv) < 5 or argv[1] not in ("parity", "dvui", "desktop"):
+    usage = "usage: spec-from-txt.py parity|dvui|desktop|sched TXT APP OUT [--name NAME] [--hosts HOST...] [--first N,...] [--dvui-app APP] [--intro TEXT]"
+    if len(argv) < 5 or argv[1] not in ("parity", "dvui", "desktop", "sched"):
         print(usage, file=sys.stderr)
         return 2
     _, mode, txt, app, out, *rest = argv
     base = txt.rsplit("/", 1)[-1].removesuffix(".txt")
     first = set()
-    if mode == "parity":
+    dvui_app = None
+    if mode == "sched":
+        test_name, hosts = f"Sched {base}", ["desktop", "dvui"]
+    elif mode == "parity":
         test_name, hosts = f"Parity {base}", ["web", "desktop"]
     elif mode == "desktop":
         suite = txt.rsplit("/", 2)[-2]
@@ -716,7 +844,10 @@ def main(argv):
     else:
         suite = txt.rsplit("/", 2)[-2]
         test_name, hosts = f"DVUI {suite}/{base}", ["dvui", "dvui-walk"]
-    if mode == "parity":
+    if mode == "sched":
+        twin = f"tests/dvui/sched/{base}.txt"
+        intro = f"Converted from {txt}{f' (and its DVUI twin {twin})' if os.path.isfile(twin) else ''} by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10, SP4e)."
+    elif mode == "parity":
         intro = f"{txt} as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and desktop runners with the same lines."
     elif mode == "desktop":
         intro = f"Converted from {txt} by scripts/spec-from-txt.py desktop (docs/BOINK_SPECS.md 6.9, SP4c)."
@@ -729,13 +860,17 @@ def main(argv):
             intro, rest = rest[1], rest[2:]
         elif rest[0] == "--first" and len(rest) > 1 and mode == "desktop":
             first, rest = {int(x) for x in rest[1].split(",") if x}, rest[2:]
-        elif rest[0] == "--hosts" and mode != "desktop":
+        elif rest[0] == "--dvui-app" and len(rest) > 1 and mode == "sched":
+            dvui_app, rest = rest[1], rest[2:]
+        elif rest[0] == "--hosts" and mode not in ("desktop", "sched"):
             hosts, rest = rest[1:], []
         else:
             print(f"spec-from-txt: unknown argument {rest[0]}", file=sys.stderr)
             return 2
     try:
-        if mode == "parity":
+        if mode == "sched":
+            sched(txt, app, dvui_app, out, test_name, intro)
+        elif mode == "parity":
             parity(txt, app, out, test_name, hosts, intro)
         elif mode == "desktop":
             desktop(txt, app, out, test_name, intro, first)

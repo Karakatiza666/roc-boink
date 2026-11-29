@@ -1,0 +1,76 @@
+  @0 t1 start [on click]
+  @0 t1 sleep 50
+  @0 t2 start [on click]
+  @0 t3 start [on click > spawn]
+  @0 t4 start [on click > spawn]
+  @0 t3 sleep 1000
+  @0 t4 sleep 10
+  @10 t4 crashed: boom in a child
+  @10 t3 cancel (parent crashed)
+  @10 t2 defer applied
+  @10 t2 abandoned (a child crashed)
+  @10 t3 sleep: canceled
+  @10 t3 defer applied
+  @10 t3 end (canceled)
+  @50 t1 write
+  @50 t1 write
+  @50 t1 end
+  @50 t5 start [on click]
+  @50 t5 write
+  @50 t5 defer applied
+  @50 t5 crashed: boom in a write
+  @50 t6 start [on click]
+  @50 t6 defer applied
+  @50 t6 crashed: stack overflow
+  @50 cancel key stubborn
+  @50 t7 start [on click]
+  @50 t7 take key stubborn
+  @50 t7 sleep 10
+  @60 t7 sleep 10
+  @70 t7 sleep 10
+  @80 t7 sleep 10
+  @80 cancel key stubborn
+  @80 t7 cancel (key)
+  @80 t7 sleep: canceled
+  @80 t7 sleep 10
+  @80 t7 sleep: canceled
+  @80 t7 defer applied
+  @80 t7 abandoned (watchdog)
+  @80 t8 start [on click]
+  @80 t8 cancel (watchdog: runs without a wait)
+  @80 t8 defer applied
+  @80 t8 abandoned (watchdog)
+  @80 t9 start [on click]
+  @80 t10 start [on click > spawn]
+  @80 t11 start [on click > spawn]
+  @80 t10 sleep 20
+  @80 t11 sleep 10
+  @90 t11 end
+  @100 t10 end
+  @100 t9 await t10: done
+  @100 t9 await t11: done
+  @100 t9 await t10: done
+  @100 t9 write
+  @100 t9 write
+  @100 t9 end
+  @110 t12 start [job]
+  @110 t13 start [job]
+  @110 t14 start [job]
+  @110 t12 sleep 10
+  @110 t13 sleep 10
+  @110 t14 sleep 10
+  @120 t12 sleep 10
+  @120 t13 defer applied
+  @120 t13 crashed: boom in a row
+  @120 t14 sleep 10
+  @130 t12 write
+  @130 t12 cancel (node gone)
+  @130 t12 write dropped (canceled)
+  @130 t12 defer applied
+  @130 t12 end (canceled)
+  @130 t14 write
+  @130 t14 cancel (node gone)
+  @130 t14 write dropped (canceled)
+  @130 t14 defer applied
+  @130 t14 end (canceled)
+  @130 exit: 14 task(s) started, 0 left, 0 fiber stack(s) in use

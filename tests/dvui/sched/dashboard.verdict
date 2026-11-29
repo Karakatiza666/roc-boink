@@ -1,0 +1,22 @@
+test "Sched dashboard"
+ok 1 host "route" "GET" "http://a.test/eu" "200" "12" "120"
+ok 2 host "route" "GET" "http://a.test/us" "503" "" "40"
+ok 3 host "route" "GET" "http://a.test/asia" "200" "30" "6000"
+ok 4 host "route" "GET" "http://a.test/africa" "200" "x" "10"
+ok 5 host "sim"
+ok 6 expect-text css "label" @0 "http://a.test/eu: ...\nhttp://a.test/us: ...\nhttp://a.test/asia: ...\nhttp://a.test/africa: ...\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 7 advance 50
+ok 8 advance 100
+ok 9 expect-text css "label" @0 "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: ...\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 10 host "expect" "running" "4"
+ok 11 advance 4850
+ok 12 expect-text css "label" @0 "http://a.test/eu: 12\nhttp://a.test/us: failed (Status(503))\nhttp://a.test/asia: failed (timed out)\nhttp://a.test/africa: failed (not a number)\nhttp://a.test/oceania: failed (HttpErr(Network(\"no route\")))"
+ok 13 host "expect" "running" "0"
+ok 14 click css "#reload"
+ok 15 advance 60
+ok 16 click css "#reload"
+ok 17 advance 130
+ok 18 host "expect" "running" "4"
+ok 19 advance 5000
+ok 20 host "expect" "running" "0"
+passed 20 of 20

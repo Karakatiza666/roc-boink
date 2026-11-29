@@ -9,7 +9,7 @@ import core.Io
 import html.Html exposing [attr, el, on_click, text, text_of]
 
 # Await blocks on the desktop platform (docs/BOINK_TASK_WRITES.md 4.3, step AW2;
-# tests/desktop/sched/awaits.txt): a port of tests/dvui/apps/awaits.roc. The await of
+# tests/dvui/sched/awaits.scm): a port of tests/dvui/apps/awaits.roc. The await of
 # `#main` is keyed by `key`; its task of key "a" also starts an `io.run!` child. Its
 # settled part reads `count` and holds a nested await. The await in the `show` is hidden
 # while its task runs. HTTP is the script's routes.

@@ -1,0 +1,38 @@
+test "Sched search"
+ok 1 host "route" "GET" "http://a.test/?q=r" "200" "rust\nruby" "40"
+ok 2 host "route" "GET" "http://a.test/?q=ro" "200" "roc\nrocket" "40"
+ok 3 host "route" "GET" "http://a.test/?q=roc" "200" "roc-lang" "120"
+ok 4 host "route" "GET" "http://a.test/?q=x" "503" "" "10"
+ok 5 expect-tasks " "
+ok 6 dispatch css "#query" "input" "r"
+ok 7 expect-tasks " "
+ok 8 advance 100
+ok 9 dispatch css "#query" "input" "ro"
+ok 10 advance 100
+ok 11 expect-text css "label" @0 "searching..."
+ok 12 advance 160
+ok 13 dispatch css "#query" "input" "roc"
+ok 14 advance 249
+ok 15 expect-text css "label" @0 "searching..."
+ok 16 advance 1
+ok 17 advance 120
+ok 18 expect-text css "label" @0 "roc-lang"
+ok 19 dispatch css "#query" "input" "x"
+ok 20 advance 260
+ok 21 expect-text css "label" @0 "error: Status(503)"
+ok 22 dispatch css "#query" "input" ""
+ok 23 expect-text css "label" @0 ""
+ok 24 dispatch css "input" @1 "input" "ro"
+ok 25 expect-calls 2
+ok 26 advance 100
+ok 27 dispatch css "input" @1 "input" "r"
+ok 28 advance 300
+ok 29 expect-calls 2
+ok 30 expect-text css "label" @1 "rust\nruby"
+ok 31 dispatch css "input" @1 "input" "ro"
+ok 32 advance 260
+ok 33 click css "button"
+ok 34 advance 100
+ok 35 expect-text css "label" @1 "rust\nruby"
+ok 36 host "expect" "running" "0"
+passed 36 of 36

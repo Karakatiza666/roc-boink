@@ -84,6 +84,8 @@
       (delta "start" heap 0 4096)
       (bench wheel (css "#list") 40 30)
       (labels))
+    (only desktop dvui
+      (dispatch (css "input" :nth 1) focus "false"))
     (expect-css (css "#barbox") width "25px")
     (expect-animating true)
     (expect-animations (css "#box") 2 subtree)

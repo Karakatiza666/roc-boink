@@ -36,15 +36,17 @@
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (boink-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
-#                                       output, the compiler-rt check, the M1 suites: sched,
+#                                       output, the compiler-rt check, the M1 suites
 #                                       fiberpf and scripted, then the release host's Blitz
 #                                       script (ui), the sets and dev mode (sets, dev), then the
 #                                       real IO suites (net, real). CI runs it in three parts
-#                                       (scripts/ci.sh desktop-test-1: unit sched fiberpf
-#                                       scripted net real; desktop-test-2: ui sets;
-#                                       desktop-test-3: dev). The harness suites of M2 to M7,
-#                                       the work queue and perf/keys are specs (SP4c:
-#                                       tests/desktop/DIR/NAME.scm, zig build spec-desktop)
+#                                       (scripts/ci.sh desktop-test-1: unit fiberpf scripted
+#                                       net real; desktop-test-2: ui sets; desktop-test-3: dev).
+#                                       The harness suites of M2 to M7, the work queue and
+#                                       perf/keys are specs (SP4c: tests/desktop/DIR/NAME.scm,
+#                                       zig build spec-desktop), and so are the M1 task scripts
+#                                       (SP4e: tests/dvui/sched/NAME.scm on the desktop and DVUI
+#                                       drivers at seeds 0 to 20, tests/desktop/sched/search-real.scm)
 #   scripts/desktop.sh unit             the head of test: host, the engine's Zig unit tests, the
 #                                       Rust unit tests of the host and the scheduler, the glue
 #                                       check, the M0 apps' headless scripts and the
@@ -160,9 +162,6 @@
 #   scripts/desktop.sh windows-bundle   M7: cross x86_64-pc-windows-gnullvm, then the Windows
 #                                       test bundle .tmp/desktop/boink-desktop-windows-tests.zip
 #                                       (tests/desktop/README-os.md)
-#   scripts/desktop.sh sched [NAME...]  the task scripts (tests/desktop/sched, ports of the DVUI
-#                                       scheduler suite): seeds 0 to 20 and parity with the DVUI
-#                                       goldens (tests/desktop/sched/run.sh); all when no NAME
 #   scripts/desktop.sh fiberpf          the fiber test platform (tests/desktop/fiberpf): stack
 #                                       overflow on a fiber, crash isolation, the canary, at
 #                                       --opt speed and dev
@@ -189,7 +188,6 @@
 #   scripts/desktop.sh bless            run the M0 and Blitz scripts and write the expected outputs
 #                                       and the rect and pixel goldens (BOINK_BLESS=1); the specs'
 #                                       goldens: BOINK_BLESS=1 zig build spec-desktop
-#   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
 # ~/.cargo/bin/cargo), CARGO_TARGET_DIR (default .tmp/desktop/target), TMPDIR (.tmp/tmp).
@@ -261,17 +259,6 @@ script_of() {
 	echo "tests/desktop/$1"
 }
 
-# The M1 task scripts: NAME (script tests/desktop/sched/NAME.txt, golden NAME.expected,
-# the DVUI suite's golden tests/dvui/sched/NAME.expected) or NAME:APP when the app is
-# tests/desktop/sched/apps/APP.roc of another name.
-SCHED=(rules search lists signup scopes crash:scopes mirrors dashboard uploads checks chat ticker notes writers awaits)
-# Hole call limits of sched scripts (seed 0, BOINK_SCRIPT_CALLS=1): NAME MAX. The ticker's
-# rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md
-# 12, "Q12"): 202 calls; with a task node's writes "all" again (the adapter's
-# `boink_engine_act_writes` returning ALL for a subscription) 286. 233 is the W6 gate (the
-# fingerprint's count before W6).
-# rules: 139 calls with the DVUI app's labels (C4h); 902 without them; 160 is the gate.
-SCHED_CALLS=("ticker 233" "rules 160")
 
 # The desktop glue (Zig and Rust) through scripts/glue.sh, the one entry point of every
 # platform's glue.
@@ -924,7 +911,6 @@ unit_tests() {
 test_all() {
 	unit_tests
 	local fails=$UNIT_FAILS
-	sched || fails=$((fails + 1))
 	fiberpf || fails=$((fails + 1))
 	scripted || fails=$((fails + 1))
 	ui || fails=$((fails + 1))
@@ -934,88 +920,6 @@ test_all() {
 	real || fails=$((fails + 1))
 	[ $fails -eq 0 ] && echo "desktop: all passed"
 	[ $fails -eq 0 ]
-}
-
-sched_exe() { # app name -> prints the binary path (built once per run)
-	local app=$1 exe=$OUT/sched/bin/$1
-	mkdir -p "$OUT/sched/bin"
-	if [ ! -x "$exe" ] || [ -z "${SCHED_BUILT:-}" ] || ! grep -qx "$app" "$SCHED_BUILT"; then
-		rm -f "$exe"
-		"$ROC" build --output="$exe" "tests/desktop/sched/apps/$app.roc" > "$OUT/sched/build-$app.log" 2>&1 || { cat "$OUT/sched/build-$app.log" >&2; return 1; }
-		[ -n "${SCHED_BUILT:-}" ] && echo "$app" >> "$SCHED_BUILT"
-	fi
-	echo "$exe"
-}
-
-sched() { # names (default: all)
-	local names=("$@") fails=0 pass=0
-	[ ${#names[@]} -eq 0 ] && names=("${SCHED[@]}")
-	export SCHED_BUILT=$OUT/sched/built.$$
-	mkdir -p "$OUT/sched"
-	: > "$SCHED_BUILT"
-	for entry in "${names[@]}"; do
-		local name=${entry%%:*} app=${entry#*:}
-		if [ "$name" = "$entry" ]; then
-			app=$name
-			for e in "${SCHED[@]}"; do [ "${e%%:*}" = "$name" ] && app=${e#*:}; done
-		fi
-		local exe
-		if ! exe=$(sched_exe "$app"); then
-			echo "desktop: FAIL sched $name: the app did not build"
-			fails=$((fails + 1))
-			continue
-		fi
-		if sh tests/desktop/sched/run.sh "$exe" "tests/desktop/sched/$name.txt" "tests/desktop/sched/$name.expected" "$name" "tests/dvui/sched/$name.expected"; then
-			pass=$((pass + 1))
-		else
-			fails=$((fails + 1))
-		fi
-		local e max calls
-		for e in "${SCHED_CALLS[@]}"; do
-			[ "${e%% *}" = "$name" ] || continue
-			max=${e#* }
-			calls=$(BOINK_SIM_SEED=0 BOINK_SCRIPT_CALLS=1 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" 2>&1 > /dev/null | sed -n 's/^\[host\] calls \([0-9]*\)$/\1/p')
-			if [ -n "$calls" ] && [ "$calls" -le "$max" ]; then
-				echo "$name: $calls hole calls (limit $max)"
-			else
-				echo "desktop: FAIL sched $name: ${calls:-no} hole calls, the limit is $max (SCHED_CALLS)"
-				fails=$((fails + 1))
-			fi
-		done
-	done
-	if [ $# -eq 0 ]; then
-		# Real mode (wall clock, timers, routed requests): steps only, no trace in the output.
-		local exe got=$OUT/sched/search-real.out code=0
-		exe=$(sched_exe search) || return 1
-		timeout 60 "$exe" --script tests/desktop/sched/search-real.txt > "$got" 2> "$got.err" || code=$?
-		if [ $code -eq 0 ] && cmp -s "$got" tests/desktop/sched/search-real.expected; then
-			echo "search-real: real mode, output equal"
-			pass=$((pass + 1))
-		else
-			echo "desktop: FAIL sched search-real (exit $code)"
-			diff tests/desktop/sched/search-real.expected "$got" | head -20
-			head -10 "$got.err"
-			fails=$((fails + 1))
-		fi
-		names+=(search-real)
-	fi
-	rm -f "$SCHED_BUILT"
-	echo "desktop: sched $pass passed, $fails failed (of ${#names[@]})"
-	[ $fails -eq 0 ]
-}
-
-bless_sched() {
-	export SCHED_BUILT=$OUT/sched/built.$$
-	mkdir -p "$OUT/sched"
-	: > "$SCHED_BUILT"
-	for name in "$@"; do
-		local app=$name exe
-		for e in "${SCHED[@]}"; do [ "${e%%:*}" = "$name" ] && app=${e#*:}; done
-		exe=$(sched_exe "$app")
-		BOINK_SIM_SEED=0 timeout 60 "$exe" --script "tests/desktop/sched/$name.txt" > "tests/desktop/sched/$name.expected" || echo "desktop: $name exited $? (check tests/desktop/sched/$name.expected)"
-		echo "desktop: wrote tests/desktop/sched/$name.expected"
-	done
-	rm -f "$SCHED_BUILT"
 }
 
 # The fiber test platform (tests/desktop/fiberpf, a port of tests/dvui/fiberpf): the Roc
@@ -1933,8 +1837,6 @@ test) test_all ;;
 unit) unit_tests; [ "$UNIT_FAILS" -eq 0 ] ;;
 crt) shift; crt "$@" ;;
 bless) bless ;;
-sched) shift; host > /dev/null; sched "$@" ;;
-bless-sched) shift; host > /dev/null; bless_sched "$@" ;;
 fiberpf) fiberpf ;;
 scripted) scripted ;;
 real) shift; host > /dev/null; real ;;

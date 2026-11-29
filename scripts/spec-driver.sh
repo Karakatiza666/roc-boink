@@ -2,7 +2,8 @@
 # The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
 # spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
-# tests/dvui/scripts/*.scm, tests/desktop/*/*.scm and tests/parity/specs/*.scm) goes through
+# tests/dvui/scripts/*.scm, tests/dvui/sched/*.scm, tests/desktop/*/*.scm and
+# tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
 # lines (`--boink-spec`), and the verdict lines must equal the spec's golden (DIR/NAME.verdict,
@@ -21,6 +22,8 @@
 # of tests/desktop/DIR/ (the desktop harness suites, SP4c, `(hosts desktop)`) on the desktop,
 # their apps on the desktop platform (`--replace-dep` of platforms/desktop/main.roc; an app
 # that exposes `ops` with the spec host's ops flavor, a .boink directory built by boink).
+# The task specs of tests/dvui/sched (SP4e, `(hosts desktop dvui)`: one spec per app, its
+# desktop app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
@@ -56,7 +59,7 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
@@ -139,7 +142,7 @@ run_lines() {
 # (tests/desktop/alloc_limits.txt), which a dev build exceeds.
 opts="speed dev"
 opts_of() { # SPEC: its --opt levels on this runner
-	if [ "$host" != desktop ]; then echo "speed dev"; else case $1 in tests/desktop/*) echo speed ;; *) echo dev ;; esac; fi
+	if [ "$host" != desktop ]; then echo "speed dev"; else case $1 in tests/desktop/* | tests/dvui/sched/*) echo speed ;; *) echo dev ;; esac; fi
 }
 # VARIANTS: `RUNNER|SPEC|OPTS|ENV|APP`, a run of SPEC (`*`: every spec the runner builds an
 # app for) again at each of OPTS with ENV (`NAME=VALUE ...`) and, when APP is given, on APP in
@@ -154,6 +157,63 @@ dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev||tests/dvui/apps/todos_css
 dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_LAYOUT=dvui|tests/dvui/apps/todos_css.roc
 dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_CSS_FULL=1|
 dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_CSS_FULL=1 BOINK_LAYOUT=dvui|'
+
+# The sched specs (tests/dvui/sched, SP4e; docs/BOINK_SPECS.md 6.10): a spec with a task-trace
+# golden DIR/NAME.trace beside it runs at BOINK_SIM_SEED 0 (same-time timers in start order),
+# where its verdict lines and the trace lines on standard error (`  @T ...`) must equal the
+# goldens, then at seeds 1 to 20 (same-time timers in a seeded order, DESIGN.md R5), where
+# its verdict lines must equal the golden still (the old tests/dvui/sched/run.sh and
+# tests/desktop/sched/run.sh). One trace golden for both drivers: the traces of the desktop
+# and DVUI task layers are equal. BLESS=1 writes NAME.trace too.
+SEEDS=20
+# The hole and keys calls of a whole seed-0 run on the desktop (`[host] calls N` on standard
+# error) at most these (the old SCHED_CALLS of scripts/desktop.sh): `SPEC MAX`. The ticker's
+# rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md 12,
+# "Q12"): 233 is the W6 gate; rules: 139 calls with the DVUI app's labels (C4h), 902 without,
+# 160 the gate.
+CALLS='tests/dvui/sched/ticker.scm 233
+tests/dvui/sched/rules.scm 160'
+
+# trace_lines ERR: the task trace of a run's standard error.
+trace_lines() { grep '^  @' "$1"; }
+
+# sweep EXE SPEC LINES GOT WHAT: the trace golden at seed 0 (GOT, the seed-0 run, passed its
+# verdict compare), then the verdict lines at seeds 1 to SEEDS.
+sweep() {
+	local exe=$1 s=$2 lines=$3 got=$4 what=$5 trace=${2%.scm}.trace seed out
+	if [ -n "${BLESS:-}" ]; then
+		trace_lines "$got.err" >"$trace"
+		echo "spec-$host: wrote $trace"
+		return 0
+	fi
+	if ! diff -u --label "$trace" --label "$host seed 0" "$trace" <(trace_lines "$got.err") >&2; then
+		echo "spec-$host: $what: the task trace at seed 0 differs from $trace (BLESS=1 rewrites it)" >&2
+		return 1
+	fi
+	if [ "$host" = desktop ]; then
+		local max calls
+		max=$(awk -v s="$s" '$1 == s { print $2 }' <<<"$CALLS")
+		if [ -n "$max" ]; then
+			calls=$(sed -n 's/^\[host\] calls \([0-9]*\)$/\1/p' "$got.err" | tail -1)
+			if [ -z "$calls" ] || [ "$calls" -gt "$max" ]; then
+				echo "spec-$host: $what: ${calls:-no} hole calls, the limit is $max (CALLS)" >&2
+				return 1
+			fi
+			echo "spec-$host: $what: $calls hole calls (limit $max)"
+		fi
+	fi
+	seed=1
+	out=$got.seed
+	while [ $seed -le $SEEDS ]; do
+		run_lines "$exe" "$s" "$lines" "$out" BOINK_SIM_SEED=$seed || return 1
+		if ! scripts/spec-verdict.sh "$host" "$s" "$out"; then
+			echo "spec-$host: $what at seed $seed: the verdict lines differ (replay: BOINK_SIM_SEED=$seed $exe --boink-spec $lines)" >&2
+			return 1
+		fi
+		seed=$((seed + 1))
+	done
+	echo "spec-$host: $what: the trace equal at seed 0, the verdict lines at seeds 1 to $SEEDS"
+}
 
 # run_spec SPEC OPT ENV APP: one run of SPEC (ENV and APP as in VARIANTS) and its compare.
 bad=0
@@ -177,11 +237,16 @@ run_spec() {
 			build_app "$root" "$app" "$exe" "$opt" || { bad=1; return; }
 			built="$built$app.$opt "
 		esac
+		# A sched spec's first run is at seed 0 (`BOINK_SIM_SEED` wins over the setup's).
+		[ -f "${s%.scm}.trace" ] && vars="BOINK_SIM_SEED=0${vars:+ $vars}"
 		# shellcheck disable=SC2086 # ENV is a list of NAME=VALUE words.
 		run_lines "$exe" "$s" "$lines.txt" "$got" $vars || { bad=1; return; }
 	fi
 	if scripts/spec-verdict.sh "$host" "$s" "$got"; then
 		echo "spec-$host: $what ok ($(tail -1 "$got"))"
+		if [ -f "${s%.scm}.trace" ] && [ ! -f "$lines.refused" ]; then
+			sweep "$exe" "$s" "$lines.txt" "$got" "$what" || { echo "spec-$host: $what FAILED" >&2; bad=1; }
+		fi
 	else
 		echo "spec-$host: $what FAILED" >&2
 		bad=1
@@ -202,10 +267,10 @@ for opt in $opts; do
 done
 [ $bad = 0 ] || { echo "spec-$host: FAIL" >&2; exit 1; }
 
-# mutant SPEC OLD NEW WHAT: the spec's app of this runner with OLD made NEW (once), in a
-# copy of the tree's layout (the packages and platforms linked), must fail the spec.
-kill_mutant() {
-	local s=$1 old=$2 new=$3 what=$4 name lines app m out
+# build_mutant SPEC OLD NEW: the spec's app of this runner with OLD made NEW (once), in a copy
+# of the tree's layout (the packages and platforms linked), built into $work/bin/mutant-NAME.
+build_mutant() {
+	local s=$1 old=$2 new=$3 name lines app m
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
@@ -225,7 +290,15 @@ kill_mutant() {
 	PY
 	# At the spec's first --opt level (the build its golden and limits are for).
 	set -- $(opts_of "$s")
-	build_app "$m" "$app" "$work/bin/mutant-$name" "$1" || return 1
+	build_app "$m" "$app" "$work/bin/mutant-$name" "$1"
+}
+
+# kill_mutant SPEC OLD NEW WHAT: the spec's app with OLD made NEW must fail the spec.
+kill_mutant() {
+	local s=$1 old=$2 new=$3 what=$4 name lines out
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$(key "$s").txt
+	build_mutant "$s" "$old" "$new" || return 1
 	out=$work/out/$(key "$s").mutant
 	run_lines "$work/bin/mutant-$name" "$s" "$lines" "$out" || return 1
 	if scripts/spec-verdict.sh "$host" "$s" "$out" 2>/dev/null; then
@@ -233,6 +306,49 @@ kill_mutant() {
 		return 1
 	fi
 	echo "spec-$host: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+}
+
+# kill_trace_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW passes the
+# spec's checks at seed 0 but its task trace differs from NAME.trace: the trace golden kills it.
+kill_trace_mutant() {
+	local s=$1 old=$2 new=$3 what=$4 name lines out
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$(key "$s").txt
+	build_mutant "$s" "$old" "$new" || return 1
+	out=$work/out/$(key "$s").mutant
+	run_lines "$work/bin/mutant-$name" "$s" "$lines" "$out" BOINK_SIM_SEED=0 || return 1
+	scripts/spec-verdict.sh "$host" "$s" "$out" || { echo "spec-$host: the mutant ($what) failed a check, not only the trace" >&2; return 1; }
+	if diff -q "${s%.scm}.trace" <(trace_lines "$out.err") >/dev/null; then
+		echo "spec-$host: the mutant ($what) was not killed: its trace equals ${s%.scm}.trace" >&2
+		return 1
+	fi
+	echo "spec-$host: mutant ($what) killed by the trace golden: $(diff "${s%.scm}.trace" <(trace_lines "$out.err") | grep -m1 '^[<>]')"
+}
+
+# kill_seed_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW (writes whose
+# order follows same-time timers) passes the spec at seed 0, the start order, and a seed of the
+# sweep gives other verdict lines: the seed sweep kills it (and only the sweep).
+kill_seed_mutant() {
+	local s=$1 old=$2 new=$3 what=$4 name lines exe golden out seed
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$(key "$s").txt
+	build_mutant "$s" "$old" "$new" || return 1
+	exe=$work/bin/mutant-$name
+	out=$work/out/$(key "$s").seed-mutant
+	golden=${s%.scm}.verdict
+	run_lines "$exe" "$s" "$lines" "$out" BOINK_SIM_SEED=0 || return 1
+	scripts/spec-verdict.sh "$host" "$s" "$out" || { echo "spec-$host: the mutant ($what) failed at seed 0, not only in the sweep" >&2; return 1; }
+	seed=1
+	while [ $seed -le $SEEDS ]; do
+		run_lines "$exe" "$s" "$lines" "$out" BOINK_SIM_SEED=$seed || return 1
+		if ! scripts/spec-verdict.sh "$host" "$s" "$out" "$golden" 2>/dev/null; then
+			echo "spec-$host: mutant ($what) killed by the seed sweep at seed $seed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+			return 0
+		fi
+		seed=$((seed + 1))
+	done
+	echo "spec-$host: the mutant ($what) was not killed: its verdict lines are equal at seeds 0 to $SEEDS" >&2
+	return 1
 }
 
 if [ $mutant = 1 ]; then
@@ -263,6 +379,17 @@ if [ $mutant = 1 ]; then
 		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" || exit 1
 		grep -m1 -E '^(fail|error) ' "$work/out/$(key tests/desktop/m3/todos.scm).mutant" | grep -q 'broken promise: item label' ||
 			{ echo "spec-$host: the mutant (a toggle under [].done that changes a key) was not killed by the item label check" >&2; exit 1; }
+	fi
+	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
+	# its second (results in list order: the log is the same, the trace is not), and its `all!`
+	# with three children of 10 ms that log as they end, the log then made "all " and their
+	# order (start order at seed 0 gives "all x,y,z", the spec's text; another seed another
+	# order). A tie of
+	# two `race!` children is no seed mutant: the race takes the first child in list order of
+	# those done at that time (mirrors.scm with zig's two mirrors at 70 ms passes every seed).
+	if [ "$host" != dvui-walk ]; then
+		kill_trace_mutant tests/dvui/sched/scopes.scm 'nap!(c, 20, "x")' 'nap!(c, 10, "x")' "all! with two children of 10 ms" || exit 1
+		kill_seed_mutant tests/dvui/sched/scopes.scm $'r = Task.all!(io, [|c| nap!(c, 20, "x"), |c| nap!(c, 10, "y"), |c| nap!(c, 0, "z")])?\n\tsay!(io, "all ${Str.join_with(r, ",")}")' $'_ = Task.all!(\n\t\tio,\n\t\t[\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "x")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "y")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "z")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t],\n\t)?\n\tio.write!(|m| { ..m, log: ["all ${Str.join_with(m.log, ",")}"] })' "all! children that log as they end, all at 10 ms" || exit 1
 	fi
 fi
 echo "spec-$host: ok"

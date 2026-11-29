@@ -19,6 +19,10 @@
 //! simulation's clock too; `until` repeats a check as the harness's `until`. The typed parity
 //! checks (`expect-css`, `-animating`, `-animations`, `-keyframes`, `-frames`, `-scroll`,
 //! `-entry`; BOINK_SPECS 6.5) are the harness checks of the same meaning, on a spec locator.
+//! `dispatch` (SP4e, BOINK_SPECS 6.10) runs the element's own handler for an event with the
+//! step's data, no input through Blitz (the task scripts' `fire` and `type`, as the DVUI driver
+//! runs them). The task layer's trace in the simulation (`  @T ...` lines) goes to standard
+//! error after each step and at the end, with the run's hole calls (`[host] calls N`).
 //!
 //! The setup: `args` (the init flags), `seed N` (the task layer's simulation with seed N, the
 //! old `sim N`; without it the task layer is real, as in the harness, and a first step `host
@@ -448,6 +452,19 @@ impl Spec {
                 let (l, _) = loc(1)?;
                 self.set_check(&l, cmd == "check")?;
             }
+            // `dispatch LOC EVENT "DATA"` (SP4e): the element's own handler for EVENT runs with
+            // DATA, with no input through Blitz (the old task scripts' `fire` and `type` of the
+            // text-DOM driver; the DVUI driver's too, so their task traces agree).
+            "dispatch" => {
+                let (l, rest) = loc(1)?;
+                let [event, data] = rest else { return Err("usage: dispatch LOC EVENT \"data\"".into()) };
+                let n = self.actionable(&l)?;
+                let found = b().listeners.get(&n).and_then(|ls| ls.iter().find(|(e, _, _)| e == event)).map(|&(_, block, handler)| (block, handler));
+                let Some((block, handler)) = found else { return Err(format!("no {event} handler on the element")) };
+                let k = cur();
+                ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone() }], &mut self.r.log);
+                self.r.settle();
+            }
             "press" => {
                 let chord = if w.get(1).map(String::as_str) == Some("focused") {
                     w.get(2).cloned()
@@ -805,6 +822,15 @@ fn split_place(line: &str) -> (String, String) {
     }
 }
 
+/// The task layer's trace lines since the last call (the simulation's `  @T ...`, the old
+/// `--script` output's), to standard error: the gate compares them with `NAME.trace` (SP4e).
+fn trace_out() {
+    let t = tasks::take_trace();
+    if !t.is_empty() {
+        eprint!("{t}");
+    }
+}
+
 /// Run the step lines of `path` on the linked app and print the verdict lines.
 pub fn run(path: &str, check: bool) -> i32 {
     let src = match std::fs::read_to_string(path) {
@@ -873,11 +899,15 @@ pub fn run(path: &str, check: bool) -> i32 {
     // first step `host real` starts itself (as the old `real` line: the same mode, so a spec
     // that says it runs alike on the DVUI driver, whose task layer records until then).
     let real_first = lines.first().is_some_and(|l| l.t.w.len() == 2 && l.t.w[0] == "host" && l.t.w[1] == "real");
+    // A `host sim` step starts the simulation after the host lines of its world (`route`,
+    // `ws`, `process` ...; the old task scripts, SP4e): until then the task layer records, as
+    // the DVUI driver's and the old `--script` driver's.
+    let sim_later = lines.iter().any(|l| l.t.w.len() == 2 && l.t.w[0] == "host" && l.t.w[1] == "sim");
     match &seed {
         Some(n) => {
             tasks::command(&["sim".to_string(), n.clone()]);
         }
-        None if real_first => {}
+        None if real_first || sim_later => {}
         None => tasks::enable_real_with(crate::completion::Waker::headless()),
     }
     for (name, text) in &files {
@@ -905,6 +935,7 @@ pub fn run(path: &str, check: bool) -> i32 {
     // `expect-writes` before the first action: the ops of the start.
     let mut s = Spec { r, ops0: 0 };
     s.r.settle();
+    trace_out();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     let mut failed = 0;
     if let Err(why) = s.taken(0) {
@@ -934,6 +965,7 @@ pub fn run(path: &str, check: bool) -> i32 {
                 s.r.finish_blitz_animations();
             }
             let res = res.and_then(|()| s.taken(0));
+            trace_out();
             match res {
                 Ok(()) => {
                     let _ = writeln!(stdout, "ok {n} {}", l.step);
@@ -953,6 +985,13 @@ pub fn run(path: &str, check: bool) -> i32 {
     if !tasks::shutdown() {
         dirty.push("tasks left at exit".to_string());
     }
+    trace_out();
+    // R14: an abandoned task (a crash in a task tree) leaks what its dead frames held, as
+    // the old `--script` driver allowed (its amount differs between builds: not golden).
+    let abandoned = tasks::abandoned();
+    // The run's hole and keys calls (the old `--script`'s `BOINK_SCRIPT_CALLS` line): the gate
+    // holds the sched specs to their limits with it (scripts/spec-driver.sh, SCHED_CALLS).
+    eprintln!("[host] calls {}", engine::stats().calls);
     engine::unmount();
     view::flush();
     let left = ui::all().canon();
@@ -974,7 +1013,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         }
     }
     let live = roc::live();
-    if live != 0 && engine::keep_abandoned() == 0 {
+    if live != 0 && engine::keep_abandoned() == 0 && abandoned == 0 {
         dirty.push(format!("live Roc allocations at exit: {live}"));
     }
     if roc::EXPECTS_FAILED.load(std::sync::atomic::Ordering::Relaxed) > 0 {

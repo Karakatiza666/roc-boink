@@ -217,6 +217,7 @@ Emit := [].{
 			ExpectKeyframes(k) | ExpectFrames(k) => [k.to_str()]
 			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
 			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
+			Dispatch({ target, event, data }) => [Emit.loc(target), q(event), q(data)]
 			ExpectStatus({ url, status }) => [q(url), status.to_str()]
 			ExpectHeader({ url, name, value }) => [q(url), q(name), q(value)]
 			ExpectBodyHas({ url, text }) | ExpectBodyLacks({ url, text }) => [q(url), q(text)]
@@ -399,7 +400,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 92 and spec.setup.len() == 7
+		Ok(spec) => spec.steps.len() == 93 and spec.setup.len() == 7
 		Err(_) => Bool.False
 	}
 }

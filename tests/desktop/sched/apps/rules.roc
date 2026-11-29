@@ -10,7 +10,7 @@ import core.Ctx
 import core.Io
 import core.Lens
 
-# tests/dvui/apps/rules.roc with an html view (tests/desktop/sched/rules.txt); the labels and task
+# tests/dvui/apps/rules.roc with an html view (tests/dvui/sched/rules.scm); the labels and task
 # logic are the DVUI app's. The scheduler's rule app: owners (a
 # handler's block, a task node, an `each` item), cancel by key (`ctx.latest!`,
 # `ctx.cancel!`, `io.latest!` sharing the key table), a `show`n task node, a write

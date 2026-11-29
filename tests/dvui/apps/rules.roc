@@ -10,7 +10,7 @@ import core.Ctx
 import core.Io
 import core.Lens
 
-# The scheduler's rule app (phase 10, tests/dvui/sched/rules.txt): owners (a
+# The scheduler's rule app (phase 10, tests/dvui/sched/rules.scm): owners (a
 # handler's block, a task node, an `each` item), cancel by key (`ctx.latest!`,
 # `ctx.cancel!`, `io.latest!` sharing the key table), a `show`n task node, a write
 # that makes its own task stale (R7), a stale read after the item is removed (R9),

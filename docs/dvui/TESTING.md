@@ -406,7 +406,7 @@ In the simulation they never touch the machine; in `real` they are the real thin
 
 `Desktop.open!` and `notify!` are trace lines in the simulation (`open URL`). Headless real
 runs answer a chooser with `BOINK_CHOOSER` (a path, or `dismiss`). An example with all of them:
-`tests/dvui/sched/notes.txt` (for `examples/dvui/notes.roc`).
+`tests/dvui/sched/notes.scm` (for `examples/dvui/notes.roc`).
 
 ### Random events (monkey mode)
 

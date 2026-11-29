@@ -1,0 +1,148 @@
+  @0 t1 start [watch]
+  @0 t1 when: park
+  @0 t2 start [ticker]
+  @0 t1 when: park
+  @0 t2 sleep 100
+  @100 t2 write
+  @100 t2 sleep 100
+  @100 t1 when: park
+  @200 t2 write
+  @200 t2 sleep 100
+  @200 t1 when: park
+  @250 t2 cancel (node gone)
+  @250 t2 sleep: canceled
+  @250 t2 write dropped (canceled)
+  @250 t2 end (canceled)
+  @250 t1 when: park
+  @550 cancel key timer
+  @550 t3 start [on click]
+  @550 t3 take key timer
+  @550 t3 sleep 200
+  @550 t1 when: park
+  @650 cancel key timer
+  @650 t3 cancel (key)
+  @650 t4 start [on click]
+  @650 t3 sleep: canceled
+  @650 t3 write dropped (canceled)
+  @650 t3 end (canceled)
+  @650 t4 take key timer
+  @650 t4 sleep 200
+  @650 t1 when: park
+  @850 t4 write
+  @850 t4 write
+  @850 t4 end
+  @850 t1 when: park
+  @850 cancel key timer
+  @850 t5 start [on click]
+  @850 t5 take key timer
+  @850 t5 sleep 200
+  @850 t1 when: park
+  @950 cancel key timer
+  @950 t5 cancel (key)
+  @950 t5 sleep: canceled
+  @950 t5 write dropped (canceled)
+  @950 t5 end (canceled)
+  @950 t1 when: park
+  @1250 cancel key timer
+  @1250 t6 start [on click]
+  @1250 t6 take key timer
+  @1250 t6 sleep 200
+  @1250 t1 when: park
+  @1250 t7 start [on click]
+  @1250 t8 start [on click > run]
+  @1250 t7 write
+  @1250 t7 end
+  @1250 t1 when: park
+  @1250 t8 take key timer
+  @1250 t6 cancel (key)
+  @1250 t8 sleep 50
+  @1250 t6 sleep: canceled
+  @1250 t6 write dropped (canceled)
+  @1250 t6 end (canceled)
+  @1300 t8 write
+  @1300 t8 write
+  @1300 t8 end
+  @1300 t1 when: park
+  @1610 t9 start [on click]
+  @1610 t10 start [on click > run]
+  @1610 t9 write
+  @1610 t9 end
+  @1610 t1 when: park
+  @1610 t10 sleep 300
+  @1910 t10 write
+  @1910 t10 write
+  @1910 t10 end
+  @1910 t1 when: park
+  @1910 t11 start [on click]
+  @1910 t11 write
+  @1910 t11 write
+  @1910 t11 end
+  @1910 t1 when: park
+  @1910 cancel key busy
+  @1910 t12 start [on click]
+  @1910 t12 take key busy
+  @1910 t12 write
+  @1910 t12 sleep 500
+  @1910 t1 when: park
+  @2010 cancel key busy
+  @2010 t12 cancel (key)
+  @2010 t13 start [on click]
+  @2010 t12 sleep: canceled
+  @2010 t12 write dropped (canceled)
+  @2010 t12 defer applied
+  @2010 t12 end (canceled)
+  @2010 t13 take key busy
+  @2010 t13 write
+  @2010 t13 sleep 500
+  @2010 t1 when: park
+  @2510 t13 write
+  @2510 t13 write
+  @2510 t13 defer applied
+  @2510 t13 end
+  @2510 t1 when: park
+  @2510 t14 start [on click]
+  @2510 frame (turn 2)
+  @2510 t1 when: park
+  @2510 frame (turn 3)
+  @2510 frame (turn 4)
+  @2510 t14 write
+  @2510 t14 write
+  @2510 t14 end
+  @2510 t1 when: park
+  @2510 t1 when: park
+  @2510 t1 when: park
+  @2510 t1 write
+  @2510 t1 write
+  @2510 t1 end
+  @2510 t15 start [on click]
+  @2510 t15 sleep 100
+  @2510 t16 start [on click]
+  @2510 t16 sleep 100
+  @2610 t15 write
+  @2610 t15 sleep 100
+  @2610 t16 write
+  @2610 t16 sleep 100
+  @2610 t15 cancel (block gone)
+  @2610 t15 sleep: canceled
+  @2610 t15 write dropped (canceled)
+  @2610 t15 end (canceled)
+  @2710 t16 write
+  @2710 t16 write
+  @2710 t16 end
+  @2810 t17 start [#rows job]
+  @2810 t17 sleep 50
+  @2860 t17 write
+  @2860 t17 cancel (node gone)
+  @2860 t17 write dropped (canceled)
+  @2860 t17 sleep 10
+  @2860 t17 sleep: canceled
+  @2860 t17 write dropped (canceled)
+  @2860 t17 end (canceled)
+  @2910 t18 start [on click]
+  @2910 t18 sleep 1000
+  @2920 t18 cancel (block gone)
+  @2920 t18 sleep: canceled
+  @2920 t18 failed: ReadAfterCancel("row 3")
+  @2920 t18 write dropped (canceled)
+  @2920 t18 end (canceled)
+  @2920 exit: 18 task(s) started, 0 left, 0 fiber stack(s) in use
