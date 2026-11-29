@@ -249,7 +249,8 @@ scope() {
 	if [ -n "$TIER" ]; then
 		"$ROOT/scripts/job.sh" "$TIER" --timeout "$tmo" ${CI_PEAK:+--peak} -- "$@"
 	else
-		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$tmo" "$@"
+		# --expand-environment=no: systemd-run would expand $VAR in CMD (the ported wrapper's bash -c).
+		systemd-run --user --scope --quiet --expand-environment=no -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$tmo" "$@"
 	fi
 }
 
