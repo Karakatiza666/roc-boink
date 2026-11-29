@@ -2174,12 +2174,10 @@ pub const Gen = struct {
         for (el.attrs) |at| {
             const name = at.name.text(g.src);
             if (std.mem.eql(u8, name, "state")) continue;
-            var pt: Buf = .{};
-            const head = if (g.component) "|scope, props| " else "";
-            try pt.f(g.a, "boink_prop_{d}_{s} = {s}", .{ n, name, head });
+            var pv: Buf = .{};
             switch (at.value) {
-                .none => try pt.s(g.a, "|_, _, _| Bool.True"),
-                .text => |tx| try pt.f(g.a, "|_, _, _| {s}", .{try g.strLit(try decode(g.a, tx.text(g.src)))}),
+                .none => try pv.s(g.a, "|_, _, _| Bool.True"),
+                .text => |tx| try pv.f(g.a, "|_, _, _| {s}", .{try g.strLit(try decode(g.a, tx.text(g.src)))}),
                 .expr => |e| {
                     g.table = .helper;
                     g.resetHelper();
@@ -2189,14 +2187,21 @@ pub const Gen = struct {
                     const lines = try g.prelude(pbs, "m");
                     const k = @intFromEnum(Table.helper);
                     const used_m = lines.len > 0;
-                    try pt.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", g.envParams(k) });
+                    try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", g.envParams(k) });
                     var blk: Block = .{};
                     try blk.lines.appendSlice(g.a, lines);
                     blk.result = try g.codeBuf(c);
-                    try pt.buf(g.a, try g.asExpr(blk));
+                    try pv.buf(g.a, try g.asExpr(blk));
                 },
                 .mixed => unreachable,
             }
+            // BG2: in a component, `_scope` or `_props` when the prop's value does not read it
+            // (a prop passed on reads only `props`; a constant reads neither).
+            var pt: Buf = .{};
+            try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
+            const is_expr = at.value == .expr;
+            if (g.component) try pt.f(g.a, "|{s}scope, {s}props| ", .{ if (is_expr and usesWord(pv.text.items, "scope")) "" else "_", if (is_expr and usesWord(pv.text.items, "props")) "" else "_" });
+            try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
             try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(scope, props)" else "" });
             first = false;
@@ -6116,7 +6121,10 @@ pub const Gen = struct {
         try o.ln(a, 0, "");
         // Only an await or a switch branch with a plain view reads the settle in an op.
         const ox = if (settles and !g.op_settle and g.branch_tables.items.len == 0) ", _boink_settle!" else sx;
-        try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ sp, cx, ox }));
+        // BG2: in a component every arm below but the last reads `scope, props`; with none of them, `_scope, _props`.
+        const op_arms = mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0 or g.branch_tables.items.len > 0 or g.op_settle or mainArms(g.acts.items) > 0 or any_with;
+        const op_sp = if (C and !op_arms) "_scope, _props, " else sp;
+        try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ op_sp, cx, ox }));
         try o.ln(a, 1, "boink_code = boink_o.c");
         try o.ln(a, 1, "match boink_code {");
         // One box function for each table, so each table has one call site (no inlined copies).
@@ -7982,6 +7990,44 @@ test "item holes read their paths (AW13): an item hole reads its bound paths alo
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.explain });
         return error.TestUnexpectedResult;
     };
+}
+
+test "keys mask (KM1): the keys of an inner each over a root field read the lists around it; only a root each gets the stored mark" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, n : U64 }\nModel : { rows : List(Row), tags : List(Str) }\n</script>\n";
+    // html (the op list): the outer each over `rows` (b 1) and the each over `tags` at the root
+    // (b 2) get the stored mark `=`. The inner each over `tags` in the items of `rows` is not
+    // stored (`isStoredEach`: depth 0 only), and its keys read `rows tags` (b 3, `enclosingBits`).
+    const web = head ++ "<main><ul>{#each rows as row (row.id)}<li>{#each tags as t (t)}<b>{t}</b>{/each}</li>{/each}</ul><p>{#each tags as t (t)}<i>{t}</i>{/each}</p></main>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
+    const out = try compile(a, web, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
+    for ([_][]const u8{
+        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"1\", i: 0, j: 0 },\n",
+        "{ c: 1, n: 1, a: \"li\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"3\", i: 1, j: 0 },\n",
+        "{ c: 7, n: 1, a: \"=\", b: \"\", i: 0, j: 0 },\n\t{ c: 4, n: 0, a: \"\", b: \"2\", i: 2, j: 0 },\n",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    if (std.mem.count(u8, out.roc, "a: \"=\"") != 2) return error.TestUnexpectedResult;
+    for ([_][]const u8{
+        "keys  {#each tags as t (t)}  reads rows tags\n",
+        "keys  {#each tags as t (t)}  reads tags\n",
+    }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // DVUI (the view lowering): the inner keys scope is `/rows /tags`, with no stored mark.
+    const dv = head ++ "<window><column>{#each rows as row (row.id)}<column>{#each tags as t (t)}<label>{t}</label>{/each}</column>{/each}</column></window>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
+    const n2 = "boink_scope(\"/rows\", boink_scope(\"=\", Each(boink_k(0), View.node(\"column\", [], [boink_scope(\"/rows /tags\", Each(boink_k(1), ";
+    if (std.mem.indexOf(u8, out2.roc, n2) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n2, out2.roc });
+        return error.TestUnexpectedResult;
+    }
 }
 
 test "index read (IX1): a hole that reads only an item's index reads the index path, and its each gets the index mark" {

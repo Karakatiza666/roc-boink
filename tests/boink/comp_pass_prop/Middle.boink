@@ -1,0 +1,16 @@
+<script lang="roc" component>
+# BG2: a component that passes a prop on to an inner component, and has no hole of its own.
+# The prop functions read `props` alone (`_scope`), the state alone (`_props`) or nothing
+# (`_scope, _props`); its op function reads neither (`_scope, _props`).
+import Inner
+
+Model : { a : Inner.Model, b : Inner.Model, c : Inner.Model, name : Str }
+
+Props : { label : Str }
+</script>
+
+<div class="middle">
+	<Inner state={a} label={label} />
+	<Inner state={b} label={name} />
+	<Inner state={c} label="const" />
+</div>

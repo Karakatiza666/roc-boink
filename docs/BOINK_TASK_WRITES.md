@@ -2854,3 +2854,77 @@ With part B, finding F3 holds everywhere: `AwaitInfo.scope_deps` equals the awai
 | F2: M5 and the stored mark | The design keeps `enclosingBits` in the keys for the stored mark (W5). M5 changes no stored mark in the 45 golden modules; it is killed by a count (`index.txt`: the inner keys hole is no longer called on a bump). So the keys of an inner each may also read only their own paths. That is not in AW13 (Q3) |
 | F3: `scope_deps` | In the view lowering the await key's read set is now its item paths, as `AwaitInfo.scope_deps` (AW9.3). The two are equal there, so `scope_deps` is needed only in an html part view until part B. With part B it is equal to the key's set everywhere and can go (a later cleanup; it removes the `scope  {#await} key` explain rows) |
 | F4: `boink gen` in a golden directory | The goldens were made again in a copy (`.tmp/aw13b/gencmp-a1`), so no `.gitignore` was written into a golden directory |
+
+## BG2 and KM1 result: unused `scope` and `props` in a component, and a test of the keys mask
+
+Base: `af6080c` (first built on `8d34b68`; rebased with no conflict, every golden made again: 48 modules, no diff). Rows BG2 and KM1 of docs/BOINK_CONSOLIDATE.md, both done (2026-11-29). Row SD1 (drop `AwaitInfo.scope_deps`, AW13 F3) is not done: it waits for AW14 D2. Evidence is in `.tmp/bg2/`.
+
+### BG2.1 The bug
+
+The AW14 D2 probe (desktop session) found it. A component that passes a prop on to an inner component gets a prop function that does not read `scope`. `roc build` exits 2 on the warning. It happens on master too.
+
+Reproduction: `tests/boink/comp_pass_prop`. `Parent` uses `Middle` with `label={title}`. `Middle` is a component with no hole of its own. It uses `Inner` three times. On the base `gen.zig`, `roc check app.roc` gives 0 errors and 6 warnings (exit 2), all in `Middle.roc`:
+
+| Function | Base head | Unused |
+|---|---|---|
+| `boink_prop_0_label` (`label={label}`, a prop passed on) | `\|scope, props\|` | `scope` |
+| `boink_prop_1_label` (`label={name}`, a state field) | `\|scope, props\|` | `props` |
+| `boink_prop_2_label` (`label="const"`) | `\|scope, props\|` | `scope`, `props` |
+| `boink_op` (no hole, keys, branch, await or handler arm) | `\|scope, props, boink_o, ...\|` | `scope`, `props` |
+
+### BG2.2 The fix (`zig/boink/src/gen.zig`)
+
+| Place | Change |
+|---|---|
+| `lowerComponent`, the prop functions | The value is made first. Then the head names `scope` and `props` by a text scan of the value (`usesWord`), as BG1 does for `m`. A constant prop (`label="x"`, a bare attribute) reads neither: `\|_scope, _props\|` |
+| `boink_op` | In a component, every arm of the op function but the default arm reads `scope, props`. With no such arm, the head is `\|_scope, _props, ...\|` |
+
+The other functions of a component read both in every golden and in the new case (`boink_view`, `boink_comp`, `boink_list`, `boink_template`, the state function `boink_scope_N`, which reads `scope.step`). Not checked: a component with no hole and no inner component (static markup only), whose `boink_view` may read neither.
+
+### BG2.3 Golden and mutant
+
+| Check | Result |
+|---|---|
+| New golden `tests/boink/comp_pass_prop` (`Parent`, `Middle`, `Inner`) | roc check: no errors. roc test: 2 TestHost expects (each inner use shows its prop; a write of the parent's field reaches the inner use through the prop passed on; the law) |
+| `Inner.roc`, `Parent.roc` on the base | Byte-identical. Only `Middle.roc` differs (4 lines, the heads above) |
+| Mutant: the fix reverted (the base `gen.zig`) | Killed: `Middle.roc differs`, and the base output fails `roc check` (6 warnings, exit 2). `.tmp/bg2/mut-bg2-revert.res` |
+| Other goldens | Byte-identical: no other golden has a component prop that reads one of `scope`, `props` alone, or a component op function with no arm |
+
+### KM1.1 The case
+
+AW13 F2: mutant M5 (the keys of an each drop `enclosingBits`) changed no stored mark in the goldens. The case the design worried about is an inner each over a root field inside an outer each:
+
+```
+{#each rows as row (row.id)}<li>{#each tags as t (t)}<b>{t}</b>{/each}</li>{/each}
+```
+
+The inner keys read `rows tags` (`enclosingBits` adds `rows`). Without `rows`, the keys' read set equals the place of the inner each (`tags`), and the second test of the stored mark (`g.keys.items[keys].deps == placeBits(info.src)`) holds.
+
+### KM1.2 Why M5 alone cannot change a stored mark
+
+`isStoredEach` takes an each at depth 0 only. At depth 0 the each stack is empty, so `enclosingBits` is 0 and M5 changes nothing there. At depth 1 or more `isStoredEach` is false, whatever the keys read. So the two tests are two guards for the same rule. The mutants show it:
+
+| Mutant | Inner keys (html `b`, explain, DVUI scope) | Stored marks (html) | Unit test "keys mask (KM1)" |
+|---|---|---|---|
+| None (the fix) | `3`, `reads rows tags`, `/rows /tags` | 2 (the outer each, the root each over `tags`) | Passes |
+| M5: the keys drop `enclosingBits` | `2`, `reads tags`, `/tags` | 2 | Fails (the mask). Also fail: AW13 "item holes read their paths", IX1 "index read" |
+| M5D: M5, and no depth gate in `isStoredEach` | `2`, `reads tags`, `/tags` | 3 (the inner each too; DVUI `boink_scope("=", Each(boink_k(1)`) | Fails (the mask). The same 3 unit tests fail |
+| D: no depth gate alone | `3`, `reads rows tags`, `/rows /tags` | 2 (the keys test keeps the inner each out) | Passes (its outputs are the ones the test pins) |
+
+Evidence: `.tmp/bg2/mut-km1.res`. Each mutant was applied to `gen.zig`, built into its own prefix, probed, then reverted (`reverted: gen.zig ok`).
+
+### KM1.3 The test
+
+Unit test "keys mask (KM1)" in `gen.zig`. It pins, on html, the inner keys mask (`b: "3"` after the `li` op), the stored mark with the outer keys (`b: "1"`) and with the root keys (`b: "2"`), and the count of stored marks (2). It pins the explain rows `reads rows tags` and `reads tags`. On DVUI it pins `boink_scope("/rows", boink_scope("=", Each(boink_k(0), ... boink_scope("/rows /tags", Each(boink_k(1), ...`. If a later change makes the keys of an inner each read their own paths alone (AW13 F2), this test must change, and the depth gate of `isStoredEach` is then the only guard of the stored mark.
+
+### BG2.4 Gates (each capped, one at a time, under the shared lock; on `af6080c` + change, `.tmp/bg2/r2/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 232 PASS, 0 FAIL (the unit tests with "keys mask (KM1)"; the new golden `comp_pass_prop`; every other golden byte-identical) |
+| `zig build boink-lsp-test` | lsp: 0 failed |
+| `zig build e2e-templates-2` (`-De2e-web-port=8968`: port 8788 was in use by another job) | 11 passed, 0 failed |
+| `scripts/ci.sh --only dvui-tpl,dvui-check` | dvui-check pass, dvui-tpl pass |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+The same gates passed on `8d34b68` + change (`.tmp/bg2/<gate>.res`). The KM1 mutants ran on `8d34b68`. On `af6080c` the base `gen.zig` still fails the new golden (`Middle.roc` differs; `roc check` 6 warnings, exit 2; `.tmp/bg2/r2/goldens.res`).
