@@ -3876,7 +3876,8 @@ pub const Gen = struct {
 
     /// The lists a root handler changes only by edits it reports (W5): fields that a stored
     /// each shows, written by at least one edit statement and by no other leaf (wherever it is
-    /// in the body). None in an item, a component, or a handler that writes `model`.
+    /// in the body). None in an item, a component, or a handler that writes `model`; at most
+    /// one (ED1b).
     fn editLists(g: *Gen, body: *const Body) E![]const []const u8 {
         if (g.component or g.each_stack.items.len > 0) return &.{};
         var good: std.ArrayList([]const u8) = .empty;
@@ -3892,6 +3893,10 @@ pub const Gen = struct {
         };
         var out: std.ArrayList([]const u8) = .empty;
         for (good.items) |f| if (!inList(bad.items, f) and inList(g.stored_fields.items, f) and !inList(out.items, f)) try out.append(g.a, f);
+        // ED1b: a report names no list (the engine applies the reports of a handler to each
+        // each of its `=` lists), so one list only reports: the first in source order. The
+        // edits of another list are plain writes, and that list reconciles in full by its keys.
+        if (out.items.len > 1) out.shrinkRetainingCapacity(1);
         return out.items;
     }
 
@@ -7286,6 +7291,44 @@ test "V2: reports by default; pure acts return their mask, the base report of an
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
         try expectIn(out.roc, &.{ "var $boink_m = m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n", " #b" }, &.{"$boink_a"});
+    }
+}
+
+test "one edit list per handler (ED1b): the first list in source order keeps its `=` and its reports; another list's edits are plain writes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64 }\nModel : { rows : List(Row), items : List(Row), n : U64 }\n</script>\n<main><b onclick={|_| { ";
+    const tail = " }}>b</b>{#each rows as r (r.id)}<p>{r.id}</p>{/each}{#each items as t (t.id)}<i>{t.id}</i>{/each}</main>";
+    const Case = struct { body: []const u8, list: []const u8, want: []const []const u8, not: []const []const u8 };
+    const cases = [_]Case{
+        // `items` first: it keeps `=` and its swap report; the append to `rows` has no report.
+        .{ .body = "items = items.swap(0, 2); rows = rows.append({ id: n }); n = n + 1", .list = "=items", .want = &.{"Ctx.edit!(boink_ctx, \"swap\""}, .not = &.{ "=rows", "Ctx.edit!(boink_ctx, \"append\"" } },
+        // `rows` first: it keeps `=` and its append report; the swap of `items` keeps its bounds check, with no report.
+        .{ .body = "rows = rows.append({ id: n }); items = items.swap(0, 2); n = n + 1", .list = "=rows", .want = &.{ "Ctx.edit!(boink_ctx, \"append\"", "boink_edited(items.swap(" }, .not = &.{ "=items", "Ctx.edit!(boink_ctx, \"swap\"" } },
+        // One list: unchanged.
+        .{ .body = "rows = rows.append({ id: n }); n = n + 1", .list = "=rows", .want = &.{"Ctx.edit!(boink_ctx, \"append\""}, .not = &.{"=items"} },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body, tail });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        const out = compile(a, src, .{ .file = "M.boink", .module = "M" }, &d) catch |e| {
+            std.debug.print("{s}\n{s}\n", .{ c.body, d.out.items });
+            return e;
+        };
+        expectIn(out.roc, c.want, c.not) catch |e| {
+            std.debug.print("body: {s}\n", .{c.body});
+            return e;
+        };
+        // The event's labels have exactly one `=` (`click =items rows n`), and the act has one
+        // edit report besides the base report `arm`.
+        const at = std.mem.indexOf(u8, out.roc, "a: \"click ") orelse return error.TestUnexpectedResult;
+        const ev = out.roc[at + 4 ..][0..std.mem.indexOfScalar(u8, out.roc[at + 4 ..], '"').?];
+        const reports = std.mem.count(u8, out.roc, "Ctx.edit!(boink_ctx, \"") - std.mem.count(u8, out.roc, "Ctx.edit!(boink_ctx, \"arm\"");
+        if (std.mem.count(u8, ev, "=") != 1 or std.mem.indexOf(u8, ev, c.list) == null or reports != 1) {
+            std.debug.print("body: {s}\nevent {s}, reports {d}; want one {s} and one report in:\n{s}\n", .{ c.body, ev, reports, c.list, out.roc });
+            return error.TestUnexpectedResult;
+        }
     }
 }
 

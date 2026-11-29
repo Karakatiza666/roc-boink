@@ -71,11 +71,13 @@ click #swap-append
 expect calls 2
 expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9"
 expect law
-# Two lists in one handler (a swap of `items`, then an append to `rows`): both reconcile
-# in full (before ED1 each applied the reports of both: `rows` took the swap of `items`,
-# and `items` mounted an item for the append).
+# Two lists in one handler (a swap of `items`, then an append to `rows`): a report does
+# not name its list, so boink reports the edits of the first list only (ED1b). `items`
+# applies its swap with no keys call; `rows` reconciles in full: the keys hole, the new
+# label and the 7 kept labels, which a write of `rows` reaches (13 calls before ED1b, when
+# both lists reconciled in full; before ED1 each applied the reports of both).
 click #both
-expect calls 13
+expect calls 9
 expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9" "r10"
 expect texts label.got "A" "B" "C"
 expect law

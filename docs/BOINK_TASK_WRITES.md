@@ -2992,3 +2992,43 @@ Each capped, one at a time, on `5052d22` with the change (`.tmp/tc2/b-*.res`, lo
 boink, core and the engine are unchanged, so boink-test, desktop-test-1 and dvui-test-sched were not run.
 
 Row DP5b (drop the `/greet` limit, keep a spec that writes while the task waits) is covered by TC2.2 except its note on `ssr_await_check`, whose clicks still come after the settle; the write while the task waits is `ssr_await_write_check`.
+
+## ED1b result: one edit list per handler
+
+Base: `6d91fc8`. Row ED1b of docs/BOINK_CONSOLIDATE.md, done (2026-11-29). Design: `.tmp/design/ed1b.md`, option B. Option A (each report names its list) is held as row ED1c. Evidence is in `.tmp/ed1b/`.
+
+### ED1b.1 The change (`zig/boink/src/gen.zig`)
+
+| Place | Change |
+|---|---|
+| `editLists` | After the loop that fills the list set, the set is cut to one list: `if (out.items.len > 1) out.shrinkRetainingCapacity(1);`. The kept list is the first in source order of the edit statements |
+| Effect on a handler that edits two lists | The kept list keeps its `=` label and its reports, and applies them O(1). The edits of another list are plain writes: `append`, `prepend`, `concat`, `drop_at` and `[]` are written as any write; `swap`, `insert`, `update` and `set` keep their bounds check, with no report. That list reconciles in full by its keys, as before ED1b |
+| Engine, compile.zig | No change. The compile guard (`Handler.edits` 0 for two or more `=` lists) stays for a hand-written `Ctx.edit!` and for joined `Html.on_edit` acts |
+
+### ED1b.2 Output that changes
+
+| Module | Change |
+|---|---|
+| `examples/dvui_tpl/swap` (`Swap.roc`, act `both`) | The event label `click =/rows /next =/items` becomes `click /rows /next =/items`; the line `Ctx.edit!(boink_ctx, "append", "1")` goes; the explain comment `edits items rows` becomes `edits items`. Every other act is byte-identical |
+| Every other example (31 `.boink` files made again with the base and the capped boink) | Byte-identical |
+| Every golden (48 modules made again in a copy) | Byte-identical |
+
+### ED1b.3 Tests and mutant
+
+| Check | Result |
+|---|---|
+| Unit test "one edit list per handler (ED1b)" | A handler that edits `items` and `rows`, in both orders: the event has exactly one `=` (the first list), the act has one edit report (besides `arm`), and no report for the second list. A one-list handler keeps its report |
+| `examples/dvui_tpl/swap/swap.txt` `both` | `expect calls` 13 to 9: `items` applies its swap with no keys call; `rows` reconciles in full (the keys hole, the new label and the 7 kept labels) |
+| Mutant M1: the cap line removed | Killed by the unit test and by `swap.txt` (`.tmp/ed1b/mut.res`) |
+
+### ED1b.4 Gates (each capped, one at a time, under the shared lock; on `6d91fc8` + change, `.tmp/ed1b/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | The unit tests (97, with "one edit list per handler (ED1b)"), then 232 PASS, 0 FAIL; every golden byte-identical |
+| `zig build boink-lsp-test` | lsp: 0 failed |
+| `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed |
+| `scripts/ci.sh --only dvui-tpl,dvui-check` | dvui-check pass, dvui-tpl pass (`swap.txt` `both` 9 calls) |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+Not done: the `boink explain` note for the dropped list (design 3.1). The handler row prints `edits items` only.

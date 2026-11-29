@@ -9,7 +9,8 @@ import core.Io
 # ED1: the buttons `twice`, `drop-insert` and `swap-append` run two edit statements on
 # `rows` in one handler (two reports). `drop-insert` and `swap-append` apply both (the
 # mount is the last report); `twice` (a mount, then a prepend that shifts it) reconciles in
-# full. `both` edits two lists: a report does not name its list, so both reconcile in full.
+# full. `both` edits two lists: a report does not name its list, so boink reports the edits
+# of the first list only (ED1b): `items` applies its swap, and `rows` reconciles in full.
 Row : { id : U64, name : Str }
 
 Item : { id : U64, q : Str }
