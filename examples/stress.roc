@@ -63,8 +63,9 @@ in_rows = |v| scope("/rows", v)
 
 row_branch : Str -> View(Html.Sel(Row))
 row_branch = |key|
+	# Absolute: a branch's names join the scope around its switch (`/rows`, LC1).
 	scope(
-		"/rows sel",
+		"/rows /sel",
 		el(
 			"li",
 			[class_of(|w| if (w.selected()) "sel ${key}" else key)],

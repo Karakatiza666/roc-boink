@@ -280,20 +280,18 @@ pub fn Engine(comptime H: type) type {
             var arg = holeArg();
             arg.ev = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
-            // `View.effect` (op 6 with `n` 2): its task node writes in the scope of the switch.
-            if (SETS) Compiler.BRANCH_REPLY = sl.keys_deps;
-            defer if (SETS) {
-                Compiler.BRANCH_REPLY = compile.ALL;
-            };
             return addEntry(ti, si, key, lowered, 0);
         }
 
         /// A new entry for slot `si` of template `ti` and `key`: the templates of the ops of
-        /// `lowered` from op `from` on (a derive's child: from 1, after its next derive).
+        /// `lowered` from op `from` on (a derive's child: from 1, after its next derive). They
+        /// compile in the label context of the slot (LC1: a switch branch, a settled await
+        /// part and a derive child resolve their labels as they would inline).
         fn addEntry(ti: u32, si: u32, key: []const u8, lowered: RocTemplate, from: usize) u32 {
             var made: std.ArrayList(u32) = .empty;
             CREATED = &made;
             H.lowered(lowered);
+            if (SETS) Compiler.SEED = tmpl(ti).slots[si].ctx;
             const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
             CREATED = null;
             STAT_COMPILES += 1;
@@ -2744,4 +2742,5 @@ test {
     _ = @import("engine_await_test.zig");
     _ = @import("engine_window_test.zig");
     _ = @import("engine_index_test.zig");
+    _ = @import("engine_context_test.zig");
 }

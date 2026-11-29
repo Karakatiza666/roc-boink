@@ -417,13 +417,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// kind does not use hold a stub.
         /// `gated`: an `each` with a gate, or a SLOT_GATE; `diff` is the gate.
         /// `deps`: the fields `text` reads, `keys_deps` the fields `keys` reads (ALL: unknown).
-        /// A switch has no `keys`: in a switch slot `keys_deps` is the write set of the label
-        /// scope around a switch of `n` 2 (`View.effect`), else ALL (see `once`). A derive of
-        /// `n` 1 keeps its place there (a write set).
+        /// A switch has no `keys` (its `keys_deps` is ALL). A derive of `n` 1 keeps its place
+        /// there (a write set).
         /// `once`: a switch whose branch does not read the key (`Key`, op 6 with `n` 1 or 2):
-        /// one template for every key, remounted when the key changes. A switch of `n` 2
-        /// (`View.effect`) keeps in `keys_deps` the write set of the label scope around it:
-        /// the task node of its branch writes it (`BRANCH_REPLY`).
+        /// one template for every key, remounted when the key changes.
         /// `stored`: the each shows a stored list index for index (a stored mark before its
         /// op, W5): an edit report of a handler that names its list applies to it.
         /// The `deps` of an `each_with` (op 9, `n` 1) on a host with sets: what its items
@@ -435,6 +432,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// IX_ALL for `/` or for paths of more than one bit; `ixDeps` gives the read bits).
         /// Two bytes, not a `Deps`: they fit in the padding, so `Slot` does not grow (a larger
         /// `Slot` costs about 800 B of wasm, IX1).
+        /// `ctx`: a switch, await or derive (whose child the engine compiles on its own, at
+        /// run time): the label context where the slot is, an id of `context` (0: none). The
+        /// engine seeds the child's compile with it (`SEED`, LC1). In the padding on wasm32.
         pub const Slot = struct {
             kind: u8,
             ref: u32,
@@ -452,6 +452,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             fold: bool = false,
             ix: u8 = 0,
             ix_bit: u8 = IX_ALL,
+            ctx: Ctx = no_ctx,
 
             /// The read bits of the index path of the each (ALL: all).
             pub fn ixDeps(sl: *const @This()) u64 {
@@ -479,6 +480,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// in a host without sets.
         pub const Deps = if (use_sets) u64 else void;
         const all_deps: Deps = if (use_sets) ALL else {};
+        /// A label context id (`Slot.ctx`): zero-size in a host without sets.
+        pub const Ctx = if (use_sets) u32 else void;
+        const no_ctx: Ctx = if (use_sets) 0 else {};
 
         pub const Template = if (html) struct {
             html: []u8,
@@ -602,10 +606,15 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The ops are the child of a derive with `n` 0 (the engine sets it while it compiles
         /// one): a read outside any label scope is a read of DERIVE_PLACE, not of all.
         pub var IN_DERIVE: bool = false;
-        /// The write set of a task node at the root of the ops (the engine sets it while it
-        /// compiles the branch of a switch of `n` 2, `View.effect`): the label scope around
-        /// the switch, not all (docs/BOINK_CONSOLIDATE.md 4.2, step X1).
-        pub var BRANCH_REPLY: u64 = ALL;
+        /// The label context for the next compile (`Slot.ctx` of the slot whose child it is;
+        /// the engine sets it, the compile takes it). 0: none, the root (LC1).
+        pub var SEED: u32 = 0;
+        /// The text of the seed of the compile at hand, when the child is not bounded: while
+        /// it is the scope in effect (no scope of the child's own around the op), names join
+        /// to it but the empty label is all (or DERIVE_PLACE), as at the root (LC1: the
+        /// producers write a branch, part or derive child for a root default, BOINK_WRITES
+        /// 3.2). Its own scopes are other texts, so they bound it, as inline.
+        var SEED_AT: ?[*]const u8 = null;
 
         // ---- The paths of the app (sets, H1, docs/BOINK_CONSOLIDATE.md 12). Every path
         // that a set names is kept once. A read path gets the next of 63 read bits; past
@@ -629,6 +638,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         var PTEXT: std.ArrayList(u8) = .empty;
         var WIDS: std.ArrayList(u32) = .empty;
+        /// A label context id (`context`, LC1): bit 0 opaque, bit 1 bounded, and from bit 2
+        /// 1 + the id of its scope's text in the path table (0: none). The text has no read
+        /// bit, so no write mask meets it. At most CTX_MAX bytes; a longer scope is opaque
+        /// (every set all: wide, never stale).
+        const CTX_OPAQUE: u32 = 1;
+        const CTX_BOUNDED: u32 = 2;
+        const CTX_MAX = 512;
         const NO_SET: u32 = 0xFFFF_FFFF;
         /// Writers past this many in one handler or node write all (`writerSet`).
         const MAXW = 32;
@@ -655,13 +671,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// compiled later wakes older writes. A path of 64 KB or more is all. Out of memory
         /// traps, as elsewhere in the host: no error union in the walk.
         noinline fn pathSet(gpa: Allocator, s: []const u8, read: bool) u64 {
-            var k: u32 = 0;
-            while (k < PTEXT.items.len and !sameStr(pathAt(k), s)) k = nextPath(k);
-            if (k == PTEXT.items.len) {
-                if (s.len > 0xFFFF) return ALL;
-                PTEXT.appendSlice(gpa, &.{ NO_BIT, @truncate(s.len), @truncate(s.len >> 8) }) catch @trap();
-                PTEXT.appendSlice(gpa, s) catch @trap();
-            }
+            if (s.len > 0xFFFF) return ALL;
+            const k = pathId(gpa, s);
             if (!read) {
                 addId(gpa, &ACC, k);
                 return 1;
@@ -672,6 +683,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 NREAD += 1;
             }
             return @as(u64, 1) << @intCast(bt.*);
+        }
+
+        /// The id of text `s` (under 64 KB) in the path table, kept now if it is new.
+        noinline fn pathId(gpa: Allocator, s: []const u8) u32 {
+            var k: u32 = 0;
+            while (k < PTEXT.items.len and !sameStr(pathAt(k), s)) k = nextPath(k);
+            if (k == PTEXT.items.len) {
+                PTEXT.appendSlice(gpa, &.{ NO_BIT, @truncate(s.len), @truncate(s.len >> 8) }) catch @trap();
+                PTEXT.appendSlice(gpa, s) catch @trap();
+            }
+            return k;
         }
 
         /// The id of the path after path `k`.
@@ -876,6 +898,46 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return if (n == 0) 0 else record(c.gpa, ids[0..n]) << 32;
         }
 
+        /// The id of the label context at the current op (`Slot.ctx`, LC1): its scope, and
+        /// whether it is opaque; 0 for none (the root). `bounded`: the child's default is the
+        /// scope too (a `View.effect` branch: its task writes the scope around the switch),
+        /// unless the op is at the unbounded root of a seeded child itself. Under a pair
+        /// scope, 0: the sides do not cross (a `@local` or `@shared` in the child is read at
+        /// the root, as before LC1; carrying them cost about 350 B of wasm). Equal scopes
+        /// share one entry of the path table.
+        noinline fn context(c: *Self, bounded: bool) u32 {
+            const flags: u32 = @as(u32, @intFromBool(c.opaque_)) | if (bounded and !c.atSeed()) CTX_BOUNDED else 0;
+            if (c.scope.len == 0 or c.pair[0].len > 0) return flags & CTX_OPAQUE;
+            if (c.scope.len > CTX_MAX) return CTX_OPAQUE;
+            return (pathId(c.gpa, c.scope) + 1) << 2 | flags;
+        }
+
+        /// Compile from the root op in the label context `SEED` (and take it): the child of a
+        /// slot keeps the context of its slot (LC1). Its text is copied: the path table grows
+        /// while the child compiles.
+        fn seeded(c: *Self) Allocator.Error!u32 {
+            var p: usize = 0;
+            const id = SEED;
+            SEED = 0;
+            var buf: [CTX_MAX]u8 = undefined;
+            SEED_AT = null;
+            if (use_sets and id != 0) {
+                c.opaque_ = id & CTX_OPAQUE != 0;
+                if (id >> 2 != 0) {
+                    const t = pathAt((id >> 2) - 1);
+                    @memcpy(buf[0..t.len], t);
+                    c.scope = buf[0..t.len];
+                    if (id & CTX_BOUNDED == 0) SEED_AT = &buf;
+                }
+            }
+            return c.template(&p);
+        }
+
+        /// The scope in effect is the seed of an unbounded child (`SEED_AT`).
+        fn atSeed(c: *Self) bool {
+            return c.scope.ptr == SEED_AT;
+        }
+
         /// Free the paths and the write sets (a host that tears down at exit).
         pub fn freePaths(gpa: Allocator) void {
             PTEXT.clearAndFree(gpa);
@@ -965,7 +1027,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// Path `name` under the label scope: each scope label joined with it at a dot
         /// (wider than one label, never wrong). "" is the scope labels themselves, or all
-        /// outside any scope.
+        /// outside any scope and at the root of an unbounded seeded child (`atSeed`).
         fn underScope(c: *Self, name: []const u8, read: bool) u64 {
             // Under a pair, `@local` is its first side and `@shared` its second (an item of an
             // `each_with` writes its item, or the shared state). Without a pair `@shared` is the
@@ -974,8 +1036,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (std.mem.eql(u8, name, "@shared")) return if (c.pair[1].len > 0) c.pathsOf(c.pair[1], read) else c.underScope("shared", read);
             // `/path`: a path from the root, whatever the scope (`/` alone: all).
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
-            if (c.scope.len == 0) return if (name.len > 0) pathSet(c.gpa, name, read) else if (read and IN_DERIVE) pathSet(c.gpa, DERIVE_PLACE, true) else ALL;
+            if (name.len == 0 and (c.scope.len == 0 or c.atSeed())) return if (read and IN_DERIVE) pathSet(c.gpa, DERIVE_PLACE, true) else ALL;
             if (name.len == 0) return c.pathsOf(c.scope, read);
+            if (c.scope.len == 0) return pathSet(c.gpa, name, read);
             if (inScope(c.scope, name)) return pathSet(c.gpa, name, read);
             var buf: [256]u8 = undefined;
             var m: u64 = 0;
@@ -1053,14 +1116,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         fn compileHtml(gpa: Allocator, ops: []const Op, gates: []const F, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
             var c = Self{ .gpa = gpa, .ops = ops, .gates = gates, .sink = sink, .add = add, .empty = {} };
-            var p: usize = 0;
-            return c.template(&p);
+            return c.seeded();
         }
 
         fn compileTree(gpa: Allocator, ops: []const Op, gates: []const F, empty: *const S, sink: *anyopaque, add: *const fn (*anyopaque, Template) Allocator.Error!u32) Allocator.Error!u32 {
             var c = Self{ .gpa = gpa, .ops = ops, .gates = gates, .sink = sink, .add = add, .empty = empty };
-            var p: usize = 0;
-            return c.template(&p);
+            return c.seeded();
         }
 
         fn str(c: *Self, i: usize, comptime field: []const u8) []const u8 {
@@ -1382,10 +1443,13 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .diff = o.branch,
                         .once = o.code == SWITCH and o.n != 0,
                         .deps = deps,
-                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else if (o.code == SWITCH and o.n == 2) c.writeSet(c.sets("", 0, false)) else all_deps,
+                        .keys_deps = if (is_each) c.sideSets(ob, 0, i, true) else if (o.code == DERIVE and o.n == 1) c.writeSet(c.sets(c.str(i, "a"), 0, false)) else all_deps,
                         .stored = stored,
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
+                        // The child of a switch, await or derive compiles on its own: it keeps
+                        // the context here (LC1). A `View.effect` branch is bounded by it.
+                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context(o.code == SWITCH and o.n == 2) else no_ctx,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };
@@ -1396,10 +1460,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     const mode: u8 = selectMode(@intCast(o.n & 7));
                     // Without bit 3 the set is the label scope's (all at the root), as for a
                     // handler with no labels (W3: boink scopes a set that does not fit in `n`).
-                    // At the root of the branch of a `View.effect`: the scope around its switch.
-                    // A task node with writer tokens (leading its `b`): its writer list (X2b).
+                    // At the root of the branch of a `View.effect`: the scope around its switch
+                    // (a bounded child, LC1). A task node with writer tokens (leading its `b`):
+                    // its writer list (X2b).
                     const wl: u64 = if (use_sets and !c.opaque_ and sameStr(c.str(i, "a"), "task")) c.writersOf(c.str(i, "b"), true) else 0;
-                    const deps: Deps = if (!use_sets) {} else if (wl != 0) wl else if (o.n & 8 == 0 and c.scope.len == 0 and !c.opaque_) BRANCH_REPLY else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false));
+                    const deps: Deps = if (!use_sets) {} else if (wl != 0) wl else c.writeSet(if (o.n & 8 != 0) c.setOf("", o.n >> 4, false) else c.setOf("", ALL, false));
                     if (html) {
                         try b.subs.append(gpa, .{ .kind = &o.a, .arg = &o.b, .act = o.act, .mode = mode, .deps = deps });
                     } else {

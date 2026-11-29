@@ -121,7 +121,7 @@ view = el("div", [], [
 | The labels | The field names, by convention. A wrong label is never a compile error (3.6 has the check) |
 | Typing in the field | Skips the holes in scopes of other fields. The holes outside any scope are "all" and still run |
 | Other root fields | A part in a scope that also reads or writes another root field names it from the root: `scope("draft", input [..., on_keydown(add).writes("draft /todos /next_id")])`, `scope("todos", show(..., [scope("/filter", switch(...))]))` |
-| A `switch` | Its branches compile alone, when their key first shows: the scope around a switch covers its key; a branch puts its own scopes inside (`scope("/rows sel", el("li", ...))` in `examples/stress.roc`). Without them a branch reads and writes all |
+| A `switch` | Its branches compile alone, when their key first shows: the scope around a switch covers its key; a branch puts its own scopes inside (`scope("/rows sel", el("li", ...))` in `examples/stress.roc`). Without them a branch reads and writes all. Its names are those of the scope around the switch (LC1): `.writes("n")` in a branch under `scope("box", ...)` writes `box.n`, as outside a switch; only the empty label (a hole or handler with no labels, a reply) is all at the branch root. The same for a settled `await` part and a `View.computed` child (there the empty label of a hole is the value). A `View.effect` branch is bounded by the scope: its task writes it. A slot right in an item under a pair scope (no scope between) keeps no context: its child reads at the root, as before |
 | The limit | A label is a string: `scope("draft", focus(todos, ...))` compiles. Only the check host finds it |
 
 L4: nothing. boink writes the labels from the expressions.
@@ -391,7 +391,7 @@ The labels:
 | Any other word is under the scope around it: joined to each scope label (`[].n` joins with no dot), or as it is when it names a scope label or a path under one | 3.1, `compile.zig` `underScope`, `scopeText` |
 | `a\|b` is a pair; `@local` and `@shared` are its sides; `@shared` with no pair is the field `shared` | 3.1 |
 | `=x` is checked as `x`; `*`, `=` and `@local` name no new path | 3.1, 3.3 |
-| The branches of a `switch` start at the root (they compile alone) | 3.2 |
+| The branches of a `switch`, a settled `await` part and a `View.computed` child take the names of the scopes around their slot, but at their root the empty label is all (they compile alone; LC1, `compile.zig` `context`, `SEED`) | 3.2 |
 
 The scope of a label is found in the source, with no type check:
 

@@ -481,18 +481,111 @@ test "the task node of a `View.effect` branch (a switch of n 2) writes the label
         const r = try CS.compile(tt.allocator, &.{ el("div", 2), scopeOp("\x01total"), sw, op(TEXT_OF, "", "total", 1) }, &TGATES, &out, OutS.add);
         const t = out.list.items[r];
         try tt.expectEqual(n != 0, t.slots[0].once);
-        // The engine compiles the branch with the switch's `keys_deps` in `BRANCH_REPLY`.
-        CS.BRANCH_REPLY = t.slots[0].keys_deps;
+        // The engine compiles the branch in the switch's label context (`SEED`, LC1): a
+        // `View.effect` branch is bounded by its scope.
+        CS.SEED = t.slots[0].ctx;
         const b = try CS.compile(tt.allocator, &.{sub}, &TGATES, &out, OutS.add);
-        CS.BRANCH_REPLY = compile.ALL;
+        try tt.expectEqual(@as(u32, 0), CS.SEED);
         const want = if (n == 2) t.holes[0].deps else compile.ALL;
         try tt.expectEqual(want, wm(out.list.items[b].subs[0].deps));
     }
-    // With no scope around the switch, all.
+    // With no scope around the switch, all: no context.
     var sw = op(SWITCH, "", "", 3);
     sw.n = 2;
     const r = try CS.compile(tt.allocator, &.{ el("div", 1), sw }, &TGATES, &out, OutS.add);
-    try tt.expectEqual(compile.ALL, out.list.items[r].slots[0].keys_deps);
+    try tt.expectEqual(@as(u32, 0), out.list.items[r].slots[0].ctx);
+    const b = try CS.compile(tt.allocator, &.{sub}, &TGATES, &out, OutS.add);
+    try tt.expectEqual(compile.ALL, out.list.items[b].subs[0].deps);
+}
+
+/// Compile `child` as the engine compiles the child of slot `si` of template `t` (LC1:
+/// seeded with the slot's label context); `seed` false: as before LC1 (the mutant).
+fn childOf(out: *OutS, t: CS.Template, si: usize, child: []const TOp, seed: bool) !CS.Template {
+    CS.SEED = if (seed) t.slots[si].ctx else 0;
+    return out.list.items[try CS.compile(tt.allocator, child, &TGATES, out, OutS.add)];
+}
+
+test "the child of a switch, await or derive compiles in the label context of its slot: a relative name reads and writes as inline; the empty label stays all at its root; its own scopes bound it (LC1)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // scope("box", div[{n}, {k}, switch, await(<p/>), derive]): reads box.n, box.k.
+    var aw = op(compile.AWAIT, "", "", 4);
+    aw.act = 4;
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01box"), el("div", 5), op(TEXT_OF, "", "n", 1), op(TEXT_OF, "", "k", 2), op(SWITCH, "", "", 3), aw, el("p", 0), op(compile.DERIVE, "", "", 5) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    const box_n = t.holes[0].deps;
+    const box_k = t.holes[1].deps;
+    // One context for the three slots: a record equal to one kept is that one.
+    try tt.expect(t.slots[0].ctx != 0);
+    try tt.expectEqual(t.slots[0].ctx, t.slots[1].ctx);
+    try tt.expectEqual(t.slots[0].ctx, t.slots[2].ctx);
+    // The child: <b on click k>{k} {""} {/k} scope("c", {""} <i on click n>)</b>, and a handler with no labels.
+    const child = [_]TOp{ el("b", 4), op(ON, "click k", "", 6), op(TEXT_OF, "", "k", 7), op(TEXT_OF, "", "", 8), op(TEXT_OF, "", "/k", 9), scopeOp("\x01c"), el("i", 1), op(ON, "click n", "", 10), op(TEXT_OF, "", "", 11) };
+    for (0..3) |si| {
+        const in_derive = si == 2;
+        CS.IN_DERIVE = in_derive;
+        defer CS.IN_DERIVE = false;
+        const ct = try childOf(&out, t, si, &child, true);
+        // A relative read and write resolve under `box`, as inline.
+        try tt.expectEqual(box_k, ct.holes[0].deps);
+        // (The slots read `box` itself, which a write of `box.k` wakes too.)
+        try tt.expectEqual(box_k, wm(ct.handlers[0].deps) & (box_n | box_k));
+        // The empty label at the child's root: all (a derive child: its value, DERIVE_PLACE).
+        if (in_derive) try tt.expect(ct.holes[1].deps != compile.ALL and ct.holes[1].deps & (box_n | box_k) == 0) else try tt.expectEqual(compile.ALL, ct.holes[1].deps);
+        // An absolute name stays from the root.
+        try tt.expect(ct.holes[2].deps & box_k == 0);
+        // A scope of its own (`c`, nested): `box.c`, and under it the empty label is that scope.
+        const r_c = try CS.compile(tt.allocator, &.{ el("p", 1), op(TEXT_OF, "", "box.c.n", 1) }, &TGATES, &out, OutS.add);
+        const c_n = out.list.items[r_c].holes[0].deps;
+        try tt.expectEqual(c_n, wm(ct.handlers[1].deps) & (c_n | box_n | box_k));
+        try tt.expect(ct.holes[3].deps != compile.ALL);
+        // Mutant (no seed, as before LC1): the relative name is the root path `k`.
+        const cm = try childOf(&out, t, si, &child, false);
+        try tt.expect(cm.holes[0].deps != box_k);
+        try tt.expect(wm(cm.handlers[0].deps) & box_k == 0);
+    }
+    CS.SEED = 0;
+}
+
+test "label context (LC1): a nested switch keeps the context of its branch; `/@part` stays absolute; an opaque scope crosses; a pair or no scope is no context" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01box"), el("div", 3), op(TEXT_OF, "", "n", 1), op(TEXT_OF, "", "/@part", 2), op(SWITCH, "", "", 3) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    // The branch: scope("sub", switch): the inner switch's context is `box.sub`.
+    const b = try childOf(&out, t, 0, &.{ scopeOp("\x01sub"), op(SWITCH, "", "", 4) }, true);
+    const ib = try childOf(&out, b, 0, &.{ el("i", 0), op(ON, "click n", "", 5) }, true);
+    const r_sub = try CS.compile(tt.allocator, &.{ el("p", 1), op(TEXT_OF, "", "box.sub.n", 1) }, &TGATES, &out, OutS.add);
+    const sub_n = out.list.items[r_sub].holes[0].deps;
+    try tt.expectEqual(sub_n, wm(ib.handlers[0].deps) & (sub_n | t.holes[0].deps | t.holes[1].deps));
+    // A branch with a switch at its root: the same context as its own (one record).
+    const b2 = try childOf(&out, t, 0, &.{op(SWITCH, "", "", 4)}, true);
+    try tt.expectEqual(t.slots[0].ctx, b2.slots[0].ctx);
+    // An await part's root `/@part` (AW5) wins over the context: the hole reads `@part` only.
+    const part = try childOf(&out, t, 0, &.{ scopeOp("\x01/@part"), el("p", 1), op(TEXT_OF, "", "", 6) }, true);
+    try tt.expectEqual(t.holes[1].deps, part.holes[0].deps);
+    try tt.expect(part.holes[0].deps & t.holes[0].deps == 0);
+
+    // A pair (`rows|sel`) around an each, and a switch right in its item: no context (the
+    // sides do not cross; the branch reads at the root, as before LC1).
+    var each = op(EACH, "", "", 7);
+    each.keys = 7;
+    const rp = try CS.compile(tt.allocator, &.{ el("div", 1), scopeOp("\x01rows|sel"), each, el("li", 1), op(SWITCH, "", "", 3) }, &TGATES, &out, OutS.add);
+    const item = out.list.items[out.list.items[rp].slots[0].child];
+    try tt.expectEqual(@as(u32, 0), item.slots[0].ctx);
+
+    // Under a KEYED of a kind the host does not know, every set in the child is all too.
+    const ro = try CS.compile(tt.allocator, &.{ .{ .code = KEYED, .n = 9, .a = .{ .s = "x" } }, op(SWITCH, "", "", 3) }, &TGATES, &out, OutS.add);
+    const ob = try childOf(&out, out.list.items[ro], 0, &.{ el("i", 1), op(ON, "click /n", "", 5), op(TEXT_OF, "", "/n", 6) }, true);
+    try tt.expectEqual(compile.ALL, ob.handlers[0].deps);
+    try tt.expectEqual(compile.ALL, ob.holes[0].deps);
+
+    // No scope around the switch: no context.
+    const rn = try CS.compile(tt.allocator, &.{op(SWITCH, "", "", 3)}, &TGATES, &out, OutS.add);
+    try tt.expectEqual(@as(u32, 0), out.list.items[rn].slots[0].ctx);
+    CS.SEED = 0;
 }
 
 test "writer tokens: a handler's `>path` labels and the leading tokens of a task node's `b` give a writer list of sets made at compile time; the own set is empty; a group is one set; `>/` is all (X2b)" {

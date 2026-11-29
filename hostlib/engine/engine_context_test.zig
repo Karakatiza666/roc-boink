@@ -1,0 +1,327 @@
+//! Tests of the label context of the templates the engine compiles on its own (LC1,
+//! docs/BOINK_WRITES.md 3.2): a switch branch, a settled await part and a derive child (and
+//! a switch in a branch) compile in the label context of their slot, so a relative read
+//! label and a relative write label resolve under the scope around the slot, as they would
+//! inline; a part's `/@part` root stays absolute. A fake host: a function is a number, a
+//! string and a table are slices of the test allocator (a table that is not dropped is a leak).
+
+const std = @import("std");
+const compile = @import("compile.zig");
+const Engine = @import("engine.zig").Engine;
+
+const tt = std.testing;
+const A = tt.allocator;
+const NONE = compile.NONE;
+
+fn unused() noreturn {
+    @panic("context test: a path the test does not use");
+}
+
+const TS = struct {
+    s: []const u8 = "",
+    own: bool = false,
+    pub fn len(t: TS) usize {
+        return t.s.len;
+    }
+};
+
+fn List(comptime T: type) type {
+    return struct {
+        elements_ptr: ?[*]T = null,
+        length: usize = 0,
+        capacity_or_alloc_ptr: usize = 0,
+        const L = @This();
+        pub fn items(l: L) []T {
+            return if (l.elements_ptr) |p| p[0..l.length] else &.{};
+        }
+        pub fn len(l: L) usize {
+            return l.length;
+        }
+        pub fn fromSlice(s: []const T, _: anytype) L {
+            return .{ .elements_ptr = @constCast(s.ptr), .length = s.len, .capacity_or_alloc_ptr = s.len };
+        }
+        pub fn incref(_: L, _: usize) void {}
+        pub fn decref(_: L, _: anytype) void {}
+    };
+}
+
+const TOp = struct { code: u8, n: u32 = 0, a: TS = .{}, b: TS = .{}, text: u32 = 0, keys: u32 = 0, act: u32 = 0, branch: u32 = 0 };
+/// `rc`: the references to a table the test made (null: ops the test owns).
+const TTemplate = struct {
+    ops: List(TOp),
+    gates: List(u32) = .{},
+    rc: ?*u32 = null,
+    pub fn incref(t: TTemplate, n: isize) void {
+        if (t.rc) |r| r.* += @intCast(n);
+    }
+    /// Drop one reference; the last one frees the ops.
+    fn drop(t: TTemplate) void {
+        const r = t.rc orelse return;
+        r.* -= 1;
+        if (r.* > 0) return;
+        A.free(t.ops.items());
+        A.destroy(r);
+    }
+};
+
+/// Function numbers: text holes (each gives its own number as text).
+const F_N = 1; // the root's {n}: box.n
+const F_K = 2; // the root's {k}: box.k
+const F_SKEY = 3; // the key of the switch (and of the inner switch)
+const F_BRANCH = 4; // the branch table of the switch
+const F_INNER = 5; // the branch table of the switch in the branch
+const F_BK = 6; // {k} in the branch
+const F_AKEY = 7; // the await's key
+const F_START = 8; // the await's start
+const F_RENDER = 9; // op 0 of the settled table
+const F_PK = 10; // {k} in the part
+const F_PV = 11; // a hole of the part value, under `/@part`
+const F_CHILD = 12; // the derive's table (F_CHILD + 1: the next derive, the same value)
+const F_DV = 14; // the derive child's hole of its value (no labels)
+const F_DK = 15; // {k} in the derive child
+const F_ACT = 20; // every handler's act
+
+/// The text holes called, in order.
+var CALLS: std.ArrayList(u32) = .empty;
+/// The pending blocks of the awaits the host saw start.
+var STARTS: std.ArrayList(u32) = .empty;
+
+fn made(ops: []const TOp) TTemplate {
+    const o = A.dupe(TOp, ops) catch @panic("oom");
+    const rc = A.create(u32) catch @panic("oom");
+    rc.* = 1;
+    return .{ .ops = .{ .elements_ptr = o.ptr, .length = o.len, .capacity_or_alloc_ptr = o.len }, .rc = rc };
+}
+
+fn on(labels: []const u8) TOp {
+    return .{ .code = compile.ON, .a = .{ .s = labels }, .act = F_ACT };
+}
+
+fn hole(b: []const u8, f: u32) TOp {
+    return .{ .code = compile.TEXT_OF, .b = .{ .s = b }, .text = f };
+}
+
+fn el(tag: []const u8, n: u32) TOp {
+    return .{ .code = compile.EL, .n = n, .a = .{ .s = tag } };
+}
+
+/// The branch: `<b on click k>{k} {switch: <i on click n/>}</b>` (relative labels only).
+fn branchTable() TTemplate {
+    return made(&.{ el("b", 2), on("click k"), hole("k", F_BK), .{ .code = compile.SWITCH, .b = .{ .s = "/key" }, .text = F_SKEY, .branch = F_INNER } });
+}
+
+/// The switch in the branch: `<i on click n/>`.
+fn innerTable() TTemplate {
+    return made(&.{ el("i", 0), on("click n") });
+}
+
+/// The settled part: op 0 its render, then `<p on click k>{k} scope("/@part", <u>{v}</u>)</p>`.
+fn partTable() TTemplate {
+    return made(&.{ .{ .code = compile.TEXT_OF, .text = F_RENDER }, el("p", 2), on("click k"), hole("k", F_PK), .{ .code = compile.KEYED, .a = .{ .s = "\x01/@part" } }, el("u", 1), hole("", F_PV) });
+}
+
+/// The derive child: op 0 the next derive, then `<s on click k>{value} {k}</s>`.
+fn childTable() TTemplate {
+    return made(&.{ .{ .code = compile.DERIVE, .branch = F_CHILD + 1 }, el("s", 2), on("click k"), hole("", F_DV), hole("k", F_DK) });
+}
+
+const H = struct {
+    pub const RocStr = TS;
+    pub const Callable = u32;
+    pub const EnvList = List(u64);
+    pub const KeyList = List(TS);
+    pub const BoolList = List(bool);
+    pub const CallArg = struct { model: usize, env: EnvList, ev: TS, block: u32 };
+    pub const PairArg = struct { old: usize, new: usize, env: EnvList, map: EnvList };
+    pub const RocTemplate = TTemplate;
+    pub const Op = TOp;
+    pub const Model = usize;
+    pub const no_model: usize = 0;
+    pub const no_ev = TS{};
+    pub const roc_host: u8 = 0;
+    pub const gpa = A;
+
+    pub const output = compile.Output.html;
+    pub const gates = false;
+    pub const sets = true;
+    pub const debug = true;
+    pub const dev = true;
+    pub const check_default = false;
+    pub const style_groups = true;
+    pub const mount_writes_false = false;
+    pub const hint_shape = "";
+    pub const hint_gate = "";
+
+    pub fn box(m: usize) usize {
+        return m;
+    }
+    pub fn increfModel(_: usize) void {}
+    pub fn slice(s: *const TS) []const u8 {
+        return s.s;
+    }
+    pub fn strOf(s: *const TS) []const u8 {
+        return s.s;
+    }
+    pub fn rocStr(key: []const u8) TS {
+        return .{ .s = A.dupe(u8, key) catch oom(), .own = true };
+    }
+    pub fn dropStr(s: TS) void {
+        if (s.own) A.free(s.s);
+    }
+    pub fn dropKeys(_: KeyList) void {
+        unused();
+    }
+    pub fn callErased(f: u32, out: anytype, arg: anytype) void {
+        if (@TypeOf(out) == *TTemplate) {
+            // A branch gets its key in `ev` (the callee owns it).
+            dropStr(arg.ev);
+            out.* = switch (f) {
+                F_BRANCH => branchTable(),
+                F_INNER => innerTable(),
+                F_CHILD => childTable(),
+                // The same value: no new table.
+                F_CHILD + 1 => .{ .ops = .{} },
+                else => unused(),
+            };
+            return;
+        }
+        if (@TypeOf(out) != *TS) unused();
+        CALLS.append(A, f) catch oom();
+        var b: [8]u8 = undefined;
+        out.* = rocStr(if (f == F_SKEY or f == F_AKEY) "a" else std.fmt.bufPrint(&b, "{d}", .{f}) catch unreachable);
+    }
+    pub fn startAwait(bh: u32, _: u32, arg: *CallArg) void {
+        STARTS.append(A, bh) catch oom();
+        dropStr(arg.ev);
+    }
+    pub fn dropTable(t: TTemplate) void {
+        t.drop();
+    }
+    pub fn oom() noreturn {
+        @panic("context test: out of memory");
+    }
+    pub fn fail(comptime msg: []const u8) noreturn {
+        @panic(msg);
+    }
+
+    pub fn lowered(_: TTemplate) void {}
+    pub fn dropLowered(t: TTemplate) void {
+        t.drop();
+    }
+    pub fn sendTemplate(_: u32, _: anytype) void {}
+    pub fn clone(_: u32, _: u32, _: u32) void {}
+    pub fn writeHole(_: u32, _: anytype, _: []const u8, _: bool) void {}
+    pub fn writeStyle(_: u32, _: u32, _: anytype) void {}
+    pub fn on(_: u32, _: anytype, _: u32) void {}
+    pub fn sub(_: u32, _: anytype, _: u32) void {}
+    pub fn unsub(_: u32, _: u32) void {}
+    pub fn move(_: u32, _: u32) void {}
+    pub fn remove(_: u32) void {}
+    pub fn onFree(_: u32) void {}
+    pub fn onWriteFrom(_: u32) void {}
+    pub fn gateReady() bool {
+        return false;
+    }
+    pub fn increfBefore() void {}
+    pub fn beforeModel() usize {
+        return 0;
+    }
+    pub fn actStart(_: u32, _: anytype) u32 {
+        return 0;
+    }
+    pub fn actEnd(_: u32) void {}
+    pub fn refreshed() void {}
+    pub fn checked() void {}
+};
+
+const E = Engine(H);
+
+/// `scope("box", <div on other>{n} {k} {switch} {await: <p/>} {derive}</div>)`: the root
+/// holes read box.n and box.k; handler 0 writes `other`, a path no hole reads. The keys of
+/// the switches and the await read `key`, the derive `todos`.
+fn viewOps() [11]TOp {
+    return .{
+        .{ .code = compile.KEYED, .a = .{ .s = "\x01box" } },
+        el("div", 5),
+        on("other /other"),
+        el("p", 1),
+        hole("n", F_N),
+        el("p", 1),
+        hole("k", F_K),
+        .{ .code = compile.SWITCH, .b = .{ .s = "/key" }, .text = F_SKEY, .branch = F_BRANCH },
+        .{ .code = compile.AWAIT, .b = .{ .s = "/key" }, .text = F_AKEY, .act = F_START },
+        el("p", 0),
+        .{ .code = compile.DERIVE, .b = .{ .s = "/todos" }, .branch = F_CHILD },
+    };
+}
+
+/// The root's slot `si`: its first kid block.
+fn kidOf(i: u32, si: usize) u32 {
+    return E.blk(i).slots[si].kids.items[0];
+}
+
+/// The text holes a write of handler `h` of block `i` calls, as `runActs` would refresh
+/// after its acts (sorted).
+fn writeBy(i: u32, h: usize) []u32 {
+    CALLS.clearRetainingCapacity();
+    E.DEPS = E.Compiler.writeMask(E.tmpl(E.blk(i).tmpl).handlers[h].deps);
+    E.writeFrom(i);
+    E.refreshAll(.full);
+    std.mem.sort(u32, CALLS.items, {}, std.sort.asc(u32));
+    return CALLS.items;
+}
+
+fn cleanup() void {
+    E.removeRoot();
+    // The entries keep the tables they were compiled from.
+    for (E.SWITCH.items) |e| if (e.child != NONE) e.lowered.drop();
+    E.devDeinit();
+    if (E.ENV_LIST.elements_ptr != null) E.ENV_LIST.decref(0);
+    E.ENV_LIST = .{};
+    E.ENV_OK = false;
+    inline for (.{ &E.BLOCKS, &E.FREE_BLOCKS, &E.ENV, &E.STEPS, &E.STEP_BYTES, &E.SEL_OLD, &E.REPORT }) |l| {
+        l.deinit(A);
+        l.* = .empty;
+    }
+    STARTS.deinit(A);
+    STARTS = .empty;
+    CALLS.deinit(A);
+    CALLS = .empty;
+    E.Compiler.freePaths(A);
+}
+
+test "label context (LC1): a relative write and read label in a switch branch, a switch in it, a settled await part and a derive child resolve under the scope around the slot; `/@part` stays absolute" {
+    defer cleanup();
+    var o = viewOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &o, .length = o.len, .capacity_or_alloc_ptr = o.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expect(E.settle(STARTS.items[0], partTable()));
+    const rt = E.tmpl(root);
+    const box_n = rt.holes[0].deps;
+    const box_k = rt.holes[1].deps;
+
+    const branch = kidOf(0, 0);
+    const inner = kidOf(branch, 0);
+    const part = kidOf(0, 1);
+    const child = kidOf(0, 2);
+    // Each child's relative read `k` is box.k, as the root's {k}.
+    try tt.expectEqual(box_k, E.tmpl(E.blk(branch).tmpl).holes[0].deps);
+    try tt.expectEqual(box_k, E.tmpl(E.blk(part).tmpl).holes[0].deps);
+    try tt.expectEqual(box_k, E.tmpl(E.blk(child).tmpl).holes[1].deps);
+    // The part's `/@part` root wins: its hole reads `@part`, no field.
+    try tt.expect(E.tmpl(E.blk(part).tmpl).holes[1].deps & (box_n | box_k) == 0);
+    // The derive child's hole with no labels reads its value (DERIVE_PLACE), no field.
+    try tt.expect(E.tmpl(E.blk(child).tmpl).holes[0].deps & (box_n | box_k) == 0);
+
+    // Each child's `click k` writes box.k: it calls the root's {k} and the children's {k}, not {n}.
+    const ks = [_]u32{ F_K, F_BK, F_PK, F_DK };
+    try tt.expectEqualSlices(u32, &ks, writeBy(branch, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(part, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(child, 0));
+    // The switch in the branch: its `click n` writes box.n, the root's {n} only.
+    try tt.expectEqualSlices(u32, &.{F_N}, writeBy(inner, 0));
+    // A write of a path nothing reads calls nothing.
+    try tt.expectEqualSlices(u32, &.{}, writeBy(0, 0));
+}
