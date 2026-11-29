@@ -1,0 +1,34 @@
+test "DVUI scripts/signup"
+ok 1 expect-attr css "#submit" "disabled" ""
+ok 2 expect-count css "label.error" 0
+ok 3 fill css "#name" "Ann"
+ok 4 expect-attr css "#name" "value" "Ann"
+ok 5 expect-calls 2
+ok 6 fill css "#email" "ann"
+ok 7 expect-count css "label.error" 1
+ok 8 expect-text css "label.error" "Not an email"
+ok 9 expect-blocks 2
+ok 10 fill css "#email" "ann@x.org"
+ok 11 expect-count css "label.error" 0
+ok 12 expect-blocks 1
+ok 13 host "slide" "#age" "42"
+ok 14 expect-attr css "#age" "value" "42"
+ok 15 host "pick" "#country" "pt"
+ok 16 expect-attr css "#country" "selected" "pt"
+ok 17 host "toggle" "#agree"
+ok 18 expect-checked css "#agree" true
+ok 19 expect-no-attr css "#submit" "disabled"
+ok 20 host "expect" "started" "0"
+ok 21 click css "#submit"
+ok 22 expect-calls 2
+ok 23 host "expect" "started" "1"
+ok 24 expect-text css "window" "NameEmailAge42CountryUkrainePortugalGeorgiaI agreeSign upsending"
+ok 25 fill css "#name" "Ann"
+ok 26 expect-attr css "#name" "value" "Ann"
+ok 27 host "toggle" "#agree"
+ok 28 expect-checked css "#agree" false
+ok 29 expect-attr css "#submit" "disabled" ""
+ok 30 fill css "#email" ""
+ok 31 expect-count css "label.error" 0
+ok 32 expect-law
+passed 32 of 32

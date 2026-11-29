@@ -1,0 +1,72 @@
+test "DVUI scripts/overlays"
+ok 1 host "expect" "rects" "tests/dvui/goldens/overlays-start.rects"
+ok 2 host "press" "menu" @0
+ok 3 host "expect" "shown" "#open" "true"
+ok 4 host "expect" "rects" "tests/dvui/goldens/overlays-menu.rects"
+ok 5 click css "#open"
+ok 6 expect-text css "#log" "open"
+ok 7 host "expect" "shown" "#open" "false"
+ok 8 host "press" "menu" @0
+ok 9 host "press" "menu" @1
+ok 10 click css "#recent1"
+ok 11 expect-text css "#log" "recent"
+ok 12 host "expect" "shown" "#recent1" "false"
+ok 13 click css "#help"
+ok 14 expect-text css "#log" "help"
+ok 15 click css "#ask"
+ok 16 expect-count css "dialog" 1
+ok 17 host "expect" "rects" "tests/dvui/goldens/overlays-dialog.rects"
+ok 18 host "click_at" "#ask" "4" "4"
+ok 19 expect-text css "#log" "dismissed"
+ok 20 expect-count css "dialog" 0
+ok 21 click css "#ask"
+ok 22 click css "#yes"
+ok 23 expect-text css "#log" "yes"
+ok 24 expect-count css "dialog" 0
+ok 25 click css "#ask"
+ok 26 press focused "Escape"
+ok 27 expect-text css "#log" "dismissed"
+ok 28 expect-count css "dialog" 0
+ok 29 click css "#toggle"
+ok 30 host "expect" "shown" "#popbody" "true"
+ok 31 host "expect" "rects" "tests/dvui/goldens/overlays-popover.rects"
+ok 32 click css "#inpop"
+ok 33 expect-text css "#log" "inpop"
+ok 34 press focused "Escape"
+ok 35 host "expect" "shown" "#popbody" "false"
+ok 36 click css "#toggle"
+ok 37 host "expect" "shown" "#popbody" "true"
+ok 38 host "press" "#log"
+ok 39 host "expect" "shown" "#popbody" "false"
+ok 40 pointer-move css "#hovanchor"
+ok 41 host "expect" "shown" "#hovbody" "true"
+ok 42 expect-text css "#log" "hover open"
+ok 43 pointer-move css "#tabs"
+ok 44 host "expect" "shown" "#hovbody" "false"
+ok 45 expect-text css "#log" "hover closed"
+ok 46 host "expect" "shown" "#ctxcopy" "false"
+ok 47 host "context" "#ctxtarget"
+ok 48 host "expect" "shown" "#ctxcopy" "true"
+ok 49 click css "#ctxcopy"
+ok 50 expect-text css "#log" "copy"
+ok 51 host "expect" "shown" "#ctxcopy" "false"
+ok 52 expect-count css "#ta" 1
+ok 53 expect-count css "#tb" 0
+ok 54 host "pick" "#tabs" "b"
+ok 55 expect-attr css "#tabs" "selected" "b"
+ok 56 expect-count css "#ta" 0
+ok 57 expect-text css "#tb" "B content"
+ok 58 host "expect" "rects" "tests/dvui/goldens/overlays-tabs.rects"
+ok 59 host "drag" "#split" "200" "20" "100" "20"
+ok 60 expect-attr css "#split" "value" "0.2449"
+ok 61 host "expect" "rects" "tests/dvui/goldens/overlays-split.rects"
+ok 62 host "expect" "shown" "#morebody" "false"
+ok 63 host "press" "#more"
+ok 64 host "expect" "shown" "#morebody" "true"
+ok 65 expect-law
+ok 66 host "press" "#more"
+ok 67 host "expect" "shown" "#morebody" "false"
+ok 68 host "press" "#host"
+ok 69 host "expect" "shown" "#hostbody" "true"
+ok 70 expect-law
+passed 70 of 70

@@ -12,7 +12,7 @@ import core.Lens
 
 # CSS M1 (docs/gpu/styling-css.md): examples/dvui/todos.roc with its look written as
 # CSS, a small stylesheet plus inline `Dvui.style("...")`, instead of typed props. The
-# same view, so the same nodes: tests/dvui/scripts/todos-look.txt checks that both
+# same view, so the same nodes: tests/dvui/scripts/todos-look.scm checks that both
 # give the same goldens byte for byte.
 Todo : { id : Str, title : Str, done : Bool }
 

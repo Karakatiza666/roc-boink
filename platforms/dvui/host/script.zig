@@ -743,7 +743,7 @@ const host_main = @import("main.zig");
 /// Phase 13: after a `real` script the IO threads (HTTP pool, stdio, WebSocket IO threads)
 /// have ended and the fds are those of the start (pool threads end a little after their
 /// pool's deinit: up to 3 s).
-fn exitIoCheck(r: *Run, fds0: usize) void {
+pub fn exitIoCheck(r: *Run, fds0: usize) void {
     var threads = host_main.countDir("/proc/self/task");
     var fds = host_main.countDir("/proc/self/fd");
     var waited: usize = 0;
@@ -1284,6 +1284,16 @@ pub const Dv = if (!use_dvui) struct {
     /// and the steps the script driver has no verb for (a focus with no click, a key by its
     /// spec name). Test-only: only the spec driver references it, so no other host compiles it.
     pub const spec = struct {
+        /// The plays' clock held across a step that is not timed, as `step` holds it for the
+        /// script verbs: only `advance` (and the timed host verbs) move the plays.
+        pub fn hold() void {
+            holdBegin();
+        }
+
+        pub fn release() void {
+            holdEnd();
+        }
+
         pub fn start(r: *Run) void {
             open(r);
         }

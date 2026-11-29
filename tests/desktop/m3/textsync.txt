@@ -1,4 +1,4 @@
-# Milestone M3: the DVUI textsync intents (tests/dvui/scripts/textsync.txt, the round-2
+# Milestone M3: the DVUI textsync intents (tests/dvui/scripts/textsync.scm, the round-2
 # prototype's 7 checks) on a real Blitz document (tests/desktop/m3/forms.roc).
 # 1. A button click gives exactly one `click`; its hole writes the count.
 click #inc

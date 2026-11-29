@@ -1,5 +1,5 @@
 # examples/dvui/counter.roc in a real window (phase 14): the steps of
-# tests/dvui/scripts/counter.txt as real DVUI events between real frames, with
+# tests/dvui/scripts/counter_dvui.scm as real DVUI events between real frames, with
 # the same dispatch log; the law after every turn and handler; idle CPU; a
 # screenshot; the window closed as a window manager closes it (exit code 0).
 expect text label "0"

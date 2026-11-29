@@ -1,0 +1,22 @@
+test "DVUI scripts/todos-look"
+ok 1 fill css "#new" "milk"
+ok 2 press focused "Enter"
+ok 3 fill css "#new" "eggs"
+ok 4 press focused "Enter"
+ok 5 fill css "#new" "bread"
+ok 6 press focused "Enter"
+ok 7 host "toggle" "row.todo checkbox" @1
+ok 8 expect-count css "row.todo" 3
+ok 9 host "expect" "rects" "tests/dvui/goldens/todos.rects"
+ok 10 host "expect" "styles" "tests/dvui/goldens/todos.styles"
+ok 11 pointer-move css "row.todo" @0
+ok 12 host "expect" "styles" "tests/dvui/goldens/todos-hover.styles"
+ok 13 click css "#theme"
+ok 14 host "expect" "styles" "tests/dvui/goldens/todos-dark.styles"
+ok 15 click css "row.todo button.remove" @0
+ok 16 expect-count css "row.todo" 2
+ok 17 host "expect" "rects" "tests/dvui/goldens/todos-removed.rects"
+ok 18 expect-law
+ok 19 pointer-move css "row.todo" @1
+ok 20 host "expect" "restyles" "0"
+passed 20 of 20

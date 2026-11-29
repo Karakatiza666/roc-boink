@@ -7,7 +7,9 @@
 # (the reason after it is the runner's own words). A runner that refuses a step of the spec
 # (`Step.refusal`), or has no app of its vocabulary (`Step.app_for`: "the HOST runner needs"),
 # prints `test "..."` and one `error` line in place of the step lines; that
-# runner's golden is DIR/NAME.HOST.verdict, which exists only while HOST refuses the spec.
+# runner's golden is DIR/NAME.HOST.verdict, which exists only while HOST refuses the spec, or
+# when `only` blocks give HOST other step lines than the runners of NAME.verdict (SP4b:
+# tests/dvui/scripts/tween_flip.dvui.verdict, the engine's lines without the walk's checks).
 # A runner that a spec's `(hosts ...)` does not name prints one `skip "NAME" only HOST...`
 # line, which passes with no golden.
 # GOLDEN, when given, replaces the golden (the gates' mutant of a changed golden line).

@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# Equality gates in the engine (improve-A batch 1, tests/dvui/scripts/gates.txt): the
+# Equality gates in the engine (improve-A batch 1, tests/dvui/scripts/gates.scm): the
 # gated `Dvui.focus` refreshes its part only when the part changed; the gated `Dvui.each`
 # skips an unchanged list (no keys call) and refreshes only the kept items that changed;
 # a gated each inside an item that moved in the same write is not gated (its env changed).

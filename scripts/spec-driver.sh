@@ -2,7 +2,7 @@
 # The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
 # spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
-# tests/desktop/specs/*.scm and tests/parity/specs/*.scm) goes through
+# tests/dvui/scripts/*.scm, tests/desktop/specs/*.scm and tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
 # lines (`--boink-spec`), and the verdict lines must equal the spec's golden (DIR/NAME.verdict,
@@ -16,7 +16,8 @@
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
 # tests/parity/specs/ on the web and desktop runners (their `(hosts web desktop)`: the DVUI
-# drivers skip them; SP4a).
+# drivers skip them; SP4a), those of tests/dvui/scripts/ (the DVUI app scripts, SP4b) on the
+# DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the desktop skips them).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
@@ -24,8 +25,10 @@
 # dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
 # dvui-walk: HOST is the walk spec host library (`main_walk_spec.zig` on DVUI's testing
 # backend; zig build spec-dvui-walk -Ddvui passes it). Each app is linked with it (`zig cc`).
-# Each app runs 60 s at most. Work files: .tmp/spec-HOST/. BLESS=1 writes the goldens from
-# this runner's lines, with no mutant.
+# Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
+# --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
+# 6.8). Work files: .tmp/spec-HOST/. BLESS=1 writes the goldens from this runner's lines, with
+# no mutant. SPECS="A.scm ..." runs only those specs.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
@@ -49,7 +52,16 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/desktop/specs/*.scm tests/parity/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/desktop/specs/*.scm tests/parity/specs/*.scm)
+# SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
+if [ -n "${SPECS:-}" ]; then
+	read -r -a specs <<<"$SPECS"
+	mutant=0
+fi
+
+# Emit writes DIR/NAME.txt per spec: two specs of one file name would share their lines.
+dup=$(for s in "${specs[@]}"; do basename "$s"; done | sort | uniq -d)
+[ -z "$dup" ] || { echo "spec-$host: two specs have the file name $dup (the lines and goldens are by name): rename one" >&2; exit 2; }
 
 # The step lines of every spec for this runner.
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
@@ -62,53 +74,100 @@ if [ "$host" = desktop ]; then
 	pf=./${pf#"$root"/}
 fi
 
-# build_app DIR SRC EXE: SRC (a path from DIR) built on the spec host into EXE.
+# build_app DIR SRC EXE [OPT]: SRC (a path from DIR) built on the spec host into EXE (--opt=OPT,
+# default dev).
 build_app() {
-	local dir=$1 src=$2 exe=$3 log=$3.build
+	local dir=$1 src=$2 exe=$3 opt=${4:-dev} log=$3.build
 	rm -f "$exe" "$exe.a"
 	if [ "$host" = desktop ]; then
 		# An html app on the desktop platform linked with the spec host (spec.roc's inputs).
-		(cd "$dir" && "$roc" build --opt=dev --replace-dep ./platforms/web/main.roc "$pf" --output="$exe" "$src") >"$log" 2>&1
+		(cd "$dir" && "$roc" build --opt="$opt" --replace-dep ./platforms/web/main.roc "$pf" --output="$exe" "$src") >"$log" 2>&1
 	else
-		(cd "$dir" && "$roc" build --opt=dev --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
+		(cd "$dir" && "$roc" build --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
 	fi
 	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-$host: $src did not build" >&2; return 1; }
 }
 
-# run_lines EXE LINES OUT: the verdict lines; exit 1 is a failed spec, which its golden may
-# expect; more is a crash, the time limit or an end that is not clean.
+# The time limit of one run: the walk's frames take longer (the old dvui-test-walk gave a
+# script 120 s).
+limit=60
+[ "$host" = dvui-walk ] && limit=120
+
+# run_lines EXE LINES OUT [ENV...]: the verdict lines; exit 1 is a failed spec, which its
+# golden may expect; more is a crash, the time limit or an end that is not clean.
 run_lines() {
-	local flag=
+	local exe=$1 lines=$2 out=$3 flag=
+	shift 3
 	[ "$host" = desktop ] && flag=--boink-check
-	timeout 60 "$1" --boink-spec "$2" $flag >"$3" 2>"$3.err"
+	env "$@" timeout $limit "$exe" --boink-spec "$lines" $flag >"$out" 2>"$out.err"
 	local rc=$?
-	[ $rc -le 1 ] || { cat "$3" "$3.err" >&2; echo "spec-$host: $2: the runner exited $rc" >&2; return 1; }
+	[ $rc -le 1 ] || { cat "$out" "$out.err" >&2; echo "spec-$host: $lines: the runner exited $rc" >&2; return 1; }
 }
 
+# The runs of each spec: every --opt level of OPTS, then the variants of VARIANTS. The DVUI
+# drivers run each spec at --opt speed and dev, as the old dvui-test-engine and dvui-test-walk
+# ran the tests/dvui scripts (SP4b); the desktop at dev.
+opts="dev"
+[ "$host" = desktop ] || opts="speed dev"
+# VARIANTS: `RUNNER|SPEC|OPTS|ENV|APP`, a run of SPEC (`*`: every spec the runner builds an
+# app for) again at each of OPTS with ENV (`NAME=VALUE ...`) and, when APP is given, on APP in
+# place of the spec's app. The matrix of the old dvui-test-walk (docs/BOINK_SPECS.md 6.8):
+# DVUI's own layout for its deprecation period (BOINK_LAYOUT=dvui; the rect goldens under
+# tests/dvui/goldens/dvui/), HiDPI (2x physical pixels; rects in logical px), and todos' look
+# from its CSS-styled variant and through the full cascade (the same goldens).
+VARIANTS='dvui-walk|*|speed dev|BOINK_LAYOUT=dvui|
+dvui-walk|tests/dvui/scripts/layout.scm|speed|BOINK_SCALE=2|
+dvui-walk|tests/dvui/scripts/windows.scm|speed|BOINK_SCALE=2|
+dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev||tests/dvui/apps/todos_css.roc
+dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_LAYOUT=dvui|tests/dvui/apps/todos_css.roc
+dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_CSS_FULL=1|
+dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_CSS_FULL=1 BOINK_LAYOUT=dvui|'
+
+# run_spec SPEC OPT ENV APP: one run of SPEC (ENV and APP as in VARIANTS) and its compare.
 bad=0
 built=" "
-for s in "${specs[@]}"; do
+run_spec() {
+	local s=$1 opt=$2 vars=$3 app=$4 name lines got exe what
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$name
-	got=$work/out/$name.$host
+	got=$work/out/$name.$host.$opt$(echo "${vars:+.$vars}${app:+.$(basename "$app" .roc)}" | tr ' =/' '_-_')
+	what=$s
+	[ "$opts" = dev ] || what="$what --opt=$opt"
+	[ -n "$vars" ] && what="$what $vars"
+	[ -n "$app" ] && what="$what on $app"
 	if [ -f "$lines.refused" ]; then
 		# The runner runs nothing of the spec: its verdict lines come from Emit.driver.
 		cp "$lines.refused" "$got"
 	else
-		app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines.txt" | head -1)
-		exe=$work/bin/$(echo "$app" | tr / _ | sed 's/\.roc$//')
-		case $built in *" $app "*) ;; *)
-			build_app "$root" "$app" "$exe" || { bad=1; continue; }
-			built="$built$app "
+		[ -n "$app" ] || app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines.txt" | head -1)
+		exe=$work/bin/$(echo "$app" | tr / _ | sed 's/\.roc$//').$opt
+		case $built in *" $app.$opt "*) ;; *)
+			build_app "$root" "$app" "$exe" "$opt" || { bad=1; return; }
+			built="$built$app.$opt "
 		esac
-		run_lines "$exe" "$lines.txt" "$got" || { bad=1; continue; }
+		# shellcheck disable=SC2086 # ENV is a list of NAME=VALUE words.
+		run_lines "$exe" "$lines.txt" "$got" $vars || { bad=1; return; }
 	fi
 	if scripts/spec-verdict.sh "$host" "$s" "$got"; then
-		echo "spec-$host: $s ok ($(tail -1 "$got"))"
+		echo "spec-$host: $what ok ($(tail -1 "$got"))"
 	else
+		echo "spec-$host: $what FAILED" >&2
 		bad=1
 	fi
+}
+
+for opt in $opts; do
+	for s in "${specs[@]}"; do
+		run_spec "$s" "$opt" "" ""
+		name=$(basename "$s" .scm)
+		[ -f "$work/lines/$name.txt" ] || continue
+		while IFS='|' read -r runner spec vopts vars app; do
+			[ "$runner" = "$host" ] || continue
+			[ "$spec" = '*' ] || [ "$spec" = "$s" ] || continue
+			case " $vopts " in *" $opt "*) run_spec "$s" "$opt" "$vars" "$app" ;; esac
+		done <<<"$VARIANTS"
+	done
 done
 [ $bad = 0 ] || { echo "spec-$host: FAIL" >&2; exit 1; }
 

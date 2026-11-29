@@ -1,0 +1,82 @@
+test "DVUI scripts/lists"
+ok 1 host "expect" "texts" "row.item label" "c" "a" "e" "b" "d"
+ok 2 host "expect" "task_log" "+row " "+row " "+row " "+row " "+row " "+ "
+ok 3 expect-tasks "row " "row " "row " "row " "row " " "
+ok 4 host "mark" "row.item"
+ok 5 click css "#sort"
+ok 6 expect-calls 2
+ok 7 host "expect" "texts" "row.item label" "a" "b" "c" "d" "e"
+ok 8 host "expect" "kept" "row.item"
+ok 9 click css "#reverse"
+ok 10 host "expect" "texts" "row.item label" "e" "d" "c" "b" "a"
+ok 11 host "expect" "kept" "row.item"
+ok 12 click css "#rotate"
+ok 13 host "expect" "texts" "row.item label" "d" "c" "b" "a" "e"
+ok 14 click css "#front"
+ok 15 click css "#front"
+ok 16 host "expect" "texts" "row.item label" "a" "e" "d" "c" "b"
+ok 17 host "expect" "kept" "row.item"
+ok 18 host "expect" "task_log"
+ok 19 host "toggle" "row.item checkbox" @1
+ok 20 host "toggle" "row.item checkbox" @3
+ok 21 click css "#active"
+ok 22 host "expect" "texts" "row.item label" "a" "d" "b"
+ok 23 expect-text css "#mode" "showing active"
+ok 24 expect-attr css "window" "title" "3 of 5"
+ok 25 host "expect" "task_log" "-row " "-row "
+ok 26 click css "#done"
+ok 27 host "expect" "texts" "row.item label" "e" "c"
+ok 28 host "expect" "task_log" "-row " "-row " "-row " "+row " "+row "
+ok 29 expect-text css "#mode" "showing done"
+ok 30 click css "#all"
+ok 31 host "expect" "texts" "row.item label" "a" "e" "d" "c" "b"
+ok 32 expect-checked css "row.item checkbox" @1 true
+ok 33 click css "#sort"
+ok 34 host "expect" "texts" "row.item label" "a" "b" "c" "d" "e"
+ok 35 host "expect" "task_log" "+row " "+row " "+row "
+ok 36 click css "row.item button.remove" @2
+ok 37 host "expect" "texts" "row.item label" "a" "b" "d" "e"
+ok 38 expect-attr css "window" "title" "4 of 4"
+ok 39 host "expect" "task_log" "-row "
+ok 40 fill css "#query" "ro"
+ok 41 expect-calls 2
+ok 42 host "expect" "task_log" "- " "+ "
+ok 43 fill css "#query" "roc"
+ok 44 host "expect" "task_log" "- " "+ "
+ok 45 fill css "#query" "roc"
+ok 46 host "expect" "task_log"
+ok 47 click css "#sync"
+ok 48 expect-calls 1
+ok 49 expect-tasks "row " "row " "row " "row " " " "sync "
+ok 50 host "expect" "task_log" "+sync "
+ok 51 click css "#sync"
+ok 52 host "expect" "task_log" "-sync "
+ok 53 host "expect" "started" "0"
+ok 54 host "fire" "task" "task" "" @0
+ok 55 host "expect" "started" "1"
+ok 56 host "expect" "task_log"
+ok 57 expect-tasks "row " "row " "row " "row " " "
+ok 58 host "fire" "task" "task" "" @4
+ok 59 host "expect" "started" "2"
+ok 60 host "fire" "every" "every" "1"
+ok 61 host "fire" "every" "every" "2"
+ok 62 expect-text css "#ticks" "2"
+ok 63 expect-blocks 7
+ok 64 expect-law
+ok 65 click css "#active"
+ok 66 host "expect" "texts" "row.item label" "a" "b" "d"
+ok 67 host "fire" "task" "task" "" @2
+ok 68 host "expect" "started" "3"
+ok 69 click css "#all"
+ok 70 host "expect" "texts" "row.item label" "a" "b" "d" "e"
+ok 71 expect-checked css "row.item checkbox" @3 true
+ok 72 expect-law
+ok 73 host "toggle" "row.item checkbox" @1
+ok 74 click css "#active"
+ok 75 host "expect" "texts" "row.item label" "a" "d"
+ok 76 host "fire" "task" "task" "" @0
+ok 77 host "expect" "started" "4"
+ok 78 click css "#all"
+ok 79 host "expect" "texts" "row.item label" "a" "b" "d" "e"
+ok 80 expect-law
+passed 80 of 80

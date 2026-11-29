@@ -675,7 +675,7 @@ The same in CSS, from a stylesheet (`Dvui.stylesheet(sheet)`) and classes, lays 
 
 - Sizes: `Px(n)` and CSS lengths are the border box; `Pct(n)` and `%` are of the parent's content box; `calc(100% - 20px)` works.
 - Text wraps only with `wrap(Words)` (`white-space: normal`); its height follows the width it gets.
-- `tests/dvui/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/dvui/scripts/flexgrid.txt` checks the boxes.
+- `tests/dvui/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/dvui/scripts/flexgrid.scm` checks the boxes.
 - The old DVUI layout (`Dvui.layout(Dvui)`, `BOINK_LAYOUT=dvui`) is deprecated; TROUBLESHOOTING.md, "The layout changed", lists what differs.
 
 ## Styling with CSS: `class`, `style`, `stylesheet`

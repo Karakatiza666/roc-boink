@@ -1,0 +1,24 @@
+test "DVUI real/ticker"
+ok 1 host "real"
+ok 2 until 5000 host "expect" "texts" "row.exchange" "binance: liveon/off" "kraken: liveon/off" "coinbase: liveon/off"
+ok 3 until 3000 expect-text css "label" "BTC  binance 105  kraken 106  coinbase 107\nETH  binance 10  kraken 10  coinbase 10"
+ok 4 host "expect" "conns" "3"
+ok 5 fill css "text_input" @0 "sol"
+ok 6 click css "button" @3
+ok 7 until 3000 expect-text css "label" "BTC  binance 105  kraken 106  coinbase 107\nETH  binance 10  kraken 10  coinbase 10\nSOL  binance 2.5  kraken 1  coinbase 1"
+ok 8 host "fire" "text_input" "submit" "eth" @1
+ok 9 expect-text css "label" "BTC  binance 105  kraken 106  coinbase 107\nSOL  binance 2.5  kraken 1  coinbase 1"
+ok 10 click css "button.onoff" @1
+ok 11 host "expect" "texts" "row.exchange" "binance: liveon/off" "kraken: reconnectingon/off" "coinbase: liveon/off"
+ok 12 until 1000 host "expect" "conns" "2"
+ok 13 click css "button.onoff" @1
+ok 14 until 3000 host "expect" "texts" "row.exchange" "binance: liveon/off" "kraken: liveon/off" "coinbase: liveon/off"
+ok 15 until 3000 expect-text css "label" "BTC  binance 105  kraken 106  coinbase 107\nSOL  binance 2.5  kraken 1  coinbase 1"
+ok 16 fill css "text_input" @0 "kick"
+ok 17 click css "button" @3
+ok 18 until 1000 host "expect" "texts" "row.exchange" "binance: reconnectingon/off" "kraken: liveon/off" "coinbase: liveon/off"
+ok 19 until 3000 host "expect" "texts" "row.exchange" "binance: liveon/off" "kraken: liveon/off" "coinbase: liveon/off"
+ok 20 until 3000 expect-text css "label" "BTC  binance 105  kraken 106  coinbase 107\nKICK  binance -  kraken -  coinbase -\nSOL  binance 2.5  kraken 1  coinbase 1"
+ok 21 host "expect" "conns" "3"
+ok 22 host "expect" "running" "6"
+passed 22 of 22

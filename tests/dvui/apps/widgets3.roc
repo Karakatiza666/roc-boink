@@ -10,7 +10,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# Widgets 3 on DVUI's testing backend (tests/dvui/scripts/widgets3.txt): the window
+# Widgets 3 on DVUI's testing backend (tests/dvui/scripts/widgets3.scm): the window
 # subscriptions (on_resize, on_window_focus, on_appearance, on_quit), transitions and
 # `animate` (on a virtual clock, reduced motion), a tree view (host and model expansion,
 # selection, a culled 300-row tree), the color picker, the range slider, the toggle

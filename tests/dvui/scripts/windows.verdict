@@ -1,0 +1,27 @@
+test "DVUI scripts/windows"
+ok 1 host "expect" "themes" "1"
+ok 2 host "expect" "rects" "tests/dvui/goldens/windows-main.rects"
+ok 3 host "expect" "styles" "tests/dvui/goldens/windows-light.styles"
+ok 4 scheme dark
+ok 5 host "expect" "themes" "2"
+ok 6 expect-calls 0
+ok 7 host "expect" "restyled" "6"
+ok 8 host "expect" "styles" "tests/dvui/goldens/windows-dark.styles"
+ok 9 host "expect" "rects" "tests/dvui/goldens/windows-main.rects"
+ok 10 scheme light
+ok 11 host "expect" "themes" "3"
+ok 12 host "expect" "styles" "tests/dvui/goldens/windows-light.styles"
+ok 13 click css "#open_prefs"
+ok 14 expect-count css "#prefs" 1
+ok 15 expect-attr css "#main" "title" "Windows (prefs open)"
+ok 16 fill css "#prefs_name" "Ada"
+ok 17 expect-text css "#echo" "Ada"
+ok 18 host "fire" "#prefs" "close" ""
+ok 19 expect-count css "#prefs" 0
+ok 20 host "expect" "model" "prefs_closes: 1"
+ok 21 host "fire" "#main" "close" ""
+ok 22 expect-text css "#closes" "closes: 1"
+ok 23 expect-count css "#main" 1
+ok 24 click css "#quit"
+ok 25 expect-count css "window" 0
+passed 25 of 25

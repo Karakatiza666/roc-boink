@@ -1,0 +1,10 @@
+test "DVUI real/signup"
+ok 1 host "real"
+ok 2 fill css "#name" "Ann"
+ok 3 fill css "#email" "ann@x.org"
+ok 4 host "toggle" "#agree"
+ok 5 click css "#submit"
+ok 6 expect-text css "window" "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+ok 7 until 3000 expect-text css "window" "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsent: 201"
+ok 8 host "expect" "running" "0"
+passed 8 of 8

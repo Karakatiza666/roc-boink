@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# The desktop engine's list test (phase 7, tests/dvui/scripts/lists.txt): keyed
+# The desktop engine's list test (phase 7, tests/dvui/scripts/lists.scm): keyed
 # moves (reverse, sort, rotate, last to front), a filter (an `each` over a filtered
 # lens: items leave and come back), a `switch`, item removal, task nodes (one per
 # item, one keyed by the query, one shown by a flag) and a timer subscription.
@@ -93,7 +93,7 @@ visible = |m| m.items.keep_if(|i| shown(m.filter, i))
 # The visible items (`Lens.filtered`): a write merges the visible list back by key, so
 # hidden items keep their places. `Dvui.each` writes an item back in place after an
 # effectful handler (a task starter), so the merge round-trips (F1, docs/gpu/improve-A-model.md 4.1; the
-# regression test is the end of tests/dvui/scripts/lists.txt).
+# regression test is the end of tests/dvui/scripts/lists.scm).
 visible_lens : Lens(Model, List(Item))
 visible_lens = Lens.filtered(Lens.new(|m| m.items, |m, f| { ..m, items: f(m.items) }), |m, i| shown(m.filter, i), |i| i.id)
 

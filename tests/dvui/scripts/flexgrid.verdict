@@ -1,0 +1,17 @@
+test "DVUI scripts/flexgrid"
+ok 1 host "expect" "rects" "tests/dvui/goldens/flexgrid.rects"
+ok 2 host "bench" "10"
+ok 3 host "expect" "layouts" "0"
+ok 4 host "expect" "walked_max" "#list" "12"
+ok 5 host "bench" "30"
+ok 6 host "expect" "walk_us" "2000"
+ok 7 host "scroll" "#list" "100000"
+ok 8 host "expect" "walked_max" "#list" "12"
+ok 9 host "bench" "30"
+ok 10 host "expect" "walk_us" "2000"
+ok 11 click css "#widen"
+ok 12 host "expect" "layouts_max" "3"
+ok 13 expect-text css "#widen" "Widen"
+ok 14 host "expect" "rects" "tests/dvui/goldens/flexgrid-wide.rects"
+ok 15 expect-law
+passed 15 of 15

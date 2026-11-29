@@ -59,15 +59,19 @@
 #   dvui-test-fiber    zig build dvui-test-fiber
 #   dvui-test-net      zig build dvui-test-net
 #   dvui-test-engine, dvui-test-sched (with the --boink-test runner tests), dvui-test-real
+#                      (engine: unit tests; real: the real specs of tests/dvui/real on the spec host)
 #   spec-dvui          zig build spec-dvui: the .scm specs on the DVUI spec driver (engine only;
-#                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2): verdict lines equal the
-#                      specs' .verdict goldens; a counter without +1 fails
+#                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2), the tests/dvui/scripts
+#                      app specs among them (SP4b, 6.8), at --opt speed and dev: verdict lines
+#                      equal the specs' .verdict goldens; a counter without +1 fails
 #   dvui-hello         zig build dvui-hello -Ddvui
-#   dvui-test-walk     zig build dvui-test-walk -Ddvui (also the examples/dvui_tpl window
-#                      and fade templates, with their `dvui` lines)
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl window and fade
+#                      templates, with their `dvui` lines)
 #   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
-#                      6.4): verdict lines equal the goldens; three mutants fail
+#                      6.4), the tests/dvui/scripts app specs among them, at --opt speed and dev
+#                      and the old walk's variants (6.8): verdict lines equal the goldens; three
+#                      mutants fail
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)

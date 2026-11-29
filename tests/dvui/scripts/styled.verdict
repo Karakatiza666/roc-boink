@@ -1,0 +1,10 @@
+test "DVUI scripts/styled"
+ok 1 expect-attr css "#go" "disabled" ""
+ok 2 host "expect" "styles" "tests/dvui/goldens/styled-disabled.styles"
+ok 3 host "toggle" "#on"
+ok 4 host "expect" "styles" "tests/dvui/goldens/styled-enabled.styles"
+ok 5 click css "#go"
+ok 6 host "expect" "styles" "tests/dvui/goldens/styled-unmarked.styles"
+ok 7 host "expect" "restyled" "1"
+ok 8 expect-law
+passed 8 of 8

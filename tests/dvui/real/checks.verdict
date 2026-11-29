@@ -1,0 +1,21 @@
+test "DVUI real/checks"
+ok 1 host "real"
+ok 2 fill css "row.field text_input" @0 "al"
+ok 3 host "fire" "row.field text_input" "focus" "false" @0
+ok 4 host "expect" "texts" "row.field" "checking..." "" ""
+ok 5 wait 100
+ok 6 fill css "row.field text_input" @0 "ali"
+ok 7 host "expect" "texts" "row.field" "" "" ""
+ok 8 until 1000 host "expect" "running" "0"
+ok 9 host "fire" "row.field text_input" "focus" "false" @0
+ok 10 until 3000 host "expect" "texts" "row.field" "ok" "" ""
+ok 11 click css "button"
+ok 12 host "expect" "texts" "row.field" "ok" "required" "required"
+ok 13 expect-text css "column" "okrequiredrequiredSubmitIdle"
+ok 14 fill css "row.field text_input" @1 "a@b.c"
+ok 15 fill css "row.field text_input" @2 "x"
+ok 16 click css "button"
+ok 17 expect-text css "column" "okchecking...checking...SubmitWaiting"
+ok 18 until 3000 expect-text css "column" "okokokSubmitSent"
+ok 19 host "expect" "running" "0"
+passed 19 of 19

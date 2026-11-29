@@ -14,7 +14,7 @@ import core.Lens
 # from the model), layers, nesting, classes from the model, `:hover` (sampled), `:checked`
 # with `+`, structural pseudo-classes, `display: none`, `visibility: hidden`, custom
 # properties with fallbacks, media (scheme, width), HTML element names, the
-# diagnostics, and a 10,000-row list for the timing line (tests/dvui/scripts/css.txt).
+# diagnostics, and a 10,000-row list for the timing line (tests/dvui/scripts/css.scm).
 Model : { extra : Str, page : Str, checked : Bool, bad : Bool, sib : Bool, rows : List(Str) }
 
 init! : Str, Ctx(Model) => Model

@@ -3,7 +3,11 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP   (linked app binaries)
+#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP
+#
+# ROC is the compiler (it builds tests/spec/emit.roc); the rest are linked app binaries: the
+# script apps (dashboard, search, uploads, checks, signup, chat, ticker) with the spec host
+# (`main_spec.zig`), the --run programs with the release host.
 #
 # - stdio.roc and lines.roc as CLI programs (`--run`, no window): stdin from a file,
 #   stdout compared with the golden (base URLs replaced by @BASE@/@SBASE@), exit code
@@ -12,12 +16,13 @@
 # - tests/dvui/apps/tool.roc: stdin arrives 300 ms late (a ticker task runs meanwhile),
 #   digest and clock kinds, `exit!(3)` with three tasks still running (R17: exit code 3,
 #   the line after exit! dropped, within 2 s), a task error line on stderr (R12).
-# - dashboard, search, uploads, checks, signup: driver scripts with `real` and `until`
-#   (the driver checks the law after every step and 0 live allocations at the end).
+# - dashboard, search, uploads, checks, signup: specs (NAME.scm, docs/BOINK_SPECS.md 6.8,
+#   SP4b) with `(host real)` and `until` on the DVUI spec driver (the law after every step,
+#   the end clean: 0 live allocations, tasks, nodes); the verdict lines equal NAME.verdict.
 # - Canceling in flight: the server counts the requests whose client went away; the
 #   dashboard run must abort exactly 3 (asia's timeout, Reload mid-round, the exit),
 #   checks 1 (typing cancels a check in its request), uploads 1 (Cancel all).
-# - chat and ticker (phase 13): driver scripts against servers.py in ws mode with the
+# - chat and ticker (phase 13): specs against servers.py in ws mode with the
 #   scripted peers of ws_routes.json (HTTP routes on the same port), over ws:// and
 #   wss://; after both, the server's /wsstats must list exactly the Close codes the apps
 #   sent: 1001 for every socket whose scope ended (kraken turned off, and each socket at
@@ -43,6 +48,8 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 DIR=$ROOT/.tmp/real-test.$$
 mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
+ROC=$1
+shift
 STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13}
 # Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
 export XDG_STATE_HOME="$DIR/state"
@@ -56,6 +63,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "[real] stopped by SIGTERM"; exit 143' TERM
 trap 'echo "[real] stopped by SIGINT"; exit 130' INT
+
+# The specs' step lines for the DVUI driver (tests/spec/emit.roc --driver), placeholders kept.
+timeout 300 "$ROC" build --output="$DIR/emit" "$ROOT/tests/spec/emit.roc" > "$DIR/emit.build" 2>&1 ||
+	{ cat "$DIR/emit.build"; echo "[real] tests/spec/emit.roc did not build"; exit 1; }
+mkdir -p "$DIR/lines"
+(cd "$ROOT" && timeout 60 "$DIR/emit" --host dvui --driver --out "$DIR/lines" tests/dvui/real/*.scm) > "$DIR/emit.out" 2>&1 ||
+	{ cat "$DIR/emit.out"; echo "[real] emit failed"; exit 1; }
 
 timeout 30 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
 	-subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
@@ -127,19 +141,26 @@ cli() { # name exe in golden
 	fi
 }
 
-# A driver script (placeholders replaced) with `real`: every step must pass.
-script() { # name exe
-	sed -e "s#@BASE@#$BASE#g" -e "s#@SBASE@#$SBASE#g" "$HERE/$1.txt" > "$DIR/$1.txt"
+# A spec's lines (placeholders replaced) on the spec host: the verdict lines (the URLs back to
+# their placeholders) must equal its golden NAME.verdict (scripts/spec-verdict.sh) and the end
+# be clean. `spec NAME EXE [TAG WSBASE]`: WSBASE is the base that @WSBASE@ stands for.
+spec() { # name exe [tag wsbase]
+	local out=$DIR/$1${3:+-$3}
+	sed -e "s#@SBASE@#$SBASE#g" -e "s#@BASE@#$BASE#g" -e "s#@WSBASE@#${4:-@WSBASE@}#g" "$DIR/lines/$1.txt" > "$out.txt"
 	t0=$(date +%s%N)
-	timeout 60 "$2" --script "$DIR/$1.txt" > "$DIR/$1.out" 2> "$DIR/$1.err"
+	(cd "$ROOT" && timeout 60 "$2" --boink-spec "$out.txt") > "$out.raw" 2> "$out.err"
 	code=$?
+	sed -e "s#${4:-@WSBASE@}#@WSBASE@#g" -e "s#$SBASE#@SBASE@#g" -e "s#$BASE#@BASE@#g" "$out.raw" > "$out.out"
 	t1=$(date +%s%N)
-	if [ $code -ne 0 ]; then
-		bad "$1: script exit code $code"
-		sed -e "s#$BASE#@BASE@#g" "$DIR/$1.out" | tail -20
-		head -20 "$DIR/$1.err"
+	if [ $code -gt 1 ]; then
+		bad "$1${3:+ ($3)}: the spec driver exited $code (the end was not clean, or a crash)"
+		tail -20 "$out.out"
+		head -20 "$out.err"
+	elif ! (cd "$ROOT" && scripts/spec-verdict.sh dvui "tests/dvui/real/$1.scm" "$out.out"); then
+		bad "$1${3:+ ($3)}: the verdict lines differ from tests/dvui/real/$1.verdict"
+		head -20 "$out.err"
 	else
-		echo "[real] $1: $(tail -1 "$DIR/$1.out") ($(( (t1 - t0) / 1000000 )) ms)"
+		echo "[real] $1${3:+ ($3)}: $(tail -1 "$out.out"); $(grep '^\[host\] exit check' "$out.err" | sed 's/^\[host\] //') ($(( (t1 - t0) / 1000000 )) ms)"
 	fi
 }
 
@@ -240,32 +261,16 @@ else
 fi
 
 a0=$(aborted)
-script dashboard "$DASHBOARD"
+spec dashboard "$DASHBOARD"
 expect_aborts dashboard "$a0" 3
-script search "$SEARCH"
+spec search "$SEARCH"
 a0=$(aborted)
-script uploads "$UPLOADS"
+spec uploads "$UPLOADS"
 expect_aborts uploads "$a0" 1
 a0=$(aborted)
-script checks "$CHECKS"
+spec checks "$CHECKS"
 expect_aborts checks "$a0" 1
-script signup "$SIGNUP"
-
-# Phase 13: WebSockets. A script with @WSBASE@ replaced by BASE (http: ws://, https: wss://).
-wsscript() { # name exe base tag
-	sed -e "s#@WSBASE@#$3#g" "$HERE/$1.txt" > "$DIR/$1-$4.txt"
-	t0=$(date +%s%N)
-	timeout 60 "$2" --script "$DIR/$1-$4.txt" > "$DIR/$1-$4.out" 2> "$DIR/$1-$4.err"
-	code=$?
-	t1=$(date +%s%N)
-	if [ $code -ne 0 ]; then
-		bad "$1 ($4): script exit code $code"
-		tail -20 "$DIR/$1-$4.out"
-		head -20 "$DIR/$1-$4.err"
-	else
-		echo "[real] $1 ($4): $(tail -1 "$DIR/$1-$4.out"); $(grep '^\[host\] exit check' "$DIR/$1-$4.err" | sed 's/^\[host\] //') ($(( (t1 - t0) / 1000000 )) ms)"
-	fi
-}
+spec signup "$SIGNUP"
 
 # The Close codes the server received, sorted (it records them after the closing handshake).
 wsstats() { # base
@@ -283,8 +288,9 @@ WANT_CLOSES='/c/ws/chat 1001
 /t/kraken/ws 1001'
 for tls in plain tls; do
 	if [ $tls = plain ]; then base=$WSBASE; else base=$WSSBASE; fi
-	wsscript chat "$CHAT" "$base" $tls
-	wsscript ticker "$TICKER" "$base" $tls
+	# A spec with @WSBASE@ replaced by the base (http: ws://, https: wss://).
+	spec chat "$CHAT" $tls "$base"
+	spec ticker "$TICKER" $tls "$base"
 	t0=$(date +%s%N)
 	wsurl=$(echo "$base" | sed -e 's#^http:#ws:#' -e 's#^https:#wss:#')
 	BOINK_CHECK=1 timeout 60 "$WSPROBE" --run "$wsurl" > "$DIR/wsprobe-$tls.out" 2> "$DIR/wsprobe-$tls.err"

@@ -104,7 +104,7 @@ The DVUI platform lowers the template's `view` (`Template.lower_checked`, decisi
 
 A scope is written only where its labels differ from the scope around it. Each label is absolute (`/todos`), so a scope inside another does not join with it. `boink explain` shows each element whose holes share a set: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)`.
 
-Hole calls per step, from the scripts (the `Dvui.roc` numbers are from `tests/dvui/scripts/counter.txt` and `todos.txt`):
+Hole calls per step, from the scripts (the `Dvui.roc` numbers are from `tests/dvui/scripts/counter_dvui.scm` and `todos.scm`):
 
 | App, step | `Dvui.roc` | Template, before DL | Template | Why |
 |---|---|---|---|---|

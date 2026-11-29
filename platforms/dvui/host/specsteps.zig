@@ -687,7 +687,12 @@ pub fn run(path: []const u8) u8 {
     print("{s}\n", .{head});
 
     var tree = Tree.init(gpa) catch oom();
-    var r = script.Run{ .tree = &tree, .dir = std.fs.path.dirname(path) orelse "." };
+    // A real run must give back its IO threads and fds (`script.exitIoCheck`, as `--script`).
+    const fds0 = @import("main.zig").countDir("/proc/self/fd");
+    // A host line's file (`expect rects "tests/dvui/goldens/x.rects"`) is a path from the
+    // directory the driver runs in (the repo root, as the spec's app path), not from FILE's
+    // (a work directory of the gate).
+    var r = script.Run{ .tree = &tree, .dir = "." };
     var s = Spec{ .r = &r };
     E.start(&tree, flags);
     r.line = 0;
@@ -723,7 +728,13 @@ pub fn run(path: []const u8) u8 {
             r.text = l.step;
             r.nth_given = l.toks.given;
             mark = script.out.items.len;
+            // The walk: the plays' clock held across an action or check (a host line holds it
+            // itself, by its verb; `advance` and `until` run the clock).
+            const verb = if (l.toks.n > 0) l.toks.items[0] else "";
+            const held = walking and !(eq(u8, verb, "advance") or eq(u8, verb, "until") or eq(u8, verb, "host"));
+            if (held) W.hold();
             s.step(l.toks.items[0..l.toks.n], if (l.toks.given) l.toks.nth else null);
+            if (held) W.release();
             s.takeRunFailure(mark);
             if (s.why) |why| {
                 print("fail {d} {s} # {s}: {s}\n", .{ n, l.step, l.place, why });
@@ -739,11 +750,24 @@ pub fn run(path: []const u8) u8 {
     s.marks.deinit(gpa);
     r.marked.deinit(gpa);
 
-    // The end, as `--script`: no task, no Roc allocation and no tree node left.
+    // The end, as `--script`: no task, no Roc allocation and no tree node left, no `checks`
+    // armed with no step after it, and after a real run no IO thread or fd left.
+    const checks_ok = r.want_checks == null;
+    if (r.want_checks) |want| gpa.free(want);
     const tasks_ok = tasks.shutdown();
     const abandoned = tasks.abandoned();
+    const was_real = tasks.mode == .real;
     E.deinit();
     tasks.deinit();
+    var io_ok = true;
+    if (was_real) {
+        mark = script.out.items.len;
+        r.failed = false;
+        script.exitIoCheck(&r, fds0);
+        io_ok = !r.failed;
+        std.debug.print("{s}", .{script.out.items[mark..]});
+        script.out.shrinkRetainingCapacity(mark);
+    }
     // The walk: one more frame walks the empty tree, then DVUI goes (its stats and a failure
     // of its end to standard error: an end that is not clean).
     var walk_ok = true;
@@ -758,8 +782,8 @@ pub fn run(path: []const u8) u8 {
     hosted.dropStarted();
     const tree_live = tree.liveCount();
     tree.deinit();
-    const clean = walk_ok and tasks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
-    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}, the walk's end failed {}\n", .{ !tasks_ok, roc.live, tree_live, !walk_ok });
+    const clean = walk_ok and tasks_ok and io_ok and checks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
+    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}, IO threads or fds left {}, checks armed with no step after it {}, the walk's end failed {}\n", .{ !tasks_ok, roc.live, tree_live, !io_ok, !checks_ok, !walk_ok });
     if (!clean) return 3;
     return if (failed == 0 and lines.items.len > 0) 0 else 1;
 }

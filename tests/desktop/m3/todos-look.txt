@@ -1,4 +1,4 @@
-# Milestone M3: the DVUI todos-look and todos-tw intents (tests/dvui/scripts/todos-look.txt)
+# Milestone M3: the DVUI todos-look and todos-tw intents (tests/dvui/scripts/todos-look.scm)
 # on a real Blitz document (examples/desktop/todos.roc, Tailwind v4): the remove button is
 # invisible until its row is hovered (`group-hover:opacity-100`), a done item is struck
 # through, the dark theme (a class: the preset's colours declared again under `.dark`);

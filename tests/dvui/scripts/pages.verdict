@@ -1,0 +1,22 @@
+test "DVUI scripts/pages"
+ok 1 expect-count css "label.count" 0
+ok 2 click css "#counters"
+ok 3 host "expect" "texts" "label.count" "left: 0" "right: 0"
+ok 4 click css "button.inc" @0
+ok 5 click css "button.inc" @0
+ok 6 click css "button.inc" @0
+ok 7 click css "button.inc" @1
+ok 8 click css "button.inc" @1
+ok 9 host "expect" "texts" "label.count" "left: 3" "right: 2"
+ok 10 expect-text css "#vetoes" "vetoes: 0"
+ok 11 click css "button.inc" @1
+ok 12 host "expect" "texts" "label.count" "left: 2" "right: 2"
+ok 13 expect-text css "#vetoes" "vetoes: 1"
+ok 14 click css "button.dec" @0
+ok 15 host "expect" "texts" "label.count" "left: 1" "right: 2"
+ok 16 click css "#about"
+ok 17 expect-count css "label.count" 0
+ok 18 click css "#counters"
+ok 19 host "expect" "texts" "label.count" "left: 0" "right: 0"
+ok 20 expect-law
+passed 20 of 20

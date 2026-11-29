@@ -7,13 +7,24 @@
 # not name is an error with its line (the converter never drops a line).
 #
 #   scripts/spec-from-txt.py parity TXT APP OUT [--name NAME] [--hosts HOST...]
+#   scripts/spec-from-txt.py dvui TXT APP OUT [--name NAME] [--hosts HOST...] [--intro TEXT]
 #
 # parity: a tests/parity script (the shared language of parity.mjs and the desktop harness)
 # on its web app, for the web and desktop runners (`(hosts web desktop)`; the DVUI drivers
 # have no app of the html vocabulary). `web: STEP` is `(only web STEP)`; `resub` is the web
 # host line `(host resub)`. `type SEL "t"` is `fill`: parity.mjs typed into an empty field
 # (pressSequentially), which `fill` does too.
+# dvui (SP4b): a tests/dvui script of the DVUI script driver (`script.zig`) on its app of the
+# dvui vocabulary, for the DVUI drivers (`(hosts dvui dvui-walk)` by default; `--hosts
+# dvui-walk` for a script only the walk ran, `--hosts dvui` for the real host's). `args`,
+# `sim [N]` and `file` before the first step are setup items; `dvui STEP` is `(only dvui-walk
+# STEP)` (plain STEP in a walk-only spec); `type SEL "t"` is `fill` (both DVUI drivers' `type`
+# replaces the entry's text); `key K` is `(press "K")` in the spec's chord names; the
+# selectors `text "T"` and `name "N"` are the text and label locators, any other selector a
+# CSS one, a pick `@n` its `:nth n`; every verb without a spec step is a host line, its
+# files (goldens) made paths from the repo root. A trailing `# comment` becomes a comment line.
 # Exit 0 when OUT was written, 1 with `TXT:LINE: why` on standard error.
+import os
 import re
 import sys
 import textwrap
@@ -170,7 +181,7 @@ def parity_step(line):
     raise Bad(f"{v} is not in the parity map (docs/BOINK_SPECS.md 6.3)")
 
 
-def parity(path, app, out, test_name, hosts):
+def parity(path, app, out, test_name, hosts, intro):
     src = open(path).read().split("\n")
     head, body, seen_step, first = [], [], False, []
     for n, raw in enumerate(src, 1):
@@ -199,8 +210,6 @@ def parity(path, app, out, test_name, hosts):
             body.append(("s", s))
         except Bad as e:
             raise Bad(f"{path}:{n}: {e}") from None
-    rel = path
-    intro = f"{rel} as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and desktop runners with the same lines."
     para = " ".join([intro] + head)
     lines = [f"; {l}" for l in textwrap.wrap(para, 92, break_on_hyphens=False, break_long_words=False)]
     lines.append(f"(test {q(test_name)}")
@@ -217,23 +226,326 @@ def parity(path, app, out, test_name, hosts):
     open(out, "w").write("\n".join(lines) + "\n")
 
 
+# ---------------------------------------------------------------- dvui (SP4b)
+
+def dvui_words(line):
+    """The words of a DVUI script line as script.zig's tokenizer reads it: bare words,
+    strings (escapes decoded: \n, \t, else the character), a bare `@K` the line's pick,
+    and `#` with a space or the line's end starting a comment. (words, pick, comment)."""
+    out, pick, i = [], None, 0
+    while i < len(line):
+        c = line[i]
+        if c in " \t":
+            i += 1
+            continue
+        if c == "#" and (i + 1 == len(line) or line[i + 1] in " \t"):
+            return out, pick, line[i + 1:].strip()
+        if c == '"':
+            buf, i = [], i + 1
+            while True:
+                if i >= len(line):
+                    raise Bad("a string without its closing quote")
+                d = line[i]
+                if d == '"':
+                    break
+                if d == "\\":
+                    i += 1
+                    if i >= len(line):
+                        raise Bad("a string ends in an escape")
+                    buf.append({"n": "\n", "t": "\t"}.get(line[i], line[i]))
+                else:
+                    buf.append(d)
+                i += 1
+            out.append(("s", "".join(buf)))
+            i += 1
+            continue
+        j = i
+        while j < len(line) and line[j] not in " \t":
+            j += 1
+        w = line[i:j]
+        i = j
+        if w[0] == "@" and len(w) > 1:
+            if not w[1:].isdigit():
+                raise Bad(f"{w} is not a pick")
+            if pick is not None:
+                raise Bad("a second pick")
+            pick = int(w[1:])
+            continue
+        out.append(("w", w))
+    return out, pick, None
+
+
+def sq(s):
+    """A .scm string: the escapes the spec reader takes (\n, \r, \t, \", \\)."""
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + '"'
+
+
+SYM = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+INT = re.compile(r"^(0|-?[1-9][0-9]*)$")
+
+
+def host_word(w):
+    """One word of a host line: a bare word when the spec reader keeps it a word, else a string."""
+    t = w[1]
+    if w[0] == "w" and ((SYM.match(t) and t not in ("true", "false")) or INT.match(t)):
+        return t
+    return sq(t)
+
+
+# The script driver's key names (script.zig `key`, DVUI's enum) as the spec's chord names.
+KEYS = {"enter": "Enter", "tab": "Tab", "escape": "Escape", "backspace": "Backspace", "delete": "Delete",
+        "home": "Home", "end": "End", "page_up": "PageUp", "page_down": "PageDown", "up": "ArrowUp",
+        "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight", "space": "Space", "insert": "Insert"}
+MODS = {"ctrl": "Control", "shift": "Shift", "alt": "Alt"}
+
+
+def chord(k):
+    *mods, key = k.split("+")
+    out = []
+    for m in mods:
+        if m not in MODS:
+            raise Bad(f"key: unknown modifier {m}")
+        out.append(MODS[m])
+    if key in KEYS:
+        out.append(KEYS[key])
+    elif re.fullmatch(r"f([1-9]|1[0-9]|2[0-5])", key):
+        out.append(key.upper())
+    elif re.fullmatch(r"[a-z0-9]", key):
+        out.append(key)
+    else:
+        raise Bad(f"key: no chord name for {key}")
+    return "+".join(out)
+
+
+def dvui_loc(ws, pick):
+    """The locator of an action's or a check's selector words: `text "T"` and `name "N"`
+    (the script's text and accessible-name selectors), else a CSS selector. (loc, rest)."""
+    nth = f" :nth {pick}" if pick is not None else ""
+    if len(ws) >= 2 and ws[0] == ("w", "text") and ws[1][0] == "s":
+        return f"(text {sq(ws[1][1])}{nth})", ws[2:]
+    if len(ws) >= 2 and ws[0] == ("w", "name") and ws[1][0] == "s":
+        return f"(label {sq(ws[1][1])}{nth})", ws[2:]
+    if not ws:
+        raise Bad("a selector is missing")
+    return f"(css {sq(ws[0][1])}{nth})", ws[1:]
+
+
+# The directory of the script being converted: a host line's file (a golden such as
+# `"../goldens/x.rects"`, from the script's directory) becomes a path from the repo root,
+# where the spec drivers run.
+SCRIPT_DIR = "."
+
+
+def from_root(w):
+    if w[0] == "s" and "/" in w[1]:
+        p = os.path.normpath(os.path.join(SCRIPT_DIR, w[1]))
+        if os.path.isfile(p):
+            return ("s", os.path.relpath(p))
+    return w
+
+
+def host_line(ws, pick):
+    p = f" @{pick}" if pick is not None else ""
+    if ws[0][0] != "w":
+        raise Bad("a host line starts with its verb")
+    return "(host " + " ".join([ws[0][1]] + [host_word(from_root(w)) for w in ws[1:]]) + p + ")"
+
+
+def dvui_expect(ws, pick):
+    """An `expect ...` line (ws without `expect`) as its spec step, or a host line."""
+    k = ws[0][1] if ws and ws[0][0] == "w" else None
+    a = ws[1:]
+    if k == "law" and not a:
+        return "(expect-law)"
+    if k in ("calls", "blocks") and len(a) == 1 and pick is None:
+        return f"(expect-{k} {num(a[0])})"
+    if k == "text" and len(a) == 2 and a[1][0] == "s":
+        loc, _ = dvui_loc(a[:1], pick)
+        return f"(expect-text {loc} {sq(a[1][1])})"
+    if k == "count" and len(a) == 2:
+        loc, _ = dvui_loc(a[:1], pick)
+        return f"(expect-count {loc} {num(a[1])})"
+    if k == "attr" and len(a) == 3:
+        loc, _ = dvui_loc(a[:1], pick)
+        if a[2][1] == "<none>":
+            return f"(expect-no-attr {loc} {sq(a[1][1])})"
+        return f"(expect-attr {loc} {sq(a[1][1])} {sq(a[2][1])})"
+    if k == "checked" and len(a) == 2 and a[1][1] in ("true", "false"):
+        loc, _ = dvui_loc(a[:1], pick)
+        return f"(expect-checked {loc} {a[1][1]})"
+    if k == "focused" and len(a) == 1:
+        loc, _ = dvui_loc(a, pick)
+        return f"(expect-focused {loc})"
+    if k == "tasks":
+        if any(w[0] != "s" for w in a):
+            raise Bad("expect tasks takes strings")
+        return "(expect-tasks" + "".join(" " + sq(w[1]) for w in a) + ")"
+    if k in ("value", "visible", "subs", "rect", "css", "animating", "animations", "keyframes", "frames", "entry", "noattr", "focus"):
+        raise Bad(f"expect {k} is not in the dvui map (docs/BOINK_SPECS.md 6.3)")
+    return host_line([("w", "expect")] + ws, pick)
+
+
+def dvui_step(ws, pick):
+    """One DVUI script line as its spec step (BOINK_SPECS 6.3), or a host line."""
+    v = ws[0][1]
+    a = ws[1:]
+    if ws[0][0] != "w":
+        raise Bad("a line starts with its verb")
+    if v == "expect":
+        if not a:
+            raise Bad("expect without a check")
+        return dvui_expect(a, pick)
+    if v == "until":
+        if len(a) < 3 or a[1] != ("w", "expect"):
+            raise Bad("until MS expect ...")
+        return f"(until {num(a[0])} {dvui_expect(a[2:], pick)})"
+    if v == "click" and a:
+        loc, rest = dvui_loc(a, pick)
+        if not rest:
+            return f"(click {loc})"
+    if v == "type" and len(a) >= 2:
+        loc, rest = dvui_loc(a, pick)
+        if len(rest) == 1 and rest[0][0] == "s":
+            return f"(fill {loc} {sq(rest[0][1])})"
+    if v == "hover" and len(a) == 1:
+        loc, _ = dvui_loc(a, pick)
+        return f"(pointer-move {loc})"
+    if v == "key":
+        need(ws, 2, "key K")
+        if pick is not None:
+            raise Bad("key takes no pick")
+        return f"(press {sq(chord(a[0][1]))})"
+    if v in ("advance", "wait") and len(a) == 1 and pick is None:
+        return f"({v} {num(a[0])})"
+    if v == "scheme" and len(a) == 1:
+        return f"(scheme {bare(a[0])})"
+    if v in ("args", "sim", "dvui"):
+        raise Bad(f"{v} where the map has no step for it (args and sim go first)")
+    return host_line(ws, pick)
+
+
+def dvui(path, app, out, test_name, hosts, intro):
+    global SCRIPT_DIR
+    SCRIPT_DIR = os.path.dirname(path) or "."
+    src = open(path).read().split("\n")
+    head, body, seen_step, setup = [], [], False, []
+    walk_only = hosts == ["dvui-walk"]
+    for n, raw in enumerate(src, 1):
+        line = raw.strip()
+        try:
+            if line == "":
+                continue
+            if line.startswith("#") and (len(line) == 1 or line[1] in " \t"):
+                c = line[1:].strip()
+                (body.append(("c", c)) if seen_step else head.append(c))
+                continue
+            ws, pick, comment = dvui_words(line)
+            if not ws:
+                raise Bad("a line with no words")
+            v = ws[0]
+            # The setup lines of the script's start (BOINK_SPECS 6.3): args, sim, file.
+            if not seen_step and v == ("w", "args") and len(ws) == 2 and ws[1][0] == "s":
+                setup.append(f"(args {sq(ws[1][1])})")
+                continue
+            if not seen_step and v == ("w", "sim") and len(ws) <= 2:
+                setup.append(f"(seed {num(ws[1]) if len(ws) == 2 else 0})")
+                continue
+            if not seen_step and v == ("w", "file") and len(ws) == 3 and ws[2][0] == "s":
+                setup.append(f"(file {sq(ws[1][1])} \"text/plain\" {sq(ws[2][1])})")
+                continue
+            walk = v == ("w", "dvui")
+            if walk:
+                ws = ws[1:]
+                if not ws:
+                    raise Bad("dvui without a step")
+            s = dvui_step(ws, pick)
+            # A host line runs in an `only` block of the hosts (the parser's rule); a `dvui`
+            # line on the walk only.
+            only = None
+            if walk and not walk_only:
+                only = "dvui-walk"
+            elif "(host " in s:
+                only = " ".join(hosts)
+            seen_step = True
+            if comment:
+                body.append(("c", comment))
+            body.append(("s", s, only))
+        except Bad as e:
+            raise Bad(f"{path}:{n}: {e}") from None
+    para = " ".join([intro] + head)
+    lines = [f"; {l}" for l in textwrap.wrap(para, 92, break_on_hyphens=False, break_long_words=False)]
+    lines.append(f"(test {q(test_name)}")
+    lines.append("  (setup")
+    lines.append(f"    (app {q(app)} dvui)")
+    for s in setup:
+        lines.append(f"    {s}")
+    lines.append(f"    (hosts {' '.join(hosts)}))")
+    lines.append("  (steps")
+    steps = body
+    while steps and steps[-1][0] == "c":
+        steps.pop()
+    # Consecutive steps of one `only` block share it (the comments between them inside).
+    groups = []
+    for i, item in enumerate(steps):
+        if item[0] == "c":
+            nxt = next((x for x in steps[i + 1:] if x[0] == "s"), None)
+            inside = groups and groups[-1][0] is not None and nxt is not None and nxt[2] == groups[-1][0]
+            if inside:
+                groups[-1][1].append(item)
+            else:
+                groups.append((None, [item]))
+            continue
+        only = item[2]
+        if only is not None and groups and groups[-1][0] == only:
+            groups[-1][1].append(item)
+        else:
+            groups.append((only, [item]))
+    out_lines = []
+    for only, items in groups:
+        if only is None:
+            out_lines += [f"    ; {x[1]}".rstrip() if x[0] == "c" else f"    {x[1]}" for x in items]
+        elif len(items) == 1:
+            out_lines.append(f"    (only {only} {items[0][1]})")
+        else:
+            out_lines.append(f"    (only {only}")
+            out_lines += [f"      ; {x[1]}".rstrip() if x[0] == "c" else f"      {x[1]}" for x in items]
+            out_lines[-1] += ")"
+    out_lines[-1] += "))"
+    lines += out_lines
+    open(out, "w").write("\n".join(lines) + "\n")
+
+
 def main(argv):
-    if len(argv) < 5 or argv[1] != "parity":
-        print("usage: spec-from-txt.py parity TXT APP OUT [--name NAME] [--hosts HOST...]", file=sys.stderr)
+    usage = "usage: spec-from-txt.py parity|dvui TXT APP OUT [--name NAME] [--hosts HOST...] [--intro TEXT]"
+    if len(argv) < 5 or argv[1] not in ("parity", "dvui"):
+        print(usage, file=sys.stderr)
         return 2
-    _, _, txt, app, out, *rest = argv
+    _, mode, txt, app, out, *rest = argv
     base = txt.rsplit("/", 1)[-1].removesuffix(".txt")
-    test_name, hosts = f"Parity {base}", ["web", "desktop"]
+    if mode == "parity":
+        test_name, hosts = f"Parity {base}", ["web", "desktop"]
+    else:
+        suite = txt.rsplit("/", 2)[-2]
+        test_name, hosts = f"DVUI {suite}/{base}", ["dvui", "dvui-walk"]
+    if mode == "parity":
+        intro = f"{txt} as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and desktop runners with the same lines."
+    else:
+        intro = f"Converted from {txt} by scripts/spec-from-txt.py dvui (docs/BOINK_SPECS.md 6.8, SP4b)."
     while rest:
         if rest[0] == "--name" and len(rest) > 1:
             test_name, rest = rest[1], rest[2:]
+        elif rest[0] == "--intro" and len(rest) > 1:
+            intro, rest = rest[1], rest[2:]
         elif rest[0] == "--hosts":
             hosts, rest = rest[1:], []
         else:
             print(f"spec-from-txt: unknown argument {rest[0]}", file=sys.stderr)
             return 2
     try:
-        parity(txt, app, out, test_name, hosts)
+        if mode == "parity":
+            parity(txt, app, out, test_name, hosts, intro)
+        else:
+            dvui(txt, app, out, test_name, hosts, intro)
     except Bad as e:
         print(f"spec-from-txt: {e}", file=sys.stderr)
         return 1

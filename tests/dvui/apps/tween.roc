@@ -11,7 +11,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# E8c (tests/dvui/scripts/tween.txt, tween-walk.txt): the DVUI host plays `dvui.Tween` specs.
+# E8c (tests/dvui/scripts/tween.scm, tween-walk.scm): the DVUI host plays `dvui.Tween` specs.
 # One part per kind (fade both ways, fly, slide and custom in), a fade that plays under
 # reduced motion (`always`), a global intro inside a part, a spec with no frames (a check
 # line), and a keyed list of 100 items for the walk-time bench.

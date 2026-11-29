@@ -23,7 +23,7 @@ import core.Ctx
 # hoists it into its own OS window) with its own dark theme and an `on_close` that
 # unmounts it. The fonts block: real bold and italic faces from files
 # (`font_face_variant`), the theme's monospace and serif families, `text_align`.
-# Headless (tests/dvui/scripts/windows.txt, DVUI's testing backend: no OS windows,
+# Headless (tests/dvui/scripts/windows.scm, DVUI's testing backend: no OS windows,
 # the child is walked in place) and in a real window (tests/dvui/window/windows.txt).
 # The fonts are embedded assets (DVUI's Hack, compiled into the app).
 # Batch 3B: Ctrl+S inside the child window is the child's shortcut (key subscriptions of

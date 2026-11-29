@@ -1,4 +1,4 @@
-# Milestone M3: the DVUI signup intents (tests/dvui/scripts/signup.txt) on a real Blitz
+# Milestone M3: the DVUI signup intents (tests/dvui/scripts/signup.scm) on a real Blitz
 # document (forms.roc): a show part for an invalid email, a disabled submit until the form
 # is valid, radio buttons, a submit (Blitz's `submit`, patch 0001) that writes a pending
 # status and starts a task (real mode: a 50 ms sleep, then a write).
