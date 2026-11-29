@@ -7,7 +7,7 @@
 //!   zig build release   bundle boink (packages/core), boink-html (packages/html) and
 //!                       boink-signals (the block platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
-//!   zig build test-roc, test-native, test-node  its three parts, one CI step each
+//!   zig build test-roc, test-native, test-node, e2e-native  its four parts, one CI step each
 //!   zig build e2e       both browser suites, Joy then Boink (Playwright, headless Chromium)
 //!   zig build e2e-web   only the Boink browser suite
 //!   zig build e2e-web-1 .. e2e-web-7  its seven parts (tests/e2e/parts.txt), one CI step each
@@ -228,7 +228,8 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run roc expects and the platform's node harnesses");
     // Its parts, one CI step each (CI4: all of it went past the 600 s cap of a job under
     // load): roc expects; native runs (spec-native, scripted, Zig unit tests, the allocator
-    // driver); the node harnesses on the built apps (Joy, calculator, keep).
+    // driver); the node harnesses on the built apps (Joy, calculator, keep); e2e-native
+    // (the TestHost programs of tests/native, below).
     const test_roc = b.step("test-roc", "Part of test: the roc expects (roc test of the platforms, packages and spec pages)");
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
     const test_node = b.step("test-node", "Part of test: the node harnesses on the built apps (Joy, the calculator, keep-test)");
@@ -274,6 +275,13 @@ pub fn build(b: *std.Build) void {
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;
     test_native.dependOn(&scripted.step);
+    // TestHost programs that need no browser (await blocks, the await swap test with its
+    // host mutants, task logic; tests/native/run.sh): build, run, compare with
+    // <name>.expected. Its own part of test (SP5h: they left the browser suite).
+    const e2e_native = b.addSystemCommand(&.{ "tests/native/run.sh", roc, "build/e2e-native" });
+    e2e_native.has_side_effects = true;
+    b.step("e2e-native", "Part of test: the TestHost programs of tests/native (no browser) against their .expected goldens").dependOn(&e2e_native.step);
+    test_step.dependOn(&e2e_native.step);
     // Zig unit tests of the shared host code and the block host, on the build machine.
     const native = b.graph.host;
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });

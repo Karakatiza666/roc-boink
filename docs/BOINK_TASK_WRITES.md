@@ -1016,8 +1016,8 @@ Built 2026-11-27 on `f2d69fa` and rebased on `5940965` (V1), as 4.3 and the AW1 
 | Gate | Result |
 |---|---|
 | `roc test` of core | 104 passed (one new expect: `Await.scripted`'s `Io` answer) |
-| L3 test app | `tests/e2e/await_block_test.roc` (basic-cli, e2e part 1): 14 steps, the render law at each: pending, settle, a part that reads the model, a handler that captured the value, a new key (pending again), the catch part (404), a canceled task settles nothing, an await under `Html.focus`, two in `each` items (one reads its item, one a network error) |
-| Swap test | `tests/e2e/await_swap_test.roc` (AW0b's probe on the repo core, e2e part 1): correct host 0 law failures, `no_swap` 10, `stale` 3, `accept_stale` 0 (not caught, as documented: only AW2's cancel guards a stale settle). Each count is asserted |
+| L3 test app | `tests/native/await_block.roc` (basic-cli, `zig build e2e-native`): 14 steps, the render law at each: pending, settle, a part that reads the model, a handler that captured the value, a new key (pending again), the catch part (404), a canceled task settles nothing, an await under `Html.focus`, two in `each` items (one reads its item, one a network error) |
+| Swap test | `tests/native/await_swap.roc` (AW0b's probe on the repo core, `zig build e2e-native`): correct host 0 law failures, `no_swap` 10, `stale` 3, `accept_stale` 0 (not caught, as documented: only AW2's cancel guards a stale settle). Each count is asserted |
 | TestHost mutants (each capped) | The settled part not refreshed on a write: caught at step 4 (by the text check and, with it removed, by `lawful`); no swap at settle: caught by `lawful` at step 3 |
 | Host-visible types | The web glue regenerated (`roc glue` ZigGlue, into `.tmp/aw1/glue`) against master's with the same generator: the only new layout is `roc_settle(u32, *Template)` and its `Box(Template)` release; no `View`, `Await` or `Io`. The glue file is not committed: the committed one is older than the generator (unrelated changes), and AW2 defines `roc_settle` |
 | First await | `aw_one` 93,420 B against `aw_base` 72,112 B: +21,308 B (gate +23.3 KB). `aw_one` imports no `roc_settle`: the release host does not define it, and the link drops the call with no error (AW0b.3); AW2 must define it |
@@ -1955,8 +1955,8 @@ Built 2026-11-28 on `ebcfab9`, as step 9.1 of `.tmp/design/aw9.md` (option A). C
 | `TestHost.roc` | `Start(s)` follows; `settle!` calls the start with `h.model, a.env, 0` (`a.env` is the env of the await's block, from `awaits_of`). Test only |
 | `zig/boink/src/gen.zig` | `boink_start`'s type and lambda take `_boink_m, _boink_env, _boink_d` first; the no-op `boink_await_K` of an item task takes six parameters; `boink_aw` calls the start with `Box.unbox(boink_c.model), boink_c.env, 0`. Nothing reads the new parameters yet (9.2) |
 | Goldens | Only the await goldens change: `tests/boink/await/Users.roc`, `await_each/Hits.roc`, `target_dvui_await/Loads.roc`, `target_dvui_await_each/Finds.roc` (the `.roc.map` files are unchanged: the line count is the same) |
-| `tests/e2e/await_swap_test.roc` | Its own model host calls the starts with `h.model, [], 0` (its awaits are at the root and under `Lift.focus`) |
-| `tests/e2e/await_block_test.roc` | Steps 15 to 18: a raw `View.Await` whose start reads its item from `(m, env, d)`, in a flat `Html.each` and in an each in an each. `TestHost.settle!` of await 1 shows item 1's note (`raw Y`); of await 3 (group 0, item 1, env `[0, 1]`) `raw Q`; of await 4 (group 1, item 0) `raw R`; the awaits list and the render law after each |
+| `tests/native/await_swap.roc` | Its own model host calls the starts with `h.model, [], 0` (its awaits are at the root and under `Lift.focus`) |
+| `tests/native/await_block.roc` | Steps 15 to 18: a raw `View.Await` whose start reads its item from `(m, env, d)`, in a flat `Html.each` and in an each in an each. `TestHost.settle!` of await 1 shows item 1's note (`raw Y`); of await 3 (group 0, item 1, env `[0, 1]`) `raw Q`; of await 4 (group 1, item 0) `raw R`; the awaits list and the render law after each |
 
 ### AW9.1.2 Sizes (release, `--opt=size`, B; base = the record, which equals `ebcfab9`: AW6.2's gate)
 

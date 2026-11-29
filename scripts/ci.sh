@@ -17,10 +17,13 @@
 #   apps               zig build apps: every app to wasm; when it passes, test-node and the
 #                      e2e-web parts run with -Dprebuilt-apps and do not build them again (each
 #                      rebuild of the up-to-date apps took about 190 s of a part's time)
-#   test-roc           zig build test-roc, test-native, test-node: the three parts of zig build
+#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
 #   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; the node
 #                      harnesses on the built apps (Joy, calculator, keep)
+#   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
+#                      programs of tests/native (no browser: await blocks, the await swap test
+#                      and its host mutants, task logic) against their .expected goldens
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
 #                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
@@ -230,7 +233,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -355,6 +358,7 @@ fi
 capped test-roc "${Z[@]}" test-roc
 capped test-native "${Z[@]}" test-native
 capped test-node "${Z[@]}" "${APPS_BUILT[@]}" test-node
+capped e2e-native "${Z[@]}" e2e-native
 capped boink-lsp "${Z[@]}" boink-lsp-test
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-engine "${Z[@]}" macos-engine-test

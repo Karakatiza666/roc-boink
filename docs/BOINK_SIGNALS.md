@@ -434,7 +434,7 @@ Tests:
 |---|---|
 | `tests/e2e/tasks_test.roc` on `examples/tasks.roc` | Two tasks wait at the same time (a 700 ms sleep, a 300 ms request), each after 300 or 200 levels of recursion with a frame read again after the waits ("301/301"); events while they wait; B ends first. 40 tasks at once (`many!`): all frames good, no stack bytes kept after. Row tasks: rows move and one goes while they wait; the writes go to the right rows, the task of the gone row is dropped. Stack overflow in a task while another waits: `RuntimeError: unreachable` (canary check), canary good, the app runs on, the other task ends with good frames. Each wait of the table above |
 | `tests/e2e/await_test.roc` | The chain task ends while the slow task still waits |
-| `tests/e2e/task_logic_test.roc` | A task in `TestHost` with `Await.scripted` (no browser): a root task, a task with no script, and an item task with each new wait through `TestHost.run_task_in!` |
+| `tests/native/task_logic.roc` (`zig build e2e-native`) | A task in `TestHost` with `Await.scripted` (no browser): a root task, a task with no script, and an item task with each new wait through `TestHost.run_task_in!` |
 
 `TestHost.run_task!` (`packages/core/TestHost.roc:135`) runs a root task. `TestHost.run_task_in!(h, lens, task!, aw)` (`:143`) runs a task of a nested block (a `focus` part or an `each` item) through the lens to its part. `TestHost` cannot take the task that a handler starts: the `Ctx` functions give `{}`, and Roc has no mutable cell, so a task cannot come back out of `ctx.spawn!`. So the test names the task and the lens. `run_task_in!` refreshes all scopes (as `write`); the host refreshes only the path of the block. `roc test` cannot run a task: an `expect` cannot call an effectful function.
 
@@ -947,7 +947,8 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 | `platforms/web/host/` | `host.zig` (the engine's web parameters, effects, tasks, replies), `ops.zig`, `roc_platform_abi.zig` (generated); the engine itself (`engine.zig`, `compile.zig`, `keyed.zig`, `lis.zig`) is in `hostlib/engine/`, shared with the desktop host |
 | `platforms/web/www/` | `runtime.js`, `index.html`, `serve.mjs` (dev server with `/quote`, `/echo`, `/slow`, `/after/<ms>`, `POST /upload`, and `<!--ssr-->` pages) |
 | `examples/` | `counter`, `blocks`, `todomvc/` (with the 15 Joy TodoMVC browser tests), effect apps (`time`, `debounce`, `fetch`, `keyboard`, `ports`, `navigation`, `modal`, `upload`, `subs`), `copies`, `jsbench`, `promises`, `hydrate/`, `svg/` (SVG and MathML parts, hydrated), `await`, `tasks` (concurrent tasks, all waits), `tables`, `review`, `stress` |
-| `tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`, `task_logic`), `Browser.roc`, `run.roc` |
+| `tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`), `Browser.roc`, `run.roc` |
+| `tests/native/` | TestHost programs that need no browser (`await_block`, `await_swap`, `task_logic`) with `.expected` goldens, run by `zig build e2e-native` |
 | `hostlib/` | Host code shared by both hosts |
 | `platform/` | Joy fork with the Zig host (`reference/joy/UPSTREAM.md`) |
 | `reference/calculator/`, `examples/calculator_tpl/` | Calculator on Joy with `Cont`, and on the block platform |

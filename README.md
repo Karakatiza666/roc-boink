@@ -58,7 +58,7 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/web/targets/` |
 | `tools/zig/zig build apps` | Every app to wasm: `examples/` into `build/<opt>/`, the Joy examples and test apps into `reference/joy/build/<opt>/`, `reference/calculator/www/app.wasm` |
 | `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
-| `tools/zig/zig build test-roc`, `test-native`, `test-node` | The three parts of `test`, one CI step each: the roc expects; spec-native, the scripted task tests, the Zig unit tests and the allocator tests; the node harnesses on the built apps |
+| `tools/zig/zig build test-roc`, `test-native`, `test-node`, `e2e-native` | The four parts of `test`, one CI step each: the roc expects; spec-native, the scripted task tests, the Zig unit tests and the allocator tests; the node harnesses on the built apps; the TestHost programs of `tests/native` (await blocks, the await swap test, task logic; no browser) against their `.expected` goldens |
 | `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Boink |
 | `tools/zig/zig build e2e-web` | Only the Boink browser suite |
 | `tools/zig/zig build e2e-web-1` .. `e2e-web-7` | The seven parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
@@ -103,6 +103,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |
 | `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
 | `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
+| `zig build e2e-native` (8 s) | 1.3 GiB | medium |
 | `zig build release` | 184 MiB | medium |
 | `zig build dvui-check` | 395 MiB | medium |
 | `zig build spec-dvui` | 1.3 GiB | medium |
@@ -112,7 +113,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
 | `scripts/desktop.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
 
-`zig build test` is the three parts `test-roc`, `test-native` and `test-node` (CI4), and the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop`, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), and the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop`, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 

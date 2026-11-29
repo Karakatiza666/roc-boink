@@ -26,8 +26,6 @@
 4 tests/e2e/calculator_test.roc
 4 tests/e2e/chat_test.roc
 6 tests/e2e/computed_test.roc
-3 tests/e2e/await_block_test.roc
-1 tests/e2e/await_swap_test.roc
 3 tests/e2e/contacts_tpl_test.roc
 7 tests/e2e/copies_test.roc
 1 tests/e2e/counter_test.roc
@@ -63,7 +61,6 @@
 7 tests/e2e/subs_test.roc
 6 tests/e2e/svg_test.roc
 4 tests/e2e/tables_test.roc
-1 tests/e2e/task_logic_test.roc
 6 tests/e2e/tasks_test.roc
 7 tests/e2e/time_test.roc
 4 tests/e2e/upload_test.roc
