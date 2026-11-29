@@ -76,6 +76,40 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
 | `-Drelease-url=<url>` | GitHub release of the version | Base URL that the release bundles will be downloaded from |
 
+### Capped jobs
+
+On a machine that many sessions share, run each build or test through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- <command>`. It holds a slot of its tier for the job's lifetime and runs the command in a `systemd-run --user --scope` with a memory cap, no swap and a time limit. The locks are in the main checkout's `.tmp/`, so the slots are shared by all worktrees. Exit 137 is a kill (the wrapper says whether the memory cap did it), and 124 is the timeout. `--peak` prints the scope's `memory.peak`. With `JOB_TIER=medium` (or `heavy`), `scripts/ci.sh` and `scripts/perf-record.sh` run each step through `job.sh` in that tier.
+
+| Tier | Slots (locks in `.tmp/`) | MemoryMax | Swap | Timeout |
+|---|---|---|---|---|
+| heavy | 2: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock` | 16G | 0 | 600 s at most |
+| medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
+
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+
+| Job | Peak | Tier |
+|---|---|---|
+| `zig build boink` (cold) | 2.1 GiB | medium |
+| `roc check packages/core/main.roc` | 125 MiB | medium |
+| `scripts/roc-test.sh tools/roc/roc packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
+| `zig build boink-test` | 668 MiB | medium |
+| `zig build boink-lsp-test` | 236 MiB | medium |
+| `zig build spec-native` | 457 MiB | medium |
+| `zig build web-apps` | 569 MiB | medium |
+| `zig build spec-web` | 798 MiB | medium |
+| `zig build e2e-web-2` (over its first 600 s) | 1.1 GiB | medium |
+| `zig build test` (over its first 600 s) | 1.0 GiB | medium |
+| `zig build release` | 184 MiB | medium |
+| `zig build dvui-check` | 395 MiB | medium |
+| `zig build spec-dvui` | 1.3 GiB | medium |
+| `zig build dvui-tpl` | 1.3 GiB | medium |
+| `zig build macos-engine-test` | 265 MiB | medium |
+| `zig build spec-desktop` (desktop host already built) | 1.2 GiB | medium |
+| `zig build dvui-test-engine` | 4.5 GiB | heavy |
+| `scripts/desktop.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
+
+A step that builds the desktop host when it is stale (`spec-desktop`, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+
 ## Boink block platform
 
 `boink/` is a Roc platform for Boink apps. The view is a value, `view : View(Model)`, built one time. Holes such as `text_of(|m| m.name)` read the model, and handlers such as `on_click(|m| ...)` are `Model -> Model`. After a handler, the Zig host calls only the holes of the scopes the write can reach and writes only the DOM nodes that changed, as in Solid and Svelte 5. There is no virtual DOM diff.

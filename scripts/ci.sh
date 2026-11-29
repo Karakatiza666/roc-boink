@@ -157,7 +157,11 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too
 #
-# Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
+# Environment: JOB_TIER (unset by default): heavy or medium runs each step through
+# scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
+# slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
+# sets the memory cap and CI_MEM is ignored. Use medium only for steps measured as medium
+# (scripts/job.sh, its table). CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
 # one job may take on this machine: a larger value is clamped to 600 with a note; a step
 # that needs longer is split into parts, as e2e-web-1 and e2e-web-2),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
@@ -190,6 +194,16 @@ if [ "$TIMEOUT" -gt 600 ]; then
 	echo "[ci] note: CI_TIMEOUT=$TIMEOUT is over the 600 s a job may take; using 600 (split a longer step into parts)"
 	TIMEOUT=600
 fi
+TIER=${JOB_TIER:-}
+case $TIER in
+'') ;;
+heavy | medium)
+	[ "$TIER" = heavy ] && tmem=16G || tmem=6G
+	[ -n "${CI_MEM:-}" ] && [ "$CI_MEM" != "$tmem" ] && echo "[ci] note: JOB_TIER=$TIER caps each step at $tmem; CI_MEM=$CI_MEM is ignored"
+	MEM=$tmem
+	;;
+*) echo "ci.sh: JOB_TIER=$TIER is not heavy or medium"; exit 2 ;;
+esac
 JOBS=${CI_JOBS:-}
 mkdir -p "$OUT" "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
@@ -215,6 +229,18 @@ record() { # name status seconds note
 	if [ "$2" = fail ]; then FAILS=$((FAILS + 1)); fi
 }
 
+# scope TMO CMD...: CMD in its own scope (MemoryMax=$MEM, no swap, timeout TMO); with
+# JOB_TIER, through scripts/job.sh in a slot of that tier.
+scope() {
+	tmo=$1
+	shift
+	if [ -n "$TIER" ]; then
+		"$ROOT/scripts/job.sh" "$TIER" --timeout "$tmo" -- "$@"
+	else
+		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$tmo" "$@"
+	fi
+}
+
 # capped NAME CMD...: CMD in its own scope (MemoryMax, no swap, a time limit); log in $OUT/NAME.log.
 capped() {
 	name=$1
@@ -222,7 +248,7 @@ capped() {
 	if ! wanted "$name"; then return 0; fi
 	t0=$(date +%s)
 	echo "[ci] $name: $*" > "$OUT/$name.log"
-	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
+	scope "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
 	code=$?
 	secs=$(($(date +%s) - t0))
 	if [ $code -eq 0 ]; then
@@ -281,7 +307,7 @@ if wanted pins; then pins; fi
 # ---------------------------------------------------------------- fmt (advisory)
 if wanted fmt; then
 	t0=$(date +%s)
-	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
+	scope 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $code -eq 0 ]; then
 		record fmt pass $(($(date +%s) - t0)) ""
@@ -411,7 +437,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	if wanted desktop-a11y; then
 		t0=$(date +%s)
 		echo "[ci] desktop-a11y: scripts/desktop.sh a11y" > "$OUT/desktop-a11y.log"
-		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
+		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
 		code=$?
 		secs=$(($(date +%s) - t0))
 		case $code in
@@ -427,7 +453,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	if wanted desktop-cross; then
 		t0=$(date +%s)
 		echo "[ci] desktop-cross: scripts/desktop.sh cross" > "$OUT/desktop-cross.log"
-		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
+		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
 		code=$?
 		secs=$(($(date +%s) - t0))
 		case $code in
