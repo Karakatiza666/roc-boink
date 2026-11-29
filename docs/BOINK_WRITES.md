@@ -194,6 +194,7 @@ As built (W4): the handler op's `n` 1 carries the whole promise, so drop self ne
 |---|---|
 | Several reports in one run are applied in order; the indexes of each are those of the list at that moment | A sequence `s1; s2` on one list is an edit script. No limit to the old model |
 | No report: the list did not change | A condition that did not hold costs nothing |
+| Every host passes kind 10 to the engine while the handler runs: web `roc_edit`, desktop `boink_engine_add_edit`, the macOS adapter's `addEdit`, DVUI `Host.edit!` (`roc_edit`, since SW1) | A host that drops it reads as "no report": a stored each keeps its old items. The DVUI platform's `say!` dropped it until SW1, so `rows = rows.swap(0, 1)` left the rows in place and the check reported "a key of an each changed from 1 to 2"; `examples/dvui_tpl/swap` (`dvui-tpl`) runs the edit statements there |
 | Indexes for more than half of the list: the host does a shape refresh | The plain path is then cheaper |
 | A write of the list by a reply or a task write | Replies are pure `s -> s` functions, so they cannot report: shape or "all", as now |
 | `TestHost` ignores reports and refreshes in full | It is the reference that the check host compares with |

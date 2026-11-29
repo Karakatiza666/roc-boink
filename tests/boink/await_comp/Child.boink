@@ -1,0 +1,36 @@
+<script lang="roc" component>
+# A component with an `{#await}` (AW6.3, docs/BOINK_TASK_WRITES.md "AW6.3 result"): its task
+# reads the state field `q` and the prop `label`, so its default key is both. Each use has its
+# own start and its own key.
+import core.Io
+
+Model : { q : Str, n : U64, tags : List(Str) }
+
+Props : { label : Str }
+
+look! : Str, Str, Io({}) => Try(Str, [Canceled, Missing(Str)])
+look! = |q, label, io| {
+	io.sleep!(10)?
+	if q == "" Err(Missing(label)) else Ok("${label}: ${q}")
+}
+</script>
+
+<div class="child">
+	<button class="bump" onclick={|_| n = n + 1.U64}>bump {n}</button>
+	{#await |io| look!(q, label, io)}
+		<i class="wait">wait {q}</i>
+	{:then got}
+		<p>
+			<b class="got">{got}</b> <u>{n}</u>
+			<!-- A pure handler in the part: it writes the state, masked by the use's modes. -->
+			<button class="again" onclick={|_| q = "${q}+"}>again</button>
+			<!-- An each over a state list in the part: its items are at `d + scope.step` in the
+			     env; a drop is mode 8, masked by the use's modes. -->
+			{#each tags as t (t)}<em class="tag" onclick={|_| drop(t)}>{t}</em>{/each}
+			<!-- A nested await: its task reads the part value and the prop. -->
+			{#await |io| look!(got, label, io) then got2}<s>{got2}</s>{/await}
+		</p>
+	{:catch err}
+		<p class="err">{Str.inspect(err)}</p>
+	{/await}
+</div>

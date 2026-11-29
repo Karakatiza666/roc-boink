@@ -124,6 +124,8 @@ As built by V1 (14.1), V2 (15.1) and checked by V3 and V3c (16, 17):
 
 The base report also closes a latent risk of edit reports: on DVUI an `=list` handler whose reports are dropped would read as "list did not change". V0 found that the DVUI list updates (11.4), and V2 gives every act with an edit statement the base report, so the rule holds on every host. DVUI keeps the static set (Q5 not done, 15.8 row 4).
 
+SW1 (2026-11-28): the risk was real on DVUI. Its view lowering came to put the stored mark (`"="` scope) around an each, but it writes no `#b` token and no base report (`gen.zig` `armTokens`: no reports in the view lowering), so `runActs` has no arm table and trusts "no edit report", and the DVUI platform's `say!` dropped kind 10. `rows = rows.swap(0, 1)` left the rows in place; the check reported "read set: ... a key of an each changed from 1 to 2". The DVUI platform now forwards kind 10 (`Host.edit!`, `roc_edit`, as web and desktop), so the reports reach `addEdit` and the edits apply with no keys call. The rule now holds on the view lowering because every host forwards kind 10 (writes doc 3.4), not because of a base report; `examples/dvui_tpl/swap` (`dvui-tpl`) checks it, with a mutant (`roc_edit` drops the report) that fails at its first swap.
+
 ### 3.5 Cost
 
 | Item | Size or time |
@@ -197,7 +199,7 @@ All four end in one `DEPS` value with the same meaning. Arms add no new kind of 
 | Q2 | Skip equal values (5, B) for scalar fields only? | No. Count writes; measure after V3 if a profile shows re-click writes |
 | Q3 | Arms for `<boink:every>` statements? | Later, after V3; needs the sub's set in `b` |
 | Q4 | Order: before H1 (join is `\|`, H1 turns it into `joinSets` with the memo) or after H1? | Before H1, after the X steps (X2b also edits the `compile.zig` token loop) |
-| Q5 | DVUI forwards kind 10 (`Host.edit!`) so it gets arms and edits too? | Yes, as part of V1 if V0 (b) shows the risk; else a later DVUI row |
+| Q5 | DVUI forwards kind 10 (`Host.edit!`) so it gets arms and edits too? | Yes, as part of V1 if V0 (b) shows the risk; else a later DVUI row. Done for edits in SW1 (2026-11-28, end of 3.4); the view lowering still writes no arm report |
 | Q6 | Rewrite the jsbench template handlers as statements so they gain (writes doc 3.4 table)? | Not here; its handlers have no no-op path |
 
 ## 10. For BOINK_CONSOLIDATE.md

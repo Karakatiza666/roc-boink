@@ -29,6 +29,7 @@
 const std = @import("std");
 const roc = @import("roc.zig");
 const tasks = @import("tasks.zig");
+const E = @import("engine/engine.zig").Engine(@import("tree.zig").Tree);
 const abi = roc.abi;
 const guard = roc.guard;
 
@@ -79,6 +80,17 @@ export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
     defer key.decref(&roc.host);
     canceled += 1;
     tasks.cancelKeyOf(block, key.asSlice());
+}
+/// `Host.edit!`: an edit report of the running handler (`Ctx.edit!`, `say!` kind 10;
+/// docs/BOINK_WRITES.md 3.4, W5), kept by the engine for the refresh after the handler's
+/// acts. SW1: before, the platform dropped it, and the engine, which trusts a handler that
+/// names a list with `=` to report every edit of it, kept the old items.
+export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
+    enter();
+    defer guard.leaveHost();
+    defer op.decref(&roc.host);
+    defer nums.decref(&roc.host);
+    E.addEdit(op.asSlice(), nums.asSlice());
 }
 export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
     enter();

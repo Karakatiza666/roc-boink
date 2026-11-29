@@ -157,7 +157,7 @@ Line counts of the upstream host files [measured, `wc -l`]:
 | `docs/BOINK_WRITES.md` | 3 (labels, write descriptors, edit reports), 7 (steps) | sets and edits, which the macOS engine uses as is |
 | `docs/BOINK_RUN_WRITES.md` | 3 (arms and arm reports) | run-time write sets; they reach the engine through `roc_edit` |
 | `docs/BOINK_TASK_WRITES.md` | 3 (writers: `io : Io({})`, `Writer(T)`, `ctx.at`), 4.3 (await in engine and core), "User decisions after Y0, Y0b and AW0b" | what tasks and `{#await}` need from a host (T17, AW6) |
-| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners; the macOS runner is built (6.4, T17s) |
+| `docs/BOINK_SPECS.md` | 1, 3, 6.2 | the `.scm` spec format and the four runners; the macOS runner is built (6.6, T17s) |
 | `docs/ANIMATION_DESIGN.md` | 4 (engine and ops), 5 (host contract) | the animation records and the host contract; T18 is built (M14 to M16) |
 | `docs/ANIMATION_ENGINES.md` | 6.4 (macOS fit) | the `MacAnim` engine module and the Core Animation player (built) |
 | `platforms/macos/UPSTREAM.md` | all | which upstream file became which file here |

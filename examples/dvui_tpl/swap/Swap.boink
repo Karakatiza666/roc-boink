@@ -1,0 +1,59 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# SW1 (docs/BOINK_WRITES.md 3.4, W5): handlers that change a list only by edit statements
+# report each edit (`Ctx.edit!`, `Ctx.say!` kind 10); the DVUI platform passes the report
+# to the engine (`Host.edit!`), which moves, mounts or frees the items with no keys call.
+# `rows` is a plain list; each item of `items` has an `{#await}` whose task reads it.
+Row : { id : U64, name : Str }
+
+Item : { id : U64, q : Str }
+
+Model : { rows : List(Row), items : List(Item), next : U64 }
+
+look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! = |q, io| io.get_text!("http://swap.test/q/${q}")
+
+row_of : U64 -> Row
+row_of = |i| { id: i, name: "r${i.to_str()}" }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	rows: [row_of(1), row_of(2), row_of(3)],
+	items: [{ id: 1, q: "a" }, { id: 2, q: "b" }, { id: 3, q: "c" }],
+	next: 4,
+}
+</script>
+
+<window title="swap">
+	<column gap="4">
+		<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
+		<button id="swap-far" onclick={|_| rows = rows.swap(2, 0)}>swap far</button>
+		<button id="swap-out" onclick={|_| rows = rows.swap(0, 9)}>swap out of range</button>
+		<button id="append" onclick={|_| {
+			rows = rows.append(row_of(next))
+			next = next + 1
+		}}>append</button>
+		<button id="prepend" onclick={|_| {
+			rows = rows.prepend(row_of(next))
+			next = next + 1
+		}}>prepend</button>
+		<button id="drop-at" onclick={|_| rows = rows.drop_at(1)}>drop at 1</button>
+		<button id="swap-items" onclick={|_| items = items.swap(0, 2)}>swap items</button>
+		{#each rows as row (row.id)}
+			<label class="row">{row.name}</label>
+		{/each}
+		{#each items as item (item.id)}
+			<column class="item">
+				{#await |io| look!(item.q, io)}
+					<label class="wait">wait {item.q}</label>
+				{:then got}
+					<label class="got">{got}</label>
+				{/await}
+			</column>
+		{/each}
+	</column>
+</window>

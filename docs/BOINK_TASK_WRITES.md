@@ -285,7 +285,7 @@ Decision: the root writer `model` in `ctx.at(...)`. The task names it in its wri
 | `{:then v}`, `{:catch e}` | The part for `Ok(v)`, and for `Err(e)` other than `Canceled`. Either may be left out (then nothing shows) |
 | `{#await t then v}` | No pending part |
 | `key={e}` on `{#await}` | Restart when `e` changes. Default: the model bindings that `t` reads (as a hole's read set), and the item paths it reads in an `{#each}` item (`row.q`, AW6.2) |
-| When `t` reads its inputs | At the start (decision D3 of `.tmp/design/aw5-aw6.md`): a new key starts the task with the model and, in an `{#each}` item, the item of that moment. With `key=`, the inputs are those of the last key change: a write that does not change the key does not reach a running or settled task. Since AW9.2 every task binds its inputs from the start's call (the model, the env of the await's block and the depth, `View.Await` since AW9.1): a task of the model binds the names it reads, a task that reads an item binds the item too, also in a `{:then}` or `{:catch}` part. DVUI item tasks are step AW9.3 |
+| When `t` reads its inputs | At the start (decision D3 of `.tmp/design/aw5-aw6.md`): a new key starts the task with the model and, in an `{#each}` item, the item of that moment. With `key=`, the inputs are those of the last key change: a write that does not change the key does not reach a running or settled task. Since AW9.2 every task binds its inputs from the start's call (the model, the env of the await's block and the depth, `View.Await` since AW9.1): a task of the model binds the names it reads, a task that reads an item binds the item too, also in a `{:then}` or `{:catch}` part. The same holds on DVUI since AW9.3 ("AW9 result") |
 
 ### 4.2 Meaning in Boink terms
 
@@ -311,7 +311,7 @@ Revised after AW0 and AW0b (section "AW0b result"), and after AW2c and AW3 for w
 |---|---|
 | View | `Await(Out.Text(s), View(s), (s, List(U64), U64, Str, Ctx(s), (View(s) => {}) => {}))`: the key hole, the pending part, and the start. The start gets the model, env and depth of its call first, in the order of `Ctx.Act` (AW9.1), so a task can bind the item it reads at its start. `View.await(key, task!, pending, then, catch)` makes the start `\|_, _, _, k, ctx, settle!\| ...` (it reads none of the three): it zooms `ctx` to `{}` (reads give `{}`, writes change nothing), runs `task!(k, io)` with `Ctx.run!`, and calls `settle!(then(v))`, or `settle!(catch(e))` for an error other than `Canceled`. On `Canceled` it settles nothing. The static meaning is the pending part. `View.render_in(view, model, env, law)`: the render at an env; in law mode, each await part is printed between the bytes 2 and 3 |
 | Lift | `Await(k, p, t) => Await(lift_text(k, z), lift(p, z), \|s, env, d, key, cs, settle!\| t((z.get)(s, env, d), env, d + z.step, key, Ctx.zoom(cs, z, d), \|part\| settle!(lift(part, z))))`: the part's start gets the part's model, env and depth (as `lift_derive` gives a derive), the part's Ctx zoomed at the depth of the call (AW9.1; before, a zoom at depth 0), and the part it settles is lifted |
-| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(Box.unbox(c.model), c.env, 0, c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the model and env of the await's block, the pending part's block (the task's owner) and the key in `ev`; the start gets the model, env and depth 0, as `act_box` gives a handler (AW9.1), and the box gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3). AW11: the lowering's settle takes the settled part as a view; `lower_await` gives it `table_settle`, which lowers the part with `roots` and hands the host the table, as before. `lower_settle(view, ctx, settle!)` takes a settle of a part view, as a boink template's `ops` gets it: boink lowers a plain view with it |
+| Template | Op 17: `text` the key hole, `act` the start box, one child (the pending part). No new field. `lower_await(view, ctx, settle!, roots)` is `lower` for a platform that settles: `settle! : U32, Template(s) => {}` hands the host a settled table, and `roots : View(s) -> List(View(s))` gives the roots of that table (a stack: the part, then op 0). The start box is `\|c\| { t(Box.unbox(c.model), c.env, 0, c.ev, ctx(c.block), \|part\| settle!(c.block, lower_node(roots(part), ...))); c.model }`: the host calls it with the model and env of the await's block, the pending part's block (the task's owner) and the key in `ev`; the start gets the model, env and depth 0, as `act_box` gives a handler (AW9.1), and the box gives the model back unchanged. `lower` keeps its signature; under it an await stays pending. `settled(part, ctx, roots)` lowers a settled part for a test host. Built also: `lower_await_checked` (desktop, DVUI), and `settled_await` and `settled_await_checked`, which boink's `ops` uses at the settle (AW2, AW3). AW11: the lowering's settle takes the settled part as a view; `lower_await` gives it `table_settle`, which lowers the part with `roots` and hands the host the table, as before. `lower_settle(view, ctx, settle!)` takes a settle of a part view, as a boink template's `ops` gets it: boink lowers a plain view with it. AW9: boink's start binds the task from the start's model, env and depth before `Ctx.run!` (AW9.2). On web the task's owner is the block that the host passes to `startAwait` (`CUR_OWNER`), not the block of `ctx(c.block)`; no test on web checks the owner of a nested task ("AW9 result") |
 | Platform | One hosted function, `Host.settle! : U32, Box(Template(a)) => {}` (`roc_settle`), on web, desktop and DVUI. `view_for_host` is `Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)` on web, `Template.lower_await_checked(...)` on desktop and DVUI (AW2). The macOS platform settles nothing (AW3). `Law.settle_roots` in the check flavor is `[part, TextOf(\|m, env, _\| View.render_in(part, m, env, Bool.True))]`. Op 0 is the settled block's render closure (Q5). In the release flavor it is `[part, View.text("")]`, so a release build has no render hole. The release `Law` package gets the `core` dependency for it |
 | Engine | Op 17 is a slot, like a remount switch. Its key hole has the key's read set. At mount and at each key change, the host frees the old child block. Freeing it cancels the task and the task's `io.run!` children: that is the existing rule for tasks a block owns. The host then compiles and mounts the pending part and calls `act` with the new block and the key. `roc_settle(block, table)` comes from the running task of `block`. If `block` is not the live pending block of an await, the host drops the table; with a working cancel this cannot happen, and the check host reports it. Otherwise the host compiles the table, frees the pending block, and mounts the settled block from op 1. The check host keeps op 0 as the block's render closure. The settle is the task's last act: freeing its own block ends the task there, and does not cancel it again (as host rule R7). The engine keeps a settled part's template by shape (op codes and static texts), so a second settle of one shape compiles nothing; a part with a handler, list, switch, subscription, derive or nested await compiles per settle (AW2c) |
 | Write set | The await task's `Io({})` writes nothing. In X2b, a task that op 17 starts gets an empty write set |
@@ -2225,6 +2225,32 @@ Every row equals the record (the record of `497efcb`, which AW9.2 also equals): 
 | Finding: an item write calls every hole of the item | The other holes of an item are in `/rows /rows.x`; the label `/rows` overlaps every item write (`rows[].n`), so on DVUI an item write calls all holes of the item, as `labels.txt` and `todos.txt` show. Only the await's key scope leaves the list out (this step) |
 | Finding: `rows = rows.swap(0, 1)` on DVUI | In this golden, a handler `rows = rows.swap(0, 1)` (a shape edit, `click =/rows`, mode 4) failed the DVUI engine check: "broken promise: read set: after the "click" handler, whose write set the template states, a key of an each changed from "1" to "2"". The golden uses `rows = flip(rows)` (a plain write). Not isolated from item awaits; for the desktop session (engine, host) |
 
+## AW9 result: an item task everywhere an await can be
+
+Row AW9 of docs/BOINK_CONSOLIDATE.md, design `.tmp/design/aw9.md` (option A). Steps 9.1 to 9.4 are done (2026-11-28). Left: the desktop session's `examples/dvui_tpl/rows`.
+
+| Step | Result | What |
+|---|---|---|
+| 9.1 | [AW9.1 result](#aw91-result-the-views-await-start-gets-the-model-env-and-depth-of-its-call) | Core: `View.Await`'s start takes `(s, List(U64), U64, Str, Ctx(s), ...)`, the order of `Ctx.Act`. `Template.await_box`, `Lift` (at the real depth) and `TestHost.settle!` give it the model, env and depth of the call |
+| 9.2 | [AW9.2 result](#aw92-result-an-item-task-in-an-await-part-bind-at-start) | boink: every task binds its inputs at the start, from the call (model tasks too). An item task compiles in a `{:then}` or `{:catch}` part. The view's start of an item task is a real start, so `TestHost` and `Template.lower` start it |
+| 9.3 | [AW9.3 result](#aw93-result-an-item-task-on-dvui-the-view-lowering) | boink: an item task compiles in the DVUI view lowering. In a view, the label scope of an item task's default key is the paths its task reads (`/rows.q`) |
+| 9.4 | this section | Docs: a row of 4.1, the Template row of 4.3, the README limits row, the AW6.2 comment in `lowerAwait`. docs/TEMPLATES_DESIGN.md 4.3 was correct already (AW9.2 and AW9.3 changed it) |
+
+A write of another field of the item (`rows[].n`) does not start the task again on any target. The hole calls differ:
+
+| Where | Key hole on a write of `rows[].n` |
+|---|---|
+| A view (DVUI, and a part view on html) | Not called: the scope is `/rows.q` (AW9.3) |
+| The op list on html (a root `{#each}`) | Called once, with no start: the key's read set has the list (`rows rows.q`), and the write mask of `rows[].n` has the list bit (`overlaps` in `hostlib/engine/compile.zig`; only the keys mask of an each leaves it out). The key is the same, so the host keeps the block |
+
+Checked (AW9.4) with `examples/rows_tpl` on the check host (`.tmp/aw94/probe.res`): a `bump` of a settled row calls 10 holes and starts nothing (6 starts before and after). With the part's `{got}` hole made static, it calls 9. The 10 are the 4 `id` holes and the label of the row, the key hole, and 4 holes of the settled part and its nested part (each in `/rows`, AW9.3 finding). The nested await's key hole is in `/rows.q`, so it is not called. Row AW12 of docs/BOINK_CONSOLIDATE.md has the part holes.
+
+| Item | What |
+|---|---|
+| Known gap | The owner of a nested task is not tested on web. The web host's `startAwait` sets the owner (`CUR_OWNER`), so a core mutant of the `Ctx` block is equivalent there (AW9.2.3, `m3`). It needs a check on the host side |
+| Read bits | Each item path that a task reads has its own read bit (`rows.q`). Past 63 paths, the paths share bit 63, which every write wakes: the result stays correct, with more hole calls. No test app is near the limit |
+| Left | `examples/dvui_tpl/rows` with its script (desktop session) |
+
 ## AW6.3a result: the settle interface for components (D1)
 
 Built 2026-11-28 on `b86ab1d` (BOINK_CONSOLIDATE row AW6, step 6.3a of `.tmp/design/aw63.md`, decision U1). Before, a component's `ops` had no settle: the parent called `Tag.ops(scope, props, boink_cx, boink_st)`. An await in a component (step 6.3b) needs the platform's settle in the component's op list. Each `.boink` compiles alone, so the parent does not know if a component has an await.
@@ -2292,3 +2318,98 @@ There is no e2e test yet: no component has an await, so no settle reaches a comp
 | `scripts/ci.sh --only dvui-check` | pass |
 | `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
 | `scripts/perf-record.sh sizes` | before `--update`: exit 1, only because the new key `web/size/parts_tpl.wasm` had no line; every recorded row equal. `sizes --update`: the new row parts_tpl 107841, budget `-`. After: pass, every size equals the record |
+
+## AW6.3 result: `{#await}` in a component (html)
+
+Built 2026-11-28 on `9fa2520`, as steps 6.3b, 6.3c and 6.3e of `.tmp/design/aw63.md` (decisions U2, U3, U4, U6). boink only: `zig/boink/src/gen.zig`, a new golden, a new example and its browser test, the e2e lists. Core, the engine, the hosts and glue are unchanged. Step 6.3a (the settle of a component's `ops`, D1) is the section "AW6.3a result".
+
+### AW6.3.1 What was built (6.3b)
+
+| Part | Change |
+|---|---|
+| The check | `AWAIT COMPONENT` only in a component on the view lowering (DVUI), with a narrower message: "not yet (step 6.3d); the html target has it". macOS has `AWAIT TARGET` first |
+| A prop in a task (U2) | A prop is a function of `(m, env, d)`, so the task binds it at its start, as a field. `lowerAwait` accepts it. `AWAIT TASK` is a guard for handler names only |
+| Default key (U2) | The prop names join the model names: `Str.inspect((q, label))` |
+| Task | `boink_task_K = \|scope, props, vs..., m, env, d\|` (`_scope`, `_props` when not read) |
+| Starts | `boink_await_K = \|scope, props\| boink_start(\|m, env, d\| boink_task_K(scope, props, m, env, d), \|boink_r\| boink_part_P(scope, props, boink_r), ...)`: a function, so each use has its own start (design 2.7). The view writes `boink_await_K(scope, props)`; a nested start (`startCall`) passes `scope, props` and the outer values |
+| `boink_start` | No annotation in a component (its module names no root model); the use types it |
+| Part tables | `boink_i, scope, props, vs..., m, env, d[, ev]` |
+| Part view (U3) | `boink_part_P = \|scope, props, vs\|`; no `/@part` root and no AW5 labels (`viewLabels` is false in a component's part tree): the part reads all, and the label scope of the use's place (op 7 in the parent) gives its labels |
+| Part refs | `tRef`, `kRef`: `\|m, env, d\| boink_texts_pP(i, scope, props, vs, m, env, d)`. `hrefEvent`: `On(event, U8.bitwise_and(mode, scope.modes), Pure(...))`, the mask of `boink_on` |
+| Root tables | The AW3 rescan (part arms in their own tables) also sets `scope`/`_scope` and `props`/`_props` from the root arms |
+| Op list | `boink_aw = \|scope, props, boink_j, boink_cx, boink_settle!\|`, `0 => boink_await_0(scope, props)`; op 17: `boink_aw(scope, props, boink_o.j, ...)`. The settle is the one of the component's `ops` (AW6.3a) |
+| An each over a part value | `boink_item_N = \|scope, boink_vP, env, d\|` in a component: its env index is `env.get(d + scope.step)` |
+| `boink explain` | A part row: `scope  {:then} part  reads all (in a component; its place gives its labels where it is used)` |
+
+### AW6.3.2 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await component (AW6.3)" | The task head and prelude (state and prop), the key `Str.inspect((q, label))`, `boink_await_0 = \|scope, props\| ...`, the view's `boink_await_0(scope, props)`, a nested start with `scope, props, boink_v0`, the part table and view heads, the two masked part handlers (mode 0 and a drop, 8), an each in the part at `d + scope.step`, `boink_aw` and op 17, `boink_template` with the settle; no `boink_start :`, no `/@part`, no `boink_scope(`; the explain row; with `key={q}` the root table is `_props` while the part reads the prop (the rescan); DVUI is `AWAIT COMPONENT` |
+| Golden `tests/boink/await_comp` | `Child.boink` (a component; its task reads `q` and the prop `label`; the `{:then}` part has a pure handler that writes `q`, an each over the state list `tags` with a drop, and a nested await; a `{:catch}` part) and `Parent.boink` (use 1 at the root field `a` with `label="one"`, use 2 in each item of `rows` with `label={title}`). Module, map, explain of both; `roc check`; `roc test`: the keys of the three uses, a write of `a.q` changes only use 1's key, a write of `title` only the item uses' keys, the component's handler writes its own use's state, a drop of an item drops its await, the op list equals `Template.lower(view)`; the law in each |
+| Golden `err_await_component` | Now a run.sh case (as `err_await_task` was): with a DVUI `app.roc` boink fails with `messages.dvui.txt`; `--target=html` compiles the same template. Not a `messages.txt` case: `tests/lsp/client.py` reads those with the html schema |
+| Other goldens | Unchanged (byte-identical) |
+
+### AW6.3.3 The browser test (6.3c)
+
+`examples/comps_tpl` (kept apart from `parts_tpl`, which stays await-free for its size row): `Comps.boink` uses `Look.boink` at `a` (`label="one"`) and in each row (`label={title}`). Row 1 has an empty `q` (its task fails at once: `{:catch}`); row 2 is at index 1 in the env and its `q` is "slow" (2 s). `tests/e2e/comps_tpl_test.roc` runs on the check host (`stat_all` 4 and 5: starts and settles; `app.tasks()`), in part 2 of `scripts/boink-e2e.sh` and of `tests/e2e/parts.txt`.
+
+| Step | Starts | Settles | Tasks | Checked |
+|---|---|---|---|---|
+| Mount | 4 | 3 | 1 | use 1 and its nested part (`one a/2`), its tag `x`; row 1 `Missing("T")`; row 2 `wait slow`; law |
+| Write `a.q` | 5 | 3 | 2 | use 1 pending again (`wait ax`), row 2 unchanged; law |
+| Use 1 settles | 6 | 5 | 1 | `one ax`, then its nested task; law |
+| Write `title` | 8 | 6 | 1 | rows 1 and 2 start again (their prop); row 1 `Missing("T!")`; use 1 keeps its parts; law |
+| Row 2 settles | 9 | 7 | 1 | `T! slow`; its tags `y,z` (its own state, at `d + scope.step`); its nested task runs; law |
+| Drop a tag in row 2's part | 9 | 7 | 1 | the tag goes; 24 hole calls, 4 keys calls (mode 8 masked to 0 by the use's modes 1: the place refreshes); law |
+| Write `a.n` | 9 | 7 | 1 | no start; use 1's part shows `n` 1; law |
+| Drop row 2 (nested task runs) | 9 | 7 | 0 | 1 cancel; law; 2.5 s later still 7 settles (no stale settle); law |
+
+The design's "mount 3 starts" became 4: the env mutant needs an item use at index 1 (the parent's `env.get(d) ?? 0` binds row 1 for a start with env `[]`), so the example has a first row.
+
+### AW6.3.4 Mutants (each applied, run, then reverted; `.tmp/aw63b/mut/*.res`, `*.diff`)
+
+The golden check (`mut/golden.res`) generates `tests/boink/await_comp` with the mutant boink; `boink-test` compares those files byte for byte.
+
+| Mutant | Result |
+|---|---|
+| `m1`: the task env `[]` (`boink_task_K(scope, props, ..., m, [], d)`) | As written, `roc build` of `comps_tpl` fails (unused `env`). `m1b` (`\|m, _env, d\|`): killed by `comps_tpl_test` `MountTexts` (row 2 binds row 1: `Missing("T")\|undefined`); `Child.roc` differs |
+| `m2`: the prop left out of the default key | Killed by `comps_tpl_test` `Title` (row 1 still `Missing("T")`); `Child.roc` differs. The golden's `roc test` and the unit test check the key too (not run on this mutant) |
+| `m3`: a part `On` without the mode mask | `comps_tpl_test` passes (equivalent on web: the drop step gives 24 calls, 4 keys with and without the mask). Caught by the golden (`Child.roc` differs, 4 lines). The unit test checks the two masked `On` strings (not run on this mutant) |
+| `m4`: no `d + scope.step` (`envIdx` in a component without `scope.step`) | Killed by `comps_tpl_test` `Use2Counts` (`z,z`); `Child.roc` differs |
+| `m5`: the parent dedups `boink_comp` arms by tag | Killed by `comps_tpl_test` `MountTexts` (the item uses run with use 1's scope); `Parent.roc` differs |
+| `m6`: the settle not threaded (the parent passes `\|_, _\| {}`) | As written, `roc build` fails (unused `boink_settle!` in `boink_comp`). `m6b` (`if Bool.False`): `roc build` fails ("unconditional condition"). `m6c` (`\|b, p\| if b == 4294967295 boink_settle!(b, p) else {}`): killed by `comps_tpl_test` `Mount` (no part ever settles: `undefined`). The AW6.3a unit test checks the call text (not run on this mutant) |
+
+### AW6.3.5 Gates (each capped, one at a time; base `9fa2520`; `.tmp/aw63b/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 223 PASS lines, 0 FAIL (the zig unit tests; `await_comp` with roc check and roc test; `err_await_component` as run.sh; `boink check examples/comps_tpl/app.roc`). Every older golden is byte-identical. Two earlier runs failed only on wrong expectations of the new unit test (`boink-test-1.res`, `boink-test-2.res`), fixed in the test |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `boink e2e part 1: passed 16, failed 0` (roc through the build-and-exec shim `.tmp/rocwrap/roc`) |
+| `zig build e2e-templates-2` | `boink e2e part 2: passed 10, failed 0` (with `comps_tpl_test`) |
+| `scripts/ci.sh --only dvui-check` | pass |
+| `scripts/ci.sh --only dvui-tpl` | not run: no `target_dvui_*` golden changed |
+| `scripts/perf-record.sh sizes` | pass, every size equals the record (of `0b91f32`, MC4) |
+
+### AW6.3.6 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+| App | Record | AW6.3 | Δ |
+|---|---|---|---|
+| counter, jsbench, todomvc, stress, shared, widgets | 73,714, 95,893, 119,581, 146,362, 100,069, 324,134 | equal | 0 |
+| outer_tpl, jsbench_tpl, todomvc_tpl (size), jsbench_tpl (speed) | 72,514, 84,715, 102,314, 103,930 | equal | 0 |
+| parts_tpl (no budget) | 107,967 | equal | 0 |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 |
+
+No app in the list has an await in a component: `parts_tpl` has components with no await, and their output did not change.
+
+### AW6.3.7 Left and findings
+
+| Item | What |
+|---|---|
+| 6.3d (desktop session) | DVUI components: `AWAIT COMPONENT` stays in `analyseAwait` for `g.component and g.viewLowering()`. The view lowering of a component writes no labels (`viewLabels`), so a DVUI component's part already reads all. Needed: the DVUI check removed, a golden `target_dvui_await_comp` (the `await_comp` shape on the DVUI schema), a dvui script, and the mutant "start ignores env" |
+| 6.5b | macOS host (unchanged) |
+| Finding: the mask is equivalent on web | A component's part handlers have modes 0 and 8 (drop self); in an item the use's modes are 1, so the mask gives 0. Without the mask the check host gives the same calls (24 holes, 4 keys on a tag drop) and the law holds. Only the golden and the unit test see it |
+| Finding: number literals in a component | A component module has no annotations: `n = n + 1` with `n : U64` fails `roc check` at the use (`U64, Dec -> U64`). The goldens write `1.U64`. Not changed here (it is not an await rule) |
+| Finding: unused names fail an app build | A mutant that leaves `env` or `boink_settle!` unused, or an `if Bool.False`, fails `roc build` through boink's warnings, before any test runs |
+| Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps_tpl`, design 2.7): no IR dump was made |

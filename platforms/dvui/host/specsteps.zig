@@ -3,13 +3,20 @@
 //! (`tests/spec/emit.roc --host dvui --driver`, `Emit.driver`). It prints the spec's verdict
 //! lines (BOINK_SPECS 3.4), the lines every runner prints.
 //!
-//! Test-only: only the spec host has it (the root `main_spec.zig` declares `spec_steps`;
-//! `zig build spec-dvui`). The release hosts (`main.zig`, `main_dvui.zig`) do not compile
-//! this file, so it costs them 0 B.
+//! Test-only: only the spec hosts have it (the roots `main_spec.zig` and `main_walk_spec.zig`
+//! declare `spec_steps`; `zig build spec-dvui`, `zig build spec-dvui-walk -Ddvui`). The release
+//! hosts (`main.zig`, `main_dvui.zig`) do not compile this file, so it costs them 0 B.
 //!
-//! The app runs on the engine and the retained tree with no DVUI, as `--script`
-//! (`script.zig`, whose `Run` this driver uses: the render law, the engine and tree
-//! checks and the inline expects after the mount and after every event). One verb per
+//! Two runners, one driver. On the engine spec host (runner `dvui`) the app runs on the
+//! engine and the retained tree with no DVUI, as `--script` (`script.zig`, whose `Run` this
+//! driver uses: the render law, the engine and tree checks and the inline expects after the
+//! mount and after every event); actions fire the events at the element. On the walk spec
+//! host (runner `dvui-walk`, `main_walk_spec.zig`: DVUI's testing backend, as
+//! `dvui-test-walk`) every action goes through DVUI's widgets (`script.Dv.spec`: a click at
+//! the widget's center, keys and text to the focused widget, frames until DVUI settles), host
+//! lines run the walk's verbs (`slide`, `pick`, `expect rects`, `resize`, ...), and the walk
+//! adds focus, pointer-move, expect-focused, expect-visible, every key of `press`, scheme
+//! (docs/BOINK_SPECS.md 6.4). One verb per
 //! step: each line is a canonical step (`Emit.step`), read positionally with the script
 //! tokenizer, then ` # L:C`, its place in the `.scm`. The steps it reads are
 //! `Step.dvui_runs`; `Step.refusal` refuses the others before a run. A `(host ...)` line
@@ -51,6 +58,9 @@ const gpa = std.heap.c_allocator;
 const NONE = tree_mod.NONE;
 const print = script.print;
 const eq = std.mem.eql;
+/// The walk spec host (`main_walk_spec.zig`): actions through DVUI's widgets.
+const walking = script.use_dvui;
+const W = if (walking) script.Dv.spec else struct {};
 
 /// At most this many lines (a bound on the run).
 const MAX_LINES = 10_000;
@@ -77,16 +87,23 @@ const Spec = struct {
         s.why = std.fmt.allocPrint(gpa, fmt, args) catch oom();
     }
 
-    /// Run a step through `script.Run` and keep the reason of its `FAIL` (out of the output).
+    /// After a step run through `script.Run`: keep the reason of its `FAIL`, and move what
+    /// the script driver printed since `mark` (a host line's report, the walk's stats) to
+    /// standard error, so standard output holds the verdict lines only.
     fn takeRunFailure(s: *Spec, mark: usize) void {
-        if (!s.r.failed) return;
         const said = script.out.items[mark..];
-        // `FAIL line N: TEXT\n  MESSAGE\n`: the message, on one line.
-        const at = std.mem.indexOf(u8, said, "\n  ") orelse 0;
-        const msg = std.mem.trim(u8, said[@min(at + 3, said.len)..], " \n");
-        var one: std.ArrayList(u8) = .empty;
-        normalizeInto(msg, &one);
-        if (s.why == null) s.why = one.toOwnedSlice(gpa) catch oom() else one.deinit(gpa);
+        const fail_at = if (s.r.failed) std.mem.indexOf(u8, said, "FAIL line ") else null;
+        if (fail_at) |f| {
+            // `FAIL line N: TEXT\n  MESSAGE\n`: the message, on one line.
+            const failed = said[f..];
+            const at = std.mem.indexOf(u8, failed, "\n  ") orelse 0;
+            const msg = std.mem.trim(u8, failed[@min(at + 3, failed.len)..], " \n");
+            var one: std.ArrayList(u8) = .empty;
+            normalizeInto(msg, &one);
+            if (s.why == null) s.why = one.toOwnedSlice(gpa) catch oom() else one.deinit(gpa);
+        }
+        const report = said[0 .. fail_at orelse said.len];
+        if (report.len > 0) std.debug.print("{s}", .{report});
         script.out.shrinkRetainingCapacity(mark);
     }
 
@@ -232,7 +249,7 @@ const Spec = struct {
         }
         if (t.node(h).flags.checked == want) return;
         const gen = t.node(h).gen;
-        if (s.bubble(h, "change", if (want) "true" else "false") == 0) return s.fail("no change handler on the element or above it", .{});
+        if (walking) W.toggle(s.r, h) else if (s.bubble(h, "change", if (want) "true" else "false") == 0) return s.fail("no change handler on the element or above it", .{});
         if (s.r.failed) return;
         const nd = t.node(h);
         if (nd.live and nd.gen == gen and nd.flags.checked != want) s.fail("the change did not change the checked state", .{});
@@ -256,7 +273,7 @@ const Spec = struct {
         const t = s.r.tree;
         const cmd = w[0];
         // A step with a locator first: its locator and the words after it.
-        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node" }) |c| {
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible" }) |c| {
             if (eq(u8, c, cmd)) break true;
         } else false;
         if (located) {
@@ -277,8 +294,21 @@ const Spec = struct {
             }
             if (eq(u8, cmd, "click")) {
                 const h = s.actionable(l) orelse return;
+                if (walking) return W.click(s.r, h);
                 s.r.focus = h;
                 _ = s.bubble(h, "click", "");
+                return;
+            }
+            // The walk's steps (Step.dvui_walk_runs): the engine has no focus, pointer or box.
+            if (eq(u8, cmd, "focus") or eq(u8, cmd, "pointer-move") or eq(u8, cmd, "expect-focused") or eq(u8, cmd, "expect-visible")) {
+                if (!walking) return s.fail("a step of the DVUI walk; this driver runs on the engine (Step.dvui_runs and this driver disagree)", .{});
+                if (rest.len != 0) return s.fail("usage: {s} LOC", .{cmd});
+                if (eq(u8, cmd, "focus")) return W.focusNode(s.r, s.actionable(l) orelse return);
+                if (eq(u8, cmd, "pointer-move")) return W.hover(s.r, s.resolve(l) orelse return);
+                const h = s.resolve(l) orelse return;
+                if (eq(u8, cmd, "expect-focused")) {
+                    if (!W.isFocused(h)) s.fail("it is not focused", .{});
+                } else if (!W.shown(h)) s.fail("it is not shown (not walked in the last frame, or an empty box)", .{});
                 return;
             }
             if (eq(u8, cmd, "fill")) {
@@ -288,6 +318,7 @@ const Spec = struct {
                     .text_input, .text_area => {},
                     else => return s.fail("fill needs a text_input or text_area, got <{s}>", .{t.tagOf(h)}),
                 }
+                if (walking) return W.fill(s.r, h, rest[0]);
                 // The entry's own buffer (what DVUI edits) takes the text first, as `type`.
                 const n = t.node(h);
                 n.edit.clearRetainingCapacity();
@@ -302,11 +333,17 @@ const Spec = struct {
                 if (rest.len != 1) return s.fail("usage: select-option LOC \"value\"", .{});
                 const h = s.actionable(l) orelse return;
                 if (t.node(h).kind != .select) return s.fail("select-option needs a select, got <{s}>", .{t.tagOf(h)});
+                if (walking) return W.select(s.r, h, rest[0]);
                 if (s.bubble(h, "change", rest[0]) == 0) s.fail("no change handler on the element or above it", .{});
                 return;
             }
             if (eq(u8, cmd, "submit")) {
                 const h = s.resolve(l) orelse return;
+                if (walking) {
+                    // DVUI submits a text input's own `submit` with Enter in it.
+                    if (t.handlerOf(h, "submit") == null) return s.fail("no submit handler on the element (the walk presses Enter in it)", .{});
+                    return W.submit(s.r, h);
+                }
                 if (s.bubble(h, "submit", "") == 0) s.fail("no submit handler on the element or above it", .{});
                 return;
             }
@@ -364,20 +401,26 @@ const Spec = struct {
             s.r.law();
             return s.takeRunFailure(mark);
         }
-        if (eq(u8, cmd, "expect-calls") and w.len == 2) return s.expectNum(w[1], E.Core.STAT_CALLS);
+        if (eq(u8, cmd, "expect-calls") and w.len == 2) return s.expectNum(w[1], script.lastCalls());
         if (eq(u8, cmd, "expect-writes") and w.len == 2) return s.expectNum(w[1], t.ops);
         if (eq(u8, cmd, "expect-blocks") and w.len == 2) return s.expectNum(w[1], E.liveBlocks());
         // A line of the script driver's own vocabulary (`(host ...)`, BOINK_SPECS 6.3), the
-        // task layer's verbs included. `dvui STEP` (a step of the walk) is refused before a run.
+        // task layer's verbs included; on the walk spec host the walk's verbs too.
         if (eq(u8, cmd, "host")) {
             if (w.len < 2) return s.fail("usage: host VERB ...", .{});
-            if (eq(u8, w[1], "dvui")) return s.fail("a step of the DVUI walk; this driver runs on the engine", .{});
             return s.line(w[1..], nth);
+        }
+        // `scheme light|dark`: the walk's (the system color scheme DVUI's theme follows).
+        if (eq(u8, cmd, "scheme") and w.len == 2) {
+            if (!walking) return s.fail("a step of the DVUI walk; this driver runs on the engine (Step.dvui_runs and this driver disagree)", .{});
+            return s.line(w, nth);
         }
         // `expect-tasks "name key"...`: the script's `expect tasks`; `wait MS`: its real-mode wait.
         if (eq(u8, cmd, "expect-tasks")) return s.prefixed("expect", "tasks", w[1..], nth);
         if (eq(u8, cmd, "wait") and w.len == 2) return s.line(w, nth);
         if (eq(u8, cmd, "advance") and w.len == 2) {
+            // The walk: the simulation's clock with `(seed N)`, and DVUI's frames.
+            if (walking) return W.advance(s.r, s.num(w[1]) orelse return);
             // The simulation's clock (its timers, `ctx.after!`, the tween plays). Without
             // `(seed N)` there is no virtual clock: nothing moves, the checks run.
             if (tasks.mode == .sim) return s.line(w, nth);
@@ -386,15 +429,20 @@ const Spec = struct {
             return s.takeRunFailure(mark);
         }
         if (eq(u8, cmd, "press")) {
-            // The engine driver has `key enter` only: `submit` at the focused text input.
+            // The engine driver has `key enter` only: `submit` at the focused text input. The
+            // walk presses any key at the focused widget (a located one takes the focus first).
             var chord: []const u8 = "";
             if (w.len == 3 and eq(u8, w[1], "focused")) chord = w[2] else {
                 const at = s.loc(w, 1, nth) orelse return s.fail("usage: press LOC|focused \"KEY\"", .{});
                 if (at[1] + 1 != w.len) return s.fail("usage: press LOC|focused \"KEY\"", .{});
                 const h = s.actionable(at[0]) orelse return;
-                s.r.focus = h;
                 chord = w[at[1]];
+                if (walking) {
+                    W.focusNode(s.r, h);
+                    if (s.r.failed) return;
+                } else s.r.focus = h;
             }
+            if (walking) return W.press(s.r, chord);
             if (!std.ascii.eqlIgnoreCase(chord, "Enter")) return s.fail("the DVUI engine driver presses Enter only (the DVUI walk has the other keys), got {s}", .{chord});
             return s.line(&.{ "key", "enter" }, null);
         }
@@ -646,6 +694,8 @@ pub fn run(path: []const u8) u8 {
     r.text = "(mount)";
     var mark = script.out.items.len;
     r.afterStep();
+    // The walk: DVUI's window at the first window node's size, frames until the mount is laid out.
+    if (walking and !r.failed) W.start(&r);
     s.takeRunFailure(mark);
     // The setup's task layer, after the mount as the old `sim` and `file` lines.
     if (s.why == null and seed_toks.n == 2) {
@@ -694,11 +744,22 @@ pub fn run(path: []const u8) u8 {
     const abandoned = tasks.abandoned();
     E.deinit();
     tasks.deinit();
+    // The walk: one more frame walks the empty tree, then DVUI goes (its stats and a failure
+    // of its end to standard error: an end that is not clean).
+    var walk_ok = true;
+    if (walking) {
+        mark = script.out.items.len;
+        r.failed = false;
+        W.stop(&r);
+        walk_ok = !r.failed;
+        std.debug.print("{s}", .{script.out.items[mark..]});
+        script.out.shrinkRetainingCapacity(mark);
+    }
     hosted.dropStarted();
     const tree_live = tree.liveCount();
     tree.deinit();
-    const clean = tasks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
-    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}\n", .{ !tasks_ok, roc.live, tree_live });
+    const clean = walk_ok and tasks_ok and tree_live == 0 and (roc.live == 0 or abandoned > 0);
+    if (!clean) std.debug.print("[host] spec: the end is not clean: tasks left {}, live Roc allocations {d}, tree nodes left {d}, the walk's end failed {}\n", .{ !tasks_ok, roc.live, tree_live, !walk_ok });
     if (!clean) return 3;
     return if (failed == 0 and lines.items.len > 0) 0 else 1;
 }

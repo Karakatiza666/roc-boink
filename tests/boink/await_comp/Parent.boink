@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+import Child
+
+Row : { id : U64, c : Child.Model }
+
+Model : { a : Child.Model, title : Str, rows : List(Row) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { a: { q: "a", n: 0, tags: ["x"] }, title: "T", rows: [{ id: 1, c: { q: "r", n: 0, tags: ["y", "z"] } }] }
+</script>
+
+<main>
+	<button class="title" onclick={|_| title = "${title}!"}>{title}</button>
+	<button class="edit-a" onclick={|_| a.q = "${a.q}x"}>edit</button>
+	<!-- Use 1: the root field `a`, a constant prop. -->
+	<Child state={a} label="one" />
+	<ul>
+		{#each rows as r (r.id)}
+			<!-- Use 2: in an item, its prop reads a field outside its place. -->
+			<li><Child state={r.c} label={title} /> <button class="drop" onclick={|_| drop(r)}>drop</button></li>
+		{/each}
+	</ul>
+</main>

@@ -34,6 +34,7 @@ platform ""
 	hosted {
 		"roc_call": Host.call!,
 		"roc_cancel_key": Host.cancel_key!,
+		"roc_edit": Host.edit!,
 		"roc_env": Host.env!,
 		"roc_first": Host.first!,
 		"roc_join": Host.join!,
@@ -135,13 +136,18 @@ ctx_for = |block| {
 					),
 				)
 		},
-	say!: |kind, a, _|
+	say!: |kind, a, b|
 		match kind {
 			1 => Host.cancel_key!(block, a)
 			2 => {
 				_ = Host.call!(11, 2, a, [])
 				{}
 			}
+			# An edit report (W5, docs/BOINK_WRITES.md 3.4): the host passes it to the
+			# engine at once, while the handler runs, and the refresh after the handler
+			# applies it to the stored eaches of the list the handler names with `=`
+			# (SW1: dropped before, so those eaches kept their old items).
+			10 => Host.edit!(a, b)
 			# Navigation, ports and modals have no desktop meaning.
 			_ => {}
 		},

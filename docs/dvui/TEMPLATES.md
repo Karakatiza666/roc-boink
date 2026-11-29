@@ -17,7 +17,7 @@ The platform line selects the DVUI schema (`packages/dvui/boink.zon`). `--target
 | `zig-out/bin/boink build --roc=tools/roc/roc --target=x64glibc --opt=speed --output=app.a examples/dvui_tpl/counter/app.roc` | compiles the templates into a staged copy (`.boink/`, ignored by git), runs `roc build` and maps roc's errors to the `.boink` lines |
 | `zig-out/bin/boink check --roc=tools/roc/roc examples/dvui_tpl/counter/app.roc` | the same with `roc check` |
 | `zig-out/bin/boink gen examples/dvui_tpl/counter` | writes `Counter.roc` next to the template (for a reader or for `zig build dvui-test -Dapp=...`) |
-| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
+| `zig build dvui-tpl` | builds the examples of examples/dvui_tpl (counter, todos, fade, window, search, rows, swap) with boink and runs their scripts on the headless host (it skips the `dvui` lines) |
 | `zig build dvui-test-walk -Ddvui` | also builds window and fade with boink and runs their scripts on the DVUI walk host, with the `dvui` lines (docs/dvui/TESTING.md) |
 
 ## The vocabulary
@@ -31,6 +31,7 @@ The DVUI schema is closed. A name that is not in it is a boink error at its `.bo
 | `on<event>` | `onclick`, `oninput`, `onchange`, `onsubmit`, ... | `UNKNOWN EVENT` |
 | static word | `align="center"`, `weight="700"`, `wrap="words"`, `axis="y"`: one of the words of the prop | `UNKNOWN VALUE` |
 | typed value | `width={Fill}`, `pad={Xy(8, 4)}`, `fg={Token(TextMuted)}`, `gap={8}`, `wrap={Words}`, `cursor={Pointer}`: the value goes through the encoder of the prop (`Style.size_wire`, `Style.wrap_wire`, `Color.to_wire`, `U32.to_str`; the list is `packages/dvui/boink.zon`, `typed`) | a `roc check` type mismatch at the `.boink` line |
+| `xs = xs.swap(i, j)`, `append`, `prepend`, `drop_at`, ... in a handler | an edit statement (docs/BOINK_WRITES.md 3.4): the handler reports each edit (`Ctx.edit!`), the platform passes it to the engine (`Host.edit!`), and the each moves, mounts or frees its items with no keys call. Example: examples/dvui_tpl/swap, also with item awaits (SW1: before it the platform dropped the reports, so the list kept its old items and the check reported "a key of an each changed") | as on the other targets |
 | `bind:value={p}` | `text_input`, `text_area` (`Str`, the input event); `slider` (`F64`, the change event) | `BIND` on another element: the message names the elements |
 | `bind:checked={p}` | `checkbox`, `toggle` (`Bool`) | the same |
 | `bind:selected={p}` | `select`, `radio_group`, `tabs` (`Str`, the key) | the same |
@@ -130,7 +131,7 @@ Rules that follow from this:
 
 ## `{#await}` on DVUI (AW6.1a)
 
-`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`).
+`{#await}` works in a DVUI template as on the web (rules: [docs/TEMPLATES_DESIGN.md](../TEMPLATES_DESIGN.md#43-blocks-and-directives) 4.3). The DVUI host starts the task, cancels it on a new key, and settles the part (`lower_await_checked` in `platforms/dvui/main.roc`). Golden: `tests/boink/target_dvui_await` (script `loads.txt`); item tasks: `tests/boink/target_dvui_await_item` (script `items.txt`, AW9.3). Example: `examples/dvui_tpl/search` (script `search.txt`, step AW6.1b: the hole calls of each step, a canceled slow task, a `{:catch}` part, the short form, `Ctx` handlers in a pending and a settled part, an await in an `{#if}`); item tasks: [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink) (script `rows.txt`, AW9.3: each row's task and the nested task in its `{:then}` part bound to their own row, a field the task does not read calls only its labels and starts nothing, a reorder starts nothing, a write of `q` restarts that row's task then its nested task, a drop cancels a running outer and nested task with no stale settle).
 
 | Part | What boink writes into the view |
 |---|---|
@@ -142,8 +143,8 @@ Rules that follow from this:
 | Limit | Plan row |
 |---|---|
 | The attribute holes of one element share one read set, as in the rest of the view lowering | - |
-| A task that reads an `{#each}` item, its index or `selected` compiles (AW9.3): the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
-| Not in a component (`AWAIT COMPONENT`) | AW6.3 |
+| Supported (AW9.3, example [`examples/dvui_tpl/rows`](../../examples/dvui_tpl/rows/Rows.boink)): a task that reads an `{#each}` item, its index or `selected`, in the view and in a `{:then}`/`{:catch}` part; the start binds the item from the call. The label scope of its default key is the paths the task reads (`/rows.q`), so a write of another field of the item does not call the key hole. The other holes of the item (its pending part, its `{:then}` part) are in the list's scope too (`/rows`), so an item write calls each of them: put a hole that reads the item outside the pending part when the part is costly | - |
+| Not in a component (`AWAIT COMPONENT`). The html target has it (AW6.3) | AW6.3d |
 | An `{#each}` over a part value is read-only (AW6.4, golden `tests/boink/target_dvui_await_each`): a write to the item, `bind:`, `select=` and `ctx` in the item are the error `AWAIT EACH` | - |
 
 ## What a template cannot do on DVUI
@@ -154,4 +155,4 @@ Rules that follow from this:
 | a `Style` value (`Dvui.style(page)`) | the props one by one |
 | `style:` | none: DVUI has no CSS property holes |
 | a text with holes in a typed prop (`width="{w}px"`) | `width={Px(w)}`: the text form has no type check |
-| `{#await}` in a component (`AWAIT COMPONENT`, plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md)) | an `{#await}` in the template that uses the component. The L3 `View.await` in a `Dvui.roc` view |
+| `{#await}` in a component (`AWAIT COMPONENT`, step 6.3d of plan row AW6 of [docs/BOINK_CONSOLIDATE.md](../BOINK_CONSOLIDATE.md); the html target has it since AW6.3) | an `{#await}` in the template that uses the component. The L3 `View.await` in a `Dvui.roc` view |

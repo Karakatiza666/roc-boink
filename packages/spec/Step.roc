@@ -109,8 +109,10 @@ Step := [
 	## A key with its modifiers, from `"Control+Shift+a"`.
 	Chord : { ctrl : Bool, alt : Bool, shift : Bool, meta : Bool, key : Str }
 
-	## The runners (docs/BOINK_SPECS.md 1).
-	Host : [Native, Web, Desktop, Dvui, Macos]
+	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
+	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
+	## backend: real widgets, synthetic input; docs/BOINK_SPECS.md 6.4).
+	Host : [Native, Web, Desktop, Dvui, DvuiWalk, Macos]
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
 	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str })]
@@ -233,7 +235,7 @@ Step := [
 				while $i < rest.len() {
 					match Scm.arg(rest, $i) {
 						Sym(h, hpos) => {
-							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop, dvui or macos" }
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop, dvui, dvui-walk or macos" }
 							if $hosts.contains(host) {
 								return Err({ pos: hpos, message: "host ${h} is named twice" })
 							}
@@ -244,7 +246,7 @@ Step := [
 					}
 				}
 				if $hosts.is_empty() {
-					return Err({ pos, message: "only names at least one host: native, web, desktop, dvui or macos" })
+					return Err({ pos, message: "only names at least one host: native, web, desktop, dvui, dvui-walk or macos" })
 				}
 				sub = rest.drop_first($i)
 				if sub.is_empty() {
@@ -273,6 +275,7 @@ Step := [
 			"desktop" => Ok(Desktop)
 			"dvui" => Ok(Dvui)
 			"macos" => Ok(Macos)
+			"dvui-walk" => Ok(DvuiWalk)
 			_ => Err(NotAHost)
 		}
 
@@ -284,6 +287,7 @@ Step := [
 			Desktop => "desktop"
 			Dvui => "dvui"
 			Macos => "macos"
+			DvuiWalk => "dvui-walk"
 		}
 
 	## The steps one runner runs: the core steps and those of its `only`
@@ -316,12 +320,13 @@ Step := [
 		Ok($out)
 	}
 
-	## The view vocabulary of a runner's app: DVUI runs `window`, `row`,
-	## `button`...; the other runners run HTML.
+	## The view vocabulary of a runner's app: DVUI (on the engine and on the
+	## walk) runs `window`, `row`, `button`...; macOS its own vocabulary; the other
+	## runners run HTML.
 	view_of : Host -> [Html, Dvui, Macos]
 	view_of = |host|
 		match host {
-			Dvui => Dvui
+			Dvui | DvuiWalk => Dvui
 			Macos => Macos
 			_ => Html
 		}
@@ -343,7 +348,7 @@ Step := [
 			Err(NoApp) =>
 				Err(
 					if (want == Dvui) {
-						"the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
+						"the ${Step.host_name(host)} runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))"
 					} else if (want == Macos) {
 						"the macos runner needs an app of the macos vocabulary: (setup (app \"PATH.roc\" macos))"
 					} else {
@@ -365,7 +370,7 @@ Step := [
 				},
 		)
 		match host {
-			Desktop | Dvui if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Dvui) "DVUI" else "desktop"} platform has no location")
+			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
 			_ => Ok({})
 		}
 	}
@@ -396,12 +401,14 @@ Step := [
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Desktop, Navigate(_)) | (Desktop, Back) | (Desktop, Forward) | (Desktop, ExpectLocation(_)) => Ok("the desktop platform has no location")
 			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
+			(DvuiWalk, Navigate(_)) | (DvuiWalk, Back) | (DvuiWalk, Forward) | (DvuiWalk, ExpectLocation(_)) => Ok("the DVUI platform has no location")
 			(Desktop, EmitPort(_)) | (Desktop, AnswerPort(_)) | (Desktop, ExpectPortSent(_)) => Ok("the desktop platform has no ports")
 			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
-			(Dvui, Host({ words: ["dvui", ..], .. })) => Ok("a step of the DVUI walk (dvui-test-walk); the DVUI spec driver runs on the engine")
+			(DvuiWalk, EmitPort(_)) | (DvuiWalk, AnswerPort(_)) | (DvuiWalk, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
+			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
 		}
 
@@ -436,7 +443,7 @@ Step := [
 		}
 
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
-	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.4).
+	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.6).
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
 	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
 	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of
@@ -456,6 +463,18 @@ Step := [
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
 			_ => Bool.False
+		}
+
+	## The steps the DVUI walk reads (the same driver on DVUI's testing backend,
+	## docs/BOINK_SPECS.md 6.4): the engine driver's, through DVUI's widgets,
+	## and the steps that need DVUI's focus, pointer, boxes and theme. Its
+	## host lines are the walk's verbs too (`slide`, `expect rects`, `resize`, ...).
+	dvui_walk_runs : Step -> Bool
+	dvui_walk_runs = |step|
+		match step {
+			Focus(_) | PointerMove(_) | ExpectFocused(_) | ExpectVisible(_) | Scheme(_) => Bool.True
+			Until({ check, .. }) => Step.dvui_walk_runs(check)
+			_ => Step.dvui_runs(step)
 		}
 
 	## The reason the desktop or DVUI driver gives for a step it does not read.
@@ -1327,6 +1346,7 @@ Step := [
 					"noattr" => Ok("(expect-no-attr ...)")
 					"count" => Ok("(expect-count ...)")
 					"focus" => Ok("(expect-focused ...)")
+					"focused" => Ok("(expect-focused ...)")
 					"visible" => Ok("(expect-visible ...)")
 					"law" => Ok("(expect-law ...)")
 					"calls" => Ok("(expect-calls ...)")
@@ -1340,6 +1360,9 @@ Step := [
 				match verb {
 					"click" => Ok("(click ...)")
 					"key" => Ok("(press ...)")
+					"hover" => Ok("(pointer-move ...)")
+					"scheme" => Ok("(scheme ...)")
+					"dvui" => Ok("(only dvui-walk (host ...))")
 					"advance" => Ok("(advance ...)")
 					"wait" => Ok("(wait ...)")
 					"until" => Ok("(until ...)")
@@ -1963,6 +1986,22 @@ expect {
 	Step.for_host(spec, Native).map_err(Scm.describe) == Err("2:3: expect-allocs does not run on native: the native runner has no allocator; put it in (only ...) for the other hosts")
 }
 
+## The DVUI walk: the engine driver's steps and its own (focus, pointer, boxes,
+## theme); the engine refuses those; a `dvui` host line is a step of the walk.
+expect {
+	text =
+		\\(test "w" (setup (app "a.roc" dvui)) (steps (focus (label "a")) (only dvui-walk (scheme dark) (host slide "#s" 3))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	walk = Step.for_host(spec, DvuiWalk).map_ok(|ps| ps.map(|p| p.step))
+	engine = Step.for_host(spec, Dvui).map_err(Scm.describe)
+	walk == Ok([Focus({ by: Label("a"), nth: Unique }), Scheme(Dark), Host({ words: ["slide", "#s", "3"], nth: Unique })])
+		and engine == Err("1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts")
+		and Step.view_of(DvuiWalk) == Dvui
+		and Step.app_for({ name: "n", setup: [], steps: [] }, DvuiWalk) == Err("the dvui-walk runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))")
+}
+expect problem_of("(test \"t\" (steps (only dvui (host dvui click \"#a\"))))") == "1:29: host dvui has a spec step: write (only dvui-walk (host ...))"
+expect problem_of("(test \"t\" (steps (only dvui-walk (host hover \"#a\"))))") == "1:34: host hover has a spec step: write (pointer-move ...)"
+
 ## The web runner's refusals: a core step, and a step of its own `only` block.
 expect {
 	spec = Step.parse("(test \"a\" (steps\n  (stub-http \"u\" :url \"/a\" :status 200 :body \"\")))") ?? { name: "", setup: [], steps: [] }
@@ -1983,7 +2022,7 @@ expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unkno
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
-expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui or macos"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui, dvui-walk or macos"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
 expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"

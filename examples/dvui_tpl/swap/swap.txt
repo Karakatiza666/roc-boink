@@ -1,0 +1,53 @@
+# SW1: edit statements on DVUI (examples/dvui_tpl/swap/Swap.boink). A handler that changes a
+# list only by edit statements reports each edit (`Ctx.edit!`); the engine applies the
+# reports to the each with no keys call. Before SW1 the DVUI platform dropped the reports,
+# so the engine applied none and kept the old order: the check reported "a key of an each
+# changed from 1 to 2". The law and the check run after every step. Hole calls: a swap or
+# a remove calls none (no keys call: the reports move or free the blocks); an append or a
+# prepend calls 2 (the keys of the new range and the new label).
+route GET http://swap.test/q/a 200 "A" 100
+route GET http://swap.test/q/b 200 "B" 2000
+route GET http://swap.test/q/c 200 "C" 100
+sim
+expect texts label.row "r1" "r2" "r3"
+expect counters started=3 running=3
+expect law
+click #swap
+expect calls 0
+expect texts label.row "r2" "r1" "r3"
+expect law
+click #swap-far
+expect calls 0
+expect texts label.row "r3" "r1" "r2"
+expect law
+# Out of range: no report, no write; the list stays.
+click #swap-out
+expect calls 0
+expect texts label.row "r3" "r1" "r2"
+expect law
+click #append
+expect calls 2
+expect texts label.row "r3" "r1" "r2" "r4"
+expect law
+click #prepend
+expect calls 2
+expect texts label.row "r5" "r3" "r1" "r2" "r4"
+expect law
+click #drop-at
+expect calls 0
+expect texts label.row "r5" "r1" "r2" "r4"
+expect law
+# Item awaits: a and c settle; b's task still runs. The swap moves the items with their
+# blocks, so no task starts and none is canceled.
+advance 100
+expect texts label.got "A" "C"
+expect texts label.wait "wait b"
+click #swap-items
+expect calls 0
+expect texts label.got "C" "A"
+expect counters started=3 canceled=2 running=1
+expect law
+advance 2000
+expect texts label.got "C" "B" "A"
+expect counters started=3 running=0
+expect law

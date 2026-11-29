@@ -164,6 +164,13 @@ pub fn print(comptime fmt: []const u8, args: anytype) void {
     out.print(gpa, fmt, args) catch roc.guard.fatal("out of memory");
 }
 
+/// The hole calls of the last step: the walk's (all the frames of the step) under DVUI, else
+/// the engine's last dispatch. For the spec driver (`specsteps.zig`) only, so the release
+/// hosts do not compile it.
+pub fn lastCalls() u32 {
+    return if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS;
+}
+
 pub fn flush() void {
     var rest = out.items;
     while (rest.len > 0) {
@@ -860,8 +867,9 @@ pub fn run(path: []const u8) u8 {
 // ---------------------------------------------------------------- the DVUI driver (phase 8)
 
 /// The script driver on DVUI's testing backend: no window, no GPU; real widgets get
-/// synthetic pointer, text and key events (DESIGN.md 8.1, "Headless UI").
-const Dv = if (!use_dvui) struct {
+/// synthetic pointer, text and key events (DESIGN.md 8.1, "Headless UI"). Public for the
+/// spec driver on the walk (`Dv.spec`, `specsteps.zig`).
+pub const Dv = if (!use_dvui) struct {
     const walker = struct {
         const calls: u32 = 0;
     };
@@ -1239,6 +1247,199 @@ const Dv = if (!use_dvui) struct {
         }
     }
 
+    /// A click on the node's widget that must run `event` on it (`click`, `toggle`).
+    fn clickFor(r: *Run, h: u32, event: []const u8) void {
+        begin(r);
+        clickNode(r, h);
+        require(r, h, event);
+        finish(r);
+    }
+
+    /// The entry takes the focus, then the text replaces its buffer: select all, then type
+    /// over it (or delete it) (`type`).
+    fn typeOver(r: *Run, h: u32, text: []const u8) void {
+        begin(r);
+        focus(r, h);
+        if (r.failed) return;
+        const same = std.mem.eql(u8, r.tree.node(h).edit.items, text);
+        key(r, "ctrl+a");
+        if (text.len == 0) key(r, "backspace") else dvui.testing.writeText(text) catch r.fail("DVUI text failed", .{});
+        settle(r);
+        if (!(same and text.len == 0)) require(r, h, "input");
+        finish(r);
+    }
+
+    /// Enter in the focused entry (`submit`).
+    fn submitAt(r: *Run, h: u32) void {
+        begin(r);
+        focus(r, h);
+        key(r, "enter");
+        settle(r);
+        require(r, h, "submit");
+        finish(r);
+    }
+
+    /// The walk for the spec driver (`specsteps.zig`, the walk spec host `main_walk_spec.zig`;
+    /// docs/BOINK_SPECS.md 6.4): the script verbs' own code on the node a spec locator found,
+    /// and the steps the script driver has no verb for (a focus with no click, a key by its
+    /// spec name). Test-only: only the spec driver references it, so no other host compiles it.
+    pub const spec = struct {
+        pub fn start(r: *Run) void {
+            open(r);
+        }
+
+        pub fn stop(r: *Run) void {
+            close(r);
+        }
+
+        /// A click at the center of the node's widget. When the node or an ancestor has a
+        /// click handler, DVUI must run a click on one of them (the spec's `click` bubbles).
+        pub fn click(r: *Run, h: u32) void {
+            begin(r);
+            clickNode(r, h);
+            if (!r.failed) {
+                var handled = false;
+                var ran = false;
+                var at = h;
+                while (at != NONE and at != 0) : (at = r.tree.node(at).parent) {
+                    if (r.tree.handlerOf(at, "click") == null) continue;
+                    handled = true;
+                    if (walker.ranOn(at, "click")) ran = true;
+                }
+                if (handled and !ran) r.fail("DVUI delivered no \"click\" to node {d} ({s}) or an ancestor with a click handler; records run:\n{s}", .{ h, r.tree.tagOf(h), walker.log.items });
+            }
+            finish(r);
+        }
+
+        /// `type`: the focus, select all, the text over it.
+        pub fn fill(r: *Run, h: u32, text: []const u8) void {
+            typeOver(r, h, text);
+        }
+
+        /// `toggle`: a click that must run `change`.
+        pub fn toggle(r: *Run, h: u32) void {
+            clickFor(r, h, "change");
+        }
+
+        /// `pick`: open the select, click the option whose key is `value`.
+        pub fn select(r: *Run, h: u32, value: []const u8) void {
+            B2a.pickKey(r, h, r.tree.tagOf(h), value);
+        }
+
+        /// `submit`: the focus, then Enter.
+        pub fn submit(r: *Run, h: u32) void {
+            submitAt(r, h);
+        }
+
+        /// The pointer over the node's widget (`hover`).
+        pub fn hover(r: *Run, h: u32) void {
+            begin(r);
+            if (!pointAt(r, h)) return;
+            settle(r);
+            finish(r);
+        }
+
+        /// The focus moves to the node's widget with no click (as AccessKit's Focus action).
+        pub fn focusNode(r: *Run, h: u32) void {
+            var buf: [16]u8 = undefined;
+            const td = dvui.tagGet(tagOf(h, &buf)) orelse return r.fail("node {d} ({s}) has no DVUI widget (not walked)", .{ h, r.tree.tagOf(h) });
+            begin(r);
+            dvui.focusWidget(td.id, null, null);
+            settle(r);
+            if (!r.failed and !focused(h)) r.fail("node {d} ({s}) did not take the focus", .{ h, r.tree.tagOf(h) });
+            finish(r);
+        }
+
+        pub fn isFocused(h: u32) bool {
+            return focused(h);
+        }
+
+        /// The node was walked in the last frame and its widget has a visible, non-empty box.
+        pub fn shown(h: u32) bool {
+            if (!walker.seen.contains(h)) return false;
+            var buf: [16]u8 = undefined;
+            const td = dvui.tagGet(tagOf(h, &buf)) orelse return false;
+            return td.visible and td.rect.w > 0 and td.rect.h > 0;
+        }
+
+        /// A key by its spec name (`"Control+Shift+a"`, `"Enter"`, `"ArrowDown"`; Playwright's
+        /// names) to the focused widget. A printable key with no Control, Alt or Meta also
+        /// types its text, as a keyboard's text event follows the key.
+        pub fn press(r: *Run, chord: []const u8) void {
+            const eq = std.mem.eql;
+            var mod: u16 = 0;
+            var rest = chord;
+            var bare = true;
+            while (std.mem.indexOfScalar(u8, rest, '+')) |plus| {
+                if (plus + 1 == rest.len) break;
+                const m = rest[0..plus];
+                rest = rest[plus + 1 ..];
+                if (eq(u8, m, "Control")) mod |= @backingInt(dvui.enums.Mod.lcontrol) else if (eq(u8, m, "Shift")) mod |= @backingInt(dvui.enums.Mod.lshift) else if (eq(u8, m, "Alt")) mod |= @backingInt(dvui.enums.Mod.lalt) else if (eq(u8, m, "Meta")) mod |= @backingInt(dvui.enums.Mod.lcommand) else return r.fail("unknown modifier {s}", .{m});
+                if (!eq(u8, m, "Shift")) bare = false;
+            }
+            const named = [_]struct { []const u8, dvui.enums.Key }{
+                .{ "Enter", .enter },        .{ "Tab", .tab },     .{ "Escape", .escape },  .{ "Backspace", .backspace },
+                .{ "Delete", .delete },      .{ "Home", .home },   .{ "End", .end },        .{ "PageUp", .page_up },
+                .{ "PageDown", .page_down }, .{ "ArrowUp", .up },  .{ "ArrowDown", .down }, .{ "ArrowLeft", .left },
+                .{ "ArrowRight", .right },   .{ "Space", .space }, .{ " ", .space },        .{ "Insert", .insert },
+            };
+            var code: ?dvui.enums.Key = null;
+            var text: ?[]const u8 = null;
+            for (named) |n| {
+                if (eq(u8, rest, n[0])) code = n[1];
+            }
+            if (code) |c| {
+                if (c == .space) text = " ";
+            }
+            if (code == null and rest.len == 1) {
+                const ch = rest[0];
+                if (std.ascii.isAlphabetic(ch)) {
+                    const lower: [1]u8 = .{std.ascii.toLower(ch)};
+                    code = std.meta.stringToEnum(dvui.enums.Key, &lower);
+                    if (std.ascii.isUpper(ch)) mod |= @backingInt(dvui.enums.Mod.lshift);
+                    text = rest;
+                } else if (std.ascii.isDigit(ch)) {
+                    const digits = [_]dvui.enums.Key{ .zero, .one, .two, .three, .four, .five, .six, .seven, .eight, .nine };
+                    code = digits[ch - '0'];
+                    text = rest;
+                }
+            }
+            if (code == null and rest.len >= 2 and rest[0] == 'F') {
+                var lower: [4]u8 = undefined;
+                if (rest.len <= lower.len) {
+                    lower[0] = 'f';
+                    @memcpy(lower[1..rest.len], rest[1..]);
+                    code = std.meta.stringToEnum(dvui.enums.Key, lower[0..rest.len]);
+                }
+            }
+            const k = code orelse return r.fail("the DVUI walk has no key {s}", .{rest});
+            begin(r);
+            dvui.testing.pressKey(k, @fromBackingInt(@intCast(mod))) catch return r.fail("DVUI key failed", .{});
+            if (bare) if (text) |t| dvui.testing.writeText(t) catch return r.fail("DVUI text failed", .{});
+            settle(r);
+            finish(r);
+        }
+
+        /// `advance MS`: the simulation's clock MS ms (with `(seed N)`), DVUI's MS / 100 frames
+        /// of 100 ms (the script's `advance`); the rest of MS moves the simulation's clock only,
+        /// and DVUI settles with the plays' clock held.
+        pub fn advance(r: *Run, ms: u64) void {
+            begin(r);
+            if (tasks.mode == .sim) {
+                var buf: [24]u8 = undefined;
+                _ = tasks.command(r.tree, &.{ "advance", std.fmt.bufPrint(&buf, "{d}", .{ms}) catch unreachable });
+            }
+            for (0..@min(ms / 100, 1000)) |_| _ = dvui.testing.step(frame) catch |err| return r.fail("DVUI frame failed: {s}", .{@errorName(err)});
+            if (ms % 100 != 0) {
+                holdBegin();
+                settle(r);
+                holdEnd();
+            }
+            r.events += walker.ran.items.len;
+            r.afterStep();
+        }
+    };
+
     /// The event commands through DVUI. False: not an event command.
     fn step(r: *Run, w: []const []const u8, nth: usize) bool {
         const eq = std.mem.eql;
@@ -1275,10 +1476,7 @@ const Dv = if (!use_dvui) struct {
             }
             const event = if (eq(u8, cmd, "click")) "click" else "change";
             const h = r.target(w[1], nth, event) orelse return true;
-            begin(r);
-            clickNode(r, h);
-            require(r, h, event);
-            finish(r);
+            clickFor(r, h, event);
             return true;
         }
         if (eq(u8, cmd, "click_at")) {
@@ -1310,16 +1508,7 @@ const Dv = if (!use_dvui) struct {
                 return true;
             }
             const h = r.target(w[1], nth, "input") orelse return true;
-            begin(r);
-            focus(r, h);
-            if (r.failed) return true;
-            const same = eq(u8, r.tree.node(h).edit.items, w[2]);
-            // Select all, then type over it (or delete it).
-            key(r, "ctrl+a");
-            if (w[2].len == 0) key(r, "backspace") else dvui.testing.writeText(w[2]) catch r.fail("DVUI text failed", .{});
-            settle(r);
-            if (!(same and w[2].len == 0)) require(r, h, "input");
-            finish(r);
+            typeOver(r, h, w[2]);
             return true;
         }
         if (eq(u8, cmd, "submit")) {
@@ -1328,12 +1517,7 @@ const Dv = if (!use_dvui) struct {
                 return true;
             }
             const h = r.target(w[1], nth, "submit") orelse return true;
-            begin(r);
-            focus(r, h);
-            key(r, "enter");
-            settle(r);
-            require(r, h, "submit");
-            finish(r);
+            submitAt(r, h);
             return true;
         }
         if (eq(u8, cmd, "key") or eq(u8, cmd, "write")) {
@@ -1698,6 +1882,35 @@ const Dv = if (!use_dvui) struct {
             settle(r);
         }
 
+        /// A select (`h`, named `what` in a failure): open it, click the option with `key`.
+        /// Tabs and radio groups: click the tab or the option. `change` must run.
+        fn pickKey(r: *Run, h: u32, what: []const u8, key_: []const u8) void {
+            const kind = r.tree.node(h).kind;
+            var k: usize = 0;
+            var found: u32 = NONE;
+            var c = r.tree.node(h).first;
+            while (c != NONE) : (c = r.tree.node(c).next) {
+                const ck = r.tree.node(c).kind;
+                if (ck != .option and ck != .tab) continue;
+                if (std.mem.eql(u8, r.tree.node(c).style.key orelse "", key_)) {
+                    found = c;
+                    break;
+                }
+                k += 1;
+            }
+            if (found == NONE) return r.fail("{s} has no option or tab with key \"{s}\"", .{ what, key_ });
+            begin(r);
+            var buf: [32]u8 = undefined;
+            if (kind == .select) {
+                if (!pointAt(r, h)) return;
+                dvui.testing.click(.left) catch {};
+                settle(r);
+                clickTag(r, std.fmt.bufPrint(&buf, "n{d}o{d}", .{ h, k }) catch unreachable, .left);
+            } else clickTag(r, std.fmt.bufPrint(&buf, "n{d}", .{found}) catch unreachable, .left);
+            require(r, h, "change");
+            finish(r);
+        }
+
         fn scrollOf(r: *Run, h: u32) ?*cull.Scroll {
             return cull.scrollState(&walker, h) orelse {
                 r.fail("node {d} ({s}) is not a walked scroll", .{ h, r.tree.tagOf(h) });
@@ -1798,32 +2011,7 @@ const Dv = if (!use_dvui) struct {
                 const h = r.target(w[1], nth, "change") orelse return true;
                 const kind = r.tree.node(h).kind;
                 if (kind != .select and kind != .tabs and kind != .radio_group) return false;
-                var k: usize = 0;
-                var found: u32 = NONE;
-                var c = r.tree.node(h).first;
-                while (c != NONE) : (c = r.tree.node(c).next) {
-                    const ck = r.tree.node(c).kind;
-                    if (ck != .option and ck != .tab) continue;
-                    if (eq(u8, r.tree.node(c).style.key orelse "", w[2])) {
-                        found = c;
-                        break;
-                    }
-                    k += 1;
-                }
-                if (found == NONE) {
-                    r.fail("{s} has no option or tab with key \"{s}\"", .{ w[1], w[2] });
-                    return true;
-                }
-                begin(r);
-                var buf: [32]u8 = undefined;
-                if (kind == .select) {
-                    if (!pointAt(r, h)) return true;
-                    dvui.testing.click(.left) catch {};
-                    settle(r);
-                    clickTag(r, std.fmt.bufPrint(&buf, "n{d}o{d}", .{ h, k }) catch unreachable, .left);
-                } else clickTag(r, std.fmt.bufPrint(&buf, "n{d}", .{found}) catch unreachable, .left);
-                require(r, h, "change");
-                finish(r);
+                pickKey(r, h, w[1], w[2]);
                 return true;
             }
             if (eq(u8, cmd, "drop")) {

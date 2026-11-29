@@ -1,0 +1,108 @@
+# The rows template (examples/dvui_tpl/rows/Rows.boink; step AW9.3 of
+# docs/BOINK_TASK_WRITES.md): item tasks on the DVUI host, at run time. Each row's await
+# binds its own row at the start, and its key scope is the item path its task reads
+# (`/rows.q`); the nested await in each row's `{:then}` part binds the row too. Each step
+# checks the hole calls it makes (`expect calls`: the last event, or the last settle of an
+# `advance`) and the render law. A settle frees the pending block, which cancels the
+# settling task (R7), so `canceled` counts each settle too; `dropped` counts the end write
+# of each canceled task, so it equals `canceled` when no settle is stale.
+# Row b is slow (2 s), the nested task of row a is slow (2 s), the nested task of row c fails.
+route GET http://rows.test/q/a 200 "A" 100
+route GET http://rows.test/q/b 200 "B" 2000
+route GET http://rows.test/q/c 200 "C" 100
+route GET http://rows.test/q/a/more 200 "A+" 2000
+route GET http://rows.test/q/b/more 200 "B+" 100
+route GET http://rows.test/q/c/more 404 "" 100
+route GET http://rows.test/q/cx 200 "CX" 100
+route GET http://rows.test/q/cx/more 200 "CX+" 100
+sim
+# The mount starts the task of each row, each bound to its own row.
+expect counters started=3 canceled=0 running=3
+expect count label.wait 3
+expect requests "GET http://rows.test/q/a" "GET http://rows.test/q/b" "GET http://rows.test/q/c"
+expect law
+# A field no await reads: its label only.
+click #other
+expect calls 1
+expect text #o "1"
+expect counters started=3
+expect law
+# Rows a and c settle with their own values (not row 0's); each `{:then}` part starts its
+# nested task, bound to its own row.
+advance 100
+expect texts label.got "A" "C"
+expect count label.wait 1
+expect count label.wait2 2
+expect requests "GET http://rows.test/q/a" "GET http://rows.test/q/b" "GET http://rows.test/q/c" "GET http://rows.test/q/a/more" "GET http://rows.test/q/c/more"
+expect counters started=5 running=3
+expect law
+# The nested task of row c fails: its `{:catch}` part.
+advance 100
+expect texts label.more "none"
+expect count label.wait2 1
+expect counters started=5 running=2
+expect law
+# A field of the item that no task reads (`row.n`): no key hole is called and nothing
+# starts. In the pending row b: its label only. In the settled rows a and c: the label and
+# the `{got}` hole of the part, which is in the scope of the list around it (`/rows`).
+click button.bump @1
+expect calls 1
+expect text label.n "1" @1
+expect counters started=5 running=2
+expect law
+click button.bump @0
+expect calls 2
+expect text label.n "1" @0
+expect counters started=5 running=2
+expect law
+click button.bump @2
+expect calls 2
+expect text label.n "1" @2
+expect counters started=5 running=2
+expect law
+# Rotate (a plain write of `rows` through `rotate`, no swap): the rows move to b, c, a,
+# their keys stay, no task starts and none is canceled. A write of the list calls every hole
+# in its scope: the keys hole, and in the rows 2 (b: n, key), 4 (c: n, key, got, nested
+# key) and 4 (a: n, key, got, nested key).
+click #rotate
+expect calls 11
+expect counters started=5 canceled=3 running=2
+expect count label.wait 1
+expect texts label.got "C" "A"
+expect texts label.n "1" "1" "1"
+expect law
+# A write of the field the tasks read (`q` of row c, now at 1): only row c starts again,
+# its own task, then the nested task of its new part.
+click button.edit @1
+expect calls 2
+expect counters started=6 running=3
+expect count label.wait 2
+expect law
+advance 100
+expect counters started=7
+expect texts label.got "CX" "A"
+expect requests "GET http://rows.test/q/a" "GET http://rows.test/q/b" "GET http://rows.test/q/c" "GET http://rows.test/q/a/more" "GET http://rows.test/q/c/more" "GET http://rows.test/q/cx" "GET http://rows.test/q/cx/more"
+expect law
+advance 100
+expect texts label.more "CX+"
+expect counters started=7 running=2
+expect law
+# Drop row b (at 0) while its task runs: the task is canceled.
+click button.drop @0
+expect calls 1
+expect counters started=7 running=1
+expect count column.row 2
+expect law
+# Drop row a (now at 1) while its nested task runs: the nested task is canceled.
+click button.drop @1
+expect calls 1
+expect counters started=7 running=0
+expect count column.row 1
+expect law
+# No stale settle: the canceled tasks settle nothing. `canceled` counts the 5 settles and
+# the 2 drops; `dropped` (the end writes of canceled tasks) equals it.
+advance 2000
+expect counters started=7 canceled=7 dropped=7 running=0
+expect texts label.got "CX"
+expect texts label.more "CX+"
+expect law
