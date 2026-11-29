@@ -1017,7 +1017,8 @@ The DVUI platform lowers the `view` of a template at run time (`Template.lower_c
 
 | Node | Output | Labels |
 |---|---|---|
-| an element with attribute holes or text holes as direct children | `boink_scope("<labels>", View.node(...))` | the union of the read sets of those holes (one set for the element) |
+| an element with attribute holes or text holes as direct children | `boink_scope("<labels>", View.node(...))` | the union of the read sets of those holes (one set for the element). When those holes do not all read one set, the union of the attribute holes only (SC1) |
+| a direct text hole of an element whose holes do not all read one set (SC1) | `boink_scope("<labels>", TextOf(...))` | its read set |
 | a text hole that is not a direct child of an element (the root of a show child or an item) | `boink_scope("<labels>", TextOf(...))` | its read set |
 | an each | `boink_scope("<keys>", Each(...))`; inside it `boink_scope("=", ...)` for a stored list (the W5 mark) | the keys set |
 | an each with `select=` or outer fields (`EachBy` kind 0 or 1) | a pair scope `"/keys\|/hole"` | the keys set and the hole's set; a side that is all gives one plain scope of both |
@@ -1037,7 +1038,7 @@ Rules:
 | A component module has no scopes and no labels | as on the web: the place of the component gives them |
 | `boink_scope = \|l, v\| Keyed("\u(1)${l}", v)` is a local helper | the generated module imports only `core.View` and `core.Attr` (no `core.Template`, and `core.Ctx` only when a handler takes one) |
 
-A hole of the view has no set of its own: it reads the set of its scope. So the holes of one element share one set. `boink explain` shows such an element: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)` (JSON: `"kind": "scope"`, `"reads"`, `"note"`).
+A hole of the view has no set of its own: it reads the set of its scope. So the attribute holes of one element share one set (a read set per attribute hole is row SC1b). A direct text hole is a View node, so it can have its own scope: boink writes one when the holes of its element do not all read one set (SC1), as in a part view (AW5). `boink explain` shows an element whose holes share a set: `Todos.boink:31:1  scope  <window>  reads todos dark (title and theme share it)` (JSON: `"kind": "scope"`, `"reads"`, `"note"`).
 
 ### 20.3 Code changes
 

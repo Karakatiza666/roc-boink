@@ -4178,12 +4178,13 @@ pub const Gen = struct {
     }
 
     /// The scope node `n` needs in the view lowering: the union of the read sets of an
-    /// element's holes and direct text holes (they share it), the read set of a text hole,
+    /// element's attribute holes, and of its direct text holes when they share it (`ownTexts`
+    /// false), the read set of a text hole,
     /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
     /// watched hole), the write set of a subscription, the place of a component or plain
-    /// view, the read set of an await's key (AW6.1a). null: none (no hole). In a part tree
-    /// (AW5) a direct text hole has its own scope, so the element's is the union of its
-    /// attribute holes only.
+    /// view, the read set of an await's key (AW6.1a). null: none (no hole). A direct text
+    /// hole with its own scope (`ownTexts`: a part tree, AW5; holes that read different sets,
+    /// SC1) is not in the element's union.
     fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
         return switch (n) {
             .el => |el| blk: {
@@ -4197,7 +4198,7 @@ pub const Gen = struct {
                     m |= g.holeDeps(at.hole.idx);
                     try names.append(g.a, at.hole.name);
                 };
-                if (!g.part_tree) for (el.kids) |k| if (k == .text_of) {
+                if (!g.ownTexts(el)) for (el.kids) |k| if (k == .text_of) {
                     m |= g.holeDeps(k.text_of);
                     try names.append(g.a, "text");
                 };
@@ -4244,6 +4245,25 @@ pub const Gen = struct {
             },
             .text => null,
         };
+    }
+
+    /// The direct text holes of element `el` have their own scopes: in a part tree (AW5), and
+    /// where the view has labels when the holes of `el` (attributes and direct texts) do not
+    /// all read one set (SC1). Then a write calls only the text holes that read it. When all
+    /// read one set, the texts share the element's scope, so the output does not grow.
+    fn ownTexts(g: *Gen, el: anytype) bool {
+        if (g.part_tree) return true;
+        if (!g.viewLabels()) return false;
+        var first: ?u64 = null;
+        for (el.attrs) |at| if (at == .hole) {
+            const d = g.holeDeps(at.hole.idx);
+            if (first == null) first = d else if (first.? != d) return true;
+        };
+        for (el.kids) |k| if (k == .text_of) {
+            const d = g.holeDeps(k.text_of);
+            if (first == null) first = d else if (first.? != d) return true;
+        };
+        return false;
     }
 
     /// The scope to write around `n`: its labels when they differ from the scope in effect.
@@ -4990,10 +5010,10 @@ pub const Gen = struct {
         try o.s(g.a, ")");
     }
 
-    /// A child of an element: a text hole has the element's scope (`viewScope`), or in a
-    /// part tree its own (AW5).
-    fn emitKid(g: *Gen, o: *Buf, kid: VNode) E!void {
-        if (kid == .text_of and !g.part_tree) return g.flatBare(o, kid);
+    /// A child of an element: a text hole has the element's scope (`viewScope`), or its own
+    /// when `own` (`ownTexts`).
+    fn emitKid(g: *Gen, o: *Buf, own: bool, kid: VNode) E!void {
+        if (kid == .text_of and !own) return g.flatBare(o, kid);
         return g.emitTree(o, kid);
     }
 
@@ -5011,9 +5031,10 @@ pub const Gen = struct {
                 try o.f(g.a, "{s}(\n\t\"{s}\",\n\t[", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "],\n\t[\n");
+                const own = g.ownTexts(el);
                 for (el.kids) |kid| {
                     var kb: Buf = .{};
-                    try g.emitKid(&kb, kid);
+                    try g.emitKid(&kb, own, kid);
                     try kb.s(g.a, ",");
                     try g.indentedN(o, kb, 2);
                 }
@@ -5157,9 +5178,10 @@ pub const Gen = struct {
                 try o.f(g.a, "{s}(\"{s}\", [", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "], [");
+                const own = g.ownTexts(el);
                 for (el.kids, 0..) |kid, i| {
                     if (i > 0) try o.s(g.a, ", ");
-                    if (kid == .text_of and !g.part_tree) try g.flatBare(o, kid) else try g.flat(o, kid);
+                    if (kid == .text_of and !own) try g.flatBare(o, kid) else try g.flat(o, kid);
                 }
                 try o.s(g.a, "])");
             },
@@ -8073,6 +8095,41 @@ test "keys mask (KM1): the keys of an inner each over a root field read the list
     }
 }
 
+test "own text scopes (SC1): in the view lowering, the text holes of an element that read different sets each have their own scope" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str, n : U64 }\nModel : { rows : List(Row), x : Str }\n</script>\n";
+    // DVUI: `{row.name}` and `{row.n}` read different sets, so each text hole has its own
+    // scope and the button has none: a write of `rows[].n` does not call `{row.name}`.
+    // `{x}` alone keeps the element's scope (no own scope when all holes read one set).
+    const body = "{#each rows as row (row.id)}<button>{row.name}: {row.n}</button>{/each}";
+    const dv = head ++ "<window><column>" ++ body ++ "<label>{x}</label></column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    for ([_][]const u8{
+        "View.node(\"button\", [], [boink_scope(\"/rows.name\", TextOf(boink_t(0))), View.text(\": \"), boink_scope(\"/rows.n\", TextOf(boink_t(1)))])",
+        "boink_scope(\"/x\", View.node(\"label\", [], [TextOf(boink_t(2))]))",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    if (std.mem.indexOf(u8, out.roc, "boink_scope(\"/rows.name /rows.n\"") != null or
+        std.mem.indexOf(u8, out.explain, "share it") != null)
+    {
+        std.debug.print("shared scope in:\n{s}\n{s}\n", .{ out.roc, out.explain });
+        return error.TestUnexpectedResult;
+    }
+    // html (the op list): each hole has its own `b` mask already; no scope is written.
+    const web = head ++ "<main><ul>" ++ "{#each rows as row (row.id)}<li>{row.name}: {row.n}</li>{/each}" ++ "</ul><p>{x}</p></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
+    const out2 = try compile(a, web, .{ .file = "M.boink", .module = "M" }, &d2);
+    if (std.mem.indexOf(u8, out2.roc, "boink_scope(") != null) {
+        std.debug.print("scope in html:\n{s}\n", .{out2.roc});
+        return error.TestUnexpectedResult;
+    }
+}
+
 test "index read (IX1): a hole that reads only an item's index reads the index path, and its each gets the index mark" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -8154,8 +8211,9 @@ test "index read (IX1): a hole that reads only an item's index reads the index p
     for ([_][]const u8{
         "\"# /rows#\",\n\t\t\t\t\t\t\tboink_scope(\n\t\t\t\t\t\t\t\t\"=\",\n\t\t\t\t\t\t\t\tEach(",
         "boink_scope(\"/rows /rows.tags\", boink_scope(\"# ^\", Each(",
-        // The outer `{i}` and the inner one share a hole (one arm), so their sets join.
-        "boink_scope(\"/rows# /rows.tags\", View.node(\"label\"",
+        // The outer `{i}` and the inner one share a hole (one arm). The inner label's two
+        // text holes read different sets, so each has its own scope (SC1).
+        "View.node(\"label\", [], [boink_scope(\"/rows#\", TextOf(boink_t(0))), View.text(\" \"), boink_scope(\"/rows.tags\", TextOf(boink_t(1)))])",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;

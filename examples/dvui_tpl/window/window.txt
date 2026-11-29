@@ -21,10 +21,10 @@ dvui expect shown button.row true @90
 dvui expect shown button.row false @0
 dvui expect shown button.row false @199
 expect model "top: 0"
-# An item write: the item's 2 text holes and the title hole (it reads `rows`); no keys hole
-# and no other item.
+# An item write: the item's `{row.n}` and the title hole (it reads `rows`); no keys hole, no
+# other item, and not `{row.name}`: it has its own scope `/rows.name` (SC1).
 click text "row 90: 0"
-expect calls 3
+expect calls 2
 expect text button.row "row 90: 1" @90
 # An append (`onclick|shape`: the items keep their values): the title hole, the keys hole
 # and the new item's 2 holes.

@@ -3032,3 +3032,60 @@ Base: `6d91fc8`. Row ED1b of docs/BOINK_CONSOLIDATE.md, done (2026-11-29). Desig
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
 
 Not done: the `boink explain` note for the dropped list (design 3.1). The handler row prints `edits items` only.
+
+## SC1a result: a text hole has its own scope when the holes of its element read different sets
+
+Base: `7280a3b` (first built on `6d91fc8`; rebased with no code conflict). Row SC1 of docs/BOINK_CONSOLIDATE.md, done as SC1a (2026-11-29). Design: `.tmp/design/sc1.md` 4.1 (design D1). Row SC1b (a read set per attribute hole) is open for the desktop session. Evidence is in `.tmp/sc1a/`.
+
+### SC1a.1 The change (`zig/boink/src/gen.zig`)
+
+| Place | Change |
+|---|---|
+| New `ownTexts(el)` | True in a part tree (AW5, as before). Where the view has labels (`viewLabels`), true when the holes of `el` (attribute holes and direct text holes) do not all read one set. Else false |
+| `viewScope`, `.el` arm | The direct text holes go into the element's union only when `ownTexts` is false (before: when not in a part tree) |
+| `emitKid` | A parameter `own`: a text hole with `own` goes through `emitTree`, so `scopeFor` gives it its own scope |
+| `emitBare` and `flatBare`, `.el` arms | Compute `ownTexts` once per element and use it for each text child |
+
+When all the holes of an element read one set, the output does not change (`<label>{x}</label>` keeps `boink_scope("/x", View.node("label", ...))`). The op list (html, macOS) is unchanged: each hole has its own `b` mask already. No engine, core or host file changes.
+
+### SC1a.2 Output and calls
+
+| Item | Before | After |
+|---|---|---|
+| `target_dvui_window` `Rows.roc` | `boink_scope("/rows.name /rows.n", View.node("button", ..., [TextOf(boink_t(0)), View.text(": "), TextOf(boink_t(1))]))` | `View.node("button", ..., [boink_scope("/rows.name", TextOf(boink_t(0))), View.text(": "), boink_scope("/rows.n", TextOf(boink_t(1)))])` |
+| `target_dvui_window` `Rows.explain.txt` | `scope  <button>  reads rows.name rows.n (text and text share it)` | Row removed. Each text hole keeps its `hole` row |
+| `examples/dvui_tpl/window/window.txt`, item click (writes `rows[].n`) | `expect calls 3` | `expect calls 2` (`{row.n}` and the title hole) |
+
+Every other golden is byte-identical (48 modules made again in a copy). The other DVUI scripts have equal counts: their shared elements have attribute holes (`todos.txt`, `labels.txt`), which SC1b covers.
+
+### SC1a.3 Tests and mutants
+
+| Test | What it pins |
+|---|---|
+| New unit test "own text scopes (SC1)" | DVUI: `<button>{row.name}: {row.n}</button>` in an each gives `boink_scope("/rows.name", ...)` and `boink_scope("/rows.n", ...)`, no `boink_scope("/rows.name /rows.n"`, no explain "share it" row; `<label>{x}</label>` keeps its element scope; html: no `boink_scope` |
+| Unit test "index read (IX1)", changed | Its inner `<label>{i} {t}</label>` reads `/rows#` and `/rows.tags`. Before, the element had one scope `/rows# /rows.tags`. Now each text hole has its own scope. The design did not list this test |
+| `window.txt` | The item click is 2 calls; the render law after the script |
+
+Mutants (`.tmp/sc1a/mutants.res`; run on `6d91fc8` + change; gen.zig restored after each):
+
+| Mutant | Unit tests that fail | Goldens that differ |
+|---|---|---|
+| M1: `ownTexts` false where the view has labels (the base) | SC1, IX1 | `target_dvui_window` (2 files) |
+| M2: `ownTexts` true always (D1 always) | SC1, view lowering DL (2 tests), await item (AW6.2, AW9.2, AW9.3), AW12, AW13 | 6 DVUI modules (`target_dvui`, `target_dvui_labels`, `target_dvui_await`, `target_dvui_await_item`, `target_dvui_await_each`, `target_dvui_await_comp`) |
+| M3: own scopes written, but `viewScope` still adds the text holes to the union | SC1, IX1, AW5, AW6.1a, AW6.4, AW12 | 11 files (part views on html and DVUI too) |
+| M4: the text holes out of the union, but written bare | SC1, IX1 | `target_dvui_window` `Rows.roc` |
+| M5: the sets test compares only attribute holes | SC1, IX1 | `target_dvui_window` (2 files) |
+
+### SC1a.4 Gates
+
+Gates on `7280a3b` + change (`.tmp/sc1a/*.res`):
+
+| Gate | Result |
+|---|---|
+| Goldens made again in a copy (`gold.sh`) | 48 modules, 0 diffs against the changed tree; only `target_dvui_window` differs from the base |
+| `boink emit` of every `examples/` `.boink`, base against change (`basecmp.res`) | 57 templates, 1 diff (`examples/dvui_tpl/window/Rows.boink`); every web and macOS output byte-identical |
+| `zig build boink-test` | 232 PASS, 0 FAIL (98 unit tests) |
+| `zig build boink-lsp-test` | 0 failed |
+| `scripts/ci.sh --only dvui-tpl,dvui-check,spec-dvui,dvui-test-sched,dvui-test-walk` | All pass. `window.txt` item click 2 calls, law after each event. The sched specs (SP4e) and their seed-0 trace goldens pass with no trace diff |
+| `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed (second run). The first run failed `index_tpl_test` at `PrependCalls` (`1\|1`, want `15\|1`), with web output byte-identical to the base: a flaky step, not this change |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
