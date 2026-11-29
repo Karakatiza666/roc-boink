@@ -10,7 +10,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# E8e (tests/dvui/scripts/tween_flip.txt): FLIP on DVUI. Two keyed items 20 px high with
+# E8e (tests/dvui/scripts/tween_flip.scm): FLIP on DVUI. Two keyed items 20 px high with
 # `Dvui.animate_items(Tween.flip(..))`, a button that reverses them, and one that drops
 # the first item (it leaves with an outro and stays in the flow, R5).
 Item : { id : Str }

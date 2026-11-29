@@ -19,9 +19,33 @@ app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(ap
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm)
 fail=0
 built=" "
+emit=
 for spec in "${specs[@]}"; do
   [ -f "$spec" ] || continue
   app=$(app_of "$spec")
+  # A spec with no html app (a page of an external server, BOINK_SPECS 6.6) runs nothing here;
+  # when its `(hosts ...)` leaves out native, its one `skip` line comes from Emit.driver
+  # (tests/spec/emit.roc, built once when a spec needs it).
+  if [ -z "$app" ]; then
+    if [ -z "$emit" ]; then
+      emit="$out/emit"
+      rm -f "$emit"
+      "$roc" build --output="$emit" tests/spec/emit.roc >"$out/emit.build" 2>&1
+      [ -x "$emit" ] || { cat "$out/emit.build" >&2; echo "spec-native: tests/spec/emit.roc did not build" >&2; exit 1; }
+    fi
+    base=$(basename "$spec" .scm)
+    rm -f "$out/lines/$base.refused"
+    "$emit" --host native --driver --out "$out/lines" "$spec" || { fail=1; continue; }
+    if grep -q '^skip ' "$out/lines/$base.refused" 2>/dev/null; then
+      cp "$out/lines/$base.refused" "$out/$base.native"
+      if scripts/spec-verdict.sh native "$spec" "$out/$base.native"; then
+        echo "spec-native: $spec ok ($(cat "$out/$base.native"))"
+      else
+        fail=1
+      fi
+      continue
+    fi
+  fi
   [ -n "$app" ] && [ -f "$app" ] || { echo "spec-native: $spec: no app (setup (app \"PATH\"))" >&2; fail=1; continue; }
   name=$(basename "${app%/app.roc}" .roc)
   exe="$out/$name"

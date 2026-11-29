@@ -1,0 +1,24 @@
+test "Parity engines_always"
+ok 1 size 200 300 1
+ok 2 motion reduce
+ok 3 click css "#toggle3"
+ok 4 expect-css css "#cust" "opacity" "1"
+ok 5 expect-css css "#cust" "transform" "none"
+ok 6 expect-animations css "#cust" 0
+ok 7 expect-css css "#lin" "opacity" "1"
+ok 8 expect-css css "#glob" "opacity" "0"
+ok 9 advance 100
+ok 10 expect-css css "#glob" "opacity" "0.5"
+ok 11 expect-css css "#cust" "opacity" "1"
+ok 12 advance 100
+ok 13 expect-animating false
+ok 14 click css "#toggle3"
+ok 15 advance 100
+ok 16 expect-count css "#cust" 1
+ok 17 expect-css css "#cust" "opacity" "1"
+ok 18 expect-css css "#glob" "opacity" "0.5"
+ok 19 advance 100
+ok 20 expect-count css "#box3" 0
+ok 21 expect-animating false
+ok 22 expect-law
+passed 22 of 22

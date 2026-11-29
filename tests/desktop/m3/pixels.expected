@@ -1,8 +1,0 @@
-> start
-> expect pixels goldens/layout.png
-> click #menu-btn
-  click "" (5 ops)
-> hover #hover
-> expect pixels goldens/layout-menu.png
-> expect law
-> exit: blocks 33, live Roc allocations after deinit 0

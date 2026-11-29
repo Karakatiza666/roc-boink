@@ -1,0 +1,40 @@
+test "Parity ui_dialog"
+ok 1 size 200 300 1
+ok 2 expect-count css "#dlg" 0
+ok 3 click css "#open"
+ok 4 expect-count css "#dlg" 1
+ok 5 expect-attr css "#dlg" "data-enter" ""
+ok 6 expect-css css "#dlg" "opacity" "0"
+ok 7 expect-css css ".ui-dim" "opacity" "0"
+ok 8 advance 100
+ok 9 expect-css css "#dlg" "opacity" "0.5"
+ok 10 expect-css css ".ui-dim" "opacity" "0.5"
+ok 11 advance 100
+ok 12 expect-css css "#dlg" "opacity" "1"
+ok 13 expect-css css ".ui-dim" "opacity" "1"
+ok 14 expect-no-attr css "#dlg" "data-enter"
+ok 15 expect-no-attr css ".ui-dim" "data-enter"
+ok 16 expect-animating false
+ok 17 expect-law
+ok 18 click css "#dlg-cancel"
+ok 19 expect-count css "#dlg" 1
+ok 20 expect-attr css "#dlg" "data-leave" ""
+ok 21 expect-attr css ".ui-dim" "data-leave" ""
+ok 22 advance 50
+ok 23 expect-css css "#dlg" "opacity" "0.5"
+ok 24 expect-css css ".ui-dim" "opacity" "0.5"
+ok 25 advance 49
+ok 26 expect-count css "#dlg" 1
+ok 27 advance 1
+ok 28 expect-count css "#dlg" 0
+ok 29 expect-count css ".ui-layer" 0
+ok 30 expect-animating false
+ok 31 expect-law
+ok 32 click css "#open"
+ok 33 advance 100
+ok 34 expect-css css "#dlg" "opacity" "0.5"
+ok 35 advance 100
+ok 36 expect-css css "#dlg" "opacity" "1"
+ok 37 expect-animating false
+ok 38 expect-law
+passed 38 of 38

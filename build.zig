@@ -15,6 +15,7 @@
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
+//!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
@@ -344,8 +345,8 @@ pub fn build(b: *std.Build) void {
             .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
-    // check host. e2e-templates runs all 26 tests as one job; it can go past the 600 s cap, so
-    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 10 apps, 10 tests)
+    // check host. e2e-templates runs all 27 tests as one job; it can go past the 600 s cap, so
+    // e2e-templates-1 (TodoMVC template, 16 tests) and e2e-templates-2 (the other 11 apps, 11 tests)
     // are its two parts (BOINK_E2E_PART). Run them one at a time: they use the same port.
     for ([_][]const u8{ "", "1", "2" }) |part| {
         const run = b.addSystemCommand(&.{ "scripts/boink-e2e.sh", roc, opt, e2e_web_port });
@@ -364,10 +365,28 @@ pub fn build(b: *std.Build) void {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
-        const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port });
+        // The mutants are their own step (spec-web-mutants), so each step stays well under the
+        // 600 s cap of a ci job.
+        const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
+        // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
+        if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
+        mutants.has_side_effects = true;
+        mutants.step.dependOn(host_step);
+        b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+    }
+    {
+        // The deploy tests (scripts/e2e-deploy.sh, BOINK_CONSOLIDATE DP2, DP3): each deploy example
+        // built by its script, served by its own server on a free port, its specs on the web
+        // runner. A skip with a warning when .roc-version is not basic-webserver's nightly.
+        const run = b.addSystemCommand(&.{ "scripts/e2e-deploy.sh", "--roc", roc });
+        run.has_side_effects = true;
+        run.step.dependOn(host_step);
+        run.step.dependOn(&boink_install.step);
+        b.step("e2e-deploy", "Build and serve the deploy examples (examples/ssr, examples/spa) and run their specs on the web runner").dependOn(&run.step);
     }
     {
         // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
@@ -533,7 +552,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     }
     step.dependOn(last);
 
-    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.6): every spec of
+    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.11): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
     const spec = b.addSystemCommand(&.{ "scripts/spec-macos.sh", roc, boink_path, b.graph.zig_exe });
     spec.addFileArg(host.getEmittedBin());
@@ -618,16 +637,19 @@ fn addTailwind(b: *std.Build) void {
 //                                     packages/dvui, tests/unit/dvui, the platform, examples
 //   zig build dvui-smoke              native link smoke (phase 5), no DVUI: counter.roc's
 //                                     op list against tests/dvui/smoke/counter.ops
-//   zig build dvui-test-engine        engine fork, retained tree, render law, scripted
-//                                     events (phase 7), no DVUI: tests/dvui/scripts/*.txt
-//   zig build dvui-test-sched         scheduler I and II (phases 10, 11), no DVUI: tests/dvui/sched/*.txt
+//   zig build dvui-test-engine        engine fork, retained tree, render law (phase 7), no
+//                                     DVUI: unit tests (the app scripts are the specs
+//                                     tests/dvui/scripts/*.scm of spec-dvui, SP4b)
+//   zig build dvui-test-sched         scheduler I and II (phases 10, 11), no DVUI: sched.zig
+//                                     tests, the --boink-test runner's tests (the task scripts
+//                                     tests/dvui/sched/*.scm are specs of spec-dvui, SP4e)
 //   zig build dvui-test-real          the real host (phase 12), no DVUI: HTTP, stdio, the completion
-//                                     queue, exit; apps against local servers (tests/dvui/real/)
-//                                     in the simulation host, golden task traces, seeds 0 to 20
-//   zig build dvui-test-walk -Ddvui   the same scripts through the DVUI walk and
-//                                     dispatch on DVUI's testing backend, plus textsync (phase 8)
-//                                     and the window and fade templates of examples/dvui_tpl
-//                                     with their `dvui` lines (-Ddvui-only=tpl-window)
+//                                     queue, exit; apps against local servers (tests/dvui/real/,
+//                                     the script apps' specs on the spec host)
+//   zig build dvui-test-walk -Ddvui   the window and fade templates of examples/dvui_tpl
+//                                     with their `dvui` lines on DVUI's testing backend
+//                                     (-Ddvui-only=tpl-window; the app scripts of phase 8
+//                                     are the specs of spec-dvui-walk, SP4b)
 //   zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc [-- args]
 //                                     one app in a real window (SDL3, phase 14)
 //   zig build dvui-test-window -Ddvui counter, todos, dashboard in windows with
@@ -828,12 +850,11 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
     net_run.step.dependOn(&tls_unit.step);
     net_step.dependOn(&net_run.step);
 
-    // Phase 7: the engine fork, the retained tree, the render law, the scripted event
-    // driver. No DVUI. Zig unit tests; then each app (examples/dvui counter, todos,
-    // signup; tests/dvui/apps/lists.roc) at --opt speed and dev runs its script
-    // tests/dvui/scripts/<app>.txt (the law after every event, 0 live at the end).
-    // The host is compiled once into an object; each app is only linked (`zig cc`).
-    const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law, scripted events: unit tests and the app scripts at --opt speed and dev");
+    // Phase 7: the engine fork, the retained tree, the render law. No DVUI. Zig unit tests
+    // and the hosted-function check of the host object. The app scripts that ran here
+    // (tests/dvui/scripts) are specs since SP4b (docs/BOINK_SPECS.md 6.8): `spec-dvui` runs
+    // them on the engine at --opt speed and dev.
+    const engine_step = b.step("dvui-test-engine", "Engine fork, tree sink, render law: unit tests and the hosted-function check (the app scripts are specs: spec-dvui)");
     var engine_last: *std.Build.Step = engine_step;
     // The shared engine's tests (hostlib/engine/: compile, keyed, LIS), then the tree's.
     for ([_][]const u8{ "hostlib/engine/root.zig", "platforms/dvui/host/props.zig", "platforms/dvui/host/tree.zig", "platforms/dvui/host/tween.zig", "platforms/dvui/host/style.zig", "platforms/dvui/host/css/root.zig", "platforms/dvui/host/layout.zig" }) |f| {
@@ -862,54 +883,19 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         hosted.step.dependOn(engine_last);
         engine_last = &hosted.step;
     }
-    const engine_apps = [_]struct { name: []const u8, src: []const u8 }{
-        .{ .name = "counter", .src = "examples/dvui/counter.roc" },
-        .{ .name = "todos", .src = "examples/dvui/todos.roc" },
-        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
-        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
-        .{ .name = "gates", .src = "tests/dvui/apps/gates.roc" },
-        // Batch 3A: switch_on, Lens.case, a component module, focus_policy.
-        .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
-        // E8c: dvui.Tween plays on the simulation's clock.
-        .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
-        // E8e: FLIP (`Dvui.animate_items`); headless, no layout: the list, no play.
-        .{ .name = "tween_flip", .src = "tests/dvui/apps/tween_flip.roc" },
-    };
-    for ([_][]const u8{ "speed", "dev" }) |opt| {
-        for (engine_apps) |app| {
-            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("engine-{s}-{s}.a", .{ app.name, opt }));
-            build_app.addFileArg(b.path(app.src));
-            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
-            build_app.has_side_effects = true;
-            build_app.step.dependOn(engine_last);
-            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
-            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
-            link.addFileArg(host_obj.getEmittedBin());
-            link.addFileArg(app_a);
-            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-engine] $3 --opt=$4\"; timeout 60 \"$1\" --script \"$2\"", "sh" });
-            run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.name})));
-            run.addArgs(&.{ app.name, opt });
-            run.has_side_effects = true;
-            run.stdio = .inherit;
-            engine_last = &run.step;
-        }
-    }
     engine_step.dependOn(engine_last);
 
     // Phase 8: the DVUI walk and the dispatch after it, on DVUI's testing backend (no
-    // window, no GPU). The same scripts as dvui-test-engine plus textsync.txt, now
-    // clicking, typing and pressing keys into real DVUI widgets; the law after every
-    // step, 0 live at the end. The host (main_dvui.zig + DVUI, stb_truetype fonts) is
+    // window, no GPU). The tests/dvui app scripts are specs since SP4b (docs/BOINK_SPECS.md
+    // 6.8; `spec-dvui-walk`); this step runs the examples/dvui_tpl templates with `dvui`
+    // lines (`--boink-test`). The host (main_dvui.zig + DVUI, stb_truetype fonts) is
     // compiled once into a static library; each app is only linked (`zig cc`).
     addDvuiTestWalk(b, roc, with_dvui, target, dvui_optimize);
 
     // Phase 10: the scheduler in the simulation host (virtual clock, seeded order of
-    // same-time completions). No DVUI. sched.zig unit tests; then each app at --opt
-    // speed and dev runs tests/dvui/sched/<app>.txt: the output must equal
-    // <app>.expected (the task trace) at seed 0, and the steps must equal it at seeds
-    // 1 to 20 (tests/dvui/sched/run.sh).
+    // same-time completions). No DVUI. sched.zig unit tests, the `--boink-test` runner's
+    // tests on the search example and the cookbook's task test. The task scripts of
+    // tests/dvui/sched are specs since SP4e (spec-dvui: seeds 0 to 20, trace goldens).
     addDvuiTestSched(b, roc, target, dvui_optimize);
 
     // Phase 12: the real host (wall clock, HTTP pool, stdio threads, completion queue)
@@ -1061,16 +1047,16 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
 
-/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade, window, search, rows and swap as `.boink`
+/// `dvui-tpl`: examples/dvui_tpl/<app>/ (counter, todos, fade, window, search, rows, swap and cards as `.boink`
 /// templates). Each app is built with `boink build` (the templates into `.boink/`, then
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -1093,6 +1079,11 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         // SW1: edit statements (`rows = rows.swap(0, 1)`, append, prepend, drop_at), with
         // item awaits in a second list: the platform passes the edit reports to the engine.
         .{ .name = "swap", .module = "Swap" },
+        // AW6.3d: an await in a component (Card at a root field and in each row; a part handler).
+        .{ .name = "cards", .module = "Cards" },
+        // IX1: index holes (`{i}` in the item and in a part) after a drop self, edit reports,
+        // a plain write and a shape write that reorder.
+        .{ .name = "index", .module = "Index" },
     };
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
@@ -1125,6 +1116,8 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "loads", .dir = "tests/boink/target_dvui_await", .module = "Loads" },
         // AW9.3: item tasks (an await in each row whose task reads the row; one in its part).
         .{ .name = "items", .dir = "tests/boink/target_dvui_await_item", .module = "Items" },
+        // AW6.3d: an await in a component, used at a root field and in each row.
+        .{ .name = "comps", .dir = "tests/boink/target_dvui_await_comp", .module = "Child" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
@@ -1159,25 +1152,35 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
+    // SP4b (docs/BOINK_SPECS.md 6.8): the script apps run their specs (tests/dvui/real/*.scm)
+    // on the spec host (`main_spec.zig`: main.zig with the spec driver); the --run programs
+    // on the release host.
+    const spec_obj = b.addObject(.{ .name = "dvui-host-real-spec", .root_module = b.createModule(.{
+        .root_source_file = b.path("platforms/dvui/host/main_spec.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    addTls(b, spec_obj.root_module);
     // The order run.sh takes them in.
-    const apps = [_]struct { name: []const u8, src: []const u8 }{
+    const apps = [_]struct { name: []const u8, src: []const u8, spec: bool = false }{
         .{ .name = "stdio", .src = "examples/dvui/stdio.roc" },
         .{ .name = "lines", .src = "examples/dvui/lines.roc" },
-        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc" },
-        .{ .name = "search", .src = "examples/dvui/search.roc" },
-        .{ .name = "uploads", .src = "examples/dvui/uploads.roc" },
-        .{ .name = "checks", .src = "examples/dvui/checks.roc" },
-        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
+        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc", .spec = true },
+        .{ .name = "search", .src = "examples/dvui/search.roc", .spec = true },
+        .{ .name = "uploads", .src = "examples/dvui/uploads.roc", .spec = true },
+        .{ .name = "checks", .src = "examples/dvui/checks.roc", .spec = true },
+        .{ .name = "signup", .src = "examples/dvui/signup.roc", .spec = true },
         .{ .name = "tool", .src = "tests/dvui/apps/tool.roc" },
         // Phase 13: WebSockets (ws:// and wss://) against servers.py's scripted peers.
-        .{ .name = "chat", .src = "examples/dvui/chat.roc" },
-        .{ .name = "ticker", .src = "examples/dvui/ticker.roc" },
+        .{ .name = "chat", .src = "examples/dvui/chat.roc", .spec = true },
+        .{ .name = "ticker", .src = "examples/dvui/ticker.roc", .spec = true },
         .{ .name = "wsprobe", .src = "tests/dvui/apps/wsprobe.roc" },
         // Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
         .{ .name = "fsprobe", .src = "tests/dvui/apps/fsprobe.roc" },
         .{ .name = "pureloop", .src = "tests/dvui/apps/pureloop.roc" },
     };
-    const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh" });
+    const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;
     for (apps) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
@@ -1190,11 +1193,15 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         last = &build_app.step;
         const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
         run.addFileArg(link.addOutputFileArg(app.name));
-        link.addFileArg(host_obj.getEmittedBin());
+        link.addFileArg(if (app.spec) spec_obj.getEmittedBin() else host_obj.getEmittedBin());
         link.addFileArg(app_a);
     }
-    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "dashboard.txt", "search.txt", "uploads.txt", "checks.txt", "signup.txt", "ws_routes.json", "chat.txt", "ticker.txt", "wsprobe.expected", "fsprobe.expected" }) |f|
+    for ([_][]const u8{ "run.sh", "routes.json", "stdio.in", "stdio.expected", "lines.in", "lines.expected", "tool.in", "tool.expected", "ws_routes.json", "wsprobe.expected", "fsprobe.expected" }) |f|
         run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}", .{f})));
+    for ([_][]const u8{ "dashboard", "search", "uploads", "checks", "signup", "chat", "ticker" }) |f| {
+        run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}.scm", .{f})));
+        run.addFileInput(b.path(b.fmt("tests/dvui/real/{s}.verdict", .{f})));
+    }
     run.addFileInput(b.path("tests/dvui/net/servers.py"));
     run.has_side_effects = true;
     run.stdio = .inherit;
@@ -1202,7 +1209,7 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
 }
 
 fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests and the task scripts with golden traces at --opt speed and dev, seeds 0 to 20");
+    const step = b.step("dvui-test-sched", "Scheduler I and II in the simulation host: sched.zig unit tests, the --boink-test runner's tests and the cookbook's task test (the task scripts are specs: spec-dvui)");
     const unit = b.addRunArtifact(b.addTest(.{ .name = "sched-unit", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/sched.zig"),
         .target = target,
@@ -1216,65 +1223,31 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
         .link_libc = true,
     }) });
     addTls(b, host_obj.root_module);
-    const apps = [_]struct { name: []const u8, src: []const u8 }{
-        .{ .name = "rules", .src = "tests/dvui/apps/rules.roc" },
-        .{ .name = "search", .src = "examples/dvui/search.roc" },
-        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
-        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
-        // Phase 11: scopes, spawn/await, all!/race!/timeout!, crashes, the watchdog.
-        .{ .name = "scopes", .src = "tests/dvui/apps/scopes.roc" },
-        .{ .name = "crash", .src = "tests/dvui/apps/scopes.roc" },
-        .{ .name = "mirrors", .src = "examples/dvui/mirrors.roc" },
-        .{ .name = "dashboard", .src = "examples/dvui/dashboard.roc" },
-        .{ .name = "uploads", .src = "examples/dvui/uploads.roc" },
-        .{ .name = "checks", .src = "examples/dvui/checks.roc" },
-        // Phase 13: WebSockets against the scripted peer.
-        .{ .name = "chat", .src = "examples/dvui/chat.roc" },
-        .{ .name = "ticker", .src = "examples/dvui/ticker.roc" },
-        // Batch 3C: files, a chooser, a child, the clipboard, a watch, timers (simulated).
-        .{ .name = "notes", .src = "examples/dvui/notes.roc" },
-        // X2b: the writers of a task, a write set per write.
-        .{ .name = "writers", .src = "tests/dvui/apps/writers.roc" },
-        // AW2: await blocks, engine op 17 and `roc_settle`.
-        .{ .name = "awaits", .src = "tests/dvui/apps/awaits.roc" },
-    };
+    // The task scripts of tests/dvui/sched are specs since SP4e (docs/BOINK_SPECS.md 6.10):
+    // spec-dvui runs them at seeds 0 to 20 with their trace goldens. This step keeps the
+    // app-facing runner (`--boink-test`, improve-C T1) on the search example: seeds, golden,
+    // JSON report, a routed real-mode test, failing scripts.
     var last: *std.Build.Step = &unit.step;
-    for ([_][]const u8{ "speed", "dev" }) |opt| {
-        for (apps) |app| {
-            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("sched-{s}-{s}.a", .{ app.name, opt }));
-            build_app.addFileArg(b.path(app.src));
-            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
-            build_app.has_side_effects = true;
-            build_app.step.dependOn(last);
-            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
-            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
-            link.addFileArg(host_obj.getEmittedBin());
-            link.addFileArg(app_a);
-            const run = b.addSystemCommand(&.{ "sh", "tests/dvui/sched/run.sh" });
-            run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/dvui/sched/{s}.txt", .{app.name})));
-            run.addFileArg(b.path(b.fmt("tests/dvui/sched/{s}.expected", .{app.name})));
-            run.addArgs(&.{ app.name, opt });
-            run.addFileInput(b.path("tests/dvui/sched/run.sh"));
-            run.has_side_effects = true;
-            run.stdio = .inherit;
-            last = &run.step;
-            // The app-facing runner (`--boink-test`, improve-C T1) on the search example:
-            // seeds, golden, JSON report, a routed real-mode test, failing scripts.
-            if (std.mem.eql(u8, app.name, "search") and std.mem.eql(u8, opt, "speed")) {
-                const boink = b.addSystemCommand(&.{ "sh", "tests/dvui/boinktest/run.sh" });
-                boink.addFileArg(exe);
-                for ([_][]const u8{ "run.sh", "ambiguous.txt", "miss.txt", "misstext.txt", "model.txt", "window.txt", "route.txt" }) |f|
-                    boink.addFileInput(b.path(b.fmt("tests/dvui/boinktest/{s}", .{f})));
-                boink.addFileInput(b.path("examples/dvui/search.test.txt"));
-                boink.addFileInput(b.path("examples/dvui/search.test.expected"));
-                boink.has_side_effects = true;
-                boink.stdio = .inherit;
-                boink.step.dependOn(last);
-                last = &boink.step;
-            }
-        }
+    {
+        const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", "--opt=speed" });
+        const app_a = build_app.addPrefixedOutputFileArg("--output=", "sched-search-speed.a");
+        build_app.addFileArg(b.path("examples/dvui/search.roc"));
+        for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
+        build_app.has_side_effects = true;
+        build_app.step.dependOn(last);
+        const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
+        const exe = link.addOutputFileArg("search-speed");
+        link.addFileArg(host_obj.getEmittedBin());
+        link.addFileArg(app_a);
+        const boink = b.addSystemCommand(&.{ "sh", "tests/dvui/boinktest/run.sh" });
+        boink.addFileArg(exe);
+        for ([_][]const u8{ "run.sh", "ambiguous.txt", "miss.txt", "misstext.txt", "model.txt", "window.txt", "route.txt" }) |f|
+            boink.addFileInput(b.path(b.fmt("tests/dvui/boinktest/{s}", .{f})));
+        boink.addFileInput(b.path("examples/dvui/search.test.txt"));
+        boink.addFileInput(b.path("examples/dvui/search.test.expected"));
+        boink.has_side_effects = true;
+        boink.stdio = .inherit;
+        last = &boink.step;
     }
     // The cookbook's "Testing a task" (docs/gpu/followups.md 9): its two blocks equal
     // examples/dvui/lookup.{roc,test.txt}, and the script passes at seeds 0 to 20.
@@ -1307,7 +1280,7 @@ fn addDvuiTestSched(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTa
 }
 
 fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-test-walk", "DVUI walk and dispatch on the testing backend: the app scripts and the examples/dvui_tpl window and fade templates at --opt speed and dev (needs -Ddvui)");
+    const step = b.step("dvui-test-walk", "DVUI walk and dispatch on the testing backend: the examples/dvui_tpl window and fade templates at --opt speed and dev (the app scripts are specs: spec-dvui-walk; needs -Ddvui)");
     if (!with_dvui) {
         step.dependOn(&b.addFail("dvui-test-walk needs DVUI: pass -Ddvui").step);
         return;
@@ -1329,99 +1302,12 @@ fn addDvuiTestWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
         .imports = &.{.{ .name = "dvui", .module = dvui_dep.module("dvui_testing") }},
     }) });
     addTls(b, host_lib.root_module);
-    const apps = [_]struct { name: []const u8, src: []const u8, script: ?[]const u8 = null, env: []const u8 = "" }{
-        // CSS M1 (docs/gpu/styling-css.md): todos' look as goldens; the same goldens from
-        // the CSS-styled variant and from typed props forced through the full cascade.
-        .{ .name = "todos-look", .src = "examples/dvui/todos.roc", .script = "todos-look" },
-        .{ .name = "todos-css", .src = "tests/dvui/apps/todos_css.roc", .script = "todos-look" },
-        .{ .name = "todos-full", .src = "examples/dvui/todos.roc", .script = "todos-look", .env = "BOINK_CSS_FULL=1" },
-        .{ .name = "css", .src = "tests/dvui/apps/css.roc" },
-        // CSS M2: Tailwind v4 through the general CSS path (examples/dvui/tailwind/).
-        .{ .name = "todos-tw", .src = "examples/dvui/tailwind/todos.roc" },
-        .{ .name = "tailwind", .src = "tests/dvui/tailwind/kitchen.roc" },
-        // Batch 3B: model styles, grid columns, table, canvas, plot, drops, a11y,
-        // reorder, suggestions, toasts, scheme, Tab through a culled list.
-        .{ .name = "extras", .src = "tests/dvui/apps/extras.roc" },
-        .{ .name = "counter", .src = "examples/dvui/counter.roc" },
-        .{ .name = "todos", .src = "examples/dvui/todos.roc" },
-        .{ .name = "signup", .src = "examples/dvui/signup.roc" },
-        .{ .name = "lists", .src = "tests/dvui/apps/lists.roc" },
-        .{ .name = "gates", .src = "tests/dvui/apps/gates.roc" },
-        .{ .name = "pages", .src = "examples/dvui/pages/app.roc" },
-        .{ .name = "textsync", .src = "tests/dvui/apps/textsync.roc" },
-        // Phase 9: props, layout and styling; rect and style goldens in tests/dvui/goldens/.
-        .{ .name = "layout", .src = "tests/dvui/apps/layout.roc" },
-        // The Dvui rework: status styles, the `disabled:` state, the "" reset; style goldens.
-        .{ .name = "styled", .src = "tests/dvui/apps/styled.roc" },
-        // Batch 2B: windows (the child walked in place), theme_auto, fonts, text_align.
-        .{ .name = "windows", .src = "tests/dvui/apps/windows.roc" },
-        // Batch 2A: overlays and panes, controls (rich text, radio, select, slider drags,
-        // keys, focus, IME), culling of a 100k-row list.
-        .{ .name = "overlays", .src = "tests/dvui/apps/overlays.roc" },
-        .{ .name = "controls", .src = "tests/dvui/apps/controls.roc" },
-        .{ .name = "cull", .src = "tests/dvui/apps/cull.roc" },
-        // CSS M3: the Taffy layout (flex, grid, absolute, percent, text wrap, 10k culled rows).
-        .{ .name = "flexgrid", .src = "tests/dvui/apps/flexgrid.roc" },
-        // Widgets 3: window subscriptions, transitions, tree view, pickers, range, toggle,
-        // flow justify, table columns.
-        .{ .name = "widgets3", .src = "tests/dvui/apps/widgets3.roc" },
-        // E8c: dvui.Tween plays on DVUI's frames (tween.txt as headless), then the draw's
-        // goldens and the walk time with 100 plays (tween-walk.txt).
-        .{ .name = "tween", .src = "tests/dvui/apps/tween.roc" },
-        .{ .name = "tween-walk", .src = "tests/dvui/apps/tween.roc", .script = "tween-walk" },
-        // E8e: FLIP plays from the places of the last frame (tween_flip.txt, as headless).
-        .{ .name = "tween_flip", .src = "tests/dvui/apps/tween_flip.roc" },
-    };
     // `-Ddvui-only=NAME`: only that app (a quick run while working on it). The host
     // library is installed (zig-out/dvui-walk/) for linking an app by hand.
-    const only = b.option([]const u8, "dvui-only", "dvui-test-walk: run only this app's script (e.g. widgets3)");
+    const only = b.option([]const u8, "dvui-only", "dvui-test-walk: run only this template app's script (e.g. tpl-window)");
     if (only != null) step.dependOn(&b.addInstallFileWithDir(host_lib.getEmittedBin(), .{ .custom = "dvui-walk" }, "libdvui-host-walk.a").step);
     var last: *std.Build.Step = &host_lib.step;
     for ([_][]const u8{ "speed", "dev" }) |opt| {
-        for (apps) |app| {
-            if (only) |o| if (!std.mem.eql(u8, o, app.name)) continue;
-            const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "--target=x64glibc", b.fmt("--opt={s}", .{opt}) });
-            const app_a = build_app.addPrefixedOutputFileArg("--output=", b.fmt("dvui-{s}-{s}.a", .{ app.name, opt }));
-            build_app.addFileArg(b.path(app.src));
-            for (dvui_platform_files) |f| build_app.addFileInput(b.path(b.fmt("platforms/dvui/{s}", .{f})));
-            build_app.has_side_effects = true;
-            build_app.step.dependOn(last);
-            const link = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-o" });
-            const exe = link.addOutputFileArg(b.fmt("{s}-{s}", .{ app.name, opt }));
-            link.addFileArg(host_lib.getEmittedBin());
-            link.addFileArg(app_a);
-            link.addArg("-lm");
-            const run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5\"; env $5 timeout 120 \"$1\" --script \"$2\"", "sh" });
-            run.addFileArg(exe);
-            run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
-            run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "BOINK_NONE=" });
-            // layout.roc and windows.roc embed DVUI's Hack fonts (zig-pkg/, fetched with DVUI).
-            const fonts = std.mem.eql(u8, app.name, "layout") or std.mem.eql(u8, app.name, "windows");
-            run.has_side_effects = true;
-            run.stdio = .inherit;
-            last = &run.step;
-            // The script again with the deprecated DVUI layout (BOINK_LAYOUT=dvui; its .rects
-            // goldens are under tests/dvui/goldens/dvui/), for the deprecation period.
-            const dvui_run = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 $5 BOINK_LAYOUT=dvui\"; env $5 BOINK_LAYOUT=dvui timeout 120 \"$1\" --script \"$2\"", "sh" });
-            dvui_run.addFileArg(exe);
-            dvui_run.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.script orelse app.name})));
-            dvui_run.addArgs(&.{ app.name, opt, if (app.env.len > 0) app.env else "BOINK_NONE=" });
-            dvui_run.has_side_effects = true;
-            dvui_run.stdio = .inherit;
-            dvui_run.step.dependOn(last);
-            last = &dvui_run.step;
-            // Batch 2B: HiDPI. The goldens again at 2x physical pixels (rects in logical px).
-            if (fonts and std.mem.eql(u8, opt, "speed")) {
-                const hi = b.addSystemCommand(&.{ "sh", "-c", "echo \"[dvui-test-walk] $3 --opt=$4 BOINK_SCALE=2\"; BOINK_SCALE=2 timeout 120 \"$1\" --script \"$2\"", "sh" });
-                hi.addFileArg(exe);
-                hi.addFileArg(b.path(b.fmt("tests/dvui/scripts/{s}.txt", .{app.name})));
-                hi.addArgs(&.{ app.name, opt });
-                hi.has_side_effects = true;
-                hi.stdio = .inherit;
-                hi.step.dependOn(last);
-                last = &hi.step;
-            }
-        }
         // The template apps of examples/dvui_tpl with `dvui` lines (the cull of a windowed
         // each, tween plays on DVUI's frames): built with `boink build` as `dvui-tpl` builds
         // them, then their own script with `--boink-test`, with both layouts. `dvui-tpl`

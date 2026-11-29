@@ -1,7 +1,0 @@
-# Milestone M4: a remote `<img>` is refused (never downloaded; reported once), an image
-# from bytes the app got at run time shows once a task added them as an asset (images.roc).
-expect refused "https://example.com/logo.png"
-expect rect #remote 8 71 0 0
-until 2000 expect attr #data src "asset:dot.svg"
-wait 50
-expect rect #data 8 130 40 20

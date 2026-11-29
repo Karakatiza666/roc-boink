@@ -1,0 +1,31 @@
+test "Parity builtin_reduce"
+ok 1 size 200 300 1
+ok 2 motion reduce
+ok 3 click css "#toggle"
+ok 4 expect-css css "#fade" "opacity" "1"
+ok 5 expect-animations css "#fade" 0
+ok 6 expect-css css "#fly" "transform" "none"
+ok 7 expect-css css "#slide" "height" "20px"
+ok 8 expect-css css "#always" "opacity" "0"
+ok 9 advance 100
+ok 10 expect-css css "#always" "opacity" "0.5"
+ok 11 expect-css css "#fade" "opacity" "1"
+ok 12 advance 100
+ok 13 expect-animating false
+ok 14 click css "#toggle2"
+ok 15 expect-count css "#p2" 1
+ok 16 expect-css css "#p2" "opacity" "1"
+ok 17 expect-animating false
+ok 18 click css "#toggle2"
+ok 19 expect-count css "#p2" 0
+ok 20 expect-count css "#part2" 0
+ok 21 click css "#toggle"
+ok 22 advance 100
+ok 23 expect-count css "#fade" 1
+ok 24 expect-css css "#fade" "opacity" "1"
+ok 25 expect-css css "#always" "opacity" "0.5"
+ok 26 advance 100
+ok 27 expect-count css "#box" 0
+ok 28 expect-animating false
+ok 29 expect-law
+passed 29 of 29

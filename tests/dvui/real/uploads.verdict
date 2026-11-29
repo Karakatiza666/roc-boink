@@ -1,0 +1,17 @@
+test "DVUI real/uploads"
+ok 1 host "real"
+ok 2 host "expect" "running" "1"
+ok 3 click css "#add"
+ok 4 click css "#add"
+ok 5 click css "#add"
+ok 6 click css "#add"
+ok 7 click css "#add"
+ok 8 host "expect" "texts" "row.item" "file 0 0% RunningRetry" "file 1 0% RunningRetry" "file 2 0% RunningRetry" "file 3 0% QueuedRetry" "file 4 0% QueuedRetry"
+ok 9 until 5000 host "expect" "texts" "row.item" "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 0% RunningRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+ok 10 click css "#cancel"
+ok 11 host "expect" "texts" "row.item" "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 0% CanceledRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+ok 12 until 2000 host "expect" "running" "1"
+ok 13 click css "button" @6
+ok 14 until 8000 host "expect" "texts" "row.item" "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 100% DoneRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+ok 15 until 2000 host "expect" "running" "1"
+passed 15 of 15

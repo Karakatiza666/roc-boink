@@ -11,18 +11,19 @@
 #   tests/e2e/search_tpl_test.roc against examples/search_tpl (`{#await}`: a new key cancels, catch, retry; AW3),
 #   tests/e2e/rows_tpl_test.roc against examples/rows_tpl (`{#await}` in each item, its task reads the item; AW6.2),
 #   tests/e2e/plain_await_tpl_test.roc against examples/plain_await_tpl (an `Html.await` in a plain view settles; AW11),
-#   tests/e2e/comps_tpl_test.roc against examples/comps_tpl (`{#await}` in a component used twice; AW6.3).
+#   tests/e2e/comps_tpl_test.roc against examples/comps_tpl (`{#await}` in a component used twice; AW6.3),
+#   tests/e2e/index_tpl_test.roc against examples/index_tpl (index holes after rows shift, a task keyed on the index; IX1).
 # A template app is built the ops way (scripts/roc-build-app.sh, W7): the check host gets
 # the template's op list with its read and write sets (docs/TEMPLATES_DESIGN.md 5.11), and the
 # debug check verifies each skipped hole. The view flavor (`Template.lower(view)`) is gone.
 # Usage: boink-e2e.sh <roc> <opt> <port> [ops] (`ops` is accepted and changes nothing). The
-# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl}.wasm and
+# apps are built as build/boink-<opt>/{todomvc,jsbench,stress,outer_tpl,parts_tpl,writers_tpl,calc_tpl,search_tpl,rows_tpl,plain_await_tpl,comps_tpl,index_tpl}.wasm and
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part. Each part builds only its own apps:
 #   1: examples/todomvc_tpl and the 16 tests of examples/todomvc/tests/
 #      (zig build e2e-templates-1);
-#   2: the other 10 apps and their 10 tests under tests/e2e/ (zig build e2e-templates-2).
+#   2: the other 11 apps and their 11 tests under tests/e2e/ (zig build e2e-templates-2).
 # No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
 set -u
 part=${BOINK_E2E_PART:-}
@@ -52,7 +53,7 @@ if [ "$part" != 1 ]; then
     scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
   done
   # Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
-  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl; do
+  for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl index_tpl; do
     scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
   done
 fi
@@ -79,12 +80,16 @@ export JSBENCH_REMOVE_CALLS=1
 export JSBENCH_SWAP_CALLS=0 JSBENCH_APPEND_KEYS=1000 JSBENCH_APPEND_CALLS=3001
 # Typing in a todo's edit field writes `todos.draft`. With the read sets at their depth
 # (docs/BOINK_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
-# `{#if}`, which read `todos.done`: 10 holes, not 12 (W1's root fields) or 16 (no sets).
-export TODOMVC_EDIT_CALLS=10
+# `{#if}`, which read `todos.done`. An item hole reads its bound paths alone (AW13), so it
+# also misses the row's class, checkbox, title and `{#if}` holes (`todos.done`,
+# `todos.editing`, `todos.title`): 6 holes, not 10 (before AW13), 12 (W1's root fields) or
+# 16 (no sets).
+export TODOMVC_EDIT_CALLS=6
 # The keydowns of the template are statements (docs/BOINK_RUN_WRITES.md 16): each act reports
 # the arms that ran. A key that runs no arm calls no hole (`a`, `x`); Escape writes only
-# `todos.editing` and `todos.draft`. examples/todomvc/tests/key_calls_test.roc.
-export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 9, commit 11, drop 7"
+# `todos.editing` and `todos.draft`, so the row's checkbox and title holes (`todos.done`,
+# `todos.title`) are not called (AW13: 7, was 9). examples/todomvc/tests/key_calls_test.roc.
+export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 7, commit 11, drop 7"
 node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -94,7 +99,7 @@ for _ in $(seq 100); do
   sleep 0.1
 done
 tests1="examples/todomvc/tests/*_test.roc"
-tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc"
+tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc tests/e2e/index_tpl_test.roc"
 case $part in
   1) tests=$tests1 ;;
   2) tests=$tests2 ;;

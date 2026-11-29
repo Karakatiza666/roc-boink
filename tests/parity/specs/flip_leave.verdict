@@ -1,0 +1,36 @@
+test "Parity flip_leave"
+ok 1 size 200 300 1
+ok 2 click css "#drop"
+ok 3 expect-count css "#b" 1
+ok 4 expect-css css "#b" "position" "absolute"
+ok 5 expect-rect css "#b" 0 100 100 20
+ok 6 expect-css css "#b" "opacity" "1"
+ok 7 expect-css css "#a" "transform" "none"
+ok 8 expect-css css "#c" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 9 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 10 expect-count css "#b2" 0
+ok 11 expect-css css "#c2" "transform" "matrix(1, 0, 0, 1, 0, 40)"
+ok 12 advance 100
+ok 13 expect-css css "#b" "opacity" "0.5"
+ok 14 expect-rect css "#b" 0 100 100 20
+ok 15 expect-css css "#c" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 16 click css "#rev"
+ok 17 expect-count css "#b" 1
+ok 18 expect-rect css "#b" 0 100 100 20
+ok 19 expect-css css "#b" "opacity" "0.5"
+ok 20 expect-css css "#c" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 21 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 50)"
+ok 22 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, -40)"
+ok 23 advance 100
+ok 24 expect-count css "#b" 0
+ok 25 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 25)"
+ok 26 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 27 advance 100
+ok 28 expect-css css "#a" "transform" "none"
+ok 29 expect-css css "#d" "transform" "none"
+ok 30 expect-rect css "#d" 0 80 100 20
+ok 31 expect-rect css "#c" 0 100 100 20
+ok 32 expect-rect css "#a" 0 120 100 20
+ok 33 expect-animating false
+ok 34 expect-law
+passed 34 of 34

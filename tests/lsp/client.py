@@ -501,7 +501,7 @@ def check_hover(srv):
     text = srv.open(feat)
     L = lambda needle, after=0, nth=0: pos_of(text, needle, after, nth)
     H = lambda *p: srv.at("textDocument/hover", feat, *p)
-    expect_hover("hover: an item's type and its hole's reads", H(*L("<span>{ro")), ["row : Row", "**hole** `text` reads `rows`, `rows.label`"])
+    expect_hover("hover: an item's type and its hole's reads", H(*L("<span>{ro")), ["row : Row", "**hole** `text` reads `rows.label`"])
     expect_hover("hover: a field's type", H(*L("<span>{row.lab")), ["row.label : Str"])
     expect_hover("hover: a handler's writes", H(*L('onclick={|_| size = bump(size); page = "ho')), ["**handler** `click, no list` writes `size`, `page`"])
     expect_hover("hover: a script function's annotation", H(*L("size = bum")), ["bump : U64 -> U64"])

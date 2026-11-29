@@ -1,0 +1,48 @@
+test "DVUI scripts/tween_flip"
+ok 1 expect-text css "#items" "ab"
+ok 2 click css "#reverse"
+ok 3 expect-text css "#items" "ba"
+ok 4 host "expect" "tween" ".a" "dy=-20 dx=0"
+ok 5 host "expect" "tween" ".b" "dy=20 dx=0"
+ok 6 host "expect" "transitions" "2"
+ok 7 advance 100
+ok 8 host "expect" "tween" ".a" "dy=-10"
+ok 9 host "expect" "tween" ".b" "dy=10"
+ok 10 advance 100
+ok 11 host "expect" "tween" ".a" "dy=0"
+ok 12 host "expect" "tween" ".b" "dy=0"
+ok 13 host "expect" "transitions" "0"
+ok 14 click css "#reverse"
+ok 15 expect-text css "#items" "ab"
+ok 16 advance 100
+ok 17 host "expect" "tween" ".a" "dy=10"
+ok 18 click css "#reverse"
+ok 19 expect-text css "#items" "ba"
+ok 20 host "expect" "tween" ".a" "dy=-10"
+ok 21 advance 100
+ok 22 host "expect" "tween" ".a" "dy=-5"
+ok 23 advance 100
+ok 24 host "expect" "tween" ".a" "dy=0"
+ok 25 host "expect" "transitions" "0"
+ok 26 host "motion" "reduce"
+ok 27 click css "#reverse"
+ok 28 expect-text css "#items" "ab"
+ok 29 host "expect" "tween" ".a" "dy=0"
+ok 30 host "expect" "tween" ".b" "dy=0"
+ok 31 host "expect" "transitions" "0"
+ok 32 host "motion" "full"
+ok 33 click css "#drop"
+ok 34 host "expect" "leaving" "1"
+ok 35 host "expect" "tween" ".b" "dy=0"
+ok 36 host "expect" "tween" ".a" "alpha=1"
+ok 37 host "expect" "transitions" "1"
+ok 38 advance 100
+ok 39 host "expect" "tween" ".a" "alpha=0.5"
+ok 40 host "expect" "tween" ".b" "dy=0"
+ok 41 advance 100
+ok 42 expect-count css ".a" 0
+ok 43 host "expect" "leaving" "0"
+ok 44 host "expect" "tween" ".b" "dy=0"
+ok 45 host "expect" "transitions" "0"
+ok 46 expect-law
+passed 46 of 46

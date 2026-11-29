@@ -1,0 +1,14 @@
+test "Desktop m3/shortcuts"
+ok 1 press focused "Control+s"
+ok 2 expect-text css "#saves" "saves 1, f2 0"
+ok 3 host "type" "#a" "s"
+ok 4 expect-value css "#a" "s"
+ok 5 expect-text css "#saves" "saves 1, f2 0"
+ok 6 press focused "Control+s"
+ok 7 expect-value css "#a" "s"
+ok 8 expect-text css "#saves" "saves 2, f2 0"
+ok 9 press focused "F2"
+ok 10 expect-text css "#saves" "saves 2, f2 1"
+ok 11 expect-value css "#a" "s"
+ok 12 expect-law
+passed 12 of 12

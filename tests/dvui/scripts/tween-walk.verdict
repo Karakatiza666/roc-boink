@@ -1,0 +1,21 @@
+test "DVUI scripts/tween-walk"
+ok 1 click css "#fly_btn"
+ok 2 advance 100
+ok 3 host "expect" "tween" "#fly" "alpha=0.875 dy=2.5"
+ok 4 host "expect" "styles" "tests/dvui/goldens/tween-fly.styles"
+ok 5 host "expect" "rects" "tests/dvui/goldens/tween-fly.rects"
+ok 6 advance 100
+ok 7 host "expect" "transitions" "0"
+ok 8 host "expect" "rects" "tests/dvui/goldens/tween-fly-end.rects"
+ok 9 host "motion" "reduce"
+ok 10 click css "#fill"
+ok 11 host "expect" "transitions" "0"
+ok 12 host "bench" "100"
+ok 13 host "motion" "full"
+ok 14 click css "#clear"
+ok 15 click css "#fill"
+ok 16 host "expect" "transitions" "100"
+ok 17 host "bench" "100"
+ok 18 host "expect" "walk_ratio" "1.2"
+ok 19 click css "#clear"
+passed 19 of 19

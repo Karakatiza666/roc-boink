@@ -172,11 +172,11 @@ boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "tr", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "id", b: "6", i: 4, j: 0 },
+	{ c: 11, n: 0, a: "id", b: "4", i: 4, j: 0 },
 	{ c: 24, n: 2, a: "focusin", b: "1", i: 1, j: 0 },
 	{ c: 24, n: 2, a: "focusout", b: "1", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "td", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "6", i: 4, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 4, j: 0 },
 ]
 
 boink_spec_2 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

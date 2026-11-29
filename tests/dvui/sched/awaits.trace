@@ -1,0 +1,46 @@
+  @0 t1 start [on await]
+  @0 t2 start [on await > run]
+  @0 t1 request GET http://a.test/k/a
+  @0 t2 request GET http://a.test/child
+  @100 t1 cancel (block gone)
+  @100 t2 cancel (block gone)
+  @100 t3 start [on await]
+  @100 t1 response canceled
+  @100 t1 write dropped (canceled)
+  @100 t1 end (canceled)
+  @100 t2 response canceled
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+  @100 t3 request GET http://a.test/k/b
+  @200 t3 cancel (block gone)
+  @200 t4 start [on await]
+  @200 t3 response canceled
+  @200 t3 write dropped (canceled)
+  @200 t3 end (canceled)
+  @200 t4 request GET http://a.test/k/c
+  @500 t4 response 200
+  @500 t4 cancel (block gone)
+  @500 t5 start [on await]
+  @500 t4 settle (2 hole calls)
+  @500 t4 write dropped (canceled)
+  @500 t4 end (canceled)
+  @500 t5 request GET http://a.test/nested
+  @1500 t5 response 200
+  @1500 t5 cancel (block gone)
+  @1500 t5 settle (0 hole calls)
+  @1500 t5 write dropped (canceled)
+  @1500 t5 end (canceled)
+  @1500 t6 start [on await]
+  @1500 t6 request GET http://a.test/side
+  @1600 t6 cancel (block gone)
+  @1600 t6 response canceled
+  @1600 t6 write dropped (canceled)
+  @1600 t6 end (canceled)
+  @3600 t7 start [on await]
+  @3600 t7 request GET http://a.test/side
+  @5100 t7 response 200
+  @5100 t7 cancel (block gone)
+  @5100 t7 settle (0 hole calls)
+  @5100 t7 write dropped (canceled)
+  @5100 t7 end (canceled)
+  @5100 exit: 7 task(s) started, 0 left, 0 fiber stack(s) in use

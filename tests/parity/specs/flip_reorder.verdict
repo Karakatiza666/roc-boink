@@ -1,0 +1,43 @@
+test "Parity flip_reorder"
+ok 1 size 200 300 1
+ok 2 expect-rect css "#a" 0 80 100 20
+ok 3 expect-rect css "#d" 0 140 100 20
+ok 4 expect-animating false
+ok 5 click css "#rev"
+ok 6 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, -60)"
+ok 7 expect-css css "#b" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 8 expect-css css "#c" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 9 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 60)"
+ok 10 expect-css css "#a2" "transform" "matrix(1, 0, 0, 1, 0, -60)"
+ok 11 advance 100
+ok 12 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 13 expect-css css "#b" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 14 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 15 expect-animating true
+ok 16 click css "#rev"
+ok 17 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 18 expect-css css "#b" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 19 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 20 advance 100
+ok 21 expect-css css "#a" "transform" "matrix(1, 0, 0, 1, 0, 15)"
+ok 22 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, -15)"
+ok 23 advance 100
+ok 24 expect-css css "#a" "transform" "none"
+ok 25 expect-css css "#b" "transform" "none"
+ok 26 expect-css css "#d" "transform" "none"
+ok 27 expect-css css "#a2" "transform" "none"
+ok 28 expect-rect css "#a" 0 80 100 20
+ok 29 expect-rect css "#b" 0 100 100 20
+ok 30 expect-rect css "#c" 0 120 100 20
+ok 31 expect-rect css "#d" 0 140 100 20
+ok 32 expect-rect css "#a2" 0 160 100 20
+ok 33 expect-animating false
+ok 34 expect-law
+ok 35 click css "#rev"
+ok 36 advance 200
+ok 37 expect-rect css "#d" 0 80 100 20
+ok 38 expect-rect css "#a" 0 140 100 20
+ok 39 expect-css css "#a" "transform" "none"
+ok 40 expect-animating false
+ok 41 expect-law
+passed 41 of 41

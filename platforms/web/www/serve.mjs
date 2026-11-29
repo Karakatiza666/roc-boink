@@ -4,7 +4,9 @@
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there. A page URL with
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
-// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it.
+// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare`, the
+// shared page comes without its style (6.5). With `resub`, the page also gets the web host
+// line's hook, test-resub.js (6.7).
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -24,6 +26,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/runtime.js'], type: 'text/javascript' };
     case '/test-clock.js':
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
+    case '/test-resub.js':
+      return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
@@ -226,9 +230,21 @@ http
           const ssr = await readFile(`build/${opt}/${app}.html`, 'utf8').catch(() => '');
           body = body.toString().replace('<!--ssr-->', () => ssr);
         }
+        // `bare` (the web spec runner): the page without its style, as the desktop window has
+        // none, so a spec's sizes, places and scroll offsets match the desktop's
+        // (docs/BOINK_SPECS.md 6.5): the shared page's <style>, and since SP4a (6.7) an app's
+        // own page's stylesheets too (tests/parity/specs/todos_flip.scm: parity.mjs ran it on
+        // a page with none, and examples/todomvc's style.css makes an add move the rows).
+        if (route.type === 'text/html' && url.searchParams.has('bare')) {
+          body = body.toString().replace(/<style>[\s\S]*?<\/style>\n?\s*/g, '').replace(/<link rel="stylesheet"[^>]*>\n?\s*/g, '');
+        }
         // The test clock, before any script of the page (a classic script runs before a module).
         if (route.type === 'text/html' && url.searchParams.has('manual-time')) {
           body = body.toString().replace('<script', '<script src="test-clock.js"></script>\n  <script');
+        }
+        // The `resub` hook (a web host line), before runtime.js instantiates the wasm.
+        if (route.type === 'text/html' && url.searchParams.has('resub')) {
+          body = body.toString().replace('<script', '<script src="test-resub.js"></script>\n  <script');
         }
         res.writeHead(200, headers(route.type));
         return res.end(body);

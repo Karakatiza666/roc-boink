@@ -29,8 +29,8 @@ Arms.boink:44:69  write  todo.draft = todo.title  writes todos[].draft
 Arms.boink:44:118  write  todo.title = todo.draft  writes todos[].title
 Arms.boink:44:118  arm 1  writes todos[].editing todos[].title
 Arms.boink:44:143  write  todo.editing = Bool.False  writes todos[].editing
-Arms.boink:44:173  hole  text  reads todos todos.title
-Arms.boink:44:186  hole  text  reads todos todos.draft
-Arms.boink:44:203  hole  {#if}  reads todos todos.editing
+Arms.boink:44:173  hole  text  reads todos.title
+Arms.boink:44:186  hole  text  reads todos.draft
+Arms.boink:44:203  hole  {#if}  reads todos.editing
 Arms.boink:47:6  hole  text  reads count
 Arms.boink:47:14  hole  text  reads note

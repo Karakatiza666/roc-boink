@@ -1,0 +1,52 @@
+test "Parity engines_user"
+ok 1 size 200 300 1
+ok 2 expect-keyframes 4
+ok 3 click css "#toggle5"
+ok 4 expect-count css "#user" 1
+ok 5 expect-css css "#user" "opacity" "0"
+ok 6 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 40, 0)"
+ok 7 advance 50
+ok 8 expect-css css "#user" "opacity" "0.4"
+ok 9 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 25, 0)"
+ok 10 advance 50
+ok 11 expect-css css "#user" "opacity" "0.8"
+ok 12 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 10, 0)"
+ok 13 advance 50
+ok 14 expect-css css "#user" "opacity" "0.9"
+ok 15 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 5, 0)"
+ok 16 advance 50
+ok 17 expect-css css "#user" "opacity" "1"
+ok 18 expect-css css "#user" "transform" "none"
+ok 19 expect-animating false
+ok 20 expect-law
+ok 21 click css "#toggle5"
+ok 22 advance 50
+ok 23 expect-count css "#user" 1
+ok 24 expect-css css "#user" "opacity" "0.9"
+ok 25 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 5, 0)"
+ok 26 advance 50
+ok 27 expect-css css "#user" "opacity" "0.8"
+ok 28 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 10, 0)"
+ok 29 click css "#toggle5"
+ok 30 expect-count css "#user" 1
+ok 31 expect-css css "#user" "opacity" "0.8"
+ok 32 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 10, 0)"
+ok 33 advance 50
+ok 34 expect-css css "#user" "opacity" "0.9"
+ok 35 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 5, 0)"
+ok 36 advance 50
+ok 37 expect-css css "#user" "opacity" "1"
+ok 38 expect-css css "#user" "transform" "none"
+ok 39 expect-animating false
+ok 40 click css "#toggle5"
+ok 41 advance 150
+ok 42 expect-count css "#user" 1
+ok 43 expect-css css "#user" "opacity" "0.4"
+ok 44 expect-css css "#user" "transform" "matrix(1, 0, 0, 1, 25, 0)"
+ok 45 advance 50
+ok 46 expect-count css "#user" 0
+ok 47 expect-count css "#box5" 0
+ok 48 expect-animating false
+ok 49 expect-keyframes 5
+ok 50 expect-law
+passed 50 of 50

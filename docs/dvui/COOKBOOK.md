@@ -675,7 +675,7 @@ The same in CSS, from a stylesheet (`Dvui.stylesheet(sheet)`) and classes, lays 
 
 - Sizes: `Px(n)` and CSS lengths are the border box; `Pct(n)` and `%` are of the parent's content box; `calc(100% - 20px)` works.
 - Text wraps only with `wrap(Words)` (`white-space: normal`); its height follows the width it gets.
-- `tests/dvui/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/dvui/scripts/flexgrid.txt` checks the boxes.
+- `tests/dvui/apps/flexgrid.roc` exercises grow, shrink and basis, wrapping, grid areas and spans, `absolute`, percentages and a culled 10,000-row list; its script `tests/dvui/scripts/flexgrid.scm` checks the boxes.
 - The old DVUI layout (`Dvui.layout(Dvui)`, `BOINK_LAYOUT=dvui`) is deprecated; TROUBLESHOOTING.md, "The layout changed", lists what differs.
 
 ## Styling with CSS: `class`, `style`, `stylesheet`
@@ -1052,7 +1052,7 @@ view =
 
 The platform modules `pf.File`, `pf.Process`, `pf.Clipboard` and `pf.Desktop` take the task's `Io`, like `pf.WebSocket`. Every wait is a cancellation point, and what a call starts belongs to the task: canceling it ends a watch, kills a child process (SIGTERM, SIGKILL after 2 s), and leaves the old file when a write had not finished. Disk work runs on host threads, so a frame never waits for a slow disk.
 
-These are excerpts of `examples/dvui/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.txt`).
+These are excerpts of `examples/dvui/notes.roc` (the whole app type-checks and has a test script, `tests/dvui/sched/notes.scm`).
 
 ```roc
 ## Open: the system's chooser (the desktop portal); the follow! task of the new path reads it.

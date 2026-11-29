@@ -11,7 +11,7 @@ import core.Io
 import core.Lens
 import pf.Task
 
-# tests/dvui/apps/scopes.roc with an html view (tests/desktop/sched/scopes.txt and
+# tests/dvui/apps/scopes.roc with an html view (tests/dvui/sched/scopes.scm and
 # crash.txt); the task logic is the DVUI app's, unchanged. Scheduler II edge cases: spawn and await (twice), a scope that
 # ends with an unawaited child,
 # `Task.scope!` with a defer, `all!` (in order; the first error cancels the

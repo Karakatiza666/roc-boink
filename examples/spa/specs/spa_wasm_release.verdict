@@ -1,0 +1,7 @@
+test "spa release: app.wasm is the release wasm"
+ok 1 expect-status "/app.wasm" 200
+ok 2 expect-body-has "/app.wasm" "dispatch"
+ok 3 expect-body-lacks "/app.wasm" "debug_on"
+ok 4 expect-body-lacks "/app.wasm" "debug_report"
+ok 5 expect-text css "#path" "/"
+passed 5 of 5

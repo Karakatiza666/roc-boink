@@ -1,0 +1,48 @@
+test "Parity builtin_custom"
+ok 1 size 200 300 1
+ok 2 click css "#toggle3"
+ok 3 expect-count css "#cust" 1
+ok 4 expect-css css "#cust" "opacity" "0"
+ok 5 expect-css css "#cust" "transform" "matrix(1, 0, 0, 1, 40, 0)"
+ok 6 expect-css css "#cust" "margin-left" "8px"
+ok 7 expect-css css "#lin" "opacity" "0"
+ok 8 advance 100
+ok 9 expect-css css "#cust" "opacity" "0.5"
+ok 10 expect-css css "#cust" "transform" "matrix(1, 0, 0, 1, 20, 0)"
+ok 11 expect-css css "#cust" "margin-left" "4px"
+ok 12 expect-css css "#lin" "opacity" "0.25"
+ok 13 advance 50
+ok 14 expect-css css "#cust" "opacity" "0.75"
+ok 15 expect-css css "#cust" "transform" "matrix(1, 0, 0, 1, 10, 0)"
+ok 16 expect-css css "#cust" "margin-left" "2px"
+ok 17 expect-css css "#lin" "opacity" "0.625"
+ok 18 advance 50
+ok 19 expect-css css "#cust" "opacity" "1"
+ok 20 expect-css css "#cust" "transform" "none"
+ok 21 expect-css css "#cust" "margin-left" "0px"
+ok 22 expect-css css "#lin" "opacity" "1"
+ok 23 expect-animating false
+ok 24 expect-keyframes 3
+ok 25 click css "#toggle3"
+ok 26 advance 50
+ok 27 expect-count css "#cust" 1
+ok 28 expect-css css "#cust" "opacity" "0.75"
+ok 29 expect-css css "#cust" "transform" "matrix(1, 0, 0, 1, 10, 0)"
+ok 30 expect-css css "#cust" "margin-left" "2px"
+ok 31 expect-css css "#lin" "opacity" "0.875"
+ok 32 advance 100
+ok 33 expect-css css "#cust" "opacity" "0.25"
+ok 34 expect-css css "#cust" "transform" "matrix(1, 0, 0, 1, 30, 0)"
+ok 35 expect-css css "#cust" "margin-left" "6px"
+ok 36 expect-css css "#lin" "opacity" "0.375"
+ok 37 advance 50
+ok 38 expect-count css "#box3" 0
+ok 39 expect-animating false
+ok 40 click css "#toggle3"
+ok 41 advance 200
+ok 42 click css "#toggle3"
+ok 43 advance 200
+ok 44 expect-count css "#box3" 0
+ok 45 expect-keyframes 3
+ok 46 expect-law
+passed 46 of 46

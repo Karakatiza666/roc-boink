@@ -1,0 +1,52 @@
+test "Sched scopes"
+ok 1 click css "#await"
+ok 2 advance 30
+ok 3 expect-text css "#log" "await aba"
+ok 4 host "expect" "running" "0"
+ok 5 click css "#clear"
+ok 6 click css "#unawaited"
+ok 7 expect-text css "#log" "body done|orphan defer"
+ok 8 host "expect" "running" "0"
+ok 9 click css "#clear"
+ok 10 click css "#scoped"
+ok 11 expect-text css "#log" "scope defer|after inner"
+ok 12 host "expect" "running" "0"
+ok 13 click css "#clear"
+ok 14 click css "#all_ok"
+ok 15 advance 20
+ok 16 expect-text css "#log" "all x,y,z"
+ok 17 click css "#clear"
+ok 18 click css "#all_err"
+ok 19 advance 10
+ok 20 expect-text css "#log" "sibling defer|all Boom"
+ok 21 host "expect" "running" "0"
+ok 22 advance 200
+ok 23 expect-text css "#log" "sibling defer|all Boom"
+ok 24 click css "#clear"
+ok 25 click css "#race"
+ok 26 advance 10
+ok 27 expect-text css "#log" "race fast"
+ok 28 advance 100
+ok 29 expect-text css "#log" "race fast"
+ok 30 host "expect" "running" "0"
+ok 31 click css "#clear"
+ok 32 click css "#timeouts"
+ok 33 advance 50
+ok 34 advance 10
+ok 35 expect-text css "#log" "timeout timed out quick"
+ok 36 host "expect" "running" "0"
+ok 37 click css "#clear"
+ok 38 click css "#tree"
+ok 39 advance 100
+ok 40 host "expect" "running" "3"
+ok 41 click css "#stop_tree"
+ok 42 expect-text css "#log" "grandchild defer|child defer|root defer"
+ok 43 host "expect" "running" "0"
+ok 44 click css "#clear"
+ok 45 host "max_tasks" "3"
+ok 46 click css "#many"
+ok 47 advance 10
+ok 48 expect-text css "#log" "many canceled"
+ok 49 host "expect" "running" "0"
+ok 50 host "expect" "abandoned" "0"
+passed 50 of 50

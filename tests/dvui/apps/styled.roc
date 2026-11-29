@@ -13,7 +13,7 @@ import core.Ctx
 # Status styles and theme roles on DVUI (the Dvui rework, docs/gpu/DESIGN.md 4.9):
 # `Dvui.styled` sampled into `hover:`/`pressed:`/`disabled:` props, the host's
 # `disabled:` state (no gray, the style is the disabled look), a `bg_of` hole that goes
-# back to `Default` (the "" reset), and a seed theme. tests/dvui/scripts/styled.txt
+# back to `Default` (the "" reset), and a seed theme. tests/dvui/scripts/styled.scm
 # compares the style facts with golden files.
 Model : { on : Bool, marked : Bool }
 

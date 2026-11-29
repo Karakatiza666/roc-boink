@@ -1,0 +1,35 @@
+test "Desktop m5/ui-look"
+ok 1 size 640 720 1
+ok 2 host "expect" "rects" "tests/desktop/m5/goldens/ui-closed.rects"
+ok 3 host "expect" "pixels" "tests/desktop/m5/goldens/ui-closed.png"
+ok 4 screenshot ".tmp/screens/blitz-m5/ui-closed.png"
+ok 5 click css "#fruit-button"
+ok 6 press focused "ArrowDown"
+ok 7 advance 200
+ok 8 host "expect" "pixels" "tests/desktop/m5/goldens/ui-select.png"
+ok 9 screenshot ".tmp/screens/blitz-m5/ui-select.png"
+ok 10 press focused "Escape"
+ok 11 advance 200
+ok 12 click css "#file-button"
+ok 13 press focused "ArrowDown"
+ok 14 advance 200
+ok 15 host "expect" "pixels" "tests/desktop/m5/goldens/ui-menu.png"
+ok 16 screenshot ".tmp/screens/blitz-m5/ui-menu.png"
+ok 17 press focused "Escape"
+ok 18 advance 200
+ok 19 click css "#files-node-src"
+ok 20 press focused "ArrowRight"
+ok 21 press focused "ArrowRight"
+ok 22 click css "#people-sort-1"
+ok 23 click css "#people-sort-1"
+ok 24 host "pointer" "#volume" "0.75" "0.5"
+ok 25 host "expect" "rects" "tests/desktop/m5/goldens/ui-tree-table.rects"
+ok 26 host "expect" "pixels" "tests/desktop/m5/goldens/ui-tree-table.png"
+ok 27 screenshot ".tmp/screens/blitz-m5/ui-tree-table.png"
+ok 28 click css "#open-dialog"
+ok 29 host "type" "#dlg-name" "Report"
+ok 30 advance 200
+ok 31 host "expect" "rects" "tests/desktop/m5/goldens/ui-dialog.rects"
+ok 32 host "expect" "pixels" "tests/desktop/m5/goldens/ui-dialog.png"
+ok 33 screenshot ".tmp/screens/blitz-m5/ui-dialog.png"
+passed 33 of 33

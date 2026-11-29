@@ -183,7 +183,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "mark win rows rows.name rows[].n rows.n"
+boink_labels = "mark win rows rows.name rows[].n rows# rows.n"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -202,6 +202,7 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "class", b: "boink-spacer", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "aria-hidden", b: "true", i: 0, j: 0 },
 	{ c: 14, n: 0, a: "height", b: "0", i: 2, j: 0 },
+	{ c: 7, n: 1, a: "# /rows#", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "6 1", i: 1, j: 0 },
 	{ c: 6, n: 0, a: "", b: "0", i: 3, j: 0 },
 	{ c: 1, n: 0, a: "div", b: "", i: 0, j: 0 },
@@ -222,17 +223,17 @@ boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_1 = [
 	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 7, a: "p", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "id", b: "12", i: 5, j: 0 },
+	{ c: 11, n: 0, a: "id", b: "8", i: 5, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "row", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "16", i: 0, j: 0 },
 	{ c: 24, n: 2, a: "focusin", b: "2", i: 3, j: 0 },
 	{ c: 24, n: 2, a: "focusout", b: "2", i: 4, j: 0 },
-	{ c: 3, n: 0, a: "", b: "4", i: 6, j: 0 },
+	{ c: 3, n: 0, a: "", b: "32", i: 6, j: 0 },
 	{ c: 2, n: 0, a: ": ", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "12", i: 5, j: 0 },
+	{ c: 3, n: 0, a: "", b: "8", i: 5, j: 0 },
 	{ c: 2, n: 0, a: " ", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "36", i: 7, j: 0 },
-	{ c: 3, n: 0, a: "", b: "5", i: 8, j: 0 },
+	{ c: 3, n: 0, a: "", b: "64", i: 7, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 8, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "drop", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "4", i: 1, j: 0 },

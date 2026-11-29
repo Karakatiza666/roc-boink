@@ -1,0 +1,41 @@
+test "Parity flip_batch"
+ok 1 size 200 400 1
+ok 2 expect-rect css "#x1" 0 280 100 20
+ok 3 expect-rect css "#y1" 0 320 100 20
+ok 4 expect-rect css "#y3" 0 360 100 20
+ok 5 click css "#mix"
+ok 6 expect-count css "#x1" 0
+ok 7 expect-css css "#x2" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 8 expect-css css "#y1" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 9 expect-css css "#y2" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 10 expect-css css "#y3" "transform" "matrix(1, 0, 0, 1, 0, 60)"
+ok 11 advance 100
+ok 12 expect-css css "#x2" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 13 expect-css css "#y1" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 14 expect-css css "#y2" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 15 expect-css css "#y3" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 16 advance 100
+ok 17 expect-css css "#y3" "transform" "none"
+ok 18 expect-rect css "#x2" 0 280 100 20
+ok 19 expect-rect css "#y3" 0 300 100 20
+ok 20 expect-rect css "#y2" 0 320 100 20
+ok 21 expect-rect css "#y1" 0 340 100 20
+ok 22 expect-animating false
+ok 23 expect-law
+ok 24 click css "#unmix"
+ok 25 expect-count css "#x1" 1
+ok 26 expect-css css "#x1" "transform" "none"
+ok 27 expect-css css "#x2" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 28 expect-css css "#y1" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 29 expect-css css "#y2" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 30 expect-css css "#y3" "transform" "matrix(1, 0, 0, 1, 0, -60)"
+ok 31 advance 100
+ok 32 expect-css css "#y3" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 33 advance 100
+ok 34 expect-css css "#y3" "transform" "none"
+ok 35 expect-rect css "#x1" 0 280 100 20
+ok 36 expect-rect css "#y1" 0 320 100 20
+ok 37 expect-rect css "#y3" 0 360 100 20
+ok 38 expect-animating false
+ok 39 expect-law
+passed 39 of 39

@@ -1,0 +1,9 @@
+test "ssr: another request gives another model"
+ok 1 expect-adopted
+ok 2 expect-count css "#items li" 5
+ok 3 expect-text css "#item-5" "item 5"
+ok 4 expect-text css "#hello" "Hello, Bo!"
+ok 5 expect-attr css "#hello" "title" "Bo"
+ok 6 click css "#inc"
+ok 7 expect-text css "#count" "1"
+passed 7 of 7

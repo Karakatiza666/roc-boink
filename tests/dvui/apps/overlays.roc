@@ -8,7 +8,7 @@ import dvui.Dvui
 import core.View
 import core.Ctx
 
-# Batch 2A overlays and panes on DVUI's testing backend (tests/dvui/scripts/overlays.txt):
+# Batch 2A overlays and panes on DVUI's testing backend (tests/dvui/scripts/overlays.scm):
 # a menu bar with a submenu and an accelerator hint, a modal dialog (a button, Escape, the
 # gray area), a model-owned popover and a hover popover, a context menu, tabs (the content
 # is a `switch`), a split pane with a model-owned ratio, and two expanders (model-owned and

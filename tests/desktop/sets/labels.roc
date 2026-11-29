@@ -10,7 +10,7 @@ import core.Ctx
 import core.Template
 
 # Op 7 with `n` 1, the label scope of docs/BOINK_WRITES.md 3.1 (step W1), on the
-# desktop engine (tests/desktop/sets/labels.txt, scripts/desktop.sh sets). Until W1 a
+# desktop engine (tests/desktop/sets/labels.scm, zig build spec-desktop). Until W1 a
 # host must treat it as a plain scope. The op list is written by hand: a button in scope
 # `settings` and a hole in scope `settings.theme` that both use `count`. A plain scope
 # refreshes the hole after the click. Op 7 `n` 0 is also a plain scope: the keyed scope

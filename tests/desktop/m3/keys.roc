@@ -12,7 +12,7 @@ import core.Attr
 # Milestone M3: the keyboard on a real Blitz document (shortcuts.txt, tabbing.txt,
 # debounce.txt). The DVUI window intents of tests/dvui/window/windows.txt (a shortcut
 # with Ctrl, the window's own key handling) and widgets (focus order), and the scheduler
-# suite's search (tests/dvui/sched/search.txt: typing restarts a debounced task, in real
+# suite's search (tests/dvui/sched/search.scm: typing restarts a debounced task, in real
 # time here) in `packages/html`.
 Model : { saves : U64, f2 : U64, log : List(Str), query : Str, results : Str, runs : U64 }
 

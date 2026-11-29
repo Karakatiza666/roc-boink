@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# Culling (phase 15, batch 2A; tests/dvui/scripts/cull.txt): 100,000 keyed rows of two
+# Culling (phase 15, batch 2A; tests/dvui/scripts/cull.scm): 100,000 keyed rows of two
 # heights in a scroll. Only the visible rows are walked; inserts and removes above the
 # viewport keep the first visible row in place; a keyed move keeps the offset; a click on a
 # row changes its height; the frame stays cheap.

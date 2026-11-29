@@ -1,0 +1,46 @@
+test "Desktop m3/todos"
+ok 1 expect-count css "#list > div" 0
+ok 2 expect-text css "#left" "0 left"
+ok 3 expect-document-title "Todos (0)"
+ok 4 host "type" "#new" "milk"
+ok 5 expect-attr css "#new" "value" "milk"
+ok 6 press focused "Enter"
+ok 7 expect-count css "#list > div" 1
+ok 8 expect-value css "#new" ""
+ok 9 host "type" "#new" "eggs"
+ok 10 host "submit" "#new"
+ok 11 host "type" "#new" "bread"
+ok 12 press focused "Enter"
+ok 13 host "allocs" "add"
+ok 14 host "type" "#new" "  "
+ok 15 press focused "Enter"
+ok 16 expect-count css "#list > div" 3
+ok 17 host "expect" "texts" "#list span" "milk" "eggs" "bread"
+ok 18 expect-text css "#left" "3 left"
+ok 19 expect-document-title "Todos (3)"
+ok 20 host "toggle" "#list input" @0
+ok 21 host "allocs" "toggle"
+ok 22 expect-checked css "#list input" @0 true
+ok 23 expect-text css "#left" "2 left"
+ok 24 expect-document-title "Todos (2)"
+ok 25 host "toggle" "#list input" @2
+ok 26 host "toggle" "#list input" @0
+ok 27 host "expect" "texts" "#list span" "milk" "eggs" "bread"
+ok 28 host "expect" "rects" "tests/desktop/m3/goldens/todos.rects"
+ok 29 pointer-move css "#list > div" @1
+ok 30 click css "#list button.remove" @1
+ok 31 host "allocs" "remove"
+ok 32 expect-count css "#list > div" 2
+ok 33 host "expect" "texts" "#list span" "milk" "bread"
+ok 34 pointer-move css "#list > div" @0
+ok 35 click css "#list button.remove" @0
+ok 36 expect-count css "#list > div" 1
+ok 37 expect-checked css "#list input" true
+ok 38 host "type" "#new" "tea"
+ok 39 press focused "Enter"
+ok 40 host "expect" "texts" "#list span" "bread" "tea"
+ok 41 expect-document-title "Todos (1)"
+ok 42 advance 400
+ok 43 host "expect" "rects" "tests/desktop/m3/goldens/todos-removed.rects"
+ok 44 expect-law
+passed 44 of 44

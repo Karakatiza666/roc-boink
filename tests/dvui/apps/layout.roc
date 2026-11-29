@@ -17,7 +17,7 @@ import core.Ctx
 
 # Props, layout and styling on DVUI (phase 9, docs/gpu/DESIGN.md 4.9): one page per
 # container kind and one each for text, styles and bad props, chosen by the nav buttons.
-# tests/dvui/scripts/layout.txt compares the border rects of every walked node and
+# tests/dvui/scripts/layout.scm compares the border rects of every walked node and
 # the style facts with golden files in tests/dvui/goldens/ at a fixed 640x480.
 # `font_face` takes an embedded font asset (Hack, compiled into the app).
 Model : { page : Str, dark : Bool, clicks : I64, name : Str, secret : Str, level : F64, agree : Bool, bad : Bool }

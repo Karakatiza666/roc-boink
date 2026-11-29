@@ -1,0 +1,53 @@
+test "DVUI scripts/todos"
+ok 1 expect-count css "row.todo" 0
+ok 2 expect-text css "label" "0 left"
+ok 3 fill css "#new" "milk"
+ok 4 expect-calls 1
+ok 5 expect-attr css "#new" "value" "milk"
+ok 6 press focused "Enter"
+ok 7 expect-calls 7
+ok 8 expect-count css "row.todo" 1
+ok 9 expect-attr css "#new" "value" ""
+ok 10 fill css "#new" "eggs"
+ok 11 host "submit" "#new"
+ok 12 expect-calls 7
+ok 13 fill css "#new" "bread"
+ok 14 press focused "Enter"
+ok 15 fill css "#new" "  "
+ok 16 press focused "Enter"
+ok 17 expect-count css "row.todo" 3
+ok 18 expect-text css "row.todo label" @1 "eggs"
+ok 19 expect-text css "label" @3 "3 left"
+ok 20 expect-attr css "window" "title" "Todos (3)"
+ok 21 expect-blocks 4
+ok 22 host "toggle" "row.todo checkbox" @0
+ok 23 expect-calls 6
+ok 24 expect-checked css "row.todo checkbox" @0 true
+ok 25 expect-text css "label" @3 "2 left"
+ok 26 expect-attr css "window" "title" "Todos (2)"
+ok 27 host "toggle" "row.todo checkbox" @2
+ok 28 host "toggle" "row.todo checkbox" @0
+ok 29 expect-attr css "window" "title" "Todos (2)"
+ok 30 click css "row.todo button.remove" @1
+ok 31 expect-calls 4
+ok 32 expect-count css "row.todo" 2
+ok 33 expect-text css "row.todo label" @1 "bread"
+ok 34 click css "row.todo button.remove" @0
+ok 35 expect-count css "row.todo" 1
+ok 36 expect-checked css "row.todo checkbox" true
+ok 37 fill css "#new" "tea"
+ok 38 press focused "Enter"
+ok 39 expect-text css "row.todo label" @0 "bread"
+ok 40 expect-text css "row.todo label" @1 "tea"
+ok 41 expect-attr css "window" "title" "Todos (1)"
+ok 42 expect-attr css "window" "theme" "surface=#ffffffff;surface_subtle=#e7e7e7ff;surface_inverse=#626262ff;text=#141414ff;text_muted=#797979ff;text_inverse=#ffffffff;border=#c4c4c4ff;control=#dbdbdbff;control_text=#141414ff;focus=#2864dcff;selection=#b3c8f2ff;primary=#2864dcff;primary_text=#ffffffff;primary_weak=#d8e3f8ff;primary_strong=#255bc7ff;success=#12664fff;success_text=#ffffffff;warning=#b77e33ff;warning_text=#141414ff;danger=#c3423fff;danger_text=#ffffffff;surface_hover=#ecececff;surface_press=#dadadaff;control_hover=#c3c3c3ff;control_press=#acacacff;primary_hover=#2457bcff;primary_press=#214a9dff;danger_hover=#a73a38ff;danger_press=#8c3331ff"
+ok 43 click css "#theme"
+ok 44 expect-calls 2
+ok 45 expect-attr css "window" "theme" "surface=#18181cff;surface_subtle=#2d2d30ff;surface_inverse=#a1a1a2ff;text=#e6e6e6ff;text_muted=#8d8d8eff;text_inverse=#18181cff;border=#4b4b4eff;control=#36363aff;control_text=#e6e6e6ff;focus=#5a96ffff;selection=#2f446cff;primary=#5a96ffff;primary_text=#18181cff;primary_weak=#232e44ff;primary_strong=#689efcff;success=#12664fff;success_text=#e6e6e6ff;warning=#ffc14eff;warning_text=#18181cff;danger=#c3423fff;danger_text=#e6e6e6ff;surface_hover=#28282bff;surface_press=#38383bff;control_hover=#4a4a4eff;control_press=#5f5f62ff;primary_hover=#6fa2fbff;primary_press=#85aff7ff;danger_hover=#a83b39ff;danger_press=#8d3434ff"
+ok 46 click css "#theme"
+ok 47 click css "button.remove" @0
+ok 48 click css "button.remove" @0
+ok 49 expect-count css "row.todo" 0
+ok 50 expect-blocks 1
+ok 51 expect-law
+passed 51 of 51

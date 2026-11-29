@@ -1,12 +1,14 @@
 # Allocation limits of the desktop harness scenarios (docs/TEMPLATES_DESIGN.md 12.3, the web's
 # tests/e2e/alloc_limits.txt; read by the harness line `allocs NAME`,
-# platforms/desktop/host/src/uiscript.rs): `KEY CALLS BYTES`, the Roc allocation calls
+# platforms/desktop/host/src/uiscript.rs, and `(host allocs NAME)` in a spec on the desktop spec
+# driver): `KEY CALLS BYTES`, the Roc allocation calls
 # (allocations and reallocations, moved or not: glibc's choice to move depends on the
 # heap's layout, so the web's "reallocations that move" would vary between runs here) and
 # the requested bytes of the last update of
 # the step before the `allocs` line, from the start of its handler or write to the end of
 # its refresh, the debug check not included (platforms/desktop/engine/engine.zig). KEY is
-# `[FLAVOR/]SCRIPT.NAME`: SCRIPT the script's path under tests/desktop without `.txt`,
+# `[FLAVOR/]SCRIPT.NAME`: SCRIPT the script's or spec's path under tests/desktop without
+# `.txt` or `.scm` (the specs build their apps at --opt speed, as the harness suites did),
 # FLAVOR the build of the sets test (ops: the template's op list with the read sets;
 # view: the plain platform). A count over its limit fails the script, and so does a
 # missing line. `ALLOC_RECORD=1 scripts/desktop.sh allocs` prints the measured lines.

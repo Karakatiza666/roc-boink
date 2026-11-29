@@ -1,0 +1,30 @@
+<script lang="roc" component>
+import core.Io
+
+# A component with an `{#await}` on DVUI (docs/dvui/TEMPLATES.md "`{#await}` on DVUI"; step
+# AW6.3d of docs/BOINK_TASK_WRITES.md). The task reads the state field `city` and the prop
+# `unit`, so its key is both, and each use starts its own task. The `{:catch}` part has a
+# handler that writes the use's state (`city`), which restarts that use's task only.
+Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+
+Model : { city : Str, seen : U64 }
+
+Props : { unit : Str }
+
+look! : Str, Str, Io({}) => Try(Str, Fail)
+look! = |unit, city, io| io.get_text!("http://cards.test/${unit}/${city}")
+</script>
+
+<column class="card">
+	<label class="city">{city}</label>
+	{#await |io| look!(unit, city, io)}
+		<label class="wait">wait</label>
+	{:then got}
+		<column class="ok">
+			<label class="got">{got}</label>
+			<button class="seen" onclick={|_| seen = seen + 1.U64}>seen {seen}</button>
+		</column>
+	{:catch _}
+		<button class="fix" onclick={|_| city = "${city}-fixed"}>fix</button>
+	{/await}
+</column>

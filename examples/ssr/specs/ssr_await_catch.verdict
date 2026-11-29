@@ -1,0 +1,7 @@
+test "ssr await catch: a refused greeting shows its error"
+ok 1 expect-status "/api/greet?name=AwaitCatch-0123456789-0123456789-0123456789" 400
+ok 2 expect-adopted
+ok 3 until 5000 expect-text css "#greet-err" "Status(400)"
+ok 4 expect-count css "#greet-ok" 0
+ok 5 expect-text css "#hello" "Hello, AwaitCatch-0123456789-0123456789-0123456789!"
+passed 5 of 5

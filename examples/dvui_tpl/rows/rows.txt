@@ -19,6 +19,7 @@ sim
 # The mount starts the task of each row, each bound to its own row.
 expect counters started=3 canceled=0 running=3
 expect count label.wait 3
+expect texts label.ix "0" "1" "2"
 expect requests "GET http://rows.test/q/a" "GET http://rows.test/q/b" "GET http://rows.test/q/c"
 expect law
 # A field no await reads: its label only.
@@ -43,8 +44,10 @@ expect count label.wait2 1
 expect counters started=5 running=2
 expect law
 # A field of the item that no task reads (`row.n`): no key hole is called and nothing
-# starts. In the pending row b: its label only. In the settled rows a and c: the label and
-# the `{got}` hole of the part, which is in the scope of the list around it (`/rows`).
+# starts. In the pending row b: its label only. In the settled rows a and c: its label and
+# the part's whole row (`{Str.inspect(row)}`, `/rows`: a whole item reads its list, AW13).
+# The part's `{got}` reads only the part value, so it is in `/@part` (AW12; before, in the
+# scope of the list around it, `/rows`).
 click button.bump @1
 expect calls 1
 expect text label.n "1" @1
@@ -53,28 +56,61 @@ expect law
 click button.bump @0
 expect calls 2
 expect text label.n "1" @0
+expect texts label.all "{ id: 1, n: 1, q: \"a\" }" "{ id: 3, n: 0, q: \"c\" }"
 expect counters started=5 running=2
 expect law
 click button.bump @2
 expect calls 2
 expect text label.n "1" @2
+expect texts label.all "{ id: 1, n: 1, q: \"a\" }" "{ id: 3, n: 1, q: \"c\" }"
 expect counters started=5 running=2
 expect law
 # Rotate (a plain write of `rows` through `rotate`, no swap): the rows move to b, c, a,
 # their keys stay, no task starts and none is canceled. A write of the list calls every hole
-# in its scope: the keys hole, and in the rows 2 (b: n, key), 4 (c: n, key, got, nested
-# key) and 4 (a: n, key, got, nested key).
+# in its scope: the keys hole, and in the rows 2 (b: n, key), 4 (c: n, key, nested key, the
+# part's whole row) and 4 (a: the same). Not the parts' `{got}` (AW12: `/@part`). The
+# index holes (`{i}`, `/rows#`) are not in the list's scope: the full keyed placement marks
+# the 3 rows that moved, and the index mark calls their `{i}` (IX1): 11 + 3.
 click #rotate
-expect calls 11
+expect calls 14
+expect texts label.ix "0" "1" "2"
 expect counters started=5 canceled=3 running=2
 expect count label.wait 1
 expect texts label.got "C" "A"
 expect texts label.n "1" "1" "1"
 expect law
-# A write of the field the tasks read (`q` of row c, now at 1): only row c starts again,
-# its own task, then the nested task of its new part.
-click button.edit @1
+# SW1b: swap rows 0 and 1 (`rows = rows.swap(0, 1)`, an edit statement, `=/rows`): the rows
+# move to c, b, a. The handler reports the edit (`swap 0 1`, kind 10); the engine moves the
+# two item blocks with no keys call; only the index holes of the two rows that moved are
+# called (IX1; rotate, a plain write, calls 14). The keys stay: no task starts and none is
+# canceled.
+click #swap
 expect calls 2
+expect texts label.ix "0" "1" "2"
+expect counters started=5 canceled=3 running=2
+expect count label.wait 1
+expect texts label.got "C" "A"
+expect law
+# A bump of the row now at 0 (row c): its label and its part's whole row. Its n moves with
+# it in the next swap.
+click button.bump @0
+expect calls 2
+expect texts label.n "2" "1" "1"
+expect texts label.all "{ id: 3, n: 2, q: \"c\" }" "{ id: 1, n: 1, q: \"a\" }"
+expect law
+# Swap back to b, c, a: row c (n 2) is at 1 again; only the two index holes, no task starts.
+click #swap
+expect calls 2
+expect counters started=5 canceled=3 running=2
+expect texts label.n "1" "2" "1"
+expect texts label.got "C" "A"
+expect law
+# A write of the field the tasks read (`q` of row c, now at 1): only row c starts again,
+# its own task, then the nested task of its new part. One call: row c's key hole
+# (`/rows.q`). Not its `{row.n}`: an item hole reads its bound paths alone (`/rows.n`, AW13),
+# which `rows[].q` does not overlap (before AW13, `/rows /rows.n`: 2).
+click button.edit @1
+expect calls 1
 expect counters started=6 running=3
 expect count label.wait 2
 expect law
@@ -87,15 +123,19 @@ advance 100
 expect texts label.more "CX+"
 expect counters started=7 running=2
 expect law
-# Drop row b (at 0) while its task runs: the task is canceled.
+# Drop row b (at 0) while its task runs: the task is canceled. Rows c and a move up (a drop
+# self): the keys hole, and their `{i}` (IX1).
 click button.drop @0
-expect calls 1
+expect calls 3
+expect texts label.ix "0" "1"
 expect counters started=7 running=1
 expect count column.row 2
 expect law
-# Drop row a (now at 1) while its nested task runs: the nested task is canceled.
+# Drop row a (now at 1) while its nested task runs: the nested task is canceled. No row
+# after it moves: the keys hole only.
 click button.drop @1
 expect calls 1
+expect texts label.ix "0"
 expect counters started=7 running=0
 expect count column.row 1
 expect law

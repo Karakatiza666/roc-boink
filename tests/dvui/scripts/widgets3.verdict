@@ -1,0 +1,101 @@
+test "DVUI scripts/widgets3"
+ok 1 expect-text css "#size" "640x480"
+ok 2 expect-text css "#focus" "+"
+ok 3 expect-text css "#look" "light full 1"
+ok 4 host "resize" "800" "500"
+ok 5 expect-calls 1
+ok 6 host "expect" "dispatched" "resize window 800\t500"
+ok 7 expect-text css "#size" "800x500"
+ok 8 host "resize" "800" "500"
+ok 9 host "expect" "dispatched"
+ok 10 host "window_focus" "false"
+ok 11 host "expect" "dispatched" "focus window false"
+ok 12 host "window_focus" "true"
+ok 13 expect-text css "#focus" "+-+"
+ok 14 scheme dark
+ok 15 host "expect" "dispatched" "appearance window dark\t0\t1"
+ok 16 host "motion" "reduce"
+ok 17 expect-text css "#look" "dark reduced 1"
+ok 18 host "motion" "full"
+ok 19 scheme light
+ok 20 expect-text css "#look" "light full 1"
+ok 21 host "quit"
+ok 22 host "expect" "dispatched" "quit window system"
+ok 23 expect-text css "#quit" "system"
+ok 24 host "resize" "640" "480"
+ok 25 click css "#go_motion"
+ok 26 host "expect" "transitions" "0"
+ok 27 host "expect" "styles" "tests/dvui/goldens/widgets3-motion.styles"
+ok 28 click css "#lamp"
+ok 29 host "expect" "transitions" "1"
+ok 30 host "frames" "1"
+ok 31 host "expect" "transitions" "1"
+ok 32 host "expect" "styles" "tests/dvui/goldens/widgets3-lamp-half.styles"
+ok 33 host "frames" "1"
+ok 34 host "expect" "transitions" "0"
+ok 35 host "expect" "styles" "tests/dvui/goldens/widgets3-lamp-red.styles"
+ok 36 host "motion" "reduce"
+ok 37 click css "#lamp"
+ok 38 host "expect" "transitions" "0"
+ok 39 host "expect" "styles" "tests/dvui/goldens/widgets3-lamp-blue.styles"
+ok 40 host "motion" "full"
+ok 41 pointer-move css "#soft"
+ok 42 host "frames" "3"
+ok 43 host "expect" "transitions" "0"
+ok 44 host "expect" "styles" "tests/dvui/goldens/widgets3-soft-hover.styles"
+ok 45 pointer-move css "#lamp"
+ok 46 host "frames" "3"
+ok 47 host "expect" "styles" "tests/dvui/goldens/widgets3-soft-back.styles"
+ok 48 click css "#reveal"
+ok 49 expect-text css "#fader" "faded in"
+ok 50 host "expect" "transitions" "0"
+ok 51 host "expect" "shown" "#inner" "false"
+ok 52 host "press" "#exp"
+ok 53 host "expect" "shown" "#inner" "true"
+ok 54 host "expect" "rects" "tests/dvui/goldens/widgets3-motion.rects"
+ok 55 click css "#go_tree"
+ok 56 host "expect" "shown" "#files tree_row" "true" @0
+ok 57 host "expect" "shown" "#files tree_row" "false" @1
+ok 58 host "expect" "shown" "#files tree_row" "true" @4
+ok 59 host "click_at" "#files tree_row" "8" "9" @0
+ok 60 expect-text css "#sel" "sel  +src"
+ok 61 host "expect" "shown" "#files tree_row" "true" @1
+ok 62 host "expect" "shown" "#files tree_row" "true" @2
+ok 63 host "expect" "shown" "#files tree_row" "false" @3
+ok 64 host "click_at" "#files tree_row" "24" "9" @2
+ok 65 host "click_at" "#files tree_row" "60" "9" @3
+ok 66 expect-text css "#sel" "sel src/ui/view.roc +src+src/ui"
+ok 67 host "expect" "rects" "tests/dvui/goldens/widgets3-tree.rects"
+ok 68 host "click_at" "#files tree_row" "8" "9" @0
+ok 69 host "expect" "shown" "#files tree_row" "false" @3
+ok 70 expect-text css "#sel" "sel src/ui/view.roc +src+src/ui-src"
+ok 71 host "expect" "walked_max" "#big" "20"
+ok 72 host "expect" "shown" "#big tree_row" "false" @1
+ok 73 host "expect" "shown" "#big tree_row" "true" @4
+ok 74 host "click_at" "#big tree_row" "8" "9" @0
+ok 75 host "expect" "model" "opened: [\"d1\", \"d0\"]"
+ok 76 host "expect" "shown" "#big tree_row" "true" @1
+ok 77 host "expect" "walked_max" "#big" "20"
+ok 78 host "scroll" "#big" "2000"
+ok 79 host "expect" "walked_max" "#big" "20"
+ok 80 expect-law
+ok 81 click css "#go_pickers"
+ok 82 expect-text css "#picked" "#2864dcff 20..80 off"
+ok 83 host "fire" "#cp" "change" "#ff000080"
+ok 84 host "expect" "dispatched" "change color_picker#cp #ff000080"
+ok 85 expect-text css "#picked" "#ff000080 20..80 off"
+ok 86 host "range" "#rg" "30" "70"
+ok 87 expect-text css "#picked" "#ff000080 30..70 off"
+ok 88 host "toggle" "#sw"
+ok 89 expect-text css "#picked" "#ff000080 30..70 on"
+ok 90 host "expect" "rects" "tests/dvui/goldens/widgets3-pickers.rects"
+ok 91 click css "#go_flows"
+ok 92 host "expect" "rects" "tests/dvui/goldens/widgets3-flows.rects"
+ok 93 click css "#go_table"
+ok 94 host "expect" "rects" "tests/dvui/goldens/widgets3-table.rects"
+ok 95 host "drag" "#hostcols th" "-3" "8" "137" "8" @1
+ok 96 host "expect" "rects" "tests/dvui/goldens/widgets3-table-resized.rects"
+ok 97 host "drag" "#modelcols th" "-3" "8" "57" "8" @0
+ok 98 expect-text css "#widths" "60"
+ok 99 expect-law
+passed 99 of 99

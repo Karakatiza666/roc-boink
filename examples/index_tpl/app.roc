@@ -1,0 +1,25 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../platforms/web/main.roc",
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Index
+
+# Index holes (`{i}`) in an `{#each}` item and in an `{#await}` part, and an item task whose
+# key reads the index (IX1, docs/BOINK_WRITES.md 3.3): the each has the index mark, so the
+# engine refreshes the index holes of the rows that shift. Run with
+# tests/e2e/index_tpl_test.roc.
+Model : Index.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Index.init!(flags, ctx)
+
+view : View(Model)
+view = Index.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Index.ops

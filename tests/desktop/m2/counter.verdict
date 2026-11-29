@@ -1,0 +1,16 @@
+test "Desktop m2/counter"
+ok 1 size 320 200 1
+ok 2 expect-text css "#count" "0"
+ok 3 click css "#increment"
+ok 4 click css "#increment"
+ok 5 click css "#increment"
+ok 6 expect-text css "#count" "3"
+ok 7 click css "#decrement"
+ok 8 expect-text css "#count" "2"
+ok 9 host "expect" "model" "{ count: 2 }"
+ok 10 click css "#count"
+ok 11 host "expect" "dom" "<div><button id=\"decrement\">-</button><span id=\"count\">2</span><button id=\"increment\">+</button></div>"
+ok 12 press focused "Tab"
+ok 13 expect-focused css "#decrement"
+ok 14 expect-law
+passed 14 of 14

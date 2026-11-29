@@ -1,0 +1,4 @@
+Rows.boink:20:3  hole  {#each} outer fields: mark  reads mark
+Rows.boink:20:3  keys  {#each rows as row (row.id)}  reads rows
+Rows.boink:21:41  handler  click, item  writes rows[].name
+Rows.boink:24:36  handler  click, no list  writes mark

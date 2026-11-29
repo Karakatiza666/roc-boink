@@ -1,0 +1,44 @@
+test "Parity engines_glide"
+ok 1 size 200 300 1
+ok 2 expect-rect css "#ua" 0 240 100 20
+ok 3 expect-rect css "#ud" 0 300 100 20
+ok 4 click css "#rev"
+ok 5 expect-css css "#ua" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 6 expect-css css "#ub" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 7 expect-css css "#uc" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 8 expect-css css "#ud" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 9 advance 100
+ok 10 expect-css css "#ua" "transform" "matrix(1, 0, 0, 1, 0, -15)"
+ok 11 expect-css css "#ub" "transform" "matrix(1, 0, 0, 1, 0, -5)"
+ok 12 expect-css css "#ud" "transform" "matrix(1, 0, 0, 1, 0, 15)"
+ok 13 advance 100
+ok 14 expect-css css "#ua" "transform" "none"
+ok 15 expect-css css "#ud" "transform" "none"
+ok 16 expect-rect css "#ua" 0 300 100 20
+ok 17 expect-rect css "#ud" 0 240 100 20
+ok 18 expect-animating false
+ok 19 expect-law
+ok 20 click css "#drop"
+ok 21 expect-count css "#ub" 0
+ok 22 expect-css css "#ud" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 23 expect-css css "#uc" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 24 expect-css css "#ua" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 25 advance 100
+ok 26 expect-css css "#ud" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 27 expect-css css "#ua" "transform" "matrix(1, 0, 0, 1, 0, 15)"
+ok 28 advance 100
+ok 29 expect-css css "#ua" "transform" "none"
+ok 30 expect-rect css "#ua" 0 240 100 20
+ok 31 expect-animating false
+ok 32 expect-law
+ok 33 click css "#reset"
+ok 34 advance 200
+ok 35 motion reduce
+ok 36 click css "#rev"
+ok 37 expect-css css "#ua" "transform" "none"
+ok 38 expect-css css "#ud" "transform" "none"
+ok 39 advance 200
+ok 40 expect-animating false
+ok 41 expect-law
+ok 42 motion no-preference
+passed 42 of 42

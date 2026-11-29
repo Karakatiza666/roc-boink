@@ -6,6 +6,8 @@
 # - At the mount: the pending part, then the `then` part of key 1.
 # - A write of `n` refreshes the settled part (its hole reads the model).
 # - "next" writes the key `id`: the pending part again, then the `then` part of key 2.
+# - A write outside the plain view's place while the task of key 2 waits: the law holds
+#   (the model has a refcounted part, `note`, that the pending task must not hold; TC1).
 # - A write outside the plain view's place keeps the settled part.
 # - The render law holds after every step.
 app [main!] {
@@ -21,29 +23,32 @@ main! = |_args| {
 	{ browser, page } = Browser.open!("plain_await_tpl", "#next")?
 
 	# At the mount: the task of key 1 settles.
-	wait_eq!(page, text_of("got"), "1: \"after 200\" n=0", Mount, 40)?
+	wait_eq!(page, text_of("got"), "1: \"after 500\" n=0", Mount, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")} + '|' + !document.getElementById('loading')", "1|1|true", MountCounts)?
 	law!(page, LawMount)?
 
 	# A write of `n` refreshes the settled part.
 	page.find("#bump").click!()?
-	expect_eq!(page, text_of("got"), "1: \"after 200\" n=1", Bump)?
+	expect_eq!(page, text_of("got"), "1: \"after 500\" n=1", Bump)?
 	law!(page, LawBump)?
 
 	# A new key: the pending part, then the task of key 2 settles.
 	page.find("#next").click!()?
 	expect_eq!(page, text_of("loading"), "Loading 2", Pending)?
 	law!(page, LawPending)?
-	wait_eq!(page, text_of("got"), "2: \"after 200\" n=1", Next, 40)?
+	page.find("#other").click!()?
+	expect_eq!(page, "${text_of("other")} + '|' + ${text_of("loading")}", "1|Loading 2", PendingWrite)?
+	law!(page, LawPendingWrite)?
+	wait_eq!(page, text_of("got"), "2: \"after 500\" n=1", Next, 40)?
 	expect_eq!(page, "${awaits("0")} + '|' + ${awaits("1")}", "2|2", NextCounts)?
 	law!(page, LawNext)?
 
 	# A write outside the plain view's place.
 	page.find("#other").click!()?
-	expect_eq!(page, "${text_of("other")} + '|' + ${text_of("got")}", "1|2: \"after 200\" n=1", Other)?
+	expect_eq!(page, "${text_of("other")} + '|' + ${text_of("got")}", "2|2: \"after 500\" n=1", Other)?
 	law!(page, LawOther)?
 	browser.close!()?
-	Stdout.line!("plain await tpl: 5 steps passed, render law after each")?
+	Stdout.line!("plain await tpl: 6 steps passed, render law after each")?
 	Ok({})
 }
 

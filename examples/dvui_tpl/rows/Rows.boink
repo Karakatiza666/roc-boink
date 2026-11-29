@@ -6,7 +6,11 @@ import core.Io
 # docs/BOINK_TASK_WRITES.md). Each row of the `{#each}` has an `{#await}` whose task reads
 # the row's `q`; its `{:then}` part has a nested await whose task reads `q` too. Each task
 # binds its own row at its start, and its key is the item path it reads (`/rows.q`), so a
-# write of `n` starts nothing. The script rows.txt routes the URLs.
+# write of `n` starts nothing. Each row shows its index (`{i}`, `/rows#`): the each has the
+# index mark (IX1), so the engine refreshes it when the rows shift (rotate, swap, a drop).
+# The `{:then}` part shows the whole row (`{Str.inspect(row)}`): a whole item reads its list
+# (`/rows`), so every write of the list or of an item calls it (AW13). The script rows.txt
+# routes the URLs.
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Row : { id : U64, q : Str, n : U64 }
@@ -17,8 +21,9 @@ look! : Str, Io({}) => Try(Str, Fail)
 look! = |q, io| io.get_text!("http://rows.test/q/${q}")
 
 # Move the first row to the end: a named function, so the write is a plain write of `rows`
-# (a list method in the handler states a shape edit, which the DVUI engine check refuses
-# when keys move; docs/dvui/TEMPLATES.md).
+# (a reorder with no edit report: the engine calls the keys hole). The swap button is an
+# edit statement (`rows.swap(0, 1)`, a shape edit `=/rows`): it reports the edit, and the
+# DVUI platform passes the report to the engine (SW1), which moves the blocks.
 rotate : List(Row) -> List(Row)
 rotate = |rs| rs.drop_first(1).concat(rs.take_first(1))
 </script>
@@ -32,18 +37,21 @@ init! = |_args, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 },
 	<column gap="4">
 		<button id="other" onclick={|_| other = other + 1}>other</button>
 		<button id="rotate" onclick={|_| rows = rotate(rows)}>rotate</button>
+		<button id="swap" onclick={|_| rows = rows.swap(0, 1)}>swap</button>
 		<label id="o">{other}</label>
-		{#each rows as row (row.id)}
+		{#each rows as row, i (row.id)}
 			<column class="row">
 				<button class="edit" onclick={|_| row.q = "${row.q}x"}>edit</button>
 				<button class="bump" onclick={|_| row.n = row.n + 1}>bump</button>
 				<button class="drop" onclick={|_| drop(row)}>drop</button>
 				<label class="n">{row.n}</label>
+				<label class="ix">{i}</label>
 				{#await |io| look!(row.q, io)}
 					<label class="wait">wait</label>
 				{:then got}
 					<column class="part">
 						<label class="got">{got}</label>
+						<label class="all">{Str.inspect(row)}</label>
 						{#await |io| look!("${row.q}/more", io)}
 							<label class="wait2">more</label>
 						{:then more}

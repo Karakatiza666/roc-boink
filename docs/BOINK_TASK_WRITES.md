@@ -930,7 +930,7 @@ Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 afte
 | Engine test (section 5) | `engine_writers_test.zig`: a `busy` write calls the busy hole only, not the hits hole; the group `busy+error` is one refresh of both holes (2 calls); `>/` calls all; the click's and the node's own refresh call nothing. `compile_html_test.zig`: the lists, the group set, the own set, lead tokens, `>/`, past the list, a port's `b` |
 | Mutants (each in a capped scope with a time limit: `zig test` 300 s, a host suite 600 s) | All 13 killed. Engine: the `+` split ignored, writer tokens kept in the handler's own set, a list that is not the empty set, a handler or task node that ignores its tokens, a task node that reads tokens past its lead, a writer index off by one, tag 0 that keeps the list, a subscription other than a task node with writers. Hosts: the tag ignored on the web (`Mismatch(Busy, "")`, the write woke nothing), on DVUI and on the desktop (`writers` fails at its first `next`); a web child that keeps all (`Mismatch(ChildCalls, "5")`) |
 | Web | `examples/writers.roc` and `tests/e2e/writers_test.roc` (part 1, check host): the click 0 hole calls, `busy` 1, the group 2, a child's `hits` 1, the root 5, the `busy` defer at the end; render law ok |
-| DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.txt` (speed and dev, seeds 0 to 20) and its desktop port `tests/desktop/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
+| DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.scm` (speed and dev, seeds 0 to 20) and its desktop port `tests/desktop/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
 | Suites | `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-tpl`, `desktop-host`, `desktop-test-1` (sched seeds 0 to 20, `SCHED_CALLS` ticker 202), `desktop-test-2`, `desktop-test-3` pass. boink output is unchanged (no boink source changed), so `boink-test` was not run |
 
 ### X2b.4 Size
@@ -1274,7 +1274,7 @@ Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Eng
 | DVUI | The same: `Desk.startAwait`, `settle`, `tasks.settleAwait`, `roc_settle` in `hosted.zig`, the law page in `render()`, record mode keeps the act (`tasks.recordAct`, the event copied). Glue made again |
 | Desktop and DVUI platforms | `Host.settle!`, `"roc_settle"` hosted; `view_for_host` is `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)` (new in core: `lower_await` with the checked attribute lowering); `render_for_host` renders in law mode. `zig/boink/src/flavor.zig`'s desktop anchor and `tests/boink/flavor/desktop/` take the new line |
 | `scripts/hosted-check.py` (new) | Each name in a platform's `hosted { }` block must be a global symbol the host defines (wasm object: its linking symbol table; native: `nm -g --defined-only`). Run by `scripts/e2e-web.sh` (the four web host flavors), `scripts/desktop.sh host` and `dvui-test-engine`. On the main checkout's web host it reports `defines no roc_settle` |
-| Tests | `examples/settles.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.txt` (`dvui-test-sched`) and its desktop port `tests/desktop/sched/apps/awaits.roc` (`scripts/desktop.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
+| Tests | `examples/settles.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.scm` (`spec-dvui`) and its desktop port `tests/desktop/sched/apps/awaits.roc` (`scripts/desktop.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
 
 ### AW2.2 Choices made here, and why
 
@@ -1444,7 +1444,7 @@ Errors (each with an error golden `tests/boink/err_await_*`):
 | `AWAIT` | `{:then}` in the short form | `err_await_then` |
 | `AWAIT` | `{:then}` after `{:catch}` (`err_await_order`); a part twice (no golden) | `err_await_order` |
 | `AWAIT TASK` | the task reads an `{#each}` item, its index, `selected` or a prop | `err_await_task` |
-| `AWAIT COMPONENT` | an await in a component | `err_await_component` |
+| `AWAIT COMPONENT` | an await in a component (html has it since AW6.3, DVUI since AW6.3d: the error and its golden are gone) | `err_await_component` (removed) |
 | `NAME CLASH` | a part value with the name of a field or a template name | `err_await_clash` |
 | `NAME CLASH` | a part value with a name of the generated code (`d`): the message names its role in the generated code and gives another name (AW8) | `err_await_name_d` |
 | `ONE ROOT` | a part with two or more roots: the message gives the number of roots and tells you to wrap them in one element (AW8) | `err_await_two_roots` |
@@ -2407,9 +2407,628 @@ No app in the list has an await in a component: `parts_tpl` has components with 
 
 | Item | What |
 |---|---|
-| 6.3d (desktop session) | DVUI components: `AWAIT COMPONENT` stays in `analyseAwait` for `g.component and g.viewLowering()`. The view lowering of a component writes no labels (`viewLabels`), so a DVUI component's part already reads all. Needed: the DVUI check removed, a golden `target_dvui_await_comp` (the `await_comp` shape on the DVUI schema), a dvui script, and the mutant "start ignores env" |
+| 6.3d | Done: "AW6.3d result" below |
 | 6.5b | macOS host (unchanged) |
 | Finding: the mask is equivalent on web | A component's part handlers have modes 0 and 8 (drop self); in an item the use's modes are 1, so the mask gives 0. Without the mask the check host gives the same calls (24 holes, 4 keys on a tag drop) and the law holds. Only the golden and the unit test see it |
 | Finding: number literals in a component | A component module has no annotations: `n = n + 1` with `n : U64` fails `roc check` at the use (`U64, Dec -> U64`). The goldens write `1.U64`. Not changed here (it is not an await rule) |
 | Finding: unused names fail an app build | A mutant that leaves `env` or `boink_settle!` unused, or an `if Bool.False`, fails `roc build` through boink's warnings, before any test runs |
 | Not run | The Y0c lambda-set check (`dupsw2.py` on the LLVM IR of `comps_tpl`, design 2.7): no IR dump was made |
+
+## AW6.3d result: `{#await}` in a component on DVUI
+
+Built 2026-11-28 on `fc13b92`, rebased on `ae97ae7` (SW1), as step 6.3d of `.tmp/design/aw63.md`. boink: one check removed in `zig/boink/src/gen.zig`; a new golden with its DVUI script, a new DVUI example. Core, the engine, the hosts and glue are unchanged.
+
+| Part | Change |
+|---|---|
+| The check | `AWAIT COMPONENT` (in a component on the view lowering) is removed from `analyseAwait`. No target rejects an await in a component: html since AW6.3, DVUI now; macOS has `AWAIT TARGET` first. The golden `err_await_component` is removed (no template reaches the error) |
+| The view lowering | No change. The component's view already takes the AW6.3 forms: `boink_task_K = \|scope, props, m, env, d\|`, `boink_await_K = \|scope, props\| boink_start(...)` written as `boink_await_K(scope, props)` in the view, nested starts with `scope, props`, parts `boink_part_P = \|scope, props, vs\|`. A component's view writes no labels (`viewLabels`), so its parts read all; the label scope of the use's place in the parent's view gives them (`boink_scope("/title /rows /rows.c", Child.view(...))`) |
+| Unit test | "await component (AW6.3)": the DVUI case compiles, with the start a function of `scope, props`, no `boink_scope(`, no `/@part`, no op list |
+
+### AW6.3d.1 Tests
+
+| Test | What it checks |
+|---|---|
+| Golden `tests/boink/target_dvui_await_comp` (run.sh) | Child.boink (task reads `q` and the prop `label`; a `{:then}` part with a handler that writes the state and a nested await reading the part value and the prop; a `{:catch}` part) and Parent.boink (use 1 at `a` with `label="one"`, a use in each row of `rows` with `label={title}`) on the dvui schema: module, map, explain, `roc check`, `roc test` (per-use keys `("one", "a")`, `("t", "r")`, `("t", "s")`; `a.q` changes use 1's key only, `title` the item uses' keys only, `other` and a use's `n` no key; a drop takes its await away; the law after each) |
+| `comps.txt` (dvui-tpl, DVUI headless host) | Mount: 3 starts with their own URLs (`one/a`, `t/r`, `t/s`). `other`: 1 call, 0 starts. Settles start the nested tasks with their own prop (`one/A/2`, `t/R/2`). A use's `n`: 10 calls, 0 starts. `a.q`: 2 calls, use 1 restarts, its running nested task goes. `title`: 7 calls, only the item uses restart (`tx/r`, `tx/s`; row 2's running task canceled). Drop of row 2 while its task runs: canceled. End: started=10 canceled=10 dropped=10 running=0 (no stale settle); law after every step |
+| Example `examples/dvui_tpl/cards` (`cards.txt`, dvui-tpl, built by `boink build`) | Card (task reads `city` and the prop `unit`) at the root field `home` and in each row of `cards`, every use with `unit={unit}`: 3 starts; a 404 shows the `{:catch}` part; a part handler writing a field no task reads (`seen`) starts nothing; the `{:catch}` part's handler writes `city` and restarts its use only; `unit` restarts all three with the new prop and cancels the running one; a drop cancels; no stale settle; law after every step |
+
+### AW6.3d.2 Mutants (each on a copy of the golden's Child.roc, built and run on comps.txt with a 60 s limit; `.tmp/aw63d/mut/`)
+
+| Mutant | Killed by |
+|---|---|
+| The start ignores the env (`boink_task_0(scope, props, m, [], d)`): the use in row 2 binds row 1's state | comps.txt line 23 (requests `t/r` twice) |
+| The start binds the first use's props (`{ label: \|_, _, _\| "one" }`) | comps.txt line 21 (requests `one/r`, `one/s`: no route, the tasks settle at once) |
+| The prop left out of the key (`Str.inspect(q)`) | comps.txt line 67 (the `title` write calls 0 holes, not 7; the item uses do not restart) |
+
+### AW6.3d.3 Gates (each capped, one at a time; base `ae97ae7`; `.tmp/aw63d/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass, 225 PASS lines, 0 FAIL (`target_dvui_await_comp` with roc check and roc test; `err_await_component` gone) |
+| `zig build boink-lsp-test` | pass, 0 failed |
+| `dvui-tpl` | pass, 14 scripts (`cards.txt`, `comps.txt` new) |
+| `dvui-check`, `dvui-test-sched` | pass |
+| `e2e-templates-2` | pass, 10/10 (roc through the build-and-exec shim) |
+| sizes | pass: every size equals the record |
+
+### AW6.3d.4 Findings
+
+| Item | What |
+|---|---|
+| A component's handler is not narrowed on DVUI | A component's handlers have no write labels of their own (`boink_on(scope, props, "click", ...)`: the component does not know its place), so a write of `n` in one use calls 10 holes, the key holes among them; the keys stay, so nothing starts. Narrowing it needs the use's labels in the component's handler (the later row of design 2.5) |
+| Generator bug (not an await rule): an unused `m` | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) gets `boink_texts = \|boink_i, m, _env, _d\|` with `m` unused, and `boink build` fails on the warning. Found in the first `examples/dvui_tpl/cards`; the example has a `{unit}` label, so it has another hole. Not fixed here (`gen.zig` is the boink session's) |
+| Unused names fail a mutant's build | As in AW6.3: a mutant that leaves `env`, `label` or `props` unused fails `roc build` on the warning; the mutants rename them (`_env`, `_props`) |
+
+## AW12 result: the holes of a part in an `{#each}`
+
+Built 2026-11-28 on `fc13b92`, row AW12 of docs/BOINK_CONSOLIDATE.md (AW9.3 finding F1). The compiler change is in `zig/boink/src/gen.zig` only. Tests: `examples/rows_tpl` and `tests/e2e/rows_tpl_test.roc`, the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows/rows.txt`, the golden `tests/boink/await`, a new unit test. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+
+### AW12.1 The problem
+
+`enclosingBits` gives a node in an `{#each}` item the bits of the lists around it: the node reads its item through the env (the item's index), and the env changes only when a list changes. A `{:then}` or `{:catch}` part inside the item got these bits too. So a hole of the part that reads only the part value (`{got}`) was in `/rows`, and the engine's `overlaps("rows[].n", "rows")` is true: every write of an item field called it.
+
+### AW12.2 The rule
+
+| Node in a part in an item | Before | AW12 |
+|---|---|---|
+| A hole that reads only part values (`{got}`) | `/rows` | no scope of its own: the part root `/@part` |
+| A hole that reads an item field (`{row.t}`) | `/rows /rows.t` | `/rows.t` |
+| A hole that reads `row.id` (`id="got-{row.id}"`) | `/rows /rows.id` | `/rows.id` |
+| A hole that reads the index (`{i}`) or the whole item (`{row}`) | `/rows` | `/rows` (no change: `boundBits` gives them the list bit) |
+| The key hole of a nested await (read set) | `rows rows.q` | `rows.q` (its scope was `/rows.q` already, AW9.3) |
+| The keys of an each in the part over `row.tags` | `rows rows.tags` | `rows.tags` |
+| A node in an each in the part | the bits of that each's list | the same |
+| The pending part, the item's other holes | `/rows /rows.n` | the same (row AW13) |
+| A component's part | reads all (AW6.3) | the same |
+
+### AW12.3 Why it is correct
+
+| Write | Before | AW12 | Why |
+|---|---|---|---|
+| `rows[].n` (an item field that no part hole reads) | every part hole of the item | no part hole | `rows[].n` does not overlap `rows.t`, `rows.id`, `rows.q` or `@part` |
+| `rows[].t` (an item field that a part hole reads) | every part hole of the item | the holes that read `t` | `rows[].t` overlaps `rows.t` |
+| `rows` (a plain write: `flip`, `rotate`) | every part hole | the part holes that read the item or the index | `rows` is a prefix of `rows.t`, so it overlaps it. A hole that reads only part values keeps its value: the part's block is in the item's block, which the engine keeps by the item's key |
+| `rows[]` (a write of the whole item) | every part hole | the part holes that read the item | `rows[]` overlaps `rows.t` |
+| A shape edit on html (`rows.swap`, a drop self) | no part hole (the host moves or drops the blocks) | the same | The host calls no hole for a moved block (`SwapCalls` 0, `DropCalls` 1, AW6.2) |
+| A write of the field the task reads (`rows[].q`) | the key hole: a new key | the same | The new key drops the part before its holes are called |
+
+The part value is a function of the await's key: the part stays only while the key is the same. A part's node reads the item only by its bound paths (`boundBits`). An index or a whole item gives the list's bit, so a write of the list still reaches such a hole. This is the rule of the await key's scope in AW9.3 (`AwaitInfo.scope_deps`), applied to the part.
+
+The implementation: `PartInfo.each_base` is the depth of `each_stack` where the part starts. In a part, `enclosingBits` counts only the eaches from `each_base`, the eaches inside the part. One change reaches every read set that uses `enclosingBits` in a part: text and attribute holes, `{#if}`, `{#key}` and switch holes, the keys of an each, `select=`, a `{@render}` place, a component use. The html part views (AW5) and the DVUI view lowering use the same read sets (`viewScope`, `holeDeps`), so both targets change the same way.
+
+### AW12.4 Hole calls
+
+`tests/e2e/rows_tpl_test.roc` (check host). The `bump` of settled row 1 (writes `rows[].n`); `.tmp/aw12/measure-*.res`, `.tmp/aw12/mut-m1.res`:
+
+| Template | Before AW12 | AW12 | Which |
+|---|---|---|---|
+| `examples/rows_tpl` of `fc13b92` (4 `id` holes) | 10 | 6 | AW12: the 4 `id` holes, the label `bump {row.n}`, the key hole. Before: and 4 part holes (`{got}`, `{got2}`, 2 `id` holes) |
+| `examples/rows_tpl` now (a `tick` button, `{row.t}` in the part) | 13 (mutant `m1`) | 7 | AW12: the 5 `id` holes, the label, the key hole. Before: and 6 part holes |
+| The same, `tick` of row 1 (writes `rows[].t`, read only in the part) | 13 (not run: `m1` stops at the bump) | 8 | AW12: the 7, and `{row.t}` |
+| `examples/rows_tpl` of `fc13b92`, `edit` of row 3 (writes `rows[].q`) | 8 | 8 | The new key drops the part |
+
+The 7 calls that stay are the op list's holes of the row. They read the list (`rows`), and the write mask of `rows[].n` has the list bit (AW9.4). Row AW13 is about these holes.
+
+DVUI scripts (the headless host; `expect calls` is exact; "before" is the script of `fc13b92`, which passes there):
+
+| Script, step | Before AW12 | AW12 |
+|---|---|---|
+| `rows.txt`, `bump` of a settled row (rows a and c) | 2 | 1 (the label `{row.n}`) |
+| `rows.txt`, `rotate` (a plain write of `rows`) | 11 | 9 (`{got}` of rows a and c not called) |
+| `items.txt` now (`{row.n}` in the part), `bump` of settled row a | 3 (not run: the label, `{got}`, `{row.n}`) | 2 (the label and the part's `{row.n}`) |
+| `items.txt` now, `swap` (`flip`) | 14 (not run) | 11 (`{got}` and `{got2}` not called) |
+
+Every other step of the three scripts has the same counts.
+
+### AW12.5 Tests
+
+| Test | What |
+|---|---|
+| Unit test "await part in an each (AW12)" | html: `{s}` with no scope (in `/@part`), `{row.n}` in `/rows.n`, the index in `/rows`, an each in the part over `row.tags` in `/rows.tags`; explain `reads nothing`, `reads rows.n`; the root await's key keeps `reads rows rows.q`. DVUI: the same scopes in the part view, and the item's own hole in `/rows /rows.n` |
+| `rows_tpl_test` | New steps `BumpCalls` (7), `Tick` (`t-1` is 1, `t-3` is 0) and `TickCalls` (8); law after each |
+| `items.txt` | A new part hole `<label class="pn">{row.n}</label>`: `bump` of row a calls 2 and shows `pn` 1 in row a, 0 in row c; `swap` calls 11 and the `pn` values move with their rows; law |
+| `rows.txt` | The counts above; law |
+| Golden `tests/boink/await` | `Users.roc`, `Users.explain.txt`: the parts in the eaches over `team` (5 scopes and 7 explain rows: `/team` becomes no scope, `/team /team.name` becomes `/team.name`, the nested key `reads team.id`) |
+| Golden `tests/boink/target_dvui_await_item` | `Items.boink` (the `pn` hole), `Items.roc`, `Items.roc.map`, `Items.explain.txt` |
+
+### AW12.6 Mutants (each applied, run, then reverted; `.tmp/aw12/mut-*.res`, `.tmp/aw12/mut-*.diff`)
+
+| Mutant | Result |
+|---|---|
+| `m1`: in a part, `enclosingBits` counts every each (`from = 0`): the part holes are in the list's scope again | Killed by `rows_tpl_test` `BumpCalls` (`13\|0`, not `7\|0`), by `rows.txt` line 55 (a bump of row a calls 2, not 1) and by the unit test (`missing View.el("b", [], [TextOf(`) |
+| `m2`: in a part, an item path of an each around the await gives no bit (`boundBits`, `.item` with a path): a part hole that reads an item field is not in its scope | Killed by `rows_tpl_test` `Tick` (`7\|0\|0`: `t-1` stays 0, a stale part) and by `rows.txt` line 69 (`rotate` calls 7, not 9: the nested key holes are not called), and by the unit test (`missing View.el("i", [], [boink_scope("/rows.n", TextOf(`). `items.txt` was not reached (`dvui-tpl` stops at the first script that fails) |
+| `m3`: in a part, the index of an each around the await gives no bit: a write of the list no longer reaches a part hole that reads the index | Killed by the unit test "await part in an each (AW12)" (`missing View.el("u", [], [boink_scope("/rows", TextOf(`). At run time, by the probe `.tmp/aw12/probe-index/` (`items.txt` with `<label class="pi">{i}</label>` in the part, and no drop steps) line 50: the index hole has no bit, so no write calls it (a bump of row a calls 2, not 3). The probe is not committed: see finding F1 |
+
+The unit test runs are `.tmp/aw12/mut-m*-unit.res` (`zig build boink-test`: 92 of 93 unit tests pass, the AW12 test fails). Each mutant is reverted (`reverted: gen.zig ok` in its `.res`). The DVUI target test runs the module that its directory keeps, so each run made `Items.roc` again with the mutant boink first, then put the kept files back.
+
+### AW12.7 Gates (each capped, one at a time; base `fc13b92`; `.tmp/aw12/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` (`boink-test.res`) | pass: 223 PASS lines, 0 FAIL (223 on `fc13b92`). The zig unit tests pass with the new test. Changed goldens: `tests/boink/await` (`Users.roc`, `Users.explain.txt`) and `tests/boink/target_dvui_await_item` (the template changed too). Both have an `{:then}` part in an `{#each}`. Every other golden is byte-identical |
+| `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` (`e2e-templates-1.res`) | `boink e2e part 1: passed 16, failed 0` |
+| `zig build e2e-templates-2` (`e2e-templates-2.res`) | `boink e2e part 2: passed 10, failed 0` (with `rows_tpl_test`: `BumpCalls`, `Tick`, `TickCalls`) |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, logs `ci-dvui-*.log`) | pass (25 s, 75 s, 113 s): 11 scripts, with `rows` (8 events) and `items` (7 events) |
+| ci `e2e-web-2` (`ci-e2e-web-2.res`, `ci-e2e-web-2.log`) | pass, 34 of 34 browser tests, 381 s |
+| `scripts/perf-record.sh sizes` (`sizes.res`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has an await |
+
+### AW12.8 Findings
+
+| Finding | What |
+|---|---|
+| F1: an index hole after a drop self | A hole that reads the index of an item (`{i}`) is stale after a drop self (`drop(row)`, W4) of an item before it. Measured on DVUI with the AW12 build (`.tmp/aw12/dvui-tpl-1-index-probe.log`: a first version of this `items.txt` with `{i}` in the part, line 82, the drop of row b: the tree has `pi` 1 and 2, the render 0 and 1; the law fails). So the committed `items.txt` has no index hole. The hole was in `/rows` before AW12 too, so this is not new. The cause [inferred]: a drop self calls only the one-key read (`DropCalls` 1), and `onlyDropsSelf` does not look at index reads. On html a shape edit (`rows.swap`) calls no hole either, so an index hole there is stale too [inferred, not run]. For the boink session (do not mark a drop self, or a shape edit, when the each reads its index) or the engine |
+| F2: the op list keeps the list bit | On html the item holes outside the part (the 5 `id` holes, the label, the key hole) read `rows`, and the write mask of `rows[].n` has the list bit (AW9.4), so a bump still calls 7 holes. Row AW13 (for DVUI) is the same question |
+
+## SW1b and BG1 result: the swap as an edit statement on DVUI, and an unused `m`
+
+Built 2026-11-28 on `76e10c4`, rows SW1b and BG1 of docs/BOINK_CONSOLIDATE.md. The compiler change is in `zig/boink/src/gen.zig` only (two hunks: the `armTokens` comment, and the model parameter in `partTable`). Tests: the golden `tests/boink/target_dvui_await_item` with `items.txt`, `examples/dvui_tpl/rows` with `rows.txt`, a new golden `tests/boink/each_outer_only`. Core, the engine, the hosts, glue and `build.zig` are unchanged.
+
+### SW1b.1 The swap back in the apps
+
+SW1 made the DVUI platform forward kind 10, so `rows = rows.swap(0, 1)` in a handler works on DVUI. The two apps that used a named function (a plain write of `rows`) for the swap now use the edit statement, or have it as a new step.
+
+| App | Change |
+|---|---|
+| `tests/boink/target_dvui_await_item` (`Items.boink`) | `flip` (`rs.swap(0, 1) ?? rs`, a plain write) is removed. The `swap` button is `rows = rows.swap(0, 1)`: an edit statement, mode 4 (shape), labels `click =/rows`, in `boink_acts_with!` with the report `Ctx.edit!(boink_ctx, "swap", "0 1")` and the bounds check. The golden is made again: `Items.roc`, `Items.roc.map` (the act moves to the `Ctx` table, `boink_edited`, `boink_on_with`; every source line after the script is 4 lines up), `Items.explain.txt` (`click, shape, edits rows  writes rows`; the line numbers) |
+| `examples/dvui_tpl/rows` (`Rows.boink`) | `rotate` stays (a plain-write reorder with a keys call; IX1 needs it). New button `#swap` with `rows = rows.swap(0, 1)`. The comment over `rotate` no longer says that the DVUI engine check refuses a shape edit |
+
+### SW1b.2 Hole calls (`dvui-tpl`, the headless host; `expect calls` is exact)
+
+| Script, step | Before | SW1b | Why |
+|---|---|---|---|
+| `items.txt`, `click #swap` (rows a, b, c to b, a, c) | 11 (`flip`, 1 tree op) | 0 (2 tree ops) | Before: a plain write of `rows` called every hole in the list's scope: the keys hole, and 4 in row a (n, key, nested key, the part's n), 2 in row b (n, key), 4 in row c. Now: the act reports `swap 0 1`; the engine moves the two item blocks with no keys call, and no hole reads a value that the swap changes |
+| `rows.txt`, `click #rotate` | 9 | 9 | No change: still a plain write |
+| `rows.txt`, `click #swap` (new step, rows b, c, a to c, b, a) | - | 0 (2 tree ops) | As in `items.txt`: no keys call, no task starts or is canceled (`started=5 canceled=3 running=2`) |
+| `rows.txt`, `click button.bump @0` (new step, row c at 0) | - | 1 | The label `{row.n}` of row c only, as every other bump; `label.n` is 2, 1, 1 |
+| `rows.txt`, `click #swap` (new step, back to b, c, a) | - | 0 (2 tree ops) | Row c moves back to 1 with its n: `label.n` is 1, 2, 1 |
+| `rows.txt`, mount | 8 calls, 25 tree ops, 45 nodes | 8 calls, 26 tree ops, 47 nodes | The new button (an element and its text) |
+
+Every other step of the two scripts has the same counts as before ("before": `.tmp/aw12/ci-dvui-tpl.log`, the AW12 run; the per-step lines are in `.tmp/sw1b/base-*-steps.txt` and `.tmp/sw1b/new-*-steps.txt`). The rest of `rows.txt` runs on b, c, a as before, so its steps did not change. No script reads the index (`{i}`): an index hole is stale after a shift until IX1 is done.
+
+### SW1b.3 The `armTokens` comment
+
+It said "its host drops kind 10". Since SW1 the DVUI host forwards kind 10. The comment now says why the view lowering still has no arm report: `Template.lower` gives each `On` an empty `b`, and the engine reads the arm tokens (`#b`, `#`) only from `b` (`compile.zig` `armTables`), so it has no arm table and takes the static set.
+
+### SW1b.4 Arm reports for the view lowering (part c): not built
+
+| Item | Result |
+|---|---|
+| Can boink do it alone | No. The view lowering writes `On(event, mode, f)`. `Template.lower` (`packages/core/Template.roc`) makes the op with `a` = the event and its labels and `b` = `""`. The engine reads `#b<base> #<arm>` only from `b`. A token in the event text is read as a label. So arm reports need a change in core (`Template.lower`) or the engine, which this row may not touch |
+| Calls it could save on the list-edit steps | None [inferred from `runSets`]: an act with only edit statements and no arm has its base set equal to its static set, so a `#b` token narrows nothing. The edit steps already call 0 holes (table SW1b.2). `rotate` has no arm and no edit, so it gets no tokens |
+| Sizes | Not measured for (c): no (c) code exists. The sizes of the patch are in SW1b.7 |
+
+So (c) is left out. A later row can add it with a core change (`On` with a `b`, or `Template.lower` moving `#` tokens to `b`) if a DVUI template has a handler with arms.
+
+### SW1b.5 BG1: an unused `m`
+
+| Item | What |
+|---|---|
+| The bug | A template whose only text hole is an `{#each}`'s outer-fields hole (`0 => ""`) got `boink_texts = \|boink_i, m, _env, _d\|`. No arm reads `m`; roc warns ("Variable m is defined here and then never used"), `roc check` gives no "No errors found", and `boink build` fails. The shape: an item's handler reads an outer field (`row.name = mark`) and no other text or attribute hole exists |
+| The fix | `partTable` scans the text of the root table's arms (the lines and the result of each arm with no part) for every root table, not only with awaits. When no arm reads `m`, the parameter is `_m`. The scan with awaits now puts a newline after each line too (it joined the lines before), so it never joins two names into one |
+| `env`, `d` | The root tables take them from the per-table use marks (`envParams`). A test run that used the text scan for them in every table gave the same output for all 44 golden modules: the marks agree with the text, so no change |
+| `scope`, `props` | Components: the marks, and the text scan with awaits (AW6.3). No change |
+| Other tables | `boink_keys`: every keys arm reads the model (an each's source is a model path, or an item of an each, which reads `boink_item_K(m, env, d)`). `boink_acts`, `boink_acts_with!`: every act starts with `var $boink_m = m`. Attribute holes are in `boink_texts`. Part tables already name each parameter from their text (AW3). So only `boink_texts` can have an unused `m`, and the fix covers every root table |
+| Golden | New `tests/boink/each_outer_only`: `Rows.boink` (an each whose items have only a button whose handler reads the outer field `mark`; a button that writes `mark`), `Rows.roc`, `Rows.roc.map`, `Rows.explain.txt`, `app.roc` (web platform) with 2 expects on `TestHost`: the handler of row 2 writes `mark` into its name; a write of `mark` then the handler reads the new value; the law after each. `roc check` and `roc test` pass |
+| On the base `gen.zig` | The golden fails: `Rows.roc differs` (`m` for `_m`), and the base output with the golden's `app.roc` fails `roc check` (exit 2, "0 errors and 1 warning", the unused `m`). `.tmp/sw1b/mut-bg1-revert.res` |
+
+### SW1b.6 Mutants
+
+| Mutant | Result |
+|---|---|
+| BG1 reverted (the `gen.zig` of `76e10c4`) | Killed: `each_outer_only` fails (`Rows.roc differs`), and its base output fails `roc check` on the unused `m`. Reverted (`reverted: gen.zig ok` in `.tmp/sw1b/mut-bg1-revert.res`) |
+| The arm report left out of the view lowering | Not run: (c) is not built |
+
+The swap steps are checked by the scripts themselves: `expect calls 0` fails with the old `flip` (11), and the SW1 mutant (`roc_edit` drops the report) already fails `swap.txt` at its first swap.
+
+### SW1b.7 Gates (each capped, one at a time, under the shared lock; base `76e10c4`; `.tmp/sw1b/*.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` (`boink-test.res`) | pass: 228 PASS lines, 0 FAIL (225 on the base; the 3 new lines are `each_outer_only`: roc check, roc test, the case). Changed goldens: `target_dvui_await_item` (the template changed: `Items.boink`, `Items.roc`, `Items.roc.map`, `Items.explain.txt`) and the new `each_outer_only`. Every other golden is byte-identical (also checked before the gate: 44 golden modules made again, 0 differ) |
+| `zig build boink-lsp-test` (`boink-lsp-test.res`) | pass, `lsp: 0 failed` |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` (`ci-dvui.res`, `ci-dvui.tsv`, logs `ci-dvui-*.log`) | pass (28 s, 74 s, 104 s): 14 scripts, `rows` 11 events, `items` 7 events, law after each |
+| `zig build e2e-templates-2` (`e2e-templates-2.res`, roc through the build-and-exec shim) | `boink e2e part 2: passed 10, failed 0` |
+| `scripts/perf-record.sh sizes` (`sizes.res`, no `--update`) | pass: every size equals the record (counter 73,714, jsbench 95,893, todomvc 119,581, stress 146,362, shared 100,069, outer_tpl 72,514, widgets 324,134, jsbench_tpl 84,715, todomvc_tpl 102,314, jsbench_tpl speed 103,930, parts_tpl 107,967; runtime.js 82,122 raw, 22,847 Brotli). No app in the list has the BG1 shape or a DVUI target |
+
+### SW1b.8 Findings
+
+| Finding | What |
+|---|---|
+| F1: arm reports on DVUI need core | The view lowering cannot send arm tokens: `Template.lower` gives each `On` an empty `b`, and the engine reads `#b` and `#` only from `b` (SW1b.4). A DVUI handler with arms takes the static set. This matters only for a DVUI template with a handler that has arms; no DVUI script has one now |
+| F2: `boink gen` in a golden directory | `boink gen` writes a `.gitignore` (the generated files) next to the template. Made again in place, the goldens `target_dvui_await_item` and `each_outer_only` got one; both are removed and are not in the patch |
+
+## TC1 result: a pending task held the whole model
+
+Built 2026-11-29 on `ab7dbf2`, row TC1 of docs/BOINK_CONSOLIDATE.md (the DP5 finding). The fix is one binding in two places: the start of an await in `zig/boink/src/gen.zig` (`boink_aw`) and in core (`Template.await_box`). The engine, the hosts, glue and `build.zig` are unchanged.
+
+### TC1.1 The cause
+
+The start box of an await gets the call record `c` (`Template.Call`: the model box, the env, the block, the key). It hands the task a settle closure. Before the fix, that closure read `c.block`:
+
+| Place | Before |
+|---|---|
+| `boink_aw` (op 17, every template app) | `\|boink_p\| boink_settle!(boink_c.block, boink_p)` |
+| core `await_box` (a plain view's `View.await`, lowered at run time) | `\|part\| (pf.settle!)(c.block, part)` |
+
+A Roc closure captures each variable that its body names, as a whole. A closure that reads `c.block` captures all of `c`, with `c.model`, the model box. The settle closure goes into the task's reply (`ctx.run!`), so the pending task held the model box. The next write then found the box shared: the handler's unbox copied the record and gave each refcounted part one more reference. The check host's deep capture check (`dbgDeep`) sees that part reachable from the waiting reply, with a refcount above its references in the model.
+
+The task closure itself was not the cause. `boink_task_0 = |m, _env, _d| { name = m.name; |io| greet!(name, io) }` captures `name` only, and `boink_start`'s inner closure names no `boink_m`.
+
+### TC1.2 Evidence (each capped; `.tmp/tc1/`)
+
+| Variant | Where | Result |
+|---|---|---|
+| Base (`51efb1b`), repro `/greet?name=Pa`, click while pending | SSR check | Fails: `holds a part of the model at depth 1 (path +20; refcount 2, 1 in the model)`. +20 is `motd`, which the task does not read |
+| `boink_aw` fix only, `/greet?name=AwaitWrite` | SSR check | `motd` is no longer held. Fails at +32 (`name`, refcount 3, 2 in the model): the task binds `name` at its start by design (D3), and that name is a heap string (finding TC1.6) |
+| `boink_aw` fix only, `/greet` (the name is the literal "world") | SSR check | Passes, 11 of 11 |
+| `boink_aw` fix reverted (mutant), `/greet` | SSR check | Fails at step 6, path +20 (`motd`) |
+| `boink_aw` fix reverted, core unfixed | e2e-templates-2 | `search_tpl_test` fails at `LawB` (path +16, `note`), `plain_await_tpl_test` at `LawPendingWrite` (path +24, `note`) |
+| `boink_aw` fix, core unfixed | e2e-templates-2 | `search_tpl_test` passes; `plain_await_tpl_test` still fails at `LawPendingWrite` (path +24): the core path has the same capture |
+| Both fixed | e2e-templates-2 | Passes (TC1.4) |
+
+### TC1.3 Why search_tpl did not catch it
+
+Its model had no refcounted part: `query` is a small string, `retry` and `count` are numbers. The first test model also failed to catch it, with `note: "a note on the heap, not a small string"`: a string literal is static data with no refcount, so the check skips it. The test models now make `note` at run time (`"note ${flags}".repeat(8)`).
+
+### TC1.4 What was changed
+
+| Part | Change |
+|---|---|
+| `zig/boink/src/gen.zig` | `boink_aw` binds `boink_b = boink_c.block`; the settle closure and `boink_cx` read `boink_b`. Unit test: the start expects the binding, and `boink_settle!(boink_c.block` must not be in the output |
+| `packages/core/Template.roc` | `await_box` binds `block = c.block` the same way (core patch) |
+| Goldens | `tests/boink/await/Users.roc`, `await_comp/Child.roc`, `await_each/Hits.roc`, `await_each_fields/Picks.roc`: one line more in `boink_aw`. The `.roc.map` files are unchanged (the line is after the mapped lines) |
+| `examples/search_tpl` | Model field `note`, made at run time. `search_tpl_test` gets a last step: query "slow", a write of `count` while it waits, the law |
+| `examples/plain_await_tpl` | Model field `note`, made at run time. The Lookup task waits 500 ms (was 200 ms). `plain_await_tpl_test` gets a step: a write of `other` while the task of key 2 waits, the law (core path) |
+| `examples/ssr/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
+
+### TC1.5 Gates and sizes
+
+Each gate capped, one at a time, on `ab7dbf2` with both hunks (`.tmp/tc1/*.res`).
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass: 229 cases, unit tests 94 of 94. Only the four await goldens of TC1.4 changed. No DVUI golden changed, so `dvui-tpl` and `dvui-test-sched` were not needed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `passed 16, failed 0` |
+| `zig build e2e-templates-2` | `passed 11, failed 0` |
+| `scripts/e2e-deploy.sh check` (with the example checks) | pass: ssr lib 204, client 207, server 220 tests; 8 check specs, with `ssr_await_write_check` 11 of 11; spa 164 and 7 tests |
+| `scripts/e2e-deploy.sh --no-check release` | pass: every ssr and spa release spec |
+| `scripts/ci.sh --only e2e-web-2` (core changed) | pass (388 s) |
+| `scripts/perf-record.sh sizes` | pass, no size over its budget |
+
+Sizes (release, B; the record of `ab7dbf2`):
+
+| App | Record | TC1 | Δ | Budget |
+|---|---|---|---|---|
+| counter | 74,106 | 74,106 | 0 | |
+| jsbench | 96,285 | 96,285 | 0 | |
+| todomvc | 119,973 | 119,906 | -67 | 121,664 |
+| stress | 146,754 | 146,682 | -72 | 149,632 |
+| shared | 100,461 | 100,461 | 0 | |
+| outer_tpl | 72,906 | 72,906 | 0 | |
+| widgets | 324,526 | 324,526 | 0 | |
+| jsbench_tpl (size, speed), todomvc_tpl | | | 0 | |
+| parts_tpl (no budget) | 108,359 | 108,292 | -67 | - |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 | |
+
+The record is not updated here (`--update` goes with the commit).
+
+### TC1.6 Findings
+
+| Finding | What |
+|---|---|
+| F1: a task that binds a refcounted name | A task binds the names it reads at its start (D3, AW9.2). When such a name is a heap string or list, the pending task holds that part of the model, and the check host reports it as a model capture (TC1.2, `name` at +32). This is the design, not a capture of the model. The check host has no way to tell the two apart. A fix needs a host or design decision (row TC2): for example, the check skips the parts that the task's own bindings hold, or the promise text names this case. `ssr_await_write_check` uses `/greet` with no name, so its name is a literal |
+| F2: the `{#if path == "/greet"}` limit | Kept. With TC1 a write while the task waits keeps the law, but a page with a name parameter still trips F1. The limit also keeps the other pages free of a 500 ms GET. Drop it when TC2 is done |
+
+## AW13 result: item holes read their bound paths alone
+
+Built 2026-11-29 on `ab7dbf2` and rebased on master `5a4dd15` (after TC1 and SP4b), row AW13 of docs/BOINK_CONSOLIDATE.md (AW12 finding F2; design `.tmp/design/aw13.md`, with its manager decisions). Part A is the DVUI step (the view lowering). Part B is the same rule on the op list (html, macOS): see AW13.8. The compiler change is in `zig/boink/src/gen.zig` only. Core, the engine (`hostlib/engine`), the hosts, glue and `build.zig` are unchanged.
+
+### AW13.1 The rule (part A)
+
+`readSet` gives a hole its read set. Before AW13 it was `boundBits(bs) | enclosingBits(bs)`: the bound paths of the hole, and the lists of the eaches around it. In the view lowering (`viewLowering()`) a hole now reads `boundBits(bs)` alone.
+
+| Hole in an item (DVUI) | Before | AW13 |
+|---|---|---|
+| A field (`{row.n}`) | `/rows /rows.n` | `/rows.n` |
+| The await key of an item task (`row.q`) | read set `rows rows.q`, scope `/rows.q` (AW9.3) | read set and scope `rows.q` |
+| The whole item (`{Str.inspect(row)}`) | `/rows` | `/rows` (no change: `boundBits` gives the list) |
+| The index (`{i}`) | `/rows#` (IX1) | the same |
+| An outer index in an inner item (`{i + 1}`) | `/rows# /rows.tags` | `/rows#` |
+| An inner field (`{t.x}`) | `/rows /rows.tags /rows.tags.x` | `/rows.tags.x` |
+| A hole that reads nothing of the item (a constant, `{lang}`) | its own bits | the same |
+| A component's hole | all (AW6.3) | the same |
+
+These keep `enclosingBits` (manager decision Q3): the keys of an each, `select=`, `each_with`, `{:else}`, `{@render}`, component props. The keys need it: the stored mark (W5) tests `keys.deps == placeBits(src)`, and without the lists around it an inner each over `row.tags` would get the mark (mutant M5).
+
+### AW13.2 Why it is correct
+
+An item hole reads its item through the env index. The index changes only when the structure of the list changes, and the keyed reconcile keeps a block by its key, so after a move the item behind the new index is the same item. Its fields change only by a write whose path overlaps them. Path by path (design section 2):
+
+| Write | Does it call `{row.n}` (`/rows.n`) | Why |
+|---|---|---|
+| `rows` (a plain write: `rotate`, `flip`) | yes | `rows` is a prefix of `rows.n` (`overlaps`) |
+| `rows[]` (a whole item, L3 labels) | yes | `rows[]` overlaps `rows.n` |
+| `rows[].n` | yes | the same path |
+| `rows[].q` (another field) | no | `n` did not change (the write set's promise) |
+| An edit report, a drop self, a `.shape` write | no (no change) | the engine does not refresh the moved items; the index pass (IX1) refreshes the index holes |
+| `select=`, `each_with`, the index pass | no change | they use the keys set, the pair scope, or `rows#` |
+
+The engine check (`verify`) calls every hole again after each refresh, and `expect law` checks the render. Both pass on every step of every DVUI script.
+
+### AW13.3 Hole calls (`dvui-tpl`, the headless host; `expect calls` is exact)
+
+Every other step of the 15 scripts has the same count as on `ab7dbf2` (`.tmp/aw13b/a-steps.diff` against the probe's base run, `.tmp/aw13/base-steps.txt`).
+
+| Script, step | Before | AW13 | Why |
+|---|---|---|---|
+| `todos.txt`, the 3 toggles (write `todos[].done`) | 5 | 4 | the item's `{todo.title}` (`/todos.title`) is not called |
+| `labels.txt`, the toggle | 2 | 1 | the same: only the checkbox hole (`/todos.done`) |
+| `rows.txt`, `edit` of row c (writes `rows[].q`) | 2 | 1 | `{row.n}` is not called; the key hole (`/rows.q`) is |
+| `items.txt`, `edit` of row c | 2 (no `expect calls` line before) | 1 | the same; the line is new |
+| `index.txt`, `flip` (a plain write of `rows`) | 22 | 18 | the inner `{i + 1}` of the 4 rows reads `rows#` only: the index pass calls it for the 2 rows that moved (1 + 12 + 5) |
+| `rows.txt`, `bump` of the settled rows a and c (3 steps) | 1 | 2 | new: the part's whole row `{Str.inspect(row)}` (`/rows`) |
+| `rows.txt`, `rotate` | 12 | 14 | new: the same hole in the parts of rows a and c |
+
+The todos script is 70 hole calls in 19 events (73 before; `Dvui.roc` 76).
+
+### AW13.4 Tests
+
+| Test | What |
+|---|---|
+| Unit test "item holes read their paths (AW13)" | DVUI: `{row.n}` in `/rows.n`, the whole item in the keys scope `/rows` (no scope of its own), `{i}` in `/rows#`, the inner `{t.x}` in `/rows.tags.x`, the inner keys `/rows /rows.tags`; the explain rows. html: the op list keeps the lists (`reads rows rows.n`, `reads rows rows.tags rows.tags.x`) |
+| Unit tests AW9 ("await item"), AW12, DL | Their DVUI item holes: `/rows.n` (was `/rows /rows.n`), `/todos.done`; the DVUI await key `reads lang rows.q` |
+| `examples/dvui_tpl/rows` (Q4) | New `<label class="all">{Str.inspect(row)}</label>` in the `{:then}` part. It is in the part, not in the item: in the item a hole with no bits is under the keys scope `/rows` anyway, so the output with mutant M3 is the same there. The bumps check `label.all` (`expect texts`) and the law |
+| Scripts | The counts of AW13.3, with comments; law after each event |
+| Goldens | `target_dvui_labels` (`Labels.roc`, `Labels.explain.txt`), `target_dvui_await_item` (`Items.roc`, `Items.explain.txt`), `target_dvui_window` (`Rows.roc`, `Rows.explain.txt`), `target_dvui_anim` (`Tweens.roc`, `Tweens.roc.map`, `Tweens.explain.txt`). Every other golden is byte-identical (45 modules made again, 9 files differ, all in these 4) |
+
+### AW13.5 Mutants (each applied to `gen.zig`, run, then reverted; `.tmp/aw13b/mut/<m>.res`, `.tmp/aw13b/mut/<m>.diff`)
+
+Each run: `zig build boink`, the goldens made again in a copy (`gencmp`, 45 modules), then the named gate. Each `.res` ends with `reverted: gen.zig ok`.
+
+| Mutant | Result |
+|---|---|
+| M1: no gate (`readSet` keeps `enclosingBits` in the view lowering, the base rule) | Killed: `dvui-tpl`, `todos.txt` line 38 (a toggle calls 5, not 4). The 9 DVUI golden files go back to the base |
+| M2: the rule on every target (no `viewLowering()` gate) | Killed: `boink-test`, 4 unit tests fail (AW9 "await item", AW12, AW13, IX1: html explain rows such as `reads rows rows.n`). 34 web and macOS golden files differ in 19 cases. This is part B |
+| M3: a whole item gives no bit (`boundBits`, `.item` with no path) | Killed: `dvui-tpl`, `rows.txt` line 56 (the bump of row a): the law fails, the part's `label.all` stays `{ id: 1, n: 0, q: "a" }`. No golden changes: no golden has a whole-item hole outside the keys scope |
+| M4: an item path gives no bit (`.item` with a path) | Killed: `dvui-tpl`, `todos.txt` line 38 (5, not 4: the item holes have no set and are under the keys scope `/todos`). 45 golden files differ |
+| M5: the keys of an each drop `enclosingBits` too | Killed: `dvui-tpl`, `index.txt` line 27 (a bump calls 1, not 2: the inner keys no longer read `rows`). 1 golden file differs (`features/Features.roc`: the inner keys mask 260 to 256). No stored mark changes in the goldens (finding F2) |
+
+### AW13.6 Gates (each capped, one at a time, under the shared lock; `.tmp/aw13b/a-*.res` on `ab7dbf2`, `.tmp/aw13b/ar2-*.res` on `5a4dd15`)
+
+| Gate | Result |
+|---|---|
+| goldens made again in a copy (`ar2-build-gencmp.res`) | 45 modules, 0 diffs against the committed goldens |
+| `zig build boink-test` (`a-boink-test.res`, `ar2-boink-test.res`) | pass: 229 PASS lines, 0 FAIL (229 on the base). The zig unit tests pass with the new test. Changed goldens: the 4 of AW13.4 |
+| `zig build boink-lsp-test` (`a-boink-lsp-test.res`, `ar2-boink-lsp-test.res`) | pass, `lsp: 0 failed` (worker and in-process) |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` on `ab7dbf2` (`a-ci-dvui.res`, `a-ci-dvui.tsv`, logs `a-ci-logs/`) | pass (81 s, 79 s, 114 s): 15 scripts, law after each event |
+| ci `dvui-check`, `spec-dvui`, `dvui-test-sched`, `dvui-test-walk`, `dvui-tpl` on `5a4dd15` (`ar2-ci-dvui.res`, `ar2-ci-dvui.tsv`, logs `ar2-ci-logs/`) | pass (77 s, 88 s, 109 s, 95 s, 77 s). The step names are from `scripts/ci.sh --list` after SP4b (`ar2-ci-list.res`). The hole calls of the 15 scripts are the same as on `ab7dbf2` (`ar2-steps.txt`) |
+| `zig build e2e-templates-2` (`a-e2e-templates-2.res`, `ar2-e2e-templates-2.res`, roc through the build-and-exec shim) | `boink e2e part 2: passed 11, failed 0` (html: the op list is byte-identical) |
+| `scripts/perf-record.sh sizes` (`a-sizes.res`, `ar2-sizes.res`, no `--update`) | pass: every size equals the record (AW13.7) |
+
+### AW13.7 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+On `5a4dd15` every row equals the record: counter 74,106, jsbench 96,285, todomvc 119,906, stress 146,682, shared 100,461, outer_tpl 72,906, widgets 324,526, jsbench_tpl 85,107, todomvc_tpl 102,706, jsbench_tpl speed 104,419, parts_tpl 108,292 (recorded only); runtime.js 82,122 raw, 22,847 Brotli. No web golden and no web example changes in part A.
+
+### AW13.8 Part B: the op list (html, macOS)
+
+Part B is a separate patch on top of part A (design option H1). It lands only when the desktop session agrees (manager decision Q1: the macOS goldens, the web sizes, the headroom). `readSet` drops the `viewLowering()` gate: every hole outside a component reads `boundBits` alone, also in the op list, whose `b` masks feed `hostlib/engine` on the web, the check host and macOS. The engine and compile.zig are unchanged (design option H2, an engine write mask, is dropped: Q2). A read mask of 0 (a constant attribute in an item, macOS `spacing`) means the hole reads nothing: it runs at the mount only (`setOf`, compile.zig).
+
+Hole calls (check host, the engine check after each write):
+
+| Test, step | Before B | B | Why |
+|---|---|---|---|
+| `rows_tpl_test` `BumpCalls` (writes `rows[].n`) | 7 | 1 | only the label `bump {row.n}`; not the 5 `id` holes (`rows.id`) nor the key hole (`rows.q`) |
+| `rows_tpl_test` `TickCalls` (writes `rows[].t`) | 8 | 1 | only the part's `{row.t}` |
+| TodoMVC template, `TODOMVC_EDIT_CALLS` (typing writes `todos[].draft`) | 10 | 6 | not the row's class, checkbox, title and `{#if}` holes |
+| TodoMVC template, `TODOMVC_KEY_CALLS` Escape (writes `todos.editing`, `todos.draft`) | 9 | 7 | not the row's checkbox and title holes |
+
+Every other count in `e2e-templates-1`, `e2e-templates-2` and `e2e-web-2` is the same.
+
+Goldens made again (`.tmp/aw13b/b-gencmp.txt`; 34 files in 19 cases, the same set as mutant M2): `anim_flip`, `anim_user`, `arms`, `await`, `body_forms`, `handler_param`, `items`, `window_table`, `writers`, `todomvc` (each `.roc` and `.explain.txt`), `window`, `window_keep` (`Plain.roc`, `Rows.roc`, `Rows.explain.txt`), `m2` (`Shop.roc`, `Shop.explain.json`), `edits`, `features`, `m3`, `m4`, `regress` (`.roc`), `target_macos` (`Gallery.roc`). Only `b` masks and `reads` rows change (`todos todos.done` to `todos.done`). No `.roc.map` changes. `target_macos_window` (the macOS engine replay) is byte-identical.
+
+Tests changed: the unit tests AW9, AW12, AW13 and IX1 expect the html read sets without the lists (`reads rows.n`, `reads lang rows.q`, `reads rows#`, `reads rows.tags#`); `tests/lsp/client.py` hover "an item's type and its hole's reads" (`reads rows.label`); `tests/e2e/rows_tpl_test.roc`; `scripts/boink-e2e.sh` (the TodoMVC counts); comments in `gen.zig` (`readSet`, `enclosingBits`, the await key) and `examples/todomvc/tests/edit_test.roc`.
+
+Gates (each capped, one at a time, under the shared lock; base part A on `ab7dbf2`, `.tmp/aw13b/b-*.res`; base part A on `5a4dd15`, `.tmp/aw13b/br2-*.res`):
+
+| Gate | Result |
+|---|---|
+| goldens made again in a copy (`br2-build-gencmp.res`) | 45 modules, 0 diffs against the committed goldens |
+| `zig build boink-test` (`b-boink-test.res`, `br2-boink-test.res`) | pass: 229 PASS lines, 0 FAIL |
+| `zig build boink-lsp-test` (`b-boink-lsp-test.res`, `br2-boink-lsp-test.res`) | pass, `lsp: 0 failed` (worker and in-process). The first run on `ab7dbf2` (`b-boink-lsp-test.try1.res`) failed only on the hover expectation, then fixed |
+| `zig build e2e-templates-1` (`b-e2e-templates-1.res`, `br2-e2e-templates-1.res`) | `boink e2e part 1: passed 16, failed 0`. The first run on `ab7dbf2` (`b-e2e-templates-1.try1.res`) failed `edit_test` (`EditCalls("6", "10")`) and `key_calls_test` (Escape 7, not 9), then the counts were updated |
+| `zig build e2e-templates-2` (`b-e2e-templates-2.res`, `br2-e2e-templates-2.res`) | `boink e2e part 2: passed 11, failed 0` |
+| ci `e2e-web-2` (`b-ci-e2e-web-2.res`, `br2-ci-e2e-web-2.res`, `.log`) | pass, 35 of 35 browser tests (419 s on `ab7dbf2`, 384 s on `5a4dd15`) |
+| ci `macos-engine` (`b-ci-macos-engine.res`, `br2-ci-macos-engine.res`, `.log`) | pass. On `5a4dd15` the step took 0 s: the zig cache already held the result for the same tree |
+| `scripts/perf-record.sh sizes` (`b-sizes.res`, no `--update`, on `ab7dbf2`) | pass: no row over its budget. outer_tpl 72,905 (-1 B; budget 73,024), todomvc_tpl 102,705 (-1 B; budget 103,168); every other row equals the record |
+| `scripts/perf-record.sh sizes --update` on `5a4dd15` (`br2-sizes-update.res`, the diff `sizes-diff.res`) | pass. Only 2 rows move: outer_tpl 72,906 to 72,905 (budget 73,024), todomvc_tpl 102,706 to 102,705 (budget 103,168). `perf/sizes.tsv` is in part B |
+
+With part B, finding F3 holds everywhere: `AwaitInfo.scope_deps` equals the await key's read set on every target.
+
+### AW13.9 Findings
+
+| Finding | What |
+|---|---|
+| F1: the AW9 and DL unit tests | The design's prototype (P1) did not run `boink-test`. Two more unit tests check a DVUI item hole: "await item (AW6.2, AW9.2, AW9.3)" (`/rows /rows.n`, the key `reads lang rows rows.q`) and "view lowering (DL)" (`/todos /todos.done`). Both now expect the bound paths alone |
+| F2: M5 and the stored mark | The design keeps `enclosingBits` in the keys for the stored mark (W5). M5 changes no stored mark in the 45 golden modules; it is killed by a count (`index.txt`: the inner keys hole is no longer called on a bump). So the keys of an inner each may also read only their own paths. That is not in AW13 (Q3) |
+| F3: `scope_deps` | In the view lowering the await key's read set is now its item paths, as `AwaitInfo.scope_deps` (AW9.3). The two are equal there, so `scope_deps` is needed only in an html part view until part B. With part B it is equal to the key's set everywhere and can go (a later cleanup; it removes the `scope  {#await} key` explain rows) |
+| F4: `boink gen` in a golden directory | The goldens were made again in a copy (`.tmp/aw13b/gencmp-a1`), so no `.gitignore` was written into a golden directory |
+
+## BG2 and KM1 result: unused `scope` and `props` in a component, and a test of the keys mask
+
+Base: `af6080c` (first built on `8d34b68`; rebased with no conflict, every golden made again: 48 modules, no diff). Rows BG2 and KM1 of docs/BOINK_CONSOLIDATE.md, both done (2026-11-29). Row SD1 (drop `AwaitInfo.scope_deps`, AW13 F3) is not done: it waits for AW14 D2. Evidence is in `.tmp/bg2/`.
+
+### BG2.1 The bug
+
+The AW14 D2 probe (desktop session) found it. A component that passes a prop on to an inner component gets a prop function that does not read `scope`. `roc build` exits 2 on the warning. It happens on master too.
+
+Reproduction: `tests/boink/comp_pass_prop`. `Parent` uses `Middle` with `label={title}`. `Middle` is a component with no hole of its own. It uses `Inner` three times. On the base `gen.zig`, `roc check app.roc` gives 0 errors and 6 warnings (exit 2), all in `Middle.roc`:
+
+| Function | Base head | Unused |
+|---|---|---|
+| `boink_prop_0_label` (`label={label}`, a prop passed on) | `\|scope, props\|` | `scope` |
+| `boink_prop_1_label` (`label={name}`, a state field) | `\|scope, props\|` | `props` |
+| `boink_prop_2_label` (`label="const"`) | `\|scope, props\|` | `scope`, `props` |
+| `boink_op` (no hole, keys, branch, await or handler arm) | `\|scope, props, boink_o, ...\|` | `scope`, `props` |
+
+### BG2.2 The fix (`zig/boink/src/gen.zig`)
+
+| Place | Change |
+|---|---|
+| `lowerComponent`, the prop functions | The value is made first. Then the head names `scope` and `props` by a text scan of the value (`usesWord`), as BG1 does for `m`. A constant prop (`label="x"`, a bare attribute) reads neither: `\|_scope, _props\|` |
+| `boink_op` | In a component, every arm of the op function but the default arm reads `scope, props`. With no such arm, the head is `\|_scope, _props, ...\|` |
+
+The other functions of a component read both in every golden and in the new case (`boink_view`, `boink_comp`, `boink_list`, `boink_template`, the state function `boink_scope_N`, which reads `scope.step`). Not checked: a component with no hole and no inner component (static markup only), whose `boink_view` may read neither.
+
+### BG2.3 Golden and mutant
+
+| Check | Result |
+|---|---|
+| New golden `tests/boink/comp_pass_prop` (`Parent`, `Middle`, `Inner`) | roc check: no errors. roc test: 2 TestHost expects (each inner use shows its prop; a write of the parent's field reaches the inner use through the prop passed on; the law) |
+| `Inner.roc`, `Parent.roc` on the base | Byte-identical. Only `Middle.roc` differs (4 lines, the heads above) |
+| Mutant: the fix reverted (the base `gen.zig`) | Killed: `Middle.roc differs`, and the base output fails `roc check` (6 warnings, exit 2). `.tmp/bg2/mut-bg2-revert.res` |
+| Other goldens | Byte-identical: no other golden has a component prop that reads one of `scope`, `props` alone, or a component op function with no arm |
+
+### KM1.1 The case
+
+AW13 F2: mutant M5 (the keys of an each drop `enclosingBits`) changed no stored mark in the goldens. The case the design worried about is an inner each over a root field inside an outer each:
+
+```
+{#each rows as row (row.id)}<li>{#each tags as t (t)}<b>{t}</b>{/each}</li>{/each}
+```
+
+The inner keys read `rows tags` (`enclosingBits` adds `rows`). Without `rows`, the keys' read set equals the place of the inner each (`tags`), and the second test of the stored mark (`g.keys.items[keys].deps == placeBits(info.src)`) holds.
+
+### KM1.2 Why M5 alone cannot change a stored mark
+
+`isStoredEach` takes an each at depth 0 only. At depth 0 the each stack is empty, so `enclosingBits` is 0 and M5 changes nothing there. At depth 1 or more `isStoredEach` is false, whatever the keys read. So the two tests are two guards for the same rule. The mutants show it:
+
+| Mutant | Inner keys (html `b`, explain, DVUI scope) | Stored marks (html) | Unit test "keys mask (KM1)" |
+|---|---|---|---|
+| None (the fix) | `3`, `reads rows tags`, `/rows /tags` | 2 (the outer each, the root each over `tags`) | Passes |
+| M5: the keys drop `enclosingBits` | `2`, `reads tags`, `/tags` | 2 | Fails (the mask). Also fail: AW13 "item holes read their paths", IX1 "index read" |
+| M5D: M5, and no depth gate in `isStoredEach` | `2`, `reads tags`, `/tags` | 3 (the inner each too; DVUI `boink_scope("=", Each(boink_k(1)`) | Fails (the mask). The same 3 unit tests fail |
+| D: no depth gate alone | `3`, `reads rows tags`, `/rows /tags` | 2 (the keys test keeps the inner each out) | Passes (its outputs are the ones the test pins) |
+
+Evidence: `.tmp/bg2/mut-km1.res`. Each mutant was applied to `gen.zig`, built into its own prefix, probed, then reverted (`reverted: gen.zig ok`).
+
+### KM1.3 The test
+
+Unit test "keys mask (KM1)" in `gen.zig`. It pins, on html, the inner keys mask (`b: "3"` after the `li` op), the stored mark with the outer keys (`b: "1"`) and with the root keys (`b: "2"`), and the count of stored marks (2). It pins the explain rows `reads rows tags` and `reads tags`. On DVUI it pins `boink_scope("/rows", boink_scope("=", Each(boink_k(0), ... boink_scope("/rows /tags", Each(boink_k(1), ...`. If a later change makes the keys of an inner each read their own paths alone (AW13 F2), this test must change, and the depth gate of `isStoredEach` is then the only guard of the stored mark.
+
+### BG2.4 Gates (each capped, one at a time, under the shared lock; on `af6080c` + change, `.tmp/bg2/r2/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 232 PASS, 0 FAIL (the unit tests with "keys mask (KM1)"; the new golden `comp_pass_prop`; every other golden byte-identical) |
+| `zig build boink-lsp-test` | lsp: 0 failed |
+| `zig build e2e-templates-2` (`-De2e-web-port=8968`: port 8788 was in use by another job) | 11 passed, 0 failed |
+| `scripts/ci.sh --only dvui-tpl,dvui-check` | dvui-check pass, dvui-tpl pass |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+The same gates passed on `8d34b68` + change (`.tmp/bg2/<gate>.res`). The KM1 mutants ran on `8d34b68`. On `af6080c` the base `gen.zig` still fails the new golden (`Middle.roc` differs; `roc check` 6 warnings, exit 2; `.tmp/bg2/r2/goldens.res`).
+
+## TC2 result: an await's task holds what it binds; its start is checked
+
+Built 2026-11-29 on `5052d22`, row TC2 of docs/BOINK_CONSOLIDATE.md (finding TC1.6 F1). The change is in the check host only (`platforms/web/host/host.zig`, all under `DEBUG`), so the release wasm does not change. boink, core, the engine and the other hosts are unchanged.
+
+### TC2.1 The decision
+
+A task binds the names it reads at its start (D3, AW9.2). A name that is a heap string or list is a part of the model, so the waiting task holds it: its snapshot. The deep capture check (`dbgDeep`) saw that part reachable from a waiting reply with a refcount above its references in the model, and told it as a capture, the same line as TC1's real capture.
+
+| Option | Verdict |
+|---|---|
+| (b) the task copies what it binds | Rejected. A copy per bound heap value at every start (a long list: O(n) per start), though most starts see no write of what they bound. Without a copy, Roc copies only when a write changes the bound value in place while the task waits, and that copy is what the snapshot means. A seamless slice does not help: it shares the allocation and its refcount. Roc has no way to say "copy" short of rebuilding the value |
+| (a1) the check skips the parts a task's own bindings hold | Not possible as asked: the host cannot tell the task closure's captures from the settle closure's inside one erased reply, and to the host a part held by a binding and a part held through a captured record are the same words |
+| (a2) the check knows the model box | Chosen, as below |
+
+The rule: a waiting reply of an `{#await}` (the task its start made, the task's children and their writes) may hold parts of the model: they are what the task bound. It must not hold the model box. The start of an await gets the box in its call record (`c.model`) and gives it back, so after the start the box has the refcount it had before; one more reference means a closure that the start made holds the box. That is exactly TC1's capture (the settle closure read `c.block` and captured all of `c`). The check host:
+
+| Part | What |
+|---|---|
+| `REPLY_AWAIT` | By reply id: the reply was made while an await's start ran (`startAwait`), or by a task that is an await's (a child, a defer, its result). Set in `dbgReply` |
+| `dbgStartBegin`, `dbgStartEnd` | Around the start's call in `startAwait`: the refcount of the model box before and after. More after: the line `model capture: a reply (task) of the "init" handler holds the model box (refcount 2, 1 before the start of its await), so the next write copies the model. ...`, told at the start, before any write and whatever runs then (an `Io` task that read the model turns the deep check off, not this one) |
+| `dbgDeep` | Walks only the replies that are not an await's |
+| `tellCapture` (top check) | A part that only an await's reply holds is not told |
+
+Why it has no false negative for a template: a boink task binds only the names it reads (`boink_task_K = \|m, env, d\| { name = m.name; \|io\| ... }`), so a part held beyond that can come only from the start's machinery (the settle, `boink_start`), and that machinery can reach the model only through the call record's box. A handler's reply or task is checked as before, at any depth (`examples/promises.roc`: `item`, `nested`, `string`, `task`).
+
+Known gap: an await task of a plain view written as `\|m\| \|io\| greet!(m.name, io)` captures the whole record `m` inline, not the box. To the host that is a task that binds every field, so it is not told (before TC2 it was, together with every legitimate binding). A plain view should bind the names its task reads first, as boink does (BOINK_SIGNALS 6.7).
+
+### TC2.2 What was changed
+
+| Part | Change |
+|---|---|
+| `platforms/web/host/host.zig` | `REPLY_AWAIT`, `IN_START`, `START_REPLY`; `dbgStartBegin`/`dbgStartEnd` in `startAwait`; `dbgDeep` and `tellCapture` pass over an await's replies; the comment on the capture check |
+| `examples/ssr/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
+| `examples/ssr/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
+| `examples/search_tpl`, `tests/e2e/search_tpl_test.roc` | A query that starts with "slow" takes 2 s; a last step fills a long query (a refcounted string), writes `count` while its task waits, and checks the law (`LawWriteBound`) |
+| docs | BOINK_SIGNALS 4.7 and 6.7 (the await start row, the reason, the known gap, the line) |
+
+### TC2.3 Mutants (each capped and reverted; `.tmp/tc2/mut*.res`)
+
+| Mutant | Killed by |
+|---|---|
+| m3: no exemption (an await's replies in the deep walk and the top check again) | `ssr_await_write_check` and `ssr_hydrated_check` (a name from the query; `/items/3?name=Ada` now has the greet await too), `search_tpl_test` at `LawWriteBound` (`holds a part of the model at depth 1 (path +28; refcount 2, 1 in the model)`) |
+| m1: TC1's gen.zig capture (`boink_settle!(boink_c.block, ...)`) | The start check, at the mount: `ssr_await_check`, `ssr_await_write_check`, `ssr_hydrated_check`; `search_tpl`, `rows_tpl`, `comps_tpl`, `index_tpl` at `LawMount` (`holds the model box (refcount 2, 1 before the start of its await)`). Before TC2 it was seen only after a write |
+| m2: TC1's core capture (`(pf.settle!)(c.block, part)` in `await_box`) | `plain_await_tpl`, `rows_tpl`, `comps_tpl` at `LawMount` |
+
+### TC2.4 Gates and sizes
+
+Each capped, one at a time, on `5052d22` with the change (`.tmp/tc2/b-*.res`, logs `b-*.ci.log`; the same set passed on `5a4dd15` before the rebase, `.tmp/tc2/*.res`).
+
+| Gate | Result |
+|---|---|
+| `ci.sh --only e2e-deploy` | pass: ssr lib 204, client 207, server 220 tests; check 8 specs (`ssr_await_write_check` 11 of 11), release 7; spa 164 and 7 tests, 4 specs |
+| `e2e-templates-1` | passed 16, failed 0 |
+| `e2e-templates-2` | passed 11, failed 0 |
+| `l3-sets` | passed 24, failed 0 |
+| `e2e-web-1` | 34 of 34 (with `promises_test`: the handler capture lines are unchanged) |
+| `e2e-web-2` | 35 of 35 |
+| `test` | pass |
+| `sizes` | pass: every size equals the record (the change is `DEBUG` only) |
+
+boink, core and the engine are unchanged, so boink-test, desktop-test-1 and dvui-test-sched were not run.
+
+Row DP5b (drop the `/greet` limit, keep a spec that writes while the task waits) is covered by TC2.2 except its note on `ssr_await_check`, whose clicks still come after the settle; the write while the task waits is `ssr_await_write_check`.
+
+## ED1b result: one edit list per handler
+
+Base: `6d91fc8`. Row ED1b of docs/BOINK_CONSOLIDATE.md, done (2026-11-29). Design: `.tmp/design/ed1b.md`, option B. Option A (each report names its list) is held as row ED1c. Evidence is in `.tmp/ed1b/`.
+
+### ED1b.1 The change (`zig/boink/src/gen.zig`)
+
+| Place | Change |
+|---|---|
+| `editLists` | After the loop that fills the list set, the set is cut to one list: `if (out.items.len > 1) out.shrinkRetainingCapacity(1);`. The kept list is the first in source order of the edit statements |
+| Effect on a handler that edits two lists | The kept list keeps its `=` label and its reports, and applies them O(1). The edits of another list are plain writes: `append`, `prepend`, `concat`, `drop_at` and `[]` are written as any write; `swap`, `insert`, `update` and `set` keep their bounds check, with no report. That list reconciles in full by its keys, as before ED1b |
+| Engine, compile.zig | No change. The compile guard (`Handler.edits` 0 for two or more `=` lists) stays for a hand-written `Ctx.edit!` and for joined `Html.on_edit` acts |
+
+### ED1b.2 Output that changes
+
+| Module | Change |
+|---|---|
+| `examples/dvui_tpl/swap` (`Swap.roc`, act `both`) | The event label `click =/rows /next =/items` becomes `click /rows /next =/items`; the line `Ctx.edit!(boink_ctx, "append", "1")` goes; the explain comment `edits items rows` becomes `edits items`. Every other act is byte-identical |
+| Every other example (31 `.boink` files made again with the base and the capped boink) | Byte-identical |
+| Every golden (48 modules made again in a copy) | Byte-identical |
+
+### ED1b.3 Tests and mutant
+
+| Check | Result |
+|---|---|
+| Unit test "one edit list per handler (ED1b)" | A handler that edits `items` and `rows`, in both orders: the event has exactly one `=` (the first list), the act has one edit report (besides `arm`), and no report for the second list. A one-list handler keeps its report |
+| `examples/dvui_tpl/swap/swap.txt` `both` | `expect calls` 13 to 9: `items` applies its swap with no keys call; `rows` reconciles in full (the keys hole, the new label and the 7 kept labels) |
+| Mutant M1: the cap line removed | Killed by the unit test and by `swap.txt` (`.tmp/ed1b/mut.res`) |
+
+### ED1b.4 Gates (each capped, one at a time, under the shared lock; on `6d91fc8` + change, `.tmp/ed1b/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | The unit tests (97, with "one edit list per handler (ED1b)"), then 232 PASS, 0 FAIL; every golden byte-identical |
+| `zig build boink-lsp-test` | lsp: 0 failed |
+| `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed |
+| `scripts/ci.sh --only dvui-tpl,dvui-check` | dvui-check pass, dvui-tpl pass (`swap.txt` `both` 9 calls) |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+Not done: the `boink explain` note for the dropped list (design 3.1). The handler row prints `edits items` only.

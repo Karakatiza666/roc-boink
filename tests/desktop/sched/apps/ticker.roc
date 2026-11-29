@@ -14,7 +14,7 @@ import pf.Task
 import pf.WebSocket
 import core.TestHost
 
-# examples/dvui/ticker.roc with an html view (tests/desktop/sched/ticker.txt); the task
+# examples/dvui/ticker.roc with an html view (tests/dvui/sched/ticker.scm); the task
 # logic is the DVUI example's, unchanged. View: lines -> label (joined by "\n"),
 # text_input with on_submit -> input with on("submit").
 # Ticker. Handlers only edit the model (the wanted symbols,

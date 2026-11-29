@@ -105,7 +105,7 @@ expect {
 }
 
 # The holes (and keys holes) each step calls. The desktop engine must count the same
-# for the same steps (`expect calls` in tests/dvui/scripts/todos.txt, phase 7): an
+# for the same steps (`expect calls` in tests/dvui/scripts/todos.scm, phase 7): an
 # input calls the 4 root holes and not the keys; an add also the keys and the 2
 # holes of the new item; a toggle the keys and its item; a theme switch only the root
 # holes (the gated `Dvui.each` sees an unchanged list: no keys call, no item); a remove

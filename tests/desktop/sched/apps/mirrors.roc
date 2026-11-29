@@ -12,7 +12,7 @@ import pf.Args
 import pf.Task
 import core.TestHost
 
-# examples/dvui/mirrors.roc with an html view (tests/desktop/sched/mirrors.txt); the task
+# examples/dvui/mirrors.roc with an html view (tests/dvui/sched/mirrors.scm); the task
 # logic is the DVUI example's, unchanged.
 # Package sizes from two mirrors. Each package races the mirrors (the first
 # to answer wins, the other request is canceled) with a 2 s deadline; all

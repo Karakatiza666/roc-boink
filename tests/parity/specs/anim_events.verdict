@@ -1,0 +1,23 @@
+test "Parity anim_events"
+ok 1 size 200 300 1
+ok 2 advance 0
+ok 3 expect-text css "#log" "a1 start"
+ok 4 advance 1100
+ok 5 expect-text css "#log" "a1 start, a1 end"
+ok 6 expect-animations css "#boxes" 1 subtree
+ok 7 click css "#go"
+ok 8 advance 0
+ok 9 expect-text css "#log" "a1 start, a1 end, run"
+ok 10 expect-animations css "#t1" 1
+ok 11 expect-animations css "#boxes" 2 subtree
+ok 12 expect-animations css "#boxes" 0
+ok 13 advance 1100
+ok 14 expect-text css "#log" "a1 start, a1 end, run, t1 end"
+ok 15 click css "#go"
+ok 16 advance 300
+ok 17 click css "#go"
+ok 18 advance 0
+ok 19 expect-text css "#log" "a1 start, a1 end, run, t1 end, run, t1 cancel, run"
+ok 20 expect-text css "#all" "a1 animationstart fadein, a1 animationend fadein, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitionend opacity, t1 transitionrun opacity, t1 transitionstart opacity, t1 transitioncancel opacity, t1 transitionrun opacity, t1 transitionstart opacity"
+ok 21 expect-law
+passed 21 of 21

@@ -1,0 +1,88 @@
+test "DVUI scripts/tween"
+ok 1 click css "#fade_btn"
+ok 2 expect-count css "#box" 1
+ok 3 host "expect" "tween" "#box" "alpha=0"
+ok 4 host "expect" "transitions" "1"
+ok 5 advance 100
+ok 6 host "expect" "tween" "#box" "alpha=0.5"
+ok 7 advance 100
+ok 8 host "expect" "tween" "#box" "alpha=1"
+ok 9 host "expect" "transitions" "0"
+ok 10 click css "#fade_btn"
+ok 11 expect-count css "#box" 1
+ok 12 host "expect" "leaving" "1"
+ok 13 host "expect" "tween" "#box" "alpha=1"
+ok 14 advance 100
+ok 15 host "expect" "tween" "#box" "alpha=0.5"
+ok 16 expect-law
+ok 17 advance 100
+ok 18 expect-count css "#box" 0
+ok 19 host "expect" "leaving" "0"
+ok 20 host "expect" "transitions" "0"
+ok 21 click css "#fade_btn"
+ok 22 advance 200
+ok 23 click css "#fade_btn"
+ok 24 advance 100
+ok 25 host "expect" "tween" "#box" "alpha=0.5"
+ok 26 host "mark" "#box"
+ok 27 click css "#fade_btn"
+ok 28 host "expect" "leaving" "0"
+ok 29 host "expect" "kept" "#box"
+ok 30 host "expect" "tween" "#box" "alpha=0.5"
+ok 31 advance 100
+ok 32 host "expect" "tween" "#box" "alpha=1"
+ok 33 host "expect" "transitions" "0"
+ok 34 click css "#fly_btn"
+ok 35 host "expect" "tween" "#fly" "alpha=0 dy=20"
+ok 36 advance 100
+ok 37 host "expect" "tween" "#fly" "alpha=0.875 dy=2.5 dx=0"
+ok 38 advance 100
+ok 39 host "expect" "tween" "#fly" "alpha=1 dy=0"
+ok 40 click css "#fly_btn"
+ok 41 expect-count css "#fly" 0
+ok 42 host "expect" "leaving" "0"
+ok 43 click css "#slide_btn"
+ok 44 host "expect" "tween" "#slide" "height=0 width=1"
+ok 45 advance 100
+ok 46 host "expect" "tween" "#slide" "height=0.5"
+ok 47 advance 100
+ok 48 host "expect" "tween" "#slide" "height=1"
+ok 49 click css "#custom_btn"
+ok 50 host "expect" "tween" "#custom" "dx=8"
+ok 51 advance 100
+ok 52 host "expect" "tween" "#custom" "dx=4"
+ok 53 advance 100
+ok 54 host "expect" "tween" "#custom" "dx=0"
+ok 55 host "expect" "transitions" "0"
+ok 56 click css "#outer_btn"
+ok 57 host "expect" "tween" "#inner" "alpha=0"
+ok 58 advance 100
+ok 59 host "expect" "tween" "#inner" "alpha=0.5"
+ok 60 advance 100
+ok 61 host "expect" "transitions" "0"
+ok 62 host "motion" "reduce"
+ok 63 click css "#fade_btn"
+ok 64 host "expect" "transitions" "0"
+ok 65 host "expect" "leaving" "0"
+ok 66 expect-count css "#box" 0
+ok 67 click css "#fade_btn"
+ok 68 expect-count css "#box" 1
+ok 69 host "expect" "tween" "#box" "alpha=1"
+ok 70 host "expect" "transitions" "0"
+ok 71 click css "#always_btn"
+ok 72 host "expect" "tween" "#always" "alpha=0"
+ok 73 advance 200
+ok 74 host "expect" "tween" "#always" "alpha=1"
+ok 75 click css "#always_btn"
+ok 76 host "expect" "leaving" "1"
+ok 77 advance 100
+ok 78 host "expect" "tween" "#always" "alpha=0.5"
+ok 79 advance 100
+ok 80 expect-count css "#always" 0
+ok 81 host "motion" "full"
+ok 82 host "checks" "<label> data-boink-in: no frames=, it does not play (\"tween duration=200\")"
+ok 83 click css "#bad_btn"
+ok 84 expect-count css "#bad" 1
+ok 85 host "expect" "transitions" "0"
+ok 86 expect-law
+passed 86 of 86

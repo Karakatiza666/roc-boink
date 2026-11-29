@@ -1,0 +1,12 @@
+test "DVUI scripts/todos-tw"
+ok 1 fill css "#new" "milk"
+ok 2 press focused "Enter"
+ok 3 fill css "#new" "eggs"
+ok 4 press focused "Enter"
+ok 5 fill css "#new" "bread"
+ok 6 press focused "Enter"
+ok 7 host "toggle" "row checkbox" @1
+ok 8 pointer-move css "row.group" @0
+ok 9 host "expect" "styles" "tests/dvui/goldens/todos-tw.styles"
+ok 10 expect-law
+passed 10 of 10

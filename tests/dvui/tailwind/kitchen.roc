@@ -11,7 +11,7 @@ import "tw.css" as tw : Str
 
 # CSS M2: a wide sample of Tailwind v4 utilities and variants on desktop widgets, through
 # the general CSS path (tw.css: Tailwind's output for app.css, which scans this file).
-# tests/dvui/scripts/tailwind.txt checks the computed looks and lists, with `checks`,
+# tests/dvui/scripts/tailwind.scm checks the computed looks and lists, with `checks`,
 # exactly the check lines the unsupported utilities give (docs/gpu/styling-css.md 8).
 # Layout utilities (margins, `space-*`, `absolute`, insets) are left to the layout tests.
 Model : { on : Bool, dark : Bool, more : Bool }

@@ -1,0 +1,42 @@
+  @0 t1 start [task]
+  @0 t1 request GET http://a.test/validate/username?v=al
+  @50 t1 cancel (node gone)
+  @50 t1 response canceled
+  @50 t1 write dropped (canceled)
+  @50 t1 end (canceled)
+  @150 t2 start [task]
+  @150 t2 request GET http://a.test/validate/username?v=ali
+  @250 t2 response 200
+  @250 t2 write
+  @250 t2 cancel (node gone)
+  @250 t2 write dropped (canceled)
+  @250 t2 end (canceled)
+  @250 t3 start [on click]
+  @250 t3 write
+  @250 t3 defer applied
+  @250 t3 end
+  @250 t4 start [on click]
+  @250 t5 start [task]
+  @250 t6 start [task]
+  @250 t4 when: park
+  @250 t5 request GET http://a.test/validate/email?v=a@b.c
+  @250 t6 request GET http://a.test/validate/invite?v=x
+  @300 t5 response 200
+  @300 t5 write
+  @300 t5 cancel (node gone)
+  @300 t5 write dropped (canceled)
+  @300 t5 end (canceled)
+  @300 t4 when: park
+  @400 t6 response 200
+  @400 t6 write
+  @400 t6 cancel (node gone)
+  @400 t6 write dropped (canceled)
+  @400 t6 end (canceled)
+  @400 t4 write
+  @400 t4 request POST http://a.test/signup
+  @430 t4 response 201
+  @430 t4 write
+  @430 t4 write
+  @430 t4 defer applied
+  @430 t4 end
+  @430 exit: 6 task(s) started, 0 left, 0 fiber stack(s) in use

@@ -1,0 +1,13 @@
+test "DVUI real/dashboard"
+ok 1 host "real"
+ok 2 until 3000 expect-text css "label" "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"
+ok 3 host "expect" "running" "4"
+ok 4 expect-text css "column" "Reload@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))loading..."
+ok 5 until 8000 expect-text css "column" "Reload@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: failed (timed out)\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))total: 12 visits"
+ok 6 host "expect" "running" "0"
+ok 7 click css "#reload"
+ok 8 until 3000 host "expect" "running" "4"
+ok 9 click css "#reload"
+ok 10 until 3000 host "expect" "running" "4"
+ok 11 expect-text css "label" "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"
+passed 11 of 11

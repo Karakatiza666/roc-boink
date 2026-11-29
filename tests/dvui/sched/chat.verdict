@@ -1,0 +1,71 @@
+test "Sched chat"
+ok 1 host "ws" "wss://chat.test/ws/chat" "accept" "50"
+ok 2 host "ws" "wss://chat.test/ws/presence" "accept" "80"
+ok 3 host "route" "GET" "https://chat.test/api/history?limit=50" "200" "alice\thello\nbob\tyo" "150"
+ok 4 host "sim"
+ok 5 host "expect" "conns" "0"
+ok 6 expect-text css "main" @0 "connectingSend"
+ok 7 advance 100
+ok 8 host "expect" "conns" "2"
+ok 9 host "ws" "wss://chat.test/ws/chat" "send" "carol\tfirst"
+ok 10 expect-text css "label" @0 "carol: first"
+ok 11 advance 50
+ok 12 expect-text css "label" @0 "alice: hello\nbob: yo\ncarol: first"
+ok 13 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 14 host "ws" "wss://chat.test/ws/presence" "send" "typing\tbob"
+ok 15 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstbob is typing...Send"
+ok 16 advance 2000
+ok 17 host "ws" "wss://chat.test/ws/presence" "send" "typing\tbob"
+ok 18 host "ws" "wss://chat.test/ws/presence" "send" "typing\tdave"
+ok 19 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstbob, dave are typing...Send"
+ok 20 advance 2999
+ok 21 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstbob, dave are typing...Send"
+ok 22 advance 1
+ok 23 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 24 dispatch css "input" "input" "he"
+ok 25 host "expect" "sent" "wss://chat.test/ws/presence" "typing\tme"
+ok 26 dispatch css "input" "input" "hel"
+ok 27 host "expect" "sent" "wss://chat.test/ws/presence" "none"
+ok 28 advance 2000
+ok 29 dispatch css "input" "input" "hell"
+ok 30 host "expect" "sent" "wss://chat.test/ws/presence" "typing\tme"
+ok 31 click css "button"
+ok 32 host "expect" "sent" "wss://chat.test/ws/chat" "hell"
+ok 33 host "expect" "sent" "wss://chat.test/ws/chat" "none"
+ok 34 expect-text css "main" @0 "readyalice: hello\nbob: yo\ncarol: firstSend"
+ok 35 host "ws" "wss://chat.test/ws/chat" "send" "me\thell"
+ok 36 expect-text css "label" @0 "alice: hello\nbob: yo\ncarol: first\nme: hell"
+ok 37 advance 20000
+ok 38 host "expect" "sent" "wss://chat.test/ws/presence" "alive"
+ok 39 host "ws" "wss://chat.test/ws/chat" "close" "4000" "bye"
+ok 40 host "expect" "conns" "1"
+ok 41 dispatch css "input" "input" "lost"
+ok 42 host "expect" "sent" "wss://chat.test/ws/presence" "typing\tme"
+ok 43 click css "button"
+ok 44 expect-text css "main" @0 "offline: not sentalice: hello\nbob: yo\ncarol: first\nme: hellSend"
+ok 45 advance 549
+ok 46 host "expect" "conns" "1"
+ok 47 advance 1
+ok 48 host "expect" "conns" "2"
+ok 49 host "ws" "wss://chat.test/ws/chat" "send" "erin\tback"
+ok 50 expect-text css "label" @0 "alice: hello\nbob: yo\ncarol: first\nme: hell\nerin: back"
+ok 51 host "ws" "wss://chat.test/ws/presence" "send" "typing\tbob"
+ok 52 host "ws" "wss://chat.test/ws/presence" "refuse" "HTTP 503"
+ok 53 host "ws" "wss://chat.test/ws/presence" "refuse" "HTTP 503"
+ok 54 host "ws" "wss://chat.test/ws/presence" "accept" "10"
+ok 55 host "ws" "wss://chat.test/ws/presence" "drop"
+ok 56 host "expect" "conns" "1"
+ok 57 expect-text css "label" @0 "alice: hello\nbob: yo\ncarol: first\nme: hell\nerin: back"
+ok 58 advance 500
+ok 59 advance 1000
+ok 60 host "expect" "conns" "1"
+ok 61 advance 2009
+ok 62 host "expect" "conns" "1"
+ok 63 advance 1
+ok 64 host "expect" "conns" "2"
+ok 65 advance 19999
+ok 66 host "expect" "sent" "wss://chat.test/ws/presence" "none"
+ok 67 advance 1
+ok 68 host "expect" "sent" "wss://chat.test/ws/presence" "alive"
+ok 69 host "expect" "running" "3"
+passed 69 of 69

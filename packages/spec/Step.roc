@@ -98,6 +98,22 @@ Step := [
 	ExpectStorage(Str, Str),
 	ExpectNoStorage(Str),
 	ExpectSaved(Str, Str),
+	ExpectCss({ target : Loc, prop : Str, value : Str }),
+	ExpectAnimating(Bool),
+	ExpectAnimations({ target : Loc, count : U64, subtree : Bool }),
+	ExpectKeyframes(U64),
+	ExpectFrames(U64),
+	ExpectScroll({ x : Dec, y : Dec }),
+	ExpectEntry(Loc, Str),
+	## The app's handler for `event` on the element runs with `data`, with no input
+	## simulated (the task scripts' `type` and `fire`; docs/BOINK_SPECS.md 6.10).
+	Dispatch({ target : Loc, event : Str, data : Str }),
+	ExpectStatus({ url : Str, status : U64 }),
+	ExpectHeader({ url : Str, name : Str, value : Str }),
+	ExpectBodyHas({ url : Str, text : Str }),
+	ExpectBodyLacks({ url : Str, text : Str }),
+	ExpectHydrated,
+	ExpectAdopted,
 	Host({ words : List(Str), nth : [Unique, Nth(U64)] }),
 ].{
 	is_eq : _
@@ -121,9 +137,13 @@ Step := [
 	Host : [Native, Web, Desktop, Dvui, DvuiWalk, Macos]
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
+	## `Page` is the path of the page the web runner opens on the run's base URL
+	## (a page of an external server, docs/BOINK_SPECS.md 6.6), in place of
+	## serve.mjs's `/NAME/` page of the app. `Hosts` names the only runners that
+	## run the spec; the others skip it with one line (`runs_on`).
 	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
 	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
-	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str })]
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str }), Page(Str), Hosts(List(Host))]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -344,6 +364,19 @@ Step := [
 		Ok($out)
 	}
 
+	## Whether a runner runs a spec: a spec with `(hosts HOST...)` in its setup
+	## runs on those runners only. The others skip it with one line
+	## (`Emit.skip`), which is not a failure; no other step is read.
+	runs_on : Spec, Host -> Bool
+	runs_on = |spec, host|
+		spec.setup.all(
+			|s|
+				match s {
+					Hosts(hs) => hs.contains(host)
+					_ => Bool.True
+				},
+		)
+
 	## The view vocabulary of a runner's app: DVUI (on the engine and on the
 	## walk) runs `window`, `row`, `button`...; macOS its own vocabulary; the other
 	## runners run HTML.
@@ -408,6 +441,40 @@ Step := [
 		}
 	}
 
+	## Why the web runner cannot run a step of a spec that opens a served page
+	## (`(page PATH)`, docs/BOINK_SPECS.md 6.6): the page is the server's, so it
+	## has no test clock (serve.mjs adds test-clock.js only to its own `/NAME/`
+	## pages with `manual-time`), and the steps that need the clock are refused.
+	page_refusal : Spec, Host -> Try({}, Scm.Problem)
+	page_refusal = |spec, host| {
+		has_page = spec.setup.any(
+			|s|
+				match s {
+					Page(_) => Bool.True
+					_ => Bool.False
+				},
+		)
+		if host != Web or !has_page {
+			return Ok({})
+		}
+		for p in spec.steps {
+			if (p.only.is_empty() or p.only.contains(Web)) and Step.clocked(p.step) {
+				return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)" })
+			}
+		}
+		Ok({})
+	}
+
+	## The steps the web runner runs on its test clock (`testClock`): virtual
+	## time, intervals and the frame and animation counts.
+	clocked : Step -> Bool
+	clocked = |step|
+		match step {
+			Advance(_) | TickInterval(_) | ExpectAnimating(_) | ExpectFrames(_) => Bool.True
+			Until({ check, .. }) => Step.clocked(check)
+			_ => Bool.False
+		}
+
 	## Why a step cannot run on a host (docs/BOINK_SPECS.md 5 and 6.1): the one
 	## list of every runner's refusals, so every runner refuses with the same
 	## `error` line.
@@ -421,7 +488,9 @@ Step := [
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
 			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
 			(Web, Reload) | (Web, ExpectStorage(_, _)) | (Web, ExpectNoStorage(_)) => Ok("storage steps come with SP5 (roc-playwright add_init_script!)")
+			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
+			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
@@ -433,6 +502,8 @@ Step := [
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
+			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and desktop runners have)")
+			(Native, ExpectEntry(_, _)) => Ok("the native runner does not read it yet")
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Desktop, Navigate(_)) | (Desktop, Back) | (Desktop, Forward) | (Desktop, ExpectLocation(_)) => Ok("the desktop platform has no location")
 			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
@@ -440,6 +511,7 @@ Step := [
 			(Desktop, EmitPort(_)) | (Desktop, AnswerPort(_)) | (Desktop, ExpectPortSent(_)) => Ok("the desktop platform has no ports")
 			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(DvuiWalk, EmitPort(_)) | (DvuiWalk, AnswerPort(_)) | (DvuiWalk, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
+			(Dvui, s) | (DvuiWalk, s) if Step.css_check(s) => Ok("DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions)")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
@@ -458,8 +530,9 @@ Step := [
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
-			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) => Bool.True
+			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
+			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Until({ check, .. }) => Step.desktop_runs(check)
 			_ => Bool.False
 		}
@@ -472,13 +545,13 @@ Step := [
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
-			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) => Bool.True
+			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
 
 	## The steps the macOS runner reads (`platforms/macos/engine/linux_host.zig` and
-	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.6).
+	## `platforms/macos/host/test/Steps.swift`, spec mode; docs/BOINK_SPECS.md 6.11).
 	## `Press` (at the focus: the shortcut matcher of C4, `Meta` is Command, `Alt` is
 	## Option) and `PointerMove` (the hover chain) are read since step M7. `StubHttp`,
 	## `StubHttpReject`, `RunEffect` and `ExpectPendingEffects` (simulated HTTP, the rules of
@@ -511,6 +584,37 @@ Step := [
 			Focus(_) | PointerMove(_) | ExpectFocused(_) | ExpectVisible(_) | Scheme(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_walk_runs(check)
 			_ => Step.dvui_runs(step)
+		}
+
+	## The checks of CSS animations, computed style and the frame clock (the
+	## typed parity checks, docs/BOINK_SPECS.md 6.5): the web and desktop
+	## runners run them; DVUI has no CSS.
+	css_check : Step -> Bool
+	css_check = |step|
+		match step {
+			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) => Bool.True
+			Until({ check, .. }) => Step.css_check(check)
+			_ => Bool.False
+		}
+
+	## The checks of a page as a server sent it (docs/BOINK_SPECS.md 6.6): the
+	## raw HTTP response of a URL and the hydration of the server's nodes. Only
+	## the web runner reads them.
+	served : Step -> Bool
+	served = |step|
+		match step {
+			ExpectStatus(_) | ExpectHeader(_) | ExpectBodyHas(_) | ExpectBodyLacks(_) | ExpectHydrated | ExpectAdopted => Bool.True
+			Until({ check, .. }) => Step.served(check)
+			_ => Bool.False
+		}
+
+	## The core steps that need a rendered page: a viewport, media preferences,
+	## layout, computed style or an animation clock. TestHost has none of them.
+	rendered : Step -> Bool
+	rendered = |step|
+		match step {
+			Size(_) | Scheme(_) | Motion(_) | Wheel(_, _) | ExpectRect(_) => Bool.True
+			_ => Step.css_check(step)
 		}
 
 	## The reason the desktop or DVUI driver gives for a step it does not read.
@@ -611,6 +715,20 @@ Step := [
 			ExpectStorage(_, _) => "expect-storage"
 			ExpectNoStorage(_) => "expect-no-storage"
 			ExpectSaved(_, _) => "expect-saved"
+			ExpectCss(_) => "expect-css"
+			ExpectAnimating(_) => "expect-animating"
+			ExpectAnimations(_) => "expect-animations"
+			ExpectKeyframes(_) => "expect-keyframes"
+			ExpectFrames(_) => "expect-frames"
+			ExpectScroll(_) => "expect-scroll"
+			ExpectEntry(_, _) => "expect-entry"
+			Dispatch(_) => "dispatch"
+			ExpectStatus(_) => "expect-status"
+			ExpectHeader(_) => "expect-header"
+			ExpectBodyHas(_) => "expect-body-has"
+			ExpectBodyLacks(_) => "expect-body-lacks"
+			ExpectHydrated => "expect-hydrated"
+			ExpectAdopted => "expect-adopted"
 			Host(_) => "host"
 		}
 
@@ -633,7 +751,14 @@ Step := [
 		}
 
 	host_steps : List(Str)
-	host_steps = ["size", "scheme", "motion", "ime", "wheel", "drag", "expect-rect", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host"]
+	host_steps = ["ime", "drag", "screenshot", "mark", "delta", "bench", "labels", "slide", "dump", "expect-anim", "expect-leaving", "scroll", "expect-rows", "expect-views", "expect-appkit", "frame", "step-source", "expect-surfaces", "expect-scene", "worker-pool", "await-work", "expect-workers", "host", "dispatch"]
+
+	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
+	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
+	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
+	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7).
+	web_host : List(Str) -> Bool
+	web_host = |words| words == ["resub"]
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -645,6 +770,8 @@ Step := [
 			File(_) => "file"
 			Storage({ area: Local, .. }) => "local-storage"
 			Storage({ area: Session, .. }) => "session-storage"
+			Page(_) => "page"
+			Hosts(_) => "hosts"
 		}
 
 	# ------------------------------------------------------------ the cursor
@@ -1080,6 +1207,53 @@ Step := [
 		Ok((s, c1))
 	}
 
+	## The URL of a served-page check: a path on the run's base URL (`/...`) or
+	## an absolute `http://` or `https://` URL.
+	url_arg : Cur -> Try((Str, Cur), Scm.Problem)
+	url_arg = |c| {
+		(i, c1) = Step.item(c, "a URL")?
+		s = match i {
+			F(sx) => Scm.string(sx, "a URL")?
+			T(t) => t.text
+		}
+		if !(s.starts_with("/") or s.starts_with("http://") or s.starts_with("https://")) {
+			return Err(Scm.bad(Step.sx_of(i), "a URL is a path on the run's base URL (/...) or an http:// or https:// URL, got \"${s}\""))
+		}
+		Ok((s, c1))
+	}
+
+	## A served-page check of a URL and a text that must not be empty.
+	on_url : ({ url : Str, text : Str } -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
+	on_url = |make| |c| {
+		(u, c1) = Step.url_arg(c)?
+		(t, c2) = Step.name_text(c1, "the text")?
+		Ok((make({ url: u, text: t }), c2))
+	}
+
+	## `(hosts HOST...)`: the runners that run the spec, each once.
+	hosts_setup : Cur -> Try((Setup, Cur), Scm.Problem)
+	hosts_setup = |c| {
+		var $c = c
+		var $out = []
+		while Step.has_more($c) {
+			(i, next) = Step.item($c, "a host")?
+			h = match i {
+				F(sx) => Scm.symbol(sx, "a host")?
+				T(t) => t.text
+			}
+			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is native, web, desktop, dvui or dvui-walk")
+			if $out.contains(host) {
+				return Err(Scm.bad(Step.sx_of(i), "host ${h} is named twice"))
+			}
+			$out = $out.append(host)
+			$c = next
+		}
+		if $out.is_empty() {
+			return Err({ pos: c.pos, message: "hosts names at least one host: native, web, desktop, dvui or dvui-walk" })
+		}
+		Ok((Hosts($out), $c))
+	}
+
 	## The period of an interval, 1 to 2147483647 ms.
 	period : Cur -> Try((U64, Cur), Scm.Problem)
 	period = |c| {
@@ -1400,6 +1574,14 @@ Step := [
 					"subs" => Ok("(expect-subs ...)")
 					"rect" => Ok("(expect-rect ...)")
 					"delta" => Ok("(delta ...)")
+					"css" => Ok("(expect-css ...)")
+					"animating" => Ok("(expect-animating ...)")
+					"animations" => Ok("(expect-animations ...)")
+					"keyframes" => Ok("(expect-keyframes ...)")
+					"frames" => Ok("(expect-frames ...)")
+					"entry" => Ok("(expect-entry ...)")
+					# `expect scroll SEL X Y` of an element stays a host line.
+					"scroll" if words.get(2) == Ok("viewport") => Ok("(expect-scroll ...)")
 					_ => Err(None)
 				}
 			[verb, ..] =>
@@ -1416,7 +1598,10 @@ Step := [
 					"ime" => Ok("(ime ...)")
 					"labels" => Ok("(labels ...)")
 					"args" => Ok("(setup (args ...))")
-					"sim" => Ok("(setup (seed N))")
+					# A bare `(host sim)` starts the simulation after the host lines of its world
+					# (`route`, `ws`, `process` ...), as the old task scripts did (SP4e); with a
+					# seed it is the setup's.
+					"sim" if words.len() > 1 => Ok("(setup (seed N))")
 					_ => Err(None)
 				}
 			[] => Err(None)
@@ -1792,6 +1977,83 @@ Step := [
 				Ok((ExpectSaved(n, t), c2))
 			},
 		},
+		{
+			name: "expect-css",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(prop, c2) = Step.bare_name(c1, "the CSS property")?
+				(value, c3) = Step.text(c2, "the computed value")?
+				Ok((ExpectCss({ target, prop, value }), c3))
+			},
+		},
+		{
+			name: "expect-animating",
+			arity: Exactly(1),
+			parse: |c| {
+				(b, c1) = Step.boolean(c, "the expected value")?
+				Ok((ExpectAnimating(b), c1))
+			},
+		},
+		{
+			name: "expect-animations",
+			arity: Between(2, 3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(k, c2) = Step.uint(c1, "the animation count")?
+				(subtree, c3) = if (Step.has_more(c2)) Step.choice(c2, "word", [("subtree", Bool.True)])? else (Bool.False, c2)
+				Ok((ExpectAnimations({ target, count: k, subtree }), c3))
+			},
+		},
+		{ name: "expect-keyframes", arity: Exactly(1), parse: Step.count(|n| ExpectKeyframes(n), "the spec count") },
+		{ name: "expect-frames", arity: Exactly(1), parse: Step.count(|n| ExpectFrames(n), "the frame count") },
+		{
+			name: "expect-scroll",
+			arity: Exactly(2),
+			parse: |c| {
+				(x, c1) = Step.dec(c, "x")?
+				(y, c2) = Step.dec(c1, "y")?
+				Ok((ExpectScroll({ x, y }), c2))
+			},
+		},
+		{ name: "expect-entry", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectEntry(l, t), "the entry") },
+		{
+			name: "dispatch",
+			arity: Exactly(3),
+			parse: |c| {
+				(target, c1) = Step.loc(c)?
+				(event, c2) = Step.bare_name(c1, "the event")?
+				(data, c3) = Step.text(c2, "the data")?
+				Ok((Dispatch({ target, event, data }), c3))
+			},
+		},
+		{
+			name: "expect-status",
+			arity: Exactly(2),
+			parse: |c| {
+				(u, c1) = Step.url_arg(c)?
+				(i, c2) = Step.item(c1, "the status")?
+				status = Scm.unsigned(Step.sx_of(i), "the status")?
+				if status < 100 or status > 999 {
+					return Err(Scm.bad(Step.sx_of(i), "an HTTP status is 100 to 999"))
+				}
+				Ok((ExpectStatus({ url: u, status }), c2))
+			},
+		},
+		{
+			name: "expect-header",
+			arity: Exactly(3),
+			parse: |c| {
+				(u, c1) = Step.url_arg(c)?
+				(n, c2) = Step.bare_name(c1, "the header name")?
+				(value, c3) = Step.text(c2, "the header value")?
+				Ok((ExpectHeader({ url: u, name: n, value }), c3))
+			},
+		},
+		{ name: "expect-body-has", arity: Exactly(2), parse: Step.on_url(|r| ExpectBodyHas(r)) },
+		{ name: "expect-body-lacks", arity: Exactly(2), parse: Step.on_url(|r| ExpectBodyLacks(r)) },
+		{ name: "expect-hydrated", arity: Exactly(0), parse: Step.bare(ExpectHydrated) },
+		{ name: "expect-adopted", arity: Exactly(0), parse: Step.bare(ExpectAdopted) },
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
 
@@ -1898,16 +2160,21 @@ Step := [
 
 	## An attribute name: a bare word or a string in a form.
 	attr_name : Cur -> Try((Str, Cur), Scm.Problem)
-	attr_name = |c| {
-		(i, c1) = Step.item(c, "the attribute name")?
+	attr_name = |c| Step.bare_name(c, "the attribute name")
+
+	## A name that is a bare word or a string in a form (an attribute, a CSS
+	## property), not empty.
+	bare_name : Cur, Str -> Try((Str, Cur), Scm.Problem)
+	bare_name = |c, what| {
+		(i, c1) = Step.item(c, what)?
 		n = match i {
 			F(Sym(s, _)) => s
 			F(Str(s, _)) => s
-			F(sx) => return Err(Scm.bad(sx, "an attribute name is a bare word or a string"))
+			F(sx) => return Err(Scm.bad(sx, "${what} is a bare word or a string"))
 			T(t) => t.text
 		}
 		if n == "" {
-			return Err(Scm.bad(Step.sx_of(i), "the attribute name must not be empty"))
+			return Err(Scm.bad(Step.sx_of(i), "${what} must not be empty"))
 		}
 		Ok((n, c1))
 	}
@@ -1970,6 +2237,15 @@ Step := [
 		},
 		{ name: "local-storage", arity: Exactly(2), parse: Step.storage_item(Local) },
 		{ name: "session-storage", arity: Exactly(2), parse: Step.storage_item(Session) },
+		{
+			name: "page",
+			arity: Exactly(1),
+			parse: |c| {
+				(s, c1) = Step.location(c)?
+				Ok((Page(s), c1))
+			},
+		},
+		{ name: "hosts", arity: Between(1, 5), parse: Step.hosts_setup },
 	]
 
 	## `(local-storage KEY VALUE)`, `(session-storage KEY VALUE)`: a seeded store entry.
@@ -2125,7 +2401,7 @@ expect problem_of("(test \"t\"\n  (steps\n    (click (label \"a\"))\n    (clik (
 expect problem_of("(test \"t\" (steps (click (label \"a\") (label \"b\"))))") == "1:18: click takes 1 argument(s), got 2"
 expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unknown locator kind button; expected role, label, text, test-id or css"
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
-expect problem_of("(test \"t\" (steps\n  (size 320 200)))") == "2:3: size is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui, dvui-walk or macos"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
@@ -2137,7 +2413,7 @@ expect problem_of("(test \"t\" (steps (run-effect 0)))") == "1:30: the effect oc
 expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: press repeats Shift"
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
-expect problem_of("(test \"t\" (steps (until 100 (expect-rect (css \"#a\") 1 2 3 4))))") == "1:18: until is a host step; put it in (only HOST ...)"
+expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"
 
 ## The macOS animation checks (host steps).
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
@@ -2153,3 +2429,123 @@ expect problem_of("(test \"t\" (steps (expect-leaving 0)))") == "1:18: expect-le
 # Why `Native.check` refuses the effect steps (`Native.run!` runs them).
 no_effects : Str
 no_effects = "Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native)"
+
+## The typed parity checks (docs/BOINK_SPECS.md 6.5): core steps of the web and
+## desktop runners; native and DVUI refuse them, with their reasons; a desktop
+## host line of the same check is an error.
+expect {
+	text =
+		\\(test "p" (steps
+		\\  (expect-css (css "#a") opacity "1")
+		\\  (expect-animating false)
+		\\  (expect-animations (css "#a") 2 subtree)
+		\\  (expect-animations (css "#b") 0)
+		\\  (expect-keyframes 9)
+		\\  (expect-frames 4)
+		\\  (expect-scroll 0 948)
+		\\  (size 200 300)
+		\\  (expect-entry (css "#log") "a1 start")))
+	a = { by: Css("#a"), nth: Unique }
+	steps_of(text)
+		== [
+			ExpectCss({ target: a, prop: "opacity", value: "1" }),
+			ExpectAnimating(Bool.False),
+			ExpectAnimations({ target: a, count: 2, subtree: Bool.True }),
+			ExpectAnimations({ target: { by: Css("#b"), nth: Unique }, count: 0, subtree: Bool.False }),
+			ExpectKeyframes(9),
+			ExpectFrames(4),
+			ExpectScroll({ x: 0, y: 948 }),
+			Size({ width: 200, height: 300, scale: 1 }),
+			ExpectEntry({ by: Css("#log"), nth: Unique }, "a1 start"),
+		]
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps (expect-css (css \"#a\") opacity \"1\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).is_ok()
+		and Step.for_host(spec, Desktop).is_ok()
+		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-css does not run on native: TestHost has no layout, style or animation clock (the web and desktop runners have); put it in (only ...) for the other hosts")
+		and Step.for_host(spec, Dvui).map_err(Scm.describe) == Err("1:18: expect-css does not run on dvui: DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions); put it in (only ...) for the other hosts")
+}
+expect {
+	spec = Step.parse("(test \"a\" (steps (expect-entry (css \"#a\") \"x\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).is_ok() and Step.for_host(spec, Desktop).is_ok() and Step.for_host(spec, DvuiWalk).is_err()
+}
+expect problem_of("(test \"t\" (steps (only desktop (host expect css \"#a\" opacity \"1\"))))") == "1:32: host expect has a spec step: write (expect-css ...)"
+expect problem_of("(test \"t\" (steps (only desktop (host expect entry \"#a\" \"x\"))))") == "1:32: host expect has a spec step: write (expect-entry ...)"
+
+## The served-page checks and the web setup (docs/BOINK_SPECS.md 6.6).
+expect {
+	source = "(test \"s\" (setup (page \"/items/3\") (hosts web)) (steps (expect-status \"/items/3\" 200) (expect-header \"/x.js\" content-type \"text/javascript\") (expect-body-has \"/\" \"<div\") (expect-body-lacks \"https://a.test/\" \"</script><!--\") (expect-hydrated)))"
+	match Step.parse(source) {
+		Ok(spec) =>
+			spec.setup == [Page("/items/3"), Hosts([Web])]
+				and spec.steps.map(|p| p.step) == [ExpectStatus({ url: "/items/3", status: 200 }), ExpectHeader({ url: "/x.js", name: "content-type", value: "text/javascript" }), ExpectBodyHas({ url: "/", text: "<div" }), ExpectBodyLacks({ url: "https://a.test/", text: "</script><!--" }), ExpectHydrated]
+				and Step.runs_on(spec, Web)
+				and !Step.runs_on(spec, Native)
+				and !Step.runs_on(spec, Desktop)
+		Err(_) => Bool.False
+	}
+}
+expect problem_of("(test \"s\" (steps (expect-status \"items\" 200)))") == "1:33: a URL is a path on the run's base URL (/...) or an http:// or https:// URL, got \"items\""
+expect problem_of("(test \"s\" (steps (expect-status \"/\" 99)))") == "1:37: an HTTP status is 100 to 999"
+expect problem_of("(test \"s\" (steps (expect-body-has \"/\" \"\")))") == "1:39: the text must not be empty"
+expect problem_of("(test \"s\" (setup (hosts web web)) (steps (expect-law)))") == "1:29: host web is named twice"
+expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, desktop, dvui or dvui-walk"
+
+## A served page has no test clock: the web runner refuses its clock steps, also in
+## an `until` and in an `only web` block; other runners and app pages keep them.
+expect {
+	served = Step.parse("(test \"p\" (setup (page \"/a\")) (steps (expect-law) (only web (until 50 (expect-frames 1)))))") ?? { name: "", setup: [], steps: [] }
+	app_page = Step.parse("(test \"a\" (setup (app \"a.roc\")) (steps (advance 5)))") ?? { name: "", setup: [], steps: [] }
+	Step.page_refusal(served, Web).map_err(Scm.describe) == Err("1:61: until does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)")
+		and Step.page_refusal(served, Native) == Ok({})
+		and Step.page_refusal(app_page, Web) == Ok({})
+}
+
+## A spec with no `hosts` runs everywhere; a served-page check is refused off the web.
+expect {
+	match Step.parse("(test \"s\" (steps (expect-hydrated)))") {
+		Ok(spec) =>
+			Step.runs_on(spec, Native)
+				and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-hydrated does not run on native: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts")
+				and Step.for_host(spec, Web).is_ok()
+		Err(_) => Bool.False
+	}
+}
+
+## `expect-adopted` (DP2): a served-page check with no argument, refused off the web.
+expect {
+	match Step.parse("(test \"s\" (steps (expect-adopted)))") {
+		Ok(spec) =>
+			spec.steps.map(|p| p.step) == [ExpectAdopted]
+				and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-adopted does not run on native: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts")
+				and Step.for_host(spec, Web).is_ok()
+		Err(_) => Bool.False
+	}
+}
+
+## The web host lines (`Step.web_host`, SP4a): `resub` runs on the web in an `only web`
+## block; another host line there is refused, and native refuses `resub` too.
+expect {
+	text =
+		\\(test "r" (steps (only web (host resub)) (only web native (host toggle "#a"))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	resub = Step.parse("(test \"r\" (steps (only web native (host resub))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:59: host does not run on web: a host step of another runner")
+		and Step.for_host(resub, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([Host({ words: ["resub"], nth: Unique })])
+		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
+}
+
+## `dispatch` (SP4e): a host step of the desktop and DVUI drivers, in an `only` block;
+## its canonical line reads back to the same step; web and native refuse it.
+expect {
+	text =
+		\\(test "d" (steps (only desktop dvui (dispatch (css "input" :nth 1) input "ro")) (only web native (dispatch (css "#a") focus ""))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	d = Dispatch({ target: { by: Css("input"), nth: Nth(1) }, event: "input", data: "ro" })
+	spec.steps.map(|p| p.step).first() == Ok(d)
+		and Step.for_host(spec, Desktop).is_ok()
+		and Step.for_host(spec, Dvui).is_ok()
+		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:98: dispatch does not run on web: a host step of another runner")
+}
+expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"

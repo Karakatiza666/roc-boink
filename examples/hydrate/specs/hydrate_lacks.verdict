@@ -1,0 +1,4 @@
+test "hydrate: the body has what lacks says it does not"
+ok 1 expect-body-has "/hydrate/" "Hello, Ada!"
+fail 2 expect-body-lacks "/hydrate/" "Hello, Ada!"
+failed at step 2 of 2

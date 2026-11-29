@@ -1,0 +1,51 @@
+test "Sched notes"
+ok 1 host "file" "/n/a.txt" "hello"
+ok 2 host "file" "/n/b.txt" "second note"
+ok 3 host "process" "wc" "0" "      2\n" "30"
+ok 4 host "sim"
+ok 5 advance 0
+ok 6 expect-text css "#path" "/n/a.txt"
+ok 7 expect-attr css "#text" "value" "hello"
+ok 8 advance 3000
+ok 9 expect-text css "#clock" "up 3 s"
+ok 10 dispatch css "#text" "input" "hello w"
+ok 11 advance 500
+ok 12 dispatch css "#text" "input" "hello world"
+ok 13 advance 999
+ok 14 host "expect" "file" "/n/a.txt" "hello"
+ok 15 advance 1
+ok 16 host "expect" "file" "/n/a.txt" "hello world"
+ok 17 expect-text css "#status" "saved "
+ok 18 host "file" "/n/a.txt" "from elsewhere"
+ok 19 advance 1
+ok 20 expect-attr css "#text" "value" "from elsewhere"
+ok 21 expect-text css "#status" "reloaded "
+ok 22 dispatch css "#text" "input" "mine"
+ok 23 host "file" "/n/a.txt" "theirs"
+ok 24 advance 1
+ok 25 expect-attr css "#text" "value" "mine"
+ok 26 expect-text css "#status" "changed on disk "
+ok 27 click css "#count"
+ok 28 advance 30
+ok 29 expect-text css "#status" "changed on disk 2 words"
+ok 30 click css "#copy"
+ok 31 host "expect" "clipboard" "mine"
+ok 32 click css "#paste"
+ok 33 expect-attr css "#text" "value" "minemine"
+ok 34 host "chooser" "dismiss"
+ok 35 click css "#open"
+ok 36 advance 1
+ok 37 expect-text css "#status" "nothing opened 2 words"
+ok 38 host "chooser" "/n/b.txt"
+ok 39 click css "#open"
+ok 40 advance 1
+ok 41 expect-text css "#path" "/n/b.txt"
+ok 42 expect-attr css "#text" "value" "second note"
+ok 43 host "chooser" "/n/gone.txt"
+ok 44 click css "#open"
+ok 45 advance 1
+ok 46 expect-text css "#status" "error: not found: /n/gone.txt 2 words"
+ok 47 click css "#help"
+ok 48 advance 1
+ok 49 host "expect" "running" "2"
+passed 49 of 49

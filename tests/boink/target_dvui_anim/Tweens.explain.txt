@@ -7,6 +7,6 @@ Tweens.boink:31:23  static  in:custom = Tween.intro(Tween.custom({ frame: |t, _u
 Tweens.boink:32:21  static  in:spin = Tween.intro(spin({})) (<script>)  reads nothing
 Tweens.boink:34:33  handler  click, full  writes items
 Tweens.boink:35:3  keys  {#each items as t (t.id)}  reads items
-Tweens.boink:36:13  hole  id  reads items items.id
+Tweens.boink:36:13  hole  id  reads items.id
 Tweens.boink:36:19  static  animate:flip|always = Tween.animate(Tween.flip({ duration: 200, easing: Linear }).always()) (dvui.Tween)  reads nothing
-Tweens.boink:37:13  hole  id  reads items items.id
+Tweens.boink:37:13  hole  id  reads items.id

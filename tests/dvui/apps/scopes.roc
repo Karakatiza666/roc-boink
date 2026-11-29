@@ -11,7 +11,7 @@ import core.Io
 import core.Lens
 import pf.Task
 
-# Scheduler II edge cases (phase 11, tests/dvui/sched/scopes.txt and
+# Scheduler II edge cases (phase 11, tests/dvui/sched/scopes.scm and
 # crash.txt): spawn and await (twice), a scope that ends with an unawaited child,
 # `Task.scope!` with a defer, `all!` (in order; the first error cancels the
 # others), `race!` (losers canceled), `timeout!`, a cancel that cascades to

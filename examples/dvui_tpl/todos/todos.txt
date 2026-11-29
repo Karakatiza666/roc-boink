@@ -6,9 +6,10 @@ expect text label "0 left"
 # scopes into the view (step DL, docs/dvui/TEMPLATES.md): typing runs the value hole (1); an
 # add writes all: the title, theme, value and footer holes, the keys hole and the new item's
 # 2 holes (7; an empty title: 5); a toggle the title and theme holes (they share the
-# window's set), the footer and the item's 2 holes (5); a remove the title, theme, footer
-# and keys holes (4); the theme button the window's 2 holes (2). Total 73 in 19 events;
-# Dvui.roc (tests/dvui/scripts/todos.txt) 76.
+# window's set), the footer and the item's checkbox hole (4: the item's `{todo.title}` reads
+# `/todos.title` alone, which the write of `todos[].done` does not meet, AW13); a remove the
+# title, theme, footer and keys holes (4); the theme button the window's 2 holes (2). Total
+# 70 in 19 events; Dvui.roc (tests/dvui/scripts/todos.txt) 76.
 type #new "milk"
 expect calls 1
 expect attr #new value "milk"
@@ -34,14 +35,14 @@ expect text label "3 left" @3
 expect attr window title "Todos (3)"
 expect blocks 4
 toggle "row.todo checkbox" @0
-expect calls 5
+expect calls 4
 expect checked "row.todo checkbox" true @0
 expect text label "2 left" @3
 expect attr window title "Todos (2)"
 toggle "row.todo checkbox" @2
-expect calls 5
+expect calls 4
 toggle "row.todo checkbox" @0
-expect calls 5
+expect calls 4
 expect attr window title "Todos (2)"
 # Keyed removes: the middle, then the first, then add again.
 click "row.todo button.remove" @1

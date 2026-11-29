@@ -1,7 +1,7 @@
 # The colour scheme example (docs/COLOR_SCHEME_DESIGN.md, step M1): `Html.on_scheme` and
 # `Html.on_reduced_motion` give one turn when they mount, with the browser's preference.
 # roc-playwright has no `emulateMedia`, so this is the default case only (light, no
-# reduced motion); tests/e2e/parity.mjs (scripts/parity-web.sh) checks the changes.
+# reduced motion); the specs tests/parity/specs/media_*.scm check the changes.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",

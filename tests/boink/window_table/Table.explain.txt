@@ -9,5 +9,5 @@ Table.boink:16:40  handler  scroll, window  writes ui.win
 Table.boink:16:40  handler  focusin, window pin  writes ui.win
 Table.boink:16:40  handler  focusout, window unpin  writes ui.win
 Table.boink:16:40  window  ui.win: scroll box <div>, spacer <tr>  reads ui.win
-Table.boink:17:13  hole  id  reads rows rows.name
-Table.boink:17:28  hole  id  reads rows rows.name
+Table.boink:17:13  hole  id  reads rows.name
+Table.boink:17:28  hole  id  reads rows.name

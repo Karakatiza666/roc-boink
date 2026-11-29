@@ -1,6 +1,6 @@
 Rows.boink:17:3  keys  {#each rows as row (row.id) window={win}}  reads rows
 Rows.boink:17:39  window  win: mode host, the dvui host culls the rows in <scroll>; nothing writes win  reads nothing
-Rows.boink:18:4  scope  <button>  reads rows rows.name rows.n (text and text share it)
+Rows.boink:18:4  scope  <button>  reads rows.name rows.n (text and text share it)
 Rows.boink:18:37  handler  click, item  writes rows[].n
-Rows.boink:18:57  hole  text  reads rows rows.name
-Rows.boink:18:69  hole  text  reads rows rows.n
+Rows.boink:18:57  hole  text  reads rows.name
+Rows.boink:18:69  hole  text  reads rows.n

@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 
 # The round-2 prototype's tree as an app (docs/gpu/round2-ui.md 10), driven through
-# DVUI's testing backend by tests/dvui/scripts/textsync.txt (phase 8): a model that
+# DVUI's testing backend by tests/dvui/scripts/textsync.scm (phase 8): a model that
 # upper-cases what is typed (the caret must stay where the user types), Enter clears,
 # a checkbox owned by the model, a button inside a clickable row (innermost wins).
 Model : { count : I64, name : Str, submitted : Str, agree : Bool, rows : I64, inners : I64 }

@@ -10,7 +10,7 @@ import core.Io
 import core.View
 
 # Await blocks on the DVUI platform (docs/BOINK_TASK_WRITES.md 4.3, step AW2;
-# tests/dvui/sched/awaits.txt): engine op 17 and `roc_settle` in the simulation host. The
+# tests/dvui/sched/awaits.scm): engine op 17 and `roc_settle` in the simulation host. The
 # await of `#main` is keyed by `key`; its task of key "a" also starts an `io.run!` child.
 # Its settled part reads `count` and holds a nested await. The await in the `show` is
 # hidden while its task runs. HTTP is the script's routes.

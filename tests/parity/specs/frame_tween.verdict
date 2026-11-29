@@ -1,0 +1,39 @@
+test "Parity frame_tween: a tween stepped by a frame subscription"
+ok 1 size 200 300 1
+ok 2 expect-subs 0
+ok 3 expect-animating false
+ok 4 expect-text css "#bar" "0"
+ok 5 click css "#go"
+ok 6 expect-subs 1
+ok 7 expect-animating true
+ok 8 advance 0
+ok 9 expect-text css "#bar" "0"
+ok 10 expect-calls 3
+ok 11 advance 50
+ok 12 expect-text css "#bar" "250"
+ok 13 expect-css css "#barbox" "width" "25px"
+ok 14 expect-calls 3
+ok 15 expect-text css "#other" "0"
+ok 16 advance 50
+ok 17 expect-text css "#bar" "500"
+ok 18 advance 50
+ok 19 expect-text css "#bar" "750"
+ok 20 expect-frames 4
+ok 21 click css "#back"
+ok 22 expect-subs 1
+ok 23 advance 0
+ok 24 expect-text css "#bar" "750"
+ok 25 advance 100
+ok 26 expect-text css "#bar" "375"
+ok 27 expect-calls 3
+ok 28 advance 100
+ok 29 expect-text css "#bar" "0"
+ok 30 expect-calls 3
+ok 31 expect-subs 0
+ok 32 expect-animating false
+ok 33 expect-frames 7
+ok 34 advance 1000
+ok 35 expect-frames 7
+ok 36 expect-text css "#bar" "0"
+ok 37 expect-law
+passed 37 of 37

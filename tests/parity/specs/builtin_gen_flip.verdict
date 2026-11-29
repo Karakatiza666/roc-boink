@@ -1,0 +1,29 @@
+test "Parity builtin_gen_flip"
+ok 1 size 200 300 1
+ok 2 click css "#toggle4"
+ok 3 advance 200
+ok 4 expect-animating false
+ok 5 click css "#grev"
+ok 6 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, -60)"
+ok 7 expect-css css "#gb" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 8 expect-css css "#gc" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 9 expect-css css "#gd" "transform" "matrix(1, 0, 0, 1, 0, 60)"
+ok 10 advance 100
+ok 11 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 12 expect-css css "#gb" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 13 expect-css css "#gd" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 14 expect-animating true
+ok 15 click css "#grev"
+ok 16 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, 30)"
+ok 17 expect-css css "#gb" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 18 expect-css css "#gd" "transform" "matrix(1, 0, 0, 1, 0, -30)"
+ok 19 advance 100
+ok 20 expect-css css "#ga" "transform" "matrix(1, 0, 0, 1, 0, 15)"
+ok 21 expect-css css "#gd" "transform" "matrix(1, 0, 0, 1, 0, -15)"
+ok 22 advance 100
+ok 23 expect-css css "#ga" "transform" "none"
+ok 24 expect-css css "#gb" "transform" "none"
+ok 25 expect-css css "#gd" "transform" "none"
+ok 26 expect-animating false
+ok 27 expect-law
+passed 27 of 27

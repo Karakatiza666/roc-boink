@@ -1,0 +1,13 @@
+test "ssr: the page hydrates under a strict CSP"
+ok 1 expect-header "/" "Content-Security-Policy" "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'"
+ok 2 expect-header "/items/1?name=x" "Content-Security-Policy" "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'"
+ok 3 expect-body-has "/" "<script type=\"module\" src=\"/static/boot.js\"></script>"
+ok 4 expect-body-lacks "/" "<script>"
+ok 5 expect-body-lacks "/" "<script type=\"module\">"
+ok 6 expect-header "/static/boot.js" "content-type" "text/javascript; charset=utf-8"
+ok 7 expect-header "/static/app.wasm" "content-type" "application/wasm"
+ok 8 expect-adopted
+ok 9 expect-text css "#hello" "Hello, world!"
+ok 10 click css "#inc"
+ok 11 expect-text css "#count" "1"
+passed 11 of 11

@@ -173,16 +173,16 @@ view = el("div", [], [
 ])
 ```
 
-`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `packages/html/Html.roc:348`, `is_row` `:365`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
+`Html.el("table", ...)` puts each run of rows in one `tbody`, as the HTML parser does (`table_rows` `packages/core/View.roc:300`, `is_row` `:317`). A row is a `tr`, or a slot (`each`, `each_sel`, `show`, `focus_keyed`, also nested) whose part is a `tr`.
 
 ### 4.5 Backends
 
 | Backend | Interpretation of `Html(s)` | Location |
 |---|---|---|
-| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `packages/html/Html.roc:316` |
+| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `packages/html/Html.roc:517` (`View.render`, `packages/core/View.roc:250`) |
 | Live | Mount: clone templates, fill cells. Event: run the handler, refresh dirty scopes | `platforms/web/host/host.zig`, `platforms/web/www/runtime.js` (6) |
-| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `packages/core/TestHost.roc`: `write` `:125`, `run_task!` `:135`, `run_task_in!` `:143`, `mount` `:194` |
-| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `platforms/web/www/runtime.js:445` (`hydrateFrom`), 6.5 |
+| Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `packages/core/TestHost.roc`: `write` `:188`, `run_task!` `:198`, `run_task_in!` `:206`, `mount` `:449` |
+| Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `platforms/web/www/runtime.js:917` (`hydrateFrom`), 6.5 |
 
 ### 4.6 Update rule
 
@@ -229,7 +229,7 @@ How a root write that changes a list avoids a refresh of all items. Options:
 
 | Rule | Reason | Enforcement |
 |---|---|---|
-| Handlers and replies do not capture the model or a part of it | A capture keeps the old part alive, so the next write to it copies (4.8) | The model comes as an argument. Check host: model capture check at any depth (6.7) |
+| Handlers and replies do not capture the model or a part of it. An `{#await}` task holds the parts it binds at its start (its snapshot, docs/BOINK_TASK_WRITES.md D3), never the model box | A capture keeps the old part alive, so the next write to it copies (4.8) | The model comes as an argument. Check host: model capture check at any depth (6.7); for an await, the start check (6.7, TC2) |
 | Lenses use `over` | `get` then `set` copies | The `Lens` type has no `set` |
 | Lenses keep the lens laws (below) | Holes read what handlers wrote; an effectful item handler writes its item back through the lens | Documented (`packages/core/Lens.roc`). A gate that misses a change is reported by the check host (below) |
 | A gated part's `==` sees every change its view shows | A gate skips an equal part. `==` says `0.0 == -0.0`, but `to_str` prints `"0"` and `"-0"` (F2), so such an item keeps its old text | Check host: `verify` after a refresh that skipped a part by its gate (`Why.gate`). Use the ungated `each`/`focus` (`Dvui.each_any`/`focus_any`) where signed zero shows |
@@ -575,8 +575,8 @@ runtime.js applies ops by node handle; check mode: render law, promises, nesting
 The page holds the static render of the model. The runtime adopts those nodes instead of cloning templates. The host does not change.
 
 ```
-build:   app.wasm --start, render_static--> build/<opt>/<app>.html      scripts/prerender.mjs (build.zig:103)
-serve:   www/index.html <!--ssr--> := <app>.html                         platforms/web/www/serve.mjs:81
+build:   app.wasm --start, render_static--> build/<opt>/<app>.html      scripts/prerender.mjs (build.zig:211)
+serve:   www/index.html <!--ssr--> := <app>.html                         platforms/web/www/serve.mjs:229
 browser: mount({ hydrate: true })
   start -> ops; pass SCAN: make templates, keep CLONEs and TEXT values, no DOM
   adoptBlock(root block, root.firstChild): walk the template next to the server DOM
@@ -595,7 +595,7 @@ Limits: the same model on the server and in the browser (same `init!` and flags;
 
 ### 6.6 Render law and nesting check
 
-With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:912`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
+With `check: true` (on in the example pages, off with `?nocheck`), after each update `runtime.js` calls `render_static`, builds it with `build`, and compares a canonical form of both DOMs (comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:` before SVG and MathML tags, `canon` `:1914`). Result: `app.law`. The law checks the host against the view, not against the HTML parser.
 
 The nesting check parses the same static render with the HTML parser in the context of the root element (`createContextualFragment`). When the two differ, `firstDiff` finds the first place and one line goes to `app.promises`, one time for each place. A `div` in a `p` works in the browser (the live DOM is the view), but its server page mounts from the templates.
 
@@ -610,8 +610,9 @@ The host holds the one reference to the model box. In check mode, after `start` 
 | Model graph | Walk from the model box, breadth first. For each span: the references from the model, the lowest pointer to it (its data start), the first parent and the offset of the pointer | `Part` `:1718` |
 | Compare | The first span in walk order that a reply reaches and that has a refcount larger than its references in the model. One line with the holder, the depth and the path | `dbgDeep` `:1773`, `sayPath` `:1797` |
 | Top check | The spans the model box points to: refcount against the references in the model. It also finds a holder that is not a reply ("something outside the model holds a part of the model") | `dbgCapture` `:1679`, `tellCapture` `:1840` |
+| Await start (TC2) | An await's replies (the task its start made, the task's children and their writes; `REPLY_AWAIT`, set in `dbgReply` while `startAwait` runs or a task of an await runs) hold the parts the task bound at its start (D3) by design. The deep walk and the top check pass over them. Their start is checked instead: the box the start gives back must have the refcount it had before the start. One more reference is a capture of the model box (the settle or the task holds the call record `c` with `c.model`), told at the start | `dbgStartBegin`, `dbgStartEnd` |
 
-Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `examples/promises.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
+Line: `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...`. The line of the await start (TC2): `broken promise: model capture: a reply (task) of the "init" handler holds the model box (refcount 2, 1 before the start of its await), so the next write copies the model. The start of an await must not capture the model: its task binds the names it reads`. Depth 1 is a part the model box points to. The path gives the byte offset of each pointer: from the model box data, then from the data start of each part. Roc puts record fields in its layout order (alignment, then name). An offset in a list is the item index times the item size. In `examples/promises.roc`, `+80 > +48` is the `name` of `rows` item 2 (a `Row` is 24 bytes).
 
 | Choice | Reason |
 |---|---|
@@ -623,6 +624,8 @@ Line: `broken promise: model capture: a reply (time) of the "click" handler hold
 | Free spans are not sealed in the check host (`hostlib/alloc.zig:140`, only with `track_live`) | A stale pointer to free memory is not walked. The release host does not change |
 | A walk larger than `DEEP_BUDGET` (8,388,608 words, `:1721`) gives no line | An incomplete count can make a false line |
 | A path of offsets, not field names | The host does not know the layout of the model |
+| An await's task is checked at its start, not by the parts it holds (TC2) | A task binds the names it reads at its start (D3): a name that is a heap string or list is a part of the model that the waiting task holds, and the deep check cannot tell that binding from a capture. The model box can: the start gets the box in its call record and gives it back, so its refcount after the start is the one before, unless a closure the start made holds the box. This catches TC1's captures (`boink_aw` and core `await_box` reading `c.block` in the settle) at the start, before any write, also while an `Io` task runs |
+| Known gap: an await task in a plain view that captures the model record (not its box) | `\|m\| \|io\| greet!(m.name, io)` captures all of `m`, inline: to the host that is a task that binds every field. boink's tasks bind only the names they read (`boink_task_K`), so templates cannot have it; a plain view should bind the names its task reads first, as boink does |
 | Constant data is not checked | A top-level constant is static data: refcount 0, not in a span. The first write to it copies it one time, with or without a capture; after that the copy is unique. So a capture of it costs no more copies. The `constant` button of `promises.roc` checks that it gives no line |
 
 A string literal inside a function body (for example in `init!`) is on the heap with a refcount in this nightly, so a capture of it is a real capture and gets a line. Only top-level constants are static.

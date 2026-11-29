@@ -1,0 +1,66 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# IX1 (docs/BOINK_WRITES.md 3.3): each row shows its index (`{i}`) in the item and in the
+# `{:then}` part of its `{#await}`. A hole that reads only the index reads the index path
+# `rows#`, not the list, and the each has the index mark (`# /rows#`): when rows shift (a
+# drop self, an edit report, a plain write or a shape write that reorders), the engine calls
+# the index holes of the rows that moved, and no other hole of theirs. The inner each over
+# `row.tags` shows the outer index too (`{i + 1}`): it gets the mark `# ^`, so the engine visits its
+# items when the row moves.
+Row : { id : U64, q : Str, n : U64, tags : List(Str) }
+
+Model : { rows : List(Row), next : U64 }
+
+look! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+look! = |q, io| io.get_text!("http://index.test/q/${q}")
+
+row_of : U64 -> Row
+row_of = |k| { id: k, q: "q${k.to_str()}", n: 0, tags: ["t"] }
+
+# Swap the first and the last row: a named function, so the write is a plain write of `rows`
+# (no edit report: the engine calls the keys hole and places the rows).
+flip : List(Row) -> List(Row)
+flip = |rs| rs.swap(0, rs.len() - 1) ?? rs
+
+# A new row in front: a named function under `|shape` (a shape write, WRITE .shape).
+front : List(Row), U64 -> List(Row)
+front = |rs, k| rs.prepend(row_of(k))
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4)], next: 5 }
+</script>
+
+<window title="index">
+	<column gap="4">
+		<button id="swap" onclick={|_| rows = rows.swap(0, 2)}>swap</button>
+		<button id="prepend" onclick={|_| {
+			rows = rows.prepend(row_of(next))
+			next = next + 1
+		}}>prepend</button>
+		<button id="flip" onclick={|_| rows = flip(rows)}>flip</button>
+		<button id="unshift" onclick|shape={|_| {
+			rows = front(rows, next)
+			next = next + 1
+		}}>unshift</button>
+		{#each rows as row, i (row.id)}
+			<column class="row">
+				<button class="drop" onclick={|_| drop(row)}>drop</button>
+				<button class="bump" onclick={|_| row.n = row.n + 1}>bump</button>
+				<label class="ix">{i}</label>
+				<label class="n">{row.n}</label>
+				{#each row.tags as t (t)}
+					<label class="ti">{i + 1}</label>
+				{/each}
+				{#await |io| look!(row.q, io)}
+					<label class="wait">wait</label>
+				{:then _}
+					<label class="pi">{i}</label>
+				{/await}
+			</column>
+		{/each}
+	</column>
+</window>

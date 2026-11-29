@@ -28,16 +28,23 @@
 #                      562 s, near the 600 s cap of a job; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
-#                      verdict lines equal the specs' .verdict goldens; no Playwright: skip)
+#                      verdict lines equal the specs' .verdict goldens, the animation parity
+#                      specs of tests/parity/specs among them, which parity-web ran as .txt
+#                      scripts until SP4a; no Playwright: skip)
+#   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
+#                      --mutants: each must fail its spec's golden; split from spec-web, which
+#                      with them came near the 600 s cap, DP0; no Playwright: skip)
+#   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
+#                      then examples/ssr and examples/spa built and served per flavor by their
+#                      basic-webserver servers and
+#                      its specs on the web runner; a skip with a warning when .roc-version is not
+#                      the nightly of the basic-webserver release; no Playwright: skip)
 #   e2e-templates-1    zig build e2e-templates-1 (the template browser tests, scripts/boink-e2e.sh:
-#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 10 apps; all 26 in
+#   e2e-templates-2    part 1 the TodoMVC template, 16 tests; part 2 the other 11 apps; all 27 in
 #                      one job went past the 600 s cap, CI2; no Playwright: skip)
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)
-#   parity-web         scripts/parity-web.sh     (the web half of the animation parity check,
-#                      docs/ANIMATION_DESIGN.md 8.2: tests/e2e/parity.mjs steps the anim_*.txt
-#                      scripts of tests/parity/anim/ in Chromium; skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
@@ -51,22 +58,29 @@
 #   dvui-smoke         zig build dvui-smoke
 #   dvui-test-fiber    zig build dvui-test-fiber
 #   dvui-test-net      zig build dvui-test-net
-#   dvui-test-engine, dvui-test-sched (with the --boink-test runner tests), dvui-test-real
+#   dvui-test-engine, dvui-test-sched (sched.zig and the --boink-test runner tests), dvui-test-real
+#                      (engine: unit tests; real: the real specs of tests/dvui/real on the spec host)
 #   spec-dvui          zig build spec-dvui: the .scm specs on the DVUI spec driver (engine only;
-#                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2): verdict lines equal the
-#                      specs' .verdict goldens; a counter without +1 fails
+#                      scripts/spec-driver.sh, docs/BOINK_SPECS.md 6.2), the tests/dvui/scripts
+#                      app specs among them (SP4b, 6.8), at --opt speed and dev: verdict lines
+#                      equal the specs' .verdict goldens; a counter without +1 fails. Since SP4e
+#                      (6.10) also the task specs of tests/dvui/sched: verdict lines at seeds 0
+#                      to 20 and the seed-0 task trace against NAME.trace, with a trace mutant
+#                      and a seed mutant
 #   dvui-hello         zig build dvui-hello -Ddvui
-#   dvui-test-walk     zig build dvui-test-walk -Ddvui (also the examples/dvui_tpl window
-#                      and fade templates, with their `dvui` lines)
+#   dvui-test-walk     zig build dvui-test-walk -Ddvui (the examples/dvui_tpl window and fade
+#                      templates, with their `dvui` lines)
 #   spec-dvui-walk     zig build spec-dvui-walk -Ddvui: the .scm specs on the DVUI walk (the spec
 #                      driver on DVUI's testing backend, runner dvui-walk; docs/BOINK_SPECS.md
-#                      6.4): verdict lines equal the goldens; three mutants fail
+#                      6.4), the tests/dvui/scripts app specs among them, at --opt speed and dev
+#                      and the old walk's variants (6.8): verdict lines equal the goldens; three
+#                      mutants fail
 #   dvui-test          zig build dvui-test -Ddvui -Dapp=examples/dvui/search.roc
 #                      -Dscript=examples/dvui/search.test.txt -- --boink-seeds 0..20 (an app
 #                      author's command, in the window build)
 #   dvui-tpl           zig build dvui-tpl: the .boink examples (examples/dvui_tpl: counter,
-#                      todos, fade, window, search, rows, swap) built with boink, and boink's DVUI target tests
-#                      (tests/boink/target_dvui*: form, typed, labels, loads, items) built with roc, each
+#                      todos, fade, window, search, rows, swap, cards, index) built with boink, and boink's DVUI target tests
+#                      (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) built with roc, each
 #                      script on the headless host (60 s each)
 #   dvui-test-window   zig build dvui-test-window -Ddvui (skipped without DISPLAY)
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
@@ -77,19 +91,18 @@
 #                      cold host build takes about 2 min 12 s; CI2)
 #   desktop-test-1     scripts/desktop.sh test in three parts (one step took 514 s, and up to
 #   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
-#   desktop-test-3     part 1 runs the sub-commands unit sched fiberpf scripted net real,
-#                      part 2 ui sets allocs, part 3 dev; a part runs every sub-command even
+#   desktop-test-3     part 1 runs the sub-commands unit fiberpf scripted net real,
+#                      part 2 ui sets, part 3 dev; a part runs every sub-command even
 #                      after a failure.
 #                      Together `test`: the Blitz desktop platform (platforms/desktop,
 #                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
-#                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
-#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, and the
-#                      headless harness suites of tests/desktop/m2 to m5 on real Blitz
-#                      documents with synthetic input, no window: rect and pixel goldens with
-#                      the bundled font, with the allocation gate's limits per update
-#                      (tests/desktop/alloc_limits.txt) and its mutant; the read and write
+#                      check, the scheduler's unit tests (its task scripts are specs of
+#                      spec-desktop since SP4e), fiberpf, scripted, the
+#                      release host's harness script (tests/desktop/m2/todos.txt; the harness
+#                      suites of M2 to M7 and the work queue are specs of spec-desktop since
+#                      SP4c), the read and write
 #                      sets (tests/desktop/sets; WRITES W5 edit reports: sets/edits) and dev mode headless (tests/desktop/dev,
 #                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
 #                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
@@ -100,7 +113,14 @@
 #   spec-desktop       zig build spec-desktop: the .scm specs on the desktop spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
 #                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens; a counter without
-#                      +1 fails
+#                      +1 fails. Since SP4c also the harness suites of tests/desktop (m2 to m7,
+#                      queue, perf/keys, sets/labels; BOINK_SPECS 6.9) at --opt speed: real
+#                      Blitz documents with synthetic input, no window, rect and pixel goldens
+#                      with the bundled font, the allocation gate's limits per update
+#                      (tests/desktop/alloc_limits.txt), and the todos mutants of the limits
+#                      and the item label check; since SP4e (6.10) the task specs of
+#                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
+#                      tests/desktop/sched/search-real.scm
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
@@ -177,7 +197,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2 l3-sets parity-web dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -310,20 +330,20 @@ chmod +x "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
 	# 8798 cannot fail it or answer its tests. Only a wanted step probes.
-	for s in e2e-web-1 e2e-web-2 spec-web e2e-templates-1 e2e-templates-2; do
+	for s in e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2; do
 		wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" -De2e-web-port="$(scripts/free-port.sh 1 8788)" "$s"
 	done
 	wanted l3-sets && capped l3-sets scripts/l3-sets.sh "$SHIM" speed "$(scripts/free-port.sh 3 8790)"
-	capped parity-web scripts/parity-web.sh "$SHIM" speed
 	wanted dev-web && capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" "$(scripts/free-port.sh 2 8796)"
 else
 	skip e2e-web-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-web-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-mutants "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip e2e-deploy "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
-	skip parity-web "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release
@@ -368,8 +388,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# The host first, in its own step: every sub-command below builds it when it is stale,
 	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
 	capped desktop-host env ROC="$ROC" scripts/desktop.sh host
-	desktop_part desktop-test-1 unit sched fiberpf scripted net real
-	desktop_part desktop-test-2 ui sets allocs
+	desktop_part desktop-test-1 unit fiberpf scripted net real
+	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
 	capped spec-desktop "${Z[@]}" spec-desktop
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then

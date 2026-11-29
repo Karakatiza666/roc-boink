@@ -1,0 +1,8 @@
+test "ssr await release: adopted, the task starts once, its settle"
+ok 1 expect-body-has "/greet?name=AwaitRelease" "<span id=\"greet-wait\">Greeting AwaitRelease</span>"
+ok 2 expect-adopted
+ok 3 until 5000 expect-text css "#greet-ok" "Hi, AwaitRelease! (greeting 1)"
+ok 4 expect-count css "#greet-wait" 0
+ok 5 wait 500
+ok 6 expect-body-has "/api/greet?name=AwaitRelease" "(greeting 2)"
+passed 6 of 6

@@ -1,0 +1,56 @@
+test "Desktop m5/biglist"
+ok 1 expect-count css "#list > .row" 15
+ok 2 expect-rect css "#r0" 9 25 462 24
+ok 3 expect-rect css "#r14" 9 361 462 24
+ok 4 expect-text css "#list > .row:nth-child(3) .label" "Row 0"
+ok 5 expect-css css "#r0" "background-color" "rgb(255, 255, 255)"
+ok 6 expect-css css "#r1" "background-color" "rgb(220, 232, 255)"
+ok 7 wheel css "#list" 120
+ok 8 host "allocs" "scroll"
+ok 9 expect-count css "#list > .row" 19
+ok 10 expect-count css "#r0" 0
+ok 11 expect-rect css "#r5" 9 25 462 24
+ok 12 expect-css css "#r1" "background-color" "rgb(220, 232, 255)"
+ok 13 expect-css css "#r2" "background-color" "rgb(255, 255, 255)"
+ok 14 expect-css css "#r5" "background-color" "rgb(220, 232, 255)"
+ok 15 wheel css "#list" 24
+ok 16 host "allocs" "scroll-row"
+ok 17 expect-count css "#r1" 0
+ok 18 expect-css css "#r2" "background-color" "rgb(255, 255, 255)"
+ok 19 expect-css css "#r3" "background-color" "rgb(220, 232, 255)"
+ok 20 expect-css css "#r6" "background-color" "rgb(255, 255, 255)"
+ok 21 wheel css "#list" 72
+ok 22 expect-rect css "#r9" 9 25 462 24
+ok 23 expect-css css "#r5" "background-color" "rgb(220, 232, 255)"
+ok 24 expect-css css "#r9" "background-color" "rgb(220, 232, 255)"
+ok 25 expect-css css "#r10" "background-color" "rgb(255, 255, 255)"
+ok 26 wheel css "#list" 1000000
+ok 27 expect-css css "#r41672" "background-color" "rgb(255, 255, 255)"
+ok 28 expect-css css "#r41673" "background-color" "rgb(220, 232, 255)"
+ok 29 wheel css "#list" 100000000
+ok 30 expect-text css "#r99999 .label" "Row 99999"
+ok 31 expect-rect css "#r99999" 9 239 462 24
+ok 32 expect-css css "#r99999" "background-color" "rgb(220, 232, 255)"
+ok 33 wheel css "#list" -100000000
+ok 34 expect-rect css "#r0" 9 25 462 24
+ok 35 expect-css css "#t0" "background-color" "oklch(0.962 0.059 95.617)"
+ok 36 expect-css css "#t1" "background-color" "oklch(0.951 0.026 236.824)"
+ok 37 wheel css "#tw" 120
+ok 38 wheel css "#tw" 24
+ok 39 expect-count css "#t1" 0
+ok 40 expect-css css "#t2" "background-color" "oklch(0.962 0.059 95.617)"
+ok 41 expect-css css "#t7" "background-color" "oklch(0.951 0.026 236.824)"
+ok 42 wheel css "#tw" 72
+ok 43 expect-count css "#t4" 0
+ok 44 expect-css css "#t9" "background-color" "oklch(0.951 0.026 236.824)"
+ok 45 expect-css css "#t10" "background-color" "oklch(0.962 0.059 95.617)"
+ok 46 wheel css "#list" 2400
+ok 47 host "toggle" "#r103 .done"
+ok 48 expect-checked css "#r103 .done" true
+ok 49 expect-attr css "#r103" "class" "row done"
+ok 50 expect-text css "#status" "100000 rows; 1 done; focus 103"
+ok 51 wheel css "#list" -2400
+ok 52 wheel css "#list" 2400
+ok 53 expect-checked css "#r103 .done" true
+ok 54 wheel css "#list" -2400
+passed 54 of 54

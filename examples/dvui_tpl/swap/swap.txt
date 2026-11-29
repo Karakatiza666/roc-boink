@@ -51,3 +51,33 @@ advance 2000
 expect texts label.got "C" "B" "A"
 expect counters started=3 running=0
 expect law
+# ED1: two edit reports in one handler. An append then a prepend: the prepend shifts the
+# appended row, so the list reconciles in full: the keys hole, the 2 new labels and the 4
+# kept labels, which a write of `rows` reaches (before ED1 the appended row mounted with
+# the key and name of the final list at 4, "r4" again: the check reported "a key of an
+# each changed").
+click #twice
+expect calls 7
+expect texts label.row "r7" "r5" "r1" "r2" "r4" "r6"
+expect law
+# A remove, then an insert: the mount is the last report, so both apply (the keys of the
+# new range and the new label).
+click #drop-insert
+expect calls 2
+expect texts label.row "r5" "r8" "r1" "r2" "r4" "r6"
+expect law
+# A swap, then an append: both apply.
+click #swap-append
+expect calls 2
+expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9"
+expect law
+# Two lists in one handler (a swap of `items`, then an append to `rows`): a report does
+# not name its list, so boink reports the edits of the first list only (ED1b). `items`
+# applies its swap with no keys call; `rows` reconciles in full: the keys hole, the new
+# label and the 7 kept labels, which a write of `rows` reaches (13 calls before ED1b, when
+# both lists reconciled in full; before ED1 each applied the reports of both).
+click #both
+expect calls 9
+expect texts label.row "r8" "r5" "r1" "r2" "r4" "r6" "r9" "r10"
+expect texts label.got "A" "B" "C"
+expect law

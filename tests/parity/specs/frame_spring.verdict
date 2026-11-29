@@ -1,0 +1,22 @@
+test "Parity frame_spring"
+ok 1 size 200 300 1
+ok 2 click css "#kick"
+ok 3 expect-subs 1
+ok 4 advance 0
+ok 5 expect-text css "#spring" "0"
+ok 6 expect-calls 2
+ok 7 advance 100
+ok 8 expect-text css "#spring" "26424"
+ok 9 expect-calls 2
+ok 10 advance 100
+ok 11 expect-text css "#spring" "59399"
+ok 12 advance 100
+ok 13 expect-text css "#spring" "80085"
+ok 14 advance 100
+ok 15 expect-text css "#spring" "90842"
+ok 16 expect-text css "#bar" "0"
+ok 17 until 2000 expect-subs 0
+ok 18 expect-text css "#spring" "100000"
+ok 19 expect-animating false
+ok 20 expect-law
+passed 20 of 20

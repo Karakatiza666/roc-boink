@@ -19,17 +19,17 @@ caret focused 3
 > caret text-field
 caret focused 2
 > submit form
-= TEMPLATE 1 PROTO 4 ATTRDEF 8 HANDLER 2 CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 17 blocks 2
+= TEMPLATE 1 PROTO 4 ATTRDEF 8 HANDLER 2 CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 12 blocks 2
 > caret text-field
 caret focused 0
 > fill text-field "eggs"
 = PROP 1 | views 0 calls 1 blocks 2
 > submit form
-= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 25 blocks 3
+= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 14 blocks 3
 > fill text-field "bread"
 = PROP 1 | views 0 calls 1 blocks 3
 > submit form
-= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 33 blocks 4
+= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 16 blocks 4
 > dump
 (window
   (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
@@ -49,7 +49,7 @@ caret focused 0
         (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
     (text :color "secondary-label" "3" " left")))
 > toggle checkbox "eggs"
-= TEXT 1 ATTR 1 | views 0 calls 15 blocks 4
+= TEXT 1 ATTR 1 | views 0 calls 3 blocks 4
 > dump
 (window
   (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
@@ -102,7 +102,7 @@ caret focused 0
 > choose segmented "All"
 = CLONE 2 ATTR 16 PROP 1 | views 6 calls 18 blocks 4
 > click button "Delete" @0
-= TEXT 1 REMOVE 1 | views 0 calls 23 blocks 3
+= TEXT 1 REMOVE 1 | views 0 calls 6 blocks 3
 > dump
 (window
   (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"

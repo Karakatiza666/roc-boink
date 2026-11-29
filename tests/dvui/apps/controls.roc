@@ -11,7 +11,7 @@ import "../../../examples/dvui/assets/dot.png" as dot_png : List(U8)
 import core.View
 import core.Ctx
 
-# Batch 2A controls on DVUI's testing backend (tests/dvui/scripts/controls.txt): rich
+# Batch 2A controls on DVUI's testing backend (tests/dvui/scripts/controls.scm): rich
 # text with a span and a link, a radio group, a select picked from its open menu, a slider
 # dragged to a value, a progress bar that follows it, icons and an image, focus and hover
 # events of widgets, typed shortcuts and `on_key_down`, and the IME composition guard.

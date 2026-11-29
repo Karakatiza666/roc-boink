@@ -1,0 +1,7 @@
+  @0 t1 start [on click]
+  @0 t1 request POST http://api.test/signup
+  @80 t1 response 201
+  @80 t1 write
+  @80 t1 write
+  @80 t1 end
+  @80 exit: 1 task(s) started, 0 left, 0 fiber stack(s) in use

@@ -1,0 +1,84 @@
+# IX1: index holes on DVUI (examples/dvui_tpl/index/Index.boink). Each row shows its index
+# in the item (`label.ix`) and in the `{:then}` part of its await (`label.pi`); both read
+# the index path `rows#`, and the each has the index mark (`# /rows#`). The inner each over
+# `row.tags` shows the outer index (`label.ti`, `{i + 1}`, `/rows#`) and has the
+# mark `# ^`. When rows shift, the engine calls the index holes of the rows that moved
+# (with `^`, in their inner items too) and no other hole of theirs; before
+# IX1 a drop self or an edit report left them stale (the engine check reported a hole that
+# changed). Each step checks the hole calls (`expect calls`), the shown indexes and the law.
+route GET http://index.test/q/q1 200 "1" 100
+route GET http://index.test/q/q2 200 "2" 100
+route GET http://index.test/q/q3 200 "3" 100
+route GET http://index.test/q/q4 200 "4" 100
+route GET http://index.test/q/q5 200 "5" 100
+route GET http://index.test/q/q6 200 "6" 100
+sim
+expect counters started=4 running=4
+expect texts label.ix "0" "1" "2" "3"
+expect texts label.ti "1" "2" "3" "4"
+expect law
+advance 100
+expect counters started=4 running=0
+expect texts label.pi "0" "1" "2" "3"
+expect law
+# A field of the item (`rows[].n`): its label and the inner keys hole (`/rows /rows.tags`:
+# the write mask of `rows[].n` has the list bit); the index holes (`/rows#`) do not overlap it.
+click button.bump @1
+expect calls 2
+expect texts label.n "0" "1" "0" "0"
+expect law
+# Drop self of row 1 (at 0): the keys hole (the range), and the 3 rows after it moved up:
+# their `{i}` in the item, in the inner item and in the part (3 + 3 + 3). No other hole.
+click button.drop @0
+expect calls 10
+expect texts label.ix "0" "1" "2"
+expect texts label.ti "1" "2" "3"
+expect texts label.pi "0" "1" "2"
+expect texts label.n "1" "0" "0"
+expect law
+# An edit report (`rows = rows.swap(0, 2)`, swap 0 2): no keys call; rows 2 and 4 moved:
+# their 3 index holes each.
+click #swap
+expect calls 6
+expect texts label.ti "1" "2" "3"
+expect texts label.n "0" "0" "1"
+expect texts label.ix "0" "1" "2"
+expect texts label.pi "0" "1" "2"
+expect law
+# An edit report that mounts (`rows.prepend`, with `next`): the keys of the new range and
+# the new row's 5 holes (its `{i}`, `{row.n}`, the inner keys and `{i + 1}`, its await's
+# key), and the 3 rows that moved down: 3 * 3 index holes. The new row's task starts.
+click #prepend
+expect calls 15
+expect counters started=5 running=1
+expect texts label.ix "0" "1" "2" "3"
+expect texts label.pi "1" "2" "3"
+expect law
+# A plain write that reorders (`flip`, no edit report): the keys hole and the 3 holes of
+# each of the 4 rows that a write of `rows` overlaps (`{row.n}`, the await key and the inner
+# keys), then the full keyed placement marks the 2 rows that moved (the first and the
+# last): their `{i}` and inner `{i + 1}`, and the part's `{i}` of the settled one (row 5's
+# task still runs): 1 + 12 + 5. The item's `{i}` and the inner `{i + 1}` (`/rows#`) are not
+# in the list's scope (AW13: an item hole reads its bound paths alone; before, the inner
+# `{i + 1}` read `/rows# /rows.tags`, and the write of `rows` called it too: 22).
+click #flip
+expect calls 18
+expect texts label.ti "1" "2" "3" "4"
+expect texts label.ix "0" "1" "2" "3"
+expect texts label.pi "0" "1" "2"
+expect texts label.n "1" "0" "0" "0"
+expect law
+# A shape write (`onclick|shape`, `front`) that prepends: the keys hole and the new row's 5
+# holes; the kept rows get no refresh but their index holes, since all 4 moved down: 4 in
+# the items, 4 in the inner items and 3 in the settled parts.
+click #unshift
+expect calls 17
+expect texts label.ti "1" "2" "3" "4" "5"
+expect counters started=6 running=2
+expect texts label.ix "0" "1" "2" "3" "4"
+expect texts label.pi "1" "2" "3"
+expect law
+advance 100
+expect counters started=6 running=0
+expect texts label.pi "0" "1" "2" "3" "4"
+expect law

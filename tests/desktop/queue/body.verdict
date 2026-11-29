@@ -1,0 +1,10 @@
+test "Desktop queue/body"
+ok 1 size 300 300 1
+ok 2 host "pointer" "#tall" "0.5" "0.8"
+ok 3 host "pointer" "#z" "0.5" "0.8"
+ok 4 expect-text css "#log" "tall|z"
+ok 5 host "expect" "pixels" "tests/desktop/queue/goldens/body.png"
+ok 6 wheel css "#log" 200
+ok 7 expect-scroll 0 0
+ok 8 expect-law
+passed 8 of 8

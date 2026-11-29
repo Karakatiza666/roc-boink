@@ -1,0 +1,13 @@
+test "Sched signup"
+ok 1 host "route" "POST" "http://api.test/signup" "201" "ok" "80"
+ok 2 dispatch css "#name" "input" "Ann"
+ok 3 dispatch css "#email" "input" "ann@x.org"
+ok 4 check css "#agree"
+ok 5 click css "#submit"
+ok 6 expect-text css "main" @0 "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+ok 7 advance 79
+ok 8 expect-text css "main" @0 "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsending"
+ok 9 advance 1
+ok 10 expect-text css "main" @0 "NameEmailAge30CountryUkrainePortugalGeorgiaI agreeSign upsent: 201"
+ok 11 host "expect" "running" "0"
+passed 11 of 11

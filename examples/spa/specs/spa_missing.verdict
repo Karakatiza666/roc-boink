@@ -1,0 +1,7 @@
+test "spa: a missing asset is 404"
+ok 1 expect-status "/nope.js" 404
+ok 2 expect-body-lacks "/nope.js" "<div id=\"app\">"
+ok 3 expect-status "/a/app.wasm" 404
+ok 4 expect-status "/runtime.js" 200
+ok 5 expect-text css "#path" "/"
+passed 5 of 5

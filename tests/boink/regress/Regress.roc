@@ -170,7 +170,7 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click", b: "0", i: 0, j: 1 },
-	{ c: 3, n: 0, a: "", b: "48", i: 2, j: 0 },
+	{ c: 3, n: 0, a: "", b: "32", i: 2, j: 0 },
 ]
 
 boink_spec_1 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })

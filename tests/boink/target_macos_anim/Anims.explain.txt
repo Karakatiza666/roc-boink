@@ -11,4 +11,4 @@ Anims.boink:33:9  static  in:spin = MacAnim.intro(spin({})) (<script>)  reads no
 Anims.boink:35:23  handler  click, full  writes items
 Anims.boink:36:2  keys  {#each items as t (t.id)}  reads items
 Anims.boink:37:11  static  animate:flip|always = MacAnim.animate(MacAnim.flip({ duration: 200, easing: Linear }).always()) (macos.MacAnim)  reads nothing
-Anims.boink:38:11  hole  text  reads items items.id
+Anims.boink:38:11  hole  text  reads items.id

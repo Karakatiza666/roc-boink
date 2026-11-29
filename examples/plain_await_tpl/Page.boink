@@ -2,12 +2,15 @@
 import core.Ctx
 import Lookup
 
-Model : { look : Lookup.Model, other : U64 }
+# `note` is a refcounted part of the model: a string too long to be small, made at run time
+# (a literal is static and has no refcount). A pending task must not hold it, or a write
+# while the task waits copies it (BOINK_CONSOLIDATE TC1).
+Model : { look : Lookup.Model, other : U64, note : Str }
 </script>
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { look: { id: 1, n: 0 }, other: 0 }
+init! = |flags, _ctx| { look: { id: 1, n: 0 }, other: 0, note: "note ${flags}".repeat(8) }
 </script>
 
 <main>

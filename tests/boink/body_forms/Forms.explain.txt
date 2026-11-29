@@ -38,7 +38,7 @@ Forms.boink:58:16  write  note = "not a number"  writes note
 Forms.boink:58:16  arm 1  writes note
 Forms.boink:62:3  keys  {#each todos as todo (todo.id)}  reads todos
 Forms.boink:63:21  handler  click, item  writes todos[].done
-Forms.boink:63:46  hole  text  reads todos todos.title
+Forms.boink:63:46  hole  text  reads todos.title
 Forms.boink:66:6  hole  text  reads count
 Forms.boink:66:14  hole  text  reads total
 Forms.boink:66:22  hole  text  reads note

@@ -1,0 +1,28 @@
+test "Parity builtin_gen_revive"
+ok 1 size 200 300 1
+ok 2 click css "#toggle4"
+ok 3 advance 400
+ok 4 expect-animating false
+ok 5 click css "#toggle4"
+ok 6 advance 100
+ok 7 expect-css css "#gfade" "opacity" "0.5"
+ok 8 click css "#toggle4"
+ok 9 expect-count css "#gfade" 1
+ok 10 expect-count css "#gen" 1
+ok 11 expect-css css "#gfade" "opacity" "0.5"
+ok 12 expect-css css "#gslide" "height" "10px"
+ok 13 advance 50
+ok 14 expect-css css "#gfade" "opacity" "0.75"
+ok 15 expect-css css "#gslide" "height" "15px"
+ok 16 advance 50
+ok 17 expect-css css "#gfade" "opacity" "1"
+ok 18 expect-css css "#gslide" "height" "20px"
+ok 19 expect-count css "#gfade" 1
+ok 20 expect-animating false
+ok 21 expect-law
+ok 22 click css "#toggle4"
+ok 23 advance 400
+ok 24 expect-count css "#gen" 0
+ok 25 expect-animating false
+ok 26 expect-law
+passed 26 of 26

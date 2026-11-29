@@ -1,0 +1,14 @@
+test "Parity dialog_motion"
+ok 1 size 200 300 1
+ok 2 motion reduce
+ok 3 click css "#toggle"
+ok 4 expect-count css "#dlg" 1
+ok 5 expect-css css "#dlg" "opacity" "1"
+ok 6 expect-css css "#tw" "opacity" "1"
+ok 7 expect-animating false
+ok 8 click css "#close"
+ok 9 expect-count css "#dlg" 0
+ok 10 expect-count css "#tw" 0
+ok 11 expect-animating false
+ok 12 expect-law
+passed 12 of 12

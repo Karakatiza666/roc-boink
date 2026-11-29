@@ -1,0 +1,73 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# IX1 (docs/BOINK_WRITES.md 3.3): each row shows its index (`{i}`) in the item and in the
+# `{:then}` part of its first `{#await}`. A hole that reads only the index reads the index
+# path `rows#`, not the list, and the each has the index mark (`# /rows#`). The second
+# await's task reads the index (`at!(i, io)`): its default key holds `i`, so a shift of the
+# row starts it again (docs/TEMPLATES_DESIGN.md 4.3). It sleeps 300 ms, so the test reads
+# the hole calls of a click before the restarted tasks settle.
+Row : { id : U64, q : Str }
+
+Model : { rows : List(Row), next : U64 }
+
+look! : Str, Io({}) => Try(Str, [Canceled])
+look! = |q, io| {
+	io.sleep!(10)?
+	Ok(q)
+}
+
+at! : U64, Io({}) => Try(Str, [Canceled])
+at! = |k, io| {
+	io.sleep!(300)?
+	Ok("at ${k.to_str()}")
+}
+
+row_of : U64 -> Row
+row_of = |k| { id: k, q: "q${k.to_str()}" }
+
+# Swap the first and the last row: a named function, so the write is a plain write of `rows`
+# (no edit report: the host calls the keys hole and places the rows).
+flip : List(Row) -> List(Row)
+flip = |rs| rs.swap(0, rs.len() - 1) ?? rs
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_of(5)], next: 6 }
+</script>
+
+<main>
+	<button id="swap" onclick={|_| rows = rows.swap(0, 2)}>swap</button>
+	<button id="prepend" onclick={|_| {
+		rows = rows.prepend(row_of(next))
+		next = next + 1
+	}}>prepend</button>
+	<button id="flip" onclick={|_| rows = flip(rows)}>flip</button>
+	<!-- ED1: two edit reports in one handler; the prepend shifts the appended row, so the
+	     list reconciles in full. -->
+	<button id="twice" onclick={|_| {
+		rows = rows.append(row_of(next))
+		rows = rows.prepend(row_of(next + 1))
+		next = next + 2
+	}}>append then prepend</button>
+	<ul id="rows">
+		{#each rows as row, i (row.id)}
+			<li id="row-{row.id}">
+				<button id="drop-{row.id}" onclick={|_| drop(row)}>drop</button>
+				<b>{i}</b>
+				{#await |io| look!(row.q, io)}
+					<i>wait</i>
+				{:then _}
+					<em>{i}</em>
+				{/await}
+				{#await |io| at!(i, io)}
+					<s>wait</s>
+				{:then got}
+					<u>{got}</u>
+				{/await}
+			</li>
+		{/each}
+	</ul>
+</main>

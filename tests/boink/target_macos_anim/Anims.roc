@@ -200,7 +200,7 @@ boink_spec_0 = [
 	{ c: 1, n: 1, a: "hstack", b: "", i: 0, j: 0 },
 	boink_static_spec(MacAnim.animate(MacAnim.flip({ duration: 200, easing: Linear }).always())),
 	{ c: 1, n: 1, a: "text", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "6", i: 3, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 3, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

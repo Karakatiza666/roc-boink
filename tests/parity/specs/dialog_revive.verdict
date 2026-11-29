@@ -1,0 +1,40 @@
+test "Parity dialog_revive"
+ok 1 size 200 300 1
+ok 2 click css "#toggle"
+ok 3 advance 250
+ok 4 expect-css css "#dlg" "opacity" "1"
+ok 5 expect-animating false
+ok 6 click css "#toggle"
+ok 7 advance 100
+ok 8 expect-count css "#dlg" 1
+ok 9 expect-css css "#dlg" "opacity" "0.5"
+ok 10 click css "#toggle"
+ok 11 expect-count css "#dlg" 1
+ok 12 expect-count css "#tw" 1
+ok 13 expect-count css "#box" 1
+ok 14 expect-css css "#dlg" "opacity" "0.5"
+ok 15 expect-css css "#tw" "opacity" "0.5"
+ok 16 expect-no-attr css "#dlg" "data-leave"
+ok 17 expect-no-attr css "#dlg" "data-closed"
+ok 18 expect-attr css "#dlg" "data-enter" ""
+ok 19 advance 50
+ok 20 expect-css css "#dlg" "opacity" "0.75"
+ok 21 expect-css css "#tw" "opacity" "0.75"
+ok 22 advance 100
+ok 23 expect-css css "#dlg" "opacity" "1"
+ok 24 expect-css css "#tw" "opacity" "1"
+ok 25 expect-count css "#dlg" 1
+ok 26 expect-no-attr css "#dlg" "data-enter"
+ok 27 expect-no-attr css "#dlg" "data-transition"
+ok 28 expect-animating false
+ok 29 expect-law
+ok 30 click css "#close"
+ok 31 advance 100
+ok 32 expect-count css "#dlg" 1
+ok 33 expect-css css "#dlg" "opacity" "0.5"
+ok 34 advance 150
+ok 35 expect-count css "#dlg" 0
+ok 36 expect-count css "#box" 0
+ok 37 expect-animating false
+ok 38 expect-law
+passed 38 of 38

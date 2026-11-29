@@ -12,7 +12,7 @@ import core.View
 import html.Html exposing [attr, el, text, text_of]
 import pf.Args
 
-# Milestone M1: examples/dvui/search.roc with an html view (tests/desktop/sched/search.txt).
+# Milestone M1: examples/dvui/search.roc with an html view (tests/dvui/sched/search.scm).
 # The task logic is the DVUI example's, unchanged. View: text_input -> input, lines ->
 # label (the lines joined by "\n"), column -> div, window -> main.
 SearchErr : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]

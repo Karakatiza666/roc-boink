@@ -1,0 +1,17 @@
+test "Parity engines_flip_remove"
+ok 1 size 200 300 1
+ok 2 click css "#c>.rm"
+ok 3 expect-count css "#c" 1
+ok 4 expect-css css "#c" "position" "absolute"
+ok 5 expect-rect css "#c" 0 120 100 20
+ok 6 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 7 expect-css css "#a" "transform" "none"
+ok 8 advance 100
+ok 9 expect-css css "#d" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 10 advance 100
+ok 11 expect-count css "#c" 0
+ok 12 expect-css css "#d" "transform" "none"
+ok 13 expect-rect css "#d" 0 120 100 20
+ok 14 expect-animating false
+ok 15 expect-law
+passed 15 of 15

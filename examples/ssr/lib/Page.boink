@@ -1,0 +1,104 @@
+<script lang="roc">
+# The page of the SSR example (docs/BOINK_CONSOLIDATE.md DP1). The server renders it with
+# Html.render and the browser hydrates the same nodes, so both must build the same model:
+# `init` below is the only place a model is made, from the flags only (Flags.roc).
+import html.Html
+import core.Io
+import Flags
+import Percent
+
+Item : { id : U64, label : Str }
+
+Model : { path : Str, name : Str, motd : Str, items : List(Item), count : I64 }
+
+## `/items/N` shows N items (at most 20); any other path shows none.
+item_count : Str -> U64
+item_count = |path|
+	match path.split_first("/items/") {
+		Ok({ before: "", after }) => {
+			n = U64.from_str(after) ?? 0
+			if n > 20 20 else n
+		}
+		_ => 0
+	}
+
+items_of : U64 -> List(Item)
+items_of = |n| {
+	var $out = []
+	var $i = 1
+	while $i <= n {
+		$out = $out.append({ id: $i, label: "item ${$i.to_str()}" })
+		$i = $i + 1
+	}
+	$out
+}
+
+## The greet task (docs/BOINK_TASK_WRITES.md 4.1): a GET of the server's `/api/greet`,
+## which counts the greetings of each name. The server renders the `{#await}` below (on
+## every path) as its pending part; the browser adopts that part and starts this task once,
+## after hydration. The task binds `name` at its start (D3): a name from the query is a
+## refcounted string that the waiting task holds by design (BOINK_CONSOLIDATE TC2).
+greet! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
+greet! = |name, io| io.get_text!("/api/greet?name=${Percent.encode(name)}")
+
+page_of : Str, Str -> Model
+page_of = |path, query| Page.init(Flags.make({ path, query, motd: "m" }))
+
+expect page_of("/items/3", "").items.len() == 3
+expect page_of("/items/5", "name=Bo").items.map(|i| i.id) == [1, 2, 3, 4, 5]
+expect page_of("/items/99", "").items.len() == 20
+expect page_of("/items/x", "").items.len() == 0
+expect page_of("/x/items/3", "").items.len() == 0
+expect page_of("/", "").name == "world"
+expect page_of("/", "name=Ada+L%26B").name == "Ada L&B"
+expect page_of("/a%3Cb", "").path == "/a<b"
+# The render escapes what came from the request: text and attribute values.
+expect {
+	html = Html.render(Page.view, page_of("/items/2", "name=%22%3E%3Cimg%3E"))
+	html.contains("title=\"&quot;&gt;&lt;img&gt;\"") and html.contains("Hello, \"&gt;&lt;img&gt;!") and !html.contains("<img")
+}
+# The server renders the `{#await}` as its pending part: no task runs in Html.render.
+expect {
+	html = Html.render(Page.view, page_of("/greet", "name=Bo"))
+	html.contains("<span id=\"greet-wait\">Greeting Bo</span>") and !html.contains("greet-ok") and !html.contains("greet-err")
+}
+expect Html.render(Page.view, page_of("/", "name=Bo")).contains("<span id=\"greet-wait\">Greeting Bo</span>")
+</script>
+
+<script module lang="roc">
+## The model of a request: the same pure function on the server and in the browser.
+init : Flags -> Model
+init = |f| {
+	path = Percent.decode(f.path())
+	name = Percent.param(f.query(), "name")
+	{
+		path,
+		name: if name == "" "world" else name,
+		motd: f.motd(),
+		items: items_of(item_count(path)),
+		count: 0,
+	}
+}
+</script>
+
+<main id="page">
+	<h1 id="hello" title="{name}">Hello, {name}!</h1>
+	<p id="path">{path}</p>
+	<p id="motd">{motd}</p>
+	<button id="inc" onclick={|_| count = count + 1}>+</button>
+	<span id="count">{count}</span>
+	<p id="greet">
+		{#await |io| greet!(name, io)}
+			<span id="greet-wait">Greeting {name}</span>
+		{:then text}
+			<span id="greet-ok">{text}</span>
+		{:catch err}
+			<span id="greet-err">{Str.inspect(err)}</span>
+		{/await}
+	</p>
+	<ul id="items">
+		{#each items as item (item.id)}
+			<li id="item-{item.id}">{item.label}</li>
+		{/each}
+	</ul>
+</main>

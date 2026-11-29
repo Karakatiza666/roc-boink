@@ -1,0 +1,8 @@
+test "Parity media_mount"
+ok 1 size 200 300 1
+ok 2 expect-text css "#scheme" "light"
+ok 3 expect-text css "#motion" "no-preference"
+ok 4 expect-text css "#log" "scheme light, motion no-preference"
+ok 5 expect-subs 2
+ok 6 expect-law
+passed 6 of 6

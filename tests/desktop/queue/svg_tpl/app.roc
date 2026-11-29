@@ -10,7 +10,7 @@ import core.Template
 import Pic
 
 # Desktop work queue Q0 in a template app (Pic.boink, built by boink on the `ops` flavor):
-# tests/desktop/queue/svg_tpl.txt.
+# tests/desktop/queue/svg_tpl.scm.
 Model : Pic.Model
 
 init! : Str, Ctx(Model) => Model

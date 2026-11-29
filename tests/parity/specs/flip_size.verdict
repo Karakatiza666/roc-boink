@@ -1,0 +1,28 @@
+test "Parity flip_size"
+ok 1 size 200 300 1
+ok 2 expect-rect css "#s1" 100 40 100 20
+ok 3 click css "#swap"
+ok 4 expect-css css "#s1" "transform" "matrix(2, 0, 0, 1, 0, 0)"
+ok 5 expect-css css "#s2" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 6 expect-css css "#s3" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 7 advance 100
+ok 8 expect-css css "#s1" "transform" "matrix(1.5, 0, 0, 1, 0, 0)"
+ok 9 expect-css css "#s2" "transform" "matrix(1, 0, 0, 1, 0, -10)"
+ok 10 advance 100
+ok 11 expect-css css "#s1" "transform" "none"
+ok 12 expect-rect css "#s1" 100 40 50 20
+ok 13 expect-rect css "#s3" 100 60 100 20
+ok 14 expect-rect css "#s2" 100 80 100 20
+ok 15 expect-animating false
+ok 16 expect-law
+ok 17 click css "#unswap"
+ok 18 expect-css css "#s1" "transform" "matrix(0.5, 0, 0, 1, 0, 0)"
+ok 19 advance 100
+ok 20 expect-css css "#s1" "transform" "matrix(0.75, 0, 0, 1, 0, 0)"
+ok 21 advance 100
+ok 22 expect-css css "#s1" "transform" "none"
+ok 23 expect-rect css "#s1" 100 40 100 20
+ok 24 expect-rect css "#s2" 100 60 100 20
+ok 25 expect-animating false
+ok 26 expect-law
+passed 26 of 26

@@ -1,5 +1,5 @@
 # examples/dvui/todos.roc in a real window (phase 14): the steps of
-# tests/dvui/scripts/todos.txt (adds, toggles, keyed removes, the theme hole) as
+# tests/dvui/scripts/todos.scm (adds, toggles, keyed removes, the theme hole) as
 # real DVUI events between real frames; the window title follows the model.
 expect count row.todo 0
 expect text label "0 left"

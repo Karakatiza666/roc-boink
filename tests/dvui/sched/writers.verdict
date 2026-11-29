@@ -1,0 +1,21 @@
+test "Sched writers"
+ok 1 click css "#go"
+ok 2 expect-calls 0
+ok 3 click css "#next"
+ok 4 expect-text css "#busy" "yes"
+ok 5 expect-text css "#hits" ""
+ok 6 expect-calls 1
+ok 7 click css "#next"
+ok 8 expect-text css "#busy" "start"
+ok 9 expect-text css "#error" "none"
+ok 10 expect-calls 2
+ok 11 click css "#next"
+ok 12 expect-text css "#hits" "3 hits"
+ok 13 expect-calls 1
+ok 14 click css "#next"
+ok 15 expect-text css "#other" "root"
+ok 16 expect-calls 5
+ok 17 click css "#next"
+ok 18 expect-text css "#busy" "done"
+ok 19 host "expect" "running" "1"
+passed 19 of 19

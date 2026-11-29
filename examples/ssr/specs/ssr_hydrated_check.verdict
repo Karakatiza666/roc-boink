@@ -1,0 +1,10 @@
+test "ssr check: the server's nodes are kept, and the render law"
+ok 1 expect-body-has "/static/boot.js" "window.serverNodes"
+ok 2 expect-hydrated
+ok 3 expect-law
+ok 4 click css "#inc"
+ok 5 expect-text css "#count" "1"
+ok 6 expect-text css "#hello" "Hello, Ada!"
+ok 7 expect-hydrated
+ok 8 expect-law
+passed 8 of 8

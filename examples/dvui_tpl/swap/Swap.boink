@@ -6,6 +6,11 @@ import core.Io
 # report each edit (`Ctx.edit!`, `Ctx.say!` kind 10); the DVUI platform passes the report
 # to the engine (`Host.edit!`), which moves, mounts or frees the items with no keys call.
 # `rows` is a plain list; each item of `items` has an `{#await}` whose task reads it.
+# ED1: the buttons `twice`, `drop-insert` and `swap-append` run two edit statements on
+# `rows` in one handler (two reports). `drop-insert` and `swap-append` apply both (the
+# mount is the last report); `twice` (a mount, then a prepend that shifts it) reconciles in
+# full. `both` edits two lists: a report does not name its list, so boink reports the edits
+# of the first list only (ED1b): `items` applies its swap, and `rows` reconciles in full.
 Row : { id : U64, name : Str }
 
 Item : { id : U64, q : Str }
@@ -43,6 +48,26 @@ init! = |_args, _ctx| {
 		}}>prepend</button>
 		<button id="drop-at" onclick={|_| rows = rows.drop_at(1)}>drop at 1</button>
 		<button id="swap-items" onclick={|_| items = items.swap(0, 2)}>swap items</button>
+		<button id="twice" onclick={|_| {
+			rows = rows.append(row_of(next))
+			rows = rows.prepend(row_of(next + 1))
+			next = next + 2
+		}}>append then prepend</button>
+		<button id="drop-insert" onclick={|_| {
+			rows = rows.drop_at(0)
+			rows = rows.insert(1, row_of(next))
+			next = next + 1
+		}}>remove then insert</button>
+		<button id="swap-append" onclick={|_| {
+			rows = rows.swap(0, 1)
+			rows = rows.append(row_of(next))
+			next = next + 1
+		}}>swap then append</button>
+		<button id="both" onclick={|_| {
+			items = items.swap(0, 2)
+			rows = rows.append(row_of(next))
+			next = next + 1
+		}}>two lists</button>
 		{#each rows as row (row.id)}
 			<label class="row">{row.name}</label>
 		{/each}

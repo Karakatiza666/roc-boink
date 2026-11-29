@@ -1,0 +1,55 @@
+test "Parity builtin_motion"
+ok 1 size 200 300 1
+ok 2 click css "#toggle"
+ok 3 expect-count css "#fade" 1
+ok 4 expect-css css "#fade" "opacity" "0"
+ok 5 expect-no-attr css "#fade" "data-closed"
+ok 6 expect-no-attr css "#fade" "data-enter"
+ok 7 advance 100
+ok 8 expect-css css "#fade" "opacity" "0.5"
+ok 9 expect-css css "#fly" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 10 expect-css css "#fly" "opacity" "0.5"
+ok 11 expect-css css "#slide" "height" "10px"
+ok 12 expect-css css "#slide" "overflow" "hidden"
+ok 13 expect-css css "#scale" "transform" "matrix(0.75, 0, 0, 0.75, 0, 0)"
+ok 14 expect-css css "#scale" "opacity" "0.5"
+ok 15 expect-css css "#blur" "filter" "blur(5px)"
+ok 16 expect-css css "#blur" "opacity" "0.5"
+ok 17 expect-css css "#mix" "opacity" "0"
+ok 18 expect-css css "#def" "opacity" "0.25"
+ok 19 expect-css css "#css" "opacity" "0.5"
+ok 20 advance 100
+ok 21 expect-css css "#fade" "opacity" "1"
+ok 22 expect-css css "#fly" "transform" "none"
+ok 23 expect-css css "#slide" "height" "20px"
+ok 24 expect-css css "#slide" "overflow" "visible"
+ok 25 expect-css css "#blur" "filter" "none"
+ok 26 expect-css css "#mix" "opacity" "0.5"
+ok 27 expect-css css "#def" "opacity" "0.5"
+ok 28 advance 200
+ok 29 expect-css css "#mix" "opacity" "1"
+ok 30 expect-css css "#def" "opacity" "1"
+ok 31 expect-animating false
+ok 32 expect-no-attr css "#fade" "data-transition"
+ok 33 expect-law
+ok 34 click css "#toggle"
+ok 35 advance 100
+ok 36 expect-count css "#fade" 1
+ok 37 expect-css css "#fade" "opacity" "0.5"
+ok 38 expect-css css "#fly" "transform" "matrix(1, 0, 0, 1, 0, 10)"
+ok 39 expect-css css "#slide" "height" "10px"
+ok 40 expect-css css "#scale" "transform" "matrix(0.75, 0, 0, 0.75, 0, 0)"
+ok 41 expect-css css "#blur" "filter" "blur(5px)"
+ok 42 expect-css css "#mix" "transform" "matrix(1, 0, 0, 1, 20, 0)"
+ok 43 expect-css css "#mix" "opacity" "0.5"
+ok 44 expect-css css "#def" "opacity" "0.75"
+ok 45 expect-css css "#css" "opacity" "0.5"
+ok 46 advance 150
+ok 47 expect-count css "#fade" 1
+ok 48 expect-css css "#fade" "opacity" "0"
+ok 49 advance 150
+ok 50 expect-count css "#fade" 0
+ok 51 expect-count css "#box" 0
+ok 52 expect-animating false
+ok 53 expect-law
+passed 53 of 53

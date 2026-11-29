@@ -1,0 +1,24 @@
+test "Sched mirrors"
+ok 1 host "route" "GET" "http://a.test/a/roc" "200" "a10" "100"
+ok 2 host "route" "GET" "http://a.test/b/roc" "200" "b10" "30"
+ok 3 host "route" "GET" "http://a.test/a/zig" "200" "a20" "20"
+ok 4 host "route" "GET" "http://a.test/b/zig" "200" "b20" "20"
+ok 5 host "route" "GET" "http://a.test/a/dvui" "200" "a30" "3000"
+ok 6 host "route" "GET" "http://a.test/b/dvui" "200" "b30" "3000"
+ok 7 host "route" "GET" "http://a.test/notice" "200" "hello" "10"
+ok 8 host "sim"
+ok 9 expect-text css "label" @0 "loading..."
+ok 10 advance 100
+ok 11 expect-text css "label" @0 "loading..."
+ok 12 advance 1900
+ok 13 expect-text css "label" @0 "roc: b10\nzig: a20\ndvui: timed out"
+ok 14 host "expect" "running" "0"
+ok 15 click css "#reload"
+ok 16 advance 50
+ok 17 click css "#reload"
+ok 18 advance 10
+ok 19 expect-text css "label" @0 "loading..."
+ok 20 advance 2000
+ok 21 expect-text css "label" @0 "roc: b10\nzig: a20\ndvui: timed out"
+ok 22 host "expect" "running" "0"
+passed 22 of 22

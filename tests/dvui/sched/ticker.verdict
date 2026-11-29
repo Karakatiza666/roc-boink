@@ -1,0 +1,93 @@
+test "Sched ticker"
+ok 1 host "ws" "ws://t.test/binance/ws" "accept" "10"
+ok 2 host "ws" "ws://t.test/kraken/ws" "accept" "20"
+ok 3 host "ws" "ws://t.test/coinbase/ws" "refuse" "HTTP 503"
+ok 4 host "ws" "ws://t.test/coinbase/ws" "accept" "30"
+ok 5 host "route" "GET" "http://t.test/binance/snapshot?s=BTC,ETH" "200" "BTC\t100\nETH\t10" "40"
+ok 6 host "route" "GET" "http://t.test/kraken/snapshot?s=BTC,ETH" "200" "BTC\t101\nETH\t11" "40"
+ok 7 host "route" "GET" "http://t.test/coinbase/snapshot?s=BTC,ETH" "200" "BTC\t102\nETH\t12" "40"
+ok 8 host "route" "GET" "http://t.test/binance/snapshot?s=SOL" "200" "SOL\t1" "40"
+ok 9 host "route" "GET" "http://t.test/kraken/snapshot?s=SOL" "200" "SOL\t2" "40"
+ok 10 host "route" "GET" "http://t.test/coinbase/snapshot?s=SOL" "200" "SOL\t3" "40"
+ok 11 host "route" "GET" "http://t.test/kraken/snapshot?s=BTC,SOL" "200" "BTC\t201\nSOL\t22" "40"
+ok 12 host "route" "GET" "http://t.test/binance/snapshot?s=BTC,SOL" "200" "BTC\t300\nSOL\t30" "40"
+ok 13 host "sim"
+ok 14 host "expect" "running" "3"
+ok 15 expect-count css "div.exchange" 3
+ok 16 expect-text css "div.exchange" @0 "binance: offon/off"
+ok 17 expect-text css "div.exchange" @1 "kraken: offon/off"
+ok 18 expect-text css "div.exchange" @2 "coinbase: reconnectingon/off"
+ok 19 advance 10
+ok 20 expect-count css "div.exchange" 3
+ok 21 expect-text css "div.exchange" @0 "binance: liveon/off"
+ok 22 expect-text css "div.exchange" @1 "kraken: offon/off"
+ok 23 expect-text css "div.exchange" @2 "coinbase: reconnectingon/off"
+ok 24 host "expect" "sent" "ws://t.test/binance/ws" "sub BTC"
+ok 25 host "expect" "sent" "ws://t.test/binance/ws" "sub ETH"
+ok 26 host "expect" "sent" "ws://t.test/binance/ws" "none"
+ok 27 host "ws" "ws://t.test/binance/ws" "send" "BTC\t99"
+ok 28 advance 10
+ok 29 host "expect" "sent" "ws://t.test/kraken/ws" "sub BTC"
+ok 30 host "expect" "sent" "ws://t.test/kraken/ws" "sub ETH"
+ok 31 advance 50
+ok 32 expect-text css "label" @0 "BTC  binance 99  kraken 101  coinbase -\nETH  binance 10  kraken 11  coinbase -"
+ok 33 expect-text css "main" @0 "live: 2/3binance: liveon/offkraken: liveon/offcoinbase: reconnectingon/offAddBTC  binance 99  kraken 101  coinbase -\nETH  binance 10  kraken 11  coinbase -"
+ok 34 advance 459
+ok 35 host "expect" "sent" "ws://t.test/coinbase/ws" "none"
+ok 36 advance 1
+ok 37 host "expect" "sent" "ws://t.test/coinbase/ws" "sub BTC"
+ok 38 host "expect" "sent" "ws://t.test/coinbase/ws" "sub ETH"
+ok 39 advance 40
+ok 40 expect-text css "label" @0 "BTC  binance 99  kraken 101  coinbase 102\nETH  binance 10  kraken 11  coinbase 12"
+ok 41 expect-count css "div.exchange" 3
+ok 42 expect-text css "div.exchange" @0 "binance: liveon/off"
+ok 43 expect-text css "div.exchange" @1 "kraken: liveon/off"
+ok 44 expect-text css "div.exchange" @2 "coinbase: liveon/off"
+ok 45 dispatch css "input" @0 "input" "sol"
+ok 46 click css "button" @3
+ok 47 host "expect" "sent" "ws://t.test/binance/ws" "sub SOL"
+ok 48 host "expect" "sent" "ws://t.test/kraken/ws" "sub SOL"
+ok 49 host "expect" "sent" "ws://t.test/coinbase/ws" "sub SOL"
+ok 50 host "ws" "ws://t.test/kraken/ws" "send" "SOL\t2.5"
+ok 51 advance 40
+ok 52 expect-text css "label" @0 "BTC  binance 99  kraken 101  coinbase 102\nETH  binance 10  kraken 11  coinbase 12\nSOL  binance 1  kraken 2.5  coinbase 3"
+ok 53 dispatch css "input" @1 "submit" "eth"
+ok 54 host "expect" "sent" "ws://t.test/binance/ws" "unsub ETH"
+ok 55 host "expect" "sent" "ws://t.test/kraken/ws" "unsub ETH"
+ok 56 host "expect" "sent" "ws://t.test/coinbase/ws" "unsub ETH"
+ok 57 expect-text css "label" @0 "BTC  binance 99  kraken 101  coinbase 102\nSOL  binance 1  kraken 2.5  coinbase 3"
+ok 58 click css "button.onoff" @1
+ok 59 host "expect" "sent" "ws://t.test/kraken/ws" "close" "1001"
+ok 60 host "expect" "sent" "ws://t.test/kraken/ws" "none"
+ok 61 host "expect" "conns" "2"
+ok 62 host "expect" "running" "4"
+ok 63 expect-count css "div.exchange" 3
+ok 64 expect-text css "div.exchange" @0 "binance: liveon/off"
+ok 65 expect-text css "div.exchange" @1 "kraken: reconnectingon/off"
+ok 66 expect-text css "div.exchange" @2 "coinbase: liveon/off"
+ok 67 click css "button.onoff" @1
+ok 68 advance 20
+ok 69 host "expect" "sent" "ws://t.test/kraken/ws" "sub BTC"
+ok 70 host "expect" "sent" "ws://t.test/kraken/ws" "sub SOL"
+ok 71 host "expect" "sent" "ws://t.test/kraken/ws" "none"
+ok 72 advance 40
+ok 73 expect-text css "label" @0 "BTC  binance 99  kraken 201  coinbase 102\nSOL  binance 1  kraken 22  coinbase 3"
+ok 74 host "ws" "ws://t.test/binance/ws" "close" "1000" "maintenance"
+ok 75 expect-count css "div.exchange" 3
+ok 76 expect-text css "div.exchange" @0 "binance: reconnectingon/off"
+ok 77 expect-text css "div.exchange" @1 "kraken: liveon/off"
+ok 78 expect-text css "div.exchange" @2 "coinbase: liveon/off"
+ok 79 host "expect" "conns" "2"
+ok 80 host "expect" "sent" "ws://t.test/binance/ws" "none"
+ok 81 advance 510
+ok 82 host "expect" "sent" "ws://t.test/binance/ws" "sub BTC"
+ok 83 host "expect" "sent" "ws://t.test/binance/ws" "sub SOL"
+ok 84 advance 40
+ok 85 expect-text css "label" @0 "BTC  binance 300  kraken 201  coinbase 102\nSOL  binance 30  kraken 22  coinbase 3"
+ok 86 expect-count css "div.exchange" 3
+ok 87 expect-text css "div.exchange" @0 "binance: liveon/off"
+ok 88 expect-text css "div.exchange" @1 "kraken: liveon/off"
+ok 89 expect-text css "div.exchange" @2 "coinbase: liveon/off"
+ok 90 host "expect" "conns" "3"
+ok 91 host "expect" "running" "6"
+passed 91 of 91

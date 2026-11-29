@@ -1,0 +1,94 @@
+test "Parity nest_tops"
+ok 1 size 200 300 1
+ok 2 expect-count css "#x" 1
+ok 3 expect-count css "#y" 1
+ok 4 click css "#drop"
+ok 5 expect-attr css "#y" "data-leave" ""
+ok 6 expect-attr css "#y" "inert" ""
+ok 7 advance 100
+ok 8 expect-css css "#y" "opacity" "0.75"
+ok 9 click css "#a"
+ok 10 expect-attr css "#x" "data-leave" ""
+ok 11 expect-attr css "#x" "inert" ""
+ok 12 advance 100
+ok 13 expect-css css "#x" "opacity" "0.5"
+ok 14 expect-css css "#y" "opacity" "0.5"
+ok 15 expect-law
+ok 16 click css "#a"
+ok 17 expect-count css "#x" 1
+ok 18 expect-no-attr css "#x" "data-leave"
+ok 19 expect-no-attr css "#x" "inert"
+ok 20 expect-attr css "#x" "data-enter" ""
+ok 21 expect-attr css "#y" "inert" ""
+ok 22 expect-attr css "#y" "data-leave" ""
+ok 23 expect-no-attr css "#y" "data-enter"
+ok 24 expect-law
+ok 25 advance 50
+ok 26 expect-css css "#x" "opacity" "0.75"
+ok 27 expect-css css "#y" "opacity" "0.375"
+ok 28 advance 200
+ok 29 expect-count css "#y" 0
+ok 30 expect-count css "#x" 1
+ok 31 expect-no-attr css "#x" "data-enter"
+ok 32 expect-animating false
+ok 33 expect-law
+ok 34 click css "#reset"
+ok 35 advance 450
+ok 36 expect-animating false
+ok 37 click css "#drop"
+ok 38 advance 100
+ok 39 click css "#a"
+ok 40 advance 250
+ok 41 expect-count css "#x" 1
+ok 42 expect-count css "#y" 1
+ok 43 expect-css css "#x" "opacity" "0"
+ok 44 expect-law
+ok 45 advance 100
+ok 46 expect-count css "#x" 0
+ok 47 expect-count css "#y" 0
+ok 48 advance 300
+ok 49 expect-animating false
+ok 50 expect-law
+ok 51 click css "#a"
+ok 52 advance 250
+ok 53 click css "#reset"
+ok 54 advance 450
+ok 55 click css "#drop"
+ok 56 advance 300
+ok 57 click css "#a"
+ok 58 advance 150
+ok 59 expect-count css "#y" 0
+ok 60 expect-count css "#x" 1
+ok 61 expect-css css "#x" "opacity" "0.25"
+ok 62 expect-law
+ok 63 advance 100
+ok 64 expect-count css "#x" 0
+ok 65 expect-animating false
+ok 66 click css "#a"
+ok 67 advance 250
+ok 68 click css "#reset"
+ok 69 advance 450
+ok 70 click css "#drop"
+ok 71 advance 300
+ok 72 click css "#a"
+ok 73 advance 150
+ok 74 expect-count css "#y" 0
+ok 75 click css "#a"
+ok 76 expect-no-attr css "#x" "data-leave"
+ok 77 expect-no-attr css "#x" "inert"
+ok 78 expect-law
+ok 79 advance 250
+ok 80 expect-animating false
+ok 81 expect-law
+ok 82 click css "#blink"
+ok 83 wait 50
+ok 84 expect-count css "#x" 1
+ok 85 expect-no-attr css "#x" "data-leave"
+ok 86 expect-no-attr css "#x" "inert"
+ok 87 expect-law
+ok 88 advance 300
+ok 89 expect-no-attr css "#x" "data-enter"
+ok 90 expect-no-attr css "#x" "data-transition"
+ok 91 expect-animating false
+ok 92 expect-law
+passed 92 of 92

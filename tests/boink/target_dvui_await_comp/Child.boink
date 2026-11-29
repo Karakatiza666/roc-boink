@@ -1,0 +1,35 @@
+<script lang="roc" component>
+# AW6.3d (docs/BOINK_TASK_WRITES.md "AW6.3 result"): an `{#await}` in a component on the
+# DVUI target (the view lowering). Its task reads the state field `q` and the prop `label`,
+# so its default key is both; each use has its own start, bound to its own state and props.
+# A component's view writes no labels: its parts read all, and the use's place scope (in
+# the module that uses it) gives the labels.
+import core.Io
+
+Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
+
+Model : { q : Str, n : U64 }
+
+Props : { label : Str }
+
+look! : Str, Str, Io({}) => Try(Str, Fail)
+look! = |label, q, io| io.get_text!("http://comp.test/${label}/${q}")
+</script>
+
+<column class="child">
+	<button class="bump" onclick={|_| n = n + 1.U64}>bump</button>
+	<label class="n">{n}</label>
+	{#await |io| look!(label, q, io)}
+		<label class="wait">wait</label>
+	{:then got}
+		<column class="part">
+			<label class="got">{got}</label>
+			<!-- A pure handler in the part: it writes the use's state. -->
+			<button class="again" onclick={|_| q = "${q}+"}>again</button>
+			<!-- A nested await: its task reads the part value and the prop. -->
+			{#await |io| look!(label, "${got}/2", io) then got2}<label class="got2">{got2}</label>{/await}
+		</column>
+	{:catch err}
+		<label class="err">{Str.inspect(err)}</label>
+	{/await}
+</column>

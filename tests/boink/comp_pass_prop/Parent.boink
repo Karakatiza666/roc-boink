@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+import Middle
+
+Model : { mid : Middle.Model, title : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { mid: { a: { n: 1 }, b: { n: 2 }, c: { n: 3 }, name: "own" }, title: "T" }
+</script>
+
+<main>
+	<button class="title" onclick={|_| title = "${title}!"}>{title}</button>
+	<Middle state={mid} label={title} />
+</main>

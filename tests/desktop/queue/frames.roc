@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, text, text_of, on_click]
 import core.View
 import core.Ctx
 
-# Step A9 (docs/ANIMATION_DESIGN.md 8.7.5; tests/desktop/queue/frames.txt): the order of
+# Step A9 (docs/ANIMATION_DESIGN.md 8.7.5; tests/desktop/queue/frames.scm): the order of
 # several `frame` subscriptions in one frame. `#start` mounts `a` and `b`. Each fire adds
 # its name and time to `log`. The 2nd fire of `a` unmounts `b` (so `b` does not fire in that
 # frame), its 3rd mounts `c` (which waits for the next frame), its 4th unmounts `a` itself.

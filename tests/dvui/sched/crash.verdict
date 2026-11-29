@@ -1,0 +1,50 @@
+test "Sched crash"
+ok 1 click css "#bystander"
+ok 2 click css "#crashy"
+ok 3 advance 10
+ok 4 host "expect" "running" "1"
+ok 5 advance 40
+ok 6 expect-text css "#log" "crash root defer|sibling defer|bystander"
+ok 7 host "expect" "running" "0"
+ok 8 host "expect" "abandoned" "2"
+ok 9 click css "#clear"
+ok 10 click css "#bad_write"
+ok 11 expect-text css "#log" "before|write crash defer"
+ok 12 host "expect" "running" "0"
+ok 13 host "expect" "abandoned" "3"
+ok 14 click css "#clear"
+ok 15 click css "#overflow"
+ok 16 expect-text css "#log" "overflow defer"
+ok 17 host "expect" "running" "0"
+ok 18 host "expect" "abandoned" "4"
+ok 19 click css "#clear"
+ok 20 click css "#stubborn"
+ok 21 advance 30
+ok 22 click css "#stop_stubborn"
+ok 23 expect-text css "#log" "stubborn defer"
+ok 24 host "expect" "running" "0"
+ok 25 host "expect" "abandoned" "5"
+ok 26 click css "#clear"
+ok 27 click css "#spin"
+ok 28 expect-text css "#log" "spin defer"
+ok 29 host "expect" "running" "0"
+ok 30 host "expect" "abandoned" "6"
+ok 31 click css "#await"
+ok 32 advance 30
+ok 33 expect-text css "#log" "spin defer|await aba"
+ok 34 click css "#jobs"
+ok 35 host "expect" "running" "3"
+ok 36 advance 10
+ok 37 expect-count css "div.job" 3
+ok 38 expect-text css "div.job" @0 "a running"
+ok 39 expect-text css "div.job" @1 "bad stopped"
+ok 40 expect-text css "div.job" @2 "c running"
+ok 41 host "expect" "running" "2"
+ok 42 host "expect" "abandoned" "7"
+ok 43 advance 10
+ok 44 expect-count css "div.job" 3
+ok 45 expect-text css "div.job" @0 "a done"
+ok 46 expect-text css "div.job" @1 "bad stopped"
+ok 47 expect-text css "div.job" @2 "c done"
+ok 48 host "expect" "running" "0"
+passed 48 of 48

@@ -1,0 +1,12 @@
+test "Desktop queue/buttons"
+ok 1 size 400 300 1
+ok 2 expect-rect css "#block" 0 0 60 20
+ok 3 expect-rect css "#centred" 120 20 60 20
+ok 4 expect-rect css "#wide" 0 40 300 20
+ok 5 expect-rect css "#in-column" 0 60 300 20
+ok 6 expect-rect css "#in-grid" 0 80 300 20
+ok 7 click css "#block"
+ok 8 click css "#centred"
+ok 9 expect-text css "#log" "block|centred"
+ok 10 expect-law
+passed 10 of 10

@@ -9,3 +9,5 @@ ops_keep_dev.roc
 edits_mutant.roc
 # The platform of the spec host (scripts/desktop.sh spec-host: inputs in targets/spec/).
 spec.roc
+# Its `ops` flavor (scripts/desktop.sh spec-ops: the specs whose app exposes `ops`).
+spec_ops.roc

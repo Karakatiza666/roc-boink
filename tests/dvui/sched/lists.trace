@@ -1,0 +1,40 @@
+  @0 t1 start [#list row]
+  @0 t2 start [#list row]
+  @0 t3 start [#list row]
+  @0 t4 start [#list row]
+  @0 t5 start [#list row]
+  @0 t6 start [#main task]
+  @0 t1 write
+  @0 t1 end
+  @0 t2 write
+  @0 t2 end
+  @0 t3 write
+  @0 t3 end
+  @0 t4 write
+  @0 t4 end
+  @0 t5 write
+  @0 t5 end
+  @0 t6 write
+  @0 t6 end
+  @0 t7 start [#list row]
+  @0 t8 start [#list row]
+  @0 t9 start [#list row]
+  @0 t10 start [#list row]
+  @0 t7 write
+  @0 t7 end
+  @0 t8 write
+  @0 t8 end
+  @0 t9 write
+  @0 t9 end
+  @0 t10 write
+  @0 t10 end
+  @0 t11 start [#main task]
+  @0 t11 write
+  @0 t11 end
+  @0 t12 start [#main task]
+  @0 t12 write
+  @0 t12 end
+  @0 t13 start [#main sync]
+  @0 t13 write
+  @0 t13 end
+  @0 exit: 13 task(s) started, 0 left, 0 fiber stack(s) in use

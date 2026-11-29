@@ -1,0 +1,69 @@
+  @0 t1 start [task]
+  @0 t1 write
+  @0 t1 write
+  @0 t1 write
+  @0 t1 end
+  @0 t2 start [task]
+  @0 t2 write
+  @0 t2 sleep 250
+  @100 t2 cancel (node gone)
+  @100 t3 start [task]
+  @100 t2 sleep: canceled
+  @100 t2 write dropped (canceled)
+  @100 t2 end (canceled)
+  @100 t3 write
+  @100 t3 sleep 250
+  @350 t3 request GET http://a.test/?q=ro
+  @360 t3 cancel (node gone)
+  @360 t4 start [task]
+  @360 t3 response canceled
+  @360 t3 write dropped (canceled)
+  @360 t3 end (canceled)
+  @360 t4 write
+  @360 t4 sleep 250
+  @610 t4 request GET http://a.test/?q=roc
+  @730 t4 response 200
+  @730 t4 write
+  @730 t4 write
+  @730 t4 end
+  @730 t5 start [task]
+  @730 t5 write
+  @730 t5 sleep 250
+  @980 t5 request GET http://a.test/?q=x
+  @990 t5 response 503
+  @990 t5 write
+  @990 t5 write
+  @990 t5 end
+  @990 t6 start [task]
+  @990 t6 write
+  @990 t6 write
+  @990 t6 write
+  @990 t6 end
+  @990 cancel key search
+  @990 t7 start [on input]
+  @990 t7 take key search
+  @990 t7 sleep 250
+  @1090 cancel key search
+  @1090 t7 cancel (key)
+  @1090 t8 start [on input]
+  @1090 t7 sleep: canceled
+  @1090 t7 write dropped (canceled)
+  @1090 t7 end (canceled)
+  @1090 t8 take key search
+  @1090 t8 sleep 250
+  @1340 t8 request GET http://a.test/?q=r
+  @1380 t8 response 200
+  @1380 t8 write
+  @1380 t8 write
+  @1380 t8 end
+  @1390 cancel key search
+  @1390 t9 start [on input]
+  @1390 t9 take key search
+  @1390 t9 sleep 250
+  @1640 t9 request GET http://a.test/?q=ro
+  @1650 cancel key search
+  @1650 t9 cancel (key)
+  @1650 t9 response canceled
+  @1650 t9 write dropped (canceled)
+  @1650 t9 end (canceled)
+  @1750 exit: 9 task(s) started, 0 left, 0 fiber stack(s) in use

@@ -1,0 +1,26 @@
+test "Parity anim_starting"
+ok 1 size 200 300 1
+ok 2 click css "#show"
+ok 3 expect-css css "#s1" "opacity" "0"
+ok 4 expect-css css "#s2" "opacity" "0"
+ok 5 advance 500
+ok 6 expect-css css "#s1" "opacity" "0.5"
+ok 7 expect-css css "#s2" "opacity" "0.5"
+ok 8 advance 600
+ok 9 expect-css css "#s1" "opacity" "1"
+ok 10 expect-css css "#s2" "opacity" "1"
+ok 11 click css "#show"
+ok 12 click css "#show"
+ok 13 advance 250
+ok 14 expect-css css "#s1" "opacity" "0.25"
+ok 15 expect-animations css "#s3" 0
+ok 16 expect-animations css "#s3" 1 subtree
+ok 17 expect-text css "#log" "a1 start, s3 run, a1 end, s3 run"
+ok 18 advance 1000
+ok 19 expect-animations css "#s3" 0
+ok 20 expect-entry css "#all" "s3 transitionrun opacity ::before"
+ok 21 expect-entry css "#all" "s3 transitionend opacity ::before"
+ok 22 expect-entry css "#all" "s1 transitionend opacity"
+ok 23 expect-entry css "#all" "a1 animationend fadein"
+ok 24 expect-law
+passed 24 of 24

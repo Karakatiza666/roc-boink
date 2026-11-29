@@ -1,0 +1,22 @@
+  @0 t1 start [on click]
+  @0 t1 when: park
+  @0 t1 write
+  @0 t1 when: park
+  @0 t1 write
+  @0 t1 when: park
+  @0 t2 start [on click > run]
+  @0 t1 when: park
+  @0 t2 write
+  @0 t2 sleep 600000
+  @0 t1 when: park
+  @0 t1 write
+  @0 t1 when: park
+  @0 t1 write
+  @0 t1 defer applied
+  @0 t1 end
+  @0 exit: cancel 1 task(s)
+  @0 t2 cancel (exit)
+  @0 t2 sleep: canceled
+  @0 t2 write dropped (canceled)
+  @0 t2 end (canceled)
+  @0 exit: 2 task(s) started, 0 left, 0 fiber stack(s) in use

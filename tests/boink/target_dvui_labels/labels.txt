@@ -26,9 +26,10 @@ expect text #sw "1"
 click #key
 expect calls 2
 expect text #keyed "k!"
-# An item write (todos[].done): the item's 2 holes; not the keys hole.
+# An item write (todos[].done): the checkbox hole (/todos.done); not the item's title
+# (/todos.title: an item hole reads its bound paths alone, AW13), not the keys hole.
 toggle "row.todo checkbox" @0
-expect calls 2
+expect calls 1
 expect checked "row.todo checkbox" true @0
 # A drop self: the keys hole.
 click "row.todo button.remove" @1

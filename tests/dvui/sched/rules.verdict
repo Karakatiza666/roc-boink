@@ -1,0 +1,75 @@
+test "Sched rules"
+ok 1 host "expect" "running" "1"
+ok 2 click css "#tick"
+ok 3 advance 250
+ok 4 expect-text css "#ticks" "2"
+ok 5 click css "#tick"
+ok 6 advance 300
+ok 7 expect-text css "#ticks" "2"
+ok 8 host "expect" "running" "1"
+ok 9 click css "#restart"
+ok 10 advance 100
+ok 11 click css "#restart"
+ok 12 advance 150
+ok 13 expect-text css "#timer" "armed"
+ok 14 advance 50
+ok 15 expect-text css "#timer" "fired"
+ok 16 click css "#restart"
+ok 17 advance 100
+ok 18 click css "#stop"
+ok 19 advance 300
+ok 20 expect-text css "#timer" "stopped"
+ok 21 click css "#restart"
+ok 22 click css "#relay"
+ok 23 advance 60
+ok 24 expect-text css "#timer" "relayed"
+ok 25 advance 300
+ok 26 expect-text css "#timer" "relayed"
+ok 27 click css "#spawn"
+ok 28 advance 299
+ok 29 host "expect" "running" "2"
+ok 30 advance 1
+ok 31 expect-text css "#timer" "child done"
+ok 32 host "expect" "running" "1"
+ok 33 click css "#flag"
+ok 34 expect-text css "#saw" "flag set"
+ok 35 click css "#busy"
+ok 36 expect-text css "#busyflag" "busy"
+ok 37 advance 100
+ok 38 click css "#busy"
+ok 39 expect-text css "#busyflag" "busy"
+ok 40 advance 500
+ok 41 expect-text css "#busyflag" "free"
+ok 42 expect-text css "#sum" "1000"
+ok 43 click css "#compute"
+ok 44 expect-text css "#sum" "19900"
+ok 45 click css "#press"
+ok 46 click css "#press"
+ok 47 expect-text css "#reached" "no"
+ok 48 click css "#press"
+ok 49 expect-text css "#reached" "yes at 3"
+ok 50 host "expect" "running" "0"
+ok 51 click css "div.item button.start" @0
+ok 52 click css "div.item button.start" @1
+ok 53 advance 100
+ok 54 expect-count css "div.item label.count" 2
+ok 55 expect-text css "div.item label.count" @0 "1"
+ok 56 expect-text css "div.item label.count" @1 "1"
+ok 57 click css "div.item button.remove" @0
+ok 58 advance 200
+ok 59 expect-count css "div.item label.count" 1
+ok 60 expect-text css "div.item label.count" @0 "2"
+ok 61 click css "div.item button.go" @0
+ok 62 advance 100
+ok 63 expect-count css "div.item label.status" 1
+ok 64 expect-text css "div.item label.status" @0 "done"
+ok 65 expect-count css "div.item label.note" 1
+ok 66 expect-text css "div.item label.note" @0 ""
+ok 67 click css "#add"
+ok 68 click css "div.item button.watch" @1
+ok 69 advance 10
+ok 70 click css "div.item button.remove" @1
+ok 71 expect-count css "div.item label.name" 1
+ok 72 expect-text css "div.item label.name" @0 "row 2"
+ok 73 host "expect" "running" "0"
+passed 73 of 73

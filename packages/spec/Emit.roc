@@ -44,18 +44,43 @@ Emit := [].{
 		Ok(Emit.join(spec, placed.map(|p| Emit.step(p.step))))
 	}
 
+	## The one line of a runner that skips a spec whose setup's `(hosts ...)`
+	## does not name it (`Step.runs_on`): `skip "NAME" only HOST...`. Not a
+	## failure, and it needs no golden: `scripts/spec-verdict.sh` takes it from
+	## a runner the line does not name (docs/BOINK_SPECS.md 6.6).
+	skip : Step.Spec, Step.Host -> Try(Str, [Runs])
+	skip = |spec, host|
+		if Step.runs_on(spec, host) {
+			Err(Runs)
+		} else {
+			named = spec.setup.join_map(
+				|s|
+					match s {
+						Hosts(hs) => hs
+						_ => []
+					},
+			)
+			Ok("skip ${Emit.quote(spec.name)} only ${Str.join_with(named.map(Step.host_name), " ")}")
+		}
+
 	## What the desktop or DVUI driver gets for a spec (docs/BOINK_SPECS.md
 	## 6.2). `Lines`: the lines of `for_host` with only the app of the
 	## runner's vocabulary (`Step.app_for`), each step line ending with
 	## ` # L:C`, its place in the `.scm`: a comment to the drivers'
 	## tokenizers, which their `fail` lines give back. `Verdict`: the runner's
 	## verdict lines (3.4) when it runs nothing: the spec does not parse, the
-	## runner refuses a step, or the spec has no app of its vocabulary.
+	## runner refuses a step, or the spec has no app of its vocabulary; or the
+	## one `skip` line of a spec for other runners (`skip`). The web runner's
+	## setup (`page`, `hosts`) is not in the lines.
 	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
 	driver = |source, host| {
 		spec = match Step.parse(source) {
 			Ok(sp) => sp
 			Err(p) => return Verdict("error ${Scm.describe(p)}\n")
+		}
+		match Emit.skip(spec, host) {
+			Ok(line) => return Verdict("${line}\n")
+			Err(Runs) => {}
 		}
 		refused = |p| Verdict("test ${Emit.quote(spec.name)}\nerror ${Scm.describe(p)}\n")
 		placed = match Step.for_host(spec, host) {
@@ -74,6 +99,7 @@ Emit := [].{
 					|s|
 						match s {
 							App({ view, .. }) => view == want
+							Page(_) | Hosts(_) => Bool.False
 							_ => Bool.True
 						},
 				)
@@ -112,6 +138,8 @@ Emit := [].{
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
 			Storage({ area, key, value }) => "${if (area == Local) "local-storage" else "session-storage"} ${Emit.quote(key)} ${Emit.quote(value)}"
+			Page(p) => "page ${Emit.quote(p)}"
+			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
 		}
 
 	view_name : [Html, Dvui, Macos] -> Str
@@ -152,7 +180,7 @@ Emit := [].{
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload => []
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectNoStorage(k) => [q(k)]
@@ -206,6 +234,16 @@ Emit := [].{
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
 			BenchWheel({ target, dy, frames }) => ["wheel", Emit.loc(target), dy.to_str(), frames.to_str()]
+			ExpectCss({ target, prop, value }) => [Emit.loc(target), q(prop), q(value)]
+			ExpectAnimating(b) => [if (b) "true" else "false"]
+			ExpectAnimations({ target, count, subtree }) => [Emit.loc(target), count.to_str()].concat(if (subtree) ["subtree"] else [])
+			ExpectKeyframes(k) | ExpectFrames(k) => [k.to_str()]
+			ExpectScroll({ x, y }) => [Emit.dec(x), Emit.dec(y)]
+			ExpectEntry(l, t) => [Emit.loc(l), q(t)]
+			Dispatch({ target, event, data }) => [Emit.loc(target), q(event), q(data)]
+			ExpectStatus({ url, status }) => [q(url), status.to_str()]
+			ExpectHeader({ url, name, value }) => [q(url), q(name), q(value)]
+			ExpectBodyHas({ url, text }) | ExpectBodyLacks({ url, text }) => [q(url), q(text)]
 			Host({ words, nth }) =>
 				words.map(q).concat(
 					match nth {
@@ -385,7 +423,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 77 and spec.setup.len() == 5
+		Ok(spec) => spec.steps.len() == 99 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -502,6 +540,29 @@ expect {
 	Emit.driver(text, Desktop) == Lines(want)
 }
 
+## A spec for the web runner only: every other runner skips it with one line,
+## before its steps are read (a served-page check refused there is not an error).
+expect {
+	text = "(test \"w\" (setup (page \"/a/\") (hosts web)) (steps (expect-status \"/a/\" 200) (expect-hydrated)))"
+	skipped = Verdict("skip \"w\" only web\n")
+	Emit.driver(text, Desktop) == skipped and Emit.driver(text, Dvui) == skipped and Emit.driver(text, DvuiWalk) == skipped
+}
+
+## The served-page checks' lines; the web setup is not in a driver's lines.
+expect {
+	text = "(test \"s\" (setup (app \"a.roc\") (page \"/p\") (hosts web desktop)) (steps (expect-header \"/p\" Content-Type \"text/html\") (expect-body-lacks \"http://x.test/\" \"a b\")))"
+	lines =
+		\\test "s"
+		\\app "a.roc" html
+		\\page "/p"
+		\\hosts web desktop
+		\\expect-header "/p" "Content-Type" "text/html"
+		\\expect-body-lacks "http://x.test/" "a b"
+		\\
+	refused = Verdict("test \"s\"\nerror 1:72: expect-header does not run on desktop: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts\n")
+	Step.parse(text).map_ok(Emit.lines) == Ok(lines) and Emit.driver(text, Desktop) == refused
+}
+
 ## A verb with a spec step is not a host line; a host step is in `only`; the walk's
 ## steps are refused on the engine; a location is refused on the drivers.
 expect {
@@ -545,7 +606,7 @@ expect read_problem("test \"t\"\nclick label \"a\nb\n") == "2:13: unterminated s
 expect read_problem("test \"t\"\nclick label \"a\" \"b\"\n") == "2:17: click has an extra argument b"
 expect read_problem("test \"t\"\nclick\n") == "2:1: click needs a locator"
 expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the setup line args comes after a step"
-expect read_problem("test \"t\"\nsize 1 2 1\n") == "2:1: size is a host step; put it in (only HOST ...)"
+expect read_problem("test \"t\"\nlabels\n") == "2:1: labels is a host step; put it in (only HOST ...)"
 expect read_problem("test \"t\"\nonly web only dvui labels\n") == "2:10: only blocks do not nest"
 expect read_problem("test \"t\"\nrun-effect 0\n") == "2:12: the effect occurrence is one-based"
 

@@ -99,5 +99,5 @@ expect {
 }
 
 # An input is a full write: the 9 holes of the form run. The desktop engine counts the
-# same (`expect calls` in tests/dvui/scripts/signup.txt, phase 7).
+# same (`expect calls` in tests/dvui/scripts/signup.scm, phase 7).
 expect TestHost.start(Form.view, Form.init).fire_on("text_input#name", 0, "input", "Ann").evals() == 9

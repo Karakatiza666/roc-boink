@@ -1,0 +1,29 @@
+test "Desktop m2/events"
+ok 1 size 400 300 1
+ok 2 click css "#name"
+ok 3 expect-focused css "#name"
+ok 4 host "type" "#name" "ab"
+ok 5 press focused "Tab"
+ok 6 expect-focused css "#go"
+ok 7 click css "#name"
+ok 8 press focused "Enter"
+ok 9 click css "#go"
+ok 10 click css "#agree"
+ok 11 click css "#agree-label"
+ok 12 expect-checked css "#agree" false
+ok 13 host "dblclick" "#dbl"
+ok 14 press focused "Control+Escape"
+ok 15 expect-text css "#log" "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True"
+ok 16 expect-count css "p" 4
+ok 17 host "expect" "hidden" "#linked"
+ok 18 pointer-move css "#hoverme"
+ok 19 click css "#hoverme"
+ok 20 pointer-move css "#dbl"
+ok 21 wheel css "#box" 120
+ok 22 expect-text css "#scrolled" "scrolled"
+ok 23 expect-text css "#ticks" "0"
+ok 24 wait 400
+ok 25 expect-text css "#ticks" "3"
+ok 26 expect-text css "#log" "resize|focus true|keydown a|keydown b|keydown Tab|change ab|blur ab|focus false|focus true|keydown Enter|doc Enter Enter ctrl=False|submit ab|blur ab|focus false|submit ab|agree true|agree false|dblclick|doc Escape Escape ctrl=True|enter|down|leave"
+ok 27 expect-law
+passed 27 of 27

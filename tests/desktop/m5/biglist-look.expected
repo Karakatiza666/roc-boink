@@ -1,9 +1,0 @@
-> start
-> args "100000"
-> wheel #list 3000
-  scroll "3000 240" (208 ops)
-> wheel #tw 72
-  scroll "72 120" (19 ops)
-> expect rects goldens/biglist-look.rects
-> expect pixels goldens/biglist-look.png
-> exit: blocks 68, live Roc allocations after deinit 0

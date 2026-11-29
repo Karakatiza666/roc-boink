@@ -1,0 +1,29 @@
+test "Parity ui_reduce"
+ok 1 size 200 300 1
+ok 2 motion reduce
+ok 3 click css "#fruit-button"
+ok 4 expect-count css "#fruit-list" 1
+ok 5 expect-css css "#fruit-list" "opacity" "1"
+ok 6 expect-animating false
+ok 7 click css "#fruit-opt-plum"
+ok 8 expect-count css "#fruit-list" 0
+ok 9 expect-text css "#fruit-button" "Plum"
+ok 10 click css "#file-button"
+ok 11 expect-css css "#file-list" "opacity" "1"
+ok 12 click css "#file-item-0"
+ok 13 expect-count css "#file-list" 0
+ok 14 expect-text css "#log" "new"
+ok 15 click css "#open"
+ok 16 expect-css css "#dlg" "opacity" "1"
+ok 17 expect-css css ".ui-dim" "opacity" "1"
+ok 18 expect-animating false
+ok 19 click css "#dlg-cancel"
+ok 20 expect-count css "#dlg" 0
+ok 21 click css "#notify"
+ok 22 expect-css css "#toasts-0" "opacity" "1"
+ok 23 expect-css css "#toasts-0" "transform" "none"
+ok 24 click css "#toasts-0>.ui-toast-close"
+ok 25 expect-count css ".ui-toast" 0
+ok 26 expect-animating false
+ok 27 expect-law
+passed 27 of 27

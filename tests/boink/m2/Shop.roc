@@ -240,7 +240,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "filter flash total items items.name items.tally plain"
+boink_labels = "filter flash total items items# items.name items.tally plain"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -265,16 +265,17 @@ boink_spec_0 = [
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 6, n: 1, a: "", b: "1", i: 4, j: 0 },
 	{ c: 1, n: 1, a: "ol", b: "", i: 0, j: 0 },
+	{ c: 7, n: 1, a: "# /items#", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "8", i: 0, j: 0 },
 	{ c: 1, n: 5, a: "li", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "class", b: "8", i: 6, j: 0 },
-	{ c: 3, n: 0, a: "", b: "8", i: 7, j: 0 },
+	{ c: 11, n: 0, a: "class", b: "16", i: 6, j: 0 },
+	{ c: 3, n: 0, a: "", b: "16", i: 7, j: 0 },
 	{ c: 2, n: 0, a: ". ", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "24", i: 8, j: 0 },
+	{ c: 3, n: 0, a: "", b: "32", i: 8, j: 0 },
 	{ c: 1, n: 1, a: "em", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "badge", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "24", i: 9, j: 0 },
+	{ c: 3, n: 0, a: "", b: "32", i: 9, j: 0 },
 	{ c: 7, n: 1, a: "items items.name items.tally", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 1, j: 0 },
 	{ c: 7, n: 1, a: "plain", b: "", i: 0, j: 0 },

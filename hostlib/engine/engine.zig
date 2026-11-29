@@ -280,20 +280,18 @@ pub fn Engine(comptime H: type) type {
             var arg = holeArg();
             arg.ev = H.rocStr(key);
             H.callErased(sl.branch, &lowered, &arg);
-            // `View.effect` (op 6 with `n` 2): its task node writes in the scope of the switch.
-            if (SETS) Compiler.BRANCH_REPLY = sl.keys_deps;
-            defer if (SETS) {
-                Compiler.BRANCH_REPLY = compile.ALL;
-            };
             return addEntry(ti, si, key, lowered, 0);
         }
 
         /// A new entry for slot `si` of template `ti` and `key`: the templates of the ops of
-        /// `lowered` from op `from` on (a derive's child: from 1, after its next derive).
+        /// `lowered` from op `from` on (a derive's child: from 1, after its next derive). They
+        /// compile in the label context of the slot (LC1: a switch branch, a settled await
+        /// part and a derive child resolve their labels as they would inline).
         fn addEntry(ti: u32, si: u32, key: []const u8, lowered: RocTemplate, from: usize) u32 {
             var made: std.ArrayList(u32) = .empty;
             CREATED = &made;
             H.lowered(lowered);
+            if (SETS) Compiler.SEED = tmpl(ti).slots[si].ctx;
             const child = compileOps(lowered.ops.items()[from..], lowered.gates.items());
             CREATED = null;
             STAT_COMPILES += 1;
@@ -486,7 +484,10 @@ pub fn Engine(comptime H: type) type {
             base: u32 = 0,
             /// Refresh number of the mount. A block mounted in this refresh is not refreshed again.
             epoch: u32 = 0,
-            /// Refresh number of the last change of `index` (the item moved): gates in it do not apply then.
+            /// Refresh number of the last change of `index` (the item moved). The full keyed
+            /// placement sets it in every each; a drop self and the edit reports set it only in
+            /// an each with an index mark (`Slot.ix`, IX1). Gates in a moved item do not apply,
+            /// and an each whose items read its index refreshes their index holes (`refreshIndex`).
             moved: u32 = 0,
             /// Refresh number of the last skip of this block by a gate (for the debug check).
             skipped: u32 = 0,
@@ -1633,7 +1634,7 @@ pub fn Engine(comptime H: type) type {
         /// did not change the kept items: they refresh only when hot or selected.
         /// When a write reaches the shared state of an `each_with`, all items refresh,
         /// after any kind of write: the items read it.
-        fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
+        fn reconcileKeys(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
             const apply = editsApply(sl);
             // The reports are of the outermost each that shows the list: the eaches in its
             // items whose keys read it (an inner list of its items) refresh as for any write.
@@ -1664,7 +1665,9 @@ pub fn Engine(comptime H: type) type {
                 // W6: an item write from outside the items (a root handler writes `rows[].n`):
                 // the list is the same, but any item may have changed. Each item skips its
                 // holes by their read sets.
-                const every = all or (SETS and WRITE != .select and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
+                // An index pass (IX1) over an item whose inner list reads its index: its keys
+                // were not woken, but every inner item reads the index that changed.
+                const every = all or (IX_PASS and sl.ix & compile.IX_OUTER != 0) or (SETS and WRITE != .select and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
                 if (!fan and !every and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
@@ -1738,7 +1741,8 @@ pub fn Engine(comptime H: type) type {
                     id = mountNew(ct, i, si, .item, new_keys[k], at, before);
                 } else {
                     id = old[m];
-                    if (GATES and blk(id).index != at) blk(id).moved = EPOCH;
+                    // Every each: only gates and an index mark read it (`Block.moved`).
+                    if (blk(id).index != at) blk(id).moved = EPOCH;
                     blk(id).index = at;
                     if (!plan.stay[k]) H.move(id, before);
                 }
@@ -1768,6 +1772,43 @@ pub fn Engine(comptime H: type) type {
                     refreshBlock(id, null);
                 }
             }
+        }
+
+        /// Reconcile an `each` (`reconcileKeys`). IX1: when its items read its index, then
+        /// refresh the index holes of each item whose index changed in this refresh, on any
+        /// path: a drop self, edit reports, a full or shape reconcile, a hot item write that
+        /// reorders. An each without the mark pays one test.
+        fn reconcile(i: u32, si: u32, sl: *const Slot, on: ?u32) void {
+            reconcileKeys(i, si, sl, on);
+            if (sl.ix & compile.IX_SELF != 0) refreshMoved(i, si, sl);
+        }
+
+        noinline fn refreshMoved(i: u32, si: u32, sl: *const Slot) void {
+            for (blk(i).slots[si].kids.items) |id| if (blk(id).moved == EPOCH) refreshIndex(id, sl);
+        }
+
+        /// An index pass (IX1): the items being refreshed by `refreshIndex`. A block mounted in
+        /// this refresh is skipped, as by any refresh: no later report moves it (ED1).
+        var IX_PASS: bool = false;
+        /// Index passes in the last refresh (debug hosts; the unit tests read it).
+        pub var STAT_IX: u32 = 0;
+
+        /// Item `id` moved: call only the holes that read the index of its each (`DEPS` and
+        /// `KDEPS` are its read bit; all without sets), in the item, its parts and the items
+        /// of inner eaches that read it (IX_OUTER), as a full write of that bit: no gate, no
+        /// edit report, no kept item skipped.
+        noinline fn refreshIndex(id: u32, sl: *const Slot) void {
+            const saved = .{ DEPS, KDEPS, EDITS, WRITE, IX_PASS };
+            if (SETS) {
+                DEPS = sl.ixDeps();
+                KDEPS = DEPS;
+                EDITS = 0;
+            }
+            WRITE = .full;
+            IX_PASS = true;
+            if (DEBUG) STAT_IX += 1;
+            refreshBlock(id, null);
+            DEPS, KDEPS, EDITS, WRITE, IX_PASS = saved;
         }
 
         // -------------------------------------------------------------------
@@ -1927,25 +1968,29 @@ pub fn Engine(comptime H: type) type {
         /// Apply the reports to the each in slot `si` of block `i`, in order: mount the
         /// new items (their keys by a range), free the removed ones, move blocks, mark the
         /// updated items (`EDIT_UPDATED`). False when a report does not fit the list (an
-        /// index past the end, a range call that gives another count): the caller then
-        /// reconciles in full, from the blocks as they are now.
+        /// index past the end, a range call that gives another count) or comes after a
+        /// report that mounts (ED1): the caller then reconciles in full, from the blocks as
+        /// they are now.
         fn applyEdits(i: u32, si: u32, sl: *const Slot) bool {
             EDIT_UPDATED.clearRetainingCapacity();
-            // FLIP: the places before the first report that inserts, removes or moves.
-            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) {
-                var p: usize = 0;
-                while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
-                    if (@as(EditOp, @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])))) != .update) {
-                        flipFirst(i, sl);
-                        break;
-                    }
-                }
-            }
-            defer {
-                // The indexes of the items are their places again.
-                for (blk(i).slots[si].kids.items, 0..) |id, n| blk(id).index = @intCast(n);
-            }
+            // ED1: an item mounts with the model after the handler, which has only the final
+            // list, at its report's place. A later report that inserts, removes or moves
+            // would leave another row there, so the mount must be the last such report (an
+            // `update` after it may follow). Checked before any change: the full reconcile
+            // then starts from the old blocks. Rare: two edit statements in one handler.
+            var mounts = false;
+            var moves = false;
             var p: usize = 0;
+            while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
+                const op: EditOp = @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])));
+                if (op == .update) continue;
+                if (mounts) return false;
+                mounts = @intFromEnum(op) <= @intFromEnum(EditOp.insert);
+                moves = true;
+            }
+            // FLIP: the places before the first report that inserts, removes or moves.
+            if (FLIP and moves and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) flipFirst(i, sl);
+            p = 0;
             while (p < EDIT_NUMS.items.len) {
                 const head = EDIT_NUMS.items[p];
                 const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 3)];
@@ -2004,6 +2049,12 @@ pub fn Engine(comptime H: type) type {
                     },
                 }
             }
+            // The indexes of the items are their places again. Only when all reports fit: else
+            // the full reconcile compares the indexes from before this refresh with the places.
+            for (blk(i).slots[si].kids.items, 0..) |id, n| if (blk(id).index != n) {
+                if (sl.ix != 0) blk(id).moved = EPOCH;
+                blk(id).index = @intCast(n);
+            };
             return true;
         }
 
@@ -2126,6 +2177,8 @@ pub fn Engine(comptime H: type) type {
                 const id = kids.items[n + 1];
                 kids.items[n] = id;
                 blk(id).index -= 1;
+                // Moved in the refresh to come: `refreshAll` adds 1 to EPOCH (as PRE_CALLS).
+                if (sl.ix != 0) blk(id).moved = EPOCH + 1;
             }
             kids.items.len -= 1;
             flipFirst(l, sl);
@@ -2179,6 +2232,7 @@ pub fn Engine(comptime H: type) type {
             STAT_KEYS = PRE_KEYS;
             PRE_CALLS = 0;
             PRE_KEYS = 0;
+            if (DEBUG) STAT_IX = 0;
             WRITE = write;
             defer WRITE = .full;
             // Each refresh sets it, so it needs no reset.
@@ -2695,4 +2749,7 @@ test {
     _ = @import("engine_arms_test.zig");
     _ = @import("engine_await_test.zig");
     _ = @import("engine_window_test.zig");
+    _ = @import("engine_index_test.zig");
+    _ = @import("engine_context_test.zig");
+    _ = @import("engine_edits_test.zig");
 }

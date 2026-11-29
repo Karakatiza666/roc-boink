@@ -14,7 +14,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# Batch 3B on DVUI's testing backend (tests/dvui/scripts/extras.txt) and in a window
+# Batch 3B on DVUI's testing backend (tests/dvui/scripts/extras.scm) and in a window
 # (tests/dvui/window/extras.txt): model-dependent styles (one packed hole), state
 # radius/shadow/opacity, grid columns and x-alignment, a sortable culled table, a canvas
 # with pointer events, a plot, file drops, accessible names and form fields, image fit,

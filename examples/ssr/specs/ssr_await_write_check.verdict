@@ -1,0 +1,13 @@
+test "ssr await write check: a write while the task waits keeps the law"
+ok 1 expect-hydrated
+ok 2 expect-text css "#greet-wait" "Greeting AwaitWriteLong"
+ok 3 click css "#inc"
+ok 4 expect-text css "#count" "1"
+ok 5 expect-text css "#greet-wait" "Greeting AwaitWriteLong"
+ok 6 expect-law
+ok 7 until 5000 expect-text css "#greet-ok" "Hi, AwaitWriteLong! (greeting 1)"
+ok 8 expect-law
+ok 9 click css "#inc"
+ok 10 expect-text css "#count" "2"
+ok 11 expect-law
+passed 11 of 11

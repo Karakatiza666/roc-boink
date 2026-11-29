@@ -12,7 +12,7 @@ import core.Writer
 import html.Html exposing [attr, el, on_click, on_click_with, scope, text, text_of]
 
 # The writers of a task on the desktop platform (docs/BOINK_TASK_WRITES.md 3.3, step X2b;
-# tests/desktop/sched/writers.txt), a port of tests/dvui/apps/writers.roc and the task of
+# tests/dvui/sched/writers.scm), a port of tests/dvui/apps/writers.roc and the task of
 # examples/writers.roc. Each `next` lets the task make one write, and each write wakes only
 # the holes of its writer's paths.
 Model : { hits : Str, busy : Str, error : Str, other : Str, step : U64 }

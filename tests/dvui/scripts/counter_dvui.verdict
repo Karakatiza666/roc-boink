@@ -1,0 +1,18 @@
+test "DVUI scripts/counter"
+ok 1 host "expect" "html" "<window title=\"Counter\" size=\"320 200\"><row pad=\"16\" gap=\"8\" align=\"center\"><button id=\"dec\">-</button><label font_size=\"24\" weight=\"700\">0</label><button id=\"inc\">+</button></row></window>"
+ok 2 expect-text css "label" "0"
+ok 3 click css "button#inc"
+ok 4 expect-calls 1
+ok 5 click css "button#inc"
+ok 6 click css "button#dec"
+ok 7 expect-calls 1
+ok 8 expect-text css "label" "1"
+ok 9 click css "#dec"
+ok 10 click css "#dec"
+ok 11 click css "#dec"
+ok 12 expect-text css "label" "-2"
+ok 13 expect-count css "button" 2
+ok 14 expect-blocks 1
+ok 15 host "expect" "started" "0"
+ok 16 expect-law
+passed 16 of 16

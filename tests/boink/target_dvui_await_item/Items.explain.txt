@@ -1,15 +1,17 @@
-Items.boink:29:35  handler  click, no list  writes other
-Items.boink:30:34  handler  click, full  writes rows
-Items.boink:31:18  hole  text  reads other
-Items.boink:32:3  keys  {#each rows as row (row.id)}  reads rows
-Items.boink:34:39  handler  click, item  writes rows[].q
-Items.boink:35:39  handler  click, item  writes rows[].n
-Items.boink:36:39  handler  click, item, drop self  writes rows
-Items.boink:37:23  hole  text  reads rows rows.n
-Items.boink:38:5  scope  {#await} key  reads rows.q (its scope: the paths its task reads, not the lists around it; a write of another field of the item does not call the key)
-Items.boink:38:13  hole  {#await} key (the model names and item paths the task reads)  reads rows rows.q
-Items.boink:40:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Items.boink:42:27  hole  text  reads rows
-Items.boink:43:15  hole  {#await} key (the model names and item paths the task reads)  reads rows rows.q
-Items.boink:45:7  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Items.boink:46:29  hole  text  reads rows
+Items.boink:27:35  handler  click, no list  writes other
+Items.boink:28:34  handler  click, shape, edits rows  writes rows
+Items.boink:29:18  hole  text  reads other
+Items.boink:30:3  keys  {#each rows as row, i (row.id)}  reads rows (its items read its index, rows#: the index mark refreshes them when the items shift)
+Items.boink:32:39  handler  click, item  writes rows[].q
+Items.boink:33:39  handler  click, item  writes rows[].n
+Items.boink:34:39  handler  click, item, drop self  writes rows
+Items.boink:35:23  hole  text  reads rows.n
+Items.boink:36:5  scope  {#await} key  reads rows.q (its scope: the paths its task reads, not the lists around it; a write of another field of the item does not call the key)
+Items.boink:36:13  hole  {#await} key (the model names and item paths the task reads)  reads rows.q
+Items.boink:38:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Items.boink:40:27  hole  text  reads nothing
+Items.boink:44:26  hole  text  reads rows.n
+Items.boink:45:26  hole  text  reads rows#
+Items.boink:46:15  hole  {#await} key (the model names and item paths the task reads)  reads rows.q
+Items.boink:48:7  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
+Items.boink:49:29  hole  text  reads nothing

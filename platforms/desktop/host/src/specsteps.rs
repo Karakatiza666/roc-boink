@@ -16,7 +16,13 @@
 //! `delta`, `labels`) and `(host ...)` lines (BOINK_SPECS 6.3: the harness's vocabulary and the
 //! task layer's, `route`, `ws`, `expect running` ...) are the harness's own verbs; `wheel`,
 //! `drag`, `expect-rect` and `bench wheel` take a spec locator; `advance` moves the
-//! simulation's clock too; `until` repeats a check as the harness's `until`.
+//! simulation's clock too; `until` repeats a check as the harness's `until`. The typed parity
+//! checks (`expect-css`, `-animating`, `-animations`, `-keyframes`, `-frames`, `-scroll`,
+//! `-entry`; BOINK_SPECS 6.5) are the harness checks of the same meaning, on a spec locator.
+//! `dispatch` (SP4e, BOINK_SPECS 6.10) runs the element's own handler for an event with the
+//! step's data, no input through Blitz (the task scripts' `fire` and `type`, as the DVUI driver
+//! runs them). The task layer's trace in the simulation (`  @T ...` lines) goes to standard
+//! error after each step and at the end, with the run's hole calls (`[host] calls N`).
 //!
 //! The setup: `args` (the init flags), `seed N` (the task layer's simulation with seed N, the
 //! old `sim N`; without it the task layer is real, as in the harness, and a first step `host
@@ -446,6 +452,19 @@ impl Spec {
                 let (l, _) = loc(1)?;
                 self.set_check(&l, cmd == "check")?;
             }
+            // `dispatch LOC EVENT "DATA"` (SP4e): the element's own handler for EVENT runs with
+            // DATA, with no input through Blitz (the old task scripts' `fire` and `type` of the
+            // text-DOM driver; the DVUI driver's too, so their task traces agree).
+            "dispatch" => {
+                let (l, rest) = loc(1)?;
+                let [event, data] = rest else { return Err("usage: dispatch LOC EVENT \"data\"".into()) };
+                let n = self.actionable(&l)?;
+                let found = b().listeners.get(&n).and_then(|ls| ls.iter().find(|(e, _, _)| e == event)).map(|&(_, block, handler)| (block, handler));
+                let Some((block, handler)) = found else { return Err(format!("no {event} handler on the element")) };
+                let k = cur();
+                ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone() }], &mut self.r.log);
+                self.r.settle();
+            }
             "press" => {
                 let chord = if w.get(1).map(String::as_str) == Some("focused") {
                     w.get(2).cloned()
@@ -675,6 +694,76 @@ impl Spec {
                     return Err(format!("the rect is {:.1} {:.1} {:.1} {:.1}", r.x, r.y, r.width, r.height));
                 }
             }
+            // The typed parity checks (BOINK_SPECS 6.5): the harness checks of the same
+            // meaning (`expect css`, `animating`, `animations`, `keyframes`, `frames`,
+            // `scroll viewport`, `entry`), on the element a spec locator names.
+            "expect-css" => {
+                let (l, rest) = loc(1)?;
+                let [prop, want] = rest else { return Err("usage: expect-css LOC PROP \"V\"".into()) };
+                let n = self.resolve(&l)?;
+                let bv = b();
+                bv.resolve();
+                let got = bv.doc.resolved_style_value(n, prop);
+                if got != *want && six_digits(&got) != six_digits(want) {
+                    return Err(format!("{prop} is {got:?}"));
+                }
+            }
+            "expect-animating" => {
+                let want = match w.get(1).map(String::as_str) {
+                    Some("true") => true,
+                    Some("false") => false,
+                    _ => return Err("usage: expect-animating true|false".into()),
+                };
+                self.r.resolve_all();
+                // A mounted `frame` subscription needs frames too (A9).
+                let got = ui::all().is_animating() || ui::frames_mounted();
+                if got != want {
+                    return Err(format!("animating is {got}"));
+                }
+            }
+            "expect-animations" => {
+                let (l, rest) = loc(1)?;
+                let (want, subtree) = match rest {
+                    [k] => (num(k)?, false),
+                    [k, s] if s == "subtree" => (num(k)?, true),
+                    _ => return Err("usage: expect-animations LOC N [subtree]".into()),
+                };
+                let n = self.resolve(&l)?;
+                let bv = b();
+                bv.resolve();
+                let got = bv.doc.get_animations(n, subtree).len() as u64;
+                if got != want {
+                    return Err(format!("{got} animation(s)"));
+                }
+            }
+            "expect-keyframes" | "expect-frames" => {
+                let [_, want] = w.as_slice() else { return Err(format!("usage: {cmd} N")) };
+                view::flush();
+                let got = if cmd == "expect-keyframes" { ui::all().keyframes() as u64 } else { view::v().frame_fires };
+                if got != num(want)? {
+                    return Err(if cmd == "expect-keyframes" { format!("{got} built-in spec(s) registered") } else { format!("{got} frame callback(s) ran") });
+                }
+            }
+            "expect-entry" => {
+                let (l, rest) = loc(1)?;
+                let [want] = rest else { return Err("usage: expect-entry LOC \"E\"".into()) };
+                let n = self.resolve(&l)?;
+                let got = b().text_content(n);
+                if !got.split(", ").any(|e| e == want) {
+                    return Err(format!("no such entry in {got:?}"));
+                }
+            }
+            "expect-scroll" => {
+                let [_, x, y] = w.as_slice() else { return Err("usage: expect-scroll X Y".into()) };
+                let (Ok(x), Ok(y)) = (x.parse::<f64>(), y.parse::<f64>()) else { return Err("usage: expect-scroll X Y".into()) };
+                let bv = b();
+                bv.resolve();
+                let s = bv.doc.viewport_scroll();
+                let near = |a: f64, b: f64| (a - b).abs() <= 0.5;
+                if !(near(s.x, x) && near(s.y, y)) {
+                    return Err(format!("the scroll offsets are {:.1} {:.1}", s.x, s.y));
+                }
+            }
             "bench" => {
                 if w.get(1).map(String::as_str) != Some("wheel") {
                     return Err("usage: bench wheel LOC DY FRAMES".into());
@@ -700,11 +789,25 @@ fn disabled(n: NodeId) -> bool {
     if bv.attr(n, "aria-disabled").as_deref() == Some("true") {
         return true;
     }
+    // `child`: the ancestor of `n` just below `a` (a disabled fieldset does not disable the
+    // controls in its first `legend`, as HTML says; Blitz patch 0023).
     let mut at = Some(n);
+    let mut child = None;
     while let Some(a) = at {
         if bv.doc.get_node(a).and_then(|x| x.element_data()).is_some() && bv.attr(a, "disabled").is_some() {
-            return a == n || bv.tag(a).as_deref() == Some("fieldset");
+            if a == n {
+                return true;
+            }
+            if bv.tag(a).as_deref() == Some("fieldset") {
+                let first_legend = bv.doc.get_node(a).and_then(|f| f.children.iter().copied().find(|&c| bv.tag(c).as_deref() == Some("legend")));
+                if child.is_none() || child != first_legend {
+                    return true;
+                }
+            } else {
+                return false;
+            }
         }
+        child = Some(a);
         at = bv.doc.get_node(a).and_then(|x| x.parent);
     }
     false
@@ -716,6 +819,15 @@ fn split_place(line: &str) -> (String, String) {
     match line.rfind(" # ") {
         Some(at) => (line[..at].to_string(), line[at + 3..].to_string()),
         None => (line.to_string(), "1:1".to_string()),
+    }
+}
+
+/// The task layer's trace lines since the last call (the simulation's `  @T ...`, the old
+/// `--script` output's), to standard error: the gate compares them with `NAME.trace` (SP4e).
+fn trace_out() {
+    let t = tasks::take_trace();
+    if !t.is_empty() {
+        eprint!("{t}");
     }
 }
 
@@ -787,11 +899,15 @@ pub fn run(path: &str, check: bool) -> i32 {
     // first step `host real` starts itself (as the old `real` line: the same mode, so a spec
     // that says it runs alike on the DVUI driver, whose task layer records until then).
     let real_first = lines.first().is_some_and(|l| l.t.w.len() == 2 && l.t.w[0] == "host" && l.t.w[1] == "real");
+    // A `host sim` step starts the simulation after the host lines of its world (`route`,
+    // `ws`, `process` ...; the old task scripts, SP4e): until then the task layer records, as
+    // the DVUI driver's and the old `--script` driver's.
+    let sim_later = lines.iter().any(|l| l.t.w.len() == 2 && l.t.w[0] == "host" && l.t.w[1] == "sim");
     match &seed {
         Some(n) => {
             tasks::command(&["sim".to_string(), n.clone()]);
         }
-        None if real_first => {}
+        None if real_first || sim_later => {}
         None => tasks::enable_real_with(crate::completion::Waker::headless()),
     }
     for (name, text) in &files {
@@ -803,16 +919,23 @@ pub fn run(path: &str, check: bool) -> i32 {
         failures: 0,
         out: String::new(),
         log: Vec::new(),
-        dir: std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default(),
-        bless: false,
+        // A host line's file (a rect or pixel golden) is a path from the directory the
+        // driver runs in, the repo root (SP4c; the lines file is in a gate's work directory).
+        dir: std::path::PathBuf::new(),
+        // `BOINK_BLESS=1` writes the goldens the host lines name, as the harness did.
+        bless: std::env::var_os("BOINK_BLESS").is_some_and(|v| v == "1"),
         main_gone: false,
         updates0: 0,
-        script: std::path::PathBuf::from(path),
+        // The spec's own path (scripts/spec-driver.sh sets it): `allocs NAME` keys its limit
+        // by it, `m3/todos.NAME` for tests/desktop/m3/todos.scm, as the harness keyed the
+        // script's.
+        script: std::path::PathBuf::from(std::env::var("BOINK_SPEC_SOURCE").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| path.to_string())),
         limits: None,
     };
     // `expect-writes` before the first action: the ops of the start.
     let mut s = Spec { r, ops0: 0 };
     s.r.settle();
+    trace_out();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
     let mut failed = 0;
     if let Err(why) = s.taken(0) {
@@ -826,11 +949,23 @@ pub fn run(path: &str, check: bool) -> i32 {
                 continue;
             }
             s.r.out.clear();
+            // `allocs NAME` checks the last update of the step before it (the harness's rule).
+            if !(l.t.w[0] == "host" && l.t.w.get(1).map(String::as_str) == Some("allocs")) {
+                s.r.updates0 = engine::stats().updates;
+            }
+            // A check leaves the current window as it was (only the steps that act choose it,
+            // the harness's rule): the keys of a later `press` go where the last action was.
+            let check = l.t.w[0].starts_with("expect-") || l.t.w[0] == "until" || (l.t.w[0] == "host" && l.t.w.get(1).map(String::as_str) == Some("expect"));
+            let saved = cur();
             let res = if Instant::now() > deadline { Err(format!("the spec is over its limit of {MAX_SECONDS} s")) } else { s.step(&l.t) };
+            if check {
+                set_cur(saved);
+            }
             if !l.t.w[0].starts_with("expect-") {
                 s.r.finish_blitz_animations();
             }
             let res = res.and_then(|()| s.taken(0));
+            trace_out();
             match res {
                 Ok(()) => {
                     let _ = writeln!(stdout, "ok {n} {}", l.step);
@@ -850,6 +985,13 @@ pub fn run(path: &str, check: bool) -> i32 {
     if !tasks::shutdown() {
         dirty.push("tasks left at exit".to_string());
     }
+    trace_out();
+    // R14: an abandoned task (a crash in a task tree) leaks what its dead frames held, as
+    // the old `--script` driver allowed (its amount differs between builds: not golden).
+    let abandoned = tasks::abandoned();
+    // The run's hole and keys calls (the old `--script`'s `BOINK_SCRIPT_CALLS` line): the gate
+    // holds the sched specs to their limits with it (scripts/spec-driver.sh, SCHED_CALLS).
+    eprintln!("[host] calls {}", engine::stats().calls);
     engine::unmount();
     view::flush();
     let left = ui::all().canon();
@@ -862,12 +1004,16 @@ pub fn run(path: &str, check: bool) -> i32 {
     view::v().blitz = None;
     engine::deinit();
     tasks::deinit();
+    // The engine frees all it allocated, or at most `(host exit-heap MAX)` bytes (perf pass,
+    // E8; the harness's rule).
     let heap = engine::stats().heap;
-    if heap > 0 {
-        dirty.push(format!("engine heap after deinit: {heap} bytes"));
+    if let Some(max) = s.r.exit_heap {
+        if heap > max {
+            dirty.push(format!("engine heap after deinit: {heap} bytes, at most {max} expected"));
+        }
     }
     let live = roc::live();
-    if live != 0 && engine::keep_abandoned() == 0 {
+    if live != 0 && engine::keep_abandoned() == 0 && abandoned == 0 {
         dirty.push(format!("live Roc allocations at exit: {live}"));
     }
     if roc::EXPECTS_FAILED.load(std::sync::atomic::Ordering::Relaxed) > 0 {

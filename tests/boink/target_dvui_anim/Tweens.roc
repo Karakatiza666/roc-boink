@@ -142,7 +142,7 @@ boink_view =
 					boink_scope("/open", Show(boink_t(0), View.node("label", [Static("id", "custom"), Tween.intro(Tween.custom({ frame: |t, _u| { alpha: t } }))], [View.text("custom")]))),
 					boink_scope("/open", Show(boink_t(0), View.node("label", [Static("id", "spin"), Tween.intro(spin({}))], [View.text("spin")]))),
 					View.node("button", [Static("id", "rev"), boink_on("click /items", 0, 1)], [View.text("rev")]),
-					boink_scope("/items", boink_scope("=", Each(boink_k(0), boink_scope("/items /items.id", View.node("row", [Hole(11, "id", boink_t(1)), Tween.animate(Tween.flip({ duration: 200, easing: Linear }).always())], [View.node("label", [], [TextOf(boink_t(1))])]))))),
+					boink_scope("/items", boink_scope("=", Each(boink_k(0), boink_scope("/items.id", View.node("row", [Hole(11, "id", boink_t(1)), Tween.animate(Tween.flip({ duration: 200, easing: Linear }).always())], [View.node("label", [], [TextOf(boink_t(1))])]))))),
 				],
 			),
 		],

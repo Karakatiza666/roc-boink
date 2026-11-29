@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# The deploy tests (docs/BOINK_CONSOLIDATE.md DP2, DP3; .tmp/design/ssr.md decisions Q1, Q2, Q6):
+# each deploy example is built by its own script, served by its own server (a basic-webserver
+# app) on a free port, and its specs (examples/NAME/specs/*.scm, `(setup (page ...) (hosts
+# web))`) run on the web spec runner (tests/spec/web.roc) with `--base` that server's URL;
+# each spec's verdict lines must equal its golden (scripts/spec-verdict.sh). The server is
+# stopped after each flavor, and on any exit (trap; SIGTERM, then SIGKILL after 5 s).
+#
+# Usage: scripts/e2e-deploy.sh [--roc PATH] [--no-check] [FLAVOR...]
+#   --roc PATH    the roc compiler (default tools/roc/roc; ROC also sets it)
+#   --no-check    skip each example's `check` (scripts/ssr.sh check, scripts/spa.sh check: roc
+#                 check and roc test of its Roc modules); a mutant run uses it, so the specs alone must
+#                 kill the mutant
+#   FLAVOR...     only these flavors (default: every flavor of each example)
+# A spec named NAME_check.scm runs on the check flavor only, NAME_release.scm on the
+# release flavor only, every other spec on each flavor. Work files: .tmp/e2e-deploy/.
+#
+# The servers run on basic-webserver, whose release is built for one Roc nightly. When
+# .roc-version is not that nightly (a pin move ahead of basic-webserver), the script prints a
+# warning and exits 0 without building anything (user decision Q1). E2E_DEPLOY_ROC_VERSION
+# stands in for .roc-version (the skip path's test).
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 2
+roc=${ROC:-$root/tools/roc/roc}
+check=1
+flavors=()
+while [ $# -gt 0 ]; do
+	case $1 in
+	--roc) roc=$2; shift 2 ;;
+	--no-check) check=0; shift ;;
+	-h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-*) echo "e2e-deploy: unknown argument $1 (--help)" >&2; exit 2 ;;
+	*) flavors+=("$1"); shift ;;
+	esac
+done
+case $roc in /*) ;; *) roc=$root/$roc ;; esac
+export ROC=$roc TMPDIR=$root/.tmp/tmp
+mkdir -p "$TMPDIR"
+
+# The deploy examples, one per line: NAME|SCRIPT|FLAVORS|READY. SCRIPT takes `check`,
+# `build FLAVOR` and `serve FLAVOR PORT` (serve runs the server in the foreground, on
+# 127.0.0.1); READY is a path the server answers 200 once it listens. examples/ssr renders
+# on the server (DP2); examples/spa serves a release SPA with no server render (DP3).
+examples=(
+	"ssr|scripts/ssr.sh|check release|/"
+	"spa|scripts/spa.sh|release|/"
+)
+
+# The basic-webserver release the servers use, and the nightly it is built for (upstream's
+# .roc-version at its tag; .tmp/design/ssr.md F1). A new release changes both lines.
+webserver=https://github.com/roc-lang/basic-webserver/releases/download/0.22.0/BM2BUXA8mwbcoKPUfRV8cLtsUdnsSBPwjNLPRUJQAQ7Q.tar.zst
+webserver_nightly=nightly-2026-11-15-f25da45
+ours=${E2E_DEPLOY_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
+if [ "$ours" != "$webserver_nightly" ]; then
+	echo "e2e-deploy: WARNING: skipped: .roc-version is $ours, but basic-webserver ($webserver) is built for $webserver_nightly; the deploy tests run again when a basic-webserver release for $ours is in scripts/e2e-deploy.sh and the servers' headers" >&2
+	exit 0
+fi
+
+pw=$root/tools/playwright/node_modules/.bin
+[ -x "$pw/playwright" ] || { echo "e2e-deploy: Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)." >&2; exit 1; }
+export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
+work=$root/.tmp/e2e-deploy
+rm -rf "$work"
+mkdir -p "$work"
+
+server=
+stop_server() {
+	[ -n "$server" ] || return 0
+	kill -TERM "$server" 2>/dev/null
+	for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.1; done
+	kill -KILL "$server" 2>/dev/null
+	wait "$server" 2>/dev/null
+	server=
+}
+trap stop_server EXIT
+trap 'exit 130' INT TERM
+
+# The lines of one spec in the runner's output: from its `test` line to its last line.
+part() { awk -v h="$1" '$0 == h { on = 1 } on { print } on && /^(passed |failed at step |error )/ { exit }' "$2"; }
+# The `test` line of a spec: `test "NAME"` from its `(test "NAME"` (a name with no escapes).
+head_of() { grep -m1 -o '(test "[^"]*"' "$1" | sed 's/^(//'; }
+
+# The web runner, built once (roc exits 2 on a warning: roc-playwright has one, so the
+# binary decides).
+"$roc" build --output="$work/web.bin" tests/spec/web.roc >"$work/web.build" 2>&1
+[ -x "$work/web.bin" ] || { cat "$work/web.build" >&2; echo "e2e-deploy: the web runner (tests/spec/web.roc) did not build" >&2; exit 1; }
+
+# The boink tool and the web hosts (with the platform flavors), built once before any
+# example's `check`: ssr.sh check runs `boink gen`, and a fresh checkout has no zig-out/
+# (DP2b). Each script's `build` runs the same zig build again, which is then up to date.
+tools/zig/zig build host boink >"$work/zig.build" 2>&1 ||
+	{ cat "$work/zig.build" >&2; echo "e2e-deploy: zig build host boink failed" >&2; exit 1; }
+
+bad=0
+for line in "${examples[@]}"; do
+	IFS='|' read -r name script all ready <<<"$line"
+	grep -q "$webserver" "examples/$name/server/main.roc" 2>/dev/null ||
+		{ echo "e2e-deploy: examples/$name/server/main.roc does not use $webserver (update the pin lines above)" >&2; exit 1; }
+	if [ $check = 1 ]; then
+		"$script" check || { echo "e2e-deploy: $script check failed" >&2; bad=1; }
+	fi
+	for flavor in $all; do
+		if [ ${#flavors[@]} -gt 0 ] && [[ " ${flavors[*]} " != *" $flavor "* ]]; then continue; fi
+		"$script" build "$flavor" || { echo "e2e-deploy: $script build $flavor failed" >&2; exit 1; }
+		specs=()
+		for s in "examples/$name/specs"/*.scm; do
+			case $(basename "$s" .scm) in
+			*_check) [ "$flavor" = check ] || continue ;;
+			*_release) [ "$flavor" = release ] || continue ;;
+			esac
+			specs+=("$s")
+		done
+		[ ${#specs[@]} -gt 0 ] || { echo "e2e-deploy: examples/$name/specs has no spec for $flavor" >&2; exit 1; }
+		port=$(scripts/free-port.sh 1 8820)
+		base=http://127.0.0.1:$port
+		out=$work/$name-$flavor
+		"$script" serve "$flavor" "$port" >"$out.server.log" 2>&1 &
+		server=$!
+		up=0
+		for _ in $(seq 100); do
+			curl -sf -o /dev/null "$base$ready" && { up=1; break; }
+			kill -0 "$server" 2>/dev/null || break
+			sleep 0.1
+		done
+		[ $up = 1 ] || { cat "$out.server.log" >&2; echo "e2e-deploy: the $name server ($flavor) did not answer $base$ready" >&2; exit 1; }
+		# The base URL only through --base (the environment's points nowhere).
+		JOY_E2E_URL=http://127.0.0.1:9 timeout 300 "$work/web.bin" --base "$base" "${specs[@]}" >"$out" 2>"$out.err"
+		rc=$?
+		stop_server
+		[ $rc -le 1 ] || { cat "$out.err" "$out" >&2; echo "e2e-deploy: the web runner did not run the $name specs ($flavor, exit $rc)" >&2; exit 1; }
+		for s in "${specs[@]}"; do
+			part "$(head_of "$s")" "$out" >"$out.$(basename "$s" .scm)"
+			if scripts/spec-verdict.sh web "$s" "$out.$(basename "$s" .scm)"; then
+				echo "e2e-deploy: $name $flavor: $s ok ($(tail -1 "$out.$(basename "$s" .scm)"))"
+			else
+				echo "e2e-deploy: $name $flavor: $s FAIL" >&2
+				bad=1
+			fi
+		done
+	done
+done
+[ $bad = 0 ] || { echo "e2e-deploy: FAIL" >&2; exit 1; }
+echo "e2e-deploy: ok"

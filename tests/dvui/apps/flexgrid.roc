@@ -9,7 +9,7 @@ import core.View
 import core.Ctx
 import core.Lens
 
-# CSS M3 (docs/gpu/styling-css.md; tests/dvui/scripts/flexgrid.txt): the Taffy layout
+# CSS M3 (docs/gpu/styling-css.md; tests/dvui/scripts/flexgrid.scm): the Taffy layout
 # (`Dvui.layout(Css)` on the window, so it is laid out by Taffy in both test modes, also under
 # BOINK_LAYOUT=dvui). Flex grow, shrink and
 # basis; wrapping; grid templates, areas and spans; absolute positioning; percent sizes; a

@@ -1,0 +1,14 @@
+test "Parity media_hide"
+ok 1 size 200 300 1
+ok 2 expect-subs 2
+ok 3 click css "#hide"
+ok 4 expect-subs 0
+ok 5 scheme dark
+ok 6 expect-text css "#scheme" "light"
+ok 7 expect-text css "#log" "scheme light, motion no-preference"
+ok 8 click css "#hide"
+ok 9 expect-subs 2
+ok 10 expect-text css "#scheme" "dark"
+ok 11 expect-text css "#log" "scheme light, motion no-preference, scheme dark, motion no-preference"
+ok 12 expect-law
+passed 12 of 12

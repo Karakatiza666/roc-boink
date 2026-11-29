@@ -1,0 +1,175 @@
+  @0 t1 start [feed]
+  @0 t2 start [feed]
+  @0 t3 start [feed]
+  @0 t1 scope s2 open
+  @0 t1 ws connect ws://t.test/binance/ws
+  @0 t2 scope s4 open
+  @0 t2 ws connect ws://t.test/kraken/ws
+  @0 t3 scope s6 open
+  @0 t3 ws connect ws://t.test/coinbase/ws
+  @0 frame (turn 2)
+  @0 t3 ws connect: refused "HTTP 503"
+  @0 t3 defer applied
+  @0 t3 scope s6 closed
+  @0 t3 sleep 500
+  @10 t1 ws c1 open
+  @10 t1 write
+  @10 t4 start [feed > spawn]
+  @10 t1 ws c1 receive: wait
+  @10 t4 ws c1 send "sub BTC"
+  @10 t4 ws c1 send "sub ETH"
+  @10 t4 request GET http://t.test/binance/snapshot?s=BTC,ETH
+  @10 ws c1 peer send "BTC	99"
+  @10 t1 ws c1 receive "BTC	99"
+  @10 t1 write
+  @10 t1 ws c1 receive: wait
+  @20 t2 ws c2 open
+  @20 t2 write
+  @20 t5 start [feed > spawn]
+  @20 t2 ws c2 receive: wait
+  @20 t5 ws c2 send "sub BTC"
+  @20 t5 ws c2 send "sub ETH"
+  @20 t5 request GET http://t.test/kraken/snapshot?s=BTC,ETH
+  @50 t4 response 200
+  @50 t4 write
+  @50 t4 when: park
+  @60 t5 response 200
+  @60 t5 write
+  @60 t5 when: park
+  @60 t4 when: park
+  @500 t3 scope s7 open
+  @500 t3 ws connect ws://t.test/coinbase/ws
+  @530 t3 ws c3 open
+  @530 t3 write
+  @530 t6 start [feed > spawn]
+  @530 t3 ws c3 receive: wait
+  @530 t5 when: park
+  @530 t4 when: park
+  @530 t6 ws c3 send "sub BTC"
+  @530 t6 ws c3 send "sub ETH"
+  @530 t6 request GET http://t.test/coinbase/snapshot?s=BTC,ETH
+  @570 t6 response 200
+  @570 t6 write
+  @570 t6 when: park
+  @570 t5 when: park
+  @570 t4 when: park
+  @570 t6 when: park
+  @570 t5 when: park
+  @570 t4 when: park
+  @570 t6 ws c3 send "sub SOL"
+  @570 t6 request GET http://t.test/coinbase/snapshot?s=SOL
+  @570 t5 ws c2 send "sub SOL"
+  @570 t5 request GET http://t.test/kraken/snapshot?s=SOL
+  @570 t4 ws c1 send "sub SOL"
+  @570 t4 request GET http://t.test/binance/snapshot?s=SOL
+  @570 ws c2 peer send "SOL	2.5"
+  @570 t2 ws c2 receive "SOL	2.5"
+  @570 t2 write
+  @570 t2 ws c2 receive: wait
+  @610 t6 response 200
+  @610 t6 write
+  @610 t6 when: park
+  @610 t5 response 200
+  @610 t5 write
+  @610 t5 when: park
+  @610 t4 response 200
+  @610 t4 write
+  @610 t4 when: park
+  @610 t6 when: park
+  @610 t5 when: park
+  @610 t4 ws c1 send "unsub ETH"
+  @610 t4 when: park
+  @610 t6 ws c3 send "unsub ETH"
+  @610 t6 when: park
+  @610 t5 ws c2 send "unsub ETH"
+  @610 t5 when: park
+  @610 t5 cancel (parent canceled)
+  @610 t2 cancel (node gone)
+  @610 t5 when: canceled
+  @610 t5 end (canceled)
+  @610 t2 ws c2 receive: canceled
+  @610 t2 ws c2 close 1001 (scope end)
+  @610 t2 defer applied
+  @610 t2 scope s4 closed
+  @610 t2 write dropped (canceled)
+  @610 t2 end (canceled)
+  @610 t4 when: park
+  @610 t6 when: park
+  @610 t7 start [feed]
+  @610 t4 when: park
+  @610 t6 when: park
+  @610 t7 scope s9 open
+  @610 t7 ws connect ws://t.test/kraken/ws
+  @630 t7 ws c4 open
+  @630 t7 write
+  @630 t8 start [feed > spawn]
+  @630 t7 ws c4 receive: wait
+  @630 t4 when: park
+  @630 t6 when: park
+  @630 t8 ws c4 send "sub BTC"
+  @630 t8 ws c4 send "sub SOL"
+  @630 t8 request GET http://t.test/kraken/snapshot?s=BTC,SOL
+  @670 t8 response 200
+  @670 t8 write
+  @670 t8 when: park
+  @670 t4 when: park
+  @670 t6 when: park
+  @670 ws c1 peer close 1000
+  @670 t1 ws c1 receive: closed 1000 by peer
+  @670 t4 cancel (scope end)
+  @670 t4 when: canceled
+  @670 t4 end (canceled)
+  @670 t1 ws c1 released (scope end)
+  @670 t1 defer applied
+  @670 t1 scope s2 closed
+  @670 t1 sleep 500
+  @670 t8 when: park
+  @670 t6 when: park
+  @1170 t1 scope s10 open
+  @1170 t1 ws connect ws://t.test/binance/ws
+  @1180 t1 ws c5 open
+  @1180 t1 write
+  @1180 t9 start [feed > spawn]
+  @1180 t1 ws c5 receive: wait
+  @1180 t8 when: park
+  @1180 t6 when: park
+  @1180 t9 ws c5 send "sub BTC"
+  @1180 t9 ws c5 send "sub SOL"
+  @1180 t9 request GET http://t.test/binance/snapshot?s=BTC,SOL
+  @1220 t9 response 200
+  @1220 t9 write
+  @1220 t9 when: park
+  @1220 t8 when: park
+  @1220 t6 when: park
+  @1220 exit: cancel 6 task(s)
+  @1220 t9 cancel (parent canceled)
+  @1220 t1 cancel (exit)
+  @1220 t6 cancel (parent canceled)
+  @1220 t3 cancel (exit)
+  @1220 t8 cancel (parent canceled)
+  @1220 t7 cancel (exit)
+  @1220 t9 when: canceled
+  @1220 t9 end (canceled)
+  @1220 t1 ws c5 receive: canceled
+  @1220 t1 ws c5 close 1001 (scope end)
+  @1220 t1 defer applied
+  @1220 t1 scope s10 closed
+  @1220 t1 write dropped (canceled)
+  @1220 t1 end (canceled)
+  @1220 t6 when: canceled
+  @1220 t6 end (canceled)
+  @1220 t3 ws c3 receive: canceled
+  @1220 t3 ws c3 close 1001 (scope end)
+  @1220 t3 defer applied
+  @1220 t3 scope s7 closed
+  @1220 t3 write dropped (canceled)
+  @1220 t3 end (canceled)
+  @1220 t8 when: canceled
+  @1220 t8 end (canceled)
+  @1220 t7 ws c4 receive: canceled
+  @1220 t7 ws c4 close 1001 (scope end)
+  @1220 t7 defer applied
+  @1220 t7 scope s9 closed
+  @1220 t7 write dropped (canceled)
+  @1220 t7 end (canceled)
+  @1220 exit: 9 task(s) started, 0 left, 0 fiber stack(s) in use

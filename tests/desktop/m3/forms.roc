@@ -10,7 +10,7 @@ import core.Ctx
 
 # Milestone M3: forms on a real Blitz document (textsync.txt, signup.txt, radio.txt,
 # textarea.txt, placeholder.txt, textedit.txt, focus.txt). The intents of the DVUI suites
-# `tests/dvui/scripts/textsync.txt` (typing, the caret across model rewrites, Enter, the
+# `tests/dvui/scripts/textsync.scm` (typing, the caret across model rewrites, Enter, the
 # checkbox the model owns, innermost click wins, a disabled button) and `signup.txt` (a
 # validated form whose submit starts a task), in `packages/html`, so the same view runs in
 # a browser. `submit` and `change` are Blitz's (our patches 0001 and 0002); the focus moves
