@@ -13,6 +13,8 @@
 #   that read `count` (AW5: labels in the part's view).
 # - The short form's part shows its list with a read-only `{#each}` over the part value
 #   (AW6.4): a write after the settle calls no keys hole and no item hole.
+# - A write of `count` while the slow task waits: the law holds (the model has a refcounted
+#   part, `note`; TC1).
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -73,6 +75,14 @@ main! = |_args| {
 
 	# The short form's await has a constant key: no new start in all of this.
 	expect_eq!(page, text_of("short-got"), "got\"after 100\"", Short)?
+
+	# A write while a task waits (TC1): the model has a refcounted part (`note`), and the
+	# pending task holds no part of the model, so the law holds after the write.
+	page.find("#q").fill!("slow")?
+	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching slow|1", SlowAgain, 40)?
+	page.find("#inc").click!()?
+	expect_eq!(page, "${text_of("loading")} + '|' + ${text_of("count")}", "Searching slow|count 2", WritePending)?
+	law!(page, LawWritePending)?
 	browser.close!()?
 	Ok({})
 }

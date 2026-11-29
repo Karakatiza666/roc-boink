@@ -2,7 +2,10 @@
 import core.Ctx
 import core.Io
 
-Model : { query : Str, retry : U64, count : U64 }
+# `note` is a refcounted part of the model: a string too long to be small, made at run time
+# (a literal is static and has no refcount). A pending task must not hold it, or a write
+# while the task waits copies it (BOINK_CONSOLIDATE TC1).
+Model : { query : Str, retry : U64, count : U64, note : Str }
 
 # The search task (docs/BOINK_TASK_WRITES.md 4.1, step AW3). The dev server answers
 # `/after/<ms>` after <ms> milliseconds. A query "slow" takes 2 s; a query "fail" asks
@@ -25,7 +28,7 @@ words! = |io| {
 
 <script module lang="roc">
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { query: "a", retry: 0, count: 0 }
+init! = |flags, _ctx| { query: "a", retry: 0, count: 0, note: "note ${flags}".repeat(8) }
 </script>
 
 <main>

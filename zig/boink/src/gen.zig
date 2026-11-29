@@ -6099,7 +6099,11 @@ pub const Gen = struct {
             try o.ln(a, 1, "}");
             try o.ln(a, 1, "Box.box(");
             try o.ln(a, 2, "|boink_c| {");
-            try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))");
+            // The settle closure captures the block only (TC1). A closure that reads
+            // `boink_c.block` captures all of `boink_c`, with the model box: the pending task
+            // then holds the model, and the next write copies each refcounted part of it.
+            try o.ln(a, 3, "boink_b = boink_c.block");
+            try o.ln(a, 3, "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_b), |boink_p| boink_settle!(boink_b, boink_p))");
             try o.ln(a, 3, "boink_c.model");
             try o.ln(a, 2, "},");
             try o.ln(a, 1, ")");
@@ -7827,12 +7831,13 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
         // The view's start binds at the start, from the call (AW9.2); the op list calls it.
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))",
         "0 => boink_await_0",
-        "boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))",
+        // The settle captures the block, not the call with its model box (TC1).
+        "boink_b = boink_c.block\n\t\t\tboink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_b), |boink_p| boink_settle!(boink_b, boink_p))",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
     };
-    for ([_][]const u8{ "boink_start(|_|", "_boink_ctx, _boink_settle!| {}", "boink_io.read!" }) |n| if (std.mem.indexOf(u8, out.roc, n) != null) {
+    for ([_][]const u8{ "boink_start(|_|", "_boink_ctx, _boink_settle!| {}", "boink_io.read!", "boink_settle!(boink_c.block" }) |n| if (std.mem.indexOf(u8, out.roc, n) != null) {
         std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
     };

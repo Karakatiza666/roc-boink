@@ -2637,3 +2637,86 @@ The swap steps are checked by the scripts themselves: `expect calls 0` fails wit
 |---|---|
 | F1: arm reports on DVUI need core | The view lowering cannot send arm tokens: `Template.lower` gives each `On` an empty `b`, and the engine reads `#b` and `#` only from `b` (SW1b.4). A DVUI handler with arms takes the static set. This matters only for a DVUI template with a handler that has arms; no DVUI script has one now |
 | F2: `boink gen` in a golden directory | `boink gen` writes a `.gitignore` (the generated files) next to the template. Made again in place, the goldens `target_dvui_await_item` and `each_outer_only` got one; both are removed and are not in the patch |
+
+## TC1 result: a pending task held the whole model
+
+Built 2026-11-29 on `ab7dbf2`, row TC1 of docs/BOINK_CONSOLIDATE.md (the DP5 finding). The fix is one binding in two places: the start of an await in `zig/boink/src/gen.zig` (`boink_aw`) and in core (`Template.await_box`). The engine, the hosts, glue and `build.zig` are unchanged.
+
+### TC1.1 The cause
+
+The start box of an await gets the call record `c` (`Template.Call`: the model box, the env, the block, the key). It hands the task a settle closure. Before the fix, that closure read `c.block`:
+
+| Place | Before |
+|---|---|
+| `boink_aw` (op 17, every template app) | `\|boink_p\| boink_settle!(boink_c.block, boink_p)` |
+| core `await_box` (a plain view's `View.await`, lowered at run time) | `\|part\| (pf.settle!)(c.block, part)` |
+
+A Roc closure captures each variable that its body names, as a whole. A closure that reads `c.block` captures all of `c`, with `c.model`, the model box. The settle closure goes into the task's reply (`ctx.run!`), so the pending task held the model box. The next write then found the box shared: the handler's unbox copied the record and gave each refcounted part one more reference. The check host's deep capture check (`dbgDeep`) sees that part reachable from the waiting reply, with a refcount above its references in the model.
+
+The task closure itself was not the cause. `boink_task_0 = |m, _env, _d| { name = m.name; |io| greet!(name, io) }` captures `name` only, and `boink_start`'s inner closure names no `boink_m`.
+
+### TC1.2 Evidence (each capped; `.tmp/tc1/`)
+
+| Variant | Where | Result |
+|---|---|---|
+| Base (`51efb1b`), repro `/greet?name=Pa`, click while pending | SSR check | Fails: `holds a part of the model at depth 1 (path +20; refcount 2, 1 in the model)`. +20 is `motd`, which the task does not read |
+| `boink_aw` fix only, `/greet?name=AwaitWrite` | SSR check | `motd` is no longer held. Fails at +32 (`name`, refcount 3, 2 in the model): the task binds `name` at its start by design (D3), and that name is a heap string (finding TC1.6) |
+| `boink_aw` fix only, `/greet` (the name is the literal "world") | SSR check | Passes, 11 of 11 |
+| `boink_aw` fix reverted (mutant), `/greet` | SSR check | Fails at step 6, path +20 (`motd`) |
+| `boink_aw` fix reverted, core unfixed | e2e-templates-2 | `search_tpl_test` fails at `LawB` (path +16, `note`), `plain_await_tpl_test` at `LawPendingWrite` (path +24, `note`) |
+| `boink_aw` fix, core unfixed | e2e-templates-2 | `search_tpl_test` passes; `plain_await_tpl_test` still fails at `LawPendingWrite` (path +24): the core path has the same capture |
+| Both fixed | e2e-templates-2 | Passes (TC1.4) |
+
+### TC1.3 Why search_tpl did not catch it
+
+Its model had no refcounted part: `query` is a small string, `retry` and `count` are numbers. The first test model also failed to catch it, with `note: "a note on the heap, not a small string"`: a string literal is static data with no refcount, so the check skips it. The test models now make `note` at run time (`"note ${flags}".repeat(8)`).
+
+### TC1.4 What was changed
+
+| Part | Change |
+|---|---|
+| `zig/boink/src/gen.zig` | `boink_aw` binds `boink_b = boink_c.block`; the settle closure and `boink_cx` read `boink_b`. Unit test: the start expects the binding, and `boink_settle!(boink_c.block` must not be in the output |
+| `packages/core/Template.roc` | `await_box` binds `block = c.block` the same way (core patch) |
+| Goldens | `tests/boink/await/Users.roc`, `await_comp/Child.roc`, `await_each/Hits.roc`, `await_each_fields/Picks.roc`: one line more in `boink_aw`. The `.roc.map` files are unchanged (the line is after the mapped lines) |
+| `examples/search_tpl` | Model field `note`, made at run time. `search_tpl_test` gets a last step: query "slow", a write of `count` while it waits, the law |
+| `examples/plain_await_tpl` | Model field `note`, made at run time. The Lookup task waits 500 ms (was 200 ms). `plain_await_tpl_test` gets a step: a write of `other` while the task of key 2 waits, the law (core path) |
+| `examples/ssr/specs/ssr_await_write_check.scm` | New spec (check flavor): on `/greet`, a click while the greet task waits, the law, the settle, a second click, the law. `ssr_await_check.scm` points to it in place of the click-after-settle note |
+
+### TC1.5 Gates and sizes
+
+Each gate capped, one at a time, on `ab7dbf2` with both hunks (`.tmp/tc1/*.res`).
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | pass: 229 cases, unit tests 94 of 94. Only the four await goldens of TC1.4 changed. No DVUI golden changed, so `dvui-tpl` and `dvui-test-sched` were not needed |
+| `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
+| `zig build e2e-templates-1` | `passed 16, failed 0` |
+| `zig build e2e-templates-2` | `passed 11, failed 0` |
+| `scripts/e2e-deploy.sh check` (with the example checks) | pass: ssr lib 204, client 207, server 220 tests; 8 check specs, with `ssr_await_write_check` 11 of 11; spa 164 and 7 tests |
+| `scripts/e2e-deploy.sh --no-check release` | pass: every ssr and spa release spec |
+| `scripts/ci.sh --only e2e-web-2` (core changed) | pass (388 s) |
+| `scripts/perf-record.sh sizes` | pass, no size over its budget |
+
+Sizes (release, B; the record of `ab7dbf2`):
+
+| App | Record | TC1 | Δ | Budget |
+|---|---|---|---|---|
+| counter | 74,106 | 74,106 | 0 | |
+| jsbench | 96,285 | 96,285 | 0 | |
+| todomvc | 119,973 | 119,906 | -67 | 121,664 |
+| stress | 146,754 | 146,682 | -72 | 149,632 |
+| shared | 100,461 | 100,461 | 0 | |
+| outer_tpl | 72,906 | 72,906 | 0 | |
+| widgets | 324,526 | 324,526 | 0 | |
+| jsbench_tpl (size, speed), todomvc_tpl | | | 0 | |
+| parts_tpl (no budget) | 108,359 | 108,292 | -67 | - |
+| runtime.js raw, Brotli | 82,122, 22,847 | equal | 0 | |
+
+The record is not updated here (`--update` goes with the commit).
+
+### TC1.6 Findings
+
+| Finding | What |
+|---|---|
+| F1: a task that binds a refcounted name | A task binds the names it reads at its start (D3, AW9.2). When such a name is a heap string or list, the pending task holds that part of the model, and the check host reports it as a model capture (TC1.2, `name` at +32). This is the design, not a capture of the model. The check host has no way to tell the two apart. A fix needs a host or design decision (row TC2): for example, the check skips the parts that the task's own bindings hold, or the promise text names this case. `ssr_await_write_check` uses `/greet` with no name, so its name is a literal |
+| F2: the `{#if path == "/greet"}` limit | Kept. With TC1 a write while the task waits keeps the law, but a page with a name parameter still trips F1. The limit also keeps the other pages free of a 500 ms GET. Drop it when TC2 is done |

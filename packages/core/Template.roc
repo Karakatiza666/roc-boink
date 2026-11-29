@@ -306,7 +306,10 @@ await_box = |t, pf|
 	Box.box(
 		|c| {
 			# The settle gets the pending part's block and the part (`table_settle` lowers it).
-			t(Box.unbox(c.model), c.env, 0, c.ev, (pf.ctx)(c.block), |part| (pf.settle!)(c.block, part))
+			# It captures the block only: a closure that reads `c.block` captures all of `c`,
+			# with the model box, and the pending task would hold the model (TC1).
+			block = c.block
+			t(Box.unbox(c.model), c.env, 0, c.ev, (pf.ctx)(block), |part| (pf.settle!)(block, part))
 			c.model
 		},
 	)

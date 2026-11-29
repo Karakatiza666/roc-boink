@@ -286,7 +286,8 @@ boink_aw = |scope, props, boink_j, boink_cx, boink_settle!| {
 	}
 	Box.box(
 		|boink_c| {
-			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block), |boink_p| boink_settle!(boink_c.block, boink_p))
+			boink_b = boink_c.block
+			boink_s(Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_b), |boink_p| boink_settle!(boink_b, boink_p))
 			boink_c.model
 		},
 	)

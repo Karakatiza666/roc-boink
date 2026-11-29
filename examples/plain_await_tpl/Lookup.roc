@@ -3,7 +3,8 @@ import html.Html exposing [attr, el, on_click, text, text_of]
 
 # A plain layer 3 view with an await, for `{@render Lookup.view at look}` (AW11). The key
 # is `id`, so "next" starts a new task. The dev server answers `/after/<ms>` after <ms>
-# milliseconds. The `then` part reads the model: a write of `n` refreshes it.
+# milliseconds (500 ms: a test writes while the task waits). The `then` part reads the
+# model: a write of `n` refreshes it.
 Lookup :: [].{
 	Model : { id : U64, n : U64 }
 
@@ -18,7 +19,7 @@ Lookup :: [].{
 				Html.await(
 					|m| m.id.to_str(),
 					|k, io| {
-						body = io.get_text!("/after/200")?
+						body = io.get_text!("/after/500")?
 						Ok("${k}: ${body}")
 					},
 					el("p", [attr("id", "loading")], [text("Loading "), text_of(|m| m.id.to_str())]),
