@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # The parts of the Boink browser suite (tests/e2e/parts.txt). Run from the repo root.
-#   e2e-web-parts.sh check   fail when a test is in no part or in two parts, or a line of
-#                            parts.txt names a missing file or a part other than 1 or 2
+#   e2e-web-parts.sh check   fail when a test is in no part or in two parts, a line of
+#                            parts.txt names a missing file or a part not in $parts, or a
+#                            part has no test
 #   e2e-web-parts.sh list N  the paths of part N, one per line (after the check)
 # The tests are those that tests/e2e/run.roc finds: *_test.roc under tests/e2e/ and examples/.
 set -euo pipefail
 parts_file=tests/e2e/parts.txt
-parts="1 2" # the steps e2e-web-1 and e2e-web-2 of build.zig
+parts="1 2 3 4 5 6 7" # the steps e2e-web-1 .. e2e-web-7 of build.zig (the same list there)
 
 check() {
 	local bad=0 part path extra
@@ -23,6 +24,9 @@ check() {
 	while read -r path; do
 		[ -n "${seen[$path]:-}" ] || { echo "$parts_file: $path is in no part (add a line \"<part> $path\")" >&2; bad=1; }
 	done < <(find tests/e2e examples -name '*_test.roc' | LC_ALL=C sort)
+	for part in $parts; do
+		[[ " ${seen[*]} " == *" $part "* ]] || { echo "$parts_file: part $part has no test" >&2; bad=1; }
+	done
 	return $bad
 }
 

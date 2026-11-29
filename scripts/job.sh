@@ -39,13 +39,17 @@ set -u
 HEAVY_SLOTS=2  # heavy.lock heavy2.lock ...
 MEDIUM_SLOTS=2 # medium1.lock medium2.lock ...
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+# mono: seconds on CLOCK_MONOTONIC, which stops while the machine is suspended
+mono() { python3 -I -c 'import time; print(int(time.monotonic()))'; }
 
 if [ "${1:-}" = --inner ]; then
 	# Inside the scope: --inner PEAK MEM TIMEOUT -- COMMAND...
 	peak=$2 mem=$3 tmo=$4
 	shift 5
+	t0=$(mono)
 	timeout "$tmo" "$@"
 	rc=$?
+	echo "[job] ran $(($(mono) - t0)) s (CLOCK_MONOTONIC, the slot wait excluded)" >&2
 	cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
 	oom=$(sed -n 's/^oom_kill //p' "$cg/memory.events" 2>/dev/null)
 	if [ "$peak" = 1 ]; then
@@ -110,6 +114,7 @@ if [ "${JOB_SLOT_TIER:-}" != "$tier" ]; then
 			done
 		done
 	fi
+	echo "[job] slot $got taken at $(date +%T)" >&2
 	export JOB_SLOT_TIER=$tier JOB_SLOT=$lockdir/$got
 fi
 
