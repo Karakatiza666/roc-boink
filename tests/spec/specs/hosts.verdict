@@ -1,0 +1,5 @@
+test "hosts: a spec for native and web"
+ok 1 click role button "+"
+ok 2 expect-text css "div" "+1-"
+ok 3 expect-law
+passed 3 of 3

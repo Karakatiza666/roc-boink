@@ -4,8 +4,11 @@
 # BOINK_SPECS 3.4). The specs: examples/*/specs/*.scm and tests/spec/specs/*.scm. Each
 # spec's app is its `(setup (app "PATH"))`; each app is built once on the spec platform
 # (`--replace-dep`, so the app's source does not change), linked with the spec host, and
-# run on each of its specs, 60 s each. Then a mutant: a changed golden line must fail.
+# run on each of its specs, 60 s each. Then the mutants: a changed golden line must fail, and
+# so must this script when it skips every spec with a `(hosts ...)`
+# (tests/spec/specs/hosts.scm names native, so its skip line then differs from its golden).
 # Usage: run.sh <roc> <zig> <out-dir>; run from the repo root. BLESS=1 writes the goldens.
+# SPECS="A.scm ...": only these specs, no mutant.
 set -u
 roc=$1 zig=$2 out=$3
 mkdir -p "$out"
@@ -17,34 +20,35 @@ fi
 # The app of a spec: its `(setup (app "PATH"))` of the html vocabulary (not a `dvui` one).
 app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(app "\([^"]*\)".*/\1/' | head -1; }
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm)
+mutant=1
+if [ -n "${SPECS:-}" ]; then
+  read -r -a specs <<<"$SPECS"
+  mutant=0
+fi
 fail=0
 built=" "
-emit=
+# Emit.driver decides for every spec whether native runs it (tests/spec/emit.roc): a spec whose
+# `(hosts ...)` leaves out native (a page of an external server, BOINK_SPECS 6.6; a web-only
+# spec, 6.11) gets its one `skip` line, and its app is not built. Every other spec runs.
+emit="$out/emit"
+rm -f "$emit"
+"$roc" build --output="$emit" tests/spec/emit.roc >"$out/emit.build" 2>&1
+[ -x "$emit" ] || { cat "$out/emit.build" >&2; echo "spec-native: tests/spec/emit.roc did not build" >&2; exit 1; }
 for spec in "${specs[@]}"; do
   [ -f "$spec" ] || continue
   app=$(app_of "$spec")
-  # A spec with no html app (a page of an external server, BOINK_SPECS 6.6) runs nothing here;
-  # when its `(hosts ...)` leaves out native, its one `skip` line comes from Emit.driver
-  # (tests/spec/emit.roc, built once when a spec needs it).
-  if [ -z "$app" ]; then
-    if [ -z "$emit" ]; then
-      emit="$out/emit"
-      rm -f "$emit"
-      "$roc" build --output="$emit" tests/spec/emit.roc >"$out/emit.build" 2>&1
-      [ -x "$emit" ] || { cat "$out/emit.build" >&2; echo "spec-native: tests/spec/emit.roc did not build" >&2; exit 1; }
+  base=$(basename "$spec" .scm)
+  rm -f "$out/lines/$base.refused"
+  "$emit" --host native --driver --out "$out/lines" "$spec" || { fail=1; continue; }
+  # (the skip check)
+  if grep -q '^skip ' "$out/lines/$base.refused" 2>/dev/null; then
+    cp "$out/lines/$base.refused" "$out/$base.native"
+    if scripts/spec-verdict.sh native "$spec" "$out/$base.native"; then
+      echo "spec-native: $spec ok ($(cat "$out/$base.native"))"
+    else
+      fail=1
     fi
-    base=$(basename "$spec" .scm)
-    rm -f "$out/lines/$base.refused"
-    "$emit" --host native --driver --out "$out/lines" "$spec" || { fail=1; continue; }
-    if grep -q '^skip ' "$out/lines/$base.refused" 2>/dev/null; then
-      cp "$out/lines/$base.refused" "$out/$base.native"
-      if scripts/spec-verdict.sh native "$spec" "$out/$base.native"; then
-        echo "spec-native: $spec ok ($(cat "$out/$base.native"))"
-      else
-        fail=1
-      fi
-      continue
-    fi
+    continue
   fi
   [ -n "$app" ] && [ -f "$app" ] || { echo "spec-native: $spec: no app (setup (app \"PATH\"))" >&2; fail=1; continue; }
   name=$(basename "${app%/app.roc}" .roc)
@@ -87,6 +91,24 @@ if [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
     fail=1
   else
     echo "spec-native: mutant (a changed golden line of $spec) killed"
+  fi
+  # This script with every spec that has a `(hosts ...)` skipped: before the skip check, such a
+  # spec takes the skip line of a runner it does not name (the desktop's). On
+  # tests/spec/specs/hosts.scm, `(hosts native web)`, that line names native, which
+  # spec-verdict.sh refuses from the native runner.
+  m="$out/mutant-hosts"
+  mkdir -p "$m"
+  line='  grep -qF "(hosts " "$spec" && "$emit" --host desktop --driver --out "$out/lines" "$spec"'
+  printf '%s\n' "$line" >"$m/line"
+  sed "/^  # (the skip check)\$/r $m/line" "$0" >"$m/run.sh"
+  if [ "$(grep -cxF -- "$line" "$m/run.sh")" != 1 ]; then
+    echo "spec-native: the mutant (every (hosts ...) spec skipped) does not apply (run.sh changed)" >&2
+    fail=1
+  elif SPECS=tests/spec/specs/hosts.scm timeout 300 bash "$m/run.sh" "$roc" "$zig" "$m/out" >"$m/log" 2>&1; then
+    echo "spec-native: the mutant (every (hosts ...) spec skipped) was not killed" >&2
+    fail=1
+  else
+    echo "spec-native: mutant (every (hosts ...) spec skipped) killed: $(grep -m1 'hosts.scm' "$m/log")"
   fi
 fi
 exit $fail

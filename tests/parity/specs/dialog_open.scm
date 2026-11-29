@@ -5,6 +5,7 @@
 (test "Parity dialog_open"
   (setup
     (app "tests/parity/dialog/dialog_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

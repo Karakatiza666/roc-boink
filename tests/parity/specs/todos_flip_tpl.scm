@@ -10,6 +10,7 @@
 (test "Parity todos_flip (examples/todomvc_tpl)"
   (setup
     (app "examples/todomvc_tpl/app.roc")
+    (bare)
     (hosts web))
   (steps
     (size 200 300)

@@ -119,8 +119,11 @@ Step := [
 	## `Page` is the path of the page the web runner opens on the run's base URL
 	## (a page of an external server, docs/BOINK_SPECS.md 6.6), in place of
 	## serve.mjs's `/NAME/` page of the app. `Hosts` names the only runners that
-	## run the spec; the others skip it with one line (`runs_on`).
-	Setup : [App({ path : Str, view : [Html, Dvui] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Page(Str), Hosts(List(Host))]
+	## run the spec; the others skip it with one line (`runs_on`). `Bare` opens
+	## the app's page without its stylesheets (serve.mjs's `bare`, docs/BOINK_SPECS.md
+	## 6.11), as the desktop window has none; the other runners have no stylesheet
+	## and ignore it.
+	Setup : [App({ path : Str, view : [Html, Dvui] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Page(Str), Hosts(List(Host)), Bare]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -220,6 +223,11 @@ Step := [
 					$seen = $seen.append(n)
 				}
 			}
+		}
+		# `bare` strips serve.mjs's own /NAME/ page; a served page is opened as its server sends it.
+		if $seen.contains("bare") and $seen.contains("page") {
+			at = parts.setup.find_first(|s| s.item == Bare) ?? { item: Bare, pos: { line: 1, column: 1 } }
+			return Err({ pos: at.pos, message: "bare is for an app's page on serve.mjs; a served page (page ...) is opened as its server sends it" })
 		}
 		for p in parts.steps {
 			if p.only.is_empty() and Step.is_host(p.step) {
@@ -661,6 +669,7 @@ Step := [
 			File(_) => "file"
 			Page(_) => "page"
 			Hosts(_) => "hosts"
+			Bare => "bare"
 		}
 
 	# ------------------------------------------------------------ the cursor
@@ -1886,6 +1895,7 @@ Step := [
 			},
 		},
 		{ name: "hosts", arity: Between(1, 5), parse: Step.hosts_setup },
+		{ name: "bare", arity: Exactly(0), parse: |c| Ok((Bare, c)) },
 	]
 
 	is_setup_name : Str -> Bool
@@ -2111,6 +2121,15 @@ expect problem_of("(test \"s\" (steps (expect-status \"/\" 99)))") == "1:37: an 
 expect problem_of("(test \"s\" (steps (expect-body-has \"/\" \"\")))") == "1:39: the text must not be empty"
 expect problem_of("(test \"s\" (setup (hosts web web)) (steps (expect-law)))") == "1:29: host web is named twice"
 expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, desktop, dvui or dvui-walk"
+
+## `bare` (docs/BOINK_SPECS.md 6.11): no arguments, once, and not with a served page.
+expect {
+	spec = Step.parse("(test \"b\" (setup (app \"a.roc\") (bare)) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
+	spec.setup == [App({ path: "a.roc", view: Html }), Bare] and Step.runs_on(spec, Desktop) and Step.runs_on(spec, Dvui)
+}
+expect problem_of("(test \"b\" (setup (bare) (bare)) (steps (expect-law)))") == "1:25: bare is given more than once"
+expect problem_of("(test \"b\" (setup (page \"/p\") (bare)) (steps (expect-law)))") == "1:30: bare is for an app's page on serve.mjs; a served page (page ...) is opened as its server sends it"
+expect problem_of("(test \"b\" (setup (bare yes)) (steps (expect-law)))") == "1:18: bare takes 0 argument(s), got 1"
 
 ## A served page has no test clock: the web runner refuses its clock steps, also in
 ## an `until` and in an `only web` block; other runners and app pages keep them.

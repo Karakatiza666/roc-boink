@@ -5,6 +5,7 @@
 (test "Parity media_renew"
   (setup
     (app "examples/scheme.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

@@ -71,7 +71,7 @@ Emit := [].{
 	## verdict lines (3.4) when it runs nothing: the spec does not parse, the
 	## runner refuses a step, or the spec has no app of its vocabulary; or the
 	## one `skip` line of a spec for other runners (`skip`). The web runner's
-	## setup (`page`, `hosts`) is not in the lines.
+	## setup (`page`, `hosts`, `bare`) is not in the lines.
 	driver : Str, Step.Host -> [Lines(Str), Verdict(Str)]
 	driver = |source, host| {
 		spec = match Step.parse(source) {
@@ -99,7 +99,7 @@ Emit := [].{
 					|s|
 						match s {
 							App({ view, .. }) => view == want
-							Page(_) | Hosts(_) => Bool.False
+							Page(_) | Hosts(_) | Bare => Bool.False
 							_ => Bool.True
 						},
 				)
@@ -139,6 +139,7 @@ Emit := [].{
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
 			Page(p) => "page ${Emit.quote(p)}"
 			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
+			Bare => "bare"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -538,6 +539,17 @@ expect {
 		\\
 	refused = Verdict("test \"s\"\nerror 1:72: expect-header does not run on desktop: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts\n")
 	Step.parse(text).map_ok(Emit.lines) == Ok(lines) and Emit.driver(text, Desktop) == refused
+}
+
+## `bare` (docs/BOINK_SPECS.md 6.11) is a line of its own, read back the same; the desktop
+## and DVUI drivers ignore it: it is not in their lines.
+expect {
+	text = "(test \"b\" (setup (app \"a.roc\") (bare) (hosts web desktop)) (steps (click (css \"#a\"))))"
+	lines = "test \"b\"\napp \"a.roc\" html\nbare\nhosts web desktop\nclick css \"#a\"\n"
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	Emit.lines(spec) == lines
+		and Emit.read(lines).map_ok(|sp| sp.setup) == Ok([App({ path: "a.roc", view: Html }), Bare, Hosts([Web, Desktop])])
+		and Emit.driver(text, Desktop) == Lines("test \"b\"\napp \"a.roc\" html\nclick css \"#a\" # 1:67\n")
 }
 
 ## A verb with a spec step is not a host line; a host step is in `only`; the walk's

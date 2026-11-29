@@ -17,24 +17,38 @@
 # run on the same server through `web --base URL`, and three runner mutants of their checks
 # (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
 #
-# Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants]. Run from the repo
-# root after `zig build host`. --no-mutant runs the specs only (zig build spec-web, ci step
-# spec-web); --mutants runs the mutants only, on a runner checked on the counter spec first
-# (zig build spec-web-mutants, ci step spec-web-mutants): the two steps each stay well under the
-# 600 s cap of a ci job, which the whole script came near (DP0). With neither flag, both.
-# Work files: .tmp/spec-web/ (.tmp/spec-web-mutants/ with --mutants).
+# Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants | --serve-dir DIR SPEC...].
+# Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
+# spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
+# counter spec first (zig build spec-web-mutants, ci step spec-web-mutants): the two steps each
+# stay well under the 600 s cap of a ci job, which the whole script came near (DP0). With
+# neither flag, both. --serve-dir DIR runs SPEC... (default: the spec list below) against the
+# apps another build put in DIR (build/NAME: build/boink-OPT, build/l3-sets-OPT), served by
+# serve.mjs as they are: no app is built here, and no mutant or served-page spec runs; the
+# goldens are the same (BOINK_SPECS 6.11). Work files: .tmp/spec-web/ (.tmp/spec-web-mutants/
+# with --mutants, .tmp/spec-web-NAME/ with --serve-dir).
 # BLESS=1 writes the goldens from the web lines (scripts/spec-verdict.sh), with no mutant.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 roc=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-opt=$2 port=$3 mutant=1 only_mutants=0
+opt=$2 port=$3 mutant=1 only_mutants=0 serve=""
 [ "${4:-}" = --no-mutant ] && mutant=0
 [ "${4:-}" = --mutants ] && only_mutants=1
+if [ "${4:-}" = --serve-dir ]; then
+	serve=${5:-}
+	serve=${serve%/}
+	case $serve in
+		build/?*) ;;
+		*) echo "spec-web: --serve-dir takes a build directory build/NAME, got '$serve'" >&2; exit 2 ;;
+	esac
+	shift 5
+	mutant=0
+fi
 cd "$root" || exit 2
 scripts/free-port.sh --check "$port" 1 || exit 1
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -43,6 +57,14 @@ served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.
 [ -n "${BLESS:-}" ] && mutant=0 only_mutants=0
 work=$root/.tmp/spec-web
 [ $only_mutants = 1 ] && work=$root/.tmp/spec-web-mutants
+# Another build's apps: serve.mjs serves build/OPT, so OPT is DIR's name under build/.
+if [ -n "$serve" ]; then
+	[ -d "$serve" ] || { echo "spec-web: no directory $serve (build it first)" >&2; exit 1; }
+	[ $# -gt 0 ] && specs=("$@")
+	served=()
+	opt=${serve#build/}
+	work=$root/.tmp/spec-web-${opt//\//-}
+fi
 rm -rf "$work"
 mkdir -p "$work/out"
 pw="$root/tools/playwright/node_modules/.bin"
@@ -54,13 +76,20 @@ app_of() { grep -o '(app "[^"]*"[^)]*)' "$1" | grep -v ' dvui *)$' | sed 's/^(ap
 
 # The apps on the check host, and the dev server.
 # A spec the web runner refuses (a NAME.web.verdict) opens no page, so its app is not built.
+# With --serve-dir the apps are the other build's, which must have them.
 for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
 	app=$(basename "${src%/app.roc}" .roc)
+	if [ -n "$serve" ]; then
+		[ -f "build/$opt/$app.wasm" ] || { echo "spec-web: $serve has no $app.wasm (for $src)" >&2; exit 1; }
+		continue
+	fi
 	# The check flavor, built here, so the gate needs only the host (zig build host).
 	scripts/roc-build-app.sh "$roc" "$opt" "$src" "build/$opt/$app.wasm" || exit 1
 done
-scripts/roc-build-app.sh "$roc" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
-node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
+if [ -z "$serve" ]; then
+	scripts/roc-build-app.sh "$roc" "$opt" examples/hydrate/app.roc "build/$opt/hydrate.wasm" || exit 1
+	node scripts/prerender.mjs "build/$opt/hydrate.wasm" "build/$opt/hydrate.html" || exit 1
+fi
 node platforms/web/www/serve.mjs "$port" "$opt" >"$work/out/serve.log" 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -167,7 +196,12 @@ if [ $mutant = 1 ]; then
 	mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
 	# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
 	# test-clock.js in the page, and the `advance` steps of locators.scm fail.
-	mutant 'no test clock' tests/spec/web.roc '/?manual-time&bare${hooks}"' '/?bare${hooks}"' tests/spec/specs/locators.scm clock
+	mutant 'no test clock' tests/spec/web.roc '/?manual-time${bare}${hooks}"' '/?no-clock${bare}${hooks}"' tests/spec/specs/locators.scm clock
+	# SP5a (BOINK_SPECS 6.11): the runner that ignores `(bare)` opens todos_flip on the styled
+	# TodoMVC page, where an add moves the rows; the runner that always adds `bare` opens the
+	# styled-page spec without its style.css, where a todo's edit field shows.
+	mutant 'the runner ignores (bare)' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = ""' tests/parity/specs/todos_flip.scm ignore-bare
+	mutant 'the runner always adds bare' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = "&bare"' examples/todomvc/specs/styled.scm always-bare
 	# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
 	# as its golden says (the runner opens its page, which this gate does not build or serve).
 	mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal

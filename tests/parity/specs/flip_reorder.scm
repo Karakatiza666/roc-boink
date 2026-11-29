@@ -6,6 +6,7 @@
 (test "Parity flip_reorder"
   (setup
     (app "tests/parity/flip/flip_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

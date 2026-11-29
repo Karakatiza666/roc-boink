@@ -11,7 +11,8 @@
 #   scripts/spec-from-txt.py desktop TXT APP OUT [--name NAME] [--first N,...] [--intro TEXT]
 #
 # parity: a tests/parity script (the shared language of parity.mjs and the desktop harness)
-# on its web app, for the web and desktop runners (`(hosts web desktop)`; the DVUI drivers
+# on its web app, for the web and desktop runners (`(hosts web desktop)`, and `(bare)`: the web
+# page without its stylesheets, as the desktop window; the DVUI drivers
 # have no app of the html vocabulary). `web: STEP` is `(only web STEP)`; `resub` is the web
 # host line `(host resub)`. `type SEL "t"` is `fill`: parity.mjs typed into an empty field
 # (pressSequentially), which `fill` does too.
@@ -230,6 +231,8 @@ def parity(path, app, out, test_name, hosts, intro):
     lines.append(f"(test {q(test_name)}")
     lines.append("  (setup")
     lines.append(f"    (app {q(app)})")
+    # The web page without its stylesheets, as the desktop window (BOINK_SPECS 6.11).
+    lines.append("    (bare)")
     lines.append(f"    (hosts {' '.join(hosts)}))")
     lines.append("  (steps")
     steps = [("s", s) for s in first] + body

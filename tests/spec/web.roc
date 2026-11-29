@@ -9,9 +9,11 @@
 # `(setup (app PATH))`: `DIR/NAME.roc` or `DIR/NAME/app.roc`, built to
 # build/OPT/NAME.wasm and served at `$JOY_E2E_URL/NAME/` (platforms/web/www/serve.mjs,
 # the check host), opened with
-# `?manual-time&bare`, so serve.mjs puts the test clock (platforms/web/www/test-clock.js,
-# `window.testClock`: intervals, animations and frames) in the page, and the shared page
-# has no style (as the desktop window). After each action the runner gives the clock the
+# `?manual-time`, so serve.mjs puts the test clock (platforms/web/www/test-clock.js,
+# `window.testClock`: intervals, animations and frames) in the page, which is the app's
+# page as served, with its own stylesheets. A spec with `(setup (bare))` adds `&bare`: the
+# page without its stylesheets, as the desktop window (BOINK_SPECS 6.11; the parity specs
+# of tests/parity/specs). After each action the runner gives the clock the
 # animations it started (`testClock.sync`). A spec that changed the viewport or the media
 # preferences (`size`, `scheme`, `motion`) leaves the next one Playwright's defaults again.
 # Locators search `#app`. The exit
@@ -142,9 +144,11 @@ run! = |page, base, source| {
 		Err(NoPage) =>
 			match app_of(spec.setup) {
 				Ok(name) => {
+					# `(bare)`: the page without its stylesheets (serve.mjs's `bare`, BOINK_SPECS 6.11).
+					bare = if (spec.setup.contains(Bare)) "&bare" else ""
 					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
 					hooks = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
-					("${base}/${name}/?manual-time&bare${hooks}", Ok(location ?? "/"))
+					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
 			}

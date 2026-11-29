@@ -5,6 +5,7 @@
 (test "Parity media_resub"
   (setup
     (app "examples/scheme.roc")
+    (bare)
     (hosts web))
   (steps
     (size 200 300)

@@ -6,6 +6,7 @@
 (test "Parity ui_dialog"
   (setup
     (app "tests/parity/ui/ui_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)
