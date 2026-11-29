@@ -45,6 +45,13 @@ init! = |_flags, _ctx| { rows: [row_of(1), row_of(2), row_of(3), row_of(4), row_
 		next = next + 1
 	}}>prepend</button>
 	<button id="flip" onclick={|_| rows = flip(rows)}>flip</button>
+	<!-- ED1: two edit reports in one handler; the prepend shifts the appended row, so the
+	     list reconciles in full. -->
+	<button id="twice" onclick={|_| {
+		rows = rows.append(row_of(next))
+		rows = rows.prepend(row_of(next + 1))
+		next = next + 2
+	}}>append then prepend</button>
 	<ul id="rows">
 		{#each rows as row, i (row.id)}
 			<li id="row-{row.id}">

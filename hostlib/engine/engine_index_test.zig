@@ -1,8 +1,7 @@
 //! Tests of index holes in the shared engine (IX1, docs/BOINK_WRITES.md 3.3 and 3.4): an
 //! each with an index mark (`# /rows#`, compile.IX_SELF) refreshes the holes that read its
 //! index (`rows#`) in each item whose index changed, on every path: a drop self, edit
-//! reports (also a report that does not fit, and an item mounted by one report and moved by
-//! a later one), a plain write that reorders, a shape write that prepends. Only those holes
+//! reports (also a report that does not fit, and an append then a prepend), a plain write that reorders, a shape write that prepends. Only those holes
 //! are called (DEPS narrowed to the index bit); an each without the mark visits no item; an
 //! inner each marked `# ^` (IX_OUTER) refreshes its items' reads of the outer index. On
 //! hosts with and without sets, with the debug check after each step.
@@ -129,10 +128,6 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
         /// The rows: one letter each.
         pub var ROWS: [16]u8 = undefined;
         pub var NROWS: usize = 0;
-        /// The keys the next range calls give, in order (an act that reports two mounts:
-        /// Q5, a range call reads the final model at its report's place).
-        pub var RANGE: [4]u8 = undefined;
-        pub var NRANGE: usize = 0;
         pub var KEYS: [16]TS = undefined;
         pub var IKEYS: [2]TS = .{ .{ .s = "x" }, .{ .s = "y" } };
         pub var NEXT: u8 = 0;
@@ -239,13 +234,8 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
                         const k: usize = @intCast(env[1]);
                         var cnt: usize = 0;
                         for (0..k) |j| {
-                            if (NRANGE > 0) {
-                                KEYS[j] = .{ .s = letter(RANGE[0]) };
-                                std.mem.copyForwards(u8, RANGE[0 .. NRANGE - 1], RANGE[1..NRANGE]);
-                                NRANGE -= 1;
-                            } else if (at + j < NROWS) {
-                                KEYS[j] = .{ .s = letter(ROWS[at + j]) };
-                            } else break;
+                            if (at + j >= NROWS) break;
+                            KEYS[j] = .{ .s = letter(ROWS[at + j]) };
                             cnt += 1;
                         }
                         ks.* = .{ .elements_ptr = &KEYS, .length = cnt, .capacity_or_alloc_ptr = cnt };
@@ -286,9 +276,6 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
                         ROWS[NROWS] = x;
                         NROWS += 1;
                         insert(0, y);
-                        RANGE[0] = x;
-                        RANGE[1] = y;
-                        NRANGE = 2;
                         E.addEdit("append", "1");
                         E.addEdit("prepend", "1");
                     },
@@ -471,12 +458,15 @@ test "index mark (sets): a drop self, edit reports, a report that does not fit, 
     try tt.expectEqualStrings("0 1 2", F.ixs(&b));
     try tt.expectEqualStrings("b c e", F.rows(&b));
     try tt.expectEqualStrings("", F.law());
-    // An append, then a prepend: the appended item, mounted in this refresh, moves from 3
-    // to 4 (IX_PASS: a pass reaches a block mounted in this refresh). Its `rows.n` read the
-    // final model at the report's place (Q5), so only the indexes are checked here.
+    // An append, then a prepend: a mount that a later report shifts (ED1), so the full
+    // reconcile: the keys, the 3 kept items' `rows.n`, the 2 new items' 2 holes, then the
+    // 3 moved items' `{i}`.
     g = F.root(H_TWICE);
-    try expectGot(g, 10, 4, 6, 2);
+    try expectGot(g, 11, 3, 5, 5);
+    try tt.expectEqual(@as(u32, 1), g.f[F_KEYS]);
     try tt.expectEqualStrings("0 1 2 3 4", F.ixs(&b));
+    try tt.expectEqualStrings("g b c e f", F.rows(&b));
+    try tt.expectEqualStrings("", F.law());
 
     // d. A plain write that swaps the first and last rows (the full path): the keys, every
     // kept item's `rows.n`, then the `{i}` of the 2 moved items only.

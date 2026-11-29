@@ -48,9 +48,9 @@ main! = |_args| {
 	expect_eq!(page, "document.getElementById('clicks').textContent", "1", Clicks)?
 	# Past the end: a full refresh reads the 9 keys, and 27 of the tags.
 	step!("past", "r1,r2!,r7!,r3,r4,r5,r6,r9,r11", "36")?
-	# The append fits (1 key and 3 tags), the removal does not: then a full refresh (10 keys,
-	# and 27 of the tags: the row just mounted is not refreshed again).
-	step!("twostep", "r1,r2!,r7!,r3,r4,r5,r6,r9,r11,r12", "41")?
+	# A removal after an append (and past the end): a full refresh (10 keys and 30 tags),
+	# before any report applies (ED1), so the append makes no range keys call first.
+	step!("twostep", "r1,r2!,r7!,r3,r4,r5,r6,r9,r11,r12", "40")?
 	step!("clear", "", "0")?
 	# A plain write (no labels: all): the 3 keys of the rows, 9 of their tags and the 3 of the
 	# labelled list below.

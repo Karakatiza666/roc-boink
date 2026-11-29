@@ -68,6 +68,15 @@ main! = |_args| {
 	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts}", "row-2,row-5,row-4,row-6|0,1,2,3|0,1,2,3|25", Flipped)?
 	law!(page, LawFlip)?
 	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3", RestartedFlip, 40)?
+
+	# ED1: two edit reports in one handler (an append, then a prepend). The prepend shifts
+	# the appended row, so the list reconciles in full: one keys call for the 6 rows (before
+	# ED1 the appended row mounted with the key and holes of the final list at 4, a second
+	# `row-6`).
+	page.find("#twice").click!()?
+	expect_eq!(page, "${rows} + '|' + ${texts("b")}", "row-8,row-2,row-5,row-4,row-6,row-7|0,1,2,3,4,5", Twice)?
+	law!(page, LawTwice)?
+	wait_eq!(page, texts("u"), "at 0,at 1,at 2,at 3,at 4,at 5", RestartedTwice, 40)?
 	law!(page, LawEnd)?
 	browser.close!()?
 	Ok({})

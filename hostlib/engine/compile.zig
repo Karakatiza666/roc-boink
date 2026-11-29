@@ -403,8 +403,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// template's write set covers the handler's own statements only.
         /// `drop_self`: every act of the event is a drop-self `remove_if` (`n` 1 on its op):
         /// it removes its own item from a stored list, or nothing (docs/BOINK_WRITES.md 3.3).
-        /// `edits`: the lists it changes only by edit reports (`=path` among its labels, W5;
-        /// they are in `deps` too: every other reader of the list refreshes).
+        /// `edits`: the list it changes only by edit reports (`=path` among its labels, W5;
+        /// it is in `deps` too: every other reader of the list refreshes). 0 for two or
+        /// more lists: a report does not name its list, so they reconcile in full (ED1).
         /// `arms`: its arm tables, a record of `WIDS` (`armTables`), or 0: it does not
         /// narrow (docs/BOINK_RUN_WRITES.md 3.3, V1).
         /// `window`: every act of the event is a window move (`n` 2 on its op, mode bit 16):
@@ -1613,6 +1614,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             if (isAct(c.ops[j].code) and ja.len > event.len and std.mem.eql(u8, eventOf(ja), event)) ws |= c.editsSet(ja[event.len + 1 ..]);
                         }
                         h.edits = c.writeSet(ws);
+                        if (setIds(h.edits).len > 1) h.edits = 0;
                         h.arms = c.armTables(k, attrs.end, event);
                     }
                     // Select (shape) only when all are selects (shape) and all have the same origin (all up or none up).

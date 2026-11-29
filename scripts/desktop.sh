@@ -1258,9 +1258,9 @@ scopes() {
 # (tests/desktop/alloc_limits.txt). Then the same app with `rows` named without `=`
 # (no report applies) runs the script without its `expect delta` lines, allocations
 # recorded, not checked: the DOM after each step must be the same; per step, the applied
-# reports call fewer holes, the report past the end (`past`) as many, and `twostep` (an
-# applied append, then a removal that does not fit) one more, the append's range keys
-# call. Last the mutant platform whose `say!` drops kind 10 (the wiring removed,
+# reports call fewer holes, and the report past the end (`past`) and `twostep` (an
+# append, then a removal that does not fit) as many: a report after a mount reconciles in
+# full before any report applies (ED1), so the append makes no range keys call. Last the mutant platform whose `say!` drops kind 10 (the wiring removed,
 # $PF/edits_mutant.roc, gitignored) must fail the script on its `expect delta` lines.
 edits() {
 	local dir=$OUT/edits m=$OUT/sets-edits src=tests/desktop/sets/edits.roc script=tests/desktop/sets/edits.txt fails=0 exe code
@@ -1307,7 +1307,7 @@ edits() {
 		[ "$step" = reset ] && break
 		case $step in
 		past) [ "$with" -eq "$without" ] || { echo "desktop: FAIL edits: $step (a report that does not fit) made $with calls, $without without reports"; bad=1; } ;;
-		twostep) [ "$with" -eq $((without + 1)) ] || { echo "desktop: FAIL edits: $step (an applied append, then a report that does not fit) made $with calls, not $without + 1 (the append's range keys call)"; bad=1; } ;;
+		twostep) [ "$with" -eq "$without" ] || { echo "desktop: FAIL edits: $step (an append, then a report that does not fit: no range keys call, ED1) made $with calls, $without without reports"; bad=1; } ;;
 		*) [ "$with" -lt "$without" ] || { echo "desktop: FAIL edits: $step made $with calls with its report, $without without"; bad=1; } ;;
 		esac
 		summary+=" $step $without->$with,"

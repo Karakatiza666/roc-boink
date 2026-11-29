@@ -1452,7 +1452,7 @@ pub fn Engine(comptime H: type) type {
         }
 
         fn refreshBlock(i: u32, on: ?u32) void {
-            if (blk(i).epoch == EPOCH and !IX_PASS) return;
+            if (blk(i).epoch == EPOCH) return;
             const ti = blk(i).tmpl;
             const t = tmpl(ti);
             const item = blk(i).kind == .item;
@@ -1787,8 +1787,8 @@ pub fn Engine(comptime H: type) type {
             for (blk(i).slots[si].kids.items) |id| if (blk(id).moved == EPOCH) refreshIndex(id, sl);
         }
 
-        /// An index pass (IX1): the items being refreshed by `refreshIndex`. It refreshes the
-        /// blocks mounted in this refresh too (an edit report mounted one, a later one moved it).
+        /// An index pass (IX1): the items being refreshed by `refreshIndex`. A block mounted in
+        /// this refresh is skipped, as by any refresh: no later report moves it (ED1).
         var IX_PASS: bool = false;
         /// Index passes in the last refresh (debug hosts; the unit tests read it).
         pub var STAT_IX: u32 = 0;
@@ -1968,21 +1968,29 @@ pub fn Engine(comptime H: type) type {
         /// Apply the reports to the each in slot `si` of block `i`, in order: mount the
         /// new items (their keys by a range), free the removed ones, move blocks, mark the
         /// updated items (`EDIT_UPDATED`). False when a report does not fit the list (an
-        /// index past the end, a range call that gives another count): the caller then
-        /// reconciles in full, from the blocks as they are now.
+        /// index past the end, a range call that gives another count) or comes after a
+        /// report that mounts (ED1): the caller then reconciles in full, from the blocks as
+        /// they are now.
         fn applyEdits(i: u32, si: u32, sl: *const Slot) bool {
             EDIT_UPDATED.clearRetainingCapacity();
-            // FLIP: the places before the first report that inserts, removes or moves.
-            if (FLIP and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) {
-                var p: usize = 0;
-                while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
-                    if (@as(EditOp, @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])))) != .update) {
-                        flipFirst(i, sl);
-                        break;
-                    }
-                }
-            }
+            // ED1: an item mounts with the model after the handler, which has only the final
+            // list, at its report's place. A later report that inserts, removes or moves
+            // would leave another row there, so the mount must be the last such report (an
+            // `update` after it may follow). Checked before any change: the full reconcile
+            // then starts from the old blocks. Rare: two edit statements in one handler.
+            var mounts = false;
+            var moves = false;
             var p: usize = 0;
+            while (p < EDIT_NUMS.items.len) : (p += 1 + @as(usize, @intCast(EDIT_NUMS.items[p] >> 3))) {
+                const op: EditOp = @enumFromInt(@as(u3, @truncate(EDIT_NUMS.items[p])));
+                if (op == .update) continue;
+                if (mounts) return false;
+                mounts = @intFromEnum(op) <= @intFromEnum(EditOp.insert);
+                moves = true;
+            }
+            // FLIP: the places before the first report that inserts, removes or moves.
+            if (FLIP and moves and tmpl(sl.child).anim & compile.ANIM_FLIP != 0) flipFirst(i, sl);
+            p = 0;
             while (p < EDIT_NUMS.items.len) {
                 const head = EDIT_NUMS.items[p];
                 const nums = EDIT_NUMS.items[p + 1 ..][0..@intCast(head >> 3)];
@@ -2743,4 +2751,5 @@ test {
     _ = @import("engine_window_test.zig");
     _ = @import("engine_index_test.zig");
     _ = @import("engine_context_test.zig");
+    _ = @import("engine_edits_test.zig");
 }

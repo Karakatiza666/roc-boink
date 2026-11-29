@@ -3,8 +3,8 @@ args "100"
 # --boink-check. scripts/desktop.sh edits runs it on the app and on a copy whose handlers
 # name `rows` without `=` (no report applies: every edit reconciles in full), without the
 # `expect delta` lines there; the DOM after each step must be the same, and the hole and
-# keys calls of each step compared (the applied steps far fewer, `past` the same,
-# `twostep` one more). The `expect delta` lines: an applied report calls no keys hole of
+# keys calls of each step compared (the applied steps far fewer, `past` and `twostep`
+# the same). The `expect delta` lines: an applied report calls no keys hole of
 # the rows and no hole of a row it does not name (a full reconcile of 100 rows is ~400).
 expect count "#rows > li" 100
 expect text #count "100"
@@ -64,7 +64,8 @@ click #past
 expect delta past calls 300 1000
 expect count "#rows > li" 104
 expect text "#rows > li > i" "r106" @103
-# Two reports, the second past the end: the append is applied, then a full reconcile.
+# Two reports, the second after a mount (and past the end): a full reconcile before any
+# report applies (ED1), so no range keys call for the append.
 mark twostep
 click #twostep
 expect delta twostep calls 300 1000
