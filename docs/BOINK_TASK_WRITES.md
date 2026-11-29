@@ -2720,3 +2720,106 @@ The record is not updated here (`--update` goes with the commit).
 |---|---|
 | F1: a task that binds a refcounted name | A task binds the names it reads at its start (D3, AW9.2). When such a name is a heap string or list, the pending task holds that part of the model, and the check host reports it as a model capture (TC1.2, `name` at +32). This is the design, not a capture of the model. The check host has no way to tell the two apart. A fix needs a host or design decision (row TC2): for example, the check skips the parts that the task's own bindings hold, or the promise text names this case. `ssr_await_write_check` uses `/greet` with no name, so its name is a literal |
 | F2: the `{#if path == "/greet"}` limit | Kept. With TC1 a write while the task waits keeps the law, but a page with a name parameter still trips F1. The limit also keeps the other pages free of a 500 ms GET. Drop it when TC2 is done |
+
+## AW13 result: item holes read their bound paths alone
+
+Built 2026-11-29 on `ab7dbf2` and rebased on master `5a4dd15` (after TC1 and SP4b), row AW13 of docs/BOINK_CONSOLIDATE.md (AW12 finding F2; design `.tmp/design/aw13.md`, with its manager decisions). Part A is the DVUI step (the view lowering). Part B is the same rule on the op list (html, macOS): see AW13.8. The compiler change is in `zig/boink/src/gen.zig` only. Core, the engine (`hostlib/engine`), the hosts, glue and `build.zig` are unchanged.
+
+### AW13.1 The rule (part A)
+
+`readSet` gives a hole its read set. Before AW13 it was `boundBits(bs) | enclosingBits(bs)`: the bound paths of the hole, and the lists of the eaches around it. In the view lowering (`viewLowering()`) a hole now reads `boundBits(bs)` alone.
+
+| Hole in an item (DVUI) | Before | AW13 |
+|---|---|---|
+| A field (`{row.n}`) | `/rows /rows.n` | `/rows.n` |
+| The await key of an item task (`row.q`) | read set `rows rows.q`, scope `/rows.q` (AW9.3) | read set and scope `rows.q` |
+| The whole item (`{Str.inspect(row)}`) | `/rows` | `/rows` (no change: `boundBits` gives the list) |
+| The index (`{i}`) | `/rows#` (IX1) | the same |
+| An outer index in an inner item (`{i + 1}`) | `/rows# /rows.tags` | `/rows#` |
+| An inner field (`{t.x}`) | `/rows /rows.tags /rows.tags.x` | `/rows.tags.x` |
+| A hole that reads nothing of the item (a constant, `{lang}`) | its own bits | the same |
+| A component's hole | all (AW6.3) | the same |
+
+These keep `enclosingBits` (manager decision Q3): the keys of an each, `select=`, `each_with`, `{:else}`, `{@render}`, component props. The keys need it: the stored mark (W5) tests `keys.deps == placeBits(src)`, and without the lists around it an inner each over `row.tags` would get the mark (mutant M5).
+
+### AW13.2 Why it is correct
+
+An item hole reads its item through the env index. The index changes only when the structure of the list changes, and the keyed reconcile keeps a block by its key, so after a move the item behind the new index is the same item. Its fields change only by a write whose path overlaps them. Path by path (design section 2):
+
+| Write | Does it call `{row.n}` (`/rows.n`) | Why |
+|---|---|---|
+| `rows` (a plain write: `rotate`, `flip`) | yes | `rows` is a prefix of `rows.n` (`overlaps`) |
+| `rows[]` (a whole item, L3 labels) | yes | `rows[]` overlaps `rows.n` |
+| `rows[].n` | yes | the same path |
+| `rows[].q` (another field) | no | `n` did not change (the write set's promise) |
+| An edit report, a drop self, a `.shape` write | no (no change) | the engine does not refresh the moved items; the index pass (IX1) refreshes the index holes |
+| `select=`, `each_with`, the index pass | no change | they use the keys set, the pair scope, or `rows#` |
+
+The engine check (`verify`) calls every hole again after each refresh, and `expect law` checks the render. Both pass on every step of every DVUI script.
+
+### AW13.3 Hole calls (`dvui-tpl`, the headless host; `expect calls` is exact)
+
+Every other step of the 15 scripts has the same count as on `ab7dbf2` (`.tmp/aw13b/a-steps.diff` against the probe's base run, `.tmp/aw13/base-steps.txt`).
+
+| Script, step | Before | AW13 | Why |
+|---|---|---|---|
+| `todos.txt`, the 3 toggles (write `todos[].done`) | 5 | 4 | the item's `{todo.title}` (`/todos.title`) is not called |
+| `labels.txt`, the toggle | 2 | 1 | the same: only the checkbox hole (`/todos.done`) |
+| `rows.txt`, `edit` of row c (writes `rows[].q`) | 2 | 1 | `{row.n}` is not called; the key hole (`/rows.q`) is |
+| `items.txt`, `edit` of row c | 2 (no `expect calls` line before) | 1 | the same; the line is new |
+| `index.txt`, `flip` (a plain write of `rows`) | 22 | 18 | the inner `{i + 1}` of the 4 rows reads `rows#` only: the index pass calls it for the 2 rows that moved (1 + 12 + 5) |
+| `rows.txt`, `bump` of the settled rows a and c (3 steps) | 1 | 2 | new: the part's whole row `{Str.inspect(row)}` (`/rows`) |
+| `rows.txt`, `rotate` | 12 | 14 | new: the same hole in the parts of rows a and c |
+
+The todos script is 70 hole calls in 19 events (73 before; `Dvui.roc` 76).
+
+### AW13.4 Tests
+
+| Test | What |
+|---|---|
+| Unit test "item holes read their paths (AW13)" | DVUI: `{row.n}` in `/rows.n`, the whole item in the keys scope `/rows` (no scope of its own), `{i}` in `/rows#`, the inner `{t.x}` in `/rows.tags.x`, the inner keys `/rows /rows.tags`; the explain rows. html: the op list keeps the lists (`reads rows rows.n`, `reads rows rows.tags rows.tags.x`) |
+| Unit tests AW9 ("await item"), AW12, DL | Their DVUI item holes: `/rows.n` (was `/rows /rows.n`), `/todos.done`; the DVUI await key `reads lang rows.q` |
+| `examples/dvui_tpl/rows` (Q4) | New `<label class="all">{Str.inspect(row)}</label>` in the `{:then}` part. It is in the part, not in the item: in the item a hole with no bits is under the keys scope `/rows` anyway, so the output with mutant M3 is the same there. The bumps check `label.all` (`expect texts`) and the law |
+| Scripts | The counts of AW13.3, with comments; law after each event |
+| Goldens | `target_dvui_labels` (`Labels.roc`, `Labels.explain.txt`), `target_dvui_await_item` (`Items.roc`, `Items.explain.txt`), `target_dvui_window` (`Rows.roc`, `Rows.explain.txt`), `target_dvui_anim` (`Tweens.roc`, `Tweens.roc.map`, `Tweens.explain.txt`). Every other golden is byte-identical (45 modules made again, 9 files differ, all in these 4) |
+
+### AW13.5 Mutants (each applied to `gen.zig`, run, then reverted; `.tmp/aw13b/mut/<m>.res`, `.tmp/aw13b/mut/<m>.diff`)
+
+Each run: `zig build boink`, the goldens made again in a copy (`gencmp`, 45 modules), then the named gate. Each `.res` ends with `reverted: gen.zig ok`.
+
+| Mutant | Result |
+|---|---|
+| M1: no gate (`readSet` keeps `enclosingBits` in the view lowering, the base rule) | Killed: `dvui-tpl`, `todos.txt` line 38 (a toggle calls 5, not 4). The 9 DVUI golden files go back to the base |
+| M2: the rule on every target (no `viewLowering()` gate) | Killed: `boink-test`, 4 unit tests fail (AW9 "await item", AW12, AW13, IX1: html explain rows such as `reads rows rows.n`). 34 web and macOS golden files differ in 19 cases. This is part B |
+| M3: a whole item gives no bit (`boundBits`, `.item` with no path) | Killed: `dvui-tpl`, `rows.txt` line 56 (the bump of row a): the law fails, the part's `label.all` stays `{ id: 1, n: 0, q: "a" }`. No golden changes: no golden has a whole-item hole outside the keys scope |
+| M4: an item path gives no bit (`.item` with a path) | Killed: `dvui-tpl`, `todos.txt` line 38 (5, not 4: the item holes have no set and are under the keys scope `/todos`). 45 golden files differ |
+| M5: the keys of an each drop `enclosingBits` too | Killed: `dvui-tpl`, `index.txt` line 27 (a bump calls 1, not 2: the inner keys no longer read `rows`). 1 golden file differs (`features/Features.roc`: the inner keys mask 260 to 256). No stored mark changes in the goldens (finding F2) |
+
+### AW13.6 Gates (each capped, one at a time, under the shared lock; `.tmp/aw13b/a-*.res` on `ab7dbf2`, `.tmp/aw13b/ar2-*.res` on `5a4dd15`)
+
+| Gate | Result |
+|---|---|
+| goldens made again in a copy (`ar2-build-gencmp.res`) | 45 modules, 0 diffs against the committed goldens |
+| `zig build boink-test` (`a-boink-test.res`, `ar2-boink-test.res`) | pass: 229 PASS lines, 0 FAIL (229 on the base). The zig unit tests pass with the new test. Changed goldens: the 4 of AW13.4 |
+| `zig build boink-lsp-test` (`a-boink-lsp-test.res`, `ar2-boink-lsp-test.res`) | pass, `lsp: 0 failed` (worker and in-process) |
+| ci `dvui-tpl`, `dvui-check`, `dvui-test-sched` on `ab7dbf2` (`a-ci-dvui.res`, `a-ci-dvui.tsv`, logs `a-ci-logs/`) | pass (81 s, 79 s, 114 s): 15 scripts, law after each event |
+| ci `dvui-check`, `spec-dvui`, `dvui-test-sched`, `dvui-test-walk`, `dvui-tpl` on `5a4dd15` (`ar2-ci-dvui.res`, `ar2-ci-dvui.tsv`, logs `ar2-ci-logs/`) | pass (77 s, 88 s, 109 s, 95 s, 77 s). The step names are from `scripts/ci.sh --list` after SP4b (`ar2-ci-list.res`). The hole calls of the 15 scripts are the same as on `ab7dbf2` (`ar2-steps.txt`) |
+| `zig build e2e-templates-2` (`a-e2e-templates-2.res`, `ar2-e2e-templates-2.res`, roc through the build-and-exec shim) | `boink e2e part 2: passed 11, failed 0` (html: the op list is byte-identical) |
+| `scripts/perf-record.sh sizes` (`a-sizes.res`, `ar2-sizes.res`, no `--update`) | pass: every size equals the record (AW13.7) |
+
+### AW13.7 Sizes (`scripts/perf-record.sh sizes`, release, `--opt=size`)
+
+On `5a4dd15` every row equals the record: counter 74,106, jsbench 96,285, todomvc 119,906, stress 146,682, shared 100,461, outer_tpl 72,906, widgets 324,526, jsbench_tpl 85,107, todomvc_tpl 102,706, jsbench_tpl speed 104,419, parts_tpl 108,292 (recorded only); runtime.js 82,122 raw, 22,847 Brotli. No web golden and no web example changes in part A.
+
+### AW13.8 Part B: the op list (html, macOS)
+
+Part B is a separate patch on top of part A. It lands only when the desktop session agrees (manager decision Q1). Its results are below when it is built.
+
+### AW13.9 Findings
+
+| Finding | What |
+|---|---|
+| F1: the AW9 and DL unit tests | The design's prototype (P1) did not run `boink-test`. Two more unit tests check a DVUI item hole: "await item (AW6.2, AW9.2, AW9.3)" (`/rows /rows.n`, the key `reads lang rows rows.q`) and "view lowering (DL)" (`/todos /todos.done`). Both now expect the bound paths alone |
+| F2: M5 and the stored mark | The design keeps `enclosingBits` in the keys for the stored mark (W5). M5 changes no stored mark in the 45 golden modules; it is killed by a count (`index.txt`: the inner keys hole is no longer called on a bump). So the keys of an inner each may also read only their own paths. That is not in AW13 (Q3) |
+| F3: `scope_deps` | In the view lowering the await key's read set is now its item paths, as `AwaitInfo.scope_deps` (AW9.3). The two are equal there, so `scope_deps` is needed only in an html part view until part B. With part B it is equal to the key's set everywhere and can go (a later cleanup; it removes the `scope  {#await} key` explain rows) |
+| F4: `boink gen` in a golden directory | The goldens were made again in a copy (`.tmp/aw13b/gencmp-a1`), so no `.gitignore` was written into a golden directory |

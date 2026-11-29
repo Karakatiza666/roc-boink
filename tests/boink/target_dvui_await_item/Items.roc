@@ -308,7 +308,7 @@ boink_view =
 											View.node("button", [Static("class", "edit"), boink_on("click /rows[].q", 0, 1)], [View.text("edit")]),
 											View.node("button", [Static("class", "bump"), boink_on("click /rows[].n", 0, 2)], [View.text("bump")]),
 											View.node("button", [Static("class", "drop"), boink_on("click /rows", 8, 3)], [View.text("drop")]),
-											boink_scope("/rows /rows.n", View.node("label", [Static("class", "n")], [TextOf(boink_t(1))])),
+											boink_scope("/rows.n", View.node("label", [Static("class", "n")], [TextOf(boink_t(1))])),
 											boink_scope(
 												"/rows.q",
 												Await(

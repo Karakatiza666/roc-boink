@@ -1,7 +1,7 @@
 # IX1: index holes on DVUI (examples/dvui_tpl/index/Index.boink). Each row shows its index
 # in the item (`label.ix`) and in the `{:then}` part of its await (`label.pi`); both read
 # the index path `rows#`, and the each has the index mark (`# /rows#`). The inner each over
-# `row.tags` shows the outer index (`label.ti`, `{i + 1}`, `/rows# /rows.tags`) and has the
+# `row.tags` shows the outer index (`label.ti`, `{i + 1}`, `/rows#`) and has the
 # mark `# ^`. When rows shift, the engine calls the index holes of the rows that moved
 # (with `^`, in their inner items too) and no other hole of theirs; before
 # IX1 a drop self or an edit report left them stale (the engine check reported a hole that
@@ -54,14 +54,15 @@ expect counters started=5 running=1
 expect texts label.ix "0" "1" "2" "3"
 expect texts label.pi "1" "2" "3"
 expect law
-# A plain write that reorders (`flip`, no edit report): the keys hole and the 4 holes of
-# each of the 4 rows that a write of `rows` overlaps (`{row.n}`, the await key, the inner
-# keys and the inner `{i + 1}`, whose `rows.tags` is under `rows`), then the full keyed
-# placement marks the 2 rows that moved (the first and the last): their `{i}` and inner
-# `{i + 1}`, and the part's `{i}` of the settled one (row 5's task still runs): 1 + 16 + 5.
-# The item's `{i}` (`/rows#`) is not in the list's scope.
+# A plain write that reorders (`flip`, no edit report): the keys hole and the 3 holes of
+# each of the 4 rows that a write of `rows` overlaps (`{row.n}`, the await key and the inner
+# keys), then the full keyed placement marks the 2 rows that moved (the first and the
+# last): their `{i}` and inner `{i + 1}`, and the part's `{i}` of the settled one (row 5's
+# task still runs): 1 + 12 + 5. The item's `{i}` and the inner `{i + 1}` (`/rows#`) are not
+# in the list's scope (AW13: an item hole reads its bound paths alone; before, the inner
+# `{i + 1}` read `/rows# /rows.tags`, and the write of `rows` called it too: 22).
 click #flip
-expect calls 22
+expect calls 18
 expect texts label.ti "1" "2" "3" "4"
 expect texts label.ix "0" "1" "2" "3"
 expect texts label.pi "0" "1" "2"

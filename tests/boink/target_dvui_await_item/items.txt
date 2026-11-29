@@ -69,8 +69,11 @@ expect texts label.got "A" "C"
 expect texts label.pn "1" "0"
 expect law
 # A write of the field the tasks read (`q` of row c): only row c starts again, its own task,
-# then the nested task of its new part.
+# then the nested task of its new part. One call: row c's key hole (`/rows.q`). Not its
+# `{row.n}`: an item hole reads its bound paths alone (`/rows.n`, AW13), which `rows[].q`
+# does not overlap (before AW13, `/rows /rows.n`: 2).
 click button.edit @2
+expect calls 1
 expect counters started=6
 expect count label.wait 2
 expect law

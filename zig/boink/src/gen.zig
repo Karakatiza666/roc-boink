@@ -1961,7 +1961,8 @@ pub const Gen = struct {
             // label `rows[].n`, gives the same key and starts no task); an index and
             // `selected` by name. In the op list the key's read set has the list (`rows
             // rows.q`), and the write mask of `rows[].n` has the list bit, so that write
-            // calls the key hole (AW9.4). In a view it does not: `scope_deps` (AW9.3). In a part,
+            // calls the key hole (AW9.4). In a view it does not: its read set is the item
+            // paths alone (`rows.q`, AW13) and so is `scope_deps` (AW9.3). In a part,
             // the read set has no list of the eaches around the part's await (AW12). Each prop it
             // reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
@@ -2688,6 +2689,9 @@ pub const Gen = struct {
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
+    /// The keys, `select=`, `each_with`, `{:else}`, `{@render}` and component props use it on
+    /// every lowering. A hole uses it only on the op list (`readSet`, AW13): in the view
+    /// lowering a hole reads its bound paths alone.
     /// In a `{:then}` or `{:catch}` part (AW12), only the lists of the eaches in the part: the
     /// part is in the block of the item around its await, and that block moves and drops with
     /// the item. A part's node reads that item only by its paths (`boundBits`, `rows.n`); a
@@ -2772,6 +2776,10 @@ pub const Gen = struct {
             };
             return ALL_FIELDS;
         }
+        // AW13: in the view lowering an item hole reads its bound paths alone (`rows.n`, not
+        // `rows rows.n`). The env index changes only with the list's structure, and the keyed
+        // reconcile keeps the item behind it; a write that changes a field overlaps its path.
+        if (g.viewLowering()) return g.boundBits(bs);
         return (try g.boundBits(bs)) | (try g.enclosingBits(bs));
     }
 
@@ -7046,8 +7054,8 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
         "boink_on(\"click /\", 0, 1)",
         // The each: a scope of its keys, then the stored mark (W5) right before it.
         "boink_scope(\"/todos\", boink_scope(\"=\", Each(boink_k(0), ",
-        // An item: its hole's set; an item write (W6).
-        "boink_scope(\"/todos /todos.done\", View.node(\"checkbox\", [Hole(13, \"checked\", boink_t(2)), boink_on(\"change /todos[].done\", 0, 2)], []))",
+        // An item: its hole's set, its bound path alone (AW13); an item write (W6).
+        "boink_scope(\"/todos.done\", View.node(\"checkbox\", [Hole(13, \"checked\", boink_t(2)), boink_on(\"change /todos[].done\", 0, 2)], []))",
         // A text hole has its element's scope (`/draft`, narrower than the window's).
         "boink_scope(\"/draft\", View.node(\"label\", [], [TextOf(boink_t(0))]))",
         "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)",
@@ -7865,21 +7873,22 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     }
     // On dvui (the view lowering, AW9.3): the start binds the row from the call, and the
     // await is in a scope of its key's read set, the item path the task reads (`/rows.q`), so
-    // a write of another field of the item (`rows[].n`) does not call its key hole.
+    // a write of another field of the item (`rows[].n`) does not call its key hole. The item's
+    // hole and the key read their bound paths alone (AW13: `/rows.n`, `lang rows.q`).
     const dv = head ++ "<window><column>{#each rows as row (row.id)}<column><label>{row.n}</label>{#await |io| load!(row.q, lang, io) then t}<label>{t}</label>{/await}</column>{/each}</column></window>";
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out3 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d3);
     for ([_][]const u8{
         "boink_task_0 = |m, env, d| {\n\trow = boink_item_0(m, env, d)\n\tlang = m.lang\n",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))",
-        "boink_scope(\"/rows /rows.n\", View.node(\"label\"",
+        "boink_scope(\"/rows.n\", View.node(\"label\"",
         "boink_scope(\n\t\t\t\t\t\t\t\t\t\t\t\"/lang /rows.q\",\n\t\t\t\t\t\t\t\t\t\t\tAwait(\n\t\t\t\t\t\t\t\t\t\t\t\tboink_t(2),",
     }) |n| if (std.mem.indexOf(u8, out3.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out3.roc });
         return error.TestUnexpectedResult;
     };
     if (std.mem.indexOf(u8, out3.roc, "boink_aw =") != null) return error.TestUnexpectedResult;
-    if (std.mem.indexOf(u8, out3.explain, "{#await} key (the model names and item paths the task reads)  reads lang rows rows.q") == null or
+    if (std.mem.indexOf(u8, out3.explain, "{#await} key (the model names and item paths the task reads)  reads lang rows.q\n") == null or
         std.mem.indexOf(u8, out3.explain, "scope  {#await} key  reads lang rows.q (its scope: the paths its task reads") == null)
     {
         std.debug.print("explain:\n{s}\n", .{out3.explain});
@@ -7918,17 +7927,63 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
         return error.TestUnexpectedResult;
     };
     // On dvui (the view lowering): the same scopes in the part view; the item's own hole
-    // outside the part keeps the list (`/rows /rows.n`, row AW13).
+    // outside the part reads its path alone too (`/rows.n`, AW13).
     const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{row.n}</label>{#await |io| load!(row.q, io) then s}<column><label>{s}</label><label>{row.n}</label><label>{i}</label></column>{/await}</column>{/each}</column></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
     for ([_][]const u8{
-        "boink_scope(\"/rows /rows.n\", View.node(\"label\"",
+        "boink_scope(\"/rows.n\", View.node(\"label\"",
         "View.node(\"label\", [], [TextOf(|m, env, d| boink_texts_p0(",
         "View.node(\"label\", [], [boink_scope(\"/rows.n\", TextOf(",
         "View.node(\"label\", [], [boink_scope(\"/rows#\", TextOf(",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "item holes read their paths (AW13): in the view lowering an item hole reads its bound paths alone; the keys keep the lists" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nTag : { x : Str }\nRow : { id : U64, n : U64, tags : List(Tag) }\nModel : { rows : List(Row) }\n</script>\n";
+    // DVUI: `{row.n}` in `/rows.n`, the whole item in the keys scope `/rows` (its read set is
+    // the list, so it has no scope of its own), `{i}` in `/rows#`, the inner `{t.x}` in
+    // `/rows.tags.x`; the inner keys keep the lists around them (`/rows /rows.tags`).
+    const dv = head ++ "<window><column>{#each rows as row, i (row.id)}<column><label>{row.n}</label><label>{Str.inspect(row)}</label><label>{i}</label>{#each row.tags as t (t.x)}<label>{t.x}</label>{/each}</column>{/each}</column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    for ([_][]const u8{
+        "boink_scope(\"/rows.n\", View.node(\"label\", [], [TextOf(boink_t(0))])),\n",
+        "\tView.node(\"label\", [], [TextOf(boink_t(1))]),\n",
+        "boink_scope(\"/rows#\", View.node(\"label\", [], [TextOf(boink_t(2))])),\n",
+        "boink_scope(\"/rows /rows.tags\", Each(boink_k(1), boink_scope(\"/rows.tags.x\", View.node(\"label\"",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{
+        "hole  text  reads rows.n\n",
+        "hole  text  reads rows\n",
+        "hole  text  reads rows#\n",
+        "keys  {#each row.tags as t (t.x)}  reads rows rows.tags\n",
+        "hole  text  reads rows.tags.x\n",
+    }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
+        return error.TestUnexpectedResult;
+    };
+    // html (the op list): an item hole keeps the lists around it.
+    const web = head ++ "<main><ul>{#each rows as row, i (row.id)}<li><b>{row.n}</b><b>{Str.inspect(row)}</b><b>{i}</b>{#each row.tags as t (t.x)}<b>{t.x}</b>{/each}</li>{/each}</ul></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
+    const out2 = try compile(a, web, .{ .file = "M.boink", .module = "M", .explain = .text }, &d2);
+    for ([_][]const u8{
+        "hole  text  reads rows rows.n\n",
+        "hole  text  reads rows\n",
+        "hole  text  reads rows#\n",
+        "keys  {#each row.tags as t (t.x)}  reads rows rows.tags\n",
+        "hole  text  reads rows rows.tags rows.tags.x\n",
+    }) |n| if (std.mem.indexOf(u8, out2.explain, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.explain });
         return error.TestUnexpectedResult;
     };
 }

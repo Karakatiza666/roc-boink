@@ -8,7 +8,9 @@ import core.Io
 # binds its own row at its start, and its key is the item path it reads (`/rows.q`), so a
 # write of `n` starts nothing. Each row shows its index (`{i}`, `/rows#`): the each has the
 # index mark (IX1), so the engine refreshes it when the rows shift (rotate, swap, a drop).
-# The script rows.txt routes the URLs.
+# The `{:then}` part shows the whole row (`{Str.inspect(row)}`): a whole item reads its list
+# (`/rows`), so every write of the list or of an item calls it (AW13). The script rows.txt
+# routes the URLs.
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
 Row : { id : U64, q : Str, n : U64 }
@@ -49,6 +51,7 @@ init! = |_args, _ctx| { rows: [{ id: 1, q: "a", n: 0 }, { id: 2, q: "b", n: 0 },
 				{:then got}
 					<column class="part">
 						<label class="got">{got}</label>
+						<label class="all">{Str.inspect(row)}</label>
 						{#await |io| look!("${row.q}/more", io)}
 							<label class="wait2">more</label>
 						{:then more}
