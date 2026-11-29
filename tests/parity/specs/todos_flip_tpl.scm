@@ -4,7 +4,7 @@
 ; template TodoMVC (examples/todomvc_tpl) has `animate:flip` on its <li>;
 ; scripts/parity-web.sh runs this script against both. A remove slides the todos after it up
 ; to their places (400 ms, Svelte's cubic out). The web half: the desktop's L3 todos
-; (examples/desktop/todos.roc) has its own script, tests/desktop/m3/todos-flip.txt. The page
+; (examples/desktop/todos.roc) has its own script, tests/desktop/m3/todos-flip.scm. The page
 ; has no stylesheet and the row heights come from the font, so the script reads the motion
 ; (animations, `expect animating`) and the end (no transform), not the distances.
 (test "Parity todos_flip (examples/todomvc_tpl)"

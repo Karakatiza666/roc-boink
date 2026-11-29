@@ -15,7 +15,7 @@ import core.Ctx
 # key it shows, and frees those no block uses past a few. Each row has a switch on
 # its own value: a lookup among as many cached branches as rows.
 # The desktop copy of examples/keys.roc (only the header differs; the web's test is
-# tests/e2e/keys_test.roc). tests/desktop/perf/keys.txt bumps the key thousands of times
+# tests/e2e/keys_test.roc). tests/desktop/perf/keys.scm bumps the key thousands of times
 # (live templates, the engine's heap and the live Roc allocations stay flat) and shifts
 # the rows (entries looked at per lookup).
 Row : { i : U64, v : U64 }

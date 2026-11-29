@@ -46,7 +46,7 @@ E2, 2026-11-26): the host's suites (`parity/builtin/builtin_gen_back` fails with
 - **Without it:** `accent-color` is dropped at parse time (its computed value reads ""), and
   Blitz patch 0033 does not compile (`InheritedUI` has no `accent_color`).
 - **Touches:** `properties/longhands.toml` (`[accent-color]`).
-- **Covered by:** `tests/desktop/queue/accent.txt` (its `expect css` lines read the computed
+- **Covered by:** `tests/desktop/queue/accent.scm` (its `expect css` lines read the computed
   `accent-color` of an input, an inherited one and Tailwind's `accent-primary`; its pixel
   golden needs Blitz 0033 too). **Measured** (2026-11-23): with an empty `series` (and 0033
   removed, which needs it) the `expect css` lines fail with "" and 2,892 pixels of the golden

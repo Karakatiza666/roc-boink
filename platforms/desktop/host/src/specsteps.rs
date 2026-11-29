@@ -772,11 +772,25 @@ fn disabled(n: NodeId) -> bool {
     if bv.attr(n, "aria-disabled").as_deref() == Some("true") {
         return true;
     }
+    // `child`: the ancestor of `n` just below `a` (a disabled fieldset does not disable the
+    // controls in its first `legend`, as HTML says; Blitz patch 0023).
     let mut at = Some(n);
+    let mut child = None;
     while let Some(a) = at {
         if bv.doc.get_node(a).and_then(|x| x.element_data()).is_some() && bv.attr(a, "disabled").is_some() {
-            return a == n || bv.tag(a).as_deref() == Some("fieldset");
+            if a == n {
+                return true;
+            }
+            if bv.tag(a).as_deref() == Some("fieldset") {
+                let first_legend = bv.doc.get_node(a).and_then(|f| f.children.iter().copied().find(|&c| bv.tag(c).as_deref() == Some("legend")));
+                if child.is_none() || child != first_legend {
+                    return true;
+                }
+            } else {
+                return false;
+            }
         }
+        child = Some(a);
         at = bv.doc.get_node(a).and_then(|x| x.parent);
     }
     false
@@ -875,11 +889,17 @@ pub fn run(path: &str, check: bool) -> i32 {
         failures: 0,
         out: String::new(),
         log: Vec::new(),
-        dir: std::path::Path::new(path).parent().map(|p| p.to_path_buf()).unwrap_or_default(),
-        bless: false,
+        // A host line's file (a rect or pixel golden) is a path from the directory the
+        // driver runs in, the repo root (SP4c; the lines file is in a gate's work directory).
+        dir: std::path::PathBuf::new(),
+        // `BOINK_BLESS=1` writes the goldens the host lines name, as the harness did.
+        bless: std::env::var_os("BOINK_BLESS").is_some_and(|v| v == "1"),
         main_gone: false,
         updates0: 0,
-        script: std::path::PathBuf::from(path),
+        // The spec's own path (scripts/spec-driver.sh sets it): `allocs NAME` keys its limit
+        // by it, `m3/todos.NAME` for tests/desktop/m3/todos.scm, as the harness keyed the
+        // script's.
+        script: std::path::PathBuf::from(std::env::var("BOINK_SPEC_SOURCE").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| path.to_string())),
         limits: None,
     };
     // `expect-writes` before the first action: the ops of the start.
@@ -898,7 +918,18 @@ pub fn run(path: &str, check: bool) -> i32 {
                 continue;
             }
             s.r.out.clear();
+            // `allocs NAME` checks the last update of the step before it (the harness's rule).
+            if !(l.t.w[0] == "host" && l.t.w.get(1).map(String::as_str) == Some("allocs")) {
+                s.r.updates0 = engine::stats().updates;
+            }
+            // A check leaves the current window as it was (only the steps that act choose it,
+            // the harness's rule): the keys of a later `press` go where the last action was.
+            let check = l.t.w[0].starts_with("expect-") || l.t.w[0] == "until" || (l.t.w[0] == "host" && l.t.w.get(1).map(String::as_str) == Some("expect"));
+            let saved = cur();
             let res = if Instant::now() > deadline { Err(format!("the spec is over its limit of {MAX_SECONDS} s")) } else { s.step(&l.t) };
+            if check {
+                set_cur(saved);
+            }
             if !l.t.w[0].starts_with("expect-") {
                 s.r.finish_blitz_animations();
             }
@@ -934,9 +965,13 @@ pub fn run(path: &str, check: bool) -> i32 {
     view::v().blitz = None;
     engine::deinit();
     tasks::deinit();
+    // The engine frees all it allocated, or at most `(host exit-heap MAX)` bytes (perf pass,
+    // E8; the harness's rule).
     let heap = engine::stats().heap;
-    if heap > 0 {
-        dirty.push(format!("engine heap after deinit: {heap} bytes"));
+    if let Some(max) = s.r.exit_heap {
+        if heap > max {
+            dirty.push(format!("engine heap after deinit: {heap} bytes, at most {max} expected"));
+        }
     }
     let live = roc::live();
     if live != 0 && engine::keep_abandoned() == 0 {

@@ -11,7 +11,7 @@ import "tw.css" as tw : Str
 
 # The list of app.roc on the desktop platform (milestone M5): 100,000 rows, culled by the
 # engine (`Html.each_window`), so Blitz lays out only the rows its box shows. The argument
-# gives the row count, and `plain` mounts every row (no culling: the measurement's baseline). Tests: tests/desktop/m5/biglist*.txt.
+# gives the row count, and `plain` mounts every row (no culling: the measurement's baseline). Tests: tests/desktop/m5/biglist*.scm.
 # Run it: `scripts/desktop.sh run examples/biglist/desktop.roc`.
 Model : BigList.Model
 

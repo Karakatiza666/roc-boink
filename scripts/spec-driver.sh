@@ -2,7 +2,7 @@
 # The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
 # spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
-# tests/dvui/scripts/*.scm, tests/desktop/specs/*.scm and tests/parity/specs/*.scm) goes through
+# tests/dvui/scripts/*.scm, tests/desktop/*/*.scm and tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
 # lines (`--boink-spec`), and the verdict lines must equal the spec's golden (DIR/NAME.verdict,
@@ -17,7 +17,10 @@
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
 # tests/parity/specs/ on the web and desktop runners (their `(hosts web desktop)`: the DVUI
 # drivers skip them; SP4a), those of tests/dvui/scripts/ (the DVUI app scripts, SP4b) on the
-# DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the desktop skips them).
+# DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the desktop skips them), those
+# of tests/desktop/DIR/ (the desktop harness suites, SP4c, `(hosts desktop)`) on the desktop,
+# their apps on the desktop platform (`--replace-dep` of platforms/desktop/main.roc; an app
+# that exposes `ops` with the spec host's ops flavor, a .boink directory built by boink).
 #
 # Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
@@ -27,7 +30,8 @@
 # backend; zig build spec-dvui-walk -Ddvui passes it). Each app is linked with it (`zig cc`).
 # Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
-# 6.8). Work files: .tmp/spec-HOST/. BLESS=1 writes the goldens from this runner's lines, with
+# 6.8); the desktop at dev, tests/desktop's specs at speed (opts_of). Work files:
+# .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR). BLESS=1 writes the goldens from this runner's lines, with
 # no mutant. SPECS="A.scm ..." runs only those specs.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,23 +56,28 @@ mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/desktop/specs/*.scm tests/parity/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
 	mutant=0
 fi
 
-# Emit writes DIR/NAME.txt per spec: two specs of one file name would share their lines.
-dup=$(for s in "${specs[@]}"; do basename "$s"; done | sort | uniq -d)
-[ -z "$dup" ] || { echo "spec-$host: two specs have the file name $dup (the lines and goldens are by name): rename one" >&2; exit 2; }
-
-# The step lines of every spec for this runner.
+# The step lines of every spec for this runner. Emit writes OUT/NAME.txt per spec, so each
+# spec directory has its own OUT (lines/DIR with / as _): specs of one file name in two
+# directories (tests/desktop/m2/counter.scm, tests/desktop/m3/counter.scm) keep their lines
+# apart. key SPEC: that path of SPEC's lines and outputs without the extension.
+key() { local d; d=$(dirname "$1"); echo "${d//\//_}/$(basename "$1" .scm)"; }
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
 [ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-$host: tests/spec/emit.roc did not build" >&2; exit 1; }
-"$work/emit" --host "$host" --driver --out "$work/lines" "${specs[@]}" || { echo "spec-$host: emit failed" >&2; exit 1; }
+for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
+	group=()
+	for s in "${specs[@]}"; do [ "$(dirname "$s")" = "$d" ] && group+=("$s"); done
+	mkdir -p "$work/lines/${d//\//_}" "$work/out/${d//\//_}"
+	"$work/emit" --host "$host" --driver --out "$work/lines/${d//\//_}" "${group[@]}" || { echo "spec-$host: emit failed" >&2; exit 1; }
+done
 
-pf=
+pf= pf_ops= boink=
 if [ "$host" = desktop ]; then
 	pf=$(scripts/desktop.sh spec-host) || { echo "spec-desktop: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
@@ -80,8 +89,23 @@ build_app() {
 	local dir=$1 src=$2 exe=$3 opt=${4:-dev} log=$3.build
 	rm -f "$exe" "$exe.a"
 	if [ "$host" = desktop ]; then
-		# An html app on the desktop platform linked with the spec host (spec.roc's inputs).
-		(cd "$dir" && "$roc" build --opt="$opt" --replace-dep ./platforms/web/main.roc "$pf" --output="$exe" "$src") >"$log" 2>&1
+		# An html app linked with the spec host (spec.roc's inputs): a web app (the parity
+		# and spec apps) or a desktop one (tests/desktop, examples/desktop; SP4c), by the
+		# platform its header names.
+		# An app that exposes `ops` links the spec host's `ops` flavor (spec_ops.roc), and an
+		# app in a directory of .boink templates is built by boink (as scripts/desktop.sh
+		# build does with the plain host).
+		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build --opt="$opt")
+		grep -q 'platform "[./]*platforms/desktop/main\.roc"' "$dir/$src" && dep=./platforms/desktop/main.roc
+		if grep -qE '^app \[([^]]*[ ,])?ops[],]' "$dir/$src"; then
+			[ -n "$pf_ops" ] || pf_ops=$(scripts/desktop.sh spec-ops) || { echo "spec-desktop: the spec host's ops flavor was not made" >&2; return 1; }
+			with=$pf_ops
+		fi
+		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null; then
+			[ -n "$boink" ] || boink=$(scripts/desktop.sh boink-bin) || { echo "spec-desktop: no boink" >&2; return 1; }
+			cmd=("$boink" build --roc="$roc" --opt="$opt")
+		fi
+		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
 	else
 		(cd "$dir" && "$roc" build --opt="$opt" --target=x64glibc --output="$exe.a" "$src") >"$log" 2>&1 &&
 			"$zig" cc -o "$exe" "$host_obj" "$exe.a" -lm >>"$log" 2>&1
@@ -94,22 +118,29 @@ build_app() {
 limit=60
 [ "$host" = dvui-walk ] && limit=120
 
-# run_lines EXE LINES OUT [ENV...]: the verdict lines; exit 1 is a failed spec, which its
-# golden may expect; more is a crash, the time limit or an end that is not clean.
+# run_lines EXE SPEC LINES OUT [ENV...]: the verdict lines; exit 1 is a failed spec, which its
+# golden may expect; more is a crash, the time limit or an end that is not clean. The desktop
+# driver gets the spec's path (BOINK_SPEC_SOURCE): its `allocs` lines key the limits of
+# tests/desktop/alloc_limits.txt by it, as the harness did by the script's path.
 run_lines() {
-	local exe=$1 lines=$2 out=$3 flag=
-	shift 3
+	local exe=$1 spec=$2 lines=$3 out=$4 flag=
+	shift 4
 	[ "$host" = desktop ] && flag=--boink-check
-	env "$@" timeout $limit "$exe" --boink-spec "$lines" $flag >"$out" 2>"$out.err"
+	env BOINK_SPEC_SOURCE="$spec" "$@" timeout $limit "$exe" --boink-spec "$lines" $flag >"$out" 2>"$out.err"
 	local rc=$?
 	[ $rc -le 1 ] || { cat "$out" "$out.err" >&2; echo "spec-$host: $lines: the runner exited $rc" >&2; return 1; }
 }
 
 # The runs of each spec: every --opt level of OPTS, then the variants of VARIANTS. The DVUI
 # drivers run each spec at --opt speed and dev, as the old dvui-test-engine and dvui-test-walk
-# ran the tests/dvui scripts (SP4b); the desktop at dev.
-opts="dev"
-[ "$host" = desktop ] || opts="speed dev"
+# ran the tests/dvui scripts (SP4b); the desktop at dev, but the specs of tests/desktop/ at
+# speed, as scripts/desktop.sh built their apps for the harness suites (`roc build`'s
+# default; SP4c): their `allocs` lines check limits measured on that build
+# (tests/desktop/alloc_limits.txt), which a dev build exceeds.
+opts="speed dev"
+opts_of() { # SPEC: its --opt levels on this runner
+	if [ "$host" != desktop ]; then echo "speed dev"; else case $1 in tests/desktop/*) echo speed ;; *) echo dev ;; esac; fi
+}
 # VARIANTS: `RUNNER|SPEC|OPTS|ENV|APP`, a run of SPEC (`*`: every spec the runner builds an
 # app for) again at each of OPTS with ENV (`NAME=VALUE ...`) and, when APP is given, on APP in
 # place of the spec's app. The matrix of the old dvui-test-walk (docs/BOINK_SPECS.md 6.8):
@@ -129,11 +160,11 @@ bad=0
 built=" "
 run_spec() {
 	local s=$1 opt=$2 vars=$3 app=$4 name lines got exe what
-	name=$(basename "$s" .scm)
+	name=$(key "$s")
 	lines=$work/lines/$name
 	got=$work/out/$name.$host.$opt$(echo "${vars:+.$vars}${app:+.$(basename "$app" .roc)}" | tr ' =/' '_-_')
 	what=$s
-	[ "$opts" = dev ] || what="$what --opt=$opt"
+	[ "$host" = desktop ] || what="$what --opt=$opt"
 	[ -n "$vars" ] && what="$what $vars"
 	[ -n "$app" ] && what="$what on $app"
 	if [ -f "$lines.refused" ]; then
@@ -147,7 +178,7 @@ run_spec() {
 			built="$built$app.$opt "
 		esac
 		# shellcheck disable=SC2086 # ENV is a list of NAME=VALUE words.
-		run_lines "$exe" "$lines.txt" "$got" $vars || { bad=1; return; }
+		run_lines "$exe" "$s" "$lines.txt" "$got" $vars || { bad=1; return; }
 	fi
 	if scripts/spec-verdict.sh "$host" "$s" "$got"; then
 		echo "spec-$host: $what ok ($(tail -1 "$got"))"
@@ -159,9 +190,9 @@ run_spec() {
 
 for opt in $opts; do
 	for s in "${specs[@]}"; do
+		case " $(opts_of "$s") " in *" $opt "*) ;; *) continue ;; esac
 		run_spec "$s" "$opt" "" ""
-		name=$(basename "$s" .scm)
-		[ -f "$work/lines/$name.txt" ] || continue
+		[ -f "$work/lines/$(key "$s").txt" ] || continue
 		while IFS='|' read -r runner spec vopts vars app; do
 			[ "$runner" = "$host" ] || continue
 			[ "$spec" = '*' ] || [ "$spec" = "$s" ] || continue
@@ -176,7 +207,7 @@ done
 kill_mutant() {
 	local s=$1 old=$2 new=$3 what=$4 name lines app m out
 	name=$(basename "$s" .scm)
-	lines=$work/lines/$name.txt
+	lines=$work/lines/$(key "$s").txt
 	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
 	m=$work/mutant-$name
 	rm -rf "$m"
@@ -192,9 +223,11 @@ kill_mutant() {
 		assert s.count(old) == 1, "the mutant does not apply (" + src + " changed)"
 		open(dst, "w").write(s.replace(old, new))
 	PY
-	build_app "$m" "$app" "$work/bin/mutant-$name" || return 1
-	out=$work/out/$name.mutant
-	run_lines "$work/bin/mutant-$name" "$lines" "$out" || return 1
+	# At the spec's first --opt level (the build its golden and limits are for).
+	set -- $(opts_of "$s")
+	build_app "$m" "$app" "$work/bin/mutant-$name" "$1" || return 1
+	out=$work/out/$(key "$s").mutant
+	run_lines "$work/bin/mutant-$name" "$s" "$lines" "$out" || return 1
 	if scripts/spec-verdict.sh "$host" "$s" "$out" 2>/dev/null; then
 		echo "spec-$host: the mutant ($what) was not killed" >&2
 		return 1
@@ -217,9 +250,19 @@ if [ $mutant = 1 ]; then
 		while IFS='|' read -r -u 3 spec old new check what; do
 			case $spec in '#'* | '') continue ;; esac
 			kill_mutant "$spec" "$old" "$new" "$what" || exit 1
-			grep -m1 -E '^(fail|error) ' "$work/out/$(basename "$spec" .scm).mutant" | grep -q "^fail [0-9]* $check " ||
+			grep -m1 -E '^(fail|error) ' "$work/out/$(key "$spec").mutant" | grep -q "^fail [0-9]* $check " ||
 				{ echo "spec-$host: the mutant ($what) was not killed at $check" >&2; exit 1; }
 		done 3<scripts/spec-parity-mutants.txt
+		# SP4c: the two mutants of examples/desktop/todos.roc that scripts/desktop.sh's sets and
+		# allocs ran against tests/desktop/m3/todos.txt. A `left` that copies the list first
+		# (one more allocation per update) fails on its allocation limits; a toggle under
+		# `[].done` that also changes the todo's key fails the engine's debug check.
+		kill_mutant tests/desktop/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" || exit 1
+		grep -m1 -E '^(fail|error) ' "$work/out/$(key tests/desktop/m3/todos.scm).mutant" | grep -q '^fail [0-9]* host "allocs" ' ||
+			{ echo "spec-$host: the mutant (one more copy per update) was not killed at an allocs line" >&2; exit 1; }
+		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" || exit 1
+		grep -m1 -E '^(fail|error) ' "$work/out/$(key tests/desktop/m3/todos.scm).mutant" | grep -q 'broken promise: item label' ||
+			{ echo "spec-$host: the mutant (a toggle under [].done that changes a key) was not killed by the item label check" >&2; exit 1; }
 	fi
 fi
 echo "spec-$host: ok"

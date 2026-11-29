@@ -37,30 +37,33 @@
 #                                       the host and the scheduler (boink-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
 #                                       output, the compiler-rt check, the M1 suites: sched,
-#                                       fiberpf and scripted, then the Blitz scripts (ui), the
-#                                       sets, the allocation gate's mutant and dev mode (sets,
-#                                       allocs, dev), then the real IO suites
-#                                       (net, real). CI runs it in two parts (scripts/ci.sh
-#                                       desktop-test-1: unit sched fiberpf scripted net real;
-#                                       desktop-test-2: ui sets allocs dev)
+#                                       fiberpf and scripted, then the release host's Blitz
+#                                       script (ui), the sets and dev mode (sets, dev), then the
+#                                       real IO suites (net, real). CI runs it in three parts
+#                                       (scripts/ci.sh desktop-test-1: unit sched fiberpf
+#                                       scripted net real; desktop-test-2: ui sets;
+#                                       desktop-test-3: dev). The harness suites of M2 to M7,
+#                                       the work queue and perf/keys are specs (SP4c:
+#                                       tests/desktop/DIR/NAME.scm, zig build spec-desktop)
 #   scripts/desktop.sh unit             the head of test: host, the engine's Zig unit tests, the
 #                                       Rust unit tests of the host and the scheduler, the glue
 #                                       check, the M0 apps' headless scripts and the
 #                                       compiler-rt check
-#   scripts/desktop.sh ui [NAME...]     the headless harness scripts (tests/desktop/m2, m3, m4): the
-#                                       apps on a real Blitz document with synthetic input, no
-#                                       window (`--boink-ui`, the bundled font), against
-#                                       NAME.expected and their rect and pixel goldens
-#                                       (tests/desktop/m3/goldens); NAME is m3/textsync or
-#                                       textsync; a failing pixel golden leaves the actual image
+#   scripts/desktop.sh ui [NAME...]     the headless harness scripts of UI (m2/todos, the
+#                                       release host's own; the other suites are specs since
+#                                       SP4c): the app on a real Blitz document with synthetic
+#                                       input, no window (`--boink-ui`, the bundled font),
+#                                       against NAME.expected and its goldens; NAME is m2/todos
+#                                       or todos; a failing pixel golden leaves the actual image
 #                                       in .tmp/desktop/ui/actual/
 #   scripts/desktop.sh sets             the read and write sets on the desktop: the TodoMVC
 #                                       template (examples/desktop/todomvc_tpl) on the `ops`
 #                                       flavor and on the plain platform, the same DOM after
 #                                       each step of tests/desktop/sets/todomvc.txt, fewer hole
 #                                       calls with the sets, and the mutant with wrong read
-#                                       sets caught by the debug check, the item label
-#                                       mutant of the todos toggle (W6); then scopes
+#                                       sets caught by the debug check (the item label mutant
+#                                       of the todos toggle, W6, is in spec-desktop); then
+#                                       scopes
 #   scripts/desktop.sh scopes           WRITES W2 on the plain platform: the L3 label scopes and
 #                                       write labels of tests/desktop/sets/scopes.roc against
 #                                       the same view without labels (fewer hole calls, also
@@ -71,14 +74,15 @@
 #                                       allocations), the same DOM as a copy without
 #                                       reports, a report that does not fit falls back, and
 #                                       the mutant without say! kind 10 fails (in sets)
-#   scripts/desktop.sh allocs           the allocation gate (docs/TEMPLATES_DESIGN.md 12.3): the
-#                                       `allocs NAME` lines of the harness scripts check the
-#                                       last update's Roc allocation calls and bytes against
-#                                       tests/desktop/alloc_limits.txt (in ui and sets); this
-#                                       step shows that a mutant of todos with one more copy
-#                                       per update fails its limits. ALLOC_RECORD=1: run the
-#                                       scripts with `allocs` lines and print the measured
-#                                       lines (`alloc-limit KEY CALLS BYTES`) instead
+#   scripts/desktop.sh allocs           the allocation gate's record (docs/TEMPLATES_DESIGN.md
+#                                       12.3): the `allocs NAME` lines of the specs (on the
+#                                       spec driver) and of the sets' scripts check the last
+#                                       update's Roc allocation calls and bytes against
+#                                       tests/desktop/alloc_limits.txt (in spec-desktop, which
+#                                       also kills a mutant of todos with one more copy per
+#                                       update, and sets); this runs them with ALLOC_RECORD=1
+#                                       and prints the measured lines (`alloc-limit KEY CALLS
+#                                       BYTES`)
 #   scripts/desktop.sh ops              write platforms/desktop/ops.roc (the `ops` flavor)
 #                                       and print its path
 #   scripts/desktop.sh flavors          write every flavor of `boink flavor --list` (5 files)
@@ -103,6 +107,11 @@
 #                                       `--boink-spec`, docs/BOINK_SPECS.md 6.2) in
 #                                       platforms/desktop/targets/spec/<rt>/ and spec.roc, the
 #                                       platform that links it; prints spec.roc's path
+#   scripts/desktop.sh spec-ops         the `ops` flavor of the spec host (spec_ops.roc, from
+#                                       spec.roc by boink flavor) for the specs whose app
+#                                       exposes `ops` (SP4c); prints its path
+#   scripts/desktop.sh boink-bin        the boink binary scripts/desktop.sh uses (BOINK, else
+#                                       zig-out/bin/boink, else built); prints its path
 #   scripts/desktop.sh dev-specs [--window]   dev mode level 2 alone (part of dev): new markup
 #                                       from dev-specs swapped with no build (specs_test)
 #   scripts/desktop.sh run APP.roc [ARGS...]   build APP and run it in a window
@@ -178,7 +187,8 @@
 #                                       only, no pass or fail; not part of `test` (its counter
 #                                       tests are: the host's unit tests, perf.rs)
 #   scripts/desktop.sh bless            run the M0 and Blitz scripts and write the expected outputs
-#                                       and the rect and pixel goldens (BOINK_BLESS=1)
+#                                       and the rect and pixel goldens (BOINK_BLESS=1); the specs'
+#                                       goldens: BOINK_BLESS=1 zig build spec-desktop
 #   scripts/desktop.sh bless-sched NAME...   write tests/desktop/sched/NAME.expected (seed 0)
 #
 # Environment: ROC (default tools/roc/roc), CARGO (default cargo on PATH, else
@@ -235,71 +245,15 @@ APPS=(
 
 # The Blitz scripts (the headless harness, `--boink-ui`): DIR/NAME and the app source; the
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
-# goldens in tests/desktop/DIR/goldens/. M2: the first five; M3: the harness suites; M4:
-# the clipboard of text fields, remote images refused and images from data. The scripts both
-# hosts ran (tests/parity/, Q14) are specs since SP4a: tests/parity/specs/*.scm, on the web and
-# desktop spec runners (zig build spec-web, spec-desktop).
+# goldens in tests/desktop/DIR/goldens/. The harness suites of M2 to M7, the desktop work
+# queue and perf/keys are specs since SP4c (tests/desktop/DIR/NAME.scm, docs/BOINK_SPECS.md
+# 6.9) on the desktop spec driver (zig build spec-desktop, which also kills the allocation
+# limits' and the item label check's mutants of examples/desktop/todos.roc); the scripts both
+# hosts ran (tests/parity) since SP4a. Left here: m2/todos, the harness script of the release
+# host itself (scripts/package-desktop.sh's release smoke and the Windows bundle run it on a
+# host without the cargo feature `spec`).
 UI=(
-	"m2/counter examples/desktop/counter.roc"
-	"m2/lists tests/desktop/m0/lists.roc"
 	"m2/todos examples/desktop/todos.roc"
-	"m2/ime examples/desktop/todos.roc"
-	"m2/events tests/desktop/m2/events.roc"
-	"m3/textsync tests/desktop/m3/forms.roc"
-	"m3/signup tests/desktop/m3/forms.roc"
-	"m3/radio tests/desktop/m3/forms.roc"
-	"m3/textarea tests/desktop/m3/forms.roc"
-	"m3/placeholder tests/desktop/m3/forms.roc"
-	"m3/textedit tests/desktop/m3/forms.roc"
-	"m3/focus tests/desktop/m3/forms.roc"
-	"m3/layout tests/desktop/m3/layout.roc"
-	"m3/resize tests/desktop/m3/layout.roc"
-	"m3/scroll tests/desktop/m3/layout.roc"
-	"m3/overlays tests/desktop/m3/layout.roc"
-	"m3/hidpi tests/desktop/m3/layout.roc"
-	"m3/css tests/desktop/m3/layout.roc"
-	"m3/scheme tests/desktop/m3/layout.roc"
-	"m3/pixels tests/desktop/m3/layout.roc"
-	"m3/shortcuts tests/desktop/m3/keys.roc"
-	"m3/tabbing tests/desktop/m3/keys.roc"
-	"m3/debounce tests/desktop/m3/keys.roc"
-	"m3/counter examples/desktop/counter.roc"
-	"m3/todos examples/desktop/todos.roc"
-	"m3/todos-look examples/desktop/todos.roc"
-	"m3/todos-flip examples/desktop/todos.roc"
-	"m4/clipboard tests/desktop/m3/forms.roc"
-	"m4/images tests/desktop/m4/images.roc"
-	"m5/biglist examples/biglist/desktop.roc"
-	"m5/biglist-focus examples/biglist/desktop.roc"
-	"m5/biglist-look examples/biglist/desktop.roc"
-	"perf/keys examples/desktop/switch_keys.roc"
-	"m5/space tests/desktop/m3/forms.roc"
-	"m5/ui-select examples/widgets/desktop.roc"
-	"m5/ui-menu examples/widgets/desktop.roc"
-	"m5/ui-dialog examples/widgets/desktop.roc"
-	"m5/ui-slider examples/widgets/desktop.roc"
-	"m5/ui-tree examples/widgets/desktop.roc"
-	"m5/ui-table examples/widgets/desktop.roc"
-	"m5/ui-look examples/widgets/desktop.roc"
-	"m6/windows examples/desktop/windows.roc"
-	"m7/quit examples/desktop/windows.roc"
-	"m7/quit-exit examples/desktop/counter.roc"
-	"queue/fixed tests/desktop/queue/shapes.roc"
-	"queue/disabled tests/desktop/queue/shapes.roc"
-	"queue/fieldset tests/desktop/queue/fieldset.roc"
-	"queue/clips tests/desktop/queue/clips.roc"
-	"queue/svg tests/desktop/queue/svg.roc"
-	"queue/svg_tpl tests/desktop/queue/svg_tpl/app.roc"
-	"queue/focus tests/desktop/queue/focus.roc"
-	"queue/effects tests/desktop/queue/effects.roc"
-	"queue/body tests/desktop/queue/body.roc"
-	"queue/accent tests/desktop/queue/accent.roc"
-	"queue/scheme examples/desktop/todos.roc"
-	"queue/leave tests/desktop/queue/leave.roc"
-	"queue/revive tests/desktop/queue/revive.roc"
-	"queue/frames tests/desktop/queue/frames.roc"
-	"queue/buttons tests/desktop/queue/buttons.roc"
-	"queue/flip_window tests/desktop/queue/flip_window.roc"
 )
 
 # The path of a Blitz script NAME without its extension (.txt, .expected).
@@ -741,6 +695,20 @@ spec_host() {
 	echo "$ROOT/$PF/spec.roc"
 }
 
+# The `ops` flavor of the spec host (SP4c): `boink flavor` of $PF/spec.roc, so an app that
+# exposes `ops` (a template directory, or ops by hand) links the spec host as `ops.roc` links
+# the plain one. Prints its path; scripts/spec-driver.sh asks for it when a spec's app needs it.
+spec_ops() {
+	local b axes
+	spec_host > /dev/null || return 1
+	b=$(boink_bin) || return 1
+	axes=$("$b" flavor --list --platform=desktop | awk '$1 == "ops.roc" { $1 = ""; print }' | tr -s ' ' ',' | sed 's/^,//; s/,$//') || return 1
+	[ -n "$axes" ] || { echo "desktop: no flavor ops.roc in boink flavor --list --platform=desktop" >&2; return 1; }
+	"$b" flavor --platform=desktop --axes="$axes" -o "$PF/spec_ops.roc" "$PF/spec.roc" || { echo "desktop: boink flavor did not make $PF/spec_ops.roc" >&2; return 1; }
+	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec_ops.roc" || { echo "desktop: spec-ops: $PF/spec_ops.roc lost the spec host's inputs_dir" >&2; return 1; }
+	echo "$ROOT/$PF/spec_ops.roc"
+}
+
 host() {
 	[ -n "$RT" ] || { echo "desktop: no host target for $OS $(uname -m)"; return 1; }
 	blitz
@@ -961,7 +929,6 @@ test_all() {
 	scripted || fails=$((fails + 1))
 	ui || fails=$((fails + 1))
 	sets || fails=$((fails + 1))
-	allocs || fails=$((fails + 1))
 	dev_test || fails=$((fails + 1))
 	net || fails=$((fails + 1))
 	real || fails=$((fails + 1))
@@ -1164,8 +1131,9 @@ ui() { # names (default: all); BLESS=1 writes the expected outputs and the golde
 # every set "all"), both under the debug check with tests/desktop/sets/todomvc.txt. The DOM
 # after each step must be the same, the hole calls with the sets fewer; then the mutant
 # (tests/desktop/sets/mutant.roc: every hole claims to read only field 0) must fail with a
-# broken read set. Last, the label scope probe (tests/desktop/sets/labels.roc): op 7 n 1 is a
-# plain scope since W1 (becdb64), so a write in `settings` refreshes `settings.theme`.
+# broken read set. Then scopes and edits. The label scope probe (tests/desktop/sets/
+# labels.scm: op 7 n 1 a plain scope since W1, becdb64) and the item label mutant of the todos
+# toggle (W6) run in zig build spec-desktop since SP4c.
 sets() {
 	local dir=$OUT/sets app=examples/desktop/todomvc_tpl/app.roc script=tests/desktop/sets/todomvc.txt fails=0 f exe code
 	mkdir -p "$dir"
@@ -1208,42 +1176,6 @@ sets() {
 		echo "desktop: FAIL sets: the mutant with wrong read sets was not caught (exit $code)"
 		grep FAIL "$dir/mutant.out" | head -5
 		fails=$((fails + 1))
-	fi
-	# Op 7 `n` 1 (a label scope, WRITES 3.1) is a plain scope since W1 (becdb64); before,
-	# the shared engine made every op 7 a keyed scope (op 7 `n` 0, the `focus_keyed` that
-	# W6 removed). A gate.
-	exe=$(build_app tests/desktop/sets/labels.roc) || { echo "desktop: FAIL sets: tests/desktop/sets/labels.roc did not build"; return 1; }
-	code=0
-	timeout 60 "$exe" --boink-check --boink-ui tests/desktop/sets/labels.txt > "$dir/labels.out" 2> "$dir/labels.err" || code=$?
-	if [ $code -eq 0 ]; then
-		echo "desktop: sets: op 7 n 1 (a label scope) acts as a plain scope"
-	else
-		echo "desktop: FAIL sets: op 7 n 1 (a label scope) must be a plain scope (W1, becdb64): $(grep -m1 'FAIL check:' "$dir/labels.out" | sed 's/^FAIL check: //' | cut -c1-140)"
-		fails=$((fails + 1))
-	fi
-	# W6 item labels (WRITES 3.7): the todos toggle writes `[].done`, which keeps the list;
-	# a mutant whose toggle also renames its todo (a key) must fail with "item label".
-	local im=$OUT/sets-item
-	rm -rf "$im"
-	mkdir -p "$im"
-	sed -e 's#"\.\./\.\./#"../../../#g' -e 's/{ \.\.t, done: v == "true" })\.writes("\[\]\.done")/{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")/' examples/desktop/todos.roc > "$im/todos.roc"
-	cp examples/desktop/tw.css "$im/"
-	if ! grep -q 'id: "${t.id}x"' "$im/todos.roc"; then
-		echo "desktop: FAIL sets: the item label mutant was not made (examples/desktop/todos.roc changed)"
-		fails=$((fails + 1))
-	elif ! exe=$(build_app "$im/todos.roc"); then
-		echo "desktop: FAIL sets: the item label mutant did not build"
-		fails=$((fails + 1))
-	else
-		code=0
-		timeout 120 "$exe" --boink-check --boink-ui tests/desktop/m3/todos.txt > "$im/todos.out" 2> "$im/todos.err" || code=$?
-		if [ $code -ne 0 ] && grep -q '^FAIL check: broken promise: item label' "$im/todos.out"; then
-			echo "desktop: sets: the item label mutant fails: $(grep -m1 '^FAIL check: broken promise: item label' "$im/todos.out" | sed 's/^FAIL check: //' | cut -c1-160)"
-		else
-			echo "desktop: FAIL sets: the item label mutant (a toggle under \`[].done\` that changes a key) was not caught (exit $code)"
-			grep FAIL "$im/todos.out" | head -5
-			fails=$((fails + 1))
-		fi
 	fi
 	scopes || fails=$((fails + 1))
 	edits || fails=$((fails + 1))
@@ -1415,36 +1347,18 @@ edits() {
 # The allocation gate on the desktop (docs/TEMPLATES_DESIGN.md 12.3; docs/gpu/blitz-design.md
 # 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file"). The harness line
 # `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
-# against tests/desktop/alloc_limits.txt; ui and sets run the scripts that have such lines.
-# Here: a mutant of examples/desktop/todos.roc whose `left` copies the list first (one more
-# allocation in each update that calls it) must fail m3/todos on its limits alone.
-# ALLOC_RECORD=1: run the scripts with `allocs` lines and print their measured lines.
-ALLOC_UI=(m3/todos m5/biglist perf/keys)
+# against tests/desktop/alloc_limits.txt: the `(host allocs NAME)` lines of the specs of
+# ALLOC_SPECS on the desktop spec driver (zig build spec-desktop, which also shows that a
+# mutant of examples/desktop/todos.roc with one more copy per update fails on its limits;
+# SP4c) and the `allocs` lines of the sets' scripts (sets). This sub-command runs them with
+# ALLOC_RECORD=1 and prints the measured lines (`alloc-limit KEY CALLS BYTES`).
+ALLOC_SPECS=(tests/desktop/m3/todos.scm tests/desktop/m5/biglist.scm tests/desktop/perf/keys.scm)
 allocs() {
-	local n
-	if [ "${ALLOC_RECORD:-}" = 1 ]; then
-		ui "${ALLOC_UI[@]}" > "$OUT/allocs-record-ui.log" 2>&1 || echo "desktop: allocs: ui failed (see $OUT/allocs-record-ui.log)" >&2
-		sets > "$OUT/allocs-record-sets.log" 2>&1 || echo "desktop: allocs: sets failed (see $OUT/allocs-record-sets.log)" >&2
-		for n in "${ALLOC_UI[@]}"; do grep -h '^alloc-limit ' "$OUT/ui/${n//\//-}.out.err"; done
-		grep -h '^alloc-limit ' "$OUT/sets/ops.err" "$OUT/sets/view.err" "$OUT/edits/reports.err"
-		return 0
-	fi
-	local m=$OUT/allocs-mutant exe code=0
-	rm -rf "$m"
-	mkdir -p "$m"
-	# One directory deeper than examples/desktop: the package paths get one more `../`.
-	sed -e 's#"\.\./\.\./#"../../../#g' -e 's/^left = |m| m\.todos\.keep_if/left = |m| m.todos.map(|t| t).keep_if/' examples/desktop/todos.roc > "$m/todos.roc"
-	cp examples/desktop/tw.css "$m/"
-	grep -q 'map(|t| t)' "$m/todos.roc" || { echo "desktop: FAIL allocs: the mutant was not made (examples/desktop/todos.roc changed)"; return 1; }
-	exe=$(build_app "$m/todos.roc") || { echo "desktop: FAIL allocs: the mutant did not build"; return 1; }
-	timeout 120 "$exe" --boink-check --boink-ui tests/desktop/m3/todos.txt > "$m/todos.out" 2> "$m/todos.err" || code=$?
-	if [ $code -ne 0 ] && grep -q '^FAIL allocs ' "$m/todos.out" && [ "$(grep -c '^FAIL' "$m/todos.out")" = "$(grep -c '^FAIL allocs ' "$m/todos.out")" ]; then
-		echo "desktop: allocs: the mutant with one more copy per update fails on its allocation limits alone: $(grep -m1 '^FAIL allocs ' "$m/todos.out" | sed 's/^FAIL //' | cut -c1-160)"
-	else
-		echo "desktop: FAIL allocs: the mutant with one more copy per update was not caught by the limits alone (exit $code)"
-		grep FAIL "$m/todos.out" | head -5
-		return 1
-	fi
+	ALLOC_RECORD=1 SPECS="${ALLOC_SPECS[*]}" scripts/spec-driver.sh desktop "$ROC" tools/zig/zig > "$OUT/allocs-record-specs.log" 2>&1 || echo "desktop: allocs: the specs failed (see $OUT/allocs-record-specs.log)" >&2
+	ALLOC_RECORD=1 sets > "$OUT/allocs-record-sets.log" 2>&1 || echo "desktop: allocs: sets failed (see $OUT/allocs-record-sets.log)" >&2
+	grep -h '^alloc-limit ' "$ROOT"/.tmp/spec-desktop/out/tests_desktop_*/*.err
+	grep -h '^alloc-limit ' "$OUT/sets/ops.err" "$OUT/sets/view.err" "$OUT/edits/reports.err"
+	return 0
 }
 
 # Dev mode level 1 on the desktop (docs/gpu/blitz-design.md 12, "Sets and dev mode";
@@ -2031,6 +1945,8 @@ run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
 dev-host) dev_host ;;
 spec-host) spec_host ;;
+spec-ops) spec_ops ;;
+boink-bin) boink_bin ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;

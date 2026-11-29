@@ -1,5 +1,0 @@
-# Milestone M7: the app-level quit of an app whose main window has no on_close ends it
-# (as the window manager's close of the main window does; examples/desktop/counter.roc).
-click #increment
-expect text #count "1"
-quit

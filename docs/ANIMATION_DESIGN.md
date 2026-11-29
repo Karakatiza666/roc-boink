@@ -401,7 +401,7 @@ The engine, compile, core, `Html`, web host and `runtime.js` parts of step A4. T
 | Events | The router gives the events of a chain with the `LEAVING` mark to no handler; the subscriptions still get them (`runtime.js` `onEvent`) |
 | Render law | `opdom` and the Blitz canon skip leaving nodes; the Blitz canon skips the four phase attributes |
 | `expect animating` | true while a leave waits (`Blitz::is_animating`) |
-| Tests | `tests/parity/dialog/dialog_open.txt` and `dialog_motion.txt` on the desktop (`parity/dialog/...` in `scripts/desktop.sh`; the attribute steps are no longer web-only: both hosts give the same values); `tests/desktop/queue/leave.txt` (an infinite animation under a leaving block, the guard of a paused one, a global spec, no handler for the events of a leaving block) and `tests/desktop/m0/leave.txt` (no Blitz: every leave ends at once) |
+| Tests | `tests/parity/dialog/dialog_open.txt` and `dialog_motion.txt` on the desktop (`parity/dialog/...` in `scripts/desktop.sh`; the attribute steps are no longer web-only: both hosts give the same values); `tests/desktop/queue/leave.scm` (an infinite animation under a leaving block, the guard of a paused one, a global spec, no handler for the events of a leaving block) and `tests/desktop/m0/leave.txt` (no Blitz: every leave ends at once) |
 
 ## 8.4 A5 shared part (2026-11-25)
 

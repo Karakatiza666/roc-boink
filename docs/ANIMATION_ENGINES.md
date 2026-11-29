@@ -712,7 +712,7 @@ Lands in one commit with the S part (15). After it no file imports `core.Anim`; 
 | `tests/parity/{builtin,dialog,flip}/*_{web,desktop}.roc`, `tests/desktop/queue/{guard,leave,revive}.roc` | `import html.Anim`; the calls do not change |
 | `tests/parity/engines/engines_{web,desktop}.roc` | a comment (the builtin and flip apps are on `html.Anim` too) |
 | `tests/parity/engines/types/` | the probe of 13.4 on two engines with distinct names: `html.Anim` and `Tween` (new `Tween.roc`, a stand-in second engine with its own nominal type and `intro`). `good.roc`: no errors. `bad.roc`: 3 type mismatches at the columns 30, 59 and 97 of the argument, and the message names both types (`Tween`, `Anim`) |
-| `tests/desktop/m3/todos-flip.txt`, `.expected` | the exact `data-boink-animate` text is the `html.Anim` text of `flip({})` (as `todos_flip.txt` on the web, 15.3); text only |
+| `tests/desktop/m3/todos-flip.scm`, `.expected` | the exact `data-boink-animate` text is the `html.Anim` text of `flip({})` (as `todos_flip.txt` on the web, 15.3); text only |
 | `scripts/package-desktop.sh` | the dev specs tool of the release smoke builds `markup.zig` with the 3 `boink.zon` modules (the same E5 break that `3b07c64` fixed in `scripts/desktop.sh`) |
 | `platforms/desktop/**`, `packages/dvui/**` | no change: the host names kinds only in comments (`Anim.custom`, `Anim.flip`, still the names of `html.Anim`); per-kind host code goes at E4 |
 
@@ -824,7 +824,7 @@ The `slide` measure is the generic `var(--boink-m-PROP)` measure of E2 (one path
 |---|---|---|
 | `tests/parity/flip/flip_delay.txt` | both (part `#e4` of the flip app at the right, list `#plist`, button `#prev`) | a FLIP with `delay: 100`: the old place holds during the delay (-20 px at 0, 50, 100 ms), then -15, -10, -5 at 150, 200, 250 ms, `none` at 300 ms; a reverse back, then a reverse during its delay: nothing moves |
 | `tests/parity/flip/flip_own.txt` | both (part `#e4`, list `#olist`, button `#orev`) | items with their own `transform: translateX(5px)`: `matrix(1, 0, 0, 1, 5, -20)`, `5, -10`, then `5, 0`; a second reverse at 100 ms starts at `5, 10` |
-| `tests/desktop/queue/flip_window.txt` | desktop only (the web has one document; `tests/desktop/queue/flip_window.roc`) | a FLIP in a secondary window whose spec was registered in the main window before it opened: `#w1` -40, -20, `none`; `expect keyframes 1`; the main window's list does not move |
+| `tests/desktop/queue/flip_window.scm` | desktop only (the web has one document; `tests/desktop/queue/flip_window.roc`) | a FLIP in a secondary window whose spec was registered in the main window before it opened: `#w1` -40, -20, `none`; `expect keyframes 1`; the main window's list does not move |
 
 ### 18.4 Mutants and gates
 

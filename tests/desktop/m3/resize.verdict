@@ -1,0 +1,9 @@
+test "Desktop m3/resize"
+ok 1 expect-text css "#status" "picked ; scrolled no; resized 0; saves 0"
+ok 2 host "resize" "360" "640"
+ok 3 expect-text css "#status" "picked ; scrolled no; resized 1; saves 0"
+ok 4 host "expect" "rects" "tests/desktop/m3/goldens/layout-narrow.rects"
+ok 5 host "resize" "480" "640"
+ok 6 host "expect" "rects" "tests/desktop/m3/goldens/layout.rects"
+ok 7 expect-law
+passed 7 of 7

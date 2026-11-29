@@ -409,7 +409,7 @@ The sizes are smaller than in 9.1: both sides use this tree's `platforms/web`, w
 | Where | What |
 |---|---|
 | `examples/desktop/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
-| `tests/desktop/queue/scheme.txt` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
+| `tests/desktop/queue/scheme.scm` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
 | `tests/desktop/m2` (`todos`, `ime`), `m3`, `queue` `.expected` and goldens | one `sub media "light"` mount turn at start; a click of Theme is 2 ops (class and label); `todos.rects`, `todos-removed.rects`: the button is 196.6 px wide (the field 243.4 px); pixel goldens `todos-light`, `todos-dark`, `todos-system-dark` with the new label (each image checked by eye) |
 | `tests/desktop/a11y/check.py:204-206` | the todos push button is "Theme: system (...)" (the scheme of the session) |
 | `tests/lsp/client.py:351-355` | `tests/boink/media/Media.boink` through the server: completion at `feature="` gives `prefers-color-scheme`, `prefers-reduced-motion`; after `<boink:media ` gives `feature`, `on` |

@@ -331,9 +331,9 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `handle_dom_event`, new `Submit` arm calling `submit_form`).
   `dioxus-native-dom/src/dioxus_document.rs` (`DioxusEventHandler::handle_event`).
 - **Covered by:** host build (`platforms/desktop/host/src/router.rs` matches
-  `DomEventData::Submit`). `tests/desktop/m2/events.txt` (`submit ab` from Enter and from the
-  button), `tests/desktop/m3/signup.txt` (button click and implicit submit start the task),
-  `tests/desktop/m3/todos.txt` (Enter adds a todo).
+  `DomEventData::Submit`). `tests/desktop/m2/events.scm` (`submit ab` from Enter and from the
+  button), `tests/desktop/m3/signup.scm` (button click and implicit submit start the task),
+  `tests/desktop/m3/todos.scm` (Enter adds a todo).
 - **Rebase risk:** medium. Upstream adds event variants often, and each needs the same arms in
   `events.rs`; the conflicts are mechanical.
 - **Drop when:** upstream has a `submit` event; then the router keeps its `Submit` arm only.
@@ -359,9 +359,9 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-vibey-script/src/runtime/events.rs` (`dispatch_dom_event`; `target_is_checkbox_or_radio`
   deleted). `dioxus-native-dom/src/dioxus_document.rs` (`handle_event`).
 - **Covered by:** host build (`router.rs` matches `DomEventData::Change`).
-  `tests/desktop/m2/events.txt` (`change ab`, `agree true|agree false`),
-  `tests/desktop/m3/focus.txt` (`change x` before `blur x`), `tests/desktop/m3/radio.txt`,
-  `tests/desktop/m3/textarea.txt` (`notes change one\ntwo`), `tests/desktop/m3/todos.txt`
+  `tests/desktop/m2/events.scm` (`change ab`, `agree true|agree false`),
+  `tests/desktop/m3/focus.scm` (`change x` before `blur x`), `tests/desktop/m3/radio.scm`,
+  `tests/desktop/m3/textarea.scm` (`notes change one\ntwo`), `tests/desktop/m3/todos.scm`
   (toggles).
 - **Rebase risk:** high. It is the largest patch and changes the focus code in `document.rs`,
   the checkbox and radio arms of `handle_click`, and `blitz-vibey-script`; all three change
@@ -384,8 +384,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-dom/src/events/pointer.rs`: `handle_pointerdown` (the `match click_target`
   calls the new `focus_on_pointerdown`), `handle_click` (the label arm focuses its control; the
   final "nothing matched: clear the focus" is removed).
-- **Covered by:** `tests/desktop/m2/events.txt` (`blur ab|focus false|submit ab`),
-  `tests/desktop/m3/focus.txt` (`down|change x|blur x|focus false|click`; a label click focuses
+- **Covered by:** `tests/desktop/m2/events.scm` (`blur ab|focus false|submit ab`),
+  `tests/desktop/m3/focus.scm` (`down|change x|blur x|focus false|click`; a label click focuses
   `#first`).
 - **Rebase risk:** medium. `handle_pointerdown` and `handle_click` are long functions that
   upstream edits often; its context also includes 0002's lines.
@@ -405,7 +405,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-dom/src/layout/construct.rs` (`create_text_editor`).
   `blitz-dom/src/node/text.rs` (`TextInputData` field `placeholder`; `TextInputData::new`).
   `blitz-paint/src/render.rs` (`ElementCx::draw_text_input_text`).
-- **Covered by:** `tests/desktop/m3/placeholder.txt`, the lines `expect ink #name 120`,
+- **Covered by:** `tests/desktop/m3/placeholder.scm`, the lines `expect ink #name 120`,
   `#email 240`, `#notes 80` on the empty fields and `#email 240` after its text is deleted
   again (`expect ink SEL MIN`: pixels of the element's content box that differ by more than 32
   from the box's most common colour; measured with the patch 250, 495, 168 and 520, the last
@@ -446,11 +446,11 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Milestone:** M3.
 - **What / why:** `get_client_bounding_rect` subtracted the element's **own** scroll offset (it
   positions the element's contents, not its box): a list scrolled by 500 px reported its rect
-  500 px up. Found by the harness (`tests/desktop/m3/scroll.txt`).
+  500 px up. Found by the harness (`tests/desktop/m3/scroll.scm`).
 - **Without it:** a scrolled container's rect is off by its scroll offset; the harness's
   pointer and wheel at its centre miss it, and pointer event data (`OX OY`) is wrong.
 - **Touches:** `blitz-dom/src/document.rs` (`BaseDocument::get_client_bounding_rect`).
-- **Covered by:** `tests/desktop/m3/scroll.txt` (found by it: `wheel #scroller -10000` after
+- **Covered by:** `tests/desktop/m3/scroll.scm` (found by it: `wheel #scroller -10000` after
   scrolling to 500 aims at the rect's centre and checks the hit).
 - **Rebase risk:** low. A few lines in one function.
 - **Drop when:** upstream fixed.
@@ -466,7 +466,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `tabbing.txt`.
 - **Without it:** Tab moves the focus to disabled inputs.
 - **Touches:** `blitz-dom/src/node/element.rs` (`ElementData::flush_is_focussable`).
-- **Covered by:** `tests/desktop/m3/tabbing.txt` (found by it: Tab from `#c` must skip the
+- **Covered by:** `tests/desktop/m3/tabbing.scm` (found by it: Tab from `#c` must skip the
   disabled `#off` and reach `#e`).
 - **Rebase risk:** low. One line.
 - **Drop when:** upstream fixed.
@@ -482,7 +482,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   (out-of-flow ones keep their hit tests). Found by `scroll.txt`.
 - **Without it:** a click just above a scrolled list hits a hidden row.
 - **Touches:** `blitz-dom/src/node/node.rs` (`Node::hit_inner`).
-- **Covered by:** `tests/desktop/m3/scroll.txt` (found by it: `expect visible #wrap` checks that
+- **Covered by:** `tests/desktop/m3/scroll.scm` (found by it: `expect visible #wrap` checks that
   the centre of the paragraph above the scrolled list hits the paragraph).
 - **Rebase risk:** medium. Hit testing is under active upstream work (paint tree, stacking
   contexts; see "Not patched").
@@ -499,15 +499,15 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `input type=button|submit|reset|image`), Space on keyup clicks a button, checkbox or radio
   button whose Space keydown was on it (no Ctrl/Alt/Meta), through the click's default action
   (submit, toggle). Before, a focused button ignored Enter and Space, so keyboard users could not
-  press one. Found by `tests/desktop/m5/ui-menu.txt` (Enter on the menu button) and
+  press one. Found by `tests/desktop/m5/ui-menu.scm` (Enter on the menu button) and
   `ui-dialog.txt`.
 - **Without it:** Enter and Space on a focused button do nothing.
 - **Touches:** `blitz-dom/src/document.rs` (`BaseDocument` field `space_activation` and `new`).
   `blitz-dom/src/events/keyboard.rs` (new `handle_activation_key`; imports).
   `blitz-dom/src/events/mod.rs` (`handle_dom_event`: the `KeyDown` and `KeyUp` arms call it).
-- **Covered by:** `tests/desktop/m5/ui-menu.txt` (found by it: `key Enter` on `#file-button`
-  opens the menu) and `tests/desktop/m5/ui-dialog.txt` (`key Enter` on `#open-dialog`): the
-  Enter path. `tests/desktop/m5/space.txt` (on `tests/desktop/m3/forms.roc`): the Space path,
+- **Covered by:** `tests/desktop/m5/ui-menu.scm` (found by it: `key Enter` on `#file-button`
+  opens the menu) and `tests/desktop/m5/ui-dialog.scm` (`key Enter` on `#open-dialog`): the
+  Enter path. `tests/desktop/m5/space.scm` (on `tests/desktop/m3/forms.roc`): the Space path,
   Space on a button (`#inc`, and `#inner` whose click bubbles to its card), a checkbox
   (`#agree`, its `change` fires) and a radio button (`#green` after Tab); Ctrl+Space activates
   none; a keydown on the checkbox and the keyup on the next button (the harness lines
@@ -750,7 +750,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   bit `PAINTS_ADOPTED_BOXES` and `paints_adopted_boxes`; `hit_inner`: the early-out and the
   out-of-flow child offset). `blitz-paint/src/render.rs` (`render_element`, the cull).
   `tests/blitz-tests/tests/fixed_in_stacking_context.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/fixed.txt` on `tests/desktop/queue/shapes.roc` (`expect
+- **Covered by:** `tests/desktop/queue/fixed.scm` on `tests/desktop/queue/shapes.roc` (`expect
   visible #layer-ok`, a click on it and a `pointer` on `#layer-backdrop`). **Measured**
   (2026-11-23, a build without 0019–0022): they fail (the centre of `#layer-ok` hits `div#layer`).
   blitz-tests `fixed_in_stacking_context` (7 tests; 4 fail without it: the layer's hits, a fixed
@@ -787,7 +787,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/layout/paint_tree.rs` (`hoisted_child_position`, `offset_from_root`).
   `tests/blitz-tests/tests/fixed_viewport_scroll.rs` (new), `paint_tree_incremental.rs`
   (the last two assertions of the test above), `all.rs`.
-- **Covered by:** `tests/desktop/queue/fixed.txt`: the pixel golden `goldens/fixed-scrolled.png`
+- **Covered by:** `tests/desktop/queue/fixed.scm`: the pixel golden `goldens/fixed-scrolled.png`
   (the blue bar at the top after `wheel #tall 300`). **Measured** (2026-11-23, without 0020 and
   0021): the golden fails (12,023 pixels differ: the bar scrolled away); the click on `#bar-btn`
   passes there only because 0021's old rect and the old hit test are wrong by the same scroll.
@@ -823,7 +823,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-dom/src/document.rs` (new `border_box_origin`, `border_box_to_document`,
   `client_bounding_box`; `get_client_bounding_rect`; `inline_fragment_rects`).
   `tests/blitz-tests/tests/bounding_rect_transform.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/fixed.txt` (`expect rect #centred 78 97.5 244 105`, the
+- **Covered by:** `tests/desktop/queue/fixed.scm` (`expect rect #centred 78 97.5 244 105`, the
   clicks on `#centred-ok` and `#centred-cancel`, `expect rect #bar 0 0 400 32` after the
   scroll). **Measured** (2026-11-23, without 0021): the rect is `200 150` (untransformed) and
   the centre of `#centred-ok` hits `div#centred-backdrop`. blitz-tests `bounding_rect_transform`
@@ -854,8 +854,8 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/events/pointer.rs` (`handle_pointerup`). `blitz-dom/src/events/keyboard.rs`
   (`handle_activation_key`, from 0009). `tests/blitz-tests/tests/disabled_click.rs` (new),
   `all.rs`.
-- **Covered by:** `tests/desktop/queue/disabled.txt` (the disabled button, its text, a double
-  click, a disabled checkbox; the clickable card around them) and `tests/desktop/m3/textsync.txt`
+- **Covered by:** `tests/desktop/queue/disabled.scm` (the disabled button, its text, a double
+  click, a disabled checkbox; the clickable card around them) and `tests/desktop/m3/textsync.scm`
   step 7. **Measured** (2026-11-23, without 0022): both fail (`off|card` logged; `count 101`).
   blitz-tests `disabled_click` (4 tests; 3 fail without it, the fourth guards the keyboard
   path).
@@ -904,7 +904,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `blitz-dom/src/node/node.rs` (`disable`, `enable`). `blitz-dom/src/events/pointer.rs`
   (`handle_pointerdown`, `ClickTarget::Disabled`). `blitz-dom/src/accessibility.rs` (the
   disabled flag). `tests/blitz-tests/tests/fieldset_disabled.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/fieldset.txt` (app `queue/fieldset.roc`): `:disabled` on
+- **Covered by:** `tests/desktop/queue/fieldset.scm` (app `queue/fieldset.roc`): `:disabled` on
   the controls and the fieldset, the legend's button enabled, no click on a disabled button, no
   focus from a click on a disabled field, Tab skips them, a button inserted while the fieldset is
   disabled is disabled, the fieldset enabled from the model (`:enabled`, click, focus, Tab) and
@@ -987,7 +987,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `should_clip_node`; `render_element`: the clip argument, the content clip, every effect layer
   and the overflow clip layer; `render_node`; `draw_children`).
   `tests/blitz-tests/tests/clip_chain.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/clips.txt` on `queue/clips.roc` (the pixel goldens
+- **Covered by:** `tests/desktop/queue/clips.scm` on `queue/clips.roc` (the pixel goldens
   `clips.png`, `clips-layer.png`). **Measured** (2026-11-23, without 0025–0027): the backdrop
   is cut to the layer (117,500 pixels of `clips-layer.png` differ), the z-indexed box overflows
   its clip. blitz-tests `clip_chain` (6 paint tests, all fail without it: the layer's backdrop,
@@ -1026,7 +1026,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   scrollbar and self tests, the three child loops, the inline test; new `to_hit_coordinates`,
   `clips_hit_point`, `HitClips`). `blitz-dom/src/document.rs` (`hit_with_scrollbar`).
   `tests/blitz-tests/tests/clip_chain.rs`.
-- **Covered by:** `tests/desktop/queue/clips.txt` (the `pointer` lines outside each clip).
+- **Covered by:** `tests/desktop/queue/clips.scm` (the `pointer` lines outside each clip).
   **Measured** (2026-11-23, without 0026–0027): the z-indexed box and the absolute box in a
   positioned box that clips log clicks outside their clips. blitz-tests `clip_chain` (4 hit
   tests; 3 fail without it, `fixed_backdrop_is_hit_outside_its_layers_clip` guards 0019's hits).
@@ -1053,7 +1053,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-paint/src/render.rs` (`render_element`, the opacity/filter layer),
   `blitz-paint/src/clips.rs` (`innermost_rect`). `tests/blitz-tests/tests/clip_chain.rs`,
   `fixed_in_stacking_context.rs` (a comment).
-- **Covered by:** `tests/desktop/queue/clips.txt`: the escaped box in the pixel goldens.
+- **Covered by:** `tests/desktop/queue/clips.scm`: the escaped box in the pixel goldens.
   **Measured** (2026-11-23, without 0027): 3,600 pixels of each golden differ (the box is
   missing). blitz-tests `clip_chain` (3 tests; 2 fail without it, the third guards that a group
   inside a clip stays clipped).
@@ -1085,7 +1085,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-paint/src/render.rs` (`render_element`: `draw_outset`, the effect
   layer's bounds and closure). `blitz-paint/src/render/box_shadow.rs` (new
   `outset_ink_rect`). `tests/blitz-tests/tests/outset_effects.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/effects.txt` (app `queue/effects.roc`, the pixel golden
+- **Covered by:** `tests/desktop/queue/effects.scm` (app `queue/effects.roc`, the pixel golden
   `goldens/effects.png`: the faded card's shadow and outline at half strength, the clipped and
   masked cards without them). **Measured** (2026-11-23, without 0028's code): 8,052 pixels of
   the golden differ. blitz-tests `outset_effects` (5 tests; 4 fail without it, one guards the
@@ -1126,7 +1126,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   scrollbar.rs` (`wants_scrollbar`). `blitz-dom/src/events/pointer.rs` (touch-action panning).
   `stylo_taffy/src/wrapper.rs` (`StyleFlags::OVERFLOW_PROPAGATED`, `overflow`).
   `tests/blitz-tests/tests/overflow_propagation.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/body.txt` (app `queue/body.roc`: a 100 px body with
+- **Covered by:** `tests/desktop/queue/body.scm` (app `queue/body.roc`: a 100 px body with
   `overflow: hidden`; its boxes hit and painted below it, golden `goldens/body.png`).
   **Measured** (2026-11-23, without 0029's code): no hits (`#tall` hits nothing), 19,361
   pixels of the golden differ. Its wheel line is a guard (the body's own `hidden` also stopped
@@ -1160,7 +1160,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   axis too.
 - **Touches:** `blitz-paint/src/render.rs` (`add_clip_node`). `tests/blitz-tests/tests/
   one_axis_clip.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/effects.txt` (the two blue boxes in
+- **Covered by:** `tests/desktop/queue/effects.scm` (the two blue boxes in
   `goldens/effects.png`). **Measured** (2026-11-23, without 0030's code): 6,000 pixels differ.
   blitz-tests `one_axis_clip` (3 tests; 2 fail without it, one guards both axes).
 - **Rebase risk:** low (one branch in `add_clip_node`).
@@ -1194,7 +1194,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   `Node::is_focusable_area`). `blitz-dom/src/document.rs` (`set_focus_to`).
   `blitz-dom/src/accessibility.rs` (the Focus action). `tests/blitz-tests/tests/
   focusable_area.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/focus.txt` (app `queue/focus.roc`: `Ctx.focus!` on a
+- **Covered by:** `tests/desktop/queue/focus.scm` (app `queue/focus.roc`: `Ctx.focus!` on a
   disabled button and on a disabled field does nothing; on a `tabindex="-1"` box it focuses).
   **Measured** (2026-11-23, without 0031–0032's code): the disabled button and the disabled
   field take the focus. blitz-tests `focusable_area` (3 tests; 2 fail without it, the third
@@ -1227,7 +1227,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Without it:** a field the app disables keeps the focus, the caret and the keys.
 - **Touches:** `blitz-dom/src/document.rs` (new `run_focus_fixup`). `blitz-dom/src/
   mutator.rs` (`flush`). `tests/blitz-tests/tests/focus_fixup.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/focus.txt` (Enter disables the focused field: `nofocus`,
+- **Covered by:** `tests/desktop/queue/focus.scm` (Enter disables the focused field: `nofocus`,
   the app's `blur` handler runs, after the `change` Enter commits, with only the key's down
   sent). **Measured** (2026-11-23): without 0032's code the field keeps the focus and no
   `blur` reaches the app; with the host's `flush_queued_events` calls removed (a mutant) the
@@ -1257,7 +1257,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Without it:** Tailwind's `accent-*` does nothing on the desktop; the accent is `color`.
 - **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`).
   `tests/blitz-tests/tests/accent_color.rs` (new), `all.rs`.
-- **Covered by:** `tests/desktop/queue/accent.txt` (app `queue/accent.roc`: `auto`, on the
+- **Covered by:** `tests/desktop/queue/accent.scm` (app `queue/accent.roc`: `auto`, on the
   input, inherited, `currentcolor`, Tailwind's `accent-primary` from `examples/desktop/tw.css`,
   disabled; pixel golden `queue/goldens/accent.png`; its `expect css` lines check the Stylo
   patch). **Measured** (2026-11-23): without 0033 (the Stylo patch kept) 2,892 pixels of the
@@ -1292,7 +1292,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`, `draw_checkbox`,
   `draw_radio_button`, new `relative_luminance`, `contrast_ratio`, `on_accent_color`).
   `tests/blitz-tests/tests/accent_color.rs`.
-- **Covered by:** `tests/desktop/queue/accent.txt` (rows `light`, `#ffeb3b`: black tick and
+- **Covered by:** `tests/desktop/queue/accent.scm` (rows `light`, `#ffeb3b`: black tick and
   gap, and `dark`, `#1a237e`: white). **Measured** (2026-11-23): without 0034, 214 pixels of
   the golden differ (the golden allows 1 per mille, 56 pixels; the default 5 per mille would
   have hidden them); the six rows of Q4 are pixel-identical with and without it (their accents
@@ -1441,7 +1441,7 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   specified on a dark scheme; a light result can keep a white tick.
 - **Touches:** `blitz-paint/src/render/form_controls.rs` (`draw_input`, new `canvas_color`,
   `over_canvas`). `tests/blitz-tests/tests/accent_color.rs`.
-- **Covered by:** `tests/desktop/queue/accent.txt` (row `half`: red at 50% on a blue row with
+- **Covered by:** `tests/desktop/queue/accent.scm` (row `half`: red at 50% on a blue row with
   transparent input backgrounds: an opaque pink accent and black tick and gap; `expect css`
   of its `accent-color`). **Measured** (2026-11-23): with 0038 reversed in the patched source, 928 of the golden's
   62,640 pixels differ (it allows 1 per mille, 62), all in row `half`; the rows above are

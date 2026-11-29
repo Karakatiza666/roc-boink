@@ -4,7 +4,7 @@ import core.View
 import core.Lens
 
 ## The `packages/ui` components in one page, shared by the web app (app.roc,
-## tests/e2e/widgets_test.roc) and the desktop app (desktop.roc, tests/desktop/m5/ui-*.txt):
+## tests/e2e/widgets_test.roc) and the desktop app (desktop.roc, tests/desktop/m5/ui-*.scm):
 ## a select, a menu, a dialog, toasts (the menu's Save shows one), a slider, a colour picker,
 ## a tree view and a table. The popups, the dialog and the toasts have enter and leave
 ## transitions (`Ui.css`; tests/parity/ui).

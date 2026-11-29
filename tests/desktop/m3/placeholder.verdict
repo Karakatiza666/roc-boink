@@ -1,0 +1,22 @@
+test "Desktop m3/placeholder"
+ok 1 size 480 400 1
+ok 2 host "expect" "rects" "tests/desktop/m3/goldens/forms.rects"
+ok 3 host "expect" "pixels" "tests/desktop/m3/goldens/placeholder-empty.png"
+ok 4 host "expect" "ink" "#name" "120"
+ok 5 host "expect" "ink" "#email" "240"
+ok 6 host "expect" "ink" "#notes" "80"
+ok 7 host "type" "#name" "ada"
+ok 8 host "type" "#email" "a"
+ok 9 host "expect" "pixels" "tests/desktop/m3/goldens/placeholder-typed.png"
+ok 10 press focused "Backspace"
+ok 11 expect-value css "#email" ""
+ok 12 host "expect" "ink" "#email" "240"
+ok 13 host "focus" "#notes"
+ok 14 ime enable
+ok 15 ime preedit "あ" 3
+ok 16 host "expect" "pixels" "tests/desktop/m3/goldens/placeholder-preedit.png"
+ok 17 ime preedit "" 0
+ok 18 ime commit ""
+ok 19 ime disable
+ok 20 expect-law
+passed 20 of 20

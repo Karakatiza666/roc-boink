@@ -89,18 +89,17 @@
 #   desktop-test-1     scripts/desktop.sh test in three parts (one step took 514 s, and up to
 #   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
 #   desktop-test-3     part 1 runs the sub-commands unit sched fiberpf scripted net real,
-#                      part 2 ui sets allocs, part 3 dev; a part runs every sub-command even
+#                      part 2 ui sets, part 3 dev; a part runs every sub-command even
 #                      after a failure.
 #                      Together `test`: the Blitz desktop platform (platforms/desktop,
 #                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
 #                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
 #                      check, the scheduler's unit tests, the task scripts of tests/desktop/sched
-#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, and the
-#                      headless harness suites of tests/desktop/m2 to m5 on real Blitz
-#                      documents with synthetic input, no window: rect and pixel goldens with
-#                      the bundled font, with the allocation gate's limits per update
-#                      (tests/desktop/alloc_limits.txt) and its mutant; the read and write
+#                      (seeds 0 to 20, parity with the DVUI goldens), fiberpf, scripted, the
+#                      release host's harness script (tests/desktop/m2/todos.txt; the harness
+#                      suites of M2 to M7 and the work queue are specs of spec-desktop since
+#                      SP4c), the read and write
 #                      sets (tests/desktop/sets; WRITES W5 edit reports: sets/edits) and dev mode headless (tests/desktop/dev,
 #                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
 #                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
@@ -111,7 +110,12 @@
 #   spec-desktop       zig build spec-desktop: the .scm specs on the desktop spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
 #                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens; a counter without
-#                      +1 fails
+#                      +1 fails. Since SP4c also the harness suites of tests/desktop (m2 to m7,
+#                      queue, perf/keys, sets/labels; BOINK_SPECS 6.9) at --opt speed: real
+#                      Blitz documents with synthetic input, no window, rect and pixel goldens
+#                      with the bundled font, the allocation gate's limits per update
+#                      (tests/desktop/alloc_limits.txt), and the todos mutants of the limits
+#                      and the item label check
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
@@ -380,7 +384,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
 	capped desktop-host env ROC="$ROC" scripts/desktop.sh host
 	desktop_part desktop-test-1 unit sched fiberpf scripted net real
-	desktop_part desktop-test-2 ui sets allocs
+	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
 	capped spec-desktop "${Z[@]}" spec-desktop
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
