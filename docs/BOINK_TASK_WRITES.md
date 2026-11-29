@@ -3089,3 +3089,82 @@ Gates on `7280a3b` + change (`.tmp/sc1a/*.res`):
 | `scripts/ci.sh --only dvui-tpl,dvui-check,spec-dvui,dvui-test-sched,dvui-test-walk` | All pass. `window.txt` item click 2 calls, law after each event. The sched specs (SP4e) and their seed-0 trace goldens pass with no trace diff |
 | `zig build e2e-templates-2` (port 8788) | 11 passed, 0 failed (second run). The first run failed `index_tpl_test` at `PrependCalls` (`1\|1`, want `15\|1`), with web output byte-identical to the base: a flaky step, not this change |
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+## AW14 result: a component's handlers write under the use's write base (D2)
+
+Base: `47cb67b` (first built on `316184e`, rebased onto `6e05973` and then `47cb67b` with no code conflict; every golden byte-identical after each rebase). Row AW14 of docs/BOINK_CONSOLIDATE.md, built as design D2 after LC1 (user decision 2026-11-29). Design: `.tmp/design/aw14-concept.md` (decision and build conditions), `.tmp/design/aw14-d2.md` (the prototype), `.tmp/design/lc1.md` sections 2 and 8 (the base in the context). D1 (`.tmp/aw14b/wt`) does not land. Evidence in `.tmp/aw14d2b/`.
+
+### AW14.1 What changed
+
+| Part | Change |
+|---|---|
+| Engine mark (`compile.zig` `BASE_MARK`) | Op KEYED with `n` 0 whose `a` starts with byte 2: a write base, its paths after the byte. In the label-scope branch of the KEYED walk: `c.base` is the base joined to the base around it, or, with none, to the label scope; saved and restored with the other label state. Without sets it is a plain scope |
+| Handler labels (`labelsSet`) | Under a base the handler's relative tokens join to the base, not to the label scope. Holes, keys, replies, `@local`/`@shared` and a handler with no labels keep the label scope; `editsSet` is unchanged |
+| Label context (LC1) | `context` interns `scope 0 base` when a base is set (a base crosses under a pair too); `seeded` splits the text at the 0 byte. So a component's relative write in a switch branch, a settled await part or a derive child joins the base of its slot, as inline |
+| boink, the use (`gen.zig` `lowerComponent`, `compBase`) | The view: `Keyed("\u(2)/rows[].c", Tally.view(...))`; the op list: op 7 `n` 0 `"\u(2)/rows[].c"` before op 100. `/a` for a root field, `/rows[].c` for an exact item label, `/rows.c` for the plain path; relative (`sub`) in a component; none for the whole model or state |
+| boink, the component (`writeSet`, `stateBits`, `compEvent`) | `writeSet` follows a component's writes (the paths of its own Model; `model = ...` every field). A handler's event carries them, relative and constant: `boink_on(scope, props, "click n k", 0, 1)`, `On("click q", ...)` in a part, `{ c: 20, a: "click count" }` in the op list. A handler that writes all or nothing, or has writer tokens, keeps no labels (it writes the place, as before) |
+| `boink explain` | A component's handler row: `writes n`; the header says the handlers write the paths of its state under the write base of each use |
+| Not changed | Core, the hosts, runtime.js; the holes of a component still read all of its place (AW14b) |
+
+### AW14.2 Hole calls
+
+| Script, step | Before | After |
+|---|---|---|
+| `examples/dvui_tpl/cards/cards.txt` `click button.seen @1` (a `{:then}` part handler) | 12 | 6 |
+| `cards.txt` `click button.fix` (a `{:catch}` part handler) | 12 | 4 |
+| `tests/boink/target_dvui_await_comp/comps.txt` `click button.bump @2` | 10 | 4 |
+| `tests/boink/target_dvui_comp/comp.txt` (new): item use inc, its `{#if}` branch handler, root inc, root branch handler, other row, two-field item, two-field root, other, title | - | 4, 4, 4, 5, 4, 4, 5, 1, 16 (before D2 a click calls every hole of every use: 16) |
+| `tests/e2e/comps_tpl_test.roc` DropTag (a drop in the part) | 24 calls, 4 keys | 12, 2 |
+| `tests/e2e/parts_test.roc` (new step): the reset button in the counter's `{#if}` branch, item and root | - | the count shows 0; render law holds |
+
+### AW14.3 Tests and mutants
+
+| Check | What it pins |
+|---|---|
+| `compile_html_test.zig` "a write base ..." | Relative labels join to the base; holes keep the scope; a nested relative base; a relative base with none around it joins to the scope; without sets a plain scope |
+| `engine_context_test.zig` "write base (AW14 D2) ..." | `click k` under `scope("box w", base("/w", ...))` writes `w.k` inline and in a switch branch, a settled await part and a derive child: the hole `{/w.k}` and the children's `{k}` are called, `{/box.k}` is not |
+| Unit test "component write labels (AW14 D2)" | `model = ...` in a component writes every field of its Model (`click n`); a stateless component (`Model : {}`, so `stateBits` gives all) keeps its event unlabelled and writes the place, as before |
+| `tests/boink/target_dvui_comp` (golden and `dvui-tpl` script) | The `{#if}` stale case of `.tmp/aw14c`: `click button.kb` keeps the render law |
+| `parts_test.roc` | The same on html (the check host) |
+| Mutant MA: the base does not cross the context | See AW14.5 |
+| Mutant MB: `labelsSet` ignores the base | See AW14.5 |
+| Mutant MC: handlers in an await part keep no labels (the prototype's F4) | See AW14.5 |
+
+### AW14.4 Size (`scripts/perf-record.sh sizes --update`, base `47cb67b`; its record equals `6e05973` and `316184e`)
+
+| Row | Base | AW14 | Delta | Budget |
+|---|---|---|---|---|
+| counter | 74,436 | 74,821 | +385 | 75,136 |
+| jsbench | 96,615 | 97,000 | +385 | 98,560 |
+| todomvc | 120,236 | 120,621 | +385 | 121,664 |
+| stress | 147,013 | 147,398 | +385 | 149,632 |
+| shared | 100,791 | 101,176 | +385 | 102,208 (was 101,056) |
+| outer_tpl | 73,235 | 73,620 | +385 | 73,920 |
+| widgets | 324,855 | 325,240 | +385 | 328,768 |
+| jsbench_tpl | 85,437 | 85,822 | +385 | 86,272 |
+| todomvc_tpl | 103,035 | 103,420 | +385 | 104,512 (was 103,168) |
+| speed/jsbench_tpl | 104,784 | 105,198 | +414 | 105,792 |
+| parts_tpl (recorded only) | 108,622 | 111,918 | +3,296 | - |
+
+Every web row +385 B of engine (speed/jsbench_tpl +414 B); runtime.js 0 B (82,122 raw, 22,847 Brotli). Two rows went over budget: shared by 120 B and todomvc_tpl by 252 B. By user decision (2026-11-29) their budgets were raised to the measured size + 1 %, rounded up to 64 B (the rule for a new key, BOINK_BENCHMARKS Q2): shared 101,056 → 102,208 B and todomvc_tpl 103,168 → 104,512 B. Every other budget is unchanged; perf/sizes.tsv has the new bytes. parts_tpl (recorded only) 111,918: +473 B from D2 (385 engine, 88 app code: the base ops and the longer events) and +2,823 B from the `{#if}` test branch added to its Counter. Measured variants of the engine (counter row): the mark and the join alone, with no base in the context, +225 B (todomvc_tpl still over by 92); the base in the context as `scope 0 base` +401 B, trimmed (built) +385 B; two ids in `Slot.ctx` +377 B (a 32 K path-table limit); an allocated text +557 B; a child whose whole context is the base +295 B (changes how a child under a base resolves relative reads; not built). None fits todomvc_tpl's 133 B of headroom, hence the raise.
+
+### AW14.5 Mutants (each applied, run, then reverted; `.tmp/aw14d2b/mut/`)
+
+| Mutant | Killed by |
+|---|---|
+| MA: `context` leaves the base out (the child keeps the scope only) | `engine_context_test` "write base"; `comp.txt` line 21 (`click button.kb`: 17 hole calls, not 4: the branch's `k` joins the place scope, wider); `comps_tpl_test` DropTag (17 calls, 4 keys). `parts_test` passes under MA: with LC1 the scope crosses, so the branch write is wide, never stale |
+| MB: `labelsSet` ignores the base | `compile_html_test` "a write base", `engine_context_test` "write base"; `comp.txt` line 13 (17 hole calls, not 4) |
+| MC: handlers in an await part keep no labels (the prototype's F4) | `cards.txt` line 32 (`click button.seen @1`: 12 hole calls, not 6) |
+
+### AW14.6 Gates (on `47cb67b` + change, each capped through `scripts/job.sh` or `JOB_TIER=... scripts/ci.sh --only STEP`; `.tmp/aw14d2m/m-<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| Goldens made again in a copy, after each rebase | 0 diffs against the changed tree |
+| `zig build boink-test` (medium) | 235 PASS, 0 FAIL (with the unit test "component write labels (AW14 D2)", and the AW6.3 test's part events now `click q`, `click tags`) |
+| `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
+| `roc check tests/boink/comp_pass_prop/app.roc` | No errors found (0 errors, 0 warnings; it checks Parent.roc and Middle.roc) |
+| ci `desktop-host`, `dvui-test-engine` (heavy) | pass |
+| ci `test-roc`, `test-native`, `test-node`, `macos-engine`, `dvui-tpl`, `dvui-check`, `spec-dvui`, `e2e-templates-1`, `e2e-templates-2` (11/11), `e2e-web-1` to `e2e-web-3`, `e2e-web-5` to `e2e-web-7`, `l3-sets`, `spec-web` (medium) | pass |
+| ci `e2e-web-4` (medium) | pass, 10/10 browser tests (second run). The first run stopped before any test: `free-port.sh` gave 8788 and another session's server took it before the suite bound it (`port 8788 is in use`), a pick-then-bind race outside this change |
+| ci `sizes` (heavy), after the two budget raises (AW14.4) | pass: every size equals the record |

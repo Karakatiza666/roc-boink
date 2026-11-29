@@ -440,6 +440,38 @@ test "a label that starts with / is a path from the root, in any scope; / alone 
     try tt.expectEqual(t2.holes[2].deps, wm(t.handlers[0].deps));
 }
 
+test "a write base (op KEYED, n 0, byte 2): a handler's relative labels join to it, not to the label scope; holes keep the scope; a relative base joins to the base around it, else to the scope (AW14 D2)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // The read paths: title, rows.c.n, rows.c.k, rows.c.sub.n, rows.x, a.sub.n, a.n.
+    const r0 = try CS.compile(tt.allocator, &.{ el("i", 7), op(TEXT_OF, "", "title", 1), op(TEXT_OF, "", "rows.c.n", 2), op(TEXT_OF, "", "rows.c.k", 3), op(TEXT_OF, "", "rows.c.sub.n", 4), op(TEXT_OF, "", "rows.x", 5), op(TEXT_OF, "", "a.sub.n", 6), op(TEXT_OF, "", "a.n", 7) }, &TGATES, &out, OutS.add);
+    const rd = out.list.items[r0].holes;
+    // scope("title rows rows.c", base("/rows[].c", div[{""}, b(click n k), base("sub", i(click n)), u(click)]))
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02/rows[].c", "", 0), el("div", 4), op(TEXT_OF, "", "", 1), el("b", 0), op(ON, "click n k", "", 5), op(KEYED, "\x02sub", "", 0), el("i", 0), op(ON, "click n", "", 6), el("u", 0), op(ON, "click", "", 7) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    // The hole reads the label scope, as without the base.
+    const r1 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("p", 1), op(TEXT_OF, "", "", 1) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(out.list.items[r1].holes[0].deps, t.holes[0].deps);
+    // `click n k` writes `rows[].c.n rows[].c.k` (they also wake `rows` and `rows.c`, the
+    // lists they keep): not `title`, `rows.x` or another use's paths.
+    const other = rd[0].deps | rd[4].deps | rd[5].deps | rd[6].deps;
+    try tt.expectEqual(rd[1].deps | rd[2].deps, wm(t.handlers[0].deps) & (rd[1].deps | rd[2].deps | rd[3].deps | other));
+    // Under `sub`: `rows[].c.sub.n`.
+    try tt.expectEqual(rd[3].deps, wm(t.handlers[1].deps) & (rd[1].deps | rd[2].deps | rd[3].deps | other));
+    // No labels: the label scope, as without a base.
+    const r4 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("u", 0), op(ON, "click", "", 7) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(wm(out.list.items[r4].handlers[0].deps), wm(t.handlers[2].deps));
+    // A relative base with no base around it joins to the scope: `a.sub`.
+    const r2 = try CS.compile(tt.allocator, &.{ scopeOp("\x01a"), op(KEYED, "\x02sub", "", 0), el("i", 0), op(ON, "click n", "", 6) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(rd[5].deps, wm(out.list.items[r2].handlers[0].deps) & (rd[5].deps | rd[6].deps));
+    // Without sets the base is a plain scope.
+    var outn = OutN{};
+    defer outn.deinit();
+    const r3 = try CN.compile(tt.allocator, &.{ op(KEYED, "\x02/rows[].c", "", 0), el("i", 0), op(ON, "click n", "", 6) }, &TGATES, &outn, OutN.add);
+    try tt.expectEqual(@as(usize, 0), outn.list.items[r3].slots.len);
+}
+
 test "a pair scope (`rows|sel`): the each under it reads its keys from the left and its selection from the right; a select writes the right, an on_list the left; the rest is both (W2)" {
     var out = OutS{};
     defer out.deinit();

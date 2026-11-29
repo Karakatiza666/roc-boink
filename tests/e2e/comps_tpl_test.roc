@@ -53,10 +53,12 @@ main! = |_args| {
 	law!(page, LawUse2)?
 
 	# A drop in the part: its mode (8, a drop self) is masked by the use's modes (1 in an item),
-	# so the host refreshes the place (24 hole calls, 4 keys calls), not one row. The tag goes;
-	# no start.
+	# so the host refreshes, not one row. Since AW14 the handler writes the relative `tags`,
+	# which the engine joins to the use's write base in the settled part (`/rows[].c.tags`), so
+	# only that use's holes are called: 12 hole calls and 2 keys calls (24 and 4 before AW14).
+	# The tag goes; no start.
 	page.find("#row-2 em.tag:first-of-type").click!()?
-	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")} + '|' + app.stats.calls + '|' + app.stats.keys", "9|7|1|z|24|4", DropTag)?
+	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")} + '|' + app.stats.calls + '|' + app.stats.keys", "9|7|1|z|12|2", DropTag)?
 	law!(page, LawDropTag)?
 
 	# A write of `a.n`: the key of use 1 is the same, no start; its part shows the new `n`.

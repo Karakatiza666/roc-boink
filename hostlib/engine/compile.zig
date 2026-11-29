@@ -203,6 +203,15 @@ pub const LABEL_TABLE: u32 = 2;
 pub const LABEL_SCOPE: u32 = 1;
 pub const LABEL_MARK: u8 = 1;
 
+/// Op KEYED with `n` 0 whose `a` starts with this byte: a write base (AW14 D2; `a` after the
+/// byte: its paths, split by a space). One child; no node and no slot. Under it the relative
+/// tokens of a handler's write labels (`click n`) join to the base, not to the label scope:
+/// a component's handlers name the paths of its own state, and its use gives the base
+/// (`/rows[].c`). A relative base joins to the base around it (a component in a component),
+/// else to the label scope. The base crosses into the templates the engine compiles on its
+/// own with the label scope (LC1).
+pub const BASE_MARK: u8 = 2;
+
 /// The event of a handler op's `a`: the text before the first space (its write labels follow).
 pub fn eventOf(a: []const u8) []const u8 {
     for (a, 0..) |ch, at| if (ch == ' ') return a[0..at];
@@ -587,6 +596,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// The labels of the label scope around the current op, full paths split by a
         /// space ("": none). An empty token names them; a name joins to each of them.
         scope: []const u8 = "",
+        /// The paths of the write base around the current op (BASE_MARK), "": none.
+        base: []const u8 = "",
         /// Under an op KEYED of a kind the host does not know: every set is all.
         opaque_: bool = false,
         /// Under a pair scope (`rows|sel`): its two sides, joined to the scopes around it.
@@ -905,12 +916,20 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         /// unless the op is at the unbounded root of a seeded child itself. Under a pair
         /// scope, 0: the sides do not cross (a `@local` or `@shared` in the child is read at
         /// the root, as before LC1; carrying them cost about 350 B of wasm). Equal scopes
-        /// share one entry of the path table.
+        /// share one entry of the path table. A write base (AW14 D2) follows the scope after a
+        /// 0 byte (`scope 0 base`); it crosses under a pair too.
         noinline fn context(c: *Self, bounded: bool) u32 {
             const flags: u32 = @as(u32, @intFromBool(c.opaque_)) | if (bounded and !c.atSeed()) CTX_BOUNDED else 0;
-            if (c.scope.len == 0 or c.pair[0].len > 0) return flags & CTX_OPAQUE;
-            if (c.scope.len > CTX_MAX) return CTX_OPAQUE;
-            return (pathId(c.gpa, c.scope) + 1) << 2 | flags;
+            if (c.scope.len + c.base.len >= CTX_MAX) return CTX_OPAQUE;
+            var buf: [CTX_MAX]u8 = undefined;
+            var at: usize = 0;
+            if (c.pair[0].len == 0) put(&buf, &at, c.scope);
+            if (c.base.len > 0) {
+                put(&buf, &at, "\x00");
+                put(&buf, &at, c.base);
+            }
+            if (at == 0) return flags & CTX_OPAQUE;
+            return (pathId(c.gpa, buf[0..at]) + 1) << 2 | flags;
         }
 
         /// Compile from the root op in the label context `SEED` (and take it): the child of a
@@ -927,7 +946,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 if (id >> 2 != 0) {
                     const t = pathAt((id >> 2) - 1);
                     @memcpy(buf[0..t.len], t);
-                    c.scope = buf[0..t.len];
+                    // `scope 0 base`: a write base after the 0 byte (AW14 D2).
+                    const z = byteAt(t, 0) orelse t.len;
+                    c.scope = buf[0..z];
+                    if (z < t.len) c.base = buf[z + 1 .. t.len];
                     if (id & CTX_BOUNDED == 0) SEED_AT = &buf;
                 }
             }
@@ -986,6 +1008,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// The write set of the labels after a handler's event: each name under the scope.
         fn labelsSet(c: *Self, labels: []const u8) u64 {
+            // Under a write base its relative tokens join to the base (BASE_MARK).
+            const outer = c.scope;
+            defer c.scope = outer;
+            if (c.base.len > 0) c.scope = c.base;
             var m: u64 = 0;
             var k: usize = 0;
             while (tokenOf(labels, k).len > 0) : (k += 1) {
@@ -1268,7 +1294,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             // relative to its labels, a pair with `|`), or a kind it does not know (its sets are all).
             const ka = if (o.code == KEYED) c.str(i, "a") else "";
             const marked = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == LABEL_MARK;
-            if (o.code == KEYED and o.n == 0 and !marked) {
+            const based = o.code == KEYED and o.n == 0 and ka.len > 0 and ka[0] == BASE_MARK;
+            if (o.code == KEYED and o.n == 0 and !marked and !based) {
                 if (c.pair_at == i) c.pair_at = p.*;
                 return c.node(b, w, p);
             }
@@ -1280,7 +1307,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 return c.node(b, w, p);
             }
             // The labels of a label scope (`n` 1, or `n` 0 with the mark: a plain scope returned above).
-            const labels = if (marked) ka[1..] else ka;
+            const labels = if (marked or based) ka[1..] else ka;
             // An index mark (IX1): token 0 is `#`. No scope of its own, also without sets. The
             // each after it (after its stored mark) takes its bits and the read bits of its index
             // path. Inline, not a function of its own: smaller wasm.
@@ -1298,11 +1325,17 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             }
             if (o.code == KEYED) {
                 // Without sets a label scope is only its child: nothing to keep.
-                if (!use_sets and (o.n == LABEL_SCOPE or marked or o.n == LABEL_TABLE)) return c.node(b, w, p);
-                const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at };
+                if (!use_sets and (o.n == LABEL_SCOPE or marked or based or o.n == LABEL_TABLE)) return c.node(b, w, p);
+                const saved = .{ c.table, c.opaque_, c.scope, c.pair, c.pair_at, c.base };
                 var owned: [3]?[]const u8 = .{ null, null, null };
                 if (o.n == LABEL_TABLE) {
                     c.table = ka;
+                } else if (based) {
+                    // A write base (BASE_MARK): a relative one joins to the base around it,
+                    // else to the label scope.
+                    const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
+                    if (j.ptr != labels.ptr) owned[0] = j;
+                    c.base = j;
                 } else if (o.n == LABEL_SCOPE or marked) {
                     // `scope("@local", ...)` in an item of an `each_with` under a pair: the
                     // scope is the item's side (`@shared`: the shared side), so a handler, a
@@ -1341,6 +1374,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     c.scope = saved[2];
                     c.pair = saved[3];
                     c.pair_at = saved[4];
+                    c.base = saved[5];
                     for (owned) |j| if (j) |x| c.gpa.free(x);
                 }
                 return c.node(b, w, p);

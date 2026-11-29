@@ -139,7 +139,7 @@ boink_view =
 		[
 			View.el("button", [Static("class", "title"), boink_on("click", 0, 0)], [TextOf(boink_t(0))]),
 			View.el("button", [Static("class", "edit-a"), boink_on("click", 0, 1)], [View.text("edit")]),
-			Child.view(boink_scope_0, { label: boink_prop_0_label }),
+			Keyed("\u(2)/a", Child.view(boink_scope_0, { label: boink_prop_0_label })),
 			View.el(
 				"ul",
 				[],
@@ -152,7 +152,7 @@ boink_view =
 							"li",
 							[],
 							[
-								Child.view(boink_scope_1, { label: boink_prop_1_label }),
+								Keyed("\u(2)/rows[].c", Child.view(boink_scope_1, { label: boink_prop_1_label })),
 								View.text(" "),
 								View.el("button", [Static("class", "drop"), boink_on("click", 8, 2)], [View.text("drop")]),
 							],
@@ -185,12 +185,14 @@ boink_spec_0 = [
 	{ c: 20, n: 0, a: "click", b: "2", i: 1, j: 0 },
 	{ c: 2, n: 0, a: "edit", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "a", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/a", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ul", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 9, n: 1, a: "", b: "8 1", i: 0, j: 1 },
 	{ c: 1, n: 3, a: "li", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "title rows rows.c", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/rows[].c", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 1, j: 0 },
 	{ c: 2, n: 0, a: " ", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },

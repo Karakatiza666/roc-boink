@@ -153,7 +153,7 @@ boink_view =
 					View.node("button", [Static("id", "edit-a"), boink_on("click /a.q", 0, 1)], [View.text("edit")]),
 					View.node("button", [Static("id", "other"), boink_on("click /other", 0, 2)], [View.text("other")]),
 					boink_scope("/other", View.node("label", [Static("id", "o")], [TextOf(boink_t(0))])),
-					boink_scope("/a", Child.view(boink_scope_0, { label: boink_prop_0_label })),
+					boink_scope("/a", Keyed("\u(2)/a", Child.view(boink_scope_0, { label: boink_prop_0_label }))),
 					boink_scope(
 						"/rows|/title",
 						boink_scope(
@@ -166,7 +166,7 @@ boink_view =
 									"column",
 									[Static("class", "row")],
 									[
-										boink_scope("/title /rows /rows.c", Child.view(boink_scope_1, { label: boink_prop_1_label })),
+										boink_scope("/title /rows /rows.c", Keyed("\u(2)/rows[].c", Child.view(boink_scope_1, { label: boink_prop_1_label }))),
 										View.node("button", [Static("class", "drop"), boink_on("click /rows", 8, 3)], [View.text("drop")]),
 									],
 								),

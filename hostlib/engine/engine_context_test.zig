@@ -2,7 +2,8 @@
 //! docs/BOINK_WRITES.md 3.2): a switch branch, a settled await part and a derive child (and
 //! a switch in a branch) compile in the label context of their slot, so a relative read
 //! label and a relative write label resolve under the scope around the slot, as they would
-//! inline; a part's `/@part` root stays absolute. A fake host: a function is a number, a
+//! inline; a part's `/@part` root stays absolute. A write base (AW14 D2) crosses with the
+//! scope: a child's relative write label joins to the base, as inline. A fake host: a function is a number, a
 //! string and a table are slices of the test allocator (a table that is not dropped is a leak).
 
 const std = @import("std");
@@ -324,4 +325,43 @@ test "label context (LC1): a relative write and read label in a switch branch, a
     try tt.expectEqualSlices(u32, &.{F_N}, writeBy(inner, 0));
     // A write of a path nothing reads calls nothing.
     try tt.expectEqualSlices(u32, &.{}, writeBy(0, 0));
+}
+
+/// `scope("box w", base("/w", <div on click k>{/box.k} {/w.k} {switch} {await: <p/>} {derive}</div>))`:
+/// a component's use (AW14 D2). The scope (its reads) is `box w`, the write base `w`.
+fn baseOps() [12]TOp {
+    return .{
+        .{ .code = compile.KEYED, .a = .{ .s = "\x01box w" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02/w" } },
+        el("div", 5),
+        on("click k"),
+        el("p", 1),
+        hole("/box.k", F_N),
+        el("p", 1),
+        hole("/w.k", F_K),
+        .{ .code = compile.SWITCH, .b = .{ .s = "/key" }, .text = F_SKEY, .branch = F_BRANCH },
+        .{ .code = compile.AWAIT, .b = .{ .s = "/key" }, .text = F_AKEY, .act = F_START },
+        el("p", 0),
+        .{ .code = compile.DERIVE, .b = .{ .s = "/todos" }, .branch = F_CHILD },
+    };
+}
+
+test "write base (AW14 D2): a handler's relative write label in a switch branch, a settled await part and a derive child joins to the base around the slot, not to the scope" {
+    defer cleanup();
+    var ops = baseOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expect(E.settle(STARTS.items[0], partTable()));
+    const branch = kidOf(0, 0);
+    const part = kidOf(0, 1);
+    const child = kidOf(0, 2);
+    // `click k` writes w.k, inline and in each child: the root's {/w.k} and the children's
+    // {k} (they read `box.k w.k`, the scope), not {/box.k}.
+    const ks = [_]u32{ F_K, F_BK, F_PK, F_DK };
+    try tt.expectEqualSlices(u32, &ks, writeBy(0, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(branch, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(part, 0));
+    try tt.expectEqualSlices(u32, &ks, writeBy(child, 0));
 }

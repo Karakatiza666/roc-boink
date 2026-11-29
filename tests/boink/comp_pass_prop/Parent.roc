@@ -85,7 +85,7 @@ boink_view =
 		[],
 		[
 			View.el("button", [Static("class", "title"), boink_on("click", 0, 0)], [TextOf(boink_t(0))]),
-			Middle.view(boink_scope_0, { label: boink_prop_0_label }),
+			Keyed("\u(2)/mid", Middle.view(boink_scope_0, { label: boink_prop_0_label })),
 		],
 	)
 
@@ -107,6 +107,7 @@ boink_spec_0 = [
 	{ c: 20, n: 0, a: "click", b: "1", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "title mid", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)/mid", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
 ]
 
