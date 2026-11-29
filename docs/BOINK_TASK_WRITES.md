@@ -2928,3 +2928,67 @@ Unit test "keys mask (KM1)" in `gen.zig`. It pins, on html, the inner keys mask 
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
 
 The same gates passed on `8d34b68` + change (`.tmp/bg2/<gate>.res`). The KM1 mutants ran on `8d34b68`. On `af6080c` the base `gen.zig` still fails the new golden (`Middle.roc` differs; `roc check` 6 warnings, exit 2; `.tmp/bg2/r2/goldens.res`).
+
+## TC2 result: an await's task holds what it binds; its start is checked
+
+Built 2026-11-29 on `5052d22`, row TC2 of docs/BOINK_CONSOLIDATE.md (finding TC1.6 F1). The change is in the check host only (`platforms/web/host/host.zig`, all under `DEBUG`), so the release wasm does not change. boink, core, the engine and the other hosts are unchanged.
+
+### TC2.1 The decision
+
+A task binds the names it reads at its start (D3, AW9.2). A name that is a heap string or list is a part of the model, so the waiting task holds it: its snapshot. The deep capture check (`dbgDeep`) saw that part reachable from a waiting reply with a refcount above its references in the model, and told it as a capture, the same line as TC1's real capture.
+
+| Option | Verdict |
+|---|---|
+| (b) the task copies what it binds | Rejected. A copy per bound heap value at every start (a long list: O(n) per start), though most starts see no write of what they bound. Without a copy, Roc copies only when a write changes the bound value in place while the task waits, and that copy is what the snapshot means. A seamless slice does not help: it shares the allocation and its refcount. Roc has no way to say "copy" short of rebuilding the value |
+| (a1) the check skips the parts a task's own bindings hold | Not possible as asked: the host cannot tell the task closure's captures from the settle closure's inside one erased reply, and to the host a part held by a binding and a part held through a captured record are the same words |
+| (a2) the check knows the model box | Chosen, as below |
+
+The rule: a waiting reply of an `{#await}` (the task its start made, the task's children and their writes) may hold parts of the model: they are what the task bound. It must not hold the model box. The start of an await gets the box in its call record (`c.model`) and gives it back, so after the start the box has the refcount it had before; one more reference means a closure that the start made holds the box. That is exactly TC1's capture (the settle closure read `c.block` and captured all of `c`). The check host:
+
+| Part | What |
+|---|---|
+| `REPLY_AWAIT` | By reply id: the reply was made while an await's start ran (`startAwait`), or by a task that is an await's (a child, a defer, its result). Set in `dbgReply` |
+| `dbgStartBegin`, `dbgStartEnd` | Around the start's call in `startAwait`: the refcount of the model box before and after. More after: the line `model capture: a reply (task) of the "init" handler holds the model box (refcount 2, 1 before the start of its await), so the next write copies the model. ...`, told at the start, before any write and whatever runs then (an `Io` task that read the model turns the deep check off, not this one) |
+| `dbgDeep` | Walks only the replies that are not an await's |
+| `tellCapture` (top check) | A part that only an await's reply holds is not told |
+
+Why it has no false negative for a template: a boink task binds only the names it reads (`boink_task_K = \|m, env, d\| { name = m.name; \|io\| ... }`), so a part held beyond that can come only from the start's machinery (the settle, `boink_start`), and that machinery can reach the model only through the call record's box. A handler's reply or task is checked as before, at any depth (`examples/promises.roc`: `item`, `nested`, `string`, `task`).
+
+Known gap: an await task of a plain view written as `\|m\| \|io\| greet!(m.name, io)` captures the whole record `m` inline, not the box. To the host that is a task that binds every field, so it is not told (before TC2 it was, together with every legitimate binding). A plain view should bind the names its task reads first, as boink does (BOINK_SIGNALS 6.7).
+
+### TC2.2 What was changed
+
+| Part | Change |
+|---|---|
+| `platforms/web/host/host.zig` | `REPLY_AWAIT`, `IN_START`, `START_REPLY`; `dbgStartBegin`/`dbgStartEnd` in `startAwait`; `dbgDeep` and `tellCapture` pass over an await's replies; the comment on the capture check |
+| `examples/ssr/lib/Page.boink` | The `{#if path == "/greet"}` limit is gone (TC1.6 F2): every page has the greet `{#await}`. The `expect` for `/` asserts the pending part |
+| `examples/ssr/specs/ssr_await_write_check.scm` | The page is `/greet?name=AwaitWriteLong`: a name from the query, too long to be a small string, which the task binds; the name is this spec's own, so the server's count stays 1 though every page now greets |
+| `examples/search_tpl`, `tests/e2e/search_tpl_test.roc` | A query that starts with "slow" takes 2 s; a last step fills a long query (a refcounted string), writes `count` while its task waits, and checks the law (`LawWriteBound`) |
+| docs | BOINK_SIGNALS 4.7 and 6.7 (the await start row, the reason, the known gap, the line) |
+
+### TC2.3 Mutants (each capped and reverted; `.tmp/tc2/mut*.res`)
+
+| Mutant | Killed by |
+|---|---|
+| m3: no exemption (an await's replies in the deep walk and the top check again) | `ssr_await_write_check` and `ssr_hydrated_check` (a name from the query; `/items/3?name=Ada` now has the greet await too), `search_tpl_test` at `LawWriteBound` (`holds a part of the model at depth 1 (path +28; refcount 2, 1 in the model)`) |
+| m1: TC1's gen.zig capture (`boink_settle!(boink_c.block, ...)`) | The start check, at the mount: `ssr_await_check`, `ssr_await_write_check`, `ssr_hydrated_check`; `search_tpl`, `rows_tpl`, `comps_tpl`, `index_tpl` at `LawMount` (`holds the model box (refcount 2, 1 before the start of its await)`). Before TC2 it was seen only after a write |
+| m2: TC1's core capture (`(pf.settle!)(c.block, part)` in `await_box`) | `plain_await_tpl`, `rows_tpl`, `comps_tpl` at `LawMount` |
+
+### TC2.4 Gates and sizes
+
+Each capped, one at a time, on `5052d22` with the change (`.tmp/tc2/b-*.res`, logs `b-*.ci.log`; the same set passed on `5a4dd15` before the rebase, `.tmp/tc2/*.res`).
+
+| Gate | Result |
+|---|---|
+| `ci.sh --only e2e-deploy` | pass: ssr lib 204, client 207, server 220 tests; check 8 specs (`ssr_await_write_check` 11 of 11), release 7; spa 164 and 7 tests, 4 specs |
+| `e2e-templates-1` | passed 16, failed 0 |
+| `e2e-templates-2` | passed 11, failed 0 |
+| `l3-sets` | passed 24, failed 0 |
+| `e2e-web-1` | 34 of 34 (with `promises_test`: the handler capture lines are unchanged) |
+| `e2e-web-2` | 35 of 35 |
+| `test` | pass |
+| `sizes` | pass: every size equals the record (the change is `DEBUG` only) |
+
+boink, core and the engine are unchanged, so boink-test, desktop-test-1 and dvui-test-sched were not run.
+
+Row DP5b (drop the `/greet` limit, keep a spec that writes while the task waits) is covered by TC2.2 except its note on `ssr_await_check`, whose clicks still come after the settle; the write while the task waits is `ssr_await_write_check`.

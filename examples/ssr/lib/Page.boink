@@ -34,9 +34,10 @@ items_of = |n| {
 }
 
 ## The greet task (docs/BOINK_TASK_WRITES.md 4.1): a GET of the server's `/api/greet`,
-## which counts the greetings of each name. The server renders the `{#await}` below (on the
-## path `/greet` only) as its pending part; the browser adopts that part and starts this
-## task once, after hydration.
+## which counts the greetings of each name. The server renders the `{#await}` below (on
+## every path) as its pending part; the browser adopts that part and starts this task once,
+## after hydration. The task binds `name` at its start (D3): a name from the query is a
+## refcounted string that the waiting task holds by design (BOINK_CONSOLIDATE TC2).
 greet! : Str, Io({}) => Try(Str, [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8])
 greet! = |name, io| io.get_text!("/api/greet?name=${Percent.encode(name)}")
 
@@ -61,7 +62,7 @@ expect {
 	html = Html.render(Page.view, page_of("/greet", "name=Bo"))
 	html.contains("<span id=\"greet-wait\">Greeting Bo</span>") and !html.contains("greet-ok") and !html.contains("greet-err")
 }
-expect !Html.render(Page.view, page_of("/", "name=Bo")).contains("greet")
+expect Html.render(Page.view, page_of("/", "name=Bo")).contains("<span id=\"greet-wait\">Greeting Bo</span>")
 </script>
 
 <script module lang="roc">
@@ -86,17 +87,15 @@ init = |f| {
 	<p id="motd">{motd}</p>
 	<button id="inc" onclick={|_| count = count + 1}>+</button>
 	<span id="count">{count}</span>
-	{#if path == "/greet"}
-		<p id="greet">
-			{#await |io| greet!(name, io)}
-				<span id="greet-wait">Greeting {name}</span>
-			{:then text}
-				<span id="greet-ok">{text}</span>
-			{:catch err}
-				<span id="greet-err">{Str.inspect(err)}</span>
-			{/await}
-		</p>
-	{/if}
+	<p id="greet">
+		{#await |io| greet!(name, io)}
+			<span id="greet-wait">Greeting {name}</span>
+		{:then text}
+			<span id="greet-ok">{text}</span>
+		{:catch err}
+			<span id="greet-err">{Str.inspect(err)}</span>
+		{/await}
+	</p>
 	<ul id="items">
 		{#each items as item (item.id)}
 			<li id="item-{item.id}">{item.label}</li>

@@ -333,7 +333,9 @@ fn startAwait(bh: u32, f: Callable, arg: *CallArg) void {
     const task = CUR_TASK;
     CUR_OWNER = bh;
     CUR_TASK = NONE;
+    const sc = if (DEBUG) dbgStartBegin() else {};
     callErased(f, @ptrCast(&E.MODEL), arg);
+    if (DEBUG) dbgStartEnd(sc);
     CUR_OWNER = owner;
     CUR_TASK = task;
 }
@@ -1314,20 +1316,69 @@ var REPORT_BUF: usize = 0;
 //     not a reply.
 // Constant data (refcount 0, not in a span) is not checked: the first write
 // to it copies it one time, also with no capture (docs 8).
+//   await (TC2): an await's task binds the names it reads at its start
+//     (docs/BOINK_TASK_WRITES.md D3), so while it waits it holds those parts of
+//     the model by design: its snapshot. The deep and top checks pass over the
+//     replies of an await (its task, the task's children and their writes). For
+//     them the start itself is checked (`dbgStartEnd`): it must give the model
+//     box back with the references it had. One more is a capture of the model
+//     box (the settle or the task holds the call record), told at the start.
 
 /// The handler event that started each reply, by reply id, and whether the capture line of the reply was told.
 var REPLY_EVENT: std.ArrayList([]const u8) = .empty;
 var REPLY_TOLD: std.ArrayList(bool) = .empty;
+/// The replies of an await, by reply id: made in its start, or by one of its tasks.
+var REPLY_AWAIT: std.ArrayList(bool) = .empty;
 /// A capture with no reply that holds it was told.
 var TOLD_OTHER: bool = false;
+/// An await's start runs (`startAwait`), and the last reply it made.
+var IN_START: bool = false;
+var START_REPLY: u32 = NONE;
 
 fn dbgReply(id: u32) void {
     while (REPLY_EVENT.items.len <= id) {
         REPLY_EVENT.append(gpa, "") catch trap();
         REPLY_TOLD.append(gpa, false) catch trap();
+        REPLY_AWAIT.append(gpa, false) catch trap();
     }
     REPLY_EVENT.items[id] = E.DBG_EVENT;
     REPLY_TOLD.items[id] = false;
+    REPLY_AWAIT.items[id] = IN_START or (CUR_TASK != NONE and REPLY_AWAIT.items[CUR_TASK]);
+    if (IN_START) START_REPLY = id;
+}
+
+const StartCheck = struct { box: usize, rc: isize, in_start: bool, reply: u32 };
+
+/// Before an await's start: the model box and its refcount (-1: no check).
+fn dbgStartBegin() StartCheck {
+    const s = StartCheck{
+        .box = E.MODEL,
+        .rc = if (E.CHECK and heapSpan(E.MODEL) != 0) refcount(E.MODEL) else -1,
+        .in_start = IN_START,
+        .reply = START_REPLY,
+    };
+    IN_START = true;
+    START_REPLY = NONE;
+    return s;
+}
+
+/// After an await's start: the box it gave back must have the references it had.
+fn dbgStartEnd(s: StartCheck) void {
+    const id = START_REPLY;
+    IN_START = s.in_start;
+    START_REPLY = s.reply;
+    if (s.rc < 0 or E.MODEL != s.box) return;
+    const rc = refcount(s.box);
+    if (rc <= s.rc or rc >= 1 << 16) return;
+    if (id != NONE) REPLY_TOLD.items[id] = true;
+    if (!E.begin()) return;
+    say("model capture: ");
+    if (id != NONE) sayReply(id) else say("the start of an await");
+    say(" holds the model box (refcount ");
+    sayNum(@intCast(rc));
+    say(", ");
+    sayNum(@intCast(s.rc));
+    say(" before the start of its await), so the next write copies the model. The start of an await must not capture the model: its task binds the names it reads\n");
 }
 
 /// The span of `p` when `p` is the data start of a Roc allocation, else 0.
@@ -1489,7 +1540,8 @@ fn dbgDeep() bool {
     var stack: std.ArrayList(usize) = .empty;
     defer stack.deinit(gpa);
     for (REPLIES.items, 0..) |r, id| {
-        if (r.f == null or REPLY_TOLD.items[id]) continue;
+        // An await's reply holds the parts its task bound (TC2): its start was checked.
+        if (r.f == null or REPLY_TOLD.items[id] or REPLY_AWAIT.items[id]) continue;
         const s = heapSpan(@intFromPtr(r.f.?));
         if (s == 0 or held.put(s, @intCast(id))) continue;
         stack.append(gpa, s) catch trap();
@@ -1600,8 +1652,12 @@ fn holds(p: usize, target: usize, depth: u32, budget: *u32) bool {
 fn tellCapture(p: usize, rc: usize, n: u32) void {
     var budget: u32 = 100_000;
     const holder: ?usize = for (REPLIES.items, 0..) |r, id| {
-        if (r.f != null and holds(@intFromPtr(r.f.?), p, 6, &budget)) break id;
+        if (r.f != null and !REPLY_AWAIT.items[id] and holds(@intFromPtr(r.f.?), p, 6, &budget)) break id;
     } else null;
+    // Held by an await's task only: a part it bound at its start (TC2).
+    if (holder == null) for (REPLIES.items, 0..) |r, id| {
+        if (r.f != null and REPLY_AWAIT.items[id] and holds(@intFromPtr(r.f.?), p, 6, &budget)) return;
+    };
     if (holder) |id| {
         if (REPLY_TOLD.items[id]) return;
         REPLY_TOLD.items[id] = true;

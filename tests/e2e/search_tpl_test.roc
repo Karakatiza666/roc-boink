@@ -15,6 +15,9 @@
 #   (AW6.4): a write after the settle calls no keys hole and no item hole.
 # - A write of `count` while the slow task waits: the law holds (the model has a refcounted
 #   part, `note`; TC1).
+# - A long query (a refcounted string, which the slow task binds at its start, D3) and a write
+#   of `count` while that task waits: the law holds (the task holds its binding by design;
+#   TC2).
 # - The render law holds after every update.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -83,6 +86,16 @@ main! = |_args| {
 	page.find("#inc").click!()?
 	expect_eq!(page, "${text_of("loading")} + '|' + ${text_of("count")}", "Searching slow|count 2", WritePending)?
 	law!(page, LawWritePending)?
+
+	# A write while a task that binds a refcounted string waits (TC2): the query is too long
+	# to be a small string, and the task holds it from its start by design (D3). The check
+	# host passes over the parts an await's task bound; the law holds after the write.
+	long = "slow, a query too long to be a small string"
+	page.find("#q").fill!(long)?
+	wait_eq!(page, "${text_of("loading")} + '|' + app.tasks()", "Searching ${long}|1", SlowLong, 40)?
+	page.find("#inc").click!()?
+	expect_eq!(page, "${text_of("loading")} + '|' + ${text_of("count")}", "Searching ${long}|count 3", WriteBound)?
+	law!(page, LawWriteBound)?
 	browser.close!()?
 	Ok({})
 }
