@@ -144,16 +144,16 @@ boink_spec_0 = [
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "1", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "id", b: "3", i: 0, j: 0 },
+	{ c: 11, n: 0, a: "id", b: "2", i: 0, j: 0 },
 	boink_static_spec(Anim.animate(Anim.flip({ duration: 200, easing: "linear" }))),
 	boink_static_spec(Anim.outro(Anim.fade({}))),
-	{ c: 3, n: 0, a: "", b: "3", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "ol", b: "", i: 0, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "1", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
 	boink_static_spec(Anim.animate(Anim.flip({}).always())),
-	{ c: 3, n: 0, a: "", b: "3", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 1, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

@@ -11,11 +11,11 @@ Rows.boink:20:42  handler  scroll, window  writes win
 Rows.boink:20:42  handler  focusin, window pin  writes win
 Rows.boink:20:42  handler  focusout, window unpin  writes win
 Rows.boink:20:42  window  win: scroll box <div>, spacer <div>  reads win
-Rows.boink:21:11  hole  id  reads rows rows.name
+Rows.boink:21:11  hole  id  reads rows.name
 Rows.boink:21:46  handler  click, item  writes rows[].n
 Rows.boink:21:66  hole  text  reads rows#
-Rows.boink:21:71  hole  id  reads rows rows.name
-Rows.boink:21:82  hole  text  reads rows rows.n
-Rows.boink:21:89  hole  text  reads mark rows
+Rows.boink:21:71  hole  id  reads rows.name
+Rows.boink:21:82  hole  text  reads rows.n
+Rows.boink:21:89  hole  text  reads mark
 Rows.boink:21:128  handler  click, item  writes rows
 Rows.boink:26:36  handler  click, no list  writes mark

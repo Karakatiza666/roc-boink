@@ -264,10 +264,10 @@ boink_part_0 = |boink_v0|
 			"div",
 			[],
 			[
-				View.el("p", [], [boink_scope("/tags", TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d))), View.text(" has "), boink_scope("/count", TextOf(|m, env, d| boink_texts_p0(3, boink_v0, m, env, d))), View.text(" items")]),
+				View.el("p", [], [TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d)), View.text(" has "), boink_scope("/count", TextOf(|m, env, d| boink_texts_p0(3, boink_v0, m, env, d))), View.text(" items")]),
 				View.el("button", [On("click /picked", 0, Pure(|m, env, d, ev| boink_acts_p0(0, boink_v0, m, env, d, ev)))], [View.text("Pick")]),
 				boink_scope("/", View.el("button", [On("click", 0, With(|m, env, d, ev, ctx| boink_acts_with_p0!(0, boink_v0, m, env, d, ev, ctx)))], [View.text("Log")])),
-				View.el("ul", [], [boink_scope("/tags", boink_scope("=", Each(|m, env, d| boink_keys_p0(0, boink_v0, m, env, d), View.el("li", [], [TextOf(|m, env, d| boink_texts_p0(4, boink_v0, m, env, d)), View.text(" of "), TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d))]))))]),
+				View.el("ul", [], [boink_scope("/tags", boink_scope("=", Each(|m, env, d| boink_keys_p0(0, boink_v0, m, env, d), View.el("li", [], [TextOf(|m, env, d| boink_texts_p0(4, boink_v0, m, env, d)), View.text(" of "), boink_scope("/@part", TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d)))]))))]),
 				boink_scope(
 					"/lang",
 					Await(
@@ -296,7 +296,7 @@ boink_part_0 = |boink_v0|
 												"/lang /team.id",
 												Await(
 													|m, env, d| boink_texts_p0(9, boink_v0, m, env, d),
-													View.el("i", [], [boink_scope("/team /team.name", TextOf(|m, env, d| boink_texts_p0(10, boink_v0, m, env, d))), View.text("...")]),
+													View.el("i", [], [boink_scope("/team.name", TextOf(|m, env, d| boink_texts_p0(10, boink_v0, m, env, d))), View.text("...")]),
 													boink_start(|m, env, d| boink_task_2(boink_v0, m, env, d), |boink_r| boink_part_2(boink_v0, boink_r), |_| View.text("")),
 												),
 											),
@@ -566,9 +566,9 @@ boink_spec_0 = [
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
 	{ c: 4, n: 0, a: "", b: "32", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "li", b: "", i: 0, j: 0 },
-	{ c: 17, n: 0, a: "", b: "96", i: 19, j: 5 },
+	{ c: 17, n: 0, a: "", b: "64", i: 19, j: 5 },
 	{ c: 1, n: 1, a: "i", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "160", i: 20, j: 0 },
+	{ c: 3, n: 0, a: "", b: "128", i: 20, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

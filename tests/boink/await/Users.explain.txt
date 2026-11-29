@@ -1,21 +1,21 @@
 Users.boink:29:10  hole  {#await} key (the model names the task reads)  reads id
 Users.boink:30:15  hole  text  reads id
 Users.boink:31:2  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
-Users.boink:33:8  hole  text  reads tags
+Users.boink:33:8  hole  text  reads nothing
 Users.boink:33:24  hole  text  reads count
 Users.boink:34:25  handler  click, no list  writes picked
 Users.boink:35:25  handler  click, no list  writes nothing
 Users.boink:37:5  keys  {#each tags as t (t)}  reads tags
 Users.boink:38:11  hole  text  reads tags
-Users.boink:38:18  hole  text  reads tags
+Users.boink:38:18  hole  text  reads nothing
 Users.boink:42:12  hole  {#await} key (the model names the task reads)  reads lang
 Users.boink:44:4  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Users.boink:45:9  hole  text  reads nothing
 Users.boink:45:22  hole  text  reads nothing
 Users.boink:50:5  hole  {#each} outer fields: lang  reads lang
 Users.boink:50:5  keys  {#each team as t (t.id)}  reads team
-Users.boink:52:15  hole  {#await} key (the model names and item paths the task reads)  reads lang team team.id
-Users.boink:53:12  hole  text  reads team team.name
+Users.boink:52:15  hole  {#await} key (the model names and item paths the task reads)  reads lang team.id
+Users.boink:53:12  hole  text  reads team.name
 Users.boink:54:7  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Users.boink:55:12  hole  text  reads nothing
 Users.boink:55:25  hole  text  reads team.name
@@ -30,8 +30,8 @@ Users.boink:71:10  hole  {#await} key (the model names the task reads)  reads no
 Users.boink:72:7  hole  text  reads nothing
 Users.boink:72:11  hole  text  reads picked
 Users.boink:77:3  keys  {#each team as u (u.id)}  reads team
-Users.boink:79:13  hole  {#await} key (the model names and item paths the task reads)  reads team team.id
-Users.boink:80:10  hole  text  reads team team.name
+Users.boink:79:13  hole  {#await} key (the model names and item paths the task reads)  reads team.id
+Users.boink:80:10  hole  text  reads team.name
 Users.boink:81:5  scope  {:then} part  reads nothing (its root scope `/@part`: a hole that reads only part values reads nothing a field write changes)
 Users.boink:83:8  hole  text  reads nothing
 Users.boink:83:22  hole  text  reads team.name

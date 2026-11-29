@@ -2813,7 +2813,38 @@ On `5a4dd15` every row equals the record: counter 74,106, jsbench 96,285, todomv
 
 ### AW13.8 Part B: the op list (html, macOS)
 
-Part B is a separate patch on top of part A. It lands only when the desktop session agrees (manager decision Q1). Its results are below when it is built.
+Part B is a separate patch on top of part A (design option H1). It lands only when the desktop session agrees (manager decision Q1: the macOS goldens, the web sizes, the headroom). `readSet` drops the `viewLowering()` gate: every hole outside a component reads `boundBits` alone, also in the op list, whose `b` masks feed `hostlib/engine` on the web, the check host and macOS. The engine and compile.zig are unchanged (design option H2, an engine write mask, is dropped: Q2). A read mask of 0 (a constant attribute in an item, macOS `spacing`) means the hole reads nothing: it runs at the mount only (`setOf`, compile.zig).
+
+Hole calls (check host, the engine check after each write):
+
+| Test, step | Before B | B | Why |
+|---|---|---|---|
+| `rows_tpl_test` `BumpCalls` (writes `rows[].n`) | 7 | 1 | only the label `bump {row.n}`; not the 5 `id` holes (`rows.id`) nor the key hole (`rows.q`) |
+| `rows_tpl_test` `TickCalls` (writes `rows[].t`) | 8 | 1 | only the part's `{row.t}` |
+| TodoMVC template, `TODOMVC_EDIT_CALLS` (typing writes `todos[].draft`) | 10 | 6 | not the row's class, checkbox, title and `{#if}` holes |
+| TodoMVC template, `TODOMVC_KEY_CALLS` Escape (writes `todos.editing`, `todos.draft`) | 9 | 7 | not the row's checkbox and title holes |
+
+Every other count in `e2e-templates-1`, `e2e-templates-2` and `e2e-web-2` is the same.
+
+Goldens made again (`.tmp/aw13b/b-gencmp.txt`; 34 files in 19 cases, the same set as mutant M2): `anim_flip`, `anim_user`, `arms`, `await`, `body_forms`, `handler_param`, `items`, `window_table`, `writers`, `todomvc` (each `.roc` and `.explain.txt`), `window`, `window_keep` (`Plain.roc`, `Rows.roc`, `Rows.explain.txt`), `m2` (`Shop.roc`, `Shop.explain.json`), `edits`, `features`, `m3`, `m4`, `regress` (`.roc`), `target_macos` (`Gallery.roc`). Only `b` masks and `reads` rows change (`todos todos.done` to `todos.done`). No `.roc.map` changes. `target_macos_window` (the macOS engine replay) is byte-identical.
+
+Tests changed: the unit tests AW9, AW12, AW13 and IX1 expect the html read sets without the lists (`reads rows.n`, `reads lang rows.q`, `reads rows#`, `reads rows.tags#`); `tests/lsp/client.py` hover "an item's type and its hole's reads" (`reads rows.label`); `tests/e2e/rows_tpl_test.roc`; `scripts/boink-e2e.sh` (the TodoMVC counts); comments in `gen.zig` (`readSet`, `enclosingBits`, the await key) and `examples/todomvc/tests/edit_test.roc`.
+
+Gates (each capped, one at a time, under the shared lock; base part A on `ab7dbf2`, `.tmp/aw13b/b-*.res`; base part A on `5a4dd15`, `.tmp/aw13b/br2-*.res`):
+
+| Gate | Result |
+|---|---|
+| goldens made again in a copy (`br2-build-gencmp.res`) | 45 modules, 0 diffs against the committed goldens |
+| `zig build boink-test` (`b-boink-test.res`, `br2-boink-test.res`) | pass: 229 PASS lines, 0 FAIL |
+| `zig build boink-lsp-test` (`b-boink-lsp-test.res`, `br2-boink-lsp-test.res`) | pass, `lsp: 0 failed` (worker and in-process). The first run on `ab7dbf2` (`b-boink-lsp-test.try1.res`) failed only on the hover expectation, then fixed |
+| `zig build e2e-templates-1` (`b-e2e-templates-1.res`, `br2-e2e-templates-1.res`) | `boink e2e part 1: passed 16, failed 0`. The first run on `ab7dbf2` (`b-e2e-templates-1.try1.res`) failed `edit_test` (`EditCalls("6", "10")`) and `key_calls_test` (Escape 7, not 9), then the counts were updated |
+| `zig build e2e-templates-2` (`b-e2e-templates-2.res`, `br2-e2e-templates-2.res`) | `boink e2e part 2: passed 11, failed 0` |
+| ci `e2e-web-2` (`b-ci-e2e-web-2.res`, `br2-ci-e2e-web-2.res`, `.log`) | pass, 35 of 35 browser tests (419 s on `ab7dbf2`, 384 s on `5a4dd15`) |
+| ci `macos-engine` (`b-ci-macos-engine.res`, `br2-ci-macos-engine.res`, `.log`) | pass. On `5a4dd15` the step took 0 s: the zig cache already held the result for the same tree |
+| `scripts/perf-record.sh sizes` (`b-sizes.res`, no `--update`, on `ab7dbf2`) | pass: no row over its budget. outer_tpl 72,905 (-1 B; budget 73,024), todomvc_tpl 102,705 (-1 B; budget 103,168); every other row equals the record |
+| `scripts/perf-record.sh sizes --update` on `5a4dd15` (`br2-sizes-update.res`, the diff `sizes-diff.res`) | pass. Only 2 rows move: outer_tpl 72,906 to 72,905 (budget 73,024), todomvc_tpl 102,706 to 102,705 (budget 103,168). `perf/sizes.tsv` is in part B |
+
+With part B, finding F3 holds everywhere: `AwaitInfo.scope_deps` equals the await key's read set on every target.
 
 ### AW13.9 Findings
 

@@ -1959,12 +1959,9 @@ pub const Gen = struct {
             // The key's values: each model name, and each item path the task reads (AW6.2:
             // `row.q`, not the whole item, so a write of another field of the item, as its
             // label `rows[].n`, gives the same key and starts no task); an index and
-            // `selected` by name. In the op list the key's read set has the list (`rows
-            // rows.q`), and the write mask of `rows[].n` has the list bit, so that write
-            // calls the key hole (AW9.4). In a view it does not: its read set is the item
-            // paths alone (`rows.q`, AW13) and so is `scope_deps` (AW9.3). In a part,
-            // the read set has no list of the eaches around the part's await (AW12). Each prop it
-            // reads too (AW6.3, in a component: `Str.inspect((q, label))`).
+            // `selected` by name. The key's read set is the item paths alone (`rows.q`, AW13;
+            // in a view `scope_deps` too, AW9.3), so a write of `rows[].n` does not call the
+            // key hole. Each prop it reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
             for (bs) |b| switch (b.kind) {
                 .field, .model, .prop => {
@@ -2689,9 +2686,8 @@ pub const Gen = struct {
     }
 
     /// The lists around the current node: an item reads with the env, which changes only when they do.
-    /// The keys, `select=`, `each_with`, `{:else}`, `{@render}` and component props use it on
-    /// every lowering. A hole uses it only on the op list (`readSet`, AW13): in the view
-    /// lowering a hole reads its bound paths alone.
+    /// The keys, `select=`, `each_with`, `{:else}`, `{@render}` and component props use it.
+    /// A hole does not (`readSet`, AW13): it reads its bound paths alone.
     /// In a `{:then}` or `{:catch}` part (AW12), only the lists of the eaches in the part: the
     /// part is in the block of the item around its await, and that block moves and drops with
     /// the item. A part's node reads that item only by its paths (`boundBits`, `rows.n`); a
@@ -2776,11 +2772,11 @@ pub const Gen = struct {
             };
             return ALL_FIELDS;
         }
-        // AW13: in the view lowering an item hole reads its bound paths alone (`rows.n`, not
-        // `rows rows.n`). The env index changes only with the list's structure, and the keyed
-        // reconcile keeps the item behind it; a write that changes a field overlaps its path.
-        if (g.viewLowering()) return g.boundBits(bs);
-        return (try g.boundBits(bs)) | (try g.enclosingBits(bs));
+        // AW13: an item hole reads its bound paths alone (`rows.n`, not `rows rows.n`), in the
+        // view lowering and on the op list. The env index changes only with the list's
+        // structure, and the keyed reconcile keeps the item behind it; a write that changes a
+        // field overlaps its path.
+        return g.boundBits(bs);
     }
 
     /// The write set of a handler: the root fields of the places it writes.
@@ -7849,7 +7845,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
         std.debug.print("unexpected {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
     };
-    if (std.mem.indexOf(u8, out.explain, "{#await} key (the model names and item paths the task reads)  reads lang rows rows.q") == null) {
+    if (std.mem.indexOf(u8, out.explain, "{#await} key (the model names and item paths the task reads)  reads lang rows.q\n") == null) {
         std.debug.print("explain:\n{s}\n", .{out.explain});
         return error.TestUnexpectedResult;
     }
@@ -7867,7 +7863,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;
     };
-    if (std.mem.indexOf(u8, out2.explain, "{#await} key (the model names and item paths the task reads)  reads rows rows.q") == null) {
+    if (std.mem.indexOf(u8, out2.explain, "{#await} key (the model names and item paths the task reads)  reads rows.q\n") == null) {
         std.debug.print("explain:\n{s}\n", .{out2.explain});
         return error.TestUnexpectedResult;
     }
@@ -7920,8 +7916,8 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
         "hole  text  reads nothing",
         "hole  text  reads rows.n",
         "keys  {#each row.tags as t (t)}  reads rows.tags",
-        // The key hole of the await is not in the part: it keeps the list (the op list).
-        "{#await} key (the model names and item paths the task reads)  reads rows rows.q",
+        // The key hole of the await is not in the part: it reads its item path alone (AW13).
+        "{#await} key (the model names and item paths the task reads)  reads rows.q\n",
     }) |n| if (std.mem.indexOf(u8, out.explain, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
         return error.TestUnexpectedResult;
@@ -7942,7 +7938,7 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
     };
 }
 
-test "item holes read their paths (AW13): in the view lowering an item hole reads its bound paths alone; the keys keep the lists" {
+test "item holes read their paths (AW13): an item hole reads its bound paths alone, in the view lowering and on the op list; the keys keep the lists" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -7972,16 +7968,16 @@ test "item holes read their paths (AW13): in the view lowering an item hole read
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.explain });
         return error.TestUnexpectedResult;
     };
-    // html (the op list): an item hole keeps the lists around it.
+    // html (the op list): the same read sets (AW13 part B).
     const web = head ++ "<main><ul>{#each rows as row, i (row.id)}<li><b>{row.n}</b><b>{Str.inspect(row)}</b><b>{i}</b>{#each row.tags as t (t.x)}<b>{t.x}</b>{/each}</li>{/each}</ul></main>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
     const out2 = try compile(a, web, .{ .file = "M.boink", .module = "M", .explain = .text }, &d2);
     for ([_][]const u8{
-        "hole  text  reads rows rows.n\n",
+        "hole  text  reads rows.n\n",
         "hole  text  reads rows\n",
         "hole  text  reads rows#\n",
         "keys  {#each row.tags as t (t.x)}  reads rows rows.tags\n",
-        "hole  text  reads rows rows.tags rows.tags.x\n",
+        "hole  text  reads rows.tags.x\n",
     }) |n| if (std.mem.indexOf(u8, out2.explain, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.explain });
         return error.TestUnexpectedResult;
@@ -8007,24 +8003,24 @@ test "index read (IX1): a hole that reads only an item's index reads the index p
             .roc = &.{"a: \"# /rows#\""},
             .explain = &.{"reads rows# rows.n\n"},
         },
-        // A field alone keeps the list (no index read: no mark).
+        // A field alone reads its path (AW13; no index read: no mark).
         .{
             .src = "<main><ul>{#each rows as row, i (row.id)}<li>{row.n}</li>{/each}</ul></main>",
             .roc = &.{},
-            .explain = &.{"hole  text  reads rows rows.n\n"},
+            .explain = &.{"hole  text  reads rows.n\n"},
             .not = &.{"\"# "},
         },
         // An inner hole that reads the outer index: the outer mark, `^` on the inner each.
         .{
             .src = "<main><ul>{#each rows as row, i (row.id)}<li>{#each row.tags as t (t)}<b>{i}</b>{/each}</li>{/each}</ul></main>",
             .roc = &.{ "a: \"# /rows#\"", "a: \"# ^\"" },
-            .explain = &.{"hole  text  reads rows.tags rows#\n"},
+            .explain = &.{"hole  text  reads rows#\n"},
         },
         // Both indexes in the inner item.
         .{
             .src = "<main><ul>{#each rows as row, i (row.id)}<li>{#each row.tags as t, j (t)}<b>{i}.{j}</b>{/each}</li>{/each}</ul></main>",
             .roc = &.{ "a: \"# /rows#\"", "a: \"# /rows.tags# ^\"" },
-            .explain = &.{ "hole  text  reads rows.tags rows#\n", "hole  text  reads rows rows.tags#\n" },
+            .explain = &.{ "hole  text  reads rows#\n", "hole  text  reads rows.tags#\n" },
         },
         // An index read only in a handler: no mark (the handler reads the env when it runs).
         .{

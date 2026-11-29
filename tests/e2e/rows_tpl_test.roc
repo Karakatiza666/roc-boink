@@ -71,19 +71,20 @@ main! = |_args| {
 	# A field the task does not read: no start.
 	page.find("#bump-1").click!()?
 	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("bump-1")}", "7|bump 1", Bump)?
-	# AW12: no hole of row 1's parts reads `n`, so none is called. The 7 calls are row 1's holes
-	# in the op list, which read the list (`rows`: the write mask of `rows[].n` has the list
-	# bit, AW9.4): its 5 `id` holes, the label `bump {row.n}` and the key hole. Before AW12
-	# the part holes were in the list's scope (`/rows`), and the bump called 6 of them too
-	# (`{got}`, `{row.t}`, `{got2}` and 3 `id` holes): 13 calls.
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "7|0", BumpCalls)?
+	# AW12: no hole of row 1's parts reads `n`, so none is called. AW13: an item hole reads
+	# its bound paths alone, so the 1 call is the label `bump {row.n}` (`rows.n`). Its 5 `id`
+	# holes (`rows.id`) and the key hole (`rows.q`) are not called. Before AW13 they read the
+	# list too (`rows rows.id`; the write mask of `rows[].n` has the list bit, AW9.4): 7 calls.
+	# Before AW12 the part holes were in the list's scope (`/rows`) too: 13 calls.
+	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "1|0", BumpCalls)?
 	law!(page, LawBump)?
 
 	# A field that only a part hole reads (`t`): that hole is called (`/rows.t`) and shows
-	# the new value; the other part holes are not. 8 calls: the 7 above and `{row.t}`.
+	# the new value; the other part holes are not. 1 call: `{row.t}` (before AW13, 8: the 7
+	# above and `{row.t}`).
 	page.find("#tick-1").click!()?
 	expect_eq!(page, "${awaits("0")} + '|' + ${text_of("t-1")} + '|' + ${text_of("t-3")}", "7|1|0", Tick)?
-	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "8|0", TickCalls)?
+	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "1|0", TickCalls)?
 	law!(page, LawTick)?
 
 	# A field the tasks read, in row 3 only: row 3 starts again, row 1 keeps its parts.

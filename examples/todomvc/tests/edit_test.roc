@@ -25,8 +25,8 @@ main! = |_args| {
 	page.find(edit_input).fill!("  Buy oat milk  ")?
 	# Typing in the field writes the todo's `draft`. With the read sets of the template at
 	# their depth (docs/BOINK_WRITES.md W3) the toggle-all hole and the "clear
-	# completed" `{#if}`, which read `todos.done`, are not called: TODOMVC_EDIT_CALLS
-	# (scripts/boink-e2e.sh) is two lower on the ops flavor than without the sets.
+	# completed" `{#if}`, which read `todos.done`, are not called, nor the row's holes that
+	# read its other fields (AW13): TODOMVC_EDIT_CALLS (scripts/boink-e2e.sh).
 	calls = page.evaluate!("String(app.stats.calls)")?
 	match Env.var_str!("TODOMVC_EDIT_CALLS") {
 		Ok(want) if want != calls => Err(EditCalls(calls, want))

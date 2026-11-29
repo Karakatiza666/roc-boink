@@ -11,14 +11,14 @@ TodoMvc.boink:37:71  hole  checked  reads todos.done
 TodoMvc.boink:37:108  handler  change, full  writes todos
 TodoMvc.boink:40:5  keys  {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}  reads todos filter
 TodoMvc.boink:41:10  static  animate:flip = Anim.animate(Anim.flip({})) (html.Anim)  reads nothing
-TodoMvc.boink:41:40  hole  class:completed, TodoMvc.boink:41:66 class:editing  reads todos todos.done todos.editing
-TodoMvc.boink:43:60  hole  bind:checked  reads todos todos.done
+TodoMvc.boink:41:40  hole  class:completed, TodoMvc.boink:41:66 class:editing  reads todos.done todos.editing
+TodoMvc.boink:43:60  hole  bind:checked  reads todos.done
 TodoMvc.boink:43:60  handler  bind:checked (change), item  writes todos.done
 TodoMvc.boink:44:31  handler  dblclick, item  writes todos
-TodoMvc.boink:44:90  hole  text  reads todos todos.title
+TodoMvc.boink:44:90  hole  text  reads todos.title
 TodoMvc.boink:45:45  handler  click, item  writes todos
-TodoMvc.boink:47:12  hole  {#if}  reads todos todos.editing
-TodoMvc.boink:48:40  hole  bind:value  reads todos todos.draft
+TodoMvc.boink:47:12  hole  {#if}  reads todos.editing
+TodoMvc.boink:48:40  hole  bind:value  reads todos.draft
 TodoMvc.boink:48:40  handler  bind:value (input), item  writes todos.draft
 TodoMvc.boink:48:67  handler  keydown, item  writes todos todos.editing todos.draft
 TodoMvc.boink:48:67  rest  writes nothing
