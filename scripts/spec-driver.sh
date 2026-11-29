@@ -25,8 +25,13 @@
 # The task specs of tests/dvui/sched (SP4e, `(hosts desktop dvui)`: one spec per app, its
 # desktop app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
 #
-# Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant]
-#        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant]
+# Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant | --mutants [K/N]]
+#        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant | --mutants [K/N]]
+# --no-mutant runs the specs only; --mutants runs the mutants only (on the step lines of the
+# specs, no spec run), with K/N only the mutants whose number is K modulo N: zig build
+# spec-desktop runs the specs, spec-desktop-mutants-1 and -2 the mutants (`1/2`, `2/2`), so each
+# ci step stays well under the 600 s cap of a job (the whole run took 530 to 544 s under load
+# after SP5a; docs/BOINK_SPECS.md 6.12). With neither, both (the DVUI drivers).
 # desktop: the spec host comes from `scripts/desktop.sh spec-host` (cargo feature `spec`).
 # dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
 # dvui-walk: HOST is the walk spec host library (`main_walk_spec.zig` on DVUI's testing
@@ -34,13 +39,17 @@
 # Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
 # 6.8); the desktop at dev, tests/desktop's specs at speed (opts_of). Work files:
-# .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR). BLESS=1 writes the goldens from this runner's lines, with
-# no mutant. SPECS="A.scm ..." runs only those specs.
+# .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR;
+# .tmp/spec-HOST-mutants/ with --mutants, .tmp/spec-HOST-mutants-KofN/ with K/N, so two parts
+# can run at the same time). The desktop spec host is made under a lock (scripts/desktop.sh
+# spec-host). The elapsed seconds end the output. BLESS=1 writes the goldens from this
+# runner's lines, with no mutant. SPECS="A.scm ..." runs only those specs.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
-case $host in desktop | dvui | dvui-walk) ;; *) echo "usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant]" >&2; exit 2 ;; esac
-[ $# -ge 3 ] || { echo "usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant]" >&2; exit 2; }
+usage="usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant | --mutants [K/N]]"
+case $host in desktop | dvui | dvui-walk) ;; *) echo "$usage" >&2; exit 2 ;; esac
+[ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
 abs() { case $1 in /*) echo "$1" ;; */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) command -v "$1" ;; esac; }
 roc=$(abs "$2") zig=$(abs "$3")
 shift 3
@@ -50,20 +59,34 @@ if [ "$host" != desktop ]; then
 	host_obj=$(abs "$1")
 	shift
 fi
-mutant=1
-[ "${1:-}" = --no-mutant ] && mutant=0
-[ -n "${BLESS:-}" ] && mutant=0
+mutant=1 only_mutants=0 part=
+case ${1:-} in
+	--no-mutant) mutant=0 ;;
+	--mutants)
+		only_mutants=1
+		part=${2:-}
+		if [ -n "$part" ]; then
+			[[ $part =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] && [ "${part%/*}" -le "${part#*/}" ] ||
+				{ echo "spec-driver: --mutants takes K/N with 1 <= K <= N, got '$part'" >&2; exit 2; }
+		fi
+		;;
+	'') ;;
+	*) echo "$usage" >&2; exit 2 ;;
+esac
+[ -n "${BLESS:-}" ] && mutant=0 only_mutants=0
 cd "$root" || exit 2
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
 work=$root/.tmp/spec-$host
+# Each part its own work files (parts 1/2 and 2/2 may run at the same time in one tree).
+[ $only_mutants = 1 ] && work=$root/.tmp/spec-$host-mutants${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
-	mutant=0
+	mutant=0 only_mutants=0
 fi
 
 # The step lines of every spec for this runner. Emit writes OUT/NAME.txt per spec, so each
@@ -253,6 +276,8 @@ run_spec() {
 	fi
 }
 
+# With --mutants no spec runs: the mutants need only the step lines.
+[ $only_mutants = 1 ] && opts=
 for opt in $opts; do
 	for s in "${specs[@]}"; do
 		case " $(opts_of "$s") " in *" $opt "*) ;; *) continue ;; esac
@@ -265,7 +290,17 @@ for opt in $opts; do
 		done <<<"$VARIANTS"
 	done
 done
-[ $bad = 0 ] || { echo "spec-$host: FAIL" >&2; exit 1; }
+[ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
+
+# --mutants K/N: the mutants below are numbered from 1 in their order, and this run takes those
+# whose number is K modulo N (all of them without K/N). pick: the next number, and whether this
+# run takes it.
+taken=0 ran=0
+pick() {
+	taken=$((taken + 1))
+	[ -z "$part" ] || [ $(((taken - 1) % ${part#*/})) = $((${part%/*} - 1)) ] || return 1
+	ran=$((ran + 1))
+}
 
 # build_mutant SPEC OLD NEW: the spec's app of this runner with OLD made NEW (once), in a copy
 # of the tree's layout (the packages and platforms linked), built into $work/bin/mutant-NAME.
@@ -293,9 +328,11 @@ build_mutant() {
 	build_app "$m" "$app" "$work/bin/mutant-$name" "$1"
 }
 
-# kill_mutant SPEC OLD NEW WHAT: the spec's app with OLD made NEW must fail the spec.
+# kill_mutant SPEC OLD NEW WHAT [FIRST AT]: the spec's app with OLD made NEW must fail the spec,
+# and with FIRST (an extended regular expression; AT names it) at its first failing line.
 kill_mutant() {
-	local s=$1 old=$2 new=$3 what=$4 name lines out
+	local s=$1 old=$2 new=$3 what=$4 first=${5:-} at=${6:-} name lines out
+	pick || return 0
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	build_mutant "$s" "$old" "$new" || return 1
@@ -305,6 +342,10 @@ kill_mutant() {
 		echo "spec-$host: the mutant ($what) was not killed" >&2
 		return 1
 	fi
+	if [ -n "$first" ] && ! grep -m1 -E '^(fail|error) ' "$out" | grep -qE "$first"; then
+		echo "spec-$host: the mutant ($what) was not killed $at: $(grep -m1 -E '^(fail|error) ' "$out")" >&2
+		return 1
+	fi
 	echo "spec-$host: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
 }
 
@@ -312,6 +353,7 @@ kill_mutant() {
 # spec's checks at seed 0 but its task trace differs from NAME.trace: the trace golden kills it.
 kill_trace_mutant() {
 	local s=$1 old=$2 new=$3 what=$4 name lines out
+	pick || return 0
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	build_mutant "$s" "$old" "$new" || return 1
@@ -330,6 +372,7 @@ kill_trace_mutant() {
 # sweep gives other verdict lines: the seed sweep kills it (and only the sweep).
 kill_seed_mutant() {
 	local s=$1 old=$2 new=$3 what=$4 name lines exe golden out seed
+	pick || return 0
 	name=$(basename "$s" .scm)
 	lines=$work/lines/$(key "$s").txt
 	build_mutant "$s" "$old" "$new" || return 1
@@ -365,20 +408,14 @@ if [ $mutant = 1 ]; then
 	if [ "$host" = desktop ]; then
 		while IFS='|' read -r -u 3 spec old new check what; do
 			case $spec in '#'* | '') continue ;; esac
-			kill_mutant "$spec" "$old" "$new" "$what" || exit 1
-			grep -m1 -E '^(fail|error) ' "$work/out/$(key "$spec").mutant" | grep -q "^fail [0-9]* $check " ||
-				{ echo "spec-$host: the mutant ($what) was not killed at $check" >&2; exit 1; }
+			kill_mutant "$spec" "$old" "$new" "$what" "^fail [0-9]* $check " "at $check" || exit 1
 		done 3<scripts/spec-parity-mutants.txt
 		# SP4c: the two mutants of examples/desktop/todos.roc that scripts/desktop.sh's sets and
 		# allocs ran against tests/desktop/m3/todos.txt. A `left` that copies the list first
 		# (one more allocation per update) fails on its allocation limits; a toggle under
 		# `[].done` that also changes the todo's key fails the engine's debug check.
-		kill_mutant tests/desktop/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" || exit 1
-		grep -m1 -E '^(fail|error) ' "$work/out/$(key tests/desktop/m3/todos.scm).mutant" | grep -q '^fail [0-9]* host "allocs" ' ||
-			{ echo "spec-$host: the mutant (one more copy per update) was not killed at an allocs line" >&2; exit 1; }
-		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" || exit 1
-		grep -m1 -E '^(fail|error) ' "$work/out/$(key tests/desktop/m3/todos.scm).mutant" | grep -q 'broken promise: item label' ||
-			{ echo "spec-$host: the mutant (a toggle under [].done that changes a key) was not killed by the item label check" >&2; exit 1; }
+		kill_mutant tests/desktop/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" '^fail [0-9]* host "allocs" ' "at an allocs line" || exit 1
+		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`
@@ -392,4 +429,5 @@ if [ $mutant = 1 ]; then
 		kill_seed_mutant tests/dvui/sched/scopes.scm $'r = Task.all!(io, [|c| nap!(c, 20, "x"), |c| nap!(c, 10, "y"), |c| nap!(c, 0, "z")])?\n\tsay!(io, "all ${Str.join_with(r, ",")}")' $'_ = Task.all!(\n\t\tio,\n\t\t[\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "x")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "y")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "z")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t],\n\t)?\n\tio.write!(|m| { ..m, log: ["all ${Str.join_with(m.log, ",")}"] })' "all! children that log as they end, all at 10 ms" || exit 1
 	fi
 fi
-echo "spec-$host: ok"
+[ $mutant = 1 ] && echo "spec-$host: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
+echo "spec-$host: ok ($SECONDS s)"

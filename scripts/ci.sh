@@ -38,9 +38,15 @@
 #                      verdict lines equal the specs' .verdict goldens, the animation parity
 #                      specs of tests/parity/specs among them, which parity-web ran as .txt
 #                      scripts until SP4a; no Playwright: skip)
-#   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
-#                      --mutants: each must fail its spec's golden; split from spec-web, which
-#                      with them came near the 600 s cap, DP0; no Playwright: skip)
+#   spec-web-mutants-1 zig build spec-web-mutants-1 (the web runner's mutants, scripts/spec-web.sh
+#   spec-web-mutants-2 --mutants 1/2, and 2/2: each must fail its spec's golden; split from
+#                      spec-web, which with them came near the 600 s cap, DP0, then in two
+#                      parts, every other mutant each, as all of them took 421 s, SP5b; no
+#                      Playwright: skip)
+#   spec-web-apps      zig build spec-web-apps (scripts/spec-web.sh --apps: every
+#                      examples/*/specs/*.scm of a serve.mjs page that spec-web does not list,
+#                      on the apps of zig build web-apps, at most 25 specs to a runner call;
+#                      no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
 #                      then examples/ssr and examples/spa built and served per flavor by their
 #                      basic-webserver servers and
@@ -119,15 +125,20 @@
 #                      python3 and openssl; skipped without cargo)
 #   spec-desktop       zig build spec-desktop: the .scm specs on the desktop spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
-#                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens; a counter without
-#                      +1 fails. Since SP4c also the harness suites of tests/desktop (m2 to m7,
+#                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens. Since SP4c
+#                      also the harness suites of tests/desktop (m2 to m7,
 #                      queue, perf/keys, sets/labels; BOINK_SPECS 6.9) at --opt speed: real
 #                      Blitz documents with synthetic input, no window, rect and pixel goldens
 #                      with the bundled font, the allocation gate's limits per update
-#                      (tests/desktop/alloc_limits.txt), and the todos mutants of the limits
-#                      and the item label check; since SP4e (6.10) the task specs of
+#                      (tests/desktop/alloc_limits.txt); since SP4e (6.10) the task specs of
 #                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
 #                      tests/desktop/sched/search-real.scm
+#   spec-desktop-mutants-1  zig build spec-desktop-mutants-1 and -2 (scripts/spec-driver.sh
+#   spec-desktop-mutants-2  desktop --mutants 1/2, 2/2: the driver's mutants, every other one
+#                      each: a counter without +1, the parity app mutants, the todos mutants of
+#                      the limits and the item label check, the sched trace and seed mutants;
+#                      split from spec-desktop, which with them took 530 to 544 s under load,
+#                      SP5b)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
@@ -219,7 +230,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -355,11 +366,13 @@ fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start
 # filesystem watching"). A shim runs `roc FILE.roc ARGS` as build-then-exec and passes every
-# other command through (it changes nothing that is tested).
+# other command through (it changes nothing that is tested). Written beside it and renamed, so
+# a ci run beside this one in the same tree (two steps in two slots) never runs a half-written
+# shim.
 SHIM=$OUT/roc-run-shim/roc
 mkdir -p "$(dirname "$SHIM")"
 case $ROC in /*) REAL_ROC=$ROC ;; *) REAL_ROC=$ROOT/$ROC ;; esac
-cat > "$SHIM" <<SHIMEOF
+cat > "$SHIM.$$" <<SHIMEOF
 #!/usr/bin/env bash
 # Made by scripts/ci.sh: \`roc [--flags] FILE.roc ARGS\` as build + exec (no inotify watcher).
 real=$REAL_ROC
@@ -374,7 +387,8 @@ if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
 fi
 exec "\$real" "\${opts[@]}" "\$@"
 SHIMEOF
-chmod +x "$SHIM"
+chmod +x "$SHIM.$$"
+mv "$SHIM.$$" "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
 	# 8798 cannot fail it or answer its tests. The pick runs inside the job (ported: each @PORT@
@@ -385,7 +399,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 8788 "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "$s"
 	done
-	for s in spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2; do
+	for s in spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
 		wanted "$s" && capped "$s" "${ported[@]}" 1 8788 "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 8790 "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
@@ -393,7 +407,9 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
-	skip spec-web-mutants "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-mutants-1 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-mutants-2 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-apps "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-deploy "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -446,6 +462,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
 	capped spec-desktop "${Z[@]}" spec-desktop
+	capped spec-desktop-mutants-1 "${Z[@]}" spec-desktop-mutants-1
+	capped spec-desktop-mutants-2 "${Z[@]}" spec-desktop-mutants-2
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
 		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
 	else
@@ -500,6 +518,8 @@ else
 	skip desktop-test-2 "no cargo (rustup installs it)"
 	skip desktop-test-3 "no cargo (rustup installs it)"
 	skip spec-desktop "no cargo (rustup installs it)"
+	skip spec-desktop-mutants-1 "no cargo (rustup installs it)"
+	skip spec-desktop-mutants-2 "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
 	skip desktop-windows "no cargo (rustup installs it)"
 	skip desktop-dev-window "no cargo (rustup installs it)"

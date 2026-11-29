@@ -18,7 +18,10 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
+//!   zig build spec-web, spec-web-mutants-1, -2  the specs on the web runner and its mutants (scripts/spec-web.sh)
+//!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-desktop-mutants-1, -2  the desktop spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
@@ -377,18 +380,33 @@ pub fn build(b: *std.Build) void {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
-        // The mutants are their own step (spec-web-mutants), so each step stays well under the
-        // 600 s cap of a ci job.
+        // The mutants are their own steps, so each step stays well under the 600 s cap of a ci
+        // job: spec-web-mutants runs them all (421 s after SP5a), spec-web-mutants-1 and -2 every
+        // other one (`--mutants 1/2`, `2/2`; docs/BOINK_SPECS.md 6.12).
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
         if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
-        const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
-        mutants.has_side_effects = true;
-        mutants.step.dependOn(host_step);
-        b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            mutants.has_side_effects = true;
+            mutants.step.dependOn(host_step);
+            if (part.len == 0) {
+                b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+            } else {
+                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+            }
+        }
+        // The example specs of serve.mjs pages that spec-web does not list (scripts/spec-web.sh
+        // --apps, docs/BOINK_SPECS.md 6.12), on the apps of web-apps in build/<opt>: the script
+        // builds no app.
+        const apps = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--apps" });
+        apps.has_side_effects = true;
+        apps.step.dependOn(web_apps_step);
+        b.step("spec-web-apps", "Run the example specs of serve.mjs pages that spec-web does not list on the web runner, on the apps of web-apps").dependOn(&apps.step);
     }
     {
         // The deploy tests (scripts/e2e-deploy.sh, BOINK_CONSOLIDATE DP2, DP3): each deploy example
@@ -404,10 +422,22 @@ pub fn build(b: *std.Build) void {
         // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
         // (tests/spec/emit.roc --driver) on the spec host (cargo feature `spec`, built by
         // scripts/desktop.sh spec-host), each html app on the headless Blitz harness; the
-        // verdict lines equal each spec's golden, and a counter without +1 fails.
-        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe });
+        // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
+        // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
+        // SP5a): spec-desktop-mutants runs them all, spec-desktop-mutants-1 and -2 every other one.
+        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
         run.has_side_effects = true;
         b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--mutants" });
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            mutants.has_side_effects = true;
+            if (part.len == 0) {
+                b.step("spec-desktop-mutants", "Run the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants): each must fail its spec").dependOn(&mutants.step);
+            } else {
+                b.step(b.fmt("spec-desktop-mutants-{s}", .{part}), b.fmt("Run part {s} of the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+            }
+        }
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.

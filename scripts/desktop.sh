@@ -245,7 +245,7 @@ APPS=(
 # script is tests/desktop/DIR/NAME.txt, its output DIR/NAME.expected, its rect and pixel
 # goldens in tests/desktop/DIR/goldens/. The harness suites of M2 to M7, the desktop work
 # queue and perf/keys are specs since SP4c (tests/desktop/DIR/NAME.scm, docs/BOINK_SPECS.md
-# 6.9) on the desktop spec driver (zig build spec-desktop, which also kills the allocation
+# 6.9) on the desktop spec driver (zig build spec-desktop; spec-desktop-mutants kills the allocation
 # limits' and the item label check's mutants of examples/desktop/todos.roc); the scripts both
 # hosts ran (tests/parity) since SP4a. Left here: m2/todos, the harness script of the release
 # host itself (scripts/package-desktop.sh's release smoke and the Windows bundle run it on a
@@ -670,15 +670,17 @@ spec_host() {
 	local dir=$PF/targets/spec/$RT
 	(cd "$PF/host" && "$CARGO" build --release -j6 --features spec) >&2 || return 1
 	mkdir -p "$dir"
-	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.tmp"
+	cp "$CARGO_TARGET_DIR/release/libhost.a" "$dir/libhost.a.spec.$$"
 	(cd "$PF/host" && "$CARGO" build --release -j6) >&2 || return 1
 	cmp -s "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a" || { echo "desktop: spec-host: the plain libhost.a changed after the spec build" >&2; return 1; }
 	local f
-	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || cp -p "$f" "$dir/"; done
-	if cmp -s "$dir/libhost.a.tmp" "$dir/libhost.a"; then rm -f "$dir/libhost.a.tmp"; else mv "$dir/libhost.a.tmp" "$dir/libhost.a"; fi
-	sed 's#inputs_dir: "targets/"#inputs_dir: "targets/spec/"#' "$PF/main.roc" > "$PF/spec.roc.tmp"
-	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec.roc.tmp" || { echo "desktop: spec-host: no inputs_dir in $PF/main.roc" >&2; return 1; }
-	if cmp -s "$PF/spec.roc.tmp" "$PF/spec.roc"; then rm -f "$PF/spec.roc.tmp"; else mv "$PF/spec.roc.tmp" "$PF/spec.roc"; fi
+	for f in "$TARGET"/*; do [ "$(basename "$f")" = libhost.a ] || put "$f" "$dir/$(basename "$f")"; done
+	put "$dir/libhost.a.spec.$$" "$dir/libhost.a"
+	rm -f "$dir/libhost.a.spec.$$"
+	sed 's#inputs_dir: "targets/"#inputs_dir: "targets/spec/"#' "$PF/main.roc" > "$PF/spec.roc.$$"
+	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec.roc.$$" || { echo "desktop: spec-host: no inputs_dir in $PF/main.roc" >&2; return 1; }
+	put "$PF/spec.roc.$$" "$PF/spec.roc"
+	rm -f "$PF/spec.roc.$$"
 	echo "$ROOT/$PF/spec.roc"
 }
 
@@ -691,17 +693,50 @@ spec_ops() {
 	b=$(boink_bin) || return 1
 	axes=$("$b" flavor --list --platform=desktop | awk '$1 == "ops.roc" { $1 = ""; print }' | tr -s ' ' ',' | sed 's/^,//; s/,$//') || return 1
 	[ -n "$axes" ] || { echo "desktop: no flavor ops.roc in boink flavor --list --platform=desktop" >&2; return 1; }
-	"$b" flavor --platform=desktop --axes="$axes" -o "$PF/spec_ops.roc" "$PF/spec.roc" || { echo "desktop: boink flavor did not make $PF/spec_ops.roc" >&2; return 1; }
-	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec_ops.roc" || { echo "desktop: spec-ops: $PF/spec_ops.roc lost the spec host's inputs_dir" >&2; return 1; }
+	"$b" flavor --platform=desktop --axes="$axes" -o "$PF/spec_ops.roc.$$" "$PF/spec.roc" || { echo "desktop: boink flavor did not make $PF/spec_ops.roc" >&2; return 1; }
+	grep -q 'inputs_dir: "targets/spec/"' "$PF/spec_ops.roc.$$" || { echo "desktop: spec-ops: $PF/spec_ops.roc lost the spec host's inputs_dir" >&2; return 1; }
+	put "$PF/spec_ops.roc.$$" "$PF/spec_ops.roc"
+	rm -f "$PF/spec_ops.roc.$$"
 	echo "$ROOT/$PF/spec_ops.roc"
 }
 
-host() {
+# put SRC DST: DST becomes a copy of SRC, by a rename and only when they differ, so a link
+# that reads DST meanwhile (another job of this tree) sees the old file or the new one.
+put() {
+	cmp -s "$1" "$2" && return 0
+	cp -p "$1" "$2.tmp.$$" && mv "$2.tmp.$$" "$2"
+}
+
+# with_host_lock CMD...: CMD holding .tmp/desktop/host.lock, so two jobs of this tree (the
+# spec-desktop-mutants parts, desktop-host or desktop-test-N beside spec-desktop) do not
+# build the host's cargo flavors over each other: the plain, spec and dev builds write the
+# same target/release/libhost.a, and boink-bin may build boink into $OUT/boink. Re-entrant
+# (HOST_LOCKED, exported for the commands CMD runs): a second flock on a second open of the
+# file would wait on its own holder. The lock is let go when CMD ends, so a test that runs
+# after `host` does not hold it.
+with_host_lock() {
+	if [ -n "${HOST_LOCKED:-}" ]; then
+		"$@"
+		return
+	fi
+	exec 7> "$OUT/host.lock"
+	flock 7
+	export HOST_LOCKED=1
+	"$@"
+	local rc=$?
+	unset HOST_LOCKED
+	exec 7>&-
+	return $rc
+}
+
+# The plain host into $TARGET, under the host lock.
+host() { with_host_lock host_build; }
+host_build() {
 	[ -n "$RT" ] || { echo "desktop: no host target for $OS $(uname -m)"; return 1; }
 	blitz
 	(cd "$PF/host" && "$CARGO" build --release -j6)
 	mkdir -p "$TARGET"
-	cp "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
+	put "$CARGO_TARGET_DIR/release/libhost.a" "$TARGET/libhost.a"
 	# libhost.a defines every hosted function of main.roc (AW2).
 	python3 -I scripts/hosted-check.py "$PF/main.roc" "$TARGET/libhost.a"
 	case $OS in
@@ -1252,7 +1287,7 @@ edits() {
 # 12, "Allocation gate, patch tests, SDK ops flavor, dev quit file"). The harness line
 # `allocs NAME` checks the Roc allocation calls and requested bytes of the last update
 # against tests/desktop/alloc_limits.txt: the `(host allocs NAME)` lines of the specs of
-# ALLOC_SPECS on the desktop spec driver (zig build spec-desktop, which also shows that a
+# ALLOC_SPECS on the desktop spec driver (zig build spec-desktop; spec-desktop-mutants shows that a
 # mutant of examples/desktop/todos.roc with one more copy per update fails on its limits;
 # SP4c) and the `allocs` lines of the sets' scripts (sets). This sub-command runs them with
 # ALLOC_RECORD=1 and prints the measured lines (`alloc-limit KEY CALLS BYTES`).
@@ -1845,10 +1880,10 @@ ui) shift; host > /dev/null; ui "$@" ;;
 perf) host > /dev/null; tests/desktop/perf/run.sh; ROC="$ROC" tests/desktop/perf/biglist.sh ;;
 run) shift; host > /dev/null; run_app "$@" ;;
 build) shift; host > /dev/null; build_app "$@" ;;
-dev-host) dev_host ;;
-spec-host) spec_host ;;
-spec-ops) spec_ops ;;
-boink-bin) boink_bin ;;
+dev-host) with_host_lock dev_host ;;
+spec-host) with_host_lock spec_host ;;
+spec-ops) with_host_lock spec_ops ;;
+boink-bin) with_host_lock boink_bin ;;
 dev-specs) shift; host > /dev/null; if [ "${1:-}" = --window ]; then specs_window; else specs_test; fi ;;
 sets) host > /dev/null; sets ;;
 scopes) host > /dev/null; scopes ;;
