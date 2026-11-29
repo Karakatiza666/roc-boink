@@ -24,7 +24,7 @@
 //!   zig build macos-engine-test  its tests: the T4 replay on the adapter, the aarch64-macos symbol check
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
-//! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
+//! -De2e-port=<port>, -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
 //! -Dtarget=<triple> and -Dmacos-optimize=<mode> (zig build macos-engine; default aarch64-macos.11.0, safe).
 
 const std = @import("std");

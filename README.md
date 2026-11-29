@@ -71,7 +71,7 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-Dsmall-buffers` | off | Tiny initial host buffers, so every render tests buffer growth |
 | `-Droc=<path>` | `tools/roc/roc` | Roc compiler |
 | `-De2e-port=<port>` | `8787` | Joy dev server port for `zig build e2e` |
-| `-De2e-boink-port=<port>` | `8788` | Boink dev server port |
+| `-De2e-web-port=<port>` | `8788` | Boink dev server port |
 | `-Dboink-release` | off | Build the Boink examples with the release host and no render law check (the browser tests need the check build) |
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
 | `-Drelease-url=<url>` | GitHub release of the version | Base URL that the release bundles will be downloaded from |
