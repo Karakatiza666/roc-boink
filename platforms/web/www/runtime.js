@@ -226,7 +226,7 @@ function imports(module, wait, io) {
   return { env };
 }
 
-export async function mount({ wasm, root, flags = '', check = false, hydrate = false, storagePrefix = '' }) {
+export async function mount({ wasm, root, flags = '', check = false, hydrate = false, storagePrefix = (typeof wasm === 'string' ? new URL(wasm, location).pathname : '') + ':' }) {
   const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
   const module = await WebAssembly.compile(bytes);
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
@@ -1586,6 +1586,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case 82:
       case 83:
       case 84: {
+        // A canceled task writes and saves nothing (status 2).
+        if (!live && (k === 71 || k === 72 || k === 82)) return 2;
         const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, u8().slice(cp, cp + cl));
         return answer(out, s, t, n, b);
       }

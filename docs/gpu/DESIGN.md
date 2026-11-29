@@ -878,7 +878,11 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (platforms/macos/engine/store.zig:
-UserDefaults, the open panel and drops). The desktop and DVUI hosts answer 4 to all of them for now. A
+UserDefaults, the open panel and drops). The desktop and DVUI hosts answer 4 to all of them for now. On the
+web, 70 to 73 and 82 to 84 do not wait (`NO_WAIT_HI` in host.zig, the plain import `js_io`): no other task runs
+between a task's `storage_get!` and its `storage_set!`. A canceled task's 71, 72 and 82 are dropped (status 2,
+nothing written or saved). The web keys are under the mount option `storagePrefix` (default: the path of the
+wasm URL and `:`, so the dev server's `boink-dev-keep` and the keys of another app on the origin are out of reach). A
 picked file reaches the app as a handle in an event's payload: the refused count (past 64 live files),
 then `ID\tSIZE\tMIME\tNAME` lines (`Ctx.picked`).
 

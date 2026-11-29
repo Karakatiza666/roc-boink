@@ -1,0 +1,61 @@
+app [Model, init!, view] {
+	pf: platform "../platforms/web/main.roc",
+	core: "../packages/core/main.roc",
+	html: "../packages/html/main.roc",
+}
+
+import html.Html exposing [attr, el, text, on_click]
+import core.Ctx
+import core.Io
+import core.View
+
+# Storage in direct-style tasks on the web (docs/gpu/DESIGN.md 5.3, kinds 70 to 73 and 82
+# to 84), tested by tests/e2e/storage_test.roc.
+# - `#a` and `#b`: two tasks that start at the mount, in one turn. Each reads "n" and
+#   writes n + 1. A storage call does not wait, so no task runs between the read and the
+#   write of another: they give 1 and 2, and "n" is 2.
+# - `#late` (in a `show`) and `#kept`: a task that waits 0.5 s, ignores the wait's
+#   answer, then writes its key. The test hides `#late` while it waits: a canceled task
+#   writes nothing. `#kept` is not canceled, so its key is written.
+Model : { shown : Bool }
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { shown: Bool.False }
+
+bump! : Str, Io({}) => Try(Str, [Canceled])
+bump! = |_k, io| {
+	n = U64.from_str(io.storage_get!("n") ?? "0") ?? 0
+	io.storage_set!("n", (n + 1).to_str())
+	Ok((n + 1).to_str())
+}
+
+# Write `key` after a wait, whatever the wait answered (a canceled task's wait gives
+# `Canceled` at once, and this task goes on to the write). Then the task ends with the
+# wait's answer: a canceled task that ended with `Ok` would settle a block that went.
+write_after! : Str, Io({}) => Try(Str, [Canceled])
+write_after! = |key, io| {
+	got = io.get_text!("/after/500")
+	io.storage_set!(key, "written")
+	match got {
+		Ok(_) => Ok(key)
+		Err(_) => Err(Canceled)
+	}
+}
+
+shows : Str, Str -> View(Model)
+shows = |id, k| el("p", [attr("id", id)], [text(k)])
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			el("button", [attr("id", "show"), on_click(|m| { ..m, shown: Bool.True })], [text("show")]),
+			el("button", [attr("id", "hide"), on_click(|m| { ..m, shown: Bool.False })], [text("hide")]),
+			Html.await(|_| "a", bump!, text("a..."), |v| shows("a", v), |_| text("a failed")),
+			Html.await(|_| "b", bump!, text("b..."), |v| shows("b", v), |_| text("b failed")),
+			Html.show(|m| m.shown, el("section", [], [Html.await(|_| "late", write_after!, el("i", [attr("id", "late-wait")], [text("late...")]), |v| shows("late", v), |_| text("late failed"))])),
+			Html.await(|_| "kept", write_after!, text("kept..."), |v| shows("kept", v), |_| text("kept failed")),
+		],
+	)

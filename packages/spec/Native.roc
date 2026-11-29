@@ -784,9 +784,10 @@ digest = |stubs, alg, bytes|
 # runner in spec mode: it goes to its suggested name); any other kind answers 4.
 call_answer : State(s), U32, U64, Str, List(U8) -> (State(s), Ctx.Payload)
 call_answer = |st, kind, num, text, bytes| {
-	ok = time_payload(st.now)
+	# `time` 0, as the web host (it answers a `Call` with no number).
+	ok = time_payload(0)
 	no = { ..ok, status: 4 }
-	area = |store| if num == 1 st.session else store
+	area = |store| if num != 0 st.session else store
 	file = st.files.find_first(|f| f.id.to_u64() == num)
 	match TestHost.call_op(kind, num, text, bytes) {
 		CurrentUrl => (st, { ..ok, value: st.location })
@@ -822,7 +823,11 @@ call_answer = |st, kind, num, text, bytes| {
 				Ok(f) => ({ ..st, saved: st.saved.append({ name, bytes: f.bytes }) }, { ..ok, value: name })
 				Err(_) => (st, no)
 			}
-		ReleaseFile(_) => ({ ..st, files: st.files.keep_if(|f| f.id.to_u64() != num) }, ok)
+		ReleaseFile(_) =>
+			match file {
+				Ok(_) => ({ ..st, files: st.files.keep_if(|f| f.id.to_u64() != num) }, ok)
+				Err(_) => (st, no)
+			}
 		FileUrl(_) =>
 			match file {
 				Ok(f) => (st, { ..ok, value: "file://<spec>/${f.name}" })
