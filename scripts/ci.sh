@@ -396,18 +396,19 @@ mv "$SHIM.$$" "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
 	# 8798 cannot fail it or answer its tests. The pick runs inside the job (ported: each @PORT@
-	# argument becomes the port free-port.sh COUNT BASE prints), after job.sh's slot wait: a port
+	# argument becomes the port free-port.sh COUNT auto prints: a random start in 20000..29899, away
+	# from the fixed 8788..8798 of runs on older bases), after job.sh's slot wait: a port
 	# picked when the step was queued can be taken by another run while it waits.
 	ported=(bash -c 'n=$1 b=$2 fp=$3; shift 3; p=$("$fp" "$n" "$b") || exit 1; a=(); for x in "$@"; do a+=("${x//@PORT@/$p}"); done; exec "${a[@]}"' ported)
 	FP="$ROOT/scripts/free-port.sh"
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
-		wanted "$s" && capped "$s" "${ported[@]}" 1 8788 "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "$s"
+		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "$s"
 	done
 	for s in spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
-		wanted "$s" && capped "$s" "${ported[@]}" 1 8788 "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
+		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
-	wanted l3-sets && capped l3-sets "${ported[@]}" 3 8790 "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
-	wanted dev-web && capped dev-web "${ported[@]}" 2 8796 "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
+	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
+	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
