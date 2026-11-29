@@ -231,6 +231,23 @@ void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, s
  * waiting). The tasks run before it returns. */
 void boink_engine_work_done(void);
 
+/* Storage (M11; core Ctx.storage_get! and the rest): an entry of the app's local store (`area`
+ * 0) or its session store (1), with no write back. Load the app's defaults dictionary with it
+ * before boink_engine_start. The store outlives boink_engine_deinit. */
+void boink_engine_storage_put(uint32_t area, const uint8_t *key, size_t key_len, const uint8_t *value,
+                              size_t value_len);
+
+/* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
+ * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
+ * engine keeps 64 picked files already (the payload counts it as refused). */
+uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8_t *name, size_t name_len,
+                               const uint8_t *mime, size_t mime_len, uint64_t size);
+
+/* The end of save `id` (boink_host_save), on the main thread, outside the engine: status 200
+ * and the path it went to, 7 the user dismissed the panel, 6 it failed (`where` the reason).
+ * The tasks run before it returns. */
+void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 
@@ -262,6 +279,18 @@ void boink_host_http_cancel(uint32_t id);
 /* A worker thread has an answer (M18): call boink_engine_work_done soon, on the main thread,
  * as a turn of its own. Called on a worker thread, at most once until that call. */
 void boink_host_work_wake(void);
+
+/* Storage (M11): keep `value` under `key` in the app's defaults dictionary (`present` 0:
+ * remove the key). Called on the main thread for each change of the local store. */
+void boink_host_storage_write(const uint8_t *key, size_t key_len, const uint8_t *value, size_t value_len,
+                              uint32_t present);
+
+/* A save (M13, Ctx.save_file!, save_copy!): show the save panel with the suggested name; write
+ * `body`, or copy the file at `path` when `path_len` > 0 (all borrowed for the call). Answer
+ * with boink_engine_save_done on the main thread, as a turn of its own. Called on the main
+ * thread, from a task's fiber. */
+void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const uint8_t *body, size_t body_len,
+                     const uint8_t *path, size_t path_len);
 
 #ifdef __cplusplus
 }

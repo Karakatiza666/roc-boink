@@ -121,6 +121,11 @@ extern fn boink_engine_test_worker_pool(n: u32) void;
 extern fn boink_engine_test_workers(out: *[10]u64) void;
 extern fn boink_engine_test_work_wait(ms: u64) u32;
 extern fn boink_engine_work_done() void;
+extern fn boink_engine_storage_put(area: u32, k: [*]const u8, kn: usize, v: [*]const u8, vn: usize) void;
+extern fn boink_engine_test_files_sim(on: u32) void;
+extern fn boink_engine_test_file_add(n: [*]const u8, nn: usize, m: [*]const u8, mn: usize, b: [*]const u8, bn: usize) u32;
+extern fn boink_engine_test_storage_get(k: [*]const u8, kn: usize, len: *usize) ?[*]const u8;
+extern fn boink_engine_test_saved(n: [*]const u8, nn: usize, len: *usize) ?[*]const u8;
 
 /// HTTP (M12): this host has no transport, every request waits in the engine's simulation
 /// (`boink_engine_test_http_sim`, always on), so the real entries are never reached.
@@ -130,6 +135,20 @@ export fn boink_host_http_start(_: u32, _: [*]const u8, _: usize, _: [*]const u8
 export fn boink_host_http_cancel(_: u32) void {
     std.process.exit(3);
 }
+
+/// Storage and picked files (M11, M13): the store stays in the engine (a spec's
+/// `local-storage` seeds it), and a save is recorded there (`boink_engine_test_files_sim`,
+/// always on): this host has no defaults database and no save panel.
+export fn boink_host_storage_write(_: [*]const u8, _: usize, _: [*]const u8, _: usize, _: u32) void {}
+export fn boink_host_save(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: [*]const u8, _: usize) void {
+    std.process.exit(3);
+}
+
+/// The files of the spec's setup (`file NAME TYPE TEXT`), which `files` and `drop` pick.
+const SetupFile = struct { name: []const u8, mime: []const u8, text: []const u8 };
+var SETUP_FILES: std.ArrayList(SetupFile) = .empty;
+/// The spec's `args`, for a `reload`.
+var SPEC_FLAGS: []const u8 = "";
 
 /// The fake clock of the running step list (`Sink.now`), for `boink_host_now`.
 var NOW: ?*const i64 = null;
@@ -1467,7 +1486,7 @@ const Loc = struct { by: By, name: []const u8, arg: []const u8, nth: ?usize };
 /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
 fn roleTags(role: []const u8) ?[]const []const u8 {
     const eq = std.mem.eql;
-    if (eq(u8, role, "button")) return &.{"button"};
+    if (eq(u8, role, "button")) return &.{ "button", "file-button" };
     if (eq(u8, role, "checkbox")) return &.{"checkbox"};
     if (eq(u8, role, "textbox")) return &.{ "text-field", "text-area" };
     if (eq(u8, role, "slider")) return &.{"slider"};
@@ -1721,6 +1740,44 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         }
         return;
     }
+    if (eq(u8, verb, "reload")) {
+        // A fresh start with the same store (upstream `reload`): the engine again, its picked
+        // files, timers and tasks gone; the fake clock goes on.
+        if (rest.len != 0) return error.BadStep;
+        boink_engine_ops_clear();
+        boink_engine_deinit();
+        const now = s.now;
+        s.* = Sink.init();
+        s.now = now;
+        s.anim_on = true;
+        boink_engine_test_http_sim(1);
+        boink_engine_start(SPEC_FLAGS.ptr, SPEC_FLAGS.len, if (NOCHECK) 0 else 1);
+        s.calls += boink_engine_test_calls();
+        s.sync();
+        return;
+    }
+    if (eq(u8, verb, "expect-storage") or eq(u8, verb, "expect-no-storage")) {
+        const want_value = eq(u8, verb, "expect-storage");
+        if (rest.len != @as(usize, if (want_value) 2 else 1)) return error.BadStep;
+        const k = try text1(rest, 0);
+        var n: usize = 0;
+        const got = boink_engine_test_storage_get(k.ptr, k.len, &n);
+        if (!want_value) {
+            if (got) |g| return failf("\"{s}\" is \"{s}\"", .{ k, g[0..n] });
+            return;
+        }
+        const g = got orelse return failf("no \"{s}\" in storage", .{k});
+        if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" is \"{s}\"", .{ k, g[0..n] });
+        return;
+    }
+    if (eq(u8, verb, "expect-saved")) {
+        if (rest.len != 2) return error.BadStep;
+        const name = try text1(rest, 0);
+        var n: usize = 0;
+        const g = boink_engine_test_saved(name.ptr, name.len, &n) orelse return failf("no save to \"{s}\"", .{name});
+        if (!std.mem.eql(u8, g[0..n], try text1(rest, 1))) return failf("\"{s}\" has \"{s}\"", .{ name, g[0..n] });
+        return;
+    }
     if (eq(u8, verb, "expect-law")) {
         if (rest.len != 0) return error.BadStep;
         if (VIOLATIONS != 0) return failf("{d} convention reports", .{VIOLATIONS});
@@ -1912,11 +1969,42 @@ fn specStep(s: *Sink, w: []const []const u8) Bad!void {
         const want = eq(u8, verb, "check");
         if (checked(n) == want) return;
         return send(s, h, "change", if (want) "true" else "false");
+    } else if (eq(u8, verb, "files") or eq(u8, verb, "drop")) {
+        return pick(s, h, eq(u8, verb, "drop"), args);
     }
     return error.BadStep;
 }
 
-const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file" };
+/// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's files
+/// get handles in the engine (`boink_engine_test_file_add`; past 64 live they are refused)
+/// and the element gets its `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME`
+/// lines (as the Swift host's open panel and drop give it).
+fn pick(s: *Sink, h: u32, dropped: bool, names: []const []const u8) Bad!void {
+    if (names.len == 0) return error.BadStep;
+    const want = if (dropped) "drop-zone" else "file-button";
+    if (!std.mem.eql(u8, s.node(h).name, want)) return failf("{s} needs a {s}, got {s}", .{ if (dropped) "drop" else "files", want, s.node(h).name });
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(gpa);
+    var refused: usize = 0;
+    for (names) |w| {
+        if (!isQuoted(w)) return error.BadStep;
+        const f = for (SETUP_FILES.items) |x| {
+            if (std.mem.eql(u8, x.name, w[1..])) break x;
+        } else return failf("no file \"{s}\" in the setup", .{w[1..]});
+        const id = boink_engine_test_file_add(f.name.ptr, f.name.len, f.mime.ptr, f.mime.len, f.text.ptr, f.text.len);
+        if (id == 0) {
+            refused += 1;
+            continue;
+        }
+        lines.print(gpa, "\n{d}\t{d}\t{s}\t{s}", .{ id, f.text.len, f.mime, f.name }) catch oom();
+    }
+    var payload: std.ArrayList(u8) = .empty;
+    defer payload.deinit(gpa);
+    payload.print(gpa, "{d}{s}", .{ refused, lines.items }) catch oom();
+    return send(s, h, "files", payload.items);
+}
+
+const SetupVerbs = [_][]const u8{ "app", "args", "seed", "initial-location", "file", "local-storage", "session-storage" };
 
 const SpecStep = struct { text: []const u8, place: []const u8, w: []const []const u8 };
 
@@ -1960,6 +2048,11 @@ fn runSpec(text: []const u8) u8 {
         };
         if (setup) {
             if (std.mem.eql(u8, w[0], "args") and w.len == 2 and isQuoted(w[1])) flags = w[1][1..];
+            if (std.mem.eql(u8, w[0], "file") and w.len == 4) SETUP_FILES.append(gpa, .{ .name = w[1][1..], .mime = w[2][1..], .text = w[3][1..] }) catch oom();
+            if ((std.mem.eql(u8, w[0], "local-storage") or std.mem.eql(u8, w[0], "session-storage")) and w.len == 3) {
+                const k, const v = .{ w[1][1..], w[2][1..] };
+                boink_engine_storage_put(@intFromBool(std.mem.eql(u8, w[0], "session-storage")), k.ptr, k.len, v.ptr, v.len);
+            }
             continue;
         }
         if (list.items.len >= MAX_STEPS) {
@@ -1974,6 +2067,7 @@ fn runSpec(text: []const u8) u8 {
     NOW = &s.now;
     s.anim_on = true;
     STARTED = true;
+    SPEC_FLAGS = flags;
     boink_engine_start(flags.ptr, flags.len, if (NOCHECK) 0 else 1);
     s.calls += boink_engine_test_calls();
     s.sync();
@@ -2070,6 +2164,7 @@ pub export fn main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
         return 2;
     }
     boink_engine_test_http_sim(1);
+    boink_engine_test_files_sim(1);
     TIME = std.c.getenv("BOINK_TIME") != null;
     NOCHECK = std.c.getenv("BOINK_NOCHECK") != null;
     const code = run(argv[1]);

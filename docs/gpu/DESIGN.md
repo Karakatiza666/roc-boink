@@ -867,7 +867,20 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 51 | spawn a child | as 50 (no stdin) | 200, `num` id (owned by the innermost scope) | no |
 | 52, 55 | its next stdout line; its exit | `num` id | 52: 200 `body`, 0 end; 55: 200 `num` code | yes |
 | 53, 54, 56 | write its stdin; close it; SIGTERM | `num` id (53: `body`) | 200, 3 gone | no |
-| 81 | digest of a picked file (`Ctx.digest_file!`) | `num` the file id; `text` as 16 | 200 `body` the hash; 4 no such file, 6 unreadable (web; the other hosts answer 0 until M13) | yes |
+| 70 | storage get (`Ctx.storage_get!`, `session_get!`) | `num` 0 local, 1 session; `text` key | 200 `text` the value, 7 missing | no |
+| 71, 72 | storage set; remove | `num` as 70; `text` key; 71: `body` the value | 200 (6 the store failed: web quota) | no |
+| 73 | storage keys | `num` as 70 | 200, `body` the keys sorted, one per line | no |
+| 80 | read a picked file (`Ctx.read_file!`, `read_file_range!`) | `num` the file id; `text` `""` the whole file, or `START\tLEN` | 200 `body`; 4 no such file (released, or a reload), 6 unreadable (`text`), 8 a whole read over 256 MiB (`num` the size) | yes (web); no (macOS: the engine reads on the main thread) |
+| 81 | digest of a picked file (`Ctx.digest_file!`) | `num` the file id; `text` as 16 | 200 `body` the hash; 4, 6, 8 as 80 | as 80 |
+| 82 | save (`Ctx.save_file!`, `save_copy!`) | `num` 0 saves `body`, a file id saves a copy of it; `text` the suggested name | 200 `text` where it went (web: always 200 and the name, a download), 7 dismissed, 4 no such file, 6 failed | yes (macOS: the save panel) |
+| 83 | release a picked file (`Ctx.release_file!`) | `num` the file id | 200 | no |
+| 84 | URL of a picked file (`Ctx.file_url!`) | `num` the file id | 200 `text` (web `blob:`, macOS `file://` and the path); 4 | no |
+
+Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
+the `File` objects of an input's or a drop's event) and on macOS (platforms/macos/engine/store.zig:
+UserDefaults, the open panel and drops). The desktop and DVUI hosts answer 4 to all of them for now. A
+picked file reaches the app as a handle in an event's payload: the refused count (past 64 live files),
+then `ID\tSIZE\tMIME\tNAME` lines (`Ctx.picked`).
 
 `Ctx.Effect` `Call(kind, num, text, bytes)` (step C0 of M11) sends one of these kinds from a handler
 with a reply: the reply payload is the answer (`status`, `time` the number, `value` the text, `body`).

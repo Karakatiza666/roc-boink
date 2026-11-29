@@ -226,7 +226,7 @@ function imports(module, wait, io) {
   return { env };
 }
 
-export async function mount({ wasm, root, flags = '', check = false, hydrate = false }) {
+export async function mount({ wasm, root, flags = '', check = false, hydrate = false, storagePrefix = '' }) {
   const bytes = typeof wasm === 'string' ? await (await fetch(wasm)).arrayBuffer() : wasm;
   const module = await WebAssembly.compile(bytes);
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
@@ -1175,17 +1175,65 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       );
   }
 
-  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest,
-  // 81 the digest of a picked file (4: no such file, 6: it failed).
+  // Storage (70 get, 71 set, 72 remove, 73 keys; `num` 1 the session area; keys under the
+  // mount option `storagePrefix`). An answer [status, text, body, num].
+  function store(k, num, text, data) {
+    const s = num ? sessionStorage : localStorage;
+    const key = storagePrefix + text;
+    try {
+      if (k === 70) return s.getItem(key) == null ? [7] : [200, s.getItem(key)];
+      if (k === 71) s.setItem(key, decoder.decode(data));
+      else if (k === 72) s.removeItem(key);
+      else {
+        const keys = Object.keys(s).filter((n) => n.startsWith(storagePrefix)).map((n) => n.slice(storagePrefix.length));
+        return [200, '', encoder.encode(keys.sort().join('\n'))];
+      }
+      return [200];
+    } catch (err) {
+      console.error(`boink: storage: ${err}`);
+      return [6, String(err)];
+    }
+  }
+
+  // A picked file `num` (80 read, `text` "START\tLEN" a range; 81 digest; 82 save, `num` 0
+  // the body; 83 release; 84 a `blob:` URL). An answer, or a promise of one for 80 and 81.
+  function pickedFile(k, num, text, data) {
+    const f = files.get(num);
+    if (k === 82) {
+      if (num && !f) return [4];
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(f || new Blob([data]));
+      a.download = text;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href));
+      return [200, text];
+    }
+    if (!f) return [4];
+    if (k === 83) {
+      URL.revokeObjectURL(f.url);
+      files.delete(num);
+      return [200];
+    }
+    if (k === 84) return [200, (f.url ||= URL.createObjectURL(f))];
+    const [at, len] = k === 80 && text ? text.split('\t').map(Number) : [0, f.size];
+    if (!text && f.size > 268435456) return [8, '', undefined, f.size];
+    return f
+      .slice(at, at + len)
+      .arrayBuffer()
+      .then((b) => (k === 80 ? b : crypto.subtle.digest(text, b)))
+      .then((b) => [200, '', new Uint8Array(b)], (err) => [6, String(err)]);
+  }
+
+  // A `Ctx.Effect` `Call` (kinds in docs/gpu/DESIGN.md 5.3): 6 the URL, 16 a digest, 70 to
+  // 73 storage, 80 to 84 picked files.
   function call(e) {
-    const failed = () => replyCall(e.id, 6);
-    const hash = (data) => crypto.subtle.digest(e.text, data).then((buf) => replyCall(e.id, 200, '', new Uint8Array(buf)), failed);
-    const f = files.get(e.num);
-    if (e.kind === 6) replyCall(e.id, 200, currentUrl());
-    else if (e.kind === 16) hash(e.data);
-    else if (e.kind !== 81) replyCall(e.id, 3, `not on the web: kind ${e.kind}`);
-    else if (f) f.arrayBuffer().then(hash, failed);
-    else replyCall(e.id, 4);
+    const k = e.kind;
+    const done = ([s, t, b, n]) => replyCall(e.id, s, t, b, n);
+    if (k === 6) done([200, currentUrl()]);
+    else if (k === 16) crypto.subtle.digest(e.text, e.data).then((h) => done([200, '', new Uint8Array(h)]), () => done([6]));
+    else if (k >= 70 && k <= 73) done(store(k, e.num, e.text, e.data));
+    else if (k >= 80 && k <= 84) Promise.resolve(pickedFile(k, e.num, e.text, e.data)).then(done);
+    else done([3, `not on the web: kind ${k}`]);
   }
 
   function dropKeyed(key) {
@@ -1531,6 +1579,16 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case 25:
       case 28:
         return wsNow(k, num, text, u8().slice(cp, cp + cl), out);
+      case 70:
+      case 71:
+      case 72:
+      case 73:
+      case 82:
+      case 83:
+      case 84: {
+        const [s, t, b, n] = (k < 80 ? store : pickedFile)(k, num, text, u8().slice(cp, cp + cl));
+        return answer(out, s, t, n, b);
+      }
       case 1:
       case 2:
       case 3:
@@ -1541,7 +1599,9 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       case 24:
       case 60:
       case 61:
-      case 63: {
+      case 63:
+      case 80:
+      case 81: {
         const t = ioTasks.get(task);
         // A join, a first or a scope close needs the spawns and defers made so far.
         if (k >= 60) drainEffects();
@@ -1608,7 +1668,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           while (at >= 0 && t.scopes.length > at) await closeScope(t.scopes.pop());
         }
         canceled = false;
-      } else if (k === 20) return await wsConnect(t, num, text, out, stop);
+      } else if (k === 80 || k === 81) [status, rtext = '', body = new Uint8Array(), rnum = 0] = await Promise.race([pickedFile(k, num, text), stop.then(() => [2])]);
+      else if (k === 20) return await wsConnect(t, num, text, out, stop);
       else if (k === 23 || k === 24) return await wsReceive(num, k === 24 ? Number(text) : -1, out, stop);
       else {
         // "METHOD URL\nname\tvalue..."; `boink-max-bytes` is the body limit, not a header.

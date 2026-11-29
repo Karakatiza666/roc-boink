@@ -111,6 +111,7 @@ Emit := [].{
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+			Storage({ area, key, value }) => "${if (area == Local) "local-storage" else "session-storage"} ${Emit.quote(key)} ${Emit.quote(value)}"
 		}
 
 	view_name : [Html, Dvui, Macos] -> Str
@@ -151,7 +152,10 @@ Emit := [].{
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork => []
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload => []
+			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
+			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
+			ExpectNoStorage(k) => [q(k)]
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
@@ -573,6 +577,30 @@ expect {
 		\\
 	match Step.parse(text) {
 		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## Storage and picked files (M11, M13): the setup's store and files, the steps that pick,
+## drop, reload and check, as canonical lines and back; a pick names a file of the setup.
+expect {
+	text =
+		\\(test "f" (setup (local-storage "laps" "[1]") (session-storage "tab" "2") (file "a.txt" "text/plain" "hi")) (steps (files (role button :name "Choose") "a.txt") (drop (css "drop-zone") "a.txt") (reload) (expect-storage "laps" "[1]") (expect-no-storage "x") (expect-saved "a.txt" "hi")))
+	want =
+		\\test "f"
+		\\local-storage "laps" "[1]"
+		\\session-storage "tab" "2"
+		\\file "a.txt" "text/plain" "hi"
+		\\files role button "Choose" "a.txt"
+		\\drop css "drop-zone" "a.txt"
+		\\reload
+		\\expect-storage "laps" "[1]"
+		\\expect-no-storage "x"
+		\\expect-saved "a.txt" "hi"
+		\\
+	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Desktop).is_err()
 		Err(_) => Bool.False
 	}
 }

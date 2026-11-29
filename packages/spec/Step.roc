@@ -4,7 +4,7 @@ import Scm
 ##
 ## ```scheme
 ## (test "name"
-##   (setup ...)   ; optional: app, args, seed, initial-location, file
+##   (setup ...)   ; optional: app, args, seed, initial-location, file, local-storage, session-storage
 ##   (steps ...))  ; at least one step
 ## ```
 ##
@@ -92,6 +92,12 @@ Step := [
 	WorkerPool(U64),
 	AwaitWork,
 	ExpectWorkers(List({ name : Str, count : U64 })),
+	Files({ target : Loc, names : List(Str) }),
+	Drop({ target : Loc, names : List(Str) }),
+	Reload,
+	ExpectStorage(Str, Str),
+	ExpectNoStorage(Str),
+	ExpectSaved(Str, Str),
 	Host({ words : List(Str), nth : [Unique, Nth(U64)] }),
 ].{
 	is_eq : _
@@ -115,7 +121,9 @@ Step := [
 	Host : [Native, Web, Desktop, Dvui, DvuiWalk, Macos]
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
-	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str })]
+	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
+	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
+	Setup : [App({ path : Str, view : [Html, Dvui, Macos] }), Args(Str), Seed(U64), InitialLocation(Str), File({ name : Str, mime : Str, text : Str }), Storage({ area : [Local, Session], key : Str, value : Str })]
 
 	## A step, the hosts of its `only` block (empty: a core step) and where
 	## it was written.
@@ -202,6 +210,13 @@ Step := [
 					}
 					$files = $files.append(f.name)
 				}
+				Storage({ area, key, .. }) => {
+					n = "${if (area == Local) "local-storage" else "session-storage"} \"${key}\""
+					if $seen.contains(n) {
+						return Err({ pos: s.pos, message: "${n} is given more than once" })
+					}
+					$seen = $seen.append(n)
+				}
 				other => {
 					# One app per view vocabulary: the HTML runners run the html one,
 					# DVUI the dvui one (docs/BOINK_SPECS.md 7).
@@ -220,6 +235,15 @@ Step := [
 		for p in parts.steps {
 			if p.only.is_empty() and Step.is_host(p.step) {
 				return Err({ pos: p.pos, message: "${Step.name(p.step)} is a host step; put it in (only HOST ...)" })
+			}
+			match p.step {
+				Files({ names, .. }) | Drop({ names, .. }) =>
+					for n in names {
+						if !$files.contains(n) {
+							return Err({ pos: p.pos, message: "no file \"${n}\" in the setup; add (file \"${n}\" TYPE TEXT)" })
+						}
+					}
+				_ => {}
 			}
 		}
 		Ok({ name: parts.name, setup: parts.setup.map(|s| s.item), steps: parts.steps })
@@ -369,8 +393,17 @@ Step := [
 					_ => Bool.False
 				},
 		)
+		has_storage = spec.setup.any(
+			|s|
+				match s {
+					Storage(_) => Bool.True
+					_ => Bool.False
+				},
+		)
 		match host {
 			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
+			Desktop | Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
+			Web if has_storage => Err("local-storage does not run on web: storage steps come with SP5 (roc-playwright add_init_script!)")
 			_ => Ok({})
 		}
 	}
@@ -386,6 +419,8 @@ Step := [
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
+			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
+			(Web, Reload) | (Web, ExpectStorage(_, _)) | (Web, ExpectNoStorage(_)) => Ok("storage steps come with SP5 (roc-playwright add_init_script!)")
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
@@ -462,6 +497,7 @@ Step := [
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) => Bool.True
 			Frame(_) | StepSource(_) | ExpectSurfaces(_) | ExpectScene(_, _) => Bool.True
 			WorkerPool(_) | AwaitWork | ExpectWorkers(_) => Bool.True
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			_ => Bool.False
 		}
 
@@ -483,6 +519,8 @@ Step := [
 		match step {
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) =>
 				"the ${host} task layer answers requests by its routes and runs timers on its clock: (setup (seed N)), (host route ...) and advance; a request held for run-effect is not built yet"
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) =>
+				"the ${host} platform answers 4 to storage and picked files (kinds 70 to 84) for now"
 			_ => "the ${host} driver does not read it yet"
 		}
 
@@ -567,6 +605,12 @@ Step := [
 			WorkerPool(_) => "worker-pool"
 			AwaitWork => "await-work"
 			ExpectWorkers(_) => "expect-workers"
+			Files(_) => "files"
+			Drop(_) => "drop"
+			Reload => "reload"
+			ExpectStorage(_, _) => "expect-storage"
+			ExpectNoStorage(_) => "expect-no-storage"
+			ExpectSaved(_, _) => "expect-saved"
 			Host(_) => "host"
 		}
 
@@ -599,6 +643,8 @@ Step := [
 			Seed(_) => "seed"
 			InitialLocation(_) => "initial-location"
 			File(_) => "file"
+			Storage({ area: Local, .. }) => "local-storage"
+			Storage({ area: Session, .. }) => "session-storage"
 		}
 
 	# ------------------------------------------------------------ the cursor
@@ -1714,8 +1760,57 @@ Step := [
 		},
 		{ name: "await-work", arity: Exactly(0), parse: Step.bare(AwaitWork) },
 		{ name: "expect-workers", arity: Any, parse: Step.expect_workers },
+		# Storage and picked files (M11, M13): the files of the setup, by name, picked at a
+		# file input or file button, or dropped on a drop zone; a fresh start with the same
+		# store; the store and the saves now.
+		{ name: "files", arity: Between(2, 65), parse: Step.picks(|target, names| Files({ target, names })) },
+		{ name: "drop", arity: Between(2, 65), parse: Step.picks(|target, names| Drop({ target, names })) },
+		{ name: "reload", arity: Exactly(0), parse: Step.bare(Reload) },
+		{
+			name: "expect-storage",
+			arity: Exactly(2),
+			parse: |c| {
+				(k, c1) = Step.text(c, "the key")?
+				(v, c2) = Step.text(c1, "the value")?
+				Ok((ExpectStorage(k, v), c2))
+			},
+		},
+		{
+			name: "expect-no-storage",
+			arity: Exactly(1),
+			parse: |c| {
+				(k, c1) = Step.text(c, "the key")?
+				Ok((ExpectNoStorage(k), c1))
+			},
+		},
+		{
+			name: "expect-saved",
+			arity: Exactly(2),
+			parse: |c| {
+				(n, c1) = Step.text(c, "the file name")?
+				(t, c2) = Step.text(c1, "the contents")?
+				Ok((ExpectSaved(n, t), c2))
+			},
+		},
 		{ name: "host", arity: Between(1, 64), parse: Step.host_line },
 	]
+
+	## `(files LOC NAME...)`, `(drop LOC NAME...)`: a locator and at least one file name.
+	picks : (Loc, List(Str) -> Step) -> (Cur -> Try((Step, Cur), Scm.Problem))
+	picks = |make| |c| {
+		(target, c1) = Step.loc(c)?
+		var $names = []
+		var $c = c1
+		while Step.has_more($c) {
+			(n, cn) = Step.text($c, "a file name")?
+			$names = $names.append(n)
+			$c = cn
+		}
+		if $names.is_empty() {
+			return Err({ pos: c.pos, message: "${c.name} names at least one file of the setup" })
+		}
+		Ok((make(target, $names), $c))
+	}
 
 	## The counts of `expect-workers` (upstream's names).
 	worker_counts : List(Str)
@@ -1873,7 +1968,17 @@ Step := [
 				Ok((File({ name: n, mime, text: t }), c3))
 			},
 		},
+		{ name: "local-storage", arity: Exactly(2), parse: Step.storage_item(Local) },
+		{ name: "session-storage", arity: Exactly(2), parse: Step.storage_item(Session) },
 	]
+
+	## `(local-storage KEY VALUE)`, `(session-storage KEY VALUE)`: a seeded store entry.
+	storage_item : [Local, Session] -> (Cur -> Try((Setup, Cur), Scm.Problem))
+	storage_item = |area| |c| {
+		(key, c1) = Step.text(c, "the key")?
+		(value, c2) = Step.text(c1, "the value")?
+		Ok((Storage({ area, key, value }), c2))
+	}
 
 	is_setup_name : Str -> Bool
 	is_setup_name = |n| Step.setup_forms.any(|f| f.name == n)

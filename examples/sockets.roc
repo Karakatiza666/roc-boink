@@ -96,7 +96,7 @@ echo! = |io| {
 	r10 = WebSocket.connect!(io, { url: "/ws/nope" })
 	step!(io, match r10 { Ok(_) => "opened?", Err(e) => show_err(e) })
 	# A narrowed `Io` without `net` cannot connect.
-	no_net = io.restrict({ net: Bool.False, stdio: Bool.True, files: Bool.False, processes: Bool.False, desktop: Bool.False })
+	no_net = io.restrict({ net: Bool.False, stdio: Bool.True, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False })
 	r11 = WebSocket.connect!(no_net, { url: "/ws/echo?who=denied" })
 	step!(io, match r11 { Ok(_) => "opened?", Err(Refused(_)) => "denied", Err(e) => show_err(e) })
 	step!(io, "done")

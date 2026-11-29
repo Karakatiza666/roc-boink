@@ -222,6 +222,128 @@ Io(s) :: {
 		}
 	}
 
+	# ------------------------------------------------------------ storage
+
+	## The value of `key` in the app's local storage (kept across starts: the
+	## browser's `localStorage`, UserDefaults on macOS). Values are strings; a
+	## typed value is the app's codec (`Json.to_str_try`, `Json.parse`).
+	storage_get! : Io(s), Str => Try(Str, [Missing])
+	storage_get! = |io, key| stored((io.call!)(70, 0, key, []))
+
+	## Keep `value` under `key` in local storage. A failed write (quota, denied) is
+	## logged by the host.
+	storage_set! : Io(s), Str, Str => {}
+	storage_set! = |io, key, value| {
+		_ = (io.call!)(71, 0, key, value.to_utf8())
+		{}
+	}
+
+	## Remove `key` from local storage.
+	storage_remove! : Io(s), Str => {}
+	storage_remove! = |io, key| {
+		_ = (io.call!)(72, 0, key, [])
+		{}
+	}
+
+	## The app's keys in local storage, sorted.
+	storage_keys! : Io(s) => List(Str)
+	storage_keys! = |io| key_list((io.call!)(73, 0, "", []))
+
+	## `storage_get!` in the session area: kept until the app quits (the tab closes).
+	session_get! : Io(s), Str => Try(Str, [Missing])
+	session_get! = |io, key| stored((io.call!)(70, 1, key, []))
+
+	## `storage_set!` in the session area.
+	session_set! : Io(s), Str, Str => {}
+	session_set! = |io, key, value| {
+		_ = (io.call!)(71, 1, key, value.to_utf8())
+		{}
+	}
+
+	## `storage_remove!` in the session area.
+	session_remove! : Io(s), Str => {}
+	session_remove! = |io, key| {
+		_ = (io.call!)(72, 1, key, [])
+		{}
+	}
+
+	# ------------------------------------------------------------ picked files
+
+	## Why an operation on a picked file failed: `Gone` the file was released (or
+	## the app reloaded), `Unreadable` the host could not read it (the reason),
+	## `TooLarge` a whole read of a file over 256 MiB (its size; read a range),
+	## `BadUtf8` a text read of bytes that are not UTF-8.
+	FileErr : [Gone, Unreadable(Str), TooLarge(U64), BadUtf8]
+
+	## A file the user picked or dropped (`Ctx.picked`). Operations name it by `id`.
+	FileInfo : { id : U32, name : Str, size : U64, mime : Str }
+
+	## The bytes of the picked file `file`.
+	read_file! : Io(s), U32 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	read_file! = |io, file| file_bytes((io.call!)(80, file.to_u64(), "", []))
+
+	## The picked file `file` as UTF-8 text.
+	read_file_text! : Io(s), U32 => Try(Str, [Canceled, Gone, Unreadable(Str), TooLarge(U64), BadUtf8])
+	read_file_text! = |io, file| {
+		bytes = io.read_file!(file)?
+		Str.from_utf8(bytes).map_err(|_| BadUtf8)
+	}
+
+	## At most `len` bytes of the picked file `file` from byte `start` (a preview).
+	read_file_range! : Io(s), U32, U64, U64 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	read_file_range! = |io, file, start, len| file_bytes((io.call!)(80, file.to_u64(), "${start.to_str()}\t${len.to_str()}", []))
+
+	## The hash of the picked file `file` (`Sha1`, `Sha256`, `Sha384`, `Sha512`).
+	digest_file! : Io(s), [Sha1, Sha256, Sha384, Sha512], U32 => Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	digest_file! = |io, alg, file| file_bytes((io.call!)(81, file.to_u64(), algorithm_name(alg), []))
+
+	## Save `bytes` as a file the user places: `name` is the suggested name. `Saved`
+	## gives where it went (the web gives the name: a download has no answer, so it
+	## is always `Saved`); `Dismissed` the user canceled the panel.
+	save_file! : Io(s), Str, List(U8) => Try([Saved(Str), Dismissed], [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	save_file! = |io, name, bytes| saved((io.call!)(82, 0, name, bytes))
+
+	## Save a copy of the picked file `file`, as `save_file!` (upstream's "Save Copy…").
+	save_copy! : Io(s), U32, Str => Try([Saved(Str), Dismissed], [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	save_copy! = |io, file, name| saved((io.call!)(82, file.to_u64(), name, []))
+
+	## A URL of the picked file `file` (web `blob:`, macOS `file://`), valid until
+	## `release_file!`.
+	file_url! : Io(s), U32 => Try(Str, [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+	file_url! = |io, file| file_answer((io.call!)(84, file.to_u64(), "", [])).map_ok(|a| a.text)
+
+	## Drop the picked file `file` and its URL. A host keeps at most 64 picked files;
+	## a reload drops them all.
+	release_file! : Io(s), U32 => {}
+	release_file! = |io, file| {
+		_ = (io.call!)(83, file.to_u64(), "", [])
+		{}
+	}
+
+	## The files of a `files` event (`Ctx.picked`): the first line the count of the
+	## files the host refused (over its bound of 64), then a line `ID\tSIZE\tMIME\tNAME`
+	## for each file. A web file input's one line (no count line) reads too.
+	picked : Str -> { files : List(Io.FileInfo), refused : U64 }
+	picked = |ev| {
+		lines = ev.split_on("\n").keep_if(|l| l != "")
+		(refused, rest) = match lines {
+			[first, .. as more] if !first.contains("\t") => (U64.from_str(first) ?? 0, more)
+			_ => (0, lines)
+		}
+		files = rest.map(
+			|l| {
+				parts = l.split_on("\t")
+				{
+					id: U32.from_str(parts.get(0) ?? "") ?? 0,
+					size: U64.from_str(parts.get(1) ?? "") ?? 0,
+					mime: parts.get(2) ?? "",
+					name: Str.join_with(parts.drop_first(3), "\t"),
+				}
+			},
+		)
+		{ files, refused }
+	}
+
 	# ------------------------------------------------------------ stdio
 
 	## The next line of standard input, without its line end.
@@ -282,11 +404,11 @@ Io(s) :: {
 	# ------------------------------------------------------------ capabilities
 
 	## What a narrowed `Io` may do (`restrict`): `net` HTTP and WebSockets,
-	## `stdio` standard input and output and `exit!`, `files` the file system,
-	## `processes` child processes, `desktop` the clipboard, opening URLs,
-	## notifications, environment variables. Time, the model and starting tasks
-	## are always allowed.
-	Allow : { net : Bool, stdio : Bool, files : Bool, processes : Bool, desktop : Bool }
+	## `stdio` standard input and output and `exit!`, `files` the file system and
+	## picked files, `storage` local and session storage, `processes` child
+	## processes, `desktop` the clipboard, opening URLs, notifications,
+	## environment variables. Time, the model and starting tasks are always allowed.
+	Allow : { net : Bool, stdio : Bool, files : Bool, storage : Bool, processes : Bool, desktop : Bool }
 
 	## An `Io` that can do only what `allow` says: a denied operation answers
 	## status 3 (`denied: <kind>`) without reaching the host, and the tasks it
@@ -365,16 +487,18 @@ finish! = |io, result|
 	}
 
 # The kind groups of `restrict` (DESIGN.md 5.3): 1, 19 to 28 net; 10, 11, 15
-# stdio; 30 to 39 files; 40 to 47 desktop; 50 to 59 processes; the rest
-# (time, keys, the model, tasks) always.
+# stdio; 30 to 39 and 80 to 89 files; 70 to 79 storage; 40 to 47 desktop; 50 to
+# 59 processes; the rest (time, keys, the model, tasks) always.
 allowed : Io.Allow, U32 -> Bool
 allowed = |allow, kind|
 	if kind == 1 or (kind >= 19 and kind <= 28) {
 		allow.net
 	} else if kind == 10 or kind == 11 or kind == 15 {
 		allow.stdio
-	} else if kind >= 30 and kind <= 39 {
+	} else if (kind >= 30 and kind <= 39) or (kind >= 80 and kind <= 89) {
 		allow.files
+	} else if kind >= 70 and kind <= 79 {
+		allow.storage
 	} else if kind >= 40 and kind <= 47 {
 		allow.desktop
 	} else if kind >= 50 and kind <= 59 {
@@ -384,8 +508,57 @@ allowed = |allow, kind|
 	}
 
 expect {
-	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False }
-	!allowed(none, 1) and !allowed(none, 30) and !allowed(none, 50) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31)
+	none = { net: Bool.False, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
+	!allowed(none, 1) and !allowed(none, 30) and !allowed(none, 50) and !allowed(none, 70) and !allowed(none, 80) and allowed(none, 2) and allowed({ ..none, files: Bool.True }, 31) and allowed({ ..none, files: Bool.True }, 82) and !allowed({ ..none, files: Bool.True }, 71) and allowed({ ..none, storage: Bool.True }, 73)
+}
+
+# The name of a digest algorithm (`SHA-256`).
+algorithm_name : [Sha1, Sha256, Sha384, Sha512] -> Str
+algorithm_name = |alg|
+	match alg {
+		Sha1 => "SHA-1"
+		Sha256 => "SHA-256"
+		Sha384 => "SHA-384"
+		Sha512 => "SHA-512"
+	}
+
+# The answer of a storage get: 200 the value, else missing.
+stored : Io.Answer -> Try(Str, [Missing])
+stored = |a| if a.status == 200 Ok(a.text) else Err(Missing)
+
+# The keys of a storage `keys` answer: one per line.
+key_list : Io.Answer -> List(Str)
+key_list = |a| Str.from_utf8_lossy(a.body).split_on("\n").keep_if(|k| k != "")
+
+# An answer of a picked-file kind as a result: 2 canceled, 4 gone, 8 too large
+# (`num` the size), any other failure unreadable (`text`).
+file_answer : Io.Answer -> Try(Io.Answer, [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+file_answer = |a|
+	match a.status {
+		200 => Ok(a)
+		2 => Err(Canceled)
+		4 => Err(Gone)
+		8 => Err(TooLarge(a.num))
+		_ => Err(Unreadable(a.text))
+	}
+
+# The bytes of a picked-file answer.
+file_bytes : Io.Answer -> Try(List(U8), [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+file_bytes = |a| file_answer(a).map_ok(|x| x.body)
+
+# A save answer: 200 where it went, 7 dismissed.
+saved : Io.Answer -> Try([Saved(Str), Dismissed], [Canceled, Gone, Unreadable(Str), TooLarge(U64)])
+saved = |a| if a.status == 7 Ok(Dismissed) else file_answer(a).map_ok(|x| Saved(x.text))
+
+expect {
+	p = Io.picked("1\n3\t21\ttext/plain\thello.txt\n4\t0\t\tempty")
+	web = Io.picked("3\t79\ttext/plain\tnotes.txt")
+	p.refused == 1 and p.files == [{ id: 3, size: 21, mime: "text/plain", name: "hello.txt" }, { id: 4, size: 0, mime: "", name: "empty" }] and web == { files: [{ id: 3, size: 79, mime: "text/plain", name: "notes.txt" }], refused: 0 }
+}
+
+expect {
+	a = |status, text| { status, num: 21, text, body: [1] }
+	saved(a(200, "/tmp/x")) == Ok(Saved("/tmp/x")) and saved(a(7, "")) == Ok(Dismissed) and file_bytes(a(8, "")) == Err(TooLarge(21)) and file_bytes(a(4, "")) == Err(Gone) and stored(a(7, "")) == Err(Missing)
 }
 
 # An `Await` answer of kind 100 + k as an `Io.Answer` (`of_task`).

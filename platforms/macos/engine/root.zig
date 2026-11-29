@@ -30,6 +30,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
+const store = @import("store.zig");
 const workers = @import("workers.zig");
 const guard = tasks.guard;
 
@@ -441,10 +442,29 @@ export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
+/// Storage (M11, `store.zig`): an entry of the app's local store (`area` 0) or session store
+/// (1), with no write back: Swift loads the defaults dictionary with it before the start.
+export fn boink_engine_storage_put(area: u32, key_ptr: ?[*]const u8, key_len: usize, value_ptr: ?[*]const u8, value_len: usize) callconv(.c) void {
+    store.put(area, bytes(key_ptr, key_len), bytes(value_ptr, value_len));
+}
+
+/// A picked file (M13; a file button's open panel or a drop): its path, name, media type
+/// and size. The handle for the `files` event, or 0 when the engine keeps 64 already.
+export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_ptr: ?[*]const u8, name_len: usize, mime_ptr: ?[*]const u8, mime_len: usize, size: u64) callconv(.c) u32 {
+    return store.addPath(bytes(path_ptr, path_len), bytes(name_ptr, name_len), bytes(mime_ptr, mime_len), size);
+}
+
+/// The end of save `id` of `boink_host_save` (main thread): 200 and where it went, 7
+/// dismissed, 6 failed (`where` why). The tasks run before it returns.
+export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
+    tasks.saveDone(id, status, bytes(where_ptr, where_len));
+}
+
 export fn boink_engine_deinit() callconv(.c) void {
     tasks.deinit();
     A.deinit();
     RENDER_OUT.deinit(heap);
+    RENDER_OUT = .empty;
 }
 
 // ---------------------------------------------------------------------------
@@ -516,8 +536,33 @@ fn testWorkWait(ms: u64) callconv(.c) u32 {
     return workers.waitReply(ms);
 }
 
+/// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
+fn testFilesSim(on: u32) callconv(.c) void {
+    tasks.filesSim(on != 0);
+}
+/// `files`, `drop`: a file of the spec's setup gets a handle (0: refused, 64 live).
+fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
+    return store.addBytes(bytes(n, nn), bytes(m, mn), bytes(b, bn));
+}
+/// `expect-storage`: the value of `key` in the local store; null when there is none.
+fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {
+    const v = store.get(0, bytes(k, kn)) orelse return null;
+    len.* = v.len;
+    return v.ptr;
+}
+/// `expect-saved`: the last save to `name`; null when there is none.
+fn testSaved(n: ?[*]const u8, nn: usize, len: *usize) callconv(.c) ?[*]const u8 {
+    const v = store.savedAs(bytes(n, nn)) orelse return null;
+    len.* = v.len;
+    return v.ptr;
+}
+
 comptime {
     if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
+        @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
+        @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
+        @export(&testSaved, .{ .name = "boink_engine_test_saved" });
         @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
         @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
         @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });

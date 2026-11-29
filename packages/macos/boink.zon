@@ -54,6 +54,11 @@
         // a foreground over it (its second).
         .{ .name = "surface", .attrs = .{ "label", "scene", "space", "background", "pacing", "trail", "reset", "shader-warp", "shader-composite", "shader-params" }, .doc = "a drawing surface: one view drawing a scene of marks; sends shader" },
         .{ .name = "overlay", .attrs = .{ "horizontal", "vertical", "padding" }, .doc = "its first child fills it, its second goes over it inside padding" },
+        // Picked files (step M13, upstream ui-file-button and ui-drop-zone): each sends `files`
+        // with the files the user picked or dropped (`Ctx.picked(ev)`: handles for
+        // `Ctx.read_file!` and the rest). `types` is a comma-separated list of extensions.
+        .{ .name = "file-button", .attrs = .{ "enabled", "icon", "size", "multiple", "types" }, .doc = "an NSButton titled by its text that opens an NSOpenPanel; sends files" },
+        .{ .name = "drop-zone", .attrs = .{ "padding", "types" }, .doc = "a dashed outline around one child that takes dropped files; sends files" },
     },
     // The frame: every element (upstream `frame_attrs`).
     .attributes = .{ "width", "height", "squeeze" },
@@ -71,7 +76,7 @@
     },
     // `on<event>`: the events that the host sends (upstream docs/architecture.adoc, "the
     // host"); `key` is the shortcut event of C4.
-    .events = .{ "click", "input", "change", "submit", "select", "hover", "key", "shader" },
+    .events = .{ "click", "input", "change", "submit", "select", "hover", "key", "shader", "files" },
     // `bind:<name>={path}`: one entry per element, so a bind on an element that does not send
     // the event is an error. The slider sends its value as a whole number.
     .bind = .{
@@ -191,6 +196,7 @@
         .{ .name = "text-align", .value = "Mac.text_align_word({value})", .module = "macos.Mac", .words = .{ "natural", "leading", "center", "trailing", "justified" }, .doc = "Mac.TextAlign: Natural, Leading, Center, Trailing, Justified" },
         .{ .name = "role", .value = "Mac.role_word({value})", .module = "macos.Mac", .words = .{ "normal", "default", "cancel", "destructive" }, .doc = "Mac.ButtonRole: Normal, Default, Cancel, Destructive" },
         .{ .name = "enabled", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
+        .{ .name = "multiple", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool: the open panel takes several files" },
         .{ .name = "checked", .value = "if ({value}) \"true\" else \"false\"", .words = .{ "true", "false" }, .doc = "Bool" },
         .{ .name = "bezel", .tag = "button", .value = "Mac.bezel_word({value})", .module = "macos.Mac", .words = .{ "push", "flexible-push", "toolbar", "accessory-bar", "badge", "circular", "small-square", "borderless" }, .doc = "Mac.Bezel: Push, FlexiblePush, Toolbar, AccessoryBar, Badge, Circular, SmallSquare, Borderless" },
         .{ .name = "bezel", .tag = "text-field", .value = "Mac.field_bezel_word({value})", .module = "macos.Mac", .words = .{ "square", "rounded" }, .doc = "Mac.FieldBezel: Square, Rounded" },

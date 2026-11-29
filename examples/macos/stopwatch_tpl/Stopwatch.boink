@@ -1,0 +1,92 @@
+<script lang="roc">
+import core.Ctx
+
+# The stopwatch example of roc-native-macos (examples/stopwatch) as a .boink template on the
+# macOS platform (step M11). `every` counts hundredths of a second while it runs (on the spec
+# runner's fake clock, so a spec reads exact times). The laps are kept in the app's local
+# store under "laps", one time a line (`Ctx.storage_set!`; UserDefaults on the Mac): `init!`
+# reads them back (`Ctx.storage_get!`), so a reload keeps them. Reset clears them.
+# A lap: its number (1 the first) and its time.
+Lap : { n : U64, cs : U64 }
+
+Model : { cs : U64, running : Bool, laps : List(Lap) }
+
+# Hundredths of a second as M:SS.CC.
+clock : U64 -> Str
+clock = |cs| {
+	s = (cs // 100) % 60
+	c = cs % 100
+	"${(cs // 6000).to_str()}:${if s < 10 "0" else ""}${s.to_str()}.${if c < 10 "0" else ""}${c.to_str()}"
+}
+
+# The laps as the store keeps them, and back.
+encode : List(Lap) -> Str
+encode = |laps| Str.join_with(laps.map(|l| l.cs.to_str()), "\n")
+
+decode : Str -> List(Lap)
+decode = |text| numbered(text.split_on("\n").keep_oks(|l| U64.from_str(l)))
+
+numbered : List(U64) -> List(Lap)
+numbered = |times| times.map_with_index(|cs, i| { n: i + 1, cs })
+
+# The laps with one more at `cs`.
+lapped : List(Lap), U64 -> List(Lap)
+lapped = |laps, cs| laps.append({ n: laps.len() + 1, cs })
+
+lap_text : Lap -> Str
+lap_text = |lap| "Lap ${lap.n.to_str()}: ${clock(lap.cs)}"
+
+laps_label : List(Lap) -> Str
+laps_label = |laps|
+	match laps.len() {
+		0 => ""
+		1 => "1 lap"
+		n => "${n.to_str()} laps"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, ctx| {
+	ctx.storage_get!("laps", |r| |m| { ..m, laps: r.map_ok(decode) ?? [] })
+	{ cs: 0, running: Bool.False, laps: [] }
+}
+</script>
+
+<vstack spacing={16} align={Fill} padding={All(4)}>
+	<box padding={All(12)}>
+		<text font-size={Fixed(60)} weight={Medium} design={MonospacedDigits}>{clock(cs)}</text>
+	</box>
+	<hstack spacing={8}>
+		<button onclick={|_| {
+			cs = 0
+			running = Bool.False
+			laps = []
+			ctx.storage_remove!("laps")
+		}}>Reset</button>
+		<button enabled={running} onclick={|_| {
+			ctx.storage_set!("laps", encode(lapped(laps, cs)))
+			laps = lapped(laps, cs)
+		}}>Lap</button>
+		<button onclick={|_| running = !running}>{if running "Stop" else "Start"}</button>
+	</hstack>
+	<hstack spacing={8}>
+		<text text-style={Headline}>Laps</text>
+		<spacer />
+		<text color={SecondaryLabel} text-style={Caption1}>{laps_label(laps)}</text>
+	</hstack>
+	<box border={Line({ color: Separator, width: 1 })} radius={8} padding={All(12)} width={Fill}>
+		<vstack spacing={4}>
+			{#if laps.is_empty()}
+				<text color={TertiaryLabel}>Press Lap while the watch runs.</text>
+			{:else}
+				{#each laps as lap (lap.n)}
+					<text design={MonospacedDigits}>{lap_text(lap)}</text>
+				{/each}
+			{/if}
+		</vstack>
+	</box>
+	{#if running}
+		<boink:every ms="10" on={|_| cs = cs + 1} />
+	{/if}
+</vstack>

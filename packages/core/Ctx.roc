@@ -160,6 +160,82 @@ Ctx(s) := {
 	current_url! : Ctx(s), (Str -> (s -> s)) => {}
 	current_url! = |ctx, reply| (ctx.send!)(Reply(Call(6, 0, "", []), |p| to_fn(reply(value_of(p)))))
 
+	## A file the user picked (a file button, a file input) or dropped (a drop zone).
+	## The effects below name it by `id`. `Html.FileInfo` is this type.
+	FileInfo : Io.FileInfo
+
+	## Why an operation on a picked file failed (`Io.FileErr`).
+	FileErr : Io.FileErr
+
+	## The files of a `files` event (`onfiles`, a file button or a drop zone; a web
+	## file input's `change` reads too) and how many the host refused: it keeps at
+	## most 64 picked files, so release those you are done with (`release_file!`).
+	picked : Str -> { files : List(Ctx.FileInfo), refused : U64 }
+	picked = |ev| Io.picked(ev)
+
+	## The value of `key` in the app's local storage (the browser's `localStorage`,
+	## UserDefaults on macOS; kept across starts). Values are strings; a typed value
+	## is the app's codec: `Json.to_str_try(v)` to set, `Json.parse(text)` after a get.
+	storage_get! : Ctx(s), Str, (Try(Str, [Missing]) -> (s -> s)) => {}
+	storage_get! = |ctx, key, reply| (ctx.send!)(Reply(Call(70, 0, key, []), |p| to_fn(reply(stored(p)))))
+
+	## Keep `value` under `key` in local storage. No reply: the host logs a failed
+	## write (quota, denied).
+	storage_set! : Ctx(s), Str, Str => {}
+	storage_set! = |ctx, key, value| (ctx.send!)(Reply(Call(71, 0, key, value.to_utf8()), ignore))
+
+	## Remove `key` from local storage.
+	storage_remove! : Ctx(s), Str => {}
+	storage_remove! = |ctx, key| (ctx.send!)(Reply(Call(72, 0, key, []), ignore))
+
+	## The app's keys in local storage, sorted.
+	storage_keys! : Ctx(s), (List(Str) -> (s -> s)) => {}
+	storage_keys! = |ctx, reply| (ctx.send!)(Reply(Call(73, 0, "", []), |p| to_fn(reply(Str.from_utf8_lossy(body_of(p)).split_on("\n").keep_if(|k| k != "")))))
+
+	## `storage_get!` in the session area: kept until the app quits (the tab closes).
+	session_get! : Ctx(s), Str, (Try(Str, [Missing]) -> (s -> s)) => {}
+	session_get! = |ctx, key, reply| (ctx.send!)(Reply(Call(70, 1, key, []), |p| to_fn(reply(stored(p)))))
+
+	## `storage_set!` in the session area.
+	session_set! : Ctx(s), Str, Str => {}
+	session_set! = |ctx, key, value| (ctx.send!)(Reply(Call(71, 1, key, value.to_utf8()), ignore))
+
+	## `storage_remove!` in the session area.
+	session_remove! : Ctx(s), Str => {}
+	session_remove! = |ctx, key| (ctx.send!)(Reply(Call(72, 1, key, []), ignore))
+
+	## The bytes of the picked file `file`. A file over 256 MiB is `TooLarge`: read
+	## a range of it.
+	read_file! : Ctx(s), U32, (Try(List(U8), Ctx.FileErr) -> (s -> s)) => {}
+	read_file! = |ctx, file, reply| (ctx.send!)(Reply(Call(80, file.to_u64(), "", []), |p| to_fn(reply(file_try(p).map_ok(|a| a.body)))))
+
+	## The picked file `file` as UTF-8 text (`BadUtf8` when it is not).
+	read_file_text! : Ctx(s), U32, (Try(Str, Ctx.FileErr) -> (s -> s)) => {}
+	read_file_text! = |ctx, file, reply| (ctx.send!)(Reply(Call(80, file.to_u64(), "", []), |p| to_fn(reply(text_try(p)))))
+
+	## At most `len` bytes of the picked file `file` from byte `start` (a preview).
+	read_file_range! : Ctx(s), U32, U64, U64, (Try(List(U8), Ctx.FileErr) -> (s -> s)) => {}
+	read_file_range! = |ctx, file, start, len, reply| (ctx.send!)(Reply(Call(80, file.to_u64(), "${start.to_str()}\t${len.to_str()}", []), |p| to_fn(reply(file_try(p).map_ok(|a| a.body)))))
+
+	## Save `bytes` as a file the user places (a save panel; `name` the suggested
+	## name). `Saved` gives where it went, `Dismissed` the user canceled. The web
+	## starts a download, which has no answer: it is always `Saved(name)`.
+	save_file! : Ctx(s), Str, List(U8), (Try([Saved(Str), Dismissed], Ctx.FileErr) -> (s -> s)) => {}
+	save_file! = |ctx, name, bytes, reply| (ctx.send!)(Reply(Call(82, 0, name, bytes), |p| to_fn(reply(saved(p)))))
+
+	## Save a copy of the picked file `file`, as `save_file!` (upstream's "Save Copy…").
+	save_copy! : Ctx(s), U32, Str, (Try([Saved(Str), Dismissed], Ctx.FileErr) -> (s -> s)) => {}
+	save_copy! = |ctx, file, name, reply| (ctx.send!)(Reply(Call(82, file.to_u64(), name, []), |p| to_fn(reply(saved(p)))))
+
+	## A URL of the picked file `file` (web `blob:`, macOS `file://`), valid until
+	## `release_file!`.
+	file_url! : Ctx(s), U32, (Try(Str, Ctx.FileErr) -> (s -> s)) => {}
+	file_url! = |ctx, file, reply| (ctx.send!)(Reply(Call(84, file.to_u64(), "", []), |p| to_fn(reply(file_try(p).map_ok(|a| a.text)))))
+
+	## Drop the picked file `file` and its URL. A reload drops them all.
+	release_file! : Ctx(s), U32 => {}
+	release_file! = |ctx, file| (ctx.send!)(Reply(Call(83, file.to_u64(), "", []), ignore))
+
 	## Write `msg` to the browser console.
 	log! : Ctx(s), Str => {}
 	log! = |ctx, msg| say!(ctx, 2, msg, "")
@@ -292,6 +368,42 @@ body_of = |p|
 	match p {
 		{ body, status: _, headers: _, time: _, value: _ } => body
 	}
+
+# A reply that changes nothing (storage writes, `release_file!`).
+ignore : Ctx.Payload -> Out.Reply(s)
+ignore = |_| |s, _, _| s
+
+# A storage get: 200 the value, else missing.
+stored : Ctx.Payload -> Try(Str, [Missing])
+stored = |p|
+	match p {
+		{ status, value, headers: _, body: _, time: _ } => if status == 200 Ok(value) else Err(Missing)
+	}
+
+# A picked-file answer: 4 gone, 8 too large (the size in `time`), else unreadable (the text).
+file_try : Ctx.Payload -> Try({ text : Str, body : List(U8) }, Ctx.FileErr)
+file_try = |p|
+	match p {
+		{ status, value, body, time, headers: _ } =>
+			match status {
+				200 => Ok({ text: value, body })
+				4 => Err(Gone)
+				8 => Err(TooLarge(time.to_u64_wrap()))
+				_ => Err(Unreadable(value))
+			}
+	}
+
+# A picked file's bytes as UTF-8 text.
+text_try : Ctx.Payload -> Try(Str, Ctx.FileErr)
+text_try = |p|
+	match file_try(p) {
+		Ok(a) => Str.from_utf8(a.body).map_err(|_| BadUtf8)
+		Err(e) => Err(e)
+	}
+
+# A save answer: 200 where it went, 7 dismissed.
+saved : Ctx.Payload -> Try([Saved(Str), Dismissed], Ctx.FileErr)
+saved = |p| if p.status == 7 Ok(Dismissed) else file_try(p).map_ok(|a| Saved(a.text))
 
 value_of : Ctx.Payload -> Str
 value_of = |p|

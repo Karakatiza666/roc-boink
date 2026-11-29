@@ -1209,7 +1209,7 @@ Everything the host prints for the user (task failures, crashes) also goes to th
 ```roc
 ## A plugin that may only use the network.
 net_only : Io.Allow
-net_only = { net: Bool.True, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False }
+net_only = { net: Bool.True, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False }
 
 run_plugin! : Io(Model) => Try({}, [Canceled, PluginErr(Str)])
 run_plugin! = |io| plugin_main!(Io.restrict(io, net_only))

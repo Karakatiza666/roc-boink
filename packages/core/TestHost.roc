@@ -317,8 +317,8 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 
 	## A `Call` effect (`Ctx.Effect`) by name, so a test reads `StorageGet("laps")`, not
 	## `Call(70, 0, "laps", [])`. The kinds of docs/gpu/DESIGN.md 5.3: 6 the current URL,
-	## 16 a digest, 81 the digest of a picked file, 70 to 73 storage (`num` 0 local, 1
-	## session). Test code: a release build does not reach it, so it costs no bytes there.
+	## 16 a digest, 70 to 73 storage (`num` 0 local, 1 session), 80 to 84 picked files
+	## (read, digest, save, release, URL). Test code: a release build does not reach it, so it costs no bytes there.
 	CallOp : [
 		CurrentUrl,
 		Digest(Str, List(U8)),
@@ -331,6 +331,12 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 		SessionSet(Str, Str),
 		SessionRemove(Str),
 		SessionKeys,
+		ReadFile(U32),
+		ReadRange(U32, U64, U64),
+		SaveFile(Str, List(U8)),
+		SaveCopy(U32, Str),
+		ReleaseFile(U32),
+		FileUrl(U32),
 		Other(U32, U64, Str, List(U8)),
 	]
 
@@ -349,6 +355,15 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 			(72, 1) => SessionRemove(text)
 			(73, 0) => StorageKeys
 			(73, 1) => SessionKeys
+			(80, _) =>
+				match text.split_on("\t") {
+					[a, b] => ReadRange(num.to_u32_wrap(), U64.from_str(a) ?? 0, U64.from_str(b) ?? 0)
+					_ => ReadFile(num.to_u32_wrap())
+				}
+			(82, 0) => SaveFile(text, bytes)
+			(82, _) => SaveCopy(num.to_u32_wrap(), text)
+			(83, _) => ReleaseFile(num.to_u32_wrap())
+			(84, _) => FileUrl(num.to_u32_wrap())
 			_ => Other(kind, num, text, bytes)
 		}
 
@@ -1323,5 +1338,6 @@ expect {
 	get = TestHost.call_op(70, 0, "laps", [])
 	set = TestHost.call_op(71, 1, "tab", "x".to_utf8())
 	other = TestHost.call_op(99, 3, "t", [])
-	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StorageGet("laps") and set == SessionSet("tab", "x") and other == Other(99, 3, "t", [])
+	files = [TestHost.call_op(80, 3, "", []), TestHost.call_op(80, 3, "0\t64", []), TestHost.call_op(82, 0, "a.txt", [1]), TestHost.call_op(82, 3, "b", []), TestHost.call_op(83, 3, "", []), TestHost.call_op(84, 3, "", [])]
+	digest == Digest("SHA-256", [1, 2]) and url == CurrentUrl and get == StorageGet("laps") and set == SessionSet("tab", "x") and other == Other(99, 3, "t", []) and files == [ReadFile(3), ReadRange(3, 0, 64), SaveFile("a.txt", [1]), SaveCopy(3, "b"), ReleaseFile(3), FileUrl(3)]
 }

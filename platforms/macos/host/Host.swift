@@ -153,13 +153,6 @@ final class Bench {
     func moved(_ time: Double) {}
 }
 
-extension Host {
-    /// `ui-file-button` and `ui-drop-zone` (step M13).
-    func makeFileView(_ name: String) -> NSView {
-        fatal("<\(name)> is not supported yet (step M13: file effects)")
-    }
-}
-
 // MARK: - The node mirror
 
 /// A view's own content hugging and compression resistance, before any `width`,

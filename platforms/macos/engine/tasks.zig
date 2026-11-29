@@ -22,8 +22,10 @@
 //!   (`boink_host_http_start`) and gets the answer through a C entry
 //!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
 //!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
-//!   cancels its request (`boink_host_http_cancel`). Every other kind answers status 0 at
-//!   once: files and storage come in M11 and M13, the same way.
+//!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
+//!   73, 80 to 84; M11, M13) are `store.zig`'s, at once; a save (82) waits for the save
+//!   panel the same way (`boink_host_save`, `boink_engine_save_done`). Every other kind
+//!   answers status 0 at once.
 //! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
 //!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
 //!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
@@ -50,6 +52,7 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
+const store = @import("store.zig");
 
 pub const guard = sched_mod.guard;
 const A = engine.A;
@@ -199,9 +202,25 @@ pub fn deinit() void {
         w.body.decref(&engine.HOST);
     }
     http_waits.deinit(gpa);
+    for (save_waits.items) |w| gpa.free(w.where);
+    save_waits.deinit(gpa);
+    // A fresh start drops the picked files; the storage maps stay (a spec's `reload`).
+    store.dropFiles();
     if (TRACE) simDeinit();
     TRACE_BUF.deinit(gpa);
     TRACE_OUT.deinit(gpa);
+    // Empty again, so `init` can follow (the spec step `reload`, M11).
+    live = .empty;
+    keys = .empty;
+    parked = .empty;
+    http_waits = .empty;
+    save_waits = .empty;
+    TRACE_BUF = .empty;
+    TRACE_OUT = .empty;
+    if (TRACE) {
+        sim_reqs = .empty;
+        sim_stubs = .empty;
+    }
     ON = false;
 }
 
@@ -469,6 +488,13 @@ fn answer(status: u16, num: u64, text: []const u8) Answer {
     return .{ .status = status, .num = num, .text = if (text.len == 0) RocStr.empty() else RocStr.fromSlice(text, &engine.HOST), .body = Bytes.empty() };
 }
 
+/// An answer with bytes (copied into a Roc list).
+fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
+    var a = answer(status, num, text);
+    if (body.len > 0) a.body = Bytes.fromSlice(body, &engine.HOST);
+    return a;
+}
+
 fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "");
 }
@@ -481,6 +507,25 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         // The current URL: none on macOS.
         6 => return answer(200, 0, ""),
         16 => return digest(text, body),
+        70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
+        71 => {
+            store.set(num, text, body);
+            return answer(200, 0, "");
+        },
+        72 => {
+            store.remove(num, text);
+            return answer(200, 0, "");
+        },
+        73 => {
+            const ks = store.keysText(num);
+            defer gpa.free(ks);
+            return answerBytes(200, 0, "", ks);
+        },
+        80, 81, 84 => return fileCall(kind, num, text),
+        83 => {
+            store.release(num);
+            return answer(200, 0, "");
+        },
         11, 14 => {
             if (current()) |i| if (i.canceled) return answer(200, 0, "");
             engine.log(text);
@@ -511,6 +556,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answer(200, 0, "");
         },
         1 => return http(i, num, text, body),
+        82 => return save(i, num, text, body),
         40 => return workWait(i, num),
         else => {
             // Files and storage: M11 and M13.
@@ -520,25 +566,118 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
     }
 }
 
-/// Kind 16: the hash of `bytes` by the algorithm named in `alg` (status 0: unknown), as
-/// the DVUI scheduler's `digest`.
+/// Kind 16: the hash of `bytes` by the algorithm named in `alg` (status 0: unknown).
 fn digest(alg: []const u8, bytes: []const u8) Answer {
-    const H = std.crypto.hash;
-    inline for (.{
-        .{ "SHA-1", H.Sha1 },
-        .{ "SHA-256", H.sha2.Sha256 },
-        .{ "SHA-384", H.sha2.Sha384 },
-        .{ "SHA-512", H.sha2.Sha512 },
-    }) |e| {
-        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
-            var out: [e[1].digest_length]u8 = undefined;
-            e[1].hash(bytes, &out, .{});
-            var a = answer(200, 0, "");
-            a.body = Bytes.fromSlice(&out, &engine.HOST);
-            return a;
+    var out: [64]u8 = undefined;
+    const h = store.digest(alg, bytes, &out) orelse return answer(0, 0, "unknown digest");
+    return answerBytes(200, 0, "", h);
+}
+
+// ---------------------------------------------------------------- picked files (M13)
+//
+// Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
+// algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
+// (`num` the size), 6 unreadable (`text` why). `store.zig` reads on the main thread.
+
+fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
+    const f = store.find(num) orelse return answer(4, 0, "");
+    if (kind == 84) {
+        const u = store.url(f);
+        defer gpa.free(u);
+        return answer(200, 0, u);
+    }
+    var at: u64 = 0;
+    var len: u64 = std.math.maxInt(u64);
+    const ranged = kind == 80 and text.len > 0;
+    if (ranged) {
+        var it = std.mem.splitScalar(u8, text, '\t');
+        at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+    }
+    const bytes = store.read(f, at, len, !ranged) catch |e| return switch (e) {
+        error.TooLarge => answer(8, f.size, ""),
+        error.Unreadable => answer(6, 0, "cannot read the file"),
+    };
+    defer gpa.free(bytes);
+    if (kind == 80) return answerBytes(200, 0, "", bytes);
+    var out: [64]u8 = undefined;
+    const h = store.digest(text, bytes, &out) orelse return answer(6, 0, "unknown digest");
+    return answerBytes(200, 0, "", h);
+}
+
+// Kind 82, a save: `num` 0 saves `body`, a handle saves a copy of that file; `text` the
+// suggested name. Swift shows the save panel (`boink_host_save`) and answers with
+// `boink_engine_save_done`: 200 and where it went, 7 dismissed, 6 failed. A test run
+// records the save under its suggested name and answers at once (`store.record`).
+
+/// Swift: show the save panel for save `id` with the suggested name; write `body`, or copy
+/// the file at `path` when `path_len` > 0 (all borrowed for the call).
+extern fn boink_host_save(id: u32, name: [*]const u8, name_len: usize, body: [*]const u8, body_len: usize, path: [*]const u8, path_len: usize) void;
+
+const SaveWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, where: []u8 = &.{} };
+var save_waits: std.ArrayList(SaveWait) = .empty;
+var save_serial: u32 = 0;
+var files_sim = false;
+
+/// Test runs: saves are recorded, no panel (`boink_engine_test_files_sim`).
+pub fn filesSim(on: bool) void {
+    if (TRACE) files_sim = on;
+}
+
+fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    var path: []const u8 = "";
+    var copy: []const u8 = body;
+    var owned: ?[]u8 = null;
+    defer if (owned) |o| gpa.free(o);
+    if (num != 0) {
+        const f = store.find(num) orelse return answer(4, 0, "");
+        path = f.path;
+        if (TRACE and files_sim) {
+            owned = store.read(f, 0, f.size, true) catch return answer(6, 0, "cannot read the file");
+            copy = owned.?;
         }
     }
-    return answer(0, 0, "unknown digest");
+    if (TRACE and files_sim) {
+        note("t{d} save {s}", .{ i.serial, name });
+        store.record(name, copy);
+        return answer(200, 0, name);
+    }
+    const seq = sched.beginWait() orelse return answer(2, 0, "");
+    save_serial += 1;
+    const id = save_serial;
+    save_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    boink_host_save(id, name.ptr, name.len, copy.ptr, if (num != 0) 0 else copy.len, path.ptr, path.len);
+    const ok = sched.endWait();
+    const n = for (save_waits.items, 0..) |w, k| {
+        if (w.id == id) break k;
+    } else guard.fatal("save: a wait without its entry");
+    const w = save_waits.swapRemove(n);
+    defer gpa.free(w.where);
+    if (!ok or !w.done) return answer(2, 0, "");
+    return answer(w.status, 0, w.where);
+}
+
+fn saveDoneMain(id: u32, status: u16, where: []const u8) void {
+    for (save_waits.items) |*w| if (w.id == id and !w.done) {
+        w.done = true;
+        w.status = status;
+        w.where = gpa.dupe(u8, where) catch oom();
+        sched.wakeIf(w.task, w.seq);
+        return;
+    };
+}
+
+const SaveArgs = struct { id: u32, status: u16, where: []const u8 };
+fn doSaveDone(ctx: *anyopaque) void {
+    const a: *SaveArgs = @ptrCast(@alignCast(ctx));
+    saveDoneMain(a.id, a.status, a.where);
+}
+
+/// `boink_engine_save_done`: an entry of the main thread, then the tasks run.
+pub fn saveDone(id: u32, status: u16, where: []const u8) void {
+    var a = SaveArgs{ .id = id, .status = status, .where = where };
+    A.external("boink_engine_save_done", &doSaveDone, &a);
 }
 
 // ---------------------------------------------------------------- workers (kind 40, M18)

@@ -748,6 +748,22 @@ pub fn Adapter(comptime R: type) type {
             REPORT_OUT.deinit(gpa);
             PENDING.deinit(gpa);
             BUF.deinit(gpa);
+            // Empty again (a deinit leaves them undefined), so a start can follow: the spec
+            // step `reload` (M11) starts the engine again in the same process.
+            REPLIES = .empty;
+            FREE_REPLIES = .empty;
+            FAILS = .empty;
+            LOWERED = .empty;
+            E.BLOCKS = .empty;
+            E.FREE_BLOCKS = .empty;
+            E.ENV = .empty;
+            E.STEPS = .empty;
+            E.STEP_BYTES = .empty;
+            E.SEL_OLD = .empty;
+            E.REPORT = .empty;
+            REPORT_OUT = .empty;
+            PENDING = .empty;
+            BUF = .{};
             STARTED = false;
         }
     };

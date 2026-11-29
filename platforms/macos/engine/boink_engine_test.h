@@ -53,6 +53,19 @@ void boink_engine_test_workers(uint64_t *out);
  * again); 0: no job in flight; 2: none came in time. */
 uint32_t boink_engine_test_work_wait(uint64_t ms);
 
+/* Storage and picked files (M11, M13; store.zig). `on` 1: a save is recorded under its
+ * suggested name (and written to BOINK_SAVE_DIR) and answered at once, with no
+ * boink_host_save. */
+void boink_engine_test_files_sim(uint32_t on);
+/* files, drop: a file of the spec's setup (name, media type, contents) gets a handle; 0 when
+ * the engine keeps 64 already. */
+uint32_t boink_engine_test_file_add(const uint8_t *name, size_t name_len, const uint8_t *mime, size_t mime_len,
+                                    const uint8_t *bytes, size_t bytes_len);
+/* expect-storage: the value of `key` in the local store, or NULL; valid until the next change. */
+const uint8_t *boink_engine_test_storage_get(const uint8_t *key, size_t key_len, size_t *len);
+/* expect-saved: the bytes of the last save to `name`, or NULL. */
+const uint8_t *boink_engine_test_saved(const uint8_t *name, size_t name_len, size_t *len);
+
 #ifdef __cplusplus
 }
 #endif

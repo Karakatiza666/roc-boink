@@ -1,0 +1,239 @@
+// Storage and picked files (steps M11 and M13; core `Ctx.storage_get!`, `Ctx.read_file!` and
+// the rest, `Io.call!` kinds 70 to 73 and 80 to 84, docs/gpu/DESIGN.md 5.3).
+//
+// The engine keeps the store and the table of picked files (platforms/macos/engine/store.zig)
+// and answers the reads there. This side does only what needs AppKit or the defaults
+// database:
+// - Storage: the app's local store is the dictionary `boink.storage` of its defaults (the
+//   suite `BOINK_STORAGE_SUITE`, else the standard defaults). `loadStorage` gives it to the
+//   engine before the start; `boink_host_storage_write` writes each change back. A test build
+//   never reads or writes the defaults: a spec seeds its own store (`local-storage`).
+// - Picking: `ui-file-button` opens an NSOpenPanel, `ui-drop-zone` takes dropped file URLs.
+//   Each file is added to the engine by its path (`boink_engine_file_add`), and the element
+//   gets one `files` event: the refused count, then `ID\tSIZE\tMIME\tNAME` lines (core
+//   `Ctx.picked`). The host keeps access to each security-scoped URL it was given.
+// - Saving: `boink_host_save` shows an NSSavePanel and writes the bytes, or copies the picked
+//   file; the end is `boink_engine_save_done`, a turn of its own.
+//
+// Changed from upstream host/Files.swift: no handle table of `Box(U64)` slots (a handle is a
+// plain number the engine gives), no background read queue (deviation F1: the engine reads on
+// the main thread), saves answer the task (upstream's save has no result).
+
+import AppKit
+import BoinkEngine
+import UniformTypeIdentifiers
+
+// MARK: - Storage
+
+/// The defaults dictionary of the app's local store.
+let storageKey = "boink.storage"
+
+func storageDefaults() -> UserDefaults {
+    ProcessInfo.processInfo.environment["BOINK_STORAGE_SUITE"].flatMap { UserDefaults(suiteName: $0) } ?? .standard
+}
+
+/// Whether the store is the defaults'. A test build keeps a spec's own store.
+#if BOINK_TEST
+let storageKept = false
+#else
+let storageKept = true
+#endif
+
+/// Give the engine the app's local store, before `boink_engine_start`.
+func loadStorage() {
+    guard storageKept, let stored = storageDefaults().dictionary(forKey: storageKey) else { return }
+    for (key, value) in stored {
+        guard let text = value as? String else { continue }
+        let k = Array(key.utf8), v = Array(text.utf8)
+        k.withUnsafeBufferPointer { kp in
+            v.withUnsafeBufferPointer { vp in boink_engine_storage_put(0, kp.baseAddress, kp.count, vp.baseAddress, vp.count) }
+        }
+    }
+}
+
+/// A change of the local store (main thread): keep it in the defaults.
+@_cdecl("boink_host_storage_write")
+public func boinkHostStorageWrite(_ key: UnsafePointer<UInt8>?, _ keyLen: Int, _ value: UnsafePointer<UInt8>?, _ valueLen: Int, _ present: UInt32) {
+    guard storageKept else { return }
+    let k = String(decoding: UnsafeBufferPointer(start: key, count: key == nil ? 0 : keyLen), as: UTF8.self)
+    let defaults = storageDefaults()
+    var stored = defaults.dictionary(forKey: storageKey) ?? [:]
+    if present != 0 {
+        stored[k] = String(decoding: UnsafeBufferPointer(start: value, count: value == nil ? 0 : valueLen), as: UTF8.self)
+    } else {
+        stored.removeValue(forKey: k)
+    }
+    defaults.set(stored, forKey: storageKey)
+}
+
+// MARK: - Saving
+
+/// Save `id` (`Ctx.save_file!`, `Ctx.save_copy!`; main thread, from a task's fiber): the
+/// save panel, as a sheet, after the current turn.
+@_cdecl("boink_host_save")
+public func boinkHostSave(_ id: UInt32, _ name: UnsafePointer<UInt8>?, _ nameLen: Int, _ body: UnsafePointer<UInt8>?, _ bodyLen: Int,
+                          _ path: UnsafePointer<UInt8>?, _ pathLen: Int) {
+    let suggested = String(decoding: UnsafeBufferPointer(start: name, count: name == nil ? 0 : nameLen), as: UTF8.self)
+    let bytes = Data(UnsafeBufferPointer(start: body, count: body == nil ? 0 : bodyLen))
+    let source = pathLen > 0 && path != nil ? String(decoding: UnsafeBufferPointer(start: path, count: pathLen), as: UTF8.self) : nil
+    DispatchQueue.main.async {
+        guard let host = (NSApp.delegate as? AppDelegate)?.host else { return }
+        host.save(id, suggested, bytes, from: source)
+    }
+}
+
+extension Host {
+    /// Ask where to save, write there, and tell the engine: 200 and the path, 7 dismissed, 6
+    /// failed and why.
+    func save(_ id: UInt32, _ suggested: String, _ bytes: Data, from source: String?) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggested
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else {
+                self.saveDone(id, 7, "")
+                return
+            }
+            do {
+                if let source {
+                    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                    try FileManager.default.copyItem(atPath: source, toPath: url.path)
+                } else {
+                    try bytes.write(to: url, options: .atomic)
+                }
+                self.saveDone(id, 200, url.path)
+            } catch {
+                self.saveDone(id, 6, error.localizedDescription)
+            }
+        }
+    }
+
+    func saveDone(_ id: UInt32, _ status: UInt16, _ text: String) {
+        if halted { return }
+        let t = Array(text.utf8)
+        turn(.event) {
+            t.withUnsafeBufferPointer { boink_engine_save_done(id, status, $0.baseAddress, $0.count) }
+            return 1
+        }
+    }
+}
+
+// MARK: - Picking
+
+/// Security-scoped URLs the host was given (an open panel, a drop): it keeps access to them
+/// for the process, as the engine may read a picked file any time later.
+var scopedURLs: [URL] = []
+
+extension Host {
+    /// `ui-file-button` (a push button that opens an open panel) or `ui-drop-zone` (a dashed
+    /// outline that takes dropped files).
+    func makeFileView(_ name: String) -> NSView {
+        if name == "ui-file-button" {
+            return NSButton(title: "", target: self, action: #selector(pickFiles(_:)))
+        }
+        let zone = DropZoneView()
+        zone.host = self
+        return zone
+    }
+
+    /// The content types of a `types` attribute (comma-separated extensions); empty: any.
+    static func contentTypes(_ types: String?) -> [UTType] {
+        (types ?? "").split(separator: ",").compactMap {
+            let ext = $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return ext.isEmpty ? nil : UTType(filenameExtension: ext)
+        }
+    }
+
+    /// Ask for files in an open panel, as a sheet on the window.
+    @objc func pickFiles(_ sender: NSButton) {
+        guard let n = byView[ObjectIdentifier(sender)] else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = n.attrs["multiple"] == "true"
+        let types = Host.contentTypes(n.attrs["types"])
+        if !types.isEmpty { panel.allowedContentTypes = types }
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK else { return }
+            self.deliverFiles(panel.urls, at: n)
+        }
+    }
+
+    /// Add the regular files among `urls` to the engine and send the `files` event at `n`.
+    func deliverFiles(_ urls: [URL], at n: Node) {
+        if applying {
+            DispatchQueue.main.async { self.deliverFiles(urls, at: n) }
+            return
+        }
+        var refused = 0
+        var lines = ""
+        for url in urls where url.isFileURL {
+            if url.startAccessingSecurityScopedResource() { scopedURLs.append(url) }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey]),
+                  values.isRegularFile == true else { continue }
+            let name = url.lastPathComponent
+            let mime = values.contentType?.preferredMIMEType ?? ""
+            let size = UInt64(values.fileSize ?? 0)
+            let p = Array(url.path.utf8), nm = Array(name.utf8), m = Array(mime.utf8)
+            let id = p.withUnsafeBufferPointer { pp in
+                nm.withUnsafeBufferPointer { np in
+                    m.withUnsafeBufferPointer { mp in
+                        boink_engine_file_add(pp.baseAddress, pp.count, np.baseAddress, np.count, mp.baseAddress, mp.count, size)
+                    }
+                }
+            }
+            if id == 0 { refused += 1; continue }
+            lines += "\n\(id)\t\(size)\t\(mime)\t\(name)"
+        }
+        if lines.isEmpty && refused == 0 { return }  // no files: no event
+        dispatch("files", at: n, text: "\(refused)\(lines)")
+    }
+}
+
+/// A drop target for files around one child (`ui-drop-zone`): a dashed outline, in the accent
+/// colour while files it takes are dragged over it. Dropped files become a `files` event.
+final class DropZoneView: Surface {
+    weak var host: Host?
+    private var targeted = false {
+        didSet {
+            border = targeted ? .solid(.controlAccentColor, 2) : .dashed(.separatorColor, 1.5)
+            fill = targeted ? NSColor.controlAccentColor.withAlphaComponent(0.08) : .clear
+        }
+    }
+
+    override init() {
+        super.init()
+        registerForDraggedTypes([.fileURL])
+        border = .dashed(.separatorColor, 1.5)
+        fill = .clear
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The dragged file URLs this zone takes (its `types`).
+    private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
+        let objects = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) ?? []
+        let urls = objects.compactMap { $0 as? URL }
+        guard let host, let n = host.byView[ObjectIdentifier(self)] else { return urls }
+        let types = Host.contentTypes(n.attrs["types"])
+        if types.isEmpty { return urls }
+        return urls.filter { url in
+            guard let t = UTType(filenameExtension: url.pathExtension) else { return false }
+            return types.contains { t.conforms(to: $0) }
+        }
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
+        targeted = !fileURLs(info).isEmpty
+        return targeted ? .copy : []
+    }
+
+    override func draggingExited(_ info: NSDraggingInfo?) { targeted = false }
+
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        targeted = false
+        let urls = fileURLs(info)
+        guard let host, !urls.isEmpty, let n = host.byView[ObjectIdentifier(self)] else { return false }
+        host.deliverFiles(urls, at: n)
+        return true
+    }
+}

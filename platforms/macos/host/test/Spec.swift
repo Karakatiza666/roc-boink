@@ -26,7 +26,7 @@ struct SpecLoc {
 }
 
 extension StepRun {
-    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file"]
+    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
 
     static func isSpec(_ text: String) -> Bool {
         for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -40,7 +40,7 @@ extension StepRun {
     /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
     static func roleTags(_ role: String) -> [String]? {
         switch role {
-        case "button": return ["button"]
+        case "button": return ["button", "file-button"]
         case "checkbox": return ["checkbox"]
         case "textbox": return ["text-field", "text-area"]
         case "slider": return ["slider"]
@@ -265,6 +265,34 @@ extension StepRun {
         case "expect-pending-effects":
             guard rest.count == 1 else { throw Stop.bad }
             try expectNum("pending effects", Int(boink_engine_test_pending_effects()), try num(rest[0]))
+            return
+        case "reload":
+            // A fresh start with the same store (upstream `reload`): the engine again, its views,
+            // picked files, timers and tasks gone; the fake clock goes on.
+            guard rest.isEmpty else { throw Stop.bad }
+            probe.reset()
+            clock.timers.removeAll()
+            clock.everies.removeAll()
+            clock.subs = 0
+            host.reload(flags: specFlags)
+            return
+        case "expect-storage", "expect-no-storage":
+            let wantValue = verb == "expect-storage"
+            guard rest.count == (wantValue ? 2 : 1) else { throw Stop.bad }
+            let key = try text1(rest, 0)
+            let got = StepRun.engineText(key) { k, kn, len in boink_engine_test_storage_get(k, kn, len) }
+            if !wantValue {
+                if let got { throw fail("\"\(key)\" is \"\(got)\"") }
+                return
+            }
+            guard let got else { throw fail("no \"\(key)\" in storage") }
+            try expectStr(got, try text1(rest, 1))
+            return
+        case "expect-saved":
+            guard rest.count == 2 else { throw Stop.bad }
+            let name = try text1(rest, 0)
+            guard let got = StepRun.engineText(name, { n, nn, len in boink_engine_test_saved(n, nn, len) }) else { throw fail("no save to \"\(name)\"") }
+            if got != (try text1(rest, 1)) { throw fail("\"\(name)\" has \"\(got)\"") }
             return
         case "expect-law":
             guard rest.isEmpty else { throw Stop.bad }
@@ -498,9 +526,45 @@ extension StepRun {
             guard args.isEmpty else { throw Stop.bad }
             let want = verb == "check"
             if checked(n) != want { try send(n, "change", want ? "true" : "false") }
+        case "files", "drop":
+            try pick(n, dropped: verb == "drop", args)
         default:
             throw Stop.bad
         }
+    }
+
+    /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's
+    /// files get handles in the engine (past 64 live they are refused) and the element gets its
+    /// `files` event, as Files.swift `deliverFiles` gives it. The linux_host.zig `pick` twin.
+    func pick(_ n: Node, dropped: Bool, _ names: [String]) throws {
+        guard !names.isEmpty else { throw Stop.bad }
+        let want = dropped ? "drop-zone" : "file-button"
+        guard n.name == Host.elementName(want) else { throw fail("\(dropped ? "drop" : "files") needs a \(want), got \(StepRun.tag(n))") }
+        var refused = 0
+        var lines = ""
+        for w in names {
+            guard StepRun.isQuoted(w) else { throw Stop.bad }
+            let name = StepRun.unquoted(w)
+            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
+            let nm = Array(f.name.utf8), m = Array(f.mime.utf8), b = Array(f.text.utf8)
+            let id = nm.withUnsafeBufferPointer { np in
+                m.withUnsafeBufferPointer { mp in
+                    b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
+                }
+            }
+            if id == 0 { refused += 1; continue }
+            lines += "\n\(id)\t\(b.count)\t\(f.mime)\t\(f.name)"
+        }
+        try send(n, "files", "\(refused)\(lines)")
+    }
+
+    /// A string the engine lends (`boink_engine_test_storage_get`, `_saved`), or nil.
+    static func engineText(_ key: String, _ call: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String? {
+        let k = Array(key.utf8)
+        var len = 0
+        let p = k.withUnsafeBufferPointer { call($0.baseAddress, $0.count, &len) }
+        guard let p else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
     }
 
     /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
@@ -683,6 +747,17 @@ extension StepRun {
             }
             if StepRun.setupVerbs.contains(w[0]) {
                 if w[0] == "args", w.count == 2, StepRun.isQuoted(w[1]) { flags = StepRun.unquoted(w[1]) }
+                if w[0] == "file", w.count == 4 {
+                    setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
+                }
+                if w[0] == "local-storage" || w[0] == "session-storage", w.count == 3 {
+                    // The spec's own store (Files.swift: a test build never reads the defaults).
+                    let k = Array(StepRun.unquoted(w[1]).utf8), v = Array(StepRun.unquoted(w[2]).utf8)
+                    let area: UInt32 = w[0] == "session-storage" ? 1 : 0
+                    k.withUnsafeBufferPointer { kp in
+                        v.withUnsafeBufferPointer { vp in boink_engine_storage_put(area, kp.baseAddress, kp.count, vp.baseAddress, vp.count) }
+                    }
+                }
                 continue
             }
             if list.count >= StepRun.maxSteps {
@@ -698,6 +773,9 @@ extension StepRun {
         started = true
         // Requests wait in the engine's simulation for `run-effect`; none goes out (Http.swift).
         boink_engine_test_http_sim(1)
+        // A save is recorded under its suggested name, with no save panel (store.zig).
+        boink_engine_test_files_sim(1)
+        specFlags = flags
         host.start(flags: flags, check: true)
         out.line("test \(name)")
         var failed: Int?
@@ -725,5 +803,35 @@ extension StepRun {
         }
         out.line("passed \(list.count) of \(list.count)")
         return 0
+    }
+}
+
+extension Host {
+    /// The spec step `reload` (test only; decision O6: the app has no reload): the engine's
+    /// teardown, the views of the old mount gone, then a start with the same flags. The store
+    /// stays in the engine (store.zig).
+    func reload(flags: String) {
+        http.cancelAll()
+        for timer in timers.values { timer.invalidate() }
+        for source in sources.values { source.invalidate() }
+        timers.removeAll()
+        sources.removeAll()
+        media.removeAll()
+        boink_engine_ops_clear()
+        boink_engine_deinit()
+        boink_engine_ops_clear()
+        for child in root.children { forget(child) }
+        root.removeAllChildren()
+        nodes = [0: root]
+        templates.removeAll()
+        fresh.removeAll()
+        dirty.removeAll()
+        queued.removeAll()
+        hovered.removeAll()
+        dirtySurfaces.removeAll()
+        anim = AnimPlayer(self)
+        // The engine's teardown turned the HTTP simulation off.
+        boink_engine_test_http_sim(1)
+        start(flags: flags, check: true)
     }
 }

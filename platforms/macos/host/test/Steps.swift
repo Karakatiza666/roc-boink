@@ -152,6 +152,10 @@ final class StepRun {
     var started = false
     /// The reason of the last failed step (spec mode; the step list mode prints `FAIL:` lines).
     var reason = ""
+    /// Spec mode: the files of the setup (`file NAME TYPE TEXT`, for `files` and `drop`) and
+    /// the app's flags (for `reload`).
+    var setupFiles: [(name: String, mime: String, text: String)] = []
+    var specFlags = ""
 
     enum Stop: Error { case bad, failed }
 

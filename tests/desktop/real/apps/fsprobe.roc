@@ -342,7 +342,7 @@ desktop! = |io| {
 restricted! : Io(Model) => Try({}, [Canceled])
 restricted! = |io| {
 	base = io.read!(|m| m.base)
-	lib = io.restrict({ net: Bool.False, stdio: Bool.True, files: Bool.False, processes: Bool.False, desktop: Bool.False })
+	lib = io.restrict({ net: Bool.False, stdio: Bool.True, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False })
 	f =
 		match File.read!(lib, "/etc/hostname") {
 			Err(FileIo(why)) => why

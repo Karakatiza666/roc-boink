@@ -60,3 +60,7 @@ spec workers_tpl crash
 spec workers_tpl draw
 spec workers_tpl quit
 spec worker_limits_tpl spin
+spec stopwatch_tpl initial
+spec stopwatch_tpl start-stop-reset
+spec stopwatch_tpl reload
+spec file_inspector_tpl inspect

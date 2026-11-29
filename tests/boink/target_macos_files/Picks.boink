@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# Picked files: the file button (`multiple`, `types`) and the drop zone each send `files`,
+# which `Ctx.picked` reads into handles and a refused count.
+Model : { names : List(Str), refused : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { names: [], refused: 0 }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<file-button multiple="true" types="txt,md" icon={Symbol("doc")} onfiles={|e| {
+		got = Ctx.picked(e)
+		names = names.concat(got.files.map(|f| f.name))
+		refused = refused + got.refused
+	}}>Choose…</file-button>
+	<drop-zone padding={All(12)} types="txt" onfiles={|e| names = names.concat(Ctx.picked(e).files.map(|f| f.name))}>
+		<text>Drop here</text>
+	</drop-zone>
+	<text text-style={Caption1}>{Str.join_with(names, ", ")} ({refused} refused)</text>
+</vstack>

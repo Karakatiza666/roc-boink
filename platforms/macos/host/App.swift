@@ -51,7 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             exit(StepRun(host).run(steps))
         }
         #endif
-        // The app's arguments are its flags (`init!`'s first argument).
+        // The app's local store (Files.swift), then its arguments as its flags (`init!`'s
+        // first argument).
+        loadStorage()
         host.start(flags: CommandLine.arguments.dropFirst().joined(separator: " "), check: driven)
         window.center()
         window.makeKeyAndOrderFront(nil)
