@@ -39,6 +39,7 @@ jobs:
       releases: ${{ steps.pick.outputs.releases }}
       shots: ${{ steps.pick.outputs.shots }}
       outside: ${{ steps.pick.outputs.outside }}
+      safari: ${{ steps.pick.outputs.safari }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -63,6 +64,7 @@ jobs:
             echo "releases=$(list release)"
             echo "shots=$(list shot)"
             echo "outside=$(has outside)"
+            echo "safari=$(has safari)"
             echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
@@ -709,5 +711,52 @@ jobs:
             *.log
             .tmp/outside/*.md
             .tmp/outside/*.log
+          include-hidden-files: true
+          retention-days: 7
+
+  # The hydrate and await examples in real Safari (QA item 7, row BR1 of docs/BOINK_CONSOLIDATE.md; scripts/safari-spec.sh).
+  # `sudo safaridriver --enable`, the web host and the two apps built on the runner, the specs' canonical step lines
+  # (tests/spec/emit.roc --host web) run through W3C WebDriver (scripts/safari-spec.py, plain urllib), and the verdict
+  # lines compared with the .verdict goldens. The summary shows the Safari version and whether JSPI
+  # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. Unproven on a runner: the enable step and
+  # the driver's steps, so the job does not fail the workflow.
+  safari:
+    needs: select
+    if: needs.select.outputs.safari == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - name: hydrate and await in Safari
+        continue-on-error: true
+        shell: bash
+        run: scripts/safari-spec.sh 2>&1 | tee safari.log
+      - name: job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Safari"
+            echo '```'
+            cat .tmp/safari/versions.txt 2> /dev/null
+            echo '```'
+            echo "JSPI with no flag: \`$(cat .tmp/safari/feature.json 2> /dev/null || echo 'no result')\`"
+            echo '```'
+            cat .tmp/safari/*.verdict 2> /dev/null | head -120
+            echo '```'
+            grep -h '^safari-spec:' safari.log 2> /dev/null
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: safari
+          path: |
+            safari.log
+            .tmp/safari/*.verdict
+            .tmp/safari/*.json
+            .tmp/safari/*.txt
+            .tmp/safari/*.log
+            .tmp/safari/lines/*.txt
           include-hidden-files: true
           retention-days: 7

@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Run canonical spec step lines in a real browser through W3C WebDriver (row BR1, the Safari half).
+
+    safari-spec.py --driver URL --base URL --out DIR NAME.txt=PATH [NAME.txt=PATH ...]
+
+NAME.txt holds the canonical lines of one spec (`tests/spec/emit.roc --host web`: a `test "NAME"`
+line, then one step each). PATH is the page the spec opens, as the web runner opens it
+(`/await/?manual-time`, `/hydrate/`). The verdict lines go to DIR/NAME.verdict in the format of the
+runners (`ok N STEP`, `fail N STEP # why`, `passed N of N`), so `scripts/spec-verdict.sh` can compare
+them with the spec's `.verdict` golden. The driver is SafariDriver, geckodriver or chromedriver:
+only the browser name of the session differs (--browser).
+
+Only the steps of examples/hydrate and examples/await are implemented (plain urllib, no pip). A
+step it lacks makes the spec fail with "not implemented", which is a finding, not a pass.
+It also logs the browser's version and the feature check of WebAssembly JSPI (no flag is set).
+"""
+import argparse
+import http.client
+import json
+import re
+import sys
+import time
+import urllib.request
+from urllib.parse import urlsplit
+
+# The same check as tests/spec/web.roc `hydrated_js` (the runtime adopted the server's nodes).
+HYDRATED_JS = (
+    "const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; "
+    "if (h.hydrated !== true) return 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated); "
+    "const kept = window.serverNodes; if (!Array.isArray(kept)) return 'the page keeps no server nodes'; "
+    "const now = [...document.querySelectorAll('#app *')]; "
+    "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; "
+    "const k = now.findIndex((n, i) => n !== kept[i]); "
+    "return k < 0 ? '' : 'element ' + k + ' under #app (<' + now[k].localName + '>) is not the server node'"
+)
+LAW_JS = (
+    "return app.promises.length > 0 ? 'promises: ' + app.promises.join(' | ') : "
+    "app.law.fails === 0 ? '' : JSON.stringify(app.law.first)"
+)
+FEATURE_JS = (
+    "return JSON.stringify({userAgent: navigator.userAgent, "
+    "Suspending: typeof WebAssembly.Suspending, promising: typeof WebAssembly.promising, "
+    "JSPI: typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function'})"
+)
+
+
+class Fail(Exception):
+    pass
+
+
+def tokens(line):
+    """The words of a canonical line: bare words, "quoted strings" (with \\ escapes), @N."""
+    out = []
+    for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|(\S+)', line):
+        if m.group(2) is not None:
+            out.append(("w", m.group(2)))
+        else:
+            out.append(("s", json.loads('"' + m.group(1) + '"')))
+    return out
+
+
+class WebDriver:
+    def __init__(self, base, browser):
+        self.base = base.rstrip("/")
+        caps = {"capabilities": {"alwaysMatch": {"browserName": browser}}}
+        r = self.call("POST", "/session", caps)
+        self.sid = r["sessionId"]
+        self.caps = r.get("capabilities", {})
+
+    def call(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                text = resp.read().decode()
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            try:
+                v = json.loads(text).get("value", {})
+                raise Fail("webdriver %s: %s" % (v.get("error"), (v.get("message") or "")[:200]))
+            except ValueError:
+                raise Fail("webdriver http %d: %s" % (e.code, text[:200]))
+        return json.loads(text).get("value") if text else None
+
+    def s(self, method, path, body=None):
+        return self.call(method, "/session/%s%s" % (self.sid, path), body)
+
+    def sync_js(self, js, *args):
+        return self.s("POST", "/execute/sync", {"script": js, "args": list(args)})
+
+    def async_js(self, js, *args):
+        """The script's body as an async function; its result (a promise's too) comes back."""
+        wrapped = "const done = arguments[arguments.length - 1]; Promise.resolve((async () => { %s })()).then(done, (e) => done('ERROR ' + e));" % js
+        return self.s("POST", "/execute/async", {"script": wrapped, "args": list(args)})
+
+    def quit(self):
+        try:
+            self.call("DELETE", "/session/" + self.sid)
+        except Fail:
+            pass
+
+
+def find(d, sel, nth):
+    els = d.s("POST", "/elements", {"using": "css selector", "value": "#app " + sel})
+    if not els:
+        raise Fail("no element matches css %r under #app" % sel)
+    n = nth or 0
+    if n >= len(els):
+        raise Fail("css %r has %d elements, wanted index %d" % (sel, len(els), n))
+    return els[n]["element-6066-11e4-a52e-4f735466cecf"]
+
+
+def locator(toks, i):
+    """css "SEL" [@N] at toks[i:]: (selector, nth, next index)."""
+    if toks[i] != ("w", "css"):
+        raise Fail("only css locators are implemented, got %r" % (toks[i][1],))
+    sel = toks[i + 1][1]
+    nth = None
+    j = i + 2
+    if j < len(toks) and toks[j][0] == "w" and toks[j][1].startswith("@"):
+        nth = int(toks[j][1][1:])
+        j += 1
+    return sel, nth, j
+
+
+def raw_get(base, url):
+    u = urlsplit(base)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+    conn.request("GET", url)
+    r = conn.getresponse()
+    body = r.read()
+    headers = r.getheaders()
+    conn.close()
+    return r.status, headers, body.decode("utf-8", "replace")
+
+
+def norm(t):
+    return " ".join(t.split())
+
+
+class Runner:
+    def __init__(self, d, base):
+        self.d = d
+        self.base = base
+        self.failures = 0
+        self.errors = 0
+
+    def sync(self):
+        self.d.async_js("return window.testClock ? (testClock.sync(), await testClock.settle(), '') : ''")
+
+    def step(self, toks):
+        d = self.d
+        verb = toks[0][1]
+        if verb == "expect-status":
+            got = raw_get(self.base, toks[1][1])[0]
+            if got != int(toks[2][1]):
+                raise Fail("status is %d" % got)
+        elif verb == "expect-header":
+            _, headers, _ = raw_get(self.base, toks[1][1])
+            vals = [v for k, v in headers if k.lower() == toks[2][1].lower()]
+            if not vals:
+                raise Fail("the response has no %s header" % toks[2][1])
+            got = ", ".join(vals)
+            if got != toks[3][1]:
+                raise Fail("%s is %r" % (toks[2][1], got))
+        elif verb in ("expect-body-has", "expect-body-lacks"):
+            body = raw_get(self.base, toks[1][1])[2]
+            has = toks[2][1] in body
+            if has != (verb == "expect-body-has"):
+                raise Fail("the body %s %r" % ("has" if has else "lacks", toks[2][1]))
+        elif verb == "expect-hydrated":
+            why = d.sync_js(HYDRATED_JS)
+            if why:
+                raise Fail(why)
+        elif verb == "expect-law":
+            why = d.sync_js(LAW_JS)
+            if why:
+                raise Fail("the render law: %s" % why)
+        elif verb == "expect-no-task-errors":
+            got = d.sync_js(
+                "return app.taskFailures.slice(%d).length === 0 && app.taskErrors.slice(%d).length === 0 ? '' : "
+                "app.taskFailures.slice(%d).join(' | ') + ' ' + app.taskErrors.slice(%d).join(' | ')" % ((self.failures, self.errors) * 2)
+            )
+            if got:
+                raise Fail("a task failed: " + got)
+        elif verb == "click":
+            sel, nth, _ = locator(toks, 1)
+            d.s("POST", "/element/%s/click" % find(d, sel, nth), {})
+            self.sync()
+        elif verb == "fill":
+            sel, nth, j = locator(toks, 1)
+            el = find(d, sel, nth)
+            d.s("POST", "/element/%s/clear" % el, {})
+            d.s("POST", "/element/%s/value" % el, {"text": toks[j][1]})
+            self.sync()
+        elif verb == "expect-text":
+            sel, nth, j = locator(toks, 1)
+            got = d.sync_js("return arguments[0].textContent", {"element-6066-11e4-a52e-4f735466cecf": find(d, sel, nth)})
+            if norm(got) != norm(toks[j][1]):
+                raise Fail("the text is %r" % got)
+        elif verb == "expect-attr":
+            sel, nth, j = locator(toks, 1)
+            got = d.s("GET", "/element/%s/attribute/%s" % (find(d, sel, nth), toks[j][1]))
+            if got != toks[j + 1][1]:
+                raise Fail("%s is %r" % (toks[j][1], got))
+        elif verb == "advance":
+            r = d.sync_js("return window.testClock ? 'ok ' + String(testClock.advance(%d)) : 'none'" % int(toks[1][1]))
+            if r == "none":
+                raise Fail("the page has no test clock")
+            self.sync()
+        elif verb == "host" and [t[1] for t in toks[1:3]] == ["expect", "running"]:
+            got = str(d.sync_js("return String(app.tasks())"))
+            if got != toks[3][1]:
+                raise Fail("got %s" % got)
+        elif verb == "until":
+            ms = int(toks[1][1])
+            end = time.time() + ms / 1000.0
+            while True:
+                try:
+                    self.step(toks[2:])
+                    return
+                except Fail as e:
+                    if time.time() > end:
+                        raise e
+                    time.sleep(0.05)
+        else:
+            raise Fail("not implemented in safari-spec.py: %s" % verb)
+
+
+def run_spec(d, base, lines_file, page, out):
+    lines = [l.rstrip("\n") for l in open(lines_file, encoding="utf-8") if l.strip()]
+    head, steps = lines[0], lines[1:]
+    verdict = [head]
+    failed = 0
+    try:
+        d.s("POST", "/url", {"url": base + page})
+        why = d.async_js(
+            "for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)); "
+            "return window.app?.stats ? '' : 'the app did not mount'"
+        )
+        if why:
+            raise Fail(why)
+    except Fail as e:
+        verdict.append("error " + str(e))
+        steps = []
+        failed = -1
+    r = Runner(d, base)
+    for n, line in enumerate(steps, 1):
+        try:
+            r.step(tokens(line))
+            verdict.append("ok %d %s" % (n, line))
+        except (Fail, IndexError, ValueError) as e:
+            failed = n
+            verdict.append("fail %d %s # %s" % (n, line, " ".join(str(e).split())))
+            break
+    total = len(steps)
+    if failed == 0:
+        verdict.append("passed %d of %d" % (total, total))
+    elif failed > 0:
+        verdict.append("failed at step %d of %d" % (failed, total))
+    name = lines_file.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    with open("%s/%s.verdict" % (out, name), "w", encoding="utf-8") as f:
+        f.write("\n".join(verdict) + "\n")
+    print("\n".join(verdict))
+    return failed == 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--driver", required=True)
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--browser", default="safari")
+    ap.add_argument("specs", nargs="+")
+    a = ap.parse_args()
+    d = WebDriver(a.driver, a.browser)
+    ok = True
+    try:
+        print("browser: %s %s on %s" % (d.caps.get("browserName"), d.caps.get("browserVersion"), d.caps.get("platformName")))
+        d.s("POST", "/url", {"url": a.base + "/hydrate/"})
+        feature = d.sync_js(FEATURE_JS)
+        print("feature check (no flag set): " + feature)
+        with open(a.out + "/feature.json", "w") as f:
+            f.write(feature + "\n")
+        for spec in a.specs:
+            lines_file, page = spec.split("=", 1)
+            ok = run_spec(d, a.base, lines_file, page, a.out) and ok
+    finally:
+        d.quit()
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
