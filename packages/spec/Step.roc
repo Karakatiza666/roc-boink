@@ -60,6 +60,10 @@ Step := [
 	ExpectBlocks(U64),
 	ExpectSubs(U64),
 	ExpectTasks(List(Str)),
+	## The task failures since the last task check (the web host's `taskFailures`,
+	## "PATH: ERROR", and `taskErrors`): none, or exactly one, which is the text.
+	ExpectNoTaskErrors,
+	ExpectTaskError(Str),
 	MarkNode(Loc, Str),
 	ExpectSameNode(Loc, Str),
 	Advance(U64),
@@ -474,6 +478,35 @@ Step := [
 		Ok({})
 	}
 
+	## Why the web runner cannot run a spec's port steps: the port hooks
+	## (platforms/web/www/test-ports.js) and the `resub` hook (test-resub.js) both
+	## wrap the wasm exports at `WebAssembly.instantiate`, and the second hook does not
+	## take the first one's copy, so a spec with both would run one of them unhooked
+	## (`emit-port` would count no fire, or `resub` would find no hook). The web runner
+	## refuses the first port step of such a spec (docs/BOINK_SPECS.md 6.15).
+	port_refusal : Spec, Host -> Try({}, Scm.Problem)
+	port_refusal = |spec, host| {
+		runs = |p| p.only.is_empty() or p.only.contains(host)
+		resub = spec.steps.any(|p| runs(p) and p.step == Host({ words: ["resub"], nth: Unique }))
+		if host != Web or !resub {
+			return Ok({})
+		}
+		for p in spec.steps {
+			if runs(p) and Step.ported(p.step) {
+				return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on web with (host resub): the port hooks and the resub hook both wrap the wasm exports (test-ports.js, test-resub.js); put them in two specs" })
+			}
+		}
+		Ok({})
+	}
+
+	## The steps of the web runner's port hooks (platforms/web/www/test-ports.js).
+	ported : Step -> Bool
+	ported = |step|
+		match step {
+			EmitPort(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
+			_ => Bool.False
+		}
+
 	## The steps the web runner runs on its test clock (`testClock`): virtual
 	## time, intervals and the frame and animation counts.
 	clocked : Step -> Bool
@@ -491,12 +524,12 @@ Step := [
 	refusal = |step, host|
 		match (host, step) {
 			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
-			(Web, AnswerPort(_)) | (Web, ExpectPortSent(_)) | (Web, EmitPort(_)) => Ok("ports come with SP5")
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
-			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
+			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
 			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
+			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
@@ -507,6 +540,7 @@ Step := [
 			(Native, AnswerPort(_)) => Ok(no_effects)
 			(Native, ExpectPortSent(_)) => Ok(no_effects)
 			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
+			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
@@ -684,6 +718,8 @@ Step := [
 			ExpectBlocks(_) => "expect-blocks"
 			ExpectSubs(_) => "expect-subs"
 			ExpectTasks(_) => "expect-tasks"
+			ExpectNoTaskErrors => "expect-no-task-errors"
+			ExpectTaskError(_) => "expect-task-error"
 			MarkNode(_, _) => "mark-node"
 			ExpectSameNode(_, _) => "expect-same-node"
 			Advance(_) => "advance"
@@ -765,9 +801,15 @@ Step := [
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
 	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
-	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7).
+	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7). `expect running N`
+	## (the task layer's line on desktop and DVUI) counts the running tasks (`app.tasks()`).
 	web_host : List(Str) -> Bool
-	web_host = |words| words == ["resub"]
+	web_host = |words|
+		match words {
+			["resub"] => Bool.True
+			["expect", "running", n] => U64.from_str(n).is_ok()
+			_ => Bool.False
+		}
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1739,6 +1781,8 @@ Step := [
 				Ok((ExpectTasks(ks), c1))
 			},
 		},
+		{ name: "expect-no-task-errors", arity: Exactly(0), parse: Step.bare(ExpectNoTaskErrors) },
+		{ name: "expect-task-error", arity: Exactly(1), parse: Step.one_text(|t| ExpectTaskError(t), "the failure text") },
 		{
 			name: "mark-node",
 			arity: Exactly(2),
@@ -2401,8 +2445,8 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
 }
 expect {
-	spec = Step.parse("(test \"a\" (steps (only web native (emit-port \"p\" \"1\"))))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: emit-port does not run on web: ports come with SP5")
+	spec = Step.parse("(test \"a\" (steps (only web native (expect-tasks \"p\"))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: expect-tasks does not run on web: the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 		and Step.for_host(spec, Native).is_ok()
 }
 ## The web runner seeds the store and runs the storage steps (SP5j); a save is still
@@ -2531,6 +2575,17 @@ expect {
 	Step.page_refusal(served, Web).map_err(Scm.describe) == Err("1:61: until does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)")
 		and Step.page_refusal(served, Native) == Ok({})
 		and Step.page_refusal(app_page, Web) == Ok({})
+}
+
+## The port hooks and the `resub` hook both wrap the wasm exports: the web runner
+## refuses the first port step of a spec with `(host resub)`; native and a spec without
+## `resub` keep them.
+expect {
+	both = Step.parse("(test \"p\" (steps (expect-law) (emit-port \"in\" \"1\") (only web (host resub))))") ?? { name: "", setup: [], steps: [] }
+	ports = Step.parse("(test \"p\" (steps (emit-port \"in\" \"1\") (expect-port-sent \"out\" 1 \"2\")))") ?? { name: "", setup: [], steps: [] }
+	Step.port_refusal(both, Web).map_err(Scm.describe) == Err("1:31: emit-port does not run on web with (host resub): the port hooks and the resub hook both wrap the wasm exports (test-ports.js, test-resub.js); put them in two specs")
+		and Step.port_refusal(both, Native) == Ok({})
+		and Step.port_refusal(ports, Web) == Ok({})
 }
 
 ## A spec with no `hosts` runs everywhere; a served-page check is refused off the web.

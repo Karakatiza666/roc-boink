@@ -180,8 +180,8 @@ Emit := [].{
 					Focused => ["focused", q(Step.chord_text(chord))]
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
-			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted => []
+			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectNoStorage(k) => [q(k)]
@@ -424,7 +424,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 100 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 102 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }

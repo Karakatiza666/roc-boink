@@ -60,6 +60,8 @@
     (expect-subs 1)
     (expect-tasks)
     (expect-tasks "load" "save")
+    (expect-no-task-errors)
+    (expect-task-error "load: Status(404)")
     (mark-node (css "li" :nth 7) "n7")
     (expect-same-node (css "li" :nth 7) "n7")
     (advance 16)

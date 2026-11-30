@@ -14,7 +14,7 @@ import pf.Task
 
 # Structured concurrency on the web (docs/gpu/DESIGN.md 4.4, phase 18 part 2):
 # `pf.Task` has the desktop's API and rules over JSPI tasks. Each button runs one
-# pattern; tests/e2e/structured_test.roc checks it. The dev server answers
+# pattern; examples/structured/specs/structured.scm checks it. The dev server answers
 # /after/<ms> after <ms> milliseconds.
 Row : { id : Str, seen : Str }
 

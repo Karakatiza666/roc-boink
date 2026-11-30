@@ -45,7 +45,7 @@
 #   spec-web-mutants-2 scripts/spec-web.sh --mutants 1/3 to 3/3: each must fail its spec's golden;
 #   spec-web-mutants-3 split from spec-web, which with them came near the 600 s cap, DP0, then
 #                      in two parts, as all 19 took 421 s, SP5b, then in three, every third
-#                      mutant each, as SP5j and SP5d made them 29; no Playwright: skip)
+#                      mutant each, as SP5j and SP5d made them 29, SP5e 38; no Playwright: skip)
 #   spec-web-apps      zig build spec-web-apps (scripts/spec-web.sh --apps: every
 #                      examples/*/specs/*.scm of a serve.mjs page that spec-web does not list,
 #                      on the apps of zig build web-apps, at most 25 specs to a runner call;

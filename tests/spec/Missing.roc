@@ -157,7 +157,7 @@ Missing :: [].{
 	## change (`resize`, a media query's `change`) have run; else the error
 	## `why`.
 	until! = |page, cond, why| {
-		js = "(async () => { for (let i = 0; i < 200; i++) { if (${cond}) { await new Promise((r) => setTimeout(r, 50)); return '' } await new Promise((r) => setTimeout(r, 10)) } return 'no' })()"
+		js = "(async () => { for (let i = 0; i < 200; i++) { if (${cond}) { await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 50)); return '' } await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)) } return 'no' })()"
 		got = page.evaluate!(js).map_err(Str.inspect)?
 		if (got.is_empty()) Ok({}) else Err(why)
 	}
@@ -201,7 +201,7 @@ Missing :: [].{
 		Playwright.mouse_move!(page, x, y).map_err(Str.inspect)?
 		Missing.call!(page, "mouseWheel", "{\"deltaX\":0,\"deltaY\":${dy.to_str()}}")?
 		Missing.until!(page, "window.__specWheels.n > ${F64.to_str(seen)}", "the page got no wheel event (the Playwright call mouseWheel)")?
-		rest = "(async () => { let last = -1; for (let i = 0; i < 100; i++) { await new Promise((r) => setTimeout(r, 30)); const y = scrollX + ' ' + scrollY; if (y === last) return ''; last = y } return 'the scroll did not rest in 3 s' })()"
+		rest = "(async () => { let last = -1; for (let i = 0; i < 100; i++) { await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 30)); const y = scrollX + ' ' + scrollY; if (y === last) return ''; last = y } return 'the scroll did not rest in 3 s' })()"
 		why = page.evaluate!(rest).map_err(Str.inspect)?
 		if (why.is_empty()) Ok({}) else Err(why)
 	}

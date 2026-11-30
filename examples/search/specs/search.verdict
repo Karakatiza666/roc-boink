@@ -1,0 +1,57 @@
+test "Search: Io task handlers write pending states, cancel older tasks and report errors"
+ok 1 expect-text css "#ticks" "0"
+ok 2 advance 100
+ok 3 expect-text css "#ticks" "1"
+ok 4 advance 100
+ok 5 expect-text css "#ticks" "2"
+ok 6 click css "#load"
+ok 7 expect-text css "#busy" "busy"
+ok 8 host "expect" "running" "2"
+ok 9 click css "#toggle"
+ok 10 until 2000 expect-text css "#busy" "idle"
+ok 11 host "expect" "running" "0"
+ok 12 advance 300
+ok 13 expect-text css "#ticks" "2"
+ok 14 expect-text css "#loaded" ""
+ok 15 click css "#toggle"
+ok 16 advance 100
+ok 17 expect-text css "#ticks" "3"
+ok 18 click css "#toggle"
+ok 19 host "expect" "running" "0"
+ok 20 fill css "#query" "a"
+ok 21 expect-text css "#hits" "searching..."
+ok 22 fill css "#query" "ap"
+ok 23 until 5000 expect-text css "#hits" "apple\napricot\ngrape\npapaya"
+ok 24 host "expect" "running" "0"
+ok 25 expect-text css "#searches" "1"
+ok 26 fill css "#query" "boom"
+ok 27 until 5000 expect-text css "#hits" "error: 500"
+ok 28 fill css "#name" "ann"
+ok 29 click css "#send"
+ok 30 expect-text css "#signup-status" "sending ann"
+ok 31 until 5000 expect-text css "#signup-status" "welcome ann"
+ok 32 fill css "#name" "taken"
+ok 33 click css "#send"
+ok 34 until 5000 expect-text css "#signup-status" "refused: 409"
+ok 35 click css "#broken"
+ok 36 until 5000 expect-task-error "task: Status(404)"
+ok 37 click css "#rows .check" @1
+ok 38 click css "#rows .check" @2
+ok 39 expect-text css "#rows li" @0 "a:idlecheckremove"
+ok 40 expect-text css "#rows li" @1 "b:checkingcheckremove"
+ok 41 expect-text css "#rows li" @2 "c:checkingcheckremove"
+ok 42 click css "#rows .remove" @1
+ok 43 advance 400
+ok 44 expect-count css "#rows li" 2
+ok 45 expect-text css "#rows li" @0 "a:idlecheckremove"
+ok 46 expect-text css "#rows li" @1 "c:okcheckremove"
+ok 47 click css "#count"
+ok 48 click css "#count"
+ok 49 click css "#count"
+ok 50 expect-text css "#latest" "waiting"
+ok 51 advance 300
+ok 52 expect-text css "#latest" "click 3"
+ok 53 host "expect" "running" "0"
+ok 54 expect-no-task-errors
+ok 55 expect-law
+passed 55 of 55

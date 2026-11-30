@@ -9,6 +9,7 @@ ok 7 until 5000 expect-text css "#state" "echo 200: hello (yes)"
 ok 8 click css "#unreachable"
 ok 9 until 5000 expect-text css "#state" "error: The request never completed"
 ok 10 click css "#slow"
-ok 11 until 5000 expect-text css "#state" "error: The request timed out"
-ok 12 expect-law
-passed 12 of 12
+ok 11 advance 100
+ok 12 until 5000 expect-text css "#state" "error: The request timed out"
+ok 13 expect-law
+passed 13 of 13

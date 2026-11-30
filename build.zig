@@ -393,7 +393,7 @@ pub fn build(b: *std.Build) void {
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
         // The mutants are their own steps, so each step stays well under the 600 s cap of a ci
-        // job: spec-web-mutants runs them all (19 took 421 s after SP5a; 29 since SP5j, SP5d),
+        // job: spec-web-mutants runs them all (19 took 421 s after SP5a; 29 since SP5j, SP5d; 38 since SP5e),
         // spec-web-mutants-1 to -3 every third one (`--mutants 1/3` to `3/3`; docs/BOINK_SPECS.md
         // 6.12).
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });

@@ -1,0 +1,35 @@
+test "Await: tasks wait in place while other events run; writes go to the model of their end"
+ok 1 click css "#slow"
+ok 2 expect-text css "#status" "loading"
+ok 3 host "expect" "running" "1"
+ok 4 click css "#chain"
+ok 5 click css "#inc"
+ok 6 click css "#inc"
+ok 7 click css "#inc"
+ok 8 expect-text css "#inc" "count 3"
+ok 9 until 5000 expect-text css "#chained" "200 [\"A real fetch, answered by the dev server.\"]"
+ok 10 expect-text css "#status" "loading"
+ok 11 host "expect" "running" "1"
+ok 12 until 5000 expect-text css "#status" "done"
+ok 13 expect-text css "#quote" "[\"late\"]"
+ok 14 expect-text css "#inc" "count 3"
+ok 15 click css "li .load" @0
+ok 16 click css "#reverse"
+ok 17 expect-text css "li" @0 "i1load"
+ok 18 expect-text css "li" @1 "i0load"
+ok 19 until 5000 expect-text css "li" @1 "i0: [\"late\"]load"
+ok 20 expect-text css "li" @0 "i1load"
+ok 21 host "expect" "running" "0"
+ok 22 click css "#nap"
+ok 23 host "expect" "running" "1"
+ok 24 click css "#inc"
+ok 25 advance 400
+ok 26 expect-text css "#napped" ""
+ok 27 advance 99
+ok 28 expect-text css "#napped" ""
+ok 29 advance 1
+ok 30 expect-text css "#napped" "woke at count 4"
+ok 31 host "expect" "running" "0"
+ok 32 expect-no-task-errors
+ok 33 expect-law
+passed 33 of 33

@@ -1,0 +1,23 @@
+test "Sockets: the WebSocket interface, a panel's connection and a scoped one"
+ok 1 click css "#echo"
+ok 2 until 5000 expect-text css "#steps" "open|text hi|binary [1, 2, 3]|buffered 0|timed out|network not in a browser: ping|invalid close|closed 4001 bye clean Peer|closed 4001 bye clean Peer|closed 1009 message too big unclean Us|network connect failed|denied|done"
+ok 3 until 2000 expect-body-has "/ws/log" "\"open /ws/echo?who=echo\",\"server close /ws/echo?who=echo 4001 bye\",\"client close /ws/echo?who=echo 4001 bye\""
+ok 4 expect-body-lacks "/ws/log" "who=denied"
+ok 5 click css "#toggle"
+ok 6 until 5000 expect-text css "#panel-status" "open"
+ok 7 expect-text css "#link" "online"
+ok 8 click css "#send"
+ok 9 until 5000 expect-text css "#echoes" "ping 0"
+ok 10 click css "#send"
+ok 11 until 5000 expect-text css "#echoes" "ping 0,ping 1"
+ok 12 click css "#toggle"
+ok 13 until 5000 expect-text css "#link" "offline"
+ok 14 until 5000 host "expect" "running" "0"
+ok 15 until 2000 expect-body-has "/ws/log" "\"open /ws/echo?who=panel\",\"client close /ws/echo?who=panel 1000 scope ended\""
+ok 16 click css "#scoped"
+ok 17 until 5000 expect-text css "#scoped-out" "one"
+ok 18 until 2000 expect-body-has "/ws/log" "\"open /ws/echo?who=scoped\",\"client close /ws/echo?who=scoped 1000 scope ended\""
+ok 19 until 5000 host "expect" "running" "0"
+ok 20 expect-no-task-errors
+ok 21 expect-law
+passed 21 of 21

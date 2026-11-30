@@ -18,6 +18,9 @@
 # (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
 # The store steps (BOINK_SPECS 6.14, SP5j) have six runner mutants and three app mutants, each
 # killed by a spec of examples/stopwatch/specs (its app built into the site when a part needs it).
+# The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
+# served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
+# mutants (examples/ports.roc, examples/search.roc).
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -26,7 +29,8 @@
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -3, ci steps of the same names: `1/3` to `3/3`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# and SP5j and SP5d made them 29; BOINK_SPECS 6.12). With no flag, the specs and every mutant.
+# SP5j and SP5d made them 29, SP5e 38; BOINK_SPECS 6.12). With no flag, the specs and every
+# mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
 # build/boink-OPT, build/l3-sets-OPT), served by serve.mjs as they are: no app is built here,
@@ -400,6 +404,8 @@ if [ $mutant = 1 ]; then
 		# SP5d: a `check` that sets `checked` and sends `change` with no click: the checkbox of
 		# fields.scm counts no click.
 		mutant 'check without a click' tests/spec/Missing.roc 'if (el.checked !== ${w}) el.click();' "if (el.checked !== \${w}) { el.checked = \${w}; el.dispatchEvent(new Event('change', { bubbles: true })); }" tests/spec/specs/fields.scm check-no-click
+		# SP5e (BOINK_SPECS 6.15): the host line `expect running N` that reads no running tasks.
+		mutant 'expect running reads no tasks' tests/spec/web.roc 'stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)' 'stat!(page, st, "0", U64.from_str(n) ?? 0)' examples/await/specs/await.scm running-not-read
 	}
 	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
 	prep=1
@@ -420,9 +426,10 @@ if [ $mutant = 1 ]; then
 	fi
 
 	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner built above, on a second server
-	# whose tree links the real one's files but FILE with OLD made NEW (once):
-	# platforms/web/www/test-clock.js, or the spec's app (built to its wasm), must fail SPEC
-	# first at a CHECK step.
+	# whose tree links the real one's files but FILE with OLD made NEW (once): a file of
+	# platforms/web/www (test-clock.js, test-ports.js, runtime.js), or the spec's app (built to
+	# its wasm), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
+	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
 		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc
 		pick || return 0
@@ -473,9 +480,14 @@ if [ $mutant = 1 ]; then
 			echo "spec-web: the mutant ($what) was not killed" >&2
 			exit 1
 		fi
-		grep -m1 -E '^(fail|error) ' "$work/out/$name.served" | grep -q "^fail [0-9]* $check " ||
-			{ echo "spec-web: the mutant ($what) was not killed at $check: $(grep -m1 -E '^(fail|error) ' "$work/out/$name.served")" >&2; exit 1; }
-		echo "spec-web: mutant ($what) killed: $(grep -m1 -E '^fail ' "$work/out/$name.served" | sed 's/ # .*//')"
+		local first
+		first=$(grep -m1 -E '^(fail|error) ' "$work/out/$name.served")
+		case $check in
+			error:*) [[ $first == error\ * && $first == *"${check#error:}"* ]] ;;
+			*) grep -q "^fail [0-9]* $check " <<<"$first" ;;
+		esac ||
+			{ echo "spec-web: the mutant ($what) was not killed at $check: $first" >&2; exit 1; }
+		echo "spec-web: mutant ($what) killed: $(sed 's/ # .*//' <<<"$first")"
 	}
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
@@ -494,6 +506,20 @@ if [ $mutant = 1 ]; then
 	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
 	served_mutant 'init! reads another key' $sw/reload.scm expect-visible $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
+	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
+	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of
+	# outgoing ports (the runner's error line, not a wrong count); the test clock whose timeouts
+	# never fire; the ports app that sends no level; the search app whose failed request does not
+	# fail its task, and whose click task crashes at the third click.
+	ports_js=platforms/web/www/test-ports.js
+	served_mutant 'the port hooks record no send' examples/ports/specs/ports.scm expect-port-sent $ports_js 'sent.push([name, String(value)]);' ''
+	served_mutant 'the port hooks send no message' examples/ports/specs/ports.scm emit-port $ports_js '      app.sendPort(name, value);' ''
+	served_mutant 'the port hooks answer no call' examples/tasks/specs/tasks_port.scm expect-text $ports_js "if (a && a[0] === 'reply') return a[1];" ''
+	served_mutant 'the port hooks find no port map' examples/ports/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
+	served_mutant 'the test clock fires no timeout' examples/debounce/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
+	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
+	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
+	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
 fi
 [ $mutant = 1 ] && echo "spec-web: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-web: ok ($SECONDS s)"

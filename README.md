@@ -98,7 +98,7 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-native` | 457 MiB | medium |
 | `zig build web-apps` | 569 MiB | medium |
 | `zig build spec-web` | 798 MiB | medium |
-| `zig build spec-web-mutants-1` to `spec-web-mutants-3` (130 to 145 s each, SP5j; three mutant runners built at once) | 2.7 to 2.8 GiB | medium |
+| `zig build spec-web-mutants-1` to `spec-web-mutants-3` (150 to 195 s each with 38 mutants, SP5e; three mutant runners built at once) | 2.7 to 2.8 GiB | medium |
 | `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
 | `zig build apps` (ci step `apps`; 179 s) | 1.0 GiB | medium |
 | `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |

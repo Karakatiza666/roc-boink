@@ -9,6 +9,13 @@
 // clock's time (runtime.js reads it once, for the data of the `every` source); later calls
 // give the real time again. An interval that an earlier tick of the same time stopped does
 // not fire. At most 100,000 ticks in one call.
+// Timeouts (SP5e). A setTimeout with a delay above 0 (runtime.js: `ctx.after!` and keyed
+// timers, task sleeps, request and receive time limits) waits for `advance` too: it fires
+// once at (the clock's time when it was set + its delay), after the intervals of that time,
+// in the order of those times, then of the calls; in its callback the first `Date.now()`
+// gives the clock's time, as in a tick. A delay of 0 (a yield: runtime.js's turn budget, a
+// focus after an update) keeps the real setTimeout, and clearTimeout clears either kind.
+// `testClock.realTimeout` is the real setTimeout, for the runner's own waits in the page.
 // `testClock.tick(ms)` fires the intervals of period `ms` once, at the clock's time, and
 // gives their count.
 //
@@ -47,13 +54,32 @@
     return id;
   };
   window.clearInterval = (id) => timers.delete(id);
+  const realTimeout = window.setTimeout.bind(window);
+  const realClear = window.clearTimeout.bind(window);
+  const timeouts = new Map(); // id -> [due, callback], in the order they were set
+  let nextTimeout = 1e9; // apart from the real ids
+  window.setTimeout = (f, ms, ...args) => {
+    const d = Number(ms) || 0;
+    if (d <= 0 || typeof f !== 'function') return realTimeout(f, ms, ...args);
+    const id = nextTimeout++;
+    timeouts.set(id, [now + d, () => f(...args)]);
+    return id;
+  };
+  window.clearTimeout = (id) => (timeouts.has(id) ? timeouts.delete(id) : realClear(id));
   const intervals = (ms) => {
     const stop = now + ms;
     for (let n = 0; now < stop; n++) {
       if (n > 100000) throw new Error('boink: more than 100000 ticks in one advance');
       const ps = [...timers.values()].map(([p]) => p).filter((p) => p > 0);
-      now = Math.min(stop, ...ps.map((p) => (Math.floor(now / p) + 1) * p));
+      const dues = [...timeouts.values()].map(([due]) => due);
+      now = Math.min(stop, ...ps.map((p) => (Math.floor(now / p) + 1) * p), ...dues);
       for (const [id, t] of [...timers]) if (t[0] > 0 && now % t[0] === 0 && timers.get(id) === t) fire(t[1]);
+      const due = [...timeouts].filter(([, t]) => t[0] <= now).sort((a, b) => a[1][0] - b[1][0]);
+      for (const [id, t] of due) {
+        if (timeouts.get(id) !== t) continue;
+        timeouts.delete(id);
+        fire(t[1]);
+      }
     }
   };
 
@@ -109,6 +135,7 @@
 
   window.testClock = {
     advance,
+    realTimeout,
     tick(ms) {
       const ts = [...timers.values()].filter(([p]) => p === ms);
       ts.forEach(([, f]) => fire(f));

@@ -2,7 +2,8 @@
 ; own fetch against platforms/web/www/serve.mjs: a GET with a JSON body, a 404, a POST with
 ; a body and a header (the server sends the body back, and the x-test header as x-echo), a
 ; request that does not complete, and one past its 100 ms timeout (/slow). The replies come
-; in real time, so each check is a bounded `until`. Web only: the other runners answer
+; in real time, so each check is a bounded `until`; the time limit is a timer on the test
+; clock (since SP5e), so `advance 100` ends /slow (2 s) at once. Web only: the other runners answer
 ; requests from stubs (fetch.scm).
 (test "http: real requests answered by the dev server"
   (setup
@@ -19,5 +20,6 @@
     (click (css "#unreachable"))
     (until 5000 (expect-text (css "#state") "error: The request never completed"))
     (click (css "#slow"))
+    (advance 100)
     (until 5000 (expect-text (css "#state") "error: The request timed out"))
     (expect-law)))

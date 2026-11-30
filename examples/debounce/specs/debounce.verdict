@@ -1,0 +1,22 @@
+test "Debounce: three inputs run one search with the last text; cancel drops the timer"
+ok 1 fill css "#search" "j"
+ok 2 fill css "#search" "jo"
+ok 3 fill css "#search" "joy"
+ok 4 advance 199
+ok 5 expect-text css "#searches" "searches: 0"
+ok 6 advance 1
+ok 7 expect-text css "#searches" "searches: 1"
+ok 8 expect-text css "#searched" "searched for: joy"
+ok 9 advance 300
+ok 10 expect-text css "#searches" "searches: 1"
+ok 11 fill css "#search" "joyx"
+ok 12 advance 200
+ok 13 expect-text css "#searches" "searches: 2"
+ok 14 expect-text css "#searched" "searched for: joyx"
+ok 15 fill css "#search" "joyxz"
+ok 16 click css "#cancel"
+ok 17 advance 400
+ok 18 expect-text css "#searches" "searches: 2"
+ok 19 expect-text css "#searched" "searched for: joyx"
+ok 20 expect-law
+passed 20 of 20

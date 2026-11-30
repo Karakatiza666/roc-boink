@@ -117,10 +117,15 @@ run! = |page, base, source, k| {
 	head = "test ${Emit.quote(spec.name)}"
 	error = |pos, message| { ok: Bool.False, lines: [head, "error ${Scm.describe({ pos, message })}"], env: Bool.False }
 	# The steps this runner does not run yet are refused there (`Step.refusal`), and on a
-	# served page the steps of the test clock (`Step.page_refusal`).
+	# served page the steps of the test clock (`Step.page_refusal`), and the port steps beside
+	# `(host resub)` (`Step.port_refusal`).
+	refused = |spec0| {
+		Step.page_refusal(spec0, Web)?
+		Step.port_refusal(spec0, Web)
+	}
 	placed = match Step.for_host(spec, Web) {
 		Ok(ps) =>
-			match Step.page_refusal(spec, Web) {
+			match refused(spec) {
 				Ok({}) => ps
 				Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"], env: Bool.False }
 			}
@@ -150,7 +155,10 @@ run! = |page, base, source, k| {
 					# `(bare)`: the page without its stylesheets (serve.mjs's `bare`, BOINK_SPECS 6.11).
 					bare = if (spec.setup.contains(Bare)) "&bare" else ""
 					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
-					hooks = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
+					resub = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
+					# The port steps need their hooks in the page (platforms/web/www/test-ports.js).
+					ports = if (placed.any(|p| Step.ported(p.step))) "&ports" else ""
+					hooks = "${resub}${ports}"
 					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
@@ -181,7 +189,15 @@ run! = |page, base, source, k| {
 		Ok({}) => {}
 		Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
 	}
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store }
+	# The port calls get the spec's answers from now on (`answer-port`).
+	if placed.any(|p| Step.ported(p.step)) {
+		match install_ports!(page, "'the page has no port hooks (serve.mjs gives them to a page URL with ports)'") {
+			Ok({}) => {}
+			Err(why) => return error({ line: 1, column: 1 }, why)
+		}
+	}
+	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
+	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64 }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -270,7 +286,7 @@ open! = |page, url, location| {
 		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
-	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
+	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
 }
@@ -408,7 +424,10 @@ step! = |page, st, s|
 			}
 			open!(page, st.url, location)?
 			seeded!(page, st.store)?
-			Ok({ ..st, back: 0, forward: 0 })
+			# The reloaded page has new port hooks (their sends and answers start again) and
+			# new task failure lists.
+			install_ports!(page, "'ok'")?
+			Ok({ ..st, back: 0, forward: 0, failures: 0, errors: 0 })
 		}
 		ExpectStorage(key, want) =>
 			match stored_value!(page, st, key)? {
@@ -460,6 +479,33 @@ step! = |page, st, s|
 		ExpectWrites(want) => stat!(page, st, "app.stats.ops", want)
 		ExpectBlocks(want) => stat!(page, st, "app.liveBlocks()", want)
 		ExpectSubs(want) => stat!(page, st, "app.subs()", want)
+		# The ports, through the page's port hooks (test-ports.js), as the native runner's.
+		EmitPort({ port, json }) => {
+			n = page.evaluate!("String(testPorts.emit(app, ${js_str(port)}, ${js_str(json)}))").map_err(Str.inspect)?
+			if (n != "0") Ok(st) else Err("nothing listens to port ${Emit.quote(port)}")
+		}
+		AnswerPort({ occurrence, answer }) => {
+			(how, text) = match answer {
+				Reply(j) => ("reply", j)
+				Throw(m) => ("throw", m)
+				TooLarge => ("too-large", "")
+				Timeout => ("timeout", "")
+			}
+			_ = page.evaluate!("testPorts.answer(${occurrence.to_str()}, '${how}', ${js_str(text)})").map_err(Str.inspect)?
+			Ok(st)
+		}
+		ExpectPortSent({ port, index, json }) => {
+			got = page.evaluate!("testPorts.sent(${js_str(port)}, ${index.to_str()})").map_err(Str.inspect)?
+			match got.split_first(" ") {
+				Ok({ before: "ok", after }) if after == json => Ok(st)
+				Ok({ before: "ok", after }) => Err("send ${index.to_str()} on ${Emit.quote(port)} is ${Emit.quote(after)}")
+				Ok({ before: _, after }) => Err("${after} send(s) on ${Emit.quote(port)}")
+				Err(_) => Err(got)
+			}
+		}
+		# The task failures since the last task check: none, or exactly the one named.
+		ExpectNoTaskErrors => task_check!(page, st, Err(NoText))
+		ExpectTaskError(want) => task_check!(page, st, Ok(want))
 		MarkNode(loc, name) => Missing.mark!(page, selector(loc), name).map_ok(|_| st)
 		ExpectSameNode(loc, name) => Missing.same!(page, selector(loc), name).map_ok(|_| st)
 		Advance(ms) => clock!(page, "advance(${ms.to_str()})").map_ok(|_| st)
@@ -606,8 +652,35 @@ step! = |page, st, s|
 			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("resub: ${got}")
 		}
+		# The task layer's line of the desktop and DVUI hosts: the tasks that run now.
+		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## The port hooks take `app.onPortCall` (test-ports.js `install`): 'ok', or why a hook
+## found nothing to hook (no port map, no fire export, no port-call map), which fails the
+## spec. `none` is the answer of a page without the hooks.
+install_ports! = |page, none| {
+	got = page.evaluate!("window.testPorts ? testPorts.install(app) : ${none}").map_err(Str.inspect)?
+	if (got == "ok") Ok({}) else Err(got)
+}
+
+## A task check: the task failures since the last one are none (`Err(NoText)`) or exactly
+## one, `Ok(text)`. A failure is an entry of `taskFailures`, "PATH: ERROR" (an abandoned
+## task's too); `taskErrors` holds the errors of failed tasks, so neither list may grow
+## unchecked. It passes with the counts it saw, where the next task check starts.
+task_check! = |page, st, want| {
+	text = match want {
+		Ok(t) => js_str(t)
+		Err(NoText) => "null"
+	}
+	js = "(() => { const f = app.taskFailures.slice(${st.failures.to_str()}), e = app.taskErrors.slice(${st.errors.to_str()}), want = ${text}; const ok = want === null ? f.length === 0 && e.length === 0 : f.length === 1 && f[0] === want; if (ok) return 'ok ' + app.taskFailures.length + ' ' + app.taskErrors.length; if (f.length === 0 && e.length === 0) return 'no task failed'; return f.length + ' task failure(s): ' + f.join(' | ') + (e.length > 0 ? '; errors: ' + e.join(' | ') : '') })()"
+	got = page.evaluate!(js).map_err(Str.inspect)?
+	match got.split_on(" ") {
+		["ok", f, e] => Ok({ ..st, failures: U64.from_str(f) ?? 0, errors: U64.from_str(e) ?? 0 })
+		_ => Err(got)
+	}
+}
 
 ## The raw response of a GET of `url`, a path on the run's base URL or a whole URL:
 ## basic-cli's `Http.send!`, no redirect followed, 5 s at most.
