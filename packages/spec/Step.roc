@@ -467,7 +467,7 @@ Step := [
 		)
 		match host {
 			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
-			Desktop | Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
+			Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
 			_ => Ok({})
 		}
 	}
@@ -595,6 +595,7 @@ Step := [
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			Until({ check, .. }) => Step.desktop_runs(check)
 			_ => Bool.False
 		}
@@ -685,8 +686,6 @@ Step := [
 		match step {
 			StubHttp(_) | StubHttpReject(_) | RunEffect(_) | ExpectPendingEffects(_) | TickInterval(_) =>
 				"the ${host} task layer answers requests by its routes and runs timers on its clock: (setup (seed N)), (host route ...) and advance; a request held for run-effect is not built yet"
-			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) =>
-				"the ${host} platform answers 4 to storage and picked files (kinds 70 to 84) for now"
 			_ => "the ${host} driver does not read it yet"
 		}
 
@@ -2604,15 +2603,16 @@ expect {
 		and Step.for_host(spec, Native).is_ok()
 }
 ## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
-## files and saves (SP5f); the desktop and DVUI platforms refuse the store (ST1).
+## files and saves (SP5f); so does the desktop (ST1c).
 expect {
 	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
 	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.setup_refusal(spec, Web) == Ok({})
-		and Step.setup_refusal(spec, Desktop) == Err("local-storage does not run on desktop: the platform answers 4 to storage (kinds 70 to 73) for now")
+		and Step.setup_refusal(spec, Desktop) == Ok({})
+		and Step.for_host(spec, Desktop).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
-		and Step.for_host(saved, Desktop).map_err(Scm.describe) == Err("1:59: files does not run on desktop: the desktop platform answers 4 to storage and picked files (kinds 70 to 84) for now; put it in (only ...) for the other hosts")
+		and Step.for_host(saved, Desktop).map_ok(|ps| ps.len()) == Ok(3)
 }
 ## SP5f: `pointer-up` is a core step (native and web; the desktop and DVUI drivers refuse it);
 ## `drag` is a host step of the desktop and web runners.

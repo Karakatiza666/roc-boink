@@ -5,7 +5,7 @@
 (test "Stopwatch: start, lap, stop, reset"
   (setup
     (app "examples/stopwatch.roc")
-    (hosts native web))
+    (hosts native web desktop))
   (steps
     (click (role button :name "Start"))
     (expect-subs 1)

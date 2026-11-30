@@ -6,7 +6,7 @@
 (test "Stopwatch: reload keeps the laps"
   (setup
     (app "examples/stopwatch.roc")
-    (hosts native web)
+    (hosts native web desktop)
     (local-storage "laps" "50"))
   (steps
     (expect-visible (text "Lap 1: 0:00.50"))

@@ -692,7 +692,7 @@ expect {
 		\\
 	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")
 	match Step.parse(text) {
-		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Desktop).is_err()
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Desktop).is_ok()
 		Err(_) => Bool.False
 	}
 }

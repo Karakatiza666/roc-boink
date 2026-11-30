@@ -74,7 +74,15 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
         let r = Router { listeners, subs, out: &mut out };
         EventDriver::new(doc, r).handle_ui_event(UiEvent::Paste(text));
     }
+    open_choosers(k);
     out
+}
+
+/// The file chooser of each file input a click reached (`store::pick`).
+fn open_choosers(k: usize) {
+    for n in router::take_file_clicks() {
+        crate::store::pick(k, n);
+    }
 }
 
 /// Hand a DOM event at a node of window `k` to Blitz (AccessKit actions); what the
@@ -89,7 +97,93 @@ pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending>
     let mut out = Vec::new();
     let r = Router { listeners, subs, out: &mut out };
     EventDriver::new(doc, r).handle_dom_event(ev);
+    open_choosers(k);
     out
+}
+
+/// Node `n` of window `k` is `<input type=file>`.
+pub fn is_file_input(k: usize, n: blitz_dom::NodeId) -> bool {
+    view::flush();
+    win(k).is_some_and(|v| router::is_file_input(&v.doc, n))
+}
+
+/// The file input at the client point (`x`, `y`) of window `k` (a drop's target): the
+/// element hit there, or its nearest ancestor, that is `<input type=file>`.
+pub fn file_input_at(k: usize, x: f32, y: f32) -> Option<blitz_dom::NodeId> {
+    view::flush();
+    let v = win(k)?;
+    v.resolve();
+    let s = v.doc.viewport_scroll();
+    let mut at = v.doc.hit(x + s.x as f32, y + s.y as f32).map(|h| h.node_id);
+    while let Some(n) = at {
+        if router::is_file_input(&v.doc, n) {
+            return Some(n);
+        }
+        at = v.doc.get_node(n).and_then(|x| x.parent);
+    }
+    None
+}
+
+/// An event at element `n` of window `k` that the host makes itself (a picked file's
+/// `change`, a drop's `drop`): the handlers of `event` from `n` up to the root, as the router
+/// records a bubbling event (none under a leaving block), then the `window` subscriptions of
+/// that name.
+pub fn element_event(k: usize, n: blitz_dom::NodeId, event: &str, data: &str) -> Vec<Pending> {
+    view::flush();
+    let own = subs_of(k);
+    let v = view::v();
+    let subs = own.as_ref().unwrap_or(&v.dom.subs);
+    let mut out = Vec::new();
+    let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return out };
+    let mut chain = Vec::new();
+    let mut at = Some(n);
+    while let Some(x) = at {
+        chain.push(x);
+        at = b.doc.get_node(x).and_then(|node| node.parent);
+    }
+    let inert = chain.iter().any(|x| b.listeners.get(x).is_some_and(|l| l.iter().any(|(e, _, _)| e == crate::blitzview::LEAVING)));
+    if !inert {
+        for x in &chain {
+            for (e, block, handler) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
+                if e == event {
+                    out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string() });
+                }
+            }
+        }
+    }
+    router::fire_window_subs(subs, &mut out, event, "");
+    out
+}
+
+/// The picks whose file chooser ended (`store::take_picks`): the file input's `change` with
+/// the new handle's line (`ID\tSIZE\tMIME\tNAME`), as the web's file input. A line per event
+/// in `log`. True when one ran.
+pub fn run_picks(log: &mut Vec<String>) -> bool {
+    let mut ran = false;
+    for (k, n, data) in crate::store::take_picks() {
+        if !is_file_input(k, n) {
+            log.push("  picked file: its file input is gone".to_string());
+            continue;
+        }
+        let p = element_event(k, n, "change", &data);
+        run(k, p, log);
+        ran = true;
+    }
+    ran
+}
+
+/// Files dropped from the OS on the file input `n` of window `k`: the first gets a handle
+/// (one file, as the web's file input reads one), then the input's `drop` handlers run and
+/// its `change` gets the handle's line, as a drop on the web's file input picks the file
+/// (docs/BOINK_SPECS.md 6.17).
+pub fn drop_files(k: usize, n: blitz_dom::NodeId, paths: &[String], log: &mut Vec<String>) {
+    let line = paths.first().and_then(|p| crate::store::add_path(p)).unwrap_or_default();
+    let p = element_event(k, n, "drop", "");
+    run(k, p, log);
+    if is_file_input(k, n) {
+        let p = element_event(k, n, "change", &line);
+        run(k, p, log);
+    }
 }
 
 /// The `window` subscriptions of window `k` for a window-level event (`resize`, `focus`, `blur`).

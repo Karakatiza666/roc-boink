@@ -128,8 +128,10 @@ pub const NOTICE_ID: &str = "boink-dev-notice";
 /// and keeps its input; one below the error overlay's z-index.
 const NOTICE_CSS: &str = "position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 2147483646; pointer-events: none; margin: 0; padding: 8px 12px; border-radius: 6px; background: #27272a; color: #fafafa; border-left: 4px solid #fbbf24; font-family: sans-serif; font-size: 13px; line-height: 1.4; text-align: left; white-space: pre-wrap; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);";
 
-/// The host's additions to Blitz's user-agent sheet.
-const HOST_UA_CSS: &str = "boink-window { display: block; }\n";
+/// The host's additions to Blitz's user-agent sheet. A file input: Blitz without its cargo
+/// feature `file-input` (which blocks the main thread in a modal dialog) gives it no content,
+/// so the host gives it a box a click can reach (the click opens the file chooser, `store.rs`).
+const HOST_UA_CSS: &str = "boink-window { display: block; }\ninput[type=\"file\"] { min-width: 10em; min-height: 1.4em; border: 1px solid #767676; border-radius: 3px; background-color: #efefef; }\n";
 
 /// The size of a secondary window that names none (logical px).
 pub const DEFAULT_CHILD_SIZE: (f64, f64) = (480.0, 360.0);

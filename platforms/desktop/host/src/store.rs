@@ -1,0 +1,945 @@
+//! Local storage and picked files on the desktop (call kinds 70 to 73 and 80 to 84: core's
+//! `Ctx.storage_get!`, `Ctx.read_file!` and the rest; docs/BOINK_SPECS.md 6.13). The desktop
+//! follows the web host (`runtime.js`) where the hosts differ: an unknown handle answers 4 to
+//! a release (83), a canceled task's set, remove or save (71, 72, 82) answers 2 and writes
+//! nothing (`tasks.rs`), an area `num` other than 0 is the session area, and a digest (81)
+//! streams the file with no size bound.
+//!
+//! - **Areas.** Area 0 is local storage, kept across starts; any other `num` is the session
+//!   area, kept in memory until the app quits. Values are strings; keys are listed in byte
+//!   order.
+//! - **The local area's file.** `<data dir>/boink-storage.json` (`hostio::files::data_dir`:
+//!   `$XDG_DATA_HOME/<BOINK_APP_NAME or the executable's name>`), one JSON object of string
+//!   values with its keys sorted; the DVUI host of the same app reads and writes the same
+//!   file. It is read at the first storage call of the real host. A file that is not such an
+//!   object is renamed `boink-storage.json.bad` (logged) and the area starts empty. A set or
+//!   remove marks the area dirty; at the end of a loop turn (`end_turn`) one snapshot goes to
+//!   the IO pool as an atomic write (`hostio::files`: a temporary file, fsync, rename, the
+//!   directory's fsync), one write in flight at a time, the newest snapshot last. The quit
+//!   writes what is left at once (`flush`, after the IO threads ended). A failed write is
+//!   logged (no quota, as UserDefaults). The simulation (`seed`) and spec mode keep the
+//!   local area in memory only.
+//! - **Picked files.** A handle per file the user picked (a click on `<input type=file>`:
+//!   the file chooser on its own thread, one file as the web reads one) or dropped on a file
+//!   input in a window: ids from 1, never reused in the process, at most `MAX_FILES` live (a
+//!   pick past that is refused). The input's `change` gets `ID\tSIZE\tMIME\tNAME` (`ui.rs`),
+//!   MIME from the file's extension (`mime_of`). Reads (80, whole or a `START\tLEN` range;
+//!   8 over `MAX_READ` for a whole read, with the size) and digests (81) run on the IO pool;
+//!   a save (82) asks the save chooser where, then writes the bytes or copies the file; a URL
+//!   (84) is `file://PATH`.
+//! - **Spec mode** (cargo feature `spec`, the spec driver `specsteps.rs` only): the store is
+//!   seeded by `local-storage` and `session-storage`, has no file, picks come from the
+//!   setup's `file` items by bytes (`files` and `drop` steps; URL `file://<spec>/NAME`), and a
+//!   save is recorded under its suggested name (no dialog) for `expect-saved`. Without the
+//!   feature `spec_mode` is the constant false and none of that code is built: the release
+//!   host pays 0 B for it. Spec mode also has the gate's host mutants (`mutant`,
+//!   `BOINK_SPEC_MUTANT`; scripts/spec-driver.sh).
+
+use crate::completion::{Completion, Waiter};
+use crate::hostio::{self, Cancel, files, post, status};
+use blitz_dom::NodeId;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+/// Live picked files at most (as the web runner's and macOS's bound).
+pub const MAX_FILES: usize = 64;
+/// The largest whole read (80 with `text` ""); a range reads any part of a larger file.
+pub const MAX_READ: u64 = 256 << 20;
+/// The local area's file in the data directory.
+pub const FILE_NAME: &str = "boink-storage.json";
+/// The task id of a pick dialog's completion (no task waits for it: `tasks::drain` hands it
+/// here).
+pub const PICK_TASK: u64 = u64::MAX;
+/// The task id of the end of a store write on the IO pool.
+pub const WRITE_TASK: u64 = u64::MAX - 1;
+
+#[cfg(feature = "spec")]
+static SPEC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Spec mode: the spec driver runs (cargo feature `spec`).
+#[cfg(feature = "spec")]
+pub fn spec_mode() -> bool {
+    SPEC.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Spec mode: never without the cargo feature `spec`.
+#[cfg(not(feature = "spec"))]
+#[inline(always)]
+pub const fn spec_mode() -> bool {
+    false
+}
+
+/// The spec driver starts: spec mode from now on.
+#[cfg(feature = "spec")]
+pub fn enter_spec_mode() {
+    SPEC.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A host mutant of the spec gate is on (`BOINK_SPEC_MUTANT=NAME`, scripts/spec-driver.sh):
+/// `set-noop` (71 writes nothing), `reload-keeps-engine` (`reload` drops the handles only),
+/// `files-no-handle` (`files` and `drop` send the lines but keep no handle),
+/// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1).
+#[cfg(feature = "spec")]
+pub fn mutant(name: &str) -> bool {
+    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    spec_mode() && M.get_or_init(|| std::env::var("BOINK_SPEC_MUTANT").unwrap_or_default()) == name
+}
+
+#[cfg(not(feature = "spec"))]
+#[inline(always)]
+pub const fn mutant(_name: &str) -> bool {
+    false
+}
+
+/// Where a picked file's bytes are.
+#[derive(Clone)]
+pub enum Source {
+    /// A file the user picked or dropped.
+    Path(String),
+    /// A file of a spec's setup.
+    #[cfg(feature = "spec")]
+    Bytes(Vec<u8>),
+}
+
+struct Picked {
+    id: u32,
+    /// The file's name (a spec file's URL).
+    #[cfg_attr(not(feature = "spec"), allow(dead_code))]
+    name: String,
+    src: Source,
+}
+
+/// A file dialog of a click on a file input, open now.
+struct PickWait {
+    seq: u32,
+    win: usize,
+    node: NodeId,
+}
+
+struct Store {
+    local: BTreeMap<String, String>,
+    session: BTreeMap<String, String>,
+    /// The local area's file: None until the first storage call decides, then None inside
+    /// for memory only (the simulation, spec mode, or no data directory).
+    file: Option<Option<String>>,
+    dirty: bool,
+    writing: bool,
+    picked: Vec<Picked>,
+    next_id: u32,
+    waits: Vec<PickWait>,
+    next_pick: u32,
+    done: Vec<Completion>,
+    /// Spec mode: the setup's files (name, MIME, bytes) and the saves (name, bytes).
+    #[cfg(feature = "spec")]
+    setup: Vec<(String, String, Vec<u8>)>,
+    #[cfg(feature = "spec")]
+    saves: Vec<(String, Vec<u8>)>,
+}
+
+static STORE: Mutex<Option<Store>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let s = g.get_or_insert_with(|| Store {
+        local: BTreeMap::new(),
+        session: BTreeMap::new(),
+        file: None,
+        dirty: false,
+        writing: false,
+        picked: Vec::new(),
+        next_id: 1,
+        waits: Vec::new(),
+        next_pick: 0,
+        done: Vec::new(),
+        #[cfg(feature = "spec")]
+        setup: Vec::new(),
+        #[cfg(feature = "spec")]
+        saves: Vec::new(),
+    });
+    f(s)
+}
+
+// ---------------------------------------------------------------- the areas
+
+/// The local area kept in a file: the real host outside spec mode.
+fn persists() -> bool {
+    !spec_mode() && crate::tasks::mode() == crate::tasks::Mode::Real
+}
+
+/// Decide where the local area lives (once) and read its file.
+fn load(s: &mut Store) {
+    if s.file.is_some() {
+        return;
+    }
+    if !persists() {
+        s.file = Some(None);
+        return;
+    }
+    let dir = files::data_dir();
+    if dir.0 != status::OK {
+        eprintln!("[host] storage: no data directory ({}); the local area is kept in memory", String::from_utf8_lossy(&dir.2));
+        s.file = Some(None);
+        return;
+    }
+    let path = format!("{}/{FILE_NAME}", String::from_utf8_lossy(&dir.2));
+    s.local = read_file(&path);
+    s.file = Some(Some(path));
+}
+
+/// The local area in `path`: empty when there is no file; a bad file is kept as `.bad`.
+pub fn read_file(path: &str) -> BTreeMap<String, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
+        Err(e) => {
+            eprintln!("[host] storage: cannot read {path} ({e}); the local area starts empty");
+            return BTreeMap::new();
+        }
+    };
+    match decode(&bytes) {
+        Ok(m) => m,
+        Err(why) => {
+            let bad = format!("{path}.bad");
+            match std::fs::rename(path, &bad) {
+                Ok(()) => eprintln!("[host] storage: {path} is not a JSON object of strings ({why}); kept as {bad}, the local area starts empty"),
+                Err(e) => eprintln!("[host] storage: {path} is not a JSON object of strings ({why}) and cannot be renamed ({e}); the local area starts empty"),
+            }
+            BTreeMap::new()
+        }
+    }
+}
+
+fn area(s: &mut Store, num: u64) -> &mut BTreeMap<String, String> {
+    if num == 0 {
+        load(s);
+        &mut s.local
+    } else {
+        &mut s.session
+    }
+}
+
+/// Kind 70.
+pub fn get(num: u64, key: &str) -> Option<String> {
+    with(|s| area(s, num).get(key).cloned())
+}
+
+/// Kinds 71 (`value` Some) and 72 (None).
+pub fn set(num: u64, key: String, value: Option<String>) {
+    if value.is_some() && mutant("set-noop") {
+        return;
+    }
+    with(|s| {
+        let a = area(s, num);
+        let changed = match value {
+            Some(v) => a.insert(key, v.clone()).as_ref() != Some(&v),
+            None => a.remove(&key).is_some(),
+        };
+        if num == 0 && changed {
+            s.dirty = true;
+        }
+    })
+}
+
+/// Kind 73: the keys of the area, `\n`-joined in byte order.
+pub fn keys(num: u64) -> (u64, String) {
+    with(|s| {
+        let a = area(s, num);
+        (a.len() as u64, a.keys().cloned().collect::<Vec<_>>().join("\n"))
+    })
+}
+
+/// The end of a loop turn of the real host: a dirty local area goes to the IO pool as one
+/// atomic write, unless one is in flight (its end, `write_done`, wakes the loop, whose
+/// next turn writes the newer snapshot).
+pub fn end_turn() {
+    let job = with(|s| {
+        if !s.dirty || s.writing {
+            return None;
+        }
+        let Some(Some(path)) = &s.file else { return None };
+        s.dirty = false;
+        s.writing = true;
+        Some((path.clone(), encode(&s.local)))
+    });
+    let Some((path, text)) = job else { return };
+    let q = hostio::queue();
+    hostio::submit(move || {
+        write_logged(&path, text.into_bytes());
+        post(&q, Waiter { task: WRITE_TASK, seq: 0 }, status::OK, 0, Vec::new(), Vec::new());
+    });
+}
+
+/// A store write ended (`tasks::drain`).
+pub fn write_done() {
+    with(|s| s.writing = false);
+}
+
+/// The quit, after the IO threads ended: write the local area now if it changed since the
+/// last write.
+pub fn flush() {
+    let job = with(|s| {
+        let Some(Some(path)) = &s.file else { return None };
+        if !s.dirty {
+            return None;
+        }
+        s.dirty = false;
+        Some((path.clone(), encode(&s.local)))
+    });
+    if let Some((path, text)) = job {
+        write_logged(&path, text.into_bytes());
+    }
+}
+
+fn write_logged(path: &str, bytes: Vec<u8>) {
+    let r = files::run(files::Op::Write, path, bytes, 0, &Cancel::new());
+    if r.0 != status::OK {
+        eprintln!("[host] storage: cannot write {path} (status {}: {})", r.0, String::from_utf8_lossy(&r.2));
+    }
+}
+
+// ---------------------------------------------------------------- JSON
+
+/// The local area as its file holds it: one JSON object, keys sorted (the map's order).
+pub fn encode(m: &BTreeMap<String, String>) -> String {
+    fn quote(out: &mut String, s: &str) {
+        out.push('"');
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    let mut out = String::from("{");
+    for (i, (k, v)) in m.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        quote(&mut out, k);
+        out.push(':');
+        quote(&mut out, v);
+    }
+    out.push('}');
+    out
+}
+
+/// A JSON object whose values are strings (any JSON whitespace and escapes; a key given
+/// twice keeps its last value).
+pub fn decode(bytes: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_string())?;
+    let mut p = Json { s: text.as_bytes(), at: 0 };
+    let mut out = BTreeMap::new();
+    p.ws();
+    p.eat(b'{')?;
+    p.ws();
+    if p.peek() == Some(b'}') {
+        p.at += 1;
+    } else {
+        loop {
+            p.ws();
+            let k = p.string()?;
+            p.ws();
+            p.eat(b':')?;
+            p.ws();
+            let v = p.string().map_err(|e| format!("the value of {k:?}: {e}"))?;
+            out.insert(k, v);
+            p.ws();
+            match p.peek() {
+                Some(b',') => p.at += 1,
+                Some(b'}') => {
+                    p.at += 1;
+                    break;
+                }
+                _ => return Err(format!("expected , or }} at byte {}", p.at)),
+            }
+        }
+    }
+    p.ws();
+    if p.at != p.s.len() {
+        return Err(format!("text after the object at byte {}", p.at));
+    }
+    Ok(out)
+}
+
+struct Json<'a> {
+    s: &'a [u8],
+    at: usize,
+}
+
+impl Json<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.s.get(self.at).copied()
+    }
+
+    fn ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn eat(&mut self, c: u8) -> Result<(), String> {
+        if self.peek() == Some(c) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(format!("expected {} at byte {}", c as char, self.at))
+        }
+    }
+
+    fn hex4(&mut self) -> Result<u32, String> {
+        let h = self.s.get(self.at..self.at + 4).ok_or("a short \\u escape")?;
+        let h = std::str::from_utf8(h).map_err(|_| "a bad \\u escape")?;
+        let n = u32::from_str_radix(h, 16).map_err(|_| format!("a bad \\u escape at byte {}", self.at))?;
+        self.at += 4;
+        Ok(n)
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        if self.peek() != Some(b'"') {
+            return Err(format!("expected a string at byte {}", self.at));
+        }
+        self.at += 1;
+        let mut out = String::new();
+        loop {
+            let start = self.at;
+            while let Some(c) = self.peek() {
+                if c == b'"' || c == b'\\' || c < 0x20 {
+                    break;
+                }
+                self.at += 1;
+            }
+            // The input is UTF-8 and the run stops only at ASCII bytes.
+            out.push_str(std::str::from_utf8(&self.s[start..self.at]).map_err(|_| "not UTF-8")?);
+            match self.peek() {
+                None => return Err("an unterminated string".into()),
+                Some(b'"') => {
+                    self.at += 1;
+                    return Ok(out);
+                }
+                Some(b'\\') => {
+                    self.at += 1;
+                    let e = self.peek().ok_or("an unterminated escape")?;
+                    self.at += 1;
+                    match e {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let mut c = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&c) {
+                                if self.s.get(self.at..self.at + 2) != Some(b"\\u") {
+                                    return Err("a lone surrogate".into());
+                                }
+                                self.at += 2;
+                                let lo = self.hex4()?;
+                                if !(0xDC00..0xE000).contains(&lo) {
+                                    return Err("a lone surrogate".into());
+                                }
+                                c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+                            }
+                            out.push(char::from_u32(c).ok_or("a lone surrogate")?);
+                        }
+                        _ => return Err(format!("a bad escape at byte {}", self.at - 1)),
+                    }
+                }
+                Some(_) => return Err(format!("a control character in a string at byte {}", self.at)),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- picked files
+
+/// The MIME type of a file name by its extension (Q9), "" for any other (as the web for a
+/// type it does not know).
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" => "text/javascript",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        _ => "",
+    }
+}
+
+/// A new handle, or None past `MAX_FILES` live ones.
+fn add(s: &mut Store, name: String, src: Source) -> Option<u32> {
+    if s.picked.len() >= MAX_FILES {
+        return None;
+    }
+    let id = s.next_id;
+    s.next_id += 1;
+    if !mutant("files-no-handle") {
+        s.picked.push(Picked { id, name, src });
+    }
+    Some(id)
+}
+
+/// The `change` line of a file the user picked or dropped (a new handle), or None when it
+/// was refused (logged): `ID\tSIZE\tMIME\tNAME`.
+pub fn add_path(path: &str) -> Option<String> {
+    let size = match std::fs::metadata(path) {
+        Ok(m) if m.is_file() => m.len(),
+        Ok(_) => {
+            eprintln!("[host] picked file {path}: not a file");
+            return None;
+        }
+        Err(e) => {
+            eprintln!("[host] picked file {path}: {e}");
+            return None;
+        }
+    };
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+    let mime = mime_of(&name);
+    match with(|s| add(s, name.clone(), Source::Path(path.to_string()))) {
+        Some(id) => Some(format!("{id}\t{size}\t{mime}\t{name}")),
+        None => {
+            eprintln!("[host] picked file {path} refused: {MAX_FILES} picked files are held (release_file! frees one)");
+            None
+        }
+    }
+}
+
+/// Where the bytes of handle `num` are.
+pub fn source(num: u64) -> Option<Source> {
+    let id = u32::try_from(num).ok()?;
+    with(|s| s.picked.iter().find(|p| p.id == id).map(|p| p.src.clone()))
+}
+
+/// Kind 83: false for an unknown handle.
+pub fn release(num: u64) -> bool {
+    let Ok(id) = u32::try_from(num) else { return false };
+    with(|s| match s.picked.iter().position(|p| p.id == id) {
+        Some(k) => {
+            s.picked.remove(k);
+            true
+        }
+        None => false,
+    })
+}
+
+/// Kind 84: `file://PATH`, a spec's file `file://<spec>/NAME`.
+pub fn url(num: u64) -> Option<String> {
+    let id = u32::try_from(num).ok()?;
+    with(|s| {
+        let p = s.picked.iter().find(|p| p.id == id)?;
+        Some(match &p.src {
+            Source::Path(path) => format!("file://{path}"),
+            #[cfg(feature = "spec")]
+            Source::Bytes(_) => format!("file://<spec>/{}", p.name),
+        })
+    })
+}
+
+/// A reload of the app (the spec step `reload`): the handles and open dialogs go (ids go
+/// on), the store stays.
+#[cfg(feature = "spec")]
+pub fn drop_handles() {
+    with(|s| {
+        s.picked.clear();
+        s.waits.clear();
+        s.done.clear();
+    })
+}
+
+/// A click on the file input `node` of window `win` (`ui.rs`): the file chooser on its own
+/// thread (`BOINK_CHOOSER` headless); its answer comes back as a completion (`pick_done`).
+/// Not in spec mode (the `files` step picks there), nor without the real host.
+pub fn pick(win: usize, node: NodeId) {
+    if spec_mode() {
+        return;
+    }
+    if !hostio::started() {
+        eprintln!("[host] a file input was clicked, but the real host does not run: no file chooser");
+        return;
+    }
+    let seq = with(|s| {
+        s.next_pick += 1;
+        s.waits.push(PickWait { seq: s.next_pick, win, node });
+        s.next_pick
+    });
+    let _ = hostio::desktop::choose(Waiter { task: PICK_TASK, seq }, 0, "");
+}
+
+/// A pick dialog ended (`tasks::drain`).
+pub fn pick_done(c: Completion) {
+    with(|s| s.done.push(c));
+}
+
+/// The picks whose dialog ended: the window, the file input and its `change` data (the
+/// new handle's line, or "" when the file was refused). A dismissed dialog gives nothing.
+pub fn take_picks() -> Vec<(usize, NodeId, String)> {
+    let done: Vec<(Completion, Option<(usize, NodeId)>)> = with(|s| {
+        let cs = std::mem::take(&mut s.done);
+        cs.into_iter()
+            .map(|c| {
+                let w = s.waits.iter().position(|w| w.seq == c.seq).map(|k| s.waits.remove(k)).map(|w| (w.win, w.node));
+                (c, w)
+            })
+            .collect()
+    });
+    let mut out = Vec::new();
+    for (c, w) in done {
+        let Some((win, node)) = w else { continue };
+        match c.status {
+            status::OK => {
+                let path = String::from_utf8_lossy(&c.text).into_owned();
+                out.push((win, node, add_path(&path).unwrap_or_default()));
+            }
+            status::EMPTY | status::CANCELED => {}
+            _ => eprintln!("[host] file chooser: {}", String::from_utf8_lossy(&c.text)),
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- reads, digests, copies
+
+/// The range of a read: "" the whole file, else `START\tLEN`.
+fn range_of(text: &str) -> Result<Option<(u64, u64)>, String> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let (a, b) = text.split_once('\t').ok_or_else(|| format!("a bad range {text:?}"))?;
+    match (a.parse::<u64>(), b.parse::<u64>()) {
+        (Ok(a), Ok(b)) => Ok(Some((a, b))),
+        _ => Err(format!("a bad range {text:?}")),
+    }
+}
+
+fn failed(why: impl Into<Vec<u8>>) -> files::Answer {
+    (status::FAILED, 0, why.into(), Vec::new())
+}
+
+/// Kind 80 on a file: the whole file (8 over `MAX_READ`, `num` its size) or a range.
+pub fn read_path(path: &str, text: &str) -> files::Answer {
+    use std::io::{Read, Seek, SeekFrom};
+    let range = match range_of(text) {
+        Ok(r) => r,
+        Err(e) => return failed(e),
+    };
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return failed(format!("{path}: {}", hostio::kind_name(&e))),
+    };
+    let size = match f.metadata() {
+        Ok(m) => m.len(),
+        Err(e) => return failed(format!("{path}: {}", hostio::kind_name(&e))),
+    };
+    let (at, len) = match range {
+        None if size > MAX_READ => return (status::TOO_LARGE, size, Vec::new(), Vec::new()),
+        None => (0, size),
+        Some((a, l)) => (a.min(size), l.min(size.saturating_sub(a))),
+    };
+    if len > MAX_READ {
+        return (status::TOO_LARGE, size, Vec::new(), Vec::new());
+    }
+    let mut data = Vec::with_capacity(len as usize);
+    let r = f.seek(SeekFrom::Start(at)).and_then(|_| f.take(len).read_to_end(&mut data));
+    match r {
+        Ok(_) => (status::OK, data.len() as u64, Vec::new(), data),
+        Err(e) => failed(format!("{path}: {}", hostio::kind_name(&e))),
+    }
+}
+
+/// Kind 80 on bytes.
+#[cfg(any(feature = "spec", test))]
+fn read_bytes(b: &[u8], text: &str) -> files::Answer {
+    let (at, len) = match range_of(text) {
+        Ok(None) => (0, b.len() as u64),
+        Ok(Some((a, l))) => (a.min(b.len() as u64), l.min((b.len() as u64).saturating_sub(a))),
+        Err(e) => return failed(e),
+    };
+    let data = b[at as usize..(at + len) as usize].to_vec();
+    (status::OK, data.len() as u64, Vec::new(), data)
+}
+
+enum Hash {
+    Sha1(sha1::Sha1),
+    Sha256(sha2::Sha256),
+    Sha384(sha2::Sha384),
+    Sha512(sha2::Sha512),
+}
+
+impl Hash {
+    fn new(alg: &str) -> Option<Hash> {
+        use sha2::Digest;
+        let alg = if alg == "SHA-256" && mutant("digest-sha1") { "SHA-1" } else { alg };
+        Some(match alg {
+            "SHA-1" => Hash::Sha1(sha1::Sha1::new()),
+            "SHA-256" => Hash::Sha256(sha2::Sha256::new()),
+            "SHA-384" => Hash::Sha384(sha2::Sha384::new()),
+            "SHA-512" => Hash::Sha512(sha2::Sha512::new()),
+            _ => return None,
+        })
+    }
+
+    fn update(&mut self, b: &[u8]) {
+        use sha2::Digest;
+        match self {
+            Hash::Sha1(h) => h.update(b),
+            Hash::Sha256(h) => h.update(b),
+            Hash::Sha384(h) => h.update(b),
+            Hash::Sha512(h) => h.update(b),
+        }
+    }
+
+    fn answer(self) -> files::Answer {
+        use sha2::Digest;
+        let out = match self {
+            Hash::Sha1(h) => h.finalize().to_vec(),
+            Hash::Sha256(h) => h.finalize().to_vec(),
+            Hash::Sha384(h) => h.finalize().to_vec(),
+            Hash::Sha512(h) => h.finalize().to_vec(),
+        };
+        (status::OK, out.len() as u64, Vec::new(), out)
+    }
+}
+
+/// Kind 81 on a file: streamed in 64 KiB parts, any size; 2 when canceled on the way.
+pub fn digest_path(path: &str, alg: &str, c: &Cancel) -> files::Answer {
+    use std::io::Read;
+    let Some(mut h) = Hash::new(alg) else { return failed(format!("unknown digest {alg}")) };
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => return failed(format!("{path}: {}", hostio::kind_name(&e))),
+    };
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        if c.is_canceled() {
+            return (status::CANCELED, 0, Vec::new(), Vec::new());
+        }
+        match f.read(&mut buf) {
+            Ok(0) => return h.answer(),
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return failed(format!("{path}: {}", hostio::kind_name(&e))),
+        }
+    }
+}
+
+/// Kinds 80 and 81 answered at once (a spec's bytes; a file in the simulation).
+pub fn answer_now(kind: u32, src: &Source, text: &str) -> files::Answer {
+    match src {
+        Source::Path(p) if kind == 80 => read_path(p, text),
+        Source::Path(p) => digest_path(p, text, &Cancel::new()),
+        #[cfg(feature = "spec")]
+        Source::Bytes(b) if kind == 80 => read_bytes(b, text),
+        #[cfg(feature = "spec")]
+        Source::Bytes(b) => match Hash::new(text) {
+            Some(mut h) => {
+                h.update(b);
+                h.answer()
+            }
+            None => failed(format!("unknown digest {text}")),
+        },
+    }
+}
+
+/// Kinds 80 and 81 on a file, on the IO pool; the answer goes to `w`.
+pub fn submit(w: Waiter, kind: u32, path: String, text: String) -> Arc<Cancel> {
+    let c = Cancel::new();
+    let cc = c.clone();
+    let q = hostio::queue();
+    hostio::submit(move || {
+        let (st, num, t, body) = if cc.is_canceled() {
+            (status::CANCELED, 0, Vec::new(), Vec::new())
+        } else if kind == 80 {
+            read_path(&path, &text)
+        } else {
+            digest_path(&path, &text, &cc)
+        };
+        post(&q, w, st, num, t, body);
+    });
+    c
+}
+
+/// The bytes of a handle's file (a save's copy in spec mode or the simulation).
+pub fn bytes_of(src: &Source) -> Result<Vec<u8>, files::Answer> {
+    match src {
+        Source::Path(p) => std::fs::read(p).map_err(|e| failed(format!("{p}: {}", hostio::kind_name(&e)))),
+        #[cfg(feature = "spec")]
+        Source::Bytes(b) => Ok(b.clone()),
+    }
+}
+
+/// Kind 82's copy of a picked file to `to` (the save chooser's answer), on the IO pool.
+pub fn copy(w: Waiter, src: Source, to: String) -> Arc<Cancel> {
+    let c = Cancel::new();
+    let cc = c.clone();
+    let q = hostio::queue();
+    hostio::submit(move || {
+        let r = match bytes_of(&src) {
+            Ok(b) => files::run(files::Op::Write, &to, b, 0, &cc),
+            Err(e) => e,
+        };
+        post(&q, w, r.0, r.1, r.2, r.3);
+    });
+    c
+}
+
+// ---------------------------------------------------------------- spec mode
+
+/// `(local-storage K V)`, `(session-storage K V)`: the store before the start.
+#[cfg(feature = "spec")]
+pub fn seed(session: bool, key: &str, value: &str) {
+    with(|s| {
+        s.file = Some(None);
+        let a = if session { &mut s.session } else { &mut s.local };
+        a.insert(key.to_string(), value.to_string());
+    })
+}
+
+/// `(file NAME TYPE TEXT)`: a file the `files` and `drop` steps can pick.
+#[cfg(feature = "spec")]
+pub fn add_setup_file(name: &str, mime: &str, text: &str) {
+    with(|s| s.setup.push((name.to_string(), mime.to_string(), text.as_bytes().to_vec())))
+}
+
+/// `files` and `drop`: handles for the setup's files `names`, in order; the lines of the
+/// files given handles (`ID\tSIZE\tMIME\tNAME`), and how many were refused (past
+/// `MAX_FILES`). An error names a file the setup does not have.
+#[cfg(feature = "spec")]
+pub fn pick_setup(names: &[String]) -> Result<(Vec<String>, u64), String> {
+    with(|s| {
+        let mut lines = Vec::new();
+        let mut refused = 0;
+        for n in names {
+            let Some((name, mime, bytes)) = s.setup.iter().find(|f| f.0 == *n).cloned() else { return Err(format!("no file {n:?} in the setup")) };
+            let size = bytes.len();
+            match add(s, name.clone(), Source::Bytes(bytes)) {
+                Some(id) => lines.push(format!("{id}\t{size}\t{mime}\t{name}")),
+                None => refused += 1,
+            }
+        }
+        Ok((lines, refused))
+    })
+}
+
+/// Kind 82 in spec mode: the save, recorded under its suggested name.
+#[cfg(feature = "spec")]
+pub fn record_save(name: String, bytes: Vec<u8>) {
+    if mutant("save-unrecorded") {
+        return;
+    }
+    with(|s| s.saves.push((name, bytes)))
+}
+
+/// `expect-saved`: the bytes of the last save to `name`, else the names saved.
+#[cfg(feature = "spec")]
+pub fn saved(name: &str) -> Result<Vec<u8>, Vec<String>> {
+    with(|s| match s.saves.iter().rev().find(|x| x.0 == name) {
+        Some(x) => Ok(x.1.clone()),
+        None => Err(s.saves.iter().map(|x| x.0.clone()).collect()),
+    })
+}
+
+/// `expect-storage`, `expect-no-storage`: the local area's value of `key`.
+#[cfg(feature = "spec")]
+pub fn local(key: &str) -> Option<String> {
+    with(|s| s.local.get(key).cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> String {
+        let root = std::env::var("TMPDIR").unwrap_or_else(|_| ".".into());
+        let d = format!("{root}/boink-store-test-{name}-{}", std::process::id());
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn json_round_trip_and_escapes() {
+        let mut m = BTreeMap::new();
+        m.insert("laps".to_string(), "50\n30".to_string());
+        m.insert("q\"uote\\".to_string(), "tab\tcr\r\u{1}\u{8}\u{c}/é😀".to_string());
+        m.insert("".to_string(), "".to_string());
+        let text = encode(&m);
+        assert_eq!(text, "{\"\":\"\",\"laps\":\"50\\n30\",\"q\\\"uote\\\\\":\"tab\\tcr\\r\\u0001\\b\\f/é😀\"}");
+        assert_eq!(decode(text.as_bytes()).unwrap(), m);
+        // Another writer's spelling: whitespace, `\/`, `\u` escapes with a surrogate pair.
+        let other = " {\n  \"b\" : \"x\\/y\\u00e9\\ud83d\\ude00\",\n  \"a\":\"1\", \"a\": \"2\"\n}\n";
+        let d = decode(other.as_bytes()).unwrap();
+        assert_eq!(d.get("b").map(String::as_str), Some("x/yé😀"));
+        assert_eq!(d.get("a").map(String::as_str), Some("2"));
+        assert_eq!(decode(b"{}").unwrap().len(), 0);
+        for bad in [&b""[..], b"[]", b"{\"a\":1}", b"{\"a\":\"b\"", b"{\"a\":\"b\"} x", b"{\"a\" \"b\"}", b"{\"a\":\"\\ud800\"}", b"{\"a\":\"\x01\"}", b"\xff"] {
+            assert!(decode(bad).is_err(), "{:?} decoded", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn atomic_write_and_bad_file() {
+        let d = dir("file");
+        let path = format!("{d}/{FILE_NAME}");
+        assert!(read_file(&path).is_empty(), "no file: empty");
+        let mut m = BTreeMap::new();
+        m.insert("k".to_string(), "v\n\"w\"".to_string());
+        write_logged(&path, encode(&m).into_bytes());
+        assert_eq!(read_file(&path), m);
+        // The write is atomic: no temporary file is left next to it.
+        let names: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec![FILE_NAME.to_string()]);
+        // A file that is not an object of strings is kept as `.bad`; the area starts empty.
+        std::fs::write(&path, b"{\"k\": 3}").unwrap();
+        assert!(read_file(&path).is_empty());
+        assert!(!std::path::Path::new(&path).exists());
+        assert_eq!(std::fs::read(format!("{path}.bad")).unwrap(), b"{\"k\": 3}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn reads_ranges_and_digests() {
+        let d = dir("read");
+        let p = format!("{d}/hello.txt");
+        std::fs::write(&p, b"hello from a fixture\n").unwrap();
+        assert_eq!(read_path(&p, "").3, b"hello from a fixture\n");
+        assert_eq!(read_path(&p, "6\t4").3, b"from");
+        assert_eq!(read_path(&p, "18\t100").3, b"re\n");
+        assert_eq!(read_path(&p, "99\t1").3, b"");
+        assert_eq!(read_path(&p, "x").0, status::FAILED);
+        assert_eq!(read_path(&format!("{d}/none"), "").0, status::FAILED);
+        let h = digest_path(&p, "SHA-256", &Cancel::new());
+        let hex: String = h.3.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, "86501f780e3b0baedf53a16cae80a0defcffb5ce1bb167c09ebf9c4f2e669c87");
+        assert_eq!(digest_path(&p, "MD5", &Cancel::new()).0, status::FAILED);
+        assert_eq!(read_bytes(b"abcdef", "2\t2").3, b"cd");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mime_by_extension() {
+        assert_eq!(mime_of("a.TXT"), "text/plain");
+        assert_eq!(mime_of("notes.md"), "text/markdown");
+        assert_eq!(mime_of("x.jpeg"), "image/jpeg");
+        assert_eq!(mime_of("noext"), "");
+        assert_eq!(mime_of("a.bin"), "");
+    }
+}

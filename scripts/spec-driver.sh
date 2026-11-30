@@ -12,7 +12,8 @@
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
 # logging another key (tests/dvui/specs/walk.scm); on the desktop also one app mutant for each
-# family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check. On every
+# family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check, and the
+# store's host mutants (ST1c: the spec's app on the spec host with BOINK_SPEC_MUTANT). On every
 # driver the react app with one more hole call per refresh, killed by its record
 # (tests/spec/specs/react.react through scripts/react.sh check; BOINK_SPECS 17.5).
 # After the specs, scripts/react.sh check holds the `expect-react` counts of the specs this run
@@ -381,6 +382,27 @@ kill_mutant() {
 	echo "spec-$host: mutant ($what) killed: $why"
 }
 
+# kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, desktop): the spec's own app on the spec
+# host with BOINK_SPEC_MUTANT=MUTANT (a host mutant of store.rs, spec mode only) must fail the
+# spec at FIRST (an extended regular expression; AT names it).
+kill_host_mutant() {
+	local s=$1 mutant=$2 what=$3 first=$4 at=$5 name lines app exe out
+	pick || return 0
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$(key "$s").txt
+	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
+	set -- $(opts_of "$s")
+	exe=$work/bin/host-mutant-$name
+	[ -x "$exe" ] || build_app "$root" "$app" "$exe" "$1" || return 1
+	out=$work/out/$(key "$s").host-mutant-$mutant
+	run_lines "$exe" "$s" "$lines" "$out" BOINK_SPEC_MUTANT="$mutant" || return 1
+	if ! grep -m1 -E '^(fail|error) ' "$out" | grep -qE "$first"; then
+		echo "spec-$host: the host mutant ($what) was not killed $at: $(grep -m1 -E '^(fail|error) ' "$out" || echo 'it passed')" >&2
+		return 1
+	fi
+	echo "spec-$host: host mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+}
+
 # kill_trace_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW passes the
 # spec's checks at seed 0 but its task trace differs from NAME.trace: the trace golden kills it.
 kill_trace_mutant() {
@@ -448,6 +470,12 @@ if [ $mutant = 1 ]; then
 		# `[].done` that also changes the todo's key fails the engine's debug check.
 		kill_mutant tests/desktop/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" '^fail [0-9]* host "allocs" ' "at an allocs line" || exit 1
 		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
+		# ST1c: the store's host mutants (store.rs, BOINK_SPEC_MUTANT), each killed at its step.
+		kill_host_mutant examples/stopwatch/specs/reload.scm set-noop "a set (71) that writes nothing" '^fail 5 expect-storage ' "at expect-storage" || exit 1
+		kill_host_mutant examples/stopwatch/specs/reload.scm reload-keeps-engine "a reload that keeps the engine" '^fail 7 expect-subs ' "at expect-subs after the reload" || exit 1
+		kill_host_mutant tests/desktop/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
+		kill_host_mutant tests/desktop/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
+		kill_host_mutant tests/desktop/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

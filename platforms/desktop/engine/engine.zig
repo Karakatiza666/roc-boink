@@ -863,6 +863,18 @@ export fn boink_engine_deinit() void {
     BUF.deinit(gpa);
     E.freeCounters();
     if (E.COUNTERS) HOLES_TEXT.clearAndFree(gpa);
+    // Empty again (a deinit leaves them undefined), so a start can follow: the desktop spec
+    // step `reload` starts the app again in the same process (ST1c; the macOS adapter's
+    // deinit does the same for its `reload`).
+    LOWERED = .empty;
+    E.BLOCKS = .empty;
+    E.FREE_BLOCKS = .empty;
+    E.ENV = .empty;
+    E.STEPS = .empty;
+    E.STEP_BYTES = .empty;
+    E.SEL_OLD = .empty;
+    E.REPORT = .empty;
+    REPORT_OUT = .empty;
 }
 
 // ---------------------------------------------------------------------------

@@ -387,6 +387,12 @@ impl Run {
     fn settle(&mut self) {
         tasks::after_event();
         view::flush();
+        // A file input whose file chooser ended (`BOINK_CHOOSER` headless) gets its `change`,
+        // and the tasks its handlers started run.
+        if ui::run_picks(&mut self.log) {
+            tasks::after_event();
+            view::flush();
+        }
         // `media` mount values and changes (`scheme`, `motion`), as the window's turn sends.
         ui::run_media(&mut self.log);
         // Transition and animation events an earlier resolve queued (Q8).
@@ -674,6 +680,7 @@ impl Run {
         let due = ui::due_timers(now);
         ui::run(0, due, &mut self.log);
         tasks::real_turn(0);
+        let _ = ui::run_picks(&mut self.log);
         view::flush();
         if now >= until {
             return false;

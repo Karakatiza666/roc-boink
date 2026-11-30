@@ -64,7 +64,8 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Size};
 use winit::event::{ButtonSource, ElementState, Ime, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::data_transfer::{DataTransferId, TypeHint};
+use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow, DndAction, EventLoop};
 use winit::keyboard::{Key as WinitKey, ModifiersState, PhysicalKey};
 use winit::window::{Theme, Window, WindowAttributes, WindowId};
 
@@ -210,6 +211,11 @@ struct App {
     /// The system's colour scheme from the portal (dark or not); None where it is not
     /// known (no portal, macOS, Windows).
     system_dark: Option<bool>,
+    /// A drag from the OS over a window: its window and the file input under it (`store.rs`:
+    /// a drop on a file input picks the file).
+    drag: Option<(DataTransferId, usize, Option<blitz_dom::NodeId>)>,
+    /// The URI lists asked for at a drop on a file input, until they arrive.
+    fetches: Vec<(AsyncRequestSerial, usize, blitz_dom::NodeId)>,
 }
 
 /// Process CPU time (user + system), ms.
@@ -297,6 +303,19 @@ impl App {
         if !p.is_empty() {
             self.pending.push((k, p));
         }
+    }
+
+    /// The file input under the physical point `p` of window `k`.
+    fn file_input_at(&self, k: usize, p: PhysicalPosition<f64>) -> Option<blitz_dom::NodeId> {
+        let c = self.coords(k, p);
+        ui::file_input_at(k, c.client_x, c.client_y)
+    }
+
+    /// Accept a drag from the OS over a file input (a copy), refuse it elsewhere.
+    fn accept_drag(&mut self, el: &dyn ActiveEventLoop, id: DataTransferId, k: usize, at: Option<blitz_dom::NodeId>) {
+        let actions: &[DndAction] = if at.is_some() { &[DndAction::Copy] } else { &[] };
+        let _ = el.set_valid_dnd_actions(id, actions);
+        self.drag = Some((id, k, at));
     }
 
     /// Open the OS window of window `k` (its document exists).
@@ -661,6 +680,8 @@ impl App {
         self.a11y_events();
         tasks::after_dispatch();
         tasks::real_turn(0);
+        // The file inputs whose file chooser ended in this turn get their `change`.
+        let _ = ui::run_picks(&mut self.log);
         view::flush();
         if let Some(m) = tasks::take_failure() {
             eprintln!("[host] {m}");
@@ -915,6 +936,39 @@ impl ApplicationHandler for App {
                 let e = self.pointer_event(k, position, b);
                 self.ui(k, if state == ElementState::Pressed { UiEvent::PointerDown(e) } else { UiEvent::PointerUp(e) });
             }
+            // Files dragged from the OS (`store.rs`): only a file input takes them, a drop there
+            // picks the first file (its `drop` handlers, then its `change`).
+            WindowEvent::DragEntered { id, position } => {
+                let at = position.and_then(|p| self.file_input_at(k, p));
+                self.accept_drag(el, id, k, at);
+            }
+            WindowEvent::DragPosition { id, position, .. } => {
+                let at = self.file_input_at(k, position);
+                self.accept_drag(el, id, k, at);
+            }
+            WindowEvent::DragLeft { .. } => self.drag = None,
+            WindowEvent::DragDropped { id, .. } => {
+                if let Some((d, dk, Some(n))) = self.drag.take() {
+                    if d == id && dk == k {
+                        match el.fetch_data_transfer(id, &TypeHint::UriList) {
+                            Ok(serial) => self.fetches.push((serial, k, n)),
+                            Err(e) => eprintln!("[host] drop: the dropped files cannot be read ({e:?})"),
+                        }
+                    }
+                }
+            }
+            WindowEvent::DataTransferReceived { serial, value, .. } => {
+                if let Some(at) = self.fetches.iter().position(|f| f.0 == serial) {
+                    let (_, dk, n) = self.fetches.remove(at);
+                    match value.try_as_uris() {
+                        Ok(uris) => {
+                            let paths: Vec<String> = uris.iter().filter_map(|u| file_path_of(u)).collect();
+                            ui::drop_files(dk, n, &paths, &mut self.log);
+                        }
+                        Err(e) => eprintln!("[host] drop: the dropped files cannot be read ({e})"),
+                    }
+                }
+            }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let delta = match delta {
                     winit::event::MouseScrollDelta::LineDelta(x, y) => BlitzWheelDelta::Lines(x as f64, y as f64),
@@ -941,6 +995,28 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
+}
+
+/// The local path of a `file://` URI of a `text/uri-list` (percent-decoded; a host part
+/// other than `localhost` is no local file).
+fn file_path_of(uri: &str) -> Option<String> {
+    let rest = uri.trim().strip_prefix("file://")?;
+    let path = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost")? };
+    let b = path.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).ok()?, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok()
 }
 
 /// Run the app in its windows until the main one closes or the app calls `exit!`; the
@@ -998,6 +1074,8 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         wake: Arc::new(move || proxy2.wake_up()),
         gpu: if std::env::var_os("BOINK_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
         system_dark: None,
+        drag: None,
+        fetches: Vec::new(),
     };
     let holder = ExitHolder { app, code: code.clone(), gate: Gate::default() };
     if let Err(e) = event_loop.run_app(holder) {

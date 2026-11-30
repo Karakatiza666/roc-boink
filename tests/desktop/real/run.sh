@@ -5,7 +5,7 @@
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of tests/dvui/real/routes.json
 # and ws_routes.json. No external network.
 #
-#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe (the html
+#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe (the html
 #                    ports in tests/desktop/real/apps) and dashboard search uploads checks
 #                    signup chat ticker (tests/desktop/sched/apps)
 #
@@ -20,6 +20,8 @@
 #   (a canceled run and a scope end kill their child), timers, env, open and notify through
 #   fake programs on PATH, the in-memory clipboard, a headless chooser (BOINK_CHOOSER),
 #   Io.restrict, HTTP max_bytes.
+# - storeprobe: local storage in <data dir>/boink-storage.json across two starts, the session
+#   area in memory, a save through the save chooser, a bad file kept as `.bad` (ST1c).
 # - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
 #   `real` and `until`; the driver checks the law after every step and 0 live allocations at
 #   the end. Canceling in flight: the server counts the requests whose client went away; the
@@ -223,6 +225,50 @@ elif ! cmp -s "$DIR/fsprobe.out" "$DV/fsprobe.expected"; then
 else
 	good "fsprobe --boink-run: output equals the golden, exit 0, $ms ms"
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
+fi
+
+# The store (ST1c): a first start writes the local area to <data dir>/boink-storage.json
+# (escapes, a removed key) and saves through the save chooser; a second start reads the key
+# back with no session key; a bad file is kept as `.bad` and the area starts empty.
+SD=$DIR/store-data
+store_run() { # MODE: the output in $DIR/store-MODE.out, BOINK_CHECK's exit check
+	XDG_DATA_HOME="$SD" BOINK_APP_NAME=storeprobe BOINK_CHOOSER="$DIR/saved.txt" BOINK_CHECK=1 \
+		timeout 30 "$BIN/storeprobe" --boink-run "$1" > "$DIR/store-$1.out" 2> "$DIR/store-$1.err"
+}
+store_want() { # MODE TEXT...: the output's lines
+	m=$1
+	shift
+	if ! printf '%s\n' "$@" | cmp -s - "$DIR/store-$m.out"; then
+		bad "storeprobe $m: the output differs"
+		printf '%s\n' "$@" | diff - "$DIR/store-$m.out"
+		head -20 "$DIR/store-$m.err"
+		return 1
+	fi
+}
+if ! store_run write; then
+	bad "storeprobe write: a nonzero exit"
+	cat "$DIR/store-write.out" "$DIR/store-write.err" | head -20
+elif store_want write "save saved" 'k v "quoted"' "line 2" "s 1" "keys=k"; then
+	got=$(cat "$SD/storeprobe/boink-storage.json" 2>/dev/null)
+	if [ "$got" != '{"k":"v \"quoted\"\nline 2"}' ]; then
+		bad "storeprobe write: boink-storage.json holds: $got"
+	elif [ "$(cat "$DIR/saved.txt" 2>/dev/null)" != "saved bytes" ]; then
+		bad "storeprobe write: the save chooser's file holds: $(cat "$DIR/saved.txt" 2>/dev/null)"
+	elif ! store_run read; then
+		bad "storeprobe read: a nonzero exit"
+		cat "$DIR/store-read.out" "$DIR/store-read.err" | head -20
+	elif store_want read 'k v "quoted"' "line 2" "s missing" "keys=k"; then
+		printf '{"k": 1}' > "$SD/storeprobe/boink-storage.json"
+		if ! store_run bad; then
+			bad "storeprobe on a bad file: a nonzero exit"
+		elif store_want bad "k missing" "s missing" "keys="; then
+			if [ "$(cat "$SD/storeprobe/boink-storage.json.bad" 2>/dev/null)" != '{"k": 1}' ] || ! grep -q 'kept as' "$DIR/store-bad.err"; then
+				bad "storeprobe on a bad file: no boink-storage.json.bad with its bytes, or no log line"
+			else
+				good "storeprobe --boink-run: the store kept across two starts in boink-storage.json, the session area not, a save through the chooser, a bad file kept as .bad"
+			fi
+		fi
+	fi
 fi
 
 aborted; a0=$ABORTED

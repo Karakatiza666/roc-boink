@@ -26,8 +26,16 @@
 //!
 //! The setup: `args` (the init flags), `seed N` (the task layer's simulation with seed N, the
 //! old `sim N`; without it the task layer is real, as in the harness, and a first step `host
-//! real` starts it, as the old `real` line) and `file NAME TYPE TEXT` (a file of the simulated
-//! file system, the old `file PATH "text"`).
+//! real` starts it, as the old `real` line), `file NAME TYPE TEXT` (a file of the simulated
+//! file system, the old `file PATH "text"`, and a file the `files` and `drop` steps pick), and
+//! `local-storage K V` and `session-storage K V` (the store before the start; `store.rs`).
+//!
+//! Storage and picked files (BOINK_SPECS 6.13; `store.rs` in spec mode): `files LOC NAME...`
+//! gives the setup's files handles and the file input LOC its `change` with the first one's
+//! line, `drop` runs the input's `drop` handlers first; `expect-storage`, `expect-no-storage`
+//! read the local area; `expect-saved NAME TEXT` the bytes of the last save to NAME (saves are
+//! recorded, no dialog); `reload` starts the app again in this process (`Spec::reload`). An
+//! `every` subscription ticks on the spec's clock at `advance` (`Spec::tick_every`).
 //!
 //! Locators, in every open window (the main one first), in document order:
 //!
@@ -147,6 +155,15 @@ struct Spec {
     check: bool,
     /// The `react` lines of a checkpoint, printed after its verdict line.
     said: Vec<String>,
+    /// The init flags (`args`), for `reload`.
+    flags: String,
+    /// The spec's virtual clock of the `every` subscriptions (ms since the start): `advance`
+    /// ticks each at the multiples of its period, as the web runner's test clock and the
+    /// native runner (BOINK_SPECS 6.2); a real `wait` or `until` still ticks them on the wall
+    /// clock, as the harness's `wait`.
+    vnow: u64,
+    /// The next virtual tick of each `every` subscription (block, index) seen.
+    every_next: HashMap<(u32, u32), u64>,
 }
 
 /// The kinds of an `expect-react` checkpoint in the order of its `react` lines, each with
@@ -277,6 +294,52 @@ fn react_args(w: &[String]) -> Result<(String, Vec<String>, Vec<String>), String
 }
 
 impl Spec {
+    /// `advance MS` for the `every` subscriptions: each ticks at the multiples of its period
+    /// up to the new time, in time order (ties in subscription order), with the virtual time
+    /// as its data; one a tick mounts starts at the next multiple after it. At most 100,000
+    /// ticks.
+    fn tick_every(&mut self, ms: u64) {
+        let target = self.vnow + ms;
+        for _ in 0..100_000 {
+            view::flush();
+            let live: Vec<((u32, u32), u64)> = view::v().every.iter().map(|(&k, t)| (k, (t.0.as_millis() as u64).max(1))).collect();
+            self.every_next.retain(|k, _| live.iter().any(|(l, _)| l == k));
+            for &(k, p) in &live {
+                let now = self.vnow;
+                self.every_next.entry(k).or_insert((now / p + 1) * p);
+            }
+            let next = self.every_next.iter().filter(|&(_, &t)| t <= target).map(|(&k, &t)| (t, k)).min();
+            let Some((t, k)) = next else { break };
+            let p = live.iter().find(|(l, _)| *l == k).map_or(1, |x| x.1);
+            self.vnow = t;
+            self.every_next.insert(k, t + p);
+            ui::run(0, vec![Pending::Fire { kind: "every".into(), block: k.0, sub: k.1, data: t.to_string() }], &mut self.r.log);
+        }
+        self.vnow = target;
+    }
+
+    /// `reload` (BOINK_SPECS 6.13; an in-process restart, as the macOS and native runners):
+    /// the tasks end, the engine is torn down and started again with the same flags in the
+    /// same document and window, the picked files go (their ids go on), the store, the saves
+    /// and the clocks stay. The checkpoint window starts at the new mount (the native rule).
+    fn reload(&mut self) -> Result<(), String> {
+        crate::store::drop_handles();
+        if crate::store::mutant("reload-keeps-engine") {
+            return Ok(());
+        }
+        if !tasks::reset() {
+            return Err("tasks still running after the reload's cancel".into());
+        }
+        engine::unmount();
+        view::flush();
+        engine::deinit();
+        self.every_next.clear();
+        self.base = Counted::now();
+        engine::start(&self.flags);
+        self.r.settle();
+        Ok(())
+    }
+
     /// The elements (window, node) of window `k` under `n` in document order, with `keep`.
     fn walk(k: usize, n: NodeId, keep: &mut dyn FnMut(&BlitzView, NodeId) -> bool, out: &mut Vec<(usize, NodeId)>) {
         let Some(v) = ui::win(k) else { return };
@@ -766,8 +829,10 @@ impl Spec {
             }
             "advance" => {
                 let [_, ms] = w.as_slice() else { return Err("usage: advance MS".into()) };
-                // The simulation's clock first (its timers, `ctx.after!`), then the harness's
-                // animation clock and its frames; in real mode only the animation clock moves.
+                // The `every` subscriptions on the spec's clock, the simulation's clock (its
+                // timers, `ctx.after!`), then the harness's animation clock and its frames; in
+                // real mode the task layer's clock does not move.
+                self.tick_every(num(ms)?);
                 if tasks::mode() == tasks::Mode::Sim {
                     tasks::command(&["advance".to_string(), ms.clone()]);
                     tasks::after_event();
@@ -933,6 +998,52 @@ impl Spec {
                 let what = describe(b(), n);
                 self.r.bench_wheel(&what, x, y, dy, frames.min(10_000));
             }
+            // Picked files (BOINK_SPECS 6.13, 6.17): the setup's files get handles, then the
+            // file input's `change` gets the first one's line; a drop runs its `drop` handlers
+            // first, as a drop on the web's file input.
+            "files" | "drop" => {
+                let (l, names) = loc(1)?;
+                if names.is_empty() {
+                    return Err(format!("usage: {cmd} LOC \"NAME\"..."));
+                }
+                // As Playwright's `setInputFiles`: the input need not be visible, only enabled.
+                let n = self.resolve(&l)?;
+                if disabled(n) {
+                    return Err("the element is disabled".into());
+                }
+                let k = cur();
+                if !ui::is_file_input(k, n) {
+                    return Err(format!("{cmd} needs <input type=file>, got {}", describe(b(), n)));
+                }
+                let (lines, _refused) = crate::store::pick_setup(names)?;
+                if cmd == "drop" {
+                    let p = ui::element_event(k, n, "drop", "");
+                    ui::run(k, p, &mut self.r.log);
+                }
+                if ui::is_file_input(k, n) {
+                    let p = ui::element_event(k, n, "change", lines.first().map_or("", String::as_str));
+                    ui::run(k, p, &mut self.r.log);
+                }
+                self.r.settle();
+            }
+            "expect-storage" | "expect-no-storage" => {
+                let key = w.get(1).ok_or_else(|| format!("usage: {cmd} \"KEY\" ..."))?;
+                match (crate::store::local(key), w.get(2)) {
+                    (Some(v), Some(want)) if v == *want => {}
+                    (Some(v), _) => return Err(format!("{} is {}", quote(key), quote(&v))),
+                    (None, Some(_)) => return Err(format!("no {} in storage", quote(key))),
+                    (None, None) => {}
+                }
+            }
+            "expect-saved" => {
+                let [_, name, want] = w.as_slice() else { return Err("usage: expect-saved \"NAME\" \"TEXT\"".into()) };
+                match crate::store::saved(name) {
+                    Ok(got) if got == want.as_bytes() => {}
+                    Ok(got) => return Err(format!("{} has {}", quote(name), quote(&String::from_utf8_lossy(&got)))),
+                    Err(names) => return Err(format!("no save to {}; saved: {}", quote(name), names.iter().map(|x| quote(x)).collect::<Vec<_>>().join(", "))),
+                }
+            }
+            "reload" => self.reload()?,
             _ => return Err(format!("the desktop driver does not read {cmd} (Step.desktop_runs and this driver disagree)")),
         }
         self.taken(f0)
@@ -1000,7 +1111,8 @@ pub fn run(path: &str, check: bool) -> i32 {
     let mut head = None;
     let mut flags = String::new();
     let mut seed: Option<String> = None;
-    let mut files: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, String, String)> = Vec::new();
+    let mut stored: Vec<(bool, String, String)> = Vec::new();
     let mut lines = Vec::new();
     for (i, raw) in src.lines().enumerate() {
         if i >= MAX_STEPS {
@@ -1022,14 +1134,17 @@ pub fn run(path: &str, check: bool) -> i32 {
             head = Some(raw.trim().to_string());
             continue;
         }
-        if lines.is_empty() && matches!(t.w[0].as_str(), "app" | "args" | "seed" | "initial-location" | "file") {
+        if lines.is_empty() && matches!(t.w[0].as_str(), "app" | "args" | "seed" | "initial-location" | "file" | "local-storage" | "session-storage") {
             match t.w[0].as_str() {
                 "app" => {}
                 "args" if t.w.len() == 2 => flags = t.w[1].clone(),
                 // `(seed N)`: the task layer's simulation with that seed (the old `sim N`).
                 "seed" if t.w.len() == 2 => seed = Some(t.w[1].clone()),
-                // `(file NAME TYPE TEXT)`: a file of the task layer's simulated file system.
-                "file" if t.w.len() == 4 => files.push((t.w[1].clone(), t.w[3].clone())),
+                // `(file NAME TYPE TEXT)`: a file of the task layer's simulated file system, and
+                // one the `files` and `drop` steps pick.
+                "file" if t.w.len() == 4 => files.push((t.w[1].clone(), t.w[2].clone(), t.w[3].clone())),
+                // The store before the start (`store.rs`).
+                "local-storage" | "session-storage" if t.w.len() == 3 => stored.push((t.w[0] == "session-storage", t.w[1].clone(), t.w[2].clone())),
                 other => {
                     println!("{}\nerror 1:1: the desktop driver does not read the setup item {other}", head.unwrap_or_default());
                     return 1;
@@ -1047,6 +1162,14 @@ pub fn run(path: &str, check: bool) -> i32 {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{head}");
 
+    // Spec mode (`store.rs`): the store in memory, seeded; the setup's files to pick.
+    crate::store::enter_spec_mode();
+    for (session, k, v) in &stored {
+        crate::store::seed(*session, k, v);
+    }
+    for (name, mime, text) in &files {
+        crate::store::add_setup_file(name, mime, text);
+    }
     engine::init(check);
     crate::anim::use_virtual();
     ui::start_blitz(480, 640, 1.0, crate::fonts::Fonts::Bundled);
@@ -1066,8 +1189,11 @@ pub fn run(path: &str, check: bool) -> i32 {
         None if real_first || sim_later => {}
         None => tasks::enable_real_with(crate::completion::Waker::headless()),
     }
-    for (name, text) in &files {
-        tasks::command(&["file".to_string(), name.clone(), text.clone()]);
+    // The simulated file system has the files too (the real task layer reads the real one).
+    if tasks::mode() != tasks::Mode::Real {
+        for (name, _, text) in &files {
+            tasks::command(&["file".to_string(), name.clone(), text.clone()]);
+        }
     }
     let r = Run {
         exit_heap: Some(0),
@@ -1089,7 +1215,7 @@ pub fn run(path: &str, check: bool) -> i32 {
         limits: None,
     };
     // `expect-writes` before the first action: the ops of the start.
-    let mut s = Spec { r, ops0: 0, base: Counted::default(), check, said: Vec::new() };
+    let mut s = Spec { r, ops0: 0, base: Counted::default(), check, said: Vec::new(), flags: flags.clone(), vnow: 0, every_next: HashMap::new() };
     // `expect-react`'s window starts at each action step; the counters are read only in a spec
     // with a checkpoint, so no other spec's run does more than its steps.
     let checkpoints = lines.iter().any(|l| l.t.w[0] == "expect-react");

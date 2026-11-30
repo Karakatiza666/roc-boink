@@ -57,6 +57,12 @@
 //!   until its child was reaped, and so does a scope's end for its spawned children (Q10:
 //!   the code after the cancel never sees the child alive). A script's `route` lines still answer requests
 //!   in both modes (no network then).
+//! - **Storage and picked files** (kinds 70 to 73 and 80 to 84, `store.rs`): the areas, the
+//!   release (83) and the URL (84) answer at once in any mode; a read or digest (80, 81) of a
+//!   file the user picked waits for the IO pool as kind 30, a save (82) for the save chooser
+//!   then the write (the simulation: the script's next `chooser` answer); a canceled task's
+//!   set, remove or save answers 2 and writes nothing. The store's file is written at the end
+//!   of a real turn (`store::end_turn`) and at the exit (`store::flush`).
 //! - **Record mode** (a script with neither): `Host.start!` keeps the box; `sim` or
 //!   `real` starts the recorded tasks.
 //!
@@ -89,6 +95,7 @@ use crate::completion::{self, Completion};
 use crate::engine;
 use crate::hostio::{self, Cancel};
 use crate::roc::{self, host};
+use crate::store;
 use crate::roc_platform_abi::{AnonStruct9106d6e78a7e5106 as Answer, RocBox, RocErasedCallable, RocListWith, RocStr, Template, incref_box, roc_drop_model};
 use crate::view;
 use boink_sched::fiber::Config;
@@ -719,6 +726,7 @@ pub fn real_turn(max_ns: u64) {
     sched::turn();
     ts().turn_no += 1;
     law();
+    store::end_turn();
 }
 
 /// Run turns until no task is runnable now (a script step; no waiting for IO or time).
@@ -776,6 +784,15 @@ pub fn run_until_idle(limit_ns: u64) -> bool {
 fn drain() {
     let Some(q) = ts().queue.as_ref() else { return };
     for c in q.drain() {
+        // A pick dialog's answer and a store write's end wait in no task (`store.rs`).
+        if c.task == store::PICK_TASK {
+            store::pick_done(c);
+            continue;
+        }
+        if c.task == store::WRITE_TASK {
+            store::write_done();
+            continue;
+        }
         let s = ts();
         match s.pending.iter_mut().find(|p| p.task == c.task) {
             Some(p) if p.seq == c.seq && p.done.is_none() => {
@@ -1018,6 +1035,8 @@ pub fn shutdown() -> bool {
             if !hostio::stop(std::time::Duration::from_secs(2)) {
                 eprintln!("[host] exit: an IO thread did not end within 2 s");
             }
+            // The local storage written since the last write (the IO pool ended).
+            store::flush();
             left == 0 && sched::st().pool.in_use == 0 && sched::live() == 0
         }
         Mode::Sim => {
@@ -1036,6 +1055,40 @@ pub fn shutdown() -> bool {
             left == 0 && stacks == 0 && sched::live() == 0
         }
     }
+}
+
+/// The spec step `reload` (an in-process restart of the app, before the engine is torn
+/// down): cancel every task and run them to their end as `shutdown` does, but the task
+/// layer stays in its mode (the IO threads run on, the simulation's clock goes on). Recorded
+/// and queued boxes of the old app are dropped. True when no task is left.
+#[cfg(feature = "spec")]
+pub fn reset() -> bool {
+    let s = ts();
+    for (_, _, task, _) in std::mem::take(&mut s.recorded) {
+        roc::decref_fn(task);
+    }
+    for (_, f, _, _) in std::mem::take(&mut ts().queued) {
+        roc::decref_fn(f);
+    }
+    if mode() == Mode::Record {
+        return true;
+    }
+    for i in ts().live.clone() {
+        cancel_task(i, "reload");
+    }
+    if mode() == Mode::Real {
+        let until = sched::now() + EXIT_NS;
+        while !ts().live.is_empty() && sched::now() < until {
+            real_turn(10 * MS);
+        }
+    } else {
+        settle();
+    }
+    let s = ts();
+    s.parked.clear();
+    s.keys.clear();
+    s.defer_anchors.clear();
+    s.live.is_empty()
 }
 
 /// Tasks abandoned so far (crash, stack overflow, watchdog): their heap leaks (R14).
@@ -1755,6 +1808,130 @@ fn digest(alg: &str, bytes: &[u8]) -> Answer {
     answer(200, out.len() as u64, b"", &out)
 }
 
+/// Kinds 70 to 73, 83 and 84 (`store.rs`): answered at once. A canceled task's set or
+/// remove (71, 72) answers 2 and writes nothing (the web rule).
+fn store_call(kind: u32, num: u64, a: &mut Args) -> Answer {
+    let canceled = current_info().is_some_and(|i| inf(i).canceled);
+    match kind {
+        70 => match store::get(num, &a.text()) {
+            Some(v) => answer(200, 0, v.as_bytes(), b""),
+            None => answer(7, 0, b"", b""),
+        },
+        71 | 72 => {
+            if canceled {
+                return answer(2, 0, b"", b"");
+            }
+            let value = (kind == 71).then(|| String::from_utf8_lossy(a.body.as_slice()).into_owned());
+            store::set(num, a.text(), value);
+            answer(200, 0, b"", b"")
+        }
+        73 => {
+            let (n, keys) = store::keys(num);
+            answer(200, n, b"", keys.as_bytes())
+        }
+        83 => answer(if store::release(num) { 200 } else { 4 }, 0, b"", b""),
+        _ => match store::url(num) {
+            Some(u) => answer(200, 0, u.as_bytes(), b""),
+            None => answer(4, 0, b"", b""),
+        },
+    }
+}
+
+/// Kinds 80 (read), 81 (digest) and 82 (save) of picked files (`store.rs`). A file the user
+/// picked is read on the IO pool (a wait, as kind 30); a spec's bytes at once. A canceled
+/// task gets 2 and nothing is saved.
+fn picked_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
+    let serial = inf(i).serial;
+    let text = a.text();
+    let body = a.body();
+    a.release();
+    inf(i).busy_turns = 0;
+    if inf(i).canceled {
+        sched::begin_wait();
+        return wait_status(false);
+    }
+    if kind == 82 {
+        return save_call(i, num, text, body);
+    }
+    note(format!("t{serial} file {} h{num}", if kind == 80 { "read" } else { "digest" }));
+    let Some(src) = store::source(num) else { return answer(4, 0, b"", b"") };
+    match src {
+        store::Source::Path(p) if mode() == Mode::Real => done_answer(io_wait(i, |w| store::submit(w, kind, p, text))),
+        src => file_answer(store::answer_now(kind, &src, &text)),
+    }
+}
+
+/// Kind 82: save `body` (`num` 0) or a copy of picked file `num` as a file the user places,
+/// `name` the suggested name: 200 with where it went, 7 dismissed. Spec mode records it
+/// under `name` (no dialog); the simulation takes the script's next `chooser` answer and
+/// writes the simulated file; the real host asks the save chooser, then writes on the IO
+/// pool.
+fn save_call(i: *mut Info, num: u64, name: String, body: Vec<u8>) -> Answer {
+    let serial = inf(i).serial;
+    note(format!("t{serial} file save {name}{}", if num == 0 { String::new() } else { format!(" h{num}") }));
+    let src = if num == 0 {
+        None
+    } else {
+        match store::source(num) {
+            Some(s) => Some(s),
+            None => return answer(4, 0, b"", b""),
+        }
+    };
+    #[cfg(feature = "spec")]
+    if store::spec_mode() {
+        let bytes = match &src {
+            None => body,
+            Some(s) => match store::bytes_of(s) {
+                Ok(b) => b,
+                Err(e) => return file_answer(e),
+            },
+        };
+        store::record_save(name.clone(), bytes);
+        return answer(200, 0, name.as_bytes(), b"");
+    }
+    if mode() != Mode::Real {
+        if !sched::sleep_for(0) {
+            return wait_status(false);
+        }
+        return match ts().sim_choosers.pop_front() {
+            None => answer(6, 0, b"no chooser answer in the script", b""),
+            Some(None) => {
+                note(format!("t{serial} file save: dismissed"));
+                answer(7, 0, b"", b"")
+            }
+            Some(Some(p)) => {
+                let bytes = match &src {
+                    None => body,
+                    Some(s) => match store::bytes_of(s) {
+                        Ok(b) => b,
+                        Err(e) => return file_answer(e),
+                    },
+                };
+                note(format!("t{serial} file save: {p}"));
+                sim_set_file(&p, Some(&bytes));
+                answer(200, 0, p.as_bytes(), b"")
+            }
+        };
+    }
+    // The save chooser (`title\0default`: the suggested name as its default).
+    let Some(c) = io_wait(i, |w| hostio::desktop::choose(w, 1, &format!("\0{name}"))) else { return wait_status(false) };
+    if c.status != 200 {
+        return answer(c.status, c.num, &c.text, &c.body);
+    }
+    let to = String::from_utf8_lossy(&c.text).into_owned();
+    note(format!("t{serial} file save to {to}"));
+    let done = match src {
+        None => io_wait(i, |w| hostio::files::submit(w, hostio::files::Op::Write, to.clone(), body, 0)),
+        Some(s) => io_wait(i, |w| store::copy(w, s, to.clone())),
+    };
+    match done {
+        None => wait_status(false),
+        Some(c) if c.status == 200 => answer(200, 0, to.as_bytes(), b""),
+        // Not 4 (`Gone`: the handle): the write's own failure.
+        Some(c) => answer(6, 0, format!("cannot write {to}: {}", String::from_utf8_lossy(&c.text)).as_bytes(), b""),
+    }
+}
+
 /// Kind 10 in real mode: the next line of standard input (a receive-type wait).
 fn read_stdin(i: *mut Info) -> Answer {
     loop {
@@ -1803,6 +1980,11 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         let ok = crate::ui::request_raise(&a.text());
         return answer(if ok { 200 } else { 7 }, 0, b"", b"");
     }
+    // Storage and the picked files' release and URL (`store.rs`): at once, any mode, on or
+    // off a task.
+    if matches!(kind, 70..=73 | 83 | 84) {
+        return store_call(kind, num, a);
+    }
     let m = mode();
     if m == Mode::Record {
         guard::fatal("Host.call! with no scheduler running (a script needs `sim`)");
@@ -1812,9 +1994,6 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
         19 => return answer(200, 0, b"", b""),
-        // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.storage_get!`,
-        // `Ctx.read_file!`): not on the desktop yet, so 4 (no such key or file).
-        70..=73 | 80..=84 => return answer(4, 0, b"", b""),
         47 => {
             return match env_value(&a.text()) {
                 Some(v) => answer(200, 0, v.as_bytes(), b""),
@@ -1929,6 +2108,7 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
             }
             res_call(i, kind, num, a)
         }
+        80..=82 => picked_call(i, kind, num, a),
         _ => {
             note(format!("t{serial} kind {kind}: unknown"));
             answer(0, 0, b"unknown host operation", b"")

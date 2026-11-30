@@ -77,6 +77,8 @@ pub mod router;
 pub mod run;
 pub mod script;
 pub mod shell;
+/// Local storage and picked files (call kinds 70 to 73, 80 to 84; ST1).
+pub mod store;
 pub mod tasks;
 pub mod ui;
 pub mod uiscript;

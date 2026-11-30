@@ -43,6 +43,21 @@ use std::collections::HashMap;
 
 use crate::blitzview::{LEAVING, Listener};
 
+/// The file inputs (`<input type=file>`) a `click` reached while the driver ran: `ui::deliver`
+/// opens their file chooser after it returned (`store::pick`). Blitz's own file input (its
+/// cargo feature `file-input`) is off: it would block the main thread in a modal dialog.
+static FILE_CLICKS: std::sync::Mutex<Vec<NodeId>> = std::sync::Mutex::new(Vec::new());
+
+/// The file inputs clicked since the last call.
+pub fn take_file_clicks() -> Vec<NodeId> {
+    std::mem::take(&mut *FILE_CLICKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// `<input type=file>`.
+pub fn is_file_input(d: &BaseDocument, n: NodeId) -> bool {
+    d.get_node(n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == "input" && e.attr(local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("file")))
+}
+
 /// A recorded event: a handler to dispatch or a subscription to fire.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
@@ -283,6 +298,10 @@ impl EventHandler for Router<'_> {
                 self.dispatch(chain, name, &data);
                 if event.bubbles {
                     self.fire_window(name, "");
+                }
+                // A click on a file input opens the file chooser (its default action).
+                if name == "click" && !st.is_cancelled() && is_file_input(d, target) {
+                    FILE_CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(target);
                 }
             }
         }
