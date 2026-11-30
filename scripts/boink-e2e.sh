@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Browser tests of the template apps, on the check host, so a broken promise of
 # an inferred write mode fails a test (docs/TEMPLATES_DESIGN.md 3.1):
-#   examples/todomvc/tests/ against the TodoMVC template examples/todomvc_tpl,
+#   examples/todomvc/specs/ (the TodoMVC behavior specs, on the web spec runner:
+#   scripts/spec-web.sh --serve-dir) and examples/todomvc/tests/key_calls_test.roc (its counts)
+#   against the TodoMVC template examples/todomvc_tpl,
 #   tests/e2e/jsbench_test.roc against the jsbench template examples/jsbench_tpl,
 #   tests/e2e/stress_test.roc against the stress template examples/stress_tpl,
 #   tests/e2e/outer_test.roc against examples/outer_tpl (a list whose items read an outer field),
@@ -21,7 +23,7 @@
 # served under /todomvc/, ...
 # Parts (CI2): the whole suite takes more than the 600 s cap of one job, so the env
 # BOINK_E2E_PART selects a part. Each part builds only its own apps:
-#   1: examples/todomvc_tpl and the 16 tests of examples/todomvc/tests/
+#   1: examples/todomvc_tpl, the specs of examples/todomvc/specs/ and key_calls_test
 #      (zig build e2e-templates-1);
 #   2: the other 11 apps and their 11 tests under tests/e2e/ (zig build e2e-templates-2).
 # No BOINK_E2E_PART (or an empty one) runs both parts, as one job.
@@ -90,6 +92,17 @@ export TODOMVC_EDIT_CALLS=6
 # `todos.editing` and `todos.draft`, so the row's checkbox and title holes (`todos.done`,
 # `todos.title`) are not called (AW13: 7, was 9). examples/todomvc/tests/key_calls_test.roc.
 export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 7, commit 11, drop 7"
+pass=0 fail=0
+# The TodoMVC behavior specs on the template's build, with the goldens of the L3 app's
+# (docs/BOINK_SPECS.md 6.11): spec-web serves build/boink-<opt> on its own server, from the
+# first free port from <port>, and stops it before the server below starts.
+if [ "$part" != 2 ]; then
+  if scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "$out" examples/todomvc/specs/*.scm; then
+    pass=$((pass + 1)); echo "PASS examples/todomvc/specs (spec-web --serve-dir $out)"
+  else
+    fail=$((fail + 1)); echo "FAIL examples/todomvc/specs (spec-web --serve-dir $out)"
+  fi
+fi
 node platforms/web/www/serve.mjs "$port" "$dir" >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
@@ -98,14 +111,13 @@ for _ in $(seq 100); do
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   sleep 0.1
 done
-tests1="examples/todomvc/tests/*_test.roc"
+tests1="examples/todomvc/tests/key_calls_test.roc"
 tests2="tests/e2e/jsbench_test.roc tests/e2e/stress_test.roc tests/e2e/outer_test.roc tests/e2e/parts_test.roc tests/e2e/writers_tpl_test.roc tests/e2e/calc_tpl_test.roc tests/e2e/search_tpl_test.roc tests/e2e/rows_tpl_test.roc tests/e2e/plain_await_tpl_test.roc tests/e2e/comps_tpl_test.roc tests/e2e/index_tpl_test.roc"
 case $part in
   1) tests=$tests1 ;;
   2) tests=$tests2 ;;
   *) tests="$tests1 $tests2" ;;
 esac
-pass=0 fail=0
 for t in $tests; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"

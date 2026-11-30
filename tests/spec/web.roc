@@ -287,9 +287,10 @@ js_str = |s| {
 step! = |page, st, s|
 	match s {
 		Click(loc) => page.find(selector(loc)).click!().map_err(Str.inspect).map_ok(|_| st)
+		DblClick(loc) => Missing.dblclick!(page, selector(loc)).map_ok(|_| st)
 		Fill(loc, text) => page.find(selector(loc)).fill!(text).map_err(Str.inspect).map_ok(|_| st)
-		Check(loc) => page.find(selector(loc)).check!().map_err(Str.inspect).map_ok(|_| st)
-		Uncheck(loc) => page.find(selector(loc)).uncheck!().map_err(Str.inspect).map_ok(|_| st)
+		Check(loc) => Missing.set_checked!(page, selector(loc), Bool.True).map_ok(|_| st)
+		Uncheck(loc) => Missing.set_checked!(page, selector(loc), Bool.False).map_ok(|_| st)
 		SelectOption(loc, want) => Missing.select_option!(page, selector(loc), want).map_ok(|_| st)
 		Press({ target, chord }) => {
 			(key, mods) = key_of(chord)?

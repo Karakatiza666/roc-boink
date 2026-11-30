@@ -18,6 +18,8 @@ import Scm
 ## (`Emit`), so both spellings mean the same steps.
 Step := [
 	Click(Loc),
+	## Two clicks and a `dblclick` on the element (the browser's double click).
+	DblClick(Loc),
 	Fill(Loc, Str),
 	Check(Loc),
 	Uncheck(Loc),
@@ -643,6 +645,7 @@ Step := [
 	name = |step|
 		match step {
 			Click(_) => "click"
+			DblClick(_) => "dblclick"
 			Fill(_, _) => "fill"
 			Check(_) => "check"
 			Uncheck(_) => "uncheck"
@@ -1620,6 +1623,7 @@ Step := [
 	forms : List(Form)
 	forms = [
 		{ name: "click", arity: Exactly(1), parse: Step.on(|l| Click(l)) },
+		{ name: "dblclick", arity: Exactly(1), parse: Step.on(|l| DblClick(l)) },
 		{ name: "fill", arity: Exactly(2), parse: Step.on_text(|l, t| Fill(l, t), "the text") },
 		{ name: "check", arity: Exactly(1), parse: Step.on(|l| Check(l)) },
 		{ name: "uncheck", arity: Exactly(1), parse: Step.on(|l| Uncheck(l)) },

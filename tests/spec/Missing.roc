@@ -80,6 +80,36 @@ Missing :: [].{
 	## `locator.dispatchEvent`).
 	pointer_down! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
 
+	## Check (`want` true) or uncheck a checkbox or radio button: when its state
+	## differs, click it, as a browser does and as the native runner's `check`
+	## does, so that the page gets `click`, `input` and `change`; an error when
+	## the click left the state unchanged. roc-playwright's `check!` finds the
+	## element with `querySelectorAll`, which cannot read the runner's Playwright
+	## selectors (`#app >> css=...`), so this stands in for `check!` and
+	## `uncheck!` (Playwright `locator.setChecked`).
+	set_checked! = |page, selector, want| {
+		w = if (want) "true" else "false"
+		Missing.ok!(page, selector, "(el) => { if (el.tagName !== 'INPUT' || (el.type !== 'checkbox' && el.type !== 'radio')) return 'check needs a checkbox or radio button, got <' + el.tagName.toLowerCase() + '>'; if (!${w} && el.type === 'radio') return 'a radio button cannot be unchecked'; if (el.checked !== ${w}) el.click(); return el.checked === ${w} ? '' : 'the click did not change the checked state' }")
+	}
+
+	## A double click with the mouse at the middle of the element: Playwright's
+	## `mouseClick` with `clickCount: 2` (two clicks, then `dblclick`), once the
+	## element is scrolled into view and is itself at that point; then until the
+	## page got the `dblclick`. Stands in for `Element.dblclick!` (Playwright
+	## `locator.dblclick`).
+	dblclick! = |page, selector| {
+		at = Missing.on!(page, selector, "(el) => { const d = window.__specDblclicks ??= ((s) => (addEventListener('dblclick', () => s.n++, { capture: true }), s))({ n: 0 }); el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); if (r.width === 0 || r.height === 0) return 'E the element is not visible'; const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); if (hit !== el && !el.contains(hit)) return 'E another element is at its middle: <' + (hit ? hit.tagName.toLowerCase() : 'none') + '>'; return [x, y, d.n].map(String).join(' ') }")?
+		if at.starts_with("E ") {
+			return Err(at.drop_prefix("E "))
+		}
+		(x, y, seen) = match at.split_on(" ") {
+			[a, b, c] => (a, b, c)
+			_ => return Err("no place for the double click: ${at}")
+		}
+		Missing.call!(page, "mouseClick", "{\"x\":${x},\"y\":${y},\"clickCount\":2}")?
+		Missing.until!(page, "window.__specDblclicks.n > ${seen}", "the page got no dblclick (the Playwright call mouseClick)")
+	}
+
 	## Keep the element under `name` (`mark-node`). Stands in for
 	## `Element.evaluate!`.
 	mark! = |page, selector, name| Missing.ok!(page, selector, "(el) => { (window.__specMarks ??= {})[${json(name)}] = el; return '' }")

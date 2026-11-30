@@ -1,0 +1,18 @@
+test "TodoMVC: a double click edits, Enter trims and saves"
+ok 1 fill css ".new-todo" "Buy milk"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Walk the dog"
+ok 4 press css ".new-todo" "Enter"
+ok 5 dblclick css ".todo-list li:nth-child(1) label"
+ok 6 expect-visible css ".todo-list li:nth-child(1).editing"
+ok 7 expect-value css ".todo-list li:nth-child(1) .edit" "Buy milk"
+ok 8 fill css ".todo-list li:nth-child(1) .edit" "  Buy oat milk  "
+ok 9 press css ".todo-list li:nth-child(1) .edit" "Enter"
+ok 10 expect-text css ".todo-list li:nth-child(1) label" "Buy oat milk"
+ok 11 expect-count css ".todo-list li.editing" 0
+ok 12 expect-text css ".todo-list li:nth-child(2) label" "Walk the dog"
+ok 13 dblclick css ".todo-list li:nth-child(1) label"
+ok 14 expect-value css ".todo-list li:nth-child(1) .edit" "Buy oat milk"
+ok 15 press css ".todo-list li:nth-child(1) .edit" "Escape"
+ok 16 expect-law
+passed 16 of 16

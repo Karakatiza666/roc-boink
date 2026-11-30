@@ -15,11 +15,17 @@ import playwright.Playwright exposing [assert!]
 # calls no hole, and Escape writes only `todos.editing` and `todos.draft`. TODOMVC_KEY_CALLS
 # (scripts/boink-e2e.sh) holds the counts of the template; without it the test checks the
 # behavior only.
+#
+# The count checks of the TodoMVC behavior tests stay here, now that those are specs
+# (examples/todomvc/specs/, SP5d): the allocations of an add and of a toggle
+# (`TodoPage.allocs!`, tests/e2e/alloc_limits.txt), the hole calls of typing in an edit field
+# (TODOMVC_EDIT_CALLS, set by scripts/boink-e2e.sh) and the "all" report (`labels`).
 main! = |_args| {
 	{ browser, page } = TodoPage.open!({})?
 
 	TodoPage.add!(page, "First")?
 	TodoPage.add!(page, "Second")?
+	TodoPage.allocs!(page, "todomvc.add")?
 	page.find(".new-todo").fill!("Third")?
 	key_a = key!(page, ".new-todo", "a")?
 	assert!(page.find_all(".todo-list li").has_count(2)) ? |e| KeyAShouldAddNothing(Str.inspect(e))
@@ -33,6 +39,15 @@ main! = |_args| {
 	key_x = key!(page, edit_input, "x")?
 	assert!(page.find("${TodoPage.row(1)}.editing").is_visible()) ? |e| KeyXShouldKeepEditing(Str.inspect(e))
 	page.find(edit_input).fill!("Thrown away")?
+	# Typing in the field writes the todo's `draft`. With the read sets of the template at
+	# their depth (docs/BOINK_WRITES.md W3) the toggle-all hole and the "clear completed"
+	# `{#if}`, which read `todos.done`, are not called, nor the row's holes that read its
+	# other fields (AW13): TODOMVC_EDIT_CALLS (scripts/boink-e2e.sh).
+	edit_calls = page.evaluate!("String(app.stats.calls)")?
+	match Env.var_str!("TODOMVC_EDIT_CALLS") {
+		Ok(want) if want != edit_calls => Err(EditCalls(edit_calls, want))
+		_ => Ok({})
+	}?
 	escape = key!(page, edit_input, "Escape")?
 	assert!(page.find_all(".todo-list li.editing").is_empty()) ? |e| EscapeShouldEndEditing(Str.inspect(e))
 	assert!(page.find(TodoPage.label(1)).has_text("First")) ? |e| EscapeShouldKeepTheTitle(Str.inspect(e))
@@ -49,6 +64,11 @@ main! = |_args| {
 	drop = key!(page, edit_input, "Enter")?
 	assert!(page.find_all(".todo-list li").has_count(2)) ? |e| EmptyCommitShouldDrop(Str.inspect(e))
 	assert!(page.find(TodoPage.label(1)).has_text("Second")) ? |e| OtherTodosShouldStay(Str.inspect(e))
+
+	page.find(TodoPage.toggle(1)).check!()?
+	assert!(page.find_all(".todo-list li.completed").has_count(1)) ? |e| ToggleShouldComplete(Str.inspect(e))
+	TodoPage.allocs!(page, "todomvc.toggle")?
+	TodoPage.labels!(page, "todomvc")?
 
 	calls = "a ${key_a}, Enter ${enter}, x ${key_x}, Escape ${escape}, commit ${commit}, drop ${drop}"
 	Stdout.line!("key calls: ${calls}")?

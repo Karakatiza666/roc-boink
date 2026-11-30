@@ -1,0 +1,14 @@
+test "TodoMVC: add lists the todo, clears the input, counts it"
+ok 1 fill css ".new-todo" "Buy milk"
+ok 2 press css ".new-todo" "Enter"
+ok 3 expect-text css ".todo-list li:nth-child(1) label" "Buy milk"
+ok 4 expect-value css ".new-todo" ""
+ok 5 expect-text css ".todo-count" "1 item left"
+ok 6 fill css ".new-todo" "Walk the dog"
+ok 7 press css ".new-todo" "Enter"
+ok 8 expect-count css ".todo-list li" 2
+ok 9 expect-text css ".todo-list li:nth-child(2) label" "Walk the dog"
+ok 10 expect-text css ".todo-count" "2 items left"
+ok 11 expect-calls 12
+ok 12 expect-law
+passed 12 of 12

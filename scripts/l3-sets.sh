@@ -8,8 +8,8 @@
 #      calls with sets at most the gate (TodoMVC 159; stress 1,876 since W6, where its items write `[]` labels and its tags and counters sit in label scopes, 2,032 at W5, where its add, front, rotate, drop and clear are edit reports, 3,106 at W3, where its port subscriptions write their scope; the W0 hand labels
 #      gave 167 and 3,486 on the steps of that time).
 #   2. Those apps, examples/scopes.roc, examples/drops.roc, examples/shared/, examples/jsbench.roc
-#      and examples/edits.roc on the check host: the TodoMVC suite,
-#      stress_test, scopes_test, drops_test, shared_test (W4), jsbench_test and edits_test (W5,
+#      and examples/edits.roc on the check host: the TodoMVC behavior specs
+#      (examples/todomvc/specs/, scripts/spec-web.sh --serve-dir) and key_calls_test, stress_test, scopes_test, drops_test, shared_test (W4), jsbench_test and edits_test (W5,
 #      edit reports), where a hole that a skipped refresh left stale is a broken promise;
 #      and the windowed templates examples/window_tpl with window_tpl_test (LW3: a scroll
 #      calls no hole of a row that stays) and examples/contacts_tpl with contacts_tpl_test
@@ -34,6 +34,11 @@ done
 for a in todomvc:examples/todomvc/app.roc stress:examples/stress.roc scopes:examples/scopes.roc drops:examples/drops.roc shared:examples/shared/app.roc jsbench:examples/jsbench.roc edits:examples/edits.roc window_tpl:examples/window_tpl/app.roc contacts_tpl:examples/contacts_tpl/app.roc; do
   build "${a%%:*}" "${a#*:}" sets ""
 done
+# The TodoMVC behavior specs on the sets build, with the goldens of the L3 app's
+# (docs/BOINK_SPECS.md 6.11): spec-web serves build/l3-sets-<opt> on its own server, from the
+# first free port from <port>, and stops it before the servers below start.
+specs_ok=1
+scripts/spec-web.sh "$roc" "$opt" "$port" --serve-dir "build/l3-sets-$opt" examples/todomvc/specs/*.scm || specs_ok=0
 servers=()
 trap 'kill "${servers[@]}" 2>/dev/null || true' EXIT
 serve() {
@@ -55,12 +60,13 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://
 # The counts of the tests' defaults are those of a host with sets (W6): TODOMVC_ADD_CALLS 12,
 # SHARED_BUY_CALLS 23, the jsbench edit reports, the keys of edits_test and scopes_test.
 pass=0 fail=0
-for t in examples/todomvc/tests/*_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc tests/e2e/window_tpl_test.roc tests/e2e/contacts_tpl_test.roc; do
+for t in examples/todomvc/tests/key_calls_test.roc tests/e2e/stress_test.roc tests/e2e/scopes_test.roc tests/e2e/drops_test.roc tests/e2e/shared_test.roc tests/e2e/jsbench_test.roc tests/e2e/edits_test.roc tests/e2e/window_tpl_test.roc tests/e2e/contacts_tpl_test.roc; do
   if res=$(timeout 300 "$roc" --opt=speed "$t" 2>&1); then
     pass=$((pass + 1)); echo "PASS $t"; printf '%s\n' "$res" | grep '^labels \|^alloc-limit ' || true
   else
     fail=$((fail + 1)); echo "FAIL $t"; printf '%s\n' "$res" | tail -8
   fi
 done
+[ $specs_ok = 1 ] || echo "FAIL examples/todomvc/specs (spec-web --serve-dir build/l3-sets-$opt)"
 echo "l3 sets: passed $pass, failed $fail"
-[ $fail -eq 0 ] && [ $bad -eq 0 ]
+[ $fail -eq 0 ] && [ $bad -eq 0 ] && [ $specs_ok = 1 ]

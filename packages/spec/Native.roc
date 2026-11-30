@@ -1118,6 +1118,21 @@ step = |st, s|
 			(d, e) = actionable(st, loc)?
 			click(st, d, e)
 		}
+		# As a browser: two clicks, then `dblclick`, each while the element is still there.
+		DblClick(loc) => {
+			(d, e) = actionable(st, loc)?
+			st1 = click(st, d, e)?
+			match again(st1, e.node) {
+				Ok((d1, e1)) => {
+					st2 = click(st1, d1, e1)?
+					match again(st2, e.node) {
+						Ok(_) => event_at(st2, e.node, "dblclick")
+						Err(_) => Ok(st2)
+					}
+				}
+				Err(_) => Ok(st1)
+			}
+		}
 		Fill(loc, text) => {
 			(_, e) = actionable(st, loc)?
 			if !(Dom.is_text_field(e) or Dom.has_attr(e, "contenteditable")) {

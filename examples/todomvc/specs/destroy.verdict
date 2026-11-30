@@ -1,0 +1,13 @@
+test "TodoMVC: destroy removes the todo"
+ok 1 fill css ".new-todo" "First"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Second"
+ok 4 press css ".new-todo" "Enter"
+ok 5 pointer-move css ".todo-list li:nth-child(1)"
+ok 6 click css ".todo-list li:nth-child(1) .destroy"
+ok 7 advance 400
+ok 8 expect-count css ".todo-list li" 1
+ok 9 expect-text css ".todo-list li:nth-child(1) label" "Second"
+ok 10 expect-text css ".todo-count" "1 item left"
+ok 11 expect-law
+passed 11 of 11

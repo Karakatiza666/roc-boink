@@ -12,6 +12,7 @@
     (session-storage "tab" "2"))
   (steps
     (click (role button :name "+"))
+    (dblclick (text "Hi" :nth 1))
     (fill (label "Name") "Ada \"L\"")
     (check (test-id "agree"))
     (uncheck (css "#agree" :nth 1))

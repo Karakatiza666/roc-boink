@@ -1,0 +1,16 @@
+test "TodoMVC: no list and no footer without todos"
+ok 1 expect-absent css ".main"
+ok 2 expect-absent css ".footer"
+ok 3 press css ".new-todo" "Enter"
+ok 4 expect-absent css ".main"
+ok 5 fill css ".new-todo" "Only todo"
+ok 6 press css ".new-todo" "Enter"
+ok 7 expect-visible css ".main"
+ok 8 expect-visible css ".footer"
+ok 9 pointer-move css ".todo-list li:nth-child(1)"
+ok 10 click css ".todo-list li:nth-child(1) .destroy"
+ok 11 advance 400
+ok 12 expect-absent css ".main"
+ok 13 expect-absent css ".footer"
+ok 14 expect-law
+passed 14 of 14
