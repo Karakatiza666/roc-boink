@@ -1,0 +1,10 @@
+test "reset"
+ok 1 click role button "+"
+ok 2 click role button "+"
+ok 3 expect-visible text "2"
+ok 4 click role button "Reset"
+ok 5 expect-visible text "0"
+ok 6 expect-no-attr css "text" "color"
+ok 7 expect-writes 1
+ok 8 expect-law
+passed 8 of 8

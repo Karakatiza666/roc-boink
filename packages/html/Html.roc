@@ -432,8 +432,8 @@ Html :: [].{
 	## "Enter"), `code` the physical key ("KeyA").
 	KeyEvent : { key : Str, code : Str, ctrl : Bool, shift : Bool, alt : Bool, meta : Bool, repeat : Bool }
 
-	## A file the user picked in a file input. Effects refer to it by `id`.
-	FileInfo : { id : U32, name : Str, size : U64, mime : Str }
+	## A file the user picked in a file input (`Ctx.FileInfo`). Effects refer to it by `id`.
+	FileInfo : Ctx.FileInfo
 
 	## Run `k` each `ms` milliseconds while this node is mounted. `k` gets the time in ms since the Unix epoch.
 	every : U64, (I64, s -> s) -> View(s)

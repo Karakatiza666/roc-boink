@@ -1805,6 +1805,9 @@ pub fn call(kind: u32, num: u64, a: &mut Args) -> Answer {
         16 => return digest(&a.text(), a.body.as_slice()),
         18 => return answer(200, if m == Mode::Real { sched::now() / MS } else { vms() }, b"", b""),
         19 => return answer(200, 0, b"", b""),
+        // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.storage_get!`,
+        // `Ctx.read_file!`): not on the desktop yet, so 4 (no such key or file).
+        70..=73 | 80..=84 => return answer(4, 0, b"", b""),
         47 => {
             return match env_value(&a.text()) {
                 Some(v) => answer(200, 0, v.as_bytes(), b""),

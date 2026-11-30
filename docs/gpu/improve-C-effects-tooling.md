@@ -531,7 +531,7 @@ restrict = |io, allow| {
 }
 
 # app code
-lib_io = io.restrict({ net: Bool.True, stdio: Bool.False, files: Bool.False, processes: Bool.False, desktop: Bool.False })
+lib_io = io.restrict({ net: Bool.True, stdio: Bool.False, files: Bool.False, storage: Bool.False, processes: Bool.False, desktop: Bool.False })
 _ = lib_io.get_text!("https://fmt.example.com/?q=x") ? |e| FmtErr(e)
 ```
 

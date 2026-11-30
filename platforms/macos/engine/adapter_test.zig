@@ -254,6 +254,8 @@ const Replay = struct {
     px_values: usize = 0,
     /// SLOT records with the list flag (an `each`): fillers would add one (C3: none).
     lists: usize = 0,
+    /// The animation records (INTRO, LEAVE, REVIVE, FLIP) of the batch, in order (T18a).
+    anim: std.ArrayList(ops.Op) = .empty,
 
     fn init() Replay {
         var r = Replay{};
@@ -414,6 +416,7 @@ const Replay = struct {
             },
             ops.BOOL => r.node(op.a).set[op.b] = op.c != 0,
             ops.SUB, ops.UNSUB => {},
+            ops.INTRO, ops.LEAVE, ops.REVIVE, ops.FLIP => r.anim.append(GPA, op) catch oomF(),
             ops.MOVE => {
                 r.checkRowRange(op.a, op.b);
                 const range = r.takeRange(op.a, op.b);
@@ -504,6 +507,7 @@ const Replay = struct {
         r.counts = @splat(0);
         r.total = 0;
         r.px_values = 0;
+        r.anim.clearRetainingCapacity();
     }
 };
 
@@ -1520,7 +1524,7 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
         var KEPT: std.ArrayList(u64) = .empty;
         /// The plan of `Lift.window_keys`, or with `Win.KEEP` the plan of
         /// `Lift.window_kept_keys` (LW6): one pass of the filter over the rows, the places
-        /// count the kept rows. The macOS entry has no pin.
+        /// count the kept rows (the pin is not read there).
         fn plan() Plan {
             const keep = Win.KEEP orelse return Win.plan();
             KEPT = .empty;
@@ -1542,11 +1546,13 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
             @compileError("Rows.roc: no window keys hole");
         };
 
-        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, edit };
+        const Part = enum { top, bottom, place, gap, row_text, filler, keys, fill_keys, scroll, pin, unpin, edit };
         fn roleOf(comptime r: []const u8) Part {
             const names = .{ .{ "window top", .top }, .{ "window bottom", .bottom }, .{ "window place", .place }, .{ "window gap", .gap }, .{ "text", .row_text }, .{ "window filler", .filler }, .{ "window keys", .keys }, .{ "window fill", .fill_keys } };
             inline for (names) |nm| if (comptime std.mem.eql(u8, r, nm[0])) return nm[1];
             if (comptime std.mem.startsWith(u8, r, "scroll,")) return .scroll;
+            if (comptime std.mem.startsWith(u8, r, "focusin,")) return .pin;
+            if (comptime std.mem.startsWith(u8, r, "focusout,")) return .unpin;
             if (comptime std.mem.startsWith(u8, r, "click,")) return .edit;
             @compileError("adapter test: a hole or handler of an unknown role in Rows.roc: " ++ r);
         }
@@ -1641,7 +1647,7 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
             };
             std.debug.panic("adapter test: no branch table {d} in Rows.roc", .{f});
         }
-        fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
+        fn act(f: u32, _: u32, env: []const u64, ev: []const u8) void {
             inline for (comptime O.arms("boink_acts")) |a| if (f == K_ACT + a.n) {
                 switch (comptime roleOf(a.role)) {
                     // `Lift.window_scrolled`: "TOP HEIGHT"; a height of 0 keeps the height.
@@ -1651,6 +1657,16 @@ fn BoinkWinOf(comptime Out: type, comptime button: []const u8) type {
                         Win.WIN.top = t;
                         const h = std.fmt.parseInt(u64, it.next() orelse return, 10) catch return;
                         if (h > 0) Win.WIN.height = h;
+                    },
+                    // `Lift.window_pinned` and `window_unpinned` (the `pin` of the macos window
+                    // entry): the row's env entry is its index in the list.
+                    .pin => {
+                        const i = env[env.len - 1];
+                        Win.WIN.focus = Win.ROWS.items[i];
+                        Win.WIN.focus_at = i;
+                    },
+                    .unpin => if (Win.WIN.focus_at == env[env.len - 1]) {
+                        Win.WIN.focus = "";
                     },
                     // The button writes the list or the filter's field (its write set is the
                     // op's `b`); the step's edit stands for the Roc code of the handler.
@@ -1760,6 +1776,26 @@ test "LW4 C3, 100 rows: the boink op list of a windowed each gives the gaps of t
     try T.noReport();
 }
 
+test "LW4 C3 pin: the focus handlers of the boink op list keep a focused row mounted below the window" {
+    const T = Harness(BoinkWinAgain(2));
+    const R = &T.REPLAY;
+    Win.reset(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    const list = winList(R);
+    try T.fire(list, "scroll", "20 3");
+    // `focusin` on the row, as the table's cell sends it (M6): it stays mounted out of the window.
+    try T.fire(winRow(R, "r20"), "focusin", "");
+    try T.fire(list, "scroll", "60 3");
+    try tt.expectEqualStrings(BoinkWin.render(), R.dump());
+    try tt.expectEqualStrings("20 37 34", winGaps(R));
+    try T.fire(list, "scroll", "0 3");
+    try tt.expectEqualStrings(BoinkWin.render(), R.dump());
+    try tt.expectEqualStrings("0 14 79", winGaps(R));
+    try T.fire(winRow(R, "r20"), "focusout", "");
+    try tt.expectEqualStrings("0 94", winGaps(R));
+    try T.noReport();
+}
+
 test "LW4 C3, 100,000 rows: the T4w steps on the boink op list give a start index and a row count, no px" {
     const T = Harness(BoinkWinAgain(1));
     const R = &T.REPLAY;
@@ -1856,6 +1892,273 @@ test {
     _ = ops;
 }
 
+// ---------------------------------------------------------------------------
+// T18a: the animation hooks and their records (docs/ANIMATION_DESIGN.md 4.2 to 4.7)
+// ---------------------------------------------------------------------------
+
+/// <div on change: the label> <button toggle> {#show F_OPEN} <p in out>hello</p> {/show}
+/// <ul on input: the keys> {#each F_KEYS} <li in out animate>{key}{label}</li> {/each} </ul> </div>
+const Anim = struct {
+    var OPEN: bool = false;
+    var KEYS: std.ArrayList([]const u8) = .empty;
+    var LABEL: []const u8 = "";
+    const SPEC = "tween duration=200 delay=0 easing=linear frames=0%25{opacity:0}";
+    const FLIP_SPEC = "tween duration=200 delay=0 easing=outCubic frames=0%25{mx:1;my:1}";
+
+    const F_OPEN = K_TEXT + 1;
+    const F_ITEM = K_TEXT + 2;
+    const F_KEYS = K_KEYS + 1;
+    const A_TOGGLE = K_ACT + 1;
+    const A_SET = K_ACT + 2;
+    const A_LABEL = K_ACT + 3;
+
+    const OPS = [_]TOp{
+        el("div", 3),
+        on("change", 0, A_LABEL),
+        el("button", 1),
+        on("click", 0, A_TOGGLE),
+        txt("toggle"),
+        show(F_OPEN),
+        el("p", 1),
+        static("data-boink-in", SPEC),
+        static("data-boink-out", SPEC),
+        txt("hello"),
+        el("ul", 1),
+        on("input", 0, A_SET),
+        each(F_KEYS),
+        el("li", 1),
+        static("data-boink-in", SPEC),
+        static("data-boink-out", SPEC),
+        static("data-boink-animate", FLIP_SPEC),
+        textOf(F_ITEM),
+    };
+
+    fn text(f: u32, env: []const u64) []const u8 {
+        return switch (f) {
+            F_OPEN => if (OPEN) "1" else "",
+            F_ITEM => fmt("{s}{s}", .{ KEYS.items[env[env.len - 1]], LABEL }),
+            else => unreachable,
+        };
+    }
+    fn keys(_: u32, _: []const u64) []const []const u8 {
+        return KEYS.items;
+    }
+    fn act(f: u32, _: u32, _: []const u64, ev: []const u8) void {
+        switch (f) {
+            A_TOGGLE => OPEN = !OPEN,
+            A_SET => setKeys(ev),
+            A_LABEL => LABEL = dupe(ev),
+            else => unreachable,
+        }
+    }
+    fn setKeys(csv: []const u8) void {
+        KEYS = .empty;
+        if (csv.len == 0) return;
+        var it = std.mem.splitScalar(u8, csv, ',');
+        while (it.next()) |k| KEYS.append(GPA, dupe(k)) catch oomF();
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    fn render() []const u8 {
+        return "";
+    }
+};
+
+/// The fixture again as a type of its own, so a second test gets a new adapter.
+fn AnimAgain(comptime tag: u8) type {
+    return struct {
+        const TAG = tag;
+        const OPS = Anim.OPS;
+        const text = Anim.text;
+        const keys = Anim.keys;
+        const act = Anim.act;
+        const reply = Anim.reply;
+        const render = Anim.render;
+    };
+}
+
+/// The animation records of the last batch by kind.
+fn animCount(R: *const Replay, code: u32) usize {
+    var n: usize = 0;
+    for (R.anim.items) |o| n += @intFromBool(o.code == code);
+    return n;
+}
+
+fn animOf(R: *const Replay, code: u32) ops.Op {
+    for (R.anim.items) |o| if (o.code == code) return o;
+    std.debug.panic("no animation record {d} in the batch", .{code});
+}
+
+/// The host's end of an outro: `boink_engine_left`, then the batch it made.
+fn left(comptime T: type, bh: u32) bool {
+    const ok = T.A.left(bh);
+    T.sync();
+    return ok;
+}
+
+/// The block handle of the LEAVE record in the batch whose first node holds `text`.
+fn leaveOf(R: *Replay, text: []const u8) u32 {
+    for (R.anim.items) |o| {
+        if (o.code == ops.LEAVE and std.mem.eql(u8, R.textUnder(o.b), text)) return o.a;
+    }
+    std.debug.panic("no LEAVE of {s}", .{text});
+}
+
+/// The texts of the items of ul `ul`, in order.
+fn itemTexts(R: *Replay, ul: u32) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (R.node(ul).kids.items) |k| {
+        if (R.node(k).kind == ops.PROTO_ELEMENT) out.appendSlice(FA, R.textUnder(k)) catch oomF();
+    }
+    return out.items;
+}
+
+fn animButton(R: *Replay) u32 {
+    return R.find(0, "button", "").?;
+}
+
+test "T18a: the first mount plays nothing; a show part intro, leave, left, and revive before left" {
+    const T = Harness(Anim);
+    const R = &T.REPLAY;
+    Anim.OPEN = false;
+    Anim.setKeys("");
+    T.start();
+    for ([_]u32{ ops.INTRO, ops.LEAVE, ops.REVIVE, ops.FLIP }) |c| try tt.expectEqual(@as(usize, 0), T.count(c));
+    try tt.expectEqual(@as(?u32, null), R.find(0, "p", ""));
+    const btn = animButton(R);
+
+    // Show: the part is mounted by a refresh, so its intro plays: one INTRO of its one node.
+    try T.fire(btn, "click", "");
+    const p = R.find(0, "p", "").?;
+    try tt.expectEqual(@as(usize, 1), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.INTRO));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.LEAVE));
+    const intro = animOf(R, ops.INTRO);
+    try tt.expectEqual(p, intro.a);
+    try tt.expectEqual(p, intro.b);
+    try tt.expectEqual(R.node(p).base, intro.d);
+    // The spec rides in the template's ATTRDEF records (static `data-boink-in`).
+    try tt.expectEqualStrings(Anim.SPEC, Replay.attrOf(R.node(p), "data-boink-in").?);
+
+    // Hide: the block has an outro. It leaves: a LEAVE record, no REMOVE, the node stays.
+    try T.fire(btn, "click", "");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.LEAVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(?u32, p), R.find(0, "p", ""));
+    const lv = animOf(R, ops.LEAVE);
+    try tt.expectEqual(p, lv.b);
+    try tt.expectEqual(p, lv.c);
+    try tt.expect(!T.A.live(lv.a)); // frozen: not live, not mounted
+    try tt.expectEqual(@as(u32, 1), T.A.E.LEAVING);
+
+    // The outro ended: `left` removes its nodes and frees it. Again: a stale handle, no record.
+    try tt.expect(left(T, lv.a));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(?u32, null), R.find(0, "p", ""));
+    try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
+    try tt.expect(!left(T, lv.a));
+    try tt.expectEqual(@as(usize, 0), R.total);
+
+    // Revive: show, hide, show again before `left`. The block comes back: a REVIVE of the
+    // same nodes and the same block handle, no new CLONE, no INTRO, no REMOVE.
+    try T.fire(btn, "click", "");
+    const p2 = R.find(0, "p", "").?;
+    try T.fire(btn, "click", "");
+    const lv2 = animOf(R, ops.LEAVE);
+    try T.fire(btn, "click", "");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REVIVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.INTRO));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.REMOVE));
+    const rv = animOf(R, ops.REVIVE);
+    try tt.expectEqual(p2, rv.a);
+    try tt.expectEqual(p2, rv.b);
+    try tt.expectEqual(lv2.a, rv.c);
+    try tt.expectEqual(@as(?u32, p2), R.find(0, "p", ""));
+    try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
+    // The outro's late end finds a live block: no record, the node stays.
+    try tt.expect(!left(T, lv2.a));
+    try tt.expectEqual(@as(usize, 0), R.total);
+    try tt.expectEqual(@as(?u32, p2), R.find(0, "p", ""));
+
+    // Hide and leave once more, left: the revived block goes like any other.
+    try T.fire(btn, "click", "");
+    try tt.expect(left(T, animOf(R, ops.LEAVE).a));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(?u32, null), R.find(0, "p", ""));
+    try T.noReport();
+}
+
+test "T18a: a keyed each with animate: FLIP before the changes, INTRO, LEAVE and REVIVE of items; a hole update plays nothing" {
+    const T = Harness(AnimAgain(1));
+    const R = &T.REPLAY;
+    Anim.OPEN = false;
+    Anim.setKeys("a,b,c");
+    Anim.LABEL = "";
+    T.start();
+    for ([_]u32{ ops.INTRO, ops.LEAVE, ops.REVIVE, ops.FLIP }) |c| try tt.expectEqual(@as(usize, 0), T.count(c));
+    const ul = R.find(0, "ul", "").?;
+    const div = R.node(0).kids.items[0];
+
+    // A pure hole update (the label of every item): no FLIP, no animation record.
+    try T.fire(div, "change", "!");
+    try tt.expectEqual(@as(usize, 3), T.count(ops.TEXT));
+    try tt.expectEqual(@as(usize, 0), R.anim.items.len);
+
+    // A reorder: one FLIP, before its first MOVE, naming the each's anchor (a node of the
+    // ul's children after the items); no intro, no outro.
+    try T.fire(ul, "input", "c,b,a");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.FLIP));
+    try tt.expectEqual(@as(usize, 1), R.anim.items.len);
+    try tt.expect(T.count(ops.MOVE) > 0);
+    const anchor = animOf(R, ops.FLIP).a;
+    try tt.expectEqual(ul, R.node(anchor).parent);
+    try tt.expectEqual(ops.PROTO_ANCHOR, R.node(anchor).kind);
+
+    // An insert: FLIP and the new item's INTRO.
+    try T.fire(ul, "input", "c,b,a,d");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.FLIP));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.INTRO));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.LEAVE));
+    const d_item = animOf(R, ops.INTRO).a;
+    try tt.expectEqualStrings("d!", R.textUnder(d_item));
+
+    // A removal: FLIP and LEAVE of item b, which stays in the tree; no REMOVE until `left`.
+    try T.fire(ul, "input", "c,a,d");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.FLIP));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.LEAVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.REMOVE));
+    const b_leave = animOf(R, ops.LEAVE);
+    try tt.expectEqualStrings("b!", R.textUnder(b_leave.b));
+    try tt.expectEqual(ul, R.node(b_leave.b).parent);
+    // Two keys leave at once (a and d): two more LEAVE records, still no REMOVE.
+    try T.fire(ul, "input", "c");
+    try tt.expectEqual(@as(usize, 2), T.count(ops.LEAVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.REMOVE));
+    try tt.expectEqual(@as(u32, 3), T.A.E.LEAVING);
+    const a_handle = leaveOf(R, "a!");
+    const d_handle = leaveOf(R, "d!");
+    // Item a comes back before its outro ended: REVIVE of its nodes, no new CLONE, no INTRO.
+    try T.fire(ul, "input", "c,a");
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REVIVE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.CLONE));
+    try tt.expectEqual(@as(usize, 0), T.count(ops.INTRO));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.FLIP));
+    try tt.expectEqualStrings("a!", R.textUnder(animOf(R, ops.REVIVE).a));
+    try tt.expectEqual(a_handle, animOf(R, ops.REVIVE).c);
+    try tt.expectEqual(@as(u32, 2), T.A.E.LEAVING);
+    // The outros of b and d end: their nodes go. The late end of a's outro is a no-op.
+    try tt.expect(left(T, b_leave.a));
+    try tt.expect(left(T, d_handle));
+    try tt.expectEqual(@as(usize, 1), T.count(ops.REMOVE));
+    try tt.expect(!left(T, a_handle));
+    try tt.expectEqual(@as(usize, 0), R.total);
+    try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
+    try tt.expectEqualStrings("c!a!", itemTexts(R, ul));
+    try T.noReport();
+}
+
 // The header names every slot kind the engine emits, with the engine's value (non-Zig hosts
 // hard-code no number).
 fn headerValue(comptime name: []const u8) !u32 {
@@ -1876,4 +2179,62 @@ test "boink_engine.h: the SLOT kind names equal the engine's" {
     try tt.expectEqual(@as(u32, compile.SLOT_GATE), try headerValue("BOINK_SLOT_GATE"));
     try tt.expectEqual(@as(u32, compile.DERIVE), try headerValue("BOINK_SLOT_DERIVE"));
     try tt.expectEqual(@as(u32, compile.AWAIT), try headerValue("BOINK_SLOT_AWAIT"));
+}
+
+/// `Win` again with the row template marked for animation: `data-boink-in`, `-out`, `-animate`.
+fn AnimWin(comptime tag: u8) type {
+    return struct {
+        const TAG = tag;
+        const OPS = Win.OPS;
+        const text = Win.text;
+        const keys = Win.keys;
+        const act = Win.act;
+        const reply = Win.reply;
+        const render = Win.render;
+        const ROW = [_]TOp{
+            el("row", 1),
+            static("data-boink-in", Anim.SPEC),
+            static("data-boink-out", Anim.SPEC),
+            static("data-boink-animate", Anim.FLIP_SPEC),
+            on("focusin", Win.SHAPE, Win.A_PIN),
+            on("focusout", Win.SHAPE, Win.A_UNPIN),
+            textOf(Win.F_ROWTEXT),
+        };
+        pub fn branch(f: u32, key: []const u8) []const TOp {
+            if (f != Win.B_WIN) unreachable;
+            return if (std.mem.eql(u8, key, "g")) &Win.GAP else &ROW;
+        }
+    };
+}
+
+// The row of a windowed each is a part of the each's item (a switch branch), not the item
+// template: its own marks are not local to the item, so a scroll that mounts and unmounts
+// rows plays no intro, outro or FLIP (ANIMATION_DESIGN 4.7). The rows go at once (REMOVE).
+test "T18a: a windowed each emits no animation record, and its rows go with a REMOVE" {
+    const T = Harness(AnimWin(1));
+    const R = &T.REPLAY;
+    Win.reset(100, .{ .top = 0, .height = 3, .overscan = 2 });
+    T.start();
+    try tt.expectEqual(@as(usize, 0), R.anim.items.len);
+    const list = winList(R);
+    var cloned: usize = 0;
+    var removed: usize = 0;
+    for ([_][]const u8{ "20 3", "21 3", "22 3", "60 3", "0 3", "21 3" }) |scroll| {
+        try T.fire(list, "scroll", scroll);
+        try tt.expectEqual(@as(usize, 0), R.anim.items.len);
+        for ([_]u32{ ops.INTRO, ops.LEAVE, ops.REVIVE, ops.FLIP }) |c| try tt.expectEqual(@as(usize, 0), T.count(c));
+        cloned += T.count(ops.CLONE);
+        removed += T.count(ops.REMOVE);
+    }
+    try tt.expect(cloned > 0 and removed > 0);
+    try tt.expectEqual(@as(u32, 0), T.A.E.LEAVING);
+    try T.noReport();
+}
+
+test "boink_engine.h: the animation record codes equal ops.zig's, and boink_engine_left is declared" {
+    try tt.expectEqual(ops.INTRO, try headerValue("BOINK_OP_INTRO"));
+    try tt.expectEqual(ops.LEAVE, try headerValue("BOINK_OP_LEAVE"));
+    try tt.expectEqual(ops.REVIVE, try headerValue("BOINK_OP_REVIVE"));
+    try tt.expectEqual(ops.FLIP, try headerValue("BOINK_OP_FLIP"));
+    try tt.expect(std.mem.indexOf(u8, @embedFile("boink_engine.h"), "uint32_t boink_engine_left(uint32_t block);") != null);
 }

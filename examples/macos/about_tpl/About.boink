@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+# The about window of roc-native-macos (examples/about): an image of the app's assets/ that a
+# segmented control switches between the app icon (a PNG) and a vector mark (a PDF), a title,
+# a version line and a caption with the mark at text size.
+Model : { shown : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { shown: "icon.png" }
+</script>
+
+<vstack spacing={14} align={Center} padding={Axes({ horizontal: 32, vertical: 12 })} width={AtLeast(320)}>
+	<box fill={Adaptive({ light: 0xE8EDF6, dark: 0x263246 })} radius={18} padding={All(20)}>
+		<asset-image asset={shown} width={Fixed(144)} height={Fixed(116)} scaling={Fit} label="The chosen image" />
+	</box>
+	<text text-style={Title1} weight={Semibold}>About</text>
+	<text text-style={Callout} color={SecondaryLabel}>Version 1.0</text>
+	<segmented choices={["Bitmap", "Vector"]} value={if shown == "mark.pdf" "Vector" else "Bitmap"} onchange={|c| shown = if c == "Vector" "mark.pdf" else "icon.png"} />
+	<hstack spacing={6}>
+		<asset-image asset="mark.pdf" height={Fixed(14)} />
+		<text text-style={Caption1} color={TertiaryLabel}>Images from assets/, beside src/</text>
+	</hstack>
+</vstack>

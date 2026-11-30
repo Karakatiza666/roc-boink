@@ -1,0 +1,81 @@
+> start
+= TEMPLATE 2 PROTO 9 ATTRDEF 3 HANDLER 2 SLOT 2 CLONE 4 TEXT 3 ATTR 2 | views 6 calls 7 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> click button "toggle"
+= TEMPLATE 1 PROTO 2 ATTRDEF 2 CLONE 1 INTRO 1 | views 1 calls 1 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (text :data-boink-in "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" "hello")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> click button "toggle"
+= LEAVE 1 | views 0 calls 1 blocks 4 leaving 1
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (text :data-boink-in "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" "hello")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> left
+= REMOVE 1 | views 0 calls 0 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> click button "toggle"
+= CLONE 1 INTRO 1 | views 1 calls 1 blocks 5
+> click button "toggle"
+= LEAVE 1 | views 0 calls 1 blocks 4 leaving 1
+> click button "toggle"
+= REVIVE 1 | views 0 calls 1 blocks 5
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (text :data-boink-in "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" :data-boink-out "keyframes duration=200 delay=0 easing=linear frames=0%25{opacity:0}" "hello")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> left late
+= | views 0 calls 0 blocks 5
+> click button "toggle"
+= LEAVE 1 | views 0 calls 1 blocks 4 leaving 1
+> left
+= REMOVE 1 | views 0 calls 0 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")))
+> click button "rotate"
+= MOVE 1 FLIP 1 | views 0 calls 4 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16"
+    (button "toggle")
+    (button "rotate")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "c")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "a")
+    (text :data-boink-animate "keyframes duration=200 delay=0 easing=linear frames=0%25{transform:shift(1,1)}" "b")))

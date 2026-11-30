@@ -9,18 +9,21 @@
 ## `ops` (`ops = Counter.ops`); an L3 app lowers its view
 ## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). `view` stays for
 ## the static render (`roc_render`), which the replay tests compare with. The second
-## argument of `ops` is the settle of an await part; this host has no await yet (AW2 is
-## web, desktop and DVUI), so it settles nothing and an await stays pending.
+## argument of `ops` is the settle of an await part (step M10, AW6 step 6.5b): it lowers
+## the settled part with `Template.settled_await_checked` (the desktop platform's ops
+## flavor) and hands the table to the host (`Host.settle!`).
 ##
-## Effects, stage 1: timers (`Host.roc`). No `Io` tasks yet (T4f, T17). Apps import
-## the platform as `pf`.
+## Effects, stage 1: timers and log (`Host.roc`). Tasks (step M9, decision D6): `Io`
+## tasks (`ctx.run!`, `ctx.at(...).run!` with writers) run on the Zig scheduler of the
+## engine adapter, as on the desktop platform. HTTP, files and storage come in M11 to
+## M13. Apps import the platform as `pf`.
 platform ""
 	requires {
 		[Model : model] for init! : Str, Ctx(Model) => Model,
 		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model),
 		view : View(Model)
 	}
-	exposes []
+	exposes [Worker]
 	packages {
 		# The core package (layer 2). Apps add this same path, so the app,
 		# `packages/macos` and the platform see one nominal `View`, `Ctx` and `Template`.
@@ -40,30 +43,47 @@ platform ""
 		"roc_view": view_for_host,
 	}
 	hosted {
+		"roc_call": Host.call!,
 		"roc_cancel": Host.cancel!,
+		"roc_cancel_key": Host.cancel_key!,
 		"roc_edit": Host.edit!,
+		"roc_env": Host.env!,
 		"roc_fail": Host.fail!,
 		"roc_log": Host.log!,
+		"roc_model": Host.model!,
+		"roc_settle": Host.settle!,
+		"roc_start": Host.start!,
 		"roc_timer": Host.timer!,
+		"roc_work": Host.work!,
+		"roc_work_take": Host.work_take!,
+		"roc_write": Host.write!,
 	}
 	targets: {
 		inputs_dir: "targets/",
-		# The host (`libhost.a`: the Swift backend with the Zig engine adapter, made by
-		# `scripts/macos.sh host` on the Mac, T14), then libobjc and the frameworks of
-		# AppKit, whose .tbd stubs come from the Mac's own SDK (never downloaded, never
-		# shipped; docs/BOINK_MACOS_HANDOVER.md O3). The Swift runtime stubs that
-		# the Swift objects need are added by T14 when the link first runs.
+		# The host (`libhost.a`: the Swift host with the Zig engine adapter, made by
+		# `scripts/macos.sh host` on the Mac), then libobjc, the Swift runtime libraries (Core, Dispatch, ObjectiveC; the Foundation overlay is in Foundation.tbd)
+		# and the frameworks of AppKit, whose .tbd stubs come from the Mac's own SDK
+		# (never downloaded, never shipped; docs/BOINK_MACOS_HANDOVER.md O3).
 		arm64mac: {
-			inputs: ["libhost.a", app, "libobjc.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
+			inputs: ["libhost.a", app, "libobjc.tbd", "libswiftCore.tbd", "libswiftDispatch.tbd", "libswiftObjectiveC.tbd", "AppKit.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "Foundation.tbd", "QuartzCore.tbd"],
 			output: Exe,
+		},
+		# The Linux test target (decision O1, step M0): the app alone as an archive. `zig
+		# build macos-linux-test` links it with the Linux test host (`engine/linux_host.zig`:
+		# the same engine adapter with a recording sink instead of the Swift host).
+		x64glibc: {
+			inputs: [app],
+			output: Archive,
 		},
 	}
 
 import core.View
 import core.Ctx
 import core.Out
+import core.Await
 import core.Template
 import Host
+import Worker
 
 # The host keeps the model as an opaque `Box(Model)`. It calls holes, handlers,
 # branches and replies as boxed functions (core.Template), so it never sees the
@@ -76,12 +96,27 @@ init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
 
 ## The view as template ops (D7). The engine adapter compiles them (T13).
 view_for_host : {} -> Template(Model)
-view_for_host = |{}| ops(ctx_for, |_, _| {})
+view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))
 
-## The static render of the model: the node tree as markup (`View.render`), for
-## the replay tests (T13) and the scripted runs.
+# The end of an await task (docs/BOINK_TASK_WRITES.md 4.3): the table of the settled part goes
+# to the host, which swaps it in for the pending part of the await whose block is `block`.
+settle_for! : U32, Template(Model) => {}
+settle_for! = |block, table| Host.settle!(block, Box.box(table))
+
+# The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole that
+# renders the part in law mode, for the render law (the engine's `lawPage`). The render is
+# boxed, so the hole's closure captures only the box (BOINK_TASK_WRITES, AW1.4).
+settle_roots : View(Model) -> List(View(Model))
+settle_roots = |part| {
+	show = Box.box(|m, env| View.render_in(part, m, env, Bool.True))
+	[part, TextOf(|m, env, _| Box.unbox(show)(m, env))]
+}
+
+## The static render of the model: the node tree as markup, for the replay tests (T13)
+## and the scripted runs. In law mode (each await part between the bytes 2 and 3): the
+## engine puts the render of each settled part in its place (`lawPage`).
 render_for_host : Box(Model) -> Str
-render_for_host = |b| View.render(view, Box.unbox(b))
+render_for_host = |b| View.render_in(view, Box.unbox(b), [], Bool.True)
 
 # The model as text (`Str.inspect`), for `expect model` in test scripts.
 inspect_for_host : Box(Model) -> Str
@@ -97,24 +132,129 @@ ctx_for = |block| {
 				r = Box.box(|{ model, env, status, headers, body, time, value }| apply(model, reply({ status, headers, body, time, value }), env))
 				match e {
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
-					# Effects stage 2 (T17): until then, a failed reply.
-					Http(_, _, _, _, _) | HttpFile(_, _, _, _) | Digest(_, _) | DigestFile(_, _) | Url => Host.fail!(block, r)
+					# HTTP (M12): a task of the block does the request and writes the reply.
+					Http(method, url, headers, body, timeout) => Host.start!(block, "", Box.box(|{}| http_task!(block, r, method, url, headers, body, timeout)))
+					# A host operation (docs/gpu/DESIGN.md 5.3): a task of the block calls it and writes the answer.
+					Call(kind, num, text, bytes) => Host.start!(block, "", Box.box(|{}| call_task!(block, r, kind, num, text, bytes)))
+					# An upload of a picked file: no file ids on macOS yet (M13), a failed reply.
+					HttpFile(_, _, _, _) => Host.fail!(block, r)
 				}
 			}
-			Task(_) => crash "macOS platform: no tasks in stage 1 (docs/TEMPLATE_TARGETS.md T4f, T17)"
+			# An `Io` task (`Ctx.run!`, `Ctx.latest!`): core builds its `Io` from
+			# `await_for` and `access!` (`Io.of_task`). The end write is the identity.
+			Task(task!) =>
+				Host.start!(
+					block,
+					"",
+					Box.box(
+						|{}| {
+							reply = task!(await_for(block))
+							Host.write!(block, 0, Box.box(|{ model, env }| Box.box(reply(Box.unbox(model), env, 0.U64))))
+						},
+					),
+				)
 		},
 	say!: |kind, a, b|
 		match kind {
-			1 => Host.cancel!(a)
+			# `ctx.cancel!`: the timer and the task with this key.
+			1 => {
+				Host.cancel!(a)
+				Host.cancel_key!(block, a)
+			}
 			2 => Host.log!(a)
 			# An edit report (W5): the host passes it to the engine during the handler.
 			10 => Host.edit!(a, b)
 			# Navigation, ports, modals and focus by selector have no macOS meaning yet.
 			_ => {}
 		},
-	# No `Io` tasks in stage 1, so nothing calls it (Ctx.access!: a platform without
-	# tasks gives a function that crashes).
-	access!: |_, _| crash "macOS platform: no tasks in stage 1 (docs/TEMPLATE_TARGETS.md T4f, T17)",
+	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up name a
+	# writer (`Writer`, docs/BOINK_TASK_WRITES.md 3.3), which the host maps to its write
+	# set. The env is for the parts (`Ctx.zoom` reads the part with it).
+	access!: |mode, r| {
+		if U32.bitwise_and(mode, 255) < 2 {
+			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
+		}
+		(Box.unbox(Host.model!(block)), Host.env!(block))
+	},
+}
+
+# The task of an HTTP effect (`ctx.get!`, `ctx.request!`): kind 1 of `Host.call!` as `Io.request!`
+# does it (a timeout of 0 is none), then the reply in a write of the block. The answer status 0
+# is a network error and 1 a timeout (`Ctx.http_try`); 2, the task was canceled (its block went,
+# or the app canceled it), writes nothing.
+http_task! : U32, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), Str, Str, List({ name : Str, value : Str }), List(U8), U64 => {}
+http_task! = |block, r, method, url, headers, body, timeout| {
+	head = Str.join_with(headers.map(|h| "${h.name}\t${h.value}"), "\n")
+	a = Host.call!(1, timeout, "${method} ${url}\n${head}", body)
+	if a.status == 2 {
+		{}
+	} else {
+		status = if a.status == 3 0 else a.status
+		hs = if a.status >= 100 header_list(a.text) else []
+		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status, headers: hs, body: a.body, time: 0, value: "" })))
+	}
+}
+
+# The task of a `Call` effect (`ctx.digest!`, `ctx.current_url!`, storage and files): `Host.call!`
+# of its kind, then the answer in a write of the block (`time` the number, `value` the text). A
+# canceled task (status 2) writes nothing.
+call_task! : U32, Box(({ model : Box(Model), env : List(U64), status : U16, headers : List({ name : Str, value : Str }), body : List(U8), time : I64, value : Str } -> Box(Model))), U32, U64, Str, List(U8) => {}
+call_task! = |block, r, kind, num, text, bytes| {
+	a = Host.call!(kind, num, text, bytes)
+	if a.status != 2 {
+		Host.write!(block, 0, Box.box(|{ model, env }| Box.unbox(r)({ model, env, status: a.status, headers: [], body: a.body, time: a.num.to_i64_wrap(), value: a.text })))
+	}
+}
+
+# `name\tvalue` lines as headers.
+header_list : Str -> List({ name : Str, value : Str })
+header_list = |text|
+	text.split_on("\n").keep_oks(
+		|line|
+			match line.split_first("\t") {
+				Ok({ before, after }) => Ok({ name: before, value: after })
+				Err(e) => Err(e)
+			},
+	)
+
+# The `Await` of a direct-style task of `block` (as the desktop platform's): kind 99 the
+# env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,
+# text, num in 8 bytes, text length in 4 bytes, little endian); the experimental `Await`
+# kinds 2 (sleep) and 5 (the time).
+await_for : U32 -> Await
+await_for = |block|
+	Await.new(
+		|kind, n, a, _b, c|
+			if kind == 99 {
+				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+			} else if kind >= 100 {
+				r = Host.call!(kind - 100, n, a, c)
+				text = r.text.to_utf8()
+				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+			} else {
+				match kind {
+					2 => {
+						_ = Host.call!(2, n, "", [])
+						{ status: 200, body: [] }
+					}
+					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			},
+	)
+
+# The `n` low bytes of `x`, little endian.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |x, n| {
+	var $out = []
+	var $v = x
+	var $i = 0
+	while $i < n {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+		$i = $i + 1
+	}
+	$out
 }
 
 # Apply a reply. The model box is consumed, so the write is in place.

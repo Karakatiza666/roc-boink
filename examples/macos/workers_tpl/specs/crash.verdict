@@ -1,0 +1,13 @@
+test "workers: crash"
+ok 1 worker-pool 1
+ok 2 select-option css "segmented" @0 "Lab"
+ok 3 click role button "Crash a job"
+ok 4 await-work
+ok 5 expect-workers "lost" 1 "answered" 0
+ok 6 expect-visible text "No answer: lost (crashed: the crash task crashed on job 1, as it always does)"
+ok 7 click role button "Run 24 jobs"
+ok 8 await-work
+ok 9 expect-workers "limit" 1 "running" 0 "queued" 0 "answered" 24 "lost" 1 "stopped" 0 "timed-out" 0 "dropped" 0
+ok 10 expect-visible text "24 of 24 answered, total 13549840112"
+ok 11 expect-law
+passed 11 of 11

@@ -1,0 +1,13 @@
+test "increment"
+ok 1 expect-visible text "0"
+ok 2 click role button "+"
+ok 3 click role button "+"
+ok 4 click role button "+"
+ok 5 click role button "-"
+ok 6 expect-visible text "2"
+ok 7 expect-absent text "0"
+ok 8 expect-attr css "text" "text-style" "large-title"
+ok 9 expect-attr css "text" "design" "monospaced-digits"
+ok 10 expect-count css "button" 3
+ok 11 dump
+passed 11 of 11

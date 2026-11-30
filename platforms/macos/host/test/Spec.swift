@@ -1,0 +1,837 @@
+// Spec mode of the test build's step run (step M3): a file whose first line is `test "NAME"`
+// is a spec in the canonical step lines of `packages/spec` (`Emit.driver`, host `macos`:
+// `tests/spec/emit.roc --host macos --driver`), which the other runners read too. The host
+// runs the spec on the real AppKit applier and prints its verdict lines (docs/BOINK_SPECS.md
+// 3.4) on stdout; the `dump` step's tree and the log go to stderr.
+//
+// It is the Swift twin of the spec mode of platforms/macos/engine/linux_host.zig (read the
+// two side by side): the same locators, the same steps, the same reasons. Locators:
+// `role R "NAME"`, `label "T"`, `text "T"`, `css "TAG"`, each with an optional `@N`. The fake
+// clock fires TIMER records and `every` subscriptions (SUB records) on `advance`.
+//
+// Test only, as Steps.swift.
+
+import AppKit
+import BoinkEngine
+import BoinkEngineTest
+
+enum SpecBy { case role, label, text, testId, css }
+
+struct SpecLoc {
+    var by: SpecBy
+    /// The role (`role`) or the locator's word.
+    var name: String
+    var arg: String
+    var nth: Int?
+}
+
+extension StepRun {
+    static let setupVerbs: Set<String> = ["app", "args", "seed", "initial-location", "file", "local-storage", "session-storage"]
+
+    static func isSpec(_ text: String) -> Bool {
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            return line.hasPrefix("test ")
+        }
+        return false
+    }
+
+    /// The macOS element tags of an accessibility role (the vocabulary of `packages/macos`).
+    static func roleTags(_ role: String) -> [String]? {
+        switch role {
+        case "button": return ["button", "file-button"]
+        case "checkbox": return ["checkbox"]
+        case "textbox": return ["text-field", "text-area"]
+        case "slider": return ["slider"]
+        case "combobox", "listbox": return ["dropdown"]
+        case "radiogroup", "tablist": return ["segmented"]
+        case "progressbar": return ["progress"]
+        case "img": return ["image", "asset-image"]
+        case "separator": return ["divider"]
+        case "list": return ["list"]
+        case "listitem": return ["row"]
+        default: return nil
+        }
+    }
+
+    /// The locator at the front of `a` and the words it used.
+    func specLoc(_ a: [String]) throws -> (SpecLoc, Int) {
+        guard a.count >= 2 else { throw Stop.bad }
+        var loc: SpecLoc
+        var used = 2
+        if a[0] == "role" {
+            guard a.count >= 3, !StepRun.isQuoted(a[1]), StepRun.isQuoted(a[2]) else { throw Stop.bad }
+            loc = SpecLoc(by: .role, name: a[1], arg: StepRun.unquoted(a[2]), nth: nil)
+            used = 3
+        } else {
+            guard StepRun.isQuoted(a[1]) else { throw Stop.bad }
+            let by: SpecBy
+            switch a[0] {
+            case "label": by = .label
+            case "text": by = .text
+            case "test-id": by = .testId
+            case "css": by = .css
+            default: throw Stop.bad
+            }
+            loc = SpecLoc(by: by, name: a[0], arg: StepRun.unquoted(a[1]), nth: nil)
+        }
+        if a.count > used, a[used].count > 1, a[used].hasPrefix("@") {
+            guard let k = Int(a[used].dropFirst()), k >= 0 else { throw Stop.bad }
+            loc.nth = k
+            used += 1
+        }
+        return (loc, used)
+    }
+
+    func specMatch(_ n: Node, _ l: SpecLoc) -> Bool {
+        guard n.name != nil, n !== host.root else { return false }
+        switch l.by {
+        case .css:
+            return StepRun.tag(n) == l.arg
+        case .role:
+            guard let tags = StepRun.roleTags(l.name), tags.contains(StepRun.tag(n)) else { return false }
+            return l.arg.isEmpty || text(n) == l.arg
+        case .label:
+            guard let t = n.attrs["title"] ?? n.attrs["placeholder"] else { return false }
+            return t == l.arg
+        case .text:
+            // The innermost element whose text is exactly the string.
+            if text(n) != l.arg { return false }
+            for kid in n.children where kid.name != nil && text(kid) == l.arg { return false }
+            return true
+        case .testId:
+            return false
+        }
+    }
+
+    func specAll(_ n: Node, _ l: SpecLoc, _ found: inout [Node]) {
+        if specMatch(n, l) { found.append(n) }
+        for kid in n.children { specAll(kid, l, &found) }
+    }
+
+    /// The one element of the locator (with `@N`, the Nth).
+    func specOne(_ l: SpecLoc) throws -> Node {
+        if l.by == .testId { throw fail("the macOS runner has no test ids") }
+        var found: [Node] = []
+        specAll(host.root, l, &found)
+        if let k = l.nth {
+            if k >= found.count { throw fail("\(l.name) \"\(l.arg)\" @\(k): \(found.count) found") }
+            return found[k]
+        }
+        if found.count != 1 { throw fail("\(l.name) \"\(l.arg)\": \(found.count) found, 1 expected") }
+        return found[0]
+    }
+
+    func specCount(_ l: SpecLoc) throws -> Int {
+        if l.by == .testId { throw fail("the macOS runner has no test ids") }
+        var found: [Node] = []
+        specAll(host.root, l, &found)
+        if let k = l.nth { return k < found.count ? 1 : 0 }
+        return found.count
+    }
+
+    /// The records of the last action that write the tree.
+    func writes() -> Int {
+        let codes: [UInt32] = [
+            UInt32(BOINK_OP_CLONE), UInt32(BOINK_OP_TEXT), UInt32(BOINK_OP_ATTR), UInt32(BOINK_OP_PROP),
+            UInt32(BOINK_OP_BOOL), UInt32(BOINK_OP_STYLE), UInt32(BOINK_OP_MOVE), UInt32(BOINK_OP_REMOVE),
+        ]
+        return codes.reduce(0) { $0 + (probe.counts[$1] ?? 0) }
+    }
+
+    func expectNum(_ what: String, _ got: Int, _ want: UInt64) throws {
+        if UInt64(got) != want { throw fail("\(what): got \(got)") }
+    }
+
+    func expectStr(_ got: String, _ want: String) throws {
+        if got != want { throw fail("got \"\(got)\"") }
+    }
+
+    func num(_ w: String) throws -> UInt64 {
+        guard let k = UInt64(w) else { throw Stop.bad }
+        return k
+    }
+
+    func text1(_ w: [String], _ at: Int) throws -> String {
+        guard at < w.count, StepRun.isQuoted(w[at]) else { throw Stop.bad }
+        return StepRun.unquoted(w[at])
+    }
+
+    /// One step of a spec: the verbs of `Step.macos_runs`. A failed expect is `Stop.failed`
+    /// with its reason in `reason`; a verb the runner does not read is `Stop.bad`.
+    func specStep(_ w: [String]) throws {
+        let verb = w[0]
+        let rest = Array(w.dropFirst())
+        switch verb {
+        case "advance":
+            guard rest.count == 1 else { throw Stop.bad }
+            probe.reset()
+            try advance(Int64(try num(rest[0])))
+            return
+        case "stub-http":
+            // `stub-http "LABEL" "URL" STATUS "BODY" ["NAME" "VALUE"]...`: simulated HTTP (tasks.zig).
+            guard rest.count >= 4, (rest.count - 4) % 2 == 0, StepRun.isQuoted(rest[0]), StepRun.isQuoted(rest[1]), StepRun.isQuoted(rest[3]) else { throw Stop.bad }
+            var head = ""
+            var k = 4
+            while k < rest.count {
+                guard StepRun.isQuoted(rest[k]), StepRun.isQuoted(rest[k + 1]) else { throw Stop.bad }
+                head += StepRun.unquoted(rest[k]) + "\t" + StepRun.unquoted(rest[k + 1]) + "\n"
+                k += 2
+            }
+            let status = try num(rest[2])
+            let label = Array(StepRun.unquoted(rest[0]).utf8), url = Array(StepRun.unquoted(rest[1]).utf8)
+            let body = Array(StepRun.unquoted(rest[3]).utf8), headers = Array(head.utf8)
+            label.withUnsafeBufferPointer { l in
+                url.withUnsafeBufferPointer { u in
+                    headers.withUnsafeBufferPointer { h in
+                        body.withUnsafeBufferPointer { b in
+                            boink_engine_test_stub_http(l.baseAddress, l.count, u.baseAddress, u.count, UInt32(status), h.baseAddress, h.count, b.baseAddress, b.count)
+                        }
+                    }
+                }
+            }
+            return
+        case "stub-http-reject":
+            // `stub-http-reject "LABEL" network|timeout "DETAIL"`
+            guard rest.count == 3, StepRun.isQuoted(rest[0]), StepRun.isQuoted(rest[2]) else { throw Stop.bad }
+            let kind: UInt32
+            switch rest[1] {
+            case "network": kind = 1
+            case "timeout": kind = 2
+            default: throw Stop.bad
+            }
+            let label = Array(StepRun.unquoted(rest[0]).utf8), detail = Array(StepRun.unquoted(rest[2]).utf8)
+            label.withUnsafeBufferPointer { l in
+                detail.withUnsafeBufferPointer { d in
+                    boink_engine_test_stub_reject(l.baseAddress, l.count, kind, d.baseAddress, d.count)
+                }
+            }
+            return
+        case "run-effect":
+            // Request N (one-based, in send order) gets its stub: an engine entry, so a turn.
+            guard rest.count == 1 else { throw Stop.bad }
+            let n = try num(rest[0])
+            probe.reset()
+            var why = ""
+            host.turn(.event) {
+                var len = 0
+                let p = boink_engine_test_run_effect(n, &len)
+                why = len == 0 ? "" : String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
+                return 1
+            }
+            if !why.isEmpty { throw fail(why) }
+            return
+        case "worker-pool":
+            // Workers (M18): at most N threads, before the first job.
+            guard rest.count == 1 else { throw Stop.bad }
+            boink_engine_test_worker_pool(UInt32(try num(rest[0])))
+            return
+        case "await-work":
+            // A test build never wakes the main thread for an answer: deliver each one here,
+            // a turn each, until no job is in flight (at most 30 s of real time per answer).
+            guard rest.isEmpty else { throw Stop.bad }
+            probe.reset()
+            var answers = 0
+            while true {
+                let r = boink_engine_test_work_wait(30_000)
+                if r == 0 { break }
+                if r != 1 { throw fail("a worker job is still in flight after 30 s") }
+                answers += 1
+                if answers > 10_000 { throw fail("more than 10000 worker answers in one await-work") }
+                host.turn(.event) {
+                    boink_engine_work_done()
+                    return 1
+                }
+                host.drain()
+            }
+            return
+        case "expect-workers":
+            // `expect-workers "NAME" N ...`: upstream's counts.
+            guard !rest.isEmpty, rest.count % 2 == 0 else { throw Stop.bad }
+            let names = ["limit", "live", "running", "queued", "started", "answered", "lost", "stopped", "timed-out", "dropped"]
+            var got = [UInt64](repeating: 0, count: 10)
+            got.withUnsafeMutableBufferPointer { boink_engine_test_workers($0.baseAddress) }
+            for k in stride(from: 0, to: rest.count, by: 2) {
+                let name = try text1(rest, k)
+                guard let i = names.firstIndex(of: name) else { throw Stop.bad }
+                let want = try num(rest[k + 1])
+                if got[i] != want {
+                    let all = zip(names, got).map { "\($0) \($1)" }.joined(separator: " ")
+                    throw fail("\(name): got \(got[i]) (workers: \(all))")
+                }
+            }
+            return
+        case "expect-pending-effects":
+            guard rest.count == 1 else { throw Stop.bad }
+            try expectNum("pending effects", Int(boink_engine_test_pending_effects()), try num(rest[0]))
+            return
+        case "reload":
+            // A fresh start with the same store (upstream `reload`): the engine again, its views,
+            // picked files, timers and tasks gone; the fake clock goes on.
+            guard rest.isEmpty else { throw Stop.bad }
+            probe.reset()
+            clock.timers.removeAll()
+            clock.everies.removeAll()
+            clock.subs = 0
+            host.reload(flags: specFlags)
+            return
+        case "expect-storage", "expect-no-storage":
+            let wantValue = verb == "expect-storage"
+            guard rest.count == (wantValue ? 2 : 1) else { throw Stop.bad }
+            let key = try text1(rest, 0)
+            let got = StepRun.engineText(key) { k, kn, len in boink_engine_test_storage_get(k, kn, len) }
+            if !wantValue {
+                if let got { throw fail("\"\(key)\" is \"\(got)\"") }
+                return
+            }
+            guard let got else { throw fail("no \"\(key)\" in storage") }
+            try expectStr(got, try text1(rest, 1))
+            return
+        case "expect-saved":
+            guard rest.count == 2 else { throw Stop.bad }
+            let name = try text1(rest, 0)
+            guard let got = StepRun.engineText(name, { n, nn, len in boink_engine_test_saved(n, nn, len) }) else { throw fail("no save to \"\(name)\"") }
+            if got != (try text1(rest, 1)) { throw fail("\"\(name)\" has \"\(got)\"") }
+            return
+        case "expect-law":
+            guard rest.isEmpty else { throw Stop.bad }
+            if out.violations != 0 { throw fail("\(out.violations) convention reports") }
+            return
+        case "dump":
+            guard rest.isEmpty else { throw Stop.bad }
+            let before = out.count
+            dump(host.root, 0)
+            out.put("\n")
+            out.moveToStderr(from: before)
+            return
+        case "expect-leaving":
+            guard rest.count == 1 else { throw Stop.bad }
+            try expectNum("leaving", host.anim.leaving.count, try num(rest[0]))
+            return
+        case "frame":
+            // The controlled frame clock on by MS, and one frame for each display-paced
+            // surface on it (Drawing.swift `FrameClock`; upstream's `frame` step).
+            guard rest.count == 1 else { throw Stop.bad }
+            probe.reset()
+            FrameClock.shared.advance(Double(try num(rest[0])) / 1000)
+            return
+        case "step-source":
+            // A synthetic source on by N steps; the on-demand surfaces that read it draw anew.
+            guard rest.count == 2, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            let name = StepRun.unquoted(rest[0])
+            guard let source = SyntheticSource.named[name] else {
+                throw fail("\(name) is not a synthetic source; they are \(SyntheticSource.named.keys.sorted().joined(separator: ", "))")
+            }
+            source.step(Int(try num(rest[1])))
+            for surface in host.allSurfaces() where !surface.ticking && surface.reads(name) { surface.wantFrame() }
+            return
+        case "expect-surfaces":
+            // The surfaces shown, those on the frame clock, and the clock's time in ms.
+            guard rest.count == 3 else { throw Stop.bad }
+            let shown = host.allSurfaces().count
+            let ticking = FrameClock.shared.tickingCount
+            let time = Int((FrameClock.shared.manualTime * 1000).rounded())
+            let want = try (num(rest[0]), num(rest[1]), num(rest[2]))
+            if UInt64(shown) != want.0 || UInt64(ticking) != want.1 || UInt64(time) != want.2 {
+                throw fail("got shown \(shown) ticking \(ticking) time \(time)")
+            }
+            return
+        case "scheme":
+            // `scheme dark|light`: the app's appearance changes; each `media` subscription is told.
+            guard rest.count == 1, rest[0] == "dark" || rest[0] == "light" else { throw Stop.bad }
+            probe.reset()
+            NSApp.appearance = NSAppearance(named: rest[0] == "dark" ? .darkAqua : .aqua)
+            host.drain()
+            return
+        case "motion":
+            guard rest.count == 1, rest[0] == "reduce" || rest[0] == "no-preference" else { throw Stop.bad }
+            host.anim.reduceOverride = rest[0] == "reduce"
+            return
+        case "screenshot":
+            guard rest.count == 1, StepRun.isQuoted(rest[0]) else { throw Stop.bad }
+            let name = StepRun.unquoted(rest[0])
+            let dir = ProcessInfo.processInfo.environment["BOINK_SHOT_DIR"] ?? FileManager.default.currentDirectoryPath
+            // The layer tree shows the animations in flight; without one, `cacheDisplay` draws the
+            // views (a progress bar draws only there).
+            screenshot(name.hasPrefix("/") ? name : dir + "/" + name, layers: !host.anim.plays.isEmpty || !host.anim.leaving.isEmpty)
+            return
+        case "press":
+            // A chord at the focus (C4): `press focused "Meta+n"`; the locator form is not read.
+            guard rest.count == 2, rest[0] == "focused", StepRun.isQuoted(rest[1]) else { throw Stop.bad }
+            probe.reset()
+            let chord = StepRun.unquoted(rest[1])
+            guard let word = StepRun.chordWord(chord) else { throw fail("\"\(chord)\" is not a shortcut of Mac.Key") }
+            try pressKey(word)
+            return
+        case "expect-appkit":
+            // `expect-appkit COUNTER MIN MAX` (step M17): the AppKit work since the last action,
+            // and its engine, apply and layout time on stderr (reported, not judged).
+            guard rest.count == 3 else { throw Stop.bad }
+            let counter = rest[0]
+            let got: Int
+            switch counter {
+            case "ops": got = writes()
+            case "handler": got = probe.counts[UInt32(BOINK_OP_HANDLER)] ?? 0
+            default:
+                guard StepRun.appkitCounters.contains(counter) else { throw Stop.bad }
+                got = probe.appkit[counter] ?? 0
+            }
+            func ms(_ s: Double) -> String { String(format: "%.2f", s * 1000) }
+            // The engine time leaves out the convention check, which is printed after it.
+            fputs("boink-macos: appkit \(counter) \(got) | engine \(ms(probe.engine - probe.check)) ms check \(ms(probe.check)) ms apply \(ms(probe.apply)) ms layout \(ms(probe.layout)) ms\n", __stderrp)
+            if Probe.splitting {
+                let names: [(UInt32, String)] = [
+                    (UInt32(BOINK_OP_TEMPLATE), "TEMPLATE"), (UInt32(BOINK_OP_CLONE), "CLONE"), (UInt32(BOINK_OP_TEXT), "TEXT"),
+                    (UInt32(BOINK_OP_ATTR), "ATTR"), (UInt32(BOINK_OP_PROP), "PROP"), (UInt32(BOINK_OP_BOOL), "BOOL"),
+                    (UInt32(BOINK_OP_MOVE), "MOVE"), (UInt32(BOINK_OP_REMOVE), "REMOVE"), (UInt32.max, "finish"),
+                ]
+                let known = Set(names.map(\.0))
+                let other = probe.split.filter { !known.contains($0.key) }.values.reduce(0, +)
+                let parts = names.map { "\($0.1) \(ms(probe.split[$0.0] ?? 0))" } + ["other \(ms(other))"]
+                fputs("boink-macos: split \(counter) | \(parts.joined(separator: " ")) ms\n", __stderrp)
+            }
+            let fewest = Int(try num(rest[1]))
+            let most = Int(try num(rest[2]))
+            if got < fewest || got > most { throw fail("\(counter): got \(got)") }
+            return
+        case "expect-calls", "expect-writes", "expect-blocks", "expect-subs":
+            guard rest.count == 1 else { throw Stop.bad }
+            let want = try num(rest[0])
+            switch verb {
+            case "expect-calls": try expectNum("calls", Int(probe.calls), want)
+            case "expect-writes": try expectNum("writes", writes(), want)
+            case "expect-blocks": try expectNum("blocks", Int(boink_engine_live_blocks()), want)
+            default: try expectNum("subs", clock.subs, want)
+            }
+            return
+        default:
+            break
+        }
+        let (l, used) = try specLoc(rest)
+        let args = Array(rest[used...])
+        // Checks that need no single element.
+        if verb == "expect-absent" {
+            guard args.isEmpty else { throw Stop.bad }
+            let n = try specCount(l)
+            if n != 0 { throw fail("\(n) found") }
+            return
+        }
+        if verb == "expect-count" {
+            guard args.count == 1 else { throw Stop.bad }
+            try expectNum("count", try specCount(l), try num(args[0]))
+            return
+        }
+        let n = try specOne(l)
+        switch verb {
+        case "expect-visible":
+            guard args.isEmpty else { throw Stop.bad }
+            return
+        case "expect-text":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectStr(text(n), try text1(args, 0))
+            return
+        case "expect-value":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectStr(n.attrs["value"] ?? text(n), try text1(args, 0))
+            return
+        case "expect-attr":
+            guard args.count == 2 else { throw Stop.bad }
+            let name = try text1(args, 0)
+            guard let got = n.attrs[name] else { throw fail("no attribute \"\(name)\"") }
+            try expectStr(got, try text1(args, 1))
+            return
+        case "expect-no-attr":
+            guard args.count == 1 else { throw Stop.bad }
+            let name = try text1(args, 0)
+            if let v = n.attrs[name] { throw fail("attribute \"\(name)\" is \"\(v)\"") }
+            return
+        case "expect-rows":
+            // The table's rows (C3): the whole list, mounted or not.
+            guard args.count == 1 else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            fputs(box.countsLine(n), __stderrp)
+            try expectNum("rows", box.table.numberOfRows, try num(args[0]))
+            return
+        case "expect-views":
+            // The cell views the table holds (C2): only the rows in sight have one.
+            guard args.count == 2 else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            let got = box.viewCount
+            fputs(box.countsLine(n), __stderrp)
+            let fewest = Int(try num(args[0]))
+            let most = Int(try num(args[1]))
+            if got < fewest || got > most { throw fail("views: got \(got)") }
+            return
+        case "expect-anim":
+            guard args.count == 1 else { throw Stop.bad }
+            try expectAnim(n, try text1(args, 0))
+            return
+        case "expect-scene":
+            // The surface's last frame in scene units (Drawing.swift `sceneText`).
+            guard args.count == 1 else { throw Stop.bad }
+            guard let surface = n.view as? DrawingSurface else { throw fail("\(StepRun.tag(n)) is not a surface") }
+            fputs("boink-macos: surface \(surface.dumpHead)\n\(surface.sceneForms().joined(separator: "\n"))\n", __stderrp)
+            try expectStr(surface.sceneText, try text1(args, 0))
+            return
+        case "expect-checked", "expect-disabled":
+            guard args.count == 1, args[0] == "true" || args[0] == "false" else { throw Stop.bad }
+            let want = args[0] == "true"
+            let got = verb == "expect-checked" ? checked(n) : n.attrs["enabled"] == "false"
+            if got != want { throw fail("got \(got ? "true" : "false")") }
+            return
+        default:
+            break
+        }
+        // Actions: one event at the element.
+        probe.reset()
+        switch verb {
+        case "click", "submit":
+            guard args.isEmpty else { throw Stop.bad }
+            if verb == "click", n.name == Host.elementName("row"), let box = n.parent?.view as? ListBox {
+                // A click on a table row selects it, as the user does: the table's selection.
+                box.select(n)
+            } else {
+                try send(n, verb, "")
+            }
+        case "scroll":
+            // The list scrolled so row FIRST is the first in sight; the list then reports
+            // the rows it sees (A5). COUNT is the Linux test host's, which has no table.
+            guard args.count == 2, let first = Int(args[0]), Int(args[1]) != nil else { throw Stop.bad }
+            guard let box = n.view as? ListBox else { throw fail("not a list") }
+            host.window.display()
+            box.scroll(toRow: first)
+            settleLists()
+        case "pointer-move":
+            // The pointer is at the element: the hover chain changes (Hover.swift `hover`),
+            // without the window server, as upstream's `hover` step does.
+            guard args.isEmpty else { throw Stop.bad }
+            host.hover(host.chain(under: host.shownView(n)), time: Bench.now())
+        case "fill":
+            guard args.count == 1 else { throw Stop.bad }
+            try send(n, "input", try text1(args, 0))
+        case "select-option":
+            guard args.count == 1 else { throw Stop.bad }
+            try send(n, "change", try text1(args, 0))
+        case "slide":
+            // The NSSlider takes the value inside its range; its value goes to `input`, as a
+            // drag does.
+            guard args.count == 1, var v = Double(args[0]) else { throw Stop.bad }
+            if let slider = n.view as? NSSlider {
+                slider.doubleValue = v
+                v = min(max(slider.doubleValue, slider.minValue), slider.maxValue)
+            }
+            try send(n, "input", String(Int(v.rounded())))
+        case "check", "uncheck":
+            guard args.isEmpty else { throw Stop.bad }
+            let want = verb == "check"
+            if checked(n) != want { try send(n, "change", want ? "true" : "false") }
+        case "files", "drop":
+            try pick(n, dropped: verb == "drop", args)
+        default:
+            throw Stop.bad
+        }
+    }
+
+    /// `files LOC NAME...` (a file button) and `drop LOC NAME...` (a drop zone): the setup's
+    /// files get handles in the engine (past 64 live they are refused) and the element gets its
+    /// `files` event, as Files.swift `deliverFiles` gives it. The linux_host.zig `pick` twin.
+    func pick(_ n: Node, dropped: Bool, _ names: [String]) throws {
+        guard !names.isEmpty else { throw Stop.bad }
+        let want = dropped ? "drop-zone" : "file-button"
+        guard n.name == Host.elementName(want) else { throw fail("\(dropped ? "drop" : "files") needs a \(want), got \(StepRun.tag(n))") }
+        var refused = 0
+        var lines = ""
+        for w in names {
+            guard StepRun.isQuoted(w) else { throw Stop.bad }
+            let name = StepRun.unquoted(w)
+            guard let f = setupFiles.first(where: { $0.name == name }) else { throw fail("no file \"\(name)\" in the setup") }
+            let nm = Array(f.name.utf8), m = Array(f.mime.utf8), b = Array(f.text.utf8)
+            let id = nm.withUnsafeBufferPointer { np in
+                m.withUnsafeBufferPointer { mp in
+                    b.withUnsafeBufferPointer { bp in boink_engine_test_file_add(np.baseAddress, np.count, mp.baseAddress, mp.count, bp.baseAddress, bp.count) }
+                }
+            }
+            if id == 0 { refused += 1; continue }
+            lines += "\n\(id)\t\(b.count)\t\(f.mime)\t\(f.name)"
+        }
+        try send(n, "files", "\(refused)\(lines)")
+    }
+
+    /// A string the engine lends (`boink_engine_test_storage_get`, `_saved`), or nil.
+    static func engineText(_ key: String, _ call: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String? {
+        let k = Array(key.utf8)
+        var len = 0
+        let p = k.withUnsafeBufferPointer { call($0.baseAddress, $0.count, &len) }
+        guard let p else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: p, count: len), as: UTF8.self)
+    }
+
+    /// The wire word of a spec chord (`Control+Alt+Shift+Meta+KEY`, the canonical key syntax of
+    /// packages/spec): the modifiers `ctrl`, `option`, `shift`, `cmd`, then the key of `Mac.Key`
+    /// (docs/BOINK_SCHEMA.md 21.2). Nil: not a key of `Mac.Key`.
+    static func chordWord(_ chord: String) -> String? {
+        var rest = Substring(chord)
+        var held: Set<String> = []
+        let prefixes = [("Control+", "ctrl"), ("Alt+", "option"), ("Shift+", "shift"), ("Meta+", "cmd")]
+        scan: while true {
+            for (prefix, word) in prefixes where rest.hasPrefix(prefix) && rest.count > prefix.count {
+                held.insert(word)
+                rest = rest.dropFirst(prefix.count)
+                continue scan
+            }
+            break
+        }
+        let names: [String: String] = [
+            "Enter": "return", "Escape": "escape", " ": "space", "Tab": "tab", "Backspace": "delete",
+            "Delete": "forward-delete", "Home": "home", "End": "end", "PageUp": "page-up",
+            "PageDown": "page-down", "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left",
+            "ArrowRight": "right", "-": "minus", "=": "equal", ",": "comma", ".": "period", "/": "slash",
+        ]
+        var key: String
+        if let named = names[String(rest)] {
+            key = named
+        } else if rest.count == 1, rest.unicodeScalars.allSatisfy({ $0.isASCII && CharacterSet.alphanumerics.contains($0) }) {
+            key = rest.lowercased()
+        } else if rest.count >= 2, rest.count <= 3, rest.hasPrefix("F"), let k = Int(rest.dropFirst()), k >= 1, k <= 12 {
+            key = "f\(k)"
+        } else {
+            return nil
+        }
+        for (_, word) in prefixes.reversed() where held.contains(word) { key = word + "+" + key }
+        return key
+    }
+
+    /// The key down of a word (`cmd+n`): modifiers, a key code for the keys with no
+    /// character, a character for the others.
+    static func keyEvent(_ word: String, windowNumber: Int) -> NSEvent? {
+        var flags: NSEvent.ModifierFlags = []
+        var key = Substring(word)
+        while let plus = key.firstIndex(of: "+") {
+            switch key[..<plus] {
+            case "ctrl": flags.insert(.control)
+            case "option": flags.insert(.option)
+            case "shift": flags.insert(.shift)
+            case "cmd": flags.insert(.command)
+            default: return nil
+            }
+            key = key[key.index(after: plus)...]
+        }
+        var code: UInt16 = 0
+        var chars = String(key)
+        if let named = Host.namedKeys.first(where: { $0.value == chars }) {
+            code = named.key
+        } else if let punctuation = Host.punctuationKeys.first(where: { $0.value == chars }) {
+            chars = punctuation.key
+        }
+        return NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: code)
+    }
+
+    /// A key down of `word` through the application's event path, so the key monitor of
+    /// Shortcuts.swift sees it first (no real keyboard; the window is not made key).
+    func pressKey(_ word: String) throws {
+        guard let event = StepRun.keyEvent(word, windowNumber: host.window.windowNumber) else {
+            throw fail("no key event for \(word)")
+        }
+        let seen = host.keysHeard
+        NSApp.sendEvent(event)
+        if host.keysHeard == seen {
+            fputs("boink-macos: the key monitor did not see \(word): the matcher gets it directly\n", __stderrp)
+            _ = host.hear(event)
+        }
+    }
+
+    /// Let each windowed list report the rows in sight, as it does once the run loop is idle
+    /// (`ListBox.queueReport`), until the engine has them: a report draws the rows it names.
+    func settleLists() {
+        for _ in 0..<4 {
+            var lists: [ListBox] = []
+            host.root.walk { n in if let box = n.view as? ListBox, box.windowed { lists.append(box) } }
+            host.window.display()
+            var sent = false
+            for box in lists where box.report() { sent = true }
+            if !sent { return }
+        }
+    }
+
+    /// The fields of node `n`'s layer now, from `presentation()` (the own state when it has
+    /// no layer): `opacity`, `dx`, `dy` (the translation), `sx`, `sy`, `rotate`; a FLIP's
+    /// translation is `mx`, `my` (multiples of its delta; nil on an axis with no delta).
+    func animFields(_ n: Node) throws -> [String: Double?] {
+        var f: [String: Double?] = ["opacity": 1, "dx": 0, "dy": 0, "mx": 0, "my": 0, "sx": 1, "sy": 1, "rotate": 0]
+        guard let layer = n.view?.layer else { return f }
+        CATransaction.flush()
+        let play = host.anim.play(of: n)
+        guard let p = layer.presentation() else {
+            if play != nil { throw fail("node \(n.id ?? noHandle) plays but its layer has no presentation()") }
+            return f
+        }
+        let t = p.transform
+        let tx = Double(t.m41), ty = Double(t.m42)
+        f["opacity"] = Double(p.opacity)
+        f["sx"] = (Double(t.m11) * Double(t.m11) + Double(t.m12) * Double(t.m12)).squareRoot()
+        f["sy"] = (Double(t.m21) * Double(t.m21) + Double(t.m22) * Double(t.m22)).squareRoot()
+        f["rotate"] = atan2(Double(t.m12), Double(t.m11)) * 180 / Double.pi
+        if let d = play?.flip {
+            f["dx"] = 0
+            f["dy"] = 0
+            // `updateValue`: a nil value is kept (a subscript set of nil removes the key).
+            f.updateValue(abs(d.x) >= 0.5 ? tx / d.x : nil, forKey: "mx")
+            f.updateValue(abs(d.y) >= 0.5 ? ty / d.y : nil, forKey: "my")
+        } else {
+            f["dx"] = tx
+            f["dy"] = ty
+        }
+        fputs("boink-macos: anim node \(n.id ?? noHandle): opacity \(Double(p.opacity)) tx \(tx) ty \(ty) delta \(play?.flip.map { "\($0.x) \($0.y)" } ?? "none") progress \(play.map { host.anim.progress($0) } ?? -1) reduced \(host.anim.reduced)\n", __stderrp)
+        return f
+    }
+
+    /// A value as `expect-anim` prints it: 2 decimals, no trailing zeros.
+    static func fmt2(_ x: Double) -> String {
+        var r = (x * 100).rounded() / 100
+        if r == 0 { r = 0 }
+        var s = String(format: "%.2f", r)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+
+    /// `expect-anim LOC "NAME=NUMBER ..."`: each named field equals the layer's to 2 decimals.
+    func expectAnim(_ n: Node, _ want: String) throws {
+        let have = try animFields(n)
+        var ok = true
+        var got: [String] = []
+        for w in want.split(separator: " ") {
+            let parts = w.split(separator: "=", omittingEmptySubsequences: false)
+            guard parts.count == 2, let x = Double(parts[1]), let entry = have[String(parts[0])] else { throw Stop.bad }
+            guard let v = entry else {
+                ok = false
+                got.append("\(parts[0])=none (no delta on that axis)")
+                continue
+            }
+            if (v * 100).rounded() != (x * 100).rounded() { ok = false }
+            got.append("\(parts[0])=\(StepRun.fmt2(v))")
+        }
+        if !ok { throw fail("got \(got.joined(separator: " "))") }
+    }
+
+    /// Run a spec: the verdict lines on stdout. Exit 0 passed, 1 a failed step, 2 a bad file.
+    func spec(_ text: String) -> Int32 {
+        out.spec = true
+        var name = ""
+        var flags = ""
+        var list: [(text: String, place: String, w: [String])] = []
+        var lineNo = 0
+        let ws = CharacterSet(charactersIn: " \t\r")
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            lineNo += 1
+            let line = raw.trimmingCharacters(in: ws)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let (w, cut) = try? StepRun.wordsCut(line), !w.isEmpty else {
+                fputs("bad line \(lineNo)\n", __stderrp)
+                return 2
+            }
+            let bytes = Array(line.utf8)
+            let head = String(decoding: bytes[0..<cut], as: UTF8.self).trimmingCharacters(in: ws)
+            let place = cut < bytes.count ? String(decoding: bytes[(cut + 1)...], as: UTF8.self).trimmingCharacters(in: ws) : ""
+            if w[0] == "test" {
+                guard w.count == 2, StepRun.isQuoted(w[1]), name.isEmpty else {
+                    fputs("bad spec near line \(lineNo)\n", __stderrp)
+                    return 2
+                }
+                name = String(head.dropFirst("test ".count)).trimmingCharacters(in: ws)
+                continue
+            }
+            if StepRun.setupVerbs.contains(w[0]) {
+                if w[0] == "args", w.count == 2, StepRun.isQuoted(w[1]) { flags = StepRun.unquoted(w[1]) }
+                if w[0] == "file", w.count == 4 {
+                    setupFiles.append((StepRun.unquoted(w[1]), StepRun.unquoted(w[2]), StepRun.unquoted(w[3])))
+                }
+                if w[0] == "local-storage" || w[0] == "session-storage", w.count == 3 {
+                    // The spec's own store (Files.swift: a test build never reads the defaults).
+                    let k = Array(StepRun.unquoted(w[1]).utf8), v = Array(StepRun.unquoted(w[2]).utf8)
+                    let area: UInt32 = w[0] == "session-storage" ? 1 : 0
+                    k.withUnsafeBufferPointer { kp in
+                        v.withUnsafeBufferPointer { vp in boink_engine_storage_put(area, kp.baseAddress, kp.count, vp.baseAddress, vp.count) }
+                    }
+                }
+                continue
+            }
+            if list.count >= StepRun.maxSteps {
+                fputs("more than \(StepRun.maxSteps) steps\n", __stderrp)
+                return 2
+            }
+            list.append((head, place, w))
+        }
+        guard !name.isEmpty, !list.isEmpty else {
+            fputs("bad spec near line \(lineNo)\n", __stderrp)
+            return 2
+        }
+        started = true
+        // Requests wait in the engine's simulation for `run-effect`; none goes out (Http.swift).
+        boink_engine_test_http_sim(1)
+        // A save is recorded under its suggested name, with no save panel (store.zig).
+        boink_engine_test_files_sim(1)
+        specFlags = flags
+        host.start(flags: flags, check: true)
+        out.line("test \(name)")
+        var failed: Int?
+        for (i, st) in list.enumerated() {
+            let k = i + 1
+            if failed != nil {
+                out.line("skip \(k) \(st.text)")
+                continue
+            }
+            do {
+                try specStep(st.w)
+                // One display pass, as the window server would give a shown window.
+                host.window.display()
+                settleLists()
+                out.line("ok \(k) \(st.text)")
+            } catch {
+                failed = k
+                let why = (error as? Stop) == .bad ? "the macOS runner does not read this step" : reason
+                out.line("fail \(k) \(st.text) # \(st.place): \(why)")
+            }
+        }
+        if let k = failed {
+            out.line("failed at step \(k) of \(list.count)")
+            return 1
+        }
+        out.line("passed \(list.count) of \(list.count)")
+        return 0
+    }
+}
+
+extension Host {
+    /// The spec step `reload` (test only; decision O6: the app has no reload): the engine's
+    /// teardown, the views of the old mount gone, then a start with the same flags. The store
+    /// stays in the engine (store.zig).
+    func reload(flags: String) {
+        http.cancelAll()
+        for timer in timers.values { timer.invalidate() }
+        for source in sources.values { source.invalidate() }
+        timers.removeAll()
+        sources.removeAll()
+        media.removeAll()
+        boink_engine_ops_clear()
+        boink_engine_deinit()
+        boink_engine_ops_clear()
+        for child in root.children { forget(child) }
+        root.removeAllChildren()
+        nodes = [0: root]
+        templates.removeAll()
+        fresh.removeAll()
+        dirty.removeAll()
+        queued.removeAll()
+        hovered.removeAll()
+        dirtySurfaces.removeAll()
+        anim = AnimPlayer(self)
+        // The engine's teardown turned the HTTP simulation off.
+        boink_engine_test_http_sim(1)
+        start(flags: flags, check: true)
+    }
+}

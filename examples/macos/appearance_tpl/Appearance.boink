@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+
+# The system appearance: `media` tells `dark` or `light` once at mount, then on each change.
+Model : { scheme : Str, changes : I64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { scheme: "light", changes: 0 }
+</script>
+
+<vstack spacing={12} padding={All(20)} align={Center}>
+	<boink:media feature="prefers-color-scheme" on={|e| scheme = e; changes = changes + 1} />
+	<text text-style={LargeTitle}>appearance: {scheme}</text>
+	<text text-style={Caption1}>{changes} reports</text>
+</vstack>

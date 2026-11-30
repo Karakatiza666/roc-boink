@@ -1,8 +1,8 @@
 /*
  * boink_engine.h: the C ABI of libboink_engine.a, the Zig engine adapter of the macOS
  * platform (docs/TEMPLATE_TARGETS.md 3.5, T13; platforms/macos/engine/). The Swift
- * backend (T14, platforms/macos/host/Applier.swift) imports it through a bridging
- * header or module map. platforms/macos/engine/ops.zig and root.zig are the source;
+ * host (platforms/macos/host/) imports it as the module BoinkEngine of
+ * module.modulemap beside it. platforms/macos/engine/ops.zig and root.zig are the source;
  * this header has the same layout and codes.
  *
  * Threads: every entry is for the main thread. A mutating entry (start, dispatch,
@@ -24,6 +24,8 @@ extern "C" {
 
 /* No handle, no index. */
 #define BOINK_NONE 0xFFFFFFFFu
+/* The timer id of the task scheduler's wake (a TIMER record, M9). */
+#define BOINK_TASK_TIMER 0xFFFFFu
 
 /*
  * One record. 36 bytes, align 4. s1 and s2 are byte ranges (offset, length) in the
@@ -53,9 +55,23 @@ extern "C" {
  * MOVE     a=first, b=last, c=before: the top-level node range a..b (siblings) goes
  *          before node c
  * REMOVE   a=first, b=last: the sibling range a..b and every node under it go
+ * INTRO   a=first, b=last, d=base handle: a block mounted by a refresh plays its intros
+ *          (the nodes first..last, the elements with data-boink-t or data-boink-in)
+ * LEAVE    a=block handle, b=first, c=last, d=base handle: the block was removed and has
+ *          an outro (data-boink-t or data-boink-out). Its nodes stay, with no REMOVE,
+ *          until the host calls boink_engine_left(a) (at once when it has nothing to
+ *          play); that call makes the REMOVE of first..last
+ * REVIVE   a=first, b=last, c=block handle, d=base handle: leaving block c is mounted
+ *          again, its nodes in place (a MOVE may come before): the outro turns into the
+ *          intro from where it is. A later boink_engine_left(c) does nothing
+ * FLIP     a=anchor node: a keyed each whose item root has data-boink-animate will insert,
+ *          remove or move items in this batch. Keep the places of the marked nodes before
+ *          the anchor now; play their moves after the batch's layout
  * TIMER    a=timer id, b=ms (low 32 bits), c=ms (high 32 bits): call
  *          boink_engine_timer(id, now) after that delay
  * TIMER_CANCEL a=timer id: the timer is canceled (or replaced by a new one with its key)
+ *          The id BOINK_TASK_TIMER is the task scheduler's wake (M9): the host treats it as
+ *          any timer; its boink_engine_timer call runs the tasks that are due
  *
  * A new node starts with its static attributes set, every hole attribute unset, and
  * every boolean false: the mount writes only the hole values that are not "" or false.
@@ -111,6 +127,10 @@ enum {
     BOINK_OP_UNSUB = 13,
     BOINK_OP_MOVE = 14,
     BOINK_OP_REMOVE = 15,
+    BOINK_OP_INTRO = 16,
+    BOINK_OP_LEAVE = 17,
+    BOINK_OP_REVIVE = 18,
+    BOINK_OP_FLIP = 19,
     BOINK_OP_TIMER = 32,
     BOINK_OP_TIMER_CANCEL = 33
 };
@@ -171,6 +191,11 @@ uint32_t boink_engine_fire(uint32_t block, uint32_t sub, const uint8_t *data, si
  * ran; 0: canceled, already run, or its block is gone. */
 uint32_t boink_engine_timer(uint32_t id, int64_t now_ms);
 
+/* The outro of leaving block `block` (a LEAVE record) ended. 1: its nodes go (a REMOVE
+ * record in the buffer) and the block is freed; 0: no such leaving block (it revived, was
+ * freed with a block around it, or is live): nothing happens. */
+uint32_t boink_engine_left(uint32_t block);
+
 /* 1 when block handle `block` is mounted. */
 uint32_t boink_engine_live(uint32_t block);
 /* Mounted blocks. */
@@ -191,6 +216,38 @@ const uint8_t *boink_engine_render(size_t *len);
  * `*len` 0 when none. */
 const uint8_t *boink_engine_check_report(size_t *len);
 
+/* An HTTP answer (M12, the task layer of Io.request!): request `id` that the engine gave
+ * boink_host_http_start. Call it on the main thread, outside the engine, once per request that
+ * was not canceled. status 0: a network error, `head` is the message; 1: a timeout (the
+ * engine times a request out itself, on the scheduler's clock, and calls
+ * boink_host_http_cancel); else the HTTP status, `head` the response headers as lines
+ * "name\tvalue\n", and the body (UTF-8 is not required). An answer for a request that is not
+ * waited for any more is dropped. The tasks run before it returns. */
+void boink_engine_http_done(uint32_t id, uint16_t status, const uint8_t *head, size_t head_len,
+                            const uint8_t *body, size_t body_len);
+
+/* Worker answers are waiting (M18, the Worker module): call it on the main thread, outside the
+ * engine, after boink_host_work_wake (any number of times: one call delivers every answer
+ * waiting). The tasks run before it returns. */
+void boink_engine_work_done(void);
+
+/* Storage (M11; core Ctx.storage_get! and the rest): an entry of the app's local store (`area`
+ * 0) or its session store (1), with no write back. Load the app's defaults dictionary with it
+ * before boink_engine_start. The store outlives boink_engine_deinit. */
+void boink_engine_storage_put(uint32_t area, const uint8_t *key, size_t key_len, const uint8_t *value,
+                              size_t value_len);
+
+/* A file the user picked (M13: a file button's open panel, a drop on a drop zone): its path,
+ * name, media type and size. Gives its handle for the `files` event's payload, or 0 when the
+ * engine keeps 64 picked files already (the payload counts it as refused). */
+uint32_t boink_engine_file_add(const uint8_t *path, size_t path_len, const uint8_t *name, size_t name_len,
+                               const uint8_t *mime, size_t mime_len, uint64_t size);
+
+/* The end of save `id` (boink_host_save), on the main thread, outside the engine: status 200
+ * and the path it went to, 7 the user dismissed the panel, 6 it failed (`where` the reason).
+ * The tasks run before it returns. */
+void boink_engine_save_done(uint32_t id, uint16_t status, const uint8_t *where, size_t where_len);
+
 /* Unmount and drop every Roc value the engine holds. The last call. */
 void boink_engine_deinit(void);
 
@@ -200,8 +257,40 @@ void boink_engine_deinit(void);
  * Never returns. */
 _Noreturn void boink_host_fatal(const uint8_t *msg, size_t len);
 
-/* A log line: level 0 Host.log!, 1 dbg, 2 a failed expect. */
+/* A log line: level 0 Host.log! (and a task's log or crash line), 1 dbg, 2 a failed
+ * expect. */
 void boink_host_log(uint32_t level, const uint8_t *msg, size_t len);
+
+/* The time in ms since the Unix epoch: the wall clock, or the fake clock of a step run.
+ * The task scheduler's clock (sleeps, `io.now!`); called on the main thread, also from a
+ * task's fiber. */
+int64_t boink_host_now(void);
+
+/* Start an HTTP request (Io.request!, kind 1). `req` is "METHOD URL" and then one line
+ * "name\tvalue" per header (separated by \n); `body` the request body. Perform it off the
+ * main thread and answer it on the main thread with boink_engine_http_done. Called on the
+ * main thread, from a task's fiber. */
+void boink_host_http_start(uint32_t id, const uint8_t *req, size_t req_len, const uint8_t *body, size_t body_len);
+
+/* The request `id` is not wanted any more (its task was canceled, or its timeout ran out):
+ * cancel the transfer and answer nothing. */
+void boink_host_http_cancel(uint32_t id);
+
+/* A worker thread has an answer (M18): call boink_engine_work_done soon, on the main thread,
+ * as a turn of its own. Called on a worker thread, at most once until that call. */
+void boink_host_work_wake(void);
+
+/* Storage (M11): keep `value` under `key` in the app's defaults dictionary (`present` 0:
+ * remove the key). Called on the main thread for each change of the local store. */
+void boink_host_storage_write(const uint8_t *key, size_t key_len, const uint8_t *value, size_t value_len,
+                              uint32_t present);
+
+/* A save (M13, Ctx.save_file!, save_copy!): show the save panel with the suggested name; write
+ * `body`, or copy the file at `path` when `path_len` > 0 (all borrowed for the call). Answer
+ * with boink_engine_save_done on the main thread, as a turn of its own. Called on the main
+ * thread, from a task's fiber. */
+void boink_host_save(uint32_t id, const uint8_t *name, size_t name_len, const uint8_t *body, size_t body_len,
+                     const uint8_t *path, size_t path_len);
 
 #ifdef __cplusplus
 }

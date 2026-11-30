@@ -19,8 +19,8 @@ web/size/jsbench_tpl.wasm	85822	86272
 web/size/todomvc_tpl.wasm	103420	104512
 web/speed/jsbench_tpl.wasm	105198	105792
 web/size/parts_tpl.wasm	111918	-
-web/runtime.js.raw	82122	84992
-web/runtime.js.br	22847	23680
+web/runtime.js.raw	84841	84992
+web/runtime.js.br	23651	23680
 dvui/headless/libhost.a	3645828	-
 desktop/libhost-release.a	211893312	-
 desktop/libhost-dist.a	54674904	-

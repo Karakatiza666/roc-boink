@@ -1,0 +1,169 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# The file-inspector example of roc-native-macos (examples/file-inspector) as a .boink
+# template on the macOS platform (step M13). Files come from the file button (an open panel)
+# or a drop on the drop zone, as handles (`Ctx.picked`); the app never holds their bytes.
+# Inspect shows a file: an `{#await}` keyed on it reads its SHA-256 (`Io.digest_file!`), the
+# start of it (`Io.read_file_range!`) and its URL (`Io.file_url!`). Save Copy… saves a copy
+# where the user says (`Ctx.save_copy!`, a save panel). Clear drops every handle
+# (`Ctx.release_file!`).
+Shown : { file : U32, name : Str }
+
+Info : { sha : Str, starts : Str, url : Str }
+
+Model : { files : List(Ctx.FileInfo), refused : U64, shown : Shown, inspected : Bool, saved : Str }
+
+nothing : Shown
+nothing = { file: 0, name: "" }
+
+count : List(Ctx.FileInfo), U64 -> Str
+count = |files, refused| {
+	n = files.len()
+	base = if n == 1 "1 file" else "${n.to_str()} files"
+	if refused > 0 "${base}, ${refused.to_str()} refused" else base
+}
+
+detail : Ctx.FileInfo -> Str
+detail = |f| "${f.size.to_str()} bytes · ${if f.mime == "" "unknown type" else f.mime}"
+
+why : Ctx.FileErr -> Str
+why = |e|
+	match e {
+		Gone => "the file is gone"
+		Unreadable(t) => t
+		TooLarge(n) => "too large (${n.to_str()} bytes)"
+		BadUtf8 => "not UTF-8"
+	}
+
+# The digest, the first line of the first 64 bytes, and the URL of a picked file.
+inspect! : U32, Io({}) => Try(Info, [Canceled, Failed(Str)])
+inspect! = |file, io| {
+	sha = Ctx.to_hex(io.digest_file!(Sha256, file).map_err(failed)?)
+	head = io.read_file_range!(file, 0, 64).map_err(failed)?
+	url = io.file_url!(file).map_err(failed)?
+	Ok({ sha, starts: Str.from_utf8_lossy(head).split_on("\n").first() ?? "", url })
+}
+
+failed : [Canceled, Gone, Unreadable(Str), TooLarge(U64)] -> [Canceled, Failed(Str)]
+failed = |e|
+	match e {
+		Canceled => Canceled
+		Gone => Failed(why(Gone))
+		Unreadable(t) => Failed(t)
+		TooLarge(n) => Failed(why(TooLarge(n)))
+	}
+
+fail_text : [Canceled, Failed(Str)] -> Str
+fail_text = |e|
+	match e {
+		Canceled => "canceled"
+		Failed(t) => t
+	}
+
+release_all! : Ctx(Model), List(Ctx.FileInfo) => {}
+release_all! = |ctx, files| {
+	for f in files {
+		ctx.release_file!(f.id)
+	}
+}
+
+saved_text : Try([Saved(Str), Dismissed], Ctx.FileErr) -> Str
+saved_text = |r|
+	match r {
+		Ok(Saved(at)) => "Saved to ${at}"
+		Ok(Dismissed) => "Not saved"
+		Err(e) => "Save failed: ${why(e)}"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { files: [], refused: 0, shown: nothing, inspected: Bool.False, saved: "" }
+</script>
+
+<vstack spacing={14} align={Fill} padding={All(6)} width={AtLeast(520)}>
+	<hstack spacing={8}>
+		<text text-style={Title2} weight={Semibold}>File inspector</text>
+		<spacer />
+		<file-button multiple="true" onfiles={|e| {
+			got = Ctx.picked(e)
+			files = files.concat(got.files)
+			refused = refused + got.refused
+		}}>Choose Files…</file-button>
+		<button onclick={|_| {
+			release_all!(ctx, files)
+			files = []
+			refused = 0
+			shown = nothing
+			inspected = Bool.False
+			saved = ""
+		}}>Clear</button>
+	</hstack>
+	<drop-zone padding={All(18)} onfiles={|e| {
+		got = Ctx.picked(e)
+		files = files.concat(got.files)
+		refused = refused + got.refused
+	}}>
+		<vstack spacing={6} align={Center}>
+			<image symbol="arrow.down.doc" color={SecondaryLabel} />
+			<text color={SecondaryLabel} text-style={Headline}>Drop files here</text>
+			<text color={TertiaryLabel} text-style={Caption1}>Choose a file to see its digest, preview, and URL.</text>
+		</vstack>
+	</drop-zone>
+	<text color={SecondaryLabel} text-style={Caption1}>{count(files, refused)}</text>
+	{#each files as f (f.id)}
+		<box border={Line({ color: Separator, width: 1 })} radius={8} padding={All(10)} width={Fill}>
+			<hstack spacing={8}>
+				<image symbol="doc" />
+				<vstack spacing={2}>
+					<text>{f.name}</text>
+					<text color={SecondaryLabel} text-style={Caption1}>{detail(f)}</text>
+				</vstack>
+				<spacer />
+				<button onclick={|_| {
+					shown = { file: f.id, name: f.name }
+					inspected = Bool.True
+					saved = ""
+				}}>Inspect</button>
+			</hstack>
+		</box>
+	{/each}
+	{#if inspected}
+		<box fill={TextBackground} border={Line({ color: Separator, width: 1 })} radius={12} padding={All(14)} width={Fill}>
+			<vstack spacing={8} align={Fill}>
+				<hstack spacing={8}>
+					<image symbol="doc.text.magnifyingglass" />
+					<text text-style={Headline}>{shown.name}</text>
+					<spacer />
+					<button onclick={|_| ctx.save_copy!(shown.file, shown.name, |r| |st| { ..st, saved: saved_text(r) })}>Save Copy…</button>
+				</hstack>
+				<divider />
+				{#await |io| inspect!(shown.file, io)}
+					<text color={SecondaryLabel}>Reading {shown.name}</text>
+				{:then info}
+					<vstack spacing={8} align={Fill}>
+						<hstack spacing={8}>
+							<text color={SecondaryLabel} text-style={Caption1}>SHA-256</text>
+							<text design={Monospaced} text-style={Callout}>{info.sha}</text>
+						</hstack>
+						<hstack spacing={8}>
+							<text color={SecondaryLabel} text-style={Caption1}>Starts</text>
+							<text design={Monospaced} text-style={Callout}>{info.starts}</text>
+						</hstack>
+						<hstack spacing={8}>
+							<text color={SecondaryLabel} text-style={Caption1}>URL</text>
+							<text design={Monospaced} text-style={Callout}>{info.url}</text>
+						</hstack>
+					</vstack>
+				{:catch problem}
+					<text color={Red}>{fail_text(problem)}</text>
+				{/await}
+				{#if saved != ""}
+					<text color={SecondaryLabel} text-style={Caption1}>{saved}</text>
+				{/if}
+			</vstack>
+		</box>
+	{/if}
+</vstack>

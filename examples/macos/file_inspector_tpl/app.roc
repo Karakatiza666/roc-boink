@@ -1,0 +1,23 @@
+app [Model, init!, ops, view] {
+	core: "../../../packages/core/main.roc",
+	macos: "../../../packages/macos/main.roc",
+	pf: platform "../../../platforms/macos/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import FileInspector
+
+# A file inspector (step M13): picked files by handle, their digest, preview and URL, and a saved copy.
+Model : FileInspector.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |args, ctx| FileInspector.init!(args, ctx)
+
+view : View(Model)
+view = FileInspector.view
+
+# The view as template ops: the macOS platform takes them (decision D7).
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = FileInspector.ops

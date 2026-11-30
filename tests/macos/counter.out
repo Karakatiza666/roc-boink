@@ -1,0 +1,38 @@
+> start
+= TEMPLATE 1 PROTO 10 ATTRDEF 7 HANDLER 3 CLONE 1 TEXT 1 ATTR 7 | views 6 calls 8 blocks 1
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "large-title" :design "monospaced-digits" "0")
+    (hstack :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :role "default" "+"))))
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "+"
+= TEXT 1 | views 0 calls 1 blocks 1
+> click button "-"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "large-title" :design "monospaced-digits" "2")
+    (hstack :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :role "default" "+"))))
+> click button "Reset"
+= TEXT 1 | views 0 calls 1 blocks 1
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20" :align "center"
+    (text :text-style "large-title" :design "monospaced-digits" "0")
+    (hstack :spacing "8"
+      (button "-")
+      (button "Reset")
+      (button :role "default" "+"))))
+> render
+<vstack spacing="12" padding="20 20 20 20" align="center"><text text-style="large-title" design="monospaced-digits">0</text><hstack spacing="8"><button>-</button><button>Reset</button><button role="default">+</button></hstack></vstack>

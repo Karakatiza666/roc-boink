@@ -7,7 +7,9 @@
     (initial-location "/start?q=1#h")
     (file "a.txt" "text/plain" "line 1\nline 2")
     (page "/items/3?name=a%3Cb")
-    (hosts web native))
+    (hosts web native)
+    (local-storage "laps" "50\n30")
+    (session-storage "tab" "2"))
   (steps
     (click (role button :name "+"))
     (fill (label "Name") "Ada \"L\"")
@@ -100,6 +102,12 @@
     (expect-body-has "/items/3" "\\u003c/script>")
     (expect-body-lacks "/items/3" "</script><!--")
     (expect-hydrated)
+    (files (role button :name "Choose Files…") "a.txt")
+    (drop (css "drop-zone") "a.txt")
+    (reload)
+    (expect-storage "laps" "50\n30")
+    (expect-no-storage "gone")
+    (expect-saved "a.txt" "line 1\nline 2")
     (until 500 (expect-status "/" 404))
     (only desktop dvui
       (host route GET "http://a.test/x" 200 "a\rb" 40)

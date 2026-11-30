@@ -308,7 +308,8 @@ pub const Schema = struct {
     /// into the view (label scopes and handler labels) and writes no op list.
     lowering: Lowering = .ops,
     /// `{#await}` (docs/BOINK_TASK_WRITES.md 4.1, AW6.5a): true when the platform settles an
-    /// await part. False: `{#await}` is the error `AWAIT TARGET` (macOS has no settle yet).
+    /// await part. False: `{#await}` is the error `AWAIT TARGET` (every frontend here has
+    /// a settle since macOS step M10).
     /// It is the frontend's own.
     awaits: bool = true,
     /// The windowed list (docs/BOINK_SCHEMA.md 22); null: `window=` is an error. It is the
@@ -937,8 +938,8 @@ test "schema: the lowering (DL): dvui lowers its view, html and core their ops" 
     try std.testing.expect(u.lowering == .ops);
 }
 
-test "schema: awaits (AW6.5a, AW6.1a): html and dvui settle await parts; macos does not yet" {
-    try std.testing.expect(html.awaits and core.awaits and !macos.awaits and dvui.awaits);
+test "schema: awaits (AW6.5a, AW6.1a, macOS M10): html, dvui and macos settle await parts" {
+    try std.testing.expect(html.awaits and core.awaits and macos.awaits and dvui.awaits);
     const t: Schema = comptime resolve(.{ .name = "test", .include = &.{"core"}, .awaits = false });
     try std.testing.expect(!t.awaits);
 }
@@ -969,6 +970,12 @@ test "schema: macos (T11) is closed and lowers its ops; typed entries by tag; li
     try std.testing.expect(!s.isFlag("checked") and s.typedOf("checkbox", "checked") != null);
     try std.testing.expect(s.isTable("list") and !s.isTable("row") and !s.isTable("vstack"));
     try std.testing.expect(!html.isTable("table") and !dvui.isTable("table"));
+    // M19: the drawing elements. An overlay's `vertical` is its own type; `shader` is an event.
+    try std.testing.expectEqualStrings("Mac.scene_word({value})", s.typedOf("surface", "scene").?.value);
+    try std.testing.expectEqualStrings("Mac.overlay_vertical_word({value})", s.typedOf("overlay", "vertical").?.value);
+    try std.testing.expect(s.typedOf("text", "vertical") == null);
+    try std.testing.expect(s.isAttr("surface", "shader-warp") and !s.isAttr("overlay", "scene"));
+    try std.testing.expect(s.isEvent("shader"));
 }
 
 test "schema: typed entries by tag win over the entry with no tag" {
@@ -1001,9 +1008,9 @@ test "schema: the window entries (LW2): html and macos lift, dvui host, core non
     try std.testing.expectEqualStrings("div", h.spacerOf("section").?.tag);
     try std.testing.expect(d.statics.len == 2 and eql(d.statics[0].name, "class") and eql(d.statics[0].value, "boink-spacer"));
     try std.testing.expect(eql(d.statics[1].name, "aria-hidden") and eql(d.statics[1].value, "true"));
-    // macOS: rows in a `list-gap`, no px, no fillers, no pin; only in a `list`.
+    // macOS: rows in a `list-gap`, no px, no fillers, a pin on the row's focus events (M6); only in a `list`.
     const m = macos.window.?;
-    try std.testing.expect(m.mode == .lift and !m.fill and m.pin == null and m.suffix.len == 0 and m.through.len == 0);
+    try std.testing.expect(m.mode == .lift and !m.fill and m.pin != null and std.mem.eql(u8, m.pin.?.in, "focusin") and std.mem.eql(u8, m.pin.?.out, "focusout") and m.suffix.len == 0 and m.through.len == 0);
     try std.testing.expect(m.parents.len == 1 and eql(m.parents[0], "list"));
     const g = m.spacerOf("list").?;
     try std.testing.expect(g.hole == 11 and eql(g.tag, "list-gap") and eql(g.name, "rows") and g.statics.len == 0);

@@ -132,14 +132,23 @@ Emit := [].{
 	setup : Step.Setup -> Str
 	setup = |s|
 		match s {
-			App({ path, view }) => "app ${Emit.quote(path)} ${if (view == Dvui) "dvui" else "html"}"
+			App({ path, view }) => "app ${Emit.quote(path)} ${Emit.view_name(view)}"
 			Args(a) => "args ${Emit.quote(a)}"
 			Seed(n) => "seed ${n.to_str()}"
 			InitialLocation(l) => "initial-location ${Emit.quote(l)}"
 			File({ name, mime, text }) => "file ${Emit.quote(name)} ${Emit.quote(mime)} ${Emit.quote(text)}"
+			Storage({ area, key, value }) => "${if (area == Local) "local-storage" else "session-storage"} ${Emit.quote(key)} ${Emit.quote(value)}"
 			Page(p) => "page ${Emit.quote(p)}"
 			Hosts(hs) => "hosts ${Str.join_with(hs.map(Step.host_name), " ")}"
 			Bare => "bare"
+		}
+
+	view_name : [Html, Dvui, Macos] -> Str
+	view_name = |view|
+		match view {
+			Html => "html"
+			Dvui => "dvui"
+			Macos => "macos"
 		}
 
 	## A locator's tokens, with its `@n`.
@@ -165,21 +174,24 @@ Emit := [].{
 		q = Emit.quote
 		args = match s {
 			Click(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
-			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) => [Emit.loc(l), q(t)]
+			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
 			Press({ target, chord }) =>
 				match target {
 					Focused => ["focused", q(Step.chord_text(chord))]
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
 			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | ExpectHydrated | ExpectAdopted => []
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted => []
+			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
+			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
+			ExpectNoStorage(k) => [q(k)]
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
 			ExpectChecked(l, b) | ExpectDisabled(l, b) => [Emit.loc(l), if (b) "true" else "false"]
 			ExpectCount(l, k) => [Emit.loc(l), k.to_str()]
 			StubHttp({ label, url, status, body, headers }) => [q(label), q(url), status.to_str(), q(body)].concat(headers.join_map(|h| [q(h.name), q(h.value)]))
 			StubHttpReject({ label, kind, detail }) => [q(label), if (kind == Network) "network" else "timeout", q(detail)]
-			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | Advance(k) | Wait(k) => [k.to_str()]
+			RunEffect(k) | ExpectPendingEffects(k) | TickInterval(k) | ExpectCalls(k) | ExpectWrites(k) | ExpectBlocks(k) | ExpectSubs(k) | ExpectLeaving(k) | Advance(k) | Wait(k) => [k.to_str()]
 			EmitPort({ port, json }) => [q(port), q(json)]
 			AnswerPort({ occurrence, answer }) =>
 				[occurrence.to_str()].concat(
@@ -208,6 +220,17 @@ Emit := [].{
 					Commit(t) => ["commit", q(t)]
 				}
 			Wheel(l, dy) => [Emit.loc(l), dy.to_str()]
+			Slide(l, v) => [Emit.loc(l), Emit.dec(v)]
+			Scroll({ target, first, count }) => [Emit.loc(target), first.to_str(), count.to_str()]
+			ExpectRows(l, k) => [Emit.loc(l), k.to_str()]
+			Frame(k) => [k.to_str()]
+			StepSource({ source, count }) => [q(source), count.to_str()]
+			ExpectSurfaces({ shown, ticking, time }) => [shown.to_str(), ticking.to_str(), time.to_str()]
+			ExpectScene(l, t) => [Emit.loc(l), q(t)]
+			WorkerPool(k) => [k.to_str()]
+			ExpectWorkers(ws) => ws.join_map(|w| [q(w.name), w.count.to_str()])
+			ExpectViews({ target, min, max }) => [Emit.loc(target), min.to_str(), max.to_str()]
+			ExpectAppKit({ counter, min, max }) => [counter, min.to_str(), max.to_str()]
 			Drag({ target, from_x, from_y, to_x, to_y }) => [Emit.loc(target), Emit.dec(from_x), Emit.dec(from_y), Emit.dec(to_x), Emit.dec(to_y)]
 			ExpectRect({ target, x, y, width, height }) => [Emit.loc(target), Emit.dec(x), Emit.dec(y), Emit.dec(width), Emit.dec(height)]
 			Delta({ mark, field, min, max }) => [q(mark), field, min.to_str(), max.to_str()]
@@ -306,7 +329,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, desktop, dvui or dvui-walk" })
+			return Err({ pos, message: "only names at least one host: native, web, desktop, dvui, dvui-walk or macos" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {
@@ -401,7 +424,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 93 and spec.setup.len() == 7
+		Ok(spec) => spec.steps.len() == 99 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -598,3 +621,59 @@ expect read_problem("test \"t\"\nclick label \"a\"\nargs \"x\"\n") == "3:1: the 
 expect read_problem("test \"t\"\nlabels\n") == "2:1: labels is a host step; put it in (only HOST ...)"
 expect read_problem("test \"t\"\nonly web only dvui labels\n") == "2:10: only blocks do not nest"
 expect read_problem("test \"t\"\nrun-effect 0\n") == "2:12: the effect occurrence is one-based"
+
+## The list steps of the macOS runner (step M6): host steps of an `only macos` block, in the
+## canonical lines and back; outside an `only` block they are refused.
+expect {
+	text =
+		\\(test "l" (steps (only macos (scroll (css "list") 500 17) (expect-rows (css "list") 1000) (expect-views (css "list") 1 40))))
+	want =
+		\\test "l"
+		\\only macos scroll css "list" 500 17
+		\\only macos expect-rows css "list" 1000
+		\\only macos expect-views css "list" 1 40
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## The AppKit counter check of the macOS runner (step M17).
+expect {
+	text =
+		\\(test "k" (steps (only macos (expect-appkit makeView 1 40) (expect-appkit ops 0 3000))))
+	want =
+		\\test "k"
+		\\only macos expect-appkit makeView 1 40
+		\\only macos expect-appkit ops 0 3000
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
+}
+
+## Storage and picked files (M11, M13): the setup's store and files, the steps that pick,
+## drop, reload and check, as canonical lines and back; a pick names a file of the setup.
+expect {
+	text =
+		\\(test "f" (setup (local-storage "laps" "[1]") (session-storage "tab" "2") (file "a.txt" "text/plain" "hi")) (steps (files (role button :name "Choose") "a.txt") (drop (css "drop-zone") "a.txt") (reload) (expect-storage "laps" "[1]") (expect-no-storage "x") (expect-saved "a.txt" "hi")))
+	want =
+		\\test "f"
+		\\local-storage "laps" "[1]"
+		\\session-storage "tab" "2"
+		\\file "a.txt" "text/plain" "hi"
+		\\files role button "Choose" "a.txt"
+		\\drop css "drop-zone" "a.txt"
+		\\reload
+		\\expect-storage "laps" "[1]"
+		\\expect-no-storage "x"
+		\\expect-saved "a.txt" "hi"
+		\\
+	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Desktop).is_err()
+		Err(_) => Bool.False
+	}
+}

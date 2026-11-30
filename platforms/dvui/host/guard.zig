@@ -20,9 +20,17 @@
 //! and gives the abandon hook (`setAbandonHook`). `ucontext_t` is declared by hand
 //! (Zig 0.17's std has none). Only the UI thread runs fibers; the state is
 //! thread-local so a fault on another thread is never taken for a guard hit.
+//!
+//! **aarch64 macOS** (the macOS platform's scheduler, plan M9): the same guard through
+//! libSystem. A guard hit comes as SIGBUS (a `PROT_NONE` page) or SIGSEGV; the handler
+//! rewrites `pc` and `sp` of the Darwin `mcontext64`. `fatal` writes with libSystem and
+//! calls `_exit(3)`. The pure-loop stop is Linux only (a no-op on macOS).
 const std = @import("std");
+const builtin = @import("builtin");
 const linux = std.os.linux;
 const fiber = @import("fiber.zig");
+
+const is_darwin = builtin.os.tag.isDarwin();
 
 pub const Reason = enum {
     /// The fault was in the guard of the running fiber.
@@ -132,10 +140,15 @@ pub fn fatal(msg: []const u8) noreturn {
     writeErr("[host] FATAL: ");
     writeErr(msg);
     writeErr("\n");
+    if (is_darwin) std.c._exit(3);
     linux.exit_group(3);
 }
 
 fn writeErr(s: []const u8) void {
+    if (is_darwin) {
+        _ = std.c.write(2, s.ptr, s.len);
+        return;
+    }
     _ = linux.write(2, s.ptr, s.len);
 }
 
@@ -159,6 +172,7 @@ var installed = false;
 /// Install the handler and the alternate stack on the calling (UI) thread.
 pub fn install() void {
     if (installed) return;
+    if (is_darwin) return darwin.install();
     const ss: linux.stack_t = .{ .sp = &altstack, .flags = 0, .size = altstack.len };
     if (linux.errno(linux.sigaltstack(&ss, null)) != .SUCCESS) fatal("sigaltstack failed");
     const act: linux.Sigaction = .{
@@ -219,6 +233,7 @@ pub var pure_loop_stops: usize = 0;
 /// Arm the pure-loop stop on the calling (UI) thread: a task that runs `limit_s`
 /// seconds without a host call is abandoned.
 pub fn startPureLoopStop(limit_s: u32) void {
+    if (is_darwin) return;
     if (alarm_on) return;
     install();
     alarm_tid = linux.gettid();
@@ -235,6 +250,7 @@ pub fn startPureLoopStop(limit_s: u32) void {
 }
 
 pub fn stopPureLoopStop() void {
+    if (is_darwin) return;
     if (!alarm_on) return;
     setTimer(0);
     const ign: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.IGN }, .mask = linux.sigemptyset(), .flags = 0 };
@@ -293,3 +309,67 @@ fn onAlarm(sig: linux.SIG, info: *const linux.siginfo_t, uctx_raw: ?*anyopaque) 
 fn pureLoopTrampoline() callconv(.c) noreturn {
     abandon(.pure_loop);
 }
+
+// ---------------------------------------------------------------- aarch64 macOS
+
+const darwin = struct {
+    /// `struct __darwin_ucontext` (arm64): only the pointer to the machine context.
+    const DarwinUContext = extern struct {
+        onstack: c_int,
+        sigmask: u32,
+        stack: std.c.stack_t,
+        link: ?*anyopaque,
+        mcsize: usize,
+        mcontext: *DarwinMContext,
+    };
+    /// `struct __darwin_mcontext64` (arm64): the exception state, then the thread state
+    /// (x0 to x28, fp, lr, sp, pc, cpsr). The NEON state after it is not declared.
+    const DarwinMContext = extern struct {
+        far: u64,
+        esr: u32,
+        exception: u32,
+        x: [29]u64,
+        fp: u64,
+        lr: u64,
+        sp: u64,
+        pc: u64,
+        cpsr: u32,
+        pad: u32,
+    };
+    comptime {
+        if (@offsetOf(DarwinUContext, "mcontext") != 48) @compileError("darwin ucontext layout");
+        if (@offsetOf(DarwinMContext, "pc") != 272) @compileError("darwin mcontext64 layout");
+    }
+
+    fn install() void {
+        const ss: std.c.stack_t = .{ .sp = &altstack, .flags = 0, .size = altstack.len };
+        if (std.c.sigaltstack(&ss, null) != 0) fatal("sigaltstack failed");
+        const act: std.c.Sigaction = .{
+            .handler = .{ .sigaction = &onFault },
+            .mask = std.mem.zeroes(std.c.sigset_t),
+            .flags = std.c.SA.SIGINFO | std.c.SA.ONSTACK,
+        };
+        if (std.c.sigaction(.SEGV, &act, null) != 0) fatal("sigaction failed");
+        if (std.c.sigaction(.BUS, &act, null) != 0) fatal("sigaction failed");
+        installed = true;
+    }
+
+    fn onFault(sig: std.c.SIG, info: *const std.c.siginfo_t, uctx_raw: ?*anyopaque) callconv(.c) void {
+        const addr = @intFromPtr(info.addr);
+        const uc: *DarwinUContext = @ptrCast(@alignCast(uctx_raw.?));
+        if (running) |s| {
+            if (s.inGuard(addr)) {
+                if (in_host != 0) fatal("stack overflow inside host code on a task (the canary should have caught it)");
+                guard_hits += 1;
+                // aarch64: sp 16-aligned at a call; the trampoline never returns.
+                uc.mcontext.sp = (@intFromPtr(&abandon_stack) + abandon_stack.len) & ~@as(usize, 15);
+                uc.mcontext.pc = @intFromPtr(&abandonTrampoline);
+                return;
+            }
+        }
+        var buf: [160]u8 = undefined;
+        writeErr(std.fmt.bufPrint(&buf, "[host] {s} at 0x{x} (pc 0x{x}), not in a task's stack guard\n", .{ if (sig == .BUS) "SIGBUS" else "SIGSEGV", addr, uc.mcontext.pc }) catch "[host] fault\n");
+        const dfl: std.c.Sigaction = .{ .handler = .{ .handler = std.c.SIG.DFL }, .mask = std.mem.zeroes(std.c.sigset_t), .flags = 0 };
+        _ = std.c.sigaction(sig, &dfl, null);
+    }
+};

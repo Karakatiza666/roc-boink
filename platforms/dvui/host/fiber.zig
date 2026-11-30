@@ -1,6 +1,10 @@
-//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux.
+//! Stackful fibers for Roc tasks (docs/gpu/DESIGN.md 6.4), x86_64 Linux and aarch64 macOS.
 //!
-//! A fiber is a saved CPU context (`rsp`, `rbp`, `rip`) plus a stack. Every switch
+//! A fiber is a saved CPU context (`rsp`, `rbp`, `rip`; on aarch64 `sp`, `fp`, `pc`) plus
+//! a stack. Only those three registers are saved by the switch: the asm of
+//! `std.Io.fiber.contextSwitch` declares every other register clobbered (on aarch64
+//! x19 to x28, lr and d8 to d15 included), so the compiler spills what it needs around
+//! the call. The switch is the same code the standard library's evented I/O uses. Every switch
 //! goes through the one `noinline` function `switchTo`: with an inlined switch LLVM
 //! kept a pointer in `rsi` across it (round 1). A new fiber starts in the naked
 //! trampoline `entry`, which calls the fiber's `start` function with the fiber; that
@@ -16,9 +20,12 @@ const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
 
+const is_linux = builtin.os.tag == .linux;
+
 comptime {
-    if (builtin.cpu.arch != .x86_64 or builtin.os.tag != .linux)
-        @compileError("fiber.zig: x86_64 Linux only (Windows later: CreateFiber/SwitchToFiber)");
+    const ok = (builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux) or
+        (builtin.cpu.arch == .aarch64 and builtin.os.tag.isDarwin());
+    if (!ok) @compileError("fiber.zig: x86_64 Linux and aarch64 macOS only (Windows later: CreateFiber/SwitchToFiber)");
 }
 
 pub const Context = std.Io.fiber.Context;
@@ -63,7 +70,11 @@ pub const Stack = struct {
         const sz = std.mem.alignForward(usize, size, page);
         const gd = std.mem.alignForward(usize, guard, page);
         const mem = std.posix.mmap(null, sz + gd, .{}, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0) catch return error.OutOfMemory;
-        if (linux.errno(linux.mprotect(mem.ptr + gd, sz, .{ .READ = true, .WRITE = true })) != .SUCCESS) {
+        const ok = if (is_linux)
+            linux.errno(linux.mprotect(mem.ptr + gd, sz, .{ .READ = true, .WRITE = true })) == .SUCCESS
+        else
+            std.c.mprotect(@ptrCast(@alignCast(mem.ptr + gd)), sz, .{ .READ = true, .WRITE = true }) == 0;
+        if (!ok) {
             std.posix.munmap(mem);
             return error.OutOfMemory;
         }
@@ -77,11 +88,17 @@ pub const Stack = struct {
         const k = std.mem.alignForward(usize, keep, page);
         const usable = s.len - s.guard;
         if (usable <= k) return;
-        _ = linux.madvise(s.base + s.guard, usable - k, linux.MADV.DONTNEED);
+        if (is_linux) {
+            _ = linux.madvise(s.base + s.guard, usable - k, linux.MADV.DONTNEED);
+        } else {
+            // Darwin: MADV_FREE lets the kernel reclaim the pages; MADV_DONTNEED does not.
+            _ = std.c.madvise(@ptrCast(@alignCast(s.base + s.guard)), usable - k, std.c.MADV.FREE);
+        }
     }
     /// Bytes of the stack that are resident (`mincore`), from the lowest resident
     /// page to the top: the deepest the fiber went since the last `trim`.
     pub fn residentDepth(s: Stack) usize {
+        if (!is_linux) return 0;
         const usable = s.len - s.guard;
         const pages = usable / page;
         var vec: [4096]u8 = undefined;
@@ -147,12 +164,20 @@ pub const Fiber = struct {
     pub fn prepare(f: *Fiber, stack: Stack, start: *const fn (*Fiber) noreturn) void {
         f.stack = stack;
         f.start = start;
-        // [t] holds the fiber pointer, [t - 8] a zero return address (ends backtraces).
-        // rsp = t - 8 is 8 mod 16, as right after a `call`.
         const t = (stack.top() - 16) & ~@as(usize, 15);
         @as(**Fiber, @ptrFromInt(t)).* = f;
-        @as(*usize, @ptrFromInt(t - 8)).* = 0;
-        f.ctx = .{ .rsp = t - 8, .rbp = 0, .rip = @intFromPtr(&entry) };
+        switch (builtin.cpu.arch) {
+            // [t] holds the fiber pointer, [t - 8] a zero return address (ends backtraces).
+            // rsp = t - 8 is 8 mod 16, as right after a `call`.
+            .x86_64 => {
+                @as(*usize, @ptrFromInt(t - 8)).* = 0;
+                f.ctx = .{ .rsp = t - 8, .rbp = 0, .rip = @intFromPtr(&entry) };
+            },
+            // [t] holds the fiber pointer; sp = t is 16-aligned as aarch64 requires; `entry`
+            // zeroes lr (ends backtraces).
+            .aarch64 => f.ctx = .{ .sp = t, .fp = 0, .pc = @intFromPtr(&entry) },
+            else => unreachable,
+        }
     }
 };
 
@@ -165,12 +190,22 @@ pub noinline fn switchTo(from: *Context, to: *Context) void {
 
 /// The first instruction of every fiber: pass the address of the fiber slot to `begin`.
 fn entry() callconv(.naked) noreturn {
-    asm volatile (
-        \\ leaq 8(%%rsp), %%rdi
-        \\ jmp %[begin:P]
-        :
-        : [begin] "X" (&begin),
-    );
+    switch (builtin.cpu.arch) {
+        .x86_64 => asm volatile (
+            \\ leaq 8(%%rsp), %%rdi
+            \\ jmp %[begin:P]
+            :
+            : [begin] "X" (&begin),
+        ),
+        .aarch64 => asm volatile (
+            \\ mov x0, sp
+            \\ mov x30, xzr
+            \\ b %[begin]
+            :
+            : [begin] "X" (&begin),
+        ),
+        else => unreachable,
+    }
 }
 
 fn begin(slot: *const *Fiber) callconv(.c) noreturn {
@@ -179,9 +214,15 @@ fn begin(slot: *const *Fiber) callconv(.c) noreturn {
 }
 
 pub inline fn stackPointer() usize {
-    return asm volatile ("movq %%rsp, %[r]"
-        : [r] "=r" (-> usize),
-    );
+    return switch (builtin.cpu.arch) {
+        .x86_64 => asm volatile ("movq %%rsp, %[r]"
+            : [r] "=r" (-> usize),
+        ),
+        .aarch64 => asm volatile ("mov %[r], sp"
+            : [r] "=r" (-> usize),
+        ),
+        else => unreachable,
+    };
 }
 
 // ---------------------------------------------------------------- tests
@@ -256,7 +297,7 @@ test "switch from several call sites in one function" {
     try testing.expectEqualStrings("abcd", ping.log[0..ping.n]);
     try testing.expect(ping.deep_ok);
     try testing.expectEqual(@as(usize, 5), resumes);
-    try testing.expect(s.residentDepth() > 64 * 1024);
+    if (is_linux) try testing.expect(s.residentDepth() > 64 * 1024);
     pool.release(s);
     try testing.expectEqual(@as(usize, 0), pool.in_use);
 }

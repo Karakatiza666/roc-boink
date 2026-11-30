@@ -1,9 +1,11 @@
-Rows.boink:13:23  handler  click, shape  writes rows
-Rows.boink:15:3  hole  window top  reads rows win
-Rows.boink:15:3  hole  window place  reads nothing
-Rows.boink:15:3  hole  window gap  reads win
-Rows.boink:15:3  hole  window bottom  reads rows win
-Rows.boink:15:3  keys  window keys  reads rows win
-Rows.boink:15:32  handler  scroll, window  writes win
-Rows.boink:15:32  window  win: scroll box <list>, spacer <list-gap>  reads win
-Rows.boink:16:16  hole  text  reads rows
+Rows.boink:14:23  handler  click, shape  writes rows
+Rows.boink:16:3  hole  window top  reads rows win
+Rows.boink:16:3  hole  window place  reads nothing
+Rows.boink:16:3  hole  window gap  reads win
+Rows.boink:16:3  hole  window bottom  reads rows win
+Rows.boink:16:3  keys  window keys  reads rows win
+Rows.boink:16:32  handler  scroll, window  writes win
+Rows.boink:16:32  handler  focusin, window pin  writes win
+Rows.boink:16:32  handler  focusout, window unpin  writes win
+Rows.boink:16:32  window  win: scroll box <list>, spacer <list-gap>  reads win
+Rows.boink:17:16  hole  text  reads rows

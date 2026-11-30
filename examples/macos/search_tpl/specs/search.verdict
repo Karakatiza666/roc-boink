@@ -1,0 +1,41 @@
+test "Search: pending, then, catch, a superseded search, the words"
+ok 1 expect-visible text "Searching a"
+ok 2 expect-absent text "got"
+ok 3 advance 100
+ok 4 expect-visible text "got"
+ok 5 expect-visible text "words"
+ok 6 expect-visible text "Searching a"
+ok 7 advance 200
+ok 8 expect-absent text "Searching a"
+ok 9 expect-visible text "a: found n=0"
+ok 10 click role button "inc"
+ok 11 expect-calls 2
+ok 12 expect-visible text "a: found n=1"
+ok 13 fill css "text-field" "slow"
+ok 14 expect-visible text "Searching slow"
+ok 15 advance 1000
+ok 16 fill css "text-field" "b"
+ok 17 expect-visible text "Searching b"
+ok 18 advance 300
+ok 19 expect-visible text "b: found n=1"
+ok 20 advance 2000
+ok 21 expect-absent text "slow: found n=1"
+ok 22 expect-visible text "b: found n=1"
+ok 23 fill css "text-field" "fail"
+ok 24 advance 300
+ok 25 expect-visible text "NotFound(\"fail\")"
+ok 26 click role button "Retry"
+ok 27 expect-visible text "Searching fail"
+ok 28 advance 300
+ok 29 expect-visible text "fail: found n=1"
+ok 30 expect-absent role button "Retry"
+ok 31 click role button "later"
+ok 32 advance 50
+ok 33 expect-visible text "Searching late"
+ok 34 fill css "text-field" "b"
+ok 35 advance 300
+ok 36 expect-visible text "b: found n=1"
+ok 37 advance 300
+ok 38 expect-visible text "b: found n=1"
+ok 39 expect-law
+passed 39 of 39

@@ -97,7 +97,7 @@ Native := [].{
 			Ok(ps) => ps
 			Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
 		}
-		var $st = start(view, model, initial_location(spec))
+		var $st = with_setup(start(view, model, initial_location(spec)), spec)
 		var $out = { lines: [head], failed: 0 }
 		for p in placed {
 			$out = match $out.failed {
@@ -137,14 +137,30 @@ Native := [].{
 		}
 		_ = (cell.drain!)({})
 		model = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
-		mounted = absorb(start(view, model, initial_location(spec)), (cell.drain!)({}))
+		mounted = absorb(with_setup(start(view, model, initial_location(spec)), spec), (cell.drain!)({}))
 		var $out = { lines: [head], failed: 0 }
 		var $st = match run_tasks!(cell, mounted) {
 			Ok(st) => st
 			Err(why) => return { ok: Bool.False, lines: [head, "error init!: ${why}"] }
 		}
 		for p in placed {
-			if $out.failed == 0 {
+			if $out.failed == 0 and p.step == Reload {
+				# A fresh start with the same store (upstream `reload`): `init!` and the mount
+				# again; picked files, timers, requests and tasks are gone.
+				_ = (cell.drain!)({})
+				model2 = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
+				old = $st
+				fresh = { ..start(view, model2, old.location), storage: old.storage, session: old.session, setup_files: old.setup_files, next_file: old.next_file, saved: old.saved, stubs: old.stubs }
+				match run_tasks!(cell, absorb(fresh, (cell.drain!)({}))) {
+					Ok(st) => {
+						$st = st
+						$out = verdict($out, p, Ok({}))
+					}
+					Err(why) => {
+						$out = verdict($out, p, Err("init!: ${why}"))
+					}
+				}
+			} else if $out.failed == 0 {
 				match settle!(cell, $st, |st| step(st, p.step)) {
 					Ok(st1) =>
 						match run_tasks!(cell, st1) {
@@ -248,6 +264,12 @@ State(s) : {
 	runs : List(Run(s)),
 	log : List(Str),
 	writers : List(U64),
+	storage : Dict(Str, Str),
+	session : Dict(Str, Str),
+	setup_files : List({ name : Str, mime : Str, text : Str }),
+	files : List({ id : U32, name : Str, mime : Str, bytes : List(U8) }),
+	next_file : U32,
+	saved : List({ name : Str, bytes : List(U8) }),
 }
 
 # Why a step stopped: it failed, or it reached a handler with a Ctx (`run!`
@@ -290,7 +312,31 @@ start = |view, model, location| {
 	runs: [],
 	log: [],
 	writers: [],
+	storage: Dict.empty(),
+	session: Dict.empty(),
+	setup_files: [],
+	files: [],
+	next_file: 1,
+	saved: [],
 }
+
+# The setup's seeded store and its files (`local-storage`, `session-storage`, `file`).
+with_setup : State(s), Step.Spec -> State(s)
+with_setup = |st, spec|
+	spec.setup.fold(
+		st,
+		|acc, x|
+			match x {
+				Storage({ area: Local, key, value }) => { ..acc, storage: acc.storage.insert(key, value) }
+				Storage({ area: Session, key, value }) => { ..acc, session: acc.session.insert(key, value) }
+				File(f) => { ..acc, setup_files: acc.setup_files.append(f) }
+				_ => acc
+			},
+	)
+
+# The most picked files a host keeps (as upstream); picks past it are refused.
+max_files : U64
+max_files = 64
 
 # The most ticks and timers one `advance` fires: a bound on the loop.
 max_ticks : U64
@@ -732,6 +778,117 @@ digest = |stubs, alg, bytes|
 		_ => if (alg == "SHA-256") Crypto.SHA256.hash(bytes).to_bytes() else []
 	}
 
+# The answer to a `Call` effect, at once (`TestHost.call_op` names the kinds): the URL
+# is the location; a digest is `digest`'s; storage reads and writes the spec-local store;
+# a picked file is one the `files` or `drop` step gave (a save is recorded, as every
+# runner in spec mode: it goes to its suggested name); any other kind answers 4.
+call_answer : State(s), U32, U64, Str, List(U8) -> (State(s), Ctx.Payload)
+call_answer = |st, kind, num, text, bytes| {
+	# `time` 0, as the web host (it answers a `Call` with no number).
+	ok = time_payload(0)
+	no = { ..ok, status: 4 }
+	area = |store| if num != 0 st.session else store
+	file = st.files.find_first(|f| f.id.to_u64() == num)
+	match TestHost.call_op(kind, num, text, bytes) {
+		CurrentUrl => (st, { ..ok, value: st.location })
+		Digest(alg, b) => (st, { ..ok, body: digest(st.stubs, alg, b) })
+		DigestFile(alg, _) =>
+			match file {
+				Ok(f) => (st, { ..ok, body: digest(st.stubs, alg, f.bytes) })
+				Err(_) => (st, no)
+			}
+		StorageGet(key) | SessionGet(key) =>
+			match area(st.storage).get(key) {
+				Ok(v) => (st, { ..ok, value: v })
+				Err(_) => (st, { ..ok, status: 7 })
+			}
+		StorageSet(key, v) => ({ ..st, storage: st.storage.insert(key, v) }, ok)
+		SessionSet(key, v) => ({ ..st, session: st.session.insert(key, v) }, ok)
+		StorageRemove(key) => ({ ..st, storage: st.storage.remove(key) }, ok)
+		SessionRemove(key) => ({ ..st, session: st.session.remove(key) }, ok)
+		StorageKeys | SessionKeys => (st, { ..ok, body: Str.join_with(sorted(area(st.storage).keys()), "\n").to_utf8() })
+		ReadFile(_) =>
+			match file {
+				Ok(f) => (st, { ..ok, body: f.bytes })
+				Err(_) => (st, no)
+			}
+		ReadRange(_, from, len) =>
+			match file {
+				Ok(f) => (st, { ..ok, body: f.bytes.sublist({ start: from, len }) })
+				Err(_) => (st, no)
+			}
+		SaveFile(name, b) => ({ ..st, saved: st.saved.append({ name, bytes: b }) }, { ..ok, value: name })
+		SaveCopy(_, name) =>
+			match file {
+				Ok(f) => ({ ..st, saved: st.saved.append({ name, bytes: f.bytes }) }, { ..ok, value: name })
+				Err(_) => (st, no)
+			}
+		ReleaseFile(_) =>
+			match file {
+				Ok(_) => ({ ..st, files: st.files.keep_if(|f| f.id.to_u64() != num) }, ok)
+				Err(_) => (st, no)
+			}
+		FileUrl(_) =>
+			match file {
+				Ok(f) => (st, { ..ok, value: "file://<spec>/${f.name}" })
+				Err(_) => (st, no)
+			}
+		Other(_, _, _, _) => (st, no)
+	}
+}
+
+# Strings in byte order (storage keys).
+sorted : List(Str) -> List(Str)
+sorted = |xs| xs.sort_with(|a, b| byte_order(a.to_utf8(), b.to_utf8()))
+
+byte_order : List(U8), List(U8) -> [Before, Same, After]
+byte_order = |x, y| {
+	var $i = 0.U64
+	while $i < x.len() and $i < y.len() {
+		a = x.get($i) ?? 0
+		b = y.get($i) ?? 0
+		if a < b {
+			return Before
+		}
+		if a > b {
+			return After
+		}
+		$i = $i + 1
+	}
+	if x.len() < y.len() Before else if x.len() > y.len() After else Same
+}
+
+# `files` and `drop`: the setup's files by name get handles (at most `max_files` live;
+# the rest are refused) and the element gets them: a file button its `files` event, a
+# drop zone (`drop`) its `files` event, a web file input its `change` with the first file.
+pick : State(s), Step.Loc, List(Str), Bool -> Try(State(s), Stop(s))
+pick = |st, loc, names, dropped| {
+	(_, e) = actionable(st, loc)?
+	want = if (dropped) ["drop-zone"] else ["file-button", "input"]
+	if !want.contains(e.tag) {
+		return Err(Fail("${if (dropped) "drop" else "files"} needs ${Str.join_with(want.map(|w| "<${w}>"), " or ")}, got <${e.tag}>"))
+	}
+	var $st = st
+	var $lines = []
+	var $refused = 0.U64
+	for n in names {
+		f = st.setup_files.find_first(|x| x.name == n) ? |_| Fail("no file \"${n}\" in the setup")
+		if $st.files.len() >= max_files {
+			$refused = $refused + 1
+		} else {
+			id = $st.next_file
+			bytes = f.text.to_utf8()
+			$st = { ..$st, files: $st.files.append({ id, name: f.name, mime: f.mime, bytes }), next_file: id + 1 }
+			$lines = $lines.append("${id.to_str()}\t${bytes.len().to_str()}\t${f.mime}\t${f.name}")
+		}
+	}
+	if e.tag == "input" {
+		event_with($st, e.node, "change", $lines.first() ?? "")
+	} else {
+		event_with($st, e.node, "files", Str.join_with([$refused.to_str()].concat($lines), "\n"))
+	}
+}
+
 # Take what handlers sent, in send order (docs/BOINK_SPECS.md 16.5): requests
 # wait for `run-effect`; a timer waits for `advance` (a key replaces the timer
 # with that key; 0 ms, `now!`, is answered now with the virtual clock); the
@@ -755,9 +912,10 @@ absorb = |st, sent|
 						kept = if (key == "") s1.timers else s1.timers.keep_if(|t| t.key != key)
 						{ ..s1, timers: kept.append({ key, due: s1.now + ms, reply, block }) }
 					}
-				Sent(Reply(Url, reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), value: s1.location }), block) }
-				Sent(Reply(Digest(alg, bytes), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, bytes) }), block) }
-				Sent(Reply(DigestFile(alg, _), reply), block) => { ..s1, host: TestHost.reply(s1.host, reply({ ..time_payload(s1.now), body: digest(s1.stubs, alg, []) }), block) }
+				Sent(Reply(Call(kind, num, text, bytes), reply), block) => {
+					(s2, payload) = call_answer(s1, kind, num, text, bytes)
+					{ ..s2, host: TestHost.reply(s2.host, reply(payload), block) }
+				}
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
 				Said(2, msg, _) => { ..s1, log: s1.log.append(msg) }
@@ -1160,6 +1318,26 @@ step = |st, s|
 				Err(_) => Err(Fail("${sent.len().to_str()} send(s) on ${Emit.quote(port)}"))
 			}
 		}
+		Files({ target, names }) => pick(st, target, names, Bool.False)
+		Drop({ target, names }) => pick(st, target, names, Bool.True)
+		ExpectStorage(key, want) =>
+			match st.storage.get(key) {
+				Ok(v) if v == want => Ok(st)
+				Ok(v) => Err(Fail("${Emit.quote(key)} is ${Emit.quote(v)}"))
+				Err(_) => Err(Fail("no ${Emit.quote(key)} in storage"))
+			}
+		ExpectNoStorage(key) =>
+			match st.storage.get(key) {
+				Ok(v) => Err(Fail("${Emit.quote(key)} is ${Emit.quote(v)}"))
+				Err(_) => Ok(st)
+			}
+		ExpectSaved(name, want) =>
+			match st.saved.find_first(|x| x.name == name) {
+				Ok(x) if x.bytes == want.to_utf8() => Ok(st)
+				Ok(x) => Err(Fail("${Emit.quote(name)} has ${Emit.quote(Str.from_utf8_lossy(x.bytes))}"))
+				Err(_) => Err(Fail("no save to ${Emit.quote(name)}; saved: ${Str.join_with(st.saved.map(|x| Emit.quote(x.name)), ", ")}"))
+			}
+		Reload => Err(Fail("reload starts the app again: Native.run! runs it, Native.check has no init!"))
 		# Refused for native by `Step.refusal`, or host steps of other runners.
 		_ => Err(Fail("${Step.name(s)} does not run on native"))
 	}

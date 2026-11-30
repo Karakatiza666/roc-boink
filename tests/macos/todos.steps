@@ -1,0 +1,31 @@
+# examples/macos/todos_tpl on the Linux test host (zig build macos-linux-test), as
+# upstream's add-toggle-filter.scm: add, toggle, filter, delete. A row is one CLONE (C2)
+# with its views; a filter step removes and mounts rows; a delete is one REMOVE.
+# No step moves a row: the app has no reorder, and a filter step keeps the order of the
+# rows it keeps (it removes and mounts rows, no MOVE).
+start
+dump
+# C6: typing keeps the focus and the caret. The engine writes each value back (`bind`);
+# the host skips the equal write, so a caret in the middle of the text stays there.
+type text-field "mlk"
+caret text-field
+select text-field 1
+type text-field "i"
+caret text-field
+submit form
+caret text-field
+fill text-field "eggs"
+submit form
+fill text-field "bread"
+submit form
+dump
+toggle checkbox "eggs"
+dump
+choose segmented "Active"
+dump
+choose segmented "Done"
+dump
+choose segmented "All"
+click button "Delete" @0
+dump
+render

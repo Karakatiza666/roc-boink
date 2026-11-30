@@ -1,0 +1,932 @@
+//! The task layer of the macOS engine adapter (step M9, decision D6): `Io` tasks on the
+//! fibers of the DVUI scheduler (`platforms/dvui/host/sched.zig`, shared unchanged, with
+//! `fiber.zig` and `guard.zig`), on the main thread only. Swift performs I/O only; the
+//! scheduler, the owners, the keys and the Roc calls are here.
+//!
+//! - **Starting** (`Host.start!`): a detached fiber task. Its owner is the block whose
+//!   acts run now (`A.ACT_BLOCK`: the handler's own block, so a task started in a `show`
+//!   part goes with the part), or the running task's owner (a child task is a sibling),
+//!   or the root at init. Its anchor (the owner's nearest `each` item block, or the root)
+//!   holds the key table. A block that goes (`A.on_free`, also a leaving block) cancels
+//!   every task it owns (R6, R7) and drops its key table.
+//! - **Writes** (`Host.write!`): mode 0 now, 1 when the running task's current scope
+//!   ends (`Io.defer!`), the bits from 8 up a writer tag (docs/BOINK_TASK_WRITES.md 3.3):
+//!   the write has that writer's set (`A.writerSet` of the task's kept set). On a fiber
+//!   the write function runs on the fiber (a crash abandons the task, R14) and the
+//!   refresh on the main stack (`callOnMain`). A canceled task's write is dropped.
+//! - **Waits** are cancellation points (status 2 when canceled): kind 2 sleep, 3 yield
+//!   (R13, a budget of 64 resumes or at-once yields per turn), 13 park until the next
+//!   model write (`when!`). Kinds 12 and 17 cancel and take keys, 5 is the time, 11 and
+//!   14 go to the host log. Kind 1 (HTTP, M12) is a waiting kind that registers a wait
+//!   under the task's wait token (`beginWait`), hands the request to Swift
+//!   (`boink_host_http_start`) and gets the answer through a C entry
+//!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
+//!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
+//!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
+//!   73, 80 to 84; M11, M13) are `store.zig`'s, at once; a save (82) waits for the save
+//!   panel the same way (`boink_host_save`, `boink_engine_save_done`). Every other kind
+//!   answers status 0 at once.
+//! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
+//!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
+//!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
+//! - **Time**: `boink_host_now` (ms since the Unix epoch; the fake clock in step runs).
+//!   The scheduler's clock is ns since the first start.
+//! - **Workers** (step M18, `workers.zig`): `Host.work!` hands a pure job to a worker
+//!   thread; kind 40 waits for its answer (a cancellation point), and a canceled or ended
+//!   task cancels its jobs. Job timeouts are deadlines of `workers.zig` on this clock,
+//!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
+//! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
+//!   snapshots of a freed block's model (a canceled task that reads through a block
+//!   that went reads the model now), `<boink:effect>` task nodes.
+//! - **Awaits** (step M10): an await's task is a task like any other; the adapter's
+//!   `startAwait` makes the pending part's block its owner, so a new key (the pending part
+//!   goes) or a hidden await cancels it. Its end is `Host.settle!` (`settle`): the engine
+//!   swaps the settled part in, on the main stack.
+//!
+//! Test runs (a root that declares `boink_test_entries`): a trace of task events (`tN
+//! start`, `sleep`, `write (calls N)`, `cancel`, `end`), read by `boink_engine_test_trace`.
+//! The release library has none of it.
+const std = @import("std");
+const abi = @import("roc_platform_abi.zig");
+const sched_mod = @import("sched");
+const engine = @import("root.zig");
+const adapter = @import("adapter.zig");
+const workers = @import("workers.zig");
+const store = @import("store.zig");
+
+pub const guard = sched_mod.guard;
+const A = engine.A;
+const S = sched_mod.Sched(Glue);
+const TaskId = sched_mod.TaskId;
+const Callable = abi.RocErasedCallable;
+const RocStr = abi.RocStr;
+const Bytes = abi.RocListWith(u8, false);
+const EnvList = abi.RocListWith(u64, false);
+pub const Answer = abi.__AnonStruct_9106d6e78a7e5106;
+const NONE = adapter.NONE;
+const ALL = std.math.maxInt(u64);
+const ns_per_ms = std.time.ns_per_ms;
+const gpa = engine.heap;
+
+const TRACE = @hasDecl(@import("root"), "boink_test_entries");
+
+/// Turns per entry while tasks are runnable now (then the next turn is a wake of 0 ms).
+const MAX_TURNS = 64;
+/// Budget units (resumes plus at-once yields) per turn (R13), as the DVUI simulation.
+const BUDGET = 64;
+/// A task that makes this many host calls without a wait is canceled (R15).
+const BUSY_HOSTS = 100_000;
+
+/// ms since the Unix epoch: the wall clock, or the fake clock of a step run.
+extern fn boink_host_now() i64;
+
+/// The glue `sched.Sched` needs: call a `{} => a` box, count references.
+const Glue = struct {
+    pub const Callable = abi.RocErasedCallable;
+    const Unit = extern struct { _: u8 = 0 };
+    pub fn callUnit(f: abi.RocErasedCallable, ret: *anyopaque) void {
+        var unit: Unit = .{};
+        engine.callErased(f, ret, &unit);
+    }
+    pub fn incref(f: abi.RocErasedCallable) void {
+        abi.increfErasedCallable(f, 1);
+    }
+    pub fn decref(f: abi.RocErasedCallable) void {
+        abi.decrefErasedCallable(f, &engine.HOST);
+    }
+};
+
+const Info = struct {
+    serial: u32,
+    id: TaskId = 0,
+    /// The block that owns it (a freed block cancels it).
+    owner: u32,
+    /// The owner's anchor: the key table.
+    anchor: u32,
+    key: ?[]u8 = null,
+    canceled: bool = false,
+    /// The write set its writes keep (`A.actWrites` at its start, or its parent's).
+    writes: u64,
+};
+
+var sched: S = undefined;
+var ON = false;
+var T0: i64 = 0;
+var live: std.ArrayList(*Info) = .empty;
+var serial: u32 = 0;
+const KeyEntry = struct { anchor: u32, key: []u8, id: TaskId };
+var keys: std.ArrayList(KeyEntry) = .empty;
+/// Tasks parked until the next model write (kind 13).
+var parked: std.ArrayList(S.Waker) = .empty;
+
+fn oom() noreturn {
+    guard.fatal("tasks: out of memory");
+}
+
+// ---------------------------------------------------------------- the trace (test runs)
+
+var TRACE_BUF: std.ArrayList(u8) = .empty;
+
+fn note(comptime f: []const u8, args: anytype) void {
+    if (!TRACE) return;
+    TRACE_BUF.print(gpa, "  @{d} ", .{nowMs() - T0}) catch oom();
+    TRACE_BUF.print(gpa, f ++ "\n", args) catch oom();
+}
+
+/// The trace since the last call (test runs), valid until the next entry.
+pub fn takeTrace() []const u8 {
+    if (!TRACE) return "";
+    std.mem.swap(std.ArrayList(u8), &TRACE_BUF, &TRACE_OUT);
+    TRACE_BUF.clearRetainingCapacity();
+    return TRACE_OUT.items;
+}
+var TRACE_OUT: std.ArrayList(u8) = .empty;
+
+/// Live tasks (test runs).
+pub fn liveCount() u32 {
+    return @intCast(live.items.len);
+}
+
+// ---------------------------------------------------------------- setup
+
+fn nowMs() i64 {
+    return boink_host_now();
+}
+
+/// The scheduler's clock: ns since the first start.
+fn clockNs() u64 {
+    const d = nowMs() - T0;
+    return if (d <= 0) 0 else @as(u64, @intCast(d)) *| ns_per_ms;
+}
+
+/// Start the scheduler before `roc_init` (init! may start tasks).
+pub fn init() void {
+    if (ON) return;
+    ON = true;
+    T0 = nowMs();
+    sched.init(gpa, .{ .stack_size = 1024 * 1024, .guard_size = 256 * 1024, .max_free = 8 });
+    sched.clock = &clockNs;
+    sched.budget_units = BUDGET;
+    sched.busy_hosts = BUSY_HOSTS;
+    sched.propagate_crash = true;
+    sched.on_end = &onEnd;
+    sched.on_cancel = &onCancel;
+    sched.run_defer = &runDefer;
+    A.on_free = &onFree;
+    A.run_tasks = &run;
+    workers.clock = &clockNs;
+    workers.wake = &workWake;
+    workers.note = &workNote;
+}
+
+/// Cancel every task, run them until they end (their defers apply), drop the rest.
+pub fn deinit() void {
+    if (!ON) return;
+    for (live.items) |i| cancelTask(i, "exit");
+    var turns: usize = 0;
+    while (sched.runnable() > 0 and turns < MAX_TURNS) : (turns += 1) _ = sched.turn();
+    workers.deinit();
+    A.on_free = null;
+    A.run_tasks = null;
+    sched.deinit();
+    for (live.items) |i| {
+        if (i.key) |k| gpa.free(k);
+        gpa.destroy(i);
+    }
+    live.deinit(gpa);
+    for (keys.items) |k| gpa.free(k.key);
+    keys.deinit(gpa);
+    parked.deinit(gpa);
+    for (http_waits.items) |w| {
+        gpa.free(w.head);
+        w.body.decref(&engine.HOST);
+    }
+    http_waits.deinit(gpa);
+    for (save_waits.items) |w| gpa.free(w.where);
+    save_waits.deinit(gpa);
+    // A fresh start drops the picked files; the storage maps stay (a spec's `reload`).
+    store.dropFiles();
+    if (TRACE) simDeinit();
+    TRACE_BUF.deinit(gpa);
+    TRACE_OUT.deinit(gpa);
+    // Empty again, so `init` can follow (the spec step `reload`, M11).
+    live = .empty;
+    keys = .empty;
+    parked = .empty;
+    http_waits = .empty;
+    save_waits = .empty;
+    TRACE_BUF = .empty;
+    TRACE_OUT = .empty;
+    if (TRACE) {
+        sim_reqs = .empty;
+        sim_stubs = .empty;
+    }
+    ON = false;
+}
+
+// ---------------------------------------------------------------- the turns
+
+/// The end of an engine entry (`A.run_tasks`): run the runnable tasks, then the next wake.
+fn run() adapter.Wake {
+    var turns: usize = 0;
+    while (turns < MAX_TURNS) : (turns += 1) {
+        // Worker jobs past their timeout (M18) wake their askers first.
+        workers.expire(clockNs());
+        sched.wakeDue(clockNs());
+        if (sched.runnable() == 0 and (turns > 0 or sched.yielded() == 0)) break;
+        _ = sched.turn();
+    }
+    if (sched.runnable() > 0 or sched.yielded() > 0) return .{ .after = .{ .at = ALL, .ms = 0 } };
+    const sd = sched.nextDeadline();
+    const wd = workers.nextDeadline();
+    const d = if (sd != null and wd != null) @min(sd.?, wd.?) else sd orelse wd orelse return .none;
+    const now = clockNs();
+    return .{ .after = .{ .at = d, .ms = if (d <= now) 0 else (d - now + ns_per_ms - 1) / ns_per_ms } };
+}
+
+// ---------------------------------------------------------------- owners and keys
+
+fn infoOf(t: *S.Task) *Info {
+    return @ptrCast(@alignCast(t.info.?));
+}
+
+fn current() ?*Info {
+    const t = sched.current orelse return null;
+    return if (t.info) |p| @ptrCast(@alignCast(p)) else null;
+}
+
+fn cancelTask(i: *Info, why: []const u8) void {
+    if (i.canceled) return;
+    sched.cancel(i.id, why);
+}
+
+fn onCancel(t: *S.Task, why: []const u8) void {
+    const i = infoOf(t);
+    i.canceled = true;
+    note("t{d} cancel ({s})", .{ i.serial, why });
+    // Its worker jobs go with it (M18: `on_cancel`).
+    workers.askerGone(t.id);
+}
+
+fn findKey(anchor: u32, key: []const u8) ?usize {
+    for (keys.items, 0..) |k, n| {
+        if (k.anchor == anchor and std.mem.eql(u8, k.key, key)) return n;
+    }
+    return null;
+}
+
+/// Cancel the task under `key` in `anchor`'s table (not `except`) and drop the entry.
+fn cancelKey(anchor: u32, key: []const u8, except: ?*Info) void {
+    const n = findKey(anchor, key) orelse return;
+    const id = keys.items[n].id;
+    if (except) |e| if (e.id == id) return;
+    gpa.free(keys.items[n].key);
+    _ = keys.swapRemove(n);
+    for (live.items) |i| if (i.id == id) return cancelTask(i, "key");
+}
+
+fn enterKey(i: *Info, key: []const u8) void {
+    cancelKey(i.anchor, key, i);
+    if (findKey(i.anchor, key) == null) keys.append(gpa, .{ .anchor = i.anchor, .key = gpa.dupe(u8, key) catch oom(), .id = i.id }) catch oom();
+    if (i.key) |k| gpa.free(k);
+    i.key = gpa.dupe(u8, key) catch oom();
+}
+
+/// A block goes: its tasks are canceled, its key table dropped.
+fn onFree(bh: u32) void {
+    for (live.items) |i| if (i.owner == bh) cancelTask(i, "block gone");
+    var n: usize = 0;
+    while (n < keys.items.len) {
+        if (keys.items[n].anchor == bh) {
+            gpa.free(keys.items[n].key);
+            _ = keys.swapRemove(n);
+        } else n += 1;
+    }
+}
+
+fn onEnd(t: *S.Task) void {
+    const i = infoOf(t);
+    t.info = null;
+    workers.askerGone(t.id);
+    if (t.state == .crashed) {
+        const msg: []const u8 = switch (t.why orelse .crash) {
+            .crash => engine.crash_msg[0..engine.crash_len],
+            .guard_hit => "stack overflow (the stack guard)",
+            .canary => "stack overflow (the canary)",
+            .no_stack => "no stack",
+            .watchdog => "canceled, it did not end in time (R15)",
+            .child_crashed => "a child crashed",
+            .pure_loop => "a pure loop",
+        };
+        note("t{d} crashed: {s}", .{ i.serial, msg });
+        var buf: [600]u8 = undefined;
+        engine.log(std.fmt.bufPrint(&buf, "task t{d} crashed: {s}", .{ i.serial, msg }) catch "task crashed");
+    } else note("t{d} {s}", .{ i.serial, if (i.canceled) "end (canceled)" else "end" });
+    if (i.key) |k| {
+        if (findKey(i.anchor, k)) |n| if (keys.items[n].id == i.id) {
+            gpa.free(keys.items[n].key);
+            _ = keys.swapRemove(n);
+        };
+        gpa.free(k);
+    }
+    for (live.items, 0..) |x, n| if (x == i) {
+        _ = live.orderedRemove(n);
+        break;
+    };
+    gpa.destroy(i);
+}
+
+// ---------------------------------------------------------------- the hosted functions
+
+/// `Host.start!`. Takes the box.
+pub fn start(block: u32, key: []const u8, box: Callable) void {
+    var owner: u32 = 0;
+    var writes: u64 = A.actWrites();
+    if (A.ACT_BLOCK != NONE) {
+        owner = A.ACT_BLOCK;
+    } else if (current()) |cur| {
+        if (cur.canceled) {
+            note("t{d} start dropped (canceled)", .{cur.serial});
+            Glue.decref(box);
+            return;
+        }
+        owner = cur.owner;
+        writes = cur.writes;
+    } else owner = block;
+    const at_init = A.E.liveBlock(0) == null;
+    const anchor = if (at_init) 0 else A.taskAnchor(owner) orelse {
+        note("start dropped (owner gone)", .{});
+        Glue.decref(box);
+        return;
+    };
+    serial += 1;
+    const i = gpa.create(Info) catch oom();
+    i.* = .{ .serial = serial, .owner = owner, .anchor = anchor, .writes = writes };
+    live.append(gpa, i) catch oom();
+    i.id = sched.spawnDetached(.{ .unit = box }, i);
+    sched.get(i.id).?.label = i.serial;
+    note("t{d} start{s}{s}", .{ i.serial, if (key.len > 0) " key " else "", key });
+    if (key.len > 0) enterKey(i, key);
+}
+
+/// `Host.cancel_key!`: the key table of the block's anchor (or the running task's).
+pub fn cancelKeyOf(block: u32, key: []const u8) void {
+    const anchor = if (current()) |i| i.anchor else A.taskAnchor(block) orelse return;
+    cancelKey(anchor, key, null);
+}
+
+/// A defer of an ended scope, on the main stack (R8): through its block; dropped when
+/// the block went.
+fn runDefer(t: *S.Task, d: S.Defer) void {
+    if (A.taskWrite(d.tag, d.f, d.writes)) {
+        note("t{d} defer applied (calls {d})", .{ t.label, A.statCalls() });
+        afterWrite();
+    } else note("t{d} defer dropped (block gone)", .{t.label});
+}
+
+const Commit = struct { block: u32, out: abi.RocBox, info: *Info, writes: u64 };
+fn doCommit(ctx: *anyopaque) void {
+    const c: *Commit = @ptrCast(@alignCast(ctx));
+    if (A.taskWriteCommit(c.block, c.out, c.writes)) {
+        note("t{d} write (calls {d})", .{ c.info.serial, A.statCalls() });
+        afterWrite();
+    } else note("t{d} write dropped (block gone)", .{c.info.serial});
+}
+
+const MainWrite = struct { block: u32, box: Callable, writes: u64 };
+fn doWrite(ctx: *anyopaque) void {
+    const c: *MainWrite = @ptrCast(@alignCast(ctx));
+    if (A.taskWrite(c.block, c.box, c.writes)) afterWrite();
+}
+
+/// After each applied write: tasks parked on kind 13 run again (R10).
+fn afterWrite() void {
+    const ps = parked.toOwnedSlice(gpa) catch oom();
+    defer gpa.free(ps);
+    for (ps) |p| sched.wakeIf(p.id, p.seq);
+}
+
+/// `Host.write!`. Takes the box.
+pub fn write(block: u32, tagged: u32, box: Callable) void {
+    const cur = current();
+    const wmode = tagged & 0xff;
+    const writes = A.writerSet(if (cur) |i| i.writes else A.actWrites(), tagged >> 8);
+    if (wmode == 1 and sched.current != null) {
+        sched.addDefer(.{ .tag = block, .f = box, .writes = if (cur != null) writes else ALL });
+        return;
+    }
+    if (cur) |i| if (i.canceled) {
+        note("t{d} write dropped (canceled)", .{i.serial});
+        Glue.decref(box);
+        return;
+    };
+    if (cur) |i| {
+        // The write function runs on the fiber (R14); the refresh on the main stack.
+        const h = guard.saveHost();
+        const out = A.taskWriteCompute(block, box);
+        guard.restoreHost(h);
+        Glue.decref(box);
+        const o = out orelse return note("t{d} write dropped (block gone)", .{i.serial});
+        var c = Commit{ .block = block, .out = o, .info = i, .writes = writes };
+        sched.callOnMain(&doCommit, &c);
+        return;
+    }
+    var c = MainWrite{ .block = block, .box = box, .writes = writes };
+    sched.callOnMain(&doWrite, &c);
+    Glue.decref(box);
+}
+
+/// `Host.settle!` (step M10, docs/BOINK_TASK_WRITES.md 4.3): the end of an await's task.
+/// Takes the box of the settled part's table. A canceled task settles nothing: its table is
+/// dropped (R6). Else, on the main stack, the engine swaps the part in for the pending part
+/// of `block`; a block that is no longer the pending part drops the table.
+pub fn settle(block: u32, table: *abi.Template) void {
+    const t = table.*;
+    if (!abi.isUniqueBox(table)) t.incref(1);
+    abi.decrefBoxWith(table, @alignOf(abi.Template), true, null, &engine.HOST);
+    var c = Settle{ .block = block, .table = t, .info = current() };
+    if (c.info) |i| if (i.canceled) {
+        note("t{d} settle dropped (canceled)", .{i.serial});
+        t.decref(&engine.HOST);
+        return;
+    };
+    if (sched.current != null) sched.callOnMain(&doSettle, &c) else doSettle(&c);
+}
+
+const Settle = struct { block: u32, table: abi.Template, info: ?*Info };
+fn doSettle(ctx: *anyopaque) void {
+    const c: *Settle = @ptrCast(@alignCast(ctx));
+    const who = if (c.info) |i| i.serial else 0;
+    if (A.settle(c.block, c.table)) {
+        note("t{d} settle (calls {d})", .{ who, A.statCalls() });
+    } else note("t{d} settle dropped (not a pending block)", .{who});
+}
+
+/// `Host.model!`: the model now, one reference for Roc.
+pub fn model(_: u32) abi.RocBox {
+    return A.modelRef();
+}
+
+/// `Host.env!`: the block's env now (empty when it went).
+pub fn env(block: u32) EnvList {
+    var e: std.ArrayList(u64) = .empty;
+    defer e.deinit(gpa);
+    _ = A.envOf(block, &e);
+    return if (e.items.len == 0) EnvList.empty() else EnvList.fromSlice(e.items, &engine.HOST);
+}
+
+/// The entry of a hosted function on a fiber: the canary and the watchdog.
+pub fn enter() void {
+    guard.enterHost();
+    if (ON) sched.hostTick();
+}
+pub fn leave() void {
+    guard.leaveHost();
+}
+
+fn answer(status: u16, num: u64, text: []const u8) Answer {
+    return .{ .status = status, .num = num, .text = if (text.len == 0) RocStr.empty() else RocStr.fromSlice(text, &engine.HOST), .body = Bytes.empty() };
+}
+
+/// An answer with bytes (copied into a Roc list).
+fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer {
+    var a = answer(status, num, text);
+    if (body.len > 0) a.body = Bytes.fromSlice(body, &engine.HOST);
+    return a;
+}
+
+fn waitStatus(ok: bool) Answer {
+    return answer(if (ok) 200 else 2, 0, "");
+}
+
+/// `Host.call!` (DESIGN 5.3). Borrows `text` and `body`; the caller drops both arguments.
+pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
+    switch (kind) {
+        0 => return answer(0, 0, ""),
+        5 => return answer(200, @bitCast(nowMs()), ""),
+        // The current URL: none on macOS.
+        6 => return answer(200, 0, ""),
+        16 => return digest(text, body),
+        70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
+        71 => {
+            store.set(num, text, body);
+            return answer(200, 0, "");
+        },
+        72 => {
+            store.remove(num, text);
+            return answer(200, 0, "");
+        },
+        73 => {
+            const ks = store.keysText(num);
+            defer gpa.free(ks);
+            return answerBytes(200, 0, "", ks);
+        },
+        80, 81, 84 => return fileCall(kind, num, text),
+        83 => {
+            store.release(num);
+            return answer(200, 0, "");
+        },
+        11, 14 => {
+            if (current()) |i| if (i.canceled) return answer(200, 0, "");
+            engine.log(text);
+            return answer(200, 0, "");
+        },
+        else => {},
+    }
+    const i = current() orelse guard.fatal("Host.call!: this kind runs in a task");
+    switch (kind) {
+        2 => {
+            note("t{d} sleep {d}", .{ i.serial, num });
+            const ok = sched.sleepFor(num *| ns_per_ms);
+            if (!ok) note("t{d} sleep: canceled", .{i.serial});
+            return waitStatus(ok);
+        },
+        3 => return waitStatus(sched.yieldTurn()),
+        13 => {
+            const seq = sched.beginWait() orelse return waitStatus(false);
+            parked.append(gpa, .{ .id = i.id, .seq = seq }) catch oom();
+            return waitStatus(sched.endWait());
+        },
+        12 => {
+            cancelKey(i.anchor, text, null);
+            return answer(200, 0, "");
+        },
+        17 => {
+            if (!i.canceled) enterKey(i, text);
+            return answer(200, 0, "");
+        },
+        1 => return http(i, num, text, body),
+        82 => return save(i, num, text, body),
+        40 => return workWait(i, num),
+        else => {
+            // Files and storage: M11 and M13.
+            note("t{d} kind {d}: not on this host yet", .{ i.serial, kind });
+            return answer(0, 0, "not on the macOS host yet");
+        },
+    }
+}
+
+/// Kind 16: the hash of `bytes` by the algorithm named in `alg` (status 0: unknown).
+fn digest(alg: []const u8, bytes: []const u8) Answer {
+    var out: [64]u8 = undefined;
+    const h = store.digest(alg, bytes, &out) orelse return answer(0, 0, "unknown digest");
+    return answerBytes(200, 0, "", h);
+}
+
+// ---------------------------------------------------------------- picked files (M13)
+//
+// Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
+// algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
+// (`num` the size), 6 unreadable (`text` why). `store.zig` reads on the main thread.
+
+fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
+    const f = store.find(num) orelse return answer(4, 0, "");
+    if (kind == 84) {
+        const u = store.url(f);
+        defer gpa.free(u);
+        return answer(200, 0, u);
+    }
+    var at: u64 = 0;
+    var len: u64 = std.math.maxInt(u64);
+    const ranged = kind == 80 and text.len > 0;
+    if (ranged) {
+        var it = std.mem.splitScalar(u8, text, '\t');
+        at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+    }
+    const bytes = store.read(f, at, len, !ranged) catch |e| return switch (e) {
+        error.TooLarge => answer(8, f.size, ""),
+        error.Unreadable => answer(6, 0, "cannot read the file"),
+    };
+    defer gpa.free(bytes);
+    if (kind == 80) return answerBytes(200, 0, "", bytes);
+    var out: [64]u8 = undefined;
+    const h = store.digest(text, bytes, &out) orelse return answer(6, 0, "unknown digest");
+    return answerBytes(200, 0, "", h);
+}
+
+// Kind 82, a save: `num` 0 saves `body`, a handle saves a copy of that file; `text` the
+// suggested name. Swift shows the save panel (`boink_host_save`) and answers with
+// `boink_engine_save_done`: 200 and where it went, 7 dismissed, 6 failed. A test run
+// records the save under its suggested name and answers at once (`store.record`).
+
+/// Swift: show the save panel for save `id` with the suggested name; write `body`, or copy
+/// the file at `path` when `path_len` > 0 (all borrowed for the call).
+extern fn boink_host_save(id: u32, name: [*]const u8, name_len: usize, body: [*]const u8, body_len: usize, path: [*]const u8, path_len: usize) void;
+
+const SaveWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, where: []u8 = &.{} };
+var save_waits: std.ArrayList(SaveWait) = .empty;
+var save_serial: u32 = 0;
+var files_sim = false;
+
+/// Test runs: saves are recorded, no panel (`boink_engine_test_files_sim`).
+pub fn filesSim(on: bool) void {
+    if (TRACE) files_sim = on;
+}
+
+fn save(i: *Info, num: u64, name: []const u8, body: []const u8) Answer {
+    if (i.canceled) return answer(2, 0, "");
+    var path: []const u8 = "";
+    var copy: []const u8 = body;
+    var owned: ?[]u8 = null;
+    defer if (owned) |o| gpa.free(o);
+    if (num != 0) {
+        const f = store.find(num) orelse return answer(4, 0, "");
+        path = f.path;
+        if (TRACE and files_sim) {
+            owned = store.read(f, 0, f.size, true) catch return answer(6, 0, "cannot read the file");
+            copy = owned.?;
+        }
+    }
+    if (TRACE and files_sim) {
+        note("t{d} save {s}", .{ i.serial, name });
+        store.record(name, copy);
+        return answer(200, 0, name);
+    }
+    const seq = sched.beginWait() orelse return answer(2, 0, "");
+    save_serial += 1;
+    const id = save_serial;
+    save_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    boink_host_save(id, name.ptr, name.len, copy.ptr, if (num != 0) 0 else copy.len, path.ptr, path.len);
+    const ok = sched.endWait();
+    const n = for (save_waits.items, 0..) |w, k| {
+        if (w.id == id) break k;
+    } else guard.fatal("save: a wait without its entry");
+    const w = save_waits.swapRemove(n);
+    defer gpa.free(w.where);
+    if (!ok or !w.done) return answer(2, 0, "");
+    return answer(w.status, 0, w.where);
+}
+
+fn saveDoneMain(id: u32, status: u16, where: []const u8) void {
+    for (save_waits.items) |*w| if (w.id == id and !w.done) {
+        w.done = true;
+        w.status = status;
+        w.where = gpa.dupe(u8, where) catch oom();
+        sched.wakeIf(w.task, w.seq);
+        return;
+    };
+}
+
+const SaveArgs = struct { id: u32, status: u16, where: []const u8 };
+fn doSaveDone(ctx: *anyopaque) void {
+    const a: *SaveArgs = @ptrCast(@alignCast(ctx));
+    saveDoneMain(a.id, a.status, a.where);
+}
+
+/// `boink_engine_save_done`: an entry of the main thread, then the tasks run.
+pub fn saveDone(id: u32, status: u16, where: []const u8) void {
+    var a = SaveArgs{ .id = id, .status = status, .where = where };
+    A.external("boink_engine_save_done", &doSaveDone, &a);
+}
+
+// ---------------------------------------------------------------- workers (kind 40, M18)
+//
+// `Worker.submit!` hands a pure job to `workers.zig` (`Host.work!`), which runs it on a
+// worker thread; `Worker.await!` waits for its answer here (`Host.call!` kind 40, num the
+// job's id): status 3 done (then `Host.work_take!`), 2 canceled, 7 timed out, 11 lost (the
+// text says why), 12 refused. The wait is a cancellation point: a canceled asker cancels its
+// jobs (`onCancel`), and so does an asker that ends (`onEnd`).
+
+/// `Host.work!`: from a task only (its jobs go with it). Takes the thunk.
+pub fn work(spec: []const u8, thunk: Callable) u64 {
+    const i = current() orelse {
+        Glue.decref(thunk);
+        return 0;
+    };
+    if (i.canceled) {
+        note("t{d} work dropped (canceled)", .{i.serial});
+        Glue.decref(thunk);
+        return 0;
+    }
+    return workers.submit(i.id, spec, thunk);
+}
+
+fn workWait(i: *Info, id: u64) Answer {
+    if (id == 0) return answer(if (i.canceled) 2 else 12, 0, "");
+    while (true) {
+        if (workers.answerOf(id)) |a| {
+            const r = answer(a.status, 0, a.msg);
+            workers.release(id);
+            return r;
+        }
+        const seq = sched.beginWait() orelse {
+            workers.cancel(id);
+            return answer(2, 0, "");
+        };
+        workers.setWaiter(id, .{ .task = i.id, .seq = seq });
+        if (!sched.endWait()) {
+            workers.cancel(id);
+            return answer(2, 0, "");
+        }
+    }
+}
+
+fn workWake(w: workers.Waiter) void {
+    sched.wakeIf(w.task, w.seq);
+}
+
+fn workNote(msg: []const u8) void {
+    note("{s}", .{msg});
+}
+
+fn doWorkDone(_: *anyopaque) void {
+    workers.deliver();
+}
+
+/// `boink_engine_work_done`: an entry of the main thread; then the tasks run.
+pub fn workDone() void {
+    var unit: u8 = 0;
+    A.external("boink_engine_work_done", &doWorkDone, &unit);
+}
+
+// ---------------------------------------------------------------- HTTP (kind 1, M12)
+//
+// `Io.request!`: `call!(1, timeout_ms, "METHOD URL\nname\tvalue\n...", body)`. The answer:
+// status 0 a network error (text: the message), 1 a timeout, 2 canceled, else the HTTP
+// status with the response headers as text (`name\tvalue` lines) and the body. A task waits
+// in place; Swift performs the transfer off the main thread and answers on the main thread
+// through `boink_engine_http_done`.
+
+/// Swift (`Http.swift`): start request `id` (the text and the body are borrowed for the call).
+extern fn boink_host_http_start(id: u32, req: [*]const u8, req_len: usize, body: [*]const u8, body_len: usize) void;
+/// Swift: the request is no longer wanted (canceled or timed out): stop it, answer nothing.
+extern fn boink_host_http_cancel(id: u32) void;
+
+/// A task waiting for request `id`, until `httpDone` fills it.
+const HttpWait = struct { id: u32, task: TaskId, seq: u32, done: bool = false, status: u16 = 0, head: []u8 = &.{}, body: Bytes = Bytes.empty() };
+var http_waits: std.ArrayList(HttpWait) = .empty;
+var http_serial: u32 = 0;
+
+fn httpFind(id: u32) ?usize {
+    for (http_waits.items, 0..) |w, n| if (w.id == id) return n;
+    return null;
+}
+
+fn firstLine(req: []const u8) []const u8 {
+    return req[0 .. std.mem.indexOfScalar(u8, req, '\n') orelse req.len];
+}
+
+fn http(i: *Info, timeout_ms: u64, req: []const u8, body: []const u8) Answer {
+    const seq = sched.beginWait() orelse return answer(2, 0, "");
+    http_serial += 1;
+    const id = http_serial;
+    http_waits.append(gpa, .{ .id = id, .task = i.id, .seq = seq }) catch oom();
+    if (timeout_ms > 0) sched.timerIn(timeout_ms *| ns_per_ms, seq);
+    note("t{d} http {d} {s}", .{ i.serial, id, firstLine(req) });
+    const sim = TRACE and sim_on;
+    if (sim) simStart(id, firstLine(req)) else boink_host_http_start(id, req.ptr, req.len, body.ptr, body.len);
+    const ok = sched.endWait();
+    const n = httpFind(id) orelse guard.fatal("http: a wait without its entry");
+    const w = http_waits.swapRemove(n);
+    defer gpa.free(w.head);
+    var got = w.body;
+    // Handed to the answer when it is used, released otherwise.
+    defer got.decref(&engine.HOST);
+    if (ok and w.done) {
+        note("t{d} http {d} answered {d}", .{ i.serial, id, w.status });
+        var a = answer(w.status, 0, w.head);
+        a.body = got;
+        got = Bytes.empty();
+        return a;
+    }
+    // Canceled, or timed out: the transfer stops and its answer, if it comes, is dropped.
+    if (sim) simGone(id) else boink_host_http_cancel(id);
+    note("t{d} http {d} {s}", .{ i.serial, id, if (ok) "timed out" else "canceled" });
+    return answer(if (ok) 1 else 2, 0, "");
+}
+
+/// The answer of request `id`, on the main thread through the adapter's entry. Dropped when
+/// the request is not waited for any more.
+fn httpDone(id: u32, status: u16, head: []const u8, body: []const u8) void {
+    const n = httpFind(id) orelse return;
+    const w = &http_waits.items[n];
+    if (w.done) return;
+    w.done = true;
+    w.status = status;
+    w.head = gpa.dupe(u8, head) catch oom();
+    // The Roc list is made here, straight from the host's bytes (one copy of the body).
+    w.body = if (body.len == 0) Bytes.empty() else Bytes.fromSlice(body, &engine.HOST);
+    sched.wakeIf(w.task, w.seq);
+}
+
+const DoneArgs = struct { id: u32, status: u16, head: []const u8, body: []const u8 };
+fn doDone(ctx: *anyopaque) void {
+    const a: *DoneArgs = @ptrCast(@alignCast(ctx));
+    httpDone(a.id, a.status, a.head, a.body);
+}
+
+/// `boink_engine_http_done`: an entry of the main thread, then the tasks run.
+pub fn httpAnswer(id: u32, status: u16, head: []const u8, body: []const u8) void {
+    var a = DoneArgs{ .id = id, .status = status, .head = head, .body = body };
+    A.external("boink_engine_http_done", &doDone, &a);
+}
+
+// ---------------------------------------------------------------- simulated HTTP (test runs)
+//
+// The spec steps `stub-http`, `stub-http-reject`, `run-effect` and `expect-pending-effects`
+// (packages/spec `Step.macos_runs`; the rules of `Native.roc`): a request waits, in send
+// order, until `run-effect N` answers it from the last stub for its URL; a timeout and a
+// cancel take it out of the waiting. The Linux host and the Swift test host both call these
+// entries (`boink_engine_test_*`), so the two runners cannot differ. Test runs only: the
+// release library has none of it.
+
+const SimState = enum { pending, ran, gone };
+const SimReq = struct { id: u32, method: []u8, url: []u8, state: SimState = .pending };
+/// A stub: `reject` 0 answers `status`, `head` and `body` to `url`; 1 (network) and 2
+/// (timeout) are a `stub-http-reject` of the stub labeled `label` (or of `url`), with `head`
+/// the detail.
+const Stub = struct { label: []u8, url: []u8, reject: u8 = 0, status: u16 = 0, head: []u8 = &.{}, body: []u8 = &.{} };
+var sim_on = false;
+var sim_reqs: std.ArrayList(SimReq) = .empty;
+var sim_stubs: std.ArrayList(Stub) = .empty;
+var sim_msg: []u8 = &.{};
+
+pub fn simSet(on: bool) void {
+    if (TRACE) sim_on = on;
+}
+
+fn simDeinit() void {
+    for (sim_reqs.items) |r| {
+        gpa.free(r.method);
+        gpa.free(r.url);
+    }
+    sim_reqs.deinit(gpa);
+    for (sim_stubs.items) |s| {
+        gpa.free(s.label);
+        gpa.free(s.url);
+        gpa.free(s.head);
+        gpa.free(s.body);
+    }
+    sim_stubs.deinit(gpa);
+    gpa.free(sim_msg);
+    sim_msg = &.{};
+    sim_on = false;
+}
+
+fn simStart(id: u32, line: []const u8) void {
+    const sp = std.mem.indexOfScalar(u8, line, ' ') orelse line.len;
+    const url = if (sp < line.len) line[sp + 1 ..] else "";
+    sim_reqs.append(gpa, .{ .id = id, .method = gpa.dupe(u8, line[0..sp]) catch oom(), .url = gpa.dupe(u8, url) catch oom() }) catch oom();
+}
+
+fn simGone(id: u32) void {
+    for (sim_reqs.items) |*r| if (r.id == id) {
+        r.state = .gone;
+    };
+}
+
+/// `stub-http`: `head` is `name\tvalue\n` lines.
+pub fn simStub(label: []const u8, url: []const u8, status: u16, head: []const u8, body: []const u8) void {
+    sim_stubs.append(gpa, .{ .label = gpa.dupe(u8, label) catch oom(), .url = gpa.dupe(u8, url) catch oom(), .status = status, .head = gpa.dupe(u8, head) catch oom(), .body = gpa.dupe(u8, body) catch oom() }) catch oom();
+}
+
+/// `stub-http-reject`: `kind` 1 network, 2 timeout.
+pub fn simReject(label: []const u8, kind: u8, detail: []const u8) void {
+    sim_stubs.append(gpa, .{ .label = gpa.dupe(u8, label) catch oom(), .url = &.{}, .reject = kind, .head = gpa.dupe(u8, detail) catch oom() }) catch oom();
+}
+
+/// The stub of `url`: the last stub for the URL wins, and a reject names that stub's label
+/// or the URL itself (`stub_for` of Native.roc).
+fn simStubFor(url: []const u8) ?*const Stub {
+    var found: ?*const Stub = null;
+    var label = url;
+    for (sim_stubs.items) |*s| {
+        if (s.reject == 0 and std.mem.eql(u8, s.url, url)) {
+            found = s;
+            label = s.label;
+        } else if (s.reject != 0 and (std.mem.eql(u8, s.label, label) or std.mem.eql(u8, s.label, url))) {
+            found = s;
+        }
+    }
+    return found;
+}
+
+pub fn simPending() u32 {
+    var n: u32 = 0;
+    for (sim_reqs.items) |r| {
+        if (r.state == .pending) n += 1;
+    }
+    return n;
+}
+
+fn simFail(comptime f: []const u8, args: anytype) []const u8 {
+    gpa.free(sim_msg);
+    sim_msg = std.fmt.allocPrint(gpa, f, args) catch oom();
+    return sim_msg;
+}
+
+/// `run-effect N`: request N (one-based, in send order) gets its stub. The reason, or "".
+pub fn simRun(n: u64) []const u8 {
+    if (n == 0 or n > sim_reqs.items.len) return simFail("no effect {d}: {d} sent", .{ n, sim_reqs.items.len });
+    const r = &sim_reqs.items[n - 1];
+    if (r.state != .pending) return simFail("effect {d} ({s} {s}) already ran", .{ n, r.method, r.url });
+    const s = simStubFor(r.url) orelse return simFail("no stub for {s} {s}", .{ r.method, r.url });
+    r.state = .ran;
+    switch (s.reject) {
+        0 => httpAnswer(r.id, s.status, s.head, s.body),
+        1 => httpAnswer(r.id, 0, s.head, ""),
+        else => httpAnswer(r.id, 1, "", ""),
+    }
+    return "";
+}

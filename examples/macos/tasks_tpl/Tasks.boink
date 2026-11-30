@@ -1,0 +1,63 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# Tasks on the macOS platform (step M9): `Io` tasks on the Zig scheduler of the engine
+# adapter, with writers (docs/BOINK_TASK_WRITES.md 3.2). `Load` shows "loading" and starts
+# a task under the key "load" that sleeps 100 ms and then writes `value` through its
+# writer; a second click while it runs cancels it and starts a new one (`latest!`). `Slow`
+# is inside `{#if shown}`: its task is owned by that block, so `Hide` cancels it before
+# its write. `Deep` starts a task that recurses until its fiber's stack runs out: the stack
+# guard abandons the task (R14), and the app goes on.
+Model : { value : Str, loads : U64, shown : Bool }
+
+load! : Io({}), Writer(Str) => Try({}, [Canceled])
+load! = |io, w| {
+	io.sleep!(100)?
+	t = io.now!()
+	w.write!(|_| "loaded at ${t.to_str()}")
+	Ok({})
+}
+
+# Not a tail call: each level keeps a frame until the stack runs out.
+deep : I64 -> I64
+deep = |n| if n <= 0 0 else deep(n - 1) + 1
+
+deep! : Io({}), Writer(Str) => Try({}, [Canceled])
+deep! = |io, w| {
+	# The depth comes from the host, so the compiler cannot run it at compile time.
+	d = deep(1_000_000_000 + io.now!() % 2)
+	w.write!(|_| "deep ${d.to_str()}")
+	Ok({})
+}
+
+slow! : Io({}), Writer(Str) => Try({}, [Canceled])
+slow! = |io, w| {
+	io.sleep!(200)?
+	w.write!(|_| "slow")
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { value: "none", loads: 0, shown: Bool.True }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{value}</text>
+	<text>{loads}</text>
+	<hstack spacing={8}>
+		<button onclick={|_|
+			value = "loading"
+			loads = loads + 1
+			ctx.at(value).latest!("load", load!)
+		}>Load</button>
+		<button onclick={|_| shown = !shown}>Hide</button>
+		<button onclick={|_| ctx.at(value).run!(deep!)}>Deep</button>
+	</hstack>
+	{#if shown}
+		<button onclick={|_| ctx.at(value).run!(slow!)}>Slow</button>
+	{/if}
+</vstack>

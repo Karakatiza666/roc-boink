@@ -1,0 +1,93 @@
+// From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, UPL 1.0 (see platforms/macos/LICENSE-UPL)
+// The application: one window hosting one engine instance (A1), a menu with Quit, and
+// the window sized again when its screen changes (A2).
+//
+// Changed from upstream host/App.swift: no Reload (decision O6: no Command-R reload), no
+// `ROC_APPEARANCE` (step M20), no spec run (step M3), no benchmark (step M17); the engine
+// is the Zig adapter (`Host.start`, `Host.stop`); a test build runs a step list instead
+// (`BOINK_STEPS`, test/Steps.swift).
+
+import AppKit
+
+// MARK: - The application
+
+/// The app's window. AppKit keeps a window within its screen's visible area when it is
+/// shown, so the size a window settles at would depend on the display a driven run is
+/// on. In a driven run the window keeps the size the host gives it, within the room of
+/// `SpecScreen`; otherwise it is constrained as any window is, and the host keeps it
+/// within its screen (`Host.windowRoom`).
+final class HostWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        driven ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var host: Host?
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let window = HostWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 200),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false)
+        window.title = ProcessInfo.processInfo.processName
+        #if BOINK_TEST
+        // `BOINK_APPEARANCE=dark` forces the appearance of a test run (the Mac's setting
+        // does not decide it).
+        switch ProcessInfo.processInfo.environment["BOINK_APPEARANCE"] {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        // A run does not depend on the Mac's setting: light unless forced.
+        default: NSApp.appearance = NSAppearance(named: .aqua)
+        }
+        #endif
+        let host = Host(window: window)
+        self.host = host
+        #if BOINK_TEST
+        if let steps = ProcessInfo.processInfo.environment["BOINK_STEPS"] {
+            // As a script does, a step run never takes keyboard focus.
+            window.center()
+            window.orderFrontRegardless()
+            exit(StepRun(host).run(steps))
+        }
+        #endif
+        // The app's local store (Files.swift), then its arguments as its flags (`init!`'s
+        // first argument).
+        loadStorage()
+        host.start(flags: CommandLine.arguments.dropFirst().joined(separator: " "), check: driven)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        // Sized again for the screen it is shown on.
+        host.refit()
+        window.delegate = self
+    }
+
+    /// The window moved to another screen, or the screens changed: the window keeps
+    /// within the room it now has (`Host.windowRoom`). After the change, between turns:
+    /// AppKit may report it from inside a resize the host itself made.
+    func windowDidChangeScreen(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
+    func applicationDidChangeScreenParameters(_ note: Notification) { DispatchQueue.main.async { self.host?.refit() } }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    /// Closing the window or quitting tears the engine down once.
+    func applicationWillTerminate(_ note: Notification) { host?.stop() }
+}
+
+@main
+struct Main {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let menu = NSMenu()
+        let item = NSMenuItem()
+        item.submenu = NSMenu()
+        item.submenu?.addItem(withTitle: "Quit \(ProcessInfo.processInfo.processName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(item)
+        app.mainMenu = menu
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

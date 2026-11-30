@@ -412,7 +412,7 @@ import core.Ctx
 roc build --opt=speed --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-`www/index.html` imports `runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with the check platform.
+`www/index.html` imports `runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with the check platform. Storage (`storage_get!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.
 
 ## Run an app
 

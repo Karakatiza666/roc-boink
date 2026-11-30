@@ -1,0 +1,36 @@
+<script lang="roc">
+import core.Ctx
+
+# The animation gate app on macOS (docs/TEMPLATE_TARGETS.md T18d, docs/ANIMATION_ENGINES.md 6.4):
+# a fade-in and a fade-out, the twin of examples/dvui_tpl/fade. The engine is macos.MacAnim:
+# `in:fade` lowers to `MacAnim.intro(MacAnim.fade({ duration: 200 }))`. The Linux test host
+# (tests/macos/fade.steps) counts the INTRO, LEAVE, REVIVE and FLIP records; the Core Animation
+# player (platforms/macos/host/Anim.swift, T18c) plays them, and specs/fade.scm checks its
+# values at fixed times on the fake clock. `rotate` moves the last item of a keyed each to the
+# front: its items play their moves (`animate:flip`, FLIP).
+Model : { open : Bool, items : List(Str) }
+
+# The last item first.
+rotate : List(Str) -> List(Str)
+rotate = |xs|
+	match xs.last() {
+		Ok(z) => [z].concat(xs.drop_last(1))
+		Err(_) => xs
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False, items: ["a", "b", "c"] }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>toggle</button>
+	{#if open}
+		<text in:fade={{ duration: 200 }} out:fade={{ duration: 200 }}>hello</text>
+	{/if}
+	<button onclick={|_| items = rotate(items)}>rotate</button>
+	{#each items as t (t)}
+		<text animate:flip={{ duration: 200, easing: Linear }}>{t}</text>
+	{/each}
+</vstack>

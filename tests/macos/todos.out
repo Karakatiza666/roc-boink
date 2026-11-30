@@ -1,0 +1,124 @@
+> start
+= TEMPLATE 1 PROTO 11 ATTRDEF 16 HANDLER 3 SLOT 1 CLONE 1 TEXT 1 ATTR 12 PROP 2 | views 7 calls 16 blocks 1
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "All")
+    (list :opening-height "320" :width "fill" :height "fill")
+    (text :color "secondary-label" "0" " left")))
+> type text-field "mlk"
+= PROP 1 | views 0 calls 1 blocks 1
+> caret text-field
+caret focused 3
+> select text-field 1
+> type text-field "i"
+= PROP 1 | views 0 calls 1 blocks 1
+> caret text-field
+caret focused 2
+> submit form
+= TEMPLATE 1 PROTO 4 ATTRDEF 8 HANDLER 2 CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 12 blocks 2
+> caret text-field
+caret focused 0
+> fill text-field "eggs"
+= PROP 1 | views 0 calls 1 blocks 2
+> submit form
+= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 14 blocks 3
+> fill text-field "bread"
+= PROP 1 | views 0 calls 1 blocks 3
+> submit form
+= CLONE 1 TEXT 1 ATTR 8 PROP 1 | views 3 calls 16 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "All")
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "milk" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "bread" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
+    (text :color "secondary-label" "3" " left")))
+> toggle checkbox "eggs"
+= TEXT 1 ATTR 1 | views 0 calls 3 blocks 4
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "All")
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "milk" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "true" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "bread" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
+    (text :color "secondary-label" "2" " left")))
+> choose segmented "Active"
+= PROP 1 REMOVE 1 | views 0 calls 2 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "Active")
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "milk" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "bread" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
+    (text :color "secondary-label" "2" " left")))
+> choose segmented "Done"
+= CLONE 1 ATTR 8 PROP 1 REMOVE 2 | views 3 calls 10 blocks 2
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "Done")
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "true" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
+    (text :color "secondary-label" "2" " left")))
+> choose segmented "All"
+= CLONE 2 ATTR 16 PROP 1 | views 6 calls 18 blocks 4
+> click button "Delete" @0
+= TEXT 1 REMOVE 1 | views 0 calls 6 blocks 3
+> dump
+(window
+  (vstack :spacing "8" :padding "16 16 16 16" :align "fill" :width "at-least:360"
+    (form :spacing "8"
+      (text-field :value "" :placeholder "What needs to be done?" :width "fill")
+      (button :submit "" :role "default" "Add"))
+    (segmented :choices "All\nActive\nDone" :value "All")
+    (list :opening-height "320" :width "fill" :height "fill"
+      (row :spacing "8" :align "center"
+        (checkbox :title "eggs" :checked "true" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete"))
+      (row :spacing "8" :align "center"
+        (checkbox :title "bread" :checked "false" :width "fill")
+        (button :bezel "borderless" :icon "symbol:trash" :title-display "hidden" "Delete")))
+    (text :color "secondary-label" "1" " left")))
+> render
+<vstack spacing="8" padding="16 16 16 16" align="fill" width="at-least:360"><form spacing="8"><text-field value="" placeholder="What needs to be done?" width="fill"></text-field><button submit="" role="default">Add</button></form><segmented choices="All
+Active
+Done" value="All"></segmented><list opening-height="320" width="fill" height="fill"><row spacing="8" align="center"><checkbox title="eggs" checked="true" width="fill"></checkbox><button bezel="borderless" icon="symbol:trash" title-display="hidden">Delete</button></row><row spacing="8" align="center"><checkbox title="bread" checked="false" width="fill"></checkbox><button bezel="borderless" icon="symbol:trash" title-display="hidden">Delete</button></row></list><text color="secondary-label">1 left</text></vstack>

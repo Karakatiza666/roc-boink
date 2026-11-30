@@ -7,20 +7,32 @@
 //! - the Roc runtime symbols that compiled Roc code calls (`roc_alloc`, `roc_dealloc`,
 //!   `roc_realloc`, `roc_dbg`, `roc_expect_failed`, `roc_crashed`), over libSystem's
 //!   `malloc` (16-byte aligned on arm64 macOS, the largest alignment Roc asks for);
-//! - the hosted functions of platforms/macos/Host.roc (`roc_timer`, `roc_cancel`,
-//!   `roc_fail`, `roc_log`, `roc_edit`);
+//! - the hosted functions of platforms/macos/Host.roc: stage 1 (`roc_timer`,
+//!   `roc_cancel`, `roc_fail`, `roc_log`, `roc_edit`) and the tasks of M9 (`roc_call`,
+//!   `roc_write`, `roc_model`, `roc_env`, `roc_start`, `roc_cancel_key`: `tasks.zig`) and
+//!   the await settle of M10 (`roc_settle`) and the workers of M18 (`roc_work`,
+//!   `roc_work_take`: `workers.zig`);
 //! - the C entries `boink_engine_*`.
 //!
 //! It calls (undefined in the library, checked by `nm_check.zig`): the Roc entry points
 //! of the app (`roc_init`, `roc_view`, `roc_render`, `roc_drop_*`), the host callbacks
-//! `boink_host_fatal` and `boink_host_log` (Swift), and libSystem names.
+//! `boink_host_fatal`, `boink_host_log` and `boink_host_now` (Swift), and libSystem names.
 //!
-//! All entries are for the main thread. Mutating entries are not reentrant (a call from
-//! inside the engine is fatal).
+//! All entries are for the main thread, and so are the tasks (fibers on the main thread).
+//! Worker jobs (M18) run pure Roc code on threads of their own: there the runtime symbols
+//! check the job's stop flag and canary, and a crash loses only the job.
+//! Mutating entries are not reentrant (a call from inside the engine is fatal). The Roc
+//! runtime symbols and the hosted functions start with the fiber guard's canary
+//! (`guard.enterHost`), so a task that runs out of stack is abandoned before host code
+//! runs; `roc_crashed` on a fiber abandons the task (R14), on the main stack it is fatal.
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
+const tasks = @import("tasks.zig");
+const store = @import("store.zig");
+const workers = @import("workers.zig");
+const guard = tasks.guard;
 
 comptime {
     // The layouts the engine reads, from the entry point types: a change in
@@ -38,6 +50,9 @@ comptime {
     if (@FieldType(RA, "model") != abi.RocBox or @FieldType(RA, "env") != Real.EnvList or @FieldType(RA, "time") != i64 or
         @FieldType(RA, "status") != u16 or @FieldType(RA, "value") != abi.RocStr) @compileError("reply argument layout (Host.roc)");
     if (@typeInfo(@TypeOf(abi.roc_timer)).@"fn".param_types[3].? != abi.RocErasedCallable) @compileError("Host.timer! reply");
+    if (@FieldType(Real.WriteArg, "env") != Real.EnvList or @FieldType(Real.WriteArg, "model") != abi.RocBox) @compileError("Host.write! argument layout");
+    if (@typeInfo(@TypeOf(abi.roc_call)).@"fn".return_type.? != tasks.Answer) @compileError("Host.call! answer");
+    if (@typeInfo(@TypeOf(abi.roc_settle)).@"fn".param_types[1].? != *abi.Template) @compileError("Host.settle! table");
     if (@sizeOf(ops.Op) != 36) @compileError("boink_op layout (boink_engine.h)");
 }
 
@@ -57,6 +72,11 @@ extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 fn fatal(msg: []const u8) noreturn {
     boink_host_fatal(msg.ptr, msg.len);
 }
+pub const fatalMsg = fatal;
+/// A line for the host log (level 0).
+pub fn log(msg: []const u8) void {
+    boink_host_log(0, msg.ptr, msg.len);
+}
 fn panicFatal(msg: []const u8, _: ?usize) noreturn {
     var buf: [600]u8 = undefined;
     fatal(std.fmt.bufPrint(&buf, "engine panic: {s}", .{msg[0..@min(msg.len, 512)]}) catch "engine panic");
@@ -69,23 +89,53 @@ pub const panic = std.debug.FullPanic(panicFatal);
 // ---------------------------------------------------------------------------
 
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) *anyopaque {
+    // A worker job (M18, `workers.zig`): a stop request or the canary unwinds it here.
+    if (workers.onJob()) |w| {
+        workers.check(w);
+        if (alignment > 16) workers.outOfMemory(w);
+        return malloc(len) orelse workers.outOfMemory(w);
+    }
+    guard.enterHost();
+    defer guard.leaveHost();
     if (alignment > 16) fatal("roc_alloc: alignment > 16");
     return malloc(len) orelse fatal("roc_alloc: out of memory");
 }
 export fn roc_dealloc(p: *anyopaque, _: usize) callconv(.c) void {
+    guard.enterHost();
+    defer guard.leaveHost();
     free(p);
 }
 export fn roc_realloc(p: *anyopaque, n: usize, _: usize) callconv(.c) *anyopaque {
+    if (workers.onJob()) |w| {
+        workers.check(w);
+        return realloc(p, n) orelse workers.outOfMemory(w);
+    }
+    guard.enterHost();
+    defer guard.leaveHost();
     return realloc(p, n) orelse fatal("roc_realloc: out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
+    if (workers.onWorkerThread()) return workers.stderr("dbg (worker): ", b[0..l]);
     boink_host_log(1, b, l);
 }
 export fn roc_expect_failed(b: [*]const u8, l: usize) callconv(.c) void {
+    if (workers.onWorkerThread()) return workers.stderr("expect failed (worker): ", b[0..l]);
     boink_host_log(2, b, l);
 }
-/// No fibers in stage 1 (T4f): a crash ends the app.
+/// The message of the last `roc_crashed` on a fiber (the task layer logs it).
+pub var crash_msg: [512]u8 = undefined;
+pub var crash_len: usize = 0;
+
+/// In a worker job: the job is lost. On a fiber: the task is abandoned (R14). On the main
+/// stack: the app ends.
 export fn roc_crashed(b: [*]const u8, l: usize) callconv(.c) void {
+    // In a worker job: the job is lost, the app goes on (M18).
+    if (workers.onJob()) |w| workers.crashed(w, b[0..l]);
+    if (guard.onFiber()) {
+        crash_len = @min(l, crash_msg.len);
+        @memcpy(crash_msg[0..crash_len], b[0..crash_len]);
+        guard.abandon(.crash);
+    }
     var buf: [600]u8 = undefined;
     fatal(std.fmt.bufPrint(&buf, "roc crashed: {s}", .{b[0..@min(l, 512)]}) catch "roc crashed");
 }
@@ -111,7 +161,7 @@ fn hCrashed(_: *abi.RocHost, b: [*]const u8, l: usize) callconv(.c) void {
 
 var env_byte: u8 = 0;
 /// The context of the glue's helpers (strings, lists, drops): the same heap as Roc's.
-var HOST = abi.RocHost{
+pub var HOST = abi.RocHost{
     .env = @ptrCast(&env_byte),
     .roc_alloc = &hAlloc,
     .roc_dealloc = &hDealloc,
@@ -130,7 +180,7 @@ fn bytesOf(s: *const abi.RocStr) []const u8 {
 const EMPTY_STR = abi.RocStr.empty();
 
 /// The engine's heap: libSystem's malloc through the C allocator interface.
-const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
+pub const heap: std.mem.Allocator = .{ .ptr = undefined, .vtable = &.{
     .alloc = cAlloc,
     .resize = std.mem.Allocator.noResize,
     .remap = cRemap,
@@ -218,9 +268,16 @@ const Real = struct {
     pub fn replyArg(m: abi.RocBox, env: EnvList, time: i64) ReplyArg {
         return .{ .model = m, .env = env, .status = 0, .headers = HeaderList.empty(), .body = abi.RocListWith(u8, false).empty(), .time = time, .value = abi.RocStr.empty() };
     }
+    /// The one argument of a task write (`Host.write!`): `{ model, env }`.
+    pub const WriteArg = abi.__AnonStruct_64f74e7884c6c089;
+    pub fn writeArg(m: abi.RocBox, env: []const u64) WriteArg {
+        return .{ .model = m, .env = if (env.len == 0) EnvList.empty() else EnvList.fromSlice(env, &HOST) };
+    }
 };
 
-const A = adapter.Adapter(Real);
+pub const callErased = Real.callErased;
+
+pub const A = adapter.Adapter(Real);
 
 // ---------------------------------------------------------------------------
 // The hosted functions (platforms/macos/Host.roc). Roc gives each argument owned.
@@ -248,6 +305,66 @@ export fn roc_edit(op: abi.RocStr, nums: abi.RocStr) callconv(.c) void {
     nums.decref(&HOST);
 }
 
+// The task hosted functions (M9, `tasks.zig`). Each one starts with the canary and the
+// watchdog (`tasks.enter`), as the DVUI host's do.
+
+export fn roc_call(kind: u32, num: u64, text: abi.RocStr, body: abi.RocListWith(u8, false)) callconv(.c) tasks.Answer {
+    tasks.enter();
+    defer tasks.leave();
+    // A kind that waits holds nothing of Roc's: `tasks.call` copies what it keeps.
+    defer body.decref(&HOST);
+    defer text.decref(&HOST);
+    return tasks.call(kind, num, bytesOf(&text), body.items());
+}
+export fn roc_write(block: u32, mode: u32, f: abi.RocErasedCallable) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    tasks.write(block, mode, f);
+}
+export fn roc_model(block: u32) callconv(.c) abi.RocBox {
+    tasks.enter();
+    defer tasks.leave();
+    return tasks.model(block);
+}
+export fn roc_env(block: u32) callconv(.c) abi.RocListWith(u64, false) {
+    tasks.enter();
+    defer tasks.leave();
+    return tasks.env(block);
+}
+export fn roc_start(block: u32, key: abi.RocStr, f: abi.RocErasedCallable) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    defer key.decref(&HOST);
+    tasks.start(block, bytesOf(&key), f);
+}
+export fn roc_cancel_key(block: u32, key: abi.RocStr) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    defer key.decref(&HOST);
+    tasks.cancelKeyOf(block, bytesOf(&key));
+}
+/// `Host.settle!` (step M10): the end of an await's task, with the box of its settled
+/// part's table (owned).
+export fn roc_settle(block: u32, table: *abi.Template) callconv(.c) void {
+    tasks.enter();
+    defer tasks.leave();
+    tasks.settle(block, table);
+}
+
+/// `Host.work!` (step M18): a job for a worker thread (owned spec and thunk); its id.
+export fn roc_work(spec: abi.RocStr, thunk: abi.RocErasedCallable) callconv(.c) u64 {
+    tasks.enter();
+    defer tasks.leave();
+    defer spec.decref(&HOST);
+    return tasks.work(bytesOf(&spec), thunk);
+}
+/// `Host.work_take!`: the answer of a done job, handed over.
+export fn roc_work_take(id: u64) callconv(.c) abi.RocErasedCallable {
+    tasks.enter();
+    defer tasks.leave();
+    return workers.take(id);
+}
+
 // ---------------------------------------------------------------------------
 // The C entries (boink_engine.h)
 // ---------------------------------------------------------------------------
@@ -260,6 +377,7 @@ fn bytes(p: ?[*]const u8, n: usize) []const u8 {
 const FLAG_CHECK: u32 = 1;
 
 export fn boink_engine_start(flags_ptr: ?[*]const u8, flags_len: usize, flags: u32) callconv(.c) void {
+    tasks.init();
     A.start(bytes(flags_ptr, flags_len), flags & FLAG_CHECK != 0);
 }
 export fn boink_engine_dispatch(block: u32, handler: u32, data: ?[*]const u8, len: usize) callconv(.c) u32 {
@@ -270,6 +388,9 @@ export fn boink_engine_fire(block: u32, sub: u32, data: ?[*]const u8, len: usize
 }
 export fn boink_engine_timer(id: u32, time_ms: i64) callconv(.c) u32 {
     return @intFromBool(A.timer(id, time_ms));
+}
+export fn boink_engine_left(block: u32) callconv(.c) u32 {
+    return @intFromBool(A.left(block));
 }
 export fn boink_engine_live(block: u32) callconv(.c) u32 {
     return @intFromBool(A.live(block));
@@ -291,12 +412,10 @@ export fn boink_engine_ops_clear() callconv(.c) void {
 
 var RENDER_OUT: std.ArrayList(u8) = .empty;
 
-/// The static render (`View.render`) of the model, valid until the next call.
+/// The static render of the model (`View.render_in` in law mode, each settled await part
+/// as the render of its table's op 0), valid until the next call.
 export fn boink_engine_render(len: *usize) callconv(.c) [*]const u8 {
-    const s = A.render();
-    RENDER_OUT.clearRetainingCapacity();
-    RENDER_OUT.appendSlice(heap, bytesOf(&s)) catch fatal("engine: out of memory");
-    s.decref(&HOST);
+    A.render(&RENDER_OUT);
     len.* = RENDER_OUT.items.len;
     return RENDER_OUT.items.ptr;
 }
@@ -309,7 +428,152 @@ export fn boink_engine_check_report(len: *usize) callconv(.c) [*]const u8 {
     return r.ptr;
 }
 
+/// An HTTP answer (M12, `Http.swift`; main thread): request `id` of `boink_host_http_start`
+/// got status `status` (0 a network error, with the message as `head`; 1 a timeout), the
+/// response headers as `name\tvalue\n` lines in `head`, and the body. An answer for a request
+/// that is not waited for any more is dropped.
+export fn boink_engine_http_done(id: u32, status: u16, head_ptr: ?[*]const u8, head_len: usize, body_ptr: ?[*]const u8, body_len: usize) callconv(.c) void {
+    tasks.httpAnswer(id, status, bytes(head_ptr, head_len), bytes(body_ptr, body_len));
+}
+
+/// Worker answers are waiting (M18: after `boink_host_work_wake`, on the main thread):
+/// deliver them; the tasks run before it returns.
+export fn boink_engine_work_done() callconv(.c) void {
+    tasks.workDone();
+}
+
+/// Storage (M11, `store.zig`): an entry of the app's local store (`area` 0) or session store
+/// (1), with no write back: Swift loads the defaults dictionary with it before the start.
+export fn boink_engine_storage_put(area: u32, key_ptr: ?[*]const u8, key_len: usize, value_ptr: ?[*]const u8, value_len: usize) callconv(.c) void {
+    store.put(area, bytes(key_ptr, key_len), bytes(value_ptr, value_len));
+}
+
+/// A picked file (M13; a file button's open panel or a drop): its path, name, media type
+/// and size. The handle for the `files` event, or 0 when the engine keeps 64 already.
+export fn boink_engine_file_add(path_ptr: ?[*]const u8, path_len: usize, name_ptr: ?[*]const u8, name_len: usize, mime_ptr: ?[*]const u8, mime_len: usize, size: u64) callconv(.c) u32 {
+    return store.addPath(bytes(path_ptr, path_len), bytes(name_ptr, name_len), bytes(mime_ptr, mime_len), size);
+}
+
+/// The end of save `id` of `boink_host_save` (main thread): 200 and where it went, 7
+/// dismissed, 6 failed (`where` why). The tasks run before it returns.
+export fn boink_engine_save_done(id: u32, status: u16, where_ptr: ?[*]const u8, where_len: usize) callconv(.c) void {
+    tasks.saveDone(id, status, bytes(where_ptr, where_len));
+}
+
 export fn boink_engine_deinit() callconv(.c) void {
+    tasks.deinit();
     A.deinit();
     RENDER_OUT.deinit(heap);
+    RENDER_OUT = .empty;
+}
+
+// ---------------------------------------------------------------------------
+// Test entries: only when the root module declares `boink_test_entries` (the Linux test
+// host, `linux_host.zig`, and the test variant of the Swift library, `test_root.zig`).
+// The release library has none, so they cost it 0 B.
+// ---------------------------------------------------------------------------
+
+/// The hole calls of the engine's last mount or refresh.
+fn testCalls() callconv(.c) u32 {
+    return A.E.STAT_CALLS;
+}
+
+/// ns of the convention check in the last entry: the benchmark's engine time leaves it out.
+fn testCheckNs() callconv(.c) u64 {
+    return A.CHECK_NS;
+}
+
+/// The task trace since the last call (`tasks.zig`), valid until the next entry.
+fn testTrace(len: *usize) callconv(.c) [*]const u8 {
+    const t = tasks.takeTrace();
+    len.* = t.len;
+    return t.ptr;
+}
+
+/// Live tasks.
+fn testTasks() callconv(.c) u32 {
+    return tasks.liveCount();
+}
+
+/// Simulated HTTP (the spec steps of `Step.macos_runs`; `tasks.zig`): on, every request waits
+/// in the simulation instead of going to `boink_host_http_start`.
+fn testHttpSim(on: u32) callconv(.c) void {
+    tasks.simSet(on != 0);
+}
+/// `stub-http`: label, url, status, headers (`name\tvalue\n` lines), body.
+fn testStubHttp(l: ?[*]const u8, ln: usize, u: ?[*]const u8, un: usize, status: u32, h: ?[*]const u8, hn: usize, b: ?[*]const u8, bn: usize) callconv(.c) void {
+    tasks.simStub(bytes(l, ln), bytes(u, un), @intCast(status), bytes(h, hn), bytes(b, bn));
+}
+/// `stub-http-reject`: label, kind (1 network, 2 timeout), detail.
+fn testStubReject(l: ?[*]const u8, ln: usize, kind: u32, d: ?[*]const u8, dn: usize) callconv(.c) void {
+    tasks.simReject(bytes(l, ln), @intCast(kind), bytes(d, dn));
+}
+/// `run-effect N`: "" when it ran, else the reason.
+fn testRunEffect(n: u64, len: *usize) callconv(.c) [*]const u8 {
+    const r = tasks.simRun(n);
+    len.* = r.len;
+    return r.ptr;
+}
+/// `expect-pending-effects`: the requests waiting for `run-effect`.
+fn testPendingEffects() callconv(.c) u32 {
+    return tasks.simPending();
+}
+
+/// `worker-pool N` (M18): at most N worker threads (before the first job).
+fn testWorkerPool(n: u32) callconv(.c) void {
+    workers.setLimit(n);
+}
+/// `expect-workers`: limit, live, running, queued, started, answered, lost, stopped,
+/// timed out, dropped.
+fn testWorkers(out: [*]u64) callconv(.c) void {
+    const k = workers.countsNow();
+    const v = [10]u64{ k.limit, k.live, k.running, k.queued, k.started, k.answered, k.lost, k.stopped, k.timed_out, k.dropped };
+    @memcpy(out[0..10], &v);
+}
+/// `await-work`: 1 a reply is waiting (then call `boink_engine_work_done`), 0 no job in
+/// flight, 2 none came within `ms` of real time.
+fn testWorkWait(ms: u64) callconv(.c) u32 {
+    return workers.waitReply(ms);
+}
+
+/// Storage and picked files in a test run (M11, M13): saves are recorded, no panel.
+fn testFilesSim(on: u32) callconv(.c) void {
+    tasks.filesSim(on != 0);
+}
+/// `files`, `drop`: a file of the spec's setup gets a handle (0: refused, 64 live).
+fn testFileAdd(n: ?[*]const u8, nn: usize, m: ?[*]const u8, mn: usize, b: ?[*]const u8, bn: usize) callconv(.c) u32 {
+    return store.addBytes(bytes(n, nn), bytes(m, mn), bytes(b, bn));
+}
+/// `expect-storage`: the value of `key` in the local store; null when there is none.
+fn testStorageGet(k: ?[*]const u8, kn: usize, len: *usize) callconv(.c) ?[*]const u8 {
+    const v = store.get(0, bytes(k, kn)) orelse return null;
+    len.* = v.len;
+    return v.ptr;
+}
+/// `expect-saved`: the last save to `name`; null when there is none.
+fn testSaved(n: ?[*]const u8, nn: usize, len: *usize) callconv(.c) ?[*]const u8 {
+    const v = store.savedAs(bytes(n, nn)) orelse return null;
+    len.* = v.len;
+    return v.ptr;
+}
+
+comptime {
+    if (@hasDecl(@import("root"), "boink_test_entries")) {
+        @export(&testFilesSim, .{ .name = "boink_engine_test_files_sim" });
+        @export(&testFileAdd, .{ .name = "boink_engine_test_file_add" });
+        @export(&testStorageGet, .{ .name = "boink_engine_test_storage_get" });
+        @export(&testSaved, .{ .name = "boink_engine_test_saved" });
+        @export(&testWorkerPool, .{ .name = "boink_engine_test_worker_pool" });
+        @export(&testWorkers, .{ .name = "boink_engine_test_workers" });
+        @export(&testWorkWait, .{ .name = "boink_engine_test_work_wait" });
+        @export(&testHttpSim, .{ .name = "boink_engine_test_http_sim" });
+        @export(&testStubHttp, .{ .name = "boink_engine_test_stub_http" });
+        @export(&testStubReject, .{ .name = "boink_engine_test_stub_reject" });
+        @export(&testRunEffect, .{ .name = "boink_engine_test_run_effect" });
+        @export(&testPendingEffects, .{ .name = "boink_engine_test_pending_effects" });
+        @export(&testCalls, .{ .name = "boink_engine_test_calls" });
+        @export(&testCheckNs, .{ .name = "boink_engine_test_check_ns" });
+        @export(&testTrace, .{ .name = "boink_engine_test_trace" });
+        @export(&testTasks, .{ .name = "boink_engine_test_tasks" });
+    }
 }

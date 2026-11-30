@@ -1,0 +1,48 @@
+# The macOS platform
+
+`main.roc` and `Host.roc` (the Roc interface), `Worker.roc` (the worker API), `engine/` (the Zig engine adapter with the C ABI of `boink_engine.h`), `host/` (the Swift host). Apps are `.boink` templates with the macOS schema (`packages/macos/boink.zon`); L3 apps (hand-written `Mac.roc` builders) are out of scope. Background and state: `docs/BOINK_MACOS_HANDOVER.md`. Upstream: `UPSTREAM.md`. The apps are in `examples/macos/`, the spec files in `examples/macos/APP/specs/`.
+
+You do not need a Mac for most work: the Linux test target (below) runs a real app on the real engine adapter. A Mac, or a GitHub `macos-15` runner, is needed only for the Swift host.
+
+## Linux test target (decision O1, step M0)
+
+A `.boink` macOS app also builds for `x64glibc` (an archive of the app alone). It links with the Linux test host `engine/linux_host.zig`: the same `root.zig`, adapter and engine, with a recording sink in place of the Swift host. The sink keeps the node tree of the records and counts them. It also runs tasks, workers, animation values (`anim_eval.zig`) and drawing scenes (`scene_eval.zig`). Use it for engine, hole-count and dump checks; the runner checks only the Swift layer.
+
+| Command | What it does |
+|---|---|
+| `tools/zig/zig build macos-engine-test` | the adapter's unit tests, the replay of the T4 scripts, the symbol check of the aarch64-macos library |
+| `tools/zig/zig build macos-linux` | the host library into `zig-out/macos-linux/libhost.a` |
+| `tools/zig/zig build macos-linux-test` | the apps with a step list (`counter_tpl`, `todos_tpl`, `fade_tpl`, `tasks_tpl`, `about_tpl`, `search_tpl`) built with `boink build --target=x64glibc`, linked with the host, run on `tests/macos/<name>.steps`; the transcript must equal `tests/macos/<name>.out` |
+| `tools/zig/zig build macos-linux-test -Dmacos-update` | write the transcripts (read the diff before you commit) |
+| `tools/zig/zig build macos-linux-spec` | every spec of `examples/macos/*/specs` (`scripts/spec-macos.sh`); its verdict lines must equal `NAME.verdict`; and a mutant, the counter without its +1 |
+| `scripts/macos-upstream-check.sh` | the upstream import: headers, `UPSTREAM.md` rows, licence files |
+
+Run each in a capped scope (`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 timeout 600`), one at a time.
+
+By hand: `zig-out/bin/boink build --target=x64glibc --output=app.a examples/macos/counter_tpl/app.roc`, `tools/zig/zig cc -o app zig-out/macos-linux/libhost.a app.a`, `./app tests/macos/counter.steps`.
+
+Step verbs (the header of `linux_host.zig` has the full list): `start`, `click LOC`, `fill LOC "TEXT"`, `toggle LOC`, `choose LOC "TITLE"`, `submit LOC`, `send EVENT LOC "DATA"`, `advance MS` (the fake clock fires due timers), `dump` (the tree as S-expressions, structure only, no sizes: decision O5), `render`, and the later steps (`type`, `select`, `caret`, `scroll`, `left`, and others). After each step the transcript has an `=` line: records by kind, then `views` (elements made and still there at the batch end, C1), `calls` (hole calls) and `blocks` (mounted blocks).
+
+Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOINK_SPECS.md` 6.13); a file whose first line is `test "NAME"` is a spec, any other file is a step list.
+
+## The Swift host (on a Mac)
+
+`scripts/macos.sh` needs Xcode (AppKit has no Linux SDK); `scripts/macos.sh versions` prints what it uses. The commands:
+
+| Command | What it does |
+|---|---|
+| `scripts/macos.sh typecheck` | `swiftc -typecheck` of the host and its test build, with no Zig and no link (the cheap loop, about 1 minute) |
+| `scripts/macos.sh host [test]` | `libhost.a` in `platforms/macos/targets/arm64mac/` (the Zig engine and the Swift host) and the `.tbd` stubs and sysroot from the Mac's SDK. `test`: the test build (the engine's test entries, `host/test/*.swift`, the step and spec modes); `targets/arm64mac/variant` says which build it is |
+| `scripts/macos.sh build APP` | `boink build` of `examples/macos/APP/app.roc` against that host, into `.tmp/macos/APP` (run it to see the window) |
+| `scripts/macos.sh nm EXE` | no undefined symbol without a library |
+| `scripts/macos.sh app APP` | the test host's step mode: `tests/macos/NAME.steps` (NAME: APP less `_tpl`), the transcript diffed with `NAME.out`, and a screenshot `.tmp/macos/APP.png` |
+| `scripts/macos.sh spec APP NAME` | a spec in the spec mode, the verdict lines diffed with `NAME.verdict` (the Linux host's golden); the dumps and the log in `.tmp/macos/APP.NAME.err` |
+| `scripts/macos.sh live APP` | live HTTP of the app against a `python3 -m http.server` on 127.0.0.1 |
+| `scripts/macos.sh timing APP FLAGS` | a timed launch with `BOINK_TIMING=1` (the benchmark, `tests/macos/bench.md`) |
+| `scripts/macos.sh bundle APP` | `.tmp/macos/NAME.app`: `Info.plist`, the icon, `assets/`; ad-hoc signed and file-checked (`bundle-check`) |
+
+The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counters; the release build has none of it (0 B). Environment of the test build: `BOINK_APPEARANCE=dark`, `BOINK_SHOT=FILE` (a PNG of the window), `BOINK_NO_COUNTERS=1`, `BOINK_SPLIT`. Any build: `BOINK_TIMING=1` (each turn's engine, apply and layout times on stderr), `BOINK_WORKERS=N` (the worker pool limit). `ROC_ASSETS` names the assets folder of an app outside a bundle.
+
+## Runner jobs
+
+The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `macos-ci-*` (not for a docs-only push or a commit message with `[skip mac]`). `ci/macos-jobs` selects the jobs, one name per line: `engine`, `check`, `typecheck`, `probe`, `host`, `app NAME`, `spec APP NAME`, `bundle APP`, `live APP`, `timings`. The header of that file says what each runs. Use few: one push per real attempt, the smallest job list, `typecheck` before a full build, each job under 15 minutes. A spec is written and passes on the Linux test host first.

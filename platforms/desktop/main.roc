@@ -239,11 +239,11 @@ send_effect! = |block, e, reply| {
 					}
 				},
 			)
-		Digest(alg, bytes) =>
-			start!("", |io| write_reply!(io, reply, { ..no_payload(200), body: io.op!(16, 0, alg, bytes).body }))
-		# No browser file ids and no URL on the desktop.
-		HttpFile(_, _, _, _) | DigestFile(_, _) => start!("", |io| write_reply!(io, reply, no_payload(0)))
-		Url => start!("", |io| write_reply!(io, reply, no_payload(200)))
+		# No browser file ids and no URL (kind 6 answers an empty one) on the desktop.
+		HttpFile(_, _, _, _) => start!("", |io| write_reply!(io, reply, no_payload(0)))
+		Call(6, _, _, _) => start!("", |io| write_reply!(io, reply, no_payload(200)))
+		# A host operation (docs/gpu/DESIGN.md 5.3): the host's `Io.call!` answers it.
+		Call(kind, num, text, bytes) => start!("", |io| write_reply!(io, reply, call_payload(io.op!(kind, num, text, bytes))))
 	}
 }
 
@@ -256,6 +256,10 @@ write_reply! = |io, reply, p| io.write_at!(|m, env| reply(p)(m, env, 0.U64))
 
 no_payload : U16 -> Ctx.Payload
 no_payload = |status| { status, headers: [], body: [], time: 0, value: "" }
+
+# The reply payload of a `Call`: the answer, its number as `time` and its text as `value`.
+call_payload : Io.Answer -> Ctx.Payload
+call_payload = |a| { status: a.status, headers: [], body: a.body, time: a.num.to_i64_wrap(), value: a.text }
 
 # The `Await` of a direct-style task of `block`: the experimental `Await`
 # kinds (core/Await.roc) over the task kinds; kind 99 the env of the block

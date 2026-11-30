@@ -31,6 +31,7 @@ final class ScrollBox: Box {
         stack.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         documentView = document
+        appkitCount("constraints", 6)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: document.topAnchor),
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
@@ -126,6 +127,7 @@ class Surface: NSView {
             trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: insets[3]),
             bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: insets[2]),
         ]
+        appkitCount("constraints", pins.count)
         NSLayoutConstraint.activate(pins)
     }
 
@@ -212,7 +214,9 @@ extension Host {
             box.setContentHuggingPriority(.init(1), for: .vertical)
             view = box
         case "ui-text":
-            view = Label(labelWithString: "")
+            let label = Label(labelWithString: "")
+            setOverflow(label, "truncate-tail")  // upstream's default, which a template that omits `overflow` relies on
+            view = label
         case "ui-button":
             view = NSButton(title: "", target: self, action: #selector(pressed(_:)))
         case "ui-text-field":
@@ -277,13 +281,12 @@ extension Host {
             view = makeFileView(name)  // Files.swift
         case "ui-surface":
             let surface = DrawingSurface()  // Drawing.swift
-            // The shader status, as the surface's `shader` event, after the
-            // turn or frame that changed it.
+            // The shader status, as the surface's `shader` event. It is settled at the
+            // batch's end (Drawing.swift `settleSurfaces`), so the event is queued and is
+            // the next turn after the batch's.
             surface.onShaderStatus = { [weak self, weak n] status in
-                DispatchQueue.main.async {
-                    guard let self, let n, n.view != nil else { return }
-                    self.dispatch("shader", at: n, text: status)
-                }
+                guard let self, let n, n.view != nil else { return }
+                self.dispatch("shader", at: n, text: status)
             }
             view = surface
             watchSurfaceSources()
@@ -299,6 +302,7 @@ extension Host {
             hugHeight: view.contentHuggingPriority(for: .vertical),
             resist: view.contentCompressionResistancePriority(for: .horizontal))
         n.view = view
+        appkitCount("makeView")
         byView[ObjectIdentifier(view)] = n
     }
 
@@ -350,18 +354,6 @@ extension Host {
             configure(stack, n)
         case (let box as ScrollBox, "spacing"), (let box as ScrollBox, "padding"):
             configure(box.stack, n)
-        case (let box as ListBox, "window-start"):
-            // A windowed list (`Ui.table_list`) and where its window starts.
-            let text = value ?? ""
-            guard let at = UInt32(text) else { fatal("list window-start \(text) is not a row number") }
-            box.windowStart(Int(at), owner: n)
-            markChildren(n)
-        case (let box as ListBox, "view-rows"):
-            // How many rows the windowed list's view keeps.
-            let text = value ?? ""
-            guard let count = UInt32(text) else { fatal("list view-rows \(text) is not a row count") }
-            box.viewRows(Int(count))
-            markChildren(n)
         case (let box as Box, "opening-height"):
             setSize(box, "opening", value.map { Host.points($0, name) }, priority: .init(box.settled ? 49 : 300))
         // Surfaces
@@ -436,7 +428,7 @@ extension Host {
                 ? .systemFont(ofSize: size) : .monospacedSystemFont(ofSize: size, weight: .regular)
         // Controls
         case (let field as NSTextField, "value"):
-            if field.stringValue != (value ?? "") { field.stringValue = value ?? "" }
+            if field.stringValue != (value ?? "") { appkitCount("stringValue"); field.stringValue = value ?? "" }
         case (let field as NSTextField, "placeholder"):
             field.placeholderString = value
         case (let field as NSTextField, "bezel"):
@@ -818,6 +810,7 @@ extension Host {
         // A view its stack places by frame keeps the constraint for when
         // it is arranged again (Frames.swift).
         c.isActive = !framedViews.contains(id)
+        if c.isActive { appkitCount("constraints") }
         constraints[id, default: [:]][key] = c
     }
 
@@ -835,11 +828,13 @@ extension Host {
         if let c = constraints[id]?["fill"] {
             c.constant = inset
             c.isActive = true
+            appkitCount("constraints")
         } else {
             let c = vertical
                 ? view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: inset)
                 : view.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: inset)
             c.isActive = true
+            appkitCount("constraints")
             constraints[id, default: [:]]["fill"] = c
         }
     }
@@ -979,6 +974,7 @@ extension Host {
             button.title = owner.textContent
             setTitleDisplay(button, owner.attrs["title-display"] ?? "visible")
         case let label as NSTextField where !label.isEditable:
+            appkitCount("stringValue")
             label.stringValue = owner.textContent
         default:
             break
@@ -1008,6 +1004,7 @@ extension Host {
             case .text:
                 if child.text.isEmpty { return nil }
                 if child.view == nil { child.view = NSTextField(labelWithString: "") }
+                appkitCount("stringValue")
                 (child.view as? NSTextField)?.stringValue = child.text
                 return child.view
             }
@@ -1037,6 +1034,7 @@ extension Host {
                 ? v.widthAnchor.constraint(equalTo: spacers[0].widthAnchor)
                 : v.heightAnchor.constraint(equalTo: spacers[0].heightAnchor)
             c.isActive = true
+            appkitCount("constraints")
             constraints[id, default: [:]]["share"] = c
         }
     }

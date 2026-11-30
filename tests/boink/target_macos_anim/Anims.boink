@@ -1,0 +1,41 @@
+<script lang="roc">
+import core.Ctx
+
+# T18b (docs/TEMPLATE_TARGETS.md, docs/ANIMATION_ENGINES.md 6.4): the animation directives on
+# the macOS target. The schema's engine is macos.MacAnim, so `in:fade` lowers to
+# `MacAnim.intro(MacAnim.fade({}))` and the module imports macos.MacAnim (the script does not:
+# the script's `spin` uses boink's import). Each built-in kind once, a user kind, the
+# modifiers, FLIP.
+Item : { id : Str }
+
+Model : { open : Bool, items : List(Item) }
+
+# A user kind: a function of an options record that gives a MacAnim.
+spin : {} -> MacAnim
+spin = |{}| MacAnim.keyframes({ duration: 300, frames: [(0, { opacity: 0, dx: -20, rotate: 90 }), (1, {})] })
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { open: Bool.False, items: [{ id: "a" }, { id: "b" }] }
+</script>
+
+<vstack spacing={8} padding={All(16)}>
+	<button onclick={|_| open = !open}>toggle</button>
+	{#if open}
+		<text in:fade>fade</text>
+		<text out:fly|global={{ y: 20 }}>fly</text>
+		<vstack transition:slide|always={{ axis: X, duration: 200 }}>
+			<text>slide</text>
+		</vstack>
+		<text in:scale={{ start: 0.5 }}>scale</text>
+		<text in:custom={{ frame: |t, _u| { opacity: t } }}>custom</text>
+		<text in:spin>spin</text>
+	{/if}
+	<button onclick={|_| items = items.rev()}>rev</button>
+	{#each items as t (t.id)}
+		<hstack animate:flip|always={{ duration: 200, easing: Linear }}>
+			<text>{t.id}</text>
+		</hstack>
+	{/each}
+</vstack>

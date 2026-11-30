@@ -1,0 +1,14 @@
+test "HTTP fetch: a closed port"
+ok 1 fill css "text-field" "http://127.0.0.1:9/"
+ok 2 submit css "form"
+ok 3 expect-pending-effects 1
+ok 4 expect-disabled role button "Cancel" false
+ok 5 stub-http-reject "http://127.0.0.1:9/" network "Could not connect to the server."
+ok 6 run-effect 1
+ok 7 expect-pending-effects 0
+ok 8 expect-visible text "NETWORK"
+ok 9 expect-visible text "#1: Could not connect to the server."
+ok 10 expect-visible text "The start of the body appears here."
+ok 11 expect-disabled role button "Cancel" true
+ok 12 expect-law
+passed 12 of 12

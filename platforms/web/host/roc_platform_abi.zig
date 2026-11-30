@@ -1315,6 +1315,18 @@ pub const HostAccessArgs = extern struct {
     arg1: RocErasedCallable,
 };
 
+/// Arguments for Host.call!
+/// Roc signature: U32, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Refcounted fields are owned by the hosted function.
+pub const HostCallArgs = extern struct {
+    arg0: u32,
+    arg1: u32,
+    arg2: u64,
+    arg3: RocStr,
+    arg4: RocListWith(u8, false),
+    arg5: RocErasedCallable,
+};
+
 /// Arguments for Host.cancel!
 /// Roc signature: Str => {}
 /// Refcounted fields are owned by the hosted function.
@@ -1327,26 +1339,6 @@ pub const HostCancelArgs = extern struct {
 /// Refcounted fields are owned by the hosted function.
 pub const HostClose_modalArgs = extern struct {
     arg0: RocStr,
-};
-
-/// Arguments for Host.digest!
-/// Roc signature: U32, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostDigestArgs = extern struct {
-    arg0: u32,
-    arg1: RocStr,
-    arg2: RocListWith(u8, false),
-    arg3: RocErasedCallable,
-};
-
-/// Arguments for Host.digest_file!
-/// Roc signature: U32, Str, U32, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostDigest_fileArgs = extern struct {
-    arg0: u32,
-    arg1: RocStr,
-    arg2: u32,
-    arg3: RocErasedCallable,
 };
 
 /// Arguments for Host.edit!
@@ -1463,14 +1455,6 @@ pub const HostTimerArgs = extern struct {
     arg1: RocStr,
     arg2: u64,
     arg3: RocErasedCallable,
-};
-
-/// Arguments for Host.url!
-/// Roc signature: U32, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Refcounted fields are owned by the hosted function.
-pub const HostUrlArgs = extern struct {
-    arg0: u32,
-    arg1: RocErasedCallable,
 };
 
 /// Arguments for Host.wait!
@@ -1590,7 +1574,7 @@ pub fn decrefListOfStr(value: RocList(RocStr), roc_host: *RocHost) void {
     value.deinitWith(RocStrRelease, roc_host);
 }
 
-fn decrefBoxPayloadType71(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
+fn decrefBoxPayloadType59(data_ptr: ?*anyopaque, roc_host: *RocHost) callconv(.c) void {
     const payload: *Template = @ptrCast(@alignCast(data_ptr orelse return));
     payload.*.decref(roc_host);
 }
@@ -1645,6 +1629,15 @@ pub extern fn roc_crashed(bytes: [*]const u8, len: usize) callconv(.c) void;
 /// The result is owned by Roc: return exactly one owned reference.
 pub extern fn roc_access(arg0: u32, arg1: RocErasedCallable) callconv(.c) __AnonStruct_64f74e7884c6c089;
 
+/// Hosted symbol for Host.call!
+/// Roc signature: U32, U32, U64, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
+/// Owned arguments. Release each exactly once before returning, unless it is
+/// moved into storage or into the result:
+///     arg3.decref(roc_host);
+///     arg4.decref(roc_host);
+///     decrefErasedCallable(arg5, roc_host);
+pub extern fn roc_call(arg0: u32, arg1: u32, arg2: u64, arg3: RocStr, arg4: RocListWith(u8, false), arg5: RocErasedCallable) callconv(.c) void;
+
 /// Hosted symbol for Host.cancel!
 /// Roc signature: Str => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
@@ -1658,23 +1651,6 @@ pub extern fn roc_cancel(arg0: RocStr) callconv(.c) void;
 /// moved into storage or into the result:
 ///     arg0.decref(roc_host);
 pub extern fn roc_close_modal(arg0: RocStr) callconv(.c) void;
-
-/// Hosted symbol for Host.digest!
-/// Roc signature: U32, Str, List(U8), Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg1.decref(roc_host);
-///     arg2.decref(roc_host);
-///     decrefErasedCallable(arg3, roc_host);
-pub extern fn roc_digest(arg0: u32, arg1: RocStr, arg2: RocListWith(u8, false), arg3: RocErasedCallable) callconv(.c) void;
-
-/// Hosted symbol for Host.digest_file!
-/// Roc signature: U32, Str, U32, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     arg1.decref(roc_host);
-///     decrefErasedCallable(arg3, roc_host);
-pub extern fn roc_digest_file(arg0: u32, arg1: RocStr, arg2: u32, arg3: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.edit!
 /// Roc signature: Str, Str => {}
@@ -1745,7 +1721,7 @@ pub extern fn roc_replace_url(arg0: RocStr) callconv(.c) void;
 /// Roc signature: U32, Box(Template(rigid)) => {}
 /// Owned arguments. Release each exactly once before returning, unless it is
 /// moved into storage or into the result:
-///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType71, roc_host);
+///     decrefBoxWith(@ptrCast(arg1), @alignOf(Template), true, &decrefBoxPayloadType59, roc_host);
 pub extern fn roc_settle(arg0: u32, arg1: *Template) callconv(.c) void;
 
 /// Hosted symbol for Host.show_modal!
@@ -1781,13 +1757,6 @@ pub extern fn roc_task(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
 ///     arg1.decref(roc_host);
 ///     decrefErasedCallable(arg3, roc_host);
 pub extern fn roc_timer(arg0: u32, arg1: RocStr, arg2: u64, arg3: RocErasedCallable) callconv(.c) void;
-
-/// Hosted symbol for Host.url!
-/// Roc signature: U32, Box({ body : List(U8), env : List(U64), headers : List({ name : Str, value : Str }), model : Box(rigid), status : U16, time : I64, value : Str } -> Box(rigid)) => {}
-/// Owned arguments. Release each exactly once before returning, unless it is
-/// moved into storage or into the result:
-///     decrefErasedCallable(arg1, roc_host);
-pub extern fn roc_url(arg0: u32, arg1: RocErasedCallable) callconv(.c) void;
 
 /// Hosted symbol for Host.wait!
 /// Roc signature: U32, U64, Str, Str, List(U8) => { body : List(U8), status : U16 }

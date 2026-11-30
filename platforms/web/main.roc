@@ -31,10 +31,9 @@ platform ""
 	}
 	hosted {
 		"roc_access": Host.access!,
+		"roc_call": Host.call!,
 		"roc_cancel": Host.cancel!,
 		"roc_close_modal": Host.close_modal!,
-		"roc_digest": Host.digest!,
-		"roc_digest_file": Host.digest_file!,
 		"roc_edit": Host.edit!,
 		"roc_http": Host.http!,
 		"roc_http_file": Host.http_file!,
@@ -49,7 +48,6 @@ platform ""
 		"roc_take": Host.take!,
 		"roc_task": Host.task!,
 		"roc_timer": Host.timer!,
-		"roc_url": Host.url!,
 		"roc_wait": Host.wait!,
 	}
 	targets: {
@@ -57,7 +55,7 @@ platform ""
 		wasm32: {
 			inputs: ["host.wasm", app],
 			output: Shared,
-			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_bytes", "reply_str", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left"],
+			exports: ["debug_on", "debug_report", "heap_live", "live_templates", "stat_compiles", "stat_probes", "stat_allocs", "stat_alloc_bytes", "stat_all", "stat_keys", "keep_save", "keep_put", "keep_status", "start", "dispatch", "render_static", "fire", "reply_http", "reply_time", "reply_call", "run_task", "finish_task", "task_abort", "task_waiting", "task_saved", "task_ctl", "drop_reply", "effects_ptr", "effects_len", "effects_clear", "cmd_ptr", "cmd_len", "log_ptr", "log_len", "log_clear", "js_alloc", "stack_canary_ok", "heap_used", "dealloc_miss", "stat_calls", "stat_ops", "stat_dropped", "stat_write", "live_blocks", "boink_left"],
 		},
 	}
 
@@ -94,9 +92,7 @@ ctx_for = |block| {
 					Http(m, u, h, b, t) => Host.http!(block, m, u, h, b, t, r)
 					HttpFile(m, u, h, f) => Host.http_file!(block, m, u, h, f, r)
 					Timer(k, ms) => Host.timer!(block, k, ms, r)
-					Digest(alg, b) => Host.digest!(block, alg, b, r)
-					DigestFile(alg, f) => Host.digest_file!(block, alg, f, r)
-					Url => Host.url!(block, r)
+					Call(k, n, t, b) => Host.call!(block, k, n, t, b, r)
 				}
 			}
 			# Experimental: the task runs in a JSPI call and gives the reply.

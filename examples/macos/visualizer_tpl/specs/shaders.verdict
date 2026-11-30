@@ -1,0 +1,20 @@
+test "Visualizer: shaders"
+ok 1 select-option role radiogroup "" @0 "Shaders"
+ok 2 expect-visible text "Shaders: not on this renderer, so the marks and the trail alone"
+ok 3 expect-value role radiogroup "" @1 "Warp"
+ok 4 expect-attr css "surface" "shader-params" "shift 0.1"
+ok 5 frame 100
+ok 6 expect-scene css "surface" "(fill adaptive:ff0000:ff0000 20.0,20.0 40.0,20.0 40.0,40.0 20.0,40.0 close) (stroke orange 2.0 240.0,36.0 271.9,42.0 291.2,71.0 283.0,104.8 255.0,121.3 226.9,116.0 208.8,98.0 202.2,73.3 211.7,46.3 close)"
+ok 7 select-option role radiogroup "" @1 "Invert"
+ok 8 expect-attr css "surface" "shader-warp" ""
+ok 9 expect-attr css "surface" "background" "adaptive:000000:000000"
+ok 10 expect-visible text "Shaders: not on this renderer, so the marks and the trail alone"
+ok 11 select-option role radiogroup "" @1 "Param"
+ok 12 expect-attr css "surface" "shader-params" "level @synthetic.level:1:0"
+ok 13 select-option role radiogroup "" @1 "Broken"
+ok 14 expect-visible text "Shaders: not on this renderer, so the marks and the trail alone"
+ok 15 select-option role radiogroup "" @0 "Scope"
+ok 16 select-option role radiogroup "" @0 "Shaders"
+ok 17 expect-visible text "Shaders: not on this renderer, so the marks and the trail alone"
+ok 18 expect-law
+passed 18 of 18

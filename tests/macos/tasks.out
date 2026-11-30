@@ -1,0 +1,89 @@
+> start
+= TEMPLATE 2 PROTO 15 ATTRDEF 3 HANDLER 4 SLOT 1 CLONE 2 TEXT 2 ATTR 3 | views 8 calls 6 blocks 2
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20"
+    (text "none")
+    (text "0")
+    (hstack :spacing "8"
+      (button "Load")
+      (button "Hide")
+      (button "Deep"))
+    (button "Slow")))
+> click button "Load"
+= TEXT 2 TIMER 1 | views 0 calls 2 blocks 2 tasks 1
+  @0 t1 start
+  @0 t1 sleep 100
+> advance 50
+= | views 0 calls 0 blocks 2 tasks 1
+> click button "Load"
+= TEXT 1 TIMER 1 TIMER_CANCEL 1 | views 0 calls 2 blocks 2 tasks 1
+  @50 t1 cancel (key)
+  @50 t2 start
+  @50 t1 sleep: canceled
+  @50 t1 write dropped (canceled)
+  @50 t1 end (canceled)
+  @50 t2 sleep 100
+> advance 50
+= | views 0 calls 0 blocks 2 tasks 1
+> advance 50
+= TEXT 1 | views 0 calls 1 blocks 2
+  @150 t2 write (calls 1)
+  @150 t2 write (calls 0)
+  @150 t2 end
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20"
+    (text "loaded at 1700000000150")
+    (text "2")
+    (hstack :spacing "8"
+      (button "Load")
+      (button "Hide")
+      (button "Deep"))
+    (button "Slow")))
+> click button "Slow"
+= TIMER 1 | views 0 calls 0 blocks 2 tasks 1
+  @150 t3 start
+  @150 t3 sleep 200
+> click button "Hide"
+= REMOVE 1 TIMER_CANCEL 1 | views 0 calls 1 blocks 1
+  @150 t3 cancel (block gone)
+  @150 t3 sleep: canceled
+  @150 t3 write dropped (canceled)
+  @150 t3 end (canceled)
+> advance 300
+= | views 0 calls 0 blocks 1
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20"
+    (text "loaded at 1700000000150")
+    (text "2")
+    (hstack :spacing "8"
+      (button "Load")
+      (button "Hide")
+      (button "Deep"))))
+> click button "Deep"
+log: task t4 crashed: stack overflow (the stack guard)
+= | views 0 calls 0 blocks 1
+  @450 t4 start
+  @450 t4 crashed: stack overflow (the stack guard)
+> click button "Load"
+= TEXT 2 TIMER 1 | views 0 calls 2 blocks 1 tasks 1
+  @450 t5 start
+  @450 t5 sleep 100
+> advance 100
+= TEXT 1 | views 0 calls 1 blocks 1
+  @550 t5 write (calls 1)
+  @550 t5 write (calls 0)
+  @550 t5 end
+> dump
+(window
+  (vstack :spacing "12" :padding "20 20 20 20"
+    (text "loaded at 1700000000550")
+    (text "3")
+    (hstack :spacing "8"
+      (button "Load")
+      (button "Hide")
+      (button "Deep"))))
+> render
+<vstack spacing="12" padding="20 20 20 20"><text>loaded at 1700000000550</text><text>3</text><hstack spacing="8"><button>Load</button><button>Hide</button><button>Deep</button></hstack></vstack>

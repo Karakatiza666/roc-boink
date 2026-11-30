@@ -1,0 +1,465 @@
+#!/usr/bin/env bash
+# The macOS platform (platforms/macos, docs/TEMPLATE_TARGETS.md 3.5): the Swift host and
+# the apps. Every command needs a Mac with Xcode (AppKit has no Linux SDK); the CI
+# workflow .github/workflows/macos.yml runs them on a GitHub macos-15 runner.
+#
+#   scripts/macos.sh versions          Xcode, Swift and the macOS SDK this script uses
+#   scripts/macos.sh typecheck         swiftc -typecheck of platforms/macos/host/*.swift with
+#                                      the engine's module map (platforms/macos/engine/
+#                                      module.modulemap), then of the test build (with
+#                                      host/test/*.swift, -D BOINK_TEST); no Zig, no link
+#   scripts/macos.sh host [test]       the Zig engine adapter (zig build macos-engine, native
+#                                      aarch64-macos), swiftc of the host files, both into
+#                                      platforms/macos/targets/arm64mac/libhost.a, and the
+#                                      .tbd stubs of the Mac's own SDK that the link needs
+#                                      (libobjc, the frameworks and the Swift runtime
+#                                      libraries; never downloaded, never shipped)
+#                                      and platforms/macos/targets/macos-sysroot (sysroot).
+#                                      `test`: the test build instead (the engine's test
+#                                      entries, host/test/*.swift, -D BOINK_TEST: the step
+#                                      mode, BOINK_STEPS); targets/arm64mac/variant names it
+#   scripts/macos.sh sysroot           platforms/macos/targets/macos-sysroot, which roc's
+#                                      linker takes as -syslibroot and links every stub of:
+#                                      libSystem and the stubs above with every stub they
+#                                      re-export, at their SDK paths (scripts/macos-sysroot.py),
+#                                      so each re-export resolves by its install name
+#   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
+#                                      host, into .tmp/macos/APP
+#   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
+#                                      without a library, and each library it loads opens
+#   scripts/macos.sh app APP           the app built by `build APP` on the test host, in its
+#                                      step mode: tests/macos/NAME.steps (NAME: APP less
+#                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
+#                                      against tests/macos/NAME.out (the Linux test host's
+#                                      golden), and a screenshot .tmp/macos/APP.png
+#   scripts/macos.sh spec APP SPEC    a spec on the test host (step M3): examples/macos/APP/specs/
+#                                      SPEC.scm through tests/spec/emit.roc (`--host macos
+#                                      --driver`), the app built by `build APP` run on its canonical
+#                                      step lines (BOINK_STEPS: the spec mode of test/Spec.swift),
+#                                      the verdict lines into .tmp/macos/APP.SPEC.verdict, diffed
+#                                      against examples/macos/APP/specs/SPEC.verdict (the Linux
+#                                      test host's golden; scripts/spec-verdict.sh), the tree dumps
+#                                      and the log in .tmp/macos/APP.SPEC.err; a `screenshot`
+#                                      step writes its PNG into .tmp/macos/
+#   scripts/macos.sh live APP          live HTTP (step M12): the app built by `build APP` in the step
+#                                      mode, its requests going out for real to `python3 -m http.server`
+#                                      on 127.0.0.1 (a free port, never the internet): a fetch, a
+#                                      ping and a refused connection (port 9); the `await-http` step
+#                                      runs the run loop until the answers are in; the tree dumps
+#                                      are checked for the badges and texts (.tmp/macos/APP.live.out)
+#   scripts/macos.sh timing APP FLAGS  a timed launch (tests/macos/bench.md): the app built by
+#                                      `build APP`, on the host build in targets/arm64mac (release
+#                                      or test), launched with FLAGS and BOINK_TIMING=1, so it
+#                                      quits after its first turn (the mount); its `boink-timing:`
+#                                      line (engine, apply and layout µs, records). At most 60 s
+#   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
+#                                      capitalized): Contents/MacOS/NAME, Info.plist,
+#                                      Resources/AppIcon.icns (made from assets/icon.png) and
+#                                      Resources/assets/ (a copy of the app's assets/); ad-hoc
+#                                      signed; then `bundle-check`
+#   scripts/macos.sh bundle-check APP  a file check of that bundle, no launch: the executable, the
+#                                      plist (plutil -lint, the keys), the icon (a valid icns) and
+#                                      every file of the app's assets/ in Resources/assets/
+#
+# The assets of an app (platforms/macos/host/Assets.swift) are found from ROC_ASSETS, then from
+# the bundle (Contents/Resources/assets), then beside the program. `app` and `spec` set ROC_ASSETS
+# to examples/macos/APP/assets (the example folder) for a program outside a bundle; BOINK_EXE=
+# PROGRAM runs `spec` on another program (the bundle's executable), with the bundle's own assets.
+#
+# Environment: ROC (default tools/roc/roc), ZIG (default tools/zig/zig).
+set -euo pipefail
+export LC_ALL=C
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+ROC=${ROC:-$ROOT/tools/roc/roc}
+ZIG=${ZIG:-$ROOT/tools/zig/zig}
+PF=platforms/macos
+TARGET=$PF/targets/arm64mac
+OUT=.tmp/macos
+mkdir -p "$OUT"
+
+# The Swift host's target. The engine is built for aarch64-macos 11.0 (build.zig); the
+# Swift files use AppKit API up to macOS 12 and are built, as upstream builds them, for
+# macOS 15, whose Swift runtime needs no back-deployment libraries.
+SWIFT_TARGET=arm64-apple-macos15.0
+
+# swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
+# symbols and no autolinked frameworks (the link inputs are exactly main.roc's
+# `arm64mac` list), and no `objc_msgSend$<selector>` stubs, which only ld64 synthesizes.
+SWIFT_FLAGS=(
+	-target "$SWIFT_TARGET" -parse-as-library -module-name BoinkHost
+	-Xfrontend -disable-force-load-symbols -Xfrontend -disable-autolink-frameworks
+	-Xcc -fno-objc-msgsend-selector-stubs
+	-I "$ROOT/$PF/engine"
+)
+
+# The .tbd stubs of main.roc's `arm64mac` inputs, by their place in the SDK.
+SDK_LIBS="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
+SDK_FRAMEWORKS="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+
+sdk_path() {
+	xcrun --sdk macosx --show-sdk-path 2> /dev/null || { echo "macos: no macOS SDK (xcode-select --install)" >&2; return 1; }
+}
+
+versions() {
+	xcodebuild -version 2> /dev/null | tr '\n' ' ' && echo
+	swiftc --version 2>&1 | head -1
+	echo "SDK $(xcrun --sdk macosx --show-sdk-version) at $(sdk_path)"
+}
+
+typecheck() {
+	local files=("$ROOT/$PF"/host/*.swift) tests=("$ROOT/$PF"/host/test/*.swift)
+	swiftc -typecheck "${SWIFT_FLAGS[@]}" "${files[@]}"
+	echo "macos: typecheck: ${#files[@]} files pass"
+	swiftc -typecheck "${SWIFT_FLAGS[@]}" -D BOINK_TEST "${files[@]}" "${tests[@]}"
+	echo "macos: typecheck of the test build: ${#files[@]} + ${#tests[@]} files pass"
+}
+
+host() { # [test]
+	local variant=${1:-release} files=("$ROOT/$PF"/host/*.swift) objs sdk f
+	local zig_flags=() swift_test=()
+	case $variant in
+	release) ;;
+	test)
+		files+=("$ROOT/$PF"/host/test/*.swift)
+		zig_flags=(-Dmacos-test-entries)
+		swift_test=(-D BOINK_TEST)
+		;;
+	*) echo "macos: host $variant: not release or test" >&2; return 2 ;;
+	esac
+	echo "macos: engine (zig build macos-engine ${zig_flags[*]:-}), $variant"
+	"$ZIG" build macos-engine ${zig_flags[@]+"${zig_flags[@]}"}
+	echo "macos: swiftc of ${#files[@]} host files"
+	rm -rf "$OUT/host-arm64mac"
+	mkdir -p "$OUT/host-arm64mac" "$TARGET"
+	(cd "$OUT/host-arm64mac" && swiftc -c -O "${SWIFT_FLAGS[@]}" ${swift_test[@]+"${swift_test[@]}"} "${files[@]}")
+	objs=("$OUT"/host-arm64mac/*.o)
+	rm -f "$TARGET/libhost.a"
+	libtool -static -o "$TARGET/libhost.a" "${objs[@]}" zig-out/lib/libboink_engine.a
+	sdk=$(sdk_path)
+	for f in $SDK_LIBS; do
+		cp "$sdk/$f" "$TARGET/" || { echo "macos: $f is not in $sdk" >&2; return 1; }
+	done
+	for f in $SDK_FRAMEWORKS; do
+		cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$TARGET/$f.tbd" || { echo "macos: $f.tbd is not in $sdk" >&2; return 1; }
+	done
+	echo "$variant" > "$TARGET/variant"
+	echo "macos: $TARGET/libhost.a, $variant ($(du -k "$TARGET/libhost.a" | cut -f1) KB), stubs: $(cd "$TARGET" && ls *.tbd | tr '\n' ' ')"
+	sysroot
+	echo "macos: libhost.a undefined symbols by owner:"
+	undefined_by_owner "$TARGET/libhost.a" || echo "macos: (the count by owner failed; it is only a report)"
+}
+
+# The external symbols libhost.a leaves undefined, counted by the stub that exports them
+# (the Roc app's entry points and libSystem have no stub here).
+undefined_by_owner() { # lib
+	local lib=$1 tbd
+	# `nm -j` of an archive: a `lib.a(member.o):` line and a blank line around each member.
+	nm -g -j -u "$lib" | grep -v -e ':$' -e '^$' | sort -u > "$OUT/undefined.txt"
+	nm -g -j -U "$lib" | grep -v -e ':$' -e '^$' | sort -u > "$OUT/defined.txt"
+	comm -23 "$OUT/undefined.txt" "$OUT/defined.txt" > "$OUT/need.txt"
+	cp "$OUT/need.txt" "$OUT/left.txt"
+	for tbd in "$TARGET"/*.tbd; do
+		# A symbol of a stub: a quoted or bare name in its symbols, objc-classes or ivar lists.
+		sed -e "s/[][,:'\"]/ /g" "$tbd" | tr -s ' \t' '\n' | sort -u > "$OUT/exports.txt"
+		local n
+		n=$(comm -12 "$OUT/left.txt" "$OUT/exports.txt" | wc -l | tr -d ' ')
+		# An Objective-C class's symbols are _OBJC_CLASS_$_NAME and _OBJC_METACLASS_$_NAME.
+		awk '/^[A-Za-z_][A-Za-z0-9_]*$/ { print "_OBJC_CLASS_$_" $0; print "_OBJC_METACLASS_$_" $0 }' "$OUT/exports.txt" | sort -u > "$OUT/classes.txt"
+		n=$((n + $(comm -12 "$OUT/left.txt" "$OUT/classes.txt" | wc -l | tr -d ' ')))
+		comm -23 "$OUT/left.txt" "$OUT/exports.txt" | comm -23 - "$OUT/classes.txt" > "$OUT/left2.txt"
+		mv "$OUT/left2.txt" "$OUT/left.txt"
+		echo "  $(basename "$tbd"): $n"
+	done
+	echo "  not in a stub (the Roc app, libSystem): $(wc -l < "$OUT/left.txt" | tr -d ' ')"
+	sed 's/^/    /' "$OUT/left.txt"
+}
+
+sysroot() {
+	local sdk roots f
+	sdk=$(sdk_path)
+	roots="usr/lib/libSystem.tbd $SDK_LIBS"
+	for f in $SDK_FRAMEWORKS; do roots="$roots System/Library/Frameworks/$f.framework/$f.tbd"; done
+	# shellcheck disable=SC2086
+	python3 -I scripts/macos-sysroot.py "$sdk" "$PF/targets/macos-sysroot" $roots
+}
+
+build() { # app
+	local app=$1 exe=$ROOT/$OUT/$1
+	[ -f "examples/macos/$app/app.roc" ] || { echo "macos: no examples/macos/$app/app.roc" >&2; return 1; }
+	[ -f "$TARGET/libhost.a" ] || { echo "macos: no $TARGET/libhost.a (scripts/macos.sh host)" >&2; return 1; }
+	[ -x zig-out/bin/boink ] || "$ZIG" build boink
+	[ -e "$PF/targets/macos-sysroot" ] || sysroot
+	mkdir -p "$OUT"
+	rm -f "$exe"
+	ROC=$ROC zig-out/bin/boink build --output="$exe" "examples/macos/$app/app.roc"
+	[ -f "$exe" ] || { echo "macos: boink build made no $exe" >&2; return 1; }
+	echo "macos: $exe ($(du -k "$exe" | cut -f1) KB): $(file -b "$exe")"
+}
+
+nm_check() { # exe
+	local exe=$1 bad=0 lib
+	[ -f "$exe" ] || { echo "macos: no $exe" >&2; return 1; }
+	# `nm -m` names the library of each undefined symbol `(from libX)`; one without it
+	# (`dynamically looked up`, or none) is missing.
+	nm -m "$exe" | grep '(undefined)' > "$OUT/imports.txt" || true
+	echo "macos: nm: $(wc -l < "$OUT/imports.txt" | tr -d ' ') undefined symbols, by library:"
+	sed -n 's/.*(from \([^)]*\)).*/\1/p' "$OUT/imports.txt" | sort | uniq -c | sed 's/^/  /'
+	if grep -v '(from ' "$OUT/imports.txt" > "$OUT/missing.txt"; then
+		echo "macos: FAIL nm: undefined symbols with no library:"
+		sed 's/^/  /' "$OUT/missing.txt"
+		bad=1
+	fi
+	# Each library the app loads is on this Mac (in the dyld shared cache: dlopen, not a file test).
+	while read -r lib; do
+		if python3 -I -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" 2> /dev/null; then
+			echo "  loads $lib"
+		else
+			echo "macos: FAIL nm: $lib does not open"
+			bad=1
+		fi
+	done < <(otool -L "$exe" | tail -n +2 | awk '{print $1}')
+	[ $bad -eq 0 ] && echo "macos: nm: pass"
+	return $bad
+}
+
+# The ROC_ASSETS word for a program: the app's assets/ in the example folder; nothing for a
+# program inside a bundle (it finds its own Resources/assets) or for an app without assets/.
+assets_of() { # app exe
+	case $2 in
+	*.app/Contents/MacOS/*) return 0 ;;
+	esac
+	[ -d "examples/macos/$1/assets" ] && echo "ROC_ASSETS=$ROOT/examples/macos/$1/assets"
+	return 0
+}
+
+# The step mode of the test host (scripts/macos.sh host test) on a built app.
+app() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 name=${1%_tpl} code=0
+	local steps=tests/macos/$name.steps golden=tests/macos/$name.out
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
+	rm -f "$OUT/$app.out" "$OUT/$app.err" "$OUT/$app.png"
+	# At most 120 s (macOS has no timeout(1)): perl's alarm ends the app.
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$ROOT/$steps" BOINK_SHOT="$ROOT/$OUT/$app.png" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$OUT/$app.out" 2> "$OUT/$app.err" || code=$?
+	echo "macos: app $app: exit $code, transcript $OUT/$app.out ($(wc -l < "$OUT/$app.out" | tr -d ' ') lines)"
+	if [ -s "$OUT/$app.err" ]; then
+		echo "macos: app $app: stderr:"
+		sed 's/^/  /' "$OUT/$app.err" | head -100
+	fi
+	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
+	# The stack probes of the app's code (M9): a frame over a page calls ___chkstk_darwin.
+	# Task stacks have a 256 KiB guard, so only a frame over 256 KiB needs one to fault there.
+	echo "macos: app $app: ___chkstk_darwin call sites: $(otool -tV "$exe" | grep -c 'bl.*___chkstk_darwin' || true)"
+	if ! diff -u "$golden" "$OUT/$app.out"; then
+		echo "macos: FAIL app $app: the transcript differs from $golden"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL app $app: exit $code"; return 1; }
+	echo "macos: app $app: pass (the transcript equals $golden)"
+}
+
+# A timed launch: BOINK_TIMING=1 quits the app after its first turn (Host.swift `turnTiming`).
+timing() { # app flags
+	local app=$1 flags=$2 exe=$ROOT/$OUT/$1 code=0
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	# At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_TIMING=1 \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$exe" $flags > "$OUT/$app.timing.out" 2> "$OUT/$app.timing.err" || code=$?
+	echo "macos: timing $app ($(cat "$TARGET/variant") build, flags '$flags'): exit $code"
+	if ! grep '^boink-timing:' "$OUT/$app.timing.err"; then
+		sed 's/^/  /' "$OUT/$app.timing.err" | head -40
+		echo "macos: FAIL timing $app: no boink-timing line"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL timing $app: exit $code"; return 1; }
+}
+
+# Live HTTP (step M12): requests of the app go to a local `python3 -m http.server` for real
+# (URLSession), and the answers come back through the engine. The Linux test host has no
+# transport, so the checks are on the dumps here, not a golden.
+live() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 www=$ROOT/$OUT/live-www
+	local steps=$ROOT/$OUT/$1.live.steps out=$ROOT/$OUT/$1.live.out port server code=0 url i bad=0
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	rm -rf "$www"
+	mkdir -p "$www"
+	printf 'Hello, world.' > "$www/hello.txt"
+	port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+	(cd "$www" && exec python3 -m http.server "$port" --bind 127.0.0.1 > "$ROOT/$OUT/live-server.log" 2>&1) &
+	server=$!
+	url=http://127.0.0.1:$port/hello.txt
+	for i in $(seq 1 50); do
+		curl -s -o /dev/null "$url" && break
+		sleep 0.2
+	done
+	cat > "$steps" <<-EOF
+		start
+		fill text-field "$url"
+		submit form
+		await-http
+		dump
+		click button "Ping"
+		await-http
+		dump
+		fill text-field "http://127.0.0.1:9/"
+		submit form
+		await-http
+		dump
+	EOF
+	rm -f "$out" "$ROOT/$OUT/$app.live.err"
+	env -u ROC_ASSETS BOINK_STEPS="$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 90 "$exe" > "$out" 2> "$ROOT/$OUT/$app.live.err" || code=$?
+	kill "$server" 2> /dev/null || true
+	echo "macos: live $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines), server log:"
+	sed 's/^/  /' "$ROOT/$OUT/live-server.log" | head -10
+	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed 's/^/  /' "$ROOT/$OUT/$app.live.err" | head -60; }
+	# The first fetch: the badge, the size and the URL, the preview; then the ping; then a refused connection.
+	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"'; do
+		if grep -qF -- "$want" "$out"; then echo "  ok   the dumps have $want"; else echo "  FAIL the dumps lack $want"; bad=1; fi
+	done
+	[ "$code" -eq 0 ] || { echo "macos: FAIL live $app: exit $code"; return 1; }
+	[ $bad -eq 0 ] || { echo "macos: FAIL live $app"; return 1; }
+	echo "macos: live $app: pass"
+}
+
+# A spec of an app (examples/macos/APP/specs/SPEC.scm) in the spec mode of the test host.
+spec() { # app spec
+	local app=$1 name=$2 exe=${BOINK_EXE:-$ROOT/$OUT/$1} code=0
+	local scm=examples/macos/$app/specs/$name.scm work=$OUT/spec-$app-$name
+	local verdict=$OUT/$app.$name.verdict err=$OUT/$app.$name.err
+	[ -f "$scm" ] || { echo "macos: no $scm" >&2; return 1; }
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	# The canonical step lines: the Roc emitter of packages/spec, built once.
+	if [ ! -x "$OUT/emit" ]; then
+		"$ROC" build --output="$OUT/emit" tests/spec/emit.roc || { echo "macos: tests/spec/emit.roc did not build" >&2; return 1; }
+	fi
+	rm -rf "$work" "$verdict" "$err"
+	mkdir -p "$work"
+	"$OUT/emit" --host macos --driver --out "$work" "$scm" || { echo "macos: emit failed" >&2; return 1; }
+	if [ -f "$work/$name.refused" ]; then
+		# The runner runs nothing of the spec: its verdict lines come from Emit.driver.
+		cp "$work/$name.refused" "$verdict"
+	else
+		# At most 120 s (macOS has no timeout(1)); exit 1 is a failed step, which the golden may expect.
+		env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$ROOT/$work/$name.txt" BOINK_SHOT_DIR="$ROOT/$OUT" \
+			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
+		if [ "$code" -gt 1 ]; then
+			cat "$verdict"
+			sed 's/^/  /' "$err" | head -100
+			echo "macos: FAIL spec $app $name: the runner exited $code"
+			return 1
+		fi
+	fi
+	echo "macos: spec $app $name: exit $code, $(tail -1 "$verdict")"
+	# AppKit reports a table operation made inside another as "reentrant" (step M4, M6).
+	if grep -qi 'reentrant' "$err"; then
+		grep -i 'reentrant' "$err" | head -5
+		echo "macos: FAIL spec $app $name: AppKit reported a reentrant table operation"
+		return 1
+	fi
+	if [ -s "$err" ]; then
+		echo "macos: spec $app $name: stderr (dumps and log):"
+		sed 's/^/  /' "$err" | head -100
+	fi
+	if ! scripts/spec-verdict.sh macos "$scm" "$verdict"; then
+		echo "macos: FAIL spec $app $name: the verdict lines differ from the golden"
+		return 1
+	fi
+	echo "macos: spec $app $name: pass (the verdict lines equal ${scm%.scm}.verdict)"
+}
+
+# The bundle name of an app: about_tpl is About.
+bundle_name() { # app
+	local name=${1%_tpl}
+	printf '%s%s' "$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')" "${name:1}"
+}
+
+# NAME.app of a built app: the program, Info.plist, the icon and the assets.
+bundle() { # app
+	local app=$1 exe=$ROOT/$OUT/$1 name dir src=examples/macos/$1/assets iconset size
+	name=$(bundle_name "$app")
+	dir=$ROOT/$OUT/$name.app
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 1; }
+	[ -f "$src/icon.png" ] || { echo "macos: no $src/icon.png (the icon of the bundle)" >&2; return 1; }
+	rm -rf "${dir:?}"
+	mkdir -p "$dir/Contents/MacOS" "$dir/Contents/Resources"
+	cp "$exe" "$dir/Contents/MacOS/$name"
+	cp -R "$src" "$dir/Contents/Resources/assets"
+	# The icon: the sizes of an .iconset from the 1024 px PNG, then iconutil.
+	iconset=$ROOT/$OUT/$name.iconset
+	rm -rf "${iconset:?}"
+	mkdir -p "$iconset"
+	for size in 16 32 128 256 512; do
+		sips -z $size $size "$src/icon.png" --out "$iconset/icon_${size}x${size}.png" > /dev/null
+		sips -z $((size * 2)) $((size * 2)) "$src/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" > /dev/null
+	done
+	iconutil -c icns "$iconset" -o "$dir/Contents/Resources/AppIcon.icns"
+	cat > "$dir/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>$name</string>
+	<key>CFBundleIdentifier</key><string>dev.boink.$name</string>
+	<key>CFBundleName</key><string>$name</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+	codesign --force --sign - "$dir"
+	echo "macos: $dir"
+	bundle_check "$app"
+}
+
+# A file check of the bundle (no launch, no Finder).
+bundle_check() { # app
+	local app=$1 name dir src=examples/macos/$1/assets bad=0 f
+	name=$(bundle_name "$app")
+	dir=$ROOT/$OUT/$name.app
+	need() { # what command...
+		local what=$1
+		shift
+		if "$@" > /dev/null 2>&1; then echo "  ok   $what"; else echo "  FAIL $what"; bad=1; fi
+	}
+	[ -d "$dir" ] || { echo "macos: no $dir (scripts/macos.sh bundle $app)" >&2; return 1; }
+	echo "macos: bundle-check $name.app"
+	need "Contents/MacOS/$name is executable" test -x "$dir/Contents/MacOS/$name"
+	need "Info.plist is a valid plist" plutil -lint "$dir/Contents/Info.plist"
+	need "CFBundleExecutable is $name" test "$(plutil -extract CFBundleExecutable raw "$dir/Contents/Info.plist")" = "$name"
+	need "CFBundleIconFile is AppIcon" test "$(plutil -extract CFBundleIconFile raw "$dir/Contents/Info.plist")" = AppIcon
+	need "Resources/AppIcon.icns is an icns" test "$(head -c 4 "$dir/Contents/Resources/AppIcon.icns")" = icns
+	rm -rf "${OUT:?}/check.iconset"
+	need "Resources/AppIcon.icns holds the 1024 px icon" sh -c "iconutil -c iconset '$dir/Contents/Resources/AppIcon.icns' -o '$OUT/check.iconset' && test -f '$OUT/check.iconset/icon_512x512@2x.png'"
+	while read -r f; do
+		need "Resources/assets/$f is $src/$f" cmp "$src/$f" "$dir/Contents/Resources/assets/$f"
+	done < <(cd "$src" && find . -type f | sed 's|^\./||' | sort)
+	need "the ad-hoc signature holds" codesign --verify --strict "$dir"
+	[ $bad -eq 0 ] || { echo "macos: FAIL bundle-check $name.app"; return 1; }
+	echo "macos: bundle-check $name.app: pass"
+}
+
+case ${1:-} in
+versions) versions ;;
+typecheck) typecheck ;;
+host) [ $# -le 2 ] || { echo "usage: scripts/macos.sh host [test]" >&2; exit 2; }; host "${2:-release}" ;;
+app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; app "$2" ;;
+live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
+timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
+spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
+bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
+bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
+sysroot) sysroot ;;
+build) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh build APP" >&2; exit 2; }; build "$2" ;;
+nm) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh nm EXE" >&2; exit 2; }; nm_check "$2" ;;
+*) sed -n '2,/^# Environment/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

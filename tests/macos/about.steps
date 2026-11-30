@@ -1,0 +1,10 @@
+# examples/macos/about_tpl on the Linux test host (zig build macos-linux-test; the step verbs:
+# platforms/macos/engine/linux_host.zig). The asset images are structure only here (the
+# `asset` attribute, not the pixels); the Mac host reads the files of assets/ (ROC_ASSETS).
+start
+dump
+# The segmented control switches the picture to the vector asset: one attribute write.
+choose segmented "Vector"
+dump
+choose segmented "Bitmap"
+dump

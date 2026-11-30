@@ -1009,7 +1009,7 @@ The DVUI platform lowers the `view` of a template at run time (`Template.lower_c
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `lowering` | `ops` or `view` | `ops` | what the platform lowers. `ops`: boink writes the op list with masks (`ops = boink_template`) and no labels in the view (HTML). `view`: boink writes label scopes and handler labels into the view and writes no op list, no spec lists and no `ops` (DVUI) |
-| `awaits` (AW6.5a, 2026-11-27) | bool | `true` | the platform settles an `{#await}` part. `false`: `{#await}` is the error `AWAIT TARGET`. `packages/macos/boink.zon` (no settle before T17) sets `false`; `packages/dvui/boink.zon` sets `true` (AW6.1a: the view lowering writes `Await` in its key scope). A frontend's own field: an included schema cannot set it |
+| `awaits` (AW6.5a, 2026-11-27) | bool | `true` | the platform settles an `{#await}` part. `false`: `{#await}` is the error `AWAIT TARGET`. `packages/macos/boink.zon` set `false` until macOS step M10 (2026-11-28) and sets `true` since (the adapter's `startAwait`, `Host.settle!`); `packages/dvui/boink.zon` sets `true` (AW6.1a: the view lowering writes `Await` in its key scope). A frontend's own field: an included schema cannot set it |
 
 `lowering` is the schema's own. An included schema cannot set it (a compile error in `resolve`). `packages/dvui/boink.zon` has `.lowering = .view` (one line, inside freeze exception 3.4 of `docs/TEMPLATE_TARGETS.md`).
 
@@ -1105,8 +1105,8 @@ The choice: a `shortcut` element with a typed attribute `keys` and an event `key
 | `Mac.Shortcut` | `Plain(key)`, `Cmd(key)`, `CmdShift(key)`, `With(List(Modifier), key)`; `Modifier : [Control, Option, Shift, Command]`; `Key`: A to Z, Digit0 to Digit9, F1 to F12, Return, Escape, Space, Tab, Delete, ForwardDelete, Home, End, PageUp, PageDown, Up, Down, Left, Right, Minus, Equal, Comma, Period, Slash |
 | Wire | the shortcuts split by a space; one shortcut is its modifiers in the order `ctrl`, `option`, `shift`, `cmd`, each with `+`, then the key name: `cmd+n shift+cmd+z escape` |
 | `key` event | the text is the word of the shortcut that the host heard (`cmd+n`); `Mac.shortcut_word(Cmd(N))` gives the same text for a compare |
-| Prevent rule (host, T14) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
-| Text entry (host, T14) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
+| Prevent rule (host, M7: `platforms/macos/host/Shortcuts.swift`) | the host matches each key event against the listed shortcuts before AppKit sees it, and takes a match: AppKit does not get it. Other keys go to AppKit as usual |
+| Text entry (host, M7) | a shortcut with no Command and no Control key does not match while a text field or text area edits text, so the field keeps its keys (`Plain(Escape)` still matches outside a field) |
 | Place | window-level: the `shortcut` element has no view; each mounted `shortcut` adds its list. The L3 form is `Mac.shortcut(keys, handler)` |
 
 Why not `onkeydown` with a prevent rule:
@@ -1141,14 +1141,15 @@ The check is in the pre-pass of gen (`checkMods`), before other checks of the it
 | `platforms` | `platforms/macos` (T12 writes the platform there) |
 | `builder`, `lowering` | `View.node`; `ops` (decision D7) |
 | `closed` | true: 22 `elements`, each with its attributes (`attrs`), and the frame `width`, `height`, `squeeze` on every element |
-| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`. Not in it: `surface`, `overlay`, `file-button`, `drop-zone` (their views are not taken in T10) |
+| Elements | `vstack`, `hstack`, `form`, `box`, `scroll`, `list` (table), `row`, `text`, `button`, `text-field`, `text-area`, `checkbox`, `slider`, `dropdown`, `segmented`, `image`, `asset-image`, `progress`, `shortcut`, `divider`, `spacer`, `hover`; since M19 `surface` (a drawing surface: `label`, `scene`, `space`, `background`, `pacing`, `trail`, `reset`, `shader-warp`, `shader-composite`, `shader-params`) and `overlay` (`horizontal`, `vertical`, `padding`; its first child is the background, its second the foreground). Not in it: `file-button`, `drop-zone` (step M13) |
 | `live_value` (kind 12) | `value` of `text-field`, `text-area`, `slider`, `dropdown`, `segmented` |
 | Flags | none: `checked` and `enabled` are the words `true` and `false` of the upstream grammar (typed, `if (e) "true" else "false"`) |
-| `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2) |
+| `events` | `click`, `input`, `change`, `submit`, `select`, `hover` (text `enter` or `leave`), `key` (21.2), `shader` (M19: a surface's shader status, read by `Mac.shader_status`) |
 | `bind` | `value` on `text-field`, `text-area` (`input`), `slider` (`input`, `I64.from_str({ev}) ?? 0`), `dropdown`, `segmented` (`change`); `checked` on `checkbox` (kind 11, `change`, `{ev} == "true"`) |
 | `directives` | `bind:` only; no `class:` or `style:` |
 | `typed` | 37 entries: every look attribute with its `Mac.*_word` encoder (module `macos.Mac`) and the words of its grammar; `spacing`, `radius`, `opening-height` are `U32`, `min` and `max` `I64`; `choices` a `List(Str)`; `submit` and `indeterminate` take no value (word `""`) |
-| Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel` |
+| Tag entries | `align` on `vstack` and `form`: `Mac.HorizontalAlign`; on `hstack` and `row`: `Mac.VerticalAlign`. `bezel` on `button`: `Mac.Bezel`; on `text-field`: `Mac.FieldBezel`. M19: `horizontal` and `vertical` on `overlay`: `Mac.HorizontalAlign`, `Mac.OverlayVertical` |
+| Drawing (M19) | `scene` is `Mac.scene_word` of a `List(Mac.Mark)` (upstream's marks, one a line), `space` `Mac.space_word`, `pacing` `Mac.pacing_word`, `trail` `Mac.trail_word`, `background` `Mac.color_word`, `reset` `U64`, `shader-params` `Mac.params_word` of `List((Str, Mac.Number))`; `shader-warp` and `shader-composite` are text (upstream's one `shader` prop is three attributes here). Golden `tests/boink/target_macos_surface` |
 
 Not typed: `value` (a live value, or the text of a `progress` value), `title`, `placeholder`, `symbol`, `asset`, `label`: text.
 
@@ -1242,7 +1243,7 @@ The spacer element and the `scroll` event are the host's. A closed schema need n
 | `suffix` | `px` | `""` | `""` |
 | `fill` | true | false | false |
 | `scroll` | `scroll` | `scroll` | `""` |
-| `pin` | `focusin`, `focusout` | null (until T14) | null |
+| `pin` | `focusin`, `focusout` | `focusin`, `focusout` (M6: the table's row cells send them) | null |
 | `parents` | empty (any) | `list` | `scroll`, `column`, `row` |
 | `through` | `tbody`, `table` | empty | empty |
 | `types` | `Lift.Window`, `Html.ListWindow` | `Lift.Window`, `Mac.ListWindow` | `Lift.Window` |

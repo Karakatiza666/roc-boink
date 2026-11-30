@@ -1,0 +1,22 @@
+test "Visualizer: echo"
+ok 1 select-option role radiogroup "" @0 "Echo"
+ok 2 expect-absent text "Echo, echo, fading slow: the old light under the new."
+ok 3 frame 100
+ok 4 expect-surfaces 1 1 100
+ok 5 expect-scene css "surface" "(fill adaptive:ff0000:ff0000 20.0,20.0 40.0,20.0 40.0,40.0 20.0,40.0 close) (stroke orange 2.0 240.0,36.0 271.9,42.0 291.2,71.0 283.0,104.8 255.0,121.3 226.9,116.0 208.8,98.0 202.2,73.3 211.7,46.3 close)"
+ok 6 step-source "synthetic.wave" 1
+ok 7 frame 100
+ok 8 expect-scene css "surface" "(fill adaptive:ff0000:ff0000 20.0,20.0 40.0,20.0 40.0,40.0 20.0,40.0 close) (stroke orange 2.0 240.0,30.3 273.4,40.2 288.9,71.4 278.1,102.0 253.1,116.0 227.7,113.8 206.8,99.2 196.7,72.4 208.1,42.0 close)"
+ok 9 screenshot "visualizer_tpl-echo.png"
+ok 10 click role button "Clear trail"
+ok 11 expect-attr css "surface" "reset" "1"
+ok 12 expect-attr css "surface" "trail" "trail 100 1 0 100 0"
+ok 13 check label "Caption"
+ok 14 expect-visible text "Echo, echo, fading slow: the old light under the new."
+ok 15 frame 100
+ok 16 expect-surfaces 1 1 300
+ok 17 screenshot "visualizer_tpl-echo-caption.png"
+ok 18 uncheck label "Caption"
+ok 19 expect-absent text "Echo, echo, fading slow: the old light under the new."
+ok 20 expect-law
+passed 20 of 20

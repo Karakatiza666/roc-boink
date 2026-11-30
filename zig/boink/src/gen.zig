@@ -1871,7 +1871,7 @@ pub const Gen = struct {
     /// `{#await}` (AW3): the task and the key read names here; each part's value is a
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
-        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html and dvui targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
+        if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html, dvui and macos targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
         try g.note(g.exprCode(aw.task), aw.task.span.start);
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
         try g.analyse(aw.pending);
@@ -7822,20 +7822,21 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
     };
 }
 
-test "await target (AW6.5a): `{#await}` on a schema with no `awaits` is AWAIT TARGET; html compiles it" {
+test "await target (AW6.5a, macOS M10): `{#await}` on a schema with no `awaits` is AWAIT TARGET; macos and html compile it" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const head = "<script lang=\"roc\">\nimport core.Io\nModel : { q : Str }\nload! : Str, Io({}) => Try(Str, [Canceled])\nload! = |q, _io| Ok(q)\n</script>\n";
     const mac = head ++ "<vstack>{#await |io| load!(q, io)}<text>...</text>{:then s}<text>{s}</text>{/await}</vstack>";
+    // A frontend with no settle (macOS before step M10): AWAIT TARGET at the await.
+    const none: schemam.Schema = comptime schemam.resolve(.{ .name = "nosettle", .include = &.{"core"}, .awaits = false });
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = mac };
-    try std.testing.expectError(error.Reported, compile(a, mac, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d));
+    try std.testing.expectError(error.Reported, compile(a, mac, .{ .file = "M.boink", .module = "M", .schema = &none }, &d));
     try std.testing.expectEqualStrings("AWAIT TARGET", d.items.items[0].title);
-    try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "macos schema") != null);
-    // The same template with no await compiles on macOS.
-    const plain = head ++ "<vstack><text>{q}</text></vstack>";
-    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = plain };
-    _ = try compile(a, plain, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, d.items.items[0].body, "nosettle schema") != null);
+    // The macOS schema (awaits true since M10) compiles the await.
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = mac };
+    _ = try compile(a, mac, .{ .file = "M.boink", .module = "M", .schema = &schemam.macos }, &d2);
     // The html schema (awaits true) compiles the await.
     const web = head ++ "<div>{#await |io| load!(q, io)}<p>...</p>{:then s}<p>{s}</p>{/await}</div>";
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = web };

@@ -21,10 +21,21 @@
 //!   due. A new timer with the same key replaces the old one (TIMER_CANCEL of its id).
 //!   A failed reply (HTTP, digest, URL until T17) runs at the end of the entry that made
 //!   it, with status 0.
+//! - Tasks (step M9, decision D6): the adapter gives the task layer (`tasks.zig`, real Roc
+//!   only) the block whose acts run (`ACT_BLOCK`), a call for each block that goes
+//!   (`on_free`), task writes (`taskWriteCompute`, `taskWriteCommit`, `taskWrite`), envs
+//!   and anchors. At the end of every entry it runs the tasks (`run_tasks`), and their
+//!   wake is a TIMER record with the reserved id `TASK_TIMER`: when it is due, the host
+//!   calls `boink_engine_timer(TASK_TIMER, now)` as for any timer, and that entry runs the
+//!   tasks again. So the Swift host and the fake clocks need nothing for tasks.
+//! - Awaits (step M10): `startAwait` makes the pending part's block the owner of the
+//!   await's task (`ACT_BLOCK`), and `settle` (from `Host.settle!`) swaps the settled
+//!   part in. The parts come as ordinary records (a run-time TEMPLATE, CLONE, REMOVE).
 //!
 //! Engine options: sets on (the labels of `.boink` output), gates off (as the web since
 //! C3), the debug check a runtime flag, no style groups (each style hole is its own
-//! attribute), no animation hooks (T18), and a mount does not write a false boolean
+//! attribute), the animation hooks (T18a: INTRO, LEAVE, REVIVE and FLIP records, and
+//! `left`), and a mount does not write a false boolean
 //! hole (a node starts with every boolean false: one write fewer per row, C1).
 const std = @import("std");
 const shared = @import("boink_engine");
@@ -39,6 +50,18 @@ pub const NONE = compile.NONE;
 ///   TIMER_CANCEL a=timer id: the timer will not be called (canceled, or replaced by key)
 pub const TIMER: u32 = 32;
 pub const TIMER_CANCEL: u32 = 33;
+
+/// The id of the scheduler's wake timer (M9): reply ids never use it (`keep`).
+pub const TASK_TIMER: u32 = (1 << 20) - 1;
+
+/// What the task layer asks for at the end of an entry (`run_tasks`).
+pub const Wake = union(enum) {
+    /// No task waits for time: the wake timer goes.
+    none,
+    /// Call back after `ms` (0: at the next turn of the run loop). `at` names the
+    /// deadline: while the armed timer has the same `at`, no record is written.
+    after: struct { at: u64, ms: u64 },
+};
 
 pub fn Adapter(comptime R: type) type {
     return struct {
@@ -208,8 +231,47 @@ pub fn Adapter(comptime R: type) type {
             /// Before its base can go to another block, a CLONE of this entry gets its handle.
             pub fn onFree(i: u32) void {
                 if (PENDING.items.len > 0) resolve(i);
+                // A frozen (leaving) block had its call at `onLeave`.
+                if (E.blk(i).live) if (on_free) |f| f(E.handleOf(i));
             }
             pub fn onWriteFrom(_: u32) void {}
+            /// The start of an await's task (step M10, docs/BOINK_TASK_WRITES.md 4.3, AW2;
+            /// the DVUI adapter's hook): while it runs, `ACT_BLOCK` is the pending part's
+            /// block `bh`, so `Host.start!` makes that block the task's owner (a freed
+            /// block cancels it, R6). The engine sets `ACT_DEPS` to the empty set around
+            /// it, so the task keeps no write set (`Io.effects`).
+            pub fn startAwait(bh: u32, f: R.Callable, arg: *R.CallArg) void {
+                const before = ACT_BLOCK;
+                ACT_BLOCK = bh;
+                defer ACT_BLOCK = before;
+                R.callErased(f, @ptrCast(&E.MODEL), @ptrCast(arg));
+            }
+
+            // Animation (T18a, docs/ANIMATION_DESIGN.md 4.6; the DVUI adapter's hooks).
+            /// A block mounted by a refresh with an intro.
+            pub fn intro(i: u32) void {
+                _ = emit(ops.INTRO, .{ E.firstNode(i), E.lastNode(i), 0, E.blk(i).base }, .{}, .{});
+            }
+            /// A removed block with an outro leaves: no REMOVE until `left`.
+            pub fn leave(i: u32) void {
+                _ = emit(ops.LEAVE, .{ E.handleOf(i), E.firstNode(i), E.lastNode(i), E.blk(i).base }, .{}, .{});
+            }
+            /// A leaving block was mounted again.
+            pub fn revive(i: u32) void {
+                _ = emit(ops.REVIVE, .{ E.firstNode(i), E.lastNode(i), E.handleOf(i), E.blk(i).base }, .{}, .{});
+            }
+            /// A keyed each with `animate` is about to insert, remove or move items.
+            pub fn flip(anchor: u32) void {
+                _ = emit(ops.FLIP, .{ anchor, 0, 0, 0 }, .{}, .{});
+            }
+            /// Each block of a leaving subtree, as it freezes. It is not live any more, so
+            /// `resolveAll` would skip it: its CLONE gets its handle now. Its tasks are
+            /// canceled now, as the DVUI adapter does (R6, R7).
+            pub fn onLeave(i: u32) void {
+                if (PENDING.items.len > 0) resolve(i);
+                if (on_free) |f| f(E.handleOf(i));
+            }
+
             pub fn gateReady() bool {
                 return false;
             }
@@ -218,9 +280,18 @@ pub fn Adapter(comptime R: type) type {
                 return R.no_model;
             }
             pub fn actStart(_: u32, _: u8) void {}
-            pub fn actEnd(_: void) void {}
-            pub fn refreshed() void {}
-            pub fn checked() void {}
+            /// The acts ran: a task started after them (from the refresh) has no act.
+            pub fn actEnd(_: void) void {
+                ACT_BLOCK = NONE;
+            }
+            /// The convention check runs between these two (`refreshAll`): a test
+            /// build times it (`CHECK_NS`).
+            pub fn refreshed() void {
+                if (timed) CHECK_T0 = monoNs();
+            }
+            pub fn checked() void {
+                if (timed) CHECK_NS += monoNs() - CHECK_T0;
+            }
         };
 
         pub const E = shared.Engine(H);
@@ -240,22 +311,65 @@ pub fn Adapter(comptime R: type) type {
         var IN_ENGINE = false;
         var STARTED = false;
 
+        /// A test build (a root module that declares `boink_test_entries`: the Linux test
+        /// host, the test variant of the Swift library) times the convention check, so
+        /// the benchmark's engine time leaves it out (`boink_engine_test_check_ns`). The
+        /// release library has none of it.
+        const timed = @hasDecl(@import("root"), "boink_test_entries");
+        /// ns of the convention check in the current (or last) entry.
+        pub var CHECK_NS: u64 = 0;
+        var CHECK_T0: u64 = 0;
+
+        fn monoNs() u64 {
+            var ts: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.MONOTONIC, &ts);
+            return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+        }
+
         fn enter(comptime what: []const u8) void {
             if (IN_ENGINE) R.fatal("engine: " ++ what ++ " called while the engine runs (not reentrant)");
             IN_ENGINE = true;
+            if (timed) CHECK_NS = 0;
         }
 
         /// The end of an entry: the failed replies it made run now (they may make more),
-        /// then every CLONE gets its block handle.
+        /// then the tasks (M9) and the failed replies they made, then every CLONE gets its
+        /// block handle.
         fn finish() void {
+            runFails();
+            if (run_tasks) |f| {
+                // `STAT_CALLS` of the entry: its own refresh and its task writes' refreshes.
+                const own = E.STAT_CALLS;
+                TASK_CALLS = 0;
+                defer E.STAT_CALLS = own + TASK_CALLS;
+                switch (f()) {
+                    .none => disarm(),
+                    .after => |w| if (!WAKE_ARMED or WAKE_AT != w.at) {
+                        disarm();
+                        _ = emit(TIMER, .{ TASK_TIMER, @truncate(w.ms), @truncate(w.ms >> 32), 0 }, .{}, .{});
+                        WAKE_ARMED = true;
+                        WAKE_AT = w.at;
+                    },
+                }
+                runFails();
+            }
+            resolveAll();
+            IN_ENGINE = false;
+        }
+
+        fn runFails() void {
             var rounds: u32 = 0;
             while (FAILS.items.len > 0) : (rounds += 1) {
                 if (rounds == 10_000) R.fatal("engine: failed replies do not end (a reply that makes a failed effect each time)");
                 const i = FAILS.orderedRemove(0);
                 _ = runReply(i, 0);
             }
-            resolveAll();
-            IN_ENGINE = false;
+        }
+
+        fn disarm() void {
+            if (!WAKE_ARMED) return;
+            _ = emit(TIMER_CANCEL, .{ TASK_TIMER, 0, 0, 0 }, .{}, .{});
+            WAKE_ARMED = false;
         }
 
         /// `roc_init` with the flags, `roc_view`, compile, mount the root block. `check`:
@@ -293,8 +407,30 @@ pub fn Adapter(comptime R: type) type {
             const i = E.liveBlock(bh) orelse return false;
             const t = E.tmpl(E.blk(i).tmpl);
             if (n >= (if (sub) t.subs.len else t.handlers.len)) R.fatal("engine: no such handler");
+            // A task that the acts start is owned by this block (`actEnd` clears it).
+            ACT_BLOCK = bh;
             E.runActs(i, n, R.rocStr(ev), sub);
+            ACT_BLOCK = NONE;
             return true;
+        }
+
+        /// An entry of the host that is no event of a block: an HTTP answer (M12, `tasks.zig`).
+        /// `f` runs on the main thread, then the tasks run as at the end of any entry.
+        pub fn external(comptime what: []const u8, f: *const fn (*anyopaque) void, ctx: *anyopaque) void {
+            enter(what);
+            defer finish();
+            E.STAT_CALLS = 0;
+            f(ctx);
+        }
+
+        /// The outro of leaving block `bh` (a LEAVE record) ended: its nodes go (a REMOVE
+        /// record) and it is freed. False, with no record, for any other handle: a live
+        /// block, a block under a leaving one, a block that revived, or one freed with a
+        /// block around it.
+        pub fn left(bh: u32) bool {
+            enter("boink_engine_left");
+            defer finish();
+            return E.left(bh);
         }
 
         /// Timer `id` (a TIMER record) is due: its reply runs with `time` (ms since the
@@ -302,6 +438,12 @@ pub fn Adapter(comptime R: type) type {
         pub fn timer(id: u32, time: i64) bool {
             enter("boink_engine_timer");
             defer finish();
+            if (id == TASK_TIMER) {
+                // The scheduler's wake: `finish` runs the tasks. No refresh of its own.
+                WAKE_ARMED = false;
+                E.STAT_CALLS = 0;
+                return run_tasks != null;
+            }
             const i = entry(id) orelse return false;
             if (REPLIES.items[i].kind != .timer) return false;
             return runReply(i, time);
@@ -338,7 +480,8 @@ pub fn Adapter(comptime R: type) type {
                 REPLIES.items[i] = x;
                 return i | (x.gen << ID_BITS);
             }
-            if (REPLIES.items.len > ID_MASK) R.fatal("engine: too many replies");
+            // Index ID_MASK stays free: it is `TASK_TIMER`.
+            if (REPLIES.items.len >= ID_MASK) R.fatal("engine: too many replies");
             REPLIES.append(gpa, x) catch oom();
             return @intCast(REPLIES.items.len - 1);
         }
@@ -418,6 +561,131 @@ pub fn Adapter(comptime R: type) type {
         }
 
         // -------------------------------------------------------------------
+        // Tasks (M9): the engine side of the task layer (`tasks.zig`), as the DVUI
+        // adapter's scheduler API (platforms/dvui/host/engine/engine.zig).
+        // -------------------------------------------------------------------
+
+        /// The handle of the block whose handler or subscription acts run now (NONE
+        /// outside them): a task started there is owned by it.
+        pub var ACT_BLOCK: u32 = NONE;
+        /// Called with the handle of each block about to go (freed, or frozen when it
+        /// leaves), while it and its parents are intact.
+        pub var on_free: ?*const fn (bh: u32) void = null;
+        /// Called at the end of every entry: run the tasks that can run now.
+        pub var run_tasks: ?*const fn () Wake = null;
+        var WAKE_ARMED = false;
+        var WAKE_AT: u64 = 0;
+        /// Hole calls of the task writes of the running entry.
+        var TASK_CALLS: u32 = 0;
+
+        /// The write set that a task started now keeps (BOINK_TASK_WRITES 3.3): the
+        /// handler's label scope or writer list while its acts run; all outside them.
+        pub fn actWrites() u64 {
+            return E.ACT_DEPS;
+        }
+
+        /// The write set of one write through writer tag `tag` (the `Host.write!` mode
+        /// bits from 8 up; 0 no writer) of a task that keeps `writes`.
+        pub fn writerSet(writes: u64, tag: u32) u64 {
+            return E.Compiler.writerSet(writes, tag);
+        }
+
+        /// The env of live block `bh` (item indexes, root first) into `out`.
+        pub fn envOf(bh: u32, out: *std.ArrayList(u64)) bool {
+            const i = E.liveBlock(bh) orelse return false;
+            out.clearRetainingCapacity();
+            var at = i;
+            while (at != NONE) : (at = E.blk(at).parent) {
+                if (E.blk(at).kind == .item) out.append(gpa, E.blk(at).index) catch oom();
+            }
+            std.mem.reverse(u64, out.items);
+            return true;
+        }
+
+        /// The anchor of live block `bh`: its nearest `each` item block at or above it, or
+        /// the root block. The anchor holds the key table of the tasks it owns.
+        pub fn taskAnchor(bh: u32) ?u32 {
+            var at = E.liveBlock(bh) orelse return null;
+            while (E.blk(at).kind != .item and E.blk(at).parent != NONE) at = E.blk(at).parent;
+            return E.handleOf(at);
+        }
+
+        /// The model now, with one more reference for the caller.
+        pub fn modelRef() R.Model {
+            R.increfModel(E.MODEL);
+            return E.MODEL;
+        }
+
+        fn writeArg(bh: u32, m: R.Model) R.WriteArg {
+            var env: std.ArrayList(u64) = .empty;
+            defer env.deinit(gpa);
+            _ = envOf(bh, &env);
+            return R.writeArg(m, env.items);
+        }
+
+        /// The first half of a task's write (R14): call `f` (borrowed, `{ model, env } ->
+        /// model`) with one more reference to the model, so a crash in it leaves the
+        /// engine's model whole. Null (nothing called) when the block is gone. The caller
+        /// runs it on the task's fiber, then `taskWriteCommit` on the main stack.
+        pub fn taskWriteCompute(bh: u32, f: R.Callable) ?R.Model {
+            _ = E.liveBlock(bh) orelse return null;
+            var arg = writeArg(bh, E.MODEL);
+            R.increfModel(E.MODEL);
+            var out: R.Model = R.no_model;
+            R.callErased(f, @ptrCast(&out), @ptrCast(&arg));
+            return out;
+        }
+
+        /// The second half: `out` (owned) becomes the model, then the refresh with write
+        /// set `writes`, as after a handler. False (and `out` dropped) when the block went.
+        pub fn taskWriteCommit(bh: u32, out: R.Model, writes: u64) bool {
+            const i = E.liveBlock(bh) orelse {
+                R.dropModel(out);
+                return false;
+            };
+            R.dropModel(E.MODEL);
+            E.MODEL = out;
+            commit(i, writes);
+            return true;
+        }
+
+        /// A write on the main stack (a defer, a write from a handler's acts): `f`
+        /// (borrowed) gets the model, written in place. False when the block is gone.
+        pub fn taskWrite(bh: u32, f: R.Callable, writes: u64) bool {
+            const i = E.liveBlock(bh) orelse return false;
+            var arg = writeArg(bh, E.MODEL);
+            var out: R.Model = R.no_model;
+            R.callErased(f, @ptrCast(&out), @ptrCast(&arg));
+            E.MODEL = out;
+            commit(i, writes);
+            return true;
+        }
+
+        fn commit(i: u32, writes: u64) void {
+            E.DBG_EVENT = "task write";
+            E.writeFrom(i);
+            E.DEPS = E.Compiler.writeMask(writes);
+            E.refreshAll(.full);
+            TASK_CALLS += E.STAT_CALLS;
+        }
+
+        /// The end of an await's task (`Host.settle!`, on the main stack): table `t` (owned)
+        /// of the settled part, for the await whose pending part is block handle `bh`. The
+        /// part replaces the pending part (its records go to the op buffer). False, with
+        /// `t` dropped, when `bh` is not a live pending block (the check reports it).
+        pub fn settle(bh: u32, t: R.RocTemplate) bool {
+            E.DBG_EVENT = "settle";
+            const ok = E.settle(bh, t);
+            if (ok) TASK_CALLS += E.STAT_CALLS;
+            return ok;
+        }
+
+        /// Hole calls of the last refresh (the task layer's trace in test runs).
+        pub fn statCalls() u32 {
+            return E.STAT_CALLS;
+        }
+
+        // -------------------------------------------------------------------
         // Read entries and the end
         // -------------------------------------------------------------------
 
@@ -425,12 +693,16 @@ pub fn Adapter(comptime R: type) type {
             return E.liveBlock(bh) != null;
         }
 
-        /// The static render of the model (`View.render`), owned by the caller.
-        pub fn render() R.RocStr {
+        /// The static render of the model (`View.render_in` in law mode) into `out`, with
+        /// each settled await part replaced by the render of its op 0 (`E.lawPage`).
+        pub fn render(out: *std.ArrayList(u8)) void {
             enter("boink_engine_render");
             defer IN_ENGINE = false;
             R.increfModel(E.MODEL);
-            return R.render(E.MODEL);
+            const s = R.render(E.MODEL);
+            defer R.dropStr(s);
+            out.clearRetainingCapacity();
+            E.lawPage(R.slice(&s), out);
         }
 
         pub fn opsClear() void {
@@ -476,6 +748,22 @@ pub fn Adapter(comptime R: type) type {
             REPORT_OUT.deinit(gpa);
             PENDING.deinit(gpa);
             BUF.deinit(gpa);
+            // Empty again (a deinit leaves them undefined), so a start can follow: the spec
+            // step `reload` (M11) starts the engine again in the same process.
+            REPLIES = .empty;
+            FREE_REPLIES = .empty;
+            FAILS = .empty;
+            LOWERED = .empty;
+            E.BLOCKS = .empty;
+            E.FREE_BLOCKS = .empty;
+            E.ENV = .empty;
+            E.STEPS = .empty;
+            E.STEP_BYTES = .empty;
+            E.SEL_OLD = .empty;
+            E.REPORT = .empty;
+            REPORT_OUT = .empty;
+            PENDING = .empty;
+            BUF = .{};
             STARTED = false;
         }
     };

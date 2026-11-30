@@ -1,0 +1,628 @@
+// The step mode of the Swift host's test build (step M2 of the macOS parity plan): with
+// `BOINK_STEPS=<file>` the app runs the step list of the Linux test host
+// (platforms/macos/engine/linux_host.zig, tests/macos/<app>.steps) on the real AppKit
+// applier, prints the same transcript to stdout, and exits. `BOINK_SHOT=<file>` also
+// writes a PNG of the window's content after the last step, for a person to look at.
+//
+// Test only: scripts/macos.sh host test compiles this directory with `-D BOINK_TEST`
+// and links the test variant of the engine (`boink_engine_test.h`); the release host
+// has none of it.
+//
+// Step list, locators, transcript, limits and exit status: as linux_host.zig. `views`
+// counts the elements made in the step that have an AppKit view at its end, after one
+// display pass of the window; a list row has one once the table has shown it (`realize`,
+// Lists.swift).
+
+import AppKit
+import BoinkEngine
+import BoinkEngineTest
+
+/// The transcript, written to stdout at the end or at a fatal error.
+final class Transcript {
+    static var current: Transcript?
+    private var bytes: [UInt8] = []
+    /// Spec mode (test/Spec.swift): stdout has the verdict lines only; the log goes to stderr.
+    var spec = false
+    /// Convention reports and failed `expect`s seen so far (the `expect-law` step).
+    var violations = 0
+
+    func put(_ s: String) { bytes.append(contentsOf: s.utf8) }
+    func put(bytes more: UnsafeBufferPointer<UInt8>) { bytes.append(contentsOf: more) }
+    func line(_ s: String) { put(s); put("\n") }
+
+    /// A quoted string: `"`, `\` and control characters escaped (as linux_host.zig).
+    func quoted(_ s: String) {
+        put("\"")
+        for c in s.utf8 {
+            switch c {
+            case 0x22: put("\\\"")
+            case 0x5C: put("\\\\")
+            case 0x0A: put("\\n")
+            case 0x09: put("\\t")
+            case let c where c < 0x20:
+                let hex = String(c, radix: 16)
+                put("\\x" + (hex.count < 2 ? "0" + hex : hex))
+            default: bytes.append(c)
+            }
+        }
+        put("\"")
+    }
+
+    /// The bytes written so far.
+    var count: Int { bytes.count }
+
+    /// Move what was written since `start` to stderr (the `dump` step of a spec).
+    func moveToStderr(from start: Int) {
+        FileHandle.standardError.write(Data(bytes[start...]))
+        bytes.removeSubrange(start...)
+    }
+
+    func flush() {
+        FileHandle.standardOutput.write(Data(bytes))
+        bytes = []
+    }
+}
+
+/// The step's counts: records by code, elements made, hole calls.
+final class Probe {
+    /// The probe of the running step list, for `appkitCount` (Host.swift).
+    static var current: Probe?
+    /// `BOINK_NO_COUNTERS` (the timings job): no record or AppKit counts, so a timed pass
+    /// shows what the counters cost (its count checks then fail).
+    static let counting = ProcessInfo.processInfo.environment["BOINK_NO_COUNTERS"] == nil
+    /// `BOINK_SPLIT` (the timings job): the apply time by record code (`split`).
+    static let splitting = ProcessInfo.processInfo.environment["BOINK_SPLIT"] != nil
+    /// Apply seconds by record code since the last action; `UInt32.max` is the batch end
+    /// (`finishBatch`: the views of the new nodes).
+    var split: [UInt32: Double] = [:]
+    /// AppKit work since the last action (`expect-appkit`, step M17): by counter name.
+    var appkit: [String: Int] = [:]
+    /// The turns' engine, apply and layout time since the last action, in seconds, and
+    /// the part of the engine time that was the convention check (`BOINK_START_CHECK`,
+    /// which a spec run turns on and a release run never does).
+    var engine = 0.0, apply = 0.0, layout = 0.0, check = 0.0
+    var counts: [UInt32: Int] = [:]
+    /// The elements the step's CLONE records made (a `list-gap` makes no view).
+    var made: [Node] = []
+    var calls: UInt32 = 0
+
+    func count(_ code: UInt32) { counts[code, default: 0] += 1 }
+    func add(_ n: Node) { if n.name != nil, n.name != Host.listGapName { made.append(n) } }
+    /// An engine entry ran: its hole calls.
+    func ran() {
+        calls += boink_engine_test_calls()
+        check += Double(boink_engine_test_check_ns()) / 1e9
+    }
+
+    func reset() {
+        counts = [:]
+        made = []
+        calls = 0
+        appkit = [:]
+        engine = 0
+        apply = 0
+        layout = 0
+        check = 0
+        split = [:]
+    }
+}
+
+/// The fake clock of the step mode: TIMER records wait here for `advance`.
+final class FakeClock {
+    /// The clock of the running step list, for `boink_host_now` (the task scheduler's).
+    static var current: FakeClock?
+    /// ms since the Unix epoch.
+    var now: Int64 = 1_700_000_000_000
+    var timers: [(id: UInt32, due: Int64)] = []
+
+    func add(_ id: UInt32, _ ms: UInt64) {
+        let d = Int64(clamping: ms)
+        timers.append((id, d > Int64.max - now ? Int64.max : now + d))
+    }
+
+    func cancel(_ id: UInt32) {
+        if let i = timers.firstIndex(where: { $0.id == id }) { timers.remove(at: i) }
+    }
+
+    /// `every` subscriptions: fire `boink_engine_fire(block, index)` each `period` ms.
+    var everies: [(block: UInt32, index: UInt32, period: Int64, due: Int64)] = []
+    /// SUB records less UNSUB records (the `expect-subs` step).
+    var subs = 0
+
+    func addEvery(_ block: UInt32, _ index: UInt32, _ ms: Int64) {
+        everies.append((block, index, ms, now + ms))
+    }
+
+    func removeEvery(_ block: UInt32, _ index: UInt32) {
+        if let i = everies.firstIndex(where: { $0.block == block && $0.index == index }) { everies.remove(at: i) }
+    }
+}
+
+/// One run of a step list.
+final class StepRun {
+    static let maxSteps = 1_000
+    /// The AppKit counters `expect-appkit` reads beside `ops` and `handler` (`Step.appkit_counters`).
+    static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
+    static let maxFires = 10_000
+
+    let host: Host
+    let out = Transcript()
+    let probe = Probe()
+    let clock = FakeClock()
+    var started = false
+    /// The reason of the last failed step (spec mode; the step list mode prints `FAIL:` lines).
+    var reason = ""
+    /// Spec mode: the files of the setup (`file NAME TYPE TEXT`, for `files` and `drop`) and
+    /// the app's flags (for `reload`).
+    var setupFiles: [(name: String, mime: String, text: String)] = []
+    var specFlags = ""
+
+    enum Stop: Error { case bad, failed }
+
+    init(_ host: Host) {
+        self.host = host
+        host.probe = probe
+        Probe.current = probe
+        host.fakeClock = clock
+        FakeClock.current = clock
+        Transcript.current = out
+        clockOrigin = clock.now
+        // The animation player runs on the fake clock too (Anim.swift).
+        host.anim.fakeTime = animTime(clock.now)
+        // A run does not depend on the Mac's setting: motion is on until a `motion reduce` step
+        // (a runner may have Reduce motion set).
+        fputs("boink-macos: the Mac's reduce motion setting: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)\n", __stderrp)
+        host.anim.reduceOverride = false
+    }
+
+    /// The fake clock's start: the animation player's time is seconds since then, plus 1000
+    /// (a CAAnimation `beginTime` of 0 would mean "now").
+    var clockOrigin: Int64 = 0
+
+    func animTime(_ ms: Int64) -> Double { 1000 + Double(ms - clockOrigin) / 1000 }
+
+    /// Run the steps of file `path`; the exit status.
+    func run(_ path: String) -> Int32 {
+        let code = steps(path)
+        if code == 0, let shot = ProcessInfo.processInfo.environment["BOINK_SHOT"] { screenshot(shot) }
+        if started {
+            boink_engine_ops_clear()
+            boink_engine_deinit()
+            boink_engine_ops_clear()
+        }
+        out.flush()
+        return code
+    }
+
+    private func steps(_ path: String) -> Int32 {
+        guard let data = FileManager.default.contents(atPath: path) else {
+            out.line("cannot read \(path)")
+            return 2
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        if StepRun.isSpec(text) { return spec(text) }
+        var n = 0
+        var lineNo = 0
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            lineNo += 1
+            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            n += 1
+            if n > StepRun.maxSteps {
+                out.line("FAIL: more than \(StepRun.maxSteps) steps")
+                return 2
+            }
+            out.line("> \(line)")
+            probe.reset()
+            do {
+                let w = try StepRun.words(line)
+                try step(w)
+                // One display pass, as the window server would give a shown window: a
+                // table makes the views of the rows in sight then (`realize`).
+                host.window.display()
+                lists()
+                if !["dump", "render", "select", "caret"].contains(w[0]) { summary() }
+            } catch Stop.bad {
+                out.line("bad step at line \(lineNo)")
+                return 2
+            } catch {
+                return 1
+            }
+        }
+        return 0
+    }
+
+    // MARK: Words
+
+    /// The words of a line: bare words, and quoted strings (with `\"`, `\\`, `\n`, `\t`),
+    /// which keep their opening `"` to tell them apart.
+    static func words(_ line: String) throws -> [String] {
+        try wordsCut(line).words
+    }
+
+    /// `words`, and the byte index of a bare `#`, which starts a comment (the place ` # L:C`
+    /// of the canonical lines), or the line's length.
+    static func wordsCut(_ line: String) throws -> (words: [String], cut: Int) {
+        let b = Array(line.utf8)
+        var out: [String] = []
+        var i = 0
+        var cut = b.count
+        while i < b.count {
+            if b[i] == 0x20 || b[i] == 0x09 { i += 1; continue }
+            if b[i] == 0x23 { cut = i; break }
+            if b[i] == 0x22 {
+                var w: [UInt8] = [0x22]
+                i += 1
+                while i < b.count, b[i] != 0x22 {
+                    if b[i] == 0x5C, i + 1 < b.count {
+                        i += 1
+                        switch b[i] {
+                        case 0x6E: w.append(0x0A)
+                        case 0x74: w.append(0x09)
+                        default: w.append(b[i])
+                        }
+                    } else {
+                        w.append(b[i])
+                    }
+                    i += 1
+                }
+                if i >= b.count { throw Stop.bad }
+                i += 1
+                out.append(String(decoding: w, as: UTF8.self))
+            } else {
+                var j = i
+                while j < b.count, b[j] != 0x20, b[j] != 0x09 { j += 1 }
+                out.append(String(decoding: b[i..<j], as: UTF8.self))
+                i = j
+            }
+        }
+        return (out, cut)
+    }
+
+    static func isQuoted(_ w: String) -> Bool { w.hasPrefix("\"") }
+    static func unquoted(_ w: String) -> String { String(w.dropFirst()) }
+
+    // MARK: The tree
+
+    static func tag(_ n: Node) -> String {
+        guard let name = n.name else { return "" }
+        return name.hasPrefix("ui-") ? String(name.dropFirst(3)) : name
+    }
+
+    /// The dump: one S-expression per element, structure only (no sizes; decision O5).
+    func dump(_ n: Node, _ depth: Int) {
+        guard n.name != nil else {
+            out.quoted(n.text)
+            return
+        }
+        out.put("(")
+        if n === host.root {
+            out.put("window")
+        } else {
+            out.put(StepRun.tag(n))
+            for d in n.defs {
+                guard let value = n.attrs[d.name] else { continue }
+                out.put(" :" + d.name)
+                if d.code == UInt32(BOINK_ATTR_BOOL) { continue }
+                out.put(" ")
+                out.quoted(value)
+            }
+        }
+        let inlineOnly = !n.children.contains { $0.name != nil }
+        for child in n.children {
+            switch child.kind {
+            case .comment: continue
+            case .element, .text: break
+            }
+            if inlineOnly {
+                out.put(" ")
+            } else {
+                out.put("\n")
+                out.put(String(repeating: "  ", count: depth + 1))
+            }
+            dump(child, depth + 1)
+        }
+        out.put(")")
+    }
+
+    /// The text nodes under `n`, whitespace collapsed, into `out`: text nodes next to each
+    /// other join as they are (`n={count}` is "n=0"), and an element's edge is one space, as
+    /// whitespace (the Linux test host's `textInto`).
+    func textWords(_ n: Node, _ out: inout String, _ gap: inout Bool) {
+        switch n.kind {
+        case .text:
+            for c in n.text {
+                if c == " " || c == "\t" || c == "\n" {
+                    gap = true
+                    continue
+                }
+                if gap && !out.isEmpty { out.append(" ") }
+                gap = false
+                out.append(c)
+            }
+        case .comment:
+            break
+        case .element:
+            gap = true
+            for child in n.children { textWords(child, &out, &gap) }
+            gap = true
+        }
+    }
+
+    /// An element's text: its text nodes, else its `title`, else its `placeholder`.
+    func text(_ n: Node) -> String {
+        var out = ""
+        var gap = false
+        textWords(n, &out, &gap)
+        if !out.isEmpty { return out }
+        return n.attrs["title"] ?? n.attrs["placeholder"] ?? ""
+    }
+
+    func findAll(_ n: Node, _ tag: String, _ text: String?, _ found: inout [Node]) {
+        if n.name != nil, n !== host.root, StepRun.tag(n) == tag, text == nil || self.text(n) == text { found.append(n) }
+        for child in n.children { findAll(child, tag, text, &found) }
+    }
+
+    /// The locator at `w`: TAG ["TEXT"] [@N]. The node, and the words it used.
+    func locate(_ w: ArraySlice<String>) throws -> (Node, Int) {
+        guard let first = w.first, !StepRun.isQuoted(first) else { throw Stop.bad }
+        var used = 1
+        var tag = first
+        var nth: Int?
+        var text: String?
+        if let at = tag.firstIndex(of: "@") {
+            guard let k = Int(tag[tag.index(after: at)...]), k >= 0 else { throw Stop.bad }
+            nth = k
+            tag = String(tag[..<at])
+        } else if w.count > 1, StepRun.isQuoted(w[w.startIndex + 1]) {
+            text = StepRun.unquoted(w[w.startIndex + 1])
+            used = 2
+            if w.count > 2 {
+                let third = w[w.startIndex + 2]
+                if third.count > 1, third.hasPrefix("@") {
+                    guard let k = Int(third.dropFirst()), k >= 0 else { throw Stop.bad }
+                    nth = k
+                    used = 3
+                }
+            }
+        }
+        var found: [Node] = []
+        findAll(host.root, tag, text, &found)
+        if let k = nth {
+            if k >= found.count {
+                out.line("FAIL: \(tag) @\(k): \(found.count) found")
+                throw Stop.failed
+            }
+            return (found[k], used)
+        }
+        if found.count != 1 {
+            out.put("FAIL: \(tag)")
+            if let text {
+                out.put(" ")
+                out.quoted(text)
+            }
+            out.line(": \(found.count) found, 1 expected")
+            throw Stop.failed
+        }
+        return (found[0], used)
+    }
+
+    /// `checked` is on: a set boolean, or the attribute value "true" (the checkbox's bind).
+    func checked(_ n: Node) -> Bool {
+        for d in n.defs where d.name == "checked" {
+            guard let value = n.attrs[d.name] else { continue }
+            return d.code == UInt32(BOINK_ATTR_BOOL) || value == "true"
+        }
+        return false
+    }
+
+    // MARK: Steps
+
+    /// Event `event` with `data` on node `n`, routed as AppKit events are (C5): the
+    /// HANDLER of the node's proto, in the block of its CLONE.
+    /// A failed step: in spec mode its reason goes to the verdict line, else a `FAIL:` line.
+    func fail(_ message: String) -> Stop {
+        if out.spec { reason = message } else { out.line("FAIL: \(message)") }
+        return Stop.failed
+    }
+
+    func send(_ n: Node, _ event: String, _ data: String) throws {
+        guard let listener = n.listeners[event], let block = n.block else {
+            throw fail("no \(event) handler on \(StepRun.tag(n)) (node \(n.id ?? noHandle))")
+        }
+        let bytes = Array(data.utf8)
+        let ran = host.turn(.event) { bytes.withUnsafeBufferPointer { boink_engine_dispatch(block, listener.handler, $0.baseAddress, $0.count) } }
+        // The events the batch queued (a surface's `shader` status), one turn each.
+        host.drain()
+        if ran == 0 {
+            throw fail("\(event) dropped (block \(block) is gone)")
+        }
+    }
+
+    func advance(_ ms: Int64) throws {
+        let end = clock.now + ms
+        var fires = 0
+        while true {
+            // The earliest due of the timers and the `every` subscriptions (a timer first on a tie).
+            var bestTimer: Int?
+            for (i, t) in clock.timers.enumerated() where t.due <= end {
+                if bestTimer == nil || t.due < clock.timers[bestTimer!].due { bestTimer = i }
+            }
+            var bestEvery: Int?
+            for (i, e) in clock.everies.enumerated() where e.due <= end {
+                if bestEvery == nil || e.due < clock.everies[bestEvery!].due { bestEvery = i }
+            }
+            if bestTimer == nil && bestEvery == nil { break }
+            fires += 1
+            if fires > StepRun.maxFires { throw fail("more than \(StepRun.maxFires) timer fires in one advance") }
+            if let i = bestTimer, bestEvery == nil || clock.timers[i].due <= clock.everies[bestEvery!].due {
+                let t = clock.timers.remove(at: i)
+                clock.now = t.due
+                host.anim.advance(to: animTime(clock.now))
+                let now = clock.now
+                host.turn(.timer) { boink_engine_timer(t.id, now) }
+                host.drain()
+            } else if let i = bestEvery {
+                let e = clock.everies[i]
+                clock.now = e.due
+                host.anim.advance(to: animTime(clock.now))
+                clock.everies[i].due += e.period
+                let data = Array(String(clock.now).utf8)
+                let ran = host.turn(.timer) { data.withUnsafeBufferPointer { boink_engine_fire(e.block, e.index, $0.baseAddress, $0.count) } }
+                // The block is gone: its subscription with it.
+                if ran == 0 { clock.removeEvery(e.block, e.index) }
+                host.drain()
+            }
+        }
+        clock.now = end
+        host.anim.advance(to: animTime(clock.now))
+    }
+
+    func step(_ w: [String]) throws {
+        let verb = w[0]
+        if verb == "start" {
+            if started || w.count > 2 || (w.count == 2 && !StepRun.isQuoted(w[1])) { throw Stop.bad }
+            started = true
+            host.start(flags: w.count == 2 ? StepRun.unquoted(w[1]) : "", check: true)
+            return
+        }
+        if !started { throw Stop.bad }
+        switch verb {
+        case "dump":
+            if w.count != 1 { throw Stop.bad }
+            dump(host.root, 0)
+            out.put("\n")
+        case "render":
+            if w.count != 1 { throw Stop.bad }
+            var n = 0
+            if let r = boink_engine_render(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: r, count: n)) }
+            out.put("\n")
+        case "advance":
+            guard w.count == 2, let ms = Int64(w[1]), ms >= 0 else { throw Stop.bad }
+            try advance(ms)
+        case "await-http":
+            // Live HTTP (step M12, scripts/macos.sh live): the run loop runs, with the real
+            // clock, until every request has answered (at most 20 s). The Linux test host has
+            // no such step: its requests are the simulation's.
+            guard w.count == 1 else { throw Stop.bad }
+            let deadline = Date().addingTimeInterval(20)
+            while http.pending > 0 {
+                if Date() > deadline { throw fail("await-http: \(http.pending) requests still in flight after 20 s") }
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            }
+        case "send":
+            if w.count < 4 || StepRun.isQuoted(w[1]) || !StepRun.isQuoted(w[w.count - 1]) { throw Stop.bad }
+            let (n, used) = try locate(w[2..<(w.count - 1)])
+            if 2 + used + 1 != w.count { throw Stop.bad }
+            try send(n, w[1], StepRun.unquoted(w[w.count - 1]))
+        default:
+            // type, select, caret: the field editor (Editing.swift).
+            if try editStep(w) { return }
+            // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
+            let verbs: [String: (event: String, data: Bool)] = [
+                "click": ("click", false), "submit": ("submit", false), "toggle": ("change", false),
+                "fill": ("input", true), "choose": ("change", true),
+            ]
+            guard let v = verbs[verb] else { throw Stop.bad }
+            let nd = v.data ? 1 : 0
+            if w.count < 2 + nd { throw Stop.bad }
+            let (n, used) = try locate(w[1..<(w.count - nd)])
+            if 1 + used + nd != w.count { throw Stop.bad }
+            var data = ""
+            if v.data {
+                if !StepRun.isQuoted(w[w.count - 1]) { throw Stop.bad }
+                data = StepRun.unquoted(w[w.count - 1])
+            } else if verb == "toggle" {
+                data = checked(n) ? "false" : "true"
+            }
+            try send(n, v.event, data)
+        }
+    }
+
+    // MARK: Summary
+
+    /// The views of the step: elements it made that are still there and have a view.
+    func views() -> Int {
+        probe.made.filter { n in n.view != nil && n.id.map { host.nodes[$0] === n } == true }.count
+    }
+
+    /// The `=` line of a step.
+    func summary() {
+        let names: [(UInt32, String)] = [
+            (UInt32(BOINK_OP_TEMPLATE), "TEMPLATE"), (UInt32(BOINK_OP_PROTO), "PROTO"), (UInt32(BOINK_OP_ATTRDEF), "ATTRDEF"),
+            (UInt32(BOINK_OP_HANDLER), "HANDLER"), (UInt32(BOINK_OP_SLOT), "SLOT"), (UInt32(BOINK_OP_CLONE), "CLONE"),
+            (UInt32(BOINK_OP_TEXT), "TEXT"), (UInt32(BOINK_OP_ATTR), "ATTR"), (UInt32(BOINK_OP_PROP), "PROP"),
+            (UInt32(BOINK_OP_BOOL), "BOOL"), (UInt32(BOINK_OP_STYLE), "STYLE"), (UInt32(BOINK_OP_SUB), "SUB"),
+            (UInt32(BOINK_OP_UNSUB), "UNSUB"), (UInt32(BOINK_OP_MOVE), "MOVE"), (UInt32(BOINK_OP_REMOVE), "REMOVE"),
+            (UInt32(BOINK_OP_INTRO), "INTRO"), (UInt32(BOINK_OP_LEAVE), "LEAVE"), (UInt32(BOINK_OP_REVIVE), "REVIVE"),
+            (UInt32(BOINK_OP_FLIP), "FLIP"), (UInt32(BOINK_OP_TIMER), "TIMER"), (UInt32(BOINK_OP_TIMER_CANCEL), "TIMER_CANCEL"),
+        ]
+        out.put("=")
+        for (code, name) in names {
+            if let c = probe.counts[code], c > 0 { out.put(" \(name) \(c)") }
+        }
+        let leaving = host.anim.leaving.count
+        let tasks = boink_engine_test_tasks()
+        out.line(" | views \(views()) calls \(probe.calls) blocks \(boink_engine_live_blocks())" + (leaving > 0 ? " leaving \(leaving)" : "") + (tasks > 0 ? " tasks \(tasks)" : ""))
+        // The task trace of the step (M9), as the Linux test host prints it.
+        var n = 0
+        if let trace = boink_engine_test_trace(&n), n > 0 { out.put(bytes: UnsafeBufferPointer(start: trace, count: n)) }
+    }
+
+    /// Each list's size and rows on stderr (not the transcript): what the table shows.
+    func lists() {
+        host.root.walk { n in
+            guard let box = n.view as? ListBox else { return }
+            let f = box.frame, t = box.table.frame
+            let shown = (0..<box.table.numberOfRows).filter { box.table.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }.count
+            fputs("boink-macos: list \(n.id ?? noHandle): box \(Double(f.width))x\(Double(f.height)), table \(Double(t.width))x\(Double(t.height)), rows \(box.table.numberOfRows), views \(shown), window \(box.window != nil), hidden \(box.isHiddenOrHasHiddenAncestor)\n", __stderrp)
+        }
+    }
+
+    // MARK: Screenshot
+
+    /// A PNG of the window's content (`NSView.cacheDisplay`), for a person to look at.
+    /// `layers`: the layer tree as it is drawn now (`presentation()`, with the animations at
+    /// the fake time), which `cacheDisplay` does not show.
+    func screenshot(_ path: String, layers: Bool = false) {
+        guard let view = host.window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            // No interpolation of the rect: its CGFloat metadata is in libswiftCoreGraphics, which the app does not link.
+            fputs("boink-macos: screenshot: no bitmap\n", __stderrp)
+            return
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if layers, let layer = view.layer, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            CATransaction.flush()
+            let c = ctx.cgContext
+            c.clear(CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh))))
+            c.saveGState()
+            // The bitmap has the backing scale; the layer tree is in points.
+            let scale = Double(rep.pixelsWide) / max(Double(view.bounds.size.width), 1)
+            c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+            (layer.presentation() ?? layer).render(in: c)
+            c.restoreGState()
+            fputs("boink-macos: screenshot of the layer tree (presentation \(layer.presentation() != nil))\n", __stderrp)
+        }
+        // The window's background behind the views, in the window's appearance (the views draw
+        // none): a dark run's light text then shows on its dark background.
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            let c = ctx.cgContext
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                c.setBlendMode(.destinationOver)
+                c.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                c.fill(CGRect(origin: CGPoint(x: 0, y: 0), size: CGSize(width: CGFloat(rep.pixelsWide), height: CGFloat(rep.pixelsHigh))))
+            }
+        }
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            fputs("boink-macos: screenshot: no PNG\n", __stderrp)
+            return
+        }
+        do {
+            try png.write(to: URL(fileURLWithPath: path))
+        } catch {
+            fputs("boink-macos: screenshot: \(error)\n", __stderrp)
+        }
+    }
+}

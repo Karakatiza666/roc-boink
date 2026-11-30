@@ -1,0 +1,68 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+import pf.Worker
+
+# A limit of workers (platforms/macos/engine/workers.zig), not in upstream's example: a job
+# that never allocates, so a stop request cannot reach it. A canceled one runs on, out of
+# the pool, and its thread counts toward the pool's limit until it ends (deviation W10):
+# canceling it again and again never starts more threads than the limit.
+
+Model : { spin_status : Str }
+
+## Steps of the spin: about a second of work on one core, with no allocation.
+spin_steps : U64
+spin_steps = 500_000_000
+
+## A xorshift loop: no allocation, and nothing a compiler can fold away.
+spin : U64 -> U64
+spin = |steps| {
+	var $x = 88_172_645_463_325_252.U64
+	var $i = 0.U64
+	while $i < steps {
+		$x = $x.bitwise_xor($x.shl_wrap(13))
+		$x = $x.bitwise_xor($x.shr_wrap(7))
+		$x = $x.bitwise_xor($x.shl_wrap(17))
+		$i = $i + 1
+	}
+	$x % 1000
+}
+
+spin! : Io({}), Writer(Str) => Try({}, [Canceled])
+spin! = |io, w| {
+	r = Worker.ask!(io, { name: "spin" }, spin, spin_steps)
+	if r == Err(Canceled) {
+		return Err(Canceled)
+	}
+	w.write!(|_| outcome(r.map_ok(|v| v.to_str())))
+	Ok({})
+}
+
+outcome : Try(Str, Worker.Error) -> Str
+outcome = |res|
+	match res {
+		Ok(text) => "Answered: ${text}"
+		Err(e) => "No answer: ${Worker.describe(e)}"
+	}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { spin_status: "" }
+</script>
+
+<vstack spacing={10} align={Fill} padding={All(6)} width={AtLeast(420)}>
+	<text text-style={Title2} weight={Semibold}>Worker limits</text>
+	<hstack spacing={8}>
+		<button width={Fixed(110)} onclick={|_|
+			spin_status = "Spinning…"
+			ctx.at(spin_status).latest!("spin", spin!)
+		}>Spin</button>
+		<button onclick={|_|
+			ctx.cancel!("spin")
+			spin_status = "Cancelled."
+		}>Cancel</button>
+		<text text-style={Callout} squeeze={Yield}>{spin_status}</text>
+	</hstack>
+</vstack>

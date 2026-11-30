@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The macOS spec runner on Linux (docs/BOINK_SPECS.md 6.13, step M3): every spec of
+# examples/macos/*/specs/*.scm goes through tests/spec/emit.roc (`--host macos --driver`: the
+# canonical step lines, or the runner's verdict lines when it runs nothing), its `.boink` app
+# is built for x64glibc with boink and linked with the Linux test host
+# (platforms/macos/engine/linux_host.zig, its spec mode), and the verdict lines must equal the
+# spec's golden (DIR/NAME.verdict; scripts/spec-verdict.sh). Then a mutant must fail: the
+# counter's app without its +1 on counter.scm.
+#
+# Usage: scripts/spec-macos.sh ROC BOINK ZIG HOSTLIB [--no-mutant]
+# HOSTLIB is zig-out/macos-linux/libhost.a (`zig build macos-linux`); zig build
+# macos-linux-spec passes them. Work files: .tmp/spec-macos/. BLESS=1 writes the goldens.
+set -u
+root=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -ge 4 ] || { echo "usage: spec-macos.sh ROC BOINK ZIG HOSTLIB [--no-mutant]" >&2; exit 2; }
+abs() { case $1 in /*) echo "$1" ;; */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) command -v "$1" ;; esac; }
+roc=$(abs "$1") boink=$(abs "$2") zig=$(abs "$3") hostlib=$(abs "$4")
+mutant=1
+[ "${5:-}" = --no-mutant ] && mutant=0
+[ -n "${BLESS:-}" ] && mutant=0
+cd "$root" || exit 2
+export TMPDIR=$root/.tmp/tmp
+mkdir -p "$TMPDIR"
+work=$root/.tmp/spec-macos
+rm -rf "$work"
+mkdir -p "$work/lines" "$work/out" "$work/bin"
+specs=(examples/macos/*/specs/*.scm)
+
+"$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
+[ -x "$work/emit" ] || { cat "$work/emit.build" >&2; echo "spec-macos: tests/spec/emit.roc did not build" >&2; exit 1; }
+"$work/emit" --host macos --driver --out "$work/lines" "${specs[@]}" || { echo "spec-macos: emit failed" >&2; exit 1; }
+
+# build_app DIR APP EXE: APP (a path from DIR) built for x64glibc and linked with the test host.
+build_app() {
+	local dir=$1 app=$2 exe=$3 log=$3.build
+	rm -f "$exe" "$exe.a"
+	(cd "$dir" && "$boink" build --roc="$roc" --no-cache -j1 --target=x64glibc --opt=speed --output="$exe.a" "$app") >"$log" 2>&1 &&
+		"$zig" cc -target x86_64-linux-gnu -o "$exe" "$hostlib" "$exe.a" >>"$log" 2>&1
+	[ -x "$exe" ] || { cat "$log" >&2; echo "spec-macos: $app did not build" >&2; return 1; }
+}
+
+# run_lines EXE LINES OUT: the verdict lines; exit 1 is a failed spec, which its golden may
+# expect; more is a crash or the time limit.
+run_lines() {
+	timeout 60 "$1" "$2" >"$3" 2>"$3.err"
+	local rc=$?
+	[ $rc -le 1 ] || { cat "$3" "$3.err" >&2; echo "spec-macos: $2: the runner exited $rc" >&2; return 1; }
+}
+
+bad=0
+built=" "
+for s in "${specs[@]}"; do
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$name
+	got=$work/out/$name.macos
+	if [ -f "$lines.refused" ]; then
+		cp "$lines.refused" "$got"
+	else
+		app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines.txt" | head -1)
+		exe=$work/bin/$(echo "$app" | tr / _ | sed 's/\.roc$//')
+		case $built in *" $app "*) ;; *)
+			build_app "$root" "$app" "$exe" || { bad=1; continue; }
+			built="$built$app "
+		esac
+		run_lines "$exe" "$lines.txt" "$got" || { bad=1; continue; }
+	fi
+	if scripts/spec-verdict.sh macos "$s" "$got"; then
+		echo "spec-macos: $s ok ($(tail -1 "$got"))"
+	else
+		bad=1
+	fi
+done
+[ $bad = 0 ] || { echo "spec-macos: FAIL" >&2; exit 1; }
+
+if [ $mutant = 1 ]; then
+	# The counter's app without its +1, in a copy of the tree's layout, must fail counter.scm.
+	s=examples/macos/counter_tpl/specs/counter.scm
+	app=examples/macos/counter_tpl/app.roc
+	m=$work/mutant
+	mkdir -p "$m/examples/macos"
+	ln -s "$root/platforms" "$m/platforms"
+	ln -s "$root/packages" "$m/packages"
+	cp -r examples/macos/counter_tpl "$m/examples/macos/counter_tpl"
+	rm -rf "$m/examples/macos/counter_tpl/.boink"
+	python3 -I - "$m/examples/macos/counter_tpl/Counter.boink" <<-'PY' || exit 1
+		import sys
+		p = sys.argv[1]
+		s = open(p).read()
+		old = "count = count + 1"
+		assert s.count(old) == 1, "the mutant does not apply (Counter.boink changed)"
+		open(p, "w").write(s.replace(old, "count = count + 0"))
+	PY
+	build_app "$m" "$app" "$work/bin/mutant" || exit 1
+	run_lines "$work/bin/mutant" "$work/lines/counter.txt" "$work/out/counter.mutant" || exit 1
+	if scripts/spec-verdict.sh macos "$s" "$work/out/counter.mutant" 2>/dev/null; then
+		echo "spec-macos: the mutant (the counter without +1) was not killed" >&2
+		exit 1
+	fi
+	echo "spec-macos: mutant (the counter without +1) killed: $(grep -m1 -E '^(fail|error) ' "$work/out/counter.mutant" | sed 's/ # .*//')"
+fi
+echo "spec-macos: ok"

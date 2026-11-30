@@ -1,0 +1,29 @@
+test "bench-grid"
+ok 1 expect-visible text "0 lines"
+ok 2 click role button "Build"
+ok 3 expect-visible text "100 lines"
+ok 4 expect-count css "hover" 10000
+ok 5 expect-appkit makeView 10000 10200
+ok 6 expect-appkit constraints 19000 21000
+ok 7 expect-appkit stringValue 0 2
+ok 8 expect-appkit handler 0 4
+ok 9 expect-appkit ops 60000 60500
+ok 10 pointer-move css "hover" @5050
+ok 11 expect-calls 3
+ok 12 expect-appkit makeView 0 0
+ok 13 expect-appkit constraints 0 0
+ok 14 expect-appkit stringValue 0 0
+ok 15 expect-appkit handler 0 0
+ok 16 expect-appkit ops 1 1
+ok 17 pointer-move css "hover" @5051
+ok 18 expect-calls 6
+ok 19 expect-appkit makeView 0 0
+ok 20 expect-appkit constraints 0 0
+ok 21 expect-appkit ops 2 2
+ok 22 pointer-move css "hover" @9999
+ok 23 expect-calls 6
+ok 24 expect-appkit makeView 0 0
+ok 25 expect-appkit constraints 0 0
+ok 26 expect-appkit ops 2 2
+ok 27 expect-law
+passed 27 of 27

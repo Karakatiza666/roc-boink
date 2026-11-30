@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+
+# The grid benchmark of step M17 (docs/BOINK_MACOS_HANDOVER.md 3.3): `side` by `side` small
+# boxes (100 by 100 for the 10,000 frame grid), each hot while the pointer is over it. A
+# cell's `hover` writes its own field, so a hover is two turns that re-evaluate one cell
+# each, however many cells there are. Build mounts the grid, Clear unmounts it; the flag
+# `build` mounts it at launch (a timed run of a release build, tests/macos/bench.md). A
+# box holds no child, as upstream's (whose child is a timer site with no view): a child
+# view would give each box four pins and keep it in Auto Layout (Frames.swift).
+Cell : { id : U64, hot : Bool }
+
+Line : { id : U64, cells : List(Cell) }
+
+Model : { grid : List(Line), side : U64 }
+
+build : U64 -> List(Line)
+build = |side| (0.U64..<side).iter().map(|y| { id: y, cells: (0.U64..<side).iter().map(|x| { id: y * side + x, hot: Bool.False }).collect() }).collect()
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |args, _ctx| { grid: if args == "build" build(100) else [], side: 100 }
+</script>
+
+<vstack spacing={8} padding={All(16)} align={Leading}>
+	<hstack spacing={8}>
+		<button onclick={|_| grid = build(side)}>Build</button>
+		<button onclick={|_| grid = []}>Clear</button>
+		<text color={SecondaryLabel}>{grid.len()} lines</text>
+	</hstack>
+	<vstack spacing={1} align={Leading}>
+		{#each grid as line (line.id)}
+			<hstack spacing={1}>
+				{#each line.cells as cell (cell.id)}
+					<hover onhover={|e| cell.hot = e == "enter"}>
+						<box fill={if cell.hot Orange else Blue} radius={0} padding={Zero} width={Fixed(6)} height={Fixed(6)} />
+					</hover>
+				{/each}
+			</hstack>
+		{/each}
+	</vstack>
+</vstack>
