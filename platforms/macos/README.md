@@ -54,3 +54,15 @@ The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counte
 The workflow `.github/workflows/macos.yml` runs on a push to `macos-ci` or `macos-ci-*` (not for a docs-only push or a commit message with `[skip mac]`). `ci/macos-jobs` selects the jobs, one name per line: `engine`, `check`, `typecheck`, `probe`, `host`, `app NAME`, `spec APP NAME`, `bundle APP`, `live APP`, `timings`. The header of that file says what each runs. Use few: one push per real attempt, the smallest job list, `typecheck` before a full build, each job under 15 minutes. A spec is written and passes on the Linux test host first.
 
 A line `os macos-26` runs the `apps`, `specs`, `bundles` and `releases` jobs on that runner version as well (a matrix over `macos-15` and it; their artifacts are named `apps-macos-15`, `apps-macos-26`, and so on). The runners are arm64 only: the host is built for `arm64-apple-macos15.0`, so the Intel runners (`macos-15-intel`) cannot run it. Read a result as "built for macOS 15.0, tested on 15.8 and 26.x": 15.0 to 15.7 are not run, and the compiler refuses an API newer than 15.0 with no availability check, so the API side is checked when the host is built.
+
+## Runner checks of the release build
+
+The `releases` job (`release APP` and `shot APP` lines) builds the release host, which has no test hooks, bundles each listed app with `scripts/macos.sh bundle` and reads it from outside with `scripts/macos-release.sh`: `open` with `BOINK_TIMING=1` (the app quits after its first turn, so the exit status and the `boink-timing:` line are the launch smoke), `defaults read`, System Events (`osascript`), `screencapture` and the unified log. An example with no `assets/icon.png` gets the About icon in the job's checkout so that it can be bundled. It checks:
+
+| Check | What it reads |
+|---|---|
+| UserDefaults | `stopwatch_tpl`: Start, Lap, Cmd-Q, `defaults read dev.boink.Stopwatch`, a second launch shows `Lap 1`; a value written with `defaults write` shows at the start; Reset removes it |
+| App Transport Security | `http_fetch_tpl`: the plist has no `NSAppTransportSecurity`. A fetch of `http://127.0.0.1:PORT` (an IP literal, which ATS allows) and of `http://boink-ats.test:PORT` (a name in `/etc/hosts`) against a local `python3 -m http.server`; the badge and the status are read |
+| Quarantine | `about_tpl` copied, `xattr -w com.apple.quarantine`, then `spctl --assess` and `open`: does the app start, and what does the log say |
+
+The checks that need the window server, Accessibility or Gatekeeper run with `continue-on-error`: they report what they saw in the job summary, and a failure is a finding. Artifacts hold logs and screenshots only (7 days). A job that cannot prove something on a hosted runner (a TCC prompt, a file panel, audio) is not a check here.
