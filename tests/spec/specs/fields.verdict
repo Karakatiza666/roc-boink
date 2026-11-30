@@ -16,8 +16,11 @@ ok 14 expect-focused role button "Add"
 ok 15 click text "Add"
 ok 16 expect-text css "span[aria-label]" "2"
 ok 17 expect-count css "p" 5
-ok 18 expect-attr css "input" "id" "who"
-ok 19 expect-no-attr css "input" "disabled"
+ok 18 expect-attr css "#who" "id" "who"
+ok 19 expect-no-attr css "#who" "disabled"
 ok 20 expect-disabled role button "Add" false
-ok 21 expect-law
-passed 21 of 21
+ok 21 check role checkbox "Agree"
+ok 22 expect-checked role checkbox "Agree" true
+ok 23 expect-text test-id "agree-clicks" "clicks 1"
+ok 24 expect-law
+passed 24 of 24

@@ -72,7 +72,9 @@ main! = |raw_args| {
 	)?
 	var $failed = Bool.False
 	var $env = Bool.False
+	var $k = 0.U64
 	for file in files {
+		$k = $k + 1
 		if $env {
 			match Missing.reset!(page) {
 				Ok(_) => {}
@@ -85,7 +87,7 @@ main! = |raw_args| {
 		lines = match Path.read_bytes!(Path.unix(file)) {
 			Ok(bytes) =>
 				match Str.from_utf8(bytes) {
-					Ok(source) => run!(page, base, source)
+					Ok(source) => run!(page, base, source, $k)
 					Err(_) => { ok: Bool.False, lines: ["error 1:1: ${file} is not UTF-8"], env: Bool.False }
 				}
 			Err(PathErr(e, _)) => { ok: Bool.False, lines: ["error 1:1: ${file}: ${IOErr.to_str(e)}"], env: Bool.False }
@@ -101,8 +103,9 @@ main! = |raw_args| {
 }
 
 ## Run one spec on a fresh page: its verdict lines, whether every step passed, and
-## whether it changed the viewport or the media preferences (`env`).
-run! = |page, base, source| {
+## whether it changed the viewport or the media preferences (`env`). `k` numbers the
+## spec in this run (the init script of its store, `seed!`).
+run! = |page, base, source, k| {
 	spec = match Step.parse(source) {
 		Ok(s) => s
 		Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"], env: Bool.False }
@@ -153,11 +156,32 @@ run! = |page, base, source| {
 				Err(why) => return error({ line: 1, column: 1 }, why)
 			}
 	}
-	match open!(page, url, start) {
+	# A spec of the store: the page's store is the setup's before the first load (`seed!`).
+	stored = spec.setup.keep_oks(
+		|s|
+			match s {
+				Storage(item) => Ok(item)
+				_ => Err(NotStorage)
+			},
+	)
+	(store, page_url) =
+		if stored.is_empty() and !placed.any(|p| of_store(p.step)) {
+			(Err(NoStore), url)
+		} else {
+			match seed!(page, url, stored, k) {
+				Ok(seeded) => (Ok(k), seeded)
+				Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
+			}
+		}
+	match open!(page, page_url, start) {
 		Ok({}) => {}
 		Err(why) => return error({ line: 1, column: 1 }, "the page did not open: ${why}")
 	}
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base }
+	match seeded!(page, store) {
+		Ok({}) => {}
+		Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
+	}
+	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -251,6 +275,56 @@ open! = |page, url, location| {
 	if (why.is_empty()) Ok({}) else Err(why)
 }
 
+# ---------------------------------------------------------------- the store
+
+## The steps that read the app's store or start it again.
+of_store : Step -> Bool
+of_store = |step|
+	match step {
+		Reload | ExpectStorage(_, _) | ExpectNoStorage(_) => Bool.True
+		_ => Bool.False
+	}
+
+## Seed the page's store for spec `k` before its first load: a Playwright init script
+## (`Missing.call!` of `addInitScript`: roc-playwright 0.15.1 has no `add_init_script!`).
+## The script runs at each load of a page whose URL has `spec-store=K`; at the first it
+## clears both stores, sets the setup's entries under the app's key prefix (`prefix_js`)
+## and marks the session store, so a `reload` keeps what the app wrote. The scripts of
+## earlier specs stay on the page, each held off by its own K. The result is the page's URL
+## with the K.
+seed! = |page, url, items, k| {
+	n = k.to_str()
+	sets = items.map(|i| "${if (i.area == Local) "localStorage" else "sessionStorage"}.setItem(p + ${js_str(i.key)}, ${js_str(i.value)}); ")
+	source = "(() => { if (new URLSearchParams(location.search).get('spec-store') !== '${n}' || sessionStorage.getItem('spec-store') === '${n}') return; const p = ${prefix_js("location.href")}; localStorage.clear(); sessionStorage.clear(); ${Str.join_with(sets, "")}sessionStorage.setItem('spec-store', '${n}') })()"
+	Missing.call!(page, "addInitScript", "{\"source\":${js_str(source)}}")?
+	Ok("${url}${if (url.contains("?")) "&" else "?"}spec-store=${n}")
+}
+
+## The app's key prefix in its store, a JS expression of the page URL `url` (a JS expression):
+## runtime.js `storagePrefix` for a page that mounts `./app.wasm`, as serve.mjs's pages do (the
+## path of the page's `app.wasm`, then ":"). The runner does not read the prefix from the
+## page; a spec that seeds a value the app shows (stopwatch reload.scm, step 1) checks that
+## the two agree.
+prefix_js : Str -> Str
+prefix_js = |url| "(new URL('app.wasm', ${url}).pathname + ':')"
+
+## The page has the store of its spec (the init script ran), when the spec has one.
+seeded! = |page, store|
+	match store {
+		Err(NoStore) => Ok({})
+		Ok(k) => {
+			got = page.evaluate!("String(sessionStorage.getItem('spec-store'))").map_err(Str.inspect)?
+			if (got == k.to_str()) Ok({}) else Err("its init script did not run (the mark is ${got})")
+		}
+	}
+
+## The value of `key` in the app's local store (under its key prefix): `Ok(v)`, or
+## `Err(Missing)`.
+stored_value! = |page, st, key| {
+	got = page.evaluate!("(() => { const v = localStorage.getItem(${prefix_js(js_str(st.url))} + ${js_str(key)}); return v === null ? 'none' : 'some ' + v })()").map_err(Str.inspect)?
+	if (got.starts_with("some ")) Ok(Ok(got.drop_prefix("some "))) else Ok(Err(Missing))
+}
+
 # ---------------------------------------------------------------- locators
 
 ## The Playwright selector of a locator, inside `#app`. `:nth K` is `nth=K`.
@@ -323,6 +397,30 @@ step! = |page, st, s|
 				Ok({ ..st, back: st.back + 1, forward: st.forward - 1 })
 			}
 		PointerMove(loc) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
+		# A fresh start with the same store: the page's URL loaded again, the mount awaited,
+		# then the location the page had. The init script does not seed again; the test
+		# clock starts again at 0, and so does the runner's history.
+		Reload => {
+			at = page.evaluate!("location.pathname + location.search + location.hash").map_err(Str.inspect)?
+			location = match st.start {
+				Ok(_) => Ok(at)
+				Err(Keep) => Err(Keep)
+			}
+			open!(page, st.url, location)?
+			seeded!(page, st.store)?
+			Ok({ ..st, back: 0, forward: 0 })
+		}
+		ExpectStorage(key, want) =>
+			match stored_value!(page, st, key)? {
+				Ok(got) if got == want => Ok(st)
+				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
+				Err(Missing) => Err("no ${Emit.quote(key)} in storage")
+			}
+		ExpectNoStorage(key) =>
+			match stored_value!(page, st, key)? {
+				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
+				Err(Missing) => Ok(st)
+			}
 		PointerDown(loc) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
 		ExpectText(loc, want) => claim!(st, page.find(selector(loc)).has_text(want))
 		ExpectValue(loc, want) => claim!(st, page.find(selector(loc)).has_value(want))

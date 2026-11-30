@@ -446,7 +446,6 @@ Step := [
 		match host {
 			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
 			Desktop | Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
-			Web if has_storage => Err("local-storage does not run on web: storage steps come with SP5 (roc-playwright add_init_script!)")
 			_ => Ok({})
 		}
 	}
@@ -497,7 +496,6 @@ Step := [
 			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
 			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
-			(Web, Reload) | (Web, ExpectStorage(_, _)) | (Web, ExpectNoStorage(_)) => Ok("storage steps come with SP5 (roc-playwright add_init_script!)")
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
@@ -2406,6 +2404,16 @@ expect {
 	spec = Step.parse("(test \"a\" (steps (only web native (emit-port \"p\" \"1\"))))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: emit-port does not run on web: ports come with SP5")
 		and Step.for_host(spec, Native).is_ok()
+}
+## The web runner seeds the store and runs the storage steps (SP5j); a save is still
+## refused there, and the desktop and DVUI platforms refuse the store (ST1).
+expect {
+	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
+	saved = Step.parse("(test \"s\" (steps (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.setup_refusal(spec, Web) == Ok({})
+		and Step.setup_refusal(spec, Desktop) == Err("local-storage does not run on desktop: the platform answers 4 to storage (kinds 70 to 73) for now")
+		and Step.for_host(saved, Web).map_err(Scm.describe) == Err("1:18: expect-saved does not run on web: picked files come with SP5 (roc-playwright set_input_files!, the download event); put it in (only ...) for the other hosts")
 }
 
 ## Ten bad specs, each with its error at its line and column.

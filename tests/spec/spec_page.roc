@@ -20,11 +20,12 @@ import "specs/fields.scm" as fields_spec : Str
 # (focus, blur, select-option, submit, pointer-down, dblclick, marks) and press. Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
 # with equal verdict lines. specs/fields.scm: the steps of the desktop spec driver (6.2),
-# on the desktop runner too (scripts/spec-driver.sh).
-Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, taps : U64, doubles : U64 }
+# on the desktop runner too (scripts/spec-driver.sh); its checkbox counts its `click`
+# events, so a `check` that only sets `checked` fails it.
+Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, taps : U64, doubles : U64, agrees : U64 }
 
 start : Model
-start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, taps: 0, doubles: 0 }
+start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, taps: 0, doubles: 0, agrees: 0 }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start
@@ -59,6 +60,8 @@ view =
 				[attr("data-testid", "twice"), on_click(|m| { ..m, taps: m.taps + 1 }), Html.on_dblclick(|m| { ..m, doubles: m.doubles + 1 })],
 				[text_of(|m| "clicks ${m.taps.to_str()}, double ${m.doubles.to_str()}")],
 			),
+			el("input", [attr("type", "checkbox"), attr("aria-label", "Agree"), on("click", |_, m| { ..m, agrees: m.agrees + 1 })], []),
+			el("div", [attr("data-testid", "agree-clicks")], [text_of(|m| "clicks ${m.agrees.to_str()}")]),
 			el("span", [attr("id", "tick-label")], [text("Ticks")]),
 			el("output", [attr("aria-labelledby", "tick-label")], [text_of(|m| "${m.ticks.to_str()} at ${m.at.to_str()}")]),
 			el("p", [attr("class", "path")], [text_of(|m| "at ${m.path}")]),
