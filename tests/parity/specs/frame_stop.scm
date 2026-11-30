@@ -5,6 +5,7 @@
 (test "Parity frame_stop"
   (setup
     (app "tests/parity/frame/frame_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

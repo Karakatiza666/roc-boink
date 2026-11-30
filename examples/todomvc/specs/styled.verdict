@@ -1,0 +1,9 @@
+test "TodoMVC: the page's own stylesheet"
+ok 1 fill css ".new-todo" "a"
+ok 2 press focused "Enter"
+ok 3 expect-count css ".todo-list>li" 1
+ok 4 expect-visible css ".todo-list>li .view"
+ok 5 expect-css css ".todo-list>li .destroy" "display" "none"
+ok 6 expect-absent css ".todo-list>li .destroy"
+ok 7 expect-law
+passed 7 of 7

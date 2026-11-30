@@ -189,8 +189,8 @@ boink_part_0 = |scope, props, boink_v0|
 			View.el("b", [Static("class", "got")], [TextOf(|m, env, d| boink_texts_p0(3, scope, props, boink_v0, m, env, d))]),
 			View.text(" "),
 			View.el("u", [], [TextOf(|m, env, d| boink_texts_p0(4, scope, props, boink_v0, m, env, d))]),
-			View.el("button", [Static("class", "again"), On("click", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
-			Each(|m, env, d| boink_keys_p0(0, scope, props, boink_v0, m, env, d), View.el("em", [Static("class", "tag"), On("click", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(2, scope, props, boink_v0, m, env, d, ev)))], [TextOf(|m, env, d| boink_texts_p0(5, scope, props, boink_v0, m, env, d))])),
+			View.el("button", [Static("class", "again"), On("click q", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
+			Each(|m, env, d| boink_keys_p0(0, scope, props, boink_v0, m, env, d), View.el("em", [Static("class", "tag"), On("click tags", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(2, scope, props, boink_v0, m, env, d, ev)))], [TextOf(|m, env, d| boink_texts_p0(5, scope, props, boink_v0, m, env, d))])),
 			Await(
 				|m, env, d| boink_texts_p0(6, scope, props, boink_v0, m, env, d),
 				View.text(""),
@@ -239,7 +239,7 @@ boink_view = |scope, props|
 		"div",
 		[Static("class", "child")],
 		[
-			View.el("button", [Static("class", "bump"), boink_on(scope, props, "click", 0, 0)], [View.text("bump "), TextOf(boink_t(scope, props, 0))]),
+			View.el("button", [Static("class", "bump"), boink_on(scope, props, "click n", 0, 0)], [View.text("bump "), TextOf(boink_t(scope, props, 0))]),
 			Await(
 				boink_t(scope, props, 1),
 				View.el("i", [Static("class", "wait")], [View.text("wait "), TextOf(boink_t(scope, props, 2))]),
@@ -259,7 +259,7 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "class", b: "child", i: 0, j: 0 },
 	{ c: 1, n: 2, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "bump", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click n", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "bump ", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 17, n: 0, a: "", b: "", i: 1, j: 0 },

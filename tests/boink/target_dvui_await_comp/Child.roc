@@ -143,7 +143,7 @@ boink_part_0 = |scope, props, boink_v0|
 		[Static("class", "part")],
 		[
 			View.node("label", [Static("class", "got")], [TextOf(|m, env, d| boink_texts_p0(2, scope, props, boink_v0, m, env, d))]),
-			View.node("button", [Static("class", "again"), On("click", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
+			View.node("button", [Static("class", "again"), On("click q", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
 			Await(
 				|m, env, d| boink_texts_p0(3, scope, props, boink_v0, m, env, d),
 				View.text(""),
@@ -192,7 +192,7 @@ boink_view = |scope, props|
 		"column",
 		[Static("class", "child")],
 		[
-			View.node("button", [Static("class", "bump"), boink_on(scope, props, "click", 0, 0)], [View.text("bump")]),
+			View.node("button", [Static("class", "bump"), boink_on(scope, props, "click n", 0, 0)], [View.text("bump")]),
 			View.node("label", [Static("class", "n")], [TextOf(boink_t(scope, props, 0))]),
 			Await(
 				boink_t(scope, props, 1),

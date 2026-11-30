@@ -58,9 +58,10 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/web/targets/` |
 | `tools/zig/zig build apps` | Every app to wasm: `examples/` into `build/<opt>/`, the Joy examples and test apps into `reference/joy/build/<opt>/`, `reference/calculator/www/app.wasm` |
 | `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
+| `tools/zig/zig build test-roc`, `test-native`, `test-node`, `e2e-native` | The four parts of `test`, one CI step each: the roc expects; spec-native, the scripted task tests, the Zig unit tests and the allocator tests; the node harnesses on the built apps; the TestHost programs of `tests/native` (await blocks, the await swap test, task logic; no browser) against their `.expected` goldens |
 | `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Boink |
 | `tools/zig/zig build e2e-web` | Only the Boink browser suite |
-| `tools/zig/zig build e2e-web-1`, `e2e-web-2` | The two parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
+| `tools/zig/zig build e2e-web-1` .. `e2e-web-7` | The seven parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
 | `tools/zig/zig build web-apps` | Only the Boink examples to wasm (`build/<opt>/`), what the Boink browser suite needs |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
@@ -71,10 +72,48 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-Dsmall-buffers` | off | Tiny initial host buffers, so every render tests buffer growth |
 | `-Droc=<path>` | `tools/roc/roc` | Roc compiler |
 | `-De2e-port=<port>` | `8787` | Joy dev server port for `zig build e2e` |
-| `-De2e-boink-port=<port>` | `8788` | Boink dev server port |
+| `-De2e-web-port=<port>` | `8788` | Boink dev server port |
 | `-Dboink-release` | off | Build the Boink examples with the release host and no render law check (the browser tests need the check build) |
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
 | `-Drelease-url=<url>` | GitHub release of the version | Base URL that the release bundles will be downloaded from |
+
+### Capped jobs
+
+On a machine that many sessions share, run each build or test through `scripts/job.sh heavy|medium [--timeout N] [--peak] -- <command>`. It holds a slot of its tier for the job's lifetime and runs the command in a `systemd-run --user --scope` with a memory cap, no swap and a time limit. The locks are in the main checkout's `.tmp/`, so the slots are shared by all worktrees. Exit 137 is a kill (the wrapper says whether the memory cap did it), and 124 is the timeout. `--peak` prints the scope's `memory.peak`. The log of a job has `[job] slot <lock> taken at <time>` when it gets its slot and `[job] ran N s` at the end, the run time on `CLOCK_MONOTONIC` without the slot wait. With `JOB_TIER=medium` (or `heavy`), `scripts/ci.sh` and `scripts/perf-record.sh` run each step through `job.sh` in that tier.
+
+| Tier | Slots (locks in `.tmp/`) | MemoryMax | Swap | Timeout |
+|---|---|---|---|---|
+| heavy | 2: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock` | 16G | 0 | 600 s at most |
+| medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
+
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+
+| Job | Peak | Tier |
+|---|---|---|
+| `zig build boink` (cold) | 2.1 GiB | medium |
+| `roc check packages/core/main.roc` | 125 MiB | medium |
+| `scripts/roc-test.sh tools/roc/roc packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
+| `zig build boink-test` | 668 MiB | medium |
+| `zig build boink-lsp-test` | 236 MiB | medium |
+| `zig build spec-native` | 457 MiB | medium |
+| `zig build web-apps` | 569 MiB | medium |
+| `zig build spec-web` | 798 MiB | medium |
+| `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
+| `zig build apps` (ci step `apps`; 179 s) | 1.0 GiB | medium |
+| `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |
+| `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
+| `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
+| `zig build e2e-native` (8 s) | 1.3 GiB | medium |
+| `zig build release` | 184 MiB | medium |
+| `zig build dvui-check` | 395 MiB | medium |
+| `zig build spec-dvui` | 1.3 GiB | medium |
+| `zig build dvui-tpl` | 1.3 GiB | medium |
+| `zig build macos-engine-test` | 265 MiB | medium |
+| `zig build spec-desktop` (desktop host already built) | 1.2 GiB | medium |
+| `zig build dvui-test-engine` | 4.5 GiB | heavy |
+| `scripts/desktop.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
+
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), and the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop`, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 

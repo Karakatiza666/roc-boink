@@ -1,0 +1,10 @@
+Tally.boink: a component: its read sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file); its handlers write the paths of its state under the write base of each use (AW14).
+Tally.boink:14:22  hole  text  reads all (in a component; its place gives its labels where it is used)
+Tally.boink:15:20  hole  text  reads all (in a component; its place gives its labels where it is used)
+Tally.boink:16:20  hole  text  reads all (in a component; its place gives its labels where it is used)
+Tally.boink:17:35  handler  click, no list  writes n
+Tally.boink:19:36  handler  click, no list  writes n k
+Tally.boink:19:36  write  n = n + 10.U64  writes n
+Tally.boink:19:52  write  k = k + 1.U64  writes k
+Tally.boink:21:7  hole  {#if}  reads all (in a component; its place gives its labels where it is used)
+Tally.boink:22:35  handler  click, no list  writes k

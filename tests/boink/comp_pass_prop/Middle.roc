@@ -66,9 +66,9 @@ boink_view = |scope, props|
 		"div",
 		[Static("class", "middle")],
 		[
-			Inner.view(boink_scope_0(scope), { label: boink_prop_0_label(scope, props) }),
-			Inner.view(boink_scope_1(scope), { label: boink_prop_1_label(scope, props) }),
-			Inner.view(boink_scope_2(scope), { label: boink_prop_2_label(scope, props) }),
+			Keyed("\u(2)a", Inner.view(boink_scope_0(scope), { label: boink_prop_0_label(scope, props) })),
+			Keyed("\u(2)b", Inner.view(boink_scope_1(scope), { label: boink_prop_1_label(scope, props) })),
+			Keyed("\u(2)c", Inner.view(boink_scope_2(scope), { label: boink_prop_2_label(scope, props) })),
 		],
 	)
 
@@ -81,8 +81,11 @@ boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
 	{ c: 1, n: 3, a: "div", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "middle", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)a", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 0, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)b", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 7, n: 0, a: "\u(2)c", b: "", i: 0, j: 0 },
 	{ c: 100, n: 0, a: "", b: "", i: 2, j: 0 },
 ]
 

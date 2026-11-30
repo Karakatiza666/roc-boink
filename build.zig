@@ -7,9 +7,10 @@
 //!   zig build release   bundle boink (packages/core), boink-html (packages/html) and
 //!                       boink-signals (the block platform) into dist/<version>/ (scripts/release.sh)
 //!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
+//!   zig build test-roc, test-native, test-node, e2e-native  its four parts, one CI step each
 //!   zig build e2e       both browser suites, Joy then Boink (Playwright, headless Chromium)
 //!   zig build e2e-web   only the Boink browser suite
-//!   zig build e2e-web-1, e2e-web-2  its two parts (tests/e2e/parts.txt), one CI step each
+//!   zig build e2e-web-1 .. e2e-web-7  its seven parts (tests/e2e/parts.txt), one CI step each
 //!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
 //!   zig build boink      the template compiler (zig/boink, docs/TEMPLATES_DESIGN.md) into zig-out/bin/boink
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
@@ -17,7 +18,10 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
+//!   zig build spec-web, spec-web-mutants-1, -2  the specs on the web runner and its mutants (scripts/spec-web.sh)
+//!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-desktop-mutants-1, -2  the desktop spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
@@ -25,8 +29,9 @@
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
+//! -Dprebuilt-apps (test-node and the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
-//! -De2e-port=<port>, -De2e-boink-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
+//! -De2e-port=<port>, -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
 //! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
 //! aarch64-macos.11.0, safe, no test entries).
 
@@ -39,6 +44,9 @@ pub fn build(b: *std.Build) void {
     const roc = b.option([]const u8, "roc", "Path to the roc compiler") orelse "tools/roc/roc";
     const e2e_port = b.option([]const u8, "e2e-port", "Port of the dev server for zig build e2e") orelse "8787";
     const e2e_web_port = b.option([]const u8, "e2e-web-port", "Port of the Boink dev server for zig build e2e") orelse "8788";
+    // ci.sh builds the apps in its step `apps` once; its later steps pass this, as a rebuild
+    // of the up-to-date apps takes about 190 s (every roc build runs again; CI4, CI5).
+    const prebuilt_apps = b.option(bool, "prebuilt-apps", "test-node and the e2e-web-N parts do not build the apps first (zig build apps ran)") orelse false;
     const boink_release = b.option(bool, "boink-release", "Build the Boink examples without the render law check (no static render)") orelse false;
     const boink_flavor: []const u8 = if (boink_release) "release" else "";
 
@@ -221,6 +229,14 @@ pub fn build(b: *std.Build) void {
 
     // Tests: roc expects of the platform and the package, then the node harnesses.
     const test_step = b.step("test", "Run roc expects and the platform's node harnesses");
+    // Its parts, one CI step each (CI4: all of it went past the 600 s cap of a job under
+    // load): roc expects; native runs (spec-native, scripted, Zig unit tests, the allocator
+    // driver); the node harnesses on the built apps (Joy, calculator, keep); e2e-native
+    // (the TestHost programs of tests/native, below).
+    const test_roc = b.step("test-roc", "Part of test: the roc expects (roc test of the platforms, packages and spec pages)");
+    const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
+    const test_node = b.step("test-node", "Part of test: the node harnesses on the built apps (Joy, the calculator, keep-test)");
+    for ([_]*std.Build.Step{ test_roc, test_native, test_node }) |s| test_step.dependOn(s);
     // Through scripts/roc-test.sh: the Joy fork's joy-html dependency warns on
     // newer nightlies, and a warning in a downloaded release does not fail the step.
     const roc_test_platform = b.addSystemCommand(&.{ "scripts/roc-test.sh", roc, "reference/joy/platform/main.roc" });
@@ -229,27 +245,27 @@ pub fn build(b: *std.Build) void {
     // so `roc test` runs their expects too.
     const roc_test_layers = b.addSystemCommand(&.{ roc, "test", "tests/unit/main.roc" });
     roc_test_layers.has_side_effects = true;
-    test_step.dependOn(&roc_test_layers.step);
+    test_roc.dependOn(&roc_test_layers.step);
     const roc_test_boink = b.addSystemCommand(&.{ roc, "test", "platforms/web/main.roc" });
     roc_test_boink.has_side_effects = true;
-    test_step.dependOn(&roc_test_boink.step);
+    test_roc.dependOn(&roc_test_boink.step);
     // All core expects (the ones above run only through the modules each imports).
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
-    test_step.dependOn(&roc_test_core.step);
+    test_roc.dependOn(&roc_test_core.step);
     // The components package (packages/ui, the desktop platform's milestone M5; web too).
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
-    test_step.dependOn(&roc_test_ui.step);
+    test_roc.dependOn(&roc_test_ui.step);
     // The counter spec (examples/counter/specs/counter.scm) on the native spec runner:
     // an `expect` in the app runs `Native.check` (docs/BOINK_SPECS.md 5).
     const roc_test_counter_spec = b.addSystemCommand(&.{ roc, "test", "examples/counter.roc" });
     roc_test_counter_spec.has_side_effects = true;
-    test_step.dependOn(&roc_test_counter_spec.step);
+    test_roc.dependOn(&roc_test_counter_spec.step);
     // The test page of the spec runners (tests/spec/spec_page.roc): its specs on the native runner.
     const roc_test_spec_page = b.addSystemCommand(&.{ roc, "test", "tests/spec/spec_page.roc" });
     roc_test_spec_page.has_side_effects = true;
-    test_step.dependOn(&roc_test_spec_page.step);
+    test_roc.dependOn(&roc_test_spec_page.step);
     // The specs (examples/*/specs, tests/spec/specs) natively with effects: each app built on
     // the test-only spec platform with --replace-dep, linked with its host, its verdict lines
     // diffed against the spec's .verdict golden (platforms/spec/run.sh, docs/BOINK_SPECS.md
@@ -257,11 +273,18 @@ pub fn build(b: *std.Build) void {
     const spec_native = b.addSystemCommand(&.{ "platforms/spec/run.sh", roc, b.graph.zig_exe, "build/spec-native" });
     spec_native.has_side_effects = true;
     b.step("spec-native", "Run the specs natively with effects on the spec platform (platforms/spec) against their .verdict goldens").dependOn(&spec_native.step);
-    test_step.dependOn(&spec_native.step);
+    test_native.dependOn(&spec_native.step);
     // Task logic under `Io.scripted` (no host): build, run, compare with <name>.expected.
     const scripted = b.addSystemCommand(&.{ "tests/dvui/scripted/run.sh", roc, "build/scripted" });
     scripted.has_side_effects = true;
-    test_step.dependOn(&scripted.step);
+    test_native.dependOn(&scripted.step);
+    // TestHost programs that need no browser (await blocks, the await swap test with its
+    // host mutants, task logic; tests/native/run.sh): build, run, compare with
+    // <name>.expected. Its own part of test (SP5h: they left the browser suite).
+    const e2e_native = b.addSystemCommand(&.{ "tests/native/run.sh", roc, "build/e2e-native" });
+    e2e_native.has_side_effects = true;
+    b.step("e2e-native", "Part of test: the TestHost programs of tests/native (no browser) against their .expected goldens").dependOn(&e2e_native.step);
+    test_step.dependOn(&e2e_native.step);
     // Zig unit tests of the shared host code and the block host, on the build machine.
     const native = b.graph.host;
     const hostlib_native = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = native });
@@ -269,15 +292,17 @@ pub fn build(b: *std.Build) void {
     // hostlib's tests include the shared engine's (hostlib/engine/: the template compiler
     // with both outputs, the keyed plan, the LIS).
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
-    test_step.dependOn(&b.addRunArtifact(hostlib_test).step);
+    test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
     harness.setCwd(b.path("reference/joy"));
     harness.setEnvironmentVariable("JOY_OPT", opt);
-    harness.step.dependOn(apps_step);
-    for ([_]*std.Build.Step.Run{ roc_test_platform, roc_test_package, harness }) |run| {
+    if (!prebuilt_apps) harness.step.dependOn(apps_step);
+    for ([_]*std.Build.Step.Run{ roc_test_platform, roc_test_package }) |run| {
         run.has_side_effects = true;
-        test_step.dependOn(&run.step);
+        test_roc.dependOn(&run.step);
     }
+    harness.has_side_effects = true;
+    test_node.dependOn(&harness.step);
     // The allocator through its wasm test driver, with and without block headers.
     {
         const run = b.addSystemCommand(&.{ "node", "tests/alloc/alloc_test.mjs" });
@@ -306,7 +331,7 @@ pub fn build(b: *std.Build) void {
             _ = drivers.addCopyFile(exe.getEmittedBin(), b.fmt("{s}.wasm", .{exe.name}));
         }
         run.addDirectoryArg(drivers.getDirectory());
-        test_step.dependOn(&run.step);
+        test_native.dependOn(&run.step);
     }
     {
         // Dev mode level 3 on the web platform (docs/DEV-MODEL-KEEP.md, D4a): the TodoMVC
@@ -317,13 +342,13 @@ pub fn build(b: *std.Build) void {
         if (boink_step) |s| run.step.dependOn(s);
         run.setEnvironmentVariable("BOINK", boink_path);
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
-        test_step.dependOn(&run.step);
+        test_node.dependOn(&run.step);
     }
     {
         const run = b.addSystemCommand(&.{ "node", "--test", "reference/calculator/check.mjs" });
         run.has_side_effects = true;
-        run.step.dependOn(apps_step);
-        test_step.dependOn(&run.step);
+        if (!prebuilt_apps) run.step.dependOn(apps_step);
+        test_node.dependOn(&run.step);
     }
 
     // Browser suite: reference/joy/tests/e2e/*_test.roc and examples/todomvc/tests/.
@@ -338,11 +363,12 @@ pub fn build(b: *std.Build) void {
     e2e_step.dependOn(&e2e.step);
     e2e_step.dependOn(&e2e_web.step);
     b.step("e2e-web", "Run only the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
-    // The same suite in two parts of about equal time (tests/e2e/parts.txt), each a CI step
-    // well under the 600 s cap. Run them one at a time: they use the same port.
-    for ([_][]const u8{ "1", "2" }) |part| {
+    // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of
+    // scripts/e2e-web-parts.sh), each a CI step under about 300 s on a loaded machine (CI5).
+    // By hand, run them one at a time or give each its own -De2e-web-port.
+    for ([_][]const u8{ "1", "2", "3", "4", "5", "6", "7" }) |part| {
         b.step(b.fmt("e2e-web-{s}", .{part}), b.fmt("Run part {s} of the Boink browser suite (tests/e2e/parts.txt)", .{part}))
-            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, part).step);
+            .dependOn(&addWebE2e(b, roc, opt, e2e_web_port, if (prebuilt_apps) null else web_apps_step, part).step);
     }
     // The template browser tests (scripts/boink-e2e.sh, docs/TEMPLATES_DESIGN.md 3.1) on the
     // check host. e2e-templates runs all 27 tests as one job; it can go past the 600 s cap, so
@@ -365,18 +391,33 @@ pub fn build(b: *std.Build) void {
         // The web spec runner (tests/spec/web.roc, docs/BOINK_SPECS.md 6.1): its verdict lines
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
-        // The mutants are their own step (spec-web-mutants), so each step stays well under the
-        // 600 s cap of a ci job.
+        // The mutants are their own steps, so each step stays well under the 600 s cap of a ci
+        // job: spec-web-mutants runs them all (421 s after SP5a), spec-web-mutants-1 and -2 every
+        // other one (`--mutants 1/2`, `2/2`; docs/BOINK_SPECS.md 6.12).
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
         if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
-        const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
-        mutants.has_side_effects = true;
-        mutants.step.dependOn(host_step);
-        b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            mutants.has_side_effects = true;
+            mutants.step.dependOn(host_step);
+            if (part.len == 0) {
+                b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
+            } else {
+                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+            }
+        }
+        // The example specs of serve.mjs pages that spec-web does not list (scripts/spec-web.sh
+        // --apps, docs/BOINK_SPECS.md 6.12), on the apps of web-apps in build/<opt>: the script
+        // builds no app.
+        const apps = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--apps" });
+        apps.has_side_effects = true;
+        apps.step.dependOn(web_apps_step);
+        b.step("spec-web-apps", "Run the example specs of serve.mjs pages that spec-web does not list on the web runner, on the apps of web-apps").dependOn(&apps.step);
     }
     {
         // The deploy tests (scripts/e2e-deploy.sh, BOINK_CONSOLIDATE DP2, DP3): each deploy example
@@ -392,10 +433,22 @@ pub fn build(b: *std.Build) void {
         // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
         // (tests/spec/emit.roc --driver) on the spec host (cargo feature `spec`, built by
         // scripts/desktop.sh spec-host), each html app on the headless Blitz harness; the
-        // verdict lines equal each spec's golden, and a counter without +1 fails.
-        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe });
+        // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
+        // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
+        // SP5a): spec-desktop-mutants runs them all, spec-desktop-mutants-1 and -2 every other one.
+        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
         run.has_side_effects = true;
         b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--mutants" });
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            mutants.has_side_effects = true;
+            if (part.len == 0) {
+                b.step("spec-desktop-mutants", "Run the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants): each must fail its spec").dependOn(&mutants.step);
+            } else {
+                b.step(b.fmt("spec-desktop-mutants-{s}", .{part}), b.fmt("Run part {s} of the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+            }
+        }
     }
 
     // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
@@ -552,7 +605,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
     }
     step.dependOn(last);
 
-    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.11): every spec of
+    // The spec runner of the Linux test host (step M3, docs/BOINK_SPECS.md 6.13): every spec of
     // examples/macos/*/specs, on the canonical step lines, compared with its verdict golden.
     const spec = b.addSystemCommand(&.{ "scripts/spec-macos.sh", roc, boink_path, b.graph.zig_exe });
     spec.addFileArg(host.getEmittedBin());
@@ -1052,11 +1105,11 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// `roc build`), linked with the headless host and run on its script with `--boink-test`
 /// (a time limit of 60 s each). Then boink's DVUI target tests (DL1: tests/boink/target_dvui
 /// form, target_dvui_typed typed, target_dvui_labels labels; AW6.1b: target_dvui_await
-/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps): their app.roc imports the generated module that the test dir keeps (its run.sh
+/// loads; AW9.3: target_dvui_await_item items; AW6.3d: target_dvui_await_comp comps; AW14: target_dvui_comp comp): their app.roc imports the generated module that the test dir keeps (its run.sh
 /// checks it equals `boink gen`), so `roc build` builds them; each runs on its script the
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
-    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps) with roc, and run their scripts on the headless host");
+    const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp) with roc, and run their scripts on the headless host");
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
         .root_source_file = b.path("platforms/dvui/host/main.zig"),
         .target = target,
@@ -1118,6 +1171,9 @@ fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, 
         .{ .name = "items", .dir = "tests/boink/target_dvui_await_item", .module = "Items" },
         // AW6.3d: an await in a component, used at a root field and in each row.
         .{ .name = "comps", .dir = "tests/boink/target_dvui_await_comp", .module = "Child" },
+        // AW14: a component with no await at a root field and in each row; its handlers (one
+        // in an `{#if}` branch) write the paths of its state under the use's write base.
+        .{ .name = "comp", .dir = "tests/boink/target_dvui_comp", .module = "Tally" },
     };
     for (targets) |app| {
         const build_app = b.addSystemCommand(&.{ roc, "build", "--no-cache", "-j1", "--target=x64glibc", "--opt=speed" });
@@ -1555,11 +1611,12 @@ fn accessKitLib(dvui_dep: *std.Build.Dependency, on: bool) ?std.Build.LazyPath {
 // ================================================================ end dvui platform
 
 /// `part`: null for every test, else a part of tests/e2e/parts.txt.
-fn addWebE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: *std.Build.Step, part: ?[]const u8) *std.Build.Step.Run {
+/// `apps_step`: null when the apps are built already (-Dprebuilt-apps).
+fn addWebE2e(b: *std.Build, roc: []const u8, opt: []const u8, port: []const u8, apps_step: ?*std.Build.Step, part: ?[]const u8) *std.Build.Step.Run {
     const run = b.addSystemCommand(&.{ "scripts/e2e-web.sh", roc, opt, port });
     if (part) |p| run.addArg(p);
     run.has_side_effects = true;
-    run.step.dependOn(apps_step);
+    if (apps_step) |s| run.step.dependOn(s);
     return run;
 }
 

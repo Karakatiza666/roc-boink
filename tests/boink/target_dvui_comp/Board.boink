@@ -1,0 +1,26 @@
+<script lang="roc">
+# AW14: the component Tally at the root field `a` and in each row of `rows` (`r.c`, an
+# exact item label: the write base is `/rows[].c`), every use with the prop `label={title}`.
+import Tally
+
+Row : { id : U64, c : Tally.Model, x : U64 }
+
+Model : { a : Tally.Model, title : Str, other : U64, rows : List(Row) }
+</script>
+
+<window title="board">
+	<column gap="4">
+		<button id="title" onclick={|_| title = "${title}x"}>title</button>
+		<button id="other" onclick={|_| other = other + 1}>other</button>
+		<label id="o">{other}</label>
+		<!-- A parent hole that reads one field of a use's state: a write of `a.k` must name `k`. -->
+		<label id="ak">{a.k}</label>
+		<Tally state={a} label={title} />
+		{#each rows as r (r.id)}
+			<column class="row">
+				<label class="x">{r.x}</label>
+				<Tally state={r.c} label={title} />
+			</column>
+		{/each}
+	</column>
+</window>

@@ -4,8 +4,8 @@
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there. A page URL with
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
-// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare`, the
-// shared page comes without its style (6.5). With `resub`, the page also gets the web host
+// page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
+// spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
 // line's hook, test-resub.js (6.7).
 import http from 'node:http';
 import { createHash } from 'node:crypto';
@@ -230,7 +230,7 @@ http
           const ssr = await readFile(`build/${opt}/${app}.html`, 'utf8').catch(() => '');
           body = body.toString().replace('<!--ssr-->', () => ssr);
         }
-        // `bare` (the web spec runner): the page without its style, as the desktop window has
+        // `bare` (the web spec runner, for a spec with `(setup (bare))`, 6.11): the page without its style, as the desktop window has
         // none, so a spec's sizes, places and scroll offsets match the desktop's
         // (docs/BOINK_SPECS.md 6.5): the shared page's <style>, and since SP4a (6.7) an app's
         // own page's stylesheets too (tests/parity/specs/todos_flip.scm: parity.mjs ran it on

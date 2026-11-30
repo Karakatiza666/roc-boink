@@ -14,7 +14,16 @@
 #   glue               scripts/glue.sh --check: every platform's committed glue (desktop Zig and
 #                      Rust, macOS, web, DVUI) equals the output of platforms/desktop/glue/ on
 #                      its main.roc
-#   test               zig build test           (roc expects, Zig unit tests, node harnesses)
+#   apps               zig build apps: every app to wasm; when it passes, test-node and the
+#                      e2e-web parts run with -Dprebuilt-apps and do not build them again (each
+#                      rebuild of the up-to-date apps took about 190 s of a part's time)
+#   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
+#   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
+#   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; the node
+#                      harnesses on the built apps (Joy, calculator, keep)
+#   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
+#                      programs of tests/native (no browser: await blocks, the await swap test
+#                      and its host mutants, task logic) against their .expected goldens
 #   boink-lsp           zig build boink-lsp-test  (`boink lsp`: tests/lsp/, goldens through the server)
 #   macos-upstream     scripts/macos-upstream-check.sh (the roc-native-macos import: UPSTREAM.md,
 #                      licence files, header lines, no roc-signals name; TEMPLATE_TARGETS T10)
@@ -23,17 +32,24 @@
 #                      libboink_engine.a and its undefined symbols)
 #   grammar            editors/tree-sitter-boink/test/run.sh (the .boink grammar; skipped without
 #                      the tree-sitter CLI)
-#   e2e-web-1          zig build e2e-web-1      (part 1 of the Boink browser suite, e2e-web-2 part 2:
-#   e2e-web-2          tests/e2e/parts.txt, about equal time: all 52 tests in one step took
-#                      562 s, near the 600 s cap of a job; headless Chromium; no Playwright: skip;
+#   e2e-web-1 .. -7    zig build e2e-web-1 .. e2e-web-7 (the seven parts of the Boink browser
+#                      suite, tests/e2e/parts.txt, about equal time: two parts of 34 tests hit
+#                      the 600 s cap under load at about 20 s a test, CI5; each takes a free
+#                      port from 8788; headless Chromium; no Playwright: skip;
 #                      `roc FILE.roc` runs through a build-then-exec shim, no inotify needed)
 #   spec-web           zig build spec-web       (the .scm specs on the web runner, tests/spec/web.roc;
 #                      verdict lines equal the specs' .verdict goldens, the animation parity
 #                      specs of tests/parity/specs among them, which parity-web ran as .txt
 #                      scripts until SP4a; no Playwright: skip)
-#   spec-web-mutants   zig build spec-web-mutants (the web runner's mutants, scripts/spec-web.sh
-#                      --mutants: each must fail its spec's golden; split from spec-web, which
-#                      with them came near the 600 s cap, DP0; no Playwright: skip)
+#   spec-web-mutants-1 zig build spec-web-mutants-1 (the web runner's mutants, scripts/spec-web.sh
+#   spec-web-mutants-2 --mutants 1/2, and 2/2: each must fail its spec's golden; split from
+#                      spec-web, which with them came near the 600 s cap, DP0, then in two
+#                      parts, every other mutant each, as all of them took 421 s, SP5b; no
+#                      Playwright: skip)
+#   spec-web-apps      zig build spec-web-apps (scripts/spec-web.sh --apps: every
+#                      examples/*/specs/*.scm of a serve.mjs page that spec-web does not list,
+#                      on the apps of zig build web-apps, at most 25 specs to a runner call;
+#                      no Playwright: skip)
 #   e2e-deploy         zig build e2e-deploy     (scripts/e2e-deploy.sh: scripts/ssr.sh and spa.sh check,
 #                      then examples/ssr and examples/spa built and served per flavor by their
 #                      basic-webserver servers and
@@ -112,15 +128,20 @@
 #                      python3 and openssl; skipped without cargo)
 #   spec-desktop       zig build spec-desktop: the .scm specs on the desktop spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
-#                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens; a counter without
-#                      +1 fails. Since SP4c also the harness suites of tests/desktop (m2 to m7,
+#                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens. Since SP4c
+#                      also the harness suites of tests/desktop (m2 to m7,
 #                      queue, perf/keys, sets/labels; BOINK_SPECS 6.9) at --opt speed: real
 #                      Blitz documents with synthetic input, no window, rect and pixel goldens
 #                      with the bundled font, the allocation gate's limits per update
-#                      (tests/desktop/alloc_limits.txt), and the todos mutants of the limits
-#                      and the item label check; since SP4e (6.10) the task specs of
+#                      (tests/desktop/alloc_limits.txt); since SP4e (6.10) the task specs of
 #                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
 #                      tests/desktop/sched/search-real.scm
+#   spec-desktop-mutants-1  zig build spec-desktop-mutants-1 and -2 (scripts/spec-driver.sh
+#   spec-desktop-mutants-2  desktop --mutants 1/2, 2/2: the driver's mutants, every other one
+#                      each: a counter without +1, the parity app mutants, the todos mutants of
+#                      the limits and the item label check, the sched trace and seed mutants;
+#                      split from spec-desktop, which with them took 530 to 544 s under load,
+#                      SP5b)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
@@ -157,9 +178,14 @@
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too
 #
-# Environment: CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
+# Environment: JOB_TIER (unset by default): heavy or medium runs each step through
+# scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
+# slots, 6G), so the caller takes no lock around ci.sh (it would wait on itself); the tier
+# sets the memory cap and CI_MEM is ignored. Use medium only for steps measured as medium
+# (scripts/job.sh, its table); CI_PEAK=1 adds --peak, so each step's log ends with its
+# memory.peak. CI_MEM (default 16G), CI_TIMEOUT (seconds per step, default 600, the most
 # one job may take on this machine: a larger value is clamped to 600 with a note; a step
-# that needs longer is split into parts, as e2e-web-1 and e2e-web-2),
+# that needs longer is split into parts, as e2e-web-1 to e2e-web-7),
 # CI_JOBS (zig build -jN; default: Zig's own, since the dvui-* steps chain their Roc builds
 # one at a time themselves). One zig build runs at a time. Logs and results go to
 # .tmp/ci/ (TMPDIR=.tmp/tmp). Run from anywhere; it works in the repo root it lives in.
@@ -190,6 +216,16 @@ if [ "$TIMEOUT" -gt 600 ]; then
 	echo "[ci] note: CI_TIMEOUT=$TIMEOUT is over the 600 s a job may take; using 600 (split a longer step into parts)"
 	TIMEOUT=600
 fi
+TIER=${JOB_TIER:-}
+case $TIER in
+'') ;;
+heavy | medium)
+	[ "$TIER" = heavy ] && tmem=16G || tmem=6G
+	[ -n "${CI_MEM:-}" ] && [ "$CI_MEM" != "$tmem" ] && echo "[ci] note: JOB_TIER=$TIER caps each step at $tmem; CI_MEM=$CI_MEM is ignored"
+	MEM=$tmem
+	;;
+*) echo "ci.sh: JOB_TIER=$TIER is not heavy or medium"; exit 2 ;;
+esac
 JOBS=${CI_JOBS:-}
 mkdir -p "$OUT" "$ROOT/.tmp/tmp"
 export TMPDIR=$ROOT/.tmp/tmp
@@ -197,7 +233,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue test boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -209,10 +245,27 @@ wanted() {
 	return 0
 }
 
+# now: seconds on CLOCK_MONOTONIC, which stops while the machine is suspended (`date +%s`
+# and /proc/uptime, CLOCK_BOOTTIME, count a suspend: one step once recorded 10191 s).
+now() { python3 -I -c 'import time; print(int(time.monotonic()))'; }
+
 record() { # name status seconds note
 	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$RESULTS"
 	printf '[ci] %-20s %-5s %5ss  %s\n' "$1" "$2" "$3" "$4"
 	if [ "$2" = fail ]; then FAILS=$((FAILS + 1)); fi
+}
+
+# scope TMO CMD...: CMD in its own scope (MemoryMax=$MEM, no swap, timeout TMO); with
+# JOB_TIER, through scripts/job.sh in a slot of that tier.
+scope() {
+	tmo=$1
+	shift
+	if [ -n "$TIER" ]; then
+		"$ROOT/scripts/job.sh" "$TIER" --timeout "$tmo" ${CI_PEAK:+--peak} -- "$@"
+	else
+		# --expand-environment=no: systemd-run would expand $VAR in CMD (the ported wrapper's bash -c).
+		systemd-run --user --scope --quiet --expand-environment=no -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$tmo" "$@"
+	fi
 }
 
 # capped NAME CMD...: CMD in its own scope (MemoryMax, no swap, a time limit); log in $OUT/NAME.log.
@@ -220,11 +273,11 @@ capped() {
 	name=$1
 	shift
 	if ! wanted "$name"; then return 0; fi
-	t0=$(date +%s)
+	t0=$(now)
 	echo "[ci] $name: $*" > "$OUT/$name.log"
-	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
+	scope "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
 	code=$?
-	secs=$(($(date +%s) - t0))
+	secs=$(($(now) - t0))
 	if [ $code -eq 0 ]; then
 		record "$name" pass "$secs" ""
 	else
@@ -280,13 +333,13 @@ if wanted pins; then pins; fi
 
 # ---------------------------------------------------------------- fmt (advisory)
 if wanted fmt; then
-	t0=$(date +%s)
-	systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
+	t0=$(now)
+	scope 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
 	code=$?
 	if [ $code -eq 0 ]; then
-		record fmt pass $(($(date +%s) - t0)) ""
+		record fmt pass $(($(now) - t0)) ""
 	else
-		record fmt warn $(($(date +%s) - t0)) "$(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) not formatted (advisory); log .tmp/ci/fmt.log"
+		record fmt warn $(($(now) - t0)) "$(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) not formatted (advisory); log .tmp/ci/fmt.log"
 	fi
 fi
 
@@ -295,7 +348,17 @@ Z=("$ZIG" build -Droc="$ROC")
 [ -n "$JOBS" ] && Z+=(-j"$JOBS")
 
 capped glue env ROC="$ROC" scripts/glue.sh --check
-capped test "${Z[@]}" test
+# The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
+# test-node and the e2e-web parts skip that build (-Dprebuilt-apps).
+APPS_BUILT=()
+if wanted apps; then
+	capped apps "${Z[@]}" apps
+	[ "$code" -eq 0 ] && APPS_BUILT=(-Dprebuilt-apps)
+fi
+capped test-roc "${Z[@]}" test-roc
+capped test-native "${Z[@]}" test-native
+capped test-node "${Z[@]}" "${APPS_BUILT[@]}" test-node
+capped e2e-native "${Z[@]}" e2e-native
 capped boink-lsp "${Z[@]}" boink-lsp-test
 capped macos-upstream scripts/macos-upstream-check.sh
 capped macos-engine "${Z[@]}" macos-engine-test
@@ -307,11 +370,13 @@ fi
 # The browser suite starts each test with `roc FILE.roc` (`roc run`), which needs an inotify
 # watcher; on a desktop whose inotify instances are used up that fails ("failed to start
 # filesystem watching"). A shim runs `roc FILE.roc ARGS` as build-then-exec and passes every
-# other command through (it changes nothing that is tested).
+# other command through (it changes nothing that is tested). Written beside it and renamed, so
+# a ci run beside this one in the same tree (two steps in two slots) never runs a half-written
+# shim.
 SHIM=$OUT/roc-run-shim/roc
 mkdir -p "$(dirname "$SHIM")"
 case $ROC in /*) REAL_ROC=$ROC ;; *) REAL_ROC=$ROOT/$ROC ;; esac
-cat > "$SHIM" <<SHIMEOF
+cat > "$SHIM.$$" <<SHIMEOF
 #!/usr/bin/env bash
 # Made by scripts/ci.sh: \`roc [--flags] FILE.roc ARGS\` as build + exec (no inotify watcher).
 real=$REAL_ROC
@@ -326,20 +391,30 @@ if [ \$# -ge 1 ] && [[ "\$1" == *.roc ]]; then
 fi
 exec "\$real" "\${opts[@]}" "\$@"
 SHIMEOF
-chmod +x "$SHIM"
+chmod +x "$SHIM.$$"
+mv "$SHIM.$$" "$SHIM"
 if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 	# Each step takes a free port when it starts (CI3), so a server another run holds on 8788 to
-	# 8798 cannot fail it or answer its tests. Only a wanted step probes.
-	for s in e2e-web-1 e2e-web-2 spec-web spec-web-mutants e2e-deploy e2e-templates-1 e2e-templates-2; do
-		wanted "$s" && capped "$s" "$ZIG" build -Droc="$SHIM" -De2e-web-port="$(scripts/free-port.sh 1 8788)" "$s"
+	# 8798 cannot fail it or answer its tests. The pick runs inside the job (ported: each @PORT@
+	# argument becomes the port free-port.sh COUNT auto prints: a random start in 20000..29899, away
+	# from the fixed 8788..8798 of runs on older bases), after job.sh's slot wait: a port
+	# picked when the step was queued can be taken by another run while it waits.
+	ported=(bash -c 'n=$1 b=$2 fp=$3; shift 3; p=$("$fp" "$n" "$b") || exit 1; a=(); for x in "$@"; do a+=("${x//@PORT@/$p}"); done; exec "${a[@]}"' ported)
+	FP="$ROOT/scripts/free-port.sh"
+	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do
+		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "${APPS_BUILT[@]}" "$s"
 	done
-	wanted l3-sets && capped l3-sets scripts/l3-sets.sh "$SHIM" speed "$(scripts/free-port.sh 3 8790)"
-	wanted dev-web && capped dev-web sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" "$(scripts/free-port.sh 2 8796)"
+	for s in spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2; do
+		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
+	done
+	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
+	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
-	skip e2e-web-1 "no Playwright (scripts/fetch-tools.sh installs it)"
-	skip e2e-web-2 "no Playwright (scripts/fetch-tools.sh installs it)"
+	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
 	skip spec-web "no Playwright (scripts/fetch-tools.sh installs it)"
-	skip spec-web-mutants "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-mutants-1 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-mutants-2 "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip spec-web-apps "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-deploy "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
@@ -350,11 +425,11 @@ capped release "${Z[@]}" release
 # Not in one capped scope: perf-record.sh runs each build as its own capped job (600 s at
 # most), and the whole run is longer than one job may be.
 if wanted sizes; then
-	t0=$(date +%s)
+	t0=$(now)
 	echo "[ci] sizes: scripts/perf-record.sh sizes" > "$OUT/sizes.log"
 	env ROC="$ROC" PERF_MEM="$MEM" scripts/perf-record.sh sizes >> "$OUT/sizes.log" 2>&1
 	code=$?
-	secs=$(($(date +%s) - t0))
+	secs=$(($(now) - t0))
 	if [ $code -eq 0 ]; then
 		record sizes pass "$secs" "$(tail -n 1 "$OUT/sizes.log" | sed 's/^\[perf\] //')"
 		# Sizes that differ from the record (under budget): show them.
@@ -392,6 +467,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
 	capped spec-desktop "${Z[@]}" spec-desktop
+	capped spec-desktop-mutants-1 "${Z[@]}" spec-desktop-mutants-1
+	capped spec-desktop-mutants-2 "${Z[@]}" spec-desktop-mutants-2
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
 		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
 	else
@@ -409,11 +486,11 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	fi
 	# Exit 77 is a skip (no display, no AT-SPI bus launcher, no python3-gi Atspi).
 	if wanted desktop-a11y; then
-		t0=$(date +%s)
+		t0=$(now)
 		echo "[ci] desktop-a11y: scripts/desktop.sh a11y" > "$OUT/desktop-a11y.log"
-		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
+		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
 		code=$?
-		secs=$(($(date +%s) - t0))
+		secs=$(($(now) - t0))
 		case $code in
 		0) record desktop-a11y pass "$secs" "$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/desktop-a11y.log" | head -1)" ;;
 		77) record desktop-a11y skip "$secs" "$(grep -o 'skip: .*' "$OUT/desktop-a11y.log" | head -1)" ;;
@@ -425,11 +502,11 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	fi
 	# Exit 77 is a skip (no cross target installed: rustup target add).
 	if wanted desktop-cross; then
-		t0=$(date +%s)
+		t0=$(now)
 		echo "[ci] desktop-cross: scripts/desktop.sh cross" > "$OUT/desktop-cross.log"
-		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
+		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
 		code=$?
-		secs=$(($(date +%s) - t0))
+		secs=$(($(now) - t0))
 		case $code in
 		0) record desktop-cross pass "$secs" "$(grep -o 'cross [0-9]* built, [0-9]* skipped' "$OUT/desktop-cross.log" | tail -1)" ;;
 		77) record desktop-cross skip "$secs" "no cross target installed (rustup target add)" ;;
@@ -446,6 +523,8 @@ else
 	skip desktop-test-2 "no cargo (rustup installs it)"
 	skip desktop-test-3 "no cargo (rustup installs it)"
 	skip spec-desktop "no cargo (rustup installs it)"
+	skip spec-desktop-mutants-1 "no cargo (rustup installs it)"
+	skip spec-desktop-mutants-2 "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"
 	skip desktop-windows "no cargo (rustup installs it)"
 	skip desktop-dev-window "no cargo (rustup installs it)"

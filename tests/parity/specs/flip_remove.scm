@@ -5,6 +5,7 @@
 (test "Parity flip_remove: an item that removes itself leaves the flow, the next slides up"
   (setup
     (app "tests/parity/flip/flip_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

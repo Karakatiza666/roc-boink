@@ -99,4 +99,4 @@ boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
 boink_view : View(Model)
 boink_view =
-	View.node("window", [Static("title", "Rows")], [View.node("scroll", [Static("id", "list"), Static("axis", "y"), Static("height", "400")], [boink_scope("/rows", boink_scope("=", Each(boink_k(0), boink_scope("/rows.name /rows.n", View.node("button", [Static("class", "row"), boink_on("click /rows[].n", 0, 0)], [TextOf(boink_t(0)), View.text(": "), TextOf(boink_t(1))])))))])])
+	View.node("window", [Static("title", "Rows")], [View.node("scroll", [Static("id", "list"), Static("axis", "y"), Static("height", "400")], [boink_scope("/rows", boink_scope("=", Each(boink_k(0), View.node("button", [Static("class", "row"), boink_on("click /rows[].n", 0, 0)], [boink_scope("/rows.name", TextOf(boink_t(0))), View.text(": "), boink_scope("/rows.n", TextOf(boink_t(1)))]))))])])

@@ -5,6 +5,7 @@
 (test "Parity builtin_custom_revive"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

@@ -6,6 +6,7 @@
 (test "Parity nest_tops"
   (setup
     (app "tests/parity/nest/nest_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

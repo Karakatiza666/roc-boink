@@ -3,7 +3,9 @@
 # and each item's counter `label={item.name}`: writing those fields must refresh the
 # counters, through the label scope of their place, which names what their props
 # read. A write of `other` reaches none of them: it calls only the button's hole
-# (PARTS_OTHER_CALLS, 1; the view flavor without sets called every hole, 6). The render law and the promise check hold after each step.
+# (PARTS_OTHER_CALLS, 1; the view flavor without sets called every hole, 6). A handler in
+# the counter's `{#if}` branch writes its use's state (AW14: the write base crosses the
+# branch's own compile). The render law and the promise check hold after each step.
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
 	playwright: "https://github.com/niclas-ahden/roc-playwright/releases/download/0.15.1/3tP6sNB4zffazkHJkdzQTxcme4m7x2Fk6fzL7zFKj4C6.tar.zst",
@@ -27,6 +29,18 @@ main! = |_args| {
 	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 0")) ? |e| NameShouldReachTheItemCounter(Str.inspect(e))
 	page.find("li:nth-child(2) .counter .inc").click!()?
 	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 2")) ? |e| ItemCounterShouldWriteItsTally(Str.inspect(e))
+
+	# A handler in the counter's `{#if}` branch (AW14): its relative write joins the use's
+	# write base in the branch too, so the hole of the count is called (it went stale when
+	# the branch resolved `count` as a root path).
+	page.find("li:nth-child(2) .counter .reset").click!()?
+	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 0")) ? |e| BranchHandlerShouldWriteItsTally(Str.inspect(e))
+	page.find("main > .counter .reset").click!()?
+	assert!(page.find("main > .counter b").has_text("Sum: 0")) ? |e| BranchHandlerShouldWriteItsPlace(Str.inspect(e))
+	law_branch = Browser.law!(page)?
+	if !(law_branch.starts_with("ok ")) {
+		Err(RenderLawBranch(law_branch))
+	}?
 
 	# The plain view at `plain`.
 	page.find(".plain").click!()?

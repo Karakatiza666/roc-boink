@@ -1,26 +1,26 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: 5052d22 dirty
-# date: 2026-11-29T10:54:19Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-43-generic, governor powersave, load 5.00 5.09 5.88
+# commit: 47cb67b dirty
+# date: 2026-11-29T22:19:54Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-43-generic, governor powersave, load 6.29 7.17 8.03
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-11-15-f25da45, zig 0.17.0, node v26.7.0, boink 0.17.0
 # hosts: measured with --hosts at the commit above; desktop from the last cargo build in .tmp/desktop/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	74436	75136
-web/size/jsbench.wasm	96615	98560
-web/size/todomvc.wasm	120236	121664
-web/size/stress.wasm	147013	149632
-web/size/shared.wasm	100791	101056
-web/size/outer_tpl.wasm	73235	73920
-web/size/widgets.wasm	324855	328768
-web/size/jsbench_tpl.wasm	85437	86272
-web/size/todomvc_tpl.wasm	103035	103168
-web/speed/jsbench_tpl.wasm	104784	105792
-web/size/parts_tpl.wasm	108622	-
-web/runtime.js.raw	84544	84992
-web/runtime.js.br	23574	23680
+web/size/counter.wasm	74821	75136
+web/size/jsbench.wasm	97000	98560
+web/size/todomvc.wasm	120621	121664
+web/size/stress.wasm	147398	149632
+web/size/shared.wasm	101176	102208
+web/size/outer_tpl.wasm	73620	73920
+web/size/widgets.wasm	325240	328768
+web/size/jsbench_tpl.wasm	85822	86272
+web/size/todomvc_tpl.wasm	103420	104512
+web/speed/jsbench_tpl.wasm	105198	105792
+web/size/parts_tpl.wasm	111918	-
+web/runtime.js.raw	84841	84992
+web/runtime.js.br	23651	23680
 dvui/headless/libhost.a	3645828	-
 desktop/libhost-release.a	211893312	-
 desktop/libhost-dist.a	54674904	-

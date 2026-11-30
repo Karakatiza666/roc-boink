@@ -217,6 +217,7 @@ function imports(module, wait, io) {
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module !== 'env' || i.kind !== 'function') continue;
     if (i.name === 'js_wait') {
+      // Without JSPI no task runs (`startTask`), so no task reaches the `() => 0`: keep it so.
       env[i.name] = JSPI ? new WebAssembly.Suspending(wait) : () => 0;
     } else if (i.name === 'js_io') env[i.name] = io;
     else env[i.name] = () => {

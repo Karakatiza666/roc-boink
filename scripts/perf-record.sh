@@ -64,7 +64,15 @@ web | jfb | desktop | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK
 *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
-cap() { systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TMO" "$@"; }
+# With JOB_TIER (heavy or medium; scripts/ci.sh passes it on), each build runs through
+# scripts/job.sh in a slot of that tier and its memory cap (PERF_MEM is then ignored).
+cap() {
+	if [ -n "${JOB_TIER:-}" ]; then
+		"$ROOT/scripts/job.sh" "$JOB_TIER" --timeout "$TMO" -- "$@"
+	else
+		systemd-run --user --scope --quiet -p MemoryMax="$MEM" -p MemorySwapMax=0 timeout "$TMO" "$@"
+	fi
+}
 
 # key  opt  source  (all release flavor; roc-build-app.sh makes a template app release-ops)
 APPS="web/size/counter.wasm size examples/counter.roc

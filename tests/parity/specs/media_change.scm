@@ -4,6 +4,7 @@
 (test "Parity media_change"
   (setup
     (app "examples/scheme.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

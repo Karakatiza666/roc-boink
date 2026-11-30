@@ -53,14 +53,19 @@ for (const a of fs.readdirSync(dir).filter((a) => a.endsWith(".wasm"))) {
 }
 process.exit(bad ? 1 : 0);
 ' "$opt"
-node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null 2>&1 &
+# Its stderr stays: a failed bind prints "port N is already in use".
+node platforms/web/www/serve.mjs "$port" "$opt" >/dev/null &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
+# Ready when this server holds the port (ss names its pid) and answers: the port can be taken
+# between the check above and the bind, and the tests must never run against that other server.
+ours() { ! command -v ss >/dev/null || ss -ltnpH "sport = :$port" 2>/dev/null | grep -q "pid=$server,"; }
 for _ in $(seq 100); do
-  curl -sf -o /dev/null "$JOY_E2E_URL/counter/" && break
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
+  ours && curl -sf -o /dev/null "$JOY_E2E_URL/counter/" && break
   sleep 0.1
 done
+ours || { echo "port $port is held by another process, not this dev server" >&2; exit 1; }
 curl -sf -o /dev/null "$JOY_E2E_URL/counter/" || { echo "dev server never answered on $JOY_E2E_URL" >&2; exit 1; }
 
 cd "$root"

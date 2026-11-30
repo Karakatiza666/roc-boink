@@ -6,6 +6,7 @@
 (test "Parity anim_motion"
   (setup
     (app "tests/parity/anim/anim_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

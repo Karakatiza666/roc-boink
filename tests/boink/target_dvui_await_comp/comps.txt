@@ -38,11 +38,12 @@ advance 100
 expect texts label.got2 "R2"
 expect counters started=5 running=2
 expect law
-# A state field no task reads (`n` of row 2's use): the keys stay, nothing starts. A
-# component's handler has no write labels of its own, so the write is not narrowed to `n`:
-# 10 hole calls, the key holes among them.
+# A state field no task reads (`n` of row 2's use): the keys stay, nothing starts. Since
+# AW14 the handler writes the relative `n`, which the engine joins to the use's write base
+# (`/rows[].c.n`): 4 hole calls, the holes of that use only (10 before AW14, the key holes
+# of the other uses among them). The use's own holes still read all of its place (AW14b).
 click button.bump @2
-expect calls 10
+expect calls 4
 expect text label.n "1" @2
 expect counters started=5 running=2
 expect law

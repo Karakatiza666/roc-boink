@@ -597,7 +597,7 @@ const VNode = union(enum) {
     /// `labels`: the paths it reads and writes at its place (W3), split by a space, for a
     /// label scope around its ops; "": all.
     raw: struct { buf: Buf, labels: []const u8 = "" }, // a plain Roc view, lowered at run time in the op list
-    comp: struct { view: Buf, ops: Buf, labels: []const u8 = "" }, // a component use: `Tag.view(...)`, `Tag.ops(...)`
+    comp: struct { view: Buf, ops: Buf, labels: []const u8 = "", base: ?[]const u8 = null }, // a component use: `Tag.view(...)`, `Tag.ops(...)`
     /// A subscription; with `key`, a task node under a `Switch` on the key hole.
     sub: struct { kind: []const u8, arg: []const u8, on: HRef, key: ?u32 },
     /// An `{#await}` (AW3): its id in `Gen.awaits`, the pending part (op 17's child).
@@ -2215,7 +2215,15 @@ pub const Gen = struct {
         try ops.s(g.a, ", boink_cx, boink_st, boink_settle!)");
         const cdeps: u64 = if (g.component or p == null) ALL_FIELDS else reads;
         try g.ex_scopes.append(g.a, .{ .pos = el.open, .what = try g.print("<{s}>", .{tag}), .deps = cdeps });
-        return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps) } };
+        // The write base of the use (AW14 D2): a KEYED with the base mark around the view
+        // (an op 7 with `n` 0 before op 100 in the op list).
+        const wbase = try g.compBase(p);
+        if (wbase) |wb| {
+            var w: Buf = .{};
+            try w.f(g.a, "Keyed(\"\\u(2){s}\", {s})", .{ wb, ccall.text.items });
+            ccall = w;
+        }
+        return .{ .comp = .{ .view = ccall, .ops = ops, .labels = try g.labelsOf(cdeps), .base = wbase } };
     }
 
     // ---- subscriptions and tasks (4.7) ----
@@ -2579,7 +2587,7 @@ pub const Gen = struct {
         }.lt);
         const json = g.opts.explain == .json;
         var o: std.ArrayList(u8) = .empty;
-        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file).\n", .{g.opts.file});
+        if (json) try o.appendSlice(g.a, "[\n") else if (g.component) try o.print(g.a, "{s}: a component: its read sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file); its handlers write the paths of its state under the write base of each use (AW14).\n", .{g.opts.file});
         for (rows.items, 0..) |r, k| {
             const lc = diagm.lineCol(g.src, r.pos);
             const labels = try g.labelsOf(r.deps);
@@ -2786,10 +2794,9 @@ pub const Gen = struct {
 
     /// The write set of a handler: the root fields of the places it writes.
     fn writeSet(g: *Gen, leaves: []const Leaf) E!u64 {
-        if (g.component) return ALL_FIELDS;
         var w: Written = .{};
         try g.written(leaves, &w);
-        if (w.all) return ALL_FIELDS;
+        if (w.all) return if (g.component) g.stateBits() else ALL_FIELDS;
         var m: u64 = 0;
         for (w.places.items) |p| m |= if (try g.itemLabel(p)) |l| try g.pathBit(l) else try g.placeBits(p);
         if (w.select) {
@@ -2797,6 +2804,26 @@ pub const Gen = struct {
             m |= try g.placeBits(g.eaches.items[id].sel.?);
         }
         return m;
+    }
+
+    /// The bits of every field of a component's Model: a write of the whole state (AW14 D2).
+    /// A stateless component (`Model : {}`) has no field: ALL_FIELDS, so `compEvent` gives
+    /// null and its handler's event stays unlabelled (it writes the place, as before AW14).
+    fn stateBits(g: *Gen) E!u64 {
+        var m: u64 = 0;
+        for (g.fields) |fl| m |= try g.fieldBit(fl.name);
+        return if (m == 0) ALL_FIELDS else m;
+    }
+
+    /// The write base of a use with state place `p` (AW14 D2), or null (none: its handlers'
+    /// relative labels join to the place scope, wider): `/rows[].c` (an exact item label),
+    /// `/rows.c`; in a component a path relative to its own base (`sub`), which the engine
+    /// joins to the base around it; none for the whole model or state.
+    fn compBase(g: *Gen, p: ?Place) E!?[]const u8 {
+        const pl = p orelse return null;
+        if (pl.root == .model and pl.path.len == 0) return null;
+        const path = (try g.itemLabel(pl)) orelse (try g.placePath(pl)) orelse return null;
+        return if (g.component) path else try g.print("/{s}", .{path});
     }
 
     /// The item label of a write through an item binding (W6, docs/BOINK_WRITES.md
@@ -4115,11 +4142,25 @@ pub const Gen = struct {
         return o.items;
     }
 
+    /// The event of a component's handler `h` with its write labels (AW14 D2): the paths of
+    /// its Model it writes, relative and constant (`click n k`); the engine joins them to the
+    /// use's write base, in a branch or an await part too (LC1). null: none (it writes all
+    /// or nothing, or has writer tokens, or is in a stateless component: `stateBits`), so
+    /// it writes the place, as before. A component's `h.arms` is always "" (`armTokens`
+    /// gives none in a component), and the engine takes the write set of an event with
+    /// labels from the labels, not from the op's `b`: the spec's `.on` arm passes "" then.
+    fn compEvent(g: *Gen, h: HRef) !?[]const u8 {
+        if (!g.component or h.deps == ALL_FIELDS or h.deps == 0 or h.writers.len > 0) return null;
+        const labels = try g.labelsOf(h.deps);
+        if (labels.len == 0) return null;
+        return try g.print("{s} {s}", .{ h.event, labels });
+    }
+
     fn attrText(g: *Gen, at: AttrIR) ![]const u8 {
         return switch (at) {
             .static => |x| g.print("Static(\"{s}\", {s})", .{ x.name, x.lit }),
             .hole => |x| g.print("Hole({d}, \"{s}\", {s})", .{ x.kind, x.name, try g.tRef(x.idx) }),
-            .on => |h| if (g.viewLabels()) g.hrefEvent(h, try g.viewEvent(h)) else g.hrefText(h),
+            .on => |h| if (g.viewLabels()) g.hrefEvent(h, try g.viewEvent(h)) else g.hrefEvent(h, (try g.compEvent(h)) orelse h.event),
             .call => |b| b.text.items,
         };
     }
@@ -4178,12 +4219,13 @@ pub const Gen = struct {
     }
 
     /// The scope node `n` needs in the view lowering: the union of the read sets of an
-    /// element's holes and direct text holes (they share it), the read set of a text hole,
+    /// element's attribute holes, and of its direct text holes when they share it (`ownTexts`
+    /// false), the read set of a text hole,
     /// show or switch, the keys set of an each (a pair `keys|hole` for an each with a
     /// watched hole), the write set of a subscription, the place of a component or plain
-    /// view, the read set of an await's key (AW6.1a). null: none (no hole). In a part tree
-    /// (AW5) a direct text hole has its own scope, so the element's is the union of its
-    /// attribute holes only.
+    /// view, the read set of an await's key (AW6.1a). null: none (no hole). A direct text
+    /// hole with its own scope (`ownTexts`: a part tree, AW5; holes that read different sets,
+    /// SC1) is not in the element's union.
     fn viewScope(g: *Gen, n: VNode) E!?[]const u8 {
         return switch (n) {
             .el => |el| blk: {
@@ -4197,7 +4239,7 @@ pub const Gen = struct {
                     m |= g.holeDeps(at.hole.idx);
                     try names.append(g.a, at.hole.name);
                 };
-                if (!g.part_tree) for (el.kids) |k| if (k == .text_of) {
+                if (!g.ownTexts(el)) for (el.kids) |k| if (k == .text_of) {
                     m |= g.holeDeps(k.text_of);
                     try names.append(g.a, "text");
                 };
@@ -4244,6 +4286,25 @@ pub const Gen = struct {
             },
             .text => null,
         };
+    }
+
+    /// The direct text holes of element `el` have their own scopes: in a part tree (AW5), and
+    /// where the view has labels when the holes of `el` (attributes and direct texts) do not
+    /// all read one set (SC1). Then a write calls only the text holes that read it. When all
+    /// read one set, the texts share the element's scope, so the output does not grow.
+    fn ownTexts(g: *Gen, el: anytype) bool {
+        if (g.part_tree) return true;
+        if (!g.viewLabels()) return false;
+        var first: ?u64 = null;
+        for (el.attrs) |at| if (at == .hole) {
+            const d = g.holeDeps(at.hole.idx);
+            if (first == null) first = d else if (first.? != d) return true;
+        };
+        for (el.kids) |k| if (k == .text_of) {
+            const d = g.holeDeps(k.text_of);
+            if (first == null) first = d else if (first.? != d) return true;
+        };
+        return false;
     }
 
     /// The scope to write around `n`: its labels when they differ from the scope in effect.
@@ -4990,10 +5051,10 @@ pub const Gen = struct {
         try o.s(g.a, ")");
     }
 
-    /// A child of an element: a text hole has the element's scope (`viewScope`), or in a
-    /// part tree its own (AW5).
-    fn emitKid(g: *Gen, o: *Buf, kid: VNode) E!void {
-        if (kid == .text_of and !g.part_tree) return g.flatBare(o, kid);
+    /// A child of an element: a text hole has the element's scope (`viewScope`), or its own
+    /// when `own` (`ownTexts`).
+    fn emitKid(g: *Gen, o: *Buf, own: bool, kid: VNode) E!void {
+        if (kid == .text_of and !own) return g.flatBare(o, kid);
         return g.emitTree(o, kid);
     }
 
@@ -5011,9 +5072,10 @@ pub const Gen = struct {
                 try o.f(g.a, "{s}(\n\t\"{s}\",\n\t[", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "],\n\t[\n");
+                const own = g.ownTexts(el);
                 for (el.kids) |kid| {
                     var kb: Buf = .{};
-                    try g.emitKid(&kb, kid);
+                    try g.emitKid(&kb, own, kid);
                     try kb.s(g.a, ",");
                     try g.indentedN(o, kb, 2);
                 }
@@ -5157,9 +5219,10 @@ pub const Gen = struct {
                 try o.f(g.a, "{s}(\"{s}\", [", .{ g.opts.schema.builder.call, el.tag });
                 try g.attrList(o, el.attrs);
                 try o.s(g.a, "], [");
+                const own = g.ownTexts(el);
                 for (el.kids, 0..) |kid, i| {
                     if (i > 0) try o.s(g.a, ", ");
-                    if (kid == .text_of and !g.part_tree) try g.flatBare(o, kid) else try g.flat(o, kid);
+                    if (kid == .text_of and !own) try g.flatBare(o, kid) else try g.flat(o, kid);
                 }
                 try o.s(g.a, "])");
             },
@@ -5897,7 +5960,7 @@ pub const Gen = struct {
                 for (el.attrs) |at| try out.append(g.a, switch (at) {
                     .static => |x| try g.spec(10, 0, try g.print("\"{s}\"", .{x.name}), x.lit, 0, 0),
                     .hole => |x| try g.spec(x.kind, 0, try g.print("\"{s}\"", .{x.name}), try g.holeSets(x.idx), x.idx, 0),
-                    .on => |h| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), if (h.arms.len > 0) try g.print("\"{d} {s}\"", .{ h.deps, h.arms }) else try g.setsLit(&.{h.deps})),
+                    .on => |h| if (try g.compEvent(h)) |ev| try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{ev}), e) else try g.handlerSpec(h, 20 + @as(u32, h.mode), try g.print("\"{s}\"", .{h.event}), if (h.arms.len > 0) try g.print("\"{d} {s}\"", .{ h.deps, h.arms }) else try g.setsLit(&.{h.deps})),
                     .call => |b| try g.staticSpec(b),
                 });
                 for (kids) |k| try g.specOf(out, k);
@@ -5951,6 +6014,8 @@ pub const Gen = struct {
                 try g.comp_ops.append(g.a, c.ops.text.items);
                 // A label scope of its place (W3): its sets ("" in a component) are those labels.
                 if (c.labels.len > 0) try out.append(g.a, try g.spec(7, 1, try g.strLit(c.labels), e, 0, 0));
+                // Its write base (AW14 D2).
+                if (c.base) |wb| try out.append(g.a, try g.spec(7, 0, try g.print("\"\\u(2){s}\"", .{wb}), e, 0, 0));
                 try out.append(g.a, try g.spec(100, 0, e, e, g.comp_ops.items.len - 1, 0));
             },
             .await_ => |x| {
@@ -7077,12 +7142,13 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     for ([_][]const u8{ "boink_spec_", "boink_template", "ops = ", "import core.Template" }) |n| try std.testing.expect(std.mem.indexOf(u8, out.roc, n) == null);
     // `boink explain`: the holes of the window share one set.
     try std.testing.expect(std.mem.indexOf(u8, out.explain, "scope  <window>  reads draft dark (title and theme share it)") != null);
-    // A component: no scopes and no labels (its place gives them).
+    // A component: no scopes; its handlers write relative labels (AW14 D2: the use's write
+    // base joins them).
     const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<row><label>{n}</label><button onclick={|_| n = n + 1}>+</button></row>";
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
     for ([_][]const u8{ "boink_scope", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
-    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(scope, props, \"click\", 0, 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(scope, props, \"click n\", 0, 0)") != null);
     // HTML (`ops`): no scope in the view, no labels on its events, the op list.
     const hs = head ++ "<main title={draft}><button onclick={|_| dark = !dark}>t</button></main>";
     var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
@@ -7574,6 +7640,24 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     try std.testing.expect(std.mem.indexOf(u8, q.roc, "boink_template = |boink_cx, _boink_settle!|") != null);
 }
 
+test "component write labels (AW14 D2): a write of the whole state gives every field; a stateless component's event stays unlabelled" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // `model = ...` writes all: in a component, every field of its Model, relative.
+    const full = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<button onclick={|_| model = { n: 0 }}>x</button>";
+    var d: Diag = .{ .gpa = a, .file = "Full.boink", .src = full };
+    const f = try compile(a, full, .{ .file = "Full.boink", .module = "Full", .schema = &schemam.html }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, f.roc, "boink_on(scope, props, \"click n\", ") != null);
+    // A stateless component has no field (`stateBits` gives ALL_FIELDS): no labels, so the
+    // handler writes the use's place, as before AW14.
+    const bare = "<script lang=\"roc\" component>\nModel : {}\n</script>\n<button onclick={|_| model = {}}>x</button>";
+    var d2: Diag = .{ .gpa = a, .file = "Bare.boink", .src = bare };
+    const b = try compile(a, bare, .{ .file = "Bare.boink", .module = "Bare", .schema = &schemam.html }, &d2);
+    try std.testing.expect(std.mem.indexOf(u8, b.roc, "boink_on(scope, props, \"click\", ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, b.roc, "\"click ") == null);
+}
+
 test "await component (AW6.3): a task reads state and a prop; the parts, the start and the tables take `scope, props`; parts read all; dvui too (AW6.3d)" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7598,9 +7682,10 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
         "boink_texts_p0 = |boink_i, scope, props, boink_v0, m, env, d|",
         "boink_part_0 = |scope, props, boink_v0|\n\tView.el(",
         "TextOf(|m, env, d| boink_texts_p0(",
-        // Part handlers are masked by the use's modes; a drop (8) too.
-        "On(\"click\", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(0, scope, props, boink_v0, m, env, d, ev)))",
-        "On(\"click\", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))",
+        // Part handlers are masked by the use's modes; a drop (8) too. Their write labels are
+        // relative (AW14 D2): the engine joins them to the use's write base in the part.
+        "On(\"click q\", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(0, scope, props, boink_v0, m, env, d, ev)))",
+        "On(\"click tags\", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))",
         // An item in the part is at `d + scope.step` in the env.
         "boink_range((scope.get)(m, env, d).tags, env, d + scope.step + 0)",
         "env.get(d + scope.step) ?? 0",
@@ -8074,6 +8159,41 @@ test "keys mask (KM1): the keys of an inner each over a root field read the list
     }
 }
 
+test "own text scopes (SC1): in the view lowering, the text holes of an element that read different sets each have their own scope" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nRow : { id : U64, name : Str, n : U64 }\nModel : { rows : List(Row), x : Str }\n</script>\n";
+    // DVUI: `{row.name}` and `{row.n}` read different sets, so each text hole has its own
+    // scope and the button has none: a write of `rows[].n` does not call `{row.name}`.
+    // `{x}` alone keeps the element's scope (no own scope when all holes read one set).
+    const body = "{#each rows as row (row.id)}<button>{row.name}: {row.n}</button>{/each}";
+    const dv = head ++ "<window><column>" ++ body ++ "<label>{x}</label></column></window>";
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
+    const out = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
+    for ([_][]const u8{
+        "View.node(\"button\", [], [boink_scope(\"/rows.name\", TextOf(boink_t(0))), View.text(\": \"), boink_scope(\"/rows.n\", TextOf(boink_t(1)))])",
+        "boink_scope(\"/x\", View.node(\"label\", [], [TextOf(boink_t(2))]))",
+    }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
+        std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
+        return error.TestUnexpectedResult;
+    };
+    if (std.mem.indexOf(u8, out.roc, "boink_scope(\"/rows.name /rows.n\"") != null or
+        std.mem.indexOf(u8, out.explain, "share it") != null)
+    {
+        std.debug.print("shared scope in:\n{s}\n{s}\n", .{ out.roc, out.explain });
+        return error.TestUnexpectedResult;
+    }
+    // html (the op list): each hole has its own `b` mask already; no scope is written.
+    const web = head ++ "<main><ul>" ++ "{#each rows as row (row.id)}<li>{row.name}: {row.n}</li>{/each}" ++ "</ul><p>{x}</p></main>";
+    var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = web };
+    const out2 = try compile(a, web, .{ .file = "M.boink", .module = "M" }, &d2);
+    if (std.mem.indexOf(u8, out2.roc, "boink_scope(") != null) {
+        std.debug.print("scope in html:\n{s}\n", .{out2.roc});
+        return error.TestUnexpectedResult;
+    }
+}
+
 test "index read (IX1): a hole that reads only an item's index reads the index path, and its each gets the index mark" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -8155,8 +8275,9 @@ test "index read (IX1): a hole that reads only an item's index reads the index p
     for ([_][]const u8{
         "\"# /rows#\",\n\t\t\t\t\t\t\tboink_scope(\n\t\t\t\t\t\t\t\t\"=\",\n\t\t\t\t\t\t\t\tEach(",
         "boink_scope(\"/rows /rows.tags\", boink_scope(\"# ^\", Each(",
-        // The outer `{i}` and the inner one share a hole (one arm), so their sets join.
-        "boink_scope(\"/rows# /rows.tags\", View.node(\"label\"",
+        // The outer `{i}` and the inner one share a hole (one arm). The inner label's two
+        // text holes read different sets, so each has its own scope (SC1).
+        "View.node(\"label\", [], [boink_scope(\"/rows#\", TextOf(boink_t(0))), View.text(\" \"), boink_scope(\"/rows.tags\", TextOf(boink_t(1)))])",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;

@@ -11,4 +11,11 @@ Props : { label : Str }
 	<b>{label}: {count}</b>
 	<button class="inc" onclick={|_| count = count + step}>+</button>
 	<input value={step} oninput={|e| step = I64.from_str(e) ?? step} />
+	<!-- A handler in a branch (AW14): the engine compiles the branch on its own, and its
+	     relative `click count` joins the write base of the use there too (LC1). -->
+	{#if count != 0.I64}
+		<button class="reset" onclick={|_| count = 0.I64}>reset</button>
+	{:else}
+		<i class="zero">zero</i>
+	{/if}
 </span>

@@ -91,10 +91,10 @@ boink_view = |scope, props|
 		"span",
 		[Static("class", "counter")],
 		[
-			View.el("button", [Static("class", "dec"), boink_on(scope, props, "click", 0, 0)], [View.text("-")]),
+			View.el("button", [Static("class", "dec"), boink_on(scope, props, "click count", 0, 0)], [View.text("-")]),
 			View.el("b", [], [TextOf(boink_t(scope, props, 0)), View.text(": "), TextOf(boink_t(scope, props, 1))]),
-			View.el("button", [Static("class", "inc"), boink_on(scope, props, "click", 0, 1)], [View.text("+")]),
-			View.el("input", [Hole(12, "value", boink_t(scope, props, 2)), boink_on(scope, props, "input", 0, 2)], []),
+			View.el("button", [Static("class", "inc"), boink_on(scope, props, "click count", 0, 1)], [View.text("+")]),
+			View.el("input", [Hole(12, "value", boink_t(scope, props, 2)), boink_on(scope, props, "input step", 0, 2)], []),
 		],
 	)
 
@@ -109,7 +109,7 @@ boink_spec_0 = [
 	{ c: 10, n: 0, a: "class", b: "counter", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "dec", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 0, j: 0 },
+	{ c: 20, n: 0, a: "click count", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: "-", b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "b", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
@@ -117,11 +117,11 @@ boink_spec_0 = [
 	{ c: 3, n: 0, a: "", b: "", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "inc", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "", i: 1, j: 0 },
+	{ c: 20, n: 0, a: "click count", b: "", i: 1, j: 0 },
 	{ c: 2, n: 0, a: "+", b: "", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
 	{ c: 12, n: 0, a: "value", b: "", i: 2, j: 0 },
-	{ c: 20, n: 0, a: "input", b: "", i: 2, j: 0 },
+	{ c: 20, n: 0, a: "input step", b: "", i: 2, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

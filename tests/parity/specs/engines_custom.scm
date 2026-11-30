@@ -10,6 +10,7 @@
 (test "Parity engines_custom"
   (setup
     (app "tests/parity/engines/engines_web.roc")
+    (bare)
     (hosts web desktop))
   (steps
     (size 200 300)

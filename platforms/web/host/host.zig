@@ -862,8 +862,8 @@ extern "env" fn js_io(kind: u32, num: f64, ap: usize, al: usize, cp: usize, cl: 
 /// Bit k: `Io` kind k (wait kind 100 + k) answers at once (docs/gpu/DESIGN.md 5.3):
 /// mode probe 0, now 5, stdin 10, print 11, cancel a key 12, task error 14, exit 15,
 /// take a key 17, monotonic 18, network probe 19, WebSocket send 21, 22, close 25,
-/// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: kind 64 + k: storage 70 to 73,
-/// save 82, release 83, file URL 84 (one u128 mask made examples/shared 575 B bigger).
+/// buffered amount 28, scope open 62. `NO_WAIT_HI` bit k: `Io` kind 64 + k (wait kind
+/// 164 + k): storage 70 to 73, save 82, release 83, file URL 84 (one u128 mask made examples/shared 575 B bigger).
 const NO_WAIT: u64 = 1 << 0 | 1 << 5 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 14 | 1 << 15 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 21 | 1 << 22 | 1 << 25 | 1 << 28 | 1 << 62;
 const NO_WAIT_HI: u32 = 0xf << 6 | 7 << 18;
 

@@ -1,0 +1,64 @@
+# AW14 scripted run (zig build dvui-tpl): the write labels of a component's handlers.
+# Tally is used at the root field `a` (@0) and in each of the 3 rows of `rows` (@1 to @3),
+# every use with label={title}. A handler writes the relative `click n`; the engine joins it
+# to the use's write base: `/a.n` at the root use, `/rows[].c.n` in an item use (an item
+# label: the list stays). So a click in one use calls no hole of another use. Its holes
+# still read all of the use's place (AW14b): its 3 text holes and the key of its `{#if}`.
+sim
+expect texts label.n "0" "0" "0" "0"
+expect law
+# An item use's click: the 4 holes of that use. No hole of another use, and not `{r.x}` of
+# the same row (it reads `/rows.x` alone, AW13).
+click button.inc @1
+expect calls 4
+expect texts label.n "0" "1" "0" "0"
+expect law
+# The handler in the `{#if}` branch of that use (AW14 D2 with LC1): the engine compiles the
+# branch on its own, and its `click k` joins the write base of the slot, `/rows[].c.k`.
+# Without the base in the label context, `k` is the root path `k`: no hole reads it, `{k}`
+# stays stale and the render law breaks here.
+click button.kb
+expect calls 4
+expect texts label.k "0" "1" "0" "0"
+expect law
+# The root use's click: its 4 holes (not the parent's `{a.k}`).
+click button.inc @0
+expect calls 4
+expect texts label.n "1" "1" "0" "0"
+expect law
+# The root use's branch handler: `/a.k`, which the parent's `{a.k}` reads too.
+click button.kb @0
+expect calls 5
+expect texts label.k "1" "1" "0" "0"
+expect text #ak "1"
+expect law
+# Another row: as the first.
+click button.inc @3
+expect calls 4
+expect texts label.n "1" "1" "0" "1"
+expect law
+# A handler that writes two fields: both labels.
+click button.both @2
+expect calls 4
+expect texts label.n "1" "1" "10" "1"
+expect texts label.k "1" "1" "1" "0"
+expect law
+# At the root use: its holes and the parent's `{a.k}` (it reads `/a.k`, which `click n`
+# alone would miss: the second label is needed).
+click button.both @0
+expect calls 5
+expect texts label.n "11" "1" "10" "1"
+expect texts label.k "2" "1" "1" "0"
+expect text #ak "2"
+expect law
+# A field no use reads: its label only.
+click #other
+expect calls 1
+expect text #o "1"
+expect law
+# A write of `title` (the prop of every use): every hole of every use (they read all of
+# their place, `title` among it).
+click #title
+expect calls 16
+expect texts label.lab "tx" "tx" "tx" "tx"
+expect law

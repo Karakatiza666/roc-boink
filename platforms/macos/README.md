@@ -23,7 +23,7 @@ By hand: `zig-out/bin/boink build --target=x64glibc --output=app.a examples/maco
 
 Step verbs (the header of `linux_host.zig` has the full list): `start`, `click LOC`, `fill LOC "TEXT"`, `toggle LOC`, `choose LOC "TITLE"`, `submit LOC`, `send EVENT LOC "DATA"`, `advance MS` (the fake clock fires due timers), `dump` (the tree as S-expressions, structure only, no sizes: decision O5), `render`, and the later steps (`type`, `select`, `caret`, `scroll`, `left`, and others). After each step the transcript has an `=` line: records by kind, then `views` (elements made and still there at the batch end, C1), `calls` (hole calls) and `blocks` (mounted blocks).
 
-Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOINK_SPECS.md` 6.11); a file whose first line is `test "NAME"` is a spec, any other file is a step list.
+Specs are `.scm` files in the canonical step lines of `packages/spec` (`docs/BOINK_SPECS.md` 6.13); a file whose first line is `test "NAME"` is a spec, any other file is a step list.
 
 ## The Swift host (on a Mac)
 
