@@ -1735,11 +1735,19 @@ fn statCount(k: u32) u32 {
 /// heap, so the specs that read them at each action step (`expect-react`, RT1b) keep the
 /// app's heap use (`heap_live`, `stat_allocs`, `dealloc_miss`) as without them. The check
 /// host only (`E.COUNTERS`): a release host has none of them.
+/// The mark matches the buckets by index: right because `E.HOLE_BUCKETS` only appends (a
+/// bucket keeps its index until `freeCounters` at the host's end), which `statHoles` checks.
 var HOLES_MARK: [E.HOLE_BUCKETS.len]u64 = undefined;
 var N_MARK: usize = 0;
-/// The work and the text of `statHoles` (a `FixedBufferAllocator`, reset at each call): 256
-/// buckets of long read sets fit; past it the host traps, as on a full heap.
-var HOLES_WORK: [256 * 1024]u8 align(8) = undefined;
+/// The text of `statHoles`: its 4-byte length, then the lines. The list is given the whole
+/// buffer before the first line, so it never moves: the text holds exactly 65,532 bytes, and
+/// a longer one traps (`H.oom`), as on a full heap; it is never cut short.
+var HOLES_TEXT: [64 * 1024]u8 align(8) = undefined;
+/// The work of `E.holeCountsIn` (a `FixedBufferAllocator`, reset at each call): the lines
+/// before they are sorted (the text's bytes, and a line per merge of two buckets of one name:
+/// a fixed buffer does not reuse what is freed) and the longest bucket name. About three times the
+/// text's room; many buckets of one name can fill it first. Either limit traps, never a short text.
+var HOLES_WORK: [192 * 1024]u8 align(8) = undefined;
 
 /// Mark the window start: the `n` of each bucket now (RT1b: `expect-react`'s runner on web
 /// marks before each action step). Returns 0.
@@ -1750,15 +1758,17 @@ fn markHoles() u32 {
 }
 
 /// The hole calls per bucket since the mark (since the start with none; RT1a,
-/// `E.holeCountsIn`): `KIND READS\tN` lines, as [len, bytes] in `HOLES_WORK`, good until the
+/// `E.holeCountsIn`): `KIND READS\tN` lines, as [len, bytes] in `HOLES_TEXT`, good until the
 /// next call.
 fn statHoles() u32 {
-    var fba = std.heap.FixedBufferAllocator.init(&HOLES_WORK);
-    const a = fba.allocator();
-    // The length first, the lines after it, in one list.
+    // Buckets only append (above): fewer than at the mark is a broken engine, not a count.
+    if (E.N_BUCKETS < N_MARK) trap();
+    var work = std.heap.FixedBufferAllocator.init(&HOLES_WORK);
+    var room = std.heap.FixedBufferAllocator.init(&HOLES_TEXT);
     var text: std.ArrayList(u8) = .empty;
-    text.appendSlice(a, &.{ 0, 0, 0, 0 }) catch trap();
-    E.holeCountsIn(a, HOLES_MARK[0..N_MARK], &text);
+    text.ensureTotalCapacityPrecise(room.allocator(), HOLES_TEXT.len) catch trap();
+    text.appendSliceAssumeCapacity(&.{ 0, 0, 0, 0 });
+    E.holeCountsIn(work.allocator(), HOLES_MARK[0..N_MARK], &text, room.allocator());
     const at = @intFromPtr(text.items.ptr);
     mem.wr32(at, @intCast(text.items.len - 4));
     return @intCast(at);

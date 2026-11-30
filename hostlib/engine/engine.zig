@@ -989,12 +989,14 @@ pub fn Engine(comptime H: type) type {
         /// `snapshot` gave; a bucket past its end is new): one line per bucket name with calls,
         /// `KIND READS\tN\n`, sorted by name; two buckets of one name (paths past bit 63) add up.
         pub fn holeCounts(since: []const u64, out: *std.ArrayList(u8)) void {
-            holeCountsIn(gpa, since, out);
+            holeCountsIn(gpa, since, out, gpa);
         }
 
-        /// `holeCounts` with the allocator `a` for its work and `out`: the web check host
-        /// passes a fixed buffer, so a reading moves nothing on the app's heap (RT1b).
-        pub fn holeCountsIn(a: std.mem.Allocator, since: []const u64, out: *std.ArrayList(u8)) void {
+        /// `holeCounts` with the allocator `a` for its work and `into` for `out`: the web
+        /// check host passes fixed buffers, so a reading moves nothing on the app's heap (RT1b).
+        /// `out` grows once, by the whole text, before the first byte goes in; an allocation
+        /// that fails calls `H.oom()` (noreturn), so the text is whole or there is none.
+        pub fn holeCountsIn(a: std.mem.Allocator, since: []const u64, out: *std.ArrayList(u8), into: std.mem.Allocator) void {
             if (!COUNTERS) @compileError("holeCounts: a host without `counters`");
             var lines: std.ArrayList([]u8) = .empty;
             defer {
@@ -1023,9 +1025,12 @@ pub fn Engine(comptime H: type) type {
                     return std.mem.lessThan(u8, x, y);
                 }
             }.lt);
+            var total: usize = 0;
+            for (lines.items) |l| total += l.len + 1;
+            out.ensureUnusedCapacity(into, total) catch H.oom();
             for (lines.items) |l| {
-                out.appendSlice(a, l) catch H.oom();
-                out.append(a, '\n') catch H.oom();
+                out.appendSliceAssumeCapacity(l);
+                out.appendAssumeCapacity('\n');
             }
         }
 

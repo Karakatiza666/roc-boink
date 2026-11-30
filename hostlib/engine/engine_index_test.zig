@@ -593,6 +593,18 @@ test "reactivity counters (RT1a): totals and hole buckets by kind and read set; 
     try tt.expectEqual(checked.calls, c.calls);
     try tt.expectEqual(checked.updates + 1, c.updates);
     try tt.expectEqualStrings("", holeLines(F, snap2, &buf));
+
+    // `holeCountsIn` on fixed buffers (the web check host's, RT1b2): the same text, and the
+    // text list given its room up front grows in place, so its capacity is the whole buffer.
+    var work: [4096]u8 align(8) = undefined;
+    var room: [64]u8 align(8) = undefined;
+    var wf = std.heap.FixedBufferAllocator.init(&work);
+    var tf = std.heap.FixedBufferAllocator.init(&room);
+    var text: std.ArrayList(u8) = .empty;
+    text.ensureTotalCapacityPrecise(tf.allocator(), room.len) catch unreachable;
+    F.E.holeCountsIn(wf.allocator(), snap, &text, tf.allocator());
+    try tt.expectEqualStrings("keys rows\t1\ntext rows#\t3\n", text.items);
+    try tt.expectEqual(@intFromPtr(&room), @intFromPtr(text.items.ptr));
     try F.stop();
 }
 
