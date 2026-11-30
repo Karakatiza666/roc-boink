@@ -529,11 +529,6 @@ const AwaitInfo = struct {
     /// The task reads an `{#each}` item, its index or `selected` (AW6.2): its prelude reads them
     /// from the `m, env, d` of the start (the host's call), and the default key has the item paths.
     item: bool = false,
-    /// The label scope of an item task's default key in a view (AW9.3): the paths its task
-    /// reads (`rows.q`), without the lists of the eaches around it, which the key's read set
-    /// has. So a write of another field of the item (`rows[].n`) does not call the key hole.
-    /// null: the key's read set.
-    scope_deps: ?u64 = null,
 };
 
 /// A `{:then v}` or `{:catch e}` part of an await (AW3).
@@ -1950,7 +1945,6 @@ pub const Gen = struct {
         // The key hole: `key=`, or the values of the model names the task reads.
         var key: u32 = undefined;
         var key_deps: u64 = 0;
-        var scope_deps: ?u64 = null;
         if (aw.key) |ke| {
             key = try g.simpleHole(ke.span.start, "{#await} key=", "boink_str", ke);
         } else {
@@ -1959,9 +1953,9 @@ pub const Gen = struct {
             // The key's values: each model name, and each item path the task reads (AW6.2:
             // `row.q`, not the whole item, so a write of another field of the item, as its
             // label `rows[].n`, gives the same key and starts no task); an index and
-            // `selected` by name. The key's read set is the item paths alone (`rows.q`, AW13;
-            // in a view `scope_deps` too, AW9.3), so a write of `rows[].n` does not call the
-            // key hole. Each prop it reads too (AW6.3, in a component: `Str.inspect((q, label))`).
+            // `selected` by name. The key's read set is the item paths alone (`rows.q`, AW13),
+            // and it is the await's scope too (AW9.3, SD1), so a write of `rows[].n` does not
+            // call the key hole. Each prop it reads too (AW6.3, in a component: `Str.inspect((q, label))`).
             var vals: std.ArrayList([]const u8) = .empty;
             for (bs) |b| switch (b.kind) {
                 .field, .model, .prop => {
@@ -1994,13 +1988,11 @@ pub const Gen = struct {
             }
             const lines = try g.prelude(keep.items, "m");
             g.next_deps = try g.readSet(keep.items);
-            // AW9.3: the bits of the paths the task reads; an index or a whole item reads its list.
-            if (item) scope_deps = try g.boundBits(keep.items);
             key = try g.addArm(&g.texts, true, aw.task.span.start, if (item) "{#await} key (the model names and item paths the task reads)" else "{#await} key (the model names the task reads)", lines, r);
         }
         key_deps = g.texts.items[key].deps;
         const id: u32 = @intCast(g.awaits.items.len);
-        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task_lines, .task = tc, .outer = g.cur_part, .key_deps = key_deps, .item = item, .scope_deps = scope_deps });
+        try g.awaits.append(g.a, .{ .pos = aw.open, .key = key, .explicit_key = aw.key != null, .task_lines = task_lines, .task = tc, .outer = g.cur_part, .key_deps = key_deps, .item = item });
         const pending = try g.a.create(VNode);
         pending.* = try g.single(try g.lower(aw.pending, pre), aw.open, "the pending part of an `{#await}`");
         for ([_]?parse.AwaitPart{ aw.then_, aw.catch_ }, 0..) |op, k| if (op) |pt| {
@@ -4273,14 +4265,14 @@ pub const Gen = struct {
             // write changes, so no write calls it (as its empty `b` set in the op list).
             .await_ => |x| blk: {
                 const aw = g.awaits.items[x.id];
-                // An item task's default key (AW9.3): the paths its task reads, not the lists
-                // around it, so a write of another field of the item does not call the key.
-                if (aw.scope_deps) |sd| if (sd != 0) {
-                    if (!g.part_tree) try g.ex_scopes.append(g.a, .{ .pos = aw.pos, .what = "{#await} key", .deps = sd, .verb = "reads", .note = "its scope: the paths its task reads, not the lists around it; a write of another field of the item does not call the key" });
-                    break :blk g.partLit(sd);
-                };
                 const kd = g.holeDeps(aw.key);
-                if (kd != 0) break :blk g.partLit(kd);
+                if (kd != 0) {
+                    // An item task's default key (AW9.3): its read set is the paths its task
+                    // reads (AW13), not the lists around it, so a write of another field of
+                    // the item does not call the key.
+                    if (aw.item and !aw.explicit_key and !g.part_tree) try g.ex_scopes.append(g.a, .{ .pos = aw.pos, .what = "{#await} key", .deps = kd, .verb = "reads", .note = "its scope: the paths its task reads, not the lists around it; a write of another field of the item does not call the key" });
+                    break :blk g.partLit(kd);
+                }
                 if (!g.part_tree) try g.ex_scopes.append(g.a, .{ .pos = aw.pos, .what = "{#await} key", .deps = 0, .verb = "reads", .note = "its scope `/@part`: no write calls a key that reads nothing" });
                 break :blk "/@part";
             },

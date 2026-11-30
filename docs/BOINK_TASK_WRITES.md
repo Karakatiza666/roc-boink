@@ -3168,3 +3168,36 @@ Every web row +385 B of engine (speed/jsbench_tpl +414 B); runtime.js 0 B (82,12
 | ci `test-roc`, `test-native`, `test-node`, `macos-engine`, `dvui-tpl`, `dvui-check`, `spec-dvui`, `e2e-templates-1`, `e2e-templates-2` (11/11), `e2e-web-1` to `e2e-web-3`, `e2e-web-5` to `e2e-web-7`, `l3-sets`, `spec-web` (medium) | pass |
 | ci `e2e-web-4` (medium) | pass, 10/10 browser tests (second run). The first run stopped before any test: `free-port.sh` gave 8788 and another session's server took it before the suite bound it (`port 8788 is in use`), a pick-then-bind race outside this change |
 | ci `sizes` (heavy), after the two budget raises (AW14.4) | pass: every size equals the record |
+
+## SD1 result: the await key's scope is its read set
+
+Base: `88785ea` (after AW14 D2). Row SD1 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). AW13 finding F3 (`.tmp/design/aw13.md`). Evidence is in `.tmp/sd1/`.
+
+### SD1.1 The change
+
+| Before | SD1 |
+|---|---|
+| `AwaitInfo.scope_deps`: for an item task with the default key, `boundBits` of the bindings the key keeps | removed |
+| `viewScope`, `.await_`: an item key with `scope_deps` gets the scope `scope_deps` and the explain row "its scope: the paths its task reads" | an item key with the default key gets the scope of its read set (`holeDeps(aw.key)`) and the same explain row |
+
+After AW13 part B, `readSet` outside a component is `boundBits`, so the key's read set and `scope_deps` were the same value. The change is in `zig/boink/src/gen.zig` only. The generated code and the explain output do not change.
+
+### SD1.2 Proof
+
+| Step | Result |
+|---|---|
+| Temporary assert in `viewScope`: `scope_deps` equals the key's read set, then `zig build boink-test` | 235 PASS, 0 FAIL. The inverted assert (a panic when the two are equal) crashes 3 gen.zig unit tests (AW6.1a, AW6.2, AW12), so the check is reached |
+| Every golden module of `tests/boink` made again in a copy with the changed `boink gen` (and `boink explain` where a golden has it) | 50 modules, 0 diff lines |
+| Mutant: the item key's scope is `ALL_FIELDS` in the place that read `scope_deps` | killed: the gen.zig unit test "await item (AW6.2, AW9.2, AW9.3)" (`/lang /rows.q` missing); the goldens `await/Users.roc`, `target_dvui_await_item/Items.roc` and `Items.explain.txt` differ |
+
+The mutant is killed on html and on DVUI, so no new unit test is necessary.
+
+### SD1.3 Gates (each capped through `scripts/job.sh medium` or `JOB_TIER=medium`; `.tmp/sd1/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 235 PASS, 0 FAIL |
+| `zig build boink-lsp-test` | pass, lsp 0 failed |
+| ci `dvui-tpl`, `dvui-check` | pass |
+| `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | 11 passed, 0 failed |
+| `scripts/perf-record.sh sizes` | pass: every size equals the record |
