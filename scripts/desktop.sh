@@ -959,7 +959,8 @@ test_all() {
 
 # The fiber test platform (tests/desktop/fiberpf, a port of tests/dvui/fiberpf): the Roc
 # app at --opt speed and dev, a Rust host on boink-sched per build, then the runs of the
-# DVUI suite with their expected exit codes (3: the host's controlled fatal exit).
+# DVUI suite (build.zig fiberpf) with their expected exit codes (3: the host's controlled
+# fatal exit) and, after a second `:`, a text the output must hold.
 fiberpf() {
 	local dir=$OUT/fiberpf fails=0 runs=0
 	rm -rf "$dir/stage"
@@ -971,18 +972,29 @@ fiberpf() {
 		"$ROC" build --target="$RT" --opt=$opt --output="$dir/app-$opt.a" "$dir/stage/app.roc" > "$dir/build-$opt.log" 2>&1 || { cat "$dir/build-$opt.log"; return 1; }
 		(cd tests/desktop/fiberpf/host && FIBERPF_APP="$dir/app-$opt.a" CARGO_TARGET_DIR="$dir/target-$opt" "$CARGO" build --release -j6 -q)
 		local exe=$dir/target-$opt/release/fiberpf
-		local seven=0 host4096=3
+		local seven=0
 		[ $opt = speed ] && seven=200
-		# Without the canary, where an overflow lands depends on the frame layout: with a
-		# 4 MiB stack it lands inside malloc (in_host set: the controlled fatal exit 3) at
-		# --opt speed, in Roc code (the task is abandoned, exit 0) at --opt dev on this host.
-		[ $opt = dev ] && host4096="0|3"
-		for spec in "1 1 0:0" "4 1 0:0" "6 1 0:0" "7 1 $seven:0" "2 1 0:0" "2 0 0:0" "3 1 0:0" "3 0 0:0" "5 1 0:0" "5 1 0:0" "5 1 0:0" "5 0 0 4096:$host4096" "5 0 0:0|3"; do
-			local args=${spec%%:*} want=${spec#*:} code=0
+		# Without the canary, where an overflow lands depends on the frame layout: in Roc
+		# code (the task is abandoned, exit 0) or inside malloc (in_host set, the controlled
+		# fatal exit 3). Each build always gives the same one, but a change of a frame on
+		# the fiber's path moves it, so `5 0 0 4096` and `5 0 0` accept both (FB1, FB1b).
+		# With `host KiB` 48 the allocator path uses 48 KiB of stack (main.rs
+		# `use_host_stack`), more than a level of the recursion: the overflow always lands
+		# in host code. Without the canary it is the controlled fatal exit, on both stacks;
+		# with it the canary (64 KiB margin) abandons the task first.
+		local fatal="stack overflow inside host code"
+		for spec in "1 1 0:0" "4 1 0:0" "6 1 0:0" "7 1 $seven:0" "2 1 0:0" "2 0 0:0" "3 1 0:0" "3 0 0:0" "5 1 0:0" "5 1 0:0" "5 1 0:0" "5 0 0 4096:0|3" "5 0 0:0|3" \
+			"5 0 0 - - 48:3:$fatal" "5 0 0 4096 - 48:3:$fatal" "5 1 0 - - 48:0"; do
+			local args=${spec%%:*} want=${spec#*:} says= code=0
+			case $want in *:*) says=${want#*:} want=${want%%:*} ;; esac
 			runs=$((runs + 1))
 			timeout 60 "$exe" $args > "$dir/out" 2>&1 || code=$?
 			if ! echo "$code" | grep -qxE "$want"; then
 				echo "desktop: FAIL fiberpf --opt=$opt $args: exit $code, expected $want"
+				tail -5 "$dir/out"
+				fails=$((fails + 1))
+			elif [ -n "$says" ] && ! grep -qF -- "$says" "$dir/out"; then
+				echo "desktop: FAIL fiberpf --opt=$opt $args: the output does not say: $says"
 				tail -5 "$dir/out"
 				fails=$((fails + 1))
 			fi

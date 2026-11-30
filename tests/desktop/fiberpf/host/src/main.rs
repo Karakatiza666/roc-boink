@@ -8,7 +8,9 @@
 //! allocates at every level (needs the canary), 6 a never-taken `Box(a)` result (leaks)
 //! next to a never-taken thunk (dropped), 7 10,000 children.
 //!
-//! usage: fiberpf <mode> [canary 0|1 (1)] [max_ms (0: no limit)] [stack KiB] [guard KiB]
+//! usage: fiberpf <mode> [canary 0|1 (1)] [max_ms (0: no limit)] [stack KiB] [guard KiB] [host KiB (0)]
+//! (`-` for an argument: its default). `host KiB`: the stack the allocator path uses below
+//! its frame (`use_host_stack`), as a malloc with deep frames.
 //! Prints a report and a verdict line; exits 0 when the mode's expectations hold, 1 when
 //! not, 3 on a fatal guard hit in host code (mode 5 without the canary).
 
@@ -40,9 +42,42 @@ unsafe extern "C" {
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
+/// The stack `roc_alloc` and `roc_realloc` use below their frame (`host KiB`; 0: none).
+static HOST_STACK: AtomicUsize = AtomicUsize::new(0);
+
+#[inline(never)]
+fn stack_pointer() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&x) as *const u8 as usize
+}
+
+/// Touch `HOST_STACK` bytes of stack below the caller's frame, a page at a time from the
+/// top as a probed frame does: host code with a deep stack (glibc's malloc does not probe
+/// its frames). Mode 5 calls `roc_alloc` at every level of its recursion, and a level's
+/// Roc frames are far smaller than `HOST_STACK` (48 KiB in scripts/desktop.sh), so each
+/// call reaches below every address the next level's Roc code touches: the first guard
+/// page touched is always touched here, with `in_host` set. Without the canary that is
+/// the controlled fatal exit 3 whatever the frame layout; with it the canary
+/// (`guard::CANARY_MARGIN`, 64 KiB, more than `HOST_STACK`) abandons the task first.
+/// The port of `tests/dvui/fiberpf/host.zig` `useHostStack` (FB1).
+#[inline(never)]
+fn use_host_stack() {
+    let n = HOST_STACK.load(Relaxed);
+    if n == 0 {
+        return;
+    }
+    let sp = stack_pointer();
+    let mut a = sp & !4095;
+    while a + n > sp {
+        unsafe { std::ptr::read_volatile(a as *const u8) };
+        a -= 4096;
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_alloc(len: usize, alignment: usize) -> NonNull<c_void> {
     guard::enter_host();
+    use_host_stack();
     if alignment > 16 {
         guard::fatal("roc_alloc: alignment > 16");
     }
@@ -64,6 +99,7 @@ pub extern "C" fn roc_dealloc(p: *mut c_void, _alignment: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn roc_realloc(p: *mut c_void, n: usize, _alignment: usize) -> NonNull<c_void> {
     guard::enter_host();
+    use_host_stack();
     let r = NonNull::new(unsafe { realloc(p, n.max(1)) }).unwrap_or_else(|| guard::fatal("out of memory"));
     guard::leave_host();
     r
@@ -247,10 +283,11 @@ pub extern "C" fn roc_log(s: RocStr) {
 
 // ---------------------------------------------------------------- driver
 
+/// The next argument; missing or `-`: `default`.
 fn arg(it: &mut impl Iterator<Item = String>, default: u64) -> u64 {
     match it.next() {
-        Some(a) => a.parse().unwrap_or_else(|_| guard::fatal("arguments: numbers")),
-        None => default,
+        Some(a) if a != "-" => a.parse().unwrap_or_else(|_| guard::fatal("arguments: numbers")),
+        _ => default,
     }
 }
 
@@ -266,6 +303,7 @@ fn run() -> i32 {
     let mut cfg = Config::default();
     cfg.stack_size = arg(&mut it, (cfg.stack_size / 1024) as u64) as usize * 1024;
     cfg.guard_size = arg(&mut it, (cfg.guard_size / 1024) as u64) as usize * 1024;
+    HOST_STACK.store(arg(&mut it, 0) as usize * 1024, Relaxed);
 
     sched::init(GLUE, cfg);
     sched::st().measure_depth = mode != 7;
@@ -328,11 +366,12 @@ fn run() -> i32 {
     eprintln!("[host]   Box(a) results never taken (leaked) {box_leaks}");
     eprintln!("[host]   Roc allocations: total {}, live at exit {live}", TOTAL.load(Relaxed));
     eprintln!(
-        "[host]   deepest resident stack: {} KiB; stack {} KiB + guard {} KiB, canary {}",
+        "[host]   deepest resident stack: {} KiB; stack {} KiB + guard {} KiB, canary {}, host stack {} KiB",
         stats.deepest / 1024,
         cfg.stack_size / 1024,
         cfg.guard_size / 1024,
-        if canary { "on" } else { "off" }
+        if canary { "on" } else { "off" },
+        HOST_STACK.load(Relaxed) / 1024
     );
     let r = ret.get();
     let ok_root = root_state == State::Done && unfinished == 0;
