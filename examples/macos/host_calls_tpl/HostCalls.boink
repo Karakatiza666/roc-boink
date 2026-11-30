@@ -1,0 +1,56 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# The host calls of MC7 (storage and picked files follow the web): `Probe` runs one task that
+# makes the calls whose answers the web fixed: a release and a digest of a handle that is not
+# there answer 4, and a `num` other than 0 is the session area. `Start A` and `Start B` run
+# under one key, so B cancels A while A sleeps: A goes on after its sleep and writes and
+# removes in the local store, and the host answers 2 and changes nothing, as the web does.
+Model : { value : Str }
+
+# The statuses of the calls, as text.
+probe! : Io({}), Writer(Str) => Try({}, [Canceled])
+probe! = |io, w| {
+	released = io.op!(83, 9999, "", []).status
+	digested = io.op!(81, 9999, "SHA-256", []).status
+	_ = io.op!(71, 2, "s", "v".to_utf8())
+	session = io.op!(70, 1, "s", []).status
+	local = io.op!(70, 0, "s", []).status
+	w.write!(|_| "release ${released.to_str()} digest ${digested.to_str()} session ${session.to_str()} local ${local.to_str()}")
+	Ok({})
+}
+
+job_a! : Io({}), Writer(Str) => Try({}, [Canceled])
+job_a! = |io, w| {
+	# The sleep is canceled by B; A does not stop there.
+	_ = io.sleep!(100)
+	io.storage_set!("a", "written")
+	io.storage_remove!("r")
+	w.write!(|_| "a finished")
+	Ok({})
+}
+
+job_b! : Io({}), Writer(Str) => Try({}, [Canceled])
+job_b! = |io, w| {
+	io.sleep!(100)?
+	io.storage_set!("b", "written")
+	w.write!(|_| "b finished")
+	Ok({})
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { value: "none" }
+</script>
+
+<vstack spacing={12} padding={All(20)}>
+	<text>{value}</text>
+	<hstack spacing={8}>
+		<button onclick={|_| ctx.at(value).run!(probe!)}>Probe</button>
+		<button onclick={|_| ctx.at(value).latest!("job", job_a!)}>Start A</button>
+		<button onclick={|_| ctx.at(value).latest!("job", job_b!)}>Start B</button>
+	</hstack>
+</vstack>

@@ -36,7 +36,7 @@ extern fn fclose(f: *anyopaque) c_int;
 pub const Hooks = struct {
     /// Every entry, handle and save is allocated here.
     gpa: std.mem.Allocator,
-    /// A change of the local area (`num` other than 1): `value` the new value, null for a
+    /// A change of the local area (`num` 0): `value` the new value, null for a
     /// removal. The host keeps it (macOS: `boink_host_storage_write`).
     writeBack: *const fn (key: []const u8, value: ?[]const u8) void,
     /// Out of memory.
@@ -85,7 +85,7 @@ fn oom(s: *const Store) noreturn {
 const Map = std.StringArrayHashMapUnmanaged([]u8);
 
 fn areaOf(s: *Store, num: u64) *Map {
-    return &s.areas[if (num == 1) 1 else 0];
+    return &s.areas[if (num == 0) 0 else 1];
 }
 
 /// Seed an entry with no write back (the host's load at the start, a spec's `local-storage`).
@@ -108,7 +108,7 @@ pub fn get(s: *Store, num: u64, key: []const u8) ?[]const u8 {
 /// Kind 71: set, and write a local entry back.
 pub fn set(s: *Store, num: u64, key: []const u8, value: []const u8) void {
     s.put(num, key, value);
-    if (num != 1) s.hooks.writeBack(key, value);
+    if (num == 0) s.hooks.writeBack(key, value);
 }
 
 /// Kind 72.
@@ -119,7 +119,7 @@ pub fn remove(s: *Store, num: u64, key: []const u8) void {
         gpa.free(kv.key);
         gpa.free(kv.value);
     }
-    if (num != 1) s.hooks.writeBack(key, null);
+    if (num == 0) s.hooks.writeBack(key, null);
 }
 
 fn lessThan(_: void, a: []const u8, b: []const u8) bool {
@@ -185,12 +185,13 @@ fn freeFile(s: *Store, f: File) void {
     if (f.bytes) |b| gpa.free(b);
 }
 
-/// Kind 83.
-pub fn release(s: *Store, id: u64) void {
+/// Kind 83: false when there is no such handle (the host answers 4, as the web does).
+pub fn release(s: *Store, id: u64) bool {
     for (s.files.items, 0..) |f, n| if (f.id == id) {
         s.freeFile(s.files.swapRemove(n));
-        return;
+        return true;
     };
+    return false;
 }
 
 /// A fresh start (the engine's deinit): every handle goes; the numbers go on, so an old
@@ -231,6 +232,45 @@ pub fn read(s: *Store, f: *const File, at: u64, len: u64, whole: bool) error{ To
     return gpa.realloc(buf, got) catch buf[0..got];
 }
 
+/// The bytes `digestFile` reads at a time.
+pub const DIGEST_CHUNK: usize = 64 * 1024;
+
+/// Kind 81: the hash of a file by the algorithm named in `alg`, streamed in chunks of
+/// `chunk` bytes (`DIGEST_CHUNK` in the host). It has no size bound and never holds the
+/// whole file, as the web's digest of a Blob. `error.UnknownAlg`, or `error.Unreadable`
+/// when the file cannot be opened or read.
+pub fn digestFile(s: *Store, f: *const File, alg: []const u8, chunk: usize, out: *[64]u8) error{ UnknownAlg, Unreadable }![]const u8 {
+    inline for (algorithms) |e| {
+        if (std.ascii.eqlIgnoreCase(alg, e[0])) {
+            var h = e[1].init(.{});
+            if (f.bytes) |b| {
+                h.update(b);
+            } else {
+                const gpa = s.hooks.gpa;
+                const path = gpa.dupeSentinel(u8, f.path, 0) catch s.oom();
+                defer gpa.free(path);
+                const fd = open(path, 0); // O_RDONLY
+                if (fd < 0) return error.Unreadable;
+                defer _ = close(fd);
+                const buf = gpa.alloc(u8, chunk) catch s.oom();
+                defer gpa.free(buf);
+                var at: u64 = 0;
+                while (true) {
+                    const r = pread(fd, buf.ptr, buf.len, @intCast(at));
+                    if (r < 0) return error.Unreadable;
+                    if (r == 0) break;
+                    const n: usize = @intCast(r);
+                    h.update(buf[0..n]);
+                    at += n;
+                }
+            }
+            h.final(out[0..e[1].digest_length]);
+            return out[0..e[1].digest_length];
+        }
+    }
+    return error.UnknownAlg;
+}
+
 /// Kind 84: `file://` and the path; a test run's file `file://<spec>/NAME`. The caller frees it.
 pub fn url(s: *Store, f: *const File) []u8 {
     const gpa = s.hooks.gpa;
@@ -238,15 +278,16 @@ pub fn url(s: *Store, f: *const File) []u8 {
     return std.fmt.allocPrint(gpa, "file://{s}", .{f.path}) catch s.oom();
 }
 
+const algorithms = .{
+    .{ "SHA-1", std.crypto.hash.Sha1 },
+    .{ "SHA-256", std.crypto.hash.sha2.Sha256 },
+    .{ "SHA-384", std.crypto.hash.sha2.Sha384 },
+    .{ "SHA-512", std.crypto.hash.sha2.Sha512 },
+};
+
 /// The hash of `bytes` by the algorithm named in `alg` (core `Ctx.Algorithm`), or null.
 pub fn digest(alg: []const u8, bytes: []const u8, out: *[64]u8) ?[]const u8 {
-    const H = std.crypto.hash;
-    inline for (.{
-        .{ "SHA-1", H.Sha1 },
-        .{ "SHA-256", H.sha2.Sha256 },
-        .{ "SHA-384", H.sha2.Sha384 },
-        .{ "SHA-512", H.sha2.Sha512 },
-    }) |e| {
+    inline for (algorithms) |e| {
         if (std.ascii.eqlIgnoreCase(alg, e[0])) {
             e[1].hash(bytes, out[0..e[1].digest_length], .{});
             return out[0..e[1].digest_length];
@@ -330,8 +371,12 @@ test "keys in byte order; only the local area writes back" {
     const session = s.keysText(1);
     defer testing.allocator.free(session);
     try testing.expectEqualStrings("y", session);
-    // A `num` other than 1 is the local area.
-    try testing.expectEqualStrings("a", s.get(2, "a").?);
+    // A `num` other than 0 is the session area, as on the web (MC7).
+    try testing.expectEqualStrings("2", s.get(2, "y").?);
+    try testing.expect(s.get(2, "a") == null);
+    s.set(2, "w", "3");
+    try testing.expectEqualStrings("3", s.get(1, "w").?);
+    s.remove(2, "w");
     try testing.expectEqualStrings("b=b\na=a\nB=B\nab=ab\n_=_\nab removed\n", test_writes.items);
     // `put` seeds with no write back.
     s.put(0, "a", "seeded");
@@ -345,8 +390,11 @@ test "at most MAX_FILES live handles" {
     for (0..MAX_FILES) |n| try testing.expectEqual(@as(u32, @intCast(n + 1)), s.addBytes("f", "", "x"));
     try testing.expectEqual(@as(u32, 0), s.addBytes("over", "", "x"));
     try testing.expectEqual(@as(u32, 0), s.addPath("/nowhere", "over", "", 1));
-    s.release(7);
+    try testing.expect(s.release(7));
     try testing.expect(s.find(7) == null);
+    // MC7: a handle that is not there answers false (kind 83 answers 4).
+    try testing.expect(!s.release(7));
+    try testing.expect(!s.release(9999));
     try testing.expectEqual(@as(u32, MAX_FILES + 1), s.addBytes("again", "", "x"));
 }
 
@@ -400,4 +448,39 @@ test "ids go on after dropFiles" {
     try testing.expect(s.find(1) == null);
     // The store stays.
     try testing.expectEqualStrings("yes", s.get(1, "kept").?);
+}
+
+test "digestFile streams in chunks and has no size bound (MC7)" {
+    var dir = testing.tmpDir(.{});
+    defer dir.cleanup();
+    // 3 MiB and a few bytes, so the last chunk is short.
+    const data = try testing.allocator.alloc(u8, 3 * 1024 * 1024 + 7);
+    defer testing.allocator.free(data);
+    for (data, 0..) |*b, n| b.* = @truncate(n *% 31 +% (n >> 8));
+    try dir.dir.writeFile(testing.io, .{ .sub_path = "big.bin", .data = data });
+    const path = try dir.dir.realPathFileAlloc(testing.io, "big.bin", testing.allocator);
+    defer testing.allocator.free(path);
+
+    // The store's allocator holds 64 KiB: a digest that reads the whole file would run out.
+    var arena: [64 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&arena);
+    var s = Store.init(.{ .gpa = fba.allocator(), .writeBack = testWriteBack, .fatal = testFatal });
+    defer s.deinit();
+    // The declared size is over MAX_READ, and the digest still answers: no size bound.
+    const f = s.find(s.addPath(path, "big.bin", "", MAX_READ + 1)).?;
+    var want: [64]u8 = undefined;
+    const w = digest("SHA-256", data, &want).?;
+    var got: [64]u8 = undefined;
+    const h = try s.digestFile(f, "sha-256", 4096, &got);
+    try testing.expectEqualSlices(u8, w, h);
+    const h1 = try s.digestFile(f, "SHA-256", 3, &got);
+    try testing.expectEqualSlices(u8, w, h1);
+    try testing.expectError(error.UnknownAlg, s.digestFile(f, "MD5", 4096, &got));
+    const gone = s.find(s.addPath("/nonexistent/boink-store-test", "gone", "", 1)).?;
+    try testing.expectError(error.Unreadable, s.digestFile(gone, "SHA-1", 4096, &got));
+    // A test run's file (bytes in memory) hashes the same way.
+    const b = s.find(s.addBytes("b", "", "hello world")).?;
+    const hb = try s.digestFile(b, "SHA-1", 4096, &got);
+    var want1: [64]u8 = undefined;
+    try testing.expectEqualSlices(u8, digest("SHA-1", "hello world", &want1).?, hb);
 }

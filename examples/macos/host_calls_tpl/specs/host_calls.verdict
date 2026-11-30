@@ -1,0 +1,13 @@
+test "Host calls: the answers of the web"
+ok 1 click role button "Probe"
+ok 2 expect-visible text "release 4 digest 4 session 200 local 7"
+ok 3 click role button "Start A"
+ok 4 advance 50
+ok 5 click role button "Start B"
+ok 6 advance 100
+ok 7 expect-visible text "b finished"
+ok 8 expect-storage "b" "written"
+ok 9 expect-no-storage "a"
+ok 10 expect-storage "r" "x"
+ok 11 expect-law
+passed 11 of 11
