@@ -1,0 +1,6 @@
+── ● UNKNOWN EVENT ── Bad.boink:7:5
+
+7 | 	<p onfoo={|_| s = ""}>{s}</p>
+    	   ^
+
+`onfoo`: the html target sends no event `foo`. The events are the `events` list of the html schema. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.

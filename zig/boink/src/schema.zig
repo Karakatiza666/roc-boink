@@ -287,7 +287,8 @@ pub const Schema = struct {
     holes: Holes = .{},
     flag_attrs: []const []const u8 = &.{},
     live_value: []const Live = &.{},
-    /// The `on<ev>` events the language server completes (any lower-case name compiles).
+    /// The `on<ev>` events: the language server completes them, and an `on<ev>` whose
+    /// event is not here is a boink error (XS1), on every target.
     events: []const []const u8 = &.{},
     bind: []const Bind = &.{},
     directives: []const Directive = &.{},
@@ -342,9 +343,9 @@ pub const Schema = struct {
         const e = s.element(tag) orelse return false;
         return has(e.attrs, name);
     }
-    /// `on<event>` is known. Open: any event.
+    /// `on<event>` is known: open and closed schemas alike (XS1).
     pub fn isEvent(s: *const Schema, event: []const u8) bool {
-        return !s.closed or has(s.events, event);
+        return has(s.events, event);
     }
     pub fn isPass(s: *const Schema, prefix: []const u8) bool {
         return has(s.pass_prefixes, prefix);
@@ -732,7 +733,7 @@ test "schema: html includes core; the lookups" {
     try std.testing.expect(c.hole == 13 and eql(c.event, "change") and eql(c.value, "boink_flag({value})"));
     try std.testing.expectEqualStrings("{ev} == \"true\"", c.decode);
     try std.testing.expect(s.bindOf("input", "group") == null);
-    try std.testing.expectEqual(@as(usize, 9), s.events.len);
+    try std.testing.expectEqual(@as(usize, 104), s.events.len);
 }
 
 test "schema: the subscriptions, core and html, in their order" {
@@ -903,7 +904,7 @@ test "schema: dvui is closed; its live values, flags, binds and builder" {
     try std.testing.expect(s.isAttr("label", "font_size") and !s.isAttr("label", "font_siz"));
     try std.testing.expect(s.isAttr("text_input", "value") and !s.isAttr("label", "value"));
     try std.testing.expect(s.isAttr("select", "selected") and !s.isAttr("column", "selected"));
-    try std.testing.expect(html.isAttr("div", "font_siz") and html.isEvent("anything"));
+    try std.testing.expect(html.isAttr("div", "font_siz") and !html.isEvent("anything") and html.isEvent("pointerdown"));
     try std.testing.expect(s.isEvent("click") and s.isEvent("reorder") and !s.isEvent("keyup"));
     // Breaks 1 and 2: `selected` and `value` are live values (kind 12), not flags.
     try std.testing.expect(s.isLive("select", "selected") and s.isLive("text_input", "value") and s.isLive("slider", "value"));

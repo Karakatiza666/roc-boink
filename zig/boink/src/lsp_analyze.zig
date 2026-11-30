@@ -1633,8 +1633,9 @@ test "lsp_analyze: the tag, attribute and event lists come from the schema (D2)"
     // The html schema: its own directives, then the core ones (D3), then the events.
     const attrs = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "<p ") });
     const want = [_][]const u8{ "bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick" };
-    try testing.expectEqual(want.len, attrs.len);
-    for (want, attrs) |w, it| try testing.expectEqualStrings(w, it.label);
+    // The events are the whole `events` list of the schema (XS1): its first nine above.
+    try testing.expectEqual(want.len - 9 + schemam.html.events.len, attrs.len);
+    for (want, attrs[0..want.len]) |w, it| try testing.expectEqualStrings(w, it.label);
     const tags = try complete(a, testing.io, .{ .op = "complete", .path = "/x/S.boink", .text = src, .position = pointAfter(src, "\t<b") });
     // By label, in the schema's order; the list can grow (A9: `boink:frame`).
     const want_tags = [_][]const u8{ "boink:port", "boink:every", "boink:window", "boink:url", "boink:effect", "boink:media", "boink:frame" };

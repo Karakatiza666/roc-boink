@@ -29,8 +29,30 @@
         .{ .tag = "textarea", .attr = "value" },
         .{ .tag = "select", .attr = "value" },
     },
-    // `on<event>`: the events the language server completes.
-    .events = .{ "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick" },
+    // `on<event>`: the events of a handler. The language server completes them, and any other
+    // `on<event>` is a boink error (XS1). The first nine are the common ones; then the event
+    // handlers of the HTML standard (GlobalEventHandlers), then the Pointer Events, Touch
+    // Events, UI Events (focus, composition), CSS Animations and Transitions, Selection and
+    // Fullscreen events. The runtime listens to any event type on the root (capture).
+    .events = .{
+        "click", "input", "change", "keydown", "keyup", "blur", "focus", "submit", "dblclick",
+        "abort", "auxclick", "beforeinput", "beforematch", "beforetoggle", "cancel", "canplay",
+        "canplaythrough", "close", "command", "contextlost", "contextmenu", "contextrestored",
+        "copy", "cuechange", "cut", "drag", "dragend", "dragenter", "dragleave", "dragover",
+        "dragstart", "drop", "durationchange", "emptied", "ended", "error", "formdata", "invalid",
+        "keypress", "load", "loadeddata", "loadedmetadata", "loadstart", "mousedown", "mouseenter",
+        "mouseleave", "mousemove", "mouseout", "mouseover", "mouseup", "paste", "pause", "play",
+        "playing", "progress", "ratechange", "reset", "resize", "scroll", "scrollend",
+        "securitypolicyviolation", "seeked", "seeking", "select", "slotchange", "stalled",
+        "suspend", "timeupdate", "toggle", "volumechange", "waiting", "wheel", "pointerdown",
+        "pointerup", "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave",
+        "pointercancel", "pointerrawupdate", "gotpointercapture", "lostpointercapture",
+        "touchstart", "touchend", "touchmove", "touchcancel", "focusin", "focusout",
+        "compositionstart", "compositionupdate", "compositionend", "animationstart", "animationend",
+        "animationiteration", "animationcancel", "transitionrun", "transitionstart",
+        "transitionend", "transitioncancel", "selectstart", "selectionchange", "fullscreenchange",
+        "fullscreenerror",
+    },
     // `bind:<name>={path}`: a hole of kind `hole` with the Roc expression `value` of the path,
     // and a handler on `event` that writes `decode` of the event text `{ev}` (empty: the text).
     // An entry can name a `tag`; it wins over the entry without one.

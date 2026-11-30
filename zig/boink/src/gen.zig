@@ -61,6 +61,7 @@ fn checkMods(sc: *const Schema, a: Allocator, src: []const u8, nodes: []const pa
     const root = if (items) itemRoot(src, nodes) else null;
     for (nodes, 0..) |n, k| switch (n) {
         .element => |el| {
+            try checkEvents(sc, a, src, &el, diag);
             try checkVocab(sc, a, src, &el, diag);
             for (el.attrs) |at| {
                 try checkMod(sc, a, src, at, diag);
@@ -155,11 +156,7 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
     };
     for (el.attrs) |at| {
         const name = switch (at.form) {
-            .on => {
-                const ev = at.arg.text(src);
-                if (ev.len == 0 or sc.isEvent(ev)) continue;
-                return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target sends no event `{s}`. The events are {s}.", .{ at.name.text(src), sc.name, ev, try schemam.listText(a, sc.events, "on", "") });
-            },
+            .on => continue, // `checkEvents`
             .plain => at.name.text(src),
             .directive => if (sc.isPass(at.prefix)) at.arg.text(src) else continue,
         };
@@ -169,6 +166,41 @@ fn checkVocab(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse
         try names.appendSlice(a, e.attrs);
         return diag.report(at.name.start, "UNKNOWN ATTRIBUTE", "`{s}` is not an attribute of `<{s}>` in the {s} target.{s}", .{ at.name.text(src), tag, sc.name, try didYouMean(a, names.items, name, "", "") });
     }
+}
+
+/// XS1 (security): HTML reads attribute names in any case, so a name that is `on` and an
+/// ASCII letter, in any case, is an event handler there, and a plain attribute of that name
+/// would run its text as script. Such a name is never a plain attribute: in lower case it is
+/// a handler (`onclick={|_| ...}`), in another case it is an error that names the lower-case
+/// spelling, and its event (lower-cased) must be in the schema's `events` (every target).
+/// Not on a component or a `<boink:*>` node, whose attribute names are their own.
+fn checkEvents(sc: *const Schema, a: Allocator, src: []const u8, el: *const parse.Element, diag: *Diag) E!void {
+    const tag = el.tag.text(src);
+    if (scopem.isComponentTag(tag) or std.mem.startsWith(u8, tag, "boink:")) return;
+    for (el.attrs) |at| {
+        const head = switch (at.form) {
+            .directive => continue,
+            // `on` alone is the handler of a subscription: its error is the lowering's.
+            .on => if (at.arg.start == at.arg.end) continue else src[at.name.start..at.arg.end],
+            .plain => at.arg.text(src),
+        };
+        if (!isEventName(head)) continue;
+        const lower = try std.ascii.allocLowerString(a, head);
+        const ev = lower[2..];
+        if (!sc.isEvent(ev)) {
+            const tail = if (sc.events.len <= 16)
+                try std.fmt.allocPrint(a, " The events are {s}.", .{try schemam.listText(a, sc.events, "on", "")})
+            else
+                try std.fmt.allocPrint(a, "{s} The events are the `events` list of the {s} schema.", .{ try didYouMean(a, sc.events, ev, "on", ""), sc.name });
+            return diag.report(at.name.start, "UNKNOWN EVENT", "`{s}`: the {s} target sends no event `{s}`.{s} A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .{ head, sc.name, ev, tail });
+        }
+        if (at.form == .plain) return diag.report(at.name.start, "EVENT CASE", "`{s}`: an event handler is written in lower case: `{s}={{|_| ...}}`. HTML reads attribute names in any case, so `{s}` would be the `{s}` attribute, and its text would run as script.", .{ head, lower, head, lower });
+    }
+}
+
+/// `on` and an ASCII letter, in any case: the name of an event handler in HTML.
+fn isEventName(name: []const u8) bool {
+    return name.len > 2 and std.ascii.toLower(name[0]) == 'o' and std.ascii.toLower(name[1]) == 'n' and std.ascii.isAlphabetic(name[2]);
 }
 
 /// The name of a plain attribute for its schema entries: the arg of a pass prefix (`bg` of
@@ -7094,6 +7126,45 @@ test "targets (T6): the dvui schema gives View.node, kind 12 live values and its
             return error.TestUnexpectedResult;
         };
     try std.testing.expect(std.mem.indexOf(u8, oh.roc, "View.node") == null);
+}
+
+test "XS1: a name that is `on` and a letter, in any case, is a handler; its event is known on every target" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { n : I64, s : Str }\n</script>\n";
+    const Case = struct { sc: *const Schema, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const cases = [_]Case{
+        .{ .sc = &schemam.html, .body = "<main><b onClick={|_| n = 1}>x</b></main>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`. HTML reads attribute names in any case, so `onClick` would be the `onclick` attribute", .at = "onClick" },
+        .{ .sc = &schemam.html, .body = "<main><b ONCLICK=\"go()\">x</b></main>", .title = "EVENT CASE", .text = "`ONCLICK`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "ONCLICK" },
+        .{ .sc = &schemam.html, .body = "<main><img oNerror={s} /></main>", .title = "EVENT CASE", .text = "`oNerror`: an event handler is written in lower case: `onerror={|_| ...}`.", .at = "oNerror" },
+        .{ .sc = &schemam.html, .body = "<main><b ONCLICK|shape={|_| n = 1}>x</b></main>", .title = "EVENT CASE", .text = "`ONCLICK`: an event handler", .at = "ONCLICK" },
+        .{ .sc = &schemam.html, .body = "<main><svg><g onClick=\"go()\"></g></svg></main>", .title = "EVENT CASE", .text = "`onClick`: an event handler", .at = "onClick" },
+        .{ .sc = &schemam.html, .body = "<main><b onclck={|_| n = 1}>x</b></main>", .title = "UNKNOWN EVENT", .text = "`onclck`: the html target sends no event `clck`. Did you mean `onclick`? The events are the `events` list of the html schema. A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute.", .at = "onclck" },
+        .{ .sc = &schemam.html, .body = "<main><b onFoo=\"x\">x</b></main>", .title = "UNKNOWN EVENT", .text = "`onFoo`: the html target sends no event `foo`.", .at = "onFoo" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onClick={|_| n = 1}>x</button></window>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
+        .{ .sc = &schemam.dvui, .body = "<window><button onKeyup={|_| n = 1}>x</button></window>", .title = "UNKNOWN EVENT", .text = "`onKeyup`: the dvui target sends no event `keyup`. The events are `onclick`", .at = "onKeyup" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onClick={|_| n = 1}>x</button></vstack>", .title = "EVENT CASE", .text = "`onClick`: an event handler is written in lower case: `onclick={|_| ...}`.", .at = "onClick" },
+        .{ .sc = &schemam.macos, .body = "<vstack><button onkeydown={|_| n = 1}>x</button></vstack>", .title = "UNKNOWN EVENT", .text = "`onkeydown`: the macos target sends no event `keydown`. The events are `onclick`", .at = "onkeydown" },
+    };
+    for (cases) |c| {
+        const src = try std.mem.concat(a, u8, &.{ head, c.body });
+        var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        try std.testing.expectError(error.Reported, compile(a, src, .{ .file = "M.boink", .module = "M", .schema = c.sc }, &d));
+        const m = d.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("got: {s}: {s}\n", .{ m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.indexOf(u8, src, c.at).?, m.pos);
+    }
+    // The valid neighbours: a known event in lower case, and names that are not `on` and a
+    // letter (`on-x`, `data-on`).
+    const ok = "<main><b onclick={|_| n = 1} onpointerdown={|_| n = 2} on-x=\"1\" data-on=\"1\">x</b></main>";
+    const src = try std.mem.concat(a, u8, &.{ head, ok });
+    var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+    const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "\"pointerdown\"") != null);
 }
 
 test "targets (T6): a closed vocabulary; an unknown element, attribute or event is an error at its place" {

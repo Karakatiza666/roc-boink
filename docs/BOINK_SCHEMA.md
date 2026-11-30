@@ -296,7 +296,7 @@ The user can still change a decision. Each row is "decided (recommended form, 20
 | `void_elements`, `raw_text` | text lists | elements without an end tag; elements whose text keeps its white space |
 | `holes` | `.{ .attr, .live, .flag }` | hole kinds of a plain attribute with an expression |
 | `flag_attrs`, `live_value` | text list; `.{ .tag, .attr }` list | attributes with hole `flag` (`boink_flag`) or `live` |
-| `events` | text list | the `on<event>` names to complete (any lower-case name compiles) |
+| `events` | text list | the `on<event>` names: the language server completes them, and an `on<event>` whose event is not in the list is a boink error, on every target (XS1) |
 | `bind` | `.{ .name, .hole, .event, .payload = .text or .flag, .doc }` list | the `bind:` table |
 | `directives` | `.{ .prefix, .form = .hole or .bind or .class_join, .hole, .wrap, .attr, .doc }` list | each prefix the schema knows |
 | `pass_prefixes` | text list | prefixes that stay plain attributes |
@@ -557,7 +557,7 @@ Rule (replaces the rule of section 3): for each directive, take the cleaner impl
 | `style:x={e}` | schema entry, `hole` form | one hole from the value (as since D2); now with the same `name` and `value` fields as `class:` |
 | `transition:`, `in:`, `out:`, `animate:` | schema entries, `static` form | a Roc call that gives a `Static` (sections 12, 14) |
 | `bind:x={p}` | built-in form `bind`, its table is schema data | It is a hole and a handler, and the path is read and written: the read set, the write set, the labels and the mode inference must see it. A data form for "a handler with a write" would be a second handler grammar. Every planned frontend (HTML, DVUI, macOS) has it. The table gives what differs per frontend (16.3) |
-| `on<event>` | built in (not a directive) | the handler grammar: statements, write sets, modes, `Ctx`. The schema gives only the event names for completion |
+| `on<event>` | built in (not a directive) | the handler grammar: statements, write sets, modes, `Ctx`. The schema gives the event names (completion and the UNKNOWN EVENT check). A name that is `on` and a letter in another case (`onClick`) is the error EVENT CASE (XS1) |
 | `<boink:effect>` (before step X2: `<boink:task>`) | built in (`task = true` on a `subs` entry; `tag = "effect"`, the op kind stays `task`) | a task node under a `Switch` with a `Ctx` handler (section 11.3); its `ctx.at` writers lead its argument (docs/TEMPLATES_DESIGN.md 4.8) |
 
 ### 16.2 What gen still knows

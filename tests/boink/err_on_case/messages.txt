@@ -1,0 +1,6 @@
+── ● EVENT CASE ── Bad.boink:7:10
+
+7 | 	<button onClick={|_| n = 0}>reset</button>
+    	        ^
+
+`onClick`: an event handler is written in lower case: `onclick={|_| ...}`. HTML reads attribute names in any case, so `onClick` would be the `onclick` attribute, and its text would run as script.

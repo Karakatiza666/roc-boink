@@ -3587,3 +3587,50 @@ The other possible fix was to always write `boink_tb`. It was not used, because:
 | `zig build e2e-templates-1` | passed 2, failed 0 |
 | `zig build e2e-templates-2` | passed 11, failed 0 |
 | `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |
+
+## XS1 boink result: `on` and a letter, in any case, is an event handler
+
+Base: `002661b`. Row XS1 of docs/BOINK_CONSOLIDATE.md, the template half of part (a), done (2026-11-30). The probe is 4a's (`.tmp/design/xs1.md` section 1 case 1, `.tmp/xs1/tpl.txt`). Evidence is in `.tmp/xs1b/` (files with the prefix `on-`).
+
+### XS1.1 The rules
+
+HTML reads attribute names in any case. Before this change, `parse.zig` `splitName` made a handler only of `on` and a lower-case letter, so `onClick={v}`, `ONCLICK="..."` and `oNerror={v}` compiled to a plain attribute, and the browser ran its text as script.
+
+| Rule | Decision |
+|---|---|
+| Which names | `on` and an ASCII letter, in any case (`isEventName` in `gen.zig`). Not `on` alone (the handler of a subscription), not `on-click`, not `data-on`. Not on a component or a `<boink:...>` node: their attribute names are their own |
+| Lower case | A handler, as before (`onclick={\|_\| ...}`) |
+| Another case | The error EVENT CASE at the name: "`onClick`: an event handler is written in lower case: `onclick={\|_\| ...}`. HTML reads attribute names in any case, so `onClick` would be the `onclick` attribute, and its text would run as script." |
+| The event | The event, lower-cased, must be in the target schema's `events`, on every target (html, dvui, macOS). Before, only a closed schema checked it. Else the error UNKNOWN EVENT: "the html target sends no event `foo`", then the list (16 events or fewer), or "Did you mean" and "The events are the `events` list of the html schema", then "A name that starts with `on` and a letter, in any case, is an event handler, never a plain attribute." |
+| The html events | `packages/html/boink.zon` `.events`: the nine common events first (the completion order), then the event handlers of the HTML standard (GlobalEventHandlers), the Pointer Events, Touch Events, UI Events (focusin, focusout, composition), CSS Animations and Transitions, Selection and Fullscreen events: 104 names. The web runtime listens to any event type on the root (`listen`, capture), so a listed event reaches its handler |
+| Where | `gen.zig` `checkEvents`, called from `checkMods` before `checkVocab` (whose own event check it replaces). `schema.zig` `isEvent` checks the list on every schema. The language server gives the messages as diagnostics (it runs `gen.compile`) and completes all 104 html events |
+
+### XS1.2 Tests
+
+| Test | What |
+|---|---|
+| `err_on_case` | Refused: `onClick={\|_\| n = 0}` beside a valid `onclick`, EVENT CASE |
+| `err_on_unknown` | Refused: `onfoo={\|_\| s = ""}` beside a valid `oninput`, UNKNOWN EVENT |
+| `on_events` | Accepted: `onclick`, `onpointerenter`, `onpointerleave`, `on-x="1"`, `data-on="2"`; `.roc` and `.roc.map` goldens |
+| gen.zig unit test "XS1: a name that is `on` and a letter ..." | html: `onClick`, `ONCLICK="go()"`, `oNerror={s}`, `ONCLICK\|shape`, an SVG `g` with `onClick`, `onclck` (Did you mean `onclick`), `onFoo`; dvui: `onClick`, `onKeyup`; macOS: `onClick`, `onkeydown`; the place of each message; the valid neighbours compile |
+| schema.zig, lsp_analyze.zig unit tests; `tests/lsp/client.py` | html has 104 events, `isEvent("anything")` is false; the completion lists the directives, then the 104 events (the client checks the first 17 labels in order, and four of the new events) |
+
+### XS1.3 Proof
+
+| Step | Result |
+|---|---|
+| Every golden module of `tests/boink` made again with the new boink (`.tmp/xs1b/regen.sh`, `cp -rL`) | 66 modules, 0 diff lines |
+| `boink emit` of every `.boink` of `examples/` | No error: no example has an `on` name in another case or an unknown event |
+| Mutant: `checkEvents` returns at once (`on-mut.res`, `on-mut-goldens.res`) | Killed: `err_on_case` and `err_on_unknown` exit 0; the gen.zig unit test fails |
+
+### XS1.4 Gates (each capped through `scripts/job.sh medium` or `JOB_TIER=medium`, one at a time; `.tmp/xs1b/on-<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 287 PASS, 0 FAIL (the 3 new cases; `boink check` of every example passes) |
+| `zig build boink-lsp-test` | pass, lsp 0 failed. The first run failed only on the old exact completion list in `tests/lsp/client.py` (`on-boink-lsp-test.first.res`); the client now checks the first 17 labels and four new events |
+| ci `dvui-tpl` | pass |
+| `zig build e2e-templates-1` (port from `free-port.sh 1 auto`) | passed 2, failed 0 |
+| `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | passed 11, failed 0 |
+
+No host code changed and the generated code of every golden is the same, so no wasm size changes; sizes were not measured.

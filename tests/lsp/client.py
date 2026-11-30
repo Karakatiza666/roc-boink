@@ -345,8 +345,11 @@ def check_complete(srv):
     expect_labels("complete: directives in a tag", srv.at("textDocument/completion", feat, ln, col + 7), ["bind:value", "class:", "style:", "onclick"])
     # The lists and their order come from the schemas (packages/core/boink.zon, packages/html/boink.zon).
     srv.edit(feat, (ln, col), (ln, col + 7), "<p ", 7)
-    expect_order("complete: schema order of directives and events in a tag", srv.at("textDocument/completion", feat, ln, col + 3),
-                 ["bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick"])
+    # The html `events` list (XS1): the nine common events first, then the rest of the known events.
+    in_tag = srv.at("textDocument/completion", feat, ln, col + 3)
+    first = ["bind:value", "bind:checked", "class:", "style:", "transition:", "in:", "out:", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onblur", "onfocus", "onsubmit", "ondblclick", "onabort"]
+    expect_order("complete: schema order of directives and events in a tag", {"items": [{"label": l} for l in labels(in_tag)[:len(first)]]}, first)
+    expect_labels("complete: the known html events (XS1)", in_tag, ["onpointerdown", "ontouchstart", "ontransitionend", "onfullscreenerror"])
     # The static directives of packages/core/boink.zon (D3); `animate:` is not in the schema.
     expect_labels("complete: static directives in a tag, no animate:", srv.at("textDocument/completion", feat, ln, col + 3), ["transition:", "in:", "out:"], ["animate:"])
     srv.edit(feat, (ln, col), (ln, col + 3), "<b", 8)
