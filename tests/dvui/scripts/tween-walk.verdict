@@ -16,6 +16,6 @@ ok 14 click css "#clear"
 ok 15 click css "#fill"
 ok 16 host "expect" "transitions" "100"
 ok 17 host "bench" "100"
-ok 18 host "expect" "walk_ratio" "1.2"
+ok 18 host "expect" "bench_work"
 ok 19 click css "#clear"
 passed 19 of 19

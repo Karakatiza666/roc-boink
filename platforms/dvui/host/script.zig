@@ -78,7 +78,7 @@
 //!     compose "text"               IME preedit text into the focused entry (not sent)
 //!     scroll SEL PX / wheel SEL N  a scroll's offset set / N wheel ticks over it
 //!     mark_top SEL                 remember a scroll's first visible item and its place
-//!     bench N                      N frames, the average and worst walk + dispatch time
+//!     bench N                      N frames, the average, fastest and worst walk + dispatch time
 //!     expect shown SEL true|false  the node was walked (drawn) in the last frame
 //!     expect culled SEL FIRST LAST the long list in scroll SEL walked items FIRST..LAST
 //!     expect walked_max SEL N      ... and at most N of them
@@ -108,8 +108,9 @@
 //!     expect transitions N         (headless) tween plays running (DVUI: below, with the plays)
 //!     advance MS                   (DVUI) the simulation's clock and MS / 100 frames of DVUI's
 //!                                  (100 ms each): MS a multiple of 100
-//!     expect walk_ratio R          (DVUI) the fastest frame of the last `bench` over that of the one
-//!                                  before, at most R (the least load noise; only in a non-Debug build)
+//!     expect bench_work            (DVUI) the last `bench` did per frame the work of the one before:
+//!                                  nodes walked, records dispatched, tree ops, hole calls, updates,
+//!                                  layout runs, nodes laid out, measures, restyles (counts, not time)
 //!     dvui STEP                    (E8e) STEP runs in the DVUI walk only; headless it is skipped (a
 //!                                  FLIP play needs the places of the layout, which headless has not)
 //!
@@ -1942,11 +1943,60 @@ pub const Dv = if (!use_dvui) struct {
         var top: struct { item: u32 = NONE, gen: u32 = 0, y: f32 = 0, offset: f32 = 0 } = .{};
         var bench_ns: u64 = 0;
         var bench_max: u64 = 0;
+        var bench_min: u64 = 0;
         var bench_frames: u64 = 0;
-        /// E8: the fastest frame of the last `bench` and of the one before (ns; `expect
-        /// walk_ratio`: the fastest frame is the cost with the least noise from other load).
-        var bench_min: u64 = std.math.maxInt(u64);
-        var bench_prev: u64 = 0;
+        /// WR1: the work of the last `bench` and of the one before (`expect bench_work`).
+        var work_last: ?Work = null;
+        var work_prev: ?Work = null;
+
+        /// WR1: the work of the walk and the dispatch, as counts that do not depend on the
+        /// machine's load (a wall-time ratio of two benches failed under load; BOINK_CONSOLIDATE
+        /// WR1). Totals since the start; `minus` gives a bench's. The engine's counts only in a
+        /// spec host (`E.Core.COUNTERS`), the layout's only with Taffy (not BOINK_LAYOUT=dvui).
+        const Work = struct {
+            frames: u64 = 0,
+            walked: u64 = 0,
+            dispatched: u64 = 0,
+            tree_ops: u64 = 0,
+            hole_calls: u64 = 0,
+            updates: u64 = 0,
+            layout_runs: u64 = 0,
+            laid_out: u64 = 0,
+            measures: u64 = 0,
+            restyles: u64 = 0,
+
+            fn read(r: *Run) Work {
+                var k: Work = .{
+                    .walked = walker.stats.walked,
+                    .dispatched = walker.stats.dispatched,
+                    .restyles = walker.styler.stats.restyles,
+                };
+                if (E.Core.COUNTERS) {
+                    const c = E.Core.counts();
+                    k.tree_ops = OPS_DONE + r.tree.ops;
+                    k.hole_calls = c.calls;
+                    k.updates = c.updates;
+                }
+                if (walk.place.stats(&walker)) |st| {
+                    k.layout_runs = st.runs;
+                    k.laid_out = st.nodes;
+                    k.measures = st.measures;
+                }
+                return k;
+            }
+
+            fn minus(a: Work, b: Work) Work {
+                var d: Work = undefined;
+                inline for (comptime std.meta.fieldNames(Work)) |name| @field(d, name) = @field(a, name) - @field(b, name);
+                return d;
+            }
+
+            fn say(k: Work) void {
+                print("work: {d} frames", .{k.frames});
+                inline for (comptime std.meta.fieldNames(Work)[1..]) |name| print(", {s} {d}", .{ name, @field(k, name) });
+                print("\n", .{});
+            }
+        };
 
         fn usage(r: *Run, comptime u: []const u8) bool {
             r.fail("usage: " ++ u, .{});
@@ -2060,7 +2110,7 @@ pub const Dv = if (!use_dvui) struct {
             const dt = roc.sched.now() - t0;
             bench_ns += dt;
             bench_max = @max(bench_max, dt);
-            bench_min = @min(bench_min, dt);
+            bench_min = if (bench_frames == 0) dt else @min(bench_min, dt);
             bench_frames += 1;
             return res;
         }
@@ -2188,13 +2238,13 @@ pub const Dv = if (!use_dvui) struct {
                 // N frames with nothing to do but the walk (each forced by a refresh).
                 if (w.len != 2) return usage(r, "bench N");
                 const n = std.fmt.parseInt(u32, w[1], 10) catch return usage(r, "bench N");
-                bench_prev = if (bench_frames > 0) bench_min else 0;
-                bench_min = std.math.maxInt(u64);
+                bench_min = 0;
                 bench_ns = 0;
                 bench_max = 0;
                 bench_frames = 0;
                 const lay0 = walk.place.stats(&walker);
                 layouts_at = if (lay0) |st| st.runs else 0;
+                const work0 = Work.read(r);
                 for (0..n) |_| {
                     dvui.refresh(null, @src(), null);
                     _ = dvui.testing.step(timedFrame) catch |e| {
@@ -2202,9 +2252,15 @@ pub const Dv = if (!use_dvui) struct {
                         return true;
                     };
                 }
+                // The work of the N frames only (the settle after them is not timed either).
+                var work = Work.read(r).minus(work0);
+                work.frames = bench_frames;
+                work_prev = work_last;
+                work_last = work;
                 settle(r);
                 const avg = if (bench_frames > 0) bench_ns / bench_frames else 0;
-                print("bench: {d} frames, walk + dispatch {d} us on average, {d} us at most ({s})\n", .{ bench_frames, avg / 1000, bench_max / 1000, @tagName(@import("builtin").mode) });
+                print("bench: {d} frames, walk + dispatch {d} us on average, {d} us fastest, {d} us at most ({s})\n", .{ bench_frames, avg / 1000, bench_min / 1000, bench_max / 1000, @tagName(@import("builtin").mode) });
+                work.say();
                 // CSS M3: the Taffy layout's share in these frames.
                 if (walk.place.stats(&walker)) |st| if (lay0) |s0| {
                     const ns = st.ns - s0.ns;
@@ -2259,13 +2315,21 @@ pub const Dv = if (!use_dvui) struct {
                 }
                 return true;
             }
-            if (eq(u8, what, "walk_ratio") and w.len == 2) {
-                // E8: the last `bench` against the one before; only checked in an optimized host.
-                const m = std.fmt.parseFloat(f64, w[1]) catch return usage(r, "expect walk_ratio R");
-                if (bench_frames == 0 or bench_prev == 0) return usage(r, "expect walk_ratio R (after two benches)");
-                const ratio = @as(f64, @floatFromInt(bench_min)) / @as(f64, @floatFromInt(@max(bench_prev, 1)));
-                print("walk ratio: {d:.3} (fastest frame {d} us against {d} us)\n", .{ ratio, bench_min / 1000, bench_prev / 1000 });
-                if (@import("builtin").mode != .debug and ratio > m) r.fail("walk + dispatch {d:.3} times the bench before, over {d}", .{ ratio, m });
+            if (eq(u8, what, "bench_work") and w.len == 1) {
+                // WR1: the last `bench` against the one before, per frame (E8: 100 playing tweens
+                // walk as 100 still ones). Counts, in every build: a frame's work does not change
+                // with the machine's load, its wall time does.
+                const a = work_last orelse return usage(r, "expect bench_work (after two benches)");
+                const b = work_prev orelse return usage(r, "expect bench_work (after two benches)");
+                if (a.frames == 0 or b.frames == 0) return usage(r, "expect bench_work (benches of at least one frame)");
+                var diff: std.ArrayList(u8) = .empty;
+                defer diff.deinit(gpa);
+                inline for (comptime std.meta.fieldNames(Work)[1..]) |name| {
+                    const x = @field(a, name);
+                    const y = @field(b, name);
+                    if (x * b.frames != y * a.frames) diff.print(gpa, "; {s} {d} in {d} frames, {d} in {d} before", .{ name, x, a.frames, y, b.frames }) catch roc.guard.fatal("out of memory");
+                }
+                if (diff.items.len > 0) r.fail("the bench did other work than the bench before{s}", .{diff.items});
                 return true;
             }
             if (eq(u8, what, "walk_us") and w.len == 2) {
