@@ -1,10 +1,10 @@
 # Boink compared with other frameworks
 
-Status: compilation, 2026-11-26, at `c5cce9d`. This file gathers every comparison of Boink with other frameworks that the docs record, and it is the home for future comparison results (section 14). It adds no new measurement. Since 2026-11-26 it also holds the full roc-signals comparison (section 2), which was `docs/BOINK_VS_ROC_SIGNALS.md`.
+Status: compilation, 2026-11-26, at `c5cce9d`. This file gathers every comparison of Boink with other frameworks that the docs record, and it is the home for future comparison results (section 15). It adds no new measurement. Since 2026-11-26 it also holds the full roc-signals comparison (section 2), which was `docs/BOINK_VS_ROC_SIGNALS.md`. Since 2026-11-30 the Joy section (5) is against 0.35.0, and section 13 compares with Kite.
 
 Layout: multi-framework content is only in the summary tables of section 1. Each later section compares Boink with one framework.
 
-Labels, as in the sources: [source] read at the path and line; [measured] counted or run by the source doc; [inferred] reasoning, not checked; [plan] depends on work that is not built; [model knowledge] from a model's training data, not checked against current sources. "RS" is roc-signals. References are repository paths with line numbers.
+Labels, as in the sources: [source] read at the path and line; [measured] counted or run by the source doc; [inferred] reasoning, not checked; [plan] depends on work that is not built; [model knowledge] from a model's training data, not checked against current sources. "RS" is roc-signals. A path with the prefix `joy:`, `joy-html:` or `kite:` is in that upstream repository, at the commit its section names. Other references are repository paths with line numbers.
 
 Template handlers in this file use the explicit parameter of boink 0.15.0 (HP, user decision 2026-11-26): `onclick={|_| count = count + 1}`, `onkeydown={|e| if e == "Enter" {...}}`. The implicit name `event` is gone (`docs/TEMPLATES_DESIGN.md:216`, `docs/BOINK_CONSOLIDATE.md:250`).
 
@@ -25,7 +25,7 @@ Boink is the Shpadoinkle UI model in Roc. An app has one model. A view is a valu
 | Solid | n.c. | Template strings with `insert` and `effect` calls | Signals | One binding per signal | 4 |
 | Leptos | n.c. | n.c. | Signals | One binding per signal | none |
 | React | n.c. | JSX; Boink takes its white-space rule (`docs/TEMPLATES_DESIGN.md:612`) | Re-render and diff | A subtree, then a virtual DOM diff | none |
-| Joy `0.34.0` (fork) | Roc | None: `render(model)` builds a tree | Elm-style `Model`, `Msg`, `update`; virtual DOM diff | The whole view, then a diff | 5 |
+| Joy `0.35.0` (`feab8c2`) | Roc; Rust host | None: `view(model)` builds a tree | Elm-style `Model`, `Msg`, `update`; virtual DOM diff | The whole view (less the `lazy` regions that skip), then a diff | 5 |
 | Elm | Elm | n.c. | Re-render and diff; `Msg` as data | A subtree, then a virtual DOM diff | 6 |
 | Vue 3 | n.c. | n.c. | n.c. (compared for shared state only) | n.c. | 7 |
 | ivi | n.c. | Compiled templates | Named with Svelte and Solid as the compiled-template family | n.c. | none |
@@ -34,6 +34,7 @@ Boink is the Shpadoinkle UI model in Roc. An app has one model. A view is a valu
 | Terrocotta `d497a06` | Roc | None | Elm MVU, immediate mode | Everything, every frame | 9 |
 | roc-gui `1281c0f` | Roc; Rust host | None: `render : State -> Elem(State)` | Handlers return an `Action`; a component boundary re-renders; opt-in `memo` | The boundary's `render` | 10 |
 | roc-native-macos `15f3a0e` | Roc and Swift | `ui-*` elements | The roc-signals engine | As roc-signals | 11 |
+| Kite `05bd02e` | Roc; Rust host | None: `view(model, env)` builds a tree | One boxed model, handlers `model, Event -> model`, no `Msg`; the whole view runs again | Native: the whole view and layout. Web: the whole view, then a diff | 13 |
 | Dioxus (Native), unverified | Rust | `rsx!` (JSX-like) | Virtual DOM diffing | n.c. | Nearest neighbour (same renderer); Rust ownership noise in UI code |
 | Slint, unverified | `.slint` markup; logic in Rust, C++, JS or Python | `.slint` markup | Reactive property bindings, compiled | Fine-grained bindings | Closest in compiled reactivity and brevity; two languages, no CSS |
 | Sciter, unverified | JS (QuickJS) | HTML, JSX-like "Reactor" | n.c. | n.c. | Web DX without a browser; still JS |
@@ -56,11 +57,12 @@ Observations, unverified: no other framework listed combines compiled templates,
 | roc-signals | n.c. | Engine in Roc in every app (about 15,400 lines); `runtime.mjs` | `runtime.mjs` 75,642 B Brotli 11; wasm not recorded | 616 `.scm` files, walks, soak, 21 fuzz targets, CI on 3 OSes | 0.7.0, 0.8.0-rc1, rc2; one downstream user |
 | Svelte 4 | n.c. | Code per component, small runtime | n.c. | n.c. | n.c. |
 | Svelte 5, Solid | n.c. | A shared runtime (`$.template`, `$.each`; `dom-expressions`) | n.c. | n.c. | n.c. |
-| Joy | n.c. | Zig host (ported from Rust) | TodoMVC 86,814 B (`--opt=speed`, release) | 443 harness checks, 28 browser tests (the fork) | n.c. |
+| Joy | CSS | Rust host in wasm, `runtime.js`; web only | 27.5 KB Brotli for its keyed jfb page ([source], its README); the fork of 0.34: TodoMVC 86,814 B (`--opt=speed`, release) | 73 Node harness files, 40 browser test files ([measured], counted) | 0.35.0 (2026-11-24) |
 | roux | n.c. | n.c. | n.c. | n.c. | Has an LSP and a tree-sitter grammar |
 | Terrocotta | Typed style builder, seed themes | Clay layout, raylib (`roc-ray`) | n.c. | Committed allocation limits per benchmark | 0.3.0, 422 commits, CI on 3 OSes |
 | roc-gui | Style fields per widget | GPUI | n.c. | Specs with work counters, a real-window runner | 0.1.0, about 700 commits |
 | roc-native-macos | NSStackView, Auto Layout | AppKit, Swift host | n.c. | n.c. | Windowed list flat to 1,000,000 rows |
+| Kite | Typed tokens (`St`), Tailwind-like; emitted as CSS classes on web | Clay layout port, wgpu, winit; DOM host in wasm; Android e-ink | `im-counter` 1.3 MB wasm ([source], a log of 2026-08-07) | 168 gate recipes, 1,821 Rust tests ([measured], counted, not run) | No tag; one author, 1,379 commits; public since 2026-11-23 |
 | Dioxus (Native), unverified | CSS | Blitz (the renderer of Boink's desktop host) | n.c. | n.c. | n.c. |
 | Slint, unverified | Own property language, not CSS | Compiled native, GPU or software | Fits embedded devices | n.c. | n.c. |
 | Sciter, unverified | Real CSS with extensions | Own small engine | A few MB | n.c. | Closed-source core |
@@ -78,12 +80,12 @@ Observations, unverified: no other framework listed combines compiled templates,
 |---|---|---|---|---|
 | Signals | Solid, Svelte 5, Leptos | The runtime, from the reads of each signal | Run time | One binding per signal |
 | Compile-time dirty bits | Svelte 3 and 4 | The compiler, from assignments | Compile time | The expressions of a component that read a dirty variable |
-| Re-render and diff | Elm, React, Joy, Shpadoinkle (Haskell) | Nobody: a diff finds the changes | Run time | A subtree of components, then a virtual DOM diff |
-| Re-run every frame (immediate mode) | Terrocotta | Nobody | Each frame | The whole view and layout |
+| Re-render and diff | Elm, React, Joy, Kite (web), Shpadoinkle (Haskell) | Nobody: a diff finds the changes | Run time | A subtree of components, then a virtual DOM diff |
+| Re-run every frame (immediate mode) | Terrocotta; Kite (native), only on the frames it rebuilds | Nobody | Each frame | The whole view and layout |
 | Signals with answered writes | roc-signals | Reads at mount; writes from the handler's answer | Mount and run time | One hole, one row |
 | Precompiled hole tracking | Boink | The lens types and `boink` (read and write sets) | Compile time, and view build for lens scopes | One hole (cell), one keyed item |
 
-Source: `README.md:199-204`, sections 2 and 9. For views, precompiled hole tracking gives the same granularity as signals; it is not a general reactivity library: dependencies are static and there are no free-standing cells (`README.md:206-213`). The design is the compiled-template family (Svelte, Solid templates, ivi), made fit for one immutable model by writes in place (`docs/BOINK_SIGNALS.md:898`).
+Source: `README.md:199-204`, sections 2, 9 and 13. For views, precompiled hole tracking gives the same granularity as signals; it is not a general reactivity library: dependencies are static and there are no free-standing cells (`README.md:206-213`). The design is the compiled-template family (Svelte, Solid templates, ivi), made fit for one immutable model by writes in place (`docs/BOINK_SIGNALS.md:898`).
 
 ### 1.4 Styling and rendering: libraries for Boink's desktop host
 
@@ -470,7 +472,9 @@ Read, not run.
 
 ## 5. Joy
 
-Joy (`github.com/niclas-ahden/joy`) is a Roc web platform with the Elm contract: `Model`, `Msg`, `init`, `update`, `render`, `subscriptions`. Each update runs `render(model)`, builds a full tree and diffs it (keyed, LIS; `lazy` skips a region when the thunk and its capture bytes are equal). Boink keeps a fork in `reference/joy/` with the host ported from Rust to Zig, as the regression baseline and the source of shared host code (`docs/BOINK_SIGNALS.md:39-55`, `README.md:37`). Boink's stage 1 ran Shpadoinkle continuations as Joy's `Msg` (`reference/cont/`).
+Joy (`github.com/niclas-ahden/joy`) is a Roc web platform with the Elm contract: `init`, `update : Model, Msg -> (Model, List(Effect(Msg)))`, `view : Model -> Html(Msg)` and `subscriptions` (`joy:platform/main.roc:1-7`). Each update runs `view(model)`, builds a full tree and diffs it (keyed, LIS; `lazy` skips a region when the thunk and its capture bytes are equal: `joy:host/host.rs:1523`, `:2028`, `:2161`). Its view package is joy-html. Joy has no template language: the "templates" of the 0.35.0 release are project starters for `./joy init`.
+
+Status: Joy 0.35.0 (`feab8c2`, published 2026-11-24) and joy-html 0.18.0 (`736ee7b`, 2026-11-23) against Boink `628ae29` (boink 0.17.0), 2026-11-30. Sections 5.1 to 5.3 are older: they compare Boink with a fork of Joy 0.34 whose host was ported from Rust to Zig. The fork was the regression baseline and the source of shared host code, and it is being removed from this repository. Boink's stage 1 ran Shpadoinkle continuations as Joy's `Msg` (`docs/BOINK_SIGNALS.md` 3.2).
 
 ### 5.1 Cost per update
 
@@ -484,7 +488,7 @@ Hole calls before and after the block work: TodoMVC add one item 412 to 496 down
 
 ### 5.2 jsbench against Joy
 
-`zig build bench`: `reference/joy/tests/apps/jsbench_keyed.roc` against `examples/jsbench.roc`, same labels, seed, ids and DOM. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. The bench builds the check host and turns the check off; it is not the release host (`docs/BOINK_BENCHMARKS.md:29`). Run of 2026-10-12. "script" is the click (host and DOM writes); "total" adds style and layout. Times in ms. Source: `docs/BOINK_SIGNALS.md:797-822`.
+The fork's copy of Joy's `tests/apps/jsbench_keyed.roc` (upstream: `joy:tests/apps/jsbench_keyed.roc`) against `examples/jsbench.roc`, with `zig build bench` of that date; same labels, seed, ids and DOM. Not run against 0.35.0. Headless Chromium, `--opt=speed`, `?nocheck`, median of 10 runs (5 for 10k rows), 2 warmup runs. The bench builds the check host and turns the check off; it is not the release host (`docs/BOINK_BENCHMARKS.md:29`). Run of 2026-10-12. "script" is the click (host and DOM writes); "total" adds style and layout. Times in ms. Source: `docs/BOINK_SIGNALS.md:797-822`.
 
 | Operation | Joy script | Boink script | Joy total | Boink total |
 |---|---:|---:|---:|---:|
@@ -510,7 +514,100 @@ Bytes, release, measured 2026-10-12 with `scripts/roc-build-app.sh` (`docs/BOINK
 | TodoMVC | 156,934 | 132,011 | 86,814 | 81,360 |
 | jsbench | 118,557 | 102,425 | 86,198 | 78,393 |
 
-The TodoMVC gap was about 70 KB: Roc code +39.6 KB (lift closures per zoom, box workers, lowering), data +11.7 KB, host +11.6 KB, builtins +4.2 KB. The boxy runtime is in Joy too. The template compiler's indexed form (TodoMVC 126,753 B speed) and the op list emitted in place of `Template.lower` cut the gap (`docs/BOINK_LAYERS_AND_TEMPLATES.md:203-222`). No newer Joy comparison is recorded; current Boink sizes are in `perf/sizes.tsv`.
+The TodoMVC gap was about 70 KB: Roc code +39.6 KB (lift closures per zoom, box workers, lowering), data +11.7 KB, host +11.6 KB, builtins +4.2 KB. The boxy runtime is in Joy too. The template compiler's indexed form (TodoMVC 126,753 B speed) and the op list emitted in place of `Template.lower` cut the gap (`docs/BOINK_LAYERS_AND_TEMPLATES.md:203-222`). No size of 0.35.0 is recorded here; current Boink sizes are in `perf/sizes.tsv`. Joy's README gives 27.5 KB Brotli for everything its keyed jfb page loads, of which 22.1 KB is wasm and 5.0 KB the runtime (`joy:README.md`, "Performance", a local run; of 0.33 by the review) [source]. It is not comparable with Boink's record, which is another app and raw wasm (`todomvc_tpl` 103,457 B raw; `runtime.js` 23,651 B Brotli; `perf/sizes.tsv`). Joy's runtime alone is far smaller than `runtime.js`.
+
+### 5.4 Views and programming model
+
+| Point | Joy 0.35.0 | Boink | Ahead |
+|---|---|---|---|
+| Syntax | Function calls, `div([class("x")], [text(s)])`, `class_list` | Markup, `{e}`, `class:`, `style:`, or L3 calls | Boink templates; L3 equal |
+| Match on a tag union | Roc's `match` in the view: payloads bound, exhaustive | `{#if}` with predicates; L3 `switch_on` binds no payload. `{#match}`: JF5, after the design JD1 [plan] | Joy |
+| Children of a component | A `List(Html(msg))` argument | A compile error (COMPONENT, `zig/boink/src/gen.zig:2097`). JF7, after JD1 [plan] | Joy |
+| Recursive views, several roots | Ordinary functions and lists | No recursive snippet (RENDER), one root | Joy |
+| Lists and keys | Any list expression; `Html.keyed` is optional | A path or `.keep_if`, a required key, `select=`, `window=`. A `sort_with` source is EACH SOURCE (K3, TB5 [plan]) | Boink for keys and windows, Joy for computed sources |
+| Two-way binding | None | `bind:` | Boink, less the faults of 5.5 |
+| Update cost | The whole view and a diff. `lazy` takes its inputs by hand: a lambda at the call site never matches, and a mapped `lazy` never skips (`joy-html:package/Html.roc:43-71`) | Static read and write sets, no annotation in templates | Boink |
+| Types and errors | Roc's own | Roc's, mapped to the `.boink` line, plus the target schema | Equal; Joy needs no map |
+| Raw HTML | None | None (`{@html}` "later", `docs/TEMPLATES_DESIGN.md:179`) | Equal |
+| Async | Effects return messages | `{#await}`, direct-style tasks, cancellation by block and key | Boink |
+| Custom effects | A Roc half and a JS half with one id; the build checks each id in the wasm against the JavaScript (`joy:cli/CustomEffects.roc:5-20`) | Ports by name; the build does not check the JavaScript side | Joy; no row |
+| Hot reload | A rebuilt module replays the recorded messages (`joy:www/hot.js`, 1,476 lines) | A markup edit needs no build and keeps the model | Different. Replay needs messages as data; handlers `s -> s` are closures (`docs/DEV-MODEL-KEEP.md` 4.3) |
+| Animation, native targets | Web only | FLIP and transitions; web, Blitz, DVUI (frozen), macOS (in work) | Boink |
+| Editor tools | Roc's formatter and tools | `boink lsp`, a grammar; no formatter for `.boink` | Mixed |
+
+The view that shows the difference (`joy:examples/templates/spa-pages/client/Page/Quote.roc`):
+
+```roc
+match quote {
+	NotRequestedYet | Loading => p([], [text("Loading a quote")])
+	Loaded(words) => figure([], [blockquote([], [text(words)]), element("figcaption", [], [text("Ron Swanson")])])
+	Failed(reason) => p([class("problem")], [text(reason)])
+}
+```
+
+`{#await}` covers this in Boink when a task is the source. For any other tag union a template needs one `{#if}` for each case and an extractor with a dummy default for each payload, and Roc does not find a missing case.
+
+### 5.5 Events, forms, hydration and URLs
+
+Joy's contract with the DOM is more complete than Boink's. The results in the Boink column that came from a browser are [measured]: nine cases on `628ae29` (check flavor, headless Chromium), run by the review and again by the manager; all nine reproduced. The rest, and the Joy column, is [source].
+
+| Point | Joy 0.35.0 | Boink | Planned |
+|---|---|---|---|
+| `<select>` with options from a list | Pinned through its options (`joy:www/runtime.js:430-451`) | `bind:value` over `{#each}` options, model "b": shows "a" [measured] | JF1 |
+| A handler refuses the input | The field is restored after the event, the caret kept (`:436`, `:596-600`, `:2305-2311`); test `joy:tests/check_controlled_input.mjs` | Field `abcde`, model `abc` [measured]. The engine writes only changed cells (`hostlib/engine/engine.zig:1101`) | JF1 |
+| Radio | `checked` pinned over the group | `bind:value` gives the model "true"; the static render has two `value` attributes [measured]. `bind` in `packages/html/boink.zon` has no radio case | JF1 |
+| IME | A composing field is not pinned (`joy:www/runtime.js:565`); `is_composing` in the key record | No `isComposing` in `platforms/web/www/runtime.js`. The Blitz host passes preedit and commit (`platforms/desktop/host/src/window.rs:250-256`) | JF1 |
+| SSR of form controls | A textarea's value is its text (`joy-html:package/Html.roc:471`) | Before boot: textarea empty, select "a" with model "b" [measured] | JF1 |
+| Input before hydration | Kept, and sent through the control's own handler (`joy:www/runtime.js:1065-1073`, `deliverTypedAhead` `:1925`) | The text of two `bind:` fields is erased, with `hydrated: true` and no error; a ticked box stays ticked and the model says no [measured] | JF3 |
+| A hydration mismatch | Repaired in place (`joy:www/runtime.js:928-937`); its README lists two known issues with foreign nodes | The root is cleared and mounted again, with a warning | none |
+| `stopPropagation` | `.stop_propagation()` on any handler (`joy-html:package/Attribute.roc:201`) | None: a click on a button in a `div` with a handler runs both [measured] | JF4 |
+| `preventDefault` | `.prevent_default()` (`:216`); with a key filter only the listed keys | Always on submit, and in `Html.keyboard`; not on an element handler, so `<a href onclick>` loads the page [measured] | JF4 |
+| Client-side links | `Navigation.on_link_click`; modified and middle clicks stay with the browser (`joy:www/runtime.js:2543-2553`) | None | JF4 |
+| `javascript:` URL from the model | Refused by one rule on the server and the client, in `href`, `src`, `action`, `formaction`, `xlink:href` (`joy-html:package/Attribute.roc:684-703`, `joy:www/runtime.js:648-659`) | The script ran [measured]. `docs/RECIPES.md` leaves the check to the app | JF2 |
+| Keys, document subscription | `Keyboard.on_down_keys_prevent_default` and its siblings | L3 has the same: `Html.keyboard(event, keys, prevent, k)` with a key filter, `preventDefault` and a `KeyEvent` of key, code, four modifiers and repeat (`packages/html/Html.roc:431-464`; web and desktop). Only `is_composing` is missing | none |
+| Keys, document, in a template | Not applicable | `subs` in `packages/html/boink.zon` has no `key` kind, so there is no `<boink:key>`; a window subscription gets `e.key` only. A template can mount the L3 subscription with `{@render Mod.view}` at the root. The macOS schema has `<shortcut keys>` | none |
+| Keys, element | `on_key(event, keys, f)` with the full record and a filter (`joy-html:package/Attribute.roc:611`) | The handler gets `e.key` as a `Str`, in templates and in L3 (`Html.on_key : (Str, s -> s) -> Attr(s)`, `packages/html/Html.roc:82`) | none |
+
+Joy (the two forms of its `Attribute.roc` docs):
+
+```roc
+on_click(Ignored).stop_propagation()
+on_key("keydown", ["Enter"], to_msg).prevent_default()
+```
+
+Boink (from the probe; both handlers run, and a template has no way to stop the first):
+
+```html
+<div id="backdrop" onclick={|_| open = Bool.False}><button id="in" onclick={|_| inside = inside + 1}>in</button></div>
+```
+
+| Found while writing this section | Label |
+|---|---|
+| JF2 names URL attributes. `Ctx.navigate!` gives its text to `location.assign` with no check (`packages/core/Ctx.roc:250-252`, `platforms/web/www/runtime.js:1314`), so a `javascript:` URL from data can run there too | [source]; not run |
+| The render law did not find the form faults: it compares the DOM's HTML, not live properties. The reason "Same as the Joy virtual DOM" (`docs/BOINK_SIGNALS.md:874`) does not hold for 0.35.0 | [source] |
+
+### 5.6 Verdicts
+
+| Boink's choice is better | Joy's choice is better |
+|---|---|
+| Markup, `bind:`, static read and write sets with no `lazy` to place | `match`, children and recursion in a view |
+| Writes in place, edit reports, windowed lists | Form controls, hydration of input, modifiers, link clicks, URL refusal |
+| `{#await}`, tasks, cancellation | The element key record |
+| Animation, four targets with checked vocabularies | The build check of custom effects |
+| Language server, markup edits with no build | Releases, and a published jfb table |
+
+Decisions (user, 2026-11-30, `docs/BOINK_CONSOLIDATE.md`): JF1 to JF5 and JF7 are in release 0.0.1, with the design JD1 before JF5 and JF7. The review skips message replay, `lazy`, one render for each bubbled event, `on_property`, `on_visible`, run-time tag names and (for now) recursive views.
+
+### 5.7 Method
+
+| Field | Content |
+|---|---|
+| Framework and version | joy `feab8c2` (0.35.0), joy-html `736ee7b` (0.18.0); looked at: joy-carousel 0.8.0, joy-cli-platform 0.1.0, joy-todomvc `02a8b0b` (on Joy 0.34) |
+| Date | 2026-11-30 |
+| Conditions | Boink `628ae29`, boink 0.17.0, check flavor, headless Chromium |
+| Method | Joy: read (source and tests), not run. Boink: nine browser cases and five compile rejections, run by the review; the browser cases run again by the manager. For this text the cited sources of both sides were read again, and nothing was run |
+| Not established | Joy's sizes at 0.35.0; refused input and IME on Blitz, DVUI and macOS; whether live DVUI and macOS events bubble; the byte cost of the planned rows |
+| Source | `.tmp/joy-research/` (the report, the clones, the probe; not kept) |
 
 ## 6. Elm
 
@@ -665,7 +762,203 @@ Boink implements the Shpadoinkle model (`shpadoinkle.org/concepts`) in Roc; the 
 
 What Boink adds: updates as fine-grained as Solid and Svelte 5, with no view re-run and no tree diff. Shpadoinkle had purity and lenses but used a virtual DOM and did not name places (`README.md:229`). No performance comparison with the Haskell library is recorded.
 
-## 13. Stale and conflicting statements between sources
+## 13. Kite
+
+Kite (`github.com/grayrest/kite`, "A native GUI platform for Roc") is a Roc platform with a Rust host: one boxed model, a view function, a Clay layout port, wgpu drawing and winit windows. Native has no DOM and no CSS; a second host (`host-dom`) runs the same app contract in a browser with DOM and CSS. It was called roc-solid until 2026-11-22.
+
+Status: report, 2026-11-30. Kite at `05bd02e` (2026-11-23, the head of `main`), Boink at `36d0aee`. Kite was read, not built or run. Every Kite number is Kite's own, with its source, except the counts marked [measured]. No time or size in this section compares the two.
+
+### 13.1 Summary
+
+| Area | Boink | Kite | Ahead | Why |
+|---|---|---|---|---|
+| Model and handlers | One model, `s -> s`, no `Msg` | One model, `model, Event -> model`, no `Msg` | Equal | The README says "the Elm Architecture", but the code has no `Msg` and no `update` (13.3) |
+| Update cost | Only the holes whose read set meets the write set | The whole view, flatten and layout on each rebuilt frame; on web a diff instead of the layout | Boink by design; no common run | 13.4 |
+| View language | Markup, or L3 values built once | Plain Roc over the model: any `match`, list or function | Kite for expression, Boink for markup and precision | 13.5 |
+| Composition | Lenses (modify-shaped) | `Ui.mount(view, get, set)` | Boink | 13.4 |
+| Types | A schema per target; typed values through encoders on native targets | Typed style tokens, `Role`, `Id` from a registry | Mixed | 13.5 |
+| Form values, IME, URLs | Gaps of 5.5 (JF1, JF2) | Values asserted on each frame, not while composing; an allow list of schemes | Kite | 13.6 |
+| Async | Direct-style tasks, `{#await}`, cancellation | Commands as data, a route key, superseded answers dropped | Boink | 13.7 |
+| SSR, hydration | Static render, hydration | No renderer; a "sync frame" that can adopt nodes | Boink | 13.8 |
+| Native | Blitz (CSS), DVUI (frozen), macOS (in work) | Own renderer, fifteen widgets and a data grid; Android e-ink | Kite for widgets; Boink for CSS and the accessibility bridge | 13.8 |
+| Dev loop | `boink dev`: markup edits with no build, model kept | `roc main.roc` hot reload, native only | Boink for markup | 13.9 |
+| Testing | `.scm` specs on several hosts, render law, hole counts, allocation gates | Headless gates per feature, an ARIA table, roc-signals scripts | Mixed | 13.9 |
+| Maturity | No release tag, no outside users | No release tag, one author, who reports about two dozen own apps in daily use | Kite in use, Boink in CI | 13.2 |
+
+### 13.2 What it is, and its maturity
+
+| Point | Kite | Source |
+|---|---|---|
+| Licence | MIT | `kite:LICENSE` |
+| History | 1,379 commits by one author, 2026-07-18 to 2026-11-23; public since 2026-11-23 | [measured] `git log`; GitHub API |
+| Releases | No tag, no release, no CI file. "Pre-release", "publicly available for feedback", "nobody's using it to make money" | [measured]; `kite:README.md` |
+| Size | 200,457 lines of Rust under `crates/`, 24,378 lines of Roc in the platform, 10,779 in four apps (a RealWorld client, a notes viewer, a SQL browser, an animation demo) | [measured] with `wc`; gates and comments included |
+| Toolchain | Roc 0.1-rc1 and Rust 1.98.1 in the README; the last commits migrate to Roc `f20c86`. Built with the author's own tool, trantor | `kite:README.md`, `git log` |
+| Operating systems | Developed on macOS; code for Linux, Windows and Android exists; the README names no supported system | [inferred] |
+| Dependencies | A git branch of Vello (the `vello` feature), vendored `hayro`, a git submodule for Markdown | `kite:Cargo.toml`, `kite:.gitmodules` |
+
+Its history is a result in itself. Kite v1 was a signals platform (Solid semantics: a component runs once, slots are bound to signals). It was frozen on 2026-09-23 and deleted on 2026-11-23 (commit `9795a0c`, 16,160 lines), in favour of the immediate-mode platform.
+
+| Finding of Kite's design logs | What it says for Boink |
+|---|---|
+| An immediate view over a host-owned cell store costs O(all state) per event, because the view reads the whole model; "the only way below O(N) is lazy/fine-grained reads, which IS reactivity" (`kite:notes/2026-07-24-immediate-mode-design-log.md`, round 3) | It agrees with Boink's premise. Kite's way out was one boxed Roc model, as Boink has, and to pay for the view |
+| The todo on signals needed 14 framework imports; now "the tree and the attrs" (`kite:examples/im-todo/main.roc:24-27`) | What Kite left was the API size of signals. `boink` hides Boink's labels in templates; hand-written L3 still shows them (2.4.4) |
+| Layout was about 69 % of the frame at 50,000 nodes and 75 % at 7 (`kite:notes/2026-07-28-state-and-write-path-design-log.md`) | A limit on Boink's claims: where layout is most of the frame, fine-grained holes save the smaller part. It says nothing about web, where the browser does the layout |
+
+### 13.3 Writing an app
+
+The Kite todo is 148 lines with comments. The row and one handler (`kite:examples/im-todo/main.roc:93-114`):
+
+```roc
+row_view : Todo -> View(Model)
+row_view = |todo|
+    View.row({})
+        .id(todo_id(todo))
+        .append(View.button({}).on_click(toggle(todo.id)).label(if todo.done { "[x]" } else { "[ ]" }))
+        .append(View.text(todo.label))
+        .append(View.button({}).on_click(remove(todo.id)).label("x"))
+
+toggle : U32 -> (Model, Event -> Model)
+toggle = |key| |model, _event| {
+    ..model,
+    todos: List.map(model.todos, |t| if t.id == key { { ..t, done: !t.done } } else { t }),
+}
+```
+
+The Boink row (`examples/todomvc_tpl/TodoMvc.boink:40-46`, the edit field left out):
+
+```html
+{#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}
+	<li animate:flip class:completed={todo.done} class:editing={todo.editing}>
+		<div class="view">
+			<input class="toggle" type="checkbox" bind:checked={todo.done} />
+			<label ondblclick={|_| todo = { ..todo, editing: Bool.True, draft: todo.title }}>{todo.title}</label>
+			<button class="destroy" onclick={|_| drop(todo)}></button>
+		</div>
+	</li>
+{/each}
+```
+
+| Point | Kite | Boink |
+|---|---|---|
+| An item handler | Captures the key and searches the list when it fires: O(n) for each click | Writes the item through its lens |
+| The root | The app writes 15 fields by hand: `windows`, `names`, `init`, and a `view` record with `tree`, `handlers`, `scenes`, `maps`, `markers`, `marker_art`, `names`, `router`, `cmds_of`, `clear_cmds`, `on_key`, `observe` (`kite:examples/im-todo/main.roc:56-75`) | `init!` and markup |
+| Rules for speed | "Name every hot collection so it sorts after every scalar your handlers write", or the write copies the list; a function that writes must be boxed and return the model directly (`kite:notes/2026-07-28-state-and-write-path-design-log.md`, Q4, Q7) | None in templates. L3: labels (2.4.4), modify lenses |
+
+### 13.4 Update cost and composition
+
+| Point | Kite | Boink |
+|---|---|---|
+| One frame, native | `view()`, flatten, Clay layout, commands, paint; no diff, no retained scene (`kite:crates/host-im/src/window/mod.rs`) | Holes called again, changed cells written, then Blitz's style and layout |
+| One frame, web | `view()`, flatten, a diff of two flat arrays, a patch (`kite:crates/host-dom/src/recon.rs`) | Holes called again, changed cells written; no tree built or diffed |
+| Hover | A restyle in the host, no Roc call. The view runs only for an element that opted in (`hover_reactive`) | CSS on web and Blitz |
+| Nested state | `Ui.mount` wraps each handler, `set(model, h(get(model), ev))` (`kite:crates/host-im/roc/Ui.roc:149`), O(nodes x depth) for each rebuild. The parent still holds the part when `h` writes it, so a list in it is copied [inferred; not measured on Kite] | `over` lenses, lifted once. Get/set was 1.79 s against 0.00 s for 20,000 writes to a 100,000-element list (`docs/BOINK_SIGNALS.md:279-288`) |
+| Long lists | `Ui.virtual` builds the window only; row extents are estimated and then measured; columns and a wrapping plane too | `window=` with a fixed row height; rows only |
+| A one-row write in 10,000 rows | 56 B at `--opt=size` and `speed`, 80,064 B at `dev` [source: the same log, Q8] | Gated: `tests/e2e/copies_test.roc` (below 4 KB), `tests/e2e/alloc_limits.txt` |
+| Compile cost | `Ui.mount` of a real widget: 12 call sites 9.1 s and 911 MB. Before a local compiler patch, 3 sites passed 15.1 GB and were killed [source: `kite:notes/2026-08-13-mount-cost-remeasured.md`] | Not measured on this shape |
+| Run time | The view of 607 nodes and 202 handlers 0.45 ms; a view with 4,000 handlers 32.70 ms, then 3.11 ms after a quadratic append was fixed; 2,000 cards with 18,000 animations 16.54 ms of a 16.67 ms frame [source: the same log; `kite:notes/2026-08-15-colorhunt-design-log.md`] | 2.7, 5.2 |
+
+Both sides need care. Kite's numbers are from one machine, and its log keeps the ones that were wrong. Boink's gates count hole calls and allocations, not frame time, and no large native Boink app is recorded here.
+
+Two Kite findings hold for any Roc host: a host must hand the model to a handler and take it back (a lent model has two references, so each write copies), and an allocation gate must count bytes, since a copy of 80 KB is also one allocation. Boink has both (`docs/BOINK_SIGNALS.md:517`; `tests/e2e/alloc_limits.txt` has calls and bytes).
+
+### 13.5 View language, types, identity, components
+
+| Point | Kite | Boink |
+|---|---|---|
+| View language | Method chains, `View.col({}).style(St.pad(All, 16).gap(12)).append(...)` | Markup, or L3 |
+| `match`, children, recursion | Plain Roc | `{#match}` JF5 and children JF7 are [plan]; no recursive snippet |
+| Styles | Typed tokens with variants (hover, reduced motion), transitions, springs, presence; one resolver feeds Clay and a CSS emitter | CSS and Tailwind (web, Blitz) |
+| Identity | `Id.of(names, "row", 42)`: the name must be in the app's registry. A literal that is not there crashes at `roc check` by constant folding, so the typo does not ship (`kite:crates/host-im/roc/Id.roc:346-372`) | Element ids are strings. `Ctx.focus!` takes a selector, "Nothing when none matches" (`packages/core/Ctx.roc:274-279`), so a typo is silent |
+| Keys | By `.id`, optional; `Ui.virtual` requires a key function; other nodes go by position | Required in `{#each}`; the debug check reports duplicates |
+| Accessibility types | `Role`, with 24 constructors and state methods. A role with a state that WAI-ARIA forbids stops the frame at run time (`kite:tests/integration/im-conform/bad.roc`) | HTML's elements; no ARIA check in `boink` or in the HTML schema |
+| Components | Fifteen widgets in the platform, no Dialog. A package cannot import the platform, so it cannot build a `View`; passing the functions in was probed and dropped (`kite:notes/2026-08-12-widget-system-design-log.md`, Q1 to Q6) | `packages/ui` (L3, with dialogs), template components; a package can export a `View` |
+| Data grid | Sort, filter, resize, pinned columns, tree rows, cell edit; designed for about 30 columns and 100,000 rows; the demos have 134 and 60 rows | TB (`docs/BOINK_TABLES.md`) is the data side; no grid widget |
+
+### 13.6 Events, forms, focus
+
+| Point | Kite | Boink |
+|---|---|---|
+| Event data | One tag union with records: `Click({ x, y, clicks, mods })`, `Wheel`, `Dragged`, `Context`, `Typed(Str)`, `FocusMove({ to, cause })` (`kite:crates/host-im/roc/Event.roc:93-505`). One handler slot for an element; the handler matches and ignores the rest | A `Str` for element handlers; records for document keys and files |
+| Controlled field, web | `SetProp` goes out on each frame, not diffed, and writes only where the live value differs (`kite:crates/host-dom/src/recon.rs:696-702`, `js/applier.mjs:468-478`) | Written only when the cell changed: a refused input stays (5.5, JF1) |
+| IME | Web: no write while composing, the text delivered at `compositionend`, keys of a composition ignored (`applier.mjs:1082`, `:1164-1175`). Native: preedit through winit | Web: no handling (JF1). Blitz: preedit and commit |
+| URLs | One allow list (`http`, `https`, `mailto`, `tel`), with the scheme parsed as a browser does, for links and for `Cmd.Navigate`. A refused link has no `href` and is reported (`kite:crates/host-dom/src/url.rs:10-53`, `host.rs:552-556`). Native links have their own list | None (JF2); `Ctx.navigate!` is not in that row (5.5) |
+| Focus | Host-owned names; one tab order function for both hosts; a move is announced before it happens, and the app can replace it | The browser's and Blitz's own order; `Ctx.focus!` after an update |
+| Text editing | Undo for each field, which an element can take over (`View.on_undo`); rich text with editable spans | Web: the browser's. Desktop: no undo found in our host source or Blitz patches [source; not run] |
+| Controls | Drawn (native) or elements with ARIA (web); no native `<select>` | HTML's own controls on web and Blitz |
+
+### 13.7 Async
+
+| Point | Kite | Boink |
+|---|---|---|
+| Shape | A handler puts `Cmd` values in the model; the host drains them (`cmds_of`, `clear_cmds`) and answers through one `router(key, request, model, event)` | Direct-style tasks, `{#await}`, `<boink:effect key=>` |
+| Superseding | `Net.Replace(key, request)` drops the older answer, `Net.Send` keeps all (`kite:platform/interfaces/net/Net.roc`) | A new key cancels the task and its HTTP request |
+| Several steps | One route key for each step; no continuation crosses | `Task.all!`, `race!`, `timeout!`, scopes |
+| Services | HTTP, audio, SQL, documents, processes, files under one root. Each is a crate that a world file wires, so an app links only what it names | HTTP, timers, files, WebSockets, clipboard, processes; all in the host |
+| Missing, by its own census | WebSockets, file dialogs, clipboard read, notifications, tray, bundles (`kite:notes/2026-09-30-tauri-gap-census.md`) | n.c. |
+
+### 13.8 Targets, SSR and accessibility
+
+| Point | Kite | Boink |
+|---|---|---|
+| Native | winit windows, declared as a function of the model, with a close veto; Android e-ink with pen input | Blitz with several windows; DVUI; macOS in work |
+| Web | `host-dom`: the browser's layout, hover and breakpoints in CSS. Images, a worker and float flips are open (`kite:crates/host-dom/src/lib.rs`) | The main target |
+| One vocabulary | `View` and `St` for native and web (an app names one platform, so it has an entry file for each); pixel parity is not a goal | HTML for web and Blitz; DVUI and macOS have their own (user decision D1) |
+| SSR | None. A comment says "a server-rendered page plus this IS hydration", but no server renderer exists. Adoption is by a pre-order number in `data-n` and the tag; on drift it creates nodes | `Html.render` and hydration, with the gaps of 5.5 (JF3) |
+| A trap on web | A fresh instance adopts the page; the model is lost; after a budget of restarts, `onFatal` (`kite:crates/host-dom/js/applier.mjs:182-220`) | The error is thrown again and the instance stays in use (`platforms/web/www/runtime.js`, `guarded`) |
+| Accessibility, web | Roles and 22 `aria-*` attributes [source: `kite:notes/2026-08-18-platform-gap-census.md`] | HTML's |
+| Accessibility, native | None: no AccessKit in `Cargo.lock`; its own census ranks it in tier 1, and only tests read the semantic tree | AccessKit on Blitz and DVUI, with AT-SPI tests (`tests/desktop/a11y`, `tests/dvui/a11y`) |
+
+### 13.9 Dev loop and tests
+
+| Point | Kite | Boink |
+|---|---|---|
+| Dev loop | `roc main.roc`: the compiler swaps code in the running process. The host wakes each 250 ms and reads the compiler's generation counter, since an idle loop calls no Roc (`kite:crates/host-im/src/hotreload.rs`); it depends on an unversioned internal layout. No web reload that keeps the model | `boink dev`: markup edits with no build, the model kept (web, desktop); a Roc edit is a build |
+| Seeing why | `--journal`: for each event its cause and the changes of the model, with paths and values, from a capture by the derived encoder (`kite:crates/host-im/src/journal.rs`). 0.26 ms for each event in its RealWorld app, 6.8 to 10.2 ms for a large model [source] | `boink explain` (static sets), counts of hole calls, reactivity counters in specs. No log of what a handler changed in the model |
+| Gates | 168 recipes in one list (`kite:Justfile:101-110`), each an app with a probe in the host. Its notes record seven gates that could not fail, and the rules that followed (`kite:notes/2026-07-28-standing-hazards.md`) | Goldens, a mutant for each fix, the render law, specs on several hosts |
+| UI scripts | The roc-signals script format, 20 of its 56 commands, on the real engine without a window. Its main script is roc-signals' Conduit and is not in the repository | `.scm` specs, also from roc-signals; native, web, desktop and DVUI runners |
+| Accessibility tests | Each widget against WAI-ARIA, each state in a pair, references that must resolve (`kite:crates/host-im/src/gconform.rs`) | AT-SPI trees of desktop apps |
+| CI | None in the repository | `scripts/ci.sh`; macOS CI |
+
+### 13.10 What Boink could take from Kite
+
+| # | Item | Do we lack it? | Rough cost |
+|---|---|---|---|
+| 1 | URL rule: check `navigate!` too, parse the scheme as the browser does, consider an allow list for links | Yes. JF2 is not built, has the scheme spellings, and does not name `navigate!` | Small, in JF2 |
+| 2 | Form values: assert the live property, not only on a changed cell; no write while composing | Yes, planned (JF1). Joy restores the event's control; Kite writes every controlled value on each frame, which Boink should not take | In JF1 |
+| 3 | A journal in check and dev builds: event, handler, write set, changed model paths with values | Yes. The derived encoder can give the capture [inferred]; nothing in release | Medium |
+| 4 | Focus targets that the compiler checks: a `ctx.focus!("#id")` literal against the template's ids | Yes | Small |
+| 5 | Static ARIA check: a role with a state it does not support, a reference to an id that the template does not have | Yes; the HTML vocabulary is open | Small to medium, boink only |
+| 6 | Recovery from a trap on web: a restart with a budget, then `onFatal` | Yes. Hydration is the adopt step; the model is lost unless `keep` saved it | Medium |
+| 7 | Undo in desktop text fields | Not found; run Blitz first | Small to check |
+| 8 | Measured row heights and windowed columns | Yes: `window=` has a fixed height | Large, after TB |
+
+Skip: running the whole view for each event; get/set mounts; the root record that the app writes; commands in the model; an own renderer and layout in place of CSS; an own tab order in place of the browser's; widgets only in the platform; the poll of the compiler's reload counter.
+
+### 13.11 Where each choice is better
+
+| Boink | Kite |
+|---|---|
+| The work of an event is bounded by the sets, not by the view | No labels and no promises to keep: a view is a plain function and cannot be stale |
+| CSS, and the same markup on web and Blitz | One vocabulary on every target |
+| Async in direct style, with cancellation | More widgets, text editing and drawing on native |
+| SSR and hydration | Rules for controlled input, IME and URLs on web |
+| A native accessibility bridge; CI | Roles checked against WAI-ARIA |
+| No field-order rule for speed | Daily use in real apps, by its author |
+
+### 13.12 Method
+
+| Field | Content |
+|---|---|
+| Framework and version | Kite, `github.com/grayrest/kite`, `05bd02ec625708a1323a2c4a32ae8076a16c7bd1` |
+| Date | 2026-11-30 |
+| Conditions | Boink `36d0aee`. Nothing of Kite was built or run |
+| Method | Read: the README; the examples `im-counter` and `im-todo`; parts of the platform (`Ui`, `View`, `Event`, `Cmd`, `Env`, `Id`, `Window`, `Role`, `Grid`), of `host-im` (journal, hot reload, spec runner, settle, conformance gate) and of `host-dom` (applier, reconciler, URL rule); parts of about fifteen design notes and plans. Counted with `git log`, `wc` and `grep`. Most of the Rust was not read |
+| Not established | Whether it builds and its gates pass, on Linux or anywhere; frame times and sizes today; how the web host behaves in a browser; trantor and the Markdown submodule (not cloned); the probe results (not all are in the repository) |
+| Decisions | None yet |
+| Source | A clone under `.tmp/kite-research/` (not kept) |
+
+## 14. Stale and conflicting statements between sources
 
 | Statement | Sources | Resolution |
 |---|---|---|
@@ -678,10 +971,13 @@ What Boink adds: updates as fine-grained as Solid and Svelte 5, with no view re-
 | Boink sizes differ between docs | `docs/BOINK_SIGNALS.md` 7.2 (2026-10-12), 2.7 (`c4792ca`), `perf/sizes.tsv` (`1ae000e`) | Different dates, flavors and `--opt`; each is given with its conditions; `perf/sizes.tsv` is the current record |
 | [plan] rows of the roc-signals review now built: K1, T10, L0 to L2, SP0 to SP2c, FZ1, BM0 and BM1 | `git log` | Status column in 2.9 |
 | The roc-gui and Terrocotta comparison named write modes as Boink's worst pitfall and counted about 20 concepts | `docs/gpu/comparison-terracotta-roc-gui.md` (2026-11-19) | Revised there (section R, 2026-11-26) and in sections 9 and 10 |
+| Section 5 described Joy 0.34 through a fork (`render`, a Zig host) | `joy:platform/main.roc:1-7`, `joy:host/host.rs` | Section 5 is against 0.35.0 (2026-11-30). 5.1 to 5.3 keep the fork's runs, with their dates |
+| A property hole is not restored: "Same as the Joy virtual DOM" | `docs/BOINK_SIGNALS.md:874`; `joy:www/runtime.js:596-600` | Stale: Joy restores the control. JF1 replaces it (5.5) |
+| "Not ported: pointer events, `stopPropagation`, ..." | `docs/BOINK_SIGNALS.md:877`; `pointerData` in `platforms/web/www/runtime.js` | Partly stale: pointer data exists. `stopPropagation` is JF4 |
 
-## 14. Adding a comparison
+## 15. Adding a comparison
 
-Add the framework to the summary table of section 1 that fits it. If the comparison is in depth, give it its own section (Boink against that one framework), before section 13. Add a row to section 13 if it makes an older statement stale. Use this template:
+Add the framework to the summary table of section 1 that fits it. If the comparison is in depth, give it its own section (Boink against that one framework), before section 14. Add a row to section 14 if it makes an older statement stale. Use this template:
 
 | Field | Content |
 |---|---|
