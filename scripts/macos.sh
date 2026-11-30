@@ -75,6 +75,14 @@
 #   scripts/macos.sh shot APP          screenshots (item 5): `start` and `render` with BOINK_SHOT, in the
 #                                      light and the dark appearance, into .tmp/macos/shots/
 #                                      APP-light.png and APP-dark.png, for a person; not compared
+#   scripts/macos.sh window APP        the window (item 2), checked: `start`, `resize 800 600`,
+#                                      `resize 640 480` (the content and the page take the size), then
+#                                      `close` (performClose: the app must end, exit 0, after the line
+#                                      `close: the app terminates`); .tmp/macos/APP.window.out
+#   scripts/macos.sh window-report APP the window, reported (not judged): the key view loop (`keyloop`)
+#                                      after the start and after tests/macos/keyloop-NAME.steps when
+#                                      there is one, with Full Keyboard Access off and on
+#                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -597,6 +605,41 @@ shot() { # app
 	return $bad
 }
 
+# The window (item 2), checked: two resizes, then close.
+window() { # app
+	local app=$1 out=$OUT/$1.window.out steps=$ROOT/$OUT/window.steps code=0
+	printf 'start\nresize 800 600\nresize 640 480\nclose\n' > "$steps"
+	run_steps "$app" "$steps" "$out" || code=$?
+	echo "macos: window $app: exit $code, transcript:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.window.err" "window $app"
+	if grep -q '^FAIL' "$out"; then echo "macos: FAIL window $app: a step failed"; return 1; fi
+	[ "$(tail -1 "$out")" = "close: the app terminates" ] || { echo "macos: FAIL window $app: the last line is not 'close: the app terminates'"; return 1; }
+	[ "$code" -eq 0 ] || { echo "macos: FAIL window $app: exit $code after close"; return 1; }
+	echo "macos: window $app: pass (both sizes taken; the app ended with exit 0 when its window closed)"
+}
+
+# The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
+window_report() { # app
+	local app=$1 name=${1%_tpl} steps=$ROOT/$OUT/keyloop.steps mode code
+	{
+		echo start
+		echo keyloop
+		if [ -f "tests/macos/keyloop-$name.steps" ]; then
+			grep -v -e '^start$' -e '^#' -e '^$' "tests/macos/keyloop-$name.steps"
+		fi
+		echo fullscreen
+	} > "$steps"
+	for mode in 0 2; do
+		code=0
+		run_steps "$app" "$steps" "$OUT/$app.keyloop-$mode.out" -AppleKeyboardUIMode "$mode" || code=$?
+		echo "macos: window-report $app, AppleKeyboardUIMode $mode: exit $code"
+		grep -e '^keyloop' -e '^fullscreen' -e '^FAIL' "$OUT/$app.keyloop-$mode.out" | sed 's/^/  /' || true
+		grep -e 'keyloop:' -e 'fullscreen:' -e 'key window' "$OUT/$app.keyloop-$mode.err" | sed 's/^/  /' || true
+	done
+	return 0
+}
+
 # The examples of a word: APP, or every example for `all`.
 apps_of() { # word
 	local f
@@ -617,8 +660,9 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant | gated/ax) todo+=("$kind $app") ;;
+			gated/edit | gated/edit-mutant | gated/ax | gated/window) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
+			report/window) todo+=("window-report $app") ;;
 			gated/shot | report/edit | report/edit-mutant | report/ax) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
@@ -732,6 +776,8 @@ edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; 
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
+window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
+window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;

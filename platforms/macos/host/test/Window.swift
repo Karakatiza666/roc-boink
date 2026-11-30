@@ -1,0 +1,152 @@
+// The window steps of the test build's step mode (runner QA item 2): the key view loop, a
+// resize, full screen and close, through the window's own API (no window server events).
+// The Linux test host has none of them. Each prints its own lines and no `=` line.
+//
+//     keyloop           `keyloop A > B > ...`: from the window itself as first responder,
+//                       `selectNextKeyView` until a view comes again (at most 64): each first
+//                       responder as its element's tag and text (`text-field "What needs to
+//                       be done?"`), `?CLASS` for a view of no element; `keyloop empty` when
+//                       no view takes the focus. Full Keyboard Access (AppleKeyboardUIMode)
+//                       decides whether buttons are in the loop; the log has it
+//     resize W H        the window's content gets the size W x H (`setContentSize`), then a
+//                       layout: `resize W H: content WxH, page WxH`; the step fails unless
+//                       the content and the page (the scroll view over the document) are W x H
+//     fullscreen        `toggleFullScreen`, then the run loop until the window is in full
+//                       screen (at most 5 s), and back: `fullscreen on: content WxH` and
+//                       `fullscreen off: content WxH`, or `fullscreen: not entered in 5 s`
+//     close             `performClose`, as the close button does: the app ends when its last
+//                       window closes, so the transcript is written first and the last line,
+//                       `close: the app terminates`, comes from the app's willTerminate
+//                       notification; still running 5 s later is a failed step
+
+import AppKit
+
+extension StepRun {
+    static let windowVerbs: Set<String> = ["keyloop", "resize", "fullscreen", "close"]
+    static let maxKeyLoop = 64
+
+    /// Run `w` if it is a window step; false for any other verb.
+    func windowStep(_ w: [String]) throws -> Bool {
+        switch w[0] {
+        case "keyloop":
+            if w.count != 1 { throw Stop.bad }
+            keyLoop()
+        case "resize":
+            guard w.count == 3, let width = Int(w[1]), let height = Int(w[2]), width > 0, height > 0 else { throw Stop.bad }
+            try resize(width, height)
+        case "fullscreen":
+            if w.count != 1 { throw Stop.bad }
+            fullScreen()
+        case "close":
+            if w.count != 1 { throw Stop.bad }
+            try closeWindow()
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// The element a responder stands for: a field editor stands for its text field, a view
+    /// for the nearest element view that holds it.
+    func responderWord(_ r: NSResponder?) -> (word: String, key: ObjectIdentifier?) {
+        guard let r else { return ("none", nil) }
+        if r === host.window { return ("window", ObjectIdentifier(r)) }
+        var view = r as? NSView
+        if let editor = r as? NSTextView, editor.isFieldEditor, let owner = editor.delegate as? NSView { view = owner }
+        var cursor = view
+        while let v = cursor {
+            if let n = host.byView[ObjectIdentifier(v)] {
+                let label = text(n)
+                return (label.isEmpty ? StepRun.tag(n) : "\(StepRun.tag(n)) \"\(label)\"", ObjectIdentifier(v))
+            }
+            cursor = v.superview
+        }
+        return ("?" + StepRun.className(r), ObjectIdentifier(view ?? r))
+    }
+
+    /// `keyloop`: the key view loop as Tab walks it.
+    func keyLoop() {
+        let window = host.window
+        fputs("boink-macos: keyloop: full keyboard access \(NSApp.isFullKeyboardAccessEnabled), autorecalculates the key view loop \(window.autorecalculatesKeyViewLoop), initial first responder \(StepRun.className(window.initialFirstResponder))\n", __stderrp)
+        _ = window.makeFirstResponder(nil)
+        var words: [String] = []
+        var seen = Set<ObjectIdentifier>()
+        var closed = false
+        for _ in 0..<StepRun.maxKeyLoop {
+            window.selectNextKeyView(nil)
+            let (word, key) = responderWord(window.firstResponder)
+            guard let key, word != "window" else { break }
+            if !seen.insert(key).inserted {
+                closed = true
+                break
+            }
+            words.append(word)
+        }
+        _ = window.makeFirstResponder(nil)
+        if words.isEmpty {
+            out.line("keyloop empty")
+        } else {
+            out.line("keyloop " + words.joined(separator: " > ") + (closed ? "" : " (not closed after \(StepRun.maxKeyLoop))"))
+        }
+    }
+
+    /// `resize W H`.
+    func resize(_ width: Int, _ height: Int) throws {
+        let window = host.window
+        window.setContentSize(NSSize(width: CGFloat(width), height: CGFloat(height)))
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.display()
+        let content = StepRun.sizeWord(window.contentView?.bounds.size)
+        let page = StepRun.sizeWord(host.page.frame.size)
+        out.line("resize \(width) \(height): content \(content), page \(page)")
+        let want = "\(width)x\(height)"
+        if content != want || page != want {
+            out.line("FAIL: resize \(width) \(height): the content is \(content) and the page \(page), not \(want)")
+            throw Stop.failed
+        }
+    }
+
+    /// Run the run loop until `done` holds, at most `seconds`; whether it held.
+    func waitFor(_ seconds: Double, _ done: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        return done()
+    }
+
+    /// `fullscreen`: into full screen and back.
+    func fullScreen() {
+        let window = host.window
+        try? makeKeyWindow()
+        fputs("boink-macos: fullscreen: collection behavior \(window.collectionBehavior.rawValue), style mask \(window.styleMask.rawValue)\n", __stderrp)
+        window.toggleFullScreen(nil)
+        guard waitFor(5, { window.styleMask.contains(.fullScreen) }) else {
+            out.line("fullscreen: not entered in 5 s")
+            return
+        }
+        out.line("fullscreen on: content \(StepRun.sizeWord(window.contentView?.bounds.size))")
+        window.toggleFullScreen(nil)
+        guard waitFor(5, { !window.styleMask.contains(.fullScreen) }) else {
+            out.line("fullscreen: not left in 5 s")
+            return
+        }
+        out.line("fullscreen off: content \(StepRun.sizeWord(window.contentView?.bounds.size))")
+    }
+
+    /// `close`: the close button's action; the app must end.
+    func closeWindow() throws {
+        let transcript = out
+        _ = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            transcript.line("close: the app terminates")
+            transcript.flush()
+        }
+        out.line("close: performClose")
+        // The app may end inside the run loop below: what the steps wrote is out first.
+        out.flush()
+        host.window.performClose(nil)
+        _ = waitFor(5) { false }
+        out.line("FAIL: close: the app still runs 5 s after performClose (window visible \(host.window.isVisible))")
+        throw Stop.failed
+    }
+}
