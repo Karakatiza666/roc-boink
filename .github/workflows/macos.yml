@@ -38,6 +38,7 @@ jobs:
       oses: ${{ steps.pick.outputs.oses }}
       releases: ${{ steps.pick.outputs.releases }}
       shots: ${{ steps.pick.outputs.shots }}
+      outside: ${{ steps.pick.outputs.outside }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -61,6 +62,7 @@ jobs:
             # macos-15 always; `os macos-26` lines add a runner version to the core jobs (apps, specs, bundles, releases).
             echo "releases=$(list release)"
             echo "shots=$(list shot)"
+            echo "outside=$(has outside)"
             echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
@@ -615,4 +617,97 @@ jobs:
         with:
           name: log-probe
           path: '*.log'
+          retention-days: 7
+
+  # An outside user's build (QA item 6; scripts/macos-outside.sh). The release host is built in the checkout with
+  # Xcode (the shape a release would ship), then only what a user would get is copied to a directory outside the
+  # checkout (no .git, tests, .tmp, docs) and counter_tpl and stopwatch_tpl are built there with the Command Line
+  # Tools selected: (a) with .tbd stubs generated there from the CLT SDK; (b) with no Apple tools (a clean
+  # environment, DEVELOPER_DIR pointing nowhere) and the stubs taken from the checkout's build, which is measured
+  # only and never shipped. The release has no macOS part yet (scripts/release.sh is web only), so `stage` copies
+  # the closest stand-in; the gaps are listed in the summary. To point it at a real release later, replace the
+  # `stage` step by the unpacking of its archive into the same directories.
+  outside:
+    needs: select
+    if: needs.select.outputs.outside == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v6
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host (release)
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: stage what a user would get, twice, outside the checkout
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/outside
+          { echo "### Outside build (Command Line Tools)"; echo; } | tee -a .tmp/outside/summary.md
+          scripts/macos-outside.sh stage "$RUNNER_TEMP/user/a" 2>&1 | tee outside-stage-a.log
+          scripts/macos-outside.sh stage "$RUNNER_TEMP/user/b" 2>&1 | tee outside-stage-b.log
+          scripts/macos-outside.sh gaps 2>&1 | tee outside-gaps.log
+      - name: select the Command Line Tools
+        shell: bash
+        run: |
+          set -o pipefail
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          # The select-xcode action put DEVELOPER_DIR in the environment, which wins over xcode-select.
+          echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
+          { echo "- developer dir: $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcode-select -p)"; DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc --version 2>&1 | head -1 | sed 's/^/- swiftc: /'; echo "- SDK $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --sdk macosx --show-sdk-version)"; } | tee -a .tmp/outside/summary.md
+      - name: swiftc -typecheck of the host with the Command Line Tools' Swift
+        continue-on-error: true
+        shell: bash
+        run: scripts/macos.sh typecheck 2>&1 | tee outside-typecheck.log
+      - name: (a) stubs generated from the CLT SDK
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          echo "#### (a) stubs from the CLT SDK" | tee -a .tmp/outside/summary.md
+          scripts/macos-outside.sh stubs "$RUNNER_TEMP/user/a" 2>&1 | tee outside-a-stubs.log
+          for app in counter_tpl stopwatch_tpl; do
+            scripts/macos-outside.sh build "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log
+            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log
+          done
+      - name: (b) no Apple tools, stubs from the build (measured, not shipped)
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          echo "#### (b) no Apple tools, the checkout's stubs" | tee -a .tmp/outside/summary.md
+          scripts/macos-outside.sh bundled "$RUNNER_TEMP/user/b" 2>&1 | tee outside-b-stubs.log
+          for app in counter_tpl stopwatch_tpl; do
+            scripts/macos-outside.sh build "$RUNNER_TEMP/user/b" "$app" bare 2>&1 | tee -a outside-b.log
+            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/b" "$app" 2>&1 | tee -a outside-b.log
+            if cmp -s "$RUNNER_TEMP/user/a/out/$app" "$RUNNER_TEMP/user/b/out/$app"; then
+              echo "- $app: (a) and (b) are byte-identical" | tee -a .tmp/outside/summary.md
+            else
+              echo "- $app: (a) and (b) differ (or one is missing)" | tee -a .tmp/outside/summary.md
+            fi
+          done
+      - name: job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .tmp/outside/summary.md ]; then cat .tmp/outside/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: outside
+          path: |
+            *.log
+            .tmp/outside/*.md
+            .tmp/outside/*.log
+          include-hidden-files: true
           retention-days: 7
