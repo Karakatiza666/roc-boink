@@ -35,6 +35,9 @@
 #   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
 #              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line
 #              Tools selected, with stubs made from the CLT SDK (a) and with no Apple tools (b, measured only)
+#   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
+#              and the two apps built on the runner, the specs run by scripts/safari-spec.py, the verdict lines
+#              compared with the goldens; the summary shows the Safari version and the JSPI check (no flag)
 #   os macos-26 a second runner version: the apps, specs, bundles and releases jobs run on macos-15 and on
 #              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
@@ -101,6 +104,7 @@ window todos_tpl
 #release todos_tpl
 #release gallery_tpl
 #outside
+#safari
 #shot about_tpl
 #shot stopwatch_tpl
 #shot todos_tpl
