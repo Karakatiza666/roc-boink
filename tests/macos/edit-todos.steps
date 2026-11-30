@@ -1,0 +1,35 @@
+# examples/macos/todos_tpl: the Edit menu on a text field, through its field editor (runner QA
+# item 1; scripts/macos.sh edit). Mac only: the Linux test host has no menu. The window is made
+# key, so the menu's nil-target actions reach the focused field; each key goes through the main
+# menu's key equivalents, then the run loop runs once (one undo group per key, as per event).
+# After each edit: the field's text, the value the engine wrote back (the model), the
+# pasteboard, the caret.
+start
+key-window
+type text-field "milk"
+key cmd+a
+caret text-field
+key cmd+c
+pasteboard
+key cmd+x
+value text-field
+pasteboard
+key cmd+v
+key cmd+v
+value text-field
+caret text-field
+# Undo and redo after the engine wrote each value back (an echo write must not clear the stack).
+key cmd+z
+value text-field
+key cmd+z
+value text-field
+key cmd+z
+value text-field
+key shift+cmd+z
+value text-field
+key shift+cmd+z
+value text-field
+# Typing after redo, at the end: the field and the model follow.
+select text-field 4
+type text-field "!"
+value text-field

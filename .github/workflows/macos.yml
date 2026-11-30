@@ -30,6 +30,7 @@ jobs:
       host: ${{ steps.pick.outputs.host }}
       probe: ${{ steps.pick.outputs.probe }}
       apps: ${{ steps.pick.outputs.apps }}
+      checks: ${{ steps.pick.outputs.checks }}
       specs: ${{ steps.pick.outputs.specs }}
       bundles: ${{ steps.pick.outputs.bundles }}
       lives: ${{ steps.pick.outputs.lives }}
@@ -49,6 +50,7 @@ jobs:
             echo "host=$(has host)"
             echo "probe=$(has probe)"
             echo "apps=$(list app)"
+            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
             echo "specs=$(list spec)"
             echo "bundles=$(list bundle)"
             echo "lives=$(list live)"
@@ -171,7 +173,7 @@ jobs:
   # golden. The transcripts and one screenshot per app are artifacts (not compared).
   apps:
     needs: select
-    if: needs.select.outputs.apps != '[]'
+    if: needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -202,6 +204,15 @@ jobs:
             { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
           done
           exit $fails
+      # The check lines of ci/macos-jobs (scripts/macos.sh checks), gated.
+      - name: checks
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
+        env:
+          CHECKS: ${{ needs.select.outputs.checks }}
+        shell: bash
+        run: |
+          python3 -c 'import json,os; print("\n".join(json.loads(os.environ["CHECKS"])))' > check-list.txt
+          scripts/macos.sh checks gated check-list.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:

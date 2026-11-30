@@ -15,6 +15,9 @@
 #   spec APP NAME   the specs job (step M3): the test host, APP built, then
 #              examples/macos/APP/specs/NAME.scm run on the canonical step lines of
 #              tests/spec/emit.roc (scripts/macos.sh spec APP NAME); one line per spec
+#   edit APP   (apps job) the Edit menu on the test host: tests/macos/edit-<APP less _tpl>.steps,
+#              keys through the main menu, its transcript against edit-<NAME>.out (scripts/macos.sh edit)
+#   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
@@ -66,3 +69,6 @@ spec stopwatch_tpl reload
 spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
+edit todos_tpl
+edit gallery_tpl
+edit-mutant todos_tpl

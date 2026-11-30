@@ -26,8 +26,11 @@
 #   scripts/macos.sh build APP         boink build of examples/macos/APP/app.roc against that
 #                                      host, into .tmp/macos/APP
 #   scripts/macos.sh nm EXE            the symbol check of a linked app: no undefined symbol
-#                                      without a library, and each library it loads opens
-#   scripts/macos.sh app APP           the app built by `build APP` on the test host, in its
+#                                      without a library, and each library it loads opens; then the
+#                                      test code check of targets/arm64mac/libhost.a (`test_symbols`):
+#                                      a release host has no symbol of host/test/*.swift and no
+#                                      engine test entry, a test host has them
+#   scripts/macos.sh app APP          the app built by `build APP` on the test host, in its
 #                                      step mode: tests/macos/NAME.steps (NAME: APP less
 #                                      `_tpl`), the transcript into .tmp/macos/APP.out, diffed
 #                                      against tests/macos/NAME.out (the Linux test host's
@@ -52,6 +55,22 @@
 #                                      or test), launched with FLAGS and BOINK_TIMING=1, so it
 #                                      quits after its first turn (the mount); its `boink-timing:`
 #                                      line (engine, apply and layout µs, records). At most 60 s
+#   scripts/macos.sh edit APP          the Edit menu (runner QA item 1): the app built by `build APP`
+#                                      on the test host, on tests/macos/edit-NAME.steps (the window made
+#                                      key, keys through the main menu's key equivalents, the
+#                                      pasteboard, the control's value and the model's), the transcript
+#                                      into .tmp/macos/APP.edit.out, diffed against tests/macos/
+#                                      edit-NAME.out (a Mac-only golden: the Linux test host has no menu)
+#   scripts/macos.sh edit-mutant APP   the mutant of `edit`: the test host's Swift compiled again
+#                                      without the Edit menu (App.swift less its `menu.addItem(
+#                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
+#                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
+#                                      and its edit steps run there: they must fail at a key
+#   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
+#                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
+#                                      job runs them, each app built once: `gated` the checked kinds,
+#                                      `report` the reported ones (`checks`). A log per line,
+#                                      check-KIND-APP.log
 #   scripts/macos.sh bundle APP        .tmp/macos/NAME.app of the built app (NAME: APP less _tpl,
 #                                      capitalized): Contents/MacOS/NAME, Info.plist,
 #                                      Resources/AppIcon.icns (made from assets/icon.png) and
@@ -220,8 +239,35 @@ nm_check() { # exe
 			bad=1
 		fi
 	done < <(otool -L "$exe" | tail -n +2 | awk '{print $1}')
+	test_symbols || bad=1
 	[ $bad -eq 0 ] && echo "macos: nm: pass"
 	return $bad
+}
+
+# The test build's code in the host library (test hooks add 0 B to a release build): the
+# symbols of the types of host/test/*.swift (StepRun with its extensions in Steps, Spec,
+# Editing, Window and Accessibility.swift; Transcript, FakeClock, FiredItem, SpecLoc) and the
+# engine's test entries. A release libhost.a must have none; a test one must have them, or the
+# names below are stale and the release check proves nothing.
+TEST_SYMBOLS=(-e 7StepRunC -e 10TranscriptC -e 9FakeClockC -e 9FiredItemC -e 7SpecLocV -e boink_engine_test_)
+test_symbols() {
+	local lib=$TARGET/libhost.a variant n
+	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
+	[ -f "$lib" ] || { echo "macos: no $lib" >&2; return 1; }
+	n=$(nm "$lib" 2> /dev/null | grep -c "${TEST_SYMBOLS[@]}" || true)
+	echo "macos: test code in $lib ($variant build): $n symbols"
+	case $variant in
+	release)
+		if [ "$n" -ne 0 ]; then
+			nm "$lib" | grep "${TEST_SYMBOLS[@]}" | head -20 | sed 's/^/  /'
+			echo "macos: FAIL test code: the release host has $n symbols of the test build"
+			return 1
+		fi
+		;;
+	test)
+		[ "$n" -gt 0 ] || { echo "macos: FAIL test code: the test host has no symbol of the test build (the names are stale)"; return 1; }
+		;;
+	esac
 }
 
 # The ROC_ASSETS word for a program: the app's assets/ in the example folder; nothing for a
@@ -373,6 +419,136 @@ spec() { # app spec
 	echo "macos: spec $app $name: pass (the verdict lines equal ${scm%.scm}.verdict)"
 }
 
+# A step list on the test host: the app built by `build APP` (or BOINK_EXE), STEPS (a file),
+# the transcript into OUT and stderr beside it (.err for .out); extra words are the program's
+# arguments (AppKit reads `-AppleKeyboardUIMode 2` as a default). At most 120 s.
+run_steps() { # app steps out [args...]
+	local app=$1 steps=$2 out=$3 exe=${BOINK_EXE:-$ROOT/$OUT/$1}
+	shift 3
+	[ -x "$exe" ] || { echo "macos: no $exe (scripts/macos.sh build $app)" >&2; return 2; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 2; }
+	rm -f "${out:?}" "${out%.out}.err"
+	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$steps" \
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" "$@" > "$out" 2> "${out%.out}.err"
+}
+
+# The stderr of a run, into the log.
+show_err() { # file what
+	[ -s "$1" ] || return 0
+	echo "macos: $2: stderr:"
+	sed 's/^/  /' "$1" | head -100
+}
+
+# The Edit menu (item 1): a Mac-only golden.
+edit() { # app
+	local app=$1 name=${1%_tpl} code=0
+	local steps=tests/macos/edit-$name.steps golden=tests/macos/edit-$name.out out=$OUT/$1.edit.out
+	[ -f "$steps" ] && [ -f "$golden" ] || { echo "macos: no $steps or $golden" >&2; return 1; }
+	run_steps "$app" "$ROOT/$steps" "$out" || code=$?
+	echo "macos: edit $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines)"
+	show_err "$OUT/$app.edit.err" "edit $app"
+	if ! diff -u "$golden" "$out"; then
+		echo "macos: FAIL edit $app: the transcript differs from $golden"
+		return 1
+	fi
+	[ "$code" -eq 0 ] || { echo "macos: FAIL edit $app: exit $code"; return 1; }
+	echo "macos: edit $app: pass (the transcript equals $golden)"
+}
+
+# The mutant of `edit`: the test host without the Edit menu must fail the edit steps.
+edit_mutant() { # app
+	local app=$1 name=${1%_tpl} m=$ROOT/$OUT/mutant lib=$ROOT/$TARGET/libhost.a exe=$ROOT/$OUT/$1.no-edit-menu
+	local line='menu.addItem(editMenuItem())' f dup code=0
+	[ -f "tests/macos/edit-$name.steps" ] || { echo "macos: no tests/macos/edit-$name.steps" >&2; return 1; }
+	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 1; }
+	[ "$(grep -cF "$line" "$PF/host/App.swift")" = 1 ] || { echo "macos: FAIL edit-mutant: App.swift has no one line '$line' to take out"; return 1; }
+	rm -rf "${m:?}"
+	mkdir -p "$m/src/test" "$m/obj" "$m/members"
+	cp "$PF"/host/*.swift "$m/src/"
+	cp "$PF"/host/test/*.swift "$m/src/test/"
+	grep -vF "$line" "$PF/host/App.swift" > "$m/src/App.swift"
+	echo "macos: edit-mutant: swiftc of the test host without the Edit menu"
+	(cd "$m/obj" && swiftc -c -O "${SWIFT_FLAGS[@]}" -D BOINK_TEST "$m"/src/*.swift "$m"/src/test/*.swift)
+	# The members of libhost.a (the host's objects and the engine's), the host's replaced.
+	dup=$(ar -t "$lib" | sort | uniq -d)
+	[ -z "$dup" ] || { echo "macos: FAIL edit-mutant: libhost.a has members of one name: $dup"; return 1; }
+	(cd "$m/members" && ar -x "$lib")
+	rm -f "${m:?}"/members/__.SYMDEF*
+	for f in "$m"/obj/*.o; do
+		[ -f "$m/members/$(basename "$f")" ] || { echo "macos: FAIL edit-mutant: $(basename "$f") is not a member of libhost.a"; return 1; }
+		cp "$f" "$m/members/"
+	done
+	libtool -static -o "$m/libhost.a" "$m"/members/*
+	echo "macos: edit-mutant: $m/libhost.a ($(ls "$m"/members | wc -l | tr -d ' ') members)"
+	# APP linked with the mutant: libhost.a is swapped for the build and put back (also on an exit).
+	cp "$lib" "$m/libhost.orig.a"
+	trap 'cp "'"$m"'/libhost.orig.a" "'"$lib"'"' EXIT
+	cp "$m/libhost.a" "$lib"
+	rm -f "${exe:?}"
+	ROC=$ROC zig-out/bin/boink build --no-cache --output="$exe" "examples/macos/$app/app.roc" || code=$?
+	cp "$m/libhost.orig.a" "$lib"
+	trap - EXIT
+	cmp -s "$lib" "$m/libhost.orig.a" || { echo "macos: FAIL edit-mutant: libhost.a was not put back"; return 1; }
+	[ "$code" -eq 0 ] && [ -x "$exe" ] || { echo "macos: FAIL edit-mutant: the mutant did not build (exit $code)"; return 1; }
+	code=0
+	BOINK_EXE=$exe run_steps "$app" "$ROOT/tests/macos/edit-$name.steps" "$OUT/$app.mutant.out" || code=$?
+	show_err "$OUT/$app.mutant.err" "edit-mutant $app"
+	if [ "$code" -ne 0 ] && grep -q '^FAIL: key .*: no enabled menu item took it$' "$OUT/$app.mutant.out"; then
+		echo "macos: edit-mutant $app: killed (exit $code: $(grep -m1 '^FAIL:' "$OUT/$app.mutant.out"))"
+		return 0
+	fi
+	echo "macos: FAIL edit-mutant $app: the edit steps did not fail at a key without the Edit menu (exit $code):"
+	sed 's/^/  /' "$OUT/$app.mutant.out" | tail -20
+	return 1
+}
+
+# The examples of a word: APP, or every example for `all`.
+apps_of() { # word
+	local f
+	if [ "$1" = all ]; then
+		for f in examples/macos/*_tpl/app.roc; do basename "$(dirname "$f")"; done
+	else
+		echo "$1"
+	fi
+}
+
+# The lines of a check list (the workflow's apps job), gated or report: each app built once
+# (`gated` starts the list of built apps in .tmp/macos/checks-built, `report` goes on with it).
+checks() { # gated|report list
+	local tier=$1 list=$2 kind word app item fails=0 built todo=()
+	[ "$tier" = report ] || : > "$OUT/checks-built"
+	built=" $(tr '\n' ' ' < "$OUT/checks-built" 2> /dev/null || true)"
+	while read -r kind word; do
+		[ -n "$kind" ] || continue
+		for app in $(apps_of "$word"); do
+			case $tier/$kind in
+			gated/edit | gated/edit-mutant) todo+=("$kind $app") ;;
+			report/edit | report/edit-mutant) ;;
+			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
+			esac
+		done
+	done < "$list"
+	# The names the release host's check looks for are those of this test host.
+	[ "$tier" = report ] || test_symbols || fails=$((fails + 1))
+	for item in "${todo[@]+"${todo[@]}"}"; do
+		set -- $item
+		echo "== $1 $2"
+		case $built in *" $2 "*) ;; *)
+			if ! build "$2" < /dev/null > "check-build-$2.log" 2>&1; then
+				cat "check-build-$2.log"
+				echo "macos: FAIL checks: $2 did not build"
+				fails=$((fails + 1))
+				continue
+			fi
+			built="$built$2 "
+			echo "$2" >> "$OUT/checks-built"
+		esac
+		"$ROOT/scripts/macos.sh" "$1" "$2" < /dev/null 2>&1 | tee "check-$1-$2.log" || fails=$((fails + 1))
+	done
+	echo "macos: checks $tier: ${#todo[@]} run, $fails failed"
+	[ $fails -eq 0 ]
+}
+
 # The bundle name of an app: about_tpl is About.
 bundle_name() { # app
 	local name=${1%_tpl}
@@ -456,6 +632,9 @@ app) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh app APP" >&2; exit 2; }; ap
 live) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh live APP" >&2; exit 2; }; live "$2" ;;
 timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; exit 2; }; timing "$2" "$3" ;;
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
+edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
+edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
+checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
 sysroot) sysroot ;;
