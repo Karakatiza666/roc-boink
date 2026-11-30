@@ -8,7 +8,7 @@ import html.Html exposing [attr, bool_of, el, on_click_with, text, text_of]
 import core.View
 import core.Ctx
 
-# The Joy modal example (reference/joy/examples/modal.roc) on the block host.
+# The Joy modal example (niclas-ahden/joy) on the block host.
 # `show_modal!` and `close_modal!` drive the `<dialog>`. The model also keeps
 # the `open` state, so the static render has the same `open` attribute as the
 # live DOM (the render law).

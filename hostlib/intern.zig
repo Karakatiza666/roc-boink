@@ -1,5 +1,6 @@
 //! String interning for names in a command protocol. Wire encoding (sref):
 //!   [0, ptr, len] raw | [id<<2|1] known | [id<<2|3, ptr, len] new
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 
 const mem = @import("mem.zig");
 const alloc = @import("alloc.zig");

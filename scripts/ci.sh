@@ -14,13 +14,13 @@
 #   glue               scripts/glue.sh --check: every platform's committed glue (desktop Zig and
 #                      Rust, macOS, web, DVUI) equals the output of platforms/desktop/glue/ on
 #                      its main.roc
-#   apps               zig build apps: every app to wasm; when it passes, test-node and the
-#                      e2e-web parts run with -Dprebuilt-apps and do not build them again (each
+#   apps               zig build web-apps: every app to wasm; when it passes, the e2e-web
+#                      parts run with -Dprebuilt-apps and do not build them again (each
 #                      rebuild of the up-to-date apps took about 190 s of a part's time)
 #   test-roc           zig build test-roc, test-native, test-node: three parts of zig build
 #   test-native        test (CI4: all of it went past the 600 s cap under load): roc expects;
-#   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; the node
-#                      harnesses on the built apps (Joy, calculator, keep)
+#   test-node          spec-native, scripted, the Zig unit tests, the allocator driver; keep-test (a
+#                      node harness)
 #   e2e-native         zig build e2e-native: the fourth part of zig build test, the TestHost
 #                      programs of tests/native (no browser: await blocks, the await swap test
 #                      and its host mutants, task logic) against their .expected goldens
@@ -381,15 +381,15 @@ Z=("$ZIG" build -Droc="$ROC")
 
 capped glue env ROC="$ROC" scripts/glue.sh --check
 # The apps once (a rebuild of up-to-date apps takes about 190 s); when this run built them,
-# test-node and the e2e-web parts skip that build (-Dprebuilt-apps).
+# the e2e-web parts skip that build (-Dprebuilt-apps).
 APPS_BUILT=()
 if wanted apps; then
-	capped apps "${Z[@]}" apps
+	capped apps "${Z[@]}" web-apps
 	[ "$code" -eq 0 ] && APPS_BUILT=(-Dprebuilt-apps)
 fi
 capped test-roc "${Z[@]}" test-roc
 capped test-native "${Z[@]}" test-native
-capped test-node "${Z[@]}" "${APPS_BUILT[@]}" test-node
+capped test-node "${Z[@]}" test-node
 capped e2e-native "${Z[@]}" e2e-native
 capped boink-lsp "${Z[@]}" boink-lsp-test
 capped macos-upstream scripts/macos-upstream-check.sh

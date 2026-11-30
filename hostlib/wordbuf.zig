@@ -1,4 +1,5 @@
 //! Growable u32 word buffers: the command buffer, the effect queue, the log queue.
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 
 const std = @import("std");
 const mem = @import("mem.zig");

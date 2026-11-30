@@ -9,6 +9,7 @@
 //! this file gives it its web parameters (`Web`: wasm32 Roc ABI, DOM op stream,
 //! style groups, the gate and check options) and has the rest of the block host:
 //! effects, replies, tasks over JSPI, the model before a gated write, the capture check.
+//! Parts adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/), ported to Zig, changed.
 
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");

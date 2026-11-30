@@ -1,6 +1,6 @@
 //! Longest increasing subsequence for keyed reconcile. Matched children on the
-//! LIS stay in place; the others move. Used by the Joy host's `diffChildren`
-//! and the block host's `each` reconcile.
+//! LIS stay in place; the others move. Used by the `each` reconcile (keyed.zig).
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig.
 
 pub const NO_MATCH: u32 = 0xFFFF_FFFF;
 

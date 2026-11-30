@@ -406,7 +406,7 @@ Rejected for version 1:
 
 ## 8. Plan
 
-Each step ends with `zig build test`, `zig build e2e` and a size table for TodoMVC, jsbench, stress and the sum of all apps.
+Each step ends with `zig build test`, `zig build e2e-web` and a size table for TodoMVC, jsbench, stress and the sum of all apps.
 
 | Step | Work | Gate |
 |---|---|---|

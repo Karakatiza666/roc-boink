@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, on_click_with, text, text_of]
 import core.View
 import core.Ctx
 
-# The Joy fetch test app (reference/joy/tests/apps/fetch.roc) on the block host,
+# The Joy fetch test app (niclas-ahden/joy) on the block host,
 # plus a POST with headers, a request that does not complete, and a timeout.
 # The dev server (platforms/web/www/serve.mjs) answers /quote, /echo and /slow.
 Model : { state : Str }

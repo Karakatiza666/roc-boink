@@ -1,17 +1,14 @@
 //! Monorepo build. Layout: platforms/web (layer 1), packages/core and
-//! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e), reference/
-//! (the Joy fork, `Cont` and the Joy calculator). Steps:
-//!   zig build           build both Zig hosts into <platform>/targets/wasm32/host.wasm
-//!   zig build apps      build every app to wasm: examples/ into build/<opt>/, the Joy
-//!                       examples and test apps into reference/joy/build/<opt>/
+//! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
+//!   zig build           build the Zig web hosts into platforms/web/targets/
+//!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
 //!   zig build release   bundle boink (packages/core), boink-html (packages/html) and
 //!                       boink-signals (the block platform) into dist/<version>/ (scripts/release.sh)
-//!   zig build test      roc expects, Zig unit tests, then the platform's node harnesses
+//!   zig build test      roc expects, Zig unit tests, the allocator driver, keep-test, the TestHost programs
 //!   zig build test-roc, test-native, test-node, e2e-native  its four parts, one CI step each
-//!   zig build e2e       both browser suites, Joy then Boink (Playwright, headless Chromium)
-//!   zig build e2e-web   only the Boink browser suite
+//!   zig build e2e-web   the browser suite (Playwright, headless Chromium)
 //!   zig build e2e-web-1 .. e2e-web-7  its seven parts (tests/e2e/parts.txt), one CI step each
-//!   zig build bench     js-framework-benchmark operations on both hosts (not part of e2e)
+//!   zig build bench     js-framework-benchmark operations on the block host (not part of e2e-web)
 //!   zig build boink      the template compiler (zig/boink, docs/TEMPLATES_DESIGN.md) into zig-out/bin/boink
 //!   zig build boink-test its unit tests, tests/boink/ goldens, roc check of the .boink examples
 //!   zig build boink-lsp-test  the language server `boink lsp` (tests/lsp/)
@@ -30,9 +27,9 @@
 //!   zig build macos-linux, macos-linux-test  the macOS platform's Linux test host; the macOS template apps on it (tests/macos/)
 //!   zig build macos-linux-spec  the specs of examples/macos/*/specs on it (scripts/spec-macos.sh)
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
-//! -Dprebuilt-apps (test-node and the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
+//! -Dprebuilt-apps (the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
-//! -De2e-port=<port>, -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
+//! -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
 //! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
 //! aarch64-macos.15.0, safe, no test entries).
 
@@ -43,23 +40,18 @@ pub fn build(b: *std.Build) void {
     const opt = b.option([]const u8, "opt", "Roc optimization level for apps: speed, size or dev") orelse "speed";
     const small_buffers = b.option(bool, "small-buffers", "Tiny initial host buffers, so every render tests buffer growth") orelse false;
     const roc = b.option([]const u8, "roc", "Path to the roc compiler") orelse "tools/roc/roc";
-    const e2e_port = b.option([]const u8, "e2e-port", "Port of the dev server for zig build e2e") orelse "8787";
-    const e2e_web_port = b.option([]const u8, "e2e-web-port", "Port of the Boink dev server for zig build e2e") orelse "8788";
+    const e2e_web_port = b.option([]const u8, "e2e-web-port", "Port of the Boink dev server for the browser tests and zig build bench") orelse "8788";
     // ci.sh builds the apps in its step `apps` once; its later steps pass this, as a rebuild
     // of the up-to-date apps takes about 190 s (every roc build runs again; CI4, CI5).
-    const prebuilt_apps = b.option(bool, "prebuilt-apps", "test-node and the e2e-web-N parts do not build the apps first (zig build apps ran)") orelse false;
+    const prebuilt_apps = b.option(bool, "prebuilt-apps", "The e2e-web-N parts do not build the apps first (zig build web-apps ran)") orelse false;
     const boink_release = b.option(bool, "boink-release", "Build the Boink examples without the render law check (no static render)") orelse false;
     const boink_flavor: []const u8 = if (boink_release) "release" else "";
 
     // Host: one relocatable wasm object that roc links with each app.
     // `track_live`: count the live heap bytes (`LIVE_BYTES`), for the leak check of the
-    // Boink check host only. The other hosts do not pay for the count.
-    const options = b.addOptions();
-    options.addOption(bool, "small_buffers", small_buffers);
-    options.addOption(bool, "track_live", false);
-    // `block_header`: a 16-byte header on each heap block, for the hosts that read it
-    // (Joy's lazySame, the capture check of the check host). Not the release block host.
-    options.addOption(bool, "block_header", true);
+    // Boink check host only. The release host does not pay for the count.
+    // `block_header`: a 16-byte header on each heap block, which the capture check of the
+    // check host reads. Not the release block host.
     const options_live = b.addOptions();
     options_live.addOption(bool, "small_buffers", small_buffers);
     options_live.addOption(bool, "track_live", true);
@@ -73,29 +65,12 @@ pub fn build(b: *std.Build) void {
         .os_tag = .freestanding,
         .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
     });
-    // Code shared by both hosts: allocator, canary, Roc callbacks, buffers, interning, LIS.
-    const hostlib = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
-    const options_mod = options.createModule();
-    hostlib.addImport("build_options", options_mod);
+    // The host library: allocator, canary, Roc callbacks, buffers, interning, the engine.
     const hostlib_live = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
     hostlib_live.addImport("build_options", options_live.createModule());
     const hostlib_rel = b.createModule(.{ .root_source_file = b.path("hostlib/root.zig"), .target = wasm, .optimize = .ReleaseSmall, .pic = true });
     hostlib_rel.addImport("build_options", options_rel.createModule());
-    const host_mod = b.createModule(.{
-        .root_source_file = b.path("reference/joy/host/host.zig"),
-        .target = wasm,
-        .optimize = .ReleaseSmall,
-        .pic = true,
-    });
-    host_mod.addImport("build_options", options_mod);
-    host_mod.addImport("hostlib", hostlib);
-    const host = b.addObject(.{ .name = "host", .root_module = host_mod });
-    host.link_function_sections = true;
-    host.link_data_sections = true;
-    const place_host = b.addUpdateSourceFiles();
-    place_host.addCopyFileToSource(host.getEmittedBin(), "reference/joy/platform/targets/wasm32/host.wasm");
-    const host_step = b.step("host", "Build both hosts into <platform>/targets/wasm32/host.wasm");
-    host_step.dependOn(&place_host.step);
+    const host_step = b.step("host", "Build the web hosts into platforms/web/targets/");
 
     // Block host of the Boink platform (platforms/web/), in two builds: the check host with
     // the debug check of the conventions (docs 6.7), and the release host without it. The
@@ -196,19 +171,8 @@ pub fn build(b: *std.Build) void {
     }
 
     // Apps. The lists come from the directories, so new apps need no edit here.
-    const apps_step = b.step("apps", "Build every app to wasm");
-    const joy_out = b.fmt("reference/joy/build/{s}", .{opt});
-    for ([_][]const u8{ "reference/joy/examples", "reference/joy/tests/apps" }) |dir| {
-        for (rocFiles(b, dir)) |name| {
-            const stem = name[0 .. name.len - ".roc".len];
-            _ = addApp(b, apps_step, host_step, roc, opt, b.fmt("{s}/{s}", .{ dir, name }), b.fmt("{s}/{s}.wasm", .{ joy_out, stem }), "");
-        }
-    }
-    _ = addApp(b, apps_step, host_step, roc, opt, "reference/joy/examples/todomvc/app.roc", b.fmt("{s}/todomvc.wasm", .{joy_out}), "");
-    // Boink examples: examples/*.roc and examples/<name>/app.roc. The e2e-web steps
-    // need only these (web-apps), not the Joy and calculator apps.
+    // Boink examples: examples/*.roc and examples/<name>/app.roc.
     const web_apps_step = b.step("web-apps", "Build the Boink examples to wasm (build/<opt>/)");
-    apps_step.dependOn(web_apps_step);
     const boink_out = b.fmt("build/{s}", .{opt});
     for (rocFiles(b, "examples")) |name| {
         const stem = name[0 .. name.len - ".roc".len];
@@ -225,23 +189,17 @@ pub fn build(b: *std.Build) void {
         prerender.step.dependOn(&build_app.step);
         web_apps_step.dependOn(&prerender.step);
     }
-    // The calculator on Joy with `Cont` (reference/cont/), and its harness below.
-    _ = addApp(b, apps_step, host_step, roc, opt, "reference/calculator/app.roc", "reference/calculator/www/app.wasm", "");
 
-    // Tests: roc expects of the platform and the package, then the node harnesses.
-    const test_step = b.step("test", "Run roc expects and the platform's node harnesses");
+    // Tests: roc expects of the platforms and packages, native runs, the node harness of keep.
+    const test_step = b.step("test", "Run roc expects, the native runs, keep-test and the TestHost programs");
     // Its parts, one CI step each (CI4: all of it went past the 600 s cap of a job under
     // load): roc expects; native runs (spec-native, scripted, Zig unit tests, the allocator
-    // driver); the node harnesses on the built apps (Joy, calculator, keep); e2e-native
+    // driver); keep-test (a node harness); e2e-native
     // (the TestHost programs of tests/native, below).
     const test_roc = b.step("test-roc", "Part of test: the roc expects (roc test of the platforms, packages and spec pages)");
     const test_native = b.step("test-native", "Part of test: spec-native, the scripted task tests, the Zig unit tests of hostlib, the allocator's wasm driver");
-    const test_node = b.step("test-node", "Part of test: the node harnesses on the built apps (Joy, the calculator, keep-test)");
+    const test_node = b.step("test-node", "Part of test: keep-test, the node harness of the web platform's keep");
     for ([_]*std.Build.Step{ test_roc, test_native, test_node }) |s| test_step.dependOn(s);
-    // Through scripts/roc-test.sh: the Joy fork's joy-html dependency warns on
-    // newer nightlies, and a warning in a downloaded release does not fail the step.
-    const roc_test_platform = b.addSystemCommand(&.{ "scripts/roc-test.sh", roc, "reference/joy/platform/main.roc" });
-    const roc_test_package = b.addSystemCommand(&.{ "scripts/roc-test.sh", roc, "reference/cont/main.roc" });
     // The core (layer 2) and html (layer 3) packages: tests/unit/main.roc imports both,
     // so `roc test` runs their expects too.
     const roc_test_layers = b.addSystemCommand(&.{ roc, "test", "tests/unit/main.roc" });
@@ -298,16 +256,6 @@ pub fn build(b: *std.Build) void {
     // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
     const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
     test_native.dependOn(&b.addRunArtifact(store_test).step);
-    const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
-    harness.setCwd(b.path("reference/joy"));
-    harness.setEnvironmentVariable("JOY_OPT", opt);
-    if (!prebuilt_apps) harness.step.dependOn(apps_step);
-    for ([_]*std.Build.Step.Run{ roc_test_platform, roc_test_package }) |run| {
-        run.has_side_effects = true;
-        test_roc.dependOn(&run.step);
-    }
-    harness.has_side_effects = true;
-    test_node.dependOn(&harness.step);
     // The allocator through its wasm test driver, with and without block headers.
     {
         const run = b.addSystemCommand(&.{ "node", "tests/alloc/alloc_test.mjs" });
@@ -349,25 +297,9 @@ pub fn build(b: *std.Build) void {
         b.step("keep-test", "The web platform's keep (dev mode level 3): TodoMVC through roc_keep_save and roc_keep_load").dependOn(&run.step);
         test_node.dependOn(&run.step);
     }
-    {
-        const run = b.addSystemCommand(&.{ "node", "--test", "reference/calculator/check.mjs" });
-        run.has_side_effects = true;
-        if (!prebuilt_apps) run.step.dependOn(apps_step);
-        test_node.dependOn(&run.step);
-    }
 
-    // Browser suite: reference/joy/tests/e2e/*_test.roc and examples/todomvc/tests/.
-    const e2e = b.addSystemCommand(&.{ "scripts/e2e.sh", roc, opt, e2e_port });
-    e2e.has_side_effects = true;
-    e2e.step.dependOn(apps_step);
-    // Then the block host's suite: tests/e2e/ and examples/*/tests/.
-    // It runs after the Joy suite, never at the same time.
-    const e2e_web = addWebE2e(b, roc, opt, e2e_web_port, apps_step, null);
-    e2e_web.step.dependOn(&e2e.step);
-    const e2e_step = b.step("e2e", "Run both browser suites in headless Chromium, one after the other");
-    e2e_step.dependOn(&e2e.step);
-    e2e_step.dependOn(&e2e_web.step);
-    b.step("e2e-web", "Run only the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
+    // Browser suite (headless Chromium): tests/e2e/ and examples/*/tests/.
+    b.step("e2e-web", "Run the Boink browser suite").dependOn(&addWebE2e(b, roc, opt, e2e_web_port, web_apps_step, null).step);
     // The same suite in seven parts of about equal time (tests/e2e/parts.txt; the list of
     // scripts/e2e-web-parts.sh), each a CI step under about 300 s on a loaded machine (CI5).
     // By hand, run them one at a time or give each its own -De2e-web-port.
@@ -466,11 +398,11 @@ pub fn build(b: *std.Build) void {
         }
     }
 
-    // Benchmark: the same ports as the browser suites, so never at the same time as e2e.
-    const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_port, e2e_web_port });
+    // Benchmark: the same port as the browser suite, so never at the same time as e2e-web.
+    const bench = b.addSystemCommand(&.{ "scripts/bench.sh", opt, e2e_web_port });
     bench.has_side_effects = true;
-    bench.step.dependOn(apps_step);
-    b.step("bench", "Time js-framework-benchmark operations on the Joy host and the block host").dependOn(&bench.step);
+    bench.step.dependOn(web_apps_step);
+    b.step("bench", "Time js-framework-benchmark operations on the block host").dependOn(&bench.step);
 
     // Release bundles of the three layers: boink (packages/core),
     // boink-html (packages/html) and boink-signals (the block

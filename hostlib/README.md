@@ -1,6 +1,6 @@
 # hostlib
 
-Host code in Zig that more than one host uses. The entry is `hostlib/root.zig`.
+Host code in Zig. The web block host uses all of it, the native hosts use the engine and the store. The entry is `hostlib/root.zig`.
 
 | File | Content |
 |---|---|
@@ -19,8 +19,9 @@ Who uses which part:
 | User | Parts | How |
 |---|---|---|
 | Web block host (`platforms/web/host/host.zig`) | all | module `hostlib` (wasm32), `lib.engine` |
-| Joy host (`reference/joy/host/host.zig`) | `alloc`, `mem`, `roc`, `intern`, `wordbuf`, `canary`, `engine/lis.zig` | module `hostlib` (wasm32) |
 | Desktop adapter, Blitz (`platforms/desktop/engine/engine.zig`) | `engine/` only | module `boink_engine` (native, `build.zig:737`) |
 | DVUI adapter (`platforms/dvui/host/engine/engine.zig`) | `engine/` only | module `boink_engine` (native) |
 
 `zig build test` runs the tests of `hostlib` and of `engine/` (`build.zig:222` to `227`, `590` to `596`).
+
+`mem.zig`, `roc.zig`, `intern.zig`, `wordbuf.zig`, `canary.zig` and `engine/lis.zig` are adapted from Joy (Apache-2.0): [licenses/joy](../licenses/joy/README.md).

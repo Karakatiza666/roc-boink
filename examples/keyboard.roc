@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, keyboard, on_click, on_key, on_key_down, sh
 import core.View
 import core.Ctx
 
-# The Joy keyboard example (reference/joy/examples/keyboard.roc) on the block host.
+# The Joy keyboard example (niclas-ahden/joy) on the block host.
 # Three document key subscriptions live in `show` branches: "Stop listening"
 # hides them, so their blocks and listeners go away.
 Model : { last_key : Str, keys_seen : U64, escapes : U64, input_key : Str, submits : U64, listening : Bool }

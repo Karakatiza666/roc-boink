@@ -13,9 +13,8 @@ import core.Ctx
 import random.Random
 
 # The js-framework-benchmark table app on the block host, for
-# scripts/bench.mjs  (docs/BOINK_SIGNALS.md, 8.4). The Joy
-# entry is reference/joy/tests/apps/jsbench_keyed.roc: same rows, labels, seed,
-# ids and DOM. As in Joy, the model keeps the selected id. The rows are an
+# scripts/bench.mjs  (docs/BOINK_SIGNALS.md, 8.4). From the Joy entry, niclas-ahden/joy's
+# tests/apps/jsbench_keyed.roc (licenses/joy/): same rows, labels, seed, ids and DOM. As in Joy, the model keeps the selected id. The rows are an
 # `each_sel` (6.6): a click on a label writes the selection, and only the old
 # and the new selected row refresh. The selection is the row key ("" for none).
 # Append, swap and update are edits of the list (`on_edit`, docs/BOINK_WRITES.md

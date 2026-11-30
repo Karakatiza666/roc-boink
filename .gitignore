@@ -8,9 +8,6 @@ zig-out/
 zig-pkg/
 
 # Build outputs
-reference/joy/build/
-reference/joy/platform/targets/
-reference/calculator/www/app.wasm
 /build/
 platforms/web/targets/
 # The desktop host (scripts/desktop.sh host) and a cargo build without CARGO_TARGET_DIR

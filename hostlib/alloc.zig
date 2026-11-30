@@ -21,8 +21,9 @@
 //!
 //! `block_header` (build option): each block starts with a 16-byte header
 //! [capacity @0][0 @4][capacity ^ magic @8][requested end @12], for the hosts that
-//! read it (the capture check of the Boink check host, Joy's `lazySame`).
+//! read it (the capture check of the Boink check host).
 //! The release block host has no header.
+//! Its exports and the header are adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/), ported to Zig, changed.
 
 const std = @import("std");
 const mem = @import("mem.zig");

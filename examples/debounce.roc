@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, on_click_with, on_with, text, text_of]
 import core.View
 import core.Ctx
 
-# The Joy debounce example (reference/joy/examples/debounce.roc) on the block host.
+# The Joy debounce example (niclas-ahden/joy) on the block host.
 # Each key press starts the "search" timer again, so the search runs one
 # time, 200 ms after the typing stops, with the last text. Cancel drops the timer.
 Model : { typed : Str, searched : Str, searches : U64 }

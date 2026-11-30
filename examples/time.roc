@@ -9,7 +9,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# The Joy time example (reference/joy/examples/time.roc) on the block host. An
+# The Joy time example (niclas-ahden/joy) on the block host. An
 # `every` node ticks while it is mounted. Pause hides its `show` branch, so
 # the block and its timer go away. Unpause mounts a new one.
 Moment : { id : Str, level : I64, at : I64 }

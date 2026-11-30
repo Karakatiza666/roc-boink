@@ -54,7 +54,7 @@ if [ "$part" != 1 ]; then
   for app in jsbench stress; do
     scripts/roc-build-app.sh "$roc" "$opt" "examples/${app}_tpl/app.roc" "$out/$app.wasm" || exit 1
   done
-  # Their own names, as `zig build apps` gives them, so e2e-web runs the tests too.
+  # Their own names, as `zig build web-apps` gives them, so e2e-web runs the tests too.
   for app in outer_tpl parts_tpl writers_tpl calc_tpl search_tpl rows_tpl plain_await_tpl comps_tpl index_tpl; do
     scripts/roc-build-app.sh "$roc" "$opt" "examples/$app/app.roc" "$out/$app.wasm" || exit 1
   done

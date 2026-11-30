@@ -2,9 +2,9 @@
 # Download the pinned toolchain into tools/ (Linux x86_64 and arm64, macOS arm64).
 #   tools/zig  Zig 0.17.0, builds the platform host
 #   tools/roc  Roc nightly 2026-11-15-f25da45, as .roc-version and the headers of
-#              the three layers pin it (Joy 0.34 pins 2026-10-06-c34079d)
+#              the three layers pin it
 #   tools/playwright, tools/ms-playwright  Playwright and its headless Chromium,
-#              for `zig build e2e` only (skipped when npm is missing)
+#              for the browser tests only (skipped when npm is missing)
 set -euo pipefail
 ZIG_VERSION=0.17.0
 ROC_NIGHTLY=$(sed "s/^nightly-//" "$(cd "$(dirname "$0")/.." && pwd)/.roc-version")
@@ -42,9 +42,9 @@ if [ ! -x "$root/tools/roc/roc" ] || ! "$root/tools/roc/roc" version | grep -q "
 fi
 
 if [ "$os" = Darwin ]; then
-  echo "macOS: skipping Playwright (only zig build e2e needs it)" >&2
+  echo "macOS: skipping Playwright (only the browser tests need it)" >&2
 elif ! command -v npm >/dev/null; then
-  echo "npm not found: skipping Playwright (only zig build e2e needs it)" >&2
+  echo "npm not found: skipping Playwright (only the browser tests need it)" >&2
 elif [ ! -x "$root/tools/playwright/node_modules/.bin/playwright" ]; then
   npm install --prefix "$root/tools/playwright" --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
 fi

@@ -1,4 +1,5 @@
 //! Stack overflow canary. Keep STACK_SIZE equal to `--wasm-stack-size` in the build.
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 
 const std = @import("std");
 const mem = @import("mem.zig");
@@ -38,10 +39,6 @@ pub inline fn check() void {
         @as(*volatile u32, @ptrFromInt(CANARY_BASE)).* = 0;
         mem.trap();
     }
-}
-
-export fn stack_floor() usize {
-    return CANARY_BASE;
 }
 
 export fn stack_canary_ok() u32 {

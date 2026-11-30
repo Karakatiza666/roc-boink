@@ -8,7 +8,7 @@ import html.Html exposing [el, on_port_with, show, text, text_of]
 import core.View
 import core.Ctx
 
-# The Joy ports example (reference/joy/examples/ports.roc) on the block host.
+# The Joy ports example (niclas-ahden/joy) on the block host.
 # `app.sendPort("excitement", v)` fires the port subscription. Its handler
 # logs and sends the level to the JS handler of port "level" (`app.onPort`).
 # At level 3 the `show` branch with the subscription hides, so later sends do nothing.

@@ -1,5 +1,5 @@
 # Helpers of key_calls_test.roc, the count test of this directory, copied from the Joy
-# TodoMVC (reference/joy/examples/todomvc/tests/); `close!` also checks the render law. The
+# TodoMVC (examples/todomvc/tests/, licenses/joy/); `close!` also checks the render law. The
 # behavior tests are specs now (examples/todomvc/specs/, SP5d), where these helpers are
 # locators (`row`, `label`, `toggle`) and steps (`add!`, `edit!`). Not a test itself: the
 # runner only spawns files ending in _test.roc, so this module can sit here. Launching is
@@ -19,10 +19,9 @@ TodoPage :: [].{
 	## input only exists once the wasm has rendered, so waiting for it
 	## means every test starts against a running app.
 	##
-	## The URL under test comes from JOY_E2E_URL, which both test runners
-	## set: Joy's e2e.roc exports one shared server, this directory's
-	## run.roc gives every worker its own. Without it, a test run on its
-	## own (`roc tests/add_test.roc`) targets the ./watch.roc dev server.
+	## The URL under test comes from JOY_E2E_URL, which the scripts
+	## set (scripts/e2e-web.sh, boink-e2e.sh, l3-sets.sh). Without it, a test
+	## run on its own targets localhost, port JOY_WATCH_PORT (8000).
 	## Every server answers under /todomvc/, so one URL fits them all.
 	open! = |{}| {
 		{ browser, page } = Playwright.launch_page_with!(

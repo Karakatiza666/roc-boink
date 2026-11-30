@@ -1,14 +1,12 @@
-// js-framework-benchmark operations on both hosts, in headless Chromium.
-// Joy: reference/joy/tests/apps/jsbench_keyed.roc. Block host: examples/jsbench.roc
-// (with ?nocheck, so no render law check runs). Each op is timed in the page:
-// "script" is the click (host and DOM writes), "total" adds forced style and
+// js-framework-benchmark operations on the block host, in headless Chromium:
+// examples/jsbench.roc (with ?nocheck, so no render law check runs). Each op is
+// timed in the page: "script" is the click (host and DOM writes), "total" adds forced style and
 // layout. The table gives the median of the runs.
-// Correctness: the Joy app has tests/check_jsbench.mjs, the block host app has
-// tests/e2e/jsbench_test.roc. Here each run only checks the row count.
-// Usage (scripts/bench.sh starts the servers): node scripts/bench.mjs <joy url> <boink url>
+// Correctness: tests/e2e/jsbench_test.roc. Here each run only checks the row count.
+// Usage (scripts/bench.sh starts the server): node scripts/bench.mjs <url>
 import { chromium } from '../tools/playwright/node_modules/playwright/index.mjs';
 
-const [joyUrl, boinkUrl] = process.argv.slice(2);
+const url = process.argv[2];
 const runs = Number(process.env.BENCH_RUNS ?? 10);
 const warmup = Number(process.env.BENCH_WARMUP ?? 2);
 
@@ -34,7 +32,7 @@ const median = (xs) => {
   return s[Math.floor(s.length / 2)];
 };
 
-async function host(browser, url) {
+async function measure(browser) {
   const page = await browser.newPage();
   await page.goto(url);
   await page.waitForFunction(() => document.querySelector('#run') !== null);
@@ -66,15 +64,14 @@ async function host(browser, url) {
 }
 
 const browser = await chromium.launch();
-const joy = await host(browser, joyUrl);
-const boink = await host(browser, boinkUrl);
+const times = await measure(browser);
 await browser.close();
 
 const f = (x) => x.toFixed(1);
-console.log(`| Operation | Joy script | Block script | Joy total | Block total |`);
-console.log(`|---|---|---|---|---|`);
+console.log(`| Operation | Script | Total |`);
+console.log(`|---|---|---|`);
 for (const [name] of ops) {
-  console.log(`| ${name} | ${f(joy[name].script)} | ${f(boink[name].script)} | ${f(joy[name].total)} | ${f(boink[name].total)} |`);
+  console.log(`| ${name} | ${f(times[name].script)} | ${f(times[name].total)} |`);
 }
 console.log(`\nms, median of ${runs} runs (half for 10k rows, at least 3), ${warmup} warmup runs.`);
 console.log('script: the click (host and DOM writes). total: script plus forced style and layout.');

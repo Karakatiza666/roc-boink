@@ -25,7 +25,7 @@ Status: design, 2026-11-26. Item 7 of `docs/BOINK_COMPARISONS.md` 2.9: "Record t
 | `runtime.js` size | 83,219 B raw [measured] | No | No |
 | Hole calls | e2e tests (for example `tests/e2e/jsbench_test.roc:74-75`), `scripts/boink-ops-diff.sh`, `scripts/l3-sets.sh` | In the tests | Yes |
 | Allocation calls and bytes per update | `tests/e2e/alloc_limits.txt` (96 lines), `tests/desktop/alloc_limits.txt` (69 lines); "change a limit only in a commit that says why" [source: `tests/e2e/alloc_limits.txt:1-10`] | Yes | Yes |
-| Web times | `zig build bench` = `scripts/bench.sh` + `scripts/bench.mjs`: 9 jfb operations, Joy against Boink, median of 10, "script" and "total" in page `performance.now()` [source: `build.zig:332-335`; `scripts/bench.mjs:1-30`] | Printed; one run copied into `docs/BOINK_SIGNALS.md:797-815` (2026-10-12) | No |
+| Web times | `zig build bench` = `scripts/bench.sh` + `scripts/bench.mjs`: 9 jfb operations on the block host, median of 10, "script" and "total" in page `performance.now()` [source: `build.zig`, step `bench`; `scripts/bench.mjs:1-30`] | Printed; one run, against Joy, copied into `docs/BOINK_SIGNALS.md:797-815` (2026-10-12) | No |
 | Flavor of the web bench | The default build: the check host, with `?nocheck` [source: `build.zig:33`; `scripts/bench.sh:24`; `platforms/web/www/index.html:19`]. Not the release host that users ship | - | - |
 | Desktop times | `tests/desktop/perf/run.sh` (resolve median and p90 per shape and size), `biglist.sh` (wheel: event, resolve, paint), `q5.sh` (`[time]` per step, `frame_bench`); `scripts/desktop.sh perf` [source: `tests/desktop/perf/run.sh:1-17`; `biglist.sh:1-6`; `q5.sh:1-9`; `scripts/desktop.sh:2038`] | Numbers in prose: `docs/gpu/PERF-PASS.md:27-37`, `docs/gpu/blitz-design.md:1820`, `:3390` | Only behaviour tests next to them |
 | DVUI | Idle CPU under 2 % in the window tests [source: `tests/dvui/window/run.sh:10`] | No | Yes (idle CPU only) |
@@ -78,7 +78,7 @@ Exact equality (tolerance 0): a release build with one compiler and one tree is 
 
 | Change to `scripts/bench.mjs` | Reason |
 |---|---|
-| Three columns: Joy, Boink L3 release, Boink template release (`release-ops`) | Today it measures the check host [source: `build.zig:33`] |
+| Two columns: Boink L3 release, Boink template release (`release-ops`) | Today it measures the check host [source: `build.zig:33`] |
 | Selectors as jfb's (`td:nth-of-type(2)>a`, `td:nth-of-type(3)>a>span`) in place of `a.lbl`, `a.remove` [source: `scripts/bench.mjs:24`, `:26`] | The entry drops those classes (6.2) |
 | Output: a `perf/runs/*-web-*.tsv` file with the header, and the table on stdout | One record |
 

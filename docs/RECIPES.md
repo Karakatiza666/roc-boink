@@ -24,8 +24,7 @@ All commands run from the repo root after `scripts/fetch-tools.sh` (README, [Set
 | [5. Desktop on Blitz](#5-desktop-on-blitz) | a native window | none | desktop, core, html |
 | [6. Desktop on DVUI](#6-desktop-on-dvui) | a native window (GPU) | none | dvui, core, dvui vocabulary |
 | [7. macOS](#7-macos) | a native window (AppKit) | none | macos, core, macos vocabulary |
-| [8. Joy with `Cont`](#8-joy-with-cont-reference) | the browser | Joy's dev server | the Joy reference |
-| [9. Tests: TestHost and specs](#9-tests-testhost-and-specs) | none (a model) | none, or a test server | core; the spec runners |
+| [8. Tests: TestHost and specs](#8-tests-testhost-and-specs) | none (a model) | none, or a test server | core; the spec runners |
 
 Hosting a server of recipe 2 or 3: [Hosting](#hosting). Using the release bundles instead of this checkout: [Outside this repo](#outside-this-repo).
 
@@ -79,7 +78,7 @@ examples/spa/
   www/index.html     the page: an empty #app, /boot.js
   www/boot.js        mount({ wasm: '/app.wasm', ..., flags: location.pathname, check: false })
   server/main.roc    the basic-webserver app
-  specs/*.scm        the deploy specs (recipe 9)
+  specs/*.scm        the deploy specs (recipe 8)
 ```
 
 What the server does:
@@ -110,7 +109,7 @@ examples/ssr/
   server/main.roc    basic-webserver app: request -> flags -> model -> Html.render -> page
   server/Route.roc   request -> Flags (the server's own data goes here)
   server/Shell.roc   the page around the render, the flags element, the CSP
-  specs/*.scm        the deploy specs (recipe 9)
+  specs/*.scm        the deploy specs (recipe 8)
 ```
 
 ### Build and run
@@ -194,7 +193,7 @@ script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 | `init` is pure and takes only the flags. The client's `init!` may start effects through its `Ctx`, but returns `Page.init(...)` unchanged | Effects do not change the first model |
 | `#app` holds the render and nothing else, no whitespace | An extra node fails the adoption |
 | Valid HTML nesting in the view | The HTML parser changes invalid nesting (a `div` in a `p`); the page then mounts from the templates. The check build reports it in `app.promises` |
-| Hydration checks the element structure and the text. Attribute values are set again by the client | An attribute difference does not show in the DOM; check the raw response body (recipe 9) |
+| Hydration checks the element structure and the text. Attribute values are set again by the client | An attribute difference does not show in the DOM; check the raw response body (recipe 8) |
 | The client may be the check or the release flavor | Hydration reads only the first update's op stream, not a static render in the wasm |
 
 ### XSS
@@ -282,17 +281,7 @@ tools/zig/zig build macos-engine                   # zig-out/lib/libboink_engine
 
 The app links on a Mac with the Swift host and the AppKit frameworks. Brief for the Mac build: [docs/BOINK_MACOS_HANDOVER.md](BOINK_MACOS_HANDOVER.md); targets and schema: [docs/TEMPLATE_TARGETS.md](TEMPLATE_TARGETS.md).
 
-## 8. Joy with `Cont` (reference)
-
-`reference/joy/` is a fork of the [Joy](https://github.com/niclas-ahden/joy) platform with its host in Zig (`reference/joy/UPSTREAM.md`), and `reference/cont/` is `Cont`, Shpadoinkle continuations as the `Msg` of a Joy app. `reference/calculator/` is an app on it. Joy re-renders and diffs; it is kept as a reference for sizes and behavior, not as a Boink target.
-
-```sh
-tools/zig/zig build apps                           # also the Joy examples into reference/joy/build/speed/
-(cd reference/joy && node www/serve.mjs 8787 speed)   # http://localhost:8787/counter/
-node --test reference/calculator/check.mjs         # the calculator's Node harness
-```
-
-## 9. Tests: TestHost and specs
+## 8. Tests: TestHost and specs
 
 | Tool | What it runs | Command |
 |---|---|---|

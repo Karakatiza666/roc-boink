@@ -1,12 +1,10 @@
 //! Raw memory access and Roc string layout (wasm32).
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 
 const std = @import("std");
 
 pub inline fn rd8(a: usize) u8 {
     return @as(*const u8, @ptrFromInt(a)).*;
-}
-pub inline fn wr8(a: usize, v: u8) void {
-    @as(*u8, @ptrFromInt(a)).* = v;
 }
 pub inline fn rd32(a: usize) u32 {
     return @as(*align(1) const u32, @ptrFromInt(a)).*;
@@ -88,19 +86,6 @@ pub fn bytesEqLen(a: usize, b: usize, len: usize) bool {
     return true;
 }
 
-pub inline fn bytesEq(ap: usize, al: usize, bp: usize, bl: usize) bool {
-    return al == bl and bytesEqLen(ap, bp, al);
-}
-
-/// Equal RocStr values at `a` and `b`.
-pub fn strEq(a: usize, b: usize) bool {
-    const x = strAt(a);
-    const y = strAt(b);
-    if (x.l != y.l) return false;
-    if (x.p == y.p) return true;
-    return bytesEqLen(x.p, y.p, x.l);
-}
-
 pub fn fnv1a(ptr: usize, len: usize) u32 {
     var h: u32 = 2166136261;
     for (0..len) |i| {
@@ -110,10 +95,10 @@ pub fn fnv1a(ptr: usize, len: usize) u32 {
     return h;
 }
 
-test "bytesEq and fnv1a" {
+test "bytesEqLen and fnv1a" {
     const a = "hello world";
     const b = "hello world";
-    try std.testing.expect(bytesEq(@intFromPtr(a.ptr), a.len, @intFromPtr(b.ptr), b.len));
-    try std.testing.expect(!bytesEq(@intFromPtr(a.ptr), a.len, @intFromPtr(b.ptr), b.len - 1));
+    try std.testing.expect(bytesEqLen(@intFromPtr(a.ptr), @intFromPtr(b.ptr), a.len));
+    try std.testing.expect(!bytesEqLen(@intFromPtr(a.ptr), @intFromPtr("hello worle".ptr), a.len));
     try std.testing.expectEqual(fnv1a(@intFromPtr(a.ptr), a.len), fnv1a(@intFromPtr(b.ptr), b.len));
 }

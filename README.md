@@ -9,7 +9,7 @@ Boink, the Shpadoinkle architecture in Roc.
 
 The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
-Two ways to run it: as a library on the Joy platform (`Cont`), and on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
+It runs on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
 For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/dvui/README.md](docs/dvui/README.md); that platform is frozen (below). The design is in [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](docs/BOINK_LAYERS_AND_TEMPLATES.md).
 
@@ -35,13 +35,11 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 | `examples/` | Apps on the block platform. A file (`counter.roc`) or a directory with `app.roc`, optional `www/` and `tests/` (`todomvc/`, `shared/`) |
 | `tests/unit/` | Expects that need both packages (TestHost checks of `Html` views, TodoMVC, shared state). Not released |
 | `tests/e2e/` | Browser tests of the examples (`run.roc`, `Browser.roc`, `*_test.roc`) |
-| `hostlib/` | Host code shared by the block host and the Joy host, and the shared engine (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
-| `reference/joy/` | Fork of the [Joy](https://github.com/niclas-ahden/joy) platform with its host ported to Zig, with its examples and tests (see `reference/joy/UPSTREAM.md`). A reference for sizes and behavior |
-| `reference/cont/` | `Cont`: Shpadoinkle continuations as the `Msg` of a Joy app |
-| `reference/calculator/` | A Joy app with `Cont`, and its Node harness. `examples/calculator_tpl/` is the same app on the block platform |
+| `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
 | `experiments/` | Design prototypes |
-| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |
-| `build.zig` | Builds both hosts, the apps, and runs the tests |
+| `licenses/` | Licences of code taken from other projects: [Joy](licenses/joy/README.md) |
+| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |
+| `build.zig` | Builds the hosts, the apps, and runs the tests |
 
 ## Setup
 
@@ -55,16 +53,14 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 
 | Command | Result |
 |---|---|
-| `tools/zig/zig build` | Joy host into `reference/joy/platform/targets/wasm32/host.wasm`, block hosts into `platforms/web/targets/` |
-| `tools/zig/zig build apps` | Every app to wasm: `examples/` into `build/<opt>/`, the Joy examples and test apps into `reference/joy/build/<opt>/`, `reference/calculator/www/app.wasm` |
-| `tools/zig/zig build test` | Roc expects (Joy platform, package, block platform), Zig unit tests, platform harnesses, app harnesses, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
-| `tools/zig/zig build test-roc`, `test-native`, `test-node`, `e2e-native` | The four parts of `test`, one CI step each: the roc expects; spec-native, the scripted task tests, the Zig unit tests and the allocator tests; the node harnesses on the built apps; the TestHost programs of `tests/native` (await blocks, the await swap test, task logic; no browser) against their `.expected` goldens |
-| `tools/zig/zig build e2e` | Both browser suites in headless Chromium, one after the other: Joy (`reference/joy/tests/e2e/`, `reference/joy/examples/todomvc/tests/`), then Boink |
-| `tools/zig/zig build e2e-web` | Only the Boink browser suite |
+| `tools/zig/zig build` | The web hosts into `platforms/web/targets/` |
+| `tools/zig/zig build web-apps` | Every app of `examples/` to wasm, into `build/<opt>/` |
+| `tools/zig/zig build test` | Roc expects (packages, block platform), Zig unit tests, keep-test, the TestHost programs, the allocator tests (`tests/alloc/`, through the wasm driver `hostlib/test/alloc_driver.zig`) |
+| `tools/zig/zig build test-roc`, `test-native`, `test-node`, `e2e-native` | The four parts of `test`, one CI step each: the roc expects; spec-native, the scripted task tests, the Zig unit tests and the allocator tests; keep-test (the web platform's keep in Node); the TestHost programs of `tests/native` (await blocks, the await swap test, task logic; no browser) against their `.expected` goldens |
+| `tools/zig/zig build e2e-web` | The Boink browser suite in headless Chromium |
 | `tools/zig/zig build e2e-web-1` .. `e2e-web-7` | The seven parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
-| `tools/zig/zig build web-apps` | Only the Boink examples to wasm (`build/<opt>/`), what the Boink browser suite needs |
 | `scripts/react.sh check`, `update` | The counts of the specs' `expect-react` checkpoints against their records, `DIR/NAME.react` beside each spec (`docs/BOINK_SPECS.md` 17.5). Every spec gate ends with `check`, which prints one line per changed count. A change that moves a count runs `update`, which writes the record and prints the changes, and commits the record in the same commit |
-| `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
+| `tools/zig/zig build bench` | js-framework-benchmark operations on the block host. Same port as `e2e-web`: do not run both at once |
 | `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
 
 | Option | Default | Effect |
@@ -72,7 +68,6 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-Dopt=speed\|size\|dev` | `speed` | Roc optimization level for apps |
 | `-Dsmall-buffers` | off | Tiny initial host buffers, so every render tests buffer growth |
 | `-Droc=<path>` | `tools/roc/roc` | Roc compiler |
-| `-De2e-port=<port>` | `8787` | Joy dev server port for `zig build e2e` |
 | `-De2e-web-port=<port>` | `8788` | Boink dev server port |
 | `-Dboink-release` | off | Build the Boink examples with the release host and no render law check (the browser tests need the check build) |
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
@@ -93,15 +88,14 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 |---|---|---|
 | `zig build boink` (cold) | 2.1 GiB | medium |
 | `roc check packages/core/main.roc` | 125 MiB | medium |
-| `scripts/roc-test.sh tools/roc/roc packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
+| `roc test packages/core/main.roc` (and `packages/html`) | 16 MiB | medium |
 | `zig build boink-test` | 668 MiB | medium |
 | `zig build boink-lsp-test` | 236 MiB | medium |
 | `zig build spec-native` | 457 MiB | medium |
-| `zig build web-apps` | 569 MiB | medium |
 | `zig build spec-web` | 798 MiB | medium |
 | `zig build spec-web-mutants-1` to `spec-web-mutants-4` (150 to 195 s each with 38 mutants in three parts, SP5e; 220 to 237 s with 43, SP5f; 266 to 279 s with 48, SP5g, so four parts since; three mutant runners built at once) | 2.7 to 2.8 GiB | medium |
 | `zig build e2e-web-1` to `e2e-web-7 -Dprebuilt-apps` (98 to 157 s each; `e2e-web-6` and `e2e-web-7` 122 and 119 s alone) | 1.1 to 1.7 GiB (`e2e-web-1` 1.7 GiB) | medium |
-| `zig build apps` (ci step `apps`; 179 s) | 1.0 GiB | medium |
+| `zig build web-apps` (ci step `apps`) | 569 MiB | medium |
 | `zig build test-roc` (23 to 35 s; 1 s with roc's cache) | 408 MiB | medium |
 | `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
 | `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
@@ -155,7 +149,7 @@ view =
 
 | Command | Result |
 |---|---|
-| `tools/zig/zig build apps` | Builds `examples/` into `build/<opt>/` |
+| `tools/zig/zig build web-apps` | Builds `examples/` into `build/<opt>/` |
 | `node platforms/web/www/serve.mjs 8788 speed` | Dev server, run from the repo root. Then open <http://localhost:8788/counter/> |
 | `tools/zig/zig build e2e-web` | The Boink browser suite. Each test checks the render law (live DOM equals `View.render(view, model)`) |
 
@@ -421,7 +415,7 @@ roc build --opt=speed --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 
 ## Run an app
 
 ```sh
-tools/zig/zig build apps
+tools/zig/zig build web-apps
 node platforms/web/www/serve.mjs 8788 speed    # from the repo root
 ```
 

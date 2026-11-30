@@ -8,7 +8,7 @@ import html.Html exposing [attr, el, on_click_with, on_file_with, text, text_of]
 import core.View
 import core.Ctx
 
-# The Joy upload example (reference/joy/examples/upload.roc) on the block host. The
+# The Joy upload example (niclas-ahden/joy) on the block host. The
 # picked file stays in the browser: `digest_file!` hashes it with Web Crypto
 # and `post_file!` sends it to POST /upload. `digest!` hashes bytes from the model.
 # `save_copy!` saves the picked file again and `save_file!` saves bytes from the model

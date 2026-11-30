@@ -9,7 +9,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# The calculator of reference/calculator/ on the block host. Each part view only
+# The calculator of the Shpadoinkle tutorial. Each part view only
 # knows its own state. `focus` (liftC) connects it to the Model through a
 # lens, one time, when the view is built.
 Op : [Add, Sub, Mul]

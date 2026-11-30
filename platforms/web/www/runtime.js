@@ -1,5 +1,6 @@
 // Boink runtime: run the block host (platforms/web/host/host.zig) and apply
 // its ops to the DOM. Nodes are addressed by integer handles into `nodes`.
+// Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy), changed.
 //
 // Ops (u32 words, see platforms/web/host/ops.zig):
 //   TEMPLATE(1) id html_ptr html_len n_refs (path_len path...)*

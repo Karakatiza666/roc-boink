@@ -1,6 +1,6 @@
 # Boink with Signals: Technical Design
 
-Status: plan steps 1 to 6, the review, shape writes, SVG parts, the deep capture check and concurrent tasks are done (history in section 11). Toolchain: Roc nightly `2026-11-18-a520eed` (developed on `2026-10-11-7d256b9`), Zig 0.17.0, Joy `0.34.0` (fork in `reference/joy/`), joy-html `0.17.0`.
+Status: plan steps 1 to 6, the review, shape writes, SVG parts, the deep capture check and concurrent tasks are done (history in section 11). Toolchain: Roc nightly `2026-11-18-a520eed` (developed on `2026-10-11-7d256b9`), Zig 0.17.0.
 
 This document tells what the system is now. Each claim has a test or a measurement. Line references are `path:line` in the current tree.
 
@@ -32,7 +32,7 @@ Add to this: updates as fine-grained as Solid and Svelte 5 (no view re-run, no t
 | Effects | Typed `Ctx(s)` methods on private hosted functions, one for each JS feature. Experimental direct-style tasks with JSPI |
 | Subscriptions | Nodes in the view. They start and stop with their block |
 | Checks | Render law after each update, broken-promise lines from a debug check host, HTML nesting check |
-| Joy fork | Kept in `platform/` as the regression baseline and the source of shared host code (`hostlib/`) |
+| Joy | The source of the host code in `hostlib/` ([licenses/joy](../licenses/joy/README.md)) |
 
 ## 3. Background
 
@@ -47,16 +47,16 @@ app.roc (pure)  --roc build --target=wasm32-->  app.wasm = host.wasm + app
 
 | Layer | Joy | Location |
 |---|---|---|
-| App contract | `Model`, `Msg`, `init`, `update`, `render`, `subscriptions` | `reference/joy/platform/main.roc:2` |
-| Render | Each update runs `render(model)`, builds a full tree, diffs it | `reference/joy/host/host.zig:1138` (`renderCurrent`) |
-| Diff | Keyed children, LIS | `reference/joy/host/host.zig:895` (`diff`), `:965` (`diffChildren`) |
-| Lazy | Skips a region when the thunk function and capture bytes are equal | `reference/joy/host/host.zig:590` (`lazySame`) |
+| App contract | `Model`, `Msg`, `init`, `update`, `render`, `subscriptions` | `platform/main.roc:2` |
+| Render | Each update runs `render(model)`, builds a full tree, diffs it | `host/host.zig:1138` (`renderCurrent`) |
+| Diff | Keyed children, LIS | `host/host.zig:895` (`diff`), `:965` (`diffChildren`) |
+| Lazy | Skips a region when the thunk function and capture bytes are equal | `host/host.zig:590` (`lazySame`) |
 
-The Joy host is a port of the Rust host to Zig 0.17 (`reference/joy/UPSTREAM.md`). Joy apps pass 443/443 harness checks and 28/28 browser tests. Allocator, stack canary, Roc callbacks, word buffers, interning and LIS are in `hostlib/`, which both hosts import.
+The locations are those of the Zig 0.17 port of Joy's Rust host (Joy `0.34.0`) that this repo's history has up to `628ae29`. Joy apps passed 443/443 harness checks and 28/28 browser tests on it. Stack canary, Roc callbacks, word buffers, interning and LIS in `hostlib/` come from that host.
 
 ### 3.2 Stage 1: Boink as a library on Joy
 
-The message type is a continuation, so no platform change is necessary: `Cont(a) := [Pure(a -> a), Io(...)]` (`reference/cont/Cont.roc:7`), `Cont.lift` (`:39`), `Cont.lift_html` (`:53`). App: `reference/calculator/`, checked by `reference/calculator/check.mjs` (5 checks). This stage re-runs the view and diffs it on each update. The block platform replaces that (4.8).
+The message type is a continuation, so no platform change is necessary: `Cont(a) := [Pure(a -> a), Io(...)]` (`Cont.roc:7`), `Cont.lift` (`:39`), `Cont.lift_html` (`:53`), in this repo's history up to `628ae29`, with a calculator app and 5 checks. This stage re-runs the view and diffs it on each update. The block platform replaces that (4.8).
 
 ## 4. Design
 
@@ -450,7 +450,7 @@ platform ""
 	}
 ```
 
-`platforms/web/main.roc:1`. Apps and the platform get `Html`, `Ctx` and the other types from `packages/core/main.roc` (no `Cont`, so no Joy dependency).
+`platforms/web/main.roc:1`. Apps and the platform get `Html`, `Ctx` and the other types from `packages/core/main.roc`.
 
 | Symbol | Roc type | Location (`main.roc`) |
 |---|---|---|
@@ -940,7 +940,7 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 
 | Path | Content |
 |---|---|
-| `package/` | Boink package: `Out`, `Lens`, `Ctx`, `Attr`, `Html`, `TestHost`, `Await`; `Cont` (Stage 1, Joy only). `core.roc`: header for the block platform; `main.roc`: header with `Cont` |
+| `package/` | Boink package: `Out`, `Lens`, `Ctx`, `Attr`, `Html`, `TestHost`, `Await`. `core.roc`: header for the block platform |
 | `tests/unit/TodoMvc.roc`, `tests/unit/CtxTyping.roc` | TodoMVC render-law and cost expects; `Ctx` typing check |
 | `platforms/web/` | `main.roc` (contract, `ctx_for`), `Host.roc` (hosted functions), `release.roc` (generated) |
 | `platforms/web/law/check/`, `platforms/web/law/release/` | The `law` package: `Html.render`, or "" in a release build |
@@ -949,28 +949,26 @@ The design is the compiled-template family (Svelte, Solid templates, ivi), made 
 | `examples/` | `counter`, `blocks`, `todomvc/` (with the 15 Joy TodoMVC browser tests), effect apps (`time`, `debounce`, `fetch`, `keyboard`, `ports`, `navigation`, `modal`, `upload`, `subs`), `copies`, `jsbench`, `promises`, `hydrate/`, `svg/` (SVG and MathML parts, hydrated), `await`, `tasks` (concurrent tasks, all waits), `tables`, `review`, `stress` |
 | `tests/e2e/` | Browser tests (one `*_test.roc` for each example, plus `calculator`), `Browser.roc`, `run.roc` |
 | `tests/native/` | TestHost programs that need no browser (`await_block`, `await_swap`, `task_logic`) with `.expected` goldens, run by `zig build e2e-native` |
-| `hostlib/` | Host code shared by both hosts |
-| `platform/` | Joy fork with the Zig host (`reference/joy/UPSTREAM.md`) |
-| `reference/calculator/`, `examples/calculator_tpl/` | Calculator on Joy with `Cont`, and on the block platform |
+| `hostlib/` | Host code of the block host, and the engine the hosts share |
+| `examples/calculator_tpl/` | Calculator |
 | `experiments/` | `blocks-sim` (block template simulation), `platform-sketch` (first `Ctx` contract), `signals-sim` (revision 1 and the benchmarks of 4.8). Superseded by `package/` and `boink/` |
-| `scripts/` | `roc-build-app.sh`, `e2e.sh`, `e2e-web.sh`, `bench.sh`, `bench.mjs`, `prerender.mjs`, `fetch-tools.sh` |
+| `scripts/` | `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `bench.mjs`, `prerender.mjs`, `fetch-tools.sh` |
 
 ## 10. Build, test, bench
 
 | Command | Result |
 |---|---|
-| `tools/zig/zig build` | Joy host, block check host and release host, `release.roc` |
-| `tools/zig/zig build apps` | Every app; `build/<opt>/` for the block examples, plus static renders of `<!--ssr-->` pages |
-| `tools/zig/zig build test` | `roc test` (Joy platform 74, package 121, Boink platform 22 expects), Zig tests (`compile.zig` 10, `keyed.zig` 6, `hostlib`), Joy node harness 443, calculator 5 |
+| `tools/zig/zig build` | Block check host and release host, `release.roc` |
+| `tools/zig/zig build web-apps` | The examples into `build/<opt>/`, plus static renders of `<!--ssr-->` pages |
+| `tools/zig/zig build test` | `roc test` (package 121, Boink platform 22 expects), Zig tests (`compile.zig` 10, `keyed.zig` 6, `hostlib`) |
 | `tools/zig/zig build test -Dsmall-buffers` | Same with tiny host buffers |
-| `tools/zig/zig build e2e` | Joy 28 browser tests, then Boink 38 (headless Chromium) |
-| `tools/zig/zig build e2e-web` | Only the Boink suite (port 8788) |
+| `tools/zig/zig build e2e-web` | The browser suite (headless Chromium, port 8788) |
 | `tools/zig/zig build e2e-web-1`, `e2e-web-2` | Its two parts (`tests/e2e/parts.txt`), one at a time (same port) |
-| `tools/zig/zig build bench` | 7.3. Same ports as `e2e`: do not run both at once |
-| `tools/zig/zig build apps -Dboink-release` | Block examples without the law check (release host) |
+| `tools/zig/zig build bench` | 7.3, the block host alone. Same port as `e2e-web`: do not run both at once |
+| `tools/zig/zig build web-apps -Dboink-release` | Block examples without the law check (release host) |
 | `tools/zig/zig build release` | Release bundles in `dist/<version>/` (`scripts/release.sh`): `boink-signals` (this platform, release host), `boink-signals-check` (check host), `boink` (`packages/core`), `boink-html` (`packages/html`) |
 
-Options: `-Dopt=speed|size|dev`, `-Dsmall-buffers`, `-Droc=<path>`, `-De2e-port`, `-De2e-boink-port`, `-Dboink-release`.
+Options: `-Dopt=speed|size|dev`, `-Dsmall-buffers`, `-Droc=<path>`, `-De2e-web-port`, `-Dboink-release`.
 
 Leak check: `tests/e2e/stress_test.roc` runs 400 random clicks with a fixed seed (render law and promises after each), then add and remove cycles with HTTP, debounce, digest, timer, task and port subscription in each item. Live blocks, running subscriptions and `heap_live` must be the same after each cycle.
 

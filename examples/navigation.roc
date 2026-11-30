@@ -10,7 +10,7 @@ import core.View
 import core.Ctx
 import url.Uri
 
-# The Joy navigation test app (reference/joy/tests/apps/navigation.roc) on the
+# The Joy navigation test app (niclas-ahden/joy) on the
 # block host: `replace_url!` as you type, `push_url!`, `navigate!` (a full
 # page load), and `on_url_change` for Back and Forward. `init!` reads the
 # query from `current_url!`.

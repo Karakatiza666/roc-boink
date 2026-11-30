@@ -1,5 +1,6 @@
 //! Roc runtime callbacks, the host context for erased-callable calls, the
 //! console log queue, and RocStr values made from JS bytes.
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 
 const std = @import("std");
 const mem = @import("mem.zig");

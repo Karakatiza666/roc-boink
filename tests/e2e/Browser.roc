@@ -6,8 +6,8 @@ import pf.Stdout
 import playwright.Playwright exposing [assert!]
 import "alloc_limits.txt" as alloc_limits : Str
 
-## Shared plumbing for the browser tests of the block host. A copy of
-## reference/joy/tests/e2e/Browser.roc, plus the render law check.
+## Shared plumbing for the browser tests of the block host. From
+## Joy's tests/e2e/Browser.roc (licenses/joy/), plus the render law check.
 Browser :: [].{
 
 	## The URL of the dev server.
