@@ -3201,3 +3201,86 @@ The mutant is killed on html and on DVUI, so no new unit test is necessary.
 | ci `dvui-tpl`, `dvui-check` | pass |
 | `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | 11 passed, 0 failed |
 | `scripts/perf-record.sh sizes` | pass: every size equals the record |
+
+## AW14b result: the reads of a component under its use's write base
+
+Design: `.tmp/design/aw14b-lc1b.md` (two steps; step 1 is the engine, steps SD1 and 2 are boink's). Rows AW14b and LC1b of docs/BOINK_CONSOLIDATE.md. Evidence in `.tmp/aw14b1/`.
+
+### AW14b.1 Step 1: LC1b reduced and rule R (engine, base `88785ea`)
+
+| Part (`hostlib/engine/compile.zig`) | Change |
+|---|---|
+| LC1b (`context` at a SWITCH or AWAIT slot) | A switch or await child under a write base (`BASE_MARK`) is bounded: its `""` is the scope around the slot (a component's use scope), not the whole model. A derive child stays unbounded: its `""` is its value (`DERIVE_PLACE`); bounding it fails the engine test "write base (AW14 D2)" |
+| Rule R (`underScope`, the plain label-scope join) | Under a write base a relative name joins to the base, not to the label scope, for a read as for a write: a hole's or key's relative label, a handler's write token, an edit token `=path`, and the labels of a plain label scope. `""`, `/path`, `@local` and `@shared` are as without a base. The pair branch is unchanged (boink writes no pair in a component) |
+| `labelsSet` | D2's swap (`c.scope = c.base` while it runs) is gone: `underScope` joins to the base |
+| Behaviour change: a bare token | Under a base a bare `""` (or `=` alone) is the label scope; under D2's swap a bare write token gave the base. boink writes no bare token in a component (`compEvent` gives no labels for a handler that writes all or nothing), so no app changes; the mutant "R joins `\"\"` too" pins it |
+| Edit tokens (`editsSet`) | Under a base a relative `=path` joins to the base, as a write token: a relative name in a component is relative to its base (under D2 only `labelsSet`'s tokens had the swap). boink writes no `=path` in a component (`editLists` gives none), and `=/x` is unchanged |
+| Not changed | gen.zig, core, the hosts, runtime.js; every golden byte-identical |
+
+Why R changes nothing boink emits today: under a base, D2's output has relative names only in handler labels (already the base) and in a nested base (unchanged); a component's holes are `""` and a nested use is `labels all`. Step 2 (gen.zig) writes relative read labels in a component, and R resolves them.
+
+### AW14b.2 Hole calls (step 1)
+
+| Script, step | AW14 (D2) | Step 1 |
+|---|---|---|
+| `examples/dvui_tpl/cards/cards.txt` `click button.seen @1` | 6 | 4 |
+| `cards.txt` `click button.fix` | 4 | 2 |
+| `cards.txt` `click #unit` | 7 | 7 |
+| `cards.txt` `click button.drop @1` | 3 | 1 |
+| `tests/boink/target_dvui_await_comp/comps.txt` `click button.bump @2` | 4 | 2 |
+| `comps.txt` `click #title` | 7 | 4 |
+| `comps.txt` `click button.drop @1` | 4 | 1 |
+| `comps.txt` `click #other`, `click #edit-a` | 1, 2 | 1, 2 |
+| `tests/e2e/comps_tpl_test.roc` DropTag (calls, keys) | 12, 2 | 7, 1 |
+| Sum cards / comps | 20 / 18 | 14 / 10 |
+
+The calls that go are the part holes of the other uses: a settled part under a base no longer reads the whole model. `tests/boink/target_dvui_comp/comp.txt` is unchanged (no hole in a component's branch or part).
+
+### AW14b.3 Tests and mutants
+
+| Check | What it pins |
+|---|---|
+| `engine_context_test.zig` "write base (LC1b): ..." | Under `scope("box w", base("/w", ...))` a `""` hole in a switch branch and in a settled await part: a write of `w.k` calls both, a write of `/other` neither |
+| `engine_context_test.zig` "write base (AW14 D2)" (unchanged) | The derive child stays unbounded: its `""` hole is not called by `w.k` |
+| `compile_html_test.zig` "under a write base a relative read name joins to the base ... (AW14b rule R)" | Under `scope("title rows rows.c")` and `base("/rows[].c")`: the hole token `n` and the label scope `n` read `rows[].c.n`; a label scope `k` in the scope `n` reads `rows[].c.k`; `""` is the label scope; a write of `title` or `rows[].c.k` does not call `n`, a write of `rows[].c.n` does |
+| `compile_html_test.zig` "a write base ... (AW14 D2)" (unchanged) | The write sets with the swap removed |
+
+Mutants (each applied, run with a 240 s limit, then reverted; `.tmp/aw14b1/mutant-*.log`):
+
+| Mutant | Killed by |
+|---|---|
+| M1a: no bound (LC1b off) | engine "write base (LC1b)" |
+| M1b: a derive slot bounded too | engine "write base (AW14 D2)" |
+| M2: no rule R (both places; the swap stays removed) | engine "write base (AW14 D2)", compile_html "a write base (AW14 D2)", compile_html "rule R" |
+| M2c: R in `underScope` only, not in the label-scope join | compile_html "rule R" |
+| M2d: R joins `""` too | engine "write base (AW14 D2)", compile_html "a write base (AW14 D2)", compile_html "rule R" |
+
+### AW14b.4 Size (`scripts/perf-record.sh sizes`, against the record of `88785ea`)
+
+| Row | `88785ea` | Step 1 | Delta | Budget |
+|---|---|---|---|---|
+| counter | 74,821 | 74,819 | -2 | 75,136 |
+| jsbench | 97,000 | 96,998 | -2 | 98,560 |
+| todomvc | 120,621 | 120,619 | -2 | 121,664 |
+| stress | 147,398 | 147,396 | -2 | 149,632 |
+| shared | 101,176 | 101,174 | -2 | 102,208 |
+| outer_tpl | 73,620 | 73,618 | -2 | 73,920 |
+| widgets | 325,240 | 325,238 | -2 | 328,768 |
+| jsbench_tpl | 85,822 | 85,820 | -2 | 86,272 |
+| todomvc_tpl | 103,420 | 103,418 | -2 | 104,512 |
+| speed/jsbench_tpl | 105,198 | 105,186 | -12 | 105,792 |
+| parts_tpl (recorded only) | 111,918 | 111,916 | -2 | - |
+
+runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with the swap removed saves about 22 B (the design's measured variants). No row is over its budget.
+
+### AW14b.5 Gates (on `88785ea` + step 1, each capped through `scripts/job.sh` or `JOB_TIER=... scripts/ci.sh --only STEP`; `.tmp/aw14b1/<chain>-<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig test hostlib/engine/engine.zig`, `root.zig` (medium) | 113/113, 119/119 |
+| `zig build boink-test` (medium) | 235 PASS, 0 FAIL; every golden byte-identical |
+| `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
+| ci `desktop-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
+| ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_tpl_test DropTag `7\|1`) (medium) | pass |
+| ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
+| Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |

@@ -1006,12 +1006,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return m;
         }
 
-        /// The write set of the labels after a handler's event: each name under the scope.
+        /// The write set of the labels after a handler's event: each name under the scope
+        /// (under a write base, a relative name joins to the base: `underScope`).
         fn labelsSet(c: *Self, labels: []const u8) u64 {
-            // Under a write base its relative tokens join to the base (BASE_MARK).
-            const outer = c.scope;
-            defer c.scope = outer;
-            if (c.base.len > 0) c.scope = c.base;
             var m: u64 = 0;
             var k: usize = 0;
             while (tokenOf(labels, k).len > 0) : (k += 1) {
@@ -1024,7 +1021,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         /// The write set of the `=path` labels: the lists a handler changes only by its
-        /// edit reports (W5). `=` alone is the scope's labels.
+        /// edit reports (W5). `=` alone is the scope's labels. Under a write base a relative
+        /// `=path` joins to the base (`underScope`), as a write token does: a relative name in
+        /// a component is relative to its base. boink writes no `=path` in a component
+        /// (`editLists`), and `=/x` is unchanged.
         fn editsSet(c: *Self, labels: []const u8) u64 {
             var m: u64 = 0;
             var k: usize = 0;
@@ -1054,7 +1054,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// Path `name` under the label scope: each scope label joined with it at a dot
         /// (wider than one label, never wrong). "" is the scope labels themselves, or all
-        /// outside any scope and at the root of an unbounded seeded child (`atSeed`).
+        /// outside any scope and at the root of an unbounded seeded child (`atSeed`). Under
+        /// a write base (BASE_MARK) a relative name joins to the base instead, for a read as
+        /// for a write (AW14b rule R); "" stays the label scope, so under a base a bare ""
+        /// (or `=` alone) is the label scope, where AW14 D2's swap in `labelsSet` gave the
+        /// base (boink writes no bare token in a component: `compEvent`).
         fn underScope(c: *Self, name: []const u8, read: bool) u64 {
             // Under a pair, `@local` is its first side and `@shared` its second (an item of an
             // `each_with` writes its item, or the shared state). Without a pair `@shared` is the
@@ -1065,13 +1069,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
             if (name.len == 0 and (c.scope.len == 0 or c.atSeed())) return if (read and IN_DERIVE) pathSet(c.gpa, DERIVE_PLACE, true) else ALL;
             if (name.len == 0) return c.pathsOf(c.scope, read);
-            if (c.scope.len == 0) return pathSet(c.gpa, name, read);
-            if (inScope(c.scope, name)) return pathSet(c.gpa, name, read);
+            const sc = if (c.base.len > 0) c.base else c.scope;
+            if (sc.len == 0) return pathSet(c.gpa, name, read);
+            if (inScope(sc, name)) return pathSet(c.gpa, name, read);
             var buf: [256]u8 = undefined;
             var m: u64 = 0;
             var k: usize = 0;
             while (true) : (k += 1) {
-                const l = tokenOf(c.scope, k);
+                const l = tokenOf(sc, k);
                 if (l.len == 0) break;
                 // An item label (`[].n`, W6) joins with no dot: `rows[].n`.
                 const dot: usize = @intFromBool(name[0] != '[');
@@ -1360,7 +1365,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             c.scope = both;
                             c.pair_at = p.*;
                         } else {
-                            const j = c.joinScope(c.scope, labels);
+                            // Under a write base a relative label joins to the base (rule R).
+                            const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
                             if (j.ptr != labels.ptr) owned[0] = j;
                             c.scope = j;
                         }
@@ -1483,8 +1489,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
                         // The child of a switch, await or derive compiles on its own: it keeps
-                        // the context here (LC1). A `View.effect` branch is bounded by it.
-                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context(o.code == SWITCH and o.n == 2) else no_ctx,
+                        // the context here (LC1). A `View.effect` branch is bounded by it, and
+                        // so is a switch or await child under a write base (LC1b): its "" is
+                        // the use's scope, not all. A derive child keeps `DERIVE_PLACE`.
+                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context((o.code == SWITCH and o.n == 2) or (c.base.len > 0 and o.code != DERIVE)) else no_ctx,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };

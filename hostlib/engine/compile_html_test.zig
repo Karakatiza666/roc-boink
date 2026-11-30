@@ -472,6 +472,32 @@ test "a write base (op KEYED, n 0, byte 2): a handler's relative labels join to 
     try tt.expectEqual(@as(usize, 0), outn.list.items[r3].slots.len);
 }
 
+test "under a write base a relative read name joins to the base, not to the label scope: a hole token and a label scope; \"\" stays the label scope (AW14b rule R)" {
+    var out = OutS{};
+    defer out.deinit();
+    defer CS.freePaths(tt.allocator);
+    // The read paths: rows[].c.n, rows[].c.k.
+    const r0 = try CS.compile(tt.allocator, &.{ el("i", 2), op(TEXT_OF, "", "rows[].c.n", 1), op(TEXT_OF, "", "rows[].c.k", 2) }, &TGATES, &out, OutS.add);
+    const rd = out.list.items[r0].holes;
+    // scope("title rows rows.c", base("/rows[].c", div[{n}, scope("n", p[{""}, scope("k", {""})]), {""}]))
+    const r = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), op(KEYED, "\x02/rows[].c", "", 0), el("div", 3), op(TEXT_OF, "", "n", 1), scopeOp("\x01n"), el("p", 2), op(TEXT_OF, "", "", 2), scopeOp("\x01k"), op(TEXT_OF, "", "", 3), op(TEXT_OF, "", "", 4) }, &TGATES, &out, OutS.add);
+    const t = out.list.items[r];
+    // The hole token `n` and the label scope `n` read `rows[].c.n` alone.
+    try tt.expectEqual(rd[0].deps, t.holes[0].deps);
+    try tt.expectEqual(rd[0].deps, t.holes[1].deps);
+    // The label scope `k` in the scope `n` joins to the base too: `rows[].c.k`, not `rows[].c.n.k`.
+    try tt.expectEqual(rd[1].deps, t.holes[2].deps);
+    // "" is the label scope, as without the base.
+    const r1 = try CS.compile(tt.allocator, &.{ scopeOp("\x01title rows rows.c"), el("p", 1), op(TEXT_OF, "", "", 1) }, &TGATES, &out, OutS.add);
+    try tt.expectEqual(out.list.items[r1].holes[0].deps, t.holes[3].deps);
+    // A write of `rows[].c.n` calls the hole `n`; a write of `title` or `rows[].c.k` does not.
+    const rw = try CS.compile(tt.allocator, &.{ el("div", 3), el("b", 0), op(ON, "click /rows[].c.n", "", 5), el("b", 0), op(ON, "click /title", "", 6), el("b", 0), op(ON, "click /rows[].c.k", "", 7) }, &TGATES, &out, OutS.add);
+    const hs = out.list.items[rw].handlers;
+    try tt.expect(wm(hs[0].deps) & t.holes[0].deps != 0);
+    try tt.expectEqual(@as(u64, 0), wm(hs[1].deps) & t.holes[0].deps);
+    try tt.expectEqual(@as(u64, 0), wm(hs[2].deps) & t.holes[0].deps);
+}
+
 test "a pair scope (`rows|sel`): the each under it reads its keys from the left and its selection from the right; a select writes the right, an on_list the left; the rest is both (W2)" {
     var out = OutS{};
     defer out.deinit();
