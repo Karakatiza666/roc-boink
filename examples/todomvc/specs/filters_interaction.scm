@@ -3,14 +3,13 @@
 ; that a removal or a filter moved (Anim.flip, 400 ms) to its end on the test clock, so each row
 ; is at its place before the next step. Was examples/todomvc/tests/filters_interaction_test.roc.
 ; The web runner opens the page with its own style.css; one golden for build/OPT, build/boink-OPT
-; (todomvc_tpl) and build/l3-sets-OPT. Web only: natively `check` of a todo under the Active
-; filter fails with "the click did not change the checked state": the check removes the row from
-; the view, and the native runner takes the element that went away as unchecked, a finding of
-; SP5d.
+; (todomvc_tpl) and build/l3-sets-OPT. On the native runner too (no stylesheet there): the
+; `check` of a todo under the Active filter removes its row, and the click is read from the
+; element it clicked, as the web runner reads `el.checked` of the detached element.
 (test "TodoMVC: changes while a filter is on"
   (setup
     (app "examples/todomvc/app.roc")
-    (hosts web))
+    (hosts native web))
   (steps
     (fill (css ".new-todo") "One")
     (press (css ".new-todo") "Enter")

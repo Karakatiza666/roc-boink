@@ -9,6 +9,5 @@ ok 7 press css ".new-todo" "Enter"
 ok 8 expect-count css ".todo-list li" 2
 ok 9 expect-text css ".todo-list li:nth-child(2) label" "Walk the dog"
 ok 10 expect-text css ".todo-count" "2 items left"
-ok 11 expect-calls 12
-ok 12 expect-law
-passed 12 of 12
+ok 11 expect-law
+passed 11 of 11

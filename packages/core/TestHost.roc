@@ -231,9 +231,12 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## an element with its identity (`node`, kept while the element stays
 	## mounted), tag, attributes (a boolean attribute has the value ""), style
 	## properties and children; a text; or a subscription with its identity,
-	## kind and argument (as `View.Sub`).
+	## kind and argument (as `View.Sub`). `props`: the names of the holes a web
+	## host also writes as DOM properties when their value changes (kinds 12
+	## and 13, `runtime.js` PROP and BOOL; a flag that is off is listed too),
+	## so a runner knows which writes replace what the user typed or checked.
 	Node := [
-		El({ node : U64, tag : Str, attrs : List((Str, Str)), styles : List((Str, Str)), children : List(TestHost.Node) }),
+		El({ node : U64, tag : Str, attrs : List((Str, Str)), props : List(Str), styles : List((Str, Str)), children : List(TestHost.Node) }),
 		Text(Str),
 		Sub({ node : U64, kind : Str, arg : Str }),
 	]
@@ -459,7 +462,14 @@ dom_of = |live|
 						Style(n, v) => (xs, ss.append((n, v)))
 					},
 			)
-			[El({ node, tag, attrs, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
+			props = las.keep_oks(
+				|a|
+					match a {
+						LProp(n, _, _) | LBool(n, _, _) => Ok(n)
+						_ => Err(NotProp)
+					},
+			)
+			[El({ node, tag, attrs, props, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c)))

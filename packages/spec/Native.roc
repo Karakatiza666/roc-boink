@@ -34,7 +34,8 @@ import React
 ##
 ## The page: `Dom` (roles, accessible names, visibility) over `TestHost.dom`,
 ## with the state a browser keeps beside the DOM: the value and checked state
-## of each field (the typed value until the app writes a new one), the focus,
+## of each field (what the user typed or checked until the app writes a new
+## value to the property; an element the app removed keeps its state), the focus,
 ## the location and its history, virtual time (`advance`, `tick-interval`),
 ## marked nodes, and staged HTTP stubs.
 ##
@@ -294,9 +295,10 @@ report = |out, count| {
 
 # ---------------------------------------------------------------- state
 
-# What a browser keeps beside the DOM. `values` and `checks`: the typed value
-# or checked state of a field with the app's value when it was set (`given`);
-# the app's value wins once the app writes a new one. The effect layer (`run!`):
+# What a browser keeps beside the DOM. `values` and `checks`: the value or
+# checked state of each field the user changed (a browser's dirty value or
+# checkedness), with the app's value at the last look (`given`; `rehost`
+# brings both up to each new page). The effect layer (`run!`):
 # `given` the models of the Ctx handlers this step reached, with what each sent
 # (`used` of them taken so far); the requests in send order; the timers; the
 # port outbox; the staged port answers; the tasks to run after the step.
@@ -422,23 +424,73 @@ app_value = |d, e|
 option_value : Dom.Elem -> Str
 option_value = |o| Dom.attr(o, "value") ?? Dom.normalize(Dom.text(o))
 
+# The value of a field: what the user typed, else the app's value.
 value_of : State(s), Dom, Dom.Elem -> Str
-value_of = |st, d, e| {
-	given = app_value(d, e)
+value_of = |st, d, e|
 	match st.values.get(e.node) {
-		Ok(v) if v.given == given => v.typed
-		_ => given
+		Ok(v) => v.typed
+		Err(_) => app_value(d, e)
 	}
-}
 
 checked_of : State(s), Dom.Elem -> Bool
-checked_of = |st, e| {
-	given = Dom.has_attr(e, "checked")
+checked_of = |st, e|
 	match st.checks.get(e.node) {
-		Ok(c) if c.given == given => c.typed
-		_ => given
+		Ok(c) => c.typed
+		Err(_) => Dom.has_attr(e, "checked")
 	}
-}
+
+# The checked state of the element `node` after a step, also when the step
+# removed it: a removed element keeps its state (the web runner reads
+# `el.checked` of the element it clicked, detached or not).
+checked_at : State(s), U64 -> Try(Bool, [Gone])
+checked_at = |st, node|
+	match again(st, node) {
+		Ok((_, e)) => Ok(checked_of(st, e))
+		Err(_) => st.checks.get(node).map_ok(|c| c.typed).map_err(|_| Gone)
+	}
+
+# The page after a change: `host`, with the state of each field the user
+# changed brought up to it. A new app value that the app writes as a DOM
+# property (`TestHost.Node` `props`: `Html.prop_of`, `Html.bool_of`; a
+# select's options) replaces the state, as the web host's property write
+# (`runtime.js` PROP, BOOL) does; a re-render that leaves the value as it was
+# keeps it, and a new value written as an attribute only (`Html.attr_of`) moves
+# `given`: a browser's dirty field keeps its value. A field that is gone keeps
+# its state, as a detached element.
+rehost : State(s), TestHost(s) -> State(s)
+rehost = |st, host|
+	if st.values.is_empty() and st.checks.is_empty() {
+		{ ..st, host }
+	} else {
+		d = Dom.of(host)
+		values = st.values.map(
+			|node, v|
+				match Dom.get(d, node) {
+					Ok(e) => follow(v, app_value(d, e), e.tag == "select" or e.props.contains("value"))
+					Err(_) => v
+				},
+		)
+		checks = st.checks.map(
+			|node, c|
+				match Dom.get(d, node) {
+					Ok(e) => follow(c, Dom.has_attr(e, "checked"), e.props.contains("checked"))
+					Err(_) => c
+				},
+		)
+		{ ..st, host, values, checks }
+	}
+
+# A field's state after the app's value became `now`: a property write
+# replaces it, an attribute write keeps it.
+follow : { typed : a, given : a }, a, Bool -> { typed : a, given : a } where [a.is_eq : a, a -> Bool]
+follow = |v, now, prop|
+	if now == v.given {
+		v
+	} else if prop {
+		{ typed: now, given: now }
+	} else {
+		{ ..v, given: now }
+	}
 
 set_value : State(s), Dom, Dom.Elem, Str -> State(s)
 set_value = |st, d, e, v| { ..st, values: st.values.insert(e.node, { typed: v, given: app_value(d, e) }) }
@@ -491,7 +543,7 @@ fire = |st, node, event, data| {
 	ahead = st.given.drop_first(st.used)
 	match TestHost.dispatch_given(st.host, node, event, data, ahead.map(|g| g.model)) {
 		# The sends of each Ctx handler, after its write (as the web host).
-		Ok((h, n)) => Ok(ahead.take_first(n).fold({ ..st, host: h, used: st.used + n }, |s1, g| absorb(s1, g.sent)))
+		Ok((h, n)) => Ok(ahead.take_first(n).fold(rehost({ ..st, used: st.used + n }, h), |s1, g| absorb(s1, g.sent)))
 		Err(NeedsCtx(call)) => Err(Halt(call))
 		Err(NotModeled) => Err(Fail("a handler of ${event} is a list mode (remove_if, on_list, on_select), which TestHost does not run"))
 		# A handler before it removed the element: nothing more happens there.
@@ -624,11 +676,8 @@ set_check = |st, loc, want| {
 			Ok(st)
 		} else {
 			st1 = click(st, d, e)?
-			now = match again(st1, e.node) {
-				Ok((_, e1)) => checked_of(st1, e1)
-				Err(_) => !want
-			}
-			if (now == want) Ok(st1) else Err(Fail("the click did not change the checked state"))
+			# The clicked element, also when the click removed it (a todo under a filter).
+			if (checked_at(st1, e.node) == Ok(want)) Ok(st1) else Err(Fail("the click did not change the checked state"))
 		}
 	} else if ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].contains(Dom.role_of(d, e)) {
 		aria = |s1, n| match again(s1, n) {
@@ -787,7 +836,7 @@ advance = |st, ms| {
 fire_timers : State(s) -> State(s)
 fire_timers = |st| {
 	due = st.timers.keep_if(|t| t.due <= st.now)
-	due.fold({ ..st, timers: st.timers.keep_if(|t| t.due > st.now) }, |s1, t| { ..s1, host: TestHost.reply(s1.host, (t.reply)(time_payload(s1.now)), t.block) })
+	due.fold({ ..st, timers: st.timers.keep_if(|t| t.due > st.now) }, |s1, t| rehost(s1, TestHost.reply(s1.host, (t.reply)(time_payload(s1.now)), t.block)))
 }
 
 # ---------------------------------------------------------------- effects
@@ -970,14 +1019,14 @@ absorb = |st, sent|
 				Sent(Reply(HttpFile(method, url, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
 				Sent(Reply(Timer(key, ms), reply), block) =>
 					if ms == 0 {
-						{ ..s1, host: TestHost.reply(s1.host, reply(time_payload(s1.now)), block) }
+						rehost(s1, TestHost.reply(s1.host, reply(time_payload(s1.now)), block))
 					} else {
 						kept = if (key == "") s1.timers else s1.timers.keep_if(|t| t.key != key)
 						{ ..s1, timers: kept.append({ key, due: s1.now + ms, reply, block }) }
 					}
 				Sent(Reply(Call(kind, num, text, bytes), reply), block) => {
 					(s2, payload) = call_answer(s1, kind, num, text, bytes)
-					{ ..s2, host: TestHost.reply(s2.host, reply(payload), block) }
+					rehost(s2, TestHost.reply(s2.host, reply(payload), block))
 				}
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
@@ -1000,7 +1049,7 @@ run_effect = |st, n|
 				Err(NoStub) => Err(Fail("no stub for ${r.method} ${r.url}"))
 				Ok(answer) => {
 					host = TestHost.reply(st.host, (r.reply)(http_payload(answer, st.now)), r.block)
-					Ok({ ..st, host, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests })
+					Ok(rehost({ ..st, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests }, host))
 				}
 			}
 	}
@@ -1046,7 +1095,7 @@ run_tasks! = |cell, st| {
 				end = (r.task)(await_of(cell, now))
 				held = (cell.release!)({})
 				deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
-				$st = absorb({ ..now, host: TestHost.reply(deferred, end, r.block), port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, (cell.drain!)({}))
+				$st = absorb(rehost({ ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
 			}
 			[] => {}
 		}
@@ -1518,6 +1567,52 @@ expect {
 expect {
 	r = form_check("(fill (label \"Title\") \"a\")\n(press \"b\")\n(press (label \"Title\") \"Enter\")\n(expect-text (css \"output\") \"ab|n|ab|\")")
 	r.ok
+}
+
+# The app's writes to a field the user changed (NF1, NF2): a value property it
+# writes replaces the typed text, a re-render that keeps the property keeps it,
+# and a value attribute (`Html.attr_of`) does not replace it; a checked flag it
+# writes replaces the checked state; a checkbox the check removes is checked.
+Fields : { prop : Str, attr : Str, n : U64, on : Bool, done : Bool }
+
+fields_view : View(Fields)
+fields_view =
+	View.el(
+		"div",
+		[],
+		[
+			View.el("input", [Static("aria-label", "P"), Hole(12, "value", View.str_fn(|m| m.prop))], []),
+			View.el("input", [Static("aria-label", "A"), Hole(11, "value", View.str_fn(|m| m.attr))], []),
+			View.el("input", [Static("type", "checkbox"), Static("aria-label", "On"), Hole(13, "checked", View.flag_fn(|m| m.on))], []),
+			View.show(|m| !m.done, View.el("input", [Static("type", "checkbox"), Static("aria-label", "Done"), On("change", 0, Pure(|m, _, _, ev| { ..m, done: ev == "true" }))], [])),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, n: m.n + 1 }))], [View.text("Bump")]),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, prop: "p", attr: "a", on: Bool.False }))], [View.text("Set")]),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, on: Bool.True }))], [View.text("Turn on")]),
+			View.el("output", [], [View.text_of(|m| m.n.to_str())]),
+		],
+	)
+
+fields_check : Str -> Native.Report
+fields_check = |steps| Native.check("(test \"fields\" (steps ${steps}))", fields_view, { prop: "", attr: "", n: 0, on: Bool.False, done: Bool.False })
+
+expect {
+	r = fields_check(
+		\\(fill (label "P") "typed")
+		\\(fill (label "A") "typed")
+		\\(check (label "On"))
+		\\(click (role button :name "Bump"))
+		\\(expect-value (label "P") "typed")
+		\\(expect-checked (label "On") true)
+		\\(click (role button :name "Set"))
+		\\(expect-value (label "P") "p")
+		\\(expect-value (label "A") "typed")
+		\\(uncheck (label "On"))
+		\\(click (role button :name "Turn on"))
+		\\(expect-checked (label "On") true)
+		\\(check (label "Done"))
+		\\(expect-absent (label "Done"))
+	)
+	r.ok and r.lines.last() == Ok("passed 14 of 14")
 }
 
 # Run `steps` from `st`; the reason of the first that stops.

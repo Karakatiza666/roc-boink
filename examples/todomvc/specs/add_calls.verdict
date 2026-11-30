@@ -1,0 +1,9 @@
+test "TodoMVC: an add calls 12 holes"
+ok 1 fill css ".new-todo" "Buy milk"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Walk the dog"
+ok 4 press css ".new-todo" "Enter"
+ok 5 expect-count css ".todo-list li" 2
+ok 6 expect-calls 12
+ok 7 expect-law
+passed 7 of 7
