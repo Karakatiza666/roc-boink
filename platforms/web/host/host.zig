@@ -178,6 +178,10 @@ const Web = struct {
         ops.push(@intCast(t.html.len));
         ops.push(t.nrefs);
         for (t.refs) |w| ops.push(w);
+        if (DEBUG and E.CHECK) {
+            var it = lib.urls.attributes(t.html);
+            while (it.next()) |a| tellRefused(a.name, a.name, a.value);
+        }
     }
     pub inline fn clone(ti: u32, base: u32, before: u32) void {
         ops.op(ops.CLONE);
@@ -197,6 +201,7 @@ const Web = struct {
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);
+                if (DEBUG and E.CHECK) tellRefused(host_.slice(h.name), host_.slice(h.name), value);
             },
             else => {
                 ops.op(ops.BOOL);
@@ -608,6 +613,7 @@ export fn roc_log(s: RocStr) callconv(.c) void {
     eText(E_LOG, s);
 }
 export fn roc_navigate(s: RocStr) callconv(.c) void {
+    if (DEBUG and E.CHECK) tellRefused("navigate!", "href", slice(&s));
     eText(E_NAVIGATE, s);
 }
 export fn roc_push_url(s: RocStr) callconv(.c) void {
@@ -1701,6 +1707,15 @@ fn tellCapture(p: usize, rc: usize, n: u32) void {
     sayNum(n);
     say(" in the model)");
     sayCopies();
+}
+
+/// A console line when runtime.js refuses the value of this write (`refuses`), an attribute's
+/// or `navigate!`'s. No broken promise: the value can be any user's.
+fn tellRefused(place: []const u8, name: []const u8, value: []const u8) void {
+    if (!lib.urls.refuses(name, value)) return;
+    const line = std.mem.concat(gpa, u8, &.{ "boink: refused a javascript: URL in ", place, " (docs/RECIPES.md, \"XSS\"): ", value[0..@min(value.len, 60)] }) catch trap();
+    defer gpa.free(line);
+    lib.roc.logPushCopy(@intFromPtr(line.ptr), line.len, lib.roc.LOG_LEVEL_LOG);
 }
 
 // Exported only by the check host: the release platform does not list them.

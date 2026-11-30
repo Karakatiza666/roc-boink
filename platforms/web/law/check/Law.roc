@@ -5,7 +5,7 @@ Law :: [].{
 	## In law mode: each await part between the bytes 2 and 3. The check host puts the
 	## render of each settled part (op 0 of its table) in its place (`render_static`).
 	render : View(s), s -> Str
-	render = |view, model| View.render_in(view, model, [], Bool.True)
+	render = |view, model| View.render_law(view, model, [])
 
 	## The roots of a settled table (a stack: the part, then op 0): op 0 is a text hole
 	## that renders the part at the model and the env, with await parts marked (law mode).
@@ -14,7 +14,7 @@ Law :: [].{
 	## made the updates of apps with no await allocate more (BOINK_TASK_WRITES, AW1 result).
 	settle_roots : View(s) -> List(View(s))
 	settle_roots = |part| {
-		show = Box.box(|m, env| View.render_in(part, m, env, Bool.True))
+		show = Box.box(|m, env| View.render_law(part, m, env))
 		[part, TextOf(|m, env, _| Box.unbox(show)(m, env))]
 	}
 }

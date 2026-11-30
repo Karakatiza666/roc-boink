@@ -36,9 +36,9 @@
 # Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
 # spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
-# modulo N (zig build spec-web-mutants-1 to -4, ci steps of the same names: `1/4` to `4/4`), so
+# modulo N (zig build spec-web-mutants-1 to -5, ci steps of the same names: `1/5` to `5/5`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48; BOINK_SPECS 6.12). With no flag, the specs
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54; BOINK_SPECS 6.12). With no flag, the specs
 # and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
@@ -88,7 +88,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm examples/macos/effects_tpl/specs/effects.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm examples/macos/effects_tpl/specs/effects.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -98,7 +98,7 @@ served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.
 work=$root/.tmp/spec-web
 # The tree serve.mjs serves: this one, but with --mutants a site of the mutant run's own under
 # its work files (the www files and examples linked, the apps built into its build/OPT), and
-# each part its own work files, so the parts (1/4 to 4/4) can run at the same time in one tree:
+# each part its own work files, so the parts (1/5 to 5/5) can run at the same time in one tree:
 # none writes a wasm or a work file another reads.
 site=$root
 if [ $only_mutants = 1 ]; then
@@ -487,6 +487,17 @@ if [ $mutant = 1 ]; then
 				dst=$m/$file
 				need_app "$spec" || exit 1
 				;;
+			packages/*)
+				# The spec's app (one file) with the mutant package: copies, as roc follows a link to the real tree.
+				rm "$m/src/packages" "$m/src/platforms"
+				mkdir "$m/src/platforms"
+				cp -r packages "$m/src/packages"
+				cp -r platforms/web "$m/src/platforms/web"
+				ln -s "$root/hostlib" "$m/src/hostlib"
+				mkdir -p "$m/src/$(dirname "$(app_of "$spec")")"
+				cp "$(app_of "$spec")" "$m/src/$(app_of "$spec")"
+				dst=$m/src/$file
+				;;
 			*)
 				mkdir -p "$m/src/$(dirname "$file")"
 				dst=$m/src/$file
@@ -504,10 +515,16 @@ if [ $mutant = 1 ]; then
 			open(dst, "w").write(s.replace(old, new))
 		PY
 		if [ "$dst" != "$m/$file" ]; then
-			local app
+			local app src=$dst
+			case $file in
+				packages/*)
+					file=$(app_of "$spec")
+					src=$m/src/$file
+					;;
+			esac
 			app=$(basename "${file%/app.roc}" .roc)
 			rm -f "$m/build/$opt/$app.wasm"
-			scripts/roc-build-app.sh "$roc" "$opt" "$dst" "$m/build/$opt/$app.wasm" >"$work/out/served-$name.build" 2>&1 ||
+			scripts/roc-build-app.sh "$roc" "$opt" "$src" "$m/build/$opt/$app.wasm" >"$work/out/served-$name.build" 2>&1 ||
 				{ cat "$work/out/served-$name.build" >&2; echo "spec-web: the mutant app ($what) did not build" >&2; exit 1; }
 		fi
 		serve_on "$m" $((${JOY_E2E_URL##*:} + 1)) "$work/out/served-$name.log" || { echo "spec-web: the mutant server ($what) did not start" >&2; exit 1; }
@@ -547,6 +564,15 @@ if [ $mutant = 1 ]; then
 	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
 	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
+	# JF2: `javascript:` URLs (docs/RECIPES.md, "XSS"): runtime.js that refuses none in a hole, in
+	# a template, in navigate!, that keeps the good value, that reads a tab as part of the
+	# scheme; a static render that refuses none.
+	served_mutant 'a hole refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (refuses(name, s)) {' 'if (false) {'
+	served_mutant 'a template refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (!all && refuses(a[1], v)) continue;' ''
+	served_mutant 'a refused URL keeps the one before' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'n.removeAttribute(name);' ''
+	served_mutant 'runtime.js keeps tabs in a scheme' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'v.replace(/[\t\n\r]/g, '\'\'')' 'v'
+	served_mutant 'the static render refuses no URL' tests/spec/specs/urls.scm expect-law packages/core/View.roc 'Pair(n, v) => !View.refuses(n, v)' 'Pair(n, _) => n != ""'
+	served_mutant 'navigate! refuses no URL' tests/spec/specs/urls.scm expect-document-title platforms/web/www/runtime.js "if (!refuses('href', e.text)) " ''
 	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
 	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of
 	# outgoing ports (the runner's error line, not a wrong count); the test clock whose timeouts

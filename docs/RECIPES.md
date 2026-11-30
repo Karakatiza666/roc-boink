@@ -204,8 +204,10 @@ Request data reaches the page only through `Html.render` and the flags element.
 |---|---|
 | Text and attribute values | `Html.render` escapes text (`&`, `<`, `>`) and attribute values (also `"`). Every attribute is double-quoted, so `'` needs no escape |
 | The text of `style` and `script` elements | Printed raw, with no escape. Never put request data in a `style` or `script` child |
-| `on*` attributes, `srcdoc` | Never from request data |
-| URL attributes (`href`, `src`, `action`, `formaction`, SVG `href`) | Escaped, but a `javascript:` URL is still a URL: check the scheme of a URL that comes from the request |
+| `on*` attributes, `srcdoc` (iframe: HTML of the page's own origin) | Never from request data |
+| URL attributes (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; any element) | A `javascript:` URL is refused (web): the attribute is left out, by `Html.render` and by the browser runtime, whatever it was before. It covers holes, properties and attributes written in the template. The scheme is read as a browser reads it (any case, tabs and newlines inside, controls and spaces before it). The check build prints `boink: refused a javascript: URL in href` in the console. Other schemes are not refused: check a request's URL when a `data:` document (`iframe`, `object`) or another site is a problem |
+| SVG animation (`animate`, `set` with `attributeName="href"`: `to`, `from`, `by`, `values`) | Not checked. Never from request data without a check of the scheme |
+| `Ctx.navigate!` | A `javascript:` URL is refused by the same rule: nothing happens (the check build prints it in the console). `push_url!` and `replace_url!` take only URLs of the page's own origin: the browser throws on others |
 | `style:` values | Escaped as an attribute, but CSS from the request can still inject (`;`, `url(...)`) |
 | The shell (`<title>`, anything outside `Html.render`) | The shell's own: escape it yourself |
 | The flags element | `script_json` above |

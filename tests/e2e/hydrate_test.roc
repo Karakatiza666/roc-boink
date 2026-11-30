@@ -26,7 +26,20 @@ main! = |_args| {
 	expect_eq!(page, "document.querySelector('#top > style').textContent", "#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */", StyleText)?
 	page.find("li:nth-child(2) .inc").click!()?
 	expect_eq!(page, items_js, "i0: 0 i1: 1 i2: 0", ItemWrite)?
+	# The refused javascript: URL: one line of the check host, no broken promise.
+	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).join('|')", "boink: refused a javascript: URL in href (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedLine)?
+	# The same URL in `navigate!`: refused, and one more line. The browser itself refuses it in
+	# pushState and replaceState (`push_url!`, `replace_url!`).
+	page.find("#go").click!()?
+	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).at(-1)", "boink: refused a javascript: URL in navigate! (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedNavigate)?
+	expect_eq!(page, "['pushState', 'replaceState'].map((f) => ['javascript:1', ' java\\tscript:1'].map((u) => { try { history[f](null, '', u); return 'moved'; } catch (e) { return e.name; } })).flat().join(' ')", "SecurityError SecurityError SecurityError SecurityError", PushState)?
+	expect_eq!(page, "app.promises.length", "0", NoPromise)?
 	browser.close!()?
+
+	# Server HTML with the URL: the adopted link loses it.
+	{ browser: b3, page: p3 } = Browser.open_at!("hydrate/?stale", "#add")?
+	expect_eq!(p3, "app.hydration.hydrated + ' ' + document.getElementById('link').hasAttribute('href')", "true false", StaleLink)?
+	b3.close!()?
 
 	# Server HTML that does not match the view: the reason the runtime mounts from the templates.
 	{ browser: b2, page: p2 } = Browser.open_at!("hydrate/?mangle", "#add")?

@@ -4,14 +4,18 @@ ok 2 expect-header "/hydrate/" "content-type" "text/html"
 ok 3 expect-body-has "/hydrate/" "<p id=\"pair\">Adaa&lt;&amp;&gt;</p>"
 ok 4 expect-body-lacks "/hydrate/" "Adaa<&>"
 ok 5 expect-body-lacks "/hydrate/" "test-clock.js"
-ok 6 expect-status "/hydrate" 301
-ok 7 expect-header "/hydrate" "Location" "/hydrate/"
-ok 8 expect-status "/hydrate/missing.js" 404
-ok 9 expect-header "/hydrate/app.wasm" "content-type" "application/wasm"
-ok 10 expect-hydrated
-ok 11 click css "li:nth-child(2) .inc"
-ok 12 expect-attr css "li:nth-child(2)" "class" "pos"
-ok 13 fill css "#name" "Bob"
-ok 14 expect-text css "#hello" "Hello, Bob!"
-ok 15 expect-law
-passed 15 of 15
+ok 6 expect-body-has "/hydrate/" "<a id=\"link\">link</a>"
+ok 7 expect-no-attr css "#link" "href"
+ok 8 click css "#link"
+ok 9 expect-document-title "Boink hydration"
+ok 10 expect-status "/hydrate" 301
+ok 11 expect-header "/hydrate" "Location" "/hydrate/"
+ok 12 expect-status "/hydrate/missing.js" 404
+ok 13 expect-header "/hydrate/app.wasm" "content-type" "application/wasm"
+ok 14 expect-hydrated
+ok 15 click css "li:nth-child(2) .inc"
+ok 16 expect-attr css "li:nth-child(2)" "class" "pos"
+ok 17 fill css "#name" "Bob"
+ok 18 expect-text css "#hello" "Hello, Bob!"
+ok 19 expect-law
+passed 19 of 19

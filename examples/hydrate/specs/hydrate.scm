@@ -15,6 +15,12 @@
     (expect-body-has "/hydrate/" "<p id=\"pair\">Adaa&lt;&amp;&gt;</p>")
     (expect-body-lacks "/hydrate/" "Adaa<&>")
     (expect-body-lacks "/hydrate/" "test-clock.js")
+    ; A javascript: URL of the model is not in the server's HTML, the hydration matches
+    ; without it, and a click on the link runs nothing.
+    (expect-body-has "/hydrate/" "<a id=\"link\">link</a>")
+    (expect-no-attr (css "#link") href)
+    (click (css "#link"))
+    (expect-document-title "Boink hydration")
     ; The raw response: a redirect is not followed, a missing file is 404.
     (expect-status "/hydrate" 301)
     (expect-header "/hydrate" Location "/hydrate/")

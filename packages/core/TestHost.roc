@@ -107,7 +107,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## render shows an await's pending part; a settled await's part is checked against
 	## the static render of that part (docs/BOINK_TASK_WRITES.md 4.2, Q5).
 	lawful : TestHost(s) -> Bool
-	lawful = |h| law_ok(h.live, View.render_in(h.view, h.model, [], Bool.True), h.model, [])
+	lawful = |h| law_ok(h.live, View.render_law(h.view, h.model, []), h.model, [])
 
 	## The awaits mounted now, in document order (those in settled parts too), as
 	## "key" while the task runs and "key settled" after it settled.
@@ -880,7 +880,7 @@ resolved = |las|
 	las.keep_oks(
 		|a|
 			match a {
-				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => Ok(Pair(n, v))
+				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => if (View.refuses(n, v)) Err(Off) else Ok(Pair(n, v))
 				LBool(n, _, b) => if (b) Ok(Bare(n)) else Err(Off)
 				LStyle(n, _, v) => Ok(Style(n, v))
 				LOn(_, _, _) | LOnWith(_, _) | LNoop(_) => Err(Off)
@@ -935,7 +935,7 @@ law_ok : Live(s), Str, s, List(U64) -> Bool
 law_ok = |live, stat, model, env| {
 	outer = awaits_of(live, env).keep_if(|a| a.outer)
 	page = printed(live, Bool.True) == mask(stat, outer.map(|a| a.settled))
-	page and settled_parts(live, env).all(|(part, lc, e)| law_ok(lc, View.render_in(part, model, e, Bool.True), model, e))
+	page and settled_parts(live, env).all(|(part, lc, e)| law_ok(lc, View.render_law(part, model, e), model, e))
 }
 
 # The static render with the await parts that settled (`settled`, by await in

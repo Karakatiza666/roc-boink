@@ -1,10 +1,10 @@
 app [Model, init!, view] {
-	pf: platform "../../platforms/web/main.roc",
 	core: "../../packages/core/main.roc",
 	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/web/main.roc",
 }
 
-import html.Html exposing [attr, bool_of, class, class_of, each, el, every, focus, on_click, on_input, prop_of, scope, show, style_of, switch, text, text_of]
+import html.Html exposing [attr, attr_of, bool_of, class, class_of, each, el, every, focus, on_click, on_click_with, on_input, prop_of, scope, show, style_of, switch, text, text_of]
 import core.View
 import core.Lens
 import core.Ctx
@@ -16,7 +16,7 @@ import core.Ctx
 # each other, an empty hole, and text before an `each`.
 Item : { id : Str, n : I64, tags : List(Str) }
 
-Model : { name : Str, empty : Str, items : List(Item), next : U64, on : Bool, mode : Str, a : I64, ticks : I64 }
+Model : { name : Str, empty : Str, items : List(Item), next : U64, on : Bool, mode : Str, a : I64, ticks : I64, link : Str }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| {
@@ -28,6 +28,8 @@ init! = |_flags, _ctx| {
 	mode: "a",
 	a: 0,
 	ticks: 0,
+	# A URL the page must not have: the server render and the runtime refuse it.
+	link: "javascript:void(document.title = 'ran')",
 }
 
 new_item : U64 -> Item
@@ -86,6 +88,20 @@ view =
 			# A style element's text is raw text: the static render and the templates write it
 			# with no escapes, so `>` stays a child combinator in the server HTML too.
 			el("style", [], [text("#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */")]),
+			el("a", [attr("id", "link"), attr_of("href", |m| m.link)], [text("link")]),
+			el(
+				"button",
+				[
+					attr("id", "go"),
+					on_click_with(
+						|m, ctx| {
+							ctx.navigate!(m.link)
+							m
+						},
+					),
+				],
+				[text("go")],
+			),
 			every(100000, |_, m| { ..m, ticks: m.ticks + 1 }),
 		],
 	)

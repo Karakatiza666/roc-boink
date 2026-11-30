@@ -247,7 +247,8 @@ Ctx(s) := {
 	edit! : Ctx(s), Str, Str => {}
 	edit! = |ctx, op, nums| say!(ctx, 10, op, nums)
 
-	## Load `url` (a full page load).
+	## Load `url` (a full page load). A `javascript:` URL is refused: nothing happens, and
+	## the check build prints it in the console (docs/RECIPES.md, "XSS").
 	navigate! : Ctx(s), Str => {}
 	navigate! = |ctx, url| say!(ctx, 3, url, "")
 

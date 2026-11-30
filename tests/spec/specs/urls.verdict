@@ -1,0 +1,51 @@
+test "urls: a javascript: URL from the model is refused"
+ok 1 expect-law
+ok 2 expect-attr css "#hole" "href" "#good"
+ok 3 expect-attr css "#prop" "href" "#good"
+ok 4 expect-attr css "#formaction" "formaction" "#good"
+ok 5 expect-no-attr css "#static" "href"
+ok 6 expect-count css "#table .refuse b[href='/good']" 25
+ok 7 click css "#bad"
+ok 8 expect-law
+ok 9 expect-count css "#table .refuse [href], #table .refuse [src], #table .refuse [action], #table .refuse [formaction], #table .refuse [xlink\\:href], #table .refuse [data]" 0
+ok 10 expect-count css "#table .keep > *" 114
+ok 11 expect-count css "#table .keep > [href], #table .keep > [src], #table .keep > [title], #table .keep > [value], #table .keep > [cite], #table .keep > [poster], #table .keep > [hrefs], #table .keep > [data-href], #table .keep > [xhref], #table .keep > [link\\:href]" 114
+ok 12 expect-count css "#links [href], #links [xlink\\:href], #links [action], #links [formaction]" 0
+ok 13 click css "#hole"
+ok 14 wait 100
+ok 15 expect-document-title "Boink"
+ok 16 click css "#prop"
+ok 17 wait 100
+ok 18 expect-document-title "Boink"
+ok 19 click css "#static"
+ok 20 wait 100
+ok 21 expect-document-title "Boink"
+ok 22 click css "#derive"
+ok 23 wait 100
+ok 24 expect-document-title "Boink"
+ok 25 click css "#svg text"
+ok 26 wait 100
+ok 27 expect-document-title "Boink"
+ok 28 click css "#xlink text"
+ok 29 wait 100
+ok 30 expect-document-title "Boink"
+ok 31 click css "#form"
+ok 32 wait 100
+ok 33 expect-document-title "Boink"
+ok 34 click css "#formaction"
+ok 35 wait 100
+ok 36 expect-document-title "Boink"
+ok 37 click css "#navigate"
+ok 38 wait 100
+ok 39 expect-document-title "Boink"
+ok 40 click css "#frames"
+ok 41 expect-visible css "#framed"
+ok 42 wait 100
+ok 43 expect-count css "#framed [src], #framed [data]" 0
+ok 44 expect-document-title "Boink"
+ok 45 expect-law
+ok 46 click css "#bad"
+ok 47 expect-attr css "#hole" "href" "#good"
+ok 48 expect-count css "#framed [src], #framed [data]" 3
+ok 49 expect-law
+passed 49 of 49

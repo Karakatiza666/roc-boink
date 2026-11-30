@@ -146,6 +146,7 @@ Directives (`prefix:arg|mod`): the parser knows only this grammar; the meaning o
 |---|---|---|
 | `{e}` | `TextOf(hole)`, hole `boink_str(e)` | 1 |
 | `a="x {e} y"` | `Hole(11, "a", ...)`, the parts joined | 1 |
+| `href`, `src`, `action`, `formaction`, `data`, `xlink:href` | the attribute as the rows above; a `javascript:` URL is refused on the web and in the static render, from the model or written in the template: the attribute is absent (`View.refuses`, [RECIPES.md](RECIPES.md) "XSS") | 0 or 1 |
 | `class="a b" class:c={e}` | one `Hole(11, "class", boink_join([...]))`; each `class:c={e}` is the part `if (e) "c" else ""` (the `value` of the `class` entry, `join = true`); `Static` when nothing is dynamic | 1 |
 | `style:color={e}` | `Hole(14, "color", ...)` | 1 |
 | `transition:css`, `in:css\|global`, `out:css={opts}` (core schema, `static` form) | the call the schema entry names: `Anim.intro(Anim.css({}).global())`, a `Static`; in the op list `boink_static_spec(...)`, the same op as the L3 form. The value is a constant: it reads no name of the template (docs/BOINK_SCHEMA.md 12) | D3 |

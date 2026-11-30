@@ -17,7 +17,7 @@
     (mark-node (css "#add") "add")
     (mark-node (css "#a") "a")
     (expect-hydrated)
-    (expect-count (css "*") 32)
+    (expect-count (css "*") 34)
     (expect-text (css "#hello") "Hello, Ada!")
     (expect-text (css "#pair") "Adaa<&>")
     (expect-count (css "li:not(#none)") 3)

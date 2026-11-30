@@ -138,6 +138,8 @@ const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
 const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
 const TAG = /<([^\s>]+)/y;
 const ATTRIBUTE = /\s+([^\s=>]+)(?:="([^"]*)")?/y;
+// A `javascript:` URL in an attribute that runs it is never written: the rule of `View.refuses`.
+const refuses = (name, v) => /^((xlink:)?href|src|(form)?action|data)$/i.test(name) && /^[\0- ]*javascript:/i.test(v.replace(/[\t\n\r]/g, ''));
 // The phase attributes of an animation, which the render law ignores.
 const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition']);
 
@@ -156,8 +158,8 @@ function childNs(parent) {
 // forms the host and `Html.render` write: tags, quoted attributes, the four
 // escapes, empty comments (anchors), and raw text in `style` and `script`. `ns`: the namespace of the top
 // elements, from the element the fragment goes in (an `svg` part of a parent
-// template is SVG).
-function build(html, ns = HTML_NS) {
+// template is SVG). `all`: also what `refuses` names (the law reads the render as it is).
+function build(html, ns = HTML_NS, all) {
   const frag = document.createDocumentFragment();
   const stack = [frag];
   let i = 0;
@@ -196,6 +198,7 @@ function build(html, ns = HTML_NS) {
         if (a === null) break;
         i = ATTRIBUTE.lastIndex;
         const v = unescape(a[2] ?? '');
+        if (!all && refuses(a[1], v)) continue;
         if (a[1].startsWith('xlink:')) el.setAttributeNS(XLINK_NS, a[1], v);
         else el.setAttribute(a[1], v);
       }
@@ -688,22 +691,19 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           } else n.data = s;
           break;
         }
-        case ATTR: {
-          const n = nodes[w[i++]];
-          let name;
-          [name, i] = sref(w, i);
-          [s, i] = inline(w, i);
-          n.setAttribute(name, s);
-          break;
-        }
+        case ATTR:
         case PROP: {
           const n = nodes[w[i++]];
           let name;
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
+          if (refuses(name, s)) {
+            n.removeAttribute(name);
+            break;
+          }
           // The property shows the value. The attribute keeps the DOM equal to the static render.
           // Only HTML elements: SVG properties (className, width) are read-only objects.
-          if (n.namespaceURI === HTML_NS && n[name] !== s) n[name] = s;
+          if (op === PROP && n.namespaceURI === HTML_NS && n[name] !== s) n[name] = s;
           n.setAttribute(name, s);
           break;
         }
@@ -1312,7 +1312,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           console.log(e.text);
           break;
         case 9:
-          location.assign(e.text);
+          if (!refuses('href', e.text)) location.assign(e.text);
           break;
         case 10:
           history.pushState(null, '', e.text);
@@ -2052,7 +2052,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const p = x.render_static();
     const len = new Uint32Array(x.memory.buffer, p, 1)[0];
     const html = str(p + 4, len);
-    const view = build(html, childNs(root));
+    const view = build(html, childNs(root), true);
     checkNesting(html, view);
     const want = canon(view);
     const got = canon(root);

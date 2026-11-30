@@ -8,6 +8,7 @@ pub const canary = @import("canary.zig");
 pub const roc = @import("roc.zig");
 pub const wordbuf = @import("wordbuf.zig");
 pub const intern = @import("intern.zig");
+pub const urls = @import("urls.zig");
 /// The engine shared by the block host and the desktop host (hostlib/engine/).
 pub const engine = @import("engine/root.zig");
 
@@ -18,4 +19,5 @@ test {
     _ = mem;
     _ = engine;
     _ = wordbuf;
+    _ = urls;
 }

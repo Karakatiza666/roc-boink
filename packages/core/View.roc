@@ -109,7 +109,12 @@ View(s) := [
 	## The static render at an env, for a settled part (its render closure). `law`: an
 	## await part is printed between the bytes 2 and 3 (the law check masks it).
 	render_in : View(s), s, List(U64), Bool -> Str
-	render_in = |view, model, env, law| render_at(view, model, env, law)
+	render_in = |view, model, env, law| render_at(view, model, env, law, Bool.False)
+
+	## `render_in` in law mode, without the attributes `refuses` names: the page as the web
+	## host and `TestHost` have it. The native hosts load no page, so they keep them.
+	render_law : View(s), s, List(U64) -> Str
+	render_law = |view, model, env| render_at(view, model, env, Bool.True, Bool.True)
 
 	## Static text.
 	text : Str -> View(s)
@@ -248,7 +253,7 @@ View(s) := [
 	## print of its tree (HTML for the views of the `Html` frontend). The
 	## render law compares a live tree with it.
 	render : View(s), s -> Str
-	render = |view, model| render_at(view, model, [], Bool.False)
+	render = |view, model| render_at(view, model, [], Bool.False, Bool.True)
 
 	## The open tag of an element. Both backends print with it.
 	open_tag : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> Str
@@ -265,6 +270,21 @@ View(s) := [
 		style = if (styles.is_empty()) "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
 		"<${tag}${plain}${style}>"
 	}
+
+	## Whether a page must not have attribute `name` with value `v`: an attribute whose URL a
+	## page loads or follows, with a `javascript:` URL, which runs as script. The scheme is
+	## read as the URL parser of a browser reads it: tabs and newlines are dropped anywhere,
+	## controls and spaces at the start, and the case does not matter. runtime.js has the
+	## same rule (`refuses`); hostlib/test/urls.txt holds both to one table.
+	refuses : Str, Str -> Bool
+	refuses = |name, v|
+		if ["href", "src", "action", "formaction", "xlink:href", "data"].contains(name.with_ascii_lowercased()) {
+			url = Str.to_utf8(v.with_ascii_lowercased()).keep_if(|b| b != 9 and b != 10 and b != 13)
+			start = url.find_first_index(|b| b > 32) ?? 0
+			url.sublist({ start, len: 11 }) == Str.to_utf8("javascript:")
+		} else {
+			Bool.False
+		}
 
 	## The close tag. A void element (for example `input`) has none.
 	close_tag : Str -> Str
@@ -368,8 +388,9 @@ is_blank = |node|
 # Each hole kind is called at one place, so its dispatch code is not
 # repeated (docs/BOINK_SIGNALS.md, 8.4): the holes of a node are
 # listed first, then called in one `map`.
-render_at : View(s), s, List(U64), Bool -> Str
-render_at = |node, model, env, law| {
+# `law`: mark await parts (`render_in`). `urls`: leave out what `View.refuses` names.
+render_at : View(s), s, List(U64), Bool, Bool -> Str
+render_at = |node, model, env, law, urls| {
 	texts = holes_of(node).map(|h| h(model, env, 0))
 	text = texts.first() ?? ""
 	match node {
@@ -377,35 +398,36 @@ render_at = |node, model, env, law| {
 		TextOf(_) => View.escape_text(text)
 		El(tag, attrs, cs) => {
 			raw = View.is_raw_text(tag)
-			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env, law) else render_at(c, model, env, law)))
-			"${View.open_tag(tag, resolve(attrs, texts))}${inner}${View.close_tag(tag)}"
+			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env, law, urls) else render_at(c, model, env, law, urls)))
+			rattrs = resolve(attrs, texts)
+			"${View.open_tag(tag, if (urls) without_refused(rattrs) else rattrs)}${inner}${View.close_tag(tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
-			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law)))
-		Show(_, c) => if (text != "") render_at(c, model, env, law) else ""
-		Switch(_, _, branch) => render_at(branch(text), model, env, law)
-		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law)
+			keys(model, env, 0).fold_with_index("", |out, k, i| Str.concat(out, render_at(item, model, env.append(View.item_at(k, i)), law, urls)))
+		Show(_, c) => if (text != "") render_at(c, model, env, law, urls) else ""
+		Switch(_, _, branch) => render_at(branch(text), model, env, law, urls)
+		Keyed(_, c) | Gate(_, c) => render_at(c, model, env, law, urls)
 		Sub(_, _, _) => ""
 		# From nothing: the first call of a derive always gives its child.
 		Derive(g) =>
 			match g(model, env, 0) {
-				Ok((c, _)) => render_at(c, model, env, law)
+				Ok((c, _)) => render_at(c, model, env, law, urls)
 				Err(_) => ""
 			}
 		# The pending part (as Svelte SSR); in law mode between the bytes 2 and 3.
-		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law)}\u(3)" else render_at(p, model, env, law)
+		Await(_, p, _) => if (law) "\u(2)${render_at(p, model, env, law, urls)}\u(3)" else render_at(p, model, env, law, urls)
 	}
 }
 
 # A child of a raw text element (`style`, `script`): its text as it is, since the HTML
 # parser reads raw text with no character references (the engine writes templates so too).
-render_raw : View(s), s, List(U64), Bool -> Str
-render_raw = |node, model, env, law|
+render_raw : View(s), s, List(U64), Bool, Bool -> Str
+render_raw = |node, model, env, law, urls|
 	match node {
 		Text(t) => t
 		TextOf(h) => h(model, env, 0)
-		_ => render_at(node, model, env, law)
+		_ => render_at(node, model, env, law, urls)
 	}
 
 # The holes of a node, in order (a flag is a text hole).
@@ -451,6 +473,17 @@ resolve = |attrs, texts| {
 	).out
 }
 
+# Attributes without those `View.refuses` names.
+without_refused : List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+without_refused = |rattrs|
+	rattrs.keep_if(
+		|r|
+			match r {
+				Pair(n, v) => !View.refuses(n, v)
+				_ => Bool.True
+			},
+	)
+
 escape_attr : Str -> Str
 escape_attr = |t| View.escape_text(t).replace_each("\"", "&quot;")
 
@@ -462,6 +495,18 @@ expect View.render(View.el("p", [Static("class", "a")], [View.text("x < y & \"z\
 expect View.render(View.el("div", [], [View.el("style", [], [View.text("a > b { content: \"<&>\" }")]), View.el("p", [], [View.text("a > b")])]), {}) == "<div><style>a > b { content: \"<&>\" }</style><p>a &gt; b</p></div>"
 
 expect View.render(View.el("input", [Hole(11, "value", View.str_fn(|m| m)), Hole(13, "checked", View.flag_fn(|_| Bool.True))], []), "a\"b") == "<input value=\"a&quot;b\" checked>"
+
+# A page has no `javascript:` URL, from a static attribute, a hole or a property;
+# `render_in` (the law of a native host) keeps it.
+expect {
+	view = View.el("a", [Static("href", "javascript:a"), Hole(11, "title", View.str_fn(|m| m))], [View.el("img", [Hole(12, "src", View.str_fn(|m| m))], [])])
+	View.render(view, " Java\tScript:x")
+		== "<a title=\" Java\tScript:x\"><img></a>"
+		and View.render_law(view, "javascript:x", [])
+			== "<a title=\"javascript:x\"><img></a>"
+		and View.render_in(view, "javascript:x", [], Bool.True) == "<a href=\"javascript:a\" title=\"javascript:x\"><img src=\"javascript:x\"></a>"
+		and View.render(view, "/x") == "<a title=\"/x\"><img src=\"/x\"></a>"
+}
 
 expect {
 	view = View.el("div", [Hole(14, "color", View.str_fn(|m| m.c)), Hole(14, "width", View.str_fn(|_| "1px"))], [View.show(|m| m.on, View.text("on"))])

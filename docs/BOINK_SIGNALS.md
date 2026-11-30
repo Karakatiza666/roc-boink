@@ -179,7 +179,7 @@ view = el("div", [], [
 
 | Backend | Interpretation of `Html(s)` | Location |
 |---|---|---|
-| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values | `packages/html/Html.roc:517` (`View.render`, `packages/core/View.roc:250`) |
+| Static | `render(view, model) : Str`. Calls every hole one time. Escapes text and attribute values. Leaves out an attribute with a `javascript:` URL (`View.refuses`), as `runtime.js` and the test host do (`refuses`; one table, `hostlib/test/urls.txt`). The native hosts load no page and keep it (`View.render_in`) | `packages/html/Html.roc:517` (`View.render`, `packages/core/View.roc:250`) |
 | Live | Mount: clone templates, fill cells. Event: run the handler, refresh dirty scopes | `platforms/web/host/host.zig`, `platforms/web/www/runtime.js` (6) |
 | Test | Pure. Mount to a tree, fire handlers by selector, compare with `render`, count hole calls and DOM writes. `write` applies a root write; `run_task!` and `run_task_in!` run a task with a scripted `Await` | `packages/core/TestHost.roc`: `write` `:188`, `run_task!` `:198`, `run_task_in!` `:206`, `mount` `:449` |
 | Hydration | Static HTML from the build, then the live host adopts the nodes by template path | `platforms/web/www/runtime.js:917` (`hydrateFrom`), 6.5 |
