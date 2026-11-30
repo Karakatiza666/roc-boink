@@ -35,6 +35,7 @@ jobs:
       bundles: ${{ steps.pick.outputs.bundles }}
       lives: ${{ steps.pick.outputs.lives }}
       timings: ${{ steps.pick.outputs.timings }}
+      oses: ${{ steps.pick.outputs.oses }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -55,6 +56,8 @@ jobs:
             echo "bundles=$(list bundle)"
             echo "lives=$(list live)"
             echo "timings=$(has timings)"
+            # macos-15 always; `os macos-26` lines add a runner version to the core jobs (apps, specs, bundles, releases).
+            echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -174,7 +177,11 @@ jobs:
   apps:
     needs: select
     if: needs.select.outputs.apps != '[]' || needs.select.outputs.checks != '[]'
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.select.outputs.oses) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -222,7 +229,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: apps
+          name: apps-${{ matrix.os }}
           path: |
             *.log
             .tmp/macos/*.out
@@ -247,7 +254,11 @@ jobs:
   specs:
     needs: select
     if: needs.select.outputs.specs != '[]'
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.select.outputs.oses) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -286,7 +297,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: specs
+          name: specs-${{ matrix.os }}
           path: |
             *.log
             .tmp/macos/*.verdict
@@ -404,7 +415,11 @@ jobs:
   bundles:
     needs: select
     if: needs.select.outputs.bundles != '[]'
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.select.outputs.oses) }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -443,7 +458,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bundles
+          name: bundles-${{ matrix.os }}
           path: |
             *.log
             .tmp/macos/*.verdict

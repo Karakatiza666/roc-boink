@@ -25,6 +25,9 @@
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
+#   os macos-26 a second runner version: the apps, specs, bundles and releases jobs run on macos-15 and on
+#              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
+#              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
 engine
 check
 typecheck
