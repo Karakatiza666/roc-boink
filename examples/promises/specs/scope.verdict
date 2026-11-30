@@ -1,0 +1,8 @@
+test "promises: a label scope that misses what it reads"
+ok 1 click css "#x"
+ok 2 expect-promise "broken promise: read set: after the \"click\" handler, whose write set the template states, a hole changed from \"y=0\" to \"y=1\""
+ok 3 expect-law-fail "render y=1, live DOM y=0"
+ok 4 click css "#log"
+ok 5 expect-law
+ok 6 expect-react "log" :skip starts cancels ends running
+passed 6 of 6

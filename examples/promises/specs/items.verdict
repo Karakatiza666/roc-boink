@@ -1,0 +1,7 @@
+test "promises: an item label on a handler that adds an item"
+ok 1 click css "#items"
+ok 2 expect-promise "broken promise: item label: the \"click\" handler, whose labels keep the lists of their items (items[]), changed one: the item count of an each changed from \"2\" to \"3\""
+ok 3 expect-law-fail "render <li>q2</li>, live DOM "
+ok 4 click css "#reset"
+ok 5 expect-law
+passed 5 of 5

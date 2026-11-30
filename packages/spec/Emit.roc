@@ -184,6 +184,7 @@ Emit := [].{
 			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
+			ExpectPromise(t) | ExpectLawFail(t) => [q(t)]
 			ExpectNoStorage(k) => [q(k)]
 			ExpectAttr({ target, name, value }) => [Emit.loc(target), q(name), q(value)]
 			ExpectNoAttr({ target, name }) => [Emit.loc(target), q(name)]
@@ -428,7 +429,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 105 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 107 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }

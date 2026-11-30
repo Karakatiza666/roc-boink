@@ -26,16 +26,20 @@
 # mutants (examples/ports.roc, examples/search.roc). The picked files, saves, `pointer-up` and
 # the web `drag` (BOINK_SPECS 6.17, SP5f) have a runner mutant each, killed by a spec of
 # examples/upload/specs, tests/spec/specs/steps.scm or examples/widgets/specs.
+# The debug check's steps (BOINK_SPECS 6.16, SP5g) have two host mutants (runtime.js on the second
+# server: the report never read, the law never failing) and a runner mutant (the `expect-react`
+# checkpoint that does not read past what they claimed), each killed by a spec of
+# examples/promises/specs.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
 # Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
 # spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
-# modulo N (zig build spec-web-mutants-1 to -3, ci steps of the same names: `1/3` to `3/3`), so
+# modulo N (zig build spec-web-mutants-1 to -4, ci steps of the same names: `1/4` to `4/4`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43; BOINK_SPECS 6.12). With no flag, the specs and every
-# mutant.
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48; BOINK_SPECS 6.12). With no flag, the specs
+# and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
 # build/boink-OPT, build/l3-sets-OPT), served by serve.mjs as they are: no app is built here,
@@ -94,7 +98,7 @@ served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.
 work=$root/.tmp/spec-web
 # The tree serve.mjs serves: this one, but with --mutants a site of the mutant run's own under
 # its work files (the www files and examples linked, the apps built into its build/OPT), and
-# each part its own work files, so the parts (1/3 to 3/3) can run at the same time in one tree:
+# each part its own work files, so the parts (1/4 to 4/4) can run at the same time in one tree:
 # none writes a wasm or a work file another reads.
 site=$root
 if [ $only_mutants = 1 ]; then
@@ -439,6 +443,10 @@ if [ $mutant = 1 ]; then
 		# kills both.
 		mutant 'the counts one more' packages/spec/React.roc 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, v.minus_saturated(before(k))))' 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, (v + 1).minus_saturated(before(k))))' tests/spec/specs/react.scm counts-one-more
 		mutant 'the window starts at every step' tests/spec/web.roc 'if $failed == 0 and checkpoints and Step.is_action(p.step) {' 'if $failed == 0 and checkpoints {' tests/spec/specs/react.scm window-every-step
+		# SP5g (BOINK_SPECS 6.16): the checkpoint that does not read past the lines and the law
+		# that `expect-promise` and `expect-law-fail` claimed: keys.scm's `expect-react` fails on
+		# the claimed each-keys line.
+		mutant 'the checkpoint reads the claimed lines' tests/spec/web.roc 'const c = window.__specClaim ?? { promises: 0, law: false }; return (' 'const c = { promises: 0, law: false }; return (' examples/promises/specs/keys.scm react-claims
 	}
 	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
 	prep=1
@@ -538,7 +546,7 @@ if [ $mutant = 1 ]; then
 	sw_app=examples/stopwatch.roc
 	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
 	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
-	served_mutant 'init! reads another key' $sw/reload.scm expect-visible $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
+	served_mutant 'init! reads another key' $sw/reload.scm expect-count $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
 	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
 	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of
 	# outgoing ports (the runner's error line, not a wrong count); the test clock whose timeouts
@@ -553,6 +561,11 @@ if [ $mutant = 1 ]; then
 	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
 	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
 	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
+	# SP5g (BOINK_SPECS 6.16), on examples/promises/specs: the check host that never reads the
+	# debug check's report (no broken promise is told), and the render law that never fails.
+	ps=examples/promises/specs
+	served_mutant 'the debug check silenced' $ps/keys.scm expect-promise platforms/web/www/runtime.js 'const p = x.debug_report?.() ?? 0;' 'const p = 0;'
+	served_mutant 'the law check silenced' $ps/scope.scm expect-law-fail platforms/web/www/runtime.js 'if (want !== got) {' 'if (false) {'
 fi
 [ $mutant = 1 ] && echo "spec-web: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-web: ok ($SECONDS s)"

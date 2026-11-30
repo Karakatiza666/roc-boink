@@ -56,6 +56,8 @@
     (expect-law)
     (expect-react "plus")
     (expect-react "drop \"row\"" :skip writes holes :at-most calls ix)
+    (expect-promise "broken promise: each keys")
+    (expect-law-fail "render y=1, live DOM y=0")
     (expect-calls 3)
     (expect-writes 0)
     (only web desktop dvui (expect-allocs "add-one"))

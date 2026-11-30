@@ -312,11 +312,12 @@ counters_js = |at| {
 
 ## A checkpoint: the render law and the debug check (the broken promises), whose failure
 ## fails it, then the `react` lines of the counts since `counted` (read before the last
-## action step). `Err`: the counters could not be read.
+## action step). `Err`: the counters could not be read. As `expect-law`, it reads past what
+## `expect-promise` and `expect-law-fail` claimed (`window.__specClaim`).
 checkpoint! = |page, counted, cp| {
 	base = counted.map_err(|why| "the counters before the last action step: ${why}")?
 	now = react_counts!(page, Read)?
-	got = page.evaluate!("(app.law.fails === 0 ? '' : JSON.stringify(app.law.first)) + '\\n' + app.promises.join(' | ')").map_err(Str.inspect)?
+	got = page.evaluate!("(() => { const c = window.__specClaim ?? { promises: 0, law: false }; return (app.law.fails === 0 || c.law ? '' : JSON.stringify(app.law.first)) + '\\n' + app.promises.slice(c.promises).join(' | ') })()").map_err(Str.inspect)?
 	(law, promises) = match got.split_on("\n") {
 		[l, .. as ps] => (l, Str.join_with(ps, "\n"))
 		[] => ("", "")
@@ -595,9 +596,21 @@ step! = |page, st, s|
 			if (n != "0") Ok(st) else Err("no interval of ${period.to_str()} ms is mounted")
 		}
 		# The Boink checks read the check host (runtime.js): engine state, not the DOM.
+		# The lines and the law failure that `expect-promise` and `expect-law-fail` claimed
+		# (`window.__specClaim`, in the page, so a `reload` starts it again) are not read again.
 		ExpectLaw => {
-			got = page.evaluate!("app.promises.length > 0 ? 'promises: ' + app.promises.join(' | ') : app.law.fails === 0 ? '' : JSON.stringify(app.law.first)").map_err(Str.inspect)?
+			got = page.evaluate!("(() => { const c = window.__specClaim ?? { promises: 0, law: false }; const fresh = app.promises.slice(c.promises); return fresh.length > 0 ? 'promises: ' + fresh.join(' | ') : app.law.fails === 0 || c.law ? '' : JSON.stringify(app.law.first) })()").map_err(Str.inspect)?
 			if (got.is_empty()) Ok(st) else Err("the render law: ${got}")
+		}
+		ExpectPromise(want) => {
+			got = page.evaluate!("(() => { const c = (window.__specClaim ??= { promises: 0, law: false }); const fresh = app.promises.slice(c.promises); if (fresh.length === 1 && fresh[0] === ${js_str(want)}) { c.promises = app.promises.length; return '' } return fresh.length === 0 ? 'the debug check told no new line' : fresh.length === 1 ? 'the line is ' + JSON.stringify(fresh[0]) : fresh.length + ' new lines: ' + fresh.join(' | ') })()").map_err(Str.inspect)?
+			if (got.is_empty()) Ok(st) else Err(got)
+		}
+		# The canonical HTML of the static render (`want`) and of the live DOM (`got`) at the
+		# law's first failure, cut to where they differ, widened to whole tags and text runs.
+		ExpectLawFail(want) => {
+			got = page.evaluate!("(() => { const c = (window.__specClaim ??= { promises: 0, law: false }); if (app.law.fails === 0) return 'the render law holds (' + app.law.checks + ' checks)'; const w = app.law.first.want, g = app.law.first.got; let i = 0; while (i < w.length && i < g.length && w[i] === g[i]) i++; while (i > 0 && w[i - 1] !== '>') i--; let j = 0; while (j < w.length - i && j < g.length - i && w[w.length - 1 - j] === g[g.length - 1 - j]) j++; while (j > 0 && w[w.length - j] !== '<') j--; const t = 'render ' + w.slice(i, w.length - j) + ', live DOM ' + g.slice(i, g.length - j); if (t === ${js_str(want)}) { c.law = true; return '' } return 'the first failure is ' + JSON.stringify(t) })()").map_err(Str.inspect)?
+			if (got.is_empty()) Ok(st) else Err(got)
 		}
 		ExpectCalls(want) => stat!(page, st, "app.stats.calls", want)
 		ExpectWrites(want) => stat!(page, st, "app.stats.ops", want)

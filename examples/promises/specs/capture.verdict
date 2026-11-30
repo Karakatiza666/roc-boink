@@ -1,0 +1,26 @@
+test "promises: replies and a task that hold a part of the model"
+ok 1 click css "#log"
+ok 2 expect-law
+ok 3 click css "#share"
+ok 4 expect-law
+ok 5 click css "#copy"
+ok 6 expect-law
+ok 7 click css "#constant"
+ok 8 expect-law
+ok 9 click css "#log"
+ok 10 expect-law
+ok 11 click css "#item"
+ok 12 expect-promise "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model at depth 2 (path +80 > +0; refcount 3, 2 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 13 click css "#nested"
+ok 14 expect-promise "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model at depth 2 (path +20 > +0; refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 15 click css "#string"
+ok 16 expect-promise "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 17 click css "#task"
+ok 18 expect-promise "broken promise: model capture: a reply (task) of the \"click\" handler holds a part of the model at depth 2 (path +80 > +36; refcount 2, 1 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 19 click css "#log"
+ok 20 expect-law
+ok 21 click css "#capture"
+ok 22 expect-promise "broken promise: model capture: a reply (time) of the \"click\" handler holds a part of the model at depth 1 (path +8; refcount 3, 2 in the model), so the next write to it copies it. A handler must not capture the model in a reply or a task: the reply gets the model when it runs"
+ok 23 click css "#log"
+ok 24 expect-law
+passed 24 of 24

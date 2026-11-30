@@ -9,7 +9,7 @@ import core.View
 import core.Lens
 import core.Ctx
 
-# A test app for the debug check (tests/e2e/promises_test.roc).
+# A test app for the debug check (its specs: examples/promises/specs/).
 # Each button breaks one promise the types do not enforce (docs 6.7) on purpose:
 # duplicate `each` keys, two label scopes whose labels miss what they read, an item
 # label (`items[]`) on a handler that changes the list, a shape handler that changes a

@@ -1,0 +1,7 @@
+test "promises: a shape handler that changes a kept item"
+ok 1 click css "#shape"
+ok 2 expect-promise "broken promise: shape handler: the \"click\" handler (.keeps_items(), on_shape or on_click_shape) changed the item \"k1\" that stays in an each: a hole changed from \"k1\" to \"k1 changed\""
+ok 3 expect-law-fail "render k1 changed, live DOM k1"
+ok 4 click css "#reset"
+ok 5 expect-law
+passed 5 of 5

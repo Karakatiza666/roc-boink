@@ -27,14 +27,12 @@
 5 tests/e2e/keys_test.roc
 2 tests/e2e/outer_test.roc
 5 tests/e2e/parts_test.roc
-2 tests/e2e/promises_test.roc
 6 tests/e2e/review_test.roc
 3 tests/e2e/scopes_test.roc
 6 tests/e2e/shared_test.roc
 3 tests/e2e/sockets_test.roc
 4 tests/e2e/stress_test.roc
 6 tests/e2e/svg_test.roc
-4 tests/e2e/tables_test.roc
 6 tests/e2e/tasks_test.roc
 4 tests/e2e/writers_test.roc
 5 tests/e2e/writers_tpl_test.roc

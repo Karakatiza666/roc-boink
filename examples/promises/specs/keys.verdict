@@ -1,0 +1,8 @@
+test "promises: duplicate keys of an each"
+ok 1 expect-law
+ok 2 click css "#dup"
+ok 3 expect-promise "broken promise: each keys: key \"k0\" is at items 0 and 2. The keys of an each must be unique among its items"
+ok 4 click css "#reset"
+ok 5 expect-law
+ok 6 expect-react "reset" :skip starts cancels ends running
+passed 6 of 6

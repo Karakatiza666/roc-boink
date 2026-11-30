@@ -1,0 +1,60 @@
+test "tables: rows in one implied tbody, a thead, options, a div in a p"
+ok 1 expect-law
+ok 2 expect-count css "#t > tbody" 1
+ok 3 expect-count css "#t > tr" 0
+ok 4 expect-count css "#t > tbody > tr" 4
+ok 5 expect-text css "#t > tbody > tr:nth-child(1) > th:nth-child(1)" "id"
+ok 6 expect-text css "#t > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r0"
+ok 7 expect-text css "#t > tbody > tr.zero:nth-child(3) > td:nth-child(1)" "r1"
+ok 8 expect-text css "#t > tbody > tr.zero:nth-child(4) > td:nth-child(1)" "r2"
+ok 9 expect-text css "#t th:nth-child(2)" "n of 3"
+ok 10 expect-count css "#t2 > thead:first-child" 1
+ok 11 expect-count css "#t2 > tbody" 1
+ok 12 expect-count css "#t2 > tbody > tr" 3
+ok 13 expect-text css "#t2 > tbody > tr.zero:nth-child(1) > td:nth-child(1)" "r0"
+ok 14 expect-text css "#t2 > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r1"
+ok 15 expect-text css "#t2 > tbody > tr.zero:nth-child(3) > td:nth-child(1)" "r2"
+ok 16 expect-count css "#sel > option" 3
+ok 17 expect-attr css "#sel > option:nth-child(1)" "value" "r0"
+ok 18 expect-attr css "#sel > option:nth-child(2)" "value" "r1"
+ok 19 expect-attr css "#sel > option:nth-child(3)" "value" "r2"
+ok 20 click css "#t tr:nth-child(3) .inc"
+ok 21 expect-text css "#t > tbody > tr.pos:nth-child(3) > td:nth-child(1)" "r1"
+ok 22 expect-count css "#t > tbody > tr.pos" 1
+ok 23 click css "#add"
+ok 24 expect-count css "#t > tbody > tr" 5
+ok 25 expect-text css "#t > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r0"
+ok 26 expect-text css "#t > tbody > tr.pos:nth-child(3) > td:nth-child(1)" "r1"
+ok 27 expect-text css "#t > tbody > tr.zero:nth-child(4) > td:nth-child(1)" "r2"
+ok 28 expect-text css "#t > tbody > tr.zero:nth-child(5) > td:nth-child(1)" "r3"
+ok 29 click css "#reverse"
+ok 30 expect-count css "#t > tbody > tr" 5
+ok 31 expect-text css "#t > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r3"
+ok 32 expect-text css "#t > tbody > tr.zero:nth-child(3) > td:nth-child(1)" "r2"
+ok 33 expect-text css "#t > tbody > tr.pos:nth-child(4) > td:nth-child(1)" "r1"
+ok 34 expect-text css "#t > tbody > tr.zero:nth-child(5) > td:nth-child(1)" "r0"
+ok 35 expect-count css "#t2 > tbody > tr" 4
+ok 36 expect-text css "#t2 > tbody > tr.zero:nth-child(1) > td:nth-child(1)" "r3"
+ok 37 expect-text css "#t2 > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r2"
+ok 38 expect-text css "#t2 > tbody > tr.pos:nth-child(3) > td:nth-child(1)" "r1"
+ok 39 expect-text css "#t2 > tbody > tr.zero:nth-child(4) > td:nth-child(1)" "r0"
+ok 40 click css "#drop"
+ok 41 expect-count css "#t > tbody > tr" 4
+ok 42 expect-text css "#t > tbody > tr.zero:nth-child(2) > td:nth-child(1)" "r2"
+ok 43 expect-text css "#t > tbody > tr.pos:nth-child(3) > td:nth-child(1)" "r1"
+ok 44 expect-text css "#t > tbody > tr.zero:nth-child(4) > td:nth-child(1)" "r0"
+ok 45 expect-count css "#sel > option" 3
+ok 46 expect-attr css "#sel > option:nth-child(1)" "value" "r2"
+ok 47 expect-attr css "#sel > option:nth-child(2)" "value" "r1"
+ok 48 expect-attr css "#sel > option:nth-child(3)" "value" "r0"
+ok 49 expect-text css "#t th:nth-child(2)" "n of 3"
+ok 50 expect-law
+ok 51 click css "#nest"
+ok 52 expect-count css "#nested > *" 1
+ok 53 expect-text css "#nested" "p: 3 end"
+ok 54 expect-text css "#nested > div" "3"
+ok 55 expect-promise "broken promise: html nesting: at div > div > p, the view has <div>, the HTML parser gives nothing. A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 56 expect-law
+ok 57 click css "#add"
+ok 58 expect-law
+passed 58 of 58

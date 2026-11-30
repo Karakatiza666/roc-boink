@@ -1,0 +1,19 @@
+# react record of examples/promises/specs/keys.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web desktop dvui dvui-walk
+reset	calls	-	8	-	-	-
+reset	keys	-	2	-	-	-
+reset	ix	-	0	-	-	-
+reset	awaits	-	0	-	-	-
+reset	settles	-	0	-	-	-
+reset	updates	-	1	-	-	-
+reset	writes	-	1	-	-	-
+reset	blocks	-	3	-	-	-
+reset	law	-	ok	-	-	-
+reset	check	-	ok	-	-	-
+reset	hole keys items	-	1	-	-	-
+reset	hole text all	-	3	-	-	-
+reset	hole text items	-	2	-	-	-
+reset	hole text x	-	1	-	-	-
+reset	hole text y	-	1	-	-	-

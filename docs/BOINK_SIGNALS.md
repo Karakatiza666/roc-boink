@@ -250,7 +250,7 @@ A broken promise is one line in `app.promises`, only in check mode, only in the 
 | Capture | `broken promise: model capture: a reply (time) of the "click" handler holds a part of the model at depth 2 (path +80 > +48; refcount 2, 1 in the model), so the next write to it copies it. ...` |
 | Nesting | `broken promise: html nesting: at div > div > p, the view has <div>, the HTML parser gives nothing. ...` |
 
-`examples/promises.roc` breaks each promise on purpose; `tests/e2e/promises_test.roc` wants the exact line for each, and none after a correct update. Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
+`examples/promises.roc` breaks each promise on purpose; its specs (`examples/promises/specs/`, the step `expect-promise`, BOINK_SPECS 6.16) want the exact line for each, and none after a correct update (`expect-law`). Capture buttons (`waiting`, `promises.roc:54`): `item`, `nested`, `string` and `task` hold a deep part (one line each); `copy` (a new string built from an item) and `constant` (a top-level constant) give no line; rows 0 and 1 share a string inside the model. `Browser.law!` (`tests/e2e/Browser.roc:29`) and `TodoPage.close!` fail on any line, so every browser test of a correct app checks that no promise is broken.
 
 **Lens laws.** `focus`, `each` and their gates rely on them; nothing checks them at run time.
 

@@ -62,6 +62,13 @@ Step := [
 	## kind is exact, those of `at_most` (deltas, or `all` of them) at most the recorded
 	## value; those of `skip` are not counted. Both lists in the order of `react_kinds`.
 	ExpectReact({ name : Str, at_most : List(Str), skip : List(Str) }),
+	## The debug check of the check host told this one line (a broken promise) since the
+	## last `expect-promise`, and no other; `expect-law` then reads only the newer lines.
+	ExpectPromise(Str),
+	## The render law failed, and its first failure is this text: `render R, live DOM D`,
+	## where the static render and the live DOM first differ. `expect-law` then reads only
+	## the debug check's lines.
+	ExpectLawFail(Str),
 	ExpectCalls(U64),
 	ExpectWrites(U64),
 	ExpectAllocs(Str),
@@ -554,6 +561,7 @@ Step := [
 			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
 			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
+			(Native, ExpectPromise(_)) | (Native, ExpectLawFail(_)) => Ok("TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web)")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
 			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and desktop runners have)")
@@ -728,6 +736,8 @@ Step := [
 			ExpectPortSent(_) => "expect-port-sent"
 			ExpectLaw => "expect-law"
 			ExpectReact(_) => "expect-react"
+			ExpectPromise(_) => "expect-promise"
+			ExpectLawFail(_) => "expect-law-fail"
 			ExpectCalls(_) => "expect-calls"
 			ExpectWrites(_) => "expect-writes"
 			ExpectAllocs(_) => "expect-allocs"
@@ -1909,6 +1919,8 @@ Step := [
 		},
 		{ name: "expect-law", arity: Exactly(0), parse: Step.bare(ExpectLaw) },
 		{ name: "expect-react", arity: Any, parse: Step.react },
+		{ name: "expect-promise", arity: Exactly(1), parse: |c| Step.name_text(c, "the line").map_ok(|(t, c1)| (ExpectPromise(t), c1)) },
+		{ name: "expect-law-fail", arity: Exactly(1), parse: |c| Step.name_text(c, "the failure").map_ok(|(t, c1)| (ExpectLawFail(t), c1)) },
 		{ name: "expect-calls", arity: Exactly(1), parse: Step.count(|n| ExpectCalls(n), "the call count") },
 		{ name: "expect-writes", arity: Exactly(1), parse: Step.count(|n| ExpectWrites(n), "the write count") },
 		{
@@ -2596,6 +2608,14 @@ expect {
 	spec = Step.parse("(test \"a\" (steps (only web native (expect-tasks \"p\"))))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: expect-tasks does not run on web: the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 		and Step.for_host(spec, Native).is_ok()
+}
+## The checks of the check host's debug check run on the web only (SP5g): TestHost has
+## none, and the desktop, DVUI and macOS drivers do not read them.
+expect {
+	spec = Step.parse("(test \"p\" (steps (expect-promise \"broken promise: x\") (expect-law-fail \"render a, live DOM b\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([ExpectPromise("broken promise: x"), ExpectLawFail("render a, live DOM b")])
+		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-promise does not run on native: TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web); put it in (only ...) for the other hosts")
+		and [Desktop, Dvui, DvuiWalk, Macos].all(|h| Step.for_host(spec, h).is_err())
 }
 ## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
 ## files and saves (SP5f); so do the desktop (ST1c) and the DVUI drivers (ST1b).
