@@ -1,0 +1,8 @@
+# examples/macos/todos_tpl: the key view loop after rows are added (scripts/macos.sh
+# window-report; `start` and the first `keyloop` come before these lines). Views mounted after
+# the window was shown are in the loop only when AppKit computes it again.
+fill text-field "milk"
+submit form
+fill text-field "eggs"
+submit form
+keyloop

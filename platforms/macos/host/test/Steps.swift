@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(axVerbs)
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs)
 
     let host: Host
     let out = Transcript()
@@ -520,7 +520,8 @@ final class StepRun {
         default:
             // type, select, caret, and the Edit menu: the field editor (Editing.swift).
             if try editStep(w) { return }
-            // Its accessibility tree (Accessibility.swift).
+            // The window (Window.swift) and its accessibility tree (Accessibility.swift).
+            if try windowStep(w) { return }
             if try axStep(w) { return }
             // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
             let verbs: [String: (event: String, data: Bool)] = [
