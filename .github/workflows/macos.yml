@@ -249,7 +249,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
         with:
-          name: shots
+          name: shots-${{ matrix.os }}
           path: .tmp/macos/shots/
           include-hidden-files: true
           if-no-files-found: ignore
