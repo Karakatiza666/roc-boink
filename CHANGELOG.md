@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS workers: `platforms/macos/Worker.roc` and `platforms/macos/README.md` state the rule for what a job may be given (no recursive type and no `Box` in the input or in what `f` captures, library types included: `Iter`, `Stream`, `View`, `Template`) and a known issue: the compiler can count such values with non-atomic reference counts after they cross to a worker thread (speed and size builds; found in the compiled code, no crash observed; upstream issue https://github.com/roc-lang/roc/issues/13629).
+
 - TC3b: the web check host reads the engine's promise report at a task end or a task wait that has no ops to apply (BOINK_CONSOLIDATE TC3b, done; docs/BOINK_TASK_WRITES.md "TC3b result"). Before, runtime.js read it (`checkPromises`) only in `apply`, so a promise broken at the end of a task with no later update stayed out of `app.promises` and the law. `flush` now calls `checkPromises` when `check` is set and there are no ops. runtime.js: +62 B raw, +17 B Brotli. tests/e2e/storage_test.roc no longer shows the part again before its law.
 
 - KT4: `ctx.focus!("#id")`, `ctx.focus_last!` and `Ctx.focus!(ctx, "#id")` with a literal id that no element of the template has is the boink error UNKNOWN ID at the literal, with the nearest id ("Did you mean") or the list of the ids. The ids of the template, its blocks, snippets and components count; a template with a dynamic id, a plain view, a component boink cannot read, or a component template is open and not checked. The language server gives the same diagnostic (BOINK_CONSOLIDATE KT4, done; docs/TEMPLATES_DESIGN.md 7).

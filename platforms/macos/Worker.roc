@@ -17,6 +17,17 @@ import Host
 ## `f` runs off the main thread: it must not be an effect, and it never sees the model
 ## (give it what it needs as the input). The input and the answer are shared, not copied
 ## (Roc counts references atomically).
+##
+## The rule for what a job is given: nothing given to a worker (the input, or a value
+## captured by `f`) may hold a recursive type or a `Box`. This includes such values
+## inside library types and inside captured functions. From the builtins, `Iter` and
+## `Stream` are recursive. From core, `View` is recursive and `Template` holds boxes.
+## Records, `List`, `Str`, `Dict`, `Set`, numbers and tag unions that are not recursive
+## are fine.
+##
+## Known issue: the compiler can count such values with non-atomic reference counts
+## after they cross to a worker thread (speed and size builds). This was found in the
+## compiled code; no crash has been observed. Upstream issue: https://github.com/roc-lang/roc/issues/13629.
 Worker :: [].{
 
 	## `name` names the job in traces; `timeout_ms` 0 or left out: none.

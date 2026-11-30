@@ -4,6 +4,12 @@
 
 You do not need a Mac for most work: the Linux test target (below) runs a real app on the real engine adapter. A Mac, or a GitHub `macos-15` runner, is needed only for the Swift host.
 
+## Workers: what a job may be given
+
+Nothing given to a `Worker` job (its input, or a value captured by the function) may hold a recursive type or a `Box`. This includes such values inside library types and inside captured functions. From the builtins, `Iter` and `Stream` are recursive. From core, `View` is recursive and `Template` holds boxes. Records, `List`, `Str`, `Dict`, `Set`, numbers and tag unions that are not recursive are fine.
+
+Known issue: the compiler can count such values with non-atomic reference counts after they cross to a worker thread (`--opt=speed` and `--opt=size` builds). This was found in the compiled code; no crash has been observed. Upstream issue: https://github.com/roc-lang/roc/issues/13629.
+
 ## Linux test target (decision O1, step M0)
 
 A `.boink` macOS app also builds for `x64glibc` (an archive of the app alone). It links with the Linux test host `engine/linux_host.zig`: the same `root.zig`, adapter and engine, with a recording sink in place of the Swift host. The sink keeps the node tree of the records and counts them. It also runs tasks, workers, animation values (`anim_eval.zig`) and drawing scenes (`scene_eval.zig`). Use it for engine, hole-count and dump checks; the runner checks only the Swift layer.
