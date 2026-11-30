@@ -1,0 +1,75 @@
+test "svg: the SVG and MathML parts mounted from the templates"
+ok 1 expect-count css "#chart circle.pt" 3
+ok 2 expect-count css "#chart g.label text" 3
+ok 3 expect-count css "#eq mi" 3
+ok 4 expect-visible css "#chart circle.pt" @0
+ok 5 expect-visible css "#chart circle.pt" @1
+ok 6 expect-visible css "#chart circle.pt" @2
+ok 7 expect-visible css "#chart g.label text" @0
+ok 8 expect-visible css "#chart g.label text" @1
+ok 9 expect-visible css "#chart g.label text" @2
+ok 10 expect-visible css "#path"
+ok 11 expect-visible css "#shape"
+ok 12 expect-visible css "#keyed"
+ok 13 expect-visible css "#name"
+ok 14 expect-css css "#fade stop" "stop-color" "rgb(0, 0, 255)"
+ok 15 expect-css css "#eq" "display" "math"
+ok 16 expect-css css "#eq mi" @0 "text-transform" "math-auto"
+ok 17 expect-css css "#eq mtext b" "font-weight" "700"
+ok 18 expect-visible css "#fo-input"
+ok 19 expect-attr css "#path" "pathLength" "100"
+ok 20 expect-attr css "#chart circle.pt" @0 "r" "5"
+ok 21 expect-attr css "#chart circle.pt" @0 "class" "pt"
+ok 22 expect-css css "#chart circle.pt" @0 "fill" "rgb(70, 130, 180)"
+ok 23 expect-attr css "#chart circle.pt" @1 "r" "5"
+ok 24 expect-attr css "#chart circle.pt" @1 "class" "pt"
+ok 25 expect-css css "#chart circle.pt" @1 "fill" "rgb(70, 130, 180)"
+ok 26 expect-attr css "#chart circle.pt" @2 "r" "5"
+ok 27 expect-attr css "#chart circle.pt" @2 "class" "pt"
+ok 28 expect-css css "#chart circle.pt" @2 "fill" "rgb(70, 130, 180)"
+ok 29 click css "#chart circle.pt" @1
+ok 30 expect-attr css "#chart circle.pt" @0 "r" "5"
+ok 31 expect-attr css "#chart circle.pt" @1 "r" "7"
+ok 32 expect-attr css "#chart circle.pt" @1 "class" "pt big"
+ok 33 expect-css css "#chart circle.pt" @1 "fill" "rgb(255, 0, 0)"
+ok 34 expect-attr css "#chart circle.pt" @2 "r" "5"
+ok 35 expect-count css "circle#shape" 1
+ok 36 expect-attr css "#shape" "r" "10"
+ok 37 click css "#shape"
+ok 38 expect-count css "rect#shape" 1
+ok 39 expect-attr css "#shape" "width" "20"
+ok 40 expect-visible css "#shape"
+ok 41 click css "#shape"
+ok 42 expect-count css "ellipse#shape" 1
+ok 43 expect-attr css "#shape" "rx" "15"
+ok 44 expect-visible css "#shape"
+ok 45 click css "#shape"
+ok 46 expect-count css "circle#shape" 1
+ok 47 expect-visible css "#shape"
+ok 48 click css "#keyed"
+ok 49 expect-attr css "#keyed" "width" "15"
+ok 50 click css "#add"
+ok 51 expect-count css "#chart circle.pt" 4
+ok 52 expect-count css "#eq mi" 4
+ok 53 expect-visible css "#chart circle.pt" @3
+ok 54 expect-attr css "#path" "d" "M20 30 L60 50 L100 70 L140 30"
+ok 55 click css "#line"
+ok 56 click css "#grad"
+ok 57 expect-count css "#path" 0
+ok 58 expect-count css "#fade" 0
+ok 59 click css "#line"
+ok 60 click css "#grad"
+ok 61 expect-visible css "#path"
+ok 62 expect-attr css "#path" "pathLength" "100"
+ok 63 expect-css css "#fade stop" "stop-color" "rgb(0, 0, 255)"
+ok 64 fill css "#fo-input" "Bob"
+ok 65 expect-text css "#name" "Bob"
+ok 66 expect-text css "#fo-span" "Bob"
+ok 67 fill css "#fo-input" ""
+ok 68 expect-count css "#fo-span" 0
+ok 69 fill css "#fo-input" "Cy"
+ok 70 expect-text css "#fo-span" "Cy"
+ok 71 expect-visible css "#fo-span"
+ok 72 expect-law
+fail 73 expect-adopted
+failed at step 73 of 73

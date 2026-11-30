@@ -27,6 +27,7 @@ if [ -n "${SPECS:-}" ]; then
 fi
 fail=0
 built=" "
+ran=""
 # Emit.driver decides for every spec whether native runs it (tests/spec/emit.roc): a spec whose
 # `(hosts ...)` leaves out native (a page of an external server, BOINK_SPECS 6.6; a web-only
 # spec, 6.11) gets its one `skip` line, and its app is not built. Every other spec runs.
@@ -78,13 +79,18 @@ for spec in "${specs[@]}"; do
     fail=1
   elif scripts/spec-verdict.sh native "$spec" "$got"; then
     echo "spec-native: $spec ok ($(tail -1 "$got"))"
+    [ -n "$ran" ] || ran=$spec
   else
     fail=1
   fi
 done
-# The mutant: the first spec's golden with one line changed must fail the compare.
-spec=${specs[0]}
-if [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
+# The mutant: the golden of the first spec that ran (not a skip line, which passes with any
+# golden) with one line changed must fail the compare.
+spec=$ran
+if [ $fail = 0 ] && [ -z "${BLESS:-}" ] && [ -z "$spec" ]; then
+  echo "spec-native: the mutant (a changed golden line) has no spec that ran" >&2
+  fail=1
+elif [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
   sed '2s/$/ (mutant)/' "${spec%.scm}.verdict" >"$out/mutant.verdict"
   if scripts/spec-verdict.sh native "$spec" "$out/$(basename "$spec" .scm).native" "$out/mutant.verdict" 2>/dev/null; then
     echo "spec-native: the mutant (a changed golden line) was not killed" >&2

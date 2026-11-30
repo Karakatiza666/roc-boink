@@ -1,0 +1,10 @@
+test "modal: show_modal! opens a modal dialog, close_modal! closes it"
+ok 1 expect-absent css "#prompt"
+ok 2 click css "#open"
+ok 3 expect-visible css "#prompt"
+ok 4 expect-count css "#confirm:modal" 1
+ok 5 click css "#yes"
+ok 6 expect-absent css "#prompt"
+ok 7 expect-text css "#counts" "opened 1, confirmed 1"
+ok 8 expect-law
+passed 8 of 8

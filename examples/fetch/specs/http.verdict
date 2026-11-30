@@ -1,0 +1,14 @@
+test "http: real requests answered by the dev server"
+ok 1 expect-text css "#state" "nothing yet"
+ok 2 click css "#load"
+ok 3 until 5000 expect-text css "#state" "loaded: A real fetch, answered by the dev server."
+ok 4 click css "#load-missing"
+ok 5 until 5000 expect-text css "#state" "error: Request failed with status 404"
+ok 6 click css "#post"
+ok 7 until 5000 expect-text css "#state" "echo 200: hello (yes)"
+ok 8 click css "#unreachable"
+ok 9 until 5000 expect-text css "#state" "error: The request never completed"
+ok 10 click css "#slow"
+ok 11 until 5000 expect-text css "#state" "error: The request timed out"
+ok 12 expect-law
+passed 12 of 12

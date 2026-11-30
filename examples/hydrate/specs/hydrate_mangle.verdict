@@ -1,0 +1,9 @@
+test "hydrate: mangled server HTML mounts from the templates"
+ok 1 expect-text css "#pair" "Adaa<&>"
+ok 2 click css "li:nth-child(1) .inc"
+ok 3 expect-text css "li" @0 "i0: 1+t0"
+ok 4 expect-text css "li" @1 "i1: 0+t1"
+ok 5 expect-text css "li" @2 "i2: 0+t2"
+ok 6 expect-law
+fail 7 expect-adopted
+failed at step 7 of 7
