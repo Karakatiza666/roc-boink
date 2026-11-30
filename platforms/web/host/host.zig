@@ -488,8 +488,9 @@ const E_WROTE: u32 = 18;
 
 /// The payload type of a reply. Each one has its own argument record.
 /// `call`: the answer of a `Call` (status, number, text, bytes); `task_fn`: a
-/// direct-style task that did not run yet; `task`: the reply it gave.
-const ReplyKind = enum(u8) { http, time, call, task_fn, task };
+/// direct-style task that did not run yet; `task`: the reply it gave (its end write);
+/// `deferred`: an `io.defer!` write, applied when its scope ends (R8).
+const ReplyKind = enum(u8) { http, time, call, task_fn, task, deferred };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
@@ -838,7 +839,7 @@ export fn roc_access(tagged: u32, f: Callable) callconv(.c) TaskArg {
             epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
     } else if (mode == 1) {
-        const d = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
+        const d = eReply(E_DEFER, REPLIES.items[id].block, f, .deferred);
         REPLIES.items[d].deps = deps;
         epush(id);
     } else abi.decrefErasedCallable(f, ROC_HOST);
@@ -960,8 +961,9 @@ export fn task_saved() usize {
 }
 
 /// The end of an await's task (`Host.settle!`, docs/BOINK_TASK_WRITES.md 4.3): the table of
-/// its settled part, in a box the host takes. The engine swaps it in for the pending part
-/// of block `block`, or drops it when that is not a live pending block (the check host
+/// its settled part, in a box the host takes. A canceled task settles nothing, whatever its
+/// result (R6, TC3): its table is dropped here. Else the engine swaps it in for the pending
+/// part of block `block`, or drops it when that is not a live pending block (the check host
 /// reports it). JS applies the ops when the task's run returns (`endTask`, `flush`).
 export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
     // Move the table out of its box: the engine keeps it with the compiled part.
@@ -971,6 +973,11 @@ export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
         t.gates.incref(1);
     }
     abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, ROC_HOST);
+    // A task canceled (its block went, its key changed, or JS canceled its key) that
+    // ignores the `Canceled` answer of its wait and ends `Ok` still calls the settle. Its
+    // block is gone or no longer its await's pending part, which the engine would report
+    // as a task that was not canceled.
+    if (CUR_TASK != NONE and !taskLive(CUR_TASK)) return t.decref(ROC_HOST);
     if (DEBUG) E.DBG_EVENT = "settle";
     _ = E.settle(block, t);
     STAT_OPS = ops.count();
@@ -981,8 +988,21 @@ comptime {
 }
 
 /// Apply the reply of task `id` (or a defer), as `reply_*` does. Returns 1 when there are ops to apply.
+/// The end write of a canceled task is dropped, as its other writes are (R6, TC3): applied, it
+/// cost a refresh that wrote nothing when the task's block outlived its owner (a hidden task
+/// node). A defer applies however its task ended (R8).
 export fn finish_task(id: u32) u32 {
-    const r = takeReply(id, .task) orelse return 0;
+    if (id >= REPLIES.items.len) trap();
+    const kind = REPLIES.items[id].kind;
+    // Before `takeReply`: its `writeFrom` is not only a context for the call. It sets the env,
+    // the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!`
+    // starts) and allocates, all for a write this drop does not make.
+    if (kind == .task and !taskLive(id)) {
+        STAT_DROPPED += 1;
+        drop_reply(id);
+        return 0;
+    }
+    const r = takeReply(id, if (kind == .deferred) .deferred else .task) orelse return 0;
     var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
     applyReply(r.f, &arg, r.deps);
     return 1;
@@ -1138,7 +1158,8 @@ export fn drop_reply(id: u32) void {
     abi.decrefErasedCallable(f, ROC_HOST);
 }
 
-/// Replies dropped because their block was removed.
+/// Replies dropped without a call: their block was removed, or they are the end write of a
+/// canceled task (`finish_task`, TC3).
 export fn stat_dropped() u32 {
     return STAT_DROPPED;
 }
@@ -1629,7 +1650,7 @@ fn sayPath(parts: []const Part, part: Part) void {
 fn sayReply(id: usize) void {
     const kind = REPLIES.items[id].kind;
     say("a reply (");
-    say(if (kind == .task_fn or kind == .task) "task" else @tagName(kind));
+    say(if (kind == .task_fn or kind == .task or kind == .deferred) "task" else @tagName(kind));
     say(") of the ");
     sayQ(REPLY_EVENT.items[id]);
     say(" handler");

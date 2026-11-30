@@ -43,4 +43,18 @@
   @5100 t7 settle (0 hole calls)
   @5100 t7 write dropped (canceled)
   @5100 t7 end (canceled)
-  @5100 exit: 7 task(s) started, 0 left, 0 fiber stack(s) in use
+  @5100 t8 start [on await]
+  @5100 t8 request GET http://a.test/late
+  @5200 t8 cancel (block gone)
+  @5200 t8 response canceled
+  @5200 t8 settle dropped (canceled)
+  @5200 t8 write dropped (canceled)
+  @5200 t8 end (canceled)
+  @6200 t9 start [on await]
+  @6200 t9 request GET http://a.test/late
+  @7200 t9 response 200
+  @7200 t9 cancel (block gone)
+  @7200 t9 settle (0 hole calls)
+  @7200 t9 write dropped (canceled)
+  @7200 t9 end (canceled)
+  @7200 exit: 9 task(s) started, 0 left, 0 fiber stack(s) in use

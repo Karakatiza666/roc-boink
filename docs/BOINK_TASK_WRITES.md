@@ -3347,3 +3347,85 @@ Gates (on `b47dd14` + step 3, each capped through `scripts/job.sh` or `JOB_TIER=
 | ci `dvui-tpl` (the new counts), `dvui-check`, `macos-engine`, `e2e-web-2` | pass |
 | `e2e-templates-1`, `e2e-templates-2` | 16/16, 11/11 (parts_test, comps_tpl_test DropTag `4\|1`) |
 | `scripts/perf-record.sh sizes` | pass, no row over its budget |
+
+## TC3 result: a canceled task settles nothing, whatever its result
+
+Built 2026-11-30 on `fe5273e`, rebased on `1e112f8` (RT1b landed) and `4e39d45`, row TC3 of docs/BOINK_CONSOLIDATE.md (the macos-ci M11 review finding; repro `.tmp/m11/broken-promise.md`). Evidence in `.tmp/tc3/`.
+
+### TC3.1 Which it was: the web host's drop was missing, the promise was right
+
+`View.await`'s start runs the task in `ctx.run!` and calls `settle!` inside the task when the task's own function gives `Ok(v)` or an error other than `Canceled`. A task that ignores the `Canceled` answer of its wait and ends `Ok` therefore calls `Host.settle!` (`roc_settle`) while it runs, canceled or not. Who knows that the task was canceled:
+
+| Layer | Knows the task? | Before TC3 |
+|---|---|---|
+| Engine (`hostlib/engine/engine.zig` `settle`) | No: it gets a block handle and a table. A handle that is not the live pending part of an await is either a canceled task (the host's job) or a host that did not cancel (`staleSettle`, the broken promise). The report is the check that the host canceled, so the engine cannot own the drop without losing that check | Reports every stale settle, rightly |
+| Desktop (`platforms/desktop/host/src/tasks.rs` `settle_await`) | Yes (`Info.canceled`) | Drops it: `settle dropped (canceled)` |
+| DVUI (`platforms/dvui/host/tasks.zig` `settleAwait`) | Yes | Drops it, the same line |
+| macOS (`platforms/macos/engine/tasks.zig` `settle`) | Yes | Drops it, the same line |
+| Web (`platforms/web/host/host.zig` `roc_settle`) | Yes (`CUR_TASK`, `taskLive`: its owner is NONE or a freed block) | Passed it to the engine: the bug |
+
+So the settle of a canceled task is dropped in each host's task layer, and only the web's was missing. The promise's text ("its task was not canceled") was right for the web host: from the engine's side the host had not acted on the cancel.
+
+The same gap at the task's end (the RT1b finding, relayed by the manager: `react_tasks.scm`'s "stop", a hide that cancels a task node, counts 12 hole calls and 2 updates on web against 6 and 1 on desktop): a root task's end write (the reply its run gave) goes to `finish_task` when the task returns, and the web host applied it whenever the task's block was mounted, canceled or not. A task node in a `show` has a block that outlives the hide that cancels it (its owner), so the hide cost a second full refresh that wrote nothing. The desktop and DVUI task layers drop a canceled task's write (`write dropped (canceled)`, R6). Probe (`.tmp/tc3/probe-*.log`, a task node in `examples/storage.roc`'s `show`): the hide was 2 updates and 8 hole calls before, 1 and 4 after.
+
+### TC3.2 What was changed
+
+| Part | Change |
+|---|---|
+| `platforms/web/host/host.zig` `roc_settle` | After the table is moved out of its box: when a task runs (`CUR_TASK != NONE`) and it is canceled (`!taskLive(CUR_TASK)`: its block went, its key changed, or JS canceled its key), the table is dropped (`t.decref`) and the engine is not called. A settle outside a task goes to the engine as before |
+| `platforms/web/host/host.zig` `finish_task` | Before `takeReply`, from the slot's kind and owner: the end write of a canceled task (`kind == .task`, `!taskLive`) is dropped with no call and no refresh, and counted in `stat_dropped` (now "replies dropped without a call": block gone, or a canceled task's end write; `app.dropped()` is what RT1i exposes). The check comes before `takeReply` because its `writeFrom` is more than a context: it sets the env, the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!` starts) and allocates, for a write that is not made. A defer still applies however its task ended (R8): defers get their own reply kind, `deferred`, so `finish_task` tells them from a task's end |
+| `examples/storage.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
+| `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host reads the engine's promises only at an update (finding F1). The 300 ms sleep is gone |
+| `tests/desktop/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
+| `tests/spec/specs/react_tasks.web.counts` | "stop": calls 6, keys 2, updates 1, each hole bucket 1 (text 3), as desktop (F2) |
+| `tests/dvui/sched/awaits.scm` (desktop, DVUI) | A route for `/late` (1 s); at the end: show, hide 100 ms later, 1 s, no running task; show again, 1 s, the part `late` (a task that is not canceled still settles). Verdict and trace goldens: `t8 ... cancel (block gone)`, `response canceled`, `settle dropped (canceled)`; `t9 ... settle (0 hole calls)` |
+
+The engine, core, boink and the other hosts are unchanged. A spec on the web runner was not used: the web spec steps have no settle count, and storage_test is where the repro lives; the desktop and DVUI runners express it with the trace golden and the engine check after each step.
+
+### TC3.3 Mutants (each applied in `.tmp/wt-tc3-m`, run, then reverted; `.tmp/tc3/mut-*.log`)
+
+| Mutant | Killed by |
+|---|---|
+| web: no drop in `roc_settle` | `storage_test`: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` |
+| web: no drop in `finish_task` (the canceled end write applies) | `storage_test`: `HideOneUpdate`: `Mismatch(HideOneUpdate, "2")` (the hide is 2 updates) |
+| desktop: `settle_await`'s `drop` always false | `awaits.scm` step 36 (the hide): `check: broken promise: await: a settle reached ...`; trace `t8 settle dropped (not a pending block)` |
+| DVUI: `settleAwait` never sets `drop` | `awaits.scm` step 36 at --opt speed and dev: `engine check: broken promise: await: a settle reached ...` |
+
+The web mutants ran on the final code (the `roc_settle` one also on the first form of the test, `.tmp/tc3/mut-web-settle-v1.log`); the desktop and DVUI ones on the first patch, whose awaits apps, spec and task layers the later changes do not touch.
+
+### TC3.4 Gates (on `fe5273e` + change, each capped through `scripts/job.sh` or `JOB_TIER=... scripts/ci.sh --only STEP`; `.tmp/tc3/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| Web, final form on `4e39d45` (`s-*.res`; `finish_task`'s drop before `takeReply` and counted) | `e2e-web-1` (storage_test), `e2e-web-2` (blocks_test), `e2e-web-6` (review_test, tasks_test: the `app.dropped()` tests), `spec-web`, `test-native`: pass; `sizes`: pass |
+| Web, rebased on `1e112f8`, the count not yet there (`r-*.res`) | `spec-web` (react_tasks 7 of 7 with the new web counts), `e2e-web-1` (storage_test), `e2e-templates-2`, `test-node`: pass; `sizes`: pass, the same deltas as on `fe5273e` |
+| Web, on `fe5273e` with the final patch (`v3-*.res`; `v4-e2e-web-1.res` after storage_test's last step) | `e2e-web-1` to `e2e-web-7`, `spec-web`, `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node`, `test-roc`: pass; `sizes`: pass |
+| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage.roc` only, which none of these builds) | `desktop-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-desktop-1`, `spec-desktop-2`, `desktop-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
+
+### TC3.5 Findings
+
+| Finding | What |
+|---|---|
+| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_test; with it, the settle mutant passed storage_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions |
+| F2: RT1b's web counts | `tests/spec/specs/react_tasks.web.counts` (RT1b) recorded "stop" at 12 calls, 4 keys and 2 updates (every hole bucket twice). With TC3 they are 6, 2 and 1, as desktop; the golden's "stop" lines are updated here. `writes` stays 1 on web against 2 on desktop, which counts the canceled task's dropped end write |
+
+### TC3.6 Sizes
+
+`scripts/perf-record.sh sizes` (`.tmp/tc3/s-sizes.res`, on `4e39d45`): pass, no size over its budget.
+
+| Row | Record | TC3 | Δ | Budget |
+|---|---|---|---|---|
+| counter | 74,749 | 74,858 | +109 | 75,136 |
+| jsbench | 96,928 | 97,037 | +109 | 98,560 |
+| todomvc | 120,549 | 120,658 | +109 | 121,664 |
+| stress | 147,213 | 147,312 | +99 | 149,632 |
+| shared | 101,038 | 101,137 | +99 | 102,208 |
+| outer_tpl | 73,548 | 73,657 | +109 | 73,920 |
+| widgets | 325,169 | 325,278 | +109 | 328,768 |
+| jsbench_tpl | 85,750 | 85,859 | +109 | 86,272 |
+| todomvc_tpl | 103,348 | 103,457 | +109 | 104,512 |
+| speed/jsbench_tpl | 105,117 | 105,227 | +110 | 105,792 |
+| parts_tpl (no budget) | 112,113 | 112,222 | +109 | - |
+| runtime.js raw, Brotli | 84,841, 23,651 | equal | 0 | |
+
+Every row pays for the `finish_task` drop (every app has `finish_task`). A first form, with a `stat_dropped` branch on the block's liveness, cost +130 to +141 B; a check after `takeReply` with no count +78 to +88 B; the final form (before `takeReply`, counted: the review of 4f and 3b) +99 to +110 B. `stat_dropped` is in the release host too (`app.dropped()`), so its count is not check-host only. No row has an await, so the `roc_settle` drop is not linked in them: measured apart (release, `--opt=size`), `examples/storage.roc` (before its task node) 94,568 B before, 94,609 B with it (+41 B). The record is not updated here (`--update` goes with the commit).

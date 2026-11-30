@@ -6,8 +6,10 @@
 ; are canceled, the task of "c" settles; the settle calls only the holes of the settled part
 ; (the trace's "settle (N hole calls)": 2, its count hole and the key hole of its nested
 ; await). A settle frees the pending block, which cancels the settling task (R7: its end
-; writes nothing). A hidden await's task is canceled and never settles. The routes come first:
-; the awaits start their tasks at the mount.
+; writes nothing). A hidden await's task is canceled and never settles, also when it ignores
+; the `Canceled` answer of its wait and ends `Ok` (TC3, the "late" await: the trace's
+; "settle dropped (canceled)", and no engine check line of a settle that reached a block that
+; went). The routes come first: the awaits start their tasks at the mount.
 (test "Sched awaits"
   (setup
     (app "tests/desktop/sched/apps/awaits.roc")
@@ -21,6 +23,7 @@
       (host route GET "http://a.test/child" 200 "" 5000)
       (host route GET "http://a.test/nested" 200 "N" 1000)
       (host route GET "http://a.test/side" 200 "S" 1500)
+      (host route GET "http://a.test/late" 200 "L" 1000)
       (host sim))
     (expect-text (css "#loading") "Loading a")
     (advance 100)
@@ -45,4 +48,14 @@
     (only desktop dvui (host expect running 0))
     (click (css "#toggle"))
     (advance 1500)
-    (expect-text (css "#side") "S")))
+    (expect-text (css "#side") "S")
+    (click (css "#late-toggle"))
+    (expect-text (css "#late") "late...")
+    (advance 100)
+    (click (css "#late-toggle"))
+    (advance 1000)
+    (only desktop dvui (host expect running 0))
+    (click (css "#late-toggle"))
+    (expect-text (css "#late") "late...")
+    (advance 1000)
+    (expect-text (css "#late") "late")))

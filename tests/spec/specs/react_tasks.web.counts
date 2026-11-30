@@ -30,12 +30,12 @@ react "ask" hole await-key all 1
 react "ask" hole keys all 1
 react "ask" hole show all 1
 react "ask" hole text all 3
-react "stop" calls 12
-react "stop" keys 4
+react "stop" calls 6
+react "stop" keys 2
 react "stop" ix 0
 react "stop" awaits 0
 react "stop" settles 0
-react "stop" updates 2
+react "stop" updates 1
 react "stop" writes 1
 react "stop" refused starts # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
 react "stop" refused cancels # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
@@ -44,7 +44,7 @@ react "stop" refused running # the web task layer (runtime.js) keeps no task cou
 react "stop" blocks 4
 react "stop" law ok
 react "stop" check ok
-react "stop" hole await-key all 2
-react "stop" hole keys all 2
-react "stop" hole show all 2
-react "stop" hole text all 6
+react "stop" hole await-key all 1
+react "stop" hole keys all 1
+react "stop" hole show all 1
+react "stop" hole text all 3
