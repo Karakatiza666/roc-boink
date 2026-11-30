@@ -739,7 +739,7 @@ EOF
 
 # A file check of the bundle (no launch, no Finder).
 bundle_check() { # app
-	local app=$1 name dir src=examples/macos/$1/assets bad=0 f
+	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min
 	name=$(bundle_name "$app")
 	dir=$ROOT/$OUT/$name.app
 	need() { # what command...
@@ -751,6 +751,9 @@ bundle_check() { # app
 	echo "macos: bundle-check $name.app"
 	need "Contents/MacOS/$name is executable" test -x "$dir/Contents/MacOS/$name"
 	need "Info.plist is a valid plist" plutil -lint "$dir/Contents/Info.plist"
+	min=$(plutil -extract LSMinimumSystemVersion raw "$dir/Contents/Info.plist" 2> /dev/null)
+	echo "macos: bundle-check $name.app: LSMinimumSystemVersion ${min:-missing}"
+	need "LSMinimumSystemVersion is 15.0" test "$min" = 15.0
 	need "CFBundleExecutable is $name" test "$(plutil -extract CFBundleExecutable raw "$dir/Contents/Info.plist")" = "$name"
 	need "CFBundleIconFile is AppIcon" test "$(plutil -extract CFBundleIconFile raw "$dir/Contents/Info.plist")" = AppIcon
 	need "Resources/AppIcon.icns is an icns" test "$(head -c 4 "$dir/Contents/Resources/AppIcon.icns")" = icns
