@@ -126,7 +126,10 @@
 #                      with --boink-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
 #                      python3 and openssl; skipped without cargo)
-#   spec-desktop       zig build spec-desktop: the .scm specs on the desktop spec driver (the
+#   spec-desktop-1     zig build spec-desktop-1 and -2, the two parts of zig build spec-desktop
+#   spec-desktop-2     (scripts/spec-driver.sh desktop --no-mutant 1/2, 2/2: every other spec
+#                      each; the specs in one step took 466 s at load 8 to 9, SP5k): the .scm
+#                      specs on the desktop spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
 #                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens. Since SP4c
 #                      also the harness suites of tests/desktop (m2 to m7,
@@ -140,7 +143,7 @@
 #   spec-desktop-mutants-2  desktop --mutants 1/2, 2/2: the driver's mutants, every other one
 #                      each: a counter without +1, the parity app mutants, the todos mutants of
 #                      the limits and the item label check, the sched trace and seed mutants;
-#                      split from spec-desktop, which with them took 530 to 544 s under load,
+#                      split from the specs, which with them took 530 to 544 s under load,
 #                      SP5b)
 #   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
@@ -233,7 +236,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop-1 spec-desktop-2 spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -466,7 +469,8 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	desktop_part desktop-test-1 unit fiberpf scripted net real
 	desktop_part desktop-test-2 ui sets
 	desktop_part desktop-test-3 dev
-	capped spec-desktop "${Z[@]}" spec-desktop
+	capped spec-desktop-1 "${Z[@]}" spec-desktop-1
+	capped spec-desktop-2 "${Z[@]}" spec-desktop-2
 	capped spec-desktop-mutants-1 "${Z[@]}" spec-desktop-mutants-1
 	capped spec-desktop-mutants-2 "${Z[@]}" spec-desktop-mutants-2
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
@@ -522,7 +526,8 @@ else
 	skip desktop-test-1 "no cargo (rustup installs it)"
 	skip desktop-test-2 "no cargo (rustup installs it)"
 	skip desktop-test-3 "no cargo (rustup installs it)"
-	skip spec-desktop "no cargo (rustup installs it)"
+	skip spec-desktop-1 "no cargo (rustup installs it)"
+	skip spec-desktop-2 "no cargo (rustup installs it)"
 	skip spec-desktop-mutants-1 "no cargo (rustup installs it)"
 	skip spec-desktop-mutants-2 "no cargo (rustup installs it)"
 	skip desktop-window "no cargo (rustup installs it)"

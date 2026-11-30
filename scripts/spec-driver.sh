@@ -25,13 +25,16 @@
 # The task specs of tests/dvui/sched (SP4e, `(hosts desktop dvui)`: one spec per app, its
 # desktop app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
 #
-# Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant | --mutants [K/N]]
-#        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant | --mutants [K/N]]
+# Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant [K/N] | --mutants [K/N]]
+#        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant [K/N] | --mutants [K/N]]
 # --no-mutant runs the specs only; --mutants runs the mutants only (on the step lines of the
-# specs, no spec run), with K/N only the mutants whose number is K modulo N: zig build
-# spec-desktop runs the specs, spec-desktop-mutants-1 and -2 the mutants (`1/2`, `2/2`), so each
-# ci step stays well under the 600 s cap of a job (the whole run took 530 to 544 s under load
-# after SP5a; docs/BOINK_SPECS.md 6.12). With neither, both (the DVUI drivers).
+# specs, no spec run). With K/N (a part), only the specs or mutants whose number is K modulo N
+# (numbered from 1 in their order: the specs in the order of `specs` below, the mutants in the
+# order they are killed): zig build spec-desktop runs the specs, spec-desktop-1 and -2 every
+# other spec (`--no-mutant 1/2`, `2/2`; the specs alone took 466 s at load 8 to 9 after SP5b,
+# SP5k), spec-desktop-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
+# specs 530 to 544 s under load after SP5a), so each ci step stays well under the 600 s cap of
+# a job (docs/BOINK_SPECS.md 6.12). With neither flag, both (the DVUI drivers).
 # desktop: the spec host comes from `scripts/desktop.sh spec-host` (cargo feature `spec`).
 # dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
 # dvui-walk: HOST is the walk spec host library (`main_walk_spec.zig` on DVUI's testing
@@ -40,14 +43,15 @@
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
 # 6.8); the desktop at dev, tests/desktop's specs at speed (opts_of). Work files:
 # .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR;
-# .tmp/spec-HOST-mutants/ with --mutants, .tmp/spec-HOST-mutants-KofN/ with K/N, so two parts
-# can run at the same time). The desktop spec host is made under a lock (scripts/desktop.sh
-# spec-host). The elapsed seconds end the output. BLESS=1 writes the goldens from this
+# .tmp/spec-HOST-KofN/ with --no-mutant K/N, .tmp/spec-HOST-mutants/ with --mutants,
+# .tmp/spec-HOST-mutants-KofN/ with --mutants K/N, so the parts can run at the same time). The
+# desktop spec host is made under a lock (scripts/desktop.sh spec-host), so parts that start
+# together do not build it over each other. The elapsed seconds end the output. BLESS=1 writes the goldens from this
 # runner's lines, with no mutant. SPECS="A.scm ..." runs only those specs.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
-usage="usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant | --mutants [K/N]]"
+usage="usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant [K/N] | --mutants [K/N]]"
 case $host in desktop | dvui | dvui-walk) ;; *) echo "$usage" >&2; exit 2 ;; esac
 [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
 abs() { case $1 in /*) echo "$1" ;; */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) command -v "$1" ;; esac; }
@@ -61,25 +65,26 @@ if [ "$host" != desktop ]; then
 fi
 mutant=1 only_mutants=0 part=
 case ${1:-} in
-	--no-mutant) mutant=0 ;;
-	--mutants)
-		only_mutants=1
-		part=${2:-}
-		if [ -n "$part" ]; then
-			[[ $part =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] && [ "${part%/*}" -le "${part#*/}" ] ||
-				{ echo "spec-driver: --mutants takes K/N with 1 <= K <= N, got '$part'" >&2; exit 2; }
-		fi
-		;;
+	--no-mutant) mutant=0 part=${2:-} ;;
+	--mutants) only_mutants=1 part=${2:-} ;;
 	'') ;;
 	*) echo "$usage" >&2; exit 2 ;;
 esac
+if [ -n "$part" ]; then
+	[[ $part =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] && [ "${part%/*}" -le "${part#*/}" ] ||
+		{ echo "spec-driver: $1 takes K/N with 1 <= K <= N, got '$part'" >&2; exit 2; }
+fi
+# in_part I: whether item I (numbered from 1) is in this run's part K/N: I is K modulo N
+# (every item without a part).
+in_part() { [ -z "$part" ] || [ $((($1 - 1) % ${part#*/})) = $((${part%/*} - 1)) ]; }
 [ -n "${BLESS:-}" ] && mutant=0 only_mutants=0
 cd "$root" || exit 2
 export TMPDIR=$root/.tmp/tmp
 mkdir -p "$TMPDIR"
-work=$root/.tmp/spec-$host
 # Each part its own work files (parts 1/2 and 2/2 may run at the same time in one tree).
-[ $only_mutants = 1 ] && work=$root/.tmp/spec-$host-mutants${part:+-${part%/*}of${part#*/}}
+work=$root/.tmp/spec-$host
+[ $only_mutants = 1 ] && work=$work-mutants
+work=$work${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
 specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
@@ -87,6 +92,15 @@ specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm test
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
 	mutant=0 only_mutants=0
+fi
+# --no-mutant K/N: the specs whose number is K modulo N. Every other spec, not halves of the
+# list: the costly ones (the tests/dvui/sched seed sweeps, the tests/desktop specs built at
+# --opt speed) are in runs of one directory, so each part gets about half of them.
+nspecs=${#specs[@]}
+if [ -n "$part" ] && [ $only_mutants = 0 ]; then
+	picked=()
+	for i in "${!specs[@]}"; do in_part $((i + 1)) && picked+=("${specs[$i]}"); done
+	specs=("${picked[@]}")
 fi
 
 # The step lines of every spec for this runner. Emit writes OUT/NAME.txt per spec, so each
@@ -298,7 +312,7 @@ done
 taken=0 ran=0
 pick() {
 	taken=$((taken + 1))
-	[ -z "$part" ] || [ $(((taken - 1) % ${part#*/})) = $((${part%/*} - 1)) ] || return 1
+	in_part $taken || return 1
 	ran=$((ran + 1))
 }
 
@@ -429,5 +443,6 @@ if [ $mutant = 1 ]; then
 		kill_seed_mutant tests/dvui/sched/scopes.scm $'r = Task.all!(io, [|c| nap!(c, 20, "x"), |c| nap!(c, 10, "y"), |c| nap!(c, 0, "z")])?\n\tsay!(io, "all ${Str.join_with(r, ",")}")' $'_ = Task.all!(\n\t\tio,\n\t\t[\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "x")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "y")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "z")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t],\n\t)?\n\tio.write!(|m| { ..m, log: ["all ${Str.join_with(m.log, ",")}"] })' "all! children that log as they end, all at 10 ms" || exit 1
 	fi
 fi
+[ $only_mutants = 0 ] && echo "spec-$host: ${#specs[@]} of the $nspecs specs run${part:+ (part $part)}, each equal to its golden"
 [ $mutant = 1 ] && echo "spec-$host: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-$host: ok ($SECONDS s)"

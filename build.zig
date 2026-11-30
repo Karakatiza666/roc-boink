@@ -21,6 +21,7 @@
 //!   zig build spec-web, spec-web-mutants-1, -2  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-desktop-1, -2  spec-desktop's specs in two parts, one CI step each
 //!   zig build spec-desktop-mutants-1, -2  the desktop spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
@@ -436,9 +437,18 @@ pub fn build(b: *std.Build) void {
         // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
         // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
         // SP5a): spec-desktop-mutants runs them all, spec-desktop-mutants-1 and -2 every other one.
-        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
-        run.has_side_effects = true;
-        b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        // The specs in two parts too (466 s alone at load 8 to 9 after SP5b, SP5k): spec-desktop
+        // runs them all, spec-desktop-1 and -2 every other spec (`--no-mutant 1/2`, `2/2`).
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
+            if (part.len > 0) run.addArg(b.fmt("{s}/2", .{part}));
+            run.has_side_effects = true;
+            if (part.len == 0) {
+                b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+            } else {
+                b.step(b.fmt("spec-desktop-{s}", .{part}), b.fmt("Run part {s} of the specs on the desktop spec driver (scripts/spec-driver.sh desktop --no-mutant {s}/2)", .{ part, part })).dependOn(&run.step);
+            }
+        }
         for ([_][]const u8{ "", "1", "2" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--mutants" });
             if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));

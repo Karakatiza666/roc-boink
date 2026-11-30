@@ -109,11 +109,12 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-dvui` | 1.3 GiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
-| `zig build spec-desktop` (desktop host already built) | 1.2 GiB | medium |
+| `zig build spec-desktop` (desktop host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
+| `zig build spec-desktop-1`, `spec-desktop-2` (desktop host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
 | `scripts/desktop.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
 
-`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), and the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop`, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the desktop specs `zig build spec-desktop` are the parts `spec-desktop-1` and `spec-desktop-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop` and its parts, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 
