@@ -33,6 +33,8 @@
 #                                       and, on Linux, the glibc start files for `roc build`;
 #                                       on macOS the SDK's .tbd stubs of libobjc and the
 #                                       frameworks (xcrun; M7)
+#   scripts/desktop.sh crt-files        the glibc start files of host alone (Linux; no cargo
+#                                       build), for scripts/package-desktop.sh build crt
 #   scripts/desktop.sh test             host, the engine's Zig unit tests, the Rust unit tests of
 #                                       the host and the scheduler (boink-sched), `roc build` of the
 #                                       M0 apps and their headless scripts against the expected
@@ -1883,6 +1885,7 @@ host) host ;;
 test) test_all ;;
 unit) unit_tests; [ "$UNIT_FAILS" -eq 0 ] ;;
 crt) shift; crt "$@" ;;
+crt-files) [ "$OS" = Linux ] || { echo "desktop: crt-files: the glibc start files are for Linux only" >&2; exit 1; }; with_host_lock crt_files "$TARGET" "$(uname -m)" ;;
 bless) bless ;;
 fiberpf) fiberpf ;;
 scripted) scripted ;;

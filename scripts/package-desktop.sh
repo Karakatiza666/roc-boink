@@ -36,9 +36,12 @@
 #   scripts/package-desktop.sh build [STEP...]
 #       the builds sdk packs, each in its own capped scope (600 s), in this order: blitz (the
 #       patched Blitz sources), dev-host (the dist profile with the cargo feature `dev`),
-#       host (the dist profile), crt (scripts/desktop.sh host: the C runtime files), boink.
+#       host (the dist profile), crt (scripts/desktop.sh crt-files: the C runtime files), boink.
 #       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
-#       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk.
+#       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk (scripts/ci.sh
+#       desktop-release-smoke does).
+#   scripts/package-desktop.sh steps
+#       the build steps, in order, one a line.
 #   scripts/package-desktop.sh smoke [VERSION]
 #       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
 #       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
@@ -96,8 +99,7 @@ build_step() { # step
 		mkdir -p "$REL/$1"
 		cp "$CARGO_TARGET_DIR/dist/libhost.a" "$REL/$1/libhost.a"
 		;;
-	# The development host and C runtime (desktop.sh host) give the C runtime files.
-	crt) cap env CARGO="$CARGO" scripts/desktop.sh host >&2 ;;
+	crt) cap scripts/desktop.sh crt-files >&2 ;;
 	boink) boink_dist ;;
 	*) echo "package-desktop: no build step $1 (steps: $BUILD_STEPS)" >&2; return 2 ;;
 	esac
@@ -503,6 +505,7 @@ shift || true
 case $cmd in
 sdk) sdk "$@" ;;
 build) build "$@" ;;
+steps) printf '%s\n' $BUILD_STEPS ;;
 smoke) smoke "$@" ;;
 sizes) sizes ;;
 *)

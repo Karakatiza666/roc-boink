@@ -179,7 +179,9 @@
 #   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
 #                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
-#                      SDK's boink and the `ops` flavor too
+#                      SDK's boink and the `ops` flavor too; each build of the SDK
+#                      (package-desktop.sh build STEP) is a job of its own, as a cold build
+#                      of all of them took 724 s (PK2), then the smoke with SKIP_BUILD=1
 #
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
 # scripts/job.sh in a slot of that tier (heavy: .tmp/heavy.lock, 16G; medium: one of two
@@ -279,7 +281,33 @@ capped() {
 	t0=$(now)
 	echo "[ci] $name: $*" > "$OUT/$name.log"
 	scope "$TIMEOUT" "$@" >> "$OUT/$name.log" 2>&1
-	code=$?
+	finish "$name" $?
+}
+
+# capped_jobs NAME JOB...: one step of several jobs, in order, each a command line (split on
+# spaces) in its own scope with its own time limit, stopping at the first that fails; one
+# results line for the step, whose seconds are all the jobs'. The log has each job's seconds.
+capped_jobs() {
+	name=$1
+	shift
+	if ! wanted "$name"; then return 0; fi
+	t0=$(now)
+	echo "[ci] $name: $# jobs" > "$OUT/$name.log"
+	code=0
+	for j; do
+		echo "[ci] job: $j" >> "$OUT/$name.log"
+		j0=$(now)
+		scope "$TIMEOUT" $j >> "$OUT/$name.log" 2>&1 || code=$?
+		echo "[ci] job ended: $(($(now) - j0)) s, exit $code" >> "$OUT/$name.log"
+		[ $code -eq 0 ] || break
+	done
+	finish "$name" $code
+}
+
+# finish NAME CODE: the results line of step NAME, begun at t0, that exited CODE.
+finish() {
+	name=$1
+	code=$2
 	secs=$(($(now) - t0))
 	if [ $code -eq 0 ]; then
 		record "$name" pass "$secs" ""
@@ -521,7 +549,11 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 			;;
 		esac
 	fi
-	capped desktop-release-smoke env ROC="$ROC" scripts/package-desktop.sh smoke
+	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2),
+	# then the smoke on them.
+	pk_jobs=()
+	for s in $(scripts/package-desktop.sh steps); do pk_jobs+=("scripts/package-desktop.sh build $s"); done
+	capped_jobs desktop-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-desktop.sh smoke"
 else
 	skip desktop-host "no cargo (rustup installs it)"
 	skip desktop-test-1 "no cargo (rustup installs it)"
