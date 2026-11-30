@@ -6290,7 +6290,11 @@ pub const Gen = struct {
         if (mainArms(g.keys.items) > 0) {
             const kb = try g.print("boink_kb({s}boink_o.i)", .{sp});
             try o.ln(a, 2, try g.print("4 => {{ code: 4, n: 0, a: \"\", b: boink_o.b, text: boink_st.text, keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{kb}));
-            try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
+            // BG3: op 9 (an each with `select=` or outer fields) always adds a text arm, so an
+            // each without a text arm never gives op 9, and `boink_tb` does not exist then.
+            if (mainArms(g.texts.items) > 0) {
+                try o.ln(a, 2, try g.print("9 => {{ code: 9, n: boink_o.n, a: \"\", b: boink_o.b, text: boink_tb({s}boink_o.j), keys: {s}, act: boink_st.act, branch: boink_st.branch }}", .{ sp, kb }));
+            }
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)

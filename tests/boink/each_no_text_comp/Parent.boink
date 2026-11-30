@@ -1,0 +1,16 @@
+<script lang="roc">
+import core.Ctx
+import Tags
+
+Model : { a : Tags.Model, title : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { a: { tags: ["x", "y"] }, title: "T" }
+</script>
+
+<main>
+	<h1>{title}</h1>
+	<Tags state={a} />
+</main>

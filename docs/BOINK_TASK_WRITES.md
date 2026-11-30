@@ -3541,3 +3541,49 @@ Not run: the desktop, DVUI and macOS gates (no change there).
 | F2 | After TC3, a correct host makes no report with no ops after it. The only such report is `staleSettle` at a task end, which is a host bug. TC3b adds no pass or fail on a correct host; it lets the law catch such a bug (M1) with no extra update | code, measured |
 | F3 | `E.begin()` tells only the first line while the buffer holds one. An unread task-end line hid the first broken promise of the next update. TC3b reads it at the task end, so this does not occur | code, inferred |
 | F4 | The Brotli room of runtime.js is 12 B after TC3b. A getter on `app.promises` (+46 B Brotli) does not fit without a budget raise | measured |
+
+## BG3 result: an `{#each}` with no text hole
+
+Base: `8fed22c`. Row BG3 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). The JD1 review found it (`.tmp/design/jd1-review.md` 7; probes in `.tmp/jd1r/`). Evidence is in `.tmp/bg3/`.
+
+### BG3.1 The bug
+
+A template (app or component) with an `{#each}` and no text hole does not compile. `boink check` says "Nothing is named boink_tb in this scope" at the generated op arm `9`.
+
+| Place in `emitOps` | Base |
+|---|---|
+| `boink_tb` | Written only when the root text table has an arm (`mainArms(g.texts.items) > 0`) |
+| Arm `9 => ... text: boink_tb(...)` | Written whenever the root keys table has an arm |
+
+Op 9 is an each with a `by` (`select=` or outer fields). `lowerEach` always adds a text arm for it. So an each without a text arm never gives op 9, and the arm is not necessary.
+
+### BG3.2 The fix (`zig/boink/src/gen.zig`)
+
+`emitOps` writes arm `9` only when the root text table has an arm. Arm `4` (the keys) stays as it was.
+
+The other possible fix was to always write `boink_tb`. It was not used, because:
+
+| Always write `boink_tb` | Write arm 9 only with a text arm |
+|---|---|
+| `boink_tb` calls `boink_texts`, which does not exist with no text arm. So that table would also have to be always written, with only a default arm | One condition. No new code in the output |
+| Every app with no text hole gets dead code: two functions and an arm that no op reaches | The output of a template with a text arm does not change |
+
+### BG3.3 Goldens and mutant
+
+| Check | Result |
+|---|---|
+| New golden `tests/boink/each_no_text` (app `Tags`: `<ul>{#each tags as t (t)}<li onclick={\|_\| drop(t)}></li>{/each}</ul>`) | roc check: no errors. roc test: 2 TestHost expects (one item for each tag; a click drops its tag; the law) |
+| New golden `tests/boink/each_no_text_comp` (`Parent` with a text hole uses the component `Tags`, the same markup) | roc check: no errors. roc test: 2 TestHost expects (the same, on the component's state) |
+| Mutant: the old unconditional arm 9 (the base `gen.zig`) | Killed: in both goldens `Tags.roc differs` (the arm `9` line), and its output fails `roc check` ("Nothing is named boink_tb"). `Parent.roc` does not change. `.tmp/bg3/mut-bg3.res`, `.tmp/bg3/mut-bg3-check.res` |
+| Other goldens | Made again with the new boink: no diff (`.tmp/bg3/regen.res`). Every other template has a text arm, or no keys arm |
+
+### BG3.4 Gates (each capped, one at a time; on `8fed22c` + change, `.tmp/bg3/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 272 PASS, 0 FAIL (the new goldens `each_no_text`, `each_no_text_comp`; every other golden byte-identical) |
+| `zig build boink-lsp-test` | lsp: 0 failed |
+| `scripts/ci.sh --only dvui-tpl` | pass |
+| `zig build e2e-templates-1` | passed 2, failed 0 |
+| `zig build e2e-templates-2` | passed 11, failed 0 |
+| `scripts/perf-record.sh sizes` (no `--update`) | Every size equals the record |

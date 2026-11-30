@@ -1,0 +1,17 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { tags : List(Str) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { tags: ["x", "y"] }
+</script>
+
+<!-- BG3 (docs/BOINK_TASK_WRITES.md "BG3 result"): an `{#each}` and no text hole. There is a
+     keys table and no text table, so there is no `boink_tb` and no op arm `9` (before BG3,
+     arm `9` called `boink_tb`, and roc check failed: "Nothing is named boink_tb"). -->
+<ul class="tags">
+	{#each tags as t (t)}<li class="tag" onclick={|_| drop(t)}></li>{/each}
+</ul>
