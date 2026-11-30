@@ -72,6 +72,9 @@
 #                                      with BOINK_AX_RECORD=1) the tree is recorded only, for a person
 #                                      to read and copy there. The role locators of the app's specs
 #                                      with no element of that role and name in the tree are reported
+#   scripts/macos.sh shot APP          screenshots (item 5): `start` and `render` with BOINK_SHOT, in the
+#                                      light and the dark appearance, into .tmp/macos/shots/
+#                                      APP-light.png and APP-dark.png, for a person; not compared
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -572,6 +575,28 @@ ax() { # app
 	fi
 }
 
+# Screenshots (item 5), for a person.
+shot() { # app
+	local app=$1 steps=$ROOT/$OUT/shot.steps look png code bad=0
+	mkdir -p "$OUT/shots"
+	printf 'start\nrender\n' > "$steps"
+	for look in light dark; do
+		code=0
+		png=$OUT/shots/$app-$look.png
+		rm -f "${png:?}"
+		BOINK_APPEARANCE=$look BOINK_SHOT=$ROOT/$png run_steps "$app" "$steps" "$OUT/$app.shot-$look.out" || code=$?
+		show_err "$OUT/$app.shot-$look.err" "shot $app $look"
+		if [ -f "$png" ]; then
+			echo "macos: shot $app $look: $png ($(du -k "$png" | cut -f1) KB), exit $code"
+		else
+			sed 's/^/  /' "$OUT/$app.shot-$look.out" | tail -10
+			echo "macos: FAIL shot $app $look: no screenshot (exit $code)"
+			bad=1
+		fi
+	done
+	return $bad
+}
+
 # The examples of a word: APP, or every example for `all`.
 apps_of() { # word
 	local f
@@ -593,7 +618,8 @@ checks() { # gated|report list
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
 			gated/edit | gated/edit-mutant | gated/ax) todo+=("$kind $app") ;;
-			report/edit | report/edit-mutant | report/ax) ;;
+			report/shot) todo+=("shot $app") ;;
+			gated/shot | report/edit | report/edit-mutant | report/ax) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -705,6 +731,7 @@ spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2
 edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
+shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;

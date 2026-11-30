@@ -50,7 +50,7 @@ jobs:
             echo "host=$(has host)"
             echo "probe=$(has probe)"
             echo "apps=$(list app)"
-            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant|ax) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
+            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant|ax|shot) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
             echo "specs=$(list spec)"
             echo "bundles=$(list bundle)"
             echo "lives=$(list live)"
@@ -204,7 +204,8 @@ jobs:
             { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
           done
           exit $fails
-      # The check lines of ci/macos-jobs (scripts/macos.sh checks), gated.
+      # The check lines of ci/macos-jobs (scripts/macos.sh checks): the gated kinds, then the
+      # reported ones, which do not fail the job.
       - name: checks
         if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
         env:
@@ -213,6 +214,11 @@ jobs:
         run: |
           python3 -c 'import json,os; print("\n".join(json.loads(os.environ["CHECKS"])))' > check-list.txt
           scripts/macos.sh checks gated check-list.txt
+      - name: reports
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
+        continue-on-error: true
+        shell: bash
+        run: scripts/macos.sh checks report check-list.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -224,6 +230,14 @@ jobs:
             .tmp/macos/*.png
             .tmp/macos/ax/
           include-hidden-files: true
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
+        with:
+          name: shots
+          path: .tmp/macos/shots/
+          include-hidden-files: true
+          if-no-files-found: ignore
           retention-days: 7
 
   # The specs of the `spec <app> <name>` lines (step M3): the test build of libhost.a, each
