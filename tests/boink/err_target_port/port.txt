@@ -1,0 +1,7 @@
+── ● SUBSCRIPTION ── Port.boink:8:2
+
+8 | 	<boink:port name="ping" on={|msg| last = msg} />
+    	^
+
+`<boink:port>`: the subscriptions are `<boink:every>`, `<boink:effect>` and `<boink:media>`.
+

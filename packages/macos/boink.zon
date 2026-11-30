@@ -8,7 +8,10 @@
     // Target selection: an app whose platform file is in this directory (step T12). No
     // release yet.
     .platforms = .{"platforms/macos"},
-    .include = .{"core"},
+    // No `include` of core: its `<boink:every>` and `<boink:effect>` are copied into `subs`
+    // below, and its `<boink:port>` is left out, since the macOS host runs no port (ports come
+    // after 0.0.1; BOINK_CONSOLIDATE MC9). boink has no form to take a schema in less one
+    // entry. Keep the two entries equal to packages/core/boink.zon.
     // The animation engine (docs/TEMPLATE_TARGETS.md T18b, docs/ANIMATION_ENGINES.md 6.4): the
     // module of `transition:`, `in:`, `out:` and `animate:`, `packages/macos/MacAnim.roc`. The
     // macOS host plays its spec with Core Animation (T18c).
@@ -243,6 +246,9 @@
     // web schema's entry with one feature. The handler gets `dark` or `light`: once when the
     // subscription starts, then on each change of `NSApp.effectiveAppearance` (Host.swift).
     .subs = .{
+        // Core's timer and task node (packages/core/boink.zon).
+        .{ .kind = "every", .order = 2, .arg = "ms", .check = .int, .unit = "milliseconds", .doc = "a timer: ms, on" },
+        .{ .kind = "task", .tag = "effect", .order = 5, .arg = "name", .task = true, .doc = "a task node: name or key, on; `ctx.at(paths).run!(|io, w| ...)` gives the task its writers" },
         .{
             .kind = "media",
             .order = 6,
