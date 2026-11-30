@@ -237,6 +237,7 @@ A windowed list mounts only the rows in view of its scroll box, plus an overscan
 | Focus | On web, the row that has the focus stays mounted while it is out of view |
 | `keep_if` | `{#each xs.keep_if(f) ...}`: the window counts the kept items. Each spacer and keys hole runs the filter once over the list, so a scroll costs 4 passes over the list on web and 3 on macOS (214 us for each scroll event at 10,000 rows with a `contains` filter, native) |
 | Rows | Give the rows one height and set `row` to it. With other heights the spacers are approximate |
+| Transitions | A scroll plays no intro, outro or FLIP. A model insert or removal inside the window can push a row across the window's edge: that row may play its intro or outro, though it stays in the list |
 | Not in version 1 | `select=` with `window=` (read the selection as an outer field), a windowed each in a component or in another `{#each}`, an index with `keep_if` |
 
 | Target | Window mode | What it mounts | Who writes the window |
