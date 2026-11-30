@@ -173,7 +173,7 @@ Emit := [].{
 		n = Step.name(s)
 		q = Emit.quote
 		args = match s {
-			Click(l) | DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
+			Click(l) | DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | PointerUp(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
 			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
 			Press({ target, chord }) =>
 				match target {
@@ -424,7 +424,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 102 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 103 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }

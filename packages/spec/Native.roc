@@ -1199,6 +1199,10 @@ step = |st, s|
 			(_, e) = actionable(st, loc)?
 			event_with(st, e.node, "pointerdown", "0 0 0 0 0 0")
 		}
+		PointerUp(loc) => {
+			(_, e) = actionable(st, loc)?
+			event_with(st, e.node, "pointerup", "0 0 0 0 0 0")
+		}
 		ExpectText(loc, want) => {
 			(_, e) = read(st, loc)?
 			got = Dom.normalize(Dom.text(e))

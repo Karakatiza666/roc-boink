@@ -27,6 +27,7 @@
     (forward)
     (pointer-move (css "ul > li:first-child"))
     (pointer-down (css "@media"))
+    (pointer-up (css "@media"))
     (expect-text (label "count") "1")
     (expect-value (label "Name") "")
     (expect-visible (text "Saved"))

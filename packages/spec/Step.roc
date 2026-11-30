@@ -33,6 +33,8 @@ Step := [
 	Forward,
 	PointerMove(Loc),
 	PointerDown(Loc),
+	## A `pointerup` at the middle of the element, without the rest of a click.
+	PointerUp(Loc),
 	ExpectText(Loc, Str),
 	ExpectValue(Loc, Str),
 	ExpectVisible(Loc),
@@ -527,7 +529,8 @@ Step := [
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
 			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
-			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
+			# `drag` is a host step the web runner runs too (real mouse moves, docs/BOINK_SPECS.md 6.17).
+			(Web, Drag(_)) => Err(Runs)
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
@@ -691,6 +694,7 @@ Step := [
 			Forward => "forward"
 			PointerMove(_) => "pointer-move"
 			PointerDown(_) => "pointer-down"
+			PointerUp(_) => "pointer-up"
 			ExpectText(_, _) => "expect-text"
 			ExpectValue(_, _) => "expect-value"
 			ExpectVisible(_) => "expect-visible"
@@ -1684,6 +1688,7 @@ Step := [
 		{ name: "forward", arity: Exactly(0), parse: Step.bare(Forward) },
 		{ name: "pointer-move", arity: Exactly(1), parse: Step.on(|l| PointerMove(l)) },
 		{ name: "pointer-down", arity: Exactly(1), parse: Step.on(|l| PointerDown(l)) },
+		{ name: "pointer-up", arity: Exactly(1), parse: Step.on(|l| PointerUp(l)) },
 		{ name: "expect-text", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectText(l, t), "the text") },
 		{ name: "expect-value", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectValue(l, t), "the value") },
 		{ name: "expect-visible", arity: Exactly(1), parse: Step.on(|l| ExpectVisible(l)) },
@@ -2449,15 +2454,27 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: expect-tasks does not run on web: the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 		and Step.for_host(spec, Native).is_ok()
 }
-## The web runner seeds the store and runs the storage steps (SP5j); a save is still
-## refused there, and the desktop and DVUI platforms refuse the store (ST1).
+## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
+## files and saves (SP5f); the desktop and DVUI platforms refuse the store (ST1).
 expect {
 	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
-	saved = Step.parse("(test \"s\" (steps (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
+	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.setup_refusal(spec, Web) == Ok({})
 		and Step.setup_refusal(spec, Desktop) == Err("local-storage does not run on desktop: the platform answers 4 to storage (kinds 70 to 73) for now")
-		and Step.for_host(saved, Web).map_err(Scm.describe) == Err("1:18: expect-saved does not run on web: picked files come with SP5 (roc-playwright set_input_files!, the download event); put it in (only ...) for the other hosts")
+		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.for_host(saved, Desktop).map_err(Scm.describe) == Err("1:59: files does not run on desktop: the desktop platform answers 4 to storage and picked files (kinds 70 to 84) for now; put it in (only ...) for the other hosts")
+}
+## SP5f: `pointer-up` is a core step (native and web; the desktop and DVUI drivers refuse it);
+## `drag` is a host step of the desktop and web runners.
+expect {
+	up = Step.parse("(test \"p\" (steps (pointer-up (css \"#a\"))))") ?? { name: "", setup: [], steps: [] }
+	drag = Step.parse("(test \"d\" (steps (only desktop web (drag (css \"#a\") 0.5 0.5 0.1 0.5))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(up, Web).is_ok()
+		and Step.for_host(up, Native).is_ok()
+		and Step.for_host(up, Desktop).map_err(Scm.describe) == Err("1:18: pointer-up does not run on desktop: the desktop driver does not read it yet; put it in (only ...) for the other hosts")
+		and Step.for_host(drag, Web).map_ok(|ps| ps.len()) == Ok(1)
+		and Step.for_host(drag, Desktop).map_ok(|ps| ps.len()) == Ok(1)
 }
 
 ## Ten bad specs, each with its error at its line and column.

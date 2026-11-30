@@ -196,8 +196,24 @@ run! = |page, base, source, k| {
 			Err(why) => return error({ line: 1, column: 1 }, why)
 		}
 	}
+	# The saves of the app are recorded from now on (`expect-saved`, `Missing.saves!`).
+	saves = placed.any(|p| Step.name(p.step) == "expect-saved")
+	if saves {
+		match Missing.saves!(page) {
+			Ok({}) => {}
+			Err(why) => return error({ line: 1, column: 1 }, "the saves hook did not install: ${why}")
+		}
+	}
+	# The files of the setup, which `files` and `drop` pick by name.
+	files = spec.setup.keep_oks(
+		|s|
+			match s {
+				File(f) => Ok(f)
+				_ => Err(NotFile)
+			},
+	)
 	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64 }
+	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
@@ -427,6 +443,9 @@ step! = |page, st, s|
 			# The reloaded page has new port hooks (their sends and answers start again) and
 			# new task failure lists.
 			install_ports!(page, "'ok'")?
+			if st.saves {
+				Missing.saves!(page)?
+			}
 			Ok({ ..st, back: 0, forward: 0, failures: 0, errors: 0 })
 		}
 		ExpectStorage(key, want) =>
@@ -441,6 +460,25 @@ step! = |page, st, s|
 				Err(Missing) => Ok(st)
 			}
 		PointerDown(loc) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
+		PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)
+		# Picked files and saves (docs/BOINK_SPECS.md 6.17): the setup's files by name, set on a
+		# file input as a user's pick (Playwright `setInputFiles`: `input` and `change`), or
+		# dropped on the element (`Missing.drop!`); the app's saves through the saves hook.
+		Files({ target, names }) => {
+			picked = names.map_try(|n| st.files.find_first(|f| f.name == n).map_err(|_| "no file ${Emit.quote(n)} in the setup"))?
+			payloads = picked.map(|f| { name: f.name, mime_type: f.mime, buffer: f.text.to_utf8() })
+			page.set_input_files!(selector(target), Buffers(payloads)).map_err(Str.inspect).map_ok(|_| st)
+		}
+		Drop({ target, names }) => {
+			picked = names.map_try(|n| st.files.find_first(|f| f.name == n).map_err(|_| "no file ${Emit.quote(n)} in the setup"))?
+			list = Str.join_with(picked.map(|f| "[${js_str(f.name)}, ${js_str(f.mime)}, ${js_str(f.text)}]"), ", ")
+			Missing.drop!(page, selector(target), "[${list}]").map_ok(|_| st)
+		}
+		ExpectSaved(name, want) => Missing.saved!(page, name, want).map_ok(|_| st)
+		Drag({ target, from_x, from_y, to_x, to_y }) => {
+			n = |d| Emit.dec(d)
+			Missing.drag!(page, |script| on_loc!(page, target, script), n(from_x), n(from_y), n(to_x), n(to_y)).map_ok(|_| st)
+		}
 		ExpectText(loc, want) => claim!(st, page.find(selector(loc)).has_text(want))
 		ExpectValue(loc, want) => claim!(st, page.find(selector(loc)).has_value(want))
 		ExpectVisible(loc) => claim!(st, page.find(selector(loc)).is_visible())

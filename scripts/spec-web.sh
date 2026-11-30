@@ -20,7 +20,9 @@
 # killed by a spec of examples/stopwatch/specs (its app built into the site when a part needs it).
 # The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
 # served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
-# mutants (examples/ports.roc, examples/search.roc).
+# mutants (examples/ports.roc, examples/search.roc). The picked files, saves, `pointer-up` and
+# the web `drag` (BOINK_SPECS 6.17, SP5f) have a runner mutant each, killed by a spec of
+# examples/upload/specs, tests/spec/specs/steps.scm or examples/widgets/specs.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
@@ -29,7 +31,7 @@
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
 # modulo N (zig build spec-web-mutants-1 to -3, ci steps of the same names: `1/3` to `3/3`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38; BOINK_SPECS 6.12). With no flag, the specs and every
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43; BOINK_SPECS 6.12). With no flag, the specs and every
 # mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
@@ -406,6 +408,15 @@ if [ $mutant = 1 ]; then
 		mutant 'check without a click' tests/spec/Missing.roc 'if (el.checked !== ${w}) el.click();' "if (el.checked !== \${w}) { el.checked = \${w}; el.dispatchEvent(new Event('change', { bubbles: true })); }" tests/spec/specs/fields.scm check-no-click
 		# SP5e (BOINK_SPECS 6.15): the host line `expect running N` that reads no running tasks.
 		mutant 'expect running reads no tasks' tests/spec/web.roc 'stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)' 'stat!(page, st, "0", U64.from_str(n) ?? 0)' examples/await/specs/await.scm running-not-read
+		# SP5f (BOINK_SPECS 6.17): `files` that sets no file (upload picks nothing), `drop` whose
+		# DataTransfer holds no file (the input takes none), `expect-saved` that reads no bytes of
+		# the save, `pointer-up` that sends nothing (steps.scm's pad counts no up), `drag` that does
+		# not move (the slider stays at the press).
+		mutant 'files sets no file' tests/spec/web.roc 'Buffers(payloads)' 'Buffers([])' examples/upload/specs/upload.scm files-none
+		mutant 'drop with no files' tests/spec/Missing.roc 'for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t }));' '' examples/upload/specs/upload.scm drop-none
+		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload/specs/upload.scm saved-unread
+		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)' 'PointerUp(_) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
+		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
 	}
 	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
 	prep=1

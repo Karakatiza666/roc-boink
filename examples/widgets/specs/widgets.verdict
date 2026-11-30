@@ -1,0 +1,115 @@
+test "Widgets: select, menu, toast, dialog, slider, colour, tree, table"
+ok 1 click css "#fruit-button"
+ok 2 expect-attr css "#fruit-button" "aria-expanded" "true"
+ok 3 expect-focused css "#fruit-button"
+ok 4 expect-attr css "#fruit-button" "aria-activedescendant" "fruit-opt-pear"
+ok 5 press focused "ArrowDown"
+ok 6 expect-attr css "#fruit-button" "aria-activedescendant" "fruit-opt-plum"
+ok 7 press focused "Home"
+ok 8 press focused "ArrowDown"
+ok 9 press focused "ArrowDown"
+ok 10 press focused "Enter"
+ok 11 expect-text css "#fruit-button" "Cherry"
+ok 12 advance 150
+ok 13 expect-count css "#fruit-list" 0
+ok 14 press focused "ArrowDown"
+ok 15 press focused "b"
+ok 16 press focused " "
+ok 17 expect-text css "#fruit-button" "Banana"
+ok 18 advance 150
+ok 19 click css "#fruit-button"
+ok 20 click css "#fruit-opt-apple"
+ok 21 expect-text css "#fruit-button" "Apple"
+ok 22 expect-focused css "#fruit-button"
+ok 23 advance 150
+ok 24 click css "#fruit-button"
+ok 25 expect-count css "#fruit-list" 1
+ok 26 click css ".ui-backdrop"
+ok 27 advance 150
+ok 28 expect-count css "#fruit-list" 0
+ok 29 focus css "#file-button"
+ok 30 press focused "Enter"
+ok 31 expect-focused css "#file-list"
+ok 32 press focused "ArrowUp"
+ok 33 expect-attr css "#file-list" "aria-activedescendant" "file-item-3"
+ok 34 press focused "ArrowDown"
+ok 35 press focused "ArrowDown"
+ok 36 press focused "Enter"
+ok 37 expect-text css "#status" "fruit apple; volume 40; color #3366cc; file ; open"
+ok 38 expect-focused css "#file-button"
+ok 39 advance 150
+ok 40 press focused "ArrowDown"
+ok 41 expect-focused css "#file-list"
+ok 42 press focused "Escape"
+ok 43 expect-focused css "#file-button"
+ok 44 advance 150
+ok 45 expect-count css "#file-list" 0
+ok 46 click css "#file-button"
+ok 47 expect-focused css "#file-list"
+ok 48 click css "#file-item-2"
+ok 49 expect-text css "#toasts-0" "Saved"
+ok 50 expect-attr css "#toasts" "role" "status"
+ok 51 advance 150
+ok 52 click css "#toasts-0 .ui-toast-close"
+ok 53 advance 150
+ok 54 expect-count css ".ui-toast" 0
+ok 55 click css "#open-dialog"
+ok 56 expect-focused css "#dlg-name"
+ok 57 fill css "#dlg-name" "bob"
+ok 58 press focused "Tab"
+ok 59 press focused "Tab"
+ok 60 expect-focused css "#dlg-ok"
+ok 61 press focused "Tab"
+ok 62 expect-focused css "#dlg-name"
+ok 63 press focused "Shift+Tab"
+ok 64 expect-focused css "#dlg-ok"
+ok 65 press focused "Escape"
+ok 66 expect-focused css "#open-dialog"
+ok 67 advance 150
+ok 68 expect-count css "#dlg" 0
+ok 69 press focused "Enter"
+ok 70 expect-focused css "#dlg-name"
+ok 71 click css "#dlg-ok"
+ok 72 expect-text css "#status" "fruit apple; volume 40; color #3366cc; file ; renamed bob"
+ok 73 expect-focused css "#open-dialog"
+ok 74 advance 150
+ok 75 drag css "#volume" 0.75 0.5 0.75 0.5
+ok 76 expect-attr css "#volume" "aria-valuenow" "75"
+ok 77 press focused "ArrowLeft"
+ok 78 expect-text css "#volume-out" "70"
+ok 79 drag css "#volume" 0.5 0.5 0.1 0.5
+ok 80 expect-text css "#volume-out" "10"
+ok 81 expect-count css ".ui-drag-layer" 0
+ok 82 pointer-down css "#volume"
+ok 83 expect-count css ".ui-drag-layer" 1
+ok 84 pointer-up css ".ui-drag-layer"
+ok 85 expect-count css ".ui-drag-layer" 0
+ok 86 expect-text css "#volume-out" "50"
+ok 87 drag css "#color-area" 0.5 0.5 1.2 -0.2
+ok 88 expect-value css "#color-hex" "#0055ff"
+ok 89 fill css "#color-hex" "#ff8800"
+ok 90 expect-attr css "#color-hue" "aria-valuenow" "32"
+ok 91 click css "#files-node-src"
+ok 92 press focused "ArrowRight"
+ok 93 press focused "ArrowRight"
+ok 94 press focused "ArrowDown"
+ok 95 press focused "ArrowRight"
+ok 96 press focused "ArrowRight"
+ok 97 press focused "Enter"
+ok 98 expect-attr css "#files" "aria-activedescendant" "files-node-util"
+ok 99 expect-attr css "#files-node-util" "aria-level" "3"
+ok 100 expect-text css "#status" "fruit apple; volume 50; color #ff8800; file util; renamed bob"
+ok 101 press focused "ArrowLeft"
+ok 102 press focused "ArrowLeft"
+ok 103 expect-count css "#files-node-util" 0
+ok 104 expect-attr css "#people" "aria-rowcount" "1001"
+ok 105 click css "#people-sort-1"
+ok 106 expect-text css "#people-body .ui-tr:nth-child(4)" "Chen 5020Oslo"
+ok 107 click css "#people-sort-1"
+ok 108 expect-text css "#people-body .ui-tr:nth-child(3)" "Fay 95769Pune"
+ok 109 expect-attr css "#people [role=columnheader]" @1 "aria-sort" "descending"
+ok 110 drag css "#people-resize-0" 0.5 0.5 -10 0.5
+ok 111 expect-attr css "#people-resize-0" "aria-valuenow" "117"
+ok 112 expect-count css "#people-body [role=row]" 11
+ok 113 expect-law
+passed 113 of 113

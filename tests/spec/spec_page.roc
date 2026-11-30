@@ -17,15 +17,15 @@ import "specs/fields.scm" as fields_spec : Str
 # element for each locator kind (role, label by `<label for>`, `aria-label` and
 # `aria-labelledby`, text, test-id, css), an `every` (the test clock) and a `url`
 # subscription (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
-# (focus, blur, select-option, submit, pointer-down, dblclick, marks) and press. Each spec runs on
+# (focus, blur, select-option, submit, pointer-down, pointer-up, dblclick, marks) and press. Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
 # with equal verdict lines. specs/fields.scm: the steps of the desktop spec driver (6.2),
 # on the desktop runner too (scripts/spec-driver.sh); its checkbox counts its `click`
 # events, so a `check` that only sets `checked` fails it.
-Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, taps : U64, doubles : U64, agrees : U64 }
+Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64 }
 
 start : Model
-start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, taps: 0, doubles: 0, agrees: 0 }
+start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0 }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start
@@ -54,7 +54,7 @@ view =
 				[el("option", [attr("value", "s")], [text("Small")]), el("option", [attr("value", "l")], [text("Large")])],
 			),
 			el("p", [attr("data-testid", "size")], [text_of(|m| "size ${m.size}")]),
-			el("p", [attr("data-testid", "pad"), on("pointerdown", |_, m| { ..m, downs: m.downs + 1 })], [text_of(|m| "downs ${m.downs.to_str()}")]),
+			el("p", [attr("data-testid", "pad"), on("pointerdown", |_, m| { ..m, downs: m.downs + 1 }), on("pointerup", |_, m| { ..m, ups: m.ups + 1 })], [text_of(|m| "downs ${m.downs.to_str()}, ups ${m.ups.to_str()}")]),
 			el(
 				"div",
 				[attr("data-testid", "twice"), on_click(|m| { ..m, taps: m.taps + 1 }), Html.on_dblclick(|m| { ..m, doubles: m.doubles + 1 })],

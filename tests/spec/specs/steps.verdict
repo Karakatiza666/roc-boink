@@ -13,10 +13,12 @@ ok 11 press label "Name" "Backspace"
 ok 12 expect-value label "Name" "B"
 ok 13 expect-text test-id "greeting" "Hello B"
 ok 14 pointer-down test-id "pad"
-ok 15 expect-text test-id "pad" "downs 1"
-ok 16 dblclick test-id "twice"
-ok 17 expect-text test-id "twice" "clicks 2, double 1"
-ok 18 click role button "Add"
-ok 19 expect-same-node role button "Add" "add"
-ok 20 expect-law
-passed 20 of 20
+ok 15 expect-text test-id "pad" "downs 1, ups 0"
+ok 16 pointer-up test-id "pad"
+ok 17 expect-text test-id "pad" "downs 1, ups 1"
+ok 18 dblclick test-id "twice"
+ok 19 expect-text test-id "twice" "clicks 2, double 1"
+ok 20 click role button "Add"
+ok 21 expect-same-node role button "Add" "add"
+ok 22 expect-law
+passed 22 of 22

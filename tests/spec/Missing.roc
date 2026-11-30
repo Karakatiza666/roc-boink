@@ -80,6 +80,56 @@ Missing :: [].{
 	## `locator.dispatchEvent`).
 	pointer_down! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
 
+	## A `pointerup` at the middle of the element, as `pointer_down!`.
+	pointer_up! = |page, selector| Missing.ok!(page, selector, "(el) => { const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); return '' }")
+
+	## A drop of files on the element (the `drop` step): `files` is a JavaScript array of
+	## `[name, type, text]`. The element gets `dragenter`, `dragover` and `drop` at its
+	## middle, each a `DragEvent` whose `DataTransfer` holds the files as `File`s. A
+	## synthetic event has no default action, so on a file input whose `drop` was not
+	## canceled the runner does what Chromium does for a file dropped there: the input
+	## takes the files and fires `input` and `change`. Stands in for Playwright's
+	## `locator.dispatchEvent('drop', { dataTransfer })` with a `DataTransfer` handle.
+	drop! = |page, selector, files| Missing.ok!(page, selector, "(el) => { const dt = new DataTransfer(); for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t })); const r = el.getBoundingClientRect(); const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, dataTransfer: dt }; el.dispatchEvent(new DragEvent('dragenter', at)); el.dispatchEvent(new DragEvent('dragover', at)); const kept = el.dispatchEvent(new DragEvent('drop', at)); if (kept && el.localName === 'input' && el.type === 'file') { el.files = dt.files; el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true })) } return '' }")
+
+	## A drag with the mouse over the element (the host step `drag`, as the desktop
+	## harness's): from the fractions `fx, fy` of its box to `tx, ty` (they may lie outside
+	## it), a move to the start, a press, four moves, a release. `on_el!` runs a script on
+	## the element (`on!` or `on_css!`). Playwright's mouse (`mouse_move!`, `mouse_down!`,
+	## `mouse_move_with_steps!`, `mouse_up!`), so the page gets trusted pointer events.
+	drag! = |page, on_el!, fx, fy, tx, ty| {
+		at = on_el!("(el) => { const r = el.getBoundingClientRect(); return [r.left + r.width * ${fx}, r.top + r.height * ${fy}, r.left + r.width * ${tx}, r.top + r.height * ${ty}].map(String).join(' ') }")?
+		(x1, y1, x2, y2) = match at.split_on(" ").map(|v| F64.from_str(v) ?? 0) {
+			[a, b, c, d] => (a, b, c, d)
+			_ => return Err("no place for the drag: ${at}")
+		}
+		Playwright.mouse_move!(page, x1, y1).map_err(Str.inspect)?
+		Playwright.mouse_down!(page).map_err(Str.inspect)?
+		Playwright.mouse_move_with_steps!(page, x2, y2, 4).map_err(Str.inspect)?
+		Playwright.mouse_up!(page).map_err(Str.inspect)
+	}
+
+	## The saves hook (the `expect-saved` step): runtime.js saves a file (`Ctx.save_file!`,
+	## `save_copy!`) as a click on an `<a download>` whose `href` is a `blob:` URL. The hook
+	## keeps each `Blob` given to `URL.createObjectURL` by its URL and takes such a click: it
+	## records the save (`download`, the blob) and starts no download, as the macOS test host
+	## records a save with no save panel. Installed after each page load; test-only, so it
+	## adds nothing to a release page. roc-playwright has no download event (Playwright
+	## `page.on('download')`).
+	saves! = |page| {
+		js = "(() => { if (window.__specSaves) return ''; const s = window.__specSaves = { list: [], blobs: new Map() }; const create = URL.createObjectURL; URL.createObjectURL = function (b) { const u = create.call(URL, b); s.blobs.set(u, b); return u }; const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { const b = this.download && s.blobs.get(this.href); if (!b) return click.call(this); s.list.push([this.download, b]) }; return '' })()"
+		_ = page.evaluate!(js).map_err(Str.inspect)?
+		Ok({})
+	}
+
+	## The bytes of the last save to `name` are those of `want` (`expect-saved`), as the
+	## native runner's check.
+	saved! = |page, name, want| {
+		js = "(async () => { const s = window.__specSaves; if (!s) return 'the page has no saves hook'; const n = ${json(name)}; const hit = s.list.filter((x) => x[0] === n).pop(); if (!hit) return 'no save to ' + JSON.stringify(n) + '; saved: ' + s.list.map((x) => JSON.stringify(x[0])).join(', '); const got = new Uint8Array(await hit[1].arrayBuffer()); const w = new TextEncoder().encode(${json(want)}); return got.length === w.length && got.every((b, i) => b === w[i]) ? '' : JSON.stringify(n) + ' has ' + JSON.stringify(new TextDecoder().decode(got)) })()"
+		why = page.evaluate!(js).map_err(Str.inspect)?
+		if (why.is_empty()) Ok({}) else Err(why)
+	}
+
 	## Check (`want` true) or uncheck a checkbox or radio button: when its state
 	## differs, click it, as a browser does and as the native runner's `check`
 	## does, so that the page gets `click`, `input` and `change`; an error when
