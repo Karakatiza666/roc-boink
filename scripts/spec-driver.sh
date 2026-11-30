@@ -13,8 +13,11 @@
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
 # logging another key (tests/dvui/specs/walk.scm); on the desktop also one app mutant for each
 # family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check. On every
-# driver the react app with one more hole call per refresh, killed by its counts golden
-# (react.HOST.counts; BOINK_SPECS 17, RT1b).
+# driver the react app with one more hole call per refresh, killed by its record
+# (tests/spec/specs/react.react through scripts/react.sh check; BOINK_SPECS 17.5).
+# After the specs, scripts/react.sh check holds the `expect-react` counts of the specs this run
+# ran to their records (DIR/NAME.react; BOINK_SPECS 17.5); BLESS=1 does not write them
+# (scripts/react.sh update does).
 #
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
@@ -306,6 +309,12 @@ for opt in $opts; do
 		done <<<"$VARIANTS"
 	done
 done
+# The counts of the checkpoints (BOINK_SPECS 17.5): the react lines of the specs this run ran
+# against their records.
+if [ $only_mutants = 0 ] && ! scripts/react.sh check --runner "$host" --out "$work" "${specs[@]}"; then
+	echo "spec-$host: the counts differ from the records (scripts/react.sh check)" >&2
+	bad=1
+fi
 [ $bad = 0 ] || { echo "spec-$host: FAIL ($SECONDS s)" >&2; exit 1; }
 
 # --mutants K/N: the mutants below are numbered from 1 in their order, and this run takes those
@@ -354,18 +363,22 @@ kill_mutant() {
 	build_mutant "$s" "$old" "$new" || return 1
 	out=$work/out/$(key "$s").mutant
 	run_lines "$work/bin/mutant-$name" "$s" "$lines" "$out" || return 1
+	# Killed by its verdict lines, or (equal verdict lines) by its counts against the record
+	# (scripts/react.sh check, BOINK_SPECS 17.5).
+	local why=
 	if scripts/spec-verdict.sh "$host" "$s" "$out" 2>/dev/null; then
-		echo "spec-$host: the mutant ($what) was not killed" >&2
-		return 1
+		if scripts/react.sh check --runner "$host" --output "$out" "$s" >"$out.react" 2>&1; then
+			echo "spec-$host: the mutant ($what) was not killed" >&2
+			return 1
+		fi
+		why="by scripts/react.sh check: $(grep -m1 '^react ' "$out.react" | tr -s ' ')"
 	fi
 	if [ -n "$first" ] && ! grep -m1 -E '^(fail|error) ' "$out" | grep -qE "$first"; then
 		echo "spec-$host: the mutant ($what) was not killed $at: $(grep -m1 -E '^(fail|error) ' "$out")" >&2
 		return 1
 	fi
-	# No failing line: the counts compare (react lines, BOINK_SPECS 17.5) killed it.
-	local why
-	why=$(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')
-	echo "spec-$host: mutant ($what) killed: ${why:-by the counts golden}"
+	[ -n "$why" ] || why=$(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')
+	echo "spec-$host: mutant ($what) killed: $why"
 }
 
 # kill_trace_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW passes the
@@ -449,7 +462,7 @@ if [ $mutant = 1 ]; then
 	fi
 	# RT1b (BOINK_SPECS 17): the react app with one more hole in every refresh (the "+" button's
 	# text a hole; tests/spec/react.roc and tests/dvui/apps/spec_react.roc alike): its verdict
-	# lines stay, its counts golden (react.HOST.counts) kills it.
+	# lines stay, its record (react.react, scripts/react.sh check) kills it.
 	kill_mutant tests/spec/specs/react.scm '[text("+")]' '[text_of(|_| "+")]' "one more hole call per refresh" || exit 1
 fi
 [ $only_mutants = 0 ] && echo "spec-$host: ${#specs[@]} of the $nspecs specs run${part:+ (part $part)}, each equal to its golden"

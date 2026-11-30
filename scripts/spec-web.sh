@@ -8,9 +8,10 @@
 # (the counter's `css "div"` then also matches `<div id="app">`), the web runner without the
 # test clock (platforms/web/www/test-clock.js; the `advance` steps then fail), a web refusal
 # removed from `Step.refusal` (the fetch spec then runs on the web and fails), and a changed
-# golden line. The `expect-react` counts (BOINK_SPECS 17, RT1b) have two runner mutants, each
-# killed by react.scm's counts golden: every count one more, and the window that starts at
-# every step. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
+# golden line. The `expect-react` counts (BOINK_SPECS 17) are held to the specs' records
+# (DIR/NAME.react) by scripts/react.sh check after the specs (17.5), and have two runner
+# mutants, each killed by react.scm's record: every count one more, and the window that starts
+# at every step. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
 # own mutants: the Playwright calls of Missing.roc that send nothing (`size` then fails), the
 # test clock without its seek, its frame count or its pending frames (served by a second
 # server whose platforms/web/www has the mutant test-clock.js), and the app mutants of
@@ -278,6 +279,13 @@ for s in "${served[@]}"; do
 		bad=1
 	fi
 done
+# The counts of the checkpoints (BOINK_SPECS 17.5): the react lines of the specs this run ran
+# against their records. Not with --serve-dir, whose apps are another build's (the records hold
+# the check host's counts), nor with --mutants (it runs only the counter spec).
+if [ -z "$serve" ] && [ $only_mutants = 0 ] && ! scripts/react.sh check --runner web --out "$work" "${specs[@]}" "${served[@]}"; then
+	echo "spec-web: the counts differ from the records (scripts/react.sh check)" >&2
+	bad=1
+fi
 # Exit 1 is a failed or refused spec, which its golden may expect.
 [ $bad = 0 ] || { echo "spec-web: FAIL ($SECONDS s)" >&2; exit 1; }
 
@@ -361,14 +369,15 @@ run_mutant() {
 	[ $? -le 1 ] || { cat "$out.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
 	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
+	# Equal verdict lines: the counts against the record (scripts/react.sh check, BOINK_SPECS
+	# 17.5) must differ. Else the mutant's first failing line, or its last line when the spec's
+	# own failure became a pass.
 	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>"$out.verdict"; then
-		echo "spec-web: the mutant ($what) was not killed" >&2
-		exit 1
-	fi
-	# The counts compare (react lines, BOINK_SPECS 17.5) when the verdict lines were equal, else
-	# the mutant's first failing line, or its last line when the spec's own failure became a pass.
-	if grep -q 'react lines differ' "$out.verdict"; then
-		echo "spec-web: mutant ($what) killed: by the counts golden"
+		if scripts/react.sh check --runner web --output "$work/out/$name.mutant-$key" "$spec" >"$out.react" 2>&1; then
+			echo "spec-web: the mutant ($what) was not killed" >&2
+			exit 1
+		fi
+		echo "spec-web: mutant ($what) killed: by scripts/react.sh check: $(grep -m1 '^react ' "$out.react" | tr -s ' ')"
 		return
 	fi
 	echo "spec-web: mutant ($what) killed: $({ grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" || tail -1 "$work/out/$name.mutant-$key"; } | sed 's/ # .*//')"
@@ -426,7 +435,8 @@ if [ $mutant = 1 ]; then
 		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
 		# RT1b (BOINK_SPECS 17): every delta count of a window one more (`React.window`), and the
 		# window that starts at every step, checks included (the check between "+" and its
-		# checkpoint then gives 0 calls): react.scm's counts golden (react.web.counts) kills both.
+		# checkpoint then gives 0 calls): react.scm's record (react.react, scripts/react.sh check)
+		# kills both.
 		mutant 'the counts one more' packages/spec/React.roc 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, v.minus_saturated(before(k))))' 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, (v + 1).minus_saturated(before(k))))' tests/spec/specs/react.scm counts-one-more
 		mutant 'the window starts at every step' tests/spec/web.roc 'if $failed == 0 and checkpoints and Step.is_action(p.step) {' 'if $failed == 0 and checkpoints {' tests/spec/specs/react.scm window-every-step
 	}

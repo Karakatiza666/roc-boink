@@ -63,6 +63,7 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `tools/zig/zig build e2e-web` | Only the Boink browser suite |
 | `tools/zig/zig build e2e-web-1` .. `e2e-web-7` | The seven parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
 | `tools/zig/zig build web-apps` | Only the Boink examples to wasm (`build/<opt>/`), what the Boink browser suite needs |
+| `scripts/react.sh check`, `update` | The counts of the specs' `expect-react` checkpoints against their records, `DIR/NAME.react` beside each spec (`docs/BOINK_SPECS.md` 17.5). Every spec gate ends with `check`, which prints one line per changed count. A change that moves a count runs `update`, which writes the record and prints the changes, and commits the record in the same commit |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on both hosts. Same ports as `e2e`: do not run both at once |
 | `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
 

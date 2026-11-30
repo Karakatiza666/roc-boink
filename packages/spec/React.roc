@@ -22,8 +22,8 @@ import Emit
 ## a kind the spec skips (`:skip`) has no line; `law` and `check` are always there; the hole
 ## buckets (`hole KIND READS N`, the calls of each bucket with calls, in the order the runner
 ## gives) come after them; `mode at-most KIND...` ends a checkpoint with `:at-most`. The
-## verdict compare (scripts/spec-verdict.sh) leaves these lines out of the shared golden and
-## holds them to the runner's counts golden.
+## verdict compare (scripts/spec-verdict.sh) leaves these lines out of the shared golden;
+## scripts/react.sh check holds them to the spec's record, DIR/NAME.react (BOINK_SPECS 17.5).
 React := [].{
 
 	## What a runner reads at one moment: each kind it counts with its value (a delta kind's

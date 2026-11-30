@@ -1,0 +1,30 @@
+# react record of tests/spec/specs/react_ix.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web desktop dvui dvui-walk
+mount	calls	-	7	7	-	-
+mount	keys	-	3	3	-	-
+mount	ix	-	0	0	-	-
+mount	awaits	-	0	0	-	-
+mount	settles	-	0	0	-	-
+mount	updates	-	0	0	-	-
+mount	writes	-	11	13	-	-
+mount	blocks	-	4	4	-	-
+mount	law	-	ok	ok	-	-
+mount	check	-	ok	ok	-	-
+mount	hole keys rows	-	1	1	-	-
+mount	hole text rows#	-	3	3	-	-
+mount	hole text rows.label	-	3	3	-	-
+prepend	calls	-	6	6	-	-
+prepend	keys	-	1	1	-	-
+prepend	ix	-	3	3	-	-
+prepend	awaits	-	0	0	-	-
+prepend	settles	-	0	0	-	-
+prepend	updates	-	1	1	-	-
+prepend	writes	-	6	6	-	-
+prepend	blocks	-	5	5	-	-
+prepend	law	-	ok	ok	-	-
+prepend	check	-	ok	ok	-	-
+prepend	hole keys rows	-	1	1	-	-
+prepend	hole text rows#	-	4	4	-	-
+prepend	hole text rows.label	-	1	1	-	-

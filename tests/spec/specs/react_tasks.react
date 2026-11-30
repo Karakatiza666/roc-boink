@@ -1,0 +1,54 @@
+# react record of tests/spec/specs/react_tasks.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web desktop dvui dvui-walk
+mount	calls	-	12	12	9	9
+mount	keys	-	4	4	2	2
+mount	ix	-	0	0	0	0
+mount	awaits	-	1	1	1	1
+mount	settles	-	1	1	1	1
+mount	updates	-	2	2	2	2
+mount	writes	-	14	20	20	20
+mount	starts	-	-	2	2	2
+mount	cancels	-	-	1	1	1
+mount	ends	-	-	1	1	1
+mount	running	-	-	1	1	1
+mount	blocks	-	5	5	5	5
+mount	law	-	ok	ok	ok	ok
+mount	check	-	ok	ok	ok	ok
+ask	calls	-	6	6	3	3
+ask	keys	-	2	2	0	0
+ask	ix	-	0	0	0	0
+ask	awaits	-	1	1	1	1
+ask	settles	-	1	1	1	1
+ask	updates	-	2	2	2	2
+ask	writes	-	4	5	5	5
+ask	starts	-	-	1	1	1
+ask	cancels	-	-	1	1	1
+ask	ends	-	-	1	1	1
+ask	running	-	-	1	1	1
+ask	blocks	-	5	5	5	5
+ask	law	-	ok	ok	ok	ok
+ask	check	-	ok	ok	ok	ok
+ask	hole await-key all	-	1	1	1	1
+ask	hole keys all	-	1	1	0	0
+ask	hole show all	-	1	1	1	1
+ask	hole text all	-	3	3	1	1
+stop	calls	-	6	6	3	3
+stop	keys	-	2	2	0	0
+stop	ix	-	0	0	0	0
+stop	awaits	-	0	0	0	0
+stop	settles	-	0	0	0	0
+stop	updates	-	1	1	1	1
+stop	writes	-	1	2	2	2
+stop	starts	-	-	0	0	0
+stop	cancels	-	-	1	1	1
+stop	ends	-	-	1	1	1
+stop	running	-	-	0	0	0
+stop	blocks	-	4	4	4	4
+stop	law	-	ok	ok	ok	ok
+stop	check	-	ok	ok	ok	ok
+stop	hole await-key all	-	1	1	1	1
+stop	hole keys all	-	1	1	0	0
+stop	hole show all	-	1	1	1	1
+stop	hole text all	-	3	3	1	1

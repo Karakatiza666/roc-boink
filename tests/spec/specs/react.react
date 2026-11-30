@@ -1,0 +1,54 @@
+# react record of tests/spec/specs/react.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
+# written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
+# kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
+# columns: checkpoint kind native web desktop dvui dvui-walk
+mount	calls	6	12	12	9	9
+mount	keys	-	4	4	2	2
+mount	ix	-	0	0	0	0
+mount	updates	-	2	2	2	2
+mount	writes	20	14	20	20	20
+mount	blocks	-	5	5	5	5
+mount	law	ok	ok	ok	ok	ok
+mount	check	-	ok	ok	ok	ok
+mount	hole await-key all	-	2	2	2	2
+mount	hole keys all	-	2	2	1	1
+mount	hole show all	-	2	2	2	2
+mount	hole text all	-	6	6	4	4
+plus	calls	6	6	6	3	3
+plus	keys	-	2	2	0	0
+plus	ix	-	0	0	0	0
+plus	awaits	-	0	0	0	0
+plus	settles	-	0	0	0	0
+plus	updates	-	1	1	1	1
+plus	writes	1	1	1	1	1
+plus	blocks	-	5	5	5	5
+plus	law	ok	ok	ok	ok	ok
+plus	check	-	ok	ok	ok	ok
+plus	hole await-key all	-	1	1	1	1
+plus	hole keys all	-	1	1	0	0
+plus	hole show all	-	1	1	1	1
+plus	hole text all	-	3	3	1	1
+add	calls	7	7	7	5	5
+add	keys	-	3	3	3	3
+add	ix	-	0	0	0	0
+add	awaits	-	0	0	0	0
+add	settles	-	0	0	0	0
+add	updates	-	1	1	1	1
+add	writes	2	2	2	2	2
+add	blocks	-	6	6	6	6
+add	law	ok	ok	ok	ok	ok
+add	check	-	ok	ok	ok	ok
+add	hole await-key all	-	1	1	1	1
+add	hole keys all	-	1	1	1	1
+add	hole show all	-	1	1	1	1
+add	hole text all	-	4	4	2	2
+idle	calls	0	0	0	0	0
+idle	keys	-	0	0	0	0
+idle	ix	-	0	0	0	0
+idle	awaits	-	0	0	0	0
+idle	settles	-	0	0	0	0
+idle	updates	-	0	0	0	0
+idle	writes	0	0	0	0	0
+idle	blocks	-	6	6	6	6
+idle	law	ok	ok	ok	ok	ok
+idle	check	-	ok	ok	ok	ok
