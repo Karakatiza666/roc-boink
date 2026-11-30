@@ -193,6 +193,8 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
             pub const gates = false;
             pub const sets = with_sets;
             pub const debug = true;
+            /// The reactivity counters (RT1a): the test of the buckets reads them.
+            pub const counters = true;
             pub const dev = true;
             pub const check_default = false;
             pub const style_groups = true;
@@ -403,6 +405,7 @@ fn Fake(comptime host: u8, comptime with_sets: bool) type {
             E.SEL_OLD = .empty;
             E.REPORT.deinit(A);
             E.REPORT = .empty;
+            E.freeCounters();
         }
     };
 }
@@ -537,5 +540,73 @@ test "index mark, no sets: the values are right after a drop self and edits (the
     }
     try tt.expectEqualStrings("0 1 2 3", F.ixs(&b));
     try tt.expectEqualStrings("f e c b", F.rows(&b));
+    try F.stop();
+}
+
+/// The hole buckets since snapshot `since` (`E.holeCounts`), into `buf`.
+fn holeLines(comptime F: type, since: []const u64, buf: *std.ArrayList(u8)) []const u8 {
+    buf.clearRetainingCapacity();
+    F.E.holeCounts(since, buf);
+    return buf.items;
+}
+
+test "reactivity counters (RT1a): totals and hole buckets by kind and read set; the debug check does not count" {
+    const F = Fake(5, true);
+    var b: [64]u8 = undefined;
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(A);
+    F.setRows("abcd");
+    try F.start(&rootOps("# /rows#"));
+    // The mount: the keys of the rows, and both holes of each of the 4 items.
+    var c = F.E.counts();
+    try tt.expectEqual(@as(u64, 9), c.calls);
+    try tt.expectEqual(@as(u64, 4), c.keys);
+    try tt.expectEqual(@as(u64, 0), c.updates);
+    try tt.expectEqual(@as(u64, 5), c.blocks);
+    try tt.expectEqualStrings("keys rows\t1\ntext rows#\t4\ntext rows.n\t4\n", holeLines(F, &.{}, &buf));
+
+    // The drop self of item 0 of 4 (rt1.md 3.3): the keys range call and the `{i}` of the 3
+    // items that moved up, in one update; the counters equal STAT_CALLS, STAT_KEYS, STAT_IX.
+    const before = F.E.counts();
+    const snap = F.E.snapshot();
+    defer A.free(snap);
+    const g = F.drop(0);
+    try expectGot(g, 4, 3, 3, 0);
+    c = F.E.counts();
+    try tt.expectEqual(@as(u64, 4), c.calls - before.calls);
+    try tt.expectEqual(@as(u64, 1), c.keys - before.keys);
+    try tt.expectEqual(@as(u64, 3), c.ix - before.ix);
+    try tt.expectEqual(@as(u64, 1), c.updates - before.updates);
+    try tt.expectEqual(@as(u64, 4), c.blocks);
+    try tt.expectEqual(@as(u64, g.calls), c.calls - F.E.LAST.calls);
+    try tt.expectEqual(@as(u64, g.keys), c.keys - F.E.LAST.keys);
+    try tt.expectEqualStrings("keys rows\t1\ntext rows#\t3\n", holeLines(F, snap, &buf));
+    try tt.expectEqualStrings("0 1 2", F.ixs(&b));
+
+    // The debug check calls every hole again (STAT_CALLS is restored): no count, no bucket.
+    const checked = F.E.counts();
+    const snap2 = F.E.snapshot();
+    defer A.free(snap2);
+    try tt.expectEqualStrings("", F.law());
+    c = F.E.counts();
+    // `law` is a select refresh of the root: one update that calls nothing.
+    try tt.expectEqual(checked.calls, c.calls);
+    try tt.expectEqual(checked.updates + 1, c.updates);
+    try tt.expectEqualStrings("", holeLines(F, snap2, &buf));
+    try F.stop();
+}
+
+test "reactivity counters (RT1a), no sets: every bucket reads all" {
+    const F = Fake(6, false);
+    var buf: std.ArrayList(u8) = .empty;
+    defer buf.deinit(A);
+    F.setRows("abc");
+    try F.start(&rootOps("# /rows#"));
+    const snap = F.E.snapshot();
+    defer A.free(snap);
+    const g = F.drop(0);
+    try tt.expectEqual(@as(u64, g.calls), F.E.counts().calls - F.E.LAST.calls);
+    // The range call and both holes of the 2 moved items.
+    try tt.expectEqualStrings("keys all\t1\ntext all\t4\n", holeLines(F, snap, &buf));
     try F.stop();
 }

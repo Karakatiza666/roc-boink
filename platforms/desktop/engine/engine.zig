@@ -184,6 +184,9 @@ const Native = struct {
     /// Dev mode level 2 (`devSwap`): only the dev host (cargo feature `dev`).
     pub const dev = options.dev;
     pub const debug = true;
+    /// The reactivity counters (RT1a): the spec host only (cargo feature `spec`), so a
+    /// release or check host has none of their code.
+    pub const counters = options.counters;
     /// The check is a runtime flag (`boink_engine_init`, flag 1).
     pub const check_default = false;
     pub const style_groups = true;
@@ -728,6 +731,32 @@ export fn boink_engine_stats(out: *[15]u64) void {
     out.* = .{ E.LIVE_TMPLS, E.STAT_COMPILES, E.STAT_PROBES, E.N_UNUSED, HEAP_LIVE, TOTAL_CALLS, @intFromBool(Native.sets), STAT_ALLOCS, STAT_ALLOC_BYTES, STAT_UPDATES, r[0], r[1], r[2], r[3], LAST_CALLS };
 }
 
+// The reactivity counters (RT1a, `E.counts`, `E.holeCounts`), exported by the spec host only.
+comptime {
+    if (E.COUNTERS) {
+        @export(&boinkEngineCounts, .{ .name = "boink_engine_counts" });
+        @export(&boinkEngineHoles, .{ .name = "boink_engine_holes" });
+    }
+}
+
+/// The counters since the start, `E.Counts` in field order: hole and keys calls, keys
+/// given, index passes, await starts, settles, updates; then the live blocks (a gauge).
+fn boinkEngineCounts(out: *[7]u64) callconv(.c) void {
+    const c = E.counts();
+    out.* = .{ c.calls, c.keys, c.ix, c.awaits, c.settles, c.updates, c.blocks };
+}
+
+var HOLES_TEXT: std.ArrayList(u8) = .empty;
+
+/// The hole calls per bucket since the start (`E.holeCounts`): `KIND READS\tN` lines, `len`
+/// bytes, good until the next call.
+fn boinkEngineHoles(len: *usize) callconv(.c) [*]const u8 {
+    HOLES_TEXT.clearRetainingCapacity();
+    E.holeCounts(&.{}, &HOLES_TEXT);
+    len.* = HOLES_TEXT.items.len;
+    return HOLES_TEXT.items.ptr;
+}
+
 /// The op buffer: `len` records. Valid until `boink_engine_ops_clear` or the next
 /// mutating entry.
 export fn boink_engine_ops(len: *usize) [*]const ops.Op {
@@ -832,6 +861,8 @@ export fn boink_engine_deinit() void {
     E.REPORT.deinit(gpa);
     REPORT_OUT.deinit(gpa);
     BUF.deinit(gpa);
+    E.freeCounters();
+    if (E.COUNTERS) HOLES_TEXT.clearAndFree(gpa);
 }
 
 // ---------------------------------------------------------------------------

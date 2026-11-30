@@ -720,6 +720,26 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return t[k + PHEAD ..][0 .. @as(u32, t[k + 1]) | @as(u32, t[k + 2]) << 8];
         }
 
+        /// The text of read set `m` (the `deps` of a hole or slot), as `boink explain` prints a
+        /// read set: its paths split by a space, in the order the app first read them; `all` for
+        /// ALL, `none` for the empty set. Bit 63 stands for every path past the 63rd, so it lists
+        /// all of them. The place of a derive is `(derive)`. For the reactivity counters of the
+        /// check and spec hosts (RT1a); a release host does not call it.
+        pub fn readText(gpa: Allocator, m: u64, out: *std.ArrayList(u8)) Allocator.Error!void {
+            if (m == ALL) return out.appendSlice(gpa, "all");
+            if (m == 0) return out.appendSlice(gpa, "none");
+            var first = true;
+            var r: u32 = 0;
+            while (r < PTEXT.items.len) : (r = nextPath(r)) {
+                const bt = PTEXT.items[r];
+                if (bt == NO_BIT or m & @as(u64, 1) << @intCast(bt) == 0) continue;
+                if (!first) try out.append(gpa, ' ');
+                first = false;
+                const p = pathAt(r);
+                try out.appendSlice(gpa, if (sameStr(p, DERIVE_PLACE)) "(derive)" else p);
+            }
+        }
+
         /// Append path id `k` to `l` unless it has it.
         fn addId(gpa: Allocator, l: *std.ArrayList(u32), k: u32) void {
             // A plain loop, not `std.mem.indexOfScalar` (vector code, W6).

@@ -123,6 +123,8 @@ const Web = struct {
     pub const gates = GATES;
     pub const sets = SETS;
     pub const debug = DEBUG;
+    /// The reactivity counters (RT1a): the check host only (they need `debug`).
+    pub const counters = true;
     pub const dev = DEV;
     /// JS turns the check on (`debug_on`, check mode).
     pub const check_default = false;
@@ -1692,10 +1694,46 @@ comptime {
 
 /// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
 /// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2); `k` 4 to 6 the
-/// await counts (`statAwaits`). One export for both: a new export name is a new entry in
-/// the platform's export list and in boink's flavor anchors.
+/// await counts (`statAwaits`); `k` 8 to 14 the reactivity counters (`statCount`) and
+/// `k` 16 the hole buckets (`statHoles`; RT1a). One export for all: a new export name is a
+/// new entry in the platform's export list and in boink's flavor anchors.
 fn statAll(k: u32) callconv(.c) u32 {
+    if (E.COUNTERS and k >= 16) return statHoles();
+    if (E.COUNTERS and k >= 8) return statCount(k - 8);
     return if (k >= 4) statAwaits(k - 4) else E.allReport()[k & 3];
+}
+
+/// Reactivity counter `k` (RT1a, `E.Counts` in field order), each since the start: 0 hole
+/// and keys calls, 1 keys given, 2 index passes, 3 await starts, 4 settles, 5 updates; 6
+/// the live blocks (a gauge). The low 32 bits.
+fn statCount(k: u32) u32 {
+    const c = E.counts();
+    const v: u64 = switch (k) {
+        0 => c.calls,
+        1 => c.keys,
+        2 => c.ix,
+        3 => c.awaits,
+        4 => c.settles,
+        5 => c.updates,
+        else => c.blocks,
+    };
+    return @truncate(v);
+}
+
+var HOLES_BUF: usize = 0;
+
+/// The hole calls per bucket since the start (RT1a, `E.holeCounts`): `KIND READS\tN` lines,
+/// as [len, bytes], good until the next call. A reader takes the difference of two reads by
+/// name.
+fn statHoles() u32 {
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(lib.alloc.allocator);
+    E.holeCounts(&.{}, &text);
+    if (HOLES_BUF != 0) lib.alloc.hostDealloc(HOLES_BUF);
+    HOLES_BUF = lib.alloc.allocOrTrap(4 + text.items.len, 4);
+    mem.wr32(HOLES_BUF, @intCast(text.items.len));
+    mem.copyBytes(HOLES_BUF + 4, @intFromPtr(text.items.ptr), text.items.len);
+    return @intCast(HOLES_BUF);
 }
 
 /// Roc allocation calls of the last update (check host; docs/TEMPLATES_DESIGN.md 12.3).

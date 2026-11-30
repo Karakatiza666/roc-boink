@@ -1121,8 +1121,10 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
     const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp) with roc, and run their scripts on the headless host");
+    // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
+    // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/dvui/host/main.zig"),
+        .root_source_file = b.path("platforms/dvui/host/main_spec.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

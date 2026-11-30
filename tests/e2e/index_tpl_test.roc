@@ -28,8 +28,13 @@ main! = |_args| {
 	# Drop self of row 1 (at 0): the keys hole (the range), then for each of the 4 rows that
 	# moved up their 3 holes that read the index: `{i}` in the item, `{i}` in the part and
 	# the key of the `at!` await, whose task starts again (4 starts).
+	_ = Browser.eval!(page, "(window.rt0 = [${total_calls}, ${total_keys}, ${total_ix}]).join(',')")?
 	page.find("#drop-1").click!()?
 	expect_eq!(page, "app.stats.calls + '|' + app.stats.keys", "13|1", DropCalls)?
+	# RT1a: the reactivity counters of the click (one update) give the same calls and keys,
+	# 4 index passes; the hole buckets add up to all the calls since the start.
+	expect_eq!(page, "[${total_calls} - window.rt0[0], ${total_keys} - window.rt0[1], ${total_ix} - window.rt0[2]].join('|') + '|' + (${holes}.split('\\n').filter((l) => l).reduce((a, l) => a + Number(l.split('\\t')[1]), 0) === ${total_calls})", "13|1|4|true", DropCounters)?
+	expect_eq!(page, "${holes}.includes('keys rows\\t') && ${holes}.includes('text rows#\\t')", "true", DropBuckets)?
 	expect_eq!(page, "${rows} + '|' + ${texts("b")} + '|' + ${texts("em")} + '|' + ${starts} + '|' + ${texts("s")}", "row-2,row-3,row-4,row-5|0,1,2,3|0,1,2,3|14|wait,wait,wait,wait", Dropped)?
 	law!(page, LawDropped)?
 	# The restarted tasks show the new indexes.
@@ -89,6 +94,13 @@ texts = |tag| "Array.from(document.querySelectorAll('#rows > li ${tag}')).map((e
 
 # `stat_all(4)` (check host): the tasks awaits started.
 starts = "app.exports.stat_all(4)"
+
+# RT1a (check host): reactivity counters since the start (`stat_all(8 + k)`: 0 hole calls,
+# 1 keys, 2 index passes), and the hole calls per bucket (`stat_all(16)`: `KIND READS\tN` lines).
+total_calls = "app.exports.stat_all(8)"
+total_keys = "app.exports.stat_all(9)"
+total_ix = "app.exports.stat_all(10)"
+holes = "((p) => new TextDecoder().decode(new Uint8Array(app.exports.memory.buffer, p + 4, new DataView(app.exports.memory.buffer).getUint32(p, true))))(app.exports.stat_all(16))"
 
 law! = |page, label| {
 	got = Browser.law!(page)?

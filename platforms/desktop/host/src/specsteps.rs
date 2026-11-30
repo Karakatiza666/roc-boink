@@ -592,6 +592,11 @@ impl Spec {
                 if got != num(want)? {
                     return Err(format!("got {got}"));
                 }
+                // RT1a: the engine's reactivity counters agree with the host's running total
+                // of hole calls (`boink_engine_stats`, summed per update).
+                if cmd == "expect-calls" && engine::counts().calls != engine::stats().calls {
+                    return Err(format!("rt1a: the engine counted {} hole calls, the host {}", engine::counts().calls, engine::stats().calls));
+                }
             }
             // The harness's own verbs: the same words.
             "wait" | "size" | "scheme" | "motion" | "ime" | "screenshot" | "mark" | "labels" => self.verb(w.clone(), t),

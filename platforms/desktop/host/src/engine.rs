@@ -536,6 +536,58 @@ pub fn stats() -> Stats {
     }
 }
 
+// The engine's reactivity counters (RT1a): the spec host only (cargo feature `spec`;
+// build.rs builds the engine with `counters`).
+#[cfg(feature = "spec")]
+unsafe extern "C" {
+    fn boink_engine_counts(out: *mut [u64; 7]);
+    fn boink_engine_holes(len: *mut usize) -> *const u8;
+}
+
+/// The engine's reactivity counters (RT1a, `E.Counts`), each since the start: deltas, which
+/// a reader takes the difference of over its window, except `blocks` (a gauge, the value now).
+#[cfg(feature = "spec")]
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Hole and keys calls (the debug check's not counted).
+    pub calls: u64,
+    /// Keys the keys holes gave.
+    pub keys: u64,
+    /// Index passes (IX1).
+    pub ix: u64,
+    /// Tasks started by awaits.
+    pub awaits: u64,
+    /// Await parts swapped in by a settle.
+    pub settles: u64,
+    /// Refreshes and settles.
+    pub updates: u64,
+    /// Live blocks now (a gauge).
+    pub blocks: u64,
+}
+
+#[cfg(feature = "spec")]
+#[allow(dead_code)]
+pub fn counts() -> Counts {
+    let mut o = [0u64; 7];
+    unsafe { boink_engine_counts(&mut o) };
+    Counts { calls: o[0], keys: o[1], ix: o[2], awaits: o[3], settles: o[4], updates: o[5], blocks: o[6] }
+}
+
+/// The hole calls per bucket since the start: (`KIND READS`, N), sorted by name (`text rows#`;
+/// `all` when the engine has no read sets). A reader takes the difference by name.
+#[cfg(feature = "spec")]
+#[allow(dead_code)]
+pub fn hole_counts() -> Vec<(String, u64)> {
+    let mut len = 0usize;
+    let p = unsafe { boink_engine_holes(&mut len) };
+    let bytes = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(p, len) } };
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter_map(|l| l.split_once('\t').map(|(k, n)| (k.to_string(), n.parse().unwrap_or(0))))
+        .collect()
+}
+
 /// Bumped by every refresh (`when!` wakeups, R10).
 pub fn epoch() -> u32 {
     unsafe { boink_engine_epoch() }
