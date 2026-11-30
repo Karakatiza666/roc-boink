@@ -20,7 +20,7 @@
 #   edit-mutant APP  (apps job) the test host without its Edit menu: the edit steps must fail
 #   ax APP     (apps job) the accessibility tree after the start, against tests/macos/ax/APP.ax, or
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
-#   shot APP   (apps job, reported) screenshots, light and dark, in the shots artifact; APP `all`
+#   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
 #   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
@@ -89,22 +89,17 @@ spec stopwatch_tpl reload
 spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
 spec effects_tpl effects
+timings
 edit todos_tpl
-edit gallery_tpl
 edit-mutant todos_tpl
 ax all
-shot all
 window todos_tpl
-
-# QA jobs of the release candidate (each push lists only what it needs; remove the # to select):
-#release about_tpl
-#release stopwatch_tpl
-#release http_fetch_tpl
-#release counter_tpl
-#release todos_tpl
-#release gallery_tpl
-#outside
-#safari
-#shot about_tpl
-#shot stopwatch_tpl
-#shot todos_tpl
+shot counter_tpl
+shot todos_tpl
+shot gallery_tpl
+shot stopwatch_tpl
+release counter_tpl
+release stopwatch_tpl
+release http_fetch_tpl
+outside
+safari
