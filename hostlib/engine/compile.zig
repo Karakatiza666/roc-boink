@@ -193,7 +193,8 @@ pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
 pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
-/// under it). One child; no node and no slot.
+/// under it). One child; no node and no slot. A write base under it ends it (`BASE_MARK`).
+/// A mask with no table around it reads all (EM1; a DEBUG engine reports it).
 pub const LABEL_TABLE: u32 = 2;
 
 /// Op KEYED with this `n`: a label scope (`a`: its labels, split by a space). The same as
@@ -209,7 +210,10 @@ pub const LABEL_MARK: u8 = 1;
 /// a component's handlers name the paths of its own state, and its use gives the base
 /// (`/rows[].c`). A relative base joins to the base around it (a component in a component),
 /// else to the label scope. The base crosses into the templates the engine compiles on its
-/// own with the label scope (LC1).
+/// own with the label scope (LC1). The label table around it does not (EM1): a base is
+/// where a component's ops start in its parent's op list (op 100 splices them right
+/// after it), and the parent's table does not name the component's mask bits; the
+/// component's own table, its first op, does.
 pub const BASE_MARK: u8 = 2;
 
 /// The event of a handler op's `a`: the text before the first space (its write labels follow).
@@ -379,6 +383,9 @@ pub const Options = struct {
     gates: bool = true,
     /// Read the read and write sets in `b` (5.11). false: every hole and handler has ALL.
     sets: bool = false,
+    /// Count the masks read with no label table around them (`NO_TABLE`), which the
+    /// engine's debug check reports (EM1). A DEBUG engine only: 0 B in release.
+    debug: bool = false,
 };
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
@@ -614,6 +621,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         ix_next_deps: Deps = if (use_sets) 0 else {},
 
         const Self = @This();
+
+        /// The masks read with no label table around them since the engine last looked (they
+        /// read all; `setOf`). Counted only with `opts.debug` (EM1).
+        pub var NO_TABLE: u32 = 0;
 
         /// The ops are the child of a derive with `n` 0 (the engine sets it while it compiles
         /// one): a read outside any label scope is a read of DERIVE_PLACE, not of all.
@@ -1015,7 +1026,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (t.len > 0 and (t[0] < '0' or t[0] > '9')) return c.underScope(t, read);
             const mask = if (t.len > 0) depsOf(t, 0) else mask_in;
             if (mask == ALL) return c.underScope("", read);
-            if (c.table.len == 0) return ALL;
+            // A mask with no table names nothing: read all, never nothing (EM1). boink
+            // always writes the table; a malformed or hand-written op list is told in DEBUG.
+            if (c.table.len == 0) {
+                if (opts.debug) NO_TABLE += 1;
+                return ALL;
+            }
             var m: u64 = 0;
             var x = mask;
             while (x != 0) : (x &= x - 1) {
@@ -1357,7 +1373,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     c.table = ka;
                 } else if (based) {
                     // A write base (BASE_MARK): a relative one joins to the base around it,
-                    // else to the label scope.
+                    // else to the label scope. The table around it is the parent's (EM1):
+                    // the component's masks read their own table, or all.
+                    c.table = "";
                     const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
                     if (j.ptr != labels.ptr) owned[0] = j;
                     c.base = j;

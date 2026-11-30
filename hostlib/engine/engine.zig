@@ -109,7 +109,7 @@ pub fn Engine(comptime H: type) type {
         const REVIVE = ANIM and @hasDecl(H, "revive");
         /// FLIP (docs/ANIMATION_DESIGN.md 4.5): a host with the hook `flip`.
         const FLIP = @hasDecl(H, "flip");
-        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
         pub const Slot = Compiler.Slot;
@@ -169,10 +169,25 @@ pub fn Engine(comptime H: type) type {
         /// Dev mode: compile ops that are not a Roc op list (`devSwap`).
         fn compileOps(items: []const H.Op, gates: []const Callable) u32 {
             if (items.len == 0) H.fail("engine: a template without ops");
-            return (if (H.output == .html)
+            const ti = (if (H.output == .html)
                 Compiler.compile(gpa, items, gates, &TMPLS, addTemplate)
             else
                 Compiler.compile(gpa, items, gates, H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
+            if (DEBUG and SETS) dbgNoTable();
+            return ti;
+        }
+
+        /// The masks of the compile with no label table around them (EM1): they read all,
+        /// so nothing goes stale, but boink always writes the table, so the op list is
+        /// malformed (or hand-written) and its holes rerun on every write.
+        fn dbgNoTable() void {
+            const n = Compiler.NO_TABLE;
+            if (n == 0) return;
+            Compiler.NO_TABLE = 0;
+            if (!CHECK or !begin()) return;
+            say("label table: ");
+            sayNum(n);
+            say(" mask(s) with no label table around them on the op list: they read all\n");
         }
 
         pub inline fn tmpl(ti: u32) *const Tmpl {

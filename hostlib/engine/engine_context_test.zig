@@ -410,3 +410,53 @@ test "write base (LC1b): a switch branch and a settled await part under a write 
     // A write of `/other` is outside it: unbounded, the holes would read all and be called.
     try tt.expectEqualSlices(u32, &.{}, writeBy(0, 1));
 }
+
+/// A component's use in its parent's op list (AW14b, EM1): the parent's label table
+/// `title mid`, `<main on click /title>{title} scope("mid", base("/mid", ...))</main>`, and
+/// in the base the component's ops `<p on click n>{n}</p>`, whose hole is the mask `1` (bit
+/// 0). `own`: the component's own label table `n` is its first op, as boink writes it;
+/// else it has none (the peer's mutant M2f of AW14b step 3).
+fn compOps(comptime own: bool) [if (own) 10 else 9]TOp {
+    const head = [_]TOp{
+        .{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "title mid" } },
+        el("main", 2),
+        on("click /title"),
+        hole("1", F_N),
+        .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "mid" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02/mid" } },
+    };
+    const table = [_]TOp{.{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "n" } }};
+    const comp = [_]TOp{ el("p", 1), on("click n"), hole("1", F_K) };
+    return head ++ (if (own) table else [_]TOp{}) ++ comp;
+}
+
+/// Mount `ops` with the debug check on while it compiles; the report it gave.
+fn mountChecked(ops: []TOp) []const u8 {
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = ops.ptr, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    E.CHECK = true;
+    defer E.CHECK = false;
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    return E.REPORT.items;
+}
+
+test "label table (EM1): a component's masks with no table of their own read all, not the parent's names; DEBUG reports it" {
+    defer cleanup();
+    var ops = compOps(false);
+    const report = mountChecked(&ops);
+    // Its {n} reruns on any write: the parent's `/title` and the component's `n` (`/mid.n`).
+    // Read against the parent's table, bit 0 would be `title` under the base, `/mid.title`,
+    // which neither handler writes: {n} would stay stale.
+    try tt.expectEqualSlices(u32, &.{ F_N, F_K }, writeBy(0, 0));
+    try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));
+    // The check is off while the handlers run: the report is still the compile's.
+    try tt.expect(std.mem.startsWith(u8, report, "broken promise: label table: 1 mask(s) with no label table around them on the op list: they read all"));
+}
+
+test "label table (EM1): a component's own table after its write base names its masks: no report" {
+    defer cleanup();
+    var ops = compOps(true);
+    try tt.expectEqualStrings("", mountChecked(&ops));
+    try tt.expectEqualSlices(u32, &.{F_N}, writeBy(0, 0));
+    try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));
+}
