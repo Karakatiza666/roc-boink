@@ -1,0 +1,53 @@
+> start
+= TEMPLATE 1 PROTO 11 ATTRDEF 16 HANDLER 3 SLOT 1 CLONE 1 TEXT 1 ATTR 12 PROP 2 | views 7 calls 16 blocks 1
+> key-window
+window key
+> type text-field "milk"
+= PROP 1 | views 0 calls 1 blocks 1
+> key cmd+a
+menu selectAll:
+> caret text-field
+caret focused 0+4
+> key cmd+c
+menu copy:
+> pasteboard
+pasteboard "milk"
+> key cmd+x
+menu cut:
+> value text-field
+value "" model ""
+> pasteboard
+pasteboard "milk"
+> key cmd+v
+menu paste:
+> key cmd+v
+menu paste:
+> value text-field
+value "milkmilk" model "milkmilk"
+> caret text-field
+caret focused 8
+> key cmd+z
+menu undo:
+> value text-field
+value "milk" model "milk"
+> key cmd+z
+menu undo:
+> value text-field
+value "" model ""
+> key cmd+z
+menu undo:
+> value text-field
+value "milk" model "milk"
+> key shift+cmd+z
+menu redo:
+> value text-field
+value "" model ""
+> key shift+cmd+z
+menu redo:
+> value text-field
+value "milk" model "milk"
+> select text-field 4
+> type text-field "!"
+= PROP 1 | views 0 calls 1 blocks 1
+> value text-field
+value "milk!" model "milk!"

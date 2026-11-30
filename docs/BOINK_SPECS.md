@@ -448,6 +448,12 @@ Specs (36 in 18 apps; each has a `.verdict` golden from the Linux test host):
 | `effects_tpl` | `effects.scm` (MC8: `<boink:effect>` task nodes at the top level, under `{#if}`, keyed, and in each row: each starts at its mount, and a removed row, a closed `{#if}` or a new key cancels its task. The one spec read by two runners: its setup names the web twin `examples/effects_tpl` too, and `scripts/spec-web.sh` runs it there against the same golden) |
 | `workers_tpl`, `worker_limits_tpl` | `cancel.scm`, `policies.scm`, `crash.scm`, `draw.scm`, `quit.scm`; `spin.scm` (the pool limit with jobs that never allocate) |
 
+Mac-only checks of the test host. No spec step can express them (the Linux test host has no menu, no window and no accessibility tree), so they are step lists of the test build's step mode (`BOINK_STEPS`), run by `scripts/macos.sh` and by the `edit` and `edit-mutant` lines of `ci/macos-jobs` (the workflow's apps job: `scripts/macos.sh checks gated`). Their steps print their own lines and no `=` line. All of it is in `platforms/macos/host/test/` (0 B in a release build: the `nm` step of the host job checks the release `libhost.a` for the symbols of the test code, `test_symbols` in `scripts/macos.sh`).
+
+| Check | Steps | What is compared |
+|---|---|---|
+| Edit menu (`edit APP`, gated) | `key-window` (the window becomes key, so a nil-target menu action finds the focused field), `focus LOC`, `key WORD` (a key down through the main menu's `performKeyEquivalent`; `menu copy:` names the action of the item that fired, a key no enabled item takes fails; the run loop runs once before and after, so each key is one undo group), `pasteboard`, `set-pasteboard "T"`, `value LOC` (`value "VIEW" model "MODEL"`: the control's text and the value the engine last wrote), and `type`, `select`, `caret` on a `text-field` or a `text-area` | `tests/macos/edit-todos.out` (an NSTextField through its field editor) and `edit-gallery.out` (an NSTextView): Select All, Copy, Cut, Paste, Undo and Redo, the model after each. The mutant (`edit-mutant APP`, gated): the test host's Swift compiled without the Edit menu, APP linked with it; the steps must fail at a key |
+
 ### 6.14 Built (SP5j): the store on the web runner
 
 | Part | What it does |

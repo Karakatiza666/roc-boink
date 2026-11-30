@@ -1,0 +1,34 @@
+# examples/macos/gallery_tpl: the Edit menu on a text area, an NSTextView (runner QA item 1;
+# scripts/macos.sh edit). Mac only: the Linux test host has no menu. As edit-todos.steps: the
+# window is made key, each key goes through the main menu, one undo group per key. The text
+# goes in by a paste, with a line break.
+start
+choose segmented "Text"
+key-window
+focus text-area
+set-pasteboard "Hello\nworld"
+key cmd+v
+value text-area
+caret text-area
+key cmd+a
+caret text-area
+key cmd+c
+pasteboard
+key cmd+x
+value text-area
+key cmd+v
+key cmd+v
+value text-area
+# Undo and redo after the engine wrote each value back.
+key cmd+z
+value text-area
+key cmd+z
+value text-area
+key cmd+z
+value text-area
+key cmd+z
+value text-area
+key shift+cmd+z
+value text-area
+key shift+cmd+z
+value text-area
