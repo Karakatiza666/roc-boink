@@ -862,7 +862,7 @@ Cost of the deep capture check (6.7): `stress_test` 13.0 s before, 12.8 s and 12
 | A static render of SVG writes an end tag for each element (`<circle></circle>`), never `/>` | Valid in SVG in HTML; the HTML void list applies to all namespaces, and no SVG or MathML tag is in it |
 | `switch` rows in a `table` get no `tbody` | The branch is a function of the key, so `el` cannot see its tag. The nesting check names it |
 | The nesting check parses in the context of the root element | Use the same root element on the server and in the browser |
-| JSPI: Chromium 137 and later only | Without `WebAssembly.Suspending` the runtime drops the task with an error |
+| JSPI: on by default in Chrome and Edge 137, Firefox 153 (2026-07-21) and Safari 27 (2026-09-14) | Run in Chromium only. Without `WebAssembly.Suspending` the runtime drops each task and `{#await}` with a console error, so their pending UI stays. An app without tasks needs no JSPI |
 | Each wait of a task copies its stack depth out and back (5.3) | About 270 bytes for each level of the recursion of `tasks.roc`. A task that waits often with a deep stack pays for each wait |
 | A task that traps (stack overflow, crash) leaks what it allocated | `task_abort` gives the stack back and writes the canary again; the heap of the task is not freed |
 | The stack copy needs: no import calls back into wasm, and `run_task` has no frame | `waitEnd` traps when the stack pointer at the resume is not TOP, so a break shows as a trap, not as wrong data |
