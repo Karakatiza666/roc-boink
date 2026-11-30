@@ -12,8 +12,10 @@
 #   scripts/package-desktop.sh sdk [VERSION] [OUT_DIR]
 #       dist/desktop-VERSION/boink-desktop-sdk-VERSION-x86_64-linux.tar.gz, laid out as
 #       the repository, so the examples' headers work unchanged:
-#         platforms/desktop/     the platform: its Roc modules, its flavors (made by
-#                                scripts/desktop.sh flavors with `boink flavor`: ops.roc,
+#         platforms/desktop/     the platform: its Roc modules (the tracked platforms/desktop/*.roc),
+#                                its flavors (every row of `boink flavor --list
+#                                --platform=desktop` but test-only ones (axis nosets), made
+#                                by scripts/desktop.sh flavors with the SDK's boink: ops.roc,
 #                                keep.roc for dev mode's kept model, ops_keep.roc, and
 #                                ops_dev.roc, ops_keep_dev.roc for dev mode level 2) and
 #                                targets/x64glibc (libhost.a, Scrt1.o, libunwind.a, the libc
@@ -29,7 +31,14 @@
 #         examples/desktop/      counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
 #                                from a template); examples/widgets
 #         THIRD_PARTY_LICENSES.md, README.md
-#       SKIP_BUILD=1 reuses the last dist build.
+#       No other .roc goes in: one there (spec.roc, a test's leftover) fails the packaging.
+#       SKIP_BUILD=1 reuses the last build (`build`).
+#   scripts/package-desktop.sh build [STEP...]
+#       the builds sdk packs, each in its own capped scope (600 s), in this order: blitz (the
+#       patched Blitz sources), dev-host (the dist profile with the cargo feature `dev`),
+#       host (the dist profile), crt (scripts/desktop.sh host: the C runtime files), boink.
+#       No STEP: all of them. When all of them do not fit one 600 s job (a cold target
+#       directory), run the steps as separate jobs, then SKIP_BUILD=1 ... sdk.
 #   scripts/package-desktop.sh smoke [VERSION]
 #       sdk, then the release smoke test in a fresh directory with roc alone on PATH (PATH
 #       is a directory holding roc only: no cargo, rustc, zig, cc or ld): unpack the archive, `roc build` counter, todos and windows
@@ -50,7 +59,7 @@
 #
 # Needs: the repo's tools/zig/zig and tools/roc/roc, cargo (~/.cargo/bin), python3, tar,
 # binutils (strip, readelf). Every build runs in a capped scope (systemd-run, MemoryMax=16G,
-# no swap, a time limit); TMPDIR is .tmp/tmp.
+# no swap, at most 600 s: CAP_TIMEOUT, which may only be lower); TMPDIR is .tmp/tmp.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -62,23 +71,44 @@ CARGO=${CARGO:-$(command -v cargo || echo "$HOME/.cargo/bin/cargo")}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/.tmp/desktop/target}
 PF=platforms/desktop
 REL=$ROOT/.tmp/desktop-release
-cap() { systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout "${CAP_TIMEOUT:-1800}" "$@"; }
+CAP_TIMEOUT=${CAP_TIMEOUT:-600}
+case $CAP_TIMEOUT in '' | *[!0-9]*) echo "package-desktop: CAP_TIMEOUT=$CAP_TIMEOUT is not a number of seconds" >&2; exit 2 ;; esac
+[ "$CAP_TIMEOUT" -le 600 ] || { echo "package-desktop: CAP_TIMEOUT=$CAP_TIMEOUT is over the 600 s one job may take; split the job (scripts/package-desktop.sh build STEP)" >&2; exit 2; }
+cap() { systemd-run --user --scope --quiet -p MemoryMax=16G -p MemorySwapMax=0 timeout "$CAP_TIMEOUT" "$@"; }
 # The C runtime files (scripts/desktop.sh crt_files makes them in the target directory).
 CRT_FILES="Scrt1.o libunwind.a libc_nonshared.a libm.so.6 libpthread.so.0 libdl.so.2 librt.so.1 libld.so.2 libc.so.6"
 
-# The host with the dist profile; source paths remapped so no build-machine path is in it.
-dist_host() {
-	cap env CARGO="$CARGO" scripts/desktop.sh blitz >&2
+# The builds of the SDK, one capped scope each (`build`). The hosts use the dist profile with
+# source paths remapped, so no build-machine path is in them.
+BUILD_STEPS="blitz dev-host host crt boink"
+dist_cargo() { # cargo build options...
 	local remap="--remap-path-prefix=$ROOT=/boink --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$HOME/.rustup=/rustup"
-	# The dev host first (cargo feature `dev`, for ops_dev.roc and ops_keep_dev.roc), then the
-	# plain one, so target/dist/libhost.a stays the plain host.
-	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 --features dev >&2)
-	mkdir -p "$REL/dev-host"
-	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$REL/dev-host/libhost.a"
-	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 >&2)
+	(cd "$PF/host" && CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$remap" | tr ' ' '\037') cap "$CARGO" build --profile dist -j6 "$@" >&2)
+}
+build_step() { # step
+	case $1 in
+	blitz) cap env CARGO="$CARGO" scripts/desktop.sh blitz >&2 ;;
+	# The two hosts share target/dist: each is copied out as soon as it is built (the
+	# dev host: the cargo feature `dev`, for ops_dev.roc and ops_keep_dev.roc). The plain one
+	# last, so target/dist/libhost.a is the plain host after a whole build (`sizes`).
+	dev-host | host)
+		dist_cargo $([ "$1" = host ] || echo --features dev) || return 1
+		mkdir -p "$REL/$1"
+		cp "$CARGO_TARGET_DIR/dist/libhost.a" "$REL/$1/libhost.a"
+		;;
 	# The development host and C runtime (desktop.sh host) give the C runtime files.
-	cap env CARGO="$CARGO" scripts/desktop.sh host >&2
-	boink_dist || exit 1
+	crt) cap env CARGO="$CARGO" scripts/desktop.sh host >&2 ;;
+	boink) boink_dist ;;
+	*) echo "package-desktop: no build step $1 (steps: $BUILD_STEPS)" >&2; return 2 ;;
+	esac
+}
+build() { # [step...]
+	local s
+	[ $# -gt 0 ] || set -- $BUILD_STEPS
+	for s in "$@"; do
+		echo "[package-desktop] build $s" >&2
+		build_step "$s" || { echo "package-desktop: build step $s failed" >&2; return 1; }
+	done
 }
 
 # boink for the SDK: static (no libc), the x86_64 baseline CPU, ReleaseSafe, symbols
@@ -179,19 +209,36 @@ sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/desktop-${1:-0.0.1}}
 	local name="boink-desktop-sdk-$version-x86_64-linux"
 	local stage="$REL/$name"
-	[ -n "${SKIP_BUILD:-}" ] || dist_host
-	[ -f "$CARGO_TARGET_DIR/dist/libhost.a" ] || { echo "package-desktop: no dist build ($CARGO_TARGET_DIR/dist/libhost.a)" >&2; exit 1; }
+	[ -n "${SKIP_BUILD:-}" ] || build || exit 1
+	[ -f "$REL/host/libhost.a" ] || { echo "package-desktop: no dist build of the host ($REL/host/libhost.a)" >&2; exit 1; }
 	[ -f "$REL/dev-host/libhost.a" ] || { echo "package-desktop: no dist build of the dev host ($REL/dev-host/libhost.a)" >&2; exit 1; }
 	[ -x "$REL/boink/bin/boink" ] || boink_dist || exit 1
 	rm -rf "$stage"
 	mkdir -p "$stage/$PF/targets/x64glibc" "$stage/$PF/targets/dev/x64glibc" "$stage/packages" "$stage/examples/desktop/todomvc_tpl" "$stage/examples/widgets" "$stage/bin"
-	# The flavors of the platform (gitignored; made from main.roc by `boink flavor`): every row
-	# of `boink flavor --list --platform=desktop`.
-	scripts/desktop.sh flavors > /dev/null
-	# Not edits_mutant.roc (a test mutant that `scripts/desktop.sh edits` leaves there).
-	for f in "$PF"/*.roc; do [ "$(basename "$f")" = edits_mutant.roc ] || cp "$f" "$stage/$PF/"; done
+	# The platform's .roc files, exactly: its tracked modules and the release flavors
+	# (gitignored; made from main.roc by `boink flavor`, the SDK's boink). The flavors are
+	# the rows of `boink flavor --list --platform=desktop` with axes but no test-only axis
+	# (nosets); test files left in $PF (spec.roc, spec_ops.roc, edits_mutant.roc) stay out.
+	local boink=$REL/boink/bin/boink mods flavors f axes
+	mods=$(git ls-files -- ":(glob)$PF/*.roc")
+	[ -n "$mods" ] || { echo "package-desktop: no tracked $PF/*.roc (git ls-files)" >&2; exit 1; }
+	flavors=$("$boink" flavor --list --platform=desktop | while read -r f axes; do
+		case " $axes " in "  ") ;; *" nosets "*) ;; *) echo "$PF/$f" ;; esac
+	done)
+	[ -n "$flavors" ] || { echo "package-desktop: no flavor in boink flavor --list --platform=desktop" >&2; exit 1; }
+	BOINK=$boink scripts/desktop.sh flavors > /dev/null
+	for f in $mods $flavors; do cp "$f" "$stage/$PF/"; done
+	# Nothing else: every .roc of the stage's platform is one of those.
+	local want got
+	want=$(for f in $mods $flavors; do echo "${f#$PF/}"; done | sort)
+	got=$(cd "$stage/$PF" && find . -name '*.roc' | sed 's#^\./##' | sort)
+	if [ "$got" != "$want" ]; then
+		echo "package-desktop: the stage's $PF has .roc files that are not the platform's modules and release flavors:" >&2
+		diff <(echo "$want") <(echo "$got") >&2 || true
+		exit 1
+	fi
 	cp "$REL/boink/bin/boink" "$PF/sdk/boink-build" "$stage/bin/"
-	cp "$CARGO_TARGET_DIR/dist/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
+	cp "$REL/host/libhost.a" "$stage/$PF/targets/x64glibc/libhost.a"
 	chmod u+w "$stage/$PF/targets/x64glibc/libhost.a"
 	strip_archive "$stage/$PF/targets/x64glibc/libhost.a"
 	cp "$REL/dev-host/libhost.a" "$stage/$PF/targets/dev/x64glibc/libhost.a"
@@ -455,6 +502,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
 sdk) sdk "$@" ;;
+build) build "$@" ;;
 smoke) smoke "$@" ;;
 sizes) sizes ;;
 *)
