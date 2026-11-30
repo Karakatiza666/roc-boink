@@ -63,4 +63,5 @@ spec worker_limits_tpl spin
 spec stopwatch_tpl initial
 spec stopwatch_tpl start-stop-reset
 spec stopwatch_tpl reload
+spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect

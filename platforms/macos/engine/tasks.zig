@@ -496,6 +496,11 @@ fn answerBytes(status: u16, num: u64, text: []const u8, body: []const u8) Answer
     return a;
 }
 
+/// True when the task making this call was canceled.
+fn canceledTask() bool {
+    return if (current()) |i| i.canceled else false;
+}
+
 fn waitStatus(ok: bool) Answer {
     return answer(if (ok) 200 else 2, 0, "");
 }
@@ -509,11 +514,14 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
         6 => return answer(200, 0, ""),
         16 => return digest(text, body),
         70 => return if (store.get(num, text)) |v| answer(200, 0, v) else answer(7, 0, ""),
+        // A canceled task writes nothing (status 2), as on the web.
         71 => {
+            if (canceledTask()) return answer(2, 0, "");
             store.set(num, text, body);
             return answer(200, 0, "");
         },
         72 => {
+            if (canceledTask()) return answer(2, 0, "");
             store.remove(num, text);
             return answer(200, 0, "");
         },
@@ -523,10 +531,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
             return answerBytes(200, 0, "", ks);
         },
         80, 81, 84 => return fileCall(kind, num, text),
-        83 => {
-            store.release(num);
-            return answer(200, 0, "");
-        },
+        83 => return answer(if (store.release(num)) 200 else 4, 0, ""),
         11, 14 => {
             if (current()) |i| if (i.canceled) return answer(200, 0, "");
             engine.log(text);
@@ -578,7 +583,7 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 //
 // Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
 // algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
-// (`num` the size), 6 unreadable (`text` why). The store reads on the main thread.
+// (`num` the size; kind 81 has no bound), 6 unreadable (`text` why). The store reads on the main thread.
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
@@ -595,15 +600,21 @@ fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
         at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
         len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
     }
+    if (kind == 81) {
+        // Streamed in chunks: no size bound, never the whole file in memory (MC7).
+        var out: [64]u8 = undefined;
+        const h = store.digestFile(f, text, Store.DIGEST_CHUNK, &out) catch |e| return switch (e) {
+            error.UnknownAlg => answer(6, 0, "unknown digest"),
+            error.Unreadable => answer(6, 0, "cannot read the file"),
+        };
+        return answerBytes(200, 0, "", h);
+    }
     const bytes = store.read(f, at, len, !ranged) catch |e| return switch (e) {
         error.TooLarge => answer(8, f.size, ""),
         error.Unreadable => answer(6, 0, "cannot read the file"),
     };
     defer gpa.free(bytes);
-    if (kind == 80) return answerBytes(200, 0, "", bytes);
-    var out: [64]u8 = undefined;
-    const h = Store.digest(text, bytes, &out) orelse return answer(6, 0, "unknown digest");
-    return answerBytes(200, 0, "", h);
+    return answerBytes(200, 0, "", bytes);
 }
 
 // Kind 82, a save: `num` 0 saves `body`, a handle saves a copy of that file; `text` the

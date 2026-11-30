@@ -117,7 +117,7 @@ counts of `expect-workers`.
 
 | # | Deviation | Why |
 |---|---|---|
-| F1 | The engine reads and hashes a picked file on the main thread (upstream: a concurrent background queue, cancel between 1 MiB chunks) | the engine owns the handles and answers the task at once; a read over 256 MiB is `TooLarge` (a range reads less). A background read is a later step if a large file blocks the window |
+| F1 | The engine reads and hashes a picked file on the main thread (upstream: a concurrent background queue, cancel between 1 MiB chunks) | the engine owns the handles and answers the task at once; a whole read over 256 MiB is `TooLarge` (a range reads less); a digest reads the file in 64 KiB chunks on the same thread, with no size bound (MC7). A background read is a later step if a large file blocks the window |
 | F2 | A handle is a number the engine gives (`boink_engine_file_add`) and lives until `Ctx.release_file!` or a fresh start (upstream: a `Box(U64)` that Roc's reference count frees) | the core design (`.tmp/design/core-storage-files.md`): the same handle on every platform |
 | F3 | A save answers the task (`Saved(path)`, `Dismissed`, a failure) and the spec mode records it with no panel (`expect-saved`); upstream's save has no result | the core `save_file!` and `save_copy!` |
 

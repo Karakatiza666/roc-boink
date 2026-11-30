@@ -424,7 +424,7 @@ Steps, by area. The core steps are the shared ones; a host step is written `(onl
 | Storage and files (M11, M13) | `files LOC "NAME"...`, `drop LOC "NAME"...`, `reload`, `expect-storage "K" "V"`, `expect-no-storage "K"`, `expect-saved "NAME" "TEXT"` | `files` picks setup files on a `file-button` (as its open panel does), `drop` on a `drop-zone`: each gets a handle in the engine (`hostlib/store.zig`; past 64 live it is refused) and the element gets one `files` event (the refused count, then `ID\tSIZE\tMIME\tNAME` lines). A picked file's URL is `file://<spec>/NAME`. `reload` is a fresh start (engine teardown, then `boink_engine_start` with the same flags): views, timers, tasks and picked files go, the store stays, the fake clock goes on. `expect-storage` and `expect-no-storage` read only the local store: no step checks the session store (`session-storage`). `Ctx.storage_keys!` (kind 73) lists the keys in byte order, which is the web's order (UTF-16 code units) for ASCII keys. A save (`Ctx.save_file!`, `save_copy!`) is recorded under its suggested name with no save panel and answers 200 with that name; `expect-saved` checks the bytes of the last save to NAME. The web runner seeds the store and runs `reload`, `expect-storage` and `expect-no-storage` (6.14), and `files`, `drop` and `expect-saved` (6.17). The desktop and DVUI runners refuse all of them for now (`Step.not_yet`, row ST1) |
 | Workers (M18) | `worker-pool N`, `await-work`, `expect-workers :running 1 :queued 7 ...` | `worker-pool` limits the worker threads (before the first job); `await-work` delivers each worker answer as a turn until no job is in flight (a test build delivers an answer only here, so counts after a step are the same in every run; at most 30 s of real time for each answer); `expect-workers` checks the pool's counts: `limit`, `live`, `running`, `queued`, `started`, `answered`, `lost`, `stopped`, `timed-out`, `dropped` |
 
-Specs (35 in 17 apps; each has a `.verdict` golden from the Linux test host):
+Specs (36 in 18 apps; each has a `.verdict` golden from the Linux test host):
 
 | App | Specs |
 |---|---|
@@ -441,6 +441,7 @@ Specs (35 in 17 apps; each has a `.verdict` golden from the Linux test host):
 | `appearance_tpl` | `appearance.scm` (both appearances, a dark screenshot) |
 | `stopwatch_tpl` | `initial.scm`, `start-stop-reset.scm`, `reload.scm` (laps kept in the store: a lap the setup put there, a lap kept across a reload, Reset clears the store) |
 | `file_inspector_tpl` | `inspect.scm` (a picked fixture's size, type, SHA-256, start and URL, a saved copy, a drop, Clear) |
+| `host_calls_tpl` | `host_calls.scm` (MC7: a release and a digest of a handle that is not there answer 4; a `num` other than 0 is the session area; a canceled task's storage write and removal change nothing) |
 | `workers_tpl`, `worker_limits_tpl` | `cancel.scm`, `policies.scm`, `crash.scm`, `draw.scm`, `quit.scm`; `spin.scm` (the pool limit with jobs that never allocate) |
 
 ### 6.14 Built (SP5j): the store on the web runner
