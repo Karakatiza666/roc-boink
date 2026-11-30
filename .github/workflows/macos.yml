@@ -36,6 +36,8 @@ jobs:
       lives: ${{ steps.pick.outputs.lives }}
       timings: ${{ steps.pick.outputs.timings }}
       oses: ${{ steps.pick.outputs.oses }}
+      releases: ${{ steps.pick.outputs.releases }}
+      shots: ${{ steps.pick.outputs.shots }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -57,6 +59,8 @@ jobs:
             echo "lives=$(list live)"
             echo "timings=$(has timings)"
             # macos-15 always; `os macos-26` lines add a runner version to the core jobs (apps, specs, bundles, releases).
+            echo "releases=$(list release)"
+            echo "shots=$(list shot)"
             echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
@@ -467,6 +471,121 @@ jobs:
             .tmp/macos/*.app
           include-hidden-files: true
           retention-days: 7
+
+  # The RELEASE bundles, read from outside (design: .tmp/design/mac-runner-qa.md, item 4; scripts/macos-release.sh).
+  # The release host (no test hooks), each `release APP` line built and bundled (an icon stand-in for an app with
+  # no assets/icon.png) and opened with BOINK_TIMING=1 (it quits after turn 1: a launch smoke); then the Stopwatch's
+  # UserDefaults across two launches, App Transport Security of http_fetch_tpl, a quarantine flag on About.app
+  # (spctl, open), and window captures of the `shot APP` lines. The checks that depend on the window server,
+  # System Events or Gatekeeper are unproven on a runner: they run with continue-on-error and put what they saw
+  # in the job summary. The artifact holds logs and screenshots only.
+  releases:
+    needs: select
+    if: needs.select.outputs.releases != '[]' || needs.select.outputs.shots != '[]'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.select.outputs.oses) }}
+    timeout-minutes: 15
+    env:
+      RELEASES: ${{ needs.select.outputs.releases }}
+      SHOTS: ${{ needs.select.outputs.shots }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v6
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host (release)
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      # A failed build or bundle is a real failure, but the checks after it still run: the gate step at the end fails the job.
+      - name: build and bundle the apps
+        continue-on-error: true
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p .tmp/release
+          : > .tmp/release/prep-failed.txt
+          python3 -c 'import json,os; a=json.loads(os.environ["RELEASES"]); [a.append(x) for x in json.loads(os.environ["SHOTS"]) if x not in a]; print("\n".join(a))' > .tmp/release/apps.txt
+          while read -r app; do
+            echo "== $app"
+            scripts/macos-release.sh prep "$app" < /dev/null 2>&1 | tee "prep-$app.log" || echo "$app" >> .tmp/release/prep-failed.txt
+          done < .tmp/release/apps.txt
+          test ! -s .tmp/release/prep-failed.txt
+      - name: launch smoke (BOINK_TIMING=1, quits after turn 1)
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          mkdir -p .tmp/release
+          { echo "### Launch smoke (release host, ${{ matrix.os }})"; echo; echo "| app | result | open | first timing line |"; echo "|---|---|---|---|"; } | tee -a .tmp/release/summary.md
+          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))'); do
+            scripts/macos-release.sh smoke "$app" < /dev/null
+          done
+          ! grep -q 'FAIL' .tmp/release/summary.md
+      - name: Stopwatch UserDefaults across two launches
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: scripts/macos-release.sh stopwatch < /dev/null 2>&1 | tee release-stopwatch.log
+      - name: App Transport Security (http_fetch_tpl)
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: scripts/macos-release.sh ats < /dev/null 2>&1 | tee release-ats.log
+      - name: quarantine flag and Gatekeeper (about_tpl)
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
+      - name: window captures
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          { echo "### Window captures (${{ matrix.os }})"; echo; echo "| app | capture | ended |"; echo "|---|---|---|"; } | tee -a .tmp/release/summary.md
+          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))'); do
+            scripts/macos-release.sh shot "$app" < /dev/null
+          done
+      - name: job summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .tmp/release/summary.md ]; then
+            { echo "## releases on ${{ matrix.os }}"; cat .tmp/release/summary.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: releases-${{ matrix.os }}
+          path: |
+            *.log
+            .tmp/release/*.md
+            .tmp/release/*.png
+            .tmp/release/*.txt
+            .tmp/release/*.err
+            .tmp/release/*.out
+            .tmp/release/*.log
+          include-hidden-files: true
+          retention-days: 7
+      - name: gate (the apps that did not build or bundle)
+        if: always()
+        shell: bash
+        run: |
+          if [ -s .tmp/release/prep-failed.txt ]; then
+            echo "::error::not built or bundled: $(tr '\n' ' ' < .tmp/release/prep-failed.txt)"
+            exit 1
+          fi
 
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
