@@ -1311,10 +1311,32 @@ pub const Dv = if (!use_dvui) struct {
         r.tree.ops = 0;
     }
 
+    /// Rounds of tasks then frames in one step before it fails (a task that a frame's
+    /// handler wakes again each time).
+    const MAX_ROUNDS = 100;
+
+    /// The end of a step: the tasks it started or woke run (the simulation's turns, as the
+    /// window loop runs its turns after a frame's handlers, `tasks.afterHandlers`), then
+    /// DVUI walks what they wrote, until a round of tasks leaves the tree clean (WK1: an
+    /// await whose task answers at once settles after the click's frames). Then the
+    /// checks, with no task runnable and every write walked.
     fn finish(r: *Run) void {
+        var rounds: usize = 0;
+        while (true) : (rounds += 1) {
+            tasks.afterEvent();
+            if (r.failed or !dirty(r.tree)) break;
+            if (rounds == MAX_ROUNDS) return r.fail("the tasks still write after {d} rounds of tasks and DVUI frames", .{MAX_ROUNDS});
+            settle(r);
+        }
         r.events += walker.ran.items.len;
         r.afterStep();
         clean(r);
+    }
+
+    fn dirty(t: *const Tree) bool {
+        if (t.dirty) return true;
+        for (t.nodes.items) |n| if (n.live and @as(u8, @bitCast(n.dirty)) != 0) return true;
+        return false;
     }
 
     /// After DVUI settled, the last frame walked every write: no node is dirty.
