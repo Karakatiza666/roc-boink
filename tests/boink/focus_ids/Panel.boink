@@ -1,0 +1,9 @@
+<script lang="roc" component>
+# KT4: a component's elements are in the document of the template that uses it, so its
+# static ids count for that template's focus calls.
+Model : { n : I64 }
+</script>
+
+<div class="panel">
+	<input id="inner" value={n} />
+</div>

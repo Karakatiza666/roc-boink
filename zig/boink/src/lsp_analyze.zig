@@ -132,8 +132,9 @@ fn diagnoseText(a: Allocator, sc: *const schemam.Schema, path: []const u8, src: 
 }
 
 /// `diagnose`, and as `boink emit` after a compile: each use of a sibling component
-/// checked against the component's `Props` (scope.zig `checkUses`), the component read
-/// from its open buffer, else its file. These change with the component, so the server
+/// checked against the component's `Props` (scope.zig `checkUses`), and the focus calls'
+/// literal ids (scope.zig `checkFocus`), the component read from its open buffer, else
+/// its file. These change with the component, so the server
 /// diagnoses a template again after an edit of a component it uses (`uses`).
 pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnosed {
     const c = try diagnoseText(a, req.schema, req.path, req.text);
@@ -165,6 +166,13 @@ pub fn diagnoseUses(a: Allocator, io: Io, req: Request) Allocator.Error!Diagnose
             .err => 1,
             .warning => 2,
         },
+        .code = x.title,
+        .message = x.message,
+    });
+    // KT4: a focus call's literal id that no element has (scope.zig `checkFocus`).
+    for (try scopem.checkFocus(a, req.schema, req.text, file, .{ .ctx = &an, .read = Analyzer.componentFor })) |x| try out.append(a, .{
+        .range = rangeOf(req.text, x.start, x.end),
+        .severity = 1,
         .code = x.title,
         .message = x.message,
     });
@@ -417,6 +425,12 @@ const Analyzer = struct {
     fn walk(an: *Analyzer) *tw.Walker {
         an.walker.loader.ctx = an;
         return &an.walker;
+    }
+
+    /// The text of the sibling component `name` (`Counter.boink`): scope.zig `Components`.
+    fn componentFor(p: *anyopaque, name: []const u8) ?[]const u8 {
+        const an: *Analyzer = @ptrCast(@alignCast(p));
+        return an.read(std.fmt.allocPrint(an.a, "{s}/{s}.boink", .{ an.dir, name }) catch return null);
     }
 
     fn readFor(p: *anyopaque, path: []const u8) ?[]const u8 {
@@ -1884,6 +1898,37 @@ test "lsp_analyze: a use of a component checked against its Props, from its open
     };
     try testing.expectEqual(@as(usize, 1), errs); // `title` not given
     try testing.expectEqual(@as(usize, 1), warns); // `label` not a prop
+}
+
+test "lsp_analyze: a focus call's unknown literal id (KT4), the ids of a component from its open buffer" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const user =
+        \\<script lang="roc">
+        \\import core.Ctx
+        \\import Panel
+        \\
+        \\Model : { p : Panel.Model }
+        \\</script>
+        \\
+        \\<main><Panel state={p} /><button onclick={|_| ctx.focus!("#innr")}>f</button></main>
+        \\
+    ;
+    const panel = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n\n<input id=\"inner\" />\n";
+    const req: Request = .{ .op = "diagnose", .path = "/x/Page.boink", .text = user, .open = &.{.{ .path = "/x/Panel.boink", .text = panel }} };
+    const bad = try diagnoseUses(a, testing.io, req);
+    var n: usize = 0;
+    for (bad.diagnostics) |d| if (std.mem.eql(u8, d.code, "UNKNOWN ID")) {
+        n += 1;
+        try testing.expectEqual(@as(u8, 1), d.severity);
+        try testing.expectEqual(@as(u32, 7), d.range.start.line);
+        try testing.expect(std.mem.endsWith(u8, d.message, "Did you mean `#inner`?"));
+    };
+    try testing.expectEqual(@as(usize, 1), n);
+    var r2 = req;
+    r2.text = try std.mem.replaceOwned(u8, a, user, "#innr", "#inner");
+    for ((try diagnoseUses(a, testing.io, r2)).diagnostics) |d| try testing.expect(!std.mem.eql(u8, d.code, "UNKNOWN ID"));
 }
 
 test "lsp_analyze: `window=` of a windowed each (LW3): the schema's doc, the window rows of `boink explain`, the fields" {

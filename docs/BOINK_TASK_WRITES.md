@@ -3429,3 +3429,58 @@ The web mutants ran on the final code (the `roc_settle` one also on the first fo
 | runtime.js raw, Brotli | 84,841, 23,651 | equal | 0 | |
 
 Every row pays for the `finish_task` drop (every app has `finish_task`). A first form, with a `stat_dropped` branch on the block's liveness, cost +130 to +141 B; a check after `takeReply` with no count +78 to +88 B; the final form (before `takeReply`, counted: the review of 4f and 3b) +99 to +110 B. `stat_dropped` is in the release host too (`app.dropped()`), so its count is not check-host only. No row has an await, so the `roc_settle` drop is not linked in them: measured apart (release, `--opt=size`), `examples/storage.roc` (before its task node) 94,568 B before, 94,609 B with it (+41 B). The record is not updated here (`--update` goes with the commit).
+
+## KT4 result: an unknown literal id in `ctx.focus!` is a boink error
+
+Base: `58abeb4`. Row KT4 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). Evidence is in `.tmp/kt4/`.
+
+### KT4.1 The rules
+
+No `.boink` file used `focus!` before KT4. The spellings that a handler of a template can use are `ctx.focus!(s)` (the method form, as `packages/ui/Ui.roc`) and `Ctx.focus!(ctx, s)` (as `examples/desktop/windows.roc`); `focus_last!` takes a selector too. The check takes all four.
+
+| Rule | Decision |
+|---|---|
+| A checked call | One of the four spellings in a handler (an attribute value), with one string literal `"#id"`; `id` has only letters, digits, `_` and `-` |
+| Not checked | Every other selector: `"#${id}-list"`, `"main .row"`, a name. boink cannot know its value |
+| The ids | The static `id="..."` of every element: the root, the `{#if}` branches, the `{#each}` items and `{:else}`, `{#key}`, the `{#await}` parts, the `{#snippet}` bodies. An id in an item repeats; it counts |
+| An id in a component that the template uses | Counts. The host looks up the selector in the whole document, and a component's elements are in that document. boink reads `Tag.boink` beside the template, and the components that it uses, each once |
+| Open template: no literal is checked | An element with `id={...}` or `id="a-{n}"` (in the template or in a component); a `{@render Mod.view}` (a plain view); a component that boink cannot read or parse; a component template itself (its focus call may name an id of the page that uses it, which boink does not see when it compiles the component) |
+| The error | UNKNOWN ID at the literal: "`ctx.focus!("#usrname")`: no element has `id="usrname"` in this template, its blocks, snippets and components, so the focus would not move." and a hint: AW8's "Did you mean `#username`?", else "The ids are `#a` and `#b`.", else "No element of the template has a static `id`." |
+| Where | `scope.zig`: `templateIds` (the ids and `open`), `idHint`, `checkFocus`. boink runs it in `main.zig` `checkUses` after the compile, with the component prop check (the same reader of sibling templates). The language server runs it in `diagnoseUses` (the component read from its open buffer, else its file), severity 1 |
+
+KT5 can call `templateIds` and `idHint`.
+
+A component has no `Ctx` handler today (COMPONENT, `err_ctx_component`), so the component-template rule has no golden: gen refuses such a template before the check. The scope.zig unit test covers it.
+
+### KT4.2 Tests
+
+| Test | What |
+|---|---|
+| `focus_ids` (with `app.roc`: roc check and one expect) | Accepted: a literal id at the root, in an `{#if}` branch and its `{:else}`, an `{#each}` item (`focus_last!`), both `{#await}` parts, a snippet, the component `Panel` (`Ctx.focus!(ctx, "#inner")`); a computed selector and a compound selector, not checked |
+| `focus_dynamic` | Accepted: `id={field}` makes `"#later"` not an error |
+| `focus_dynamic_comp` | Accepted: the component `Row` has `id="row-{n}"`, so `"#row-1"` is not an error |
+| `focus_view` | Accepted: `{@render Plain.view at plain}` makes `"#plain-input"` not an error |
+| `err_focus_id` | Refused, with "Did you mean `#username`?" |
+| `err_focus_none` | Refused, `Ctx.focus!(ctx, "#name")`, no static id |
+| `err_focus_component` | Refused, `ctx.focus_last!`; the list of ids has the component's ids |
+| scope.zig unit test | Every accepted and refused form above, and a component template (open) |
+| lsp_analyze.zig unit test | UNKNOWN ID as a diagnostic at line 7 with the hint, the component from its open buffer; none when the id is right |
+
+### KT4.3 Proof
+
+| Step | Result |
+|---|---|
+| Every golden module of `tests/boink` made again in a copy with the new boink (`.tmp/kt4/regen.sh`, `cp -rL`) | 62 modules, 0 diff lines (`regen.res`). No existing golden changes; no host code changed, so no wasm changes |
+| Mutant 1: the check dropped (`checkFocus` returns no finding) | killed: `err_focus_id`, `err_focus_none`, `err_focus_component` fail (exit 0); the scope.zig unit test fails (`mut1-goldens.res`, `mut1.res`) |
+| Mutant 2: a dynamic id treated as absent (`id={...}` and `id="a-{n}"` do not make the template open) | killed: `focus_dynamic`, `focus_dynamic_comp` fail (UNKNOWN ID); the unit test fails (`mut2.res`) |
+| Mutant 3: a component template treated as closed | killed by the scope.zig unit test (`mut3.res`); every golden passes, because gen refuses a `Ctx` handler in a component before the check |
+
+### KT4.4 Gates (each capped through `scripts/job.sh medium` or `JOB_TIER=medium`; `.tmp/kt4/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 275 PASS, 0 FAIL (the 7 new cases; `boink check` of every example passes, so no example has an unknown literal id) |
+| `zig build boink-lsp-test` | pass, lsp 0 failed (the new lsp_analyze.zig unit test with it) |
+| ci `dvui-tpl` | pass |
+| `zig build e2e-templates-1` (port from `free-port.sh 1 auto`) | passed 2, failed 0 |
+| `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | passed 11, failed 0 |

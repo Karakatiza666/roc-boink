@@ -1,0 +1,10 @@
+<script lang="roc">
+import core.Ctx
+
+Model : { name : Str }
+</script>
+
+<main>
+	<input id="username" value={name} />
+	<button onclick={|_| ctx.focus!("#usrname")}>edit</button>
+</main>

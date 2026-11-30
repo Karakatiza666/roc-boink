@@ -16,11 +16,16 @@
 //! (`componentProps` of the sibling `Tag.boink`): a prop the use does not give is an error,
 //! an attribute that is not a prop a warning. `boink` runs it for every template it
 //! compiles from a file (main.zig); the language server as you type.
+//!
+//! `checkFocus` (KT4): a `ctx.focus!("#id")` whose literal id no element of the template
+//! (its blocks, snippets and components) has is an error; boink and the server run it
+//! with `checkUses`.
 
 const std = @import("std");
 const parse = @import("parse.zig");
 const gen = @import("gen.zig");
 const schemam = @import("schema.zig");
+const lex = @import("lex.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Kind = enum { item, index, selected, constant, key, param, value };
@@ -235,6 +240,227 @@ pub fn checkUses(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes
     return out.items;
 }
 
+// ---- focus targets: `ctx.focus!("#id")` (KT4, docs/TEMPLATES_DESIGN.md 7) ----
+
+/// How `checkFocus` gets the text of a sibling component template: `read(ctx, "Counter")`
+/// is the text of `Counter.boink` beside the template, or null.
+pub const Components = struct {
+    ctx: *anyopaque,
+    read: *const fn (ctx: *anyopaque, name: []const u8) ?[]const u8,
+};
+
+/// A finding of `checkFocus`: a focus call whose literal id no element has.
+pub const FocusDiag = struct {
+    /// The source range of the selector literal (with its quotes).
+    start: u32,
+    end: u32,
+    title: []const u8 = "UNKNOWN ID",
+    /// One sentence and a hint, as boink prints it.
+    message: []const u8,
+};
+
+/// A focus call with a literal id selector: the call's text (`ctx.focus!("#save")`), the id
+/// (`save`) and the range of the literal.
+const FocusCall = struct { what: []const u8, id: []const u8, start: u32, end: u32 };
+
+/// The element ids boink can see. `open`: an id it cannot see may be there at run time (a
+/// dynamic `id={...}` or `id="a-{n}"`, a `{@render Mod.view}` of a plain view, a component
+/// whose template it cannot read).
+const Ids = struct {
+    list: std.ArrayList([]const u8) = .empty,
+    open: bool = false,
+    /// The components already read (a component used twice, or by itself, is read once).
+    seen: std.ArrayList([]const u8) = .empty,
+};
+
+/// The element ids of a template that boink can see (`templateIds`): each id once, in
+/// source order. `open`: an id boink cannot see may be there at run time, so a literal id
+/// that is not in `ids` is not an error.
+pub const TemplateIds = struct { ids: []const []const u8, open: bool };
+
+/// The static `id="..."` of the template's elements: in every block (`{#if}` branches,
+/// `{#each}` items, `{#key}`, `{#await}` parts), in its snippets, and in the templates of
+/// the components it uses, read through `comps` (a component's elements are in the same
+/// document, and the host looks up a selector in the whole document). Open (`Ids`): a
+/// dynamic id, a plain view, a component boink cannot read; and a component template
+/// itself, whose elements are in the document of a page that boink does not see.
+pub fn templateIds(a: Allocator, sc: *const schemam.Schema, src: []const u8, file: parse.File, comps: Components) Allocator.Error!TemplateIds {
+    var ids: Ids = .{};
+    for (file.scripts) |s| if (s.component) {
+        ids.open = true;
+    };
+    try idsIn(a, sc, src, file.nodes, comps, &ids);
+    var names: std.ArrayList([]const u8) = .empty;
+    for (ids.list.items) |x| {
+        for (names.items) |n| {
+            if (std.mem.eql(u8, n, x)) break;
+        } else try names.append(a, x);
+    }
+    return .{ .ids = names.items, .open = ids.open };
+}
+
+/// The hint of an unknown id: the nearest id ("Did you mean"), else the list of the ids,
+/// else that the template has none. It starts with a space.
+pub fn idHint(a: Allocator, ids: []const []const u8, id: []const u8) Allocator.Error![]const u8 {
+    const hint = try gen.didYouMean(a, ids, id, "#", "");
+    if (hint.len > 0) return hint;
+    if (ids.len == 0) return " No element of the template has a static `id`.";
+    return std.fmt.allocPrint(a, " The ids are {s}.", .{try schemam.listText(a, ids, "#", "")});
+}
+
+/// KT4: each `ctx.focus!("#id")` (also `ctx.focus_last!` and `Ctx.focus!(ctx, "#id")`) in
+/// a handler of the template, with a literal id selector, checked against `templateIds`.
+/// An id no element has is an error at the literal. Not checked: a selector that is not
+/// one literal `#id` (`"#${id}-list"`, `"#a .b"`, a name), and every call of an open
+/// template, where the id may exist at run time.
+pub fn checkFocus(a: Allocator, sc: *const schemam.Schema, src: []const u8, file: parse.File, comps: Components) Allocator.Error![]const FocusDiag {
+    var calls: std.ArrayList(FocusCall) = .empty;
+    try focusCallsIn(a, src, file.nodes, &calls);
+    if (calls.items.len == 0) return &.{};
+    const t = try templateIds(a, sc, src, file, comps);
+    if (t.open) return &.{};
+    var out: std.ArrayList(FocusDiag) = .empty;
+    for (calls.items) |c| {
+        for (t.ids) |n| {
+            if (std.mem.eql(u8, n, c.id)) break;
+        } else try out.append(a, .{
+            .start = c.start,
+            .end = c.end,
+            .message = try std.fmt.allocPrint(a, "`{s}`: no element has `id=\"{s}\"` in this template, its blocks, snippets and components, so the focus would not move.{s}", .{ c.what, c.id, try idHint(a, t.ids, c.id) }),
+        });
+    }
+    return out.items;
+}
+
+/// The focus calls of every attribute value (the handlers) of `nodes`, in source order.
+fn focusCallsIn(a: Allocator, src: []const u8, nodes: []const parse.Node, out: *std.ArrayList(FocusCall)) Allocator.Error!void {
+    for (nodes) |n| switch (n) {
+        .element => |el| {
+            for (el.attrs) |at| switch (at.value) {
+                .expr => |e| try focusCallsOf(a, src, e.toks, out),
+                .mixed => |parts| for (parts) |p| switch (p) {
+                    .expr => |e| try focusCallsOf(a, src, e.toks, out),
+                    .text => {},
+                },
+                .none, .text => {},
+            };
+            try focusCallsIn(a, src, el.kids, out);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try focusCallsIn(a, src, arm.body, out);
+            if (x.else_) |e| try focusCallsIn(a, src, e, out);
+        },
+        .each => |x| {
+            try focusCallsIn(a, src, x.body, out);
+            if (x.else_) |e| try focusCallsIn(a, src, e, out);
+        },
+        .key => |x| try focusCallsIn(a, src, x.body, out),
+        .snippet => |x| try focusCallsIn(a, src, x.body, out),
+        .await_ => |x| {
+            try focusCallsIn(a, src, x.pending, out);
+            if (x.then_) |pt| try focusCallsIn(a, src, pt.body, out);
+            if (x.catch_) |pt| try focusCallsIn(a, src, pt.body, out);
+        },
+        else => {},
+    };
+}
+
+/// The focus calls of one expression: `ctx.focus!("#x")` and `Ctx.focus!(ctx, "#x")`
+/// (`focus_last!` too) whose selector is one string literal `#` and an id.
+fn focusCallsOf(a: Allocator, src: []const u8, toks: []const lex.Tok, out: *std.ArrayList(FocusCall)) Allocator.Error!void {
+    const text = struct {
+        fn of(s: []const u8, t: lex.Tok) []const u8 {
+            return s[t.start..t.end];
+        }
+    }.of;
+    for (toks, 0..) |t, i| {
+        if (i > 0 and toks[i - 1].kind == .dot) continue;
+        const method = i + 3 < toks.len and toks[i + 1].kind == .dot and toks[i + 2].kind == .lower and toks[i + 3].kind == .lparen and
+            (std.mem.eql(u8, text(src, toks[i + 2]), "focus!") or std.mem.eql(u8, text(src, toks[i + 2]), "focus_last!"));
+        if (!method) continue;
+        // The selector's token: `ctx.focus!(s)` or `Ctx.focus!(c, s)`.
+        const sel: usize = if (t.kind == .lower and std.mem.eql(u8, text(src, t), "ctx"))
+            i + 4
+        else if (t.kind == .upper and std.mem.eql(u8, text(src, t), "Ctx") and i + 5 < toks.len and toks[i + 5].kind == .comma)
+            i + 6
+        else
+            continue;
+        if (sel + 1 >= toks.len or toks[sel].kind != .str or toks[sel + 1].kind != .rparen or toks[sel + 1].virtual) continue;
+        const lit = text(src, toks[sel]);
+        // One piece, `"#id"`: an interpolation splits the literal into pieces.
+        if (lit.len < 4 or lit[0] != '"' or lit[lit.len - 1] != '"' or lit[1] != '#') continue;
+        const id = lit[2 .. lit.len - 1];
+        const plain = for (id) |c| {
+            if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-')) break false;
+        } else true;
+        if (!plain) continue;
+        try out.append(a, .{ .what = src[t.start..toks[sel + 1].end], .id = id, .start = toks[sel].start, .end = toks[sel].end });
+    }
+}
+
+/// The static ids of `nodes` (and of the components they use) into `ids`.
+fn idsIn(a: Allocator, sc: *const schemam.Schema, src: []const u8, nodes: []const parse.Node, comps: Components, ids: *Ids) Allocator.Error!void {
+    for (nodes) |n| switch (n) {
+        .element => |el| {
+            const tag = el.tag.text(src);
+            if (isComponentTag(tag)) {
+                try componentIds(a, sc, tag, comps, ids);
+            } else for (el.attrs) |at| {
+                if (at.form != .plain or !std.mem.eql(u8, at.name.text(src), "id")) continue;
+                switch (at.value) {
+                    .text => |x| try ids.list.append(a, try gen.decode(a, x.text(src))),
+                    .expr, .mixed => ids.open = true,
+                    .none => {},
+                }
+            }
+            try idsIn(a, sc, src, el.kids, comps, ids);
+        },
+        .if_ => |x| {
+            for (x.arms) |arm| try idsIn(a, sc, src, arm.body, comps, ids);
+            if (x.else_) |e| try idsIn(a, sc, src, e, comps, ids);
+        },
+        .each => |x| {
+            try idsIn(a, sc, src, x.body, comps, ids);
+            if (x.else_) |e| try idsIn(a, sc, src, e, comps, ids);
+        },
+        .key => |x| try idsIn(a, sc, src, x.body, comps, ids),
+        .snippet => |x| try idsIn(a, sc, src, x.body, comps, ids),
+        .await_ => |x| {
+            try idsIn(a, sc, src, x.pending, comps, ids);
+            if (x.then_) |pt| try idsIn(a, sc, src, pt.body, comps, ids);
+            if (x.catch_) |pt| try idsIn(a, sc, src, pt.body, comps, ids);
+        },
+        // `{@render Mod.view}`: a plain view, whose ids boink does not see. A snippet's
+        // elements are in its `{#snippet}`.
+        .render => |x| if (x.e.toks.len > 0 and x.e.toks[0].kind == .upper) {
+            ids.open = true;
+        },
+        .text, .expr, .const_ => {},
+    };
+}
+
+/// The ids of the component `name`, once: its template read through `comps`. A template
+/// boink cannot read or parse makes the ids open.
+fn componentIds(a: Allocator, sc: *const schemam.Schema, name: []const u8, comps: Components, ids: *Ids) Allocator.Error!void {
+    for (ids.seen.items) |s| if (std.mem.eql(u8, s, name)) return;
+    try ids.seen.append(a, name);
+    const diagm = @import("diag.zig");
+    const text = comps.read(comps.ctx, name) orelse {
+        ids.open = true;
+        return;
+    };
+    var d: diagm.Diag = .{ .gpa = a, .file = "", .src = text };
+    var ps: parse.Parser = .{ .src = text, .gpa = a, .diag = &d, .schema = sc };
+    const file = ps.parseFile() catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Reported => {
+            ids.open = true;
+            return;
+        },
+    };
+    try idsIn(a, sc, text, file.nodes, comps, ids);
+}
+
 /// The `Props` of a component template (the text of `Tag.boink`): its fields, none when it
 /// declares no `Props`; null when the text is not a component (no `component` script), or
 /// does not parse, or `Props` is not a record.
@@ -402,4 +628,66 @@ test "checkUses: a missing prop is an error at the tag, an unknown one a warning
     try std.testing.expectEqualStrings("step", ds[1].prop);
     try std.testing.expectEqual(uses[1].at, ds[1].start);
     try std.testing.expectEqualStrings("`Counter` takes the prop `step : I64` (Counter.boink), and this use does not give it.", ds[1].message);
+}
+
+test "checkFocus: a literal id no element has is an error; blocks, snippets and components count; an open template is not checked" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const diagm = @import("diag.zig");
+    const Fake = struct {
+        panel: []const u8,
+        fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
+            const f: *@This() = @ptrCast(@alignCast(p));
+            return if (std.mem.eql(u8, name, "Panel")) f.panel else null;
+        }
+    };
+    const Run = struct {
+        fn of(al: Allocator, src: []const u8, panel: []const u8) ![]const FocusDiag {
+            var d: diagm.Diag = .{ .gpa = al, .file = "T.boink", .src = src };
+            var ps: parse.Parser = .{ .src = src, .gpa = al, .diag = &d };
+            const file = try ps.parseFile();
+            var f: Fake = .{ .panel = panel };
+            return checkFocus(al, &schemam.html, src, file, .{ .ctx = &f, .read = Fake.read });
+        }
+    };
+    const head = "<script lang=\"roc\">\nModel : { xs : List(U64), on : Bool, id : Str }\n</script>\n";
+    const panel = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<input id=\"inner\" />\n";
+    const all = head ++
+        \\<main><button id="save" onclick={|_| ctx.focus!("#name")}>s</button>
+        \\{#if on}<input id="name" />{:else}<p id="off">x</p>{/if}
+        \\{#each xs as x (x)}<li id="row">{x}</li>{/each}{@render s()}<Panel state={on} />
+        \\<button onclick={|_| { ctx.focus!("#row"); ctx.focus_last!("#snip"); Ctx.focus!(ctx, "#inner") }}>f</button>
+        \\<button onclick={|_| { ctx.focus!("#${id}"); ctx.focus!("#a .b"); ctx.focus!("main") }}>g</button></main>
+        \\{#snippet s()}<b id="snip">s</b>{/snippet}
+    ;
+    try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, all, panel)).len);
+    const bad = head ++
+        \\<main><input id="name" /><button onclick={|_| { ctx.focus!("#nme"); Ctx.focus!(ctx, "#zzz") }}>f</button><Panel state={on} /></main>
+    ;
+    const ds = try Run.of(a, bad, panel);
+    try std.testing.expectEqual(@as(usize, 2), ds.len);
+    try std.testing.expectEqualStrings("\"#nme\"", bad[ds[0].start..ds[0].end]);
+    try std.testing.expectEqualStrings("`ctx.focus!(\"#nme\")`: no element has `id=\"nme\"` in this template, its blocks, snippets and components, so the focus would not move. Did you mean `#name`?", ds[0].message);
+    try std.testing.expectEqualStrings("`Ctx.focus!(ctx, \"#zzz\")`: no element has `id=\"zzz\"` in this template, its blocks, snippets and components, so the focus would not move. The ids are `#name` and `#inner`.", ds[1].message);
+    // Open: a dynamic id, a mixed id, in the template or in a component; a plain view; a
+    // component boink cannot read.
+    const open_forms = [_]struct { []const u8, []const u8 }{
+        .{ "<p id={id}>x</p>", panel },
+        .{ "<p id=\"a-{id}\">x</p>", panel },
+        .{ "<Panel state={on} />", "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<input id={n.to_str()} />\n" },
+        .{ "{@render Plain.view at on}", panel },
+        .{ "<Other state={on} />", panel },
+    };
+    for (open_forms) |f| {
+        const src = try std.fmt.allocPrint(a, "{s}<main>{s}<button onclick={{|_| ctx.focus!(\"#nope\")}}>f</button></main>\n", .{ head, f[0] });
+        try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, src, f[1])).len);
+    }
+    // A component template is open: its focus call may name an id of the page that uses it.
+    const comp = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<p id=\"a\"><button onclick={|_| ctx.focus!(\"#page-field\")}>f</button></p>\n";
+    try std.testing.expectEqual(@as(usize, 0), (try Run.of(a, comp, panel)).len);
+    // The same template, closed: the error.
+    const closed = head ++ "<main><p id=\"a\">x</p><button onclick={|_| ctx.focus!(\"#nope\")}>f</button></main>\n";
+    try std.testing.expectEqual(@as(usize, 1), (try Run.of(a, closed, panel)).len);
+    try std.testing.expectEqualStrings("`ctx.focus!(\"#nope\")`: no element has `id=\"nope\"` in this template, its blocks, snippets and components, so the focus would not move. The ids are `#a`.", (try Run.of(a, closed, panel))[0].message);
 }

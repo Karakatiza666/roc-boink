@@ -1,0 +1,19 @@
+<script lang="roc">
+# KT4: the component `Row` gives its element an id with a hole (`id="row-{n}"`), so the
+# document may have `#row-1`: boink does not check the literal ids of this template.
+import core.Ctx
+import Row
+
+Model : { row : Row.Model }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { row: { n: 1 } }
+</script>
+
+<main>
+	<p id="top">top</p>
+	<Row state={row} />
+	<button onclick={|_| ctx.focus!("#row-1")}>row 1</button>
+</main>

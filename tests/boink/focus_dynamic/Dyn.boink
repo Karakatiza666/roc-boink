@@ -1,0 +1,17 @@
+<script lang="roc">
+# KT4: an element with a dynamic `id={...}`: an id that no static `id` has may be there at
+# run time, so boink does not check the literal ids of this template.
+import core.Ctx
+
+Model : { field : Str }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { field: "later" }
+</script>
+
+<main>
+	<input id={field} />
+	<button onclick={|_| ctx.focus!("#later")}>later</button>
+</main>

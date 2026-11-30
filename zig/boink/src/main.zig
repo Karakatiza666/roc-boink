@@ -229,7 +229,8 @@ fn compileFileWith(ctx: *Ctx, path: []const u8, explain: @FieldType(gen.Options,
 
 /// Each use of a sibling component (`Tag.boink` in the template's directory) checked
 /// against its `Props` (scope.zig `checkUses`): a missing prop is an error (the build
-/// stops, roc would report it at the generated code), an unknown one a warning.
+/// stops, roc would report it at the generated code), an unknown one a warning. Then the
+/// focus calls' literal ids (scope.zig `checkFocus`), which read the components too.
 fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []const u8, d: *diagm.Diag) !void {
     var dd: diagm.Diag = .{ .gpa = ctx.a, .file = "", .src = src };
     var ps: parse.Parser = .{ .src = src, .gpa = ctx.a, .diag = &dd, .schema = sc };
@@ -256,7 +257,25 @@ fn checkUses(ctx: *Ctx, sc: *const schemam.Schema, path: []const u8, src: []cons
             else => |e| return e,
         },
     };
+    // KT4: a focus call's literal id that no element has (scope.zig `checkFocus`).
+    var sib: Siblings = .{ .ctx = ctx, .dir = dir };
+    for (try scopem.checkFocus(ctx.a, sc, src, file, .{ .ctx = &sib, .read = Siblings.read })) |x| switch (d.report(x.start, x.title, "{s}", .{x.message})) {
+        error.Reported => {},
+        else => |e| return e,
+    };
 }
+
+/// The sibling component templates of a template's directory, from the disk (scope.zig
+/// `Components`).
+const Siblings = struct {
+    ctx: *Ctx,
+    dir: []const u8,
+    fn read(p: *anyopaque, name: []const u8) ?[]const u8 {
+        const s: *Siblings = @ptrCast(@alignCast(p));
+        const path = std.fmt.allocPrint(s.ctx.a, "{s}/{s}.boink", .{ s.dir, name }) catch return null;
+        return Io.Dir.cwd().readFileAlloc(s.ctx.io, path, s.ctx.a, .limited(16 << 20)) catch null;
+    }
+};
 
 const begin_mark = "# boink: generated files (begin)";
 const end_mark = "# boink: generated files (end)";

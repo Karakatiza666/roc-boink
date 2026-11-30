@@ -1,0 +1,7 @@
+── ● UNKNOWN ID ── Bad.boink:9:39
+
+9 | 	<button onclick={|_| Ctx.focus!(ctx, "#name")}>edit</button>
+    	                                     ^
+
+`Ctx.focus!(ctx, "#name")`: no element has `id="name"` in this template, its blocks, snippets and components, so the focus would not move. No element of the template has a static `id`.
+

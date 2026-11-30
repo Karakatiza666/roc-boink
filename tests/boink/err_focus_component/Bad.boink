@@ -1,0 +1,14 @@
+<script lang="roc">
+import core.Ctx
+import Menu
+
+Model : { menu : Menu.Model, open : Bool }
+</script>
+
+<main>
+	{#if open}
+		<button id="close" onclick={|_| open = Bool.False}>close</button>
+	{/if}
+	<Menu state={menu} />
+	<button onclick={|_| ctx.focus_last!("#items")}>last</button>
+</main>

@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Model : { n : I64 }
+</script>
+
+<ul id="menu-list"><li id="menu-item">{n}</li></ul>

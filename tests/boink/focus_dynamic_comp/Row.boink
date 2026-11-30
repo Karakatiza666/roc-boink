@@ -1,0 +1,5 @@
+<script lang="roc" component>
+Model : { n : I64 }
+</script>
+
+<p id="row-{n}">{n}</p>

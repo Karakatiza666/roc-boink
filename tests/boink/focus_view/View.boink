@@ -1,0 +1,19 @@
+<script lang="roc">
+# KT4: a plain view (`{@render Plain.view at plain}`) has elements boink does not see, so
+# boink does not check the literal ids of this template.
+import core.Ctx
+import Plain
+
+Model : { plain : Plain.Model }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { plain: Plain.init }
+</script>
+
+<main>
+	<p id="top">top</p>
+	{@render Plain.view at plain}
+	<button onclick={|_| ctx.focus!("#plain-input")}>plain</button>
+</main>
