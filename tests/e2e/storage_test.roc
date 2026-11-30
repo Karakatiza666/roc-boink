@@ -46,11 +46,9 @@ main! = |_args| {
 	expect_eq!(page, "app.exports.stat_all(13) - window.updates0", "1", HideOneUpdate)?
 	expect_eq!(page, "${stored("kept")} + ' ' + ${stored("late")}", "written null", CanceledWritesNothing)?
 	expect_eq!(page, "app.exports.stat_all(5)", "3", CanceledSettlesNothing)?
-	# The check host reads the engine's promises at an update (runtime.js `apply`), and the
-	# canceled tasks ended with none: show again, so a promise their ends broke (a settle
-	# that reached the block that went) is read before the law.
-	page.find("#show").click!()?
-	wait_eq!(page, "!!document.getElementById('late-wait')", "true", LateWaitsAgain, 40)?
+	# No update comes after the canceled tasks end: the check host reads the engine's
+	# promises at a task end with no ops too (runtime.js `flush`, TC3b), so the law sees
+	# a promise their ends broke (a settle that reached the block that went).
 	law!(page, Law)?
 
 	browser.close!()?

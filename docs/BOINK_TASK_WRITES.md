@@ -3375,7 +3375,7 @@ The same gap at the task's end (the RT1b finding, relayed by the manager: `react
 | `platforms/web/host/host.zig` `roc_settle` | After the table is moved out of its box: when a task runs (`CUR_TASK != NONE`) and it is canceled (`!taskLive(CUR_TASK)`: its block went, its key changed, or JS canceled its key), the table is dropped (`t.decref`) and the engine is not called. A settle outside a task goes to the engine as before |
 | `platforms/web/host/host.zig` `finish_task` | Before `takeReply`, from the slot's kind and owner: the end write of a canceled task (`kind == .task`, `!taskLive`) is dropped with no call and no refresh, and counted in `stat_dropped` (now "replies dropped without a call": block gone, or a canceled task's end write; `app.dropped()` is what RT1i exposes). The check comes before `takeReply` because its `writeFrom` is more than a context: it sets the env, the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!` starts) and allocates, for a write that is not made. A defer still applies however its task ended (R8): defers get their own reply kind, `deferred`, so `finish_task` tells them from a task's end |
 | `examples/storage.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
-| `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host reads the engine's promises only at an update (finding F1). The 300 ms sleep is gone |
+| `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host read the engine's promises only at an update (finding F1; TC3b removes this show). The 300 ms sleep is gone |
 | `tests/desktop/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
 | `tests/spec/specs/react_tasks.web.counts` | "stop": calls 6, keys 2, updates 1, each hole bucket 1 (text 3), as desktop (F2) |
 | `tests/dvui/sched/awaits.scm` (desktop, DVUI) | A route for `/late` (1 s); at the end: show, hide 100 ms later, 1 s, no running task; show again, 1 s, the part `late` (a task that is not canceled still settles). Verdict and trace goldens: `t8 ... cancel (block gone)`, `response canceled`, `settle dropped (canceled)`; `t9 ... settle (0 hole calls)` |
@@ -3406,7 +3406,7 @@ The web mutants ran on the final code (the `roc_settle` one also on the first fo
 
 | Finding | What |
 |---|---|
-| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_test; with it, the settle mutant passed storage_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions |
+| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_test; with it, the settle mutant passed storage_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions. Fixed by TC3b ("TC3b result") |
 | F2: RT1b's web counts | `tests/spec/specs/react_tasks.web.counts` (RT1b) recorded "stop" at 12 calls, 4 keys and 2 updates (every hole bucket twice). With TC3 they are 6, 2 and 1, as desktop; the golden's "stop" lines are updated here. `writes` stays 1 on web against 2 on desktop, which counts the canceled task's dropped end write |
 
 ### TC3.6 Sizes
@@ -3484,3 +3484,60 @@ A component has no `Ctx` handler today (COMPONENT, `err_ctx_component`), so the 
 | ci `dvui-tpl` | pass |
 | `zig build e2e-templates-1` (port from `free-port.sh 1 auto`) | passed 2, failed 0 |
 | `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | passed 11, failed 0 |
+
+## TC3b result: the web check host reads the promises at a task end with no update
+
+Built 2026-11-30 on `9d0aab5`, row TC3b of docs/BOINK_CONSOLIDATE.md (TC3 finding F1). Design `.tmp/design/tc3b.md`. Evidence in `.tmp/tc3b/`.
+
+### TC3b.1 What was changed
+
+| Part | Change |
+|---|---|
+| `platforms/web/www/runtime.js` `flush` | When a task end or a task wait has no ops to apply (`cmd_len`, `effects_len` and `queued` are 0), the check host calls `checkPromises`. Before, only `apply` read the engine's report (`debug_report`). `endTask` calls `flush` first, and a wait calls it in a microtask, so one line covers both. The release host does not call it (`check` is false) |
+| `tests/e2e/storage_test.roc` | The second `#show` and its `LateWaitsAgain` wait are removed. The law comes directly after `CanceledSettlesNothing`, with no update after the canceled tasks end |
+
+The other hosts are not changed. Desktop, DVUI and macOS read the report after each turn or step, with or without ops (F1).
+
+Options that were not used (design 3): a getter on `app.promises` (over the Brotli budget, and it reads late, F3); a drain in the test's law string (a copy of the `checkPromises` decode in each test file); a drain at `endTask` only (it does not cover a wait).
+
+### TC3b.2 Size
+
+The release wasm does not change. runtime.js is one file for the release host and the check host.
+
+| Row | Record (`9d0aab5`) | TC3b | Δ | Budget | Room left |
+|---|---|---|---|---|---|
+| runtime.js raw | 84,841 | 84,903 | +62 | 84,992 | 89 |
+| runtime.js Brotli 11 | 23,651 | 23,668 | +17 | 23,680 | 12 |
+
+### TC3b.3 Revert check (by hand, capped; `.tmp/tc3b/rc-*.log`)
+
+M1 is `roc_settle` in `platforms/web/host/host.zig` without the TC3 line that drops the settle of a canceled task (`if (CUR_TASK != NONE and !taskLive(CUR_TASK)) return ...`). The settle of the canceled `#late` task then reaches `staleSettle`, which reports. M1 does not change `stat_all(5)`, so in storage_test only the law sees M1.
+
+| Run | Host | runtime.js | storage_test | Log |
+|---|---|---|---|---|
+| (i) | M1 | TC3b | Fails: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` | `rc-i-m1-tc3b.log` |
+| (ii) | M1 | TC3b reverted | Passes: the report is not read (the gap) | `rc-ii-m1-notc3b.log` |
+
+The design probes (`.tmp/tc3b/p1-*.log` to `p3-*.log`) show the same pair on a probe test, and no false report with the correct host.
+
+### TC3b.4 Gates
+
+On `9d0aab5` + TC3b, each capped through `JOB_TIER=medium scripts/ci.sh --only STEP` or `scripts/job.sh medium`; `.tmp/tc3b/<gate>.res`.
+
+| Gate | Result |
+|---|---|
+| `e2e-web-1` to `e2e-web-7` (storage_test in part 1) | pass |
+| `spec-web`, `spec-web-mutants-1` to `-3` | pass |
+| `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node` | pass |
+| `scripts/perf-record.sh sizes` | pass, no size over its budget. runtime.js as in TC3b.2. The wasm rows differ from the record by the TC3 deltas of TC3.6 (+99 to +110 B), equal to the TC3 sizes: TC3b adds 0 B to the wasm |
+
+Not run: the desktop, DVUI and macOS gates (no change there).
+
+### TC3b.5 Findings
+
+| Finding | What | Label |
+|---|---|---|
+| F1 | Before TC3b, the web check host read the report only at an update. Desktop, DVUI and macOS read it after each turn or step | code |
+| F2 | After TC3, a correct host makes no report with no ops after it. The only such report is `staleSettle` at a task end, which is a host bug. TC3b adds no pass or fail on a correct host; it lets the law catch such a bug (M1) with no extra update | code, measured |
+| F3 | `E.begin()` tells only the first line while the buffer holds one. An unread task-end line hid the first broken promise of the next update. TC3b reads it at the task end, so this does not occur | code, inferred |
+| F4 | The Brotli room of runtime.js is 12 B after TC3b. A getter on `app.promises` (+46 B Brotli) does not fit without a budget raise | measured |

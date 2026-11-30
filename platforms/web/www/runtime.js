@@ -1476,9 +1476,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (let k = sc.defers.length - 1; k >= 0; k--) if (guarded(() => x.finish_task(sc.defers[k]))) apply();
   }
 
-  // Apply what tasks wrote and started since the last update.
+  // Apply what tasks wrote and started since the last update (or read their promises).
   function flush() {
     if (x.cmd_len() > 0 || x.effects_len() > 0 || queued.length > 0) apply();
+    else if (check) checkPromises();
   }
 
   // Cancel task `id` and its descendants (R6). Its wait gives status 2 at once.
