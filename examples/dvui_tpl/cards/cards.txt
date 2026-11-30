@@ -25,13 +25,13 @@ expect counters started=3 running=0
 expect law
 # A part handler that writes a field no task reads (`seen` of the rome card): nothing
 # starts. Since AW14 the handler writes the relative `seen`, which the engine joins to the
-# use's write base in the settled part too (`/cards[].c.seen`, LC1): 4 hole calls, the
-# holes of that use only (12 before AW14, 6 before LC1b: a settled part under a write base
-# is bounded, so the home card's part holes read its use, not the whole model;
-# docs/BOINK_TASK_WRITES.md "AW14 result", "AW14b result"). The use's holes still read all
-# of its place (AW14b).
+# use's write base in the settled part too (`/cards[].c.seen`, LC1): 2 hole calls, the
+# holes of that use that read `seen` or its place (12 before AW14, 6 before LC1b: a settled
+# part under a write base is bounded; 4 before AW14b step 3: the use's holes read the paths
+# of its state, relative, and its part value holes are in `/@part`;
+# docs/BOINK_TASK_WRITES.md "AW14 result", "AW14b result").
 click button.seen @1
-expect calls 4
+expect calls 2
 expect text button.seen "seen 1" @1
 expect counters started=3
 expect law
@@ -44,9 +44,10 @@ expect count label.wait 1
 expect requests "GET http://cards.test/c/oslo" "GET http://cards.test/c/rome" "GET http://cards.test/c/nowhere" "GET http://cards.test/c/nowhere-fixed"
 expect law
 # The prop every use reads (`unit`): all three start again with the new prop; the
-# nowhere card's running task is canceled.
+# nowhere card's running task is canceled. 4 hole calls (7 before AW14b step 3: the part
+# value holes are in `/@part`).
 click #unit
-expect calls 7
+expect calls 4
 expect text #u "f"
 expect counters started=7 running=3
 expect requests "GET http://cards.test/c/oslo" "GET http://cards.test/c/rome" "GET http://cards.test/c/nowhere" "GET http://cards.test/c/nowhere-fixed" "GET http://cards.test/f/oslo" "GET http://cards.test/f/rome" "GET http://cards.test/f/nowhere-fixed"

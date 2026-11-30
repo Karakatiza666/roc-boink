@@ -3,8 +3,11 @@
 # target. Its handlers write the paths of its state, relative (`click n`); the engine joins
 # them to the use's write base (`/a`, `/rows[].c`), so a click in one use calls no hole of
 # another use. In the `{#if}` branch too: the engine compiles the branch on its own, with
-# the label context and the base of its slot (LC1). Its holes still read all of the use's
-# place (AW14b narrows them).
+# the label context and the base of its slot (LC1). AW14b: its holes read the paths of its
+# state, relative (`n`), which the engine joins to the same base; a prop hole (`{label}`)
+# reads the use's scope. A node that holds a prop hole gets no narrowed scope (the nesting
+# rule): the `{#if}` (a prop hole in its branch) and the `ab` label (a state attribute and
+# a prop text).
 Model : { n : U64, k : U64 }
 
 Props : { label : Str }
@@ -14,12 +17,16 @@ Props : { label : Str }
 	<label class="lab">{label}</label>
 	<label class="n">{n}</label>
 	<label class="k">{k}</label>
+	<label class="ab" opacity={if n > 0 100 else 80}>{label}</label>
 	<button class="inc" onclick={|_| n = n + 1.U64}>inc</button>
 	<!-- A handler that writes two fields: two labels. -->
 	<button class="both" onclick={|_| n = n + 10.U64; k = k + 1.U64}>both</button>
 	<!-- A handler in a branch: its `click k` joins the base of the use, not the root. -->
 	{#if n > 0}
-		<button class="kb" onclick={|_| k = k + 1.U64}>k</button>
+		<row class="br">
+			<button class="kb" onclick={|_| k = k + 1.U64}>k</button>
+			<label class="lb">{label}</label>
+		</row>
 	{:else}
 		<label class="no">no</label>
 	{/if}

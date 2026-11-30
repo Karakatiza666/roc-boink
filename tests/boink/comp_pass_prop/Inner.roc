@@ -54,13 +54,18 @@ boink_view = |scope, props|
 # in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
 # (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
 
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "n"
+
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 3, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "inner", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: " ", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

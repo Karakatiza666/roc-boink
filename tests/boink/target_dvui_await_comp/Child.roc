@@ -142,7 +142,7 @@ boink_part_0 = |scope, props, boink_v0|
 		"column",
 		[Static("class", "part")],
 		[
-			View.node("label", [Static("class", "got")], [TextOf(|m, env, d| boink_texts_p0(2, scope, props, boink_v0, m, env, d))]),
+			View.node("label", [Static("class", "got")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p0(2, scope, props, boink_v0, m, env, d)))]),
 			View.node("button", [Static("class", "again"), On("click q", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
 			Await(
 				|m, env, d| boink_texts_p0(3, scope, props, boink_v0, m, env, d),
@@ -165,7 +165,7 @@ boink_texts_p1 = |boink_i, _scope, _props, _boink_v0, boink_v1, _m, _env, _d|
 	}
 
 boink_part_1 = |scope, props, boink_v0, boink_v1|
-	View.node("label", [Static("class", "got2")], [TextOf(|m, env, d| boink_texts_p1(4, scope, props, boink_v0, boink_v1, m, env, d))])
+	View.node("label", [Static("class", "got2")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p1(4, scope, props, boink_v0, boink_v1, m, env, d)))])
 
 # ---- {:catch} Child.boink:32:2: the part's tables and view; `boink_v2` is its value ----
 
@@ -180,12 +180,16 @@ boink_texts_p2 = |boink_i, _scope, _props, boink_v2, _m, _env, _d|
 	}
 
 boink_part_2 = |scope, props, boink_v2|
-	View.node("label", [Static("class", "err")], [TextOf(|m, env, d| boink_texts_p2(5, scope, props, boink_v2, m, env, d))])
+	View.node("label", [Static("class", "err")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p2(5, scope, props, boink_v2, m, env, d)))])
 
 # ---- tree ----
 boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)
 
 boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))
+
+# A label scope (AW14b): relative labels, which the engine joins to the use's write
+# base; `/@part` for a node that reads only part values.
+boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
 boink_view = |scope, props|
 	View.node(
@@ -193,7 +197,7 @@ boink_view = |scope, props|
 		[Static("class", "child")],
 		[
 			View.node("button", [Static("class", "bump"), boink_on(scope, props, "click n", 0, 0)], [View.text("bump")]),
-			View.node("label", [Static("class", "n")], [TextOf(boink_t(scope, props, 0))]),
+			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(scope, props, 0))])),
 			Await(
 				boink_t(scope, props, 1),
 				View.node("label", [Static("class", "wait")], [View.text("wait")]),

@@ -56,10 +56,12 @@ main! = |_args| {
 	# so the host refreshes, not one row. Since AW14 the handler writes the relative `tags`,
 	# which the engine joins to the use's write base in the settled part (`/rows[].c.tags`), so
 	# only that use's holes are called. Since LC1b a settled part under a write base is
-	# bounded, so use 1's part holes and keys read its use, not the whole model: 7 hole calls
-	# and 1 keys call (24 and 4 before AW14, 12 and 2 before LC1b). The tag goes; no start.
+	# bounded, so use 1's part holes and keys read its use, not the whole model. Since AW14b
+	# step 3 a component's holes read the paths of its state under the base, and its part
+	# value holes are in `/@part`: 4 hole calls and 1 keys call (24 and 4 before AW14, 12 and 2
+	# before LC1b, 7 and 1 before AW14b step 3). The tag goes; no start.
 	page.find("#row-2 em.tag:first-of-type").click!()?
-	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")} + '|' + app.stats.calls + '|' + app.stats.keys", "9|7|1|z|7|1", DropTag)?
+	expect_eq!(page, "${counts} + '|' + ${all_text("#row-2 .tag")} + '|' + app.stats.calls + '|' + app.stats.keys", "9|7|1|z|4|1", DropTag)?
 	law!(page, LawDropTag)?
 
 	# A write of `a.n`: the key of use 1 is the same, no start; its part shows the new `n`.

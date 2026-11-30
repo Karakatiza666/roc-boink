@@ -3284,3 +3284,66 @@ runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with
 | ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_tpl_test DropTag `7\|1`) (medium) | pass |
 | ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
 | Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |
+
+### AW14b.6 Step 3: relative read labels in a component (gen.zig, base `b47dd14`)
+
+The design's step 2 (option A3, section 2.4). Evidence in `.tmp/aw14b3/`.
+
+| Part (`zig/boink/src/gen.zig`) | Change |
+|---|---|
+| `readSet` | `boundBits` in a component too: a state path is a relative label (`n`, `tags`; `g.fields` are the component's Model). A prop, `model` alone and an index read stay all: the label scope of the use's place |
+| `viewLabels`, `scopeLit`, `viewScope` | A component's view and part views have labels. `scopeLit` in a component gives relative labels, which the engine joins to the use's write base (rule R), and no scope for all (not `/`). A `Ctx` element, a nested use (`labels all`) and a subscription get no scope. An each gets one plain scope (the union of keys and hole), never a pair. Handlers keep `compEvent` |
+| Nesting rule (`readsUse`, design F7) | In a component a node gets a narrowed scope only if no node under it reads the use's scope: a hole, keys or key that reads all, a handler with no write labels, a nested use. Under it: element children (SC1a's own texts too), the branches of a switch, the `{#key}` child, the item of an each, the pending part and the settled parts of an await. A node that fails the rule gets no scope (wider, never stale) |
+| Branches and parts | In a component `emitBranch` and the `.key` arm keep the scope in effect (the branch is bounded under the base, LC1b). A component's part has no `/@part` root: its root scope is its await's (`partRootScope`); a part node that reads only part values gets `/@part` |
+| Op list (html, macOS) | A component template gets the label table of its relative paths (op 7 `n` 2), its branch templates too, and its holes get masks. A component with no op list hole that names a path has no table (`opMasks`) |
+| `boink explain` | The component header says its holes read the paths of its state under each use's base; a hole row says `reads n`; a part row says its root is in its await's scope |
+| `boink_scope` | Defined in a component that has a scope (also when the only scope is an index mark) |
+
+Golden diffs (only component modules): `await_comp/Child` (.roc, .explain.txt), `comp_pass_prop/Inner.roc` (table, mask), `m2/Counter` (.roc, .explain.txt), `target_dvui_await_comp/Child` (.roc, .explain.txt), `target_dvui_comp/Tally` (.boink, .roc, .roc.map, .explain.txt). The other 47 golden modules of tests/boink (the 9 `target_macos_*` modules among them; none has a component) made again with the step's boink: 0 diff lines.
+
+New cases: `target_dvui_comp/Tally.boink` has `label.ab` (an opacity hole that reads `n` and a prop text) and a `{label}` in its `{#if}` branch; `comp.txt` checks both after `click #title`, with the law. `examples/parts_tpl/Counter.boink` has a `{label}` in its `{#if}` branch; `parts_test.roc` has a title step with the law and the item `+` count (PARTS_INC_CALLS). gen unit test "component read labels (AW14b)"; the tests "view lowering (DL)" and "await component (AW6.3)" follow.
+
+Hole calls (step 1 column: `cards.txt`, `parts_test` and DropTag measured with step 1's gen.zig and this step's test files, `.tmp/aw14b3/mut/BASE`; `comps.txt` as step 1 left it):
+
+| Script, step | Step 1 | Step 3 |
+|---|---|---|
+| `cards.txt` `click button.seen @1`, `fix`, `#unit`, `drop @1` | 4, 2, 7, 1 | 2, 2, 4, 1 |
+| `comps.txt` `#other`, `bump @2`, `#edit-a`, `#title`, `drop @1` | 1, 2, 2, 4, 1 | 1, 2, 1, 2, 1 |
+| `comp.txt` `inc @1`, `kb`, `inc @0`, `kb @0`, `inc @3`, `both @2`, `both @0`, `#other`, `#title` (7 holes for each use) | 7, 7, 7, 8, 7, 7, 8, 1, 28 | 6, 6, 6, 7, 6, 7, 8, 1, 20 |
+| `comps_tpl_test` DropTag (calls, keys) | 7, 1 | 4, 1 |
+| `parts_test` item `+` | 5 | 4 |
+| Sum cards / comps | 14 / 10 | 9 / 7 |
+
+The `comp.txt` step 1 column is inferred (every hole of the use for a state write, every hole of every use for `title`); the others are measured. In `comp.txt` the nesting rule costs: the `{#if}` and `label.ab` hold a prop hole, so their `n` holes read the use's scope, and a state write of a use calls its 5 holes that read that scope. The use's scope holds the place and the lists, so a prop hole is still called by a state write of its use (design A4, a later row).
+
+Mutants (each applied to gen.zig, then boink made, every golden made again, `dvui-tpl` run with the `expect calls` lines of the 3 count scripts left out so that every count shows, then reverted; `.tmp/aw14b3/mut/<name>/`):
+
+| Mutant | Killed by |
+|---|---|
+| M2a: no nesting rule | golden `target_dvui_comp/Tally.roc`; `comp.txt` `click #title`: render law broken (`label.ab` and `label.lb` stay `t`) |
+| M2b: `/` for all in a component | not killed: equivalent. The nesting rule gives no scope to every node whose set is all before `scopeLit` sees it (0 golden diff, the same counts) |
+| M2c: no `/@part` for a part value hole | goldens `await_comp/Child.roc`, `target_dvui_await_comp/Child.roc`; `cards.txt` `seen @1` 3 calls (not 2) |
+| M2d: absolute labels in a component | goldens `await_comp`, `target_dvui_await_comp`, `target_dvui_comp`; `cards.txt` `seen @1`: render law broken |
+| M2e: a pair scope for an each in a component | not killed: equivalent. In a component the keys set, `select=` and the outer-field hole are all (`lowerEach`), so the "a side is all" fallback gives one plain scope without the component branch; a golden each with `select=` or outer fields cannot tell them apart, so none was added |
+| M2f: no label table in a component (masks only) | goldens `await_comp/Child.roc`, `comp_pass_prop/Inner.roc`, `m2/Counter.roc`; e2e-templates-2: `parts_test` (the counter's `{count}` stays `Sum: 0` after `+`) and `comps_tpl_test` (LawBumpA: broken promise, a hole changed after a handler whose write set the template states). A mask with no table is not all: its bits name nothing |
+
+Size (`scripts/perf-record.sh sizes` on `b47dd14` + step 3; the record is still of `88785ea`):
+
+| Row | Record (`88785ea`) | Step 3 | Against `b47dd14` |
+|---|---|---|---|
+| counter, jsbench, todomvc, outer_tpl, jsbench_tpl, todomvc_tpl | 74,821, 97,000, 120,621, 73,620, 85,822, 103,420 | 74,732, 96,911, 120,532, 73,531, 85,733, 103,331 | 0 (record -2 for step 1, -87 for the handoff) |
+| stress, shared, widgets, speed/jsbench_tpl | 147,398, 101,176, 325,240, 105,198 | 147,196, 101,021, 325,152, 105,097 | 0 (the handoff's -200, -153, -86, step 1's -12) |
+| parts_tpl (components; recorded only, budget -) | 111,918 | 112,096 | about +267 (`b47dd14` not measured: 111,916 at step 1 less the handoff's -87 to -89) |
+
+The rows without a component equal `b47dd14` (their generated code is byte-identical; the deltas against the record are those of step 1 and the handoff). parts_tpl grows by the relative scopes in its part views, the label table and masks of `Counter`, and the new `{label}` in its branch. No row is over its budget; runtime.js 84,841 B raw, 23,651 B Brotli (unchanged).
+
+Gates (on `b47dd14` + step 3, each capped through `scripts/job.sh` or `JOB_TIER=medium scripts/ci.sh --only STEP`; `.tmp/aw14b3/<gate>.res`):
+
+| Gate | Result |
+|---|---|
+| every golden module of tests/boink made again (`regen.res`) | 56 modules, 0 diff lines |
+| `zig build boink-test` | 265 PASS, 0 FAIL |
+| `zig build boink-lsp-test` | pass, lsp 0 failed |
+| ci `dvui-tpl` (the new counts), `dvui-check`, `macos-engine`, `e2e-web-2` | pass |
+| `e2e-templates-1`, `e2e-templates-2` | 16/16, 11/11 (parts_test, comps_tpl_test DropTag `4\|1`) |
+| `scripts/perf-record.sh sizes` | pass, no row over its budget |

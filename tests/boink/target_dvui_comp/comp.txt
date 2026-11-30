@@ -2,51 +2,58 @@
 # Tally is used at the root field `a` (@0) and in each of the 3 rows of `rows` (@1 to @3),
 # every use with label={title}. A handler writes the relative `click n`; the engine joins it
 # to the use's write base: `/a.n` at the root use, `/rows[].c.n` in an item use (an item
-# label: the list stays). So a click in one use calls no hole of another use. Its holes
-# still read all of the use's place (AW14b): its 3 text holes and the key of its `{#if}`.
+# label: the list stays). So a click in one use calls no hole of another use. AW14b step 3:
+# its holes read the paths of its state under the same base (`{n}` reads `rows[].c.n`), a
+# prop hole reads the use's scope (place, lists, props). Its prop holes: `label.lab`, the
+# text of `label.ab` and `label.lb` in the `{#if}` branch. By the nesting rule `label.ab`
+# (an opacity hole that reads `n`, and a prop text) and the `{#if}` (its branch holds a prop
+# hole) get no narrowed scope: their `n` holes read the use's scope too. So a state write
+# of a use calls 5 holes besides the ones that read the written path.
 sim
 expect texts label.n "0" "0" "0" "0"
 expect law
-# An item use's click: the 4 holes of that use. No hole of another use, and not `{r.x}` of
-# the same row (it reads `/rows.x` alone, AW13).
+# An item use's click: `{n}` and the 4 holes that read the use's scope (lab, the ab
+# opacity and text, the key), and the branch's prop hole as it mounts. No hole of another
+# use, not `{k}`, and not `{r.x}` of the same row (it reads `/rows.x` alone, AW13).
 click button.inc @1
-expect calls 4
+expect calls 6
 expect texts label.n "0" "1" "0" "0"
 expect law
 # The handler in the `{#if}` branch of that use (AW14 D2 with LC1): the engine compiles the
 # branch on its own, and its `click k` joins the write base of the slot, `/rows[].c.k`.
 # Without the base in the label context, `k` is the root path `k`: no hole reads it, `{k}`
-# stays stale and the render law breaks here.
+# stays stale and the render law breaks here. `{k}` and the 5 holes that read the use's
+# scope (4 before AW14b step 3, when the use had 4 holes).
 click button.kb
-expect calls 4
+expect calls 6
 expect texts label.k "0" "1" "0" "0"
 expect law
-# The root use's click: its 4 holes (not the parent's `{a.k}`).
+# The root use's click: as @1 (not the parent's `{a.k}`).
 click button.inc @0
-expect calls 4
+expect calls 6
 expect texts label.n "1" "1" "0" "0"
 expect law
 # The root use's branch handler: `/a.k`, which the parent's `{a.k}` reads too.
 click button.kb @0
-expect calls 5
+expect calls 7
 expect texts label.k "1" "1" "0" "0"
 expect text #ak "1"
 expect law
 # Another row: as the first.
 click button.inc @3
-expect calls 4
+expect calls 6
 expect texts label.n "1" "1" "0" "1"
 expect law
 # A handler that writes two fields: both labels.
 click button.both @2
-expect calls 4
+expect calls 7
 expect texts label.n "1" "1" "10" "1"
 expect texts label.k "1" "1" "1" "0"
 expect law
 # At the root use: its holes and the parent's `{a.k}` (it reads `/a.k`, which `click n`
 # alone would miss: the second label is needed).
 click button.both @0
-expect calls 5
+expect calls 8
 expect texts label.n "11" "1" "10" "1"
 expect texts label.k "2" "1" "1" "0"
 expect text #ak "2"
@@ -56,9 +63,13 @@ click #other
 expect calls 1
 expect text #o "1"
 expect law
-# A write of `title` (the prop of every use): every hole of every use (they read all of
-# their place, `title` among it).
+# A write of `title` (the prop of every use): the 5 holes of each use that read its scope
+# (`title` is in it), not `{n}` or `{k}`: 20 of the 28 holes of the 4 uses (every hole
+# before AW14b step 3). The prop holes in the branch and in `label.ab` show the new title:
+# a narrowed scope of `n` around them (no nesting rule) would leave them stale here.
 click #title
-expect calls 16
+expect calls 20
 expect texts label.lab "tx" "tx" "tx" "tx"
+expect texts label.lb "tx" "tx" "tx" "tx"
+expect texts label.ab "tx" "tx" "tx" "tx"
 expect law
