@@ -1069,9 +1069,10 @@ fn addDvuiRelease(b: *std.Build, with_dvui: bool, target: std.Build.ResolvedTarg
 
 /// Phase 13: the desktop host's WebSockets (`ws.zig`, `transport.zig`) import the
 /// `tls_records` package (a path dependency, never fetched).
-/// The modules every desktop host build imports: the TLS record layer and the engine
-/// shared with the block host (hostlib/engine/, as module `boink_engine`; the target and
-/// optimize mode are the host's).
+/// The modules every desktop host build imports: the TLS record layer, the engine
+/// shared with the block host (hostlib/engine/, as module `boink_engine`) and the native
+/// hosts' store (hostlib/store.zig, as module `store`; the target and optimize mode are the
+/// host's).
 /// `spec-dvui` (docs/BOINK_SPECS.md 6.2, SP3): the spec host (`main_spec.zig`: `main.zig`
 /// with the test-only spec driver `specsteps.zig`, `--boink-spec FILE`; no DVUI) as one
 /// object; scripts/spec-driver.sh emits each spec's step lines (tests/spec/emit.roc
@@ -1129,6 +1130,8 @@ fn addSpecDvuiWalk(b: *std.Build, roc: []const u8, with_dvui: bool, target: std.
 fn addTls(b: *std.Build, m: *std.Build.Module) void {
     m.addImport("tls_records", b.dependency("tls_records", .{}).module("tls_records"));
     m.addImport("boink_engine", b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig") }));
+    // ST1b: storage and picked files (hostlib/store.zig, the macOS adapter's store).
+    m.addImport("store", b.createModule(.{ .root_source_file = b.path("hostlib/store.zig") }));
     // CSS M3: the Zig port of Taffy (zig/taffy, a path dependency) for `layout: css`.
     m.addImport("taffy", b.dependency("taffy", .{}).module("taffy"));
 }
@@ -1270,6 +1273,8 @@ fn addDvuiTestReal(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTar
         // Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.
         .{ .name = "fsprobe", .src = "tests/dvui/apps/fsprobe.roc" },
         .{ .name = "pureloop", .src = "tests/dvui/apps/pureloop.roc" },
+        // ST1b: the local storage file across two starts.
+        .{ .name = "storeprobe", .src = "tests/dvui/apps/storeprobe.roc" },
     };
     const run = b.addSystemCommand(&.{ "sh", "tests/dvui/real/run.sh", roc });
     var last: *std.Build.Step = &host_obj.step;

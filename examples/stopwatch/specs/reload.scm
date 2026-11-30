@@ -1,15 +1,18 @@
-; examples/macos/stopwatch_tpl/specs/reload.scm on the web app (examples/stopwatch.roc), with
-; `#clock` for the time. A lap the setup put in the store shows from the start. A reload
-; loads the page again (a fresh start on native): the running watch is gone, and the lap it
-; kept in the store comes back. The store is seeded before the first load only, so a reload
-; keeps what the app wrote.
+; examples/macos/stopwatch_tpl/specs/reload.scm on the web app (examples/stopwatch.roc) and
+; its DVUI twin (examples/dvui/stopwatch.roc), with `#clock` for the time (and `expect-count
+; ... 1` for `expect-visible`, as initial.scm). A lap the setup put in the store shows from
+; the start. A reload loads the page again (a fresh start on native, desktop and DVUI): the running
+; watch is gone, and the lap it kept in the store comes back. The store is seeded before the
+; first load only, so a reload keeps what the app wrote.
 (test "Stopwatch: reload keeps the laps"
   (setup
     (app "examples/stopwatch.roc")
-    (hosts native web desktop)
+    (app "examples/dvui/stopwatch.roc" dvui)
+    (hosts native web desktop dvui dvui-walk)
+    (seed 1)
     (local-storage "laps" "50"))
   (steps
-    (expect-visible (text "Lap 1: 0:00.50"))
+    (expect-count (text "Lap 1: 0:00.50") 1)
     (click (role button :name "Start"))
     (advance 300)
     (click (role button :name "Lap"))
@@ -17,9 +20,9 @@
     (reload)
     (expect-subs 0)
     (expect-text (css "#clock") "0:00.00")
-    (expect-visible (role button :name "Start"))
-    (expect-visible (text "Lap 2: 0:00.30"))
-    (expect-visible (text "2 laps"))
+    (expect-count (role button :name "Start") 1)
+    (expect-count (text "Lap 2: 0:00.30") 1)
+    (expect-count (text "2 laps") 1)
     (click (role button :name "Start"))
     (advance 200)
     (expect-text (css "#clock") "0:00.20")

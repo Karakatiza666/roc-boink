@@ -64,6 +64,7 @@ const cull = @import("cull.zig");
 const widgets3 = @import("widgets3.zig");
 /// Window decorations drawn by the host (Wayland without server-side decorations).
 const decor = @import("decor.zig");
+const tasks = @import("tasks.zig");
 /// CSS M1: the cascade on the tree (stylesheets, inline CSS), run before each walk.
 pub const style = @import("style.zig");
 /// CSS M3: Taffy layout (`layout.zig`) placed with `Options.rect` in `layout: css` windows.
@@ -1039,6 +1040,9 @@ pub const Walker = struct {
         const clicked = bw.clicked();
         bw.deinit();
         if (clicked) w.push(h, "click", "");
+        // A file button (`Dvui.file_button`, ST1b): the click opens the chooser; its answer
+        // is the node's `picked` event (the window loop, `tasks.takePicked`).
+        if (clicked and w.tree.attrOf(h, "picks") != null) tasks.chooseFiles(h, n.gen);
     }
 
     /// `window`, `column`, `row`, `flow`, `stack`, `grid` (and unknown tags, as a

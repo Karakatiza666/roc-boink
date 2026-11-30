@@ -1,8 +1,8 @@
 test "Stopwatch: initial"
 ok 1 expect-text css "#clock" "0:00.00"
 ok 2 expect-disabled role button "Lap" true
-ok 3 expect-visible role button "Start"
-ok 4 expect-visible text "Press Lap while the watch runs."
+ok 3 expect-count role button "Start" 1
+ok 4 expect-count text "Press Lap while the watch runs." 1
 ok 5 expect-no-storage "laps"
 ok 6 expect-law
 passed 6 of 6

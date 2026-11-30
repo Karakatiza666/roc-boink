@@ -533,7 +533,7 @@ pub fn Engine(comptime Sink: type) type {
 
         /// Unmount everything and drop every Roc value the engine holds: the model,
         /// the env list and the lowered templates. Afterwards no Roc allocation of the
-        /// engine is live.
+        /// engine is live, and `start` may follow.
         pub fn deinit() void {
             if (Core.BLOCKS.items.len > 0 and blk(0).live) Core.removeBlock(0);
             abi.roc_drop_model(Core.MODEL);
@@ -555,6 +555,16 @@ pub fn Engine(comptime Sink: type) type {
             Core.freeCounters();
             PRINTED.deinit(gpa);
             PRINTED = .empty;
+            // Empty again (a deinit leaves them undefined), so a start can follow: the spec
+            // step `reload` (ST1b) starts the engine again in the same process.
+            LOWERED = .empty;
+            Core.BLOCKS = .empty;
+            Core.FREE_BLOCKS = .empty;
+            Core.ENV = .empty;
+            Core.STEPS = .empty;
+            Core.STEP_BYTES = .empty;
+            Core.SEL_OLD = .empty;
+            Core.REPORT = .empty;
         }
 
         // -------------------------------------------------------------------

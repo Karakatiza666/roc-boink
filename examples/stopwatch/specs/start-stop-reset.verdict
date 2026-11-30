@@ -5,8 +5,8 @@ ok 3 advance 1250
 ok 4 expect-text css "#clock" "0:01.25"
 ok 5 click role button "Lap"
 ok 6 expect-storage "laps" "125"
-ok 7 expect-visible text "Lap 1: 0:01.25"
-ok 8 expect-visible text "1 lap"
+ok 7 expect-count text "Lap 1: 0:01.25" 1
+ok 8 expect-count text "1 lap" 1
 ok 9 advance 500
 ok 10 click role button "Stop"
 ok 11 expect-subs 0
@@ -16,7 +16,7 @@ ok 14 advance 1000
 ok 15 expect-text css "#clock" "0:01.75"
 ok 16 click role button "Reset"
 ok 17 expect-text css "#clock" "0:00.00"
-ok 18 expect-visible text "Press Lap while the watch runs."
+ok 18 expect-count text "Press Lap while the watch runs." 1
 ok 19 expect-no-storage "laps"
 ok 20 expect-law
 passed 20 of 20

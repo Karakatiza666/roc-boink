@@ -1204,6 +1204,19 @@ Dvui :: [].{
 	on_files : (List(Str), s -> s) -> Prop(s, w) where [w.accepts_box : w -> {}]
 	on_files = |k| Prop.one(On("files", 0, Pure(|s, _, _, ev| k(ev.split_on("\n").keep_if(|p| p != ""), s))))
 
+	## Picked files as handles (core `Ctx.picked`: the files a `file_button`'s chooser
+	## picked, or the files dropped on this node), for `Ctx.read_file!`, `digest_file!`,
+	## `save_copy!` and the rest. `on_files` gives OS paths instead (for `File.read!`).
+	## The innermost node with `on_files` or `on_picked` under the drop point gets them.
+	on_picked : ({ files : List(Ctx.FileInfo), refused : U64 }, s -> s) -> Prop(s, w) where [w.accepts_box : w -> {}]
+	on_picked = |k| Prop.one(On("picked", 0, Pure(|s, _, _, ev| k(Ctx.picked(ev), s))))
+
+	## A button that opens the system's file chooser (several files); the files the user
+	## picks come to its `on_picked` as handles, as a web `<input type=file>`'s do.
+	## `Dvui.file_button("Choose files…", [Dvui.on_picked(|got, m| ...)])`.
+	file_button : Str, List(Prop(s, Dvui.Button)) -> View(s)
+	file_button = |caption, props| View.node("button", flat(props).append(Static("picks", "many")), [View.text(caption)])
+
 	## Files dropped anywhere on the window of this node that no `on_files` node took.
 	on_files_dropped : (List(Str), s -> s) -> View(s)
 	on_files_dropped = |k| Sub("window", "files", On("files", 0, Pure(|s, _, _, ev| k(ev.split_on("\n").keep_if(|p| p != ""), s))))

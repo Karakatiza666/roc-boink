@@ -10,7 +10,8 @@
 //!   completion to the waiting task (200 and the path, 7 dismissed, 6 and SDL's error)
 //!   through the completion queue, which wakes the window. A canceled task's answer
 //!   arrives later and is dropped as stale; the dialog itself stays until the user
-//!   closes it (SDL has no call to close a dialog).
+//!   closes it (SDL has no call to close a dialog). `what` 3 (ST1b, a file button's
+//!   `Dvui.file_button`) opens several files: the answer's text is their paths, one a line.
 const std = @import("std");
 const dvui = @import("dvui");
 const completion = @import("completion.zig");
@@ -49,6 +50,8 @@ fn clipboardSet(text: [:0]const u8) void {
 const Pending = struct {
     queue: *completion.Queue,
     waiter: completion.Waiter,
+    /// `what` 3: every picked path, one a line.
+    many: bool = false,
     strings: std.ArrayList([:0]u8) = .empty,
     filters: std.ArrayList(c.SDL_DialogFileFilter) = .empty,
 
@@ -66,10 +69,11 @@ const Pending = struct {
     }
 };
 
-/// `spec`: `title\0default\0label\0ext,ext\0...` (kind 35). `what`: 0 open, 1 save, 2 dir.
+/// `spec`: `title\0default\0label\0ext,ext\0...` (kind 35). `what`: 0 open, 1 save, 2 dir,
+/// 3 open several (a file button).
 fn choose(queue: *completion.Queue, waiter: completion.Waiter, what: u64, spec: []const u8) bool {
     const p = gpa.create(Pending) catch return false;
-    p.* = .{ .queue = queue, .waiter = waiter };
+    p.* = .{ .queue = queue, .waiter = waiter, .many = what == 3 };
     build(p, what, spec) catch {
         p.free();
         return false;
@@ -103,6 +107,7 @@ fn build(p: *Pending, what: u64, spec: []const u8) !void {
     if (title.len > 0) _ = c.SDL_SetStringProperty(props, c.SDL_PROP_FILE_DIALOG_TITLE_STRING, try p.dupe(title));
     if (def) |d| _ = c.SDL_SetStringProperty(props, c.SDL_PROP_FILE_DIALOG_LOCATION_STRING, d);
     if (window) |w| _ = c.SDL_SetPointerProperty(props, c.SDL_PROP_FILE_DIALOG_WINDOW_POINTER, w);
+    if (what == 3) _ = c.SDL_SetBooleanProperty(props, c.SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, true);
     if (p.filters.items.len > 0) {
         _ = c.SDL_SetPointerProperty(props, c.SDL_PROP_FILE_DIALOG_FILTERS_POINTER, p.filters.items.ptr);
         _ = c.SDL_SetNumberProperty(props, c.SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, @intCast(p.filters.items.len));
@@ -129,5 +134,13 @@ fn answered(userdata: ?*anyopaque, filelist: [*c]const [*c]const u8, filter: c_i
         p.queue.postOrStatus(p.waiter, 7, 0, "", "");
         return;
     }
-    p.queue.postOrStatus(p.waiter, 200, 0, std.mem.span(@as([*:0]const u8, @ptrCast(filelist[0]))), "");
+    if (!p.many) return p.queue.postOrStatus(p.waiter, 200, 0, std.mem.span(@as([*:0]const u8, @ptrCast(filelist[0]))), "");
+    var paths: std.ArrayList(u8) = .empty;
+    defer paths.deinit(gpa);
+    var i: usize = 0;
+    while (filelist[i] != null) : (i += 1) {
+        if (i > 0) paths.append(gpa, '\n') catch return p.queue.postOrStatus(p.waiter, 6, 0, "OutOfMemory", "");
+        paths.appendSlice(gpa, std.mem.span(@as([*:0]const u8, @ptrCast(filelist[i])))) catch return p.queue.postOrStatus(p.waiter, 6, 0, "OutOfMemory", "");
+    }
+    p.queue.postOrStatus(p.waiter, 200, 0, paths.items, "");
 }

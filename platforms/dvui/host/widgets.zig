@@ -46,6 +46,7 @@ const windows_mod = @import("windows.zig");
 const assets = @import("assets.zig");
 /// Widgets 3: enter animations (`transition` on dialog and expander), table columns.
 const widgets3 = @import("widgets3.zig");
+const tasks = @import("tasks.zig");
 
 const Walker = walk_mod.Walker;
 const Ctx = walk_mod.Ctx;
@@ -1527,14 +1528,15 @@ fn schemeSubs(w: *Walker) void {
 
 /// Files dropped at `p` (physical, in the main window or a child window's own
 /// coordinates: `win` its window node, NONE for the main one): the innermost walked
-/// node with `on_files` under the point gets a `files` record (paths joined by
-/// newlines), else the window's `on_files_dropped` subscriptions. False: nobody took them.
+/// node with `on_files` or `on_picked` under the point gets a `files` record (paths joined
+/// by newlines) or a `picked` one (the files as handles, `tasks.pickPaths`; ST1b), else the
+/// window's `on_files_dropped` subscriptions. False: nobody took them.
 pub fn dropFiles(w: *Walker, win_dvui: *dvui.Window, win: u32, p: dvui.Point.Physical, paths: []const u8) bool {
     var best: u32 = NONE;
     var depth_best: usize = 0;
     for (w.tree.nodes.items, 0..) |*nd, i| {
         const hh: u32 = @intCast(i);
-        if (!nd.live or nd.kind == .root or w.tree.handlerOf(hh, "files") == null) continue;
+        if (!nd.live or nd.kind == .root or (w.tree.handlerOf(hh, "files") == null and w.tree.handlerOf(hh, "picked") == null)) continue;
         const wn = windowNodeOf(w, hh);
         if (win != NONE and wn != win) continue;
         var buf: [16]u8 = undefined;
@@ -1549,7 +1551,12 @@ pub fn dropFiles(w: *Walker, win_dvui: *dvui.Window, win: u32, p: dvui.Point.Phy
         }
     }
     if (best != NONE) {
-        w.inject(best, "files", paths);
+        if (w.tree.handlerOf(best, "files") != null) w.inject(best, "files", paths);
+        if (w.tree.handlerOf(best, "picked") != null) {
+            const text = tasks.pickPaths(paths);
+            defer std.heap.c_allocator.free(text);
+            w.inject(best, "picked", text);
+        }
         return true;
     }
     const before = w.queue.items.len;

@@ -423,6 +423,12 @@ fn frame() u32 {
     st.win.begin(nstime) catch fatal("DVUI begin failed");
     st.back.addAllEvents(&st.win) catch fatal("DVUI events failed");
     takeDrops();
+    // ST1b: the files a file button's chooser picked, as its node's `picked` event.
+    while (tasks.takePicked()) |pk| {
+        defer gpa.free(pk.text);
+        const nd = st.tree.node(pk.node);
+        if (nd.live and nd.gen == pk.gen) st.walker.inject(pk.node, "picked", pk.text);
+    }
     if (st.input) |in| in.inject();
     // The system color scheme, every frame (SDL caches it; a change is an SDL event,
     // so it wakes the loop): `theme_auto` and the base theme follow it live.

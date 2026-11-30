@@ -299,6 +299,12 @@ pub fn apply(st: *Style, name: []const u8, value: []const u8) Result {
                 return N;
             }
         }.f },
+        // ST1b: a file button (`Dvui.file_button`): its click opens the file chooser (walk.zig).
+        .{ "picks", struct {
+            fn f(_: *Style, v: []const u8) ?Dirty {
+                return if (std.mem.eql(u8, v, "many")) N else null;
+            }
+        }.f },
         .{ "class", struct {
             fn f(_: *Style, _: []const u8) ?Dirty {
                 return N;
@@ -877,6 +883,7 @@ test "every prop name of packages/dvui/Dvui.roc has a parser" {
         .{ "col_sizes", "120 fill fit 20%" }, .{ "shapes", "R 1 2 3 4 @primary" }, .{ "series", "-\ta\t0 1" },
         .{ "a11y", "Save" }, .{ "caption", "Email" }, .{ "fit", "cover" }, .{ "line_height", "1.5" },
         .{ "suggest", "a\nb" }, .{ "width", "50%" }, .{ "hover:shadow", "0 2 4 @text" },
+        .{ "picks", "many" },
     };
     // Widgets 3.
     const cases3 = [_][2][]const u8{

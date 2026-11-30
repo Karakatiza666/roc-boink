@@ -3,7 +3,7 @@
 # HTTP pool, stdin and stdout threads, the completion queue) against the local servers
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of routes.json.
 #
-#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP
+#   run.sh ROC STDIO LINES DASHBOARD SEARCH UPLOADS CHECKS SIGNUP TOOL CHAT TICKER WSPROBE FSPROBE PURELOOP STOREPROBE
 #
 # ROC is the compiler (it builds tests/spec/emit.roc); the rest are linked app binaries: the
 # script apps (dashboard, search, uploads, checks, signup, chat, ticker) with the spec host
@@ -40,6 +40,11 @@
 #   with a span per task; tests/dvui/apps/pureloop.roc: a task in a pure loop is stopped
 #   after 5 s under --boink-check and the app goes on; a hole crash on the main stack writes a
 #   crash file (message, last events, live tasks).
+# - tests/dvui/apps/storeprobe.roc (`--run`, ST1b): storage on the real host, started twice with
+#   XDG_DATA_HOME under the run's directory: the second start reads what the first wrote
+#   (`$XDG_DATA_HOME/storeprobe/boink-storage.json`: a turn's write on the job pool, the
+#   exit's flush), the file is the JSON the design names (keys sorted, escapes); a third
+#   start over a file that is not JSON renames it `.bad`, says so on stderr and starts empty.
 # Every process has a time limit; the servers are killed at the end. A signal (a caller's
 # time limit) ends the run after the clean-up.
 set -u
@@ -50,7 +55,7 @@ mkdir -p "$DIR" "$ROOT/.tmp/tmp"
 export TMPDIR="$ROOT/.tmp/tmp"
 ROC=$1
 shift
-STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13}
+STDIO=$1 LINES=$2 DASHBOARD=$3 SEARCH=$4 UPLOADS=$5 CHECKS=$6 SIGNUP=$7 TOOL=$8 CHAT=$9 TICKER=${10} WSPROBE=${11} FSPROBE=${12} PURELOOP=${13} STOREPROBE=${14}
 # Log files (applog.zig) of every --run go here, not to the user's ~/.local/state.
 export XDG_STATE_HOME="$DIR/state"
 PIDS=""
@@ -237,6 +242,40 @@ if [ $code -ne 3 ] || [ -z "$crashfile" ] || ! grep -q 'a hole crashed on purpos
 	[ -n "$crashfile" ] && cat "$crashfile"
 else
 	echo "[real] pureloop crash: exit 3, crash file with the message, $(grep -c '^  t[0-9]' "$crashfile") event/task lines, log line"
+fi
+
+# ST1b: the local storage file, kept across two starts; a bad file renamed.
+store_run() { # N: one start of storeprobe; its stdout in store-N.out
+	XDG_DATA_HOME="$DIR/xdg-store" BOINK_APP_NAME=storeprobe BOINK_CHECK=1 \
+		timeout 30 "$STOREPROBE" --run > "$DIR/store-$1.out" 2> "$DIR/store-$1.err"
+}
+store_lines() { # RUNS: what one start prints after RUNS starts before it
+	printf 'runs before: %s\nlocal keys: quote,runs\nsession keys: tab,tab2\nrelease of no handle: 4\n' "$1"
+}
+store_file=$DIR/xdg-store/storeprobe/boink-storage.json
+store_json=$(printf '{\n  "quote": "a \\"b\\"\\n\\\\c",\n  "runs": "2"\n}')
+store_run 1; c1=$?
+store_run 2; c2=$?
+if [ $c1 -ne 0 ] || [ $c2 -ne 0 ]; then
+	bad "storeprobe: exit codes $c1, $c2"
+	cat "$DIR/store-1.err" "$DIR/store-2.err" | head -20
+elif [ "$(cat "$DIR/store-1.out")" != "$(store_lines 0)" ] || [ "$(cat "$DIR/store-2.out")" != "$(store_lines 1)" ]; then
+	bad "storeprobe: the second start did not read what the first kept"
+	head "$DIR/store-1.out" "$DIR/store-2.out"
+elif [ "$(cat "$store_file")" != "$store_json" ]; then
+	bad "storeprobe: $store_file is not the JSON it should be"
+	cat "$store_file"
+else
+	echo "[real] storeprobe --run twice: the second start read runs 1 and the file is the sorted JSON object; exit 0 both"
+	grep '^\[host\] exit check' "$DIR/store-2.err" | sed 's/^/[real]   /'
+fi
+echo 'not json' > "$store_file"
+store_run 3; c3=$?
+if [ $c3 -ne 0 ] || [ "$(cat "$DIR/store-3.out")" != "$(store_lines 0)" ] || [ "$(cat "$store_file.bad" 2>/dev/null)" != "not json" ] || ! grep -q '^\[host\] storage: .* renamed to .*\.bad' "$DIR/store-3.err"; then
+	bad "storeprobe: a bad file: exit $c3"
+	cat "$DIR/store-3.out" "$DIR/store-3.err" | head -20
+else
+	echo "[real] storeprobe --run over a bad file: renamed .bad, a line on stderr, the area empty"
 fi
 
 # Batch 3C: files, processes, timers, desktop, Io.restrict, max_bytes.

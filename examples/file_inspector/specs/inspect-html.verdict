@@ -1,0 +1,18 @@
+test "File inspector (html): inspect, save a copy, drop, clear"
+ok 1 expect-text css "#count" "0 files"
+ok 2 files label "Choose file" "hello.txt"
+ok 3 expect-text css "#count" "1 file"
+ok 4 expect-count text "21 bytes · text/plain" 1
+ok 5 click role button "Inspect"
+ok 6 until 3000 expect-text css "#sha" "86501f780e3b0baedf53a16cae80a0defcffb5ce1bb167c09ebf9c4f2e669c87"
+ok 7 until 3000 expect-text css "#starts" "hello from a fixture"
+ok 8 click role button "Save Copy…"
+ok 9 expect-saved "hello.txt" "hello from a fixture\n"
+ok 10 expect-text css "#saved" "Saved to hello.txt"
+ok 11 drop label "Choose file" "notes.md"
+ok 12 expect-text css "#count" "2 files"
+ok 13 expect-count text "8 bytes · text/markdown" 1
+ok 14 click role button "Clear"
+ok 15 expect-text css "#count" "0 files"
+ok 16 expect-law
+passed 16 of 16

@@ -9,6 +9,9 @@
 //!   `write` is atomic: a temp file in the same directory, `fsync`, then `rename` (and an
 //!   `fsync` of the directory). A cancel before the rename removes the temp file and
 //!   leaves the old file. A read is limited (`num`, default 256 MiB): `TooLarge`.
+//! - **Picked files** (ST1b; kinds 80 to 82 of `tasks.zig`): `read_at` (`max` bytes from
+//!   `at`), `digest` (the hash named by `body`, `Store.digestFile`: no size bound) and `copy` (the
+//!   file `src` written to `path` as `write` does).
 //! - **`run`**: a child process with its stdin from the job's bytes and its stdout and
 //!   stderr captured, bounded by `max` bytes together (more: the child is killed,
 //!   status 8). A cancel kills it: SIGTERM to its process group, SIGKILL after 2 s, then
@@ -30,6 +33,12 @@ const std = @import("std");
 const linux = std.os.linux;
 const completion = @import("completion.zig");
 const Waiter = completion.Waiter;
+const Store = @import("store");
+
+fn noWriteBack(_: []const u8, _: ?[]const u8) void {}
+fn storeOom(_: []const u8) noreturn {
+    @panic("jobs: out of memory");
+}
 
 pub const MAX_THREADS = 32;
 /// Default bound of `read` (`num` 0).
@@ -50,7 +59,7 @@ pub const status = struct {
     pub const too_large: u16 = 8;
 };
 
-pub const Kind = enum { read, write, list, delete, mkdir, run, pump };
+pub const Kind = enum { read, write, list, delete, mkdir, run, pump, read_at, digest, copy };
 
 pub const Job = struct {
     id: u64 = 0,
@@ -67,6 +76,10 @@ pub const Job = struct {
     argv: [][:0]u8 = &.{},
     max: u64 = 0,
     proc: ?*Proc = null,
+    /// `read_at`: the first byte.
+    at: u64 = 0,
+    /// `copy`: the file to copy (owned).
+    src: [:0]u8 = @constCast(""),
 };
 
 pub const Pool = struct {
@@ -207,6 +220,7 @@ pub const Pool = struct {
         if (j.wake_fd >= 0) _ = linux.close(j.wake_fd);
         if (j.path.len > 0) p.gpa.free(j.path);
         if (j.cwd.len > 0) p.gpa.free(j.cwd);
+        if (j.src.len > 0) p.gpa.free(j.src);
         if (j.body.len > 0) p.gpa.free(j.body);
         for (j.argv) |a| p.gpa.free(a);
         if (j.argv.len > 0) p.gpa.free(j.argv);
@@ -241,11 +255,16 @@ pub const Pool = struct {
                 p.finish(j, status.ok, 0, "", &.{});
             },
             .run => p.doRun(j),
+            .read_at => p.doReadAt(j),
+            .digest => p.doDigest(j),
+            .copy => p.doWrite(j),
             .pump => unreachable,
         }
     }
 
     fn errnoFinish(p: *Pool, j: *Job, e: linux.E) void {
+        // A picked file's read or a save: any error is a failure (4 is a released handle).
+        if (j.kind == .read_at or j.kind == .digest or j.kind == .copy) return p.finish(j, status.failed, 0, @tagName(e), &.{});
         const st: u16 = switch (e) {
             .NOENT, .NOTDIR => status.not_found,
             .ACCES, .PERM, .ROFS => status.denied,
@@ -275,43 +294,54 @@ pub const Pool = struct {
     }
 
     fn doWrite(p: *Pool, j: *Job) void {
-        const dir_end = std.mem.lastIndexOfScalar(u8, j.path, '/');
-        var tmp_buf: [4096 + 64]u8 = undefined;
-        const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ j.path, linux.getpid(), j.id }, 0) catch return p.finish(j, status.failed, 0, "NameTooLong", &.{});
-        const rc = linux.openat(linux.AT.FDCWD, tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+        switch (writeAtomic(j.path, j.id, j.body, j.src, &j.cancel)) {
+            .ok => |n| p.finish(j, status.ok, n, "", &.{}),
+            .canceled => p.finish(j, status.canceled, 0, "", &.{}),
+            .failed => |e| p.errnoFinish(j, e),
+            .name_too_long => p.finish(j, status.failed, 0, "NameTooLong", &.{}),
+        }
+    }
+
+    /// `read_at`: at most `max` bytes from byte `at` (fewer at the end of the file).
+    fn doReadAt(p: *Pool, j: *Job) void {
+        const rc = linux.openat(linux.AT.FDCWD, j.path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
         if (linux.errno(rc) != .SUCCESS) return p.errnoFinish(j, linux.errno(rc));
         const fd: i32 = @intCast(rc);
-        var off: usize = 0;
-        var err: ?linux.E = null;
-        while (off < j.body.len) {
-            const n = linux.write(fd, j.body[off..].ptr, @min(j.body.len - off, 1 << 20));
-            if (linux.errno(n) != .SUCCESS) {
-                err = linux.errno(n);
-                break;
+        defer _ = linux.close(fd);
+        const want: usize = @intCast(@min(j.max, READ_MAX));
+        const buf = p.queue.gpa.alloc(u8, want) catch return p.finish(j, status.failed, 0, "OutOfMemory", &.{});
+        var got: usize = 0;
+        while (got < want) {
+            if (j.cancel.load(.acquire)) {
+                p.queue.gpa.free(buf);
+                return p.finish(j, status.canceled, 0, "", &.{});
             }
-            off += n;
+            const n = linux.pread(fd, buf[got..].ptr, @min(want - got, 1 << 20), @intCast(j.at + got));
+            if (linux.errno(n) != .SUCCESS) {
+                p.queue.gpa.free(buf);
+                return p.errnoFinish(j, linux.errno(n));
+            }
+            if (n == 0) break;
+            got += n;
         }
-        if (err == null and linux.errno(linux.fsync(fd)) != .SUCCESS) err = .IO;
-        _ = linux.close(fd);
-        if (err != null or j.cancel.load(.acquire)) {
-            _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
-            if (err) |e| return p.errnoFinish(j, e);
-            return p.finish(j, status.canceled, 0, "", &.{});
+        if (got == 0) {
+            p.queue.gpa.free(buf);
+            return p.finish(j, status.ok, 0, "", &.{});
         }
-        const mv = linux.renameat(linux.AT.FDCWD, tmp.ptr, linux.AT.FDCWD, j.path.ptr);
-        if (linux.errno(mv) != .SUCCESS) {
-            _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
-            return p.errnoFinish(j, linux.errno(mv));
-        }
-        // The rename is durable once the directory is synced.
-        var dbuf: [4096]u8 = undefined;
-        const dir = if (dir_end) |e| (std.fmt.bufPrintSentinel(&dbuf, "{s}", .{if (e == 0) "/" else j.path[0..e]}, 0) catch null) else @as(?[:0]u8, null);
-        const drc = linux.openat(linux.AT.FDCWD, if (dir) |d| d.ptr else ".", .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
-        if (linux.errno(drc) == .SUCCESS) {
-            _ = linux.fsync(@intCast(drc));
-            _ = linux.close(@intCast(drc));
-        }
-        p.finish(j, status.ok, j.body.len, "", &.{});
+        p.finishOwned(j, status.ok, got, p.queue.gpa.realloc(buf, got) catch buf[0..got]);
+    }
+
+    /// `digest`: the hash named by `body` (core `Ctx.Algorithm`) of the whole file, streamed
+    /// by the native hosts' store (`Store.digestFile`: no size bound, as the web's).
+    fn doDigest(p: *Pool, j: *Job) void {
+        var st = Store.init(.{ .gpa = p.gpa, .writeBack = noWriteBack, .fatal = storeOom });
+        const f: Store.File = .{ .id = 0, .name = &.{}, .mime = &.{}, .size = 0, .path = j.path, .bytes = null };
+        var out: [64]u8 = undefined;
+        const h = st.digestFile(&f, j.body, Store.DIGEST_CHUNK, &out) catch |e| return p.finish(j, status.failed, 0, switch (e) {
+            error.UnknownAlg => "unknown digest",
+            error.Unreadable => "cannot read the file",
+        }, &.{});
+        p.finish(j, status.ok, 0, "", h);
     }
 
     /// The entries of a directory, sorted by name: one line per entry,
@@ -457,6 +487,85 @@ pub fn mkdirAll(path: [:0]const u8) ?linux.E {
         }
     }
     return null;
+}
+
+pub const WriteResult = union(enum) { ok: u64, canceled, failed: linux.E, name_too_long };
+
+/// Write `body`, or the file `src` when it is not "", to `path` atomically: a temp file
+/// beside it (named by `tag`), `fsync`, `rename`, an `fsync` of the directory. A `cancel`
+/// before the rename (or an error) removes the temp file and leaves the old one. Any thread
+/// (a pool job; the storage file's flush at the exit, `tasks.zig`).
+pub fn writeAtomic(path: [:0]const u8, tag: u64, body: []const u8, src: [:0]const u8, cancel: ?*const std.atomic.Value(bool)) WriteResult {
+    const dir_end = std.mem.lastIndexOfScalar(u8, path, '/');
+    var tmp_buf: [4096 + 64]u8 = undefined;
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.boink-tmp-{d}-{d}", .{ path, linux.getpid(), tag }, 0) catch return .name_too_long;
+    var in_fd: i32 = -1;
+    if (src.len > 0) {
+        const irc = linux.openat(linux.AT.FDCWD, src.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+        if (linux.errno(irc) != .SUCCESS) return .{ .failed = linux.errno(irc) };
+        in_fd = @intCast(irc);
+    }
+    defer if (in_fd >= 0) {
+        _ = linux.close(in_fd);
+    };
+    const rc = linux.openat(linux.AT.FDCWD, tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644);
+    if (linux.errno(rc) != .SUCCESS) return .{ .failed = linux.errno(rc) };
+    const fd: i32 = @intCast(rc);
+    var total: u64 = 0;
+    var err: ?linux.E = null;
+    var chunk: [64 * 1024]u8 = undefined;
+    var off: usize = 0;
+    while (true) {
+        if (cancel) |c| if (c.load(.acquire)) break;
+        // The next piece: from the body, or read from `src`.
+        var piece: []const u8 = undefined;
+        if (in_fd >= 0) {
+            const n = linux.read(in_fd, &chunk, chunk.len);
+            if (linux.errno(n) != .SUCCESS) {
+                err = linux.errno(n);
+                break;
+            }
+            if (n == 0) break;
+            piece = chunk[0..n];
+        } else {
+            if (off >= body.len) break;
+            piece = body[off..@min(body.len, off + (1 << 20))];
+            off += piece.len;
+        }
+        var w_off: usize = 0;
+        while (w_off < piece.len) {
+            const n = linux.write(fd, piece[w_off..].ptr, piece.len - w_off);
+            if (linux.errno(n) != .SUCCESS) {
+                err = linux.errno(n);
+                break;
+            }
+            w_off += n;
+        }
+        if (err != null) break;
+        total += piece.len;
+    }
+    if (err == null and linux.errno(linux.fsync(fd)) != .SUCCESS) err = .IO;
+    _ = linux.close(fd);
+    const canceled = if (cancel) |c| c.load(.acquire) else false;
+    if (err != null or canceled) {
+        _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
+        if (err) |e| return .{ .failed = e };
+        return .canceled;
+    }
+    const mv = linux.renameat(linux.AT.FDCWD, tmp.ptr, linux.AT.FDCWD, path.ptr);
+    if (linux.errno(mv) != .SUCCESS) {
+        _ = linux.unlinkat(linux.AT.FDCWD, tmp.ptr, 0);
+        return .{ .failed = linux.errno(mv) };
+    }
+    // The rename is durable once the directory is synced.
+    var dbuf: [4096]u8 = undefined;
+    const dir = if (dir_end) |e| (std.fmt.bufPrintSentinel(&dbuf, "{s}", .{if (e == 0) "/" else path[0..e]}, 0) catch null) else @as(?[:0]u8, null);
+    const drc = linux.openat(linux.AT.FDCWD, if (dir) |d| d.ptr else ".", .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, 0);
+    if (linux.errno(drc) == .SUCCESS) {
+        _ = linux.fsync(@intCast(drc));
+        _ = linux.close(@intCast(drc));
+    }
+    return .{ .ok = total };
 }
 
 // ---------------------------------------------------------------- child processes

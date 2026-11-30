@@ -27,7 +27,17 @@
 //! input simulated (the task scripts' `fire` and `type`; on both drivers). The task
 //! layer's trace (`  @T ...` lines in the simulation) goes to standard error with the
 //! script driver's other reports; the gate compares it with the spec's `NAME.trace`.
-//! The setup: `args`, `seed N` (the simulation, the old `sim N`), `file NAME TYPE TEXT`.
+//! The setup: `args`, `seed N` (the simulation, the old `sim N`), `file NAME TYPE TEXT`,
+//! `local-storage KEY VALUE` and `session-storage KEY VALUE` (the store before the start).
+//!
+//! The store and picked files (ST1b, docs/BOINK_SPECS.md 6.13): `files LOC NAME...` and
+//! `drop LOC NAME...` give the setup's files handles (`tasks.spec_run.addFile`, their
+//! bytes) and fire the node's `picked` handler (`Dvui.on_picked`; a file button's or a
+//! drop's) with the refused count and a line `ID\tSIZE\tMIME\tNAME` per file; `expect-storage`,
+//! `expect-no-storage` (the local area), `expect-saved` (the last save to a name: a spec
+//! records its saves) and `reload`: the tasks canceled and run to their end, the engine torn
+//! down and started again (the store, the task mode and the clock stay; the picked files go,
+//! their ids go on), the walk's DVUI window again.
 //!
 //! Locators, from the root:
 //!
@@ -155,6 +165,9 @@ const Spec = struct {
     base: Counted = .{},
     /// The `react` lines of a checkpoint, printed after its verdict line.
     said: std.ArrayList(u8) = .empty,
+    /// The setup's `file NAME TYPE TEXT` lines (`files`, `drop`) and `args` (`reload`).
+    setup_files: []const script.Tokens = &.{},
+    flags: []const u8 = "",
 
     /// A checkpoint (RT1b, docs/BOINK_SPECS.md 17): the render law and the engine and tree
     /// checks, whose failure fails it, and the `react` lines of the window since the last
@@ -416,7 +429,7 @@ const Spec = struct {
         const t = s.r.tree;
         const cmd = w[0];
         // A step with a locator first: its locator and the words after it.
-        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible", "dispatch" }) |c| {
+        const located = for ([_][]const u8{ "click", "fill", "check", "uncheck", "select-option", "submit", "expect-text", "expect-attr", "expect-no-attr", "expect-checked", "expect-disabled", "expect-count", "mark-node", "expect-same-node", "focus", "pointer-move", "expect-focused", "expect-visible", "dispatch", "files", "drop" }) |c| {
             if (eq(u8, c, cmd)) break true;
         } else false;
         if (located) {
@@ -485,6 +498,7 @@ const Spec = struct {
                 }
                 return s.r.fire(h, rest[0], rest[1]);
             }
+            if (eq(u8, cmd, "files") or eq(u8, cmd, "drop")) return s.pick(cmd, l, rest);
             if (eq(u8, cmd, "check")) return s.setCheck(l, true);
             if (eq(u8, cmd, "uncheck")) return s.setCheck(l, false);
             if (eq(u8, cmd, "select-option")) {
@@ -563,6 +577,26 @@ const Spec = struct {
         if (eq(u8, cmd, "expect-calls") and w.len == 2) return s.expectNum(w[1], script.lastCalls());
         if (eq(u8, cmd, "expect-writes") and w.len == 2) return s.expectNum(w[1], t.ops);
         if (eq(u8, cmd, "expect-blocks") and w.len == 2) return s.expectNum(w[1], E.liveBlocks());
+        if (eq(u8, cmd, "expect-subs") and w.len == 2) return s.expectNum(w[1], t.subs.count());
+        if (eq(u8, cmd, "expect-storage") and w.len == 3) {
+            const got = tasks.spec_run.stored(w[1]) orelse return s.fail("no \"{s}\" in storage", .{w[1]});
+            if (!eq(u8, got, w[2])) s.fail("\"{s}\" is \"{s}\"", .{ w[1], got });
+            return;
+        }
+        if (eq(u8, cmd, "expect-no-storage") and w.len == 2) {
+            if (tasks.spec_run.stored(w[1])) |got| s.fail("\"{s}\" is \"{s}\"", .{ w[1], got });
+            return;
+        }
+        if (eq(u8, cmd, "expect-saved") and w.len == 3) {
+            const got = tasks.spec_run.saved(w[1]) orelse {
+                const names = tasks.spec_run.savedNames();
+                defer gpa.free(names);
+                return s.fail("no save to \"{s}\" (saved: {s})", .{ w[1], if (names.len == 0) "none" else names });
+            };
+            if (!eq(u8, got, w[2])) s.fail("\"{s}\" has \"{s}\"", .{ w[1], got });
+            return;
+        }
+        if (eq(u8, cmd, "reload") and w.len == 1) return s.reload();
         // A line of the script driver's own vocabulary (`(host ...)`, BOINK_SPECS 6.3), the
         // task layer's verbs included; on the walk spec host the walk's verbs too.
         if (eq(u8, cmd, "host")) {
@@ -607,6 +641,50 @@ const Spec = struct {
         }
         if (eq(u8, cmd, "until")) return s.until(w, nth);
         s.fail("the dvui driver does not read this step (Step.dvui_runs and this driver disagree)", .{});
+    }
+
+    /// `files LOC NAME...` / `drop LOC NAME...`: the setup's files picked (a handle each, the
+    /// bytes in the store; past 64 live they are refused) and the node's `picked` handler run
+    /// with the refused count and their lines, as a file button's chooser or a drop gives it.
+    fn pick(s: *Spec, cmd: []const u8, l: Loc, names: []const []const u8) void {
+        if (names.len == 0) return s.fail("usage: {s} LOC \"NAME\"...", .{cmd});
+        const t = s.r.tree;
+        const h = s.actionable(l) orelse return;
+        if (t.handlerOf(h, "picked") == null or t.isLeaving(h)) return s.fail("{s} needs a node with on_picked, got <{s}>", .{ cmd, t.tagOf(h) });
+        var lines: std.ArrayList(u8) = .empty;
+        defer lines.deinit(gpa);
+        var refused: usize = 0;
+        for (names) |name| {
+            const f = for (s.setup_files) |*x| {
+                if (eq(u8, x.items[1], name)) break x;
+            } else return s.fail("no file \"{s}\" in the setup", .{name});
+            const mime = f.items[2];
+            const bytes = f.items[3];
+            const id = tasks.spec_run.addFile(name, mime, bytes);
+            if (id == 0) {
+                refused += 1;
+                continue;
+            }
+            lines.print(gpa, "\n{d}\t{d}\t{s}\t{s}", .{ id, bytes.len, mime, name }) catch oom();
+        }
+        const payload = std.fmt.allocPrint(gpa, "{d}{s}", .{ refused, lines.items }) catch oom();
+        defer gpa.free(payload);
+        // The walk: through DVUI's frames, as the window loop's drop or chooser gives it.
+        if (walking) W.inject(s.r, h, "picked", payload) else s.r.fire(h, "picked", payload);
+    }
+
+    /// `reload`: a fresh start of the app on the same store (as a page load on the web).
+    fn reload(s: *Spec) void {
+        const ended = tasks.spec_run.reloadBegin();
+        if (tasks.takeFailure()) |m| return s.fail("tasks: {s}", .{m});
+        if (!ended) return s.fail("reload: tasks are left", .{});
+        E.deinit();
+        if (walking) W.stop(s.r);
+        if (s.r.failed) return;
+        E.start(s.r.tree, s.flags);
+        tasks.spec_run.reloadEnd();
+        s.r.afterStep();
+        if (walking and !s.r.failed) W.start(s.r);
     }
 
     /// Run words as a line of the script driver (`script.Run.step`), with the step's pick.
@@ -815,7 +893,7 @@ pub fn run(path: []const u8) u8 {
             head = std.mem.trim(u8, raw, " \t\r");
             continue;
         }
-        if (lines.items.len == 0 and (eq(u8, w[0], "app") or eq(u8, w[0], "args") or eq(u8, w[0], "seed") or eq(u8, w[0], "initial-location") or eq(u8, w[0], "file"))) {
+        if (lines.items.len == 0 and (eq(u8, w[0], "app") or eq(u8, w[0], "args") or eq(u8, w[0], "seed") or eq(u8, w[0], "initial-location") or eq(u8, w[0], "file") or eq(u8, w[0], "local-storage") or eq(u8, w[0], "session-storage"))) {
             if (eq(u8, w[0], "args") and t.n == 2) {
                 flag_toks.deinit();
                 flag_toks = t;
@@ -833,6 +911,11 @@ pub fn run(path: []const u8) u8 {
             }
             defer t.deinit();
             if (eq(u8, w[0], "app")) continue;
+            // The store before the start: the app's `init!` reads it.
+            if ((eq(u8, w[0], "local-storage") or eq(u8, w[0], "session-storage")) and t.n == 3) {
+                tasks.spec_run.seed(@intFromBool(eq(u8, w[0], "session-storage")), w[1], w[2]);
+                continue;
+            }
             print("{s}\nerror 1:1: the dvui driver does not read the setup item {s}\n", .{ head, w[0] });
             return 1;
         }
@@ -852,7 +935,7 @@ pub fn run(path: []const u8) u8 {
     // directory the driver runs in (the repo root, as the spec's app path), not from FILE's
     // (a work directory of the gate).
     var r = script.Run{ .tree = &tree, .dir = "." };
-    var s = Spec{ .r = &r };
+    var s = Spec{ .r = &r, .setup_files = files.items, .flags = flags };
     E.start(&tree, flags);
     r.line = 0;
     r.text = "(mount)";

@@ -878,10 +878,12 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:
-UserDefaults, the open panel and drops) and on the desktop (`platforms/desktop/host/src/store.rs`: the local
+UserDefaults, the open panel and drops), on the desktop (`platforms/desktop/host/src/store.rs`: the local
 area in `<data dir>/boink-storage.json`, written atomically on the IO pool at the end of a turn and at the
 quit; the file chooser on its own thread, a drop from the OS on a file input; reads, digests and saves wait
-on the IO pool, as kind 30). The DVUI host answers 4 to all of them for now (ST1b). On the
+on the IO pool, as kind 30) and on DVUI (hostlib/store.zig in `tasks.zig`: the local area in
+`<data dir>/boink-storage.json`, written atomically on the job pool at the end of a turn and at the exit;
+`Dvui.file_button`, a drop on an `on_picked` node; real reads, digests and saves on the job pool; ST1b). On the
 web, 70 to 73 and 82 to 84 do not wait (`NO_WAIT_HI` in host.zig, the plain import `js_io`): no other task runs
 between a task's `storage_get!` and its `storage_set!`. A canceled task's 71, 72 and 82 are dropped (status 2,
 nothing written or saved). The web keys are under the mount option `storagePrefix` (default: the path of the

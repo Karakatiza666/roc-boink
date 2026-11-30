@@ -448,7 +448,8 @@ Step := [
 	}
 
 	## Why a runner cannot take a spec's setup: the desktop and DVUI
-	## platforms have no location for `initial-location`.
+	## platforms have no location for `initial-location`. Every runner
+	## seeds the store (`local-storage`, `session-storage`; ST1b, ST1c).
 	setup_refusal : Spec, Host -> Try({}, Str)
 	setup_refusal = |spec, host| {
 		has_location = spec.setup.any(
@@ -458,16 +459,8 @@ Step := [
 					_ => Bool.False
 				},
 		)
-		has_storage = spec.setup.any(
-			|s|
-				match s {
-					Storage(_) => Bool.True
-					_ => Bool.False
-				},
-		)
 		match host {
 			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
-			Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
 			_ => Ok({})
 		}
 	}
@@ -601,14 +594,16 @@ Step := [
 		}
 
 	## The steps the DVUI driver reads (the engine-only script driver,
-	## `--boink-spec`; docs/BOINK_SPECS.md 6.2).
+	## `--boink-spec`; docs/BOINK_SPECS.md 6.2). The store and picked files
+	## since ST1b: `files` and `drop` give the node's `on_picked` the setup's files.
 	dvui_runs : Step -> Bool
 	dvui_runs = |step|
 		match step {
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
 			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
-			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) => Bool.True
+			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) | ExpectSubs(_) => Bool.True
+			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
 		}
@@ -2603,7 +2598,7 @@ expect {
 		and Step.for_host(spec, Native).is_ok()
 }
 ## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
-## files and saves (SP5f); so does the desktop (ST1c).
+## files and saves (SP5f); so do the desktop (ST1c) and the DVUI drivers (ST1b).
 expect {
 	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
 	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
@@ -2613,6 +2608,9 @@ expect {
 		and Step.for_host(spec, Desktop).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Desktop).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.setup_refusal(spec, Dvui) == Ok({})
+		and Step.for_host(spec, Dvui).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.for_host(saved, DvuiWalk).map_ok(|ps| ps.len()) == Ok(3)
 }
 ## SP5f: `pointer-up` is a core step (native and web; the desktop and DVUI drivers refuse it);
 ## `drag` is a host step of the desktop and web runners.

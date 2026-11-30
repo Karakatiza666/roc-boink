@@ -1423,6 +1423,18 @@ pub const Dv = if (!use_dvui) struct {
             finish(r);
         }
 
+        /// An event the window loop gives a node with no input of its own (ST1b: the `picked`
+        /// of a drop or a file button's chooser): a synthetic record that the next frame runs,
+        /// as `widgets.dropFiles` and the loop's picks inject it.
+        pub fn inject(r: *Run, h: u32, event: []const u8, data: []const u8) void {
+            begin(r);
+            walker.inject(h, event, data);
+            dvui.refresh(null, @src(), null);
+            settle(r);
+            if (!r.failed and !walker.ranOn(h, event)) r.fail("DVUI ran no \"{s}\" record at node {d} ({s}); records run:\n{s}", .{ event, h, r.tree.tagOf(h), walker.log.items });
+            finish(r);
+        }
+
         /// `type`: the focus, select all, the text over it.
         pub fn fill(r: *Run, h: u32, text: []const u8) void {
             typeOver(r, h, text);

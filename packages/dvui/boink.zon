@@ -114,7 +114,7 @@
         .{ .tag = "tabs", .attr = "selected" },
     },
     // `on<event>`: the events that the host sends to an element (`Dvui.on_*`).
-    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "suggest", "reorder" },
+    .events = .{ "click", "input", "change", "submit", "focus", "hover", "close", "dismiss", "open", "pointer", "files", "picked", "suggest", "reorder" },
     // `bind:<name>={path}` (docs/BOINK_SCHEMA.md 16): one entry per element, so a bind on an
     // element that does not send the event is an error. The handler writes `decode` of the
     // event text `{ev}` (empty: the text).

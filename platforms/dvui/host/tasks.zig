@@ -587,6 +587,7 @@ pub fn realTurn(max_ns: u64) void {
     _ = sched.turn();
     turn_no += 1;
     if (real.check_law) law();
+    storeTurnEnd();
 }
 
 // ---------------------------------------------------------------- the window loop (phase 14)
@@ -661,6 +662,11 @@ pub fn runFor(ns: u64) void {
 fn drain() void {
     var b = real.queue.drain();
     while (b.next()) |c| {
+        if (c.waiter.task == STORE_TASK or c.waiter.task == PICK_TASK) {
+            if (c.waiter.task == STORE_TASK) storeWritten(c) else pickAnswered(c);
+            real.queue.destroy(c);
+            continue;
+        }
         if (c.waiter.task == STDIN_WAITER.task) {
             var it = pending.iterator();
             while (it.next()) |e| if (e.value_ptr.kind == .stdin) sched.wakeIf(e.key_ptr.*, e.value_ptr.seq);
@@ -731,6 +737,8 @@ fn stopIo() void {
     stopWs();
     // Batch 3C: children killed, the job pool and the watch thread joined.
     stopRes();
+    // ST1b: the storage file's last change, written now (Q3).
+    storeFlush();
     jsonTraceClose();
     guard.stopPureLoopStop();
     guard.on_fatal = null;
@@ -977,6 +985,7 @@ pub fn abandoned() usize {
 
 /// After the engine is torn down.
 pub fn deinit() void {
+    storeDeinit();
     if (mode == .record) return;
     if (mode == .real) deinitReal();
     roc.log_crash_itself = false;
@@ -1674,9 +1683,8 @@ fn callInner(kind: u32, num: u64, a: *Args) Answer {
     if (kind == 18) return answer(200, if (mode == .real) roc.sched.now() / ms else vnow / ms, "", "");
     if (kind == 19) return answer(200, 0, "", "");
     if (kind == 47) return if (envValue(a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
-    // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.storage_get!`, `Ctx.read_file!`):
-    // not on DVUI yet, so 4 (no such key or file).
-    if ((kind >= 70 and kind <= 73) or (kind >= 80 and kind <= 84)) return answer(4, 0, "", "");
+    // Storage and picked files (kinds 70 to 73, 80 to 84; core `Ctx.storage_get!`, `Ctx.read_file!`).
+    if ((kind >= 70 and kind <= 73) or (kind >= 80 and kind <= 84)) return storeCall(kind, num, a);
     const i = currentInfo() orelse {
         // Off a task: only the kinds that never wait.
         switch (kind) {
@@ -2683,6 +2691,11 @@ fn resCall(i: *Info, kind: u32, num: u64, a: *Args) Answer {
 
 /// Submit a job and wait for its completion (real host). Takes the job; releases `a`.
 fn jobWait(i: *Info, j: *jobs_mod.Job, a: *Args, what: []const u8) Answer {
+    return jobWaitAs(i, j, a, what, null);
+}
+
+/// `jobWait`; a 200 answers `ok_text` with no body when it is given (a save: where it went).
+fn jobWaitAs(i: *Info, j: *jobs_mod.Job, a: *Args, what: []const u8, ok_text: ?[]const u8) Answer {
     a.release();
     const p = poolOf() catch |e| {
         gpa.destroy(j);
@@ -2708,6 +2721,7 @@ fn jobWait(i: *Info, j: *jobs_mod.Job, a: *Args, what: []const u8) Answer {
     };
     defer real.queue.destroy(c);
     note("t{d} {s}: {d}", .{ i.serial, what, c.status });
+    if (c.status == 200) if (ok_text) |t| return answer(200, 0, t, "");
     return answer(c.status, c.num, c.text, c.body);
 }
 
@@ -2969,6 +2983,454 @@ fn chooser(i: *Info, what: u64, a: *Args) Answer {
     if (std.mem.eql(u8, ans, "dismiss")) return answer(7, 0, "", "");
     return answer(200, 0, ans, "");
 }
+
+// ---------------------------------------------------------------- storage and picked files (ST1b)
+//
+// Kinds 70 to 73 (storage) and 80 to 84 (picked files) of core `Ctx` and `Io` (DESIGN.md 5.3,
+// docs/BOINK_SPECS.md 6.13): the native hosts' store (hostlib/store.zig) with the web's rules
+// (ST1 Q7, the store's since MC7): `num` 0 the local area, any other `num` the session area;
+// 83 of an unknown handle answers 4; a digest (81) streams the whole file, with no size bound
+// (`Store.digestFile`); and here a canceled task's set, remove or save answers 2 and changes
+// nothing.
+//
+//   70 get `text` key -> 200 text, 7 missing   71 set `text` key, body value   72 remove `text`
+//   73 keys -> body, one key a line, byte order
+//   80 read handle `num`, `text` "" whole (8 over 256 MiB, `num` the size) or `START\tLEN`
+//   81 digest of handle `num`, `text` the algorithm (SHA-1 ... SHA-512; 6 another)
+//   82 save: `num` 0 the body, else a copy of handle `num`; `text` the suggested name ->
+//   200 text where, 7 dismissed   83 release handle `num`   84 URL of handle `num`
+//   (`file://PATH`; a spec's file `file://<spec>/NAME`). 4: no such handle.
+//
+// The local area is kept in `<dataDir>/boink-storage.json` (one JSON object of strings, keys
+// sorted; shared with the desktop host's build of the same app): read at the first storage
+// call, written after each turn that changed it (atomic, on the job pool, one write at a
+// time, the newest wins) and at the exit. A file that does not parse is renamed
+// `boink-storage.json.bad` (a line on standard error and in the log) and the area starts
+// empty. The simulation and the spec hosts keep the store in memory.
+//
+// Picked files get handles from a file button (`Dvui.file_button`: the window's chooser of
+// several files, `what` 3; headless, `BOINK_CHOOSER`), a drop on an `on_picked` node
+// (`widgets.dropFiles`) or a spec's `files` and `drop` steps (`specsteps.zig`, the setup's
+// bytes). They answer the node's `picked` event (`Ctx.picked`): the refused count, then a
+// line `ID\tSIZE\tMIME\tNAME` per file. Real reads, digests and saves run on the job pool;
+// the simulation's and a spec's (bytes) at once; a spec records its saves (`expect-saved`).
+
+const Store = @import("store");
+
+/// The spec hosts (`main_spec.zig`, `main_walk_spec.zig`): the setup's storage and files,
+/// recorded saves, no storage file. The release hosts do not compile those paths.
+const spec_host = @hasDecl(@import("root"), "spec_steps");
+
+var store: Store = .init(.{ .gpa = gpa, .writeBack = storeChanged, .fatal = storeFatal });
+
+/// The local area's file (real mode, not a spec host).
+const StoreFile = struct {
+    /// The first storage call read it (or found there is none to read).
+    loaded: bool = false,
+    path: ?[:0]u8 = null,
+    /// Changed since the last write started.
+    dirty: bool = false,
+    /// A write job runs.
+    writing: bool = false,
+    serial: u64 = 0,
+};
+var store_file: StoreFile = .{};
+
+/// The completion waiters of the storage file's writes and of a file button's chooser
+/// (no task waits for them; task ids are smaller).
+const STORE_TASK: u64 = std.math.maxInt(u64);
+const PICK_TASK: u64 = std.math.maxInt(u64) - 1;
+
+fn storeChanged(_: []const u8, _: ?[]const u8) void {
+    if (store_file.path != null) store_file.dirty = true;
+}
+
+fn storeFatal(msg: []const u8) noreturn {
+    guard.fatal(msg);
+}
+
+/// A line on standard error and in the log (a storage problem).
+fn storeLog(comptime fmt: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "[host] storage: " ++ fmt, args) catch "[host] storage: (line too long)";
+    std.debug.print("{s}\n", .{line});
+    applog.line(line);
+}
+
+/// Read the storage file into the local area (once, at the first storage call; real mode).
+fn storeLoad() void {
+    if (store_file.loaded) return;
+    store_file.loaded = true;
+    if (spec_host or mode != .real) return;
+    var buf: [4096]u8 = undefined;
+    const dir = dataDir(&buf) catch |e| return storeLog("no data directory ({s}): the local storage is not kept", .{@errorName(e)});
+    const path = std.fmt.allocPrintSentinel(gpa, "{s}/boink-storage.json", .{dir}, 0) catch oom();
+    store_file.path = path;
+    const rc = linux.openat(linux.AT.FDCWD, path.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
+    if (linux.errno(rc) == .NOENT) return;
+    if (linux.errno(rc) != .SUCCESS) return storeLog("cannot read {s} ({s})", .{ path, @tagName(linux.errno(rc)) });
+    const fd: i32 = @intCast(rc);
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    var chunk: [64 * 1024]u8 = undefined;
+    while (true) {
+        const n = linux.read(fd, &chunk, chunk.len);
+        if (linux.errno(n) != .SUCCESS or n == 0) break;
+        text.appendSlice(gpa, chunk[0..n]) catch oom();
+    }
+    _ = linux.close(fd);
+    var parsed = std.json.parseFromSlice(std.json.ArrayHashMap([]const u8), gpa, text.items, .{}) catch {
+        var bad_buf: [4200]u8 = undefined;
+        const bad = std.fmt.bufPrintSentinel(&bad_buf, "{s}.bad", .{path}, 0) catch return;
+        _ = linux.renameat(linux.AT.FDCWD, path.ptr, linux.AT.FDCWD, bad.ptr);
+        return storeLog("{s} is not a JSON object of strings: renamed to {s}; the local storage starts empty", .{ path, bad });
+    };
+    defer parsed.deinit();
+    var it = parsed.value.map.iterator();
+    while (it.next()) |e| store.put(0, e.key_ptr.*, e.value_ptr.*);
+}
+
+/// The local area as the storage file keeps it: a JSON object, keys sorted. Owned.
+fn storeJson() []u8 {
+    const keys_text = store.keysText(0);
+    defer gpa.free(keys_text);
+    var out: std.ArrayList(u8) = .empty;
+    out.append(gpa, '{') catch oom();
+    var it = std.mem.splitScalar(u8, keys_text, '\n');
+    var first = true;
+    while (it.next()) |k| {
+        const v = store.get(0, k) orelse continue;
+        out.appendSlice(gpa, if (first) "\n  " else ",\n  ") catch oom();
+        first = false;
+        jsonString(&out, k);
+        out.appendSlice(gpa, ": ") catch oom();
+        jsonString(&out, v);
+    }
+    out.appendSlice(gpa, if (first) "}\n" else "\n}\n") catch oom();
+    return out.toOwnedSlice(gpa) catch oom();
+}
+
+fn jsonString(out: *std.ArrayList(u8), text: []const u8) void {
+    out.append(gpa, '"') catch oom();
+    for (text) |ch| switch (ch) {
+        '"' => out.appendSlice(gpa, "\\\"") catch oom(),
+        '\\' => out.appendSlice(gpa, "\\\\") catch oom(),
+        '\n' => out.appendSlice(gpa, "\\n") catch oom(),
+        '\r' => out.appendSlice(gpa, "\\r") catch oom(),
+        '\t' => out.appendSlice(gpa, "\\t") catch oom(),
+        0...8, 11, 12, 14...0x1f, 0x7f => out.print(gpa, "\\u{x:0>4}", .{ch}) catch oom(),
+        else => out.append(gpa, ch) catch oom(),
+    };
+    out.append(gpa, '"') catch oom();
+}
+
+/// After a turn of the real host: a changed local area goes to the job pool as one atomic
+/// write, unless a write runs (its end starts the next one).
+fn storeTurnEnd() void {
+    if (!store_file.dirty or store_file.writing) return;
+    const path = store_file.path orelse return;
+    const p = poolOf() catch |e| return storeLog("no job pool ({s})", .{@errorName(e)});
+    const body = storeJson();
+    defer gpa.free(body);
+    const j = newJob(.write, path, body, 0);
+    j.waiter = .{ .task = STORE_TASK, .seq = 0 };
+    _ = p.submit(j) catch |e| {
+        p.freeJob(j);
+        return storeLog("the write of {s} was not started ({s})", .{ path, @errorName(e) });
+    };
+    store_file.dirty = false;
+    store_file.writing = true;
+}
+
+fn storeWritten(c: *completion.Completion) void {
+    store_file.writing = false;
+    // A write canceled at the exit: the flush writes the area.
+    if (c.status == 2) store_file.dirty = true else if (c.status != 200) storeLog("the write of {s} failed ({s})", .{ store_file.path orelse "", c.text });
+}
+
+/// The exit (after the job pool stopped): the local area's last change, written now.
+fn storeFlush() void {
+    if (!store_file.dirty and !store_file.writing) return;
+    store_file.dirty = false;
+    store_file.writing = false;
+    const path = store_file.path orelse return;
+    const body = storeJson();
+    defer gpa.free(body);
+    store_file.serial += 1;
+    switch (jobs_mod.writeAtomic(path, store_file.serial, body, "", null)) {
+        .ok => {},
+        .failed => |e| storeLog("the write of {s} failed ({s})", .{ path, @tagName(e) }),
+        else => storeLog("the write of {s} failed", .{path}),
+    }
+}
+
+fn storeDeinit() void {
+    store.deinit();
+    if (store_file.path) |pth| gpa.free(pth);
+    store_file = .{};
+    picks.clearAndFree(gpa);
+    for (picked_ready.items) |pr| gpa.free(pr.text);
+    picked_ready.clearAndFree(gpa);
+}
+
+fn storeCall(kind: u32, num: u64, a: *Args) Answer {
+    const i = currentInfo();
+    const canceled = if (i) |x| x.canceled else false;
+    switch (kind) {
+        70 => {
+            storeLoad();
+            return if (store.get(num, a.text())) |v| answer(200, 0, v, "") else answer(7, 0, "", "");
+        },
+        71, 72 => {
+            storeLoad();
+            if (canceled) return answer(2, 0, "", "");
+            if (kind == 71) store.set(num, a.text(), a.body()) else store.remove(num, a.text());
+            return answer(200, 0, "", "");
+        },
+        73 => {
+            storeLoad();
+            const ks = store.keysText(num);
+            defer gpa.free(ks);
+            return answer(200, 0, "", ks);
+        },
+        83 => return answer(if (store.release(num)) 200 else 4, 0, "", ""),
+        84 => {
+            const f = store.find(num) orelse return answer(4, 0, "", "");
+            const u = store.url(f);
+            defer gpa.free(u);
+            return answer(200, 0, u, "");
+        },
+        else => {},
+    }
+    const ti = i orelse guard.fatal("Host.call!: this kind runs in a task");
+    return if (kind == 82) fileSave(ti, num, a) else fileRead(ti, kind, num, a);
+}
+
+
+/// Kinds 80 (read) and 81 (digest) of handle `num`.
+fn fileRead(i: *Info, kind: u32, num: u64, a: *Args) Answer {
+    const f = store.find(num) orelse return answer(4, 0, "", "");
+    const what: []const u8 = if (kind == 80) "read" else "digest";
+    var at: u64 = 0;
+    var len: u64 = f.size;
+    const ranged = kind == 80 and a.text().len > 0;
+    if (ranged) {
+        var it = std.mem.splitScalar(u8, a.text(), '\t');
+        at = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+        len = std.fmt.parseInt(u64, it.next() orelse "", 10) catch 0;
+    }
+    if (kind == 80 and !ranged and f.size > Store.MAX_READ) return answer(8, f.size, "", "");
+    note("t{d} file {s} h{d}", .{ i.serial, what, num });
+    if (f.bytes != null or mode != .real) {
+        // A spec's file (bytes), or the simulation: at once.
+        if (kind == 81) {
+            var out: [64]u8 = undefined;
+            const h = store.digestFile(f, a.text(), Store.DIGEST_CHUNK, &out) catch |e| return switch (e) {
+                error.UnknownAlg => answer(6, 0, "unknown digest", ""),
+                error.Unreadable => answer(6, 0, "cannot read the file", ""),
+            };
+            return answer(200, 0, "", h);
+        }
+        const bytes = store.read(f, at, len, !ranged) catch |e| return switch (e) {
+            error.TooLarge => answer(8, f.size, "", ""),
+            error.Unreadable => answer(6, 0, "cannot read the file", ""),
+        };
+        defer gpa.free(bytes);
+        return answer(200, 0, "", bytes);
+    }
+    if (i.canceled) {
+        a.release();
+        return canceledAnswer();
+    }
+    var out: [64]u8 = undefined;
+    if (kind == 81 and Store.digest(a.text(), "", &out) == null) return answer(6, 0, "unknown digest", "");
+    const j = newJob(if (kind == 80) .read_at else .digest, f.path, if (kind == 81) a.text() else "", len);
+    j.at = at;
+    return jobWait(i, j, a, what);
+}
+
+/// Kind 82: save the body (`num` 0) or a copy of handle `num` under a name the user picks
+/// (`text` the suggested one).
+fn fileSave(i: *Info, num: u64, a: *Args) Answer {
+    if (i.canceled) return answer(2, 0, "", "");
+    const src: ?*Store.File = if (num == 0) null else store.find(num) orelse return answer(4, 0, "", "");
+    const name = a.text();
+    if (spec_host) {
+        // A spec: recorded under the suggested name (`expect-saved`), no dialog.
+        note("t{d} save {s}", .{ i.serial, name });
+        if (src) |f| {
+            const bytes = store.read(f, 0, f.size, true) catch return answer(6, 0, "cannot read the file", "");
+            defer gpa.free(bytes);
+            store.record(name, bytes);
+        } else store.record(name, a.body());
+        return answer(200, 0, name, "");
+    }
+    if (mode != .real) {
+        // The simulation: nothing is written.
+        note("t{d} save {s}", .{ i.serial, name });
+        return answer(200, 0, name, "");
+    }
+    const from: [:0]u8 = if (src) |f| gpa.dupeSentinel(u8, f.path, 0) catch oom() else @constCast("");
+    var owned_from = from.len > 0;
+    defer if (owned_from) gpa.free(from);
+    var where: []u8 = undefined;
+    if (os_hooks.choose) |choose| {
+        // The window's save dialog, the name suggested.
+        const what = std.fmt.allocPrint(gpa, "Save\x00{s}", .{name}) catch oom();
+        defer gpa.free(what);
+        const seq = sched.beginWait() orelse return waitStatus(false);
+        if (!choose(&real.queue, .{ .task = i.id, .seq = seq }, 1, what)) return answer(6, 0, "no file chooser", "");
+        pending.put(gpa, i.id, .{ .kind = .chooser, .seq = seq }) catch oom();
+        const c = awaitCompletion(i) orelse return waitStatus(false);
+        defer real.queue.destroy(c);
+        if (c.status != 200) return answer(c.status, 0, c.text, "");
+        where = gpa.dupe(u8, c.text) catch oom();
+    } else {
+        const ans = envValue("BOINK_CHOOSER") orelse return answer(6, 0, "no file chooser (headless: set BOINK_CHOOSER)", "");
+        if (std.mem.eql(u8, ans, "dismiss")) return answer(7, 0, "", "");
+        where = gpa.dupe(u8, ans) catch oom();
+    }
+    defer gpa.free(where);
+    note("t{d} save {s}", .{ i.serial, where });
+    const j = newJob(.copy, where, if (src == null) a.body() else "", 0);
+    if (owned_from) {
+        j.src = from;
+        owned_from = false;
+    }
+    return jobWaitAs(i, j, a, "save", where);
+}
+
+/// The media type of a picked file by its name's extension (ST1 Q9), "" when unknown.
+fn mimeOf(name: []const u8) []const u8 {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return "";
+    const ext = name[dot + 1 ..];
+    const table = [_][2][]const u8{
+        .{ "txt", "text/plain" },        .{ "md", "text/markdown" },    .{ "html", "text/html" },
+        .{ "css", "text/css" },          .{ "js", "text/javascript" },  .{ "json", "application/json" },
+        .{ "csv", "text/csv" },          .{ "png", "image/png" },       .{ "jpg", "image/jpeg" },
+        .{ "jpeg", "image/jpeg" },       .{ "gif", "image/gif" },       .{ "svg", "image/svg+xml" },
+        .{ "pdf", "application/pdf" },   .{ "zip", "application/zip" },
+    };
+    for (table) |e| if (std.ascii.eqlIgnoreCase(ext, e[0])) return e[1];
+    return "";
+}
+
+/// The `picked` event's text for files the user picked or dropped (`paths`, one a line):
+/// a handle each (refused past `Store.MAX_FILES`), size from the file system. Owned.
+pub fn pickPaths(paths: []const u8) []u8 {
+    var lines: std.ArrayList(u8) = .empty;
+    defer lines.deinit(gpa);
+    var refused: usize = 0;
+    var it = std.mem.splitScalar(u8, paths, '\n');
+    while (it.next()) |p| {
+        if (p.len == 0) continue;
+        const z = gpa.dupeSentinel(u8, p, 0) catch oom();
+        defer gpa.free(z);
+        var sx: linux.Statx = undefined;
+        const rc = linux.statx(linux.AT.FDCWD, z.ptr, 0, .{ .SIZE = true }, &sx);
+        const size: u64 = if (linux.errno(rc) == .SUCCESS) sx.size else 0;
+        const name = if (std.mem.lastIndexOfScalar(u8, p, '/')) |sl| p[sl + 1 ..] else p;
+        const mime = mimeOf(name);
+        const id = store.addPath(p, name, mime, size);
+        if (id == 0) {
+            refused += 1;
+            continue;
+        }
+        lines.print(gpa, "\n{d}\t{d}\t{s}\t{s}", .{ id, size, mime, name }) catch oom();
+    }
+    return std.fmt.allocPrint(gpa, "{d}{s}", .{ refused, lines.items }) catch oom();
+}
+
+/// A file button's chooser that is open, and the picks it answered (for the window loop).
+const Pick = struct { seq: u32, node: u32, gen: u32 };
+var picks: std.ArrayList(Pick) = .empty;
+var pick_seq: u32 = 0;
+pub const Picked = struct { node: u32, gen: u32, text: []u8 };
+var picked_ready: std.ArrayList(Picked) = .empty;
+
+/// A click on a file button (`Dvui.file_button`, node `h` of generation `gen`): the window's
+/// chooser of several files (`what` 3); headless, `BOINK_CHOOSER` (one path, or `dismiss`).
+/// Its answer is the node's `picked` event (`takePicked`).
+pub fn chooseFiles(h: u32, gen: u32) void {
+    if (mode != .real) return;
+    if (os_hooks.choose) |choose| {
+        pick_seq += 1;
+        if (choose(&real.queue, .{ .task = PICK_TASK, .seq = pick_seq }, 3, "Open\x00")) picks.append(gpa, .{ .seq = pick_seq, .node = h, .gen = gen }) catch oom();
+        return;
+    }
+    const p = envValue("BOINK_CHOOSER") orelse return;
+    if (std.mem.eql(u8, p, "dismiss")) return;
+    picked_ready.append(gpa, .{ .node = h, .gen = gen, .text = pickPaths(p) }) catch oom();
+}
+
+fn pickAnswered(c: *completion.Completion) void {
+    for (picks.items, 0..) |pk, n| if (pk.seq == c.waiter.seq) {
+        _ = picks.swapRemove(n);
+        if (c.status == 200) picked_ready.append(gpa, .{ .node = pk.node, .gen = pk.gen, .text = pickPaths(c.text) }) catch oom();
+        return;
+    };
+}
+
+/// The next answered file button (its node, generation and `picked` text, owned), or null.
+pub fn takePicked() ?Picked {
+    if (picked_ready.items.len == 0) return null;
+    return picked_ready.orderedRemove(0);
+}
+
+/// Spec hosts only (`specsteps.zig`): the setup's storage, its files, the checks, `reload`.
+pub const spec_run = struct {
+    /// `local-storage KEY VALUE` (`area` 0), `session-storage` (1): before the start.
+    pub fn seed(area: u64, key: []const u8, value: []const u8) void {
+        store.put(area, key, value);
+    }
+
+    /// A file of the setup picked by a `files` or `drop` step: its handle, 0 refused.
+    pub fn addFile(name: []const u8, mime: []const u8, bytes: []const u8) u32 {
+        return store.addBytes(name, mime, bytes);
+    }
+
+    pub fn stored(key: []const u8) ?[]const u8 {
+        return store.get(0, key);
+    }
+
+    pub fn saved(name: []const u8) ?[]const u8 {
+        return store.savedAs(name);
+    }
+
+    /// The names saved so far (owned).
+    pub fn savedNames() []u8 {
+        return store.savedNames();
+    }
+
+    /// `reload`, before the engine's deinit: every task canceled and run to its end (as
+    /// the exit, bounded), the picked files dropped (their ids go on, so an old handle
+    /// answers 4). The store, the task mode and the clock stay. False when a task is left.
+    pub fn reloadBegin() bool {
+        store.dropFiles();
+        switch (mode) {
+            .record => {
+                @import("hosted.zig").dropStarted();
+                return true;
+            },
+            .sim => {
+                for (live.items) |i| cancelTask(i, "reload");
+                settle();
+            },
+            .real => {
+                for (live.items) |i| cancelTask(i, "reload");
+                const until = roc.sched.now() + EXIT_NS;
+                while (live.items.len > 0 and roc.sched.now() < until) realTurn(10 * ms);
+            },
+        }
+        if (live.items.len > 0) fail("reload: {d} task(s) did not end", .{live.items.len});
+        return live.items.len == 0;
+    }
+
+    /// `reload`, after the engine started again: the tasks of the new mount run.
+    pub fn reloadEnd() void {
+        woke_epoch = E.epoch();
+    }
+};
 
 /// Kinds 45 (open) and 46 (notify): `xdg-open URL`, `notify-send TITLE BODY` (a `run`).
 fn launch(i: *Info, kind: u32, a: *Args) Answer {
