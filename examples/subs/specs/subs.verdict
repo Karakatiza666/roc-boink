@@ -1,0 +1,30 @@
+test "subs: a subscription runs while its block is mounted"
+ok 1 expect-subs 4
+ok 2 advance 50
+ok 3 expect-text css "#shown-ticks" "1"
+ok 4 expect-text css "li" @0 "a:1x"
+ok 5 click css "#reverse"
+ok 6 expect-text css "li" @0 "b:1x"
+ok 7 advance 50
+ok 8 expect-text css "li" @0 "b:2x"
+ok 9 expect-text css "li" @1 "a:2x"
+ok 10 click css "#toggle"
+ok 11 expect-subs 3
+ok 12 expect-text css "#shown-ticks" "2"
+ok 13 advance 400
+ok 14 expect-text css "#shown-ticks" "2"
+ok 15 expect-text css "li" @0 "b:10x"
+ok 16 click css "#mode"
+ok 17 expect-subs 2
+ok 18 expect-text css "#branch-ticks" "10"
+ok 19 advance 400
+ok 20 expect-text css "#branch-ticks" "10"
+ok 21 click css "li:nth-child(1) .del"
+ok 22 expect-subs 1
+ok 23 expect-text css "li" "a:18x"
+ok 24 click css "#toggle"
+ok 25 expect-subs 2
+ok 26 advance 50
+ok 27 expect-text css "#shown-ticks" "3"
+ok 28 expect-law
+passed 28 of 28

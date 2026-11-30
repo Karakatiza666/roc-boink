@@ -1,6 +1,7 @@
-# Shared helpers for the browser tests, copied from the Joy TodoMVC
-# (reference/joy/examples/todomvc/tests/). The tests run unchanged against the
-# block host, and `close!` also checks the render law. Not a test itself: the
+# Helpers of key_calls_test.roc, the count test of this directory, copied from the Joy
+# TodoMVC (reference/joy/examples/todomvc/tests/); `close!` also checks the render law. The
+# behavior tests are specs now (examples/todomvc/specs/, SP5d), where these helpers are
+# locators (`row`, `label`, `toggle`) and steps (`add!`, `edit!`). Not a test itself: the
 # runner only spawns files ending in _test.roc, so this module can sit here. Launching is
 # spelled out rather than borrowed from tests/e2e/Browser.roc, so this
 # directory stands on its own.
@@ -51,13 +52,6 @@ TodoPage :: [].{
 	add! = |page, title| {
 		page.find(".new-todo").fill!(title)?
 		page.key_press!(".new-todo", Enter, [])
-	}
-
-	## Destroy the nth todo. The destroy button is display:none until the
-	## row is hovered, so hover first like a user would.
-	destroy! = |page, n| {
-		page.find(row(n)).hover!()?
-		page.find("${row(n)} .destroy").click!()
 	}
 
 	## Double-click the nth todo's label to start editing it. Dispatched

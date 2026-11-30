@@ -11,13 +11,23 @@ import core.Ctx
 # The Joy upload example (reference/joy/examples/upload.roc) on the block host. The
 # picked file stays in the browser: `digest_file!` hashes it with Web Crypto
 # and `post_file!` sends it to POST /upload. `digest!` hashes bytes from the model.
-Model : { file : [NoFile, Picked(Html.FileInfo)], hash : Str, upload : Str, text_hash : Str }
+# `save_copy!` saves the picked file again and `save_file!` saves bytes from the model
+# (the browser's download of a `blob:` URL).
+Model : { file : [NoFile, Picked(Html.FileInfo)], hash : Str, upload : Str, text_hash : Str, saved : Str }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { file: NoFile, hash: "", upload: "", text_hash: "" }
+init! = |_flags, _ctx| { file: NoFile, hash: "", upload: "", text_hash: "", saved: "" }
 
 hex_or : List(U8), Str -> Str
 hex_or = |h, failed| if h.is_empty() failed else Ctx.to_hex(h)
+
+saved_text : Try([Saved(Str), Dismissed], Ctx.FileErr) -> Str
+saved_text = |r|
+	match r {
+		Ok(Saved(name)) => "saved ${name}"
+		Ok(Dismissed) => "save dismissed"
+		Err(_) => "save failed"
+	}
 
 view : View(Model)
 view =
@@ -94,5 +104,36 @@ view =
 				[text("Hash abc")],
 			),
 			el("p", [attr("id", "text-hash")], [text_of(|m| "abc: ${m.text_hash}")]),
+			el(
+				"button",
+				[
+					attr("id", "save-copy"),
+					on_click_with(
+						|m, ctx|
+							match m.file {
+								Picked(info) => {
+									ctx.save_copy!(info.id, "copy of ${info.name}", |r| |m2| { ..m2, saved: saved_text(r) })
+									m
+								}
+								NoFile => m
+							},
+					),
+				],
+				[text("Save a copy")],
+			),
+			el(
+				"button",
+				[
+					attr("id", "save-hashes"),
+					on_click_with(
+						|m, ctx| {
+							ctx.save_file!("hashes.txt", "${m.hash}\n${m.text_hash}\n".to_utf8(), |r| |m2| { ..m2, saved: saved_text(r) })
+							m
+						},
+					),
+				],
+				[text("Save the hashes")],
+			),
+			el("p", [attr("id", "saved")], [text_of(|m| m.saved)]),
 		],
 	)

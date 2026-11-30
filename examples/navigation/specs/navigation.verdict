@@ -1,0 +1,18 @@
+test "navigation: replace, push, back and a page load"
+ok 1 navigate "/navigation/"
+ok 2 fill css "#search" "first"
+ok 3 fill css "#search" "hats on"
+ok 4 expect-current-location "/navigation/?q=hats%20on"
+ok 5 click css "#push"
+ok 6 expect-current-location "/navigation/?demo=push"
+ok 7 expect-text css "#query" "Current query: hats on"
+ok 8 fill css "#search" "second"
+ok 9 expect-current-location "/navigation/?q=second"
+ok 10 back
+ok 11 expect-text css "#query" "Current query: hats on"
+ok 12 expect-current-location "/navigation/?q=hats%20on"
+ok 13 expect-law
+ok 14 click css "#reload"
+ok 15 expect-text css "#query" "Current query:"
+ok 16 expect-current-location "/navigation/?reloaded=1"
+passed 16 of 16

@@ -14,7 +14,8 @@ import pf.WebSocket
 
 # WebSockets on the web (docs/gpu/DESIGN.md 4.5, phase 18 part 2): `pf.WebSocket`
 # over the browser's, with the desktop's API. Each button runs one case and
-# writes what it saw; tests/e2e/sockets_test.roc checks it. The dev server
+# writes what it saw; examples/sockets/specs/sockets.scm checks it (the open sockets:
+# tests/e2e/sockets_test.roc). The dev server
 # (platforms/web/www/serve.mjs) has /ws/echo: each message comes back,
 # "close CODE REASON" makes the server close, "big N" sends N bytes.
 Link : [Offline, Online(WebSocket.Conn)]

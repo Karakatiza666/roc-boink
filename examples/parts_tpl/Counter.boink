@@ -13,8 +13,10 @@ Props : { label : Str }
 	<input value={step} oninput={|e| step = I64.from_str(e) ?? step} />
 	<!-- A handler in a branch (AW14): the engine compiles the branch on its own, and its
 	     relative `click count` joins the write base of the use there too (LC1). -->
+	<!-- A prop hole in the branch (AW14b): it reads the use's scope, so the `{#if}` gets no
+	     narrowed scope of `count` (the nesting rule), and a write of the prop reaches it. -->
 	{#if count != 0.I64}
-		<button class="reset" onclick={|_| count = 0.I64}>reset</button>
+		<span class="br"><button class="reset" onclick={|_| count = 0.I64}>reset</button><em class="lb">{label}</em></span>
 	{:else}
 		<i class="zero">zero</i>
 	{/if}

@@ -1,0 +1,42 @@
+test "hydrate: blocks mount, move and go after the adoption"
+ok 1 mark-node css "#hello" "hello"
+ok 2 mark-node css "#pair" "pair"
+ok 3 mark-node css "#name" "name"
+ok 4 mark-node css "#add" "add"
+ok 5 mark-node css "#a" "a"
+ok 6 expect-hydrated
+ok 7 expect-count css "*" 32
+ok 8 expect-text css "#hello" "Hello, Ada!"
+ok 9 expect-text css "#pair" "Adaa<&>"
+ok 10 expect-count css "li:not(#none)" 3
+ok 11 expect-text css "li:not(#none)" @0 "i0: 0+t0"
+ok 12 expect-text css "li:not(#none)" @1 "i1: 0+t1"
+ok 13 expect-text css "li:not(#none)" @2 "i2: 0+t2"
+ok 14 expect-css css "#ticks" "color" "rgb(1, 2, 3)"
+ok 15 click css "li:nth-child(2) .inc"
+ok 16 expect-text css "li:not(#none)" @1 "i1: 1+t1"
+ok 17 click css "#add"
+ok 18 expect-count css "li:not(#none)" 4
+ok 19 expect-text css "li:not(#none)" @0 "i0: 0+t0"
+ok 20 expect-text css "li:not(#none)" @1 "i1: 1+t1"
+ok 21 expect-text css "li:not(#none)" @2 "i2: 0+t2"
+ok 22 expect-text css "li:not(#none)" @3 "i3: 0+t3"
+ok 23 expect-count css "#tab > tbody > tr" 4
+ok 24 expect-text css "#tab" "i0i1i2i3"
+ok 25 click css "#toggle"
+ok 26 expect-text css "#off" "off"
+ok 27 click css "#mode"
+ok 28 expect-text css "#branch" "mode b, 4 items"
+ok 29 click css "#a"
+ok 30 expect-text css "#a" "a=1"
+ok 31 click css "#reverse"
+ok 32 click css "#toggle"
+ok 33 click css "#toggle"
+ok 34 expect-attr css "ul > :first-child" "id" "none"
+ok 35 expect-same-node css "#hello" "hello"
+ok 36 expect-same-node css "#pair" "pair"
+ok 37 expect-same-node css "#name" "name"
+ok 38 expect-same-node css "#add" "add"
+ok 39 expect-same-node css "#a" "a"
+ok 40 expect-law
+passed 40 of 40

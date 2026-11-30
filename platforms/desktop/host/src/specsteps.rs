@@ -141,6 +141,139 @@ struct Spec {
     r: Run,
     /// `applied` (ops applied since the start) when the last action step began.
     ops0: usize,
+    /// The counters before the last action step (`expect-react`'s window; the start first).
+    base: Counted,
+    /// The run has the engine's debug check (`--boink-check`).
+    check: bool,
+    /// The `react` lines of a checkpoint, printed after its verdict line.
+    said: Vec<String>,
+}
+
+/// The kinds of an `expect-react` checkpoint in the order of its `react` lines, each with
+/// whether it is a gauge (a value at the checkpoint, not a difference): `Step.react_kinds`
+/// (docs/BOINK_SPECS.md 17.2).
+const REACT_KINDS: [(&str, bool); 13] = [
+    ("calls", false),
+    ("keys", false),
+    ("ix", false),
+    ("awaits", false),
+    ("settles", false),
+    ("updates", false),
+    ("writes", false),
+    ("starts", false),
+    ("cancels", false),
+    ("ends", false),
+    ("running", true),
+    ("blocks", true),
+    ("holes", false),
+];
+
+/// The counters `expect-react` reads (RT1b, docs/BOINK_SPECS.md 17.4), each since the start
+/// (a gauge: its value now): the engine's (`engine::counts`, RT1a), the ops applied, the task
+/// layer's, and the hole calls per bucket (`KIND READS`).
+#[derive(Default)]
+struct Counted {
+    values: Vec<(&'static str, u64)>,
+    holes: Vec<(String, u64)>,
+}
+
+impl Counted {
+    fn now() -> Counted {
+        view::flush();
+        let c = engine::counts();
+        let t = tasks::counts();
+        let values = vec![
+            ("calls", c.calls),
+            ("keys", c.keys),
+            ("ix", c.ix),
+            ("awaits", c.awaits),
+            ("settles", c.settles),
+            ("updates", c.updates),
+            ("writes", view::v().applied as u64),
+            ("starts", t.started as u64),
+            ("cancels", t.canceled as u64),
+            ("ends", t.ended as u64),
+            ("running", tasks::running() as u64),
+            ("blocks", c.blocks),
+        ];
+        Counted { values, holes: engine::hole_counts() }
+    }
+
+    fn get(&self, k: &str) -> u64 {
+        self.values.iter().find(|(n, _)| *n == k).map_or(0, |(_, v)| *v)
+    }
+
+    fn hole(&self, k: &str) -> u64 {
+        self.holes.iter().find(|(n, _)| n == k).map_or(0, |(_, v)| *v)
+    }
+}
+
+/// Whether a step line starts the window of the next checkpoint (`Step.is_action`): every
+/// step but a check (`expect-...`, `until`, `host expect ...`), a mark (`mark-node`, `mark`,
+/// `delta`), a report (`labels`, `screenshot`, `dump`) and a staged answer.
+fn acts(w: &[String]) -> bool {
+    let cmd = w[0].as_str();
+    let check = cmd.starts_with("expect-") || cmd == "until" || (cmd == "host" && w.get(1).map(String::as_str) == Some("expect"));
+    !check && !matches!(cmd, "mark-node" | "mark" | "delta" | "labels" | "screenshot" | "dump" | "stub-http" | "stub-http-reject" | "answer-port")
+}
+
+/// A quoted string token (`Emit.quote`).
+fn quote(s: &str) -> String {
+    let e = s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t").replace('\r', "\\r");
+    format!("\"{e}\"")
+}
+
+/// The `react` lines of checkpoint `name` over the window from `base` to `now` (`React.lines`):
+/// one per kind not skipped, `law`, `check` (or its refusal), the hole buckets with calls, and
+/// `mode at-most KIND...` with `:at-most`.
+fn react_lines(name: &str, at_most: &[String], skip: &[String], base: &Counted, now: &Counted, law: bool, check: Result<bool, &str>) -> Vec<String> {
+    let head = format!("react {}", quote(name));
+    let skipped = |k: &str| skip.iter().any(|s| s == k);
+    let ok = |b: bool| if b { "ok" } else { "broken" };
+    let mut out = Vec::new();
+    for (k, gauge) in REACT_KINDS {
+        if k == "holes" || skipped(k) {
+            continue;
+        }
+        let n = if gauge { now.get(k) } else { now.get(k).saturating_sub(base.get(k)) };
+        out.push(format!("{head} {k} {n}"));
+    }
+    out.push(format!("{head} law {}", ok(law)));
+    match check {
+        Ok(b) => out.push(format!("{head} check {}", ok(b))),
+        Err(why) => out.push(format!("{head} refused check # {why}")),
+    }
+    if !skipped("holes") {
+        for (k, v) in &now.holes {
+            let n = v.saturating_sub(base.hole(k));
+            if n > 0 {
+                out.push(format!("{head} hole {k} {n}"));
+            }
+        }
+    }
+    if !at_most.is_empty() {
+        out.push(format!("{head} mode at-most {}", at_most.join(" ")));
+    }
+    out
+}
+
+/// The name, `:at-most` kinds and `:skip` kinds of an `expect-react` line (`Emit.step`).
+fn react_args(w: &[String]) -> Result<(String, Vec<String>, Vec<String>), String> {
+    let name = w.get(1).cloned().ok_or("usage: expect-react \"NAME\" [:at-most KIND...] [:skip KIND...]")?;
+    let (mut at_most, mut skip) = (Vec::new(), Vec::new());
+    let mut into_skip = None;
+    for t in &w[2..] {
+        match t.as_str() {
+            ":at-most" => into_skip = Some(false),
+            ":skip" => into_skip = Some(true),
+            k => match into_skip {
+                Some(true) => skip.push(k.to_string()),
+                Some(false) => at_most.push(k.to_string()),
+                None => return Err(format!("expect-react: {k} before :at-most or :skip")),
+            },
+        }
+    }
+    Ok((name, at_most, skip))
 }
 
 impl Spec {
@@ -580,6 +713,24 @@ impl Spec {
                     return Err(format!("the live DOM {got:?} is not the render {want:?}"));
                 }
             }
+            // A checkpoint (RT1b, docs/BOINK_SPECS.md 17): the render law and the debug check,
+            // whose failure fails it, and the `react` lines of the window since the last action
+            // step (the run loop reads `base` before each).
+            "expect-react" => {
+                let (name, at_most, skip) = react_args(w)?;
+                let now = Counted::now();
+                let law = view::law();
+                let mut reports = if self.check { engine::check_report() } else { Vec::new() };
+                reports.extend(ui::all().take_reports());
+                let check = if self.check { Ok(reports.is_empty()) } else { Err("the run has no --boink-check") };
+                self.said = react_lines(&name, &at_most, &skip, &self.base, &now, law.is_none(), check);
+                if !reports.is_empty() {
+                    return Err(format!("check: {}", normalize(&reports.join("; "))));
+                }
+                if let Some((got, want)) = law {
+                    return Err(format!("the live DOM {got:?} is not the render {want:?}"));
+                }
+            }
             "expect-calls" | "expect-writes" | "expect-blocks" | "expect-subs" => {
                 let [_, want] = w.as_slice() else { return Err(format!("usage: {cmd} N")) };
                 view::flush();
@@ -591,6 +742,11 @@ impl Spec {
                 };
                 if got != num(want)? {
                     return Err(format!("got {got}"));
+                }
+                // RT1a: the engine's reactivity counters agree with the host's running total
+                // of hole calls (`boink_engine_stats`, summed per update).
+                if cmd == "expect-calls" && engine::counts().calls != engine::stats().calls {
+                    return Err(format!("rt1a: the engine counted {} hole calls, the host {}", engine::counts().calls, engine::stats().calls));
                 }
             }
             // The harness's own verbs: the same words.
@@ -933,7 +1089,10 @@ pub fn run(path: &str, check: bool) -> i32 {
         limits: None,
     };
     // `expect-writes` before the first action: the ops of the start.
-    let mut s = Spec { r, ops0: 0 };
+    let mut s = Spec { r, ops0: 0, base: Counted::default(), check, said: Vec::new() };
+    // `expect-react`'s window starts at each action step; the counters are read only in a spec
+    // with a checkpoint, so no other spec's run does more than its steps.
+    let checkpoints = lines.iter().any(|l| l.t.w[0] == "expect-react");
     s.r.settle();
     trace_out();
     let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
@@ -956,6 +1115,9 @@ pub fn run(path: &str, check: bool) -> i32 {
             // A check leaves the current window as it was (only the steps that act choose it,
             // the harness's rule): the keys of a later `press` go where the last action was.
             let check = l.t.w[0].starts_with("expect-") || l.t.w[0] == "until" || (l.t.w[0] == "host" && l.t.w.get(1).map(String::as_str) == Some("expect"));
+            if checkpoints && acts(&l.t.w) {
+                s.base = Counted::now();
+            }
             let saved = cur();
             let res = if Instant::now() > deadline { Err(format!("the spec is over its limit of {MAX_SECONDS} s")) } else { s.step(&l.t) };
             if check {
@@ -974,6 +1136,9 @@ pub fn run(path: &str, check: bool) -> i32 {
                     let _ = writeln!(stdout, "fail {n} {} # {}: {why}", l.step, l.place);
                     failed = n;
                 }
+            }
+            for line in std::mem::take(&mut s.said) {
+                let _ = writeln!(stdout, "{line}");
             }
             let _ = stdout.flush();
         }

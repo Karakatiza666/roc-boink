@@ -877,7 +877,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 | 84 | URL of a picked file (`Ctx.file_url!`) | `num` the file id | 200 `text` (web `blob:`, macOS `file://` and the path); 4 | no |
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
-the `File` objects of an input's or a drop's event) and on macOS (platforms/macos/engine/store.zig:
+the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:
 UserDefaults, the open panel and drops). The desktop and DVUI hosts answer 4 to all of them for now. On the
 web, 70 to 73 and 82 to 84 do not wait (`NO_WAIT_HI` in host.zig, the plain import `js_io`): no other task runs
 between a task's `storage_get!` and its `storage_set!`. A canceled task's 71, 72 and 82 are dropped (status 2,

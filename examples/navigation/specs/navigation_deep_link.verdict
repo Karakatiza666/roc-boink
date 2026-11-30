@@ -1,0 +1,5 @@
+test "navigation: init! reads the query of a deep link"
+ok 1 expect-text css "#query" "Current query: deep link"
+ok 2 expect-current-location "/navigation/?q=deep%20link"
+ok 3 expect-law
+passed 3 of 3

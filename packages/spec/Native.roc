@@ -8,6 +8,7 @@ import Scm
 import Step
 import Emit
 import Dom
+import React
 
 ## The native runner (docs/BOINK_SPECS.md 5): runs a spec's steps for the
 ## `native` host on `TestHost`, with no browser, and gives one verdict line
@@ -33,7 +34,8 @@ import Dom
 ##
 ## The page: `Dom` (roles, accessible names, visibility) over `TestHost.dom`,
 ## with the state a browser keeps beside the DOM: the value and checked state
-## of each field (the typed value until the app writes a new one), the focus,
+## of each field (what the user typed or checked until the app writes a new
+## value to the property; an element the app removed keeps its state), the focus,
 ## the location and its history, virtual time (`advance`, `tick-interval`),
 ## marked nodes, and staged HTTP stubs.
 ##
@@ -98,10 +100,19 @@ Native := [].{
 			Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
 		}
 		var $st = with_setup(start(view, model, initial_location(spec)), spec)
-		var $out = { lines: [head], failed: 0 }
+		var $out = { lines: [head], failed: 0, n: 0 }
+		# The counts before the last action step (`expect-react`'s window; the mount first).
+		var $base = React.zero
 		for p in placed {
-			$out = match $out.failed {
-				0 =>
+			if $out.failed == 0 and Step.is_action(p.step) {
+				$base = react_counts($st)
+			}
+			$out = match ($out.failed, p.step) {
+				(0, ExpectReact(cp)) => {
+					(result, said) = checkpoint($st, $base, cp)
+					verdict($out, p, result) |> also(said)
+				}
+				(0, _) =>
 					match step($st, p.step) {
 						Ok(next) => {
 							$st = next
@@ -138,12 +149,17 @@ Native := [].{
 		_ = (cell.drain!)({})
 		model = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
 		mounted = absorb(with_setup(start(view, model, initial_location(spec)), spec), (cell.drain!)({}))
-		var $out = { lines: [head], failed: 0 }
+		var $out = { lines: [head], failed: 0, n: 0 }
 		var $st = match run_tasks!(cell, mounted) {
 			Ok(st) => st
 			Err(why) => return { ok: Bool.False, lines: [head, "error init!: ${why}"] }
 		}
+		# The counts before the last action step (`expect-react`'s window; the mount first).
+		var $base = React.zero
 		for p in placed {
+			if $out.failed == 0 and Step.is_action(p.step) {
+				$base = react_counts($st)
+			}
 			if $out.failed == 0 and p.step == Reload {
 				# A fresh start with the same store (upstream `reload`): `init!` and the mount
 				# again; picked files, timers, requests and tasks are gone.
@@ -154,11 +170,21 @@ Native := [].{
 				match run_tasks!(cell, absorb(fresh, (cell.drain!)({}))) {
 					Ok(st) => {
 						$st = st
+						# A new host: the window is its mount.
+						$base = React.zero
 						$out = verdict($out, p, Ok({}))
 					}
 					Err(why) => {
 						$out = verdict($out, p, Err("init!: ${why}"))
 					}
+				}
+			} else if $out.failed == 0 and Step.is_checkpoint(p.step) {
+				match p.step {
+					ExpectReact(cp) => {
+						(result, said) = checkpoint($st, $base, cp)
+						$out = verdict($out, p, result) |> also(said)
+					}
+					_ => {}
 				}
 			} else if $out.failed == 0 {
 				match settle!(cell, $st, |st| step(st, p.step)) {
@@ -198,7 +224,8 @@ Native := [].{
 
 # ---------------------------------------------------------------- verdicts
 
-Lines : { lines : List(Str), failed : U64 }
+# The lines so far, the step that failed (0: none) and the steps so far.
+Lines : { lines : List(Str), failed : U64, n : U64 }
 
 initial_location : Step.Spec -> Str
 initial_location = |spec|
@@ -214,17 +241,50 @@ initial_location = |spec|
 # The line of step `p` (number: the lines so far): ok, fail with its reason, or skip after a failure.
 verdict : Lines, Step.Placed, Try({}, Str) -> Lines
 verdict = |out, p, result| {
-	n = out.lines.len()
+	n = out.n + 1
 	line = Emit.step(p.step)
 	if out.failed != 0 {
-		{ ..out, lines: out.lines.append("skip ${n.to_str()} ${line}") }
+		{ ..out, lines: out.lines.append("skip ${n.to_str()} ${line}"), n }
 	} else {
 		match result {
-			Ok({}) => { ..out, lines: out.lines.append("ok ${n.to_str()} ${line}") }
-			Err(why) => { lines: out.lines.append("fail ${n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}"), failed: n }
+			Ok({}) => { ..out, lines: out.lines.append("ok ${n.to_str()} ${line}"), n }
+			Err(why) => { lines: out.lines.append("fail ${n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}"), failed: n, n }
 		}
 	}
 }
+
+# The `react` lines of a checkpoint, after its verdict line.
+also : Lines, List(Str) -> Lines
+also = |out, said| { ..out, lines: out.lines.concat(said) }
+
+# ---------------------------------------------------------------- expect-react
+
+# What TestHost counts (docs/BOINK_SPECS.md 17.4): its hole calls and DOM writes since the
+# start; the engine's and the task layer's counters, the blocks and the hole buckets it has
+# not (no read sets: every reachable scope refreshes, so its numbers are the model's own).
+react_counts : State(s) -> React.Counts
+react_counts = |st| {
+	engine = "TestHost has no engine counters (keys, index passes, awaits, settles, updates)"
+	tasks = "the native runner counts no tasks"
+	{
+		kinds: [("calls", TestHost.total_evals(st.host)), ("writes", TestHost.total_writes(st.host))],
+		holes: NoBuckets("TestHost has no read sets"),
+		refused: [("keys", engine), ("ix", engine), ("awaits", engine), ("settles", engine), ("updates", engine), ("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks), ("blocks", "TestHost has no blocks")],
+	}
+}
+
+# A checkpoint: the render law (its failure fails the step), then the counts of the window
+# from `base` to now.
+checkpoint : State(s), React.Counts, { name : Str, at_most : List(Str), skip : List(Str) } -> (Try({}, Str), List(Str))
+checkpoint = |st, base, cp| {
+	law = TestHost.lawful(st.host)
+	said = React.lines(cp, React.window(base, react_counts(st)), { law, check: Err("TestHost has no debug check") })
+	(if (law) Ok({}) else Err(law_broken(st)), said)
+}
+
+# Why the render law does not hold.
+law_broken : State(s) -> Str
+law_broken = |st| "the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}"
 
 report : Lines, U64 -> Native.Report
 report = |out, count| {
@@ -235,9 +295,10 @@ report = |out, count| {
 
 # ---------------------------------------------------------------- state
 
-# What a browser keeps beside the DOM. `values` and `checks`: the typed value
-# or checked state of a field with the app's value when it was set (`given`);
-# the app's value wins once the app writes a new one. The effect layer (`run!`):
+# What a browser keeps beside the DOM. `values` and `checks`: the value or
+# checked state of each field the user changed (a browser's dirty value or
+# checkedness), with the app's value at the last look (`given`; `rehost`
+# brings both up to each new page). The effect layer (`run!`):
 # `given` the models of the Ctx handlers this step reached, with what each sent
 # (`used` of them taken so far); the requests in send order; the timers; the
 # port outbox; the staged port answers; the tasks to run after the step.
@@ -363,23 +424,73 @@ app_value = |d, e|
 option_value : Dom.Elem -> Str
 option_value = |o| Dom.attr(o, "value") ?? Dom.normalize(Dom.text(o))
 
+# The value of a field: what the user typed, else the app's value.
 value_of : State(s), Dom, Dom.Elem -> Str
-value_of = |st, d, e| {
-	given = app_value(d, e)
+value_of = |st, d, e|
 	match st.values.get(e.node) {
-		Ok(v) if v.given == given => v.typed
-		_ => given
+		Ok(v) => v.typed
+		Err(_) => app_value(d, e)
 	}
-}
 
 checked_of : State(s), Dom.Elem -> Bool
-checked_of = |st, e| {
-	given = Dom.has_attr(e, "checked")
+checked_of = |st, e|
 	match st.checks.get(e.node) {
-		Ok(c) if c.given == given => c.typed
-		_ => given
+		Ok(c) => c.typed
+		Err(_) => Dom.has_attr(e, "checked")
 	}
-}
+
+# The checked state of the element `node` after a step, also when the step
+# removed it: a removed element keeps its state (the web runner reads
+# `el.checked` of the element it clicked, detached or not).
+checked_at : State(s), U64 -> Try(Bool, [Gone])
+checked_at = |st, node|
+	match again(st, node) {
+		Ok((_, e)) => Ok(checked_of(st, e))
+		Err(_) => st.checks.get(node).map_ok(|c| c.typed).map_err(|_| Gone)
+	}
+
+# The page after a change: `host`, with the state of each field the user
+# changed brought up to it. A new app value that the app writes as a DOM
+# property (`TestHost.Node` `props`: `Html.prop_of`, `Html.bool_of`; a
+# select's options) replaces the state, as the web host's property write
+# (`runtime.js` PROP, BOOL) does; a re-render that leaves the value as it was
+# keeps it, and a new value written as an attribute only (`Html.attr_of`) moves
+# `given`: a browser's dirty field keeps its value. A field that is gone keeps
+# its state, as a detached element.
+rehost : State(s), TestHost(s) -> State(s)
+rehost = |st, host|
+	if st.values.is_empty() and st.checks.is_empty() {
+		{ ..st, host }
+	} else {
+		d = Dom.of(host)
+		values = st.values.map(
+			|node, v|
+				match Dom.get(d, node) {
+					Ok(e) => follow(v, app_value(d, e), e.tag == "select" or e.props.contains("value"))
+					Err(_) => v
+				},
+		)
+		checks = st.checks.map(
+			|node, c|
+				match Dom.get(d, node) {
+					Ok(e) => follow(c, Dom.has_attr(e, "checked"), e.props.contains("checked"))
+					Err(_) => c
+				},
+		)
+		{ ..st, host, values, checks }
+	}
+
+# A field's state after the app's value became `now`: a property write
+# replaces it, an attribute write keeps it.
+follow : { typed : a, given : a }, a, Bool -> { typed : a, given : a } where [a.is_eq : a, a -> Bool]
+follow = |v, now, prop|
+	if now == v.given {
+		v
+	} else if prop {
+		{ typed: now, given: now }
+	} else {
+		{ ..v, given: now }
+	}
 
 set_value : State(s), Dom, Dom.Elem, Str -> State(s)
 set_value = |st, d, e, v| { ..st, values: st.values.insert(e.node, { typed: v, given: app_value(d, e) }) }
@@ -432,7 +543,7 @@ fire = |st, node, event, data| {
 	ahead = st.given.drop_first(st.used)
 	match TestHost.dispatch_given(st.host, node, event, data, ahead.map(|g| g.model)) {
 		# The sends of each Ctx handler, after its write (as the web host).
-		Ok((h, n)) => Ok(ahead.take_first(n).fold({ ..st, host: h, used: st.used + n }, |s1, g| absorb(s1, g.sent)))
+		Ok((h, n)) => Ok(ahead.take_first(n).fold(rehost({ ..st, used: st.used + n }, h), |s1, g| absorb(s1, g.sent)))
 		Err(NeedsCtx(call)) => Err(Halt(call))
 		Err(NotModeled) => Err(Fail("a handler of ${event} is a list mode (remove_if, on_list, on_select), which TestHost does not run"))
 		# A handler before it removed the element: nothing more happens there.
@@ -565,11 +676,8 @@ set_check = |st, loc, want| {
 			Ok(st)
 		} else {
 			st1 = click(st, d, e)?
-			now = match again(st1, e.node) {
-				Ok((_, e1)) => checked_of(st1, e1)
-				Err(_) => !want
-			}
-			if (now == want) Ok(st1) else Err(Fail("the click did not change the checked state"))
+			# The clicked element, also when the click removed it (a todo under a filter).
+			if (checked_at(st1, e.node) == Ok(want)) Ok(st1) else Err(Fail("the click did not change the checked state"))
 		}
 	} else if ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].contains(Dom.role_of(d, e)) {
 		aria = |s1, n| match again(s1, n) {
@@ -728,7 +836,7 @@ advance = |st, ms| {
 fire_timers : State(s) -> State(s)
 fire_timers = |st| {
 	due = st.timers.keep_if(|t| t.due <= st.now)
-	due.fold({ ..st, timers: st.timers.keep_if(|t| t.due > st.now) }, |s1, t| { ..s1, host: TestHost.reply(s1.host, (t.reply)(time_payload(s1.now)), t.block) })
+	due.fold({ ..st, timers: st.timers.keep_if(|t| t.due > st.now) }, |s1, t| rehost(s1, TestHost.reply(s1.host, (t.reply)(time_payload(s1.now)), t.block)))
 }
 
 # ---------------------------------------------------------------- effects
@@ -861,10 +969,13 @@ byte_order = |x, y| {
 # `files` and `drop`: the setup's files by name get handles (at most `max_files` live;
 # the rest are refused) and the element gets them: a file button its `files` event, a
 # drop zone (`drop`) its `files` event, a web file input its `change` with the first file.
+# A drop on a file input is the web runner's (BOINK_SPECS 6.17): the input's `drop`
+# handlers run first, then its `change` (no handler cancels a drop: runtime.js calls
+# `preventDefault` only for `submit` and the key subscriptions).
 pick : State(s), Step.Loc, List(Str), Bool -> Try(State(s), Stop(s))
 pick = |st, loc, names, dropped| {
 	(_, e) = actionable(st, loc)?
-	want = if (dropped) ["drop-zone"] else ["file-button", "input"]
+	want = if (dropped) ["drop-zone", "input"] else ["file-button", "input"]
 	if !want.contains(e.tag) {
 		return Err(Fail("${if (dropped) "drop" else "files"} needs ${Str.join_with(want.map(|w| "<${w}>"), " or ")}, got <${e.tag}>"))
 	}
@@ -883,7 +994,8 @@ pick = |st, loc, names, dropped| {
 		}
 	}
 	if e.tag == "input" {
-		event_with($st, e.node, "change", $lines.first() ?? "")
+		st1 = if (dropped) event_with($st, e.node, "drop", "")? else $st
+		event_with(st1, e.node, "change", $lines.first() ?? "")
 	} else {
 		event_with($st, e.node, "files", Str.join_with([$refused.to_str()].concat($lines), "\n"))
 	}
@@ -907,14 +1019,14 @@ absorb = |st, sent|
 				Sent(Reply(HttpFile(method, url, _, _), reply), block) => { ..s1, requests: s1.requests.append({ method, url, reply, block, done: Bool.False }) }
 				Sent(Reply(Timer(key, ms), reply), block) =>
 					if ms == 0 {
-						{ ..s1, host: TestHost.reply(s1.host, reply(time_payload(s1.now)), block) }
+						rehost(s1, TestHost.reply(s1.host, reply(time_payload(s1.now)), block))
 					} else {
 						kept = if (key == "") s1.timers else s1.timers.keep_if(|t| t.key != key)
 						{ ..s1, timers: kept.append({ key, due: s1.now + ms, reply, block }) }
 					}
 				Sent(Reply(Call(kind, num, text, bytes), reply), block) => {
 					(s2, payload) = call_answer(s1, kind, num, text, bytes)
-					{ ..s2, host: TestHost.reply(s2.host, reply(payload), block) }
+					rehost(s2, TestHost.reply(s2.host, reply(payload), block))
 				}
 				Sent(Task(task), block) => { ..s1, runs: s1.runs.append({ task, block }) }
 				Said(1, key, _) => { ..s1, timers: s1.timers.keep_if(|t| t.key != key) }
@@ -937,7 +1049,7 @@ run_effect = |st, n|
 				Err(NoStub) => Err(Fail("no stub for ${r.method} ${r.url}"))
 				Ok(answer) => {
 					host = TestHost.reply(st.host, (r.reply)(http_payload(answer, st.now)), r.block)
-					Ok({ ..st, host, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests })
+					Ok(rehost({ ..st, requests: st.requests.set(n - 1, { ..r, done: Bool.True }) ?? st.requests }, host))
 				}
 			}
 	}
@@ -983,7 +1095,7 @@ run_tasks! = |cell, st| {
 				end = (r.task)(await_of(cell, now))
 				held = (cell.release!)({})
 				deferred = held.defer.rev().fold(held.host, |h, d| TestHost.reply(h, d, r.block))
-				$st = absorb({ ..now, host: TestHost.reply(deferred, end, r.block), port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, (cell.drain!)({}))
+				$st = absorb(rehost({ ..now, port_calls: held.port_calls, writers: now.writers.concat(held.writers) }, TestHost.reply(deferred, end, r.block)), (cell.drain!)({}))
 			}
 			[] => {}
 		}
@@ -1118,6 +1230,21 @@ step = |st, s|
 			(d, e) = actionable(st, loc)?
 			click(st, d, e)
 		}
+		# As a browser: two clicks, then `dblclick`, each while the element is still there.
+		DblClick(loc) => {
+			(d, e) = actionable(st, loc)?
+			st1 = click(st, d, e)?
+			match again(st1, e.node) {
+				Ok((d1, e1)) => {
+					st2 = click(st1, d1, e1)?
+					match again(st2, e.node) {
+						Ok(_) => event_at(st2, e.node, "dblclick")
+						Err(_) => Ok(st2)
+					}
+				}
+				Err(_) => Ok(st1)
+			}
+		}
 		Fill(loc, text) => {
 			(_, e) = actionable(st, loc)?
 			if !(Dom.is_text_field(e) or Dom.has_attr(e, "contenteditable")) {
@@ -1183,6 +1310,10 @@ step = |st, s|
 		PointerDown(loc) => {
 			(_, e) = actionable(st, loc)?
 			event_with(st, e.node, "pointerdown", "0 0 0 0 0 0")
+		}
+		PointerUp(loc) => {
+			(_, e) = actionable(st, loc)?
+			event_with(st, e.node, "pointerup", "0 0 0 0 0 0")
 		}
 		ExpectText(loc, want) => {
 			(_, e) = read(st, loc)?
@@ -1268,7 +1399,7 @@ step = |st, s|
 			if TestHost.lawful(st.host) {
 				Ok(st)
 			} else {
-				Err(Fail("the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}"))
+				Err(Fail(law_broken(st)))
 			}
 		ExpectCalls(want) => {
 			got = TestHost.evals(st.host)
@@ -1400,10 +1531,88 @@ expect form_check("(click (role button :name \"Nope\"))").lines.get(1) == Ok("fa
 expect form_check("(click (css \"button\"))").lines.get(1) == Ok("fail 1 click css \"button\" # 1:21: 2 elements match; add :nth K")
 expect form_check("(run-effect 1)").lines.get(1) == Ok("error 1:21: run-effect does not run on native: Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native); put it in (only ...) for the other hosts")
 
+# A checkpoint (RT1b): its verdict line, then its counts since the start of the last action
+# (the fill; the check between does not start a window), the kinds TestHost cannot count
+# refused, a skipped kind left out, the mode last. Before any action the window is the mount.
+expect {
+	r = form_check("(expect-react \"mount\" :skip keys ix awaits settles updates starts cancels ends running blocks)\n(fill (label \"Title\") \"hi\")\n(expect-value (label \"Title\") \"hi\")\n(expect-react \"fill\" :at-most calls :skip ix awaits settles updates cancels)")
+	r.lines
+		== [
+			"test \"form\"",
+			"ok 1 expect-react \"mount\" :skip keys ix awaits settles updates starts cancels ends running blocks",
+			"react \"mount\" calls 1",
+			"react \"mount\" writes 15",
+			"react \"mount\" law ok",
+			"react \"mount\" refused check # TestHost has no debug check",
+			"react \"mount\" refused holes # TestHost has no read sets",
+			"ok 2 fill label \"Title\" \"hi\"",
+			"ok 3 expect-value label \"Title\" \"hi\"",
+			"ok 4 expect-react \"fill\" :at-most calls :skip ix awaits settles updates cancels",
+			"react \"fill\" calls 1",
+			"react \"fill\" refused keys # TestHost has no engine counters (keys, index passes, awaits, settles, updates)",
+			"react \"fill\" writes 1",
+			"react \"fill\" refused starts # the native runner counts no tasks",
+			"react \"fill\" refused ends # the native runner counts no tasks",
+			"react \"fill\" refused running # the native runner counts no tasks",
+			"react \"fill\" refused blocks # TestHost has no blocks",
+			"react \"fill\" law ok",
+			"react \"fill\" refused check # TestHost has no debug check",
+			"react \"fill\" refused holes # TestHost has no read sets",
+			"react \"fill\" mode at-most calls",
+			"passed 4 of 4",
+		]
+}
+
 # Typing a key in the focused field, Enter submits.
 expect {
 	r = form_check("(fill (label \"Title\") \"a\")\n(press \"b\")\n(press (label \"Title\") \"Enter\")\n(expect-text (css \"output\") \"ab|n|ab|\")")
 	r.ok
+}
+
+# The app's writes to a field the user changed (NF1, NF2): a value property it
+# writes replaces the typed text, a re-render that keeps the property keeps it,
+# and a value attribute (`Html.attr_of`) does not replace it; a checked flag it
+# writes replaces the checked state; a checkbox the check removes is checked.
+Fields : { prop : Str, attr : Str, n : U64, on : Bool, done : Bool }
+
+fields_view : View(Fields)
+fields_view =
+	View.el(
+		"div",
+		[],
+		[
+			View.el("input", [Static("aria-label", "P"), Hole(12, "value", View.str_fn(|m| m.prop))], []),
+			View.el("input", [Static("aria-label", "A"), Hole(11, "value", View.str_fn(|m| m.attr))], []),
+			View.el("input", [Static("type", "checkbox"), Static("aria-label", "On"), Hole(13, "checked", View.flag_fn(|m| m.on))], []),
+			View.show(|m| !m.done, View.el("input", [Static("type", "checkbox"), Static("aria-label", "Done"), On("change", 0, Pure(|m, _, _, ev| { ..m, done: ev == "true" }))], [])),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, n: m.n + 1 }))], [View.text("Bump")]),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, prop: "p", attr: "a", on: Bool.False }))], [View.text("Set")]),
+			View.el("button", [On("click", 0, Pure(|m, _, _, _| { ..m, on: Bool.True }))], [View.text("Turn on")]),
+			View.el("output", [], [View.text_of(|m| m.n.to_str())]),
+		],
+	)
+
+fields_check : Str -> Native.Report
+fields_check = |steps| Native.check("(test \"fields\" (steps ${steps}))", fields_view, { prop: "", attr: "", n: 0, on: Bool.False, done: Bool.False })
+
+expect {
+	r = fields_check(
+		\\(fill (label "P") "typed")
+		\\(fill (label "A") "typed")
+		\\(check (label "On"))
+		\\(click (role button :name "Bump"))
+		\\(expect-value (label "P") "typed")
+		\\(expect-checked (label "On") true)
+		\\(click (role button :name "Set"))
+		\\(expect-value (label "P") "p")
+		\\(expect-value (label "A") "typed")
+		\\(uncheck (label "On"))
+		\\(click (role button :name "Turn on"))
+		\\(expect-checked (label "On") true)
+		\\(check (label "Done"))
+		\\(expect-absent (label "Done"))
+	)
+	r.ok and r.lines.last() == Ok("passed 14 of 14")
 }
 
 # Run `steps` from `st`; the reason of the first that stops.

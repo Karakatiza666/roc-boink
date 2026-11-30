@@ -14,7 +14,10 @@ Step : [Item(Str)]
 
 # Counters: holes called, DOM writes made; and the identity the next mounted element gets
 # (`next`: it goes on from step to step, so an element keeps its identity while it stays).
-Stats : { evals : U64, writes : U64, next : U64 }
+# `done`: the holes and writes of every update before this one (the totals since the start
+# are `done` plus this update's: `total_evals`, `total_writes`; the spec runner's
+# `expect-react` window, docs/BOINK_SPECS.md 17).
+Stats : { evals : U64, writes : U64, next : U64, done : { evals : U64, writes : U64 } }
 
 # The kind of a write (4.6). `Select` (`on_select`, mode 3) writes only the selection:
 # it changes no list an `each` shows. `Shape` changes no item that stays in a list.
@@ -89,7 +92,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## Mount `view` on `m`.
 	start : View(s), s -> TestHost(s)
 	start = |view, m| {
-		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0 })
+		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0, done: { evals: 0, writes: 0 } })
 		{ view, model: m, live, stats }
 	}
 
@@ -129,7 +132,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 					a.key,
 					task_ctx(h.model, a.env, aw),
 					|part| {
-						(live, stats, _) = settle_in(h.live, n, part, h.model, [], [], { evals: 0, writes: 0, next: h.stats.next }, 0)
+						(live, stats, _) = settle_in(h.live, n, part, h.model, [], [], next_stats(h.stats), 0)
 						next!({ view: h.view, model: h.model, live, stats })
 					},
 				)
@@ -149,6 +152,14 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## DOM writes in the last step.
 	writes : TestHost(s) -> U64
 	writes = |h| h.stats.writes
+
+	## Holes called since the start, the mount included.
+	total_evals : TestHost(s) -> U64
+	total_evals = |h| h.stats.done.evals + h.stats.evals
+
+	## DOM writes made since the start, the mount included.
+	total_writes : TestHost(s) -> U64
+	total_writes = |h| h.stats.done.writes + h.stats.writes
 
 	## Fire pure handler number `n` (document order) with event data `ev`.
 	fire : TestHost(s), U64, Str -> TestHost(s)
@@ -188,7 +199,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	write : TestHost(s), (s -> s) -> TestHost(s)
 	write = |h, f| {
 		next = f(h.model)
-		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, { evals: 0, writes: 0, next: h.stats.next })
+		(live, stats) = refresh(h.live, next, [], [], [], Full, { old: h.model, on: Bool.True }, next_stats(h.stats))
 		{ view: h.view, model: next, live, stats }
 	}
 
@@ -220,9 +231,12 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## an element with its identity (`node`, kept while the element stays
 	## mounted), tag, attributes (a boolean attribute has the value ""), style
 	## properties and children; a text; or a subscription with its identity,
-	## kind and argument (as `View.Sub`).
+	## kind and argument (as `View.Sub`). `props`: the names of the holes a web
+	## host also writes as DOM properties when their value changes (kinds 12
+	## and 13, `runtime.js` PROP and BOOL; a flag that is off is listed too),
+	## so a runner knows which writes replace what the user typed or checked.
 	Node := [
-		El({ node : U64, tag : Str, attrs : List((Str, Str)), styles : List((Str, Str)), children : List(TestHost.Node) }),
+		El({ node : U64, tag : Str, attrs : List((Str, Str)), props : List(Str), styles : List((Str, Str)), children : List(TestHost.Node) }),
 		Text(Str),
 		Sub({ node : U64, kind : Str, arg : Str }),
 	]
@@ -448,7 +462,14 @@ dom_of = |live|
 						Style(n, v) => (xs, ss.append((n, v)))
 					},
 			)
-			[El({ node, tag, attrs, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
+			props = las.keep_oks(
+				|a|
+					match a {
+						LProp(n, _, _) | LBool(n, _, _) => Ok(n)
+						_ => Err(NotProp)
+					},
+			)
+			[El({ node, tag, attrs, props, styles, children: lcs.fold([], |acc, c| acc.concat(dom_of(c))) })]
 		}
 		LEach(_, _, items, _) => items.fold([], |acc, (_, li)| acc.concat(dom_of(li)))
 		LShow(_, _, cur) => cur.fold([], |acc, c| acc.concat(dom_of(c)))
@@ -1248,6 +1269,10 @@ apply = |h, es, ev| {
 	refresh_all(h, next, es)
 }
 
+# The counters of a new update: this one's go to `done`.
+next_stats : Stats -> Stats
+next_stats = |st| { evals: 0, writes: 0, next: st.next, done: { evals: st.done.evals + st.evals, writes: st.done.writes + st.writes } }
+
 refresh_all : TestHost(s), s, List(Entry(s)) -> TestHost(s)
 refresh_all = |h, model, es| {
 	# The shortest path: an `on_list` handler writes the scope of its list.
@@ -1258,7 +1283,7 @@ refresh_all = |h, model, es| {
 	# Select (shape) only when all handlers are selects (shape) and write at the same scope.
 	same = |w| es.all(|e| e.write == w and e.path == origin)
 	w = if (same(Select)) Select else if (same(Shape)) Shape else Full
-	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, { evals: 0, writes: 0, next: h.stats.next })
+	(live, stats) = refresh(h.live, model, [], [], origin, w, { old: h.model, on: w == Full }, next_stats(h.stats))
 	{ view: h.view, model, live, stats }
 }
 

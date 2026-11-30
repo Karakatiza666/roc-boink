@@ -1,0 +1,13 @@
+test "TodoMVC: an empty edit deletes the todo"
+ok 1 fill css ".new-todo" "First"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Second"
+ok 4 press css ".new-todo" "Enter"
+ok 5 dblclick css ".todo-list li:nth-child(1) label"
+ok 6 fill css ".todo-list li:nth-child(1) .edit" "   "
+ok 7 press css ".todo-list li:nth-child(1) .edit" "Enter"
+ok 8 advance 400
+ok 9 expect-count css ".todo-list li" 1
+ok 10 expect-text css ".todo-list li:nth-child(1) label" "Second"
+ok 11 expect-law
+passed 11 of 11

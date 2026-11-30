@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/react_ix.scm (docs/BOINK_SPECS.md 17, RT1b): each row shows
+# its index (`{i}`), a hole that reads the index path `rows#`, so a prepend refreshes the
+# index holes of the rows that moved (index passes, `ix`), and its label (`rows.label`).
+Row : { id : U64, label : Str }
+
+Model : { rows : List(Row), next : U64 }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { rows: [{ id: 1, label: "a" }, { id: 2, label: "b" }, { id: 3, label: "c" }], next: 4 }
+</script>
+
+<main>
+	<button id="prepend" onclick={|_| {
+		rows = rows.prepend({ id: next, label: "n" })
+		next = next + 1
+	}}>prepend</button>
+	<ul id="rows">
+		{#each rows as row, i (row.id)}
+			<li><b>{i}</b> <span>{row.label}</span></li>
+		{/each}
+	</ul>
+</main>

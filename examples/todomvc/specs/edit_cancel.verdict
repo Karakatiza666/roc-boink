@@ -1,0 +1,12 @@
+test "TodoMVC: Escape cancels the edit"
+ok 1 fill css ".new-todo" "Keep me"
+ok 2 press css ".new-todo" "Enter"
+ok 3 dblclick css ".todo-list li:nth-child(1) label"
+ok 4 fill css ".todo-list li:nth-child(1) .edit" "Throw this away"
+ok 5 press css ".todo-list li:nth-child(1) .edit" "Escape"
+ok 6 expect-text css ".todo-list li:nth-child(1) label" "Keep me"
+ok 7 expect-count css ".todo-list li.editing" 0
+ok 8 dblclick css ".todo-list li:nth-child(1) label"
+ok 9 expect-value css ".todo-list li:nth-child(1) .edit" "Keep me"
+ok 10 expect-law
+passed 10 of 10

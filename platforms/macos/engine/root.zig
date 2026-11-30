@@ -30,7 +30,7 @@ const abi = @import("roc_platform_abi.zig");
 const adapter = @import("adapter.zig");
 const ops = @import("ops.zig");
 const tasks = @import("tasks.zig");
-const store = @import("store.zig");
+const Store = @import("store");
 const workers = @import("workers.zig");
 const guard = tasks.guard;
 
@@ -68,6 +68,8 @@ extern fn boink_host_log(level: u32, ptr: [*]const u8, len: usize) void;
 extern fn malloc(n: usize) ?*anyopaque;
 extern fn free(p: ?*anyopaque) void;
 extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
+/// Swift: keep `value` under `key` in the app's defaults dictionary (`present` 0: remove it).
+extern fn boink_host_storage_write(key: [*]const u8, key_len: usize, value: [*]const u8, value_len: usize, present: u32) void;
 
 fn fatal(msg: []const u8) noreturn {
     boink_host_fatal(msg.ptr, msg.len);
@@ -442,7 +444,22 @@ export fn boink_engine_work_done() callconv(.c) void {
     tasks.workDone();
 }
 
-/// Storage (M11, `store.zig`): an entry of the app's local store (`area` 0) or session store
+/// Storage and picked files (M11, M13; hostlib/store.zig): the maps outlive
+/// `boink_engine_deinit`, so a spec's `reload` keeps the store; a change of the local area goes
+/// to Swift (`boink_host_storage_write`, UserDefaults).
+pub var store: Store = .init(.{ .gpa = heap, .writeBack = storageWriteBack, .fatal = storeFatal });
+
+fn storageWriteBack(key: []const u8, value: ?[]const u8) void {
+    if (value) |v|
+        boink_host_storage_write(key.ptr, key.len, v.ptr, v.len, 1)
+    else
+        boink_host_storage_write(key.ptr, key.len, key.ptr, 0, 0);
+}
+fn storeFatal(msg: []const u8) noreturn {
+    guard.fatal(msg);
+}
+
+/// Storage (M11): an entry of the app's local store (`area` 0) or session store
 /// (1), with no write back: Swift loads the defaults dictionary with it before the start.
 export fn boink_engine_storage_put(area: u32, key_ptr: ?[*]const u8, key_len: usize, value_ptr: ?[*]const u8, value_len: usize) callconv(.c) void {
     store.put(area, bytes(key_ptr, key_len), bytes(value_ptr, value_len));

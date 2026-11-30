@@ -50,9 +50,11 @@ fn main() {
     let sets = env::var("BOINK_ENGINE_SETS").map_or(true, |v| v != "0");
     let gates = env::var("BOINK_ENGINE_GATES").is_ok_and(|v| v == "1");
     let dev = env::var_os("CARGO_FEATURE_DEV").is_some();
+    // The engine's reactivity counters (RT1a): the spec host only (cargo feature `spec`).
+    let counters = env::var_os("CARGO_FEATURE_SPEC").is_some();
     let name = if dev { "boink_engine_dev" } else { "boink_engine" };
     let options = out.join("engine_options.zig");
-    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\npub const dev = {dev};\n");
+    let text = format!("//! Written by host/build.rs.\npub const sets = {sets};\npub const gates = {gates};\npub const dev = {dev};\npub const counters = {counters};\n");
     if std::fs::read_to_string(&options).ok().as_deref() != Some(text.as_str()) {
         std::fs::write(&options, text).expect("engine_options.zig");
     }

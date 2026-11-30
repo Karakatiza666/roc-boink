@@ -152,6 +152,11 @@ const windows = if (use_dvui) @import("windows.zig") else struct {};
 
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
+
+/// The tree ops of the events before the current one, whose `tree.ops` an event or a walked
+/// step zeroes: the ops applied since the start are `OPS_DONE + tree.ops` (RT1b, the spec
+/// driver's `expect-react` kind `writes`). The spec hosts only (`E.Core.COUNTERS`).
+pub var OPS_DONE: u64 = 0;
 const gpa = std.heap.c_allocator;
 const NONE = tree_mod.NONE;
 
@@ -350,6 +355,7 @@ pub const Run = struct {
     }
 
     pub fn fire(r: *Run, h: u32, event: []const u8, data: []const u8) void {
+        if (E.Core.COUNTERS) OPS_DONE += r.tree.ops;
         r.tree.ops = 0;
         const ok = if (r.isSub(h)) E.fire(r.tree.node(h).sub_block, r.tree.node(h).sub_index, data) else blk: {
             const hd = r.tree.handlerOf(h, event).?;
@@ -693,7 +699,11 @@ pub const Run = struct {
             defer list.deinit(gpa);
             return r.expectNum("count", w[2], list.items.len);
         }
-        if (eq(u8, what, "calls") and w.len == 2) return r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS);
+        if (eq(u8, what, "calls") and w.len == 2) {
+            r.expectNum("hole calls of the last step", w[1], if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS);
+            if (Rt1.on and !r.failed and !r.probing) Rt1.check(r, w[1]);
+            return;
+        }
         if (eq(u8, what, "tween") and w.len == 3) return r.expectTween(w[1], w[2], nth);
         if (eq(u8, what, "leaving") and w.len == 2) return r.expectNum("leaving nodes", w[1], r.tree.leavingCount());
         if (!use_dvui and eq(u8, what, "transitions") and w.len == 2) return r.expectNum("tween plays", w[1], r.tree.tween.running());
@@ -812,6 +822,7 @@ pub fn run(path: []const u8) u8 {
         }
         const events = r.events;
         r.nth_given = t.given;
+        if (Rt1.on) Rt1.step(t.items[0]);
         r.step(&t);
         if (r.failed) break;
         const calls = if (use_dvui) Dv.walker.calls else E.Core.STAT_CALLS;
@@ -834,6 +845,7 @@ pub fn run(path: []const u8) u8 {
         flush();
     };
 
+    if (Rt1.on) Rt1.done();
     const events = r.events;
     r.marked.deinit(gpa);
     if (r.want_checks) |want| {
@@ -863,6 +875,72 @@ pub fn run(path: []const u8) u8 {
     if (r.failed) return 1;
     return if (roc.live == 0 and tree_live == 0) 0 else 1;
 }
+
+// ---------------------------------------------------------------- RT1a: the counters against `expect calls`
+
+/// The cross-check of the engine's reactivity counters (RT1a, `E.Core.COUNTERS`; on in the
+/// spec hosts, which `zig build dvui-tpl` links) against `expect calls N` (STAT_CALLS, the
+/// last update), on the engine driver. The window of a count is the RT1 checkpoint's: all
+/// the work since the start of the last action step (rt1.md 3.1). At each `expect calls N`:
+/// the calls since the start of the last update equal STAT_CALLS; the hole buckets of the
+/// window add up to its calls (a call site that counts no bucket fails here); and a window
+/// with one update (or the mount) has exactly N calls. A window with several updates (a
+/// settle after the click) is listed with both numbers (RT1e moves them). Lines on stderr,
+/// out of the script's output.
+const Rt1 = struct {
+    const on = E.Core.COUNTERS and !use_dvui;
+    var base: E.Core.Counts = .{};
+    var snap: []u64 = &.{};
+    var mount: bool = true;
+    var checked: usize = 0;
+    var several: usize = 0;
+
+    /// Before a script line: an action step starts a new window.
+    fn step(word: []const u8) void {
+        const eq = std.mem.eql;
+        if (eq(u8, word, "expect") or eq(u8, word, "mark") or eq(u8, word, "checks")) return;
+        base = E.Core.counts();
+        gpa.free(snap);
+        snap = E.Core.snapshot();
+        mount = false;
+    }
+
+    fn check(r: *Run, word: []const u8) void {
+        const want = std.fmt.parseInt(u64, word, 10) catch return;
+        const c = E.Core.counts();
+        const win = c.calls - base.calls;
+        const ups = c.updates - base.updates;
+        const last = c.calls - E.Core.LAST.calls;
+        var lines: std.ArrayList(u8) = .empty;
+        defer lines.deinit(gpa);
+        E.Core.holeCounts(snap, &lines);
+        var sum: u64 = 0;
+        var it = std.mem.splitScalar(u8, lines.items, '\n');
+        while (it.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| {
+            sum += std.fmt.parseInt(u64, l[tab + 1 ..], 10) catch 0;
+        };
+        checked += 1;
+        for (lines.items) |*ch| if (ch.* == '\n') {
+            ch.* = ';';
+        } else if (ch.* == '\t') {
+            ch.* = ' ';
+        };
+        std.debug.print("[rt1a] {s} line {d}: expect calls {d}; window {d} over {d} update(s); buckets: {s}\n", .{ r.dir, r.line, want, win, ups, lines.items });
+        if (last != E.Core.STAT_CALLS) return r.fail("rt1a: the counters give {d} calls since the last update, STAT_CALLS {d}", .{ last, E.Core.STAT_CALLS });
+        if (sum != win) return r.fail("rt1a: the hole buckets add up to {d}, the window has {d} calls", .{ sum, win });
+        if (ups > 1) {
+            several += 1;
+            return;
+        }
+        if ((ups == 1 or mount) and win != want) r.fail("rt1a: the window has {d} calls, expect calls {d}", .{ win, want });
+    }
+
+    fn done() void {
+        std.debug.print("[rt1a] {d} expect calls checked against the counters, {d} with several updates in the window\n", .{ checked, several });
+        gpa.free(snap);
+        snap = &.{};
+    }
+};
 
 // ---------------------------------------------------------------- the DVUI driver (phase 8)
 
@@ -1229,13 +1307,36 @@ pub const Dv = if (!use_dvui) struct {
         restyles_at = walker.styler.stats.restyles;
         layouts_at = if (walk.place.stats(&walker)) |st| st.runs else 0;
         walker.clearLog();
+        if (E.Core.COUNTERS) OPS_DONE += r.tree.ops;
         r.tree.ops = 0;
     }
 
+    /// Rounds of tasks then frames in one step before it fails (a task that a frame's
+    /// handler wakes again each time).
+    const MAX_ROUNDS = 100;
+
+    /// The end of a step: the tasks it started or woke run (the simulation's turns, as the
+    /// window loop runs its turns after a frame's handlers, `tasks.afterHandlers`), then
+    /// DVUI walks what they wrote, until a round of tasks leaves the tree clean (WK1: an
+    /// await whose task answers at once settles after the click's frames). Then the
+    /// checks, with no task runnable and every write walked.
     fn finish(r: *Run) void {
+        var rounds: usize = 0;
+        while (true) : (rounds += 1) {
+            tasks.afterEvent();
+            if (r.failed or !dirty(r.tree)) break;
+            if (rounds == MAX_ROUNDS) return r.fail("the tasks still write after {d} rounds of tasks and DVUI frames", .{MAX_ROUNDS});
+            settle(r);
+        }
         r.events += walker.ran.items.len;
         r.afterStep();
         clean(r);
+    }
+
+    fn dirty(t: *const Tree) bool {
+        if (t.dirty) return true;
+        for (t.nodes.items) |n| if (n.live and @as(u8, @bitCast(n.dirty)) != 0) return true;
+        return false;
     }
 
     /// After DVUI settled, the last frame walked every write: no node is dirty.

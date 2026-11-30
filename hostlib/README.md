@@ -11,6 +11,7 @@ Host code in Zig that more than one host uses. The entry is `hostlib/root.zig`.
 | `intern.zig` | String interning for names in a command protocol |
 | `wordbuf.zig` | Growable `u32` word buffers: the command buffer, the effect queue, the log queue |
 | `canary.zig` | Stack overflow canary. `STACK_SIZE` must equal `--wasm-stack-size` in the build |
+| `store.zig` | Storage (local and session areas) and picked files of a native host, with its `Hooks` (allocator, write-back, fatal). Not in `root.zig`: module `store` of the macOS adapter (`build.zig`, `hostStore`); its tests run in `zig build test-native` |
 | `test/alloc_driver.zig` | Test driver of the allocator (`tests/alloc/`) |
 
 Who uses which part:

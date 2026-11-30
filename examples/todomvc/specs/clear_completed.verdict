@@ -1,0 +1,18 @@
+test "TodoMVC: clear completed removes the completed todos"
+ok 1 fill css ".new-todo" "First"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Second"
+ok 4 press css ".new-todo" "Enter"
+ok 5 fill css ".new-todo" "Third"
+ok 6 press css ".new-todo" "Enter"
+ok 7 expect-absent css ".clear-completed"
+ok 8 check css ".todo-list li:nth-child(1) .toggle"
+ok 9 check css ".todo-list li:nth-child(3) .toggle"
+ok 10 expect-visible css ".clear-completed"
+ok 11 click css ".clear-completed"
+ok 12 advance 400
+ok 13 expect-count css ".todo-list li" 1
+ok 14 expect-text css ".todo-list li:nth-child(1) label" "Second"
+ok 15 expect-absent css ".clear-completed"
+ok 16 expect-law
+passed 16 of 16

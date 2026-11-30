@@ -109,7 +109,7 @@ pub fn Engine(comptime H: type) type {
         const REVIVE = ANIM and @hasDecl(H, "revive");
         /// FLIP (docs/ANIMATION_DESIGN.md 4.5): a host with the hook `flip`.
         const FLIP = @hasDecl(H, "flip");
-        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS });
+        pub const Compiler = compile.Compiler(H.Op, RocStr, Callable, H.strOf, .{ .output = H.output, .gates = GATES, .sets = SETS, .debug = DEBUG });
         pub const Tmpl = Compiler.Template;
         pub const Hole = Compiler.Hole;
         pub const Slot = Compiler.Slot;
@@ -169,10 +169,25 @@ pub fn Engine(comptime H: type) type {
         /// Dev mode: compile ops that are not a Roc op list (`devSwap`).
         fn compileOps(items: []const H.Op, gates: []const Callable) u32 {
             if (items.len == 0) H.fail("engine: a template without ops");
-            return (if (H.output == .html)
+            const ti = (if (H.output == .html)
                 Compiler.compile(gpa, items, gates, &TMPLS, addTemplate)
             else
                 Compiler.compile(gpa, items, gates, H.empty_str, &TMPLS, addTemplate)) catch H.fail("engine: a malformed template");
+            if (DEBUG and SETS) dbgNoTable();
+            return ti;
+        }
+
+        /// The masks of the compile with no label table around them (EM1): they read all,
+        /// so nothing goes stale, but boink always writes the table, so the op list is
+        /// malformed (or hand-written) and its holes rerun on every write.
+        fn dbgNoTable() void {
+            const n = Compiler.NO_TABLE;
+            if (n == 0) return;
+            Compiler.NO_TABLE = 0;
+            if (!CHECK or !begin()) return;
+            say("label table: ");
+            sayNum(n);
+            say(" mask(s) with no label table around them on the op list: they read all\n");
         }
 
         pub inline fn tmpl(ti: u32) *const Tmpl {
@@ -849,8 +864,10 @@ pub fn Engine(comptime H: type) type {
         var PRE_CALLS: u32 = 0;
         var PRE_KEYS: u32 = 0;
 
-        fn callText(f: Callable) RocStr {
+        /// `at`: what the call counts as (`site`; RT1a): the hole's kind and read set.
+        fn callText(f: Callable, at: Site) RocStr {
             STAT_CALLS += 1;
+            if (COUNTERS) tally(at, 0);
             var arg = holeArg();
             var s: RocStr = undefined;
             H.callErased(f, &s, &arg);
@@ -858,20 +875,176 @@ pub fn Engine(comptime H: type) type {
         }
 
         /// A boolean hole gives "" for false.
-        fn callFlag(f: Callable) bool {
-            const s = callText(f);
+        fn callFlag(f: Callable, at: Site) bool {
+            const s = callText(f, at);
             const v = s.len() > 0;
             H.dropStr(s);
             return v;
         }
 
-        fn callKeys(f: Callable) KeyList {
+        fn callKeys(f: Callable, at: Site) KeyList {
             STAT_CALLS += 1;
             var arg = holeArg();
             var ks: KeyList = undefined;
             H.callErased(f, &ks, &arg);
             if (DEBUG) STAT_KEYS += @intCast(ks.len());
+            if (COUNTERS) tally(at, ks.len());
             return ks;
+        }
+
+        // -------------------------------------------------------------------
+        // Reactivity counters (RT1a; .tmp/design/rt1.md 3.2): cumulative totals of the work
+        // the engine did, and the hole calls per bucket (the kind of the call and the read
+        // set of what it called, as `boink explain` names them). They never reset: a reader
+        // takes the difference over its window (`counts`, `holeCounts`). The debug check and
+        // the render law do not count (site `.none`). Compiled in only for a host that asks
+        // (`H.counters`, with the debug check): the check and spec hosts. A release host has
+        // none of it (`Site` is zero-size and every use is comptime false).
+        // -------------------------------------------------------------------
+
+        pub const COUNTERS = DEBUG and @hasDecl(H, "counters") and H.counters;
+
+        /// The kind of a counted call: a hole of kind `compile.HOLE_*` (the first five, in
+        /// that order), the keys of an each (its full keys call, a range call of new items or
+        /// of a drop self), the flag of a `show`, the key of a `switch`, the key of an await,
+        /// the selected key of an each with a selection. `none`: not counted (the debug check,
+        /// the render law).
+        pub const CallKind = enum(u8) { text, attr, prop, bool, style, keys, show, @"switch", @"await-key", select, none };
+
+        /// What a call counts as: zero-size without the counters.
+        pub const Site = if (COUNTERS) struct { kind: CallKind, deps: u64 } else void;
+
+        inline fn site(kind: CallKind, deps: anytype) Site {
+            return if (COUNTERS) .{ .kind = kind, .deps = if (SETS) deps else compile.ALL } else {};
+        }
+        inline fn holeSite(h: *const Hole) Site {
+            if (!COUNTERS) return {};
+            return site(@enumFromInt(h.kind), h.deps);
+        }
+        const NO_SITE: Site = if (COUNTERS) .{ .kind = .none, .deps = 0 } else {};
+
+        /// The totals, each since the start. Deltas: `calls` (holes and keys holes, what
+        /// STAT_CALLS counts per update), `keys` (keys the keys holes gave, STAT_KEYS),
+        /// `ix` (index passes, STAT_IX), `awaits` (tasks started by awaits), `settles` (await
+        /// parts swapped in), `updates` (refreshes and settles; a host's mount is not one).
+        /// Gauges, which `counts` reads now: `blocks` (live blocks).
+        pub const Counts = struct { calls: u64 = 0, keys: u64 = 0, ix: u64 = 0, awaits: u64 = 0, settles: u64 = 0, updates: u64 = 0, blocks: u64 = 0 };
+        /// The kinds of `Counts` that are gauges (a value now, not a difference).
+        pub const GAUGES = [_][]const u8{"blocks"};
+        var TOTALS: Counts = .{};
+        /// The totals at the start of the last update (a drop self's keys call included, as
+        /// STAT_CALLS): `counts().calls - LAST.calls` is the last update's STAT_CALLS.
+        pub var LAST: Counts = .{};
+
+        /// One hole bucket: calls of kind `kind` whose read set is `deps` (ALL without sets).
+        pub const HoleBucket = struct { kind: CallKind, deps: u64, n: u64 = 0 };
+        /// The buckets in the order of their first call. A bucket stays, so its index is
+        /// stable: a reader keeps the `n` of each as its snapshot. A fixed table, not the
+        /// heap: counting must not move what the app allocates (the allocation gates of the
+        /// check hosts count Roc's reallocations that move). Past MAX_BUCKETS kinds and read
+        /// sets, the calls go to the last bucket, named `(more)`.
+        pub var HOLE_BUCKETS: [if (COUNTERS) MAX_BUCKETS else 0]HoleBucket = undefined;
+        pub var N_BUCKETS: usize = 0;
+        const MAX_BUCKETS = 256;
+
+        fn tally(at: Site, nkeys: usize) void {
+            if (at.kind == .none) return;
+            TOTALS.calls += 1;
+            TOTALS.keys += nkeys;
+            for (HOLE_BUCKETS[0..N_BUCKETS]) |*b| if (b.kind == at.kind and b.deps == at.deps) {
+                b.n += 1;
+                return;
+            };
+            if (N_BUCKETS == MAX_BUCKETS) {
+                HOLE_BUCKETS[MAX_BUCKETS - 1].kind = .none;
+                HOLE_BUCKETS[MAX_BUCKETS - 1].n += 1;
+                return;
+            }
+            HOLE_BUCKETS[N_BUCKETS] = .{ .kind = at.kind, .deps = at.deps, .n = 1 };
+            N_BUCKETS += 1;
+        }
+
+        /// The totals now, with the gauges.
+        pub fn counts() Counts {
+            if (!COUNTERS) @compileError("counts: a host without `counters`");
+            var c = TOTALS;
+            c.blocks = LIVE;
+            return c;
+        }
+
+        /// The name of bucket `b`: its kind and its read set, `text rows#` (`compile.readText`).
+        pub fn bucketName(b: *const HoleBucket, out: *std.ArrayList(u8)) void {
+            bucketNameIn(gpa, b, out);
+        }
+
+        /// `bucketName` with the allocator `a` (`holeCountsIn`).
+        fn bucketNameIn(a: std.mem.Allocator, b: *const HoleBucket, out: *std.ArrayList(u8)) void {
+            if (b.kind == .none) return out.appendSlice(a, "(more)") catch H.oom();
+            out.appendSlice(a, @tagName(b.kind)) catch H.oom();
+            out.append(a, ' ') catch H.oom();
+            if (SETS) Compiler.readText(a, b.deps, out) catch H.oom() else out.appendSlice(a, "all") catch H.oom();
+        }
+
+        /// The hole calls per bucket since snapshot `since` (the `n` of each bucket then, as
+        /// `snapshot` gave; a bucket past its end is new): one line per bucket name with calls,
+        /// `KIND READS\tN\n`, sorted by name; two buckets of one name (paths past bit 63) add up.
+        pub fn holeCounts(since: []const u64, out: *std.ArrayList(u8)) void {
+            holeCountsIn(gpa, since, out, gpa);
+        }
+
+        /// `holeCounts` with the allocator `a` for its work and `into` for `out`: the web
+        /// check host passes fixed buffers, so a reading moves nothing on the app's heap (RT1b).
+        /// `out` grows once, by the whole text, before the first byte goes in; an allocation
+        /// that fails calls `H.oom()` (noreturn), so the text is whole or there is none.
+        pub fn holeCountsIn(a: std.mem.Allocator, since: []const u64, out: *std.ArrayList(u8), into: std.mem.Allocator) void {
+            if (!COUNTERS) @compileError("holeCounts: a host without `counters`");
+            var lines: std.ArrayList([]u8) = .empty;
+            defer {
+                for (lines.items) |l| a.free(l);
+                lines.deinit(a);
+            }
+            var name: std.ArrayList(u8) = .empty;
+            defer name.deinit(a);
+            for (HOLE_BUCKETS[0..N_BUCKETS], 0..) |*b, k| {
+                const n = b.n - if (k < since.len) since[k] else 0;
+                if (n == 0) continue;
+                name.clearRetainingCapacity();
+                bucketNameIn(a, b, &name);
+                for (lines.items) |*l| {
+                    const tab = std.mem.indexOfScalar(u8, l.*, '\t').?;
+                    if (!std.mem.eql(u8, l.*[0..tab], name.items)) continue;
+                    const m = std.fmt.parseInt(u64, l.*[tab + 1 ..], 10) catch unreachable;
+                    const nl = std.fmt.allocPrint(a, "{s}\t{d}", .{ name.items, m + n }) catch H.oom();
+                    a.free(l.*);
+                    l.* = nl;
+                    break;
+                } else lines.append(a, std.fmt.allocPrint(a, "{s}\t{d}", .{ name.items, n }) catch H.oom()) catch H.oom();
+            }
+            std.mem.sort([]u8, lines.items, {}, struct {
+                fn lt(_: void, x: []u8, y: []u8) bool {
+                    return std.mem.lessThan(u8, x, y);
+                }
+            }.lt);
+            var total: usize = 0;
+            for (lines.items) |l| total += l.len + 1;
+            out.ensureUnusedCapacity(into, total) catch H.oom();
+            for (lines.items) |l| {
+                out.appendSliceAssumeCapacity(l);
+                out.appendAssumeCapacity('\n');
+            }
+        }
+
+        /// The `n` of every bucket now, for a later `holeCounts` (the caller owns the slice).
+        pub fn snapshot() []u64 {
+            if (!COUNTERS) @compileError("snapshot: a host without `counters`");
+            const s = gpa.alloc(u64, N_BUCKETS) catch H.oom();
+            for (HOLE_BUCKETS[0..N_BUCKETS], s) |b, *x| x.* = b.n;
+            return s;
+        }
+
+        /// Empty the buckets (a host's end; they are a fixed table, nothing to free).
+        pub fn freeCounters() void {
+            if (COUNTERS) N_BUCKETS = 0;
         }
 
         // -------------------------------------------------------------------
@@ -912,7 +1085,7 @@ pub fn Engine(comptime H: type) type {
             if (DEBUG and skip) DBG_SKIP = true;
             if (h.kind == HOLE_BOOL) {
                 if (skip) return;
-                const v = callFlag(holeFn(i, h.f, h.name));
+                const v = callFlag(holeFn(i, h.f, h.name), holeSite(h));
                 const cell = &blk(i).cells[hi];
                 if (v != cell.flag or (force and (H.mount_writes_false or v))) {
                     cell.flag = v;
@@ -923,7 +1096,7 @@ pub fn Engine(comptime H: type) type {
             const cell = &blk(i).cells[hi];
             var changed = false;
             if (!skip) {
-                const s = callText(holeFn(i, h.f, h.name));
+                const s = callText(holeFn(i, h.f, h.name), holeSite(h));
                 const v = slice(&s);
                 changed = force or !std.mem.eql(u8, cell.text.items, v);
                 if (changed) {
@@ -983,7 +1156,7 @@ pub fn Engine(comptime H: type) type {
             const anchor = anchorOf(i, sl);
             switch (sl.kind) {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => {
-                    const keys = callKeys(sl.keys);
+                    const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
                     if (DEBUG) dbgKeys(keys.items());
                     for (keys.items(), 0..) |*k, n| {
                         var at: u32 = @intCast(n);
@@ -994,10 +1167,10 @@ pub fn Engine(comptime H: type) type {
                     _ = watchChanged(i, si, sl);
                 },
                 SLOT_SHOW => {
-                    if (callFlag(holeFn(i, sl.text, sl.key))) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
+                    if (callFlag(holeFn(i, sl.text, sl.key), site(.show, sl.deps))) appendKid(i, si, mountBlock(sl.child, i, .part, "", 0, anchor));
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text);
+                    const s = callText(sl.text, site(.@"switch", sl.deps));
                     const key = slice(&s);
                     blk(i).slots[si].key.appendSlice(gpa, key) catch H.oom();
                     const ct = branchTemplate(ti, si, key);
@@ -1030,7 +1203,7 @@ pub fn Engine(comptime H: type) type {
         /// The key hole of await slot `si` (template slot `sl`) of block `i`: at its mount
         /// (`refresh` false) and when the key changed, the pending part mounts and its task starts.
         noinline fn awaitKey(i: u32, si: u32, sl: *const Slot, refresh: bool) void {
-            const s = callText(sl.text);
+            const s = callText(sl.text, site(.@"await-key", sl.deps));
             defer H.dropStr(s);
             const key = slice(&s);
             const st = &blk(i).slots[si];
@@ -1052,6 +1225,7 @@ pub fn Engine(comptime H: type) type {
             // A host with no `startAwait` (the engine's test hosts with no task owners) calls the start box as it is.
             if (@hasDecl(H, "startAwait")) H.startAwait(handleOf(kid), sl.branch, &arg) else H.callErased(sl.branch, @as(*anyopaque, @ptrCast(&MODEL)), &arg);
             if (DEBUG) STAT_AWAITS += 1;
+            if (COUNTERS) TOTALS.awaits += 1;
         }
 
         /// Mount template `ct` as the part of await slot `si` of block `i`: the pending part
@@ -1088,6 +1262,11 @@ pub fn Engine(comptime H: type) type {
             if (t.ops.items().len < 2) H.fail("engine: a settled table without its part");
             STAT_CALLS = 0;
             if (DEBUG) STAT_SETTLES += 1;
+            if (COUNTERS) {
+                TOTALS.settles += 1;
+                TOTALS.updates += 1;
+                LAST = TOTALS;
+            }
             // The pending part goes first: its free can evict an unused entry, maybe the one
             // this settle finds.
             dropPart(p, @intCast(si));
@@ -1183,7 +1362,7 @@ pub fn Engine(comptime H: type) type {
                     if (s[at.*] == 3) depth -= 1;
                 }
                 setEnv(kid.?);
-                const r = callText(tableOf(blk(kid.?).key.items).ops.items()[0].text);
+                const r = callText(tableOf(blk(kid.?).key.items).ops.items()[0].text, NO_SITE);
                 defer H.dropStr(r);
                 var j: usize = 0;
                 lawSpan(slice(&r), &j, kids, k, out);
@@ -1485,7 +1664,7 @@ pub fn Engine(comptime H: type) type {
                 SLOT_EACH, SLOT_EACH_SEL, SLOT_EACH_DEPS => reconcile(i, si, sl, on),
                 SLOT_SHOW => {
                     const kids = blk(i).slots[si].kids.items;
-                    const v = callFlag(holeFn(i, sl.text, sl.key));
+                    const v = callFlag(holeFn(i, sl.text, sl.key), site(.show, sl.deps));
                     if (v and kids.len > 0) {
                         refreshBlock(kids[0], on);
                     } else if (v) {
@@ -1493,7 +1672,7 @@ pub fn Engine(comptime H: type) type {
                     } else dropPart(i, si);
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text);
+                    const s = callText(sl.text, site(.@"switch", sl.deps));
                     const key = slice(&s);
                     const st = &blk(i).slots[si];
                     if (std.mem.eql(u8, st.key.items, key)) {
@@ -1611,7 +1790,7 @@ pub fn Engine(comptime H: type) type {
             // An `each_with`: the write reaches the shared state its items read (all when
             // unlabelled), so every item refreshes, after an item write too (C2). No hole call.
             if (sl.kind == SLOT_EACH_DEPS) return true;
-            const s = callText(sl.text);
+            const s = callText(sl.text, site(.select, sl.deps));
             defer H.dropStr(s);
             const st = &blk(i).slots[si];
             if (std.mem.eql(u8, st.key.items, slice(&s))) return false;
@@ -1693,7 +1872,7 @@ pub fn Engine(comptime H: type) type {
                 }
                 break :w first.len() >= 2;
             } else false;
-            const keys = callKeys(sl.keys);
+            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
             defer H.dropKeys(keys);
             const ks = keys.items();
             if (DEBUG) dbgKeys(ks);
@@ -1807,6 +1986,7 @@ pub fn Engine(comptime H: type) type {
             WRITE = .full;
             IX_PASS = true;
             if (DEBUG) STAT_IX += 1;
+            if (COUNTERS) TOTALS.ix += 1;
             refreshBlock(id, null);
             DEPS, KDEPS, EDITS, WRITE, IX_PASS = saved;
         }
@@ -2065,7 +2245,7 @@ pub fn Engine(comptime H: type) type {
             ENV.append(gpa, at) catch H.oom();
             ENV.append(gpa, k) catch H.oom();
             ENV_OK = false;
-            const keys = callKeys(sl.keys);
+            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
             defer H.dropKeys(keys);
             _ = ENV.pop();
             _ = ENV.pop();
@@ -2158,7 +2338,7 @@ pub fn Engine(comptime H: type) type {
             ENV_OK = false;
             const calls = STAT_CALLS;
             const nkeys = STAT_KEYS;
-            const keys = callKeys(sl.keys);
+            const keys = callKeys(sl.keys, site(.keys, sl.keys_deps));
             PRE_CALLS = STAT_CALLS - calls;
             PRE_KEYS = STAT_KEYS - nkeys;
             defer H.dropKeys(keys);
@@ -2230,6 +2410,12 @@ pub fn Engine(comptime H: type) type {
             // The keys call of a drop self (`dropSelf`) ran just before: count it.
             STAT_CALLS = PRE_CALLS;
             STAT_KEYS = PRE_KEYS;
+            if (COUNTERS) {
+                TOTALS.updates += 1;
+                LAST = TOTALS;
+                LAST.calls -= PRE_CALLS;
+                LAST.keys -= PRE_KEYS;
+            }
             PRE_CALLS = 0;
             PRE_KEYS = 0;
             if (DEBUG) STAT_IX = 0;
@@ -2413,11 +2599,11 @@ pub fn Engine(comptime H: type) type {
             for (t.holes, 0..) |*h, hi| {
                 const cell = &blk(i).cells[hi];
                 if (h.kind == HOLE_BOOL) {
-                    const v = callFlag(holeFn(i, h.f, h.name));
+                    const v = callFlag(holeFn(i, h.f, h.name), NO_SITE);
                     if (v != cell.flag) stale(why, "a boolean hole", if (cell.flag) "true" else "false", if (v) "true" else "false");
                     continue;
                 }
-                const s = callText(holeFn(i, h.f, h.name));
+                const s = callText(holeFn(i, h.f, h.name), NO_SITE);
                 defer H.dropStr(s);
                 if (!std.mem.eql(u8, cell.text.items, slice(&s))) stale(why, "a hole", cell.text.items, slice(&s));
             }
@@ -2438,7 +2624,7 @@ pub fn Engine(comptime H: type) type {
                     const kept = SETS and WPATHS != 0 and sl.keys_deps & DEPS != 0 and sl.keys_deps & keysDeps(sl) == 0;
                     const qwhy: Why = if (edited and why == .none) .edit else if (dropped and why == .none) .drop else if (WRITE == .select and why == .none) .select else why;
                     const keys_why: Why = if (kept and !edited and !dropped and (why == .none or why == .deps)) .items else qwhy;
-                    const keys = callKeys(sl.keys);
+                    const keys = callKeys(sl.keys, NO_SITE);
                     defer H.dropKeys(keys);
                     const ks = keys.items();
                     var same = ks.len == st.kids.items.len;
@@ -2465,7 +2651,7 @@ pub fn Engine(comptime H: type) type {
                         return;
                     }
                     if (sl.kind == SLOT_EACH_SEL) {
-                        const s = callText(sl.text);
+                        const s = callText(sl.text, NO_SITE);
                         defer H.dropStr(s);
                         if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the selected key", st.key.items, slice(&s));
                     }
@@ -2479,13 +2665,13 @@ pub fn Engine(comptime H: type) type {
                     }
                 },
                 SLOT_SHOW => {
-                    const v = callFlag(holeFn(i, sl.text, sl.key));
+                    const v = callFlag(holeFn(i, sl.text, sl.key), NO_SITE);
                     if (v != (st.kids.items.len > 0)) stale(why, "the flag of a show", if (v) "false" else "true", if (v) "true" else "false");
                     // A hidden part is not called: its holes can crash on the new model (`focus_try`).
                     if (v and st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 SLOT_SWITCH => {
-                    const s = callText(sl.text);
+                    const s = callText(sl.text, NO_SITE);
                     defer H.dropStr(s);
                     const same = std.mem.eql(u8, st.key.items, slice(&s));
                     if (!same) stale(why, "the key of a switch", st.key.items, slice(&s));
@@ -2497,7 +2683,7 @@ pub fn Engine(comptime H: type) type {
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);
                 },
                 SLOT_AWAIT => {
-                    const s = callText(sl.text);
+                    const s = callText(sl.text, NO_SITE);
                     defer H.dropStr(s);
                     if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the key of an await", st.key.items, slice(&s));
                     if (st.kids.items.len > 0) verifyBlock(st.kids.items[0], on, why);

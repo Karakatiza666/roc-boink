@@ -1,0 +1,7 @@
+test "scheme: the mount turns of the scheme and motion subscriptions"
+ok 1 expect-text css "#log" "scheme light, motion no-preference"
+ok 2 expect-text css "#scheme" "light"
+ok 3 expect-text css "#motion" "no-preference"
+ok 4 expect-subs 2
+ok 5 expect-law
+passed 5 of 5

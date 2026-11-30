@@ -124,6 +124,9 @@ pub fn Engine(comptime Sink: type) type {
             /// labels of `Dvui.scope` and `.writes`; unlabelled holes and handlers are all.
             pub const sets = true;
             pub const debug = true;
+            /// The reactivity counters (RT1a): the spec hosts only (root `spec_steps`:
+            /// `main_spec.zig`, `main_walk_spec.zig`), so the release hosts pay 0 B for them.
+            pub const counters = @hasDecl(@import("root"), "spec_steps");
             pub const check_default = true;
             pub const style_groups = false;
             pub const mount_writes_false = true;
@@ -549,6 +552,7 @@ pub fn Engine(comptime Sink: type) type {
             Core.STEP_BYTES.deinit(gpa);
             Core.SEL_OLD.deinit(gpa);
             Core.REPORT.deinit(gpa);
+            Core.freeCounters();
             PRINTED.deinit(gpa);
             PRINTED = .empty;
         }

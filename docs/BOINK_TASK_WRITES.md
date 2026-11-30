@@ -3168,3 +3168,264 @@ Every web row +385 B of engine (speed/jsbench_tpl +414 B); runtime.js 0 B (82,12
 | ci `test-roc`, `test-native`, `test-node`, `macos-engine`, `dvui-tpl`, `dvui-check`, `spec-dvui`, `e2e-templates-1`, `e2e-templates-2` (11/11), `e2e-web-1` to `e2e-web-3`, `e2e-web-5` to `e2e-web-7`, `l3-sets`, `spec-web` (medium) | pass |
 | ci `e2e-web-4` (medium) | pass, 10/10 browser tests (second run). The first run stopped before any test: `free-port.sh` gave 8788 and another session's server took it before the suite bound it (`port 8788 is in use`), a pick-then-bind race outside this change |
 | ci `sizes` (heavy), after the two budget raises (AW14.4) | pass: every size equals the record |
+
+## SD1 result: the await key's scope is its read set
+
+Base: `88785ea` (after AW14 D2). Row SD1 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). AW13 finding F3 (`.tmp/design/aw13.md`). Evidence is in `.tmp/sd1/`.
+
+### SD1.1 The change
+
+| Before | SD1 |
+|---|---|
+| `AwaitInfo.scope_deps`: for an item task with the default key, `boundBits` of the bindings the key keeps | removed |
+| `viewScope`, `.await_`: an item key with `scope_deps` gets the scope `scope_deps` and the explain row "its scope: the paths its task reads" | an item key with the default key gets the scope of its read set (`holeDeps(aw.key)`) and the same explain row |
+
+After AW13 part B, `readSet` outside a component is `boundBits`, so the key's read set and `scope_deps` were the same value. The change is in `zig/boink/src/gen.zig` only. The generated code and the explain output do not change.
+
+### SD1.2 Proof
+
+| Step | Result |
+|---|---|
+| Temporary assert in `viewScope`: `scope_deps` equals the key's read set, then `zig build boink-test` | 235 PASS, 0 FAIL. The inverted assert (a panic when the two are equal) crashes 3 gen.zig unit tests (AW6.1a, AW6.2, AW12), so the check is reached |
+| Every golden module of `tests/boink` made again in a copy with the changed `boink gen` (and `boink explain` where a golden has it) | 50 modules, 0 diff lines |
+| Mutant: the item key's scope is `ALL_FIELDS` in the place that read `scope_deps` | killed: the gen.zig unit test "await item (AW6.2, AW9.2, AW9.3)" (`/lang /rows.q` missing); the goldens `await/Users.roc`, `target_dvui_await_item/Items.roc` and `Items.explain.txt` differ |
+
+The mutant is killed on html and on DVUI, so no new unit test is necessary.
+
+### SD1.3 Gates (each capped through `scripts/job.sh medium` or `JOB_TIER=medium`; `.tmp/sd1/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig build boink-test` | 235 PASS, 0 FAIL |
+| `zig build boink-lsp-test` | pass, lsp 0 failed |
+| ci `dvui-tpl`, `dvui-check` | pass |
+| `zig build e2e-templates-2` (port from `free-port.sh 1 auto`) | 11 passed, 0 failed |
+| `scripts/perf-record.sh sizes` | pass: every size equals the record |
+
+## AW14b result: the reads of a component under its use's write base
+
+Design: `.tmp/design/aw14b-lc1b.md` (two steps; step 1 is the engine, steps SD1 and 2 are boink's). Rows AW14b and LC1b of docs/BOINK_CONSOLIDATE.md. Evidence in `.tmp/aw14b1/`.
+
+### AW14b.1 Step 1: LC1b reduced and rule R (engine, base `88785ea`)
+
+| Part (`hostlib/engine/compile.zig`) | Change |
+|---|---|
+| LC1b (`context` at a SWITCH or AWAIT slot) | A switch or await child under a write base (`BASE_MARK`) is bounded: its `""` is the scope around the slot (a component's use scope), not the whole model. A derive child stays unbounded: its `""` is its value (`DERIVE_PLACE`); bounding it fails the engine test "write base (AW14 D2)" |
+| Rule R (`underScope`, the plain label-scope join) | Under a write base a relative name joins to the base, not to the label scope, for a read as for a write: a hole's or key's relative label, a handler's write token, an edit token `=path`, and the labels of a plain label scope. `""`, `/path`, `@local` and `@shared` are as without a base. The pair branch is unchanged (boink writes no pair in a component) |
+| `labelsSet` | D2's swap (`c.scope = c.base` while it runs) is gone: `underScope` joins to the base |
+| Behaviour change: a bare token | Under a base a bare `""` (or `=` alone) is the label scope; under D2's swap a bare write token gave the base. boink writes no bare token in a component (`compEvent` gives no labels for a handler that writes all or nothing), so no app changes; the mutant "R joins `\"\"` too" pins it |
+| Edit tokens (`editsSet`) | Under a base a relative `=path` joins to the base, as a write token: a relative name in a component is relative to its base (under D2 only `labelsSet`'s tokens had the swap). boink writes no `=path` in a component (`editLists` gives none), and `=/x` is unchanged |
+| Not changed | gen.zig, core, the hosts, runtime.js; every golden byte-identical |
+
+Why R changes nothing boink emits today: under a base, D2's output has relative names only in handler labels (already the base) and in a nested base (unchanged); a component's holes are `""` and a nested use is `labels all`. Step 2 (gen.zig) writes relative read labels in a component, and R resolves them.
+
+### AW14b.2 Hole calls (step 1)
+
+| Script, step | AW14 (D2) | Step 1 |
+|---|---|---|
+| `examples/dvui_tpl/cards/cards.txt` `click button.seen @1` | 6 | 4 |
+| `cards.txt` `click button.fix` | 4 | 2 |
+| `cards.txt` `click #unit` | 7 | 7 |
+| `cards.txt` `click button.drop @1` | 3 | 1 |
+| `tests/boink/target_dvui_await_comp/comps.txt` `click button.bump @2` | 4 | 2 |
+| `comps.txt` `click #title` | 7 | 4 |
+| `comps.txt` `click button.drop @1` | 4 | 1 |
+| `comps.txt` `click #other`, `click #edit-a` | 1, 2 | 1, 2 |
+| `tests/e2e/comps_tpl_test.roc` DropTag (calls, keys) | 12, 2 | 7, 1 |
+| Sum cards / comps | 20 / 18 | 14 / 10 |
+
+The calls that go are the part holes of the other uses: a settled part under a base no longer reads the whole model. `tests/boink/target_dvui_comp/comp.txt` is unchanged (no hole in a component's branch or part).
+
+### AW14b.3 Tests and mutants
+
+| Check | What it pins |
+|---|---|
+| `engine_context_test.zig` "write base (LC1b): ..." | Under `scope("box w", base("/w", ...))` a `""` hole in a switch branch and in a settled await part: a write of `w.k` calls both, a write of `/other` neither |
+| `engine_context_test.zig` "write base (AW14 D2)" (unchanged) | The derive child stays unbounded: its `""` hole is not called by `w.k` |
+| `compile_html_test.zig` "under a write base a relative read name joins to the base ... (AW14b rule R)" | Under `scope("title rows rows.c")` and `base("/rows[].c")`: the hole token `n` and the label scope `n` read `rows[].c.n`; a label scope `k` in the scope `n` reads `rows[].c.k`; `""` is the label scope; a write of `title` or `rows[].c.k` does not call `n`, a write of `rows[].c.n` does |
+| `compile_html_test.zig` "a write base ... (AW14 D2)" (unchanged) | The write sets with the swap removed |
+
+Mutants (each applied, run with a 240 s limit, then reverted; `.tmp/aw14b1/mutant-*.log`):
+
+| Mutant | Killed by |
+|---|---|
+| M1a: no bound (LC1b off) | engine "write base (LC1b)" |
+| M1b: a derive slot bounded too | engine "write base (AW14 D2)" |
+| M2: no rule R (both places; the swap stays removed) | engine "write base (AW14 D2)", compile_html "a write base (AW14 D2)", compile_html "rule R" |
+| M2c: R in `underScope` only, not in the label-scope join | compile_html "rule R" |
+| M2d: R joins `""` too | engine "write base (AW14 D2)", compile_html "a write base (AW14 D2)", compile_html "rule R" |
+
+### AW14b.4 Size (`scripts/perf-record.sh sizes`, against the record of `88785ea`)
+
+| Row | `88785ea` | Step 1 | Delta | Budget |
+|---|---|---|---|---|
+| counter | 74,821 | 74,819 | -2 | 75,136 |
+| jsbench | 97,000 | 96,998 | -2 | 98,560 |
+| todomvc | 120,621 | 120,619 | -2 | 121,664 |
+| stress | 147,398 | 147,396 | -2 | 149,632 |
+| shared | 101,176 | 101,174 | -2 | 102,208 |
+| outer_tpl | 73,620 | 73,618 | -2 | 73,920 |
+| widgets | 325,240 | 325,238 | -2 | 328,768 |
+| jsbench_tpl | 85,822 | 85,820 | -2 | 86,272 |
+| todomvc_tpl | 103,420 | 103,418 | -2 | 104,512 |
+| speed/jsbench_tpl | 105,198 | 105,186 | -12 | 105,792 |
+| parts_tpl (recorded only) | 111,918 | 111,916 | -2 | - |
+
+runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with the swap removed saves about 22 B (the design's measured variants). No row is over its budget.
+
+### AW14b.5 Gates (on `88785ea` + step 1, each capped through `scripts/job.sh` or `JOB_TIER=... scripts/ci.sh --only STEP`; `.tmp/aw14b1/<chain>-<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| `zig test hostlib/engine/engine.zig`, `root.zig` (medium) | 113/113, 119/119 |
+| `zig build boink-test` (medium) | 235 PASS, 0 FAIL; every golden byte-identical |
+| `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
+| ci `desktop-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
+| ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_tpl_test DropTag `7\|1`) (medium) | pass |
+| ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
+| Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |
+
+### AW14b.6 Step 3: relative read labels in a component (gen.zig, base `b47dd14`)
+
+The design's step 2 (option A3, section 2.4). Evidence in `.tmp/aw14b3/`.
+
+| Part (`zig/boink/src/gen.zig`) | Change |
+|---|---|
+| `readSet` | `boundBits` in a component too: a state path is a relative label (`n`, `tags`; `g.fields` are the component's Model). A prop, `model` alone and an index read stay all: the label scope of the use's place |
+| `viewLabels`, `scopeLit`, `viewScope` | A component's view and part views have labels. `scopeLit` in a component gives relative labels, which the engine joins to the use's write base (rule R), and no scope for all (not `/`). A `Ctx` element, a nested use (`labels all`) and a subscription get no scope. An each gets one plain scope (the union of keys and hole), never a pair. Handlers keep `compEvent` |
+| Nesting rule (`readsUse`, design F7) | In a component a node gets a narrowed scope only if no node under it reads the use's scope: a hole, keys or key that reads all, a handler with no write labels, a nested use. Under it: element children (SC1a's own texts too), the branches of a switch, the `{#key}` child, the item of an each, the pending part and the settled parts of an await. A node that fails the rule gets no scope (wider, never stale) |
+| Branches and parts | In a component `emitBranch` and the `.key` arm keep the scope in effect (the branch is bounded under the base, LC1b). A component's part has no `/@part` root: its root scope is its await's (`partRootScope`); a part node that reads only part values gets `/@part` |
+| Op list (html, macOS) | A component template gets the label table of its relative paths (op 7 `n` 2), its branch templates too, and its holes get masks. A component with no op list hole that names a path has no table (`opMasks`) |
+| `boink explain` | The component header says its holes read the paths of its state under each use's base; a hole row says `reads n`; a part row says its root is in its await's scope |
+| `boink_scope` | Defined in a component that has a scope (also when the only scope is an index mark) |
+
+Golden diffs (only component modules): `await_comp/Child` (.roc, .explain.txt), `comp_pass_prop/Inner.roc` (table, mask), `m2/Counter` (.roc, .explain.txt), `target_dvui_await_comp/Child` (.roc, .explain.txt), `target_dvui_comp/Tally` (.boink, .roc, .roc.map, .explain.txt). The other 47 golden modules of tests/boink (the 9 `target_macos_*` modules among them; none has a component) made again with the step's boink: 0 diff lines.
+
+New cases: `target_dvui_comp/Tally.boink` has `label.ab` (an opacity hole that reads `n` and a prop text) and a `{label}` in its `{#if}` branch; `comp.txt` checks both after `click #title`, with the law. `examples/parts_tpl/Counter.boink` has a `{label}` in its `{#if}` branch; `parts_test.roc` has a title step with the law and the item `+` count (PARTS_INC_CALLS). gen unit test "component read labels (AW14b)"; the tests "view lowering (DL)" and "await component (AW6.3)" follow.
+
+Hole calls (step 1 column: `cards.txt`, `parts_test` and DropTag measured with step 1's gen.zig and this step's test files, `.tmp/aw14b3/mut/BASE`; `comps.txt` as step 1 left it):
+
+| Script, step | Step 1 | Step 3 |
+|---|---|---|
+| `cards.txt` `click button.seen @1`, `fix`, `#unit`, `drop @1` | 4, 2, 7, 1 | 2, 2, 4, 1 |
+| `comps.txt` `#other`, `bump @2`, `#edit-a`, `#title`, `drop @1` | 1, 2, 2, 4, 1 | 1, 2, 1, 2, 1 |
+| `comp.txt` `inc @1`, `kb`, `inc @0`, `kb @0`, `inc @3`, `both @2`, `both @0`, `#other`, `#title` (7 holes for each use) | 7, 7, 7, 8, 7, 7, 8, 1, 28 | 6, 6, 6, 7, 6, 7, 8, 1, 20 |
+| `comps_tpl_test` DropTag (calls, keys) | 7, 1 | 4, 1 |
+| `parts_test` item `+` | 5 | 4 |
+| Sum cards / comps | 14 / 10 | 9 / 7 |
+
+The `comp.txt` step 1 column is inferred (every hole of the use for a state write, every hole of every use for `title`); the others are measured. In `comp.txt` the nesting rule costs: the `{#if}` and `label.ab` hold a prop hole, so their `n` holes read the use's scope, and a state write of a use calls its 5 holes that read that scope. The use's scope holds the place and the lists, so a prop hole is still called by a state write of its use (design A4, a later row).
+
+Mutants (each applied to gen.zig, then boink made, every golden made again, `dvui-tpl` run with the `expect calls` lines of the 3 count scripts left out so that every count shows, then reverted; `.tmp/aw14b3/mut/<name>/`):
+
+| Mutant | Killed by |
+|---|---|
+| M2a: no nesting rule | golden `target_dvui_comp/Tally.roc`; `comp.txt` `click #title`: render law broken (`label.ab` and `label.lb` stay `t`) |
+| M2b: `/` for all in a component | not killed: equivalent. The nesting rule gives no scope to every node whose set is all before `scopeLit` sees it (0 golden diff, the same counts) |
+| M2c: no `/@part` for a part value hole | goldens `await_comp/Child.roc`, `target_dvui_await_comp/Child.roc`; `cards.txt` `seen @1` 3 calls (not 2) |
+| M2d: absolute labels in a component | goldens `await_comp`, `target_dvui_await_comp`, `target_dvui_comp`; `cards.txt` `seen @1`: render law broken |
+| M2e: a pair scope for an each in a component | not killed: equivalent. In a component the keys set, `select=` and the outer-field hole are all (`lowerEach`), so the "a side is all" fallback gives one plain scope without the component branch; a golden each with `select=` or outer fields cannot tell them apart, so none was added |
+| M2f: no label table in a component (masks only) | goldens `await_comp/Child.roc`, `comp_pass_prop/Inner.roc`, `m2/Counter.roc`; e2e-templates-2: `parts_test` (the counter's `{count}` stays `Sum: 0` after `+`) and `comps_tpl_test` (LawBumpA: broken promise, a hole changed after a handler whose write set the template states). A mask with no table is not all: its bits name nothing |
+
+Size (`scripts/perf-record.sh sizes` on `b47dd14` + step 3; the record is still of `88785ea`):
+
+| Row | Record (`88785ea`) | Step 3 | Against `b47dd14` |
+|---|---|---|---|
+| counter, jsbench, todomvc, outer_tpl, jsbench_tpl, todomvc_tpl | 74,821, 97,000, 120,621, 73,620, 85,822, 103,420 | 74,732, 96,911, 120,532, 73,531, 85,733, 103,331 | 0 (record -2 for step 1, -87 for the handoff) |
+| stress, shared, widgets, speed/jsbench_tpl | 147,398, 101,176, 325,240, 105,198 | 147,196, 101,021, 325,152, 105,097 | 0 (the handoff's -200, -153, -86, step 1's -12) |
+| parts_tpl (components; recorded only, budget -) | 111,918 | 112,096 | about +267 (`b47dd14` not measured: 111,916 at step 1 less the handoff's -87 to -89) |
+
+The rows without a component equal `b47dd14` (their generated code is byte-identical; the deltas against the record are those of step 1 and the handoff). parts_tpl grows by the relative scopes in its part views, the label table and masks of `Counter`, and the new `{label}` in its branch. No row is over its budget; runtime.js 84,841 B raw, 23,651 B Brotli (unchanged).
+
+Gates (on `b47dd14` + step 3, each capped through `scripts/job.sh` or `JOB_TIER=medium scripts/ci.sh --only STEP`; `.tmp/aw14b3/<gate>.res`):
+
+| Gate | Result |
+|---|---|
+| every golden module of tests/boink made again (`regen.res`) | 56 modules, 0 diff lines |
+| `zig build boink-test` | 265 PASS, 0 FAIL |
+| `zig build boink-lsp-test` | pass, lsp 0 failed |
+| ci `dvui-tpl` (the new counts), `dvui-check`, `macos-engine`, `e2e-web-2` | pass |
+| `e2e-templates-1`, `e2e-templates-2` | 16/16, 11/11 (parts_test, comps_tpl_test DropTag `4\|1`) |
+| `scripts/perf-record.sh sizes` | pass, no row over its budget |
+
+## TC3 result: a canceled task settles nothing, whatever its result
+
+Built 2026-11-30 on `fe5273e`, rebased on `1e112f8` (RT1b landed) and `4e39d45`, row TC3 of docs/BOINK_CONSOLIDATE.md (the macos-ci M11 review finding; repro `.tmp/m11/broken-promise.md`). Evidence in `.tmp/tc3/`.
+
+### TC3.1 Which it was: the web host's drop was missing, the promise was right
+
+`View.await`'s start runs the task in `ctx.run!` and calls `settle!` inside the task when the task's own function gives `Ok(v)` or an error other than `Canceled`. A task that ignores the `Canceled` answer of its wait and ends `Ok` therefore calls `Host.settle!` (`roc_settle`) while it runs, canceled or not. Who knows that the task was canceled:
+
+| Layer | Knows the task? | Before TC3 |
+|---|---|---|
+| Engine (`hostlib/engine/engine.zig` `settle`) | No: it gets a block handle and a table. A handle that is not the live pending part of an await is either a canceled task (the host's job) or a host that did not cancel (`staleSettle`, the broken promise). The report is the check that the host canceled, so the engine cannot own the drop without losing that check | Reports every stale settle, rightly |
+| Desktop (`platforms/desktop/host/src/tasks.rs` `settle_await`) | Yes (`Info.canceled`) | Drops it: `settle dropped (canceled)` |
+| DVUI (`platforms/dvui/host/tasks.zig` `settleAwait`) | Yes | Drops it, the same line |
+| macOS (`platforms/macos/engine/tasks.zig` `settle`) | Yes | Drops it, the same line |
+| Web (`platforms/web/host/host.zig` `roc_settle`) | Yes (`CUR_TASK`, `taskLive`: its owner is NONE or a freed block) | Passed it to the engine: the bug |
+
+So the settle of a canceled task is dropped in each host's task layer, and only the web's was missing. The promise's text ("its task was not canceled") was right for the web host: from the engine's side the host had not acted on the cancel.
+
+The same gap at the task's end (the RT1b finding, relayed by the manager: `react_tasks.scm`'s "stop", a hide that cancels a task node, counts 12 hole calls and 2 updates on web against 6 and 1 on desktop): a root task's end write (the reply its run gave) goes to `finish_task` when the task returns, and the web host applied it whenever the task's block was mounted, canceled or not. A task node in a `show` has a block that outlives the hide that cancels it (its owner), so the hide cost a second full refresh that wrote nothing. The desktop and DVUI task layers drop a canceled task's write (`write dropped (canceled)`, R6). Probe (`.tmp/tc3/probe-*.log`, a task node in `examples/storage.roc`'s `show`): the hide was 2 updates and 8 hole calls before, 1 and 4 after.
+
+### TC3.2 What was changed
+
+| Part | Change |
+|---|---|
+| `platforms/web/host/host.zig` `roc_settle` | After the table is moved out of its box: when a task runs (`CUR_TASK != NONE`) and it is canceled (`!taskLive(CUR_TASK)`: its block went, its key changed, or JS canceled its key), the table is dropped (`t.decref`) and the engine is not called. A settle outside a task goes to the engine as before |
+| `platforms/web/host/host.zig` `finish_task` | Before `takeReply`, from the slot's kind and owner: the end write of a canceled task (`kind == .task`, `!taskLive`) is dropped with no call and no refresh, and counted in `stat_dropped` (now "replies dropped without a call": block gone, or a canceled task's end write; `app.dropped()` is what RT1i exposes). The check comes before `takeReply` because its `writeFrom` is more than a context: it sets the env, the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!` starts) and allocates, for a write that is not made. A defer still applies however its task ended (R8): defers get their own reply kind, `deferred`, so `finish_task` tells them from a task's end |
+| `examples/storage.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
+| `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host reads the engine's promises only at an update (finding F1). The 300 ms sleep is gone |
+| `tests/desktop/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
+| `tests/spec/specs/react_tasks.web.counts` | "stop": calls 6, keys 2, updates 1, each hole bucket 1 (text 3), as desktop (F2) |
+| `tests/dvui/sched/awaits.scm` (desktop, DVUI) | A route for `/late` (1 s); at the end: show, hide 100 ms later, 1 s, no running task; show again, 1 s, the part `late` (a task that is not canceled still settles). Verdict and trace goldens: `t8 ... cancel (block gone)`, `response canceled`, `settle dropped (canceled)`; `t9 ... settle (0 hole calls)` |
+
+The engine, core, boink and the other hosts are unchanged. A spec on the web runner was not used: the web spec steps have no settle count, and storage_test is where the repro lives; the desktop and DVUI runners express it with the trace golden and the engine check after each step.
+
+### TC3.3 Mutants (each applied in `.tmp/wt-tc3-m`, run, then reverted; `.tmp/tc3/mut-*.log`)
+
+| Mutant | Killed by |
+|---|---|
+| web: no drop in `roc_settle` | `storage_test`: `RenderLaw(Law, "promises: broken promise: await: a settle reached a block that is not the pending part of an await: ...")` |
+| web: no drop in `finish_task` (the canceled end write applies) | `storage_test`: `HideOneUpdate`: `Mismatch(HideOneUpdate, "2")` (the hide is 2 updates) |
+| desktop: `settle_await`'s `drop` always false | `awaits.scm` step 36 (the hide): `check: broken promise: await: a settle reached ...`; trace `t8 settle dropped (not a pending block)` |
+| DVUI: `settleAwait` never sets `drop` | `awaits.scm` step 36 at --opt speed and dev: `engine check: broken promise: await: a settle reached ...` |
+
+The web mutants ran on the final code (the `roc_settle` one also on the first form of the test, `.tmp/tc3/mut-web-settle-v1.log`); the desktop and DVUI ones on the first patch, whose awaits apps, spec and task layers the later changes do not touch.
+
+### TC3.4 Gates (on `fe5273e` + change, each capped through `scripts/job.sh` or `JOB_TIER=... scripts/ci.sh --only STEP`; `.tmp/tc3/<gate>.res`)
+
+| Gate | Result |
+|---|---|
+| Web, final form on `4e39d45` (`s-*.res`; `finish_task`'s drop before `takeReply` and counted) | `e2e-web-1` (storage_test), `e2e-web-2` (blocks_test), `e2e-web-6` (review_test, tasks_test: the `app.dropped()` tests), `spec-web`, `test-native`: pass; `sizes`: pass |
+| Web, rebased on `1e112f8`, the count not yet there (`r-*.res`) | `spec-web` (react_tasks 7 of 7 with the new web counts), `e2e-web-1` (storage_test), `e2e-templates-2`, `test-node`: pass; `sizes`: pass, the same deltas as on `fe5273e` |
+| Web, on `fe5273e` with the final patch (`v3-*.res`; `v4-e2e-web-1.res` after storage_test's last step) | `e2e-web-1` to `e2e-web-7`, `spec-web`, `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node`, `test-roc`: pass; `sizes`: pass |
+| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage.roc` only, which none of these builds) | `desktop-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-desktop-1`, `spec-desktop-2`, `desktop-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
+
+### TC3.5 Findings
+
+| Finding | What |
+|---|---|
+| F1: promises are read only at an update | runtime.js reads the engine's report (`debug_report`, `checkPromises`) in `apply`. A promise broken at a task's end with no update after it (here: a stale settle, which adds no ops, from a task whose end write is now dropped) stays unread until the next update, and `Browser.law!` and the spec runners' law step read `app.promises` only. Before the `finish_task` drop, the canceled task's end write was the update that surfaced the stale settle in storage_test; with it, the settle mutant passed storage_test until the test showed the part again before the law. A fix is the web runtime's (read the report at a task's end, or in the law step), not this row's: runtime.js and the spec runner belong to the web sessions |
+| F2: RT1b's web counts | `tests/spec/specs/react_tasks.web.counts` (RT1b) recorded "stop" at 12 calls, 4 keys and 2 updates (every hole bucket twice). With TC3 they are 6, 2 and 1, as desktop; the golden's "stop" lines are updated here. `writes` stays 1 on web against 2 on desktop, which counts the canceled task's dropped end write |
+
+### TC3.6 Sizes
+
+`scripts/perf-record.sh sizes` (`.tmp/tc3/s-sizes.res`, on `4e39d45`): pass, no size over its budget.
+
+| Row | Record | TC3 | Δ | Budget |
+|---|---|---|---|---|
+| counter | 74,749 | 74,858 | +109 | 75,136 |
+| jsbench | 96,928 | 97,037 | +109 | 98,560 |
+| todomvc | 120,549 | 120,658 | +109 | 121,664 |
+| stress | 147,213 | 147,312 | +99 | 149,632 |
+| shared | 101,038 | 101,137 | +99 | 102,208 |
+| outer_tpl | 73,548 | 73,657 | +109 | 73,920 |
+| widgets | 325,169 | 325,278 | +109 | 328,768 |
+| jsbench_tpl | 85,750 | 85,859 | +109 | 86,272 |
+| todomvc_tpl | 103,348 | 103,457 | +109 | 104,512 |
+| speed/jsbench_tpl | 105,117 | 105,227 | +110 | 105,792 |
+| parts_tpl (no budget) | 112,113 | 112,222 | +109 | - |
+| runtime.js raw, Brotli | 84,841, 23,651 | equal | 0 | |
+
+Every row pays for the `finish_task` drop (every app has `finish_task`). A first form, with a `stat_dropped` branch on the block's liveness, cost +130 to +141 B; a check after `takeReply` with no count +78 to +88 B; the final form (before `takeReply`, counted: the review of 4f and 3b) +99 to +110 B. `stat_dropped` is in the release host too (`app.dropped()`), so its count is not check-host only. No row has an await, so the `roc_settle` drop is not linked in them: measured apart (release, `--opt=size`), `examples/storage.roc` (before its task node) 94,568 B before, 94,609 B with it (+41 B). The record is not updated here (`--update` goes with the commit).

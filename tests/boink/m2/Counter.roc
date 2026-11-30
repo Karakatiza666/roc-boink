@@ -103,8 +103,13 @@ boink_view = |scope, props|
 # in `Template.Op`, `i` the hole, keys or handler number (a component, a view), `j` the second number
 # (the watched hole of an each, the branch table of a switch, 1 for a handler with a Ctx).
 
+# The names of the mask bits in `b`: paths of the model (a list's items are one path).
+boink_labels : Str
+boink_labels = "count step"
+
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
+	{ c: 7, n: 2, a: boink_labels, b: "", i: 0, j: 0 },
 	{ c: 1, n: 4, a: "span", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "counter", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
@@ -114,13 +119,13 @@ boink_spec_0 = [
 	{ c: 1, n: 3, a: "b", b: "", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "", i: 0, j: 0 },
 	{ c: 2, n: 0, a: ": ", b: "", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "1", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "class", b: "inc", i: 0, j: 0 },
 	{ c: 20, n: 0, a: "click count", b: "", i: 1, j: 0 },
 	{ c: 2, n: 0, a: "+", b: "", i: 0, j: 0 },
 	{ c: 1, n: 0, a: "input", b: "", i: 0, j: 0 },
-	{ c: 12, n: 0, a: "value", b: "", i: 2, j: 0 },
+	{ c: 12, n: 0, a: "value", b: "2", i: 2, j: 0 },
 	{ c: 20, n: 0, a: "input step", b: "", i: 2, j: 0 },
 ]
 

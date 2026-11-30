@@ -1,0 +1,21 @@
+test "keyboard: document key subscriptions and element key handlers"
+ok 1 press focused "s"
+ok 2 expect-text css "#last-key" "Last key: s (KeyS)"
+ok 3 press focused "Escape"
+ok 4 expect-text css "#keys-seen" "Keys seen: 2"
+ok 5 expect-text css "#escapes" "Escapes: 1"
+ok 6 press css "#typing" "a"
+ok 7 expect-text css "#input-key" "Input key: a"
+ok 8 expect-text css "#keys-seen" "Keys seen: 3"
+ok 9 press css "#submitting" "Enter"
+ok 10 press css "#submitting" "q"
+ok 11 expect-text css "#submits" "Submits: 1"
+ok 12 click css "#listen"
+ok 13 expect-subs 0
+ok 14 press focused "x"
+ok 15 expect-text css "#keys-seen" "Keys seen: 5"
+ok 16 click css "#listen"
+ok 17 press focused "z"
+ok 18 expect-text css "#keys-seen" "Keys seen: 6"
+ok 19 expect-law
+passed 19 of 19

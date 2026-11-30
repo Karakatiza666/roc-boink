@@ -1,12 +1,12 @@
-Child.boink: a component: its read sets are all here; where it is used, a label scope of its place gives them (`scope` rows of that file); its handlers write the paths of its state under the write base of each use (AW14).
+Child.boink: a component: its holes read the paths of its state under the write base of each use (AW14b), a prop through the label scope of the use's place (`scope` rows of that file); its handlers write the paths of its state under the same base (AW14).
 Child.boink:20:36  handler  click, no list  writes n
-Child.boink:21:20  hole  text  reads all (in a component; its place gives its labels where it is used)
-Child.boink:22:10  hole  {#await} key (the model names the task reads)  reads all (in a component; its place gives its labels where it is used)
-Child.boink:24:2  scope  {:then} part  reads all (in a component; its place gives its labels where it is used)
-Child.boink:26:24  hole  text  reads all (in a component; its place gives its labels where it is used)
+Child.boink:21:20  hole  text  reads n
+Child.boink:22:10  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Child.boink:24:2  scope  {:then} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
+Child.boink:26:24  hole  text  reads nothing
 Child.boink:28:39  handler  click, no list  writes q
-Child.boink:30:4  scope  {:then} part  reads all (in a component; its place gives its labels where it is used)
-Child.boink:30:12  hole  {#await} key (the model names the task reads)  reads all (in a component; its place gives its labels where it is used)
-Child.boink:30:77  hole  text  reads all (in a component; its place gives its labels where it is used)
-Child.boink:32:2  scope  {:catch} part  reads all (in a component; its place gives its labels where it is used)
-Child.boink:33:23  hole  text  reads all (in a component; its place gives its labels where it is used)
+Child.boink:30:4  scope  {:then} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
+Child.boink:30:12  hole  {#await} key (the model names the task reads)  reads all (in a component: it reads a prop, `model` or an index; it reads the label scope of the use's place)
+Child.boink:30:77  hole  text  reads nothing
+Child.boink:32:2  scope  {:catch} part  reads nothing (its root is in the scope of its `{#await}`: a hole that reads only part values is in `/@part`)
+Child.boink:33:23  hole  text  reads nothing

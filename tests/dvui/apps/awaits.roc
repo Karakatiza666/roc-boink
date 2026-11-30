@@ -13,11 +13,13 @@ import core.View
 # tests/dvui/sched/awaits.scm): engine op 17 and `roc_settle` in the simulation host. The
 # await of `#main` is keyed by `key`; its task of key "a" also starts an `io.run!` child.
 # Its settled part reads `count` and holds a nested await. The await in the `show` is
-# hidden while its task runs. HTTP is the script's routes.
-Model : { key : Str, shown : Bool, count : U64 }
+# hidden while its task runs. The await in the second `show` is hidden while its task runs,
+# and that task ends `Ok` though its wait answered `Canceled` (TC3). HTTP is the script's
+# routes.
+Model : { key : Str, shown : Bool, late : Bool, count : U64 }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { key: "a", shown: Bool.False, count: 0 }
+init! = |_flags, _ctx| { key: "a", shown: Bool.False, late: Bool.False, count: 0 }
 
 Fail : [Canceled, HttpErr([Timeout, Network(Str)]), Status(U16), BadUtf8]
 
@@ -37,6 +39,14 @@ main_task! = |k, io| {
 
 get! : Str, Io({}) => Try(Str, Fail)
 get! = |k, io| io.get_text!("http://a.test/${k}")
+
+# Ignores the answer of its wait and ends `Ok`, also when it was canceled (TC3): the host
+# drops the settle of a canceled task, whatever its result.
+ignore! : Str, Io({}) => Try(Str, Fail)
+ignore! = |k, io| {
+	_ = io.get_text!("http://a.test/${k}")
+	Ok(k)
+}
 
 main_part : Str -> View(Model)
 main_part = |v|
@@ -60,6 +70,7 @@ view =
 					Dvui.button([Dvui.id("c"), Dvui.on_click(|m| { ..m, key: "c" })], [Dvui.text("c")]),
 					Dvui.button([Dvui.id("toggle"), Dvui.on_click(|m| { ..m, shown: !m.shown })], [Dvui.text("toggle")]),
 					Dvui.button([Dvui.id("inc"), Dvui.on_click(|m| { ..m, count: m.count + 1 })], [Dvui.text("inc")]),
+					Dvui.button([Dvui.id("late-toggle"), Dvui.on_click(|m| { ..m, late: !m.late })], [Dvui.text("late")]),
 					View.await(
 						|m| m.key,
 						main_task!,
@@ -68,6 +79,7 @@ view =
 						|e| Dvui.label([Dvui.id("error")], [Dvui.text(Str.inspect(e))]),
 					),
 					Dvui.show(|m| m.shown, View.await(|_| "side", get!, Dvui.label([Dvui.id("side")], [Dvui.text("side...")]), |t| Dvui.label([Dvui.id("side")], [Dvui.text(t)]), |_| Dvui.text("side failed"))),
+					Dvui.show(|m| m.late, View.await(|_| "late", ignore!, Dvui.label([Dvui.id("late")], [Dvui.text("late...")]), |t| Dvui.label([Dvui.id("late")], [Dvui.text(t)]), |_| Dvui.text("late failed"))),
 				],
 			),
 		],

@@ -1,0 +1,16 @@
+test "time: an every node ticks, stops while hidden and ticks again"
+ok 1 expect-text css "#level" "Your excitement level for Roc: 0"
+ok 2 advance 1000
+ok 3 expect-text css "#level" "Your excitement level for Roc: 1"
+ok 4 click css "#remember"
+ok 5 expect-text css "#moments p" "Level 1, reached at 1000"
+ok 6 click css "#pause"
+ok 7 expect-subs 0
+ok 8 advance 1500
+ok 9 expect-text css "#level" "Your excitement level for Roc: 1"
+ok 10 click css "#pause"
+ok 11 expect-subs 1
+ok 12 advance 1000
+ok 13 expect-text css "#level" "Your excitement level for Roc: 2"
+ok 14 expect-law
+passed 14 of 14

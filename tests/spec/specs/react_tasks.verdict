@@ -1,0 +1,9 @@
+test "react tasks: awaits, settles and the task layer"
+ok 1 expect-react "mount" :skip holes
+ok 2 click css "#ask"
+ok 3 expect-text css "#answer" "xy"
+ok 4 expect-react "ask"
+ok 5 click css "#stop"
+ok 6 expect-count css "#ticker" 0
+ok 7 expect-react "stop"
+passed 7 of 7

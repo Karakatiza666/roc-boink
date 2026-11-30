@@ -18,6 +18,8 @@ import Scm
 ## (`Emit`), so both spellings mean the same steps.
 Step := [
 	Click(Loc),
+	## Two clicks and a `dblclick` on the element (the browser's double click).
+	DblClick(Loc),
 	Fill(Loc, Str),
 	Check(Loc),
 	Uncheck(Loc),
@@ -31,6 +33,8 @@ Step := [
 	Forward,
 	PointerMove(Loc),
 	PointerDown(Loc),
+	## A `pointerup` at the middle of the element, without the rest of a click.
+	PointerUp(Loc),
 	ExpectText(Loc, Str),
 	ExpectValue(Loc, Str),
 	ExpectVisible(Loc),
@@ -52,12 +56,22 @@ Step := [
 	AnswerPort({ occurrence : U64, answer : [Reply(Str), Throw(Str), TooLarge, Timeout] }),
 	ExpectPortSent({ port : Str, index : U64, json : Str }),
 	ExpectLaw,
+	## A checkpoint of the reactivity counts (docs/BOINK_SPECS.md 17, RT1): the render law and
+	## the debug check, then the counts of every kind (`react_kinds`) since the start of the
+	## last action step (`is_action`), printed as `react` lines beside the verdict line. Each
+	## kind is exact, those of `at_most` (deltas, or `all` of them) at most the recorded
+	## value; those of `skip` are not counted. Both lists in the order of `react_kinds`.
+	ExpectReact({ name : Str, at_most : List(Str), skip : List(Str) }),
 	ExpectCalls(U64),
 	ExpectWrites(U64),
 	ExpectAllocs(Str),
 	ExpectBlocks(U64),
 	ExpectSubs(U64),
 	ExpectTasks(List(Str)),
+	## The task failures since the last task check (the web host's `taskFailures`,
+	## "PATH: ERROR", and `taskErrors`): none, or exactly one, which is the text.
+	ExpectNoTaskErrors,
+	ExpectTaskError(Str),
 	MarkNode(Loc, Str),
 	ExpectSameNode(Loc, Str),
 	Advance(U64),
@@ -260,7 +274,17 @@ Step := [
 			at = parts.setup.find_first(|s| s.item == Bare) ?? { item: Bare, pos: { line: 1, column: 1 } }
 			return Err({ pos: at.pos, message: "bare is for an app's page on serve.mjs; a served page (page ...) is opened as its server sends it" })
 		}
+		var $checkpoints = []
 		for p in parts.steps {
+			match p.step {
+				ExpectReact({ name: n, .. }) => {
+					if $checkpoints.contains(n) {
+						return Err({ pos: p.pos, message: "expect-react \"${n}\" is given twice; a checkpoint name is unique in the spec" })
+					}
+					$checkpoints = $checkpoints.append(n)
+				}
+				_ => {}
+			}
 			if p.only.is_empty() and Step.is_host(p.step) {
 				return Err({ pos: p.pos, message: "${Step.name(p.step)} is a host step; put it in (only HOST ...)" })
 			}
@@ -444,7 +468,6 @@ Step := [
 		match host {
 			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
 			Desktop | Dvui | DvuiWalk if has_storage => Err("local-storage does not run on ${Step.host_name(host)}: the platform answers 4 to storage (kinds 70 to 73) for now")
-			Web if has_storage => Err("local-storage does not run on web: storage steps come with SP5 (roc-playwright add_init_script!)")
 			_ => Ok({})
 		}
 	}
@@ -473,6 +496,35 @@ Step := [
 		Ok({})
 	}
 
+	## Why the web runner cannot run a spec's port steps: the port hooks
+	## (platforms/web/www/test-ports.js) and the `resub` hook (test-resub.js) both
+	## wrap the wasm exports at `WebAssembly.instantiate`, and the second hook does not
+	## take the first one's copy, so a spec with both would run one of them unhooked
+	## (`emit-port` would count no fire, or `resub` would find no hook). The web runner
+	## refuses the first port step of such a spec (docs/BOINK_SPECS.md 6.15).
+	port_refusal : Spec, Host -> Try({}, Scm.Problem)
+	port_refusal = |spec, host| {
+		runs = |p| p.only.is_empty() or p.only.contains(host)
+		resub = spec.steps.any(|p| runs(p) and p.step == Host({ words: ["resub"], nth: Unique }))
+		if host != Web or !resub {
+			return Ok({})
+		}
+		for p in spec.steps {
+			if runs(p) and Step.ported(p.step) {
+				return Err({ pos: p.pos, message: "${Step.name(p.step)} does not run on web with (host resub): the port hooks and the resub hook both wrap the wasm exports (test-ports.js, test-resub.js); put them in two specs" })
+			}
+		}
+		Ok({})
+	}
+
+	## The steps of the web runner's port hooks (platforms/web/www/test-ports.js).
+	ported : Step -> Bool
+	ported = |step|
+		match step {
+			EmitPort(_) | AnswerPort(_) | ExpectPortSent(_) => Bool.True
+			_ => Bool.False
+		}
+
 	## The steps the web runner runs on its test clock (`testClock`): virtual
 	## time, intervals and the frame and animation counts.
 	clocked : Step -> Bool
@@ -490,13 +542,13 @@ Step := [
 	refusal = |step, host|
 		match (host, step) {
 			(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")
-			(Web, AnswerPort(_)) | (Web, ExpectPortSent(_)) | (Web, EmitPort(_)) => Ok("ports come with SP5")
 			(Web, ExpectAllocs(_)) => Ok("allocation limits come with SP5")
-			(Web, ExpectTasks(_)) => Ok("task names come with SP5")
+			(Web, ExpectTasks(_)) => Ok("the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 			(Web, DevSave) | (Web, DevError(_)) => Ok("dev mode is not on the check host")
-			(Web, Files(_)) | (Web, Drop(_)) | (Web, ExpectSaved(_, _)) => Ok("picked files come with SP5 (roc-playwright set_input_files!, the download event)")
-			(Web, Reload) | (Web, ExpectStorage(_, _)) | (Web, ExpectNoStorage(_)) => Ok("storage steps come with SP5 (roc-playwright add_init_script!)")
+			# `drag` is a host step the web runner runs too (real mouse moves, docs/BOINK_SPECS.md 6.17).
+			(Web, Drag(_)) => Err(Runs)
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
+			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
 			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
@@ -507,6 +559,7 @@ Step := [
 			(Native, AnswerPort(_)) => Ok(no_effects)
 			(Native, ExpectPortSent(_)) => Ok(no_effects)
 			(Native, ExpectTitle(_)) => Ok("TestHost has no document title")
+			(Native, ExpectNoTaskErrors) | (Native, ExpectTaskError(_)) => Ok("the native runner keeps no task failures")
 			(Native, ExpectBlocks(_)) => Ok("TestHost has no blocks")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
@@ -522,6 +575,7 @@ Step := [
 			(Dvui, s) | (DvuiWalk, s) if Step.css_check(s) => Ok("DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions)")
 			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
+			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, desktop, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
@@ -536,7 +590,7 @@ Step := [
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
 			ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectFocused(_) | ExpectCount(_, _) => Bool.True
-			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
+			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | ExpectSubs(_) | Wait(_) => Bool.True
 			Size(_) | Scheme(_) | Motion(_) | Ime(_) | Screenshot(_) | Mark(_) | Delta(_) | Labels => Bool.True
 			Advance(_) | ExpectTasks(_) | ExpectTitle(_) | Host(_) | Dispatch(_) => Bool.True
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
@@ -552,7 +606,7 @@ Step := [
 		match step {
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | SelectOption(_, _) | Submit(_) => Bool.True
 			ExpectText(_, _) | ExpectAttr(_) | ExpectNoAttr(_) | ExpectChecked(_, _) | ExpectDisabled(_, _) | ExpectCount(_, _) => Bool.True
-			ExpectLaw | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
+			ExpectLaw | ExpectReact(_) | ExpectCalls(_) | ExpectWrites(_) | ExpectBlocks(_) | MarkNode(_, _) | ExpectSameNode(_, _) => Bool.True
 			Press(_) | Advance(_) | Wait(_) | ExpectTasks(_) | Host(_) | Dispatch(_) => Bool.True
 			Until({ check, .. }) => Step.dvui_runs(check)
 			_ => Bool.False
@@ -643,6 +697,7 @@ Step := [
 	name = |step|
 		match step {
 			Click(_) => "click"
+			DblClick(_) => "dblclick"
 			Fill(_, _) => "fill"
 			Check(_) => "check"
 			Uncheck(_) => "uncheck"
@@ -656,6 +711,7 @@ Step := [
 			Forward => "forward"
 			PointerMove(_) => "pointer-move"
 			PointerDown(_) => "pointer-down"
+			PointerUp(_) => "pointer-up"
 			ExpectText(_, _) => "expect-text"
 			ExpectValue(_, _) => "expect-value"
 			ExpectVisible(_) => "expect-visible"
@@ -677,12 +733,15 @@ Step := [
 			AnswerPort(_) => "answer-port"
 			ExpectPortSent(_) => "expect-port-sent"
 			ExpectLaw => "expect-law"
+			ExpectReact(_) => "expect-react"
 			ExpectCalls(_) => "expect-calls"
 			ExpectWrites(_) => "expect-writes"
 			ExpectAllocs(_) => "expect-allocs"
 			ExpectBlocks(_) => "expect-blocks"
 			ExpectSubs(_) => "expect-subs"
 			ExpectTasks(_) => "expect-tasks"
+			ExpectNoTaskErrors => "expect-no-task-errors"
+			ExpectTaskError(_) => "expect-task-error"
 			MarkNode(_, _) => "mark-node"
 			ExpectSameNode(_, _) => "expect-same-node"
 			Advance(_) => "advance"
@@ -750,6 +809,132 @@ Step := [
 			_ => Step.name(step).starts_with("expect-")
 		}
 
+	## An action step: a step that can make the app work, which starts the window of the next
+	## `expect-react` (docs/BOINK_SPECS.md 17). Every step but a check (`is_check`, `until`'s
+	## included), a mark (`mark-node`, `mark`, `delta`), a report of the host (`labels`,
+	## `screenshot`, `dump`) and a staged answer (`stub-http`, `stub-http-reject`,
+	## `answer-port`). The desktop and DVUI drivers apply the same rule to their step words
+	## (`specsteps.rs`, `specsteps.zig`: `acts`).
+	is_action : Step -> Bool
+	is_action = |step|
+		if Step.is_check(step) {
+			Bool.False
+		} else {
+			match step {
+				Until(_) | MarkNode(_, _) | Mark(_) | Delta(_) | Labels | Screenshot(_) | Dump | StubHttp(_) | StubHttpReject(_) | AnswerPort(_) => Bool.False
+				_ => Bool.True
+			}
+		}
+
+	## An `expect-react` checkpoint: a runner's loop takes it (its `react` lines follow its
+	## verdict line).
+	is_checkpoint : Step -> Bool
+	is_checkpoint = |step|
+		match step {
+			ExpectReact(_) => Bool.True
+			_ => Bool.False
+		}
+
+	## The kinds of an `expect-react` checkpoint (docs/BOINK_SPECS.md 17.2), in the order of
+	## its `react` lines: the engine's counters (`calls` hole and keys calls, `keys` the keys
+	## they gave, `ix` index passes, `awaits` await tasks started, `settles` await parts
+	## swapped in, `updates` refreshes and settles), the host's (`writes` tree or DOM ops
+	## applied; `starts`, `cancels`, `ends` of the task layer's tasks), the gauges (`running`
+	## tasks, `blocks` live blocks: a value at the checkpoint, not a difference), and `holes`,
+	## the calls per hole bucket (`hole KIND READS N` lines). A runner that cannot count a
+	## kind prints `refused KIND # reason` in its place. `law` and `check` (the render law and
+	## the debug check) are always there and are no kind of this list.
+	react_kinds : List({ name : Str, gauge : Bool })
+	react_kinds = [
+		{ name: "calls", gauge: Bool.False },
+		{ name: "keys", gauge: Bool.False },
+		{ name: "ix", gauge: Bool.False },
+		{ name: "awaits", gauge: Bool.False },
+		{ name: "settles", gauge: Bool.False },
+		{ name: "updates", gauge: Bool.False },
+		{ name: "writes", gauge: Bool.False },
+		{ name: "starts", gauge: Bool.False },
+		{ name: "cancels", gauge: Bool.False },
+		{ name: "ends", gauge: Bool.False },
+		{ name: "running", gauge: Bool.True },
+		{ name: "blocks", gauge: Bool.True },
+		{ name: "holes", gauge: Bool.False },
+	]
+
+	## `(expect-react "NAME" [:at-most KIND...] [:skip KIND...])`, each keyword once, in
+	## either order; on a line `expect-react "NAME" [:at-most KIND...] [:skip KIND...]`. A
+	## gauge is never at most (it is a value, not a difference); `all` (at most) names every
+	## delta kind; a kind is in one list at most, once.
+	react : Cur -> Try((Step, Cur), Scm.Problem)
+	react = |c| {
+		(n, c1) = Step.name_text(c, "the checkpoint name")?
+		var $c = c1
+		var $at_most = []
+		var $skip = []
+		var $seen = []
+		while Step.has_more($c) {
+			(i, ck) = Step.item($c, ":at-most or :skip")?
+			kw = match i {
+				F(sx) => Scm.symbol(sx, ":at-most or :skip")?
+				T(t) => t.text
+			}
+			if kw != ":at-most" and kw != ":skip" {
+				return Err(Scm.bad(Step.sx_of(i), "expect-react takes :at-most KIND... and :skip KIND..., got ${kw}"))
+			}
+			if $seen.contains(kw) {
+				return Err(Scm.bad(Step.sx_of(i), "${kw} is given twice"))
+			}
+			$seen = $seen.append(kw)
+			var $kinds = []
+			$c = ck
+			var $more = Bool.True
+			while $more and Step.has_more($c) {
+				(j, cj) = Step.item($c, "a kind")?
+				k = match j {
+					F(sx) => Scm.symbol(sx, "a kind")?
+					T(t) => t.text
+				}
+				if k.starts_with(":") {
+					$more = Bool.False
+				} else {
+					at = Step.sx_of(j)
+					known = Step.react_kinds.find_first(|r| r.name == k)
+					match known {
+						Ok(r) if r.gauge and kw == ":at-most" => return Err(Scm.bad(at, "${k} is a gauge (a value at the checkpoint): :at-most is for the counts of a window"))
+						Ok(_) => {}
+						Err(_) if k == "all" and kw == ":at-most" => {}
+						Err(_) => return Err(Scm.bad(at, "unknown kind ${k}; expected ${Step.or_list(Step.react_kinds.map(|r| r.name).concat(if (kw == ":at-most") ["all"] else []))}"))
+					}
+					if $kinds.contains(k) {
+						return Err(Scm.bad(at, "${k} is named twice"))
+					}
+					other = if (kw == ":at-most") $skip else $at_most
+					if other.contains(k) {
+						return Err(Scm.bad(at, "${k} is at most and skipped; a kind is in one list"))
+					}
+					$kinds = $kinds.append(k)
+					$c = cj
+				}
+			}
+			if $kinds.is_empty() {
+				return Err({ pos: Scm.pos_of(Step.sx_of(i)), message: "${kw} names at least one kind" })
+			}
+			if $kinds.contains("all") and $kinds.len() > 1 {
+				return Err({ pos: Scm.pos_of(Step.sx_of(i)), message: ":at-most all names every delta kind; it takes no other" })
+			}
+			if kw == ":at-most" {
+				$at_most = $kinds
+			} else {
+				$skip = $kinds
+			}
+		}
+		Ok((ExpectReact({ name: n, at_most: Step.kind_order($at_most), skip: Step.kind_order($skip) }), $c))
+	}
+
+	## Kinds in the order of `react_kinds` (`all` first).
+	kind_order : List(Str) -> List(Str)
+	kind_order = |ks| ["all"].concat(Step.react_kinds.map(|r| r.name)).keep_if(|k| ks.contains(k))
+
 	## A host step, which only an `only` block may hold.
 	is_host : Step -> Bool
 	is_host = |step|
@@ -764,9 +949,15 @@ Step := [
 	## The host lines the web runner reads (`(only web (host ...))`): the test hooks of
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
 	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
-	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7).
+	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7). `expect running N`
+	## (the task layer's line on desktop and DVUI) counts the running tasks (`app.tasks()`).
 	web_host : List(Str) -> Bool
-	web_host = |words| words == ["resub"]
+	web_host = |words|
+		match words {
+			["resub"] => Bool.True
+			["expect", "running", n] => U64.from_str(n).is_ok()
+			_ => Bool.False
+		}
 
 	setup_name : Setup -> Str
 	setup_name = |s|
@@ -1450,6 +1641,10 @@ Step := [
 		if !Step.is_check(check) {
 			return Err({ pos: at, message: "until repeats a check (an expect- step), got ${Step.name(check)}" })
 		}
+		match check {
+			ExpectReact(_) => return Err({ pos: at, message: "until repeats a check; expect-react is a checkpoint, taken once" })
+			_ => {}
+		}
 		Ok((Until({ ms, check }), c2))
 	}
 
@@ -1620,6 +1815,7 @@ Step := [
 	forms : List(Form)
 	forms = [
 		{ name: "click", arity: Exactly(1), parse: Step.on(|l| Click(l)) },
+		{ name: "dblclick", arity: Exactly(1), parse: Step.on(|l| DblClick(l)) },
 		{ name: "fill", arity: Exactly(2), parse: Step.on_text(|l, t| Fill(l, t), "the text") },
 		{ name: "check", arity: Exactly(1), parse: Step.on(|l| Check(l)) },
 		{ name: "uncheck", arity: Exactly(1), parse: Step.on(|l| Uncheck(l)) },
@@ -1640,6 +1836,7 @@ Step := [
 		{ name: "forward", arity: Exactly(0), parse: Step.bare(Forward) },
 		{ name: "pointer-move", arity: Exactly(1), parse: Step.on(|l| PointerMove(l)) },
 		{ name: "pointer-down", arity: Exactly(1), parse: Step.on(|l| PointerDown(l)) },
+		{ name: "pointer-up", arity: Exactly(1), parse: Step.on(|l| PointerUp(l)) },
 		{ name: "expect-text", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectText(l, t), "the text") },
 		{ name: "expect-value", arity: Exactly(2), parse: Step.on_text(|l, t| ExpectValue(l, t), "the value") },
 		{ name: "expect-visible", arity: Exactly(1), parse: Step.on(|l| ExpectVisible(l)) },
@@ -1717,6 +1914,7 @@ Step := [
 			},
 		},
 		{ name: "expect-law", arity: Exactly(0), parse: Step.bare(ExpectLaw) },
+		{ name: "expect-react", arity: Any, parse: Step.react },
 		{ name: "expect-calls", arity: Exactly(1), parse: Step.count(|n| ExpectCalls(n), "the call count") },
 		{ name: "expect-writes", arity: Exactly(1), parse: Step.count(|n| ExpectWrites(n), "the write count") },
 		{
@@ -1737,6 +1935,8 @@ Step := [
 				Ok((ExpectTasks(ks), c1))
 			},
 		},
+		{ name: "expect-no-task-errors", arity: Exactly(0), parse: Step.bare(ExpectNoTaskErrors) },
+		{ name: "expect-task-error", arity: Exactly(1), parse: Step.one_text(|t| ExpectTaskError(t), "the failure text") },
 		{
 			name: "mark-node",
 			arity: Exactly(2),
@@ -2399,9 +2599,31 @@ expect {
 	Step.for_host(spec, Web).map_err(Scm.describe) == Err("2:3: stub-http does not run on web: HTTP stubs come with SP5 (roc-playwright with_routes!); put it in (only ...) for the other hosts")
 }
 expect {
-	spec = Step.parse("(test \"a\" (steps (only web native (emit-port \"p\" \"1\"))))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: emit-port does not run on web: ports come with SP5")
+	spec = Step.parse("(test \"a\" (steps (only web native (expect-tasks \"p\"))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:35: expect-tasks does not run on web: the web host keeps no names of task nodes; (host expect running N) counts its running tasks")
 		and Step.for_host(spec, Native).is_ok()
+}
+## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
+## files and saves (SP5f); the desktop and DVUI platforms refuse the store (ST1).
+expect {
+	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
+	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.setup_refusal(spec, Web) == Ok({})
+		and Step.setup_refusal(spec, Desktop) == Err("local-storage does not run on desktop: the platform answers 4 to storage (kinds 70 to 73) for now")
+		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.for_host(saved, Desktop).map_err(Scm.describe) == Err("1:59: files does not run on desktop: the desktop platform answers 4 to storage and picked files (kinds 70 to 84) for now; put it in (only ...) for the other hosts")
+}
+## SP5f: `pointer-up` is a core step (native and web; the desktop and DVUI drivers refuse it);
+## `drag` is a host step of the desktop and web runners.
+expect {
+	up = Step.parse("(test \"p\" (steps (pointer-up (css \"#a\"))))") ?? { name: "", setup: [], steps: [] }
+	drag = Step.parse("(test \"d\" (steps (only desktop web (drag (css \"#a\") 0.5 0.5 0.1 0.5))))") ?? { name: "", setup: [], steps: [] }
+	Step.for_host(up, Web).is_ok()
+		and Step.for_host(up, Native).is_ok()
+		and Step.for_host(up, Desktop).map_err(Scm.describe) == Err("1:18: pointer-up does not run on desktop: the desktop driver does not read it yet; put it in (only ...) for the other hosts")
+		and Step.for_host(drag, Web).map_ok(|ps| ps.len()) == Ok(1)
+		and Step.for_host(drag, Desktop).map_ok(|ps| ps.len()) == Ok(1)
 }
 
 ## Ten bad specs, each with its error at its line and column.
@@ -2424,6 +2646,42 @@ expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: pr
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
 expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"
+
+## The checkpoint (RT1b, docs/BOINK_SPECS.md 17): a name, then :at-most and :skip in either
+## order, the kinds kept in the order of `react_kinds`; every runner but macOS reads it.
+expect {
+	text =
+		\\(test "r" (steps (click (css "#a")) (expect-react "plus") (only web desktop (expect-react "drop" :skip holes writes :at-most all))))
+	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
+	spec.steps.map(|p| p.step) == [Click({ by: Css("#a"), nth: Unique }), ExpectReact({ name: "plus", at_most: [], skip: [] }), ExpectReact({ name: "drop", at_most: ["all"], skip: ["writes", "holes"] })]
+		and Step.for_host(spec, Dvui).is_ok()
+		and Step.for_host(spec, DvuiWalk).is_ok()
+		and Step.for_host(spec, Native).is_ok()
+		and Step.for_host(spec, Macos).map_err(Scm.describe) == Err("1:37: expect-react does not run on macos: the macOS runner reads no reactivity counters yet (RT1b: native, web, desktop, dvui and dvui-walk); put it in (only ...) for the other hosts")
+		and Step.is_check(ExpectReact({ name: "plus", at_most: [], skip: [] }))
+}
+expect problem_of("(test \"t\" (steps (expect-react \"a\") (only web (expect-react \"a\"))))") == "1:47: expect-react \"a\" is given twice; a checkpoint name is unique in the spec"
+expect problem_of("(test \"t\" (steps (expect-react \"\")))") == "1:32: the checkpoint name must not be empty"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most running)))") == "1:45: running is a gauge (a value at the checkpoint): :at-most is for the counts of a window"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip calls :skip keys)))") == "1:48: :skip is given twice"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip law)))") == "1:42: unknown kind law; expected calls, keys, ix, awaits, settles, updates, writes, starts, cancels, ends, running, blocks or holes"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most)))") == "1:36: :at-most names at least one kind"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most calls :skip calls)))") == "1:57: calls is at most and skipped; a kind is in one list"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip writes :at-most calls writes)))") == "1:64: writes is at most and skipped; a kind is in one list"
+## Text is no keyword and no kind in a form: symbols only (a step line has no quotes to
+## tell them apart: its tokens are words, as for every step).
+expect problem_of("(test \"t\" (steps (expect-react \"a\" \":skip\" \"calls\")))") == "1:36: :at-most or :skip must be a bare word, got \":skip\""
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :skip \"calls\")))") == "1:42: a kind must be a bare word, got \"calls\""
+expect problem_of("(test \"t\" (steps (expect-react \"a\" :at-most all calls)))") == "1:36: :at-most all names every delta kind; it takes no other"
+expect problem_of("(test \"t\" (steps (expect-react \"a\" calls)))") == "1:36: expect-react takes :at-most KIND... and :skip KIND..., got calls"
+expect problem_of("(test \"t\" (steps (until 100 (expect-react \"a\"))))") == "1:29: until repeats a check; expect-react is a checkpoint, taken once"
+
+## The action steps start a checkpoint's window; checks, marks, reports and staged answers do not.
+expect {
+	l = { by: Css("#a"), nth: Unique }
+	[Click(l), Advance(5), Wait(1), Fill(l, "x"), Reload, Host({ words: ["toggle", "#a"], nth: Unique })].all(Step.is_action)
+		and ![ExpectLaw, ExpectReact({ name: "a", at_most: [], skip: [] }), ExpectText(l, "x"), Until({ ms: 5, check: ExpectLaw }), MarkNode(l, "m"), Mark("m"), Labels, Screenshot("a.png"), Dump, AnswerPort({ occurrence: 1, answer: TooLarge }), Host({ words: ["expect", "running", "0"], nth: Unique })].any(Step.is_action)
+}
 
 ## The macOS animation checks (host steps).
 expect steps_of("(test \"s\" (steps (only macos (expect-anim (text \"hi\" :nth 1) \"opacity=0.5 my=0.25\") (expect-leaving 1) (motion reduce))))") == [ExpectAnim({ by: Text("hi"), nth: Nth(1) }, "opacity=0.5 my=0.25"), ExpectLeaving(1), Motion(Reduce)]
@@ -2519,6 +2777,17 @@ expect {
 	Step.page_refusal(served, Web).map_err(Scm.describe) == Err("1:61: until does not run on web: it needs the test clock, which a served page (page ...) has not (serve.mjs gives it only to its /NAME/ pages)")
 		and Step.page_refusal(served, Native) == Ok({})
 		and Step.page_refusal(app_page, Web) == Ok({})
+}
+
+## The port hooks and the `resub` hook both wrap the wasm exports: the web runner
+## refuses the first port step of a spec with `(host resub)`; native and a spec without
+## `resub` keep them.
+expect {
+	both = Step.parse("(test \"p\" (steps (expect-law) (emit-port \"in\" \"1\") (only web (host resub))))") ?? { name: "", setup: [], steps: [] }
+	ports = Step.parse("(test \"p\" (steps (emit-port \"in\" \"1\") (expect-port-sent \"out\" 1 \"2\")))") ?? { name: "", setup: [], steps: [] }
+	Step.port_refusal(both, Web).map_err(Scm.describe) == Err("1:31: emit-port does not run on web with (host resub): the port hooks and the resub hook both wrap the wasm exports (test-ports.js, test-resub.js); put them in two specs")
+		and Step.port_refusal(both, Native) == Ok({})
+		and Step.port_refusal(ports, Web) == Ok({})
 }
 
 ## A spec with no `hosts` runs everywhere; a served-page check is refused off the web.

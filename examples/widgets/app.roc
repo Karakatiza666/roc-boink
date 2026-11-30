@@ -11,7 +11,7 @@ import Widgets
 
 # The `packages/ui` components on the web (milestone M5 of the desktop platform): Widgets.roc,
 # shared with desktop.roc. The flags give the table's row count ("" for 1,000).
-# Tests: tests/e2e/widgets_test.roc.
+# Tests: examples/widgets/specs/widgets.scm.
 Model : Widgets.Model
 
 init! : Str, Ctx(Model) => Model

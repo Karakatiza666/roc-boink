@@ -21,10 +21,11 @@ import Step
 ##   ones out), the other locators find all.
 Dom :: { elems : List(Dom.Elem), at : Dict(U64, Dom.Elem), subs : List(Dom.Sub) }.{
 
-	## An element: its identity, tag, attributes, style properties, children,
+	## An element: its identity, tag, attributes, the names of those the app
+	## writes as DOM properties (`TestHost.Node`), style properties, children,
 	## the identities of its ancestors (outermost first), and its place among
 	## the elements of its parent.
-	Elem : { node : U64, tag : Str, attrs : List((Str, Str)), styles : List((Str, Str)), children : List(TestHost.Node), up : List(U64), index : U64, siblings : U64 }
+	Elem : { node : U64, tag : Str, attrs : List((Str, Str)), props : List(Str), styles : List((Str, Str)), children : List(TestHost.Node), up : List(U64), index : U64, siblings : U64 }
 
 	## A mounted subscription: identity, kind and argument (`View.Sub`).
 	Sub : { node : U64, kind : Str, arg : Str }
@@ -241,7 +242,7 @@ flatten = |nodes, up| {
 	els.fold(
 		{ out: [], i: 0 },
 		|acc, e| {
-			me = { node: e.node, tag: e.tag, attrs: e.attrs, styles: e.styles, children: e.children, up, index: acc.i, siblings: count }
+			me = { node: e.node, tag: e.tag, attrs: e.attrs, props: e.props, styles: e.styles, children: e.children, up, index: acc.i, siblings: count }
 			{ out: acc.out.append(me).concat(flatten(e.children, up.append(e.node))), i: acc.i + 1 }
 		},
 	).out

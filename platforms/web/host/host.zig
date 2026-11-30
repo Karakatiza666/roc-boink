@@ -123,6 +123,8 @@ const Web = struct {
     pub const gates = GATES;
     pub const sets = SETS;
     pub const debug = DEBUG;
+    /// The reactivity counters (RT1a): the check host only (they need `debug`).
+    pub const counters = true;
     pub const dev = DEV;
     /// JS turns the check on (`debug_on`, check mode).
     pub const check_default = false;
@@ -486,8 +488,9 @@ const E_WROTE: u32 = 18;
 
 /// The payload type of a reply. Each one has its own argument record.
 /// `call`: the answer of a `Call` (status, number, text, bytes); `task_fn`: a
-/// direct-style task that did not run yet; `task`: the reply it gave.
-const ReplyKind = enum(u8) { http, time, call, task_fn, task };
+/// direct-style task that did not run yet; `task`: the reply it gave (its end write);
+/// `deferred`: an `io.defer!` write, applied when its scope ends (R8).
+const ReplyKind = enum(u8) { http, time, call, task_fn, task, deferred };
 /// A task also has an owner (its block, or NONE once canceled: then its waits
 /// give status 2 and its writes are dropped), and `io` once it read or wrote the model.
 /// `deps`: the write set of the handler that started it (`E.ACT_DEPS`, paths, or its
@@ -836,7 +839,7 @@ export fn roc_access(tagged: u32, f: Callable) callconv(.c) TaskArg {
             epush(E_WROTE);
         } else abi.decrefErasedCallable(f, ROC_HOST);
     } else if (mode == 1) {
-        const d = eReply(E_DEFER, REPLIES.items[id].block, f, .task);
+        const d = eReply(E_DEFER, REPLIES.items[id].block, f, .deferred);
         REPLIES.items[d].deps = deps;
         epush(id);
     } else abi.decrefErasedCallable(f, ROC_HOST);
@@ -958,8 +961,9 @@ export fn task_saved() usize {
 }
 
 /// The end of an await's task (`Host.settle!`, docs/BOINK_TASK_WRITES.md 4.3): the table of
-/// its settled part, in a box the host takes. The engine swaps it in for the pending part
-/// of block `block`, or drops it when that is not a live pending block (the check host
+/// its settled part, in a box the host takes. A canceled task settles nothing, whatever its
+/// result (R6, TC3): its table is dropped here. Else the engine swaps it in for the pending
+/// part of block `block`, or drops it when that is not a live pending block (the check host
 /// reports it). JS applies the ops when the task's run returns (`endTask`, `flush`).
 export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
     // Move the table out of its box: the engine keeps it with the compiled part.
@@ -969,6 +973,11 @@ export fn roc_settle(block: u32, table: SettleBox) callconv(.c) void {
         t.gates.incref(1);
     }
     abi.decrefBoxWith(table, @alignOf(RocTemplate), true, null, ROC_HOST);
+    // A task canceled (its block went, its key changed, or JS canceled its key) that
+    // ignores the `Canceled` answer of its wait and ends `Ok` still calls the settle. Its
+    // block is gone or no longer its await's pending part, which the engine would report
+    // as a task that was not canceled.
+    if (CUR_TASK != NONE and !taskLive(CUR_TASK)) return t.decref(ROC_HOST);
     if (DEBUG) E.DBG_EVENT = "settle";
     _ = E.settle(block, t);
     STAT_OPS = ops.count();
@@ -979,8 +988,21 @@ comptime {
 }
 
 /// Apply the reply of task `id` (or a defer), as `reply_*` does. Returns 1 when there are ops to apply.
+/// The end write of a canceled task is dropped, as its other writes are (R6, TC3): applied, it
+/// cost a refresh that wrote nothing when the task's block outlived its owner (a hidden task
+/// node). A defer applies however its task ended (R8).
 export fn finish_task(id: u32) u32 {
-    const r = takeReply(id, .task) orelse return 0;
+    if (id >= REPLIES.items.len) trap();
+    const kind = REPLIES.items[id].kind;
+    // Before `takeReply`: its `writeFrom` is not only a context for the call. It sets the env,
+    // the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!`
+    // starts) and allocates, all for a write this drop does not make.
+    if (kind == .task and !taskLive(id)) {
+        STAT_DROPPED += 1;
+        drop_reply(id);
+        return 0;
+    }
+    const r = takeReply(id, if (kind == .deferred) .deferred else .task) orelse return 0;
     var arg = TaskArg{ .model = @ptrFromInt(E.MODEL), .env = envArg() };
     applyReply(r.f, &arg, r.deps);
     return 1;
@@ -1136,7 +1158,8 @@ export fn drop_reply(id: u32) void {
     abi.decrefErasedCallable(f, ROC_HOST);
 }
 
-/// Replies dropped because their block was removed.
+/// Replies dropped without a call: their block was removed, or they are the end write of a
+/// canceled task (`finish_task`, TC3).
 export fn stat_dropped() u32 {
     return STAT_DROPPED;
 }
@@ -1254,9 +1277,16 @@ export fn stat_keys() u32 {
 /// JS calls this after it applied the ops: it also empties the op list, so the
 /// refreshes until the next apply (several task writes between two waits) add to it.
 export fn stat_ops() u32 {
+    // RT1b: the ops of the list JS applied, before it goes.
+    if (E.COUNTERS) TOTAL_OPS += ops.count();
     ops.reset();
     return STAT_OPS;
 }
+/// DOM ops the host emitted since the start (RT1b, `statCount(7)`): the op list's length
+/// at each `stat_ops` (after each apply) added. On a hydrating start it counts the ops
+/// `hydrateFrom` adopted (the server's nodes kept) as well as those applied. The check host
+/// only (`E.COUNTERS`).
+var TOTAL_OPS: u64 = 0;
 export fn stat_write() usize {
     return STAT_WRITE;
 }
@@ -1620,7 +1650,7 @@ fn sayPath(parts: []const Part, part: Part) void {
 fn sayReply(id: usize) void {
     const kind = REPLIES.items[id].kind;
     say("a reply (");
-    say(if (kind == .task_fn or kind == .task) "task" else @tagName(kind));
+    say(if (kind == .task_fn or kind == .task or kind == .deferred) "task" else @tagName(kind));
     say(") of the ");
     sayQ(REPLY_EVENT.items[id]);
     say(" handler");
@@ -1692,10 +1722,77 @@ comptime {
 
 /// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
 /// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2); `k` 4 to 6 the
-/// await counts (`statAwaits`). One export for both: a new export name is a new entry in
-/// the platform's export list and in boink's flavor anchors.
+/// await counts (`statAwaits`); `k` 8 to 15 the reactivity counters (`statCount`),
+/// `k` 16 the hole buckets since the mark (`statHoles`; RT1a) and `k` 17 the mark
+/// (`markHoles`, RT1b). One export for all: a new export name is a new entry in the
+/// platform's export list and in boink's flavor anchors.
 fn statAll(k: u32) callconv(.c) u32 {
+    if (E.COUNTERS and k == 17) return markHoles();
+    if (E.COUNTERS and k >= 16) return statHoles();
+    if (E.COUNTERS and k >= 8) return statCount(k - 8);
     return if (k >= 4) statAwaits(k - 4) else E.allReport()[k & 3];
+}
+
+/// Reactivity counter `k` (RT1a, `E.Counts` in field order), each since the start: 0 hole
+/// and keys calls, 1 keys given, 2 index passes, 3 await starts, 4 settles, 5 updates; 6
+/// the live blocks (a gauge); 7 the DOM ops emitted (RT1b, `TOTAL_OPS`). The low 32 bits.
+fn statCount(k: u32) u32 {
+    const c = E.counts();
+    const v: u64 = switch (k) {
+        0 => c.calls,
+        1 => c.keys,
+        2 => c.ix,
+        3 => c.awaits,
+        4 => c.settles,
+        5 => c.updates,
+        6 => c.blocks,
+        else => TOTAL_OPS,
+    };
+    return @truncate(v);
+}
+
+/// The `n` of each hole bucket at the mark (`markHoles`; none before the first: since the
+/// start). Static, as the two buffers below: a reading of the counters touches nothing on the
+/// heap, so the specs that read them at each action step (`expect-react`, RT1b) keep the
+/// app's heap use (`heap_live`, `stat_allocs`, `dealloc_miss`) as without them. The check
+/// host only (`E.COUNTERS`): a release host has none of them.
+/// The mark matches the buckets by index: right because `E.HOLE_BUCKETS` only appends (a
+/// bucket keeps its index until `freeCounters` at the host's end), which `statHoles` checks.
+var HOLES_MARK: [E.HOLE_BUCKETS.len]u64 = undefined;
+var N_MARK: usize = 0;
+/// The text of `statHoles`: its 4-byte length, then the lines. The list is given the whole
+/// buffer before the first line, so it never moves: the text holds exactly 65,532 bytes, and
+/// a longer one traps (`H.oom`), as on a full heap; it is never cut short.
+var HOLES_TEXT: [64 * 1024]u8 align(8) = undefined;
+/// The work of `E.holeCountsIn` (a `FixedBufferAllocator`, reset at each call): the lines
+/// before they are sorted (the text's bytes, and a line per merge of two buckets of one name:
+/// a fixed buffer does not reuse what is freed) and the longest bucket name. About three times the
+/// text's room; many buckets of one name can fill it first. Either limit traps, never a short text.
+var HOLES_WORK: [192 * 1024]u8 align(8) = undefined;
+
+/// Mark the window start: the `n` of each bucket now (RT1b: `expect-react`'s runner on web
+/// marks before each action step). Returns 0.
+fn markHoles() u32 {
+    for (E.HOLE_BUCKETS[0..E.N_BUCKETS], HOLES_MARK[0..E.N_BUCKETS]) |b, *m| m.* = b.n;
+    N_MARK = E.N_BUCKETS;
+    return 0;
+}
+
+/// The hole calls per bucket since the mark (since the start with none; RT1a,
+/// `E.holeCountsIn`): `KIND READS\tN` lines, as [len, bytes] in `HOLES_TEXT`, good until the
+/// next call.
+fn statHoles() u32 {
+    // Buckets only append (above): fewer than at the mark is a broken engine, not a count.
+    if (E.N_BUCKETS < N_MARK) trap();
+    var work = std.heap.FixedBufferAllocator.init(&HOLES_WORK);
+    var room = std.heap.FixedBufferAllocator.init(&HOLES_TEXT);
+    var text: std.ArrayList(u8) = .empty;
+    text.ensureTotalCapacityPrecise(room.allocator(), HOLES_TEXT.len) catch trap();
+    text.appendSliceAssumeCapacity(&.{ 0, 0, 0, 0 });
+    E.holeCountsIn(work.allocator(), HOLES_MARK[0..N_MARK], &text, room.allocator());
+    const at = @intFromPtr(text.items.ptr);
+    mem.wr32(at, @intCast(text.items.len - 4));
+    return @intCast(at);
 }
 
 /// Roc allocation calls of the last update (check host; docs/TEMPLATES_DESIGN.md 12.3).

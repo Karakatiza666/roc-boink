@@ -18,9 +18,10 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
-//!   zig build spec-web, spec-web-mutants-1, -2  the specs on the web runner and its mutants (scripts/spec-web.sh)
+//!   zig build spec-web, spec-web-mutants-1 to -3  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-desktop-1, -2  spec-desktop's specs in two parts, one CI step each
 //!   zig build spec-desktop-mutants-1, -2  the desktop spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
@@ -293,6 +294,10 @@ pub fn build(b: *std.Build) void {
     // with both outputs, the keyed plan, the LIS).
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
+    // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
+    // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
+    const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
+    test_native.dependOn(&b.addRunArtifact(store_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
     harness.setCwd(b.path("reference/joy"));
     harness.setEnvironmentVariable("JOY_OPT", opt);
@@ -392,23 +397,24 @@ pub fn build(b: *std.Build) void {
         // equal each spec's .verdict golden (the native runner's too), and its mutants fail.
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
         // The mutants are their own steps, so each step stays well under the 600 s cap of a ci
-        // job: spec-web-mutants runs them all (421 s after SP5a), spec-web-mutants-1 and -2 every
-        // other one (`--mutants 1/2`, `2/2`; docs/BOINK_SPECS.md 6.12).
+        // job: spec-web-mutants runs them all (19 took 421 s after SP5a; 29 since SP5j, SP5d; 38 since SP5e),
+        // spec-web-mutants-1 to -3 every third one (`--mutants 1/3` to `3/3`; docs/BOINK_SPECS.md
+        // 6.12).
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
         if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
-        for ([_][]const u8{ "", "1", "2" }) |part| {
+        for ([_][]const u8{ "", "1", "2", "3" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
-            if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/3", .{part}));
             mutants.has_side_effects = true;
             mutants.step.dependOn(host_step);
             if (part.len == 0) {
                 b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
             } else {
-                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/3)", .{ part, part })).dependOn(&mutants.step);
             }
         }
         // The example specs of serve.mjs pages that spec-web does not list (scripts/spec-web.sh
@@ -436,9 +442,18 @@ pub fn build(b: *std.Build) void {
         // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
         // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
         // SP5a): spec-desktop-mutants runs them all, spec-desktop-mutants-1 and -2 every other one.
-        const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
-        run.has_side_effects = true;
-        b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+        // The specs in two parts too (466 s alone at load 8 to 9 after SP5b, SP5k): spec-desktop
+        // runs them all, spec-desktop-1 and -2 every other spec (`--no-mutant 1/2`, `2/2`).
+        for ([_][]const u8{ "", "1", "2" }) |part| {
+            const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
+            if (part.len > 0) run.addArg(b.fmt("{s}/2", .{part}));
+            run.has_side_effects = true;
+            if (part.len == 0) {
+                b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+            } else {
+                b.step(b.fmt("spec-desktop-{s}", .{part}), b.fmt("Run part {s} of the specs on the desktop spec driver (scripts/spec-driver.sh desktop --no-mutant {s}/2)", .{ part, part })).dependOn(&run.step);
+            }
+        }
         for ([_][]const u8{ "", "1", "2" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--mutants" });
             if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
@@ -557,6 +572,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .imports = &.{
             .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
             .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
+            .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
         },
     }) });
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
@@ -629,6 +645,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) },
                 .{ .name = "sched", .module = macosSched(b, target, optimize) },
+                .{ .name = "store", .module = hostStore(b, target, optimize) },
             },
         }),
     });
@@ -639,6 +656,12 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
 /// and guard.zig), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+}
+
+/// Storage and picked files (hostlib/store.zig, M11, M13): the macOS adapter's store, shared
+/// with the native hosts that keep theirs in Zig. hostlib/root.zig does not import it.
+fn hostStore(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = target, .optimize = optimize });
 }
 
 // ==================================================================== Tailwind (CSS M2)
@@ -832,9 +855,10 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         });
         host_mod.addObjectFile(app_a);
         const exe = b.addExecutable(.{ .name = b.fmt("fiberpf-{s}", .{opt}), .root_module = host_mod });
-        // Each run: mode, canary, max ms (0: none) [, stack KiB]; `timeout 60` each.
-        // `exit`: the expected exit code (3: the host's controlled fatal exit).
-        const runs = [_]struct { args: []const []const u8, exit: []const u8 = "0" }{
+        // Each run: mode, canary, max ms (0: none) [, stack KiB, guard KiB, host KiB] (`-`:
+        // the default); `timeout 60` each. `exit`: the expected exit code (3: the host's
+        // controlled fatal exit); `says`: a text its output must hold.
+        const runs = [_]struct { args: []const []const u8, exit: []const u8 = "0", says: []const u8 = "" }{
             .{ .args = &.{ "1", "1", "0" } },
             .{ .args = &.{ "4", "1", "0" } },
             .{ .args = &.{ "6", "1", "0" } },
@@ -846,14 +870,23 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
             .{ .args = &.{ "5", "1", "0" } },
             .{ .args = &.{ "5", "1", "0" } },
             .{ .args = &.{ "5", "1", "0" } },
-            // Without the canary, where the overflow lands depends on the frame layout:
-            // with a 4 MiB stack it lands inside malloc (in_host set), a controlled fatal
-            // exit; with the default stack it lands in Roc code and the task is abandoned.
-            .{ .args = &.{ "5", "0", "0", "4096" }, .exit = "3" },
+            // Without the canary, where the overflow lands depends on the frame layout: in
+            // Roc code (the task is abandoned, exit 0) or inside malloc (in_host set, the
+            // controlled fatal exit 3). Each build always gives the same one, but a change of
+            // a frame on the fiber's path moves it: X2b (5a95a9e, sched.zig's `Defer` 16 to
+            // 24 B) moved the 4 MiB stack at --opt speed from 3 to 0 (FB1).
+            .{ .args = &.{ "5", "0", "0", "4096" }, .exit = "0|3" },
             .{ .args = &.{ "5", "0", "0" }, .exit = "0|3" },
+            // The allocator path uses 48 KiB of stack (host.zig `useHostStack`), more than a
+            // level of the recursion: the overflow always lands in host code. Without the
+            // canary it is the controlled fatal exit, on both stacks; with it the canary
+            // (64 KiB margin) abandons the task first.
+            .{ .args = &.{ "5", "0", "0", "-", "-", "48" }, .exit = "3", .says = "stack overflow inside host code" },
+            .{ .args = &.{ "5", "0", "0", "4096", "-", "48" }, .exit = "3", .says = "stack overflow inside host code" },
+            .{ .args = &.{ "5", "1", "0", "-", "-", "48" } },
         };
         for (runs) |r| {
-            const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("timeout 60 \"$@\"; c=$?; case $c in {s}) exit 0;; esac; echo \"[fiberpf] exit code $c, expected {s}\"; exit 1", .{ r.exit, r.exit }), "sh" });
+            const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("out=$(timeout 60 \"$@\" 2>&1); c=$?; printf '%s\\n' \"$out\"; case $c in {s}) ;; *) echo \"[fiberpf] exit code $c, expected {s}\"; exit 1;; esac; case $out in *\"{s}\"*) exit 0;; esac; echo \"[fiberpf] the output does not say: {s}\"; exit 1", .{ r.exit, r.exit, r.says, r.says }), "sh" });
             run.addArtifactArg(exe);
             run.addArgs(r.args);
             run.has_side_effects = true;
@@ -1110,8 +1143,10 @@ fn addTls(b: *std.Build, m: *std.Build.Module) void {
 /// same way.
 fn addDvuiTpl(b: *std.Build, roc: []const u8, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) void {
     const step = b.step("dvui-tpl", "Build the DVUI template examples (examples/dvui_tpl: counter, todos, fade, window, search, rows, swap, cards, index) with boink and boink's DVUI target tests (tests/boink/target_dvui*: form, typed, labels, loads, items, comps, comp) with roc, and run their scripts on the headless host");
+    // The spec host (root `spec_steps`): `main.zig` with the spec driver and the engine's
+    // reactivity counters, so each `expect calls` is checked against them too (RT1a).
     const host_obj = b.addObject(.{ .name = "dvui-host-tpl", .root_module = b.createModule(.{
-        .root_source_file = b.path("platforms/dvui/host/main.zig"),
+        .root_source_file = b.path("platforms/dvui/host/main_spec.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,

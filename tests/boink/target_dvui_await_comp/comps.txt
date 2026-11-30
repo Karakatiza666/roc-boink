@@ -40,18 +40,20 @@ expect counters started=5 running=2
 expect law
 # A state field no task reads (`n` of row 2's use): the keys stay, nothing starts. Since
 # AW14 the handler writes the relative `n`, which the engine joins to the use's write base
-# (`/rows[].c.n`): 4 hole calls, the holes of that use only (10 before AW14, the key holes
-# of the other uses among them). The use's own holes still read all of its place (AW14b).
+# (`/rows[].c.n`): 2 hole calls, the holes of that use only (10 before AW14, the key holes
+# of the other uses among them; 4 before LC1b, use 1's part holes, which read the whole
+# model). Since AW14b step 3 `{n}` reads `rows[].c.n` alone; the 2 calls are `{n}` and the
+# key, which reads the prop and so the use's scope.
 click button.bump @2
-expect calls 4
+expect calls 2
 expect text label.n "1" @2
 expect counters started=5 running=2
 expect law
 # A write of `a.q` (use 1's state): only use 1 starts again; its running nested task goes
-# with its part. The scope of the use (`/a`) calls its 2 live holes (`n` and the key);
-# the settled part goes.
+# with its part. The write calls the key (it reads the prop and `q`, so the use's scope);
+# `n` reads `a.n` alone since AW14b step 3 (2 before); the settled part goes.
 click #edit-a
-expect calls 2
+expect calls 1
 expect counters started=6 running=2
 expect count label.wait 2
 expect law
@@ -63,9 +65,11 @@ advance 100
 expect texts label.got2 "AX2" "R2"
 expect law
 # A write of `title` (the item uses' prop): only the item uses start again, with the new
-# prop; row 2's running task is canceled. Use 1 (label="one") is not called.
+# prop; row 2's running task is canceled. Use 1 (label="one") is not called, nor its part
+# since LC1b (7 before). 2 since AW14b step 3 (4 before: the part value holes are in
+# `/@part`, the state holes read their paths).
 click #title
-expect calls 7
+expect calls 2
 expect counters started=9
 expect requests "GET http://comp.test/one/a" "GET http://comp.test/t/r" "GET http://comp.test/t/s" "GET http://comp.test/one/A/2" "GET http://comp.test/t/R/2" "GET http://comp.test/one/ax" "GET http://comp.test/one/AX/2" "GET http://comp.test/tx/r" "GET http://comp.test/tx/s"
 expect count label.wait 2
@@ -78,9 +82,9 @@ expect law
 advance 100
 expect texts label.got2 "AX2" "RX2"
 expect law
-# Drop row 2 while its task runs: the task is canceled.
+# Drop row 2 while its task runs: the task is canceled. 1 hole call since LC1b (4 before).
 click button.drop @1
-expect calls 4
+expect calls 1
 expect counters started=10 running=0
 expect count column.row 1
 expect law

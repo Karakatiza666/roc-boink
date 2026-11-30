@@ -11,7 +11,7 @@ import core.Ctx
 import core.Await
 
 # Experimental direct-style tasks (docs 11.8), tested by
-# tests/e2e/await_test.roc. A task waits in place for a response
+# examples/await/specs/await.scm. A task waits in place for a response
 # (`aw.fetch!(url)`) and gives the write at the end. It does not hold the
 # model, so other events run while it waits.
 Item : { id : Str, text : Str }

@@ -80,6 +80,9 @@ const F_PV = 11; // a hole of the part value, under `/@part`
 const F_CHILD = 12; // the derive's table (F_CHILD + 1: the next derive, the same value)
 const F_DV = 14; // the derive child's hole of its value (no labels)
 const F_DK = 15; // {k} in the derive child
+const F_EB = 16; // the hole with no labels in the branch of `emptyBranchTable`
+const F_EP = 17; // the hole with no labels in `emptyPartTable`
+const F_EBRANCH = 18; // the branch table `emptyBranchTable`
 const F_ACT = 20; // every handler's act
 
 /// The text holes called, in order.
@@ -124,6 +127,16 @@ fn partTable() TTemplate {
 /// The derive child: op 0 the next derive, then `<s on click k>{value} {k}</s>`.
 fn childTable() TTemplate {
     return made(&.{ .{ .code = compile.DERIVE, .branch = F_CHILD + 1 }, el("s", 2), on("click k"), hole("", F_DV), hole("k", F_DK) });
+}
+
+/// A branch with one hole that names nothing: `<b>{""}</b>`.
+fn emptyBranchTable() TTemplate {
+    return made(&.{ el("b", 1), hole("", F_EB) });
+}
+
+/// A settled part with one hole that names nothing: op 0 its render, then `<p>{""}</p>`.
+fn emptyPartTable() TTemplate {
+    return made(&.{ .{ .code = compile.TEXT_OF, .text = F_RENDER }, el("p", 1), hole("", F_EP) });
 }
 
 const H = struct {
@@ -179,6 +192,7 @@ const H = struct {
             out.* = switch (f) {
                 F_BRANCH => branchTable(),
                 F_INNER => innerTable(),
+                F_EBRANCH => emptyBranchTable(),
                 F_CHILD => childTable(),
                 // The same value: no new table.
                 F_CHILD + 1 => .{ .ops = .{} },
@@ -364,4 +378,85 @@ test "write base (AW14 D2): a handler's relative write label in a switch branch,
     try tt.expectEqualSlices(u32, &ks, writeBy(branch, 0));
     try tt.expectEqualSlices(u32, &ks, writeBy(part, 0));
     try tt.expectEqualSlices(u32, &ks, writeBy(child, 0));
+}
+
+/// `scope("box w", base("/w", <div on click k><i on other /other/> {switch} {await: <p/>}</div>))`:
+/// a component's use with a switch and an await whose children hold a hole that names
+/// nothing. Handler 0 writes `w.k`, handler 1 `/other` (a path outside the scope).
+fn baseEmptyOps() [9]TOp {
+    return .{
+        .{ .code = compile.KEYED, .a = .{ .s = "\x01box w" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02/w" } },
+        el("div", 3),
+        on("click k"),
+        el("i", 0),
+        on("other /other"),
+        .{ .code = compile.SWITCH, .b = .{ .s = "/key" }, .text = F_SKEY, .branch = F_EBRANCH },
+        .{ .code = compile.AWAIT, .b = .{ .s = "/key" }, .text = F_AKEY, .act = F_START },
+        el("p", 0),
+    };
+}
+
+test "write base (LC1b): a switch branch and a settled await part under a write base are bounded: their hole with no labels reads the scope around the slot, not all" {
+    defer cleanup();
+    var ops = baseEmptyOps();
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = &ops, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    try tt.expectEqual(@as(usize, 1), STARTS.items.len);
+    try tt.expect(E.settle(STARTS.items[0], emptyPartTable()));
+    // A write of `w.k` is in the scope `box w`: it calls both holes.
+    try tt.expectEqualSlices(u32, &.{ F_EB, F_EP }, writeBy(0, 0));
+    // A write of `/other` is outside it: unbounded, the holes would read all and be called.
+    try tt.expectEqualSlices(u32, &.{}, writeBy(0, 1));
+}
+
+/// A component's use in its parent's op list (AW14b, EM1): the parent's label table
+/// `title mid`, `<main on click /title>{title} scope("mid", base("/mid", ...))</main>`, and
+/// in the base the component's ops `<p on click n>{n}</p>`, whose hole is the mask `1` (bit
+/// 0). `own`: the component's own label table `n` is its first op, as boink writes it;
+/// else it has none (the peer's mutant M2f of AW14b step 3).
+fn compOps(comptime own: bool) [if (own) 10 else 9]TOp {
+    const head = [_]TOp{
+        .{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "title mid" } },
+        el("main", 2),
+        on("click /title"),
+        hole("1", F_N),
+        .{ .code = compile.KEYED, .n = compile.LABEL_SCOPE, .a = .{ .s = "mid" } },
+        .{ .code = compile.KEYED, .a = .{ .s = "\x02/mid" } },
+    };
+    const table = [_]TOp{.{ .code = compile.KEYED, .n = compile.LABEL_TABLE, .a = .{ .s = "n" } }};
+    const comp = [_]TOp{ el("p", 1), on("click n"), hole("1", F_K) };
+    return head ++ (if (own) table else [_]TOp{}) ++ comp;
+}
+
+/// Mount `ops` with the debug check on while it compiles; the report it gave.
+fn mountChecked(ops: []TOp) []const u8 {
+    const view: TTemplate = .{ .ops = .{ .elements_ptr = ops.ptr, .length = ops.len, .capacity_or_alloc_ptr = ops.len } };
+    E.CHECK = true;
+    defer E.CHECK = false;
+    const root = E.addTemplates(view);
+    _ = E.mountBlock(root, NONE, .root, "", 0, NONE);
+    return E.REPORT.items;
+}
+
+test "label table (EM1): a component's masks with no table of their own read all, not the parent's names; DEBUG reports it" {
+    defer cleanup();
+    var ops = compOps(false);
+    const report = mountChecked(&ops);
+    // Its {n} reruns on any write: the parent's `/title` and the component's `n` (`/mid.n`).
+    // Read against the parent's table, bit 0 would be `title` under the base, `/mid.title`,
+    // which neither handler writes: {n} would stay stale.
+    try tt.expectEqualSlices(u32, &.{ F_N, F_K }, writeBy(0, 0));
+    try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));
+    // The check is off while the handlers run: the report is still the compile's.
+    try tt.expect(std.mem.startsWith(u8, report, "broken promise: label table: 1 mask(s) with no label table around them on the op list: they read all"));
+}
+
+test "label table (EM1): a component's own table after its write base names its masks: no report" {
+    defer cleanup();
+    var ops = compOps(true);
+    try tt.expectEqualStrings("", mountChecked(&ops));
+    try tt.expectEqualSlices(u32, &.{F_N}, writeBy(0, 0));
+    try tt.expectEqualSlices(u32, &.{F_K}, writeBy(0, 1));
 }

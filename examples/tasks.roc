@@ -12,7 +12,7 @@ import core.Attr
 import core.Await
 
 # Concurrent direct-style tasks and the waits of Await (docs 5.3), tested by
-# tests/e2e/tasks_test.roc. Many tasks wait at the same time. Each
+# examples/tasks/specs/ and tests/e2e/tasks_test.roc. Many tasks wait at the same time. Each
 # one recurses before it waits, so its stack holds many frames, and it checks
 # the frames after the waits.
 Row : { id : Str, text : Str }

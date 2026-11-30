@@ -6,7 +6,7 @@
 // `manual-time` (the web spec runner) also gets the test clock, test-clock.js, as the
 // page's first script (docs/BOINK_SPECS.md 6.1); no other page loads it. With `bare` (a
 // spec with `(setup (bare))`, 6.11), the page comes without its stylesheets (6.5, 6.7). With `resub`, the page also gets the web host
-// line's hook, test-resub.js (6.7).
+// line's hook, test-resub.js (6.7). With `ports`, the port hooks, test-ports.js (6.15).
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -28,6 +28,8 @@ function routeFor(app, rest) {
       return { files: ['platforms/web/www/test-clock.js'], type: 'text/javascript' };
     case '/test-resub.js':
       return { files: ['platforms/web/www/test-resub.js'], type: 'text/javascript' };
+    case '/test-ports.js':
+      return { files: ['platforms/web/www/test-ports.js'], type: 'text/javascript' };
     case '/app.wasm':
       return { files: [`build/${opt}/${app}.wasm`], type: 'application/wasm' };
     default:
@@ -245,6 +247,10 @@ http
         // The `resub` hook (a web host line), before runtime.js instantiates the wasm.
         if (route.type === 'text/html' && url.searchParams.has('resub')) {
           body = body.toString().replace('<script', '<script src="test-resub.js"></script>\n  <script');
+        }
+        // The port hooks (`emit-port`, `answer-port`, `expect-port-sent`), before runtime.js mounts.
+        if (route.type === 'text/html' && url.searchParams.has('ports')) {
+          body = body.toString().replace('<script', '<script src="test-ports.js"></script>\n  <script');
         }
         res.writeHead(200, headers(route.type));
         return res.end(body);

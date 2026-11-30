@@ -1,0 +1,12 @@
+test "react: checkpoints of the reactivity counts"
+ok 1 expect-react "mount" :skip awaits settles starts cancels ends running
+ok 2 click css "#plus"
+ok 3 expect-text css "#count" "count 1"
+ok 4 expect-react "plus" :skip starts cancels ends running
+ok 5 click css "#add"
+ok 6 expect-react "add" :at-most calls writes :skip starts cancels ends running
+ok 7 click css "#plus"
+ok 8 advance 10
+ok 9 expect-react "idle" :skip starts cancels ends running holes
+ok 10 expect-text css "#count" "count 2"
+passed 10 of 10

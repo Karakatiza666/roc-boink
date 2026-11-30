@@ -173,15 +173,15 @@ Emit := [].{
 		n = Step.name(s)
 		q = Emit.quote
 		args = match s {
-			Click(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
+			Click(l) | DblClick(l) | Check(l) | Uncheck(l) | Focus(l) | Blur(l) | Submit(l) | PointerMove(l) | PointerDown(l) | PointerUp(l) | ExpectVisible(l) | ExpectAbsent(l) | ExpectFocused(l) => [Emit.loc(l)]
 			Fill(l, t) | SelectOption(l, t) | ExpectText(l, t) | ExpectValue(l, t) | MarkNode(l, t) | ExpectSameNode(l, t) | ExpectAnim(l, t) => [Emit.loc(l), q(t)]
 			Press({ target, chord }) =>
 				match target {
 					Focused => ["focused", q(Step.chord_text(chord))]
 					At(l) => [Emit.loc(l), q(Step.chord_text(chord))]
 				}
-			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) => [q(t)]
-			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted => []
+			Navigate(t) | ExpectLocation(t) | ExpectTitle(t) | ExpectAllocs(t) | DevError(t) | Screenshot(t) | Mark(t) | ExpectTaskError(t) => [q(t)]
+			Back | Forward | ExpectLaw | DevSave | Labels | Dump | AwaitWork | Reload | ExpectHydrated | ExpectAdopted | ExpectNoTaskErrors => []
 			Files({ target, names }) | Drop({ target, names }) => [Emit.loc(target)].concat(names.map(q))
 			ExpectStorage(k, v) | ExpectSaved(k, v) => [q(k), q(v)]
 			ExpectNoStorage(k) => [q(k)]
@@ -204,6 +204,10 @@ Emit := [].{
 				)
 			ExpectPortSent({ port, index, json }) => [q(port), index.to_str(), q(json)]
 			ExpectTasks(ks) => ks.map(q)
+			ExpectReact({ name, at_most, skip: skipped }) =>
+				[q(name)]
+					.concat(if (at_most.is_empty()) [] else [":at-most"].concat(at_most))
+					.concat(if (skipped.is_empty()) [] else [":skip"].concat(skipped))
 			Until({ ms, check }) => [ms.to_str(), Emit.step(check)]
 			Size({ width, height, scale }) => [width.to_str(), height.to_str(), Emit.dec(scale)]
 			Scheme(sc) => [if (sc == Dark) "dark" else "light"]
@@ -424,7 +428,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 99 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 105 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -588,6 +592,21 @@ expect {
 		and walk == Verdict("test \"w\"\nerror 1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
 		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\nfocus label \"a\" # 1:45\n")
 		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on desktop: the desktop platform has no location\n")
+}
+
+## The checkpoint (RT1b): its canonical line, the kinds in their order; read back the same.
+expect {
+	text = "(test \"r\" (steps (click (css \"#a\")) (expect-react \"plus\") (expect-react \"drop\" :skip holes writes :at-most ix calls)))"
+	want =
+		\\test "r"
+		\\click css "#a"
+		\\expect-react "plus"
+		\\expect-react "drop" :at-most calls ix :skip writes holes
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(want).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
 }
 
 ## Every quoted text survives, whatever it holds.

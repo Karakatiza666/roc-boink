@@ -51,6 +51,7 @@ import pf.Stderr
 import pf.Stdout
 import playwright.Playwright exposing [assert!]
 import spec.Emit
+import spec.React
 import spec.Scm
 import spec.Step
 import Missing
@@ -72,7 +73,9 @@ main! = |raw_args| {
 	)?
 	var $failed = Bool.False
 	var $env = Bool.False
+	var $k = 0.U64
 	for file in files {
+		$k = $k + 1
 		if $env {
 			match Missing.reset!(page) {
 				Ok(_) => {}
@@ -85,7 +88,7 @@ main! = |raw_args| {
 		lines = match Path.read_bytes!(Path.unix(file)) {
 			Ok(bytes) =>
 				match Str.from_utf8(bytes) {
-					Ok(source) => run!(page, base, source)
+					Ok(source) => run!(page, base, source, $k)
 					Err(_) => { ok: Bool.False, lines: ["error 1:1: ${file} is not UTF-8"], env: Bool.False }
 				}
 			Err(PathErr(e, _)) => { ok: Bool.False, lines: ["error 1:1: ${file}: ${IOErr.to_str(e)}"], env: Bool.False }
@@ -101,8 +104,9 @@ main! = |raw_args| {
 }
 
 ## Run one spec on a fresh page: its verdict lines, whether every step passed, and
-## whether it changed the viewport or the media preferences (`env`).
-run! = |page, base, source| {
+## whether it changed the viewport or the media preferences (`env`). `k` numbers the
+## spec in this run (the init script of its store, `seed!`).
+run! = |page, base, source, k| {
 	spec = match Step.parse(source) {
 		Ok(s) => s
 		Err(problem) => return { ok: Bool.False, lines: ["error ${Scm.describe(problem)}"], env: Bool.False }
@@ -114,10 +118,15 @@ run! = |page, base, source| {
 	head = "test ${Emit.quote(spec.name)}"
 	error = |pos, message| { ok: Bool.False, lines: [head, "error ${Scm.describe({ pos, message })}"], env: Bool.False }
 	# The steps this runner does not run yet are refused there (`Step.refusal`), and on a
-	# served page the steps of the test clock (`Step.page_refusal`).
+	# served page the steps of the test clock (`Step.page_refusal`), and the port steps beside
+	# `(host resub)` (`Step.port_refusal`).
+	refused = |spec0| {
+		Step.page_refusal(spec0, Web)?
+		Step.port_refusal(spec0, Web)
+	}
 	placed = match Step.for_host(spec, Web) {
 		Ok(ps) =>
-			match Step.page_refusal(spec, Web) {
+			match refused(spec) {
 				Ok({}) => ps
 				Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"], env: Bool.False }
 			}
@@ -147,41 +156,112 @@ run! = |page, base, source| {
 					# `(bare)`: the page without its stylesheets (serve.mjs's `bare`, BOINK_SPECS 6.11).
 					bare = if (spec.setup.contains(Bare)) "&bare" else ""
 					# The web host line `resub` needs its hook in the page (platforms/web/www/test-resub.js).
-					hooks = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
+					resub = if (placed.any(|p| p.step == Host({ words: ["resub"], nth: Unique }))) "&resub" else ""
+					# The port steps need their hooks in the page (platforms/web/www/test-ports.js).
+					ports = if (placed.any(|p| Step.ported(p.step))) "&ports" else ""
+					hooks = "${resub}${ports}"
 					("${base}/${name}/?manual-time${bare}${hooks}", Ok(location ?? "/"))
 				}
 				Err(why) => return error({ line: 1, column: 1 }, why)
 			}
 	}
-	match open!(page, url, start) {
+	# A spec of the store: the page's store is the setup's before the first load (`seed!`).
+	stored = spec.setup.keep_oks(
+		|s|
+			match s {
+				Storage(item) => Ok(item)
+				_ => Err(NotStorage)
+			},
+	)
+	(store, page_url) =
+		if stored.is_empty() and !placed.any(|p| of_store(p.step)) {
+			(Err(NoStore), url)
+		} else {
+			match seed!(page, url, stored, k) {
+				Ok(seeded) => (Ok(k), seeded)
+				Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
+			}
+		}
+	match open!(page, page_url, start) {
 		Ok({}) => {}
 		Err(why) => return error({ line: 1, column: 1 }, "the page did not open: ${why}")
 	}
-	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base }
+	match seeded!(page, store) {
+		Ok({}) => {}
+		Err(why) => return error({ line: 1, column: 1 }, "the store was not seeded: ${why}")
+	}
+	# The port calls get the spec's answers from now on (`answer-port`).
+	if placed.any(|p| Step.ported(p.step)) {
+		match install_ports!(page, "'the page has no port hooks (serve.mjs gives them to a page URL with ports)'") {
+			Ok({}) => {}
+			Err(why) => return error({ line: 1, column: 1 }, why)
+		}
+	}
+	# The saves of the app are recorded from now on (`expect-saved`, `Missing.saves!`).
+	saves = placed.any(|p| Step.name(p.step) == "expect-saved")
+	if saves {
+		match Missing.saves!(page) {
+			Ok({}) => {}
+			Err(why) => return error({ line: 1, column: 1 }, "the saves hook did not install: ${why}")
+		}
+	}
+	# The files of the setup, which `files` and `drop` pick by name.
+	files = spec.setup.keep_oks(
+		|s|
+			match s {
+				File(f) => Ok(f)
+				_ => Err(NotFile)
+			},
+	)
+	# `failures`, `errors`: the task failures the task checks saw (`taskFailures`, `taskErrors`).
+	var $st = { back: 0.U64, forward: 0.U64, env: Bool.False, base, url: page_url, start, store, failures: 0.U64, errors: 0.U64, saves, files }
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
+	# `expect-react`'s window (docs/BOINK_SPECS.md 17): the check host's counters before the
+	# last action step (the start first, the mount included); read only in a spec with a
+	# checkpoint, so no other spec's page does more than its steps.
+	checkpoints = placed.any(|p| Step.is_checkpoint(p.step))
+	var $counted = Ok(React.zero)
 	for p in placed {
 		$n = $n + 1
 		line = Emit.step(p.step)
+		if $failed == 0 and checkpoints and Step.is_action(p.step) {
+			$counted = react_counts!(page, Mark)
+		}
 		if $failed != 0 {
 			$lines = $lines.append("skip ${$n.to_str()} ${line}")
 		} else {
-			# After an action, the clock takes the animations it started.
-			done = match step!(page, $st, p.step) {
-				Ok(next) if !Step.is_check(p.step) => sync!(page).map_ok(|_| next)
-				other => other
+			# After an action, the clock takes the animations it started. A checkpoint's
+			# `react` lines follow its verdict line.
+			now_st = $st
+			(done, said) = match p.step {
+				ExpectReact(cp) =>
+					match checkpoint!(page, $counted, cp) {
+						Ok((Ok({}), ls)) => (Ok(now_st), ls)
+						Ok((Err(why), ls)) => (Err(why), ls)
+						Err(why) => (Err(why), [])
+					}
+				_ =>
+					match step!(page, $st, p.step) {
+						Ok(next) if !Step.is_check(p.step) => (sync!(page).map_ok(|_| next), [])
+						other => (other, [])
+					}
 			}
 			match done {
 				Ok(next) => {
 					$st = next
-					$lines = $lines.append("ok ${$n.to_str()} ${line}")
+					$lines = $lines.append("ok ${$n.to_str()} ${line}").concat(said)
+					# A reload starts the app again, and its counters from 0.
+					if p.step == Reload {
+						$counted = Ok(React.zero)
+					}
 				}
 				Err(why) => {
 					$failed = $n
 					# One line: a Playwright message has newlines.
 					reason = Str.join_with(why.split_on("\n").map(Str.trim).keep_if(|w| !w.is_empty()), " ")
-					$lines = $lines.append("fail ${$n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: reason })}")
+					$lines = $lines.append("fail ${$n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: reason })}").concat(said)
 				}
 			}
 		}
@@ -189,6 +269,68 @@ run! = |page, base, source| {
 	total = placed.len().to_str()
 	last = if ($failed == 0) "passed ${total} of ${total}" else "failed at step ${$failed.to_str()} of ${total}"
 	{ ok: $failed == 0, lines: $lines.append(last), env: $st.env }
+}
+
+# ---------------------------------------------------------------- expect-react
+
+## The check host's counters since the start (RT1a, docs/BOINK_SPECS.md 17.4): `stat_all(8 +
+## k)`, k 0 hole and keys calls, 1 keys, 2 index passes, 3 await starts, 4 settles, 5
+## updates, 6 live blocks (a gauge), 7 the DOM ops emitted (summed at each apply). The hole
+## buckets: `Mark` (a window start) marks them (`stat_all(17)`) and gives none; `Read` (a
+## checkpoint) gives the hole calls per bucket since the mark (`stat_all(16)`, `KIND READS\tN`
+## lines). Neither touches the app's heap (static buffers of the check host). The web task
+## layer (runtime.js) keeps no task counters.
+react_counts! = |page, at| {
+	got = page.evaluate!(counters_js(at)).map_err(Str.inspect)?
+	(nums, rest) = match got.split_on("\n") {
+		[first, .. as more] => (first.split_on(" ").keep_oks(U64.from_str), Str.join_with(more, "\n"))
+		[] => ([], "")
+	}
+	names = ["calls", "keys", "ix", "awaits", "settles", "updates", "blocks", "writes"]
+	if nums.len() != names.len() {
+		return Err("the check host's counters are not ${names.len().to_str()} numbers: ${Emit.quote(got)}")
+	}
+	tasks = "the web task layer (runtime.js) keeps no task counters; awaits counts the await starts"
+	Ok(
+		{
+			kinds: List.map2(names, nums, |k, v| (k, v)),
+			holes: Buckets(React.buckets(rest)),
+			refused: [("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks)],
+		},
+	)
+}
+
+counters_js : [Mark, Read] -> Str
+counters_js = |at| {
+	buckets =
+		match at {
+			Mark => "x.stat_all(17); return n"
+			Read => "const p = x.stat_all(16); const m = x.memory.buffer; return n + '\\n' + new TextDecoder().decode(new Uint8Array(m, p + 4, new DataView(m).getUint32(p, true)))"
+		}
+	"(() => { const x = app.exports; if (!x.stat_all) return 'no stat_all'; const n = [8, 9, 10, 11, 12, 13, 14, 15].map((k) => x.stat_all(k)).join(' '); ${buckets} })()"
+}
+
+## A checkpoint: the render law and the debug check (the broken promises), whose failure
+## fails it, then the `react` lines of the counts since `counted` (read before the last
+## action step). `Err`: the counters could not be read.
+checkpoint! = |page, counted, cp| {
+	base = counted.map_err(|why| "the counters before the last action step: ${why}")?
+	now = react_counts!(page, Read)?
+	got = page.evaluate!("(app.law.fails === 0 ? '' : JSON.stringify(app.law.first)) + '\\n' + app.promises.join(' | ')").map_err(Str.inspect)?
+	(law, promises) = match got.split_on("\n") {
+		[l, .. as ps] => (l, Str.join_with(ps, "\n"))
+		[] => ("", "")
+	}
+	said = React.lines(cp, React.window(base, now), { law: law.is_empty(), check: Ok(promises.is_empty()) })
+	result =
+		if !promises.is_empty() {
+			Err("promises: ${promises}")
+		} else if !law.is_empty() {
+			Err("the render law: ${law}")
+		} else {
+			Ok({})
+		}
+	Ok((result, said))
 }
 
 ## Run `script` (a JavaScript function of the element) on the element a locator
@@ -246,9 +388,59 @@ open! = |page, url, location| {
 		Ok(l) => "history.replaceState(null, '', ${js_str(l)}); "
 		Err(Keep) => ""
 	}
-	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => setTimeout(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
+	js = "(async () => { for (let i = 0; i < 500 && !window.app?.stats; i++) await new Promise((r) => (window.testClock?.realTimeout ?? setTimeout)(r, 10)); if (!window.app?.stats) return 'the app did not mount'; ${replace}return '' })()"
 	why = page.evaluate!(js).map_err(Str.inspect)?
 	if (why.is_empty()) Ok({}) else Err(why)
+}
+
+# ---------------------------------------------------------------- the store
+
+## The steps that read the app's store or start it again.
+of_store : Step -> Bool
+of_store = |step|
+	match step {
+		Reload | ExpectStorage(_, _) | ExpectNoStorage(_) => Bool.True
+		_ => Bool.False
+	}
+
+## Seed the page's store for spec `k` before its first load: a Playwright init script
+## (`Missing.call!` of `addInitScript`: roc-playwright 0.15.1 has no `add_init_script!`).
+## The script runs at each load of a page whose URL has `spec-store=K`; at the first it
+## clears both stores, sets the setup's entries under the app's key prefix (`prefix_js`)
+## and marks the session store, so a `reload` keeps what the app wrote. The scripts of
+## earlier specs stay on the page, each held off by its own K. The result is the page's URL
+## with the K.
+seed! = |page, url, items, k| {
+	n = k.to_str()
+	sets = items.map(|i| "${if (i.area == Local) "localStorage" else "sessionStorage"}.setItem(p + ${js_str(i.key)}, ${js_str(i.value)}); ")
+	source = "(() => { if (new URLSearchParams(location.search).get('spec-store') !== '${n}' || sessionStorage.getItem('spec-store') === '${n}') return; const p = ${prefix_js("location.href")}; localStorage.clear(); sessionStorage.clear(); ${Str.join_with(sets, "")}sessionStorage.setItem('spec-store', '${n}') })()"
+	Missing.call!(page, "addInitScript", "{\"source\":${js_str(source)}}")?
+	Ok("${url}${if (url.contains("?")) "&" else "?"}spec-store=${n}")
+}
+
+## The app's key prefix in its store, a JS expression of the page URL `url` (a JS expression):
+## runtime.js `storagePrefix` for a page that mounts `./app.wasm`, as serve.mjs's pages do (the
+## path of the page's `app.wasm`, then ":"). The runner does not read the prefix from the
+## page; a spec that seeds a value the app shows (stopwatch reload.scm, step 1) checks that
+## the two agree.
+prefix_js : Str -> Str
+prefix_js = |url| "(new URL('app.wasm', ${url}).pathname + ':')"
+
+## The page has the store of its spec (the init script ran), when the spec has one.
+seeded! = |page, store|
+	match store {
+		Err(NoStore) => Ok({})
+		Ok(k) => {
+			got = page.evaluate!("String(sessionStorage.getItem('spec-store'))").map_err(Str.inspect)?
+			if (got == k.to_str()) Ok({}) else Err("its init script did not run (the mark is ${got})")
+		}
+	}
+
+## The value of `key` in the app's local store (under its key prefix): `Ok(v)`, or
+## `Err(Missing)`.
+stored_value! = |page, st, key| {
+	got = page.evaluate!("(() => { const v = localStorage.getItem(${prefix_js(js_str(st.url))} + ${js_str(key)}); return v === null ? 'none' : 'some ' + v })()").map_err(Str.inspect)?
+	if (got.starts_with("some ")) Ok(Ok(got.drop_prefix("some "))) else Ok(Err(Missing))
 }
 
 # ---------------------------------------------------------------- locators
@@ -287,9 +479,10 @@ js_str = |s| {
 step! = |page, st, s|
 	match s {
 		Click(loc) => page.find(selector(loc)).click!().map_err(Str.inspect).map_ok(|_| st)
+		DblClick(loc) => Missing.dblclick!(page, selector(loc)).map_ok(|_| st)
 		Fill(loc, text) => page.find(selector(loc)).fill!(text).map_err(Str.inspect).map_ok(|_| st)
-		Check(loc) => page.find(selector(loc)).check!().map_err(Str.inspect).map_ok(|_| st)
-		Uncheck(loc) => page.find(selector(loc)).uncheck!().map_err(Str.inspect).map_ok(|_| st)
+		Check(loc) => Missing.set_checked!(page, selector(loc), Bool.True).map_ok(|_| st)
+		Uncheck(loc) => Missing.set_checked!(page, selector(loc), Bool.False).map_ok(|_| st)
 		SelectOption(loc, want) => Missing.select_option!(page, selector(loc), want).map_ok(|_| st)
 		Press({ target, chord }) => {
 			(key, mods) = key_of(chord)?
@@ -322,7 +515,56 @@ step! = |page, st, s|
 				Ok({ ..st, back: st.back + 1, forward: st.forward - 1 })
 			}
 		PointerMove(loc) => page.find(selector(loc)).hover!().map_err(Str.inspect).map_ok(|_| st)
+		# A fresh start with the same store: the page's URL loaded again, the mount awaited,
+		# then the location the page had. The init script does not seed again; the test
+		# clock starts again at 0, and so does the runner's history.
+		Reload => {
+			at = page.evaluate!("location.pathname + location.search + location.hash").map_err(Str.inspect)?
+			location = match st.start {
+				Ok(_) => Ok(at)
+				Err(Keep) => Err(Keep)
+			}
+			open!(page, st.url, location)?
+			seeded!(page, st.store)?
+			# The reloaded page has new port hooks (their sends and answers start again) and
+			# new task failure lists.
+			install_ports!(page, "'ok'")?
+			if st.saves {
+				Missing.saves!(page)?
+			}
+			Ok({ ..st, back: 0, forward: 0, failures: 0, errors: 0 })
+		}
+		ExpectStorage(key, want) =>
+			match stored_value!(page, st, key)? {
+				Ok(got) if got == want => Ok(st)
+				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
+				Err(Missing) => Err("no ${Emit.quote(key)} in storage")
+			}
+		ExpectNoStorage(key) =>
+			match stored_value!(page, st, key)? {
+				Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")
+				Err(Missing) => Ok(st)
+			}
 		PointerDown(loc) => Missing.pointer_down!(page, selector(loc)).map_ok(|_| st)
+		PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)
+		# Picked files and saves (docs/BOINK_SPECS.md 6.17): the setup's files by name, set on a
+		# file input as a user's pick (Playwright `setInputFiles`: `input` and `change`), or
+		# dropped on the element (`Missing.drop!`); the app's saves through the saves hook.
+		Files({ target, names }) => {
+			picked = names.map_try(|n| st.files.find_first(|f| f.name == n).map_err(|_| "no file ${Emit.quote(n)} in the setup"))?
+			payloads = picked.map(|f| { name: f.name, mime_type: f.mime, buffer: f.text.to_utf8() })
+			page.set_input_files!(selector(target), Buffers(payloads)).map_err(Str.inspect).map_ok(|_| st)
+		}
+		Drop({ target, names }) => {
+			picked = names.map_try(|n| st.files.find_first(|f| f.name == n).map_err(|_| "no file ${Emit.quote(n)} in the setup"))?
+			list = Str.join_with(picked.map(|f| "[${js_str(f.name)}, ${js_str(f.mime)}, ${js_str(f.text)}]"), ", ")
+			Missing.drop!(page, selector(target), "[${list}]").map_ok(|_| st)
+		}
+		ExpectSaved(name, want) => Missing.saved!(page, name, want).map_ok(|_| st)
+		Drag({ target, from_x, from_y, to_x, to_y }) => {
+			n = |d| Emit.dec(d)
+			Missing.drag!(page, |script| on_loc!(page, target, script), n(from_x), n(from_y), n(to_x), n(to_y)).map_ok(|_| st)
+		}
 		ExpectText(loc, want) => claim!(st, page.find(selector(loc)).has_text(want))
 		ExpectValue(loc, want) => claim!(st, page.find(selector(loc)).has_value(want))
 		ExpectVisible(loc) => claim!(st, page.find(selector(loc)).is_visible())
@@ -361,6 +603,33 @@ step! = |page, st, s|
 		ExpectWrites(want) => stat!(page, st, "app.stats.ops", want)
 		ExpectBlocks(want) => stat!(page, st, "app.liveBlocks()", want)
 		ExpectSubs(want) => stat!(page, st, "app.subs()", want)
+		# The ports, through the page's port hooks (test-ports.js), as the native runner's.
+		EmitPort({ port, json }) => {
+			n = page.evaluate!("String(testPorts.emit(app, ${js_str(port)}, ${js_str(json)}))").map_err(Str.inspect)?
+			if (n != "0") Ok(st) else Err("nothing listens to port ${Emit.quote(port)}")
+		}
+		AnswerPort({ occurrence, answer }) => {
+			(how, text) = match answer {
+				Reply(j) => ("reply", j)
+				Throw(m) => ("throw", m)
+				TooLarge => ("too-large", "")
+				Timeout => ("timeout", "")
+			}
+			_ = page.evaluate!("testPorts.answer(${occurrence.to_str()}, '${how}', ${js_str(text)})").map_err(Str.inspect)?
+			Ok(st)
+		}
+		ExpectPortSent({ port, index, json }) => {
+			got = page.evaluate!("testPorts.sent(${js_str(port)}, ${index.to_str()})").map_err(Str.inspect)?
+			match got.split_first(" ") {
+				Ok({ before: "ok", after }) if after == json => Ok(st)
+				Ok({ before: "ok", after }) => Err("send ${index.to_str()} on ${Emit.quote(port)} is ${Emit.quote(after)}")
+				Ok({ before: _, after }) => Err("${after} send(s) on ${Emit.quote(port)}")
+				Err(_) => Err(got)
+			}
+		}
+		# The task failures since the last task check: none, or exactly the one named.
+		ExpectNoTaskErrors => task_check!(page, st, Err(NoText))
+		ExpectTaskError(want) => task_check!(page, st, Ok(want))
 		MarkNode(loc, name) => Missing.mark!(page, selector(loc), name).map_ok(|_| st)
 		ExpectSameNode(loc, name) => Missing.same!(page, selector(loc), name).map_ok(|_| st)
 		Advance(ms) => clock!(page, "advance(${ms.to_str()})").map_ok(|_| st)
@@ -507,8 +776,35 @@ step! = |page, st, s|
 			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("resub: ${got}")
 		}
+		# The task layer's line of the desktop and DVUI hosts: the tasks that run now.
+		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
 		_ => Err("${Step.name(s)} does not run on web")
 	}
+
+## The port hooks take `app.onPortCall` (test-ports.js `install`): 'ok', or why a hook
+## found nothing to hook (no port map, no fire export, no port-call map), which fails the
+## spec. `none` is the answer of a page without the hooks.
+install_ports! = |page, none| {
+	got = page.evaluate!("window.testPorts ? testPorts.install(app) : ${none}").map_err(Str.inspect)?
+	if (got == "ok") Ok({}) else Err(got)
+}
+
+## A task check: the task failures since the last one are none (`Err(NoText)`) or exactly
+## one, `Ok(text)`. A failure is an entry of `taskFailures`, "PATH: ERROR" (an abandoned
+## task's too); `taskErrors` holds the errors of failed tasks, so neither list may grow
+## unchecked. It passes with the counts it saw, where the next task check starts.
+task_check! = |page, st, want| {
+	text = match want {
+		Ok(t) => js_str(t)
+		Err(NoText) => "null"
+	}
+	js = "(() => { const f = app.taskFailures.slice(${st.failures.to_str()}), e = app.taskErrors.slice(${st.errors.to_str()}), want = ${text}; const ok = want === null ? f.length === 0 && e.length === 0 : f.length === 1 && f[0] === want; if (ok) return 'ok ' + app.taskFailures.length + ' ' + app.taskErrors.length; if (f.length === 0 && e.length === 0) return 'no task failed'; return f.length + ' task failure(s): ' + f.join(' | ') + (e.length > 0 ? '; errors: ' + e.join(' | ') : '') })()"
+	got = page.evaluate!(js).map_err(Str.inspect)?
+	match got.split_on(" ") {
+		["ok", f, e] => Ok({ ..st, failures: U64.from_str(f) ?? 0, errors: U64.from_str(e) ?? 0 })
+		_ => Err(got)
+	}
+}
 
 ## The raw response of a GET of `url`, a path on the run's base URL or a whole URL:
 ## basic-cli's `Http.send!`, no redirect followed, 5 s at most.

@@ -8,7 +8,9 @@
 # (the counter's `css "div"` then also matches `<div id="app">`), the web runner without the
 # test clock (platforms/web/www/test-clock.js; the `advance` steps then fail), a web refusal
 # removed from `Step.refusal` (the fetch spec then runs on the web and fails), and a changed
-# golden line. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
+# golden line. The `expect-react` counts (BOINK_SPECS 17, RT1b) have two runner mutants, each
+# killed by react.scm's counts golden: every count one more, and the window that starts at
+# every step. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
 # own mutants: the Playwright calls of Missing.roc that send nothing (`size` then fails), the
 # test clock without its seek, its frame count or its pending frames (served by a second
 # server whose platforms/web/www has the mutant test-clock.js), and the app mutants of
@@ -16,15 +18,24 @@
 # typed check it names. The served-page specs (BOINK_SPECS 6.6, DP0: examples/hydrate/specs)
 # run on the same server through `web --base URL`, and three runner mutants of their checks
 # (the header value, the server nodes' identity, "lacks") are each killed by a failing spec.
+# The store steps (BOINK_SPECS 6.14, SP5j) have six runner mutants and three app mutants, each
+# killed by a spec of examples/stopwatch/specs (its app built into the site when a part needs it).
+# The ports, task failures and timeouts (BOINK_SPECS 6.15, SP5e) have a runner mutant, five
+# served mutants of the page scripts (test-ports.js, test-clock.js, runtime.js) and three app
+# mutants (examples/ports.roc, examples/search.roc). The picked files, saves, `pointer-up` and
+# the web `drag` (BOINK_SPECS 6.17, SP5f) have a runner mutant each, killed by a spec of
+# examples/upload/specs, tests/spec/specs/steps.scm or examples/widgets/specs.
 #
 # Usage: scripts/spec-web.sh <roc> <opt> <port> [--no-mutant | --mutants [K/N] |
 #        --serve-dir DIR SPEC... | --apps SPEC...].
 # Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
 # spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
-# modulo N (zig build spec-web-mutants-1 and -2, ci steps of the same names: `1/2`, `2/2`), so
-# each step stays well under the 600 s cap of a ci job (all mutants took 421 s after SP5a;
-# BOINK_SPECS 6.12). With no flag, the specs and every mutant. --serve-dir DIR runs SPEC...
+# modulo N (zig build spec-web-mutants-1 to -3, ci steps of the same names: `1/3` to `3/3`), so
+# each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43; BOINK_SPECS 6.12). With no flag, the specs and every
+# mutant.
+# --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
 # build/boink-OPT, build/l3-sets-OPT), served by serve.mjs as they are: no app is built here,
 # and no mutant or served-page spec runs; the goldens are the same (BOINK_SPECS 6.11). --apps
@@ -72,7 +83,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -82,8 +93,8 @@ served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.
 work=$root/.tmp/spec-web
 # The tree serve.mjs serves: this one, but with --mutants a site of the mutant run's own under
 # its work files (the www files and examples linked, the apps built into its build/OPT), and
-# each part its own work files, so parts 1/2 and 2/2 can run at the same time in one tree:
-# neither writes a wasm or a work file the other reads.
+# each part its own work files, so the parts (1/3 to 3/3) can run at the same time in one tree:
+# none writes a wasm or a work file another reads.
 site=$root
 if [ $only_mutants = 1 ]; then
 	work=$root/.tmp/spec-web-mutants${part:+-${part%/*}of${part#*/}}
@@ -98,6 +109,8 @@ example_of() { basename "$(dirname "$(dirname "$1")")"; }
 
 # The runner's arguments before the specs (--apps: the base URL of the page specs).
 base=()
+# The apps this run built into its site's build/OPT, ` NAME ` each (need_app).
+built=" "
 # --apps: the example specs of serve.mjs pages that spec-web does not run (SPEC... if given),
 # on the apps zig build web-apps put in build/OPT. A spec of examples/NAME is of a serve.mjs
 # page when its app is an html one, or its page is `/NAME/...` (serve.mjs serves NAME there,
@@ -153,7 +166,11 @@ if [ $apps = 1 ]; then
 			{ echo "spec-web: build/$opt has no $(example_of "$s").wasm (for $s; zig build web-apps makes it)" >&2; exit 1; }
 	done
 fi
-for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
+# With --mutants only the counter's app: each mutant builds its spec's app when its part runs it
+# (need_app), so a part builds only the apps of its own mutants.
+upfront=("${specs[@]}")
+[ $only_mutants = 1 ] && upfront=("${specs[0]}")
+for src in $(for s in "${upfront[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of "$s"; done | sort -u); do
 	app=$(basename "${src%/app.roc}" .roc)
 	if [ -n "$serve" ]; then
 		[ -f "build/$opt/$app.wasm" ] || { echo "spec-web: $serve has no $app.wasm (for $src)" >&2; exit 1; }
@@ -165,6 +182,7 @@ for src in $(for s in "${specs[@]}"; do [ -f "${s%.scm}.web.verdict" ] || app_of
 	fi
 	# The check flavor, built here, so the gate needs only the host (zig build host).
 	scripts/roc-build-app.sh "$roc" "$opt" "$src" "$site/build/$opt/$app.wasm" || exit 1
+	built+=" $app "
 done
 if [ -z "$serve" ] && [ $apps = 0 ]; then
 	scripts/roc-build-app.sh "$roc" "$opt" examples/hydrate/app.roc "$site/build/$opt/hydrate.wasm" || exit 1
@@ -206,15 +224,6 @@ web_build() {
 	# roc exits 2 on a warning (roc-playwright 0.15.1 has one), so the binary decides.
 	"$roc" build --output="$out.bin" "$dir/web.roc" >"$out.build" 2>&1
 	[ -x "$out.bin" ] || { cat "$out.build" >&2; return 2; }
-}
-
-# web DIR OUT ARG...: a runner built from DIR runs ARG... (a mutant's spec), its lines in OUT.
-# The run has a time limit; a step waits at most 5 s for an element.
-web() {
-	local dir=$1 out=$2
-	shift 2
-	web_build "$dir" "$out" || return 2
-	timeout 300 "$out.bin" "$@" >"$out" 2>"$out.err"
 }
 
 # The lines of one spec in a runner's output: from its `test` line to its last line.
@@ -282,12 +291,39 @@ pick() {
 	ran=$((ran + 1))
 }
 
+# need_app SPEC: the html app of SPEC in the site's build/OPT, built once in this run when the
+# loop above did not build it (with --mutants, or a spec outside the two lists, such as
+# examples/stopwatch's, whose wasm spec-web-apps takes from zig build web-apps).
+need_app() {
+	local src app
+	# A spec the web runner refuses opens no page.
+	[ -f "${1%.scm}.web.verdict" ] && return 0
+	src=$(app_of "$1")
+	[ -n "$src" ] || return 0
+	app=$(basename "${src%/app.roc}" .roc)
+	case $built in *" $app "*) return 0 ;; esac
+	scripts/roc-build-app.sh "$roc" "$opt" "$src" "$site/build/$opt/$app.wasm" >"$work/out/app-$app.build" 2>&1 ||
+		{ cat "$work/out/app-$app.build" >&2; echo "spec-web: the app $src did not build" >&2; return 1; }
+	built+=" $app "
+}
+
 # The mutants: a copy of the web runner (tests/spec/ and packages/spec/) with one change must
 # fail the compare of one spec. mutant NAME FILE OLD NEW SPEC KEY: NAME for the messages, OLD to
 # NEW in FILE (once; tests/spec/web.roc or packages/spec/Step.roc), KEY names the work files.
+# The runner mutants run in two passes (runner_mutants below): with prep=1 each mutant's copy
+# is made and its runner built in the background, BUILDS (default 3) at a time, as a runner
+# build (about 30 s, one roc build) is most of a mutant's time; with prep=0 each runs its spec.
+builds=${BUILDS:-3}
+[[ $builds =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: BUILDS takes a number of builds, got '$builds'" >&2; exit 2; }
+prep=0
+builders=()
 mutant() {
-	local what=$1 file=$2 old=$3 new=$4 spec=$5 key=$6 name m=$work/mutant-$6
+	local what=$1 file=$2 old=$3 new=$4 spec=$5 key=$6 name m=$work/mutant-$6 out=$work/out/mutant-$6
 	pick || return 0
+	if [ $prep = 0 ]; then
+		run_mutant "$what" "$spec" "$key"
+		return
+	fi
 	mkdir -p "$m/tests/spec" "$m/packages"
 	for d in packages/*/; do ln -s "$root/$d" "$m/packages/$(basename "$d")"; done
 	rm "$m/packages/spec"
@@ -300,34 +336,108 @@ mutant() {
 		assert s.count(old) == 1, "the mutant does not apply (" + p + " changed): " + old
 		open(p, "w").write(s.replace(old, new))
 	PY
+	local live=() b
+	for b in "${builders[@]}"; do kill -0 "$b" 2>/dev/null && live+=("$b"); done
+	builders=("${live[@]}")
+	while [ ${#builders[@]} -ge "$builds" ]; do
+		wait -n "${builders[@]}"
+		live=()
+		for b in "${builders[@]}"; do kill -0 "$b" 2>/dev/null && live+=("$b"); done
+		builders=("${live[@]}")
+	done
+	web_build "$m/tests/spec" "$out" 2>/dev/null &
+	builders+=($!)
+}
+# run_mutant WHAT SPEC KEY: the runner built for KEY runs SPEC (a time limit; a step waits at
+# most 5 s for an element) and must fail its golden.
+run_mutant() {
+	local what=$1 spec=$2 key=$3 name out=$work/out/mutant-$3
+	need_app "$spec" || exit 1
+	[ -x "$out.bin" ] || { cat "$out.build" >&2; echo "spec-web: the mutant runner ($what) did not build" >&2; exit 1; }
 	# A served spec gets the base URL as an argument (as above).
 	local args=("$spec")
 	grep -q '(page ' "$spec" && args=(--base "$JOY_E2E_URL" "$spec")
-	web "$m/tests/spec" "$work/out/mutant-$key" "${args[@]}"
-	[ $? -le 1 ] || { cat "$work/out/mutant-$key.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
+	timeout 300 "$out.bin" "${args[@]}" >"$out" 2>"$out.err"
+	[ $? -le 1 ] || { cat "$out.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
 	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
-	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>/dev/null; then
+	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>"$out.verdict"; then
 		echo "spec-web: the mutant ($what) was not killed" >&2
 		exit 1
 	fi
-	# The mutant's first failing line, or its last line when the spec's own failure became a pass.
+	# The counts compare (react lines, BOINK_SPECS 17.5) when the verdict lines were equal, else
+	# the mutant's first failing line, or its last line when the spec's own failure became a pass.
+	if grep -q 'react lines differ' "$out.verdict"; then
+		echo "spec-web: mutant ($what) killed: by the counts golden"
+		return
+	fi
 	echo "spec-web: mutant ($what) killed: $({ grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" || tail -1 "$work/out/$name.mutant-$key"; } | sed 's/ # .*//')"
 }
 if [ $mutant = 1 ]; then
-	# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
-	mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
-	# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
-	# test-clock.js in the page, and the `advance` steps of locators.scm fail.
-	mutant 'no test clock' tests/spec/web.roc '/?manual-time${bare}${hooks}"' '/?no-clock${bare}${hooks}"' tests/spec/specs/locators.scm clock
-	# SP5a (BOINK_SPECS 6.11): the runner that ignores `(bare)` opens todos_flip on the styled
-	# TodoMVC page, where an add moves the rows; the runner that always adds `bare` opens the
-	# styled-page spec without its style.css, where a todo's edit field shows.
-	mutant 'the runner ignores (bare)' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = ""' tests/parity/specs/todos_flip.scm ignore-bare
-	mutant 'the runner always adds bare' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = "&bare"' examples/todomvc/specs/styled.scm always-bare
-	# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
-	# as its golden says (the runner opens its page, which this gate does not build or serve).
-	mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal
+	runner_mutants() {
+		# No `#app` scope in the locators: the counter's `css "div"` also matches `<div id="app">`.
+		mutant 'no #app scope' tests/spec/web.roc 'Css(s) => "#app >> css=${s}"' 'Css(s) => "css=${s}"' "${specs[0]}" scope
+		# No test clock: the page URL has no `manual-time`, so serve.mjs does not put
+		# test-clock.js in the page, and the `advance` steps of locators.scm fail.
+		mutant 'no test clock' tests/spec/web.roc '/?manual-time${bare}${hooks}"' '/?no-clock${bare}${hooks}"' tests/spec/specs/locators.scm clock
+		# SP5a (BOINK_SPECS 6.11): the runner that ignores `(bare)` opens todos_flip on the styled
+		# TodoMVC page, where an add moves the rows; the runner that always adds `bare` opens the
+		# styled-page spec without its style.css, where a todo's edit field shows.
+		mutant 'the runner ignores (bare)' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = ""' tests/parity/specs/todos_flip.scm ignore-bare
+		mutant 'the runner always adds bare' tests/spec/web.roc 'bare = if (spec.setup.contains(Bare)) "&bare" else ""' 'bare = "&bare"' examples/todomvc/specs/styled.scm always-bare
+		# The web refusal of HTTP stubs gone from Step.refusal: the fetch spec is no longer refused
+		# as its golden says (the runner opens its page, which this gate does not build or serve).
+		mutant 'no web refusal of HTTP stubs' packages/spec/Step.roc '(Web, StubHttp(_)) | (Web, StubHttpReject(_)) | (Web, RunEffect(_)) | (Web, ExpectPendingEffects(_)) => Ok("HTTP stubs come with SP5 (roc-playwright with_routes!)")' '' examples/fetch/specs/fetch.scm refusal
+		# SP3e: the Playwright calls that roc-playwright has no function for send nothing, so the
+		# viewport stays and the `size` step's wait fails.
+		mutant 'the Playwright calls of Missing.roc send nothing' tests/spec/Missing.roc 'write!(frame).map_err(Str.inspect)' 'Ok({})' tests/parity/specs/frame_tween.scm calls
+		# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
+		# that ignores the value, the hydration step that reads only app.hydration (not the server
+		# nodes), the lacks step that passes whatever the body holds.
+		mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate/specs/hydrate_header.scm header
+		mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate/specs/hydrate_moved.scm identity
+		mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate/specs/hydrate_lacks.scm lacks
+		# SP5j (BOINK_SPECS 6.14), on examples/stopwatch/specs: the init script that seeds nothing
+		# (reload's first lap is missing), the reload that does not load the page again (the watch
+		# still ticks), the init script that seeds again at the reload (the app's new lap is gone),
+		# the storage steps without the app's key prefix (no "laps"), expect-no-storage inverted
+		# (initial fails), and the key prefix of another wasm name in both seed! and stored_value!
+		# (the two agree, but the app does not show the seeded lap: reload fails at step 1).
+		sw=examples/stopwatch/specs
+		mutant 'the store is not seeded' tests/spec/web.roc '${Str.join_with(sets, "")}' '' $sw/reload.scm not-seeded
+		mutant 'reload keeps the page' tests/spec/web.roc 'open!(page, st.url, location)?' '_ = location' $sw/reload.scm reload-keeps-page
+		mutant 'reload seeds again' tests/spec/web.roc " || sessionStorage.getItem('spec-store') === '\${n}'" '' $sw/reload.scm reload-reseeds
+		mutant 'the storage steps without the key prefix' tests/spec/web.roc 'localStorage.getItem(${prefix_js(js_str(st.url))} + ' 'localStorage.getItem(' $sw/start-stop-reset.scm storage-no-prefix
+		mutant 'expect-no-storage inverted' tests/spec/web.roc $'Ok(got) => Err("${Emit.quote(key)} is ${Emit.quote(got)}")\n\t\t\t\tErr(Missing) => Ok(st)' $'Ok(_) => Ok(st)\n\t\t\t\tErr(Missing) => Err("inverted")' $sw/initial.scm no-storage-inverted
+		mutant 'the key prefix of another wasm' tests/spec/web.roc "(new URL('app.wasm', \${url})" "(new URL('app2.wasm', \${url})" $sw/reload.scm storage-prefix
+		# SP5d: a `check` that sets `checked` and sends `change` with no click: the checkbox of
+		# fields.scm counts no click.
+		mutant 'check without a click' tests/spec/Missing.roc 'if (el.checked !== ${w}) el.click();' "if (el.checked !== \${w}) { el.checked = \${w}; el.dispatchEvent(new Event('change', { bubbles: true })); }" tests/spec/specs/fields.scm check-no-click
+		# SP5e (BOINK_SPECS 6.15): the host line `expect running N` that reads no running tasks.
+		mutant 'expect running reads no tasks' tests/spec/web.roc 'stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)' 'stat!(page, st, "0", U64.from_str(n) ?? 0)' examples/await/specs/await.scm running-not-read
+		# SP5f (BOINK_SPECS 6.17): `files` that sets no file (upload picks nothing), `drop` whose
+		# DataTransfer holds no file (the input takes none), `expect-saved` that reads no bytes of
+		# the save, `pointer-up` that sends nothing (steps.scm's pad counts no up), `drag` that does
+		# not move (the slider stays at the press).
+		mutant 'files sets no file' tests/spec/web.roc 'Buffers(payloads)' 'Buffers([])' examples/upload/specs/upload.scm files-none
+		mutant 'drop with no files' tests/spec/Missing.roc 'for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t }));' '' examples/upload/specs/upload.scm drop-none
+		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload/specs/upload.scm saved-unread
+		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)' 'PointerUp(_) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
+		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
+		# RT1b (BOINK_SPECS 17): every delta count of a window one more (`React.window`), and the
+		# window that starts at every step, checks included (the check between "+" and its
+		# checkpoint then gives 0 calls): react.scm's counts golden (react.web.counts) kills both.
+		mutant 'the counts one more' packages/spec/React.roc 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, v.minus_saturated(before(k))))' 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, (v + 1).minus_saturated(before(k))))' tests/spec/specs/react.scm counts-one-more
+		mutant 'the window starts at every step' tests/spec/web.roc 'if $failed == 0 and checkpoints and Step.is_action(p.step) {' 'if $failed == 0 and checkpoints {' tests/spec/specs/react.scm window-every-step
+	}
+	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
+	prep=1
+	runner_mutants
+	[ ${#builders[@]} = 0 ] || wait "${builders[@]}"
+	prep=0 taken=0 ran=0
+	runner_mutants
+	# The runner mutants come first, then the mutants that build no runner, so the parts (every
+	# Nth mutant) get the runner builds alike.
 	# A changed golden line: the counter's web lines against its golden with line 2 changed.
 	if pick; then
 		sed '2s/$/ (mutant)/' "${specs[0]%.scm}.verdict" >"$work/out/mutant.verdict"
@@ -337,20 +447,12 @@ if [ $mutant = 1 ]; then
 		fi
 		echo "spec-web: mutant (a changed golden line of ${specs[0]}) killed"
 	fi
-	# SP3e: the Playwright calls that roc-playwright has no function for send nothing, so the
-	# viewport stays and the `size` step's wait fails.
-	mutant 'the Playwright calls of Missing.roc send nothing' tests/spec/Missing.roc 'write!(frame).map_err(Str.inspect)' 'Ok({})' tests/parity/specs/frame_tween.scm calls
-	# DP0: the served-page checks, each killed by the failing spec kept for it: the header step
-	# that ignores the value, the hydration step that reads only app.hydration (not the server
-	# nodes), the lacks step that passes whatever the body holds.
-	mutant 'the header step ignores the value' tests/spec/web.roc '} else if got == value {' '} else if Bool.True {' examples/hydrate/specs/hydrate_header.scm header
-	mutant 'the hydration step ignores node identity' tests/spec/web.roc "if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]);" 'const k = -1;' examples/hydrate/specs/hydrate_moved.scm identity
-	mutant 'the body step ignores lacks' tests/spec/web.roc 'if (body.contains(text)) Err("the body has ${Emit.quote(text)}") else Ok(st)' 'Ok(st)' examples/hydrate/specs/hydrate_lacks.scm lacks
 
 	# served_mutant WHAT SPEC CHECK FILE OLD NEW: the runner built above, on a second server
-	# whose tree links the real one's files but FILE with OLD made NEW (once):
-	# platforms/web/www/test-clock.js, or the spec's app (built to its wasm), must fail SPEC
-	# first at a CHECK step.
+	# whose tree links the real one's files but FILE with OLD made NEW (once): a file of
+	# platforms/web/www (test-clock.js, test-ports.js, runtime.js), or the spec's app (built to
+	# its wasm), must fail SPEC first at a CHECK step, or with CHECK `error:TEXT` with an
+	# `error` line that has TEXT (a spec the runner refuses before its steps).
 	served_mutant() {
 		local what=$1 spec=$2 check=$3 file=$4 old=$5 new=$6 name m port2 srv srv_port rc
 		pick || return 0
@@ -360,11 +462,13 @@ if [ $mutant = 1 ]; then
 		mkdir -p "$m/platforms/web/www" "$m/build/$opt" "$m/src"
 		ln -s "$root/examples" "$m/examples"
 		for f in platforms/web/www/*; do ln -s "$root/$f" "$m/$f"; done
-		for f in "$site/build/$opt"/*; do ln -s "$f" "$m/build/$opt/${f##*/}"; done
 		ln -s "$root/packages" "$m/src/packages"
 		ln -s "$root/platforms" "$m/src/platforms"
 		case $file in
-			platforms/web/www/*) dst=$m/$file ;;
+			platforms/web/www/*)
+				dst=$m/$file
+				need_app "$spec" || exit 1
+				;;
 			*)
 				mkdir -p "$m/src/$(dirname "$file")"
 				dst=$m/src/$file
@@ -372,6 +476,7 @@ if [ $mutant = 1 ]; then
 				for f in "$(dirname "$file")"/*; do [ "$f" = "$file" ] || ln -s "$root/$f" "$m/src/$f"; done
 				;;
 		esac
+		for f in "$site/build/$opt"/*; do ln -s "$f" "$m/build/$opt/${f##*/}"; done
 		rm -f "$dst"
 		python3 -I - "$file" "$dst" "$old" "$new" <<-'PY' || exit 1
 			import sys
@@ -398,9 +503,14 @@ if [ $mutant = 1 ]; then
 			echo "spec-web: the mutant ($what) was not killed" >&2
 			exit 1
 		fi
-		grep -m1 -E '^(fail|error) ' "$work/out/$name.served" | grep -q "^fail [0-9]* $check " ||
-			{ echo "spec-web: the mutant ($what) was not killed at $check: $(grep -m1 -E '^(fail|error) ' "$work/out/$name.served")" >&2; exit 1; }
-		echo "spec-web: mutant ($what) killed: $(grep -m1 -E '^fail ' "$work/out/$name.served" | sed 's/ # .*//')"
+		local first
+		first=$(grep -m1 -E '^(fail|error) ' "$work/out/$name.served")
+		case $check in
+			error:*) [[ $first == error\ * && $first == *"${check#error:}"* ]] ;;
+			*) grep -q "^fail [0-9]* $check " <<<"$first" ;;
+		esac ||
+			{ echo "spec-web: the mutant ($what) was not killed at $check: $first" >&2; exit 1; }
+		echo "spec-web: mutant ($what) killed: $(sed 's/ # .*//' <<<"$first")"
 	}
 	clock=platforms/web/www/test-clock.js
 	served_mutant 'the test clock without its seek' tests/parity/specs/anim_clock.scm expect-css $clock 'else a.currentTime = t;' ';'
@@ -413,6 +523,26 @@ if [ $mutant = 1 ]; then
 		case $spec in '#'* | '') continue ;; esac
 		served_mutant "$what" "$spec" "$check" "$(app_of "$spec")" "$old" "$new"
 	done 3<scripts/spec-parity-mutants.txt
+	# SP5j: the stopwatch app that keeps its laps under another key, whose Reset removes
+	# another key, whose init! reads another key.
+	sw_app=examples/stopwatch.roc
+	served_mutant 'the app stores its laps under another key' $sw/start-stop-reset.scm expect-storage $sw_app 'ctx.storage_set!("laps", encode(laps))' 'ctx.storage_set!("lap", encode(laps))'
+	served_mutant 'Reset removes another key' $sw/start-stop-reset.scm expect-no-storage $sw_app 'ctx.storage_remove!("laps")' 'ctx.storage_remove!("lap")'
+	served_mutant 'init! reads another key' $sw/reload.scm expect-visible $sw_app 'ctx.storage_get!("laps",' 'ctx.storage_get!("lap",'
+	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
+	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of
+	# outgoing ports (the runner's error line, not a wrong count); the test clock whose timeouts
+	# never fire; the ports app that sends no level; the search app whose failed request does not
+	# fail its task, and whose click task crashes at the third click.
+	ports_js=platforms/web/www/test-ports.js
+	served_mutant 'the port hooks record no send' examples/ports/specs/ports.scm expect-port-sent $ports_js 'sent.push([name, String(value)]);' ''
+	served_mutant 'the port hooks send no message' examples/ports/specs/ports.scm emit-port $ports_js '      app.sendPort(name, value);' ''
+	served_mutant 'the port hooks answer no call' examples/tasks/specs/tasks_port.scm expect-text $ports_js "if (a && a[0] === 'reply') return a[1];" ''
+	served_mutant 'the port hooks find no port map' examples/ports/specs/ports.scm 'error:the port hooks found no port map' platforms/web/www/runtime.js "outPorts.set('boink.focus', (v) => {" "outPorts.set('boink.focus-moved', (v) => {"
+	served_mutant 'the test clock fires no timeout' examples/debounce/specs/debounce.scm expect-text $clock $'        timeouts.delete(id);\n        fire(t[1]);' ''
+	served_mutant 'the ports app sends no level' examples/ports/specs/ports.scm expect-port-sent examples/ports.roc 'ctx.port_send!("level", (m + 1).to_str())' '{}'
+	served_mutant 'a failed request does not fail its task' examples/search/specs/search.scm until examples/search.roc '_ = io.get_text!("/search/missing")?' '_ = io.get_text!("/search/missing")'
+	served_mutant 'the click task crashes' examples/search/specs/search.scm expect-no-task-errors examples/search.roc $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tOk({})' $'\tio.write!(|m| { ..m, latest: "click ${n.to_str()}" })\n\tif n == 3 {\n\t\tcrash "count crashed"\n\t}\n\tOk({})'
 fi
 [ $mutant = 1 ] && echo "spec-web: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-web: ok ($SECONDS s)"

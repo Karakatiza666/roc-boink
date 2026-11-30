@@ -1,0 +1,57 @@
+test "Structured: all, race, timeout, spawn and scope cancel their children; failures are reported"
+ok 1 advance 100
+ok 2 advance 100
+ok 3 advance 100
+ok 4 advance 100
+ok 5 expect-text css "#ticks" "4 4 2"
+ok 6 expect-text css "#stopped" "c"
+ok 7 click css "#toggle"
+ok 8 expect-text css "#stopped" "c,a,b"
+ok 9 advance 300
+ok 10 expect-text css "#ticks" "4 4 2"
+ok 11 click css "#all"
+ok 12 until 5000 expect-text css "#total" "\"after 300\",\"after 100\",\"after 200\" together"
+ok 13 expect-text css "#parts" "\"after 100\",\"after 200\",\"after 300\""
+ok 14 click css "#all-fails"
+ok 15 advance 100
+ok 16 expect-text css "#failed" "boom"
+ok 17 click css "#race"
+ok 18 advance 100
+ok 19 expect-text css "#raced" "fast"
+ok 20 click css "#timeout"
+ok 21 advance 150
+ok 22 advance 50
+ok 23 expect-text css "#timed" "timed out|in time"
+ok 24 click css "#nested"
+ok 25 advance 50
+ok 26 expect-text css "#nested-out" "nested 3 3"
+ok 27 click css "#keyed"
+ok 28 click css "#keyed"
+ok 29 advance 400
+ok 30 expect-text css "#keyed-out" "child 2"
+ok 31 advance 1000
+ok 32 expect-text css "#late" ""
+ok 33 expect-text css "#ticks" "4 4 2"
+ok 34 expect-text css "#keyed-out" "child 2"
+ok 35 click css "#crash"
+ok 36 advance 20
+ok 37 expect-text css "#crashed" "parent ended"
+ok 38 expect-task-error "task > spawn: child crashed"
+ok 39 click css "#count"
+ok 40 advance 50
+ok 41 expect-text css "#count-out" "50"
+ok 42 click css "#yield"
+ok 43 until 5000 expect-text css "#yields" "fast"
+ok 44 click css "#stubborn"
+ok 45 click css "#stubborn"
+ok 46 until 5000 expect-task-error "stubborn: abandoned"
+ok 47 click css "#rows .watch" @0
+ok 48 click css "#rows .watch" @1
+ok 49 click css "#rows .remove" @1
+ok 50 advance 300
+ok 51 expect-count css "#rows li" 1
+ok 52 expect-text css "#rows li" "r1:seen r1watchremove"
+ok 53 expect-no-task-errors
+ok 54 host "expect" "running" "0"
+ok 55 expect-law
+passed 55 of 55

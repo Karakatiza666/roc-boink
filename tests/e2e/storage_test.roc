@@ -4,8 +4,10 @@
 #   wait (`NO_WAIT` in host.zig), so no task runs between them: 1 and 2, and "n" is 2.
 #   With JSPI a storage call through `js_wait` suspends the task, and the other task's
 #   get comes between: both give 1.
-# - A task canceled while it waits, which then writes its key, writes nothing (status 2,
-#   runtime.js `ioCall`); a task that is not canceled writes its key.
+# - A task canceled while it waits, which then writes its key and ends `Ok`, writes nothing
+#   (status 2, runtime.js `ioCall`) and settles nothing (`roc_settle` drops it, TC3); a task
+#   that is not canceled writes its key. A canceled task node's end writes nothing
+#   (`finish_task` drops it, TC3).
 # - The keys are under the default prefix: the path of the wasm URL and ":".
 app [main!] {
 	pf: platform "https://github.com/niclas-ahden/basic-cli/releases/download/0.32.0/3MnQnCrtfe6XS5qx58MnAGU6iWk8i1N24MYfoejcWeax.tar.zst",
@@ -28,13 +30,27 @@ main! = |_args| {
 	expect_eq!(page, stored("n"), "2", N)?
 	expect_eq!(page, "Object.keys(localStorage).sort().join(' ')", "/storage/app.wasm:n", Prefix)?
 
-	# `#late` starts, and is hidden while it waits: canceled. `#kept` writes its key.
-	page.find("#show").click!()?
-	wait_eq!(page, "!!document.getElementById('late-wait')", "true", LateWaits, 40)?
-	page.find("#hide").click!()?
+	# `#kept` (from the mount) writes its key.
 	wait_eq!(page, text_of("kept"), "kept", Kept, 40)?
-	Sleep.millis!(300)?
+	# `#late` starts, and is hidden while it waits: canceled. It ignores the `Canceled`
+	# answer and ends `Ok` (TC3): it writes nothing and settles nothing, so the check host
+	# reports no settle that reached a block that went (the law's promises). The settles
+	# (`stat_all(5)`, check host) are those of `#a`, `#b` and `#kept`. The hide also cancels
+	# the `#ticker` task node, whose end writes nothing: the hide is one update
+	# (`stat_all(13)`, the check host's updates; two when the canceled task's end write applied).
+	page.find("#show").click!()?
+	wait_eq!(page, "!!document.getElementById('late-wait') && !!document.getElementById('ticker')", "true", LateWaits, 40)?
+	_ = Browser.eval!(page, "window.updates0 = app.exports.stat_all(13)")?
+	page.find("#hide").click!()?
+	wait_eq!(page, "app.tasks()", "0", TasksEnded, 40)?
+	expect_eq!(page, "app.exports.stat_all(13) - window.updates0", "1", HideOneUpdate)?
 	expect_eq!(page, "${stored("kept")} + ' ' + ${stored("late")}", "written null", CanceledWritesNothing)?
+	expect_eq!(page, "app.exports.stat_all(5)", "3", CanceledSettlesNothing)?
+	# The check host reads the engine's promises at an update (runtime.js `apply`), and the
+	# canceled tasks ended with none: show again, so a promise their ends broke (a settle
+	# that reached the block that went) is read before the law.
+	page.find("#show").click!()?
+	wait_eq!(page, "!!document.getElementById('late-wait')", "true", LateWaitsAgain, 40)?
 	law!(page, Law)?
 
 	browser.close!()?

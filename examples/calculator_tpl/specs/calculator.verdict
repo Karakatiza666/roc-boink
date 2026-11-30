@@ -1,0 +1,11 @@
+test "calculator: lifted parts and a reply applied at reply time"
+ok 1 fill css "input" @0 "7"
+ok 2 fill css "input" @1 "5"
+ok 3 expect-text css "div" "+-* = 12fetch"
+ok 4 select-option css "select" "Mul"
+ok 5 expect-text css "div" "+-* = 35fetch"
+ok 6 click css "button"
+ok 7 fill css "input" @0 "8"
+ok 8 until 5000 expect-text css "div" "+-* = 40fetch42"
+ok 9 expect-law
+passed 9 of 9

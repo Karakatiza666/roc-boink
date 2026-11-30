@@ -24,11 +24,31 @@ main! = |_args| {
 	page.find("main > .counter .inc").click!()?
 	assert!(page.find("main > .counter b").has_text("Sum: 5")) ? |e| CounterShouldWriteItsPlace(Str.inspect(e))
 
+	# A prop hole in the counter's `{#if}` branch (AW14b): the branch is bounded under the
+	# write base, and the `{#if}` reads `count`; a narrowed scope around it would keep the
+	# prop hole from a write of `title` (the nesting rule gives it none).
+	page.find("#title").fill!("Sum!")?
+	assert!(page.find("main > .counter .lb").has_text("Sum!")) ? |e| TitleShouldReachTheBranch(Str.inspect(e))
+	assert!(page.find("main > .counter b").has_text("Sum!: 5")) ? |e| TitleShouldReachTheCounterAgain(Str.inspect(e))
+	law_title = Browser.law!(page)?
+	if !(law_title.starts_with("ok ")) {
+		Err(RenderLawTitle(law_title))
+	}?
+
 	# An item's counter: its prop reads the item's name, its state the item's tally.
 	page.find("li:nth-child(2) .name").fill!("pear")?
 	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 0")) ? |e| NameShouldReachTheItemCounter(Str.inspect(e))
 	page.find("li:nth-child(2) .counter .inc").click!()?
 	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 2")) ? |e| ItemCounterShouldWriteItsTally(Str.inspect(e))
+	# AW14b: the `+` of an item's counter writes `count` under its use's base; the counter's
+	# holes read the paths of its state there (`items[].tally.count`): the count, the `{#if}`
+	# key, the label (a prop: the use's scope) and the label in the branch it mounts. The step
+	# hole does not run, nor a hole of another use (PARTS_INC_CALLS, 4).
+	want_inc = Env.var_str!("PARTS_INC_CALLS") ?? "4"
+	calls_inc = Browser.eval!(page, "app.stats.calls")?
+	if calls_inc != want_inc {
+		Err(IncCalls(calls_inc, want_inc))
+	}?
 
 	# A handler in the counter's `{#if}` branch (AW14): its relative write joins the use's
 	# write base in the branch too, so the hole of the count is called (it went stale when
@@ -36,7 +56,7 @@ main! = |_args| {
 	page.find("li:nth-child(2) .counter .reset").click!()?
 	assert!(page.find("li:nth-child(2) .counter b").has_text("pear: 0")) ? |e| BranchHandlerShouldWriteItsTally(Str.inspect(e))
 	page.find("main > .counter .reset").click!()?
-	assert!(page.find("main > .counter b").has_text("Sum: 0")) ? |e| BranchHandlerShouldWriteItsPlace(Str.inspect(e))
+	assert!(page.find("main > .counter b").has_text("Sum!: 0")) ? |e| BranchHandlerShouldWriteItsPlace(Str.inspect(e))
 	law_branch = Browser.law!(page)?
 	if !(law_branch.starts_with("ok ")) {
 		Err(RenderLawBranch(law_branch))

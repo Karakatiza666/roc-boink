@@ -1,0 +1,12 @@
+test "TodoMVC: add trims the title, a blank title adds nothing"
+ok 1 fill css ".new-todo" "  padded  "
+ok 2 press css ".new-todo" "Enter"
+ok 3 expect-text css ".todo-list li:nth-child(1) label" "padded"
+ok 4 dblclick css ".todo-list li:nth-child(1) label"
+ok 5 expect-value css ".todo-list li:nth-child(1) .edit" "padded"
+ok 6 press css ".todo-list li:nth-child(1) .edit" "Escape"
+ok 7 fill css ".new-todo" "   "
+ok 8 press css ".new-todo" "Enter"
+ok 9 expect-count css ".todo-list li" 1
+ok 10 expect-law
+passed 10 of 10

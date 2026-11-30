@@ -1,0 +1,20 @@
+test "Stopwatch: reload keeps the laps"
+ok 1 expect-visible text "Lap 1: 0:00.50"
+ok 2 click role button "Start"
+ok 3 advance 300
+ok 4 click role button "Lap"
+ok 5 expect-storage "laps" "50\n30"
+ok 6 reload
+ok 7 expect-subs 0
+ok 8 expect-text css "#clock" "0:00.00"
+ok 9 expect-visible role button "Start"
+ok 10 expect-visible text "Lap 2: 0:00.30"
+ok 11 expect-visible text "2 laps"
+ok 12 click role button "Start"
+ok 13 advance 200
+ok 14 expect-text css "#clock" "0:00.20"
+ok 15 click role button "Stop"
+ok 16 click role button "Reset"
+ok 17 expect-no-storage "laps"
+ok 18 expect-law
+passed 18 of 18

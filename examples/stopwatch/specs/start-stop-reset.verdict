@@ -1,0 +1,22 @@
+test "Stopwatch: start, lap, stop, reset"
+ok 1 click role button "Start"
+ok 2 expect-subs 1
+ok 3 advance 1250
+ok 4 expect-text css "#clock" "0:01.25"
+ok 5 click role button "Lap"
+ok 6 expect-storage "laps" "125"
+ok 7 expect-visible text "Lap 1: 0:01.25"
+ok 8 expect-visible text "1 lap"
+ok 9 advance 500
+ok 10 click role button "Stop"
+ok 11 expect-subs 0
+ok 12 expect-text css "#clock" "0:01.75"
+ok 13 expect-disabled role button "Lap" true
+ok 14 advance 1000
+ok 15 expect-text css "#clock" "0:01.75"
+ok 16 click role button "Reset"
+ok 17 expect-text css "#clock" "0:00.00"
+ok 18 expect-visible text "Press Lap while the watch runs."
+ok 19 expect-no-storage "laps"
+ok 20 expect-law
+passed 20 of 20

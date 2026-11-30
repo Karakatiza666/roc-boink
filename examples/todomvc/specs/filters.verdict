@@ -1,0 +1,25 @@
+test "TodoMVC: the filters show their todos"
+ok 1 fill css ".new-todo" "One"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Two"
+ok 4 press css ".new-todo" "Enter"
+ok 5 fill css ".new-todo" "Three"
+ok 6 press css ".new-todo" "Enter"
+ok 7 check css ".todo-list li:nth-child(2) .toggle"
+ok 8 expect-visible css ".filters li:nth-child(1) a.selected"
+ok 9 click css ".filters li:nth-child(2) a"
+ok 10 advance 400
+ok 11 expect-count css ".todo-list li" 2
+ok 12 expect-text css ".todo-list li:nth-child(1) label" "One"
+ok 13 expect-text css ".todo-list li:nth-child(2) label" "Three"
+ok 14 expect-visible css ".filters li:nth-child(2) a.selected"
+ok 15 expect-text css ".todo-count" "2 items left"
+ok 16 click css ".filters li:nth-child(3) a"
+ok 17 advance 400
+ok 18 expect-count css ".todo-list li" 1
+ok 19 expect-text css ".todo-list li:nth-child(1) label" "Two"
+ok 20 click css ".filters li:nth-child(1) a"
+ok 21 advance 400
+ok 22 expect-count css ".todo-list li" 3
+ok 23 expect-law
+passed 23 of 23

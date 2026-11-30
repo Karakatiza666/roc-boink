@@ -193,7 +193,8 @@ pub noinline fn animBits(name: []const u8, value: ?[]const u8) u8 {
 pub const ALL: u64 = 0xFFFF_FFFF_FFFF_FFFF;
 
 /// Op KEYED with this `n`: a label table (`a`: the names of the mask bits of the ops
-/// under it). One child; no node and no slot.
+/// under it). One child; no node and no slot. A write base under it ends it (`BASE_MARK`).
+/// A mask with no table around it reads all (EM1; a DEBUG engine reports it).
 pub const LABEL_TABLE: u32 = 2;
 
 /// Op KEYED with this `n`: a label scope (`a`: its labels, split by a space). The same as
@@ -209,7 +210,10 @@ pub const LABEL_MARK: u8 = 1;
 /// a component's handlers name the paths of its own state, and its use gives the base
 /// (`/rows[].c`). A relative base joins to the base around it (a component in a component),
 /// else to the label scope. The base crosses into the templates the engine compiles on its
-/// own with the label scope (LC1).
+/// own with the label scope (LC1). The label table around it does not (EM1): a base is
+/// where a component's ops start in its parent's op list (op 100 splices them right
+/// after it), and the parent's table does not name the component's mask bits; the
+/// component's own table, its first op, does.
 pub const BASE_MARK: u8 = 2;
 
 /// The event of a handler op's `a`: the text before the first space (its write labels follow).
@@ -379,6 +383,9 @@ pub const Options = struct {
     gates: bool = true,
     /// Read the read and write sets in `b` (5.11). false: every hole and handler has ALL.
     sets: bool = false,
+    /// Count the masks read with no label table around them (`NO_TABLE`), which the
+    /// engine's debug check reports (EM1). A DEBUG engine only: 0 B in release.
+    debug: bool = false,
 };
 
 /// `Op` has the fields code, n, a, b (type `S`) and text, keys, act, branch (type `F`).
@@ -615,6 +622,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         const Self = @This();
 
+        /// The masks read with no label table around them since the engine last looked (they
+        /// read all; `setOf`). Counted only with `opts.debug` (EM1).
+        pub var NO_TABLE: u32 = 0;
+
         /// The ops are the child of a derive with `n` 0 (the engine sets it while it compiles
         /// one): a read outside any label scope is a read of DERIVE_PLACE, not of all.
         pub var IN_DERIVE: bool = false;
@@ -718,6 +729,26 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         pub fn pathAt(k: u32) []const u8 {
             const t = PTEXT.items;
             return t[k + PHEAD ..][0 .. @as(u32, t[k + 1]) | @as(u32, t[k + 2]) << 8];
+        }
+
+        /// The text of read set `m` (the `deps` of a hole or slot), as `boink explain` prints a
+        /// read set: its paths split by a space, in the order the app first read them; `all` for
+        /// ALL, `none` for the empty set. Bit 63 stands for every path past the 63rd, so it lists
+        /// all of them. The place of a derive is `(derive)`. For the reactivity counters of the
+        /// check and spec hosts (RT1a); a release host does not call it.
+        pub fn readText(gpa: Allocator, m: u64, out: *std.ArrayList(u8)) Allocator.Error!void {
+            if (m == ALL) return out.appendSlice(gpa, "all");
+            if (m == 0) return out.appendSlice(gpa, "none");
+            var first = true;
+            var r: u32 = 0;
+            while (r < PTEXT.items.len) : (r = nextPath(r)) {
+                const bt = PTEXT.items[r];
+                if (bt == NO_BIT or m & @as(u64, 1) << @intCast(bt) == 0) continue;
+                if (!first) try out.append(gpa, ' ');
+                first = false;
+                const p = pathAt(r);
+                try out.appendSlice(gpa, if (sameStr(p, DERIVE_PLACE)) "(derive)" else p);
+            }
         }
 
         /// Append path id `k` to `l` unless it has it.
@@ -995,7 +1026,12 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (t.len > 0 and (t[0] < '0' or t[0] > '9')) return c.underScope(t, read);
             const mask = if (t.len > 0) depsOf(t, 0) else mask_in;
             if (mask == ALL) return c.underScope("", read);
-            if (c.table.len == 0) return ALL;
+            // A mask with no table names nothing: read all, never nothing (EM1). boink
+            // always writes the table; a malformed or hand-written op list is told in DEBUG.
+            if (c.table.len == 0) {
+                if (opts.debug) NO_TABLE += 1;
+                return ALL;
+            }
             var m: u64 = 0;
             var x = mask;
             while (x != 0) : (x &= x - 1) {
@@ -1006,12 +1042,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             return m;
         }
 
-        /// The write set of the labels after a handler's event: each name under the scope.
+        /// The write set of the labels after a handler's event: each name under the scope
+        /// (under a write base, a relative name joins to the base: `underScope`).
         fn labelsSet(c: *Self, labels: []const u8) u64 {
-            // Under a write base its relative tokens join to the base (BASE_MARK).
-            const outer = c.scope;
-            defer c.scope = outer;
-            if (c.base.len > 0) c.scope = c.base;
             var m: u64 = 0;
             var k: usize = 0;
             while (tokenOf(labels, k).len > 0) : (k += 1) {
@@ -1024,7 +1057,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         /// The write set of the `=path` labels: the lists a handler changes only by its
-        /// edit reports (W5). `=` alone is the scope's labels.
+        /// edit reports (W5). `=` alone is the scope's labels. Under a write base a relative
+        /// `=path` joins to the base (`underScope`), as a write token does: a relative name in
+        /// a component is relative to its base. boink writes no `=path` in a component
+        /// (`editLists`), and `=/x` is unchanged.
         fn editsSet(c: *Self, labels: []const u8) u64 {
             var m: u64 = 0;
             var k: usize = 0;
@@ -1054,7 +1090,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
 
         /// Path `name` under the label scope: each scope label joined with it at a dot
         /// (wider than one label, never wrong). "" is the scope labels themselves, or all
-        /// outside any scope and at the root of an unbounded seeded child (`atSeed`).
+        /// outside any scope and at the root of an unbounded seeded child (`atSeed`). Under
+        /// a write base (BASE_MARK) a relative name joins to the base instead, for a read as
+        /// for a write (AW14b rule R); "" stays the label scope, so under a base a bare ""
+        /// (or `=` alone) is the label scope, where AW14 D2's swap in `labelsSet` gave the
+        /// base (boink writes no bare token in a component: `compEvent`).
         fn underScope(c: *Self, name: []const u8, read: bool) u64 {
             // Under a pair, `@local` is its first side and `@shared` its second (an item of an
             // `each_with` writes its item, or the shared state). Without a pair `@shared` is the
@@ -1065,13 +1105,14 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             if (name.len > 0 and name[0] == '/') return if (name.len == 1) ALL else pathSet(c.gpa, name[1..], read);
             if (name.len == 0 and (c.scope.len == 0 or c.atSeed())) return if (read and IN_DERIVE) pathSet(c.gpa, DERIVE_PLACE, true) else ALL;
             if (name.len == 0) return c.pathsOf(c.scope, read);
-            if (c.scope.len == 0) return pathSet(c.gpa, name, read);
-            if (inScope(c.scope, name)) return pathSet(c.gpa, name, read);
+            const sc = if (c.base.len > 0) c.base else c.scope;
+            if (sc.len == 0) return pathSet(c.gpa, name, read);
+            if (inScope(sc, name)) return pathSet(c.gpa, name, read);
             var buf: [256]u8 = undefined;
             var m: u64 = 0;
             var k: usize = 0;
             while (true) : (k += 1) {
-                const l = tokenOf(c.scope, k);
+                const l = tokenOf(sc, k);
                 if (l.len == 0) break;
                 // An item label (`[].n`, W6) joins with no dot: `rows[].n`.
                 const dot: usize = @intFromBool(name[0] != '[');
@@ -1332,7 +1373,9 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                     c.table = ka;
                 } else if (based) {
                     // A write base (BASE_MARK): a relative one joins to the base around it,
-                    // else to the label scope.
+                    // else to the label scope. The table around it is the parent's (EM1):
+                    // the component's masks read their own table, or all.
+                    c.table = "";
                     const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
                     if (j.ptr != labels.ptr) owned[0] = j;
                     c.base = j;
@@ -1360,7 +1403,8 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                             c.scope = both;
                             c.pair_at = p.*;
                         } else {
-                            const j = c.joinScope(c.scope, labels);
+                            // Under a write base a relative label joins to the base (rule R).
+                            const j = c.joinScope(if (c.base.len > 0) c.base else c.scope, labels);
                             if (j.ptr != labels.ptr) owned[0] = j;
                             c.scope = j;
                         }
@@ -1483,8 +1527,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                         .ix = ix.bits,
                         .ix_bit = ix.bit,
                         // The child of a switch, await or derive compiles on its own: it keeps
-                        // the context here (LC1). A `View.effect` branch is bounded by it.
-                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context(o.code == SWITCH and o.n == 2) else no_ctx,
+                        // the context here (LC1). A `View.effect` branch is bounded by it, and
+                        // so is a switch or await child under a write base (LC1b): its "" is
+                        // the use's scope, not all. A derive child keeps `DERIVE_PLACE`.
+                        .ctx = if (use_sets and (o.code == SWITCH or o.code == AWAIT or o.code == DERIVE)) c.context((o.code == SWITCH and o.n == 2) or (c.base.len > 0 and o.code != DERIVE)) else no_ctx,
                     });
                     b.nderives += @intFromBool(o.code == DERIVE and o.n == 1);
                     if (html) w.* = .{ .n = w.n + 1 };

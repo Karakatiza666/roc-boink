@@ -1,0 +1,30 @@
+test "TodoMVC: changes while a filter is on"
+ok 1 fill css ".new-todo" "One"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Two"
+ok 4 press css ".new-todo" "Enter"
+ok 5 fill css ".new-todo" "Three"
+ok 6 press css ".new-todo" "Enter"
+ok 7 check css ".todo-list li:nth-child(2) .toggle"
+ok 8 click css ".filters li:nth-child(2) a"
+ok 9 advance 400
+ok 10 check css ".todo-list li:nth-child(1) .toggle"
+ok 11 advance 400
+ok 12 expect-count css ".todo-list li" 1
+ok 13 expect-text css ".todo-list li:nth-child(1) label" "Three"
+ok 14 expect-text css ".todo-count" "1 item left"
+ok 15 click css ".filters li:nth-child(3) a"
+ok 16 advance 400
+ok 17 expect-text css ".todo-list li:nth-child(1) label" "One"
+ok 18 dblclick css ".todo-list li:nth-child(1) label"
+ok 19 fill css ".todo-list li:nth-child(1) .edit" "One edited"
+ok 20 press css ".todo-list li:nth-child(1) .edit" "Enter"
+ok 21 expect-text css ".todo-list li:nth-child(1) label" "One edited"
+ok 22 click css ".filters li:nth-child(1) a"
+ok 23 advance 400
+ok 24 expect-count css ".todo-list li" 3
+ok 25 expect-text css ".todo-list li:nth-child(1) label" "One edited"
+ok 26 expect-text css ".todo-list li:nth-child(2) label" "Two"
+ok 27 expect-text css ".todo-list li:nth-child(3) label" "Three"
+ok 28 expect-law
+passed 28 of 28

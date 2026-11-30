@@ -1,0 +1,7 @@
+test "Tasks: port calls get the spec's answers by their place"
+ok 1 answer-port 1 reply "42"
+ok 2 answer-port 2 throw "no handler"
+ok 3 click css "#port"
+ok 4 expect-text css "#port-out" "port: 42 no reply"
+ok 5 expect-law
+passed 5 of 5

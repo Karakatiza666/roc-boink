@@ -1,0 +1,15 @@
+test "TodoMVC: toggle-all completes and revives all"
+ok 1 fill css ".new-todo" "One"
+ok 2 press css ".new-todo" "Enter"
+ok 3 fill css ".new-todo" "Two"
+ok 4 press css ".new-todo" "Enter"
+ok 5 fill css ".new-todo" "Three"
+ok 6 press css ".new-todo" "Enter"
+ok 7 check css ".toggle-all"
+ok 8 expect-count css ".todo-list li.completed" 3
+ok 9 expect-text css ".todo-count" "0 items left"
+ok 10 uncheck css ".toggle-all"
+ok 11 expect-count css ".todo-list li.completed" 0
+ok 12 expect-text css ".todo-count" "3 items left"
+ok 13 expect-law
+passed 13 of 13
