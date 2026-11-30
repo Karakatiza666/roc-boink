@@ -50,7 +50,7 @@ jobs:
             echo "host=$(has host)"
             echo "probe=$(has probe)"
             echo "apps=$(list app)"
-            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
+            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant|ax) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
             echo "specs=$(list spec)"
             echo "bundles=$(list bundle)"
             echo "lives=$(list live)"
@@ -222,6 +222,7 @@ jobs:
             .tmp/macos/*.out
             .tmp/macos/*.err
             .tmp/macos/*.png
+            .tmp/macos/ax/
           include-hidden-files: true
           retention-days: 7
 

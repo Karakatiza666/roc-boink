@@ -66,6 +66,12 @@
 #                                      editMenuItem())` line), put in a copy of libhost.a, APP linked
 #                                      with it into .tmp/macos/APP.no-edit-menu (libhost.a is put back),
 #                                      and its edit steps run there: they must fail at a key
+#   scripts/macos.sh ax APP            the accessibility tree (item 3): `start`, then the `ax` step
+#                                      (test/Accessibility.swift) into .tmp/macos/ax/APP.ax, diffed
+#                                      against tests/macos/ax/APP.ax when there is one; with none (or
+#                                      with BOINK_AX_RECORD=1) the tree is recorded only, for a person
+#                                      to read and copy there. The role locators of the app's specs
+#                                      with no element of that role and name in the tree are reported
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -502,6 +508,70 @@ edit_mutant() { # app
 	return 1
 }
 
+# The role locators of the app's specs with no element of that role and name in an ax tree
+# (a report: a locator may name an element that only a later step makes).
+spec_roles() { # app ax
+	local scms=()
+	shopt -s nullglob
+	scms=("examples/macos/$1/specs/"*.scm)
+	shopt -u nullglob
+	[ ${#scms[@]} -gt 0 ] || return 0
+	python3 -I - "$2" "${scms[@]}" << 'EOF'
+import re, sys
+roles = {"button": ["button"], "checkbox": ["checkbox"], "textbox": ["textfield", "textarea"],
+         "slider": ["slider"], "combobox": ["popupbutton", "combobox"], "listbox": ["popupbutton", "combobox", "list"],
+         "radiogroup": ["radiogroup", "tabgroup"], "tablist": ["radiogroup", "tabgroup"],
+         "progressbar": ["progressindicator"], "img": ["image"], "separator": ["splitter"],
+         "list": ["table", "list", "outline"], "listitem": ["row"]}
+have = set()
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.lstrip().startswith("#"):
+        continue
+    m = re.match(r'\s*([a-z]+)(?:\.[a-z]+)?(?: ("(?:[^"\\]|\\.)*"))?', line)
+    if m:
+        have.add((m.group(1), m.group(2)))
+        have.add((m.group(1), None))
+seen = set()
+for scm in sys.argv[2:]:
+    for m in re.finditer(r'\(role ([a-z]+) :name ("(?:[^"\\]|\\.)*")', open(scm, encoding="utf-8").read()):
+        role, name = m.group(1), m.group(2)
+        if (role, name) in seen:
+            continue
+        seen.add((role, name))
+        want = None if name == '""' else name
+        if not any((r, want) in have for r in roles.get(role, [])):
+            print(f"  note: no element of role {'|'.join(roles.get(role, ['?']))} named {name} after the start (spec locator role {role})")
+EOF
+}
+
+# The accessibility tree (item 3).
+ax() { # app
+	local app=$1 code=0
+	local golden=tests/macos/ax/$1.ax out=$OUT/ax/$1.ax steps=$ROOT/$OUT/ax.steps
+	mkdir -p "$OUT/ax"
+	printf 'start\nax\n' > "$steps"
+	run_steps "$app" "$steps" "$OUT/$app.ax.out" || code=$?
+	show_err "$OUT/$app.ax.err" "ax $app"
+	if [ "$code" -ne 0 ] || ! grep -qx '> ax' "$OUT/$app.ax.out"; then
+		sed 's/^/  /' "$OUT/$app.ax.out" | tail -20
+		echo "macos: FAIL ax $app: the run failed (exit $code)"
+		return 1
+	fi
+	sed '1,/^> ax$/d' "$OUT/$app.ax.out" > "$out"
+	echo "macos: ax $app: $(wc -l < "$out" | tr -d ' ') lines, $(grep -c ' unnamed$' "$out" || true) unnamed controls, the tree:"
+	sed 's/^/  /' "$out"
+	spec_roles "$app" "$out"
+	if [ -f "$golden" ] && [ -z "${BOINK_AX_RECORD:-}" ]; then
+		if ! diff -u "$golden" "$out"; then
+			echo "macos: FAIL ax $app: the tree differs from $golden"
+			return 1
+		fi
+		echo "macos: ax $app: pass (the tree equals $golden)"
+	else
+		echo "macos: ax $app: recorded, not compared (no $golden): read $out in the artifact, then copy it there"
+	fi
+}
+
 # The examples of a word: APP, or every example for `all`.
 apps_of() { # word
 	local f
@@ -522,8 +592,8 @@ checks() { # gated|report list
 		[ -n "$kind" ] || continue
 		for app in $(apps_of "$word"); do
 			case $tier/$kind in
-			gated/edit | gated/edit-mutant) todo+=("$kind $app") ;;
-			report/edit | report/edit-mutant) ;;
+			gated/edit | gated/edit-mutant | gated/ax) todo+=("$kind $app") ;;
+			report/edit | report/edit-mutant | report/ax) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -634,6 +704,7 @@ timing) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh timing APP FLAGS" >&2; e
 spec) [ $# -eq 3 ] || { echo "usage: scripts/macos.sh spec APP SPEC" >&2; exit 2; }; spec "$2" "$3" ;;
 edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; edit "$2" ;;
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
+ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;
 bundle) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle APP" >&2; exit 2; }; bundle "$2" ;;
 bundle-check) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh bundle-check APP" >&2; exit 2; }; bundle_check "$2" ;;
