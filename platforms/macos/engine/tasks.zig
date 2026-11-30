@@ -23,9 +23,9 @@
 //!   (`boink_engine_http_done`, `wakeIf`), the way the DVUI real host's completions do;
 //!   its timeout is a scheduler timer (the fake clock in step runs), and a canceled task
 //!   cancels its request (`boink_host_http_cancel`). Storage and picked files (kinds 70 to
-//!   73, 80 to 84; M11, M13) are `store.zig`'s, at once; a save (82) waits for the save
-//!   panel the same way (`boink_host_save`, `boink_engine_save_done`). Every other kind
-//!   answers status 0 at once.
+//!   73, 80 to 84; M11, M13) are the store's (hostlib/store.zig), at once; a save (82)
+//!   waits for the save panel the same way (`boink_host_save`, `boink_engine_save_done`).
+//!   Every other kind answers status 0 at once.
 //! - **Running**: the adapter calls `run` at the end of every entry. It runs turns while
 //!   a task is runnable now (at most `MAX_TURNS`), then asks for its next wake: a TIMER
 //!   record with the id `TASK_TIMER` (0 ms when a task yielded into the next turn).
@@ -52,7 +52,8 @@ const sched_mod = @import("sched");
 const engine = @import("root.zig");
 const adapter = @import("adapter.zig");
 const workers = @import("workers.zig");
-const store = @import("store.zig");
+const Store = @import("store");
+const store = &engine.store;
 
 pub const guard = sched_mod.guard;
 const A = engine.A;
@@ -569,7 +570,7 @@ pub fn call(kind: u32, num: u64, text: []const u8, body: []const u8) Answer {
 /// Kind 16: the hash of `bytes` by the algorithm named in `alg` (status 0: unknown).
 fn digest(alg: []const u8, bytes: []const u8) Answer {
     var out: [64]u8 = undefined;
-    const h = store.digest(alg, bytes, &out) orelse return answer(0, 0, "unknown digest");
+    const h = Store.digest(alg, bytes, &out) orelse return answer(0, 0, "unknown digest");
     return answerBytes(200, 0, "", h);
 }
 
@@ -577,7 +578,7 @@ fn digest(alg: []const u8, bytes: []const u8) Answer {
 //
 // Kinds 80 (read: `text` "" the whole file, or "START\tLEN"), 81 (digest: `text` the
 // algorithm) and 84 (URL) of a handle `num`: 4 when it went, 8 a whole read over 256 MiB
-// (`num` the size), 6 unreadable (`text` why). `store.zig` reads on the main thread.
+// (`num` the size), 6 unreadable (`text` why). The store reads on the main thread.
 
 fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     const f = store.find(num) orelse return answer(4, 0, "");
@@ -601,7 +602,7 @@ fn fileCall(kind: u32, num: u64, text: []const u8) Answer {
     defer gpa.free(bytes);
     if (kind == 80) return answerBytes(200, 0, "", bytes);
     var out: [64]u8 = undefined;
-    const h = store.digest(text, bytes, &out) orelse return answer(6, 0, "unknown digest");
+    const h = Store.digest(text, bytes, &out) orelse return answer(6, 0, "unknown digest");
     return answerBytes(200, 0, "", h);
 }
 

@@ -294,6 +294,10 @@ pub fn build(b: *std.Build) void {
     // with both outputs, the keyed plan, the LIS).
     const hostlib_test = b.addTest(.{ .root_module = hostlib_native });
     test_native.dependOn(&b.addRunArtifact(hostlib_test).step);
+    // The native hosts' store (hostlib/store.zig; not in hostlib/root.zig): keys order, the
+    // handle bound, range reads, handle ids after a fresh start. Its libc reads need libc.
+    const store_test = b.addTest(.{ .name = "hostlib-store", .root_module = b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = native, .link_libc = true }) });
+    test_native.dependOn(&b.addRunArtifact(store_test).step);
     const harness = b.addSystemCommand(&.{ "node", "--test", "tests/check_*.mjs" });
     harness.setCwd(b.path("reference/joy"));
     harness.setEnvironmentVariable("JOY_OPT", opt);
@@ -568,6 +572,7 @@ fn addMacosLinux(b: *std.Build, roc: []const u8) void {
         .imports = &.{
             .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = linux, .optimize = .ReleaseSafe }) },
             .{ .name = "sched", .module = macosSched(b, linux, .ReleaseSafe) },
+            .{ .name = "store", .module = hostStore(b, linux, .ReleaseSafe) },
         },
     }) });
     const install = b.addInstallFileWithDir(host.getEmittedBin(), .{ .custom = "macos-linux" }, "libhost.a");
@@ -640,6 +645,7 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
             .imports = &.{
                 .{ .name = "boink_engine", .module = b.createModule(.{ .root_source_file = b.path("hostlib/engine/root.zig"), .target = target, .optimize = optimize }) },
                 .{ .name = "sched", .module = macosSched(b, target, optimize) },
+                .{ .name = "store", .module = hostStore(b, target, optimize) },
             },
         }),
     });
@@ -650,6 +656,12 @@ fn macosEngineLib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std
 /// and guard.zig), shared unchanged.
 fn macosSched(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.createModule(.{ .root_source_file = b.path("platforms/dvui/host/sched.zig"), .target = target, .optimize = optimize });
+}
+
+/// Storage and picked files (hostlib/store.zig, M11, M13): the macOS adapter's store, shared
+/// with the native hosts that keep theirs in Zig. hostlib/root.zig does not import it.
+fn hostStore(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.createModule(.{ .root_source_file = b.path("hostlib/store.zig"), .target = target, .optimize = optimize });
 }
 
 // ==================================================================== Tailwind (CSS M2)
