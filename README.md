@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb` (`sudo apt install xvfb`) for the desktop platform's window checks (`desktop-window`, `desktop-windows`, `desktop-dev-window`, `desktop-a11y`): they run on a hidden X display, so no window opens on yours.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
