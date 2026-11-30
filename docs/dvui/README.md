@@ -2,7 +2,7 @@
 
 > **Frozen.** As of 2026-11-21 the DVUI desktop platform gets bug fixes only, no new features.
 > It is superseded by the Blitz platform (`platforms/blitz`).
-> It is kept as a working reference and fallback until the new platform reaches parity.
+> It is kept as a working reference and fallback.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
 >
 > **Exception: templates.** Since 2026-11-26 (decision D2 of [docs/TEMPLATE_TARGETS.md](../TEMPLATE_TARGETS.md), section 3.4) a DVUI app can write its view as a `.boink` template. Templates go through the schema `packages/dvui/boink.zon` and the `Style.*_wire` encoders; the host, the widgets and `Dvui.roc` stay frozen. See [TEMPLATES.md](TEMPLATES.md).

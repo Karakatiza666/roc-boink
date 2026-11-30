@@ -105,7 +105,8 @@ Template(s) := { ops : List(Template.Op(s)), gates : List(Box((Template.Pair(s) 
 	## `lower` for a host that reports an item action outside its list
 	## (`remove_if`, `on_list`, `on_select` outside an `each`/`each_sel`): such an
 	## action is op 15 (`a` the event, `b` the function) instead of nothing. The
-	## desktop platform uses it; the web platform uses `lower_await`, so its apps carry
+	## native platforms use it (Blitz and DVUI through `lower_await_checked`, macOS); the
+	## DVUI host reports the op. The web platform uses `lower_await`, so its apps carry
 	## no code for it (an op of its own cost every web app 0.1 to 0.35 KB).
 	lower_checked : View(s), (U32 -> Ctx(s)) -> Template(s)
 	lower_checked = |node, ctx| lower_node([node], { ctx, settle!: |_, _| {} }, stubs({}), lower_attr_checked)
@@ -213,7 +214,7 @@ lower_node = |roots, pf, st, la| {
 
 # A `RemoveIf`, `OnList` or `Select` outside an `each` (or `each_sel`) does
 # nothing. Inside, `each` made it an `On`. Outside, `lower_checked` makes it op
-# 15, which the desktop host reports when it compiles the template (at startup,
+# 15, which the DVUI host reports when it compiles the template (at startup,
 # or when a switch branch first shows).
 lower_attr : Attr(s), Pf(s), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
 lower_attr = |at, pf, st, a|
@@ -228,7 +229,7 @@ lower_attr = |at, pf, st, a|
 	}
 
 # `lower_attr`, and an item action outside its list is op 15 (`a` the event,
-# `b` the function) for the desktop host's startup check.
+# `b` the function) for the DVUI host's startup check.
 lower_attr_checked : Attr(s), Pf(s), Stubs(s), List(Template.Op(s)) -> List(Template.Op(s))
 lower_attr_checked = |at, pf, st, a|
 	match at {
@@ -361,7 +362,7 @@ expect {
 }
 
 # Handlers and subscriptions. A `RemoveIf` outside an `each` gives no op (op 15 with
-# `lower_checked`, which the desktop host reports); inside, a handler with `n` 1 (drop self:
+# `lower_checked`, which the DVUI host reports); inside, a handler with `n` 1 (drop self:
 # `each` is a stored list, docs/BOINK_WRITES.md 3.3). `OnList` gives code 21. The
 # each has its stored mark before it: op 7, the label mark and `=` (W5).
 expect {

@@ -4,14 +4,14 @@ Boink, the Shpadoinkle architecture in Roc.
 
 > **Frozen: the DVUI desktop platform.** As of 2026-11-21 the DVUI platform (`platforms/dvui`, `packages/dvui`, `docs/dvui`) gets bug fixes only, no new features. The web platform is not affected.
 > It is superseded by the Blitz platform (`platforms/blitz`).
-> It is kept as a working reference and fallback until the new platform reaches parity.
+> It is kept as a working reference and fallback.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](docs/gpu/DVUI-FROZEN.md).
 
 The [Shpadoinkle](https://shpadoinkle.org/concepts) UI model in [Roc](https://roc-lang.org) for the browser. A view is a pure function of one model, and an event handler is a continuation (`Model -> Model`). There is no `Msg` type and no `update` function to write.
 
 It runs on the Boink block platform (`platforms/web/`), which updates only the DOM nodes that changed.
 
-For native Linux desktop apps (a GPU UI drawn with DVUI, plus tasks, HTTP(S), stdio and WebSockets), see [docs/dvui/README.md](docs/dvui/README.md); that platform is frozen (below). The design is in [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](docs/BOINK_LAYERS_AND_TEMPLATES.md).
+For native desktop apps there is the Blitz platform (`platforms/blitz`), which takes the same HTML views and CSS: [docs/RECIPES.md](docs/RECIPES.md#5-desktop-on-blitz), recipe 5. The DVUI platform (native Linux apps, a GPU UI drawn with DVUI: [docs/dvui/README.md](docs/dvui/README.md)) is frozen (above). The design is in [docs/BOINK_SIGNALS.md](docs/BOINK_SIGNALS.md), and the layers in [docs/BOINK_LAYERS_AND_TEMPLATES.md](docs/BOINK_LAYERS_AND_TEMPLATES.md).
 
 The block platform has three layers, each its own Roc package:
 
@@ -23,7 +23,7 @@ The block platform has three layers, each its own Roc package:
 
 The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type. The release name is the name of a bundle in a release (`urls.txt`, `CHANGELOG.md`); the header alias is the short name an app header gives it (Roc aliases cannot contain `-`).
 
-Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, SSR with hydration, desktop, macOS, tests): [docs/RECIPES.md](docs/RECIPES.md).
+Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, SSR with hydration, desktop with Blitz or DVUI, macOS, tests): [docs/RECIPES.md](docs/RECIPES.md).
 
 ## Layout
 
@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb` (`sudo apt install xvfb`) for the desktop platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display, so no window opens on yours.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb` (`sudo apt install xvfb`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display, so no window opens on yours.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
@@ -108,12 +108,12 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-dvui` | 1.3 GiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
-| `zig build spec-blitz` (desktop host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
-| `zig build spec-blitz-1`, `spec-blitz-2` (desktop host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
+| `zig build spec-blitz` (Blitz host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
+| `zig build spec-blitz-1`, `spec-blitz-2` (Blitz host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
-| `scripts/blitz.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
+| `scripts/blitz.sh host` (cargo build of the Blitz host) | 5.0 GiB | heavy |
 
-`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the desktop specs `zig build spec-blitz` are the parts `spec-blitz-1` and `spec-blitz-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-blitz` and its parts, the `blitz-test-*` parts) is heavy unless `scripts/blitz.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the Blitz specs `zig build spec-blitz` are the parts `spec-blitz-1` and `spec-blitz-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the Blitz host when it is stale (`spec-blitz` and its parts, the `blitz-test-*` parts) is heavy unless `scripts/blitz.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 
@@ -162,7 +162,7 @@ State that many components use lives in the `shared` field of the model. A compo
 
 ### Tasks
 
-A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as the desktop's `Dvui`, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](docs/dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
+A handler can start an `Io` task: direct-style code that waits in place (JSPI, `WebAssembly.Suspending`) and changes the model with `io.write!`. `Html` has the same task handlers as `Dvui`, the DVUI platform's vocabulary, with the same types, so the code ports unchanged ([docs/dvui/CONCEPTS.md](docs/dvui/CONCEPTS.md) explains tasks; [docs/gpu/DESIGN.md](docs/gpu/DESIGN.md) 5.1 and 5.2 give the rules):
 
 | Handler | Meaning |
 |---|---|
@@ -190,7 +190,7 @@ el("input", [on_input_latest("search", |q, m| { ..m, query: q, hits: "searching.
 
 A wait (`request!`, `get_text!`, `sleep!`, `yield!`, `when!`) gives `Err(Canceled)` once the task is canceled, and the runtime aborts its fetch or timer; a canceled task's writes are dropped. `io.defer!` writes apply when the task ends, however it ends. A task that ends with another error is reported in `app.taskErrors`, `app.taskFailures` (with the task path) and the console. Stdin, files and processes are desktop-only (status 3). Example: `examples/search.roc`.
 
-`pf.Task` (structured concurrency) and `pf.WebSocket` have the desktop's API, so task code that uses them compiles for both platforms:
+`pf.Task` (structured concurrency) and `pf.WebSocket` have the same API on the web, Blitz and DVUI platforms, so task code that uses them compiles for each:
 
 ```roc
 import pf.Task
@@ -368,7 +368,7 @@ Every host uses one engine (`hostlib/engine/`) and one core package. A new front
 | `hostlib/engine/` (engine, template compiler, keyed reconcile, LIS; no tests) | 3,367 Zig | every host |
 | `packages/core/` | 3,747 Roc | every host |
 | Web adapter (`platforms/web/host/`, `platforms/web/www/runtime.js`) | 3,432 Zig, 1,595 JS | web |
-| Desktop adapter (`platforms/blitz/engine/`) | 2,633 Zig | Blitz desktop |
+| Blitz adapter (`platforms/blitz/engine/`) | 2,633 Zig | Blitz |
 | DVUI adapter (`platforms/dvui/host/engine/`) | 499 Zig | DVUI |
 
 | A new target gets | A new target writes |

@@ -21,7 +21,7 @@ All commands run from the repo root after `scripts/fetch-tools.sh` (README, [Set
 | [2. SPA served by basic-webserver](#2-spa-served-by-basic-webserver) | the browser (wasm) | a basic-webserver app: the files, deep links, 404s, a CSP | web, core, html; basic-webserver |
 | [3. SSR with hydration](#3-ssr-with-hydration) | the server (native Roc), per request; the browser adopts the nodes | a basic-webserver app that imports the app's library | a library on core and html; a web client; a basic-webserver server |
 | [4. Build-time prerender](#4-build-time-prerender-the-hydration-test) | the build (Node and the app's wasm) | `serve.mjs` | the test of hydration, not a deployment |
-| [5. Desktop on Blitz](#5-desktop-on-blitz) | a native window | none | desktop, core, html |
+| [5. Desktop on Blitz](#5-desktop-on-blitz) | a native window | none | blitz, core, html |
 | [6. Desktop on DVUI](#6-desktop-on-dvui) | a native window (GPU) | none | dvui, core, dvui vocabulary |
 | [7. macOS](#7-macos) | a native window (AppKit) | none | macos, core, macos vocabulary |
 | [8. Tests: TestHost and specs](#8-tests-testhost-and-specs) | none (a model) | none, or a test server | core; the spec runners |
@@ -258,11 +258,11 @@ scripts/blitz.sh build examples/blitz/counter.roc   # build an app, print the bi
 scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it in a window
 ```
 
-An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on the desktop too (`--host=blitz`), and `scripts/package-blitz.sh` makes an SDK archive with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
+An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
 ## 6. Desktop on DVUI
 
-`platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz desktop (recipe 5) supersedes it.
+`platforms/dvui` with `packages/dvui`: a GPU UI drawn with [DVUI](https://github.com/david-vanderson/dvui) on SDL3 on Linux, with tasks, HTTP(S), stdio and WebSockets. The platform gets bug fixes only; the Blitz platform (recipe 5) supersedes it.
 
 ```sh
 tools/zig/zig build dvui-run -Ddvui -Dapp=examples/dvui/todos.roc

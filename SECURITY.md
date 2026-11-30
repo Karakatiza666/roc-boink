@@ -6,7 +6,30 @@ Report a vulnerability privately through GitHub's "Report a vulnerability" (Secu
 the repository), not in a public issue. Say which package or platform, which version or
 commit, and how to reproduce it.
 
-## What the desktop platform does
+## What the Blitz platform does
+
+- **TLS.** HTTPS and `wss://` use rustls. Certificates are checked against the system's
+  roots, or against the Mozilla roots compiled in when the system has none.
+  `BOINK_CA_FILE=<pem>` adds certificates to trust. A `BOINK_CA_FILE` that cannot be read is
+  reported on standard error, and the other roots are still used. There is no switch that
+  turns verification off.
+- **No ambient authority is a goal, not a fact.** As on the DVUI platform (below): tasks can
+  use the network, standard input and output, files, child processes and the user's desktop
+  (`pf.Desktop`), `Io.restrict` narrows an `Io`, and it is not a sandbox.
+- **Child processes** get the app's environment and their own process group. Arguments are
+  passed as a list (no shell).
+- **Page resources.** The page loads images, stylesheets and fonts only from the app's
+  embedded assets (`asset:` and relative URLs). Any other URL (http, https, file) is refused
+  and not fetched.
+- **Files.** `File.write!` replaces a file atomically (a temporary file in the same
+  directory, synced, renamed). The app's stored data (`Ctx.storage_set!`) is a JSON file in
+  `$XDG_DATA_HOME/<app>/` (`BOINK_APP_NAME` or the executable's name), unencrypted, on the
+  user's machine.
+- **Limits.** HTTP response bodies (256 MiB, `Io.Request.max_bytes`), WebSocket messages
+  (16 MiB by default), file reads (256 MiB, `File.read_max!`), `Process.run!` output (16 MiB)
+  and a spawned child's unread output (1 MiB) are bounded.
+
+## What the DVUI platform does
 
 - **TLS.** HTTPS and `wss://` use the `tls-records` package (TLS 1.2 and 1.3, in the host).
   Certificates are checked against the system's CA bundle (`/etc/ssl/certs`), loaded at the

@@ -2,7 +2,7 @@
 
 > **Frozen.** As of 2026-11-21 this package gets bug fixes only, no new features.
 > It is superseded by the Blitz platform (`platforms/blitz`).
-> It is kept as a working reference and fallback until the new platform reaches parity.
+> It is kept as a working reference and fallback.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../../docs/gpu/DVUI-FROZEN.md).
 
 `Dvui` is the view vocabulary for `platforms/dvui` (windows, layout, widgets, typed events).
