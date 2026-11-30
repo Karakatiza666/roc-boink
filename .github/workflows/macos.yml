@@ -760,3 +760,56 @@ jobs:
             .tmp/safari/lines/*.txt
           include-hidden-files: true
           retention-days: 7
+
+  # The run's jobs in one table, so that a job that never got a runner ("The job was not acquired by Runner of
+  # type hosted even after multiple attempts": cancelled with no step run) shows apart from a failure. It runs on
+  # ubuntu (no Mac minutes) and fails the run only for a real failure.
+  summary:
+    if: ${{ always() }}
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, bundles, releases, probe, outside, safari]
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    steps:
+      - name: table of the jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
+          python3 - << 'PY' | tee table.md >> "$GITHUB_STEP_SUMMARY"
+          import json
+          # --paginate prints one JSON object per page.
+          dec, text, i, jobs = json.JSONDecoder(), open("jobs.json").read(), 0, []
+          while i < len(text):
+              if text[i].isspace():
+                  i += 1
+                  continue
+              obj, i = dec.raw_decode(text, i)
+              jobs += obj["jobs"]
+          rows, failed = [], 0
+          for j in sorted(jobs, key=lambda j: j["name"]):
+              if j["name"] == "summary":
+                  continue
+              ran = [s for s in j.get("steps", []) if s.get("conclusion") not in (None, "skipped")]
+              c = j.get("conclusion")
+              if c == "success":
+                  word = "passed"
+              elif c == "failure":
+                  word, failed = "failed", failed + 1
+              elif c == "skipped":
+                  word = "skipped"
+              elif c == "cancelled" and not ran:
+                  word = "no runner (cancelled with no step run)"
+              elif c == "cancelled":
+                  word = "cancelled"
+              else:
+                  word = str(c)
+              rows.append("| %s | %s | %d |" % (j["name"], word, len(ran)))
+          print("## Jobs\n\n| job | result | steps run |\n|---|---|---|")
+          print("\n".join(rows))
+          print("\n%d failed." % failed)
+          open("failed.txt", "w").write(str(failed))
+          PY
+          test "$(cat failed.txt)" = 0
