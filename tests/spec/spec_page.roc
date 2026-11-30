@@ -5,7 +5,7 @@ app [Model, init!, view] {
 	spec: "../../packages/spec/main.roc",
 }
 
-import html.Html exposing [attr, el, every, on, on_click, on_input, on_submit, on_url_change, text, text_of]
+import html.Html exposing [attr, el, every, on, on_click, on_file, on_input, on_submit, on_url_change, text, text_of]
 import core.View
 import core.Ctx
 import spec.Native
@@ -17,15 +17,16 @@ import "specs/fields.scm" as fields_spec : Str
 # element for each locator kind (role, label by `<label for>`, `aria-label` and
 # `aria-labelledby`, text, test-id, css), an `every` (the test clock) and a `url`
 # subscription (`navigate`). specs/steps.scm: the steps of tests/spec/Missing.roc
-# (focus, blur, select-option, submit, pointer-down, pointer-up, dblclick, marks) and press. Each spec runs on
+# (focus, blur, select-option, submit, pointer-down, pointer-up, dblclick, marks), press, and
+# a file input that counts its `drop` events (`drop` and `files` on it). Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
 # with equal verdict lines. specs/fields.scm: the steps of the desktop spec driver (6.2),
 # on the desktop runner too (scripts/spec-driver.sh); its checkbox counts its `click`
 # events, so a `check` that only sets `checked` fails it.
-Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64 }
+Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64, picked : Str, drops : U64 }
 
 start : Model
-start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0 }
+start = { clicks: 0, name: "", ticks: 0, at: 0, path: "", size: "", sent: "", downs: 0, ups: 0, taps: 0, doubles: 0, agrees: 0, picked: "", drops: 0 }
 
 init! : Str, Ctx(Model) => Model
 init! = |_flags, _ctx| start
@@ -62,6 +63,8 @@ view =
 			),
 			el("input", [attr("type", "checkbox"), attr("aria-label", "Agree"), on("click", |_, m| { ..m, agrees: m.agrees + 1 })], []),
 			el("div", [attr("data-testid", "agree-clicks")], [text_of(|m| "clicks ${m.agrees.to_str()}")]),
+			el("input", [attr("type", "file"), attr("aria-label", "Pick"), on_file(|info, m| { ..m, picked: info.name }), on("drop", |_, m| { ..m, drops: m.drops + 1 })], []),
+			el("div", [attr("data-testid", "picked")], [text_of(|m| "picked ${m.picked}, drops ${m.drops.to_str()}")]),
 			el("span", [attr("id", "tick-label")], [text("Ticks")]),
 			el("output", [attr("aria-labelledby", "tick-label")], [text_of(|m| "${m.ticks.to_str()} at ${m.at.to_str()}")]),
 			el("p", [attr("class", "path")], [text_of(|m| "at ${m.path}")]),

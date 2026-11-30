@@ -920,10 +920,13 @@ byte_order = |x, y| {
 # `files` and `drop`: the setup's files by name get handles (at most `max_files` live;
 # the rest are refused) and the element gets them: a file button its `files` event, a
 # drop zone (`drop`) its `files` event, a web file input its `change` with the first file.
+# A drop on a file input is the web runner's (BOINK_SPECS 6.17): the input's `drop`
+# handlers run first, then its `change` (no handler cancels a drop: runtime.js calls
+# `preventDefault` only for `submit` and the key subscriptions).
 pick : State(s), Step.Loc, List(Str), Bool -> Try(State(s), Stop(s))
 pick = |st, loc, names, dropped| {
 	(_, e) = actionable(st, loc)?
-	want = if (dropped) ["drop-zone"] else ["file-button", "input"]
+	want = if (dropped) ["drop-zone", "input"] else ["file-button", "input"]
 	if !want.contains(e.tag) {
 		return Err(Fail("${if (dropped) "drop" else "files"} needs ${Str.join_with(want.map(|w| "<${w}>"), " or ")}, got <${e.tag}>"))
 	}
@@ -942,7 +945,8 @@ pick = |st, loc, names, dropped| {
 		}
 	}
 	if e.tag == "input" {
-		event_with($st, e.node, "change", $lines.first() ?? "")
+		st1 = if (dropped) event_with($st, e.node, "drop", "")? else $st
+		event_with(st1, e.node, "change", $lines.first() ?? "")
 	} else {
 		event_with($st, e.node, "files", Str.join_with([$refused.to_str()].concat($lines), "\n"))
 	}

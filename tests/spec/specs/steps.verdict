@@ -20,5 +20,9 @@ ok 18 dblclick test-id "twice"
 ok 19 expect-text test-id "twice" "clicks 2, double 1"
 ok 20 click role button "Add"
 ok 21 expect-same-node role button "Add" "add"
-ok 22 expect-law
-passed 22 of 22
+ok 22 drop label "Pick" "a.txt"
+ok 23 expect-text test-id "picked" "picked a.txt, drops 1"
+ok 24 files label "Pick" "b.txt"
+ok 25 expect-text test-id "picked" "picked b.txt, drops 1"
+ok 26 expect-law
+passed 26 of 26
