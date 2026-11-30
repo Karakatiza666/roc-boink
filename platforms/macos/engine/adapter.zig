@@ -28,6 +28,11 @@
 //!   wake is a TIMER record with the reserved id `TASK_TIMER`: when it is due, the host
 //!   calls `boink_engine_timer(TASK_TIMER, now)` as for any timer, and that entry runs the
 //!   tasks again. So the Swift host and the fake clocks need nothing for tasks.
+//! - Task nodes (`View.task`, `View.effect`, `<boink:effect>`: a subscription of kind
+//!   "task"): no SUB record. The adapter queues the start of each one that mounts, drops
+//!   it when the node goes first (`unsub`), and at the end of the entry runs its starter
+//!   (the subscription's acts, as `fire` does), so the node's block owns the task: a
+//!   freed block (a removed row, a hidden part) cancels it. So the hosts need nothing.
 //! - Awaits (step M10): `startAwait` makes the pending part's block the owner of the
 //!   await's task (`ACT_BLOCK`), and `settle` (from `Host.settle!`) swaps the settled
 //!   part in. The parts come as ordinary records (a run-time TEMPLATE, CLONE, REMOVE).
@@ -217,9 +222,13 @@ pub fn Adapter(comptime R: type) type {
             }
             pub fn sub(i: u32, sb: *const E.Compiler.Sub, k: u32) void {
                 if (k == 0) resolve(i);
+                if (isTask(sb)) return queueStart(E.handleOf(i), k);
                 _ = emit(ops.SUB, .{ E.blk(i).base + sb.ref, E.handleOf(i), k, 0 }, bstr(R.slice(sb.kind)), bstr(R.slice(sb.arg)));
             }
             pub fn unsub(i: u32, k: u32) void {
+                // A task node that goes before its start does not start. A started task
+                // is canceled by its block's free (`on_free`), which comes first.
+                if (isTask(&E.tmpl(E.blk(i).tmpl).subs[k])) return dropStart(E.handleOf(i), k);
                 _ = emit(ops.UNSUB, .{ 0, E.handleOf(i), k, 0 }, .{}, .{});
             }
             pub fn move(i: u32, before: u32) void {
@@ -300,6 +309,26 @@ pub fn Adapter(comptime R: type) type {
             return kind == compile.SLOT_EACH or kind == compile.SLOT_EACH_SEL or kind == compile.SLOT_EACH_DEPS;
         }
 
+        /// A task node: a subscription of kind "task" (`View.task`, `View.effect`).
+        fn isTask(sb: *const E.Compiler.Sub) bool {
+            return std.mem.eql(u8, R.slice(sb.kind), "task");
+        }
+
+        /// The task nodes mounted in this entry whose task has not started (block handle,
+        /// subscription index), in mount order.
+        const Start = struct { bh: u32, k: u32 };
+        var STARTS: std.ArrayList(Start) = .empty;
+
+        fn queueStart(bh: u32, k: u32) void {
+            STARTS.append(gpa, .{ .bh = bh, .k = k }) catch oom();
+        }
+        fn dropStart(bh: u32, k: u32) void {
+            for (STARTS.items, 0..) |s, n| if (s.bh == bh and s.k == k) {
+                _ = STARTS.orderedRemove(n);
+                return;
+            };
+        }
+
         /// Every lowered template (the root and each switch branch), dropped at `deinit`.
         var LOWERED: std.ArrayList(R.RocTemplate) = .empty;
 
@@ -332,17 +361,27 @@ pub fn Adapter(comptime R: type) type {
             if (timed) CHECK_NS = 0;
         }
 
-        /// The end of an entry: the failed replies it made run now (they may make more),
-        /// then the tasks (M9) and the failed replies they made, then every CLONE gets its
-        /// block handle.
+        /// The end of an entry: the task nodes it mounted start and the failed replies it
+        /// made run now (they may make more), then the tasks (M9), again while their writes
+        /// mount task nodes or make failed replies, then every CLONE gets its block handle.
         fn finish() void {
             runFails();
             if (run_tasks) |f| {
-                // `STAT_CALLS` of the entry: its own refresh and its task writes' refreshes.
-                const own = E.STAT_CALLS;
+                // `STAT_CALLS` of the entry: its own refresh, its starts' refreshes and its
+                // task writes' refreshes.
+                var own = E.STAT_CALLS;
                 TASK_CALLS = 0;
                 defer E.STAT_CALLS = own + TASK_CALLS;
-                switch (f()) {
+                var wake = f();
+                var rounds: u32 = 0;
+                while (STARTS.items.len > 0 or FAILS.items.len > 0) : (rounds += 1) {
+                    if (rounds == 10_000) R.fatal("engine: task starts do not end (a task whose writes mount a new task node each time)");
+                    const before = E.STAT_CALLS;
+                    runFails();
+                    own += E.STAT_CALLS - before;
+                    wake = f();
+                }
+                switch (wake) {
                     .none => disarm(),
                     .after => |w| if (!WAKE_ARMED or WAKE_AT != w.at) {
                         disarm();
@@ -357,10 +396,17 @@ pub fn Adapter(comptime R: type) type {
             IN_ENGINE = false;
         }
 
+        /// The queued task starts (`STARTS`, of blocks still live) and the failed replies,
+        /// until none is left: a start or a reply may mount more task nodes.
         fn runFails() void {
             var rounds: u32 = 0;
-            while (FAILS.items.len > 0) : (rounds += 1) {
+            while (FAILS.items.len > 0 or STARTS.items.len > 0) : (rounds += 1) {
                 if (rounds == 10_000) R.fatal("engine: failed replies do not end (a reply that makes a failed effect each time)");
+                if (STARTS.items.len > 0) {
+                    const s = STARTS.orderedRemove(0);
+                    _ = runAct(s.bh, s.k, "", true);
+                    continue;
+                }
                 const i = FAILS.orderedRemove(0);
                 _ = runReply(i, 0);
             }
@@ -730,6 +776,7 @@ pub fn Adapter(comptime R: type) type {
             REPLIES.deinit(gpa);
             FREE_REPLIES.deinit(gpa);
             FAILS.deinit(gpa);
+            STARTS.deinit(gpa);
             R.dropModel(E.MODEL);
             E.MODEL = R.no_model;
             if (E.ENV_LIST.elements_ptr != null) E.ENV_LIST.decref(R.roc_host);
@@ -753,6 +800,7 @@ pub fn Adapter(comptime R: type) type {
             REPLIES = .empty;
             FREE_REPLIES = .empty;
             FAILS = .empty;
+            STARTS = .empty;
             LOWERED = .empty;
             E.BLOCKS = .empty;
             E.FREE_BLOCKS = .empty;

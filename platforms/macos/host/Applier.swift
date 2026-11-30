@@ -474,8 +474,12 @@ extension Host {
         }
         #if BOINK_TEST
         if let clock = fakeClock {
+            // As the release path below: a kind this host does not run is a failure, not a
+            // subscription that never fires (task nodes make no SUB record: the engine
+            // adapter starts them).
+            guard kind == "every" else { fatal("subscription \(kind) is not one this host knows") }
             clock.subs += 1
-            if kind == "every", let ms = Int64(arg), ms > 0 { clock.addEvery(block, index, ms) }
+            if let ms = Int64(arg), ms > 0 { clock.addEvery(block, index, ms) }
             return
         }
         #endif

@@ -1,0 +1,32 @@
+test "Effects: task nodes start at mount and are canceled when they go"
+ok 1 expect-text css "text" @0 "top1"
+ok 2 expect-text css "text" @1 "keyed1 gen0"
+ok 3 expect-text css "text" @2 "if1"
+ok 4 expect-text css "text" @3 "sum3 rows3"
+ok 5 expect-text css "text" @4 "a1 b1 c1"
+ok 6 advance 500
+ok 7 click role button "Hide b"
+ok 8 click role button "Rekey"
+ok 9 expect-text css "text" @1 "keyed2 gen1"
+ok 10 click role button "Toggle"
+ok 11 advance 500
+ok 12 expect-text css "text" @0 "top2"
+ok 13 expect-text css "text" @1 "keyed2 gen1"
+ok 14 expect-text css "text" @2 "if1"
+ok 15 expect-text css "text" @4 "a2 b1 c2"
+ok 16 click role button "Toggle"
+ok 17 expect-text css "text" @2 "if2"
+ok 18 advance 500
+ok 19 expect-text css "text" @1 "keyed3 gen1"
+ok 20 click role button "Hide b"
+ok 21 expect-text css "text" @4 "a2 b2 c2"
+ok 22 click role button "More"
+ok 23 expect-text css "text" @3 "sum26 rows23"
+ok 24 advance 500
+ok 25 expect-text css "text" @2 "if3"
+ok 26 expect-text css "text" @3 "sum26 rows23"
+ok 27 advance 500
+ok 28 expect-text css "text" @3 "sum47 rows23"
+ok 29 expect-text css "text" @4 "a2 b3 c2"
+ok 30 expect-law
+passed 30 of 30

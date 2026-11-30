@@ -65,3 +65,4 @@ spec stopwatch_tpl start-stop-reset
 spec stopwatch_tpl reload
 spec host_calls_tpl host_calls
 spec file_inspector_tpl inspect
+spec effects_tpl effects

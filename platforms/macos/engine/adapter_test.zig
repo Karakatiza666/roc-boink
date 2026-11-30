@@ -913,6 +913,154 @@ test "T13 effects: a timer by key replaces the old one; a failed effect replies 
 }
 
 // ---------------------------------------------------------------------------
+// Fixture: task nodes (`View.task`, `<boink:effect>`: a subscription of kind "task")
+// ---------------------------------------------------------------------------
+
+/// A task node at the top level and one in each row of an each. The fake starter records
+/// the block that owns what it starts (`ACT_BLOCK`) and its env; the adapter's `on_free`
+/// records the blocks that go (where the task layer cancels their tasks). The starter of a
+/// row with `kill` set removes the other `kill` row: both mounted in the same entry, so
+/// the start of the other one is still queued.
+const TaskNodes = struct {
+    const Item = struct { id: []const u8, kill: bool = false };
+    const Start = struct { owner: u32, env: []const u64 };
+    var ITEMS: std.ArrayList(Item) = .empty;
+    var NEXT: u64 = 0;
+    var STARTS: std.ArrayList(Start) = .empty;
+    var FREED: std.ArrayList(u32) = .empty;
+    var ADD_KILL = false;
+    pub var ACT: ?*const u32 = null;
+
+    const F_KEYS = K_KEYS + 1;
+    const A_ADD = K_ACT + 1;
+    const A_DROP = K_ACT + 2;
+    const A_START = K_ACT + 3;
+
+    fn task(f: u32) TOp {
+        return .{ .code = compile.SUB, .a = .{ .s = "task" }, .b = .{ .s = " " }, .act = f };
+    }
+
+    const OPS = [_]TOp{
+        el("div", 4),
+        el("button", 1),
+        on("click", 0, A_ADD),
+        txt("add"),
+        el("button", 1),
+        on("click", 0, A_DROP),
+        txt("drop"),
+        task(A_START),
+        el("ul", 1),
+        each(F_KEYS),
+        el("li", 1),
+        task(A_START),
+    };
+
+    fn text(_: u32, _: []const u64) []const u8 {
+        unreachable;
+    }
+    fn keys(f: u32, _: []const u64) []const []const u8 {
+        if (f != F_KEYS) unreachable;
+        const out = FA.alloc([]const u8, ITEMS.items.len) catch oomF();
+        for (ITEMS.items, out) |t, *o| o.* = t.id;
+        return out;
+    }
+    fn add(n: usize) void {
+        for (0..n) |_| {
+            ITEMS.append(GPA, .{ .id = fmt("t{d}", .{NEXT}), .kill = ADD_KILL }) catch oomF();
+            NEXT += 1;
+        }
+    }
+    fn act(f: u32, _: u32, env: []const u64, _: []const u8) void {
+        switch (f) {
+            A_ADD => add(2),
+            A_DROP => _ = ITEMS.orderedRemove(0),
+            A_START => {
+                STARTS.append(GPA, .{ .owner = ACT.?.*, .env = FA.dupe(u64, env) catch oomF() }) catch oomF();
+                if (env.len > 0 and ITEMS.items[env[0]].kill) {
+                    for (ITEMS.items, 0..) |t, n| if (t.kill and n != env[0]) {
+                        _ = ITEMS.orderedRemove(n);
+                        break;
+                    };
+                }
+            },
+            else => unreachable,
+        }
+    }
+    fn freed(bh: u32) void {
+        FREED.append(GPA, bh) catch oomF();
+    }
+    fn reply(_: u32, _: i64) void {
+        unreachable;
+    }
+    fn render() []const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        out.appendSlice(GPA, "<div><button>add</button><button>drop</button><ul>") catch oomF();
+        for (ITEMS.items) |_| out.appendSlice(GPA, "<li></li>") catch oomF();
+        out.appendSlice(GPA, "</ul></div>") catch oomF();
+        return out.items;
+    }
+};
+
+test "task nodes: each starts at the end of the entry that mounts it, owned by its block, with its env; a removed row's block goes" {
+    const T = Harness(TaskNodes);
+    const R = &T.REPLAY;
+    TaskNodes.ACT = &T.A.ACT_BLOCK;
+    T.A.on_free = &TaskNodes.freed;
+    TaskNodes.add(2);
+    T.start();
+    try tt.expectEqualStrings(TaskNodes.render(), R.dump());
+    // No SUB record: the hosts know no "task" kind. Three starts: the top node (the root
+    // block, no env), then each row's (its row block, its index).
+    try tt.expectEqual(@as(usize, 0), T.count(ops.SUB));
+    const S = &TaskNodes.STARTS;
+    try tt.expectEqual(@as(usize, 3), S.items.len);
+    const root = R.node(0).kids.items[0];
+    const ul = R.find(root, "ul", "").?;
+    var lis: std.ArrayList(u32) = .empty;
+    for (R.node(ul).kids.items) |h| if (R.node(h).kind == ops.PROTO_ELEMENT) lis.append(GPA, h) catch oomF();
+    try tt.expectEqual(@as(usize, 2), lis.items.len);
+    try tt.expectEqual(R.node(root).block, S.items[0].owner);
+    try tt.expectEqualSlices(u64, &.{}, S.items[0].env);
+    for (0..2) |k| {
+        try tt.expectEqual(R.node(lis.items[k]).block, S.items[1 + k].owner);
+        try tt.expectEqualSlices(u64, &.{k}, S.items[1 + k].env);
+    }
+    // Two rows in one write: two starts, at the new rows' indexes (in the engine's mount
+    // order); nothing else starts again.
+    const add = R.node(root).kids.items[0];
+    const drop = R.node(root).kids.items[1];
+    try T.fire(add, "click", "");
+    try tt.expectEqualStrings(TaskNodes.render(), R.dump());
+    try tt.expectEqual(@as(usize, 5), S.items.len);
+    try tt.expectEqual(@as(usize, 1), S.items[3].env.len);
+    try tt.expectEqual(@as(usize, 1), S.items[4].env.len);
+    try tt.expectEqual(@as(u64, 5), S.items[3].env[0] + S.items[4].env[0]);
+    try tt.expect(S.items[3].env[0] != S.items[4].env[0]);
+    try tt.expectEqual(@as(usize, 0), T.count(ops.SUB));
+    // A removed row: its block goes through `on_free` (the task layer cancels its tasks
+    // there), with no UNSUB record and no start.
+    const first = R.node(lis.items[0]).block;
+    TaskNodes.FREED.clearRetainingCapacity();
+    try T.fire(drop, "click", "");
+    try tt.expectEqualStrings(TaskNodes.render(), R.dump());
+    try tt.expectEqualSlices(u32, &.{first}, TaskNodes.FREED.items);
+    try tt.expectEqual(@as(usize, 0), T.count(ops.UNSUB));
+    try tt.expectEqual(@as(usize, 5), S.items.len);
+    // A row that goes in the entry that mounted it, before its start: it never starts.
+    // The new row that starts first removes the other, whose start was queued; that
+    // row's block goes, and it is not the starter's.
+    TaskNodes.ADD_KILL = true;
+    TaskNodes.FREED.clearRetainingCapacity();
+    try T.fire(add, "click", "");
+    try tt.expectEqualStrings(TaskNodes.render(), R.dump());
+    try tt.expectEqual(@as(usize, 6), S.items.len);
+    try tt.expectEqual(@as(usize, 4), TaskNodes.ITEMS.items.len);
+    try tt.expectEqual(@as(usize, 1), TaskNodes.FREED.items.len);
+    try tt.expect(TaskNodes.FREED.items[0] != S.items[5].owner);
+    try T.noReport();
+}
+
+// ---------------------------------------------------------------------------
 // Fixture: the windowed list of packages/macos/Mac.roc (`Mac.each_window`, C3, T13b)
 // ---------------------------------------------------------------------------
 

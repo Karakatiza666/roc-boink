@@ -37,7 +37,12 @@
 //!   merged into the wake; an answer comes through the entry `boink_engine_work_done`.
 //! - **Not here** (later steps): spawn, join, first and scopes (`Task` module), R9
 //!   snapshots of a freed block's model (a canceled task that reads through a block
-//!   that went reads the model now), `<boink:effect>` task nodes.
+//!   that went reads the model now).
+//! - **Task nodes** (`View.task`, `View.effect`, `<boink:effect>`): the adapter queues the
+//!   start of each one that mounts and runs its starter at the end of the entry, with
+//!   `A.ACT_BLOCK` its block and `A.actWrites()` its subscription's write set, so it
+//!   starts here like a handler's task, owned by that block (a removed row, a closed
+//!   `{#if}` or a new key cancels it through `A.on_free`).
 //! - **Awaits** (step M10): an await's task is a task like any other; the adapter's
 //!   `startAwait` makes the pending part's block its owner, so a new key (the pending part
 //!   goes) or a hidden await cancels it. Its end is `Host.settle!` (`settle`): the engine

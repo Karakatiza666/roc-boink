@@ -1,0 +1,78 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+import core.Writer
+
+# Task nodes (`<boink:effect>`; docs/BOINK_CONSOLIDATE.md row MCNUM): the macOS twin of examples/effects_tpl.
+# Every task writes +1 at its start and +1 again after 1000 ms. The nodes: one at the top
+# level, one keyed on `gen` (Rekey: the old task is canceled, a new one starts), one under
+# `{#if open}` (Toggle), and one in each row of an `{#each}` (Hide b removes row b while its
+# task runs, so its late write is dropped; More mounts 20 rows at once). The texts are
+# `<text>` on both platforms, so one spec reads both (examples/macos/effects_tpl/specs).
+Item : { id : Str, n : U64 }
+
+Model : { top : U64, kn : U64, gen : U64, ifn : U64, open : Bool, items : List(Item), hide_b : Bool }
+
+tick! : Io({}), Writer(U64) => Try({}, [Canceled])
+tick! = |io, w| {
+	w.write!(|n| n + 1)
+	io.sleep!(1000)?
+	w.write!(|n| n + 1)
+	Ok({})
+}
+
+shown : Bool, Item -> Bool
+shown = |hide_b, x| !hide_b or x.id != "b"
+
+show_item : Item -> Str
+show_item = |x| "${x.id}${x.n.to_str()}"
+
+sum : List(Item) -> U64
+sum = |xs| xs.fold(0, |acc, x| acc + x.n)
+
+more : List(Item) -> List(Item)
+more = |xs| {
+	var $out = xs
+	for k in 0.U64..<20 {
+		$out = $out.append({ id: "r${k.to_str()}", n: 0 })
+	}
+	$out
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| {
+	top: 0,
+	kn: 0,
+	gen: 0,
+	ifn: 0,
+	open: Bool.True,
+	items: [{ id: "a", n: 0 }, { id: "b", n: 0 }, { id: "c", n: 0 }],
+	hide_b: Bool.False,
+}
+</script>
+
+<vstack spacing={8} padding={All(20)}>
+	<text>top{top}</text>
+	<text>keyed{kn} gen{gen}</text>
+	<text>if{ifn}</text>
+	<text>sum{sum(items)} rows{items.len()}</text>
+	<text>{Str.join_with(items.take_first(3).map(show_item), " ")}</text>
+	<button onclick={|_| hide_b = !hide_b}>Hide b</button>
+	<button onclick={|_| gen = gen + 1}>Rekey</button>
+	<button onclick={|_| open = !open}>Toggle</button>
+	<button onclick={|_| items = more(items)}>More</button>
+	<boink:effect on={|_| ctx.at(top).run!(tick!)} />
+	<boink:effect key={gen} on={|_| ctx.at(kn).run!(tick!)} />
+	{#if open}
+		<boink:effect on={|_| ctx.at(ifn).run!(tick!)} />
+	{/if}
+	<vstack>
+		{#each items.keep_if(|x| shown(hide_b, x)) as x (x.id)}
+			<hstack>
+				<boink:effect on={|_| ctx.at(x.n).run!(tick!)} />
+			</hstack>
+		{/each}
+	</vstack>
+</vstack>

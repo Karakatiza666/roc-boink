@@ -443,6 +443,7 @@ Specs (36 in 18 apps; each has a `.verdict` golden from the Linux test host):
 | `stopwatch_tpl` | `initial.scm`, `start-stop-reset.scm`, `reload.scm` (laps kept in the store: a lap the setup put there, a lap kept across a reload, Reset clears the store) |
 | `file_inspector_tpl` | `inspect.scm` (a picked fixture's size, type, SHA-256, start and URL, a saved copy, a drop, Clear) |
 | `host_calls_tpl` | `host_calls.scm` (MC7: a release and a digest of a handle that is not there answer 4; a `num` other than 0 is the session area; a canceled task's storage write and removal change nothing) |
+| `effects_tpl` | `effects.scm` (MC8: `<boink:effect>` task nodes at the top level, under `{#if}`, keyed, and in each row: each starts at its mount, and a removed row, a closed `{#if}` or a new key cancels its task. The one spec read by two runners: its setup names the web twin `examples/effects_tpl` too, and `scripts/spec-web.sh` runs it there against the same golden) |
 | `workers_tpl`, `worker_limits_tpl` | `cancel.scm`, `policies.scm`, `crash.scm`, `draw.scm`, `quit.scm`; `spin.scm` (the pool limit with jobs that never allocate) |
 
 ### 6.14 Built (SP5j): the store on the web runner

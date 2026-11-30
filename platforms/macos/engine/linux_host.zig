@@ -540,10 +540,17 @@ const Sink = struct {
             },
             ops.SUB => {
                 s.subs += 1;
-                if (std.mem.eql(u8, S.s1(arena, op), "media")) s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
-                if (std.mem.eql(u8, S.s1(arena, op), "every")) {
+                const kind = S.s1(arena, op);
+                if (std.mem.eql(u8, kind, "media")) {
+                    s.medias.append(gpa, .{ .block = op.b, .index = op.c }) catch oom();
+                } else if (std.mem.eql(u8, kind, "every")) {
                     const period = std.fmt.parseInt(i64, S.s2(arena, op), 10) catch 0;
                     if (period > 0) s.everies.append(gpa, .{ .block = op.b, .index = op.c, .period = period, .due = s.now + period }) catch oom();
+                } else {
+                    // As the Swift host (Applier.swift `subscribe`): a kind this host does not
+                    // run is a failure, not a subscription that never fires. Task nodes make
+                    // no SUB record (the adapter starts them).
+                    std.debug.panic("sink: subscription {s} is not one this host knows", .{kind});
                 }
             },
             ops.UNSUB => {
