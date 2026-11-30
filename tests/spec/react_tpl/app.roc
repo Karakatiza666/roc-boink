@@ -1,0 +1,23 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Rows
+
+# The template app of tests/spec/specs/react_ix.scm (docs/BOINK_SPECS.md 17, RT1b): index holes
+# in an `{#each}` item (IX1), so a prepend has index passes.
+Model : Rows.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Rows.init!(flags, ctx)
+
+view : View(Model)
+view = Rows.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Rows.ops

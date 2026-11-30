@@ -9,6 +9,10 @@
 # (tests/spec/specs/hosts.scm names native, so its skip line then differs from its golden).
 # Usage: run.sh <roc> <zig> <out-dir>; run from the repo root. BLESS=1 writes the goldens.
 # SPECS="A.scm ...": only these specs, no mutant.
+# The counts compare of `expect-react` (scripts/spec-verdict.sh, docs/BOINK_SPECS.md 17.5) is
+# checked on tests/spec/specs/react.scm's native lines against three changed counts goldens:
+# a count of an `:at-most` kind below the run's (the run rose: fails), above it (a drop:
+# passes), and an exact count above the run's (a drop of an exact kind: fails).
 set -u
 roc=$1 zig=$2 out=$3
 mkdir -p "$out"
@@ -116,5 +120,27 @@ elif [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
   else
     echo "spec-native: mutant (every (hosts ...) spec skipped) killed: $(grep -m1 'hosts.scm' "$m/log")"
   fi
+  # The counts compare (RT1b) on react.scm's lines: "add" is `:at-most calls writes`, "plus"
+  # exact. counts_case WHAT CHECKPOINT D WANT: the golden with D added to CHECKPOINT's `calls`
+  # must give WANT (pass or fail).
+  r=tests/spec/specs/react
+  counts_case() {
+    awk -v cp="react \"$2\" calls" -v d="$3" '{ n = split($0, w, " ") } index($0, cp " ") == 1 && n == 4 { $0 = cp " " (w[4] + d) } { print }' "$r.native.counts" >"$out/react.counts-case"
+    if cmp -s "$r.native.counts" "$out/react.counts-case"; then
+      echo "spec-native: the counts case ($1) does not apply (react.native.counts changed)" >&2
+      fail=1
+      return
+    fi
+    if scripts/spec-verdict.sh native "$r.scm" "$out/react.native" "$r.verdict" "$out/react.counts-case" 2>/dev/null; then got=pass; else got=fail; fi
+    if [ "$got" = "$4" ]; then
+      echo "spec-native: counts compare: $1: $got"
+    else
+      echo "spec-native: counts compare: $1: $got, $4 expected" >&2
+      fail=1
+    fi
+  }
+  counts_case "an at-most count that rose" add -1 fail
+  counts_case "an at-most count that dropped" add 1 pass
+  counts_case "an exact count that dropped" plus 1 fail
 fi
 exit $fail

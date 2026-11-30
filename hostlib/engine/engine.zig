@@ -974,47 +974,58 @@ pub fn Engine(comptime H: type) type {
 
         /// The name of bucket `b`: its kind and its read set, `text rows#` (`compile.readText`).
         pub fn bucketName(b: *const HoleBucket, out: *std.ArrayList(u8)) void {
-            if (b.kind == .none) return out.appendSlice(gpa, "(more)") catch H.oom();
-            out.appendSlice(gpa, @tagName(b.kind)) catch H.oom();
-            out.append(gpa, ' ') catch H.oom();
-            if (SETS) Compiler.readText(gpa, b.deps, out) catch H.oom() else out.appendSlice(gpa, "all") catch H.oom();
+            bucketNameIn(gpa, b, out);
+        }
+
+        /// `bucketName` with the allocator `a` (`holeCountsIn`).
+        fn bucketNameIn(a: std.mem.Allocator, b: *const HoleBucket, out: *std.ArrayList(u8)) void {
+            if (b.kind == .none) return out.appendSlice(a, "(more)") catch H.oom();
+            out.appendSlice(a, @tagName(b.kind)) catch H.oom();
+            out.append(a, ' ') catch H.oom();
+            if (SETS) Compiler.readText(a, b.deps, out) catch H.oom() else out.appendSlice(a, "all") catch H.oom();
         }
 
         /// The hole calls per bucket since snapshot `since` (the `n` of each bucket then, as
         /// `snapshot` gave; a bucket past its end is new): one line per bucket name with calls,
         /// `KIND READS\tN\n`, sorted by name; two buckets of one name (paths past bit 63) add up.
         pub fn holeCounts(since: []const u64, out: *std.ArrayList(u8)) void {
+            holeCountsIn(gpa, since, out);
+        }
+
+        /// `holeCounts` with the allocator `a` for its work and `out`: the web check host
+        /// passes a fixed buffer, so a reading moves nothing on the app's heap (RT1b).
+        pub fn holeCountsIn(a: std.mem.Allocator, since: []const u64, out: *std.ArrayList(u8)) void {
             if (!COUNTERS) @compileError("holeCounts: a host without `counters`");
             var lines: std.ArrayList([]u8) = .empty;
             defer {
-                for (lines.items) |l| gpa.free(l);
-                lines.deinit(gpa);
+                for (lines.items) |l| a.free(l);
+                lines.deinit(a);
             }
             var name: std.ArrayList(u8) = .empty;
-            defer name.deinit(gpa);
+            defer name.deinit(a);
             for (HOLE_BUCKETS[0..N_BUCKETS], 0..) |*b, k| {
                 const n = b.n - if (k < since.len) since[k] else 0;
                 if (n == 0) continue;
                 name.clearRetainingCapacity();
-                bucketName(b, &name);
+                bucketNameIn(a, b, &name);
                 for (lines.items) |*l| {
                     const tab = std.mem.indexOfScalar(u8, l.*, '\t').?;
                     if (!std.mem.eql(u8, l.*[0..tab], name.items)) continue;
                     const m = std.fmt.parseInt(u64, l.*[tab + 1 ..], 10) catch unreachable;
-                    const nl = std.fmt.allocPrint(gpa, "{s}\t{d}", .{ name.items, m + n }) catch H.oom();
-                    gpa.free(l.*);
+                    const nl = std.fmt.allocPrint(a, "{s}\t{d}", .{ name.items, m + n }) catch H.oom();
+                    a.free(l.*);
                     l.* = nl;
                     break;
-                } else lines.append(gpa, std.fmt.allocPrint(gpa, "{s}\t{d}", .{ name.items, n }) catch H.oom()) catch H.oom();
+                } else lines.append(a, std.fmt.allocPrint(a, "{s}\t{d}", .{ name.items, n }) catch H.oom()) catch H.oom();
             }
             std.mem.sort([]u8, lines.items, {}, struct {
-                fn lt(_: void, a: []u8, b: []u8) bool {
-                    return std.mem.lessThan(u8, a, b);
+                fn lt(_: void, x: []u8, y: []u8) bool {
+                    return std.mem.lessThan(u8, x, y);
                 }
             }.lt);
             for (lines.items) |l| {
-                out.appendSlice(gpa, l) catch H.oom();
-                out.append(gpa, '\n') catch H.oom();
+                out.appendSlice(a, l) catch H.oom();
+                out.append(a, '\n') catch H.oom();
             }
         }
 

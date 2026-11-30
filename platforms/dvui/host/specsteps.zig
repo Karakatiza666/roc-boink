@@ -88,12 +88,142 @@ fn traceOut() void {
     if (tr.items.len > 0) std.debug.print("{s}", .{tr.items});
 }
 
+// ---------------------------------------------------------------- expect-react (RT1b)
+
+/// The kinds of an `expect-react` checkpoint in the order of its `react` lines, but `holes`
+/// (`Step.react_kinds`, docs/BOINK_SPECS.md 17.2); `running` and `blocks` are gauges (a value
+/// at the checkpoint, not a difference).
+const REACT_KINDS = [_][]const u8{ "calls", "keys", "ix", "awaits", "settles", "updates", "writes", "starts", "cancels", "ends", "running", "blocks" };
+
+fn isGauge(k: []const u8) bool {
+    return eq(u8, k, "running") or eq(u8, k, "blocks");
+}
+
+/// The counters `expect-react` reads (docs/BOINK_SPECS.md 17.4), each since the start (a
+/// gauge: its value now), in the order of `REACT_KINDS`: the engine's (`E.Core.counts`, RT1a),
+/// the tree ops (`script.OPS_DONE` and the current event's), the task layer's; and the calls
+/// of each hole bucket (`E.Core.snapshot`, owned).
+const Counted = struct {
+    v: [REACT_KINDS.len]u64 = @splat(0),
+    snap: []u64 = &.{},
+
+    fn read(t: *Tree) Counted {
+        const c = E.Core.counts();
+        const k = tasks.counters();
+        return .{ .v = .{ c.calls, c.keys, c.ix, c.awaits, c.settles, c.updates, script.OPS_DONE + t.ops, k.started, k.canceled, k.ended, k.running, c.blocks }, .snap = E.Core.snapshot() };
+    }
+
+    fn deinit(c: *Counted) void {
+        gpa.free(c.snap);
+        c.snap = &.{};
+    }
+};
+
+/// Whether a step line starts the window of the next checkpoint (`Step.is_action`): every
+/// step but a check (`expect-...`, `until`, `host expect ...`), a mark (`mark-node`, `mark`,
+/// `delta`), a report (`labels`, `screenshot`, `dump`) and a staged answer.
+fn acts(w: []const []const u8) bool {
+    if (w.len == 0) return false;
+    const cmd = w[0];
+    if (std.mem.startsWith(u8, cmd, "expect-") or eq(u8, cmd, "until")) return false;
+    if (eq(u8, cmd, "host") and w.len > 1 and eq(u8, w[1], "expect")) return false;
+    for ([_][]const u8{ "mark-node", "mark", "delta", "labels", "screenshot", "dump", "stub-http", "stub-http-reject", "answer-port" }) |p| if (eq(u8, cmd, p)) return false;
+    return true;
+}
+
+/// A quoted string token (`Emit.quote`).
+fn quoteInto(text: []const u8, out: *std.ArrayList(u8)) void {
+    out.append(gpa, '"') catch oom();
+    for (text) |ch| switch (ch) {
+        '\\' => out.appendSlice(gpa, "\\\\") catch oom(),
+        '"' => out.appendSlice(gpa, "\\\"") catch oom(),
+        '\n' => out.appendSlice(gpa, "\\n") catch oom(),
+        '\t' => out.appendSlice(gpa, "\\t") catch oom(),
+        '\r' => out.appendSlice(gpa, "\\r") catch oom(),
+        else => out.append(gpa, ch) catch oom(),
+    };
+    out.append(gpa, '"') catch oom();
+}
+
 /// The driver's state beside `script.Run`: the `mark-node` marks and the failure of a step.
 const Spec = struct {
     r: *script.Run,
     marks: std.ArrayList(struct { name: []const u8, h: u32, gen: u32 }) = .empty,
     /// The reason of the step's failure (owned).
     why: ?[]u8 = null,
+    /// The counters before the last action step (`expect-react`'s window; the start first).
+    base: Counted = .{},
+    /// The `react` lines of a checkpoint, printed after its verdict line.
+    said: std.ArrayList(u8) = .empty,
+
+    /// A checkpoint (RT1b, docs/BOINK_SPECS.md 17): the render law and the engine and tree
+    /// checks, whose failure fails it, and the `react` lines of the window since the last
+    /// action step (`React.lines`): one per kind not skipped, `law`, `check`, the hole
+    /// buckets with calls, `mode at-most KIND...` with `:at-most`.
+    fn checkpoint(s: *Spec, w: []const []const u8) void {
+        if (w.len < 2) return s.fail("usage: expect-react \"NAME\" [:at-most KIND...] [:skip KIND...]", .{});
+        var at_most: std.ArrayList([]const u8) = .empty;
+        defer at_most.deinit(gpa);
+        var skip: std.ArrayList([]const u8) = .empty;
+        defer skip.deinit(gpa);
+        var into: ?*std.ArrayList([]const u8) = null;
+        for (w[2..]) |k| {
+            if (eq(u8, k, ":at-most")) {
+                into = &at_most;
+            } else if (eq(u8, k, ":skip")) {
+                into = &skip;
+            } else if (into) |list| list.append(gpa, k) catch oom() else return s.fail("expect-react: {s} before :at-most or :skip", .{k});
+        }
+        const skipped = struct {
+            fn in(list: []const []const u8, k: []const u8) bool {
+                for (list) |x| if (eq(u8, x, k)) return true;
+                return false;
+            }
+        }.in;
+        var now = Counted.read(s.r.tree);
+        defer now.deinit();
+        // The law, then the engine's and the tree's checks (each event's, `afterStep`, failed
+        // the step already; what is left is new).
+        const mark = script.out.items.len;
+        s.r.law();
+        const law_ok = !s.r.failed;
+        var rep: std.ArrayList(u8) = .empty;
+        defer rep.deinit(gpa);
+        E.takeReport(&rep);
+        const check_ok = rep.items.len == 0 and s.r.tree.checks.items.len == 0;
+
+        var head: std.ArrayList(u8) = .empty;
+        defer head.deinit(gpa);
+        head.appendSlice(gpa, "react ") catch oom();
+        quoteInto(w[1], &head);
+        const out = &s.said;
+        for (REACT_KINDS, 0..) |k, i| {
+            if (skipped(skip.items, k)) continue;
+            const n = if (isGauge(k)) now.v[i] else now.v[i] -| s.base.v[i];
+            out.print(gpa, "{s} {s} {d}\n", .{ head.items, k, n }) catch oom();
+        }
+        out.print(gpa, "{s} law {s}\n{s} check {s}\n", .{ head.items, if (law_ok) "ok" else "broken", head.items, if (check_ok) "ok" else "broken" }) catch oom();
+        if (!skipped(skip.items, "holes")) {
+            var lines: std.ArrayList(u8) = .empty;
+            defer lines.deinit(gpa);
+            E.Core.holeCounts(s.base.snap, &lines);
+            var it = std.mem.splitScalar(u8, lines.items, '\n');
+            while (it.next()) |l| if (std.mem.indexOfScalar(u8, l, '\t')) |tab| {
+                out.print(gpa, "{s} hole {s} {s}\n", .{ head.items, l[0..tab], l[tab + 1 ..] }) catch oom();
+            };
+        }
+        if (at_most.items.len > 0) {
+            out.print(gpa, "{s} mode at-most", .{head.items}) catch oom();
+            for (at_most.items) |k| out.print(gpa, " {s}", .{k}) catch oom();
+            out.append(gpa, '\n') catch oom();
+        }
+        if (!law_ok) return s.takeRunFailure(mark);
+        if (rep.items.len > 0) return s.fail("engine check: {s}", .{rep.items});
+        if (s.r.tree.checks.items.len > 0) {
+            s.fail("tree check: {s}", .{s.r.tree.checks.items});
+            s.r.tree.checks.clearRetainingCapacity();
+        }
+    }
 
     fn fail(s: *Spec, comptime fmt: []const u8, args: anytype) void {
         if (s.why != null) return;
@@ -424,6 +554,7 @@ const Spec = struct {
             }
             return;
         }
+        if (eq(u8, cmd, "expect-react")) return s.checkpoint(w);
         if (eq(u8, cmd, "expect-law") and w.len == 1) {
             const mark = script.out.items.len;
             s.r.law();
@@ -744,6 +875,13 @@ pub fn run(path: []const u8) u8 {
     }
     traceOut();
     var failed: usize = 0;
+    // `expect-react`'s window starts at each action step; the counters are read only in a spec
+    // with a checkpoint, so no other spec's run does more than its steps.
+    const checkpoints = for (lines.items) |*l| {
+        if (l.toks.n > 0 and eq(u8, l.toks.items[0], "expect-react")) break true;
+    } else false;
+    defer s.base.deinit();
+    defer s.said.deinit(gpa);
     if (s.why) |why| {
         print("error 1:1: the start failed: {s}\n", .{why});
         failed = 1;
@@ -752,6 +890,10 @@ pub fn run(path: []const u8) u8 {
             if (failed != 0) {
                 print("skip {d} {s}\n", .{ n, l.step });
                 continue;
+            }
+            if (checkpoints and acts(l.toks.items[0..l.toks.n])) {
+                s.base.deinit();
+                s.base = Counted.read(&tree);
             }
             r.line = n;
             r.text = l.step;
@@ -770,6 +912,8 @@ pub fn run(path: []const u8) u8 {
                 print("fail {d} {s} # {s}: {s}\n", .{ n, l.step, l.place, why });
                 failed = n;
             } else print("ok {d} {s}\n", .{ n, l.step });
+            print("{s}", .{s.said.items});
+            s.said.clearRetainingCapacity();
             script.flush();
         }
         if (failed == 0) print("passed {d} of {d}\n", .{ lines.items.len, lines.items.len }) else print("failed at step {d} of {d}\n", .{ failed, lines.items.len });

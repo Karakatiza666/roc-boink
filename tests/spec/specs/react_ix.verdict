@@ -1,0 +1,6 @@
+test "react ix: index passes and hole buckets of a template"
+ok 1 expect-react "mount" :skip starts cancels ends running
+ok 2 click css "#prepend"
+ok 3 expect-text css "li" @1 "1 a"
+ok 4 expect-react "prepend" :skip starts cancels ends running
+passed 4 of 4

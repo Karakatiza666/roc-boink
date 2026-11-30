@@ -1,0 +1,26 @@
+react "mount" calls 7
+react "mount" keys 3
+react "mount" ix 0
+react "mount" awaits 0
+react "mount" settles 0
+react "mount" updates 0
+react "mount" writes 11
+react "mount" blocks 4
+react "mount" law ok
+react "mount" check ok
+react "mount" hole keys rows 1
+react "mount" hole text rows# 3
+react "mount" hole text rows.label 3
+react "prepend" calls 6
+react "prepend" keys 1
+react "prepend" ix 3
+react "prepend" awaits 0
+react "prepend" settles 0
+react "prepend" updates 1
+react "prepend" writes 6
+react "prepend" blocks 5
+react "prepend" law ok
+react "prepend" check ok
+react "prepend" hole keys rows 1
+react "prepend" hole text rows# 4
+react "prepend" hole text rows.label 1

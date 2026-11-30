@@ -1,0 +1,50 @@
+react "mount" calls 12
+react "mount" keys 4
+react "mount" ix 0
+react "mount" awaits 1
+react "mount" settles 1
+react "mount" updates 2
+react "mount" writes 20
+react "mount" starts 2
+react "mount" cancels 1
+react "mount" ends 1
+react "mount" running 1
+react "mount" blocks 5
+react "mount" law ok
+react "mount" check ok
+react "ask" calls 6
+react "ask" keys 2
+react "ask" ix 0
+react "ask" awaits 1
+react "ask" settles 1
+react "ask" updates 2
+react "ask" writes 5
+react "ask" starts 1
+react "ask" cancels 1
+react "ask" ends 1
+react "ask" running 1
+react "ask" blocks 5
+react "ask" law ok
+react "ask" check ok
+react "ask" hole await-key all 1
+react "ask" hole keys all 1
+react "ask" hole show all 1
+react "ask" hole text all 3
+react "stop" calls 6
+react "stop" keys 2
+react "stop" ix 0
+react "stop" awaits 0
+react "stop" settles 0
+react "stop" updates 1
+react "stop" writes 2
+react "stop" starts 0
+react "stop" cancels 1
+react "stop" ends 1
+react "stop" running 0
+react "stop" blocks 4
+react "stop" law ok
+react "stop" check ok
+react "stop" hole await-key all 1
+react "stop" hole keys all 1
+react "stop" hole show all 1
+react "stop" hole text all 3

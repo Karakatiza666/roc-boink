@@ -152,6 +152,11 @@ const windows = if (use_dvui) @import("windows.zig") else struct {};
 
 const Tree = tree_mod.Tree;
 const E = engine_mod.Engine(Tree);
+
+/// The tree ops of the events before the current one, whose `tree.ops` an event or a walked
+/// step zeroes: the ops applied since the start are `OPS_DONE + tree.ops` (RT1b, the spec
+/// driver's `expect-react` kind `writes`). The spec hosts only (`E.Core.COUNTERS`).
+pub var OPS_DONE: u64 = 0;
 const gpa = std.heap.c_allocator;
 const NONE = tree_mod.NONE;
 
@@ -350,6 +355,7 @@ pub const Run = struct {
     }
 
     pub fn fire(r: *Run, h: u32, event: []const u8, data: []const u8) void {
+        if (E.Core.COUNTERS) OPS_DONE += r.tree.ops;
         r.tree.ops = 0;
         const ok = if (r.isSub(h)) E.fire(r.tree.node(h).sub_block, r.tree.node(h).sub_index, data) else blk: {
             const hd = r.tree.handlerOf(h, event).?;
@@ -1301,6 +1307,7 @@ pub const Dv = if (!use_dvui) struct {
         restyles_at = walker.styler.stats.restyles;
         layouts_at = if (walk.place.stats(&walker)) |st| st.runs else 0;
         walker.clearLog();
+        if (E.Core.COUNTERS) OPS_DONE += r.tree.ops;
         r.tree.ops = 0;
     }
 

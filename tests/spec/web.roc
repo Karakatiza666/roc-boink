@@ -51,6 +51,7 @@ import pf.Stderr
 import pf.Stdout
 import playwright.Playwright exposing [assert!]
 import spec.Emit
+import spec.React
 import spec.Scm
 import spec.Step
 import Missing
@@ -217,27 +218,50 @@ run! = |page, base, source, k| {
 	var $lines = [head]
 	var $failed = 0.U64
 	var $n = 0.U64
+	# `expect-react`'s window (docs/BOINK_SPECS.md 17): the check host's counters before the
+	# last action step (the start first, the mount included); read only in a spec with a
+	# checkpoint, so no other spec's page does more than its steps.
+	checkpoints = placed.any(|p| Step.is_checkpoint(p.step))
+	var $counted = Ok(React.zero)
 	for p in placed {
 		$n = $n + 1
 		line = Emit.step(p.step)
+		if $failed == 0 and checkpoints and Step.is_action(p.step) {
+			$counted = react_counts!(page, Mark)
+		}
 		if $failed != 0 {
 			$lines = $lines.append("skip ${$n.to_str()} ${line}")
 		} else {
-			# After an action, the clock takes the animations it started.
-			done = match step!(page, $st, p.step) {
-				Ok(next) if !Step.is_check(p.step) => sync!(page).map_ok(|_| next)
-				other => other
+			# After an action, the clock takes the animations it started. A checkpoint's
+			# `react` lines follow its verdict line.
+			now_st = $st
+			(done, said) = match p.step {
+				ExpectReact(cp) =>
+					match checkpoint!(page, $counted, cp) {
+						Ok((Ok({}), ls)) => (Ok(now_st), ls)
+						Ok((Err(why), ls)) => (Err(why), ls)
+						Err(why) => (Err(why), [])
+					}
+				_ =>
+					match step!(page, $st, p.step) {
+						Ok(next) if !Step.is_check(p.step) => (sync!(page).map_ok(|_| next), [])
+						other => (other, [])
+					}
 			}
 			match done {
 				Ok(next) => {
 					$st = next
-					$lines = $lines.append("ok ${$n.to_str()} ${line}")
+					$lines = $lines.append("ok ${$n.to_str()} ${line}").concat(said)
+					# A reload starts the app again, and its counters from 0.
+					if p.step == Reload {
+						$counted = Ok(React.zero)
+					}
 				}
 				Err(why) => {
 					$failed = $n
 					# One line: a Playwright message has newlines.
 					reason = Str.join_with(why.split_on("\n").map(Str.trim).keep_if(|w| !w.is_empty()), " ")
-					$lines = $lines.append("fail ${$n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: reason })}")
+					$lines = $lines.append("fail ${$n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: reason })}").concat(said)
 				}
 			}
 		}
@@ -245,6 +269,68 @@ run! = |page, base, source, k| {
 	total = placed.len().to_str()
 	last = if ($failed == 0) "passed ${total} of ${total}" else "failed at step ${$failed.to_str()} of ${total}"
 	{ ok: $failed == 0, lines: $lines.append(last), env: $st.env }
+}
+
+# ---------------------------------------------------------------- expect-react
+
+## The check host's counters since the start (RT1a, docs/BOINK_SPECS.md 17.4): `stat_all(8 +
+## k)`, k 0 hole and keys calls, 1 keys, 2 index passes, 3 await starts, 4 settles, 5
+## updates, 6 live blocks (a gauge), 7 the DOM ops emitted (summed at each apply). The hole
+## buckets: `Mark` (a window start) marks them (`stat_all(17)`) and gives none; `Read` (a
+## checkpoint) gives the hole calls per bucket since the mark (`stat_all(16)`, `KIND READS\tN`
+## lines). Neither touches the app's heap (static buffers of the check host). The web task
+## layer (runtime.js) keeps no task counters.
+react_counts! = |page, at| {
+	got = page.evaluate!(counters_js(at)).map_err(Str.inspect)?
+	(nums, rest) = match got.split_on("\n") {
+		[first, .. as more] => (first.split_on(" ").keep_oks(U64.from_str), Str.join_with(more, "\n"))
+		[] => ([], "")
+	}
+	names = ["calls", "keys", "ix", "awaits", "settles", "updates", "blocks", "writes"]
+	if nums.len() != names.len() {
+		return Err("the check host's counters are not ${names.len().to_str()} numbers: ${Emit.quote(got)}")
+	}
+	tasks = "the web task layer (runtime.js) keeps no task counters; awaits counts the await starts"
+	Ok(
+		{
+			kinds: List.map2(names, nums, |k, v| (k, v)),
+			holes: Buckets(React.buckets(rest)),
+			refused: [("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks)],
+		},
+	)
+}
+
+counters_js : [Mark, Read] -> Str
+counters_js = |at| {
+	buckets =
+		match at {
+			Mark => "x.stat_all(17); return n"
+			Read => "const p = x.stat_all(16); const m = x.memory.buffer; return n + '\\n' + new TextDecoder().decode(new Uint8Array(m, p + 4, new DataView(m).getUint32(p, true)))"
+		}
+	"(() => { const x = app.exports; if (!x.stat_all) return 'no stat_all'; const n = [8, 9, 10, 11, 12, 13, 14, 15].map((k) => x.stat_all(k)).join(' '); ${buckets} })()"
+}
+
+## A checkpoint: the render law and the debug check (the broken promises), whose failure
+## fails it, then the `react` lines of the counts since `counted` (read before the last
+## action step). `Err`: the counters could not be read.
+checkpoint! = |page, counted, cp| {
+	base = counted.map_err(|why| "the counters before the last action step: ${why}")?
+	now = react_counts!(page, Read)?
+	got = page.evaluate!("(app.law.fails === 0 ? '' : JSON.stringify(app.law.first)) + '\\n' + app.promises.join(' | ')").map_err(Str.inspect)?
+	(law, promises) = match got.split_on("\n") {
+		[l, .. as ps] => (l, Str.join_with(ps, "\n"))
+		[] => ("", "")
+	}
+	said = React.lines(cp, React.window(base, now), { law: law.is_empty(), check: Ok(promises.is_empty()) })
+	result =
+		if !promises.is_empty() {
+			Err("promises: ${promises}")
+		} else if !law.is_empty() {
+			Err("the render law: ${law}")
+		} else {
+			Ok({})
+		}
+	Ok((result, said))
 }
 
 ## Run `script` (a JavaScript function of the element) on the element a locator

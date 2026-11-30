@@ -1256,9 +1256,16 @@ export fn stat_keys() u32 {
 /// JS calls this after it applied the ops: it also empties the op list, so the
 /// refreshes until the next apply (several task writes between two waits) add to it.
 export fn stat_ops() u32 {
+    // RT1b: the ops of the list JS applied, before it goes.
+    if (E.COUNTERS) TOTAL_OPS += ops.count();
     ops.reset();
     return STAT_OPS;
 }
+/// DOM ops the host emitted since the start (RT1b, `statCount(7)`): the op list's length
+/// at each `stat_ops` (after each apply) added. On a hydrating start it counts the ops
+/// `hydrateFrom` adopted (the server's nodes kept) as well as those applied. The check host
+/// only (`E.COUNTERS`).
+var TOTAL_OPS: u64 = 0;
 export fn stat_write() usize {
     return STAT_WRITE;
 }
@@ -1694,10 +1701,12 @@ comptime {
 
 /// The "all" report, field `k` of `E.allReport` (0 holes, 1 holes that read all,
 /// 2 handlers, 3 handlers that write all; docs/BOINK_WRITES.md 3.2); `k` 4 to 6 the
-/// await counts (`statAwaits`); `k` 8 to 14 the reactivity counters (`statCount`) and
-/// `k` 16 the hole buckets (`statHoles`; RT1a). One export for all: a new export name is a
-/// new entry in the platform's export list and in boink's flavor anchors.
+/// await counts (`statAwaits`); `k` 8 to 15 the reactivity counters (`statCount`),
+/// `k` 16 the hole buckets since the mark (`statHoles`; RT1a) and `k` 17 the mark
+/// (`markHoles`, RT1b). One export for all: a new export name is a new entry in the
+/// platform's export list and in boink's flavor anchors.
 fn statAll(k: u32) callconv(.c) u32 {
+    if (E.COUNTERS and k == 17) return markHoles();
     if (E.COUNTERS and k >= 16) return statHoles();
     if (E.COUNTERS and k >= 8) return statCount(k - 8);
     return if (k >= 4) statAwaits(k - 4) else E.allReport()[k & 3];
@@ -1705,7 +1714,7 @@ fn statAll(k: u32) callconv(.c) u32 {
 
 /// Reactivity counter `k` (RT1a, `E.Counts` in field order), each since the start: 0 hole
 /// and keys calls, 1 keys given, 2 index passes, 3 await starts, 4 settles, 5 updates; 6
-/// the live blocks (a gauge). The low 32 bits.
+/// the live blocks (a gauge); 7 the DOM ops emitted (RT1b, `TOTAL_OPS`). The low 32 bits.
 fn statCount(k: u32) u32 {
     const c = E.counts();
     const v: u64 = switch (k) {
@@ -1715,25 +1724,44 @@ fn statCount(k: u32) u32 {
         3 => c.awaits,
         4 => c.settles,
         5 => c.updates,
-        else => c.blocks,
+        6 => c.blocks,
+        else => TOTAL_OPS,
     };
     return @truncate(v);
 }
 
-var HOLES_BUF: usize = 0;
+/// The `n` of each hole bucket at the mark (`markHoles`; none before the first: since the
+/// start). Static, as the two buffers below: a reading of the counters touches nothing on the
+/// heap, so the specs that read them at each action step (`expect-react`, RT1b) keep the
+/// app's heap use (`heap_live`, `stat_allocs`, `dealloc_miss`) as without them. The check
+/// host only (`E.COUNTERS`): a release host has none of them.
+var HOLES_MARK: [E.HOLE_BUCKETS.len]u64 = undefined;
+var N_MARK: usize = 0;
+/// The work and the text of `statHoles` (a `FixedBufferAllocator`, reset at each call): 256
+/// buckets of long read sets fit; past it the host traps, as on a full heap.
+var HOLES_WORK: [256 * 1024]u8 align(8) = undefined;
 
-/// The hole calls per bucket since the start (RT1a, `E.holeCounts`): `KIND READS\tN` lines,
-/// as [len, bytes], good until the next call. A reader takes the difference of two reads by
-/// name.
+/// Mark the window start: the `n` of each bucket now (RT1b: `expect-react`'s runner on web
+/// marks before each action step). Returns 0.
+fn markHoles() u32 {
+    for (E.HOLE_BUCKETS[0..E.N_BUCKETS], HOLES_MARK[0..E.N_BUCKETS]) |b, *m| m.* = b.n;
+    N_MARK = E.N_BUCKETS;
+    return 0;
+}
+
+/// The hole calls per bucket since the mark (since the start with none; RT1a,
+/// `E.holeCountsIn`): `KIND READS\tN` lines, as [len, bytes] in `HOLES_WORK`, good until the
+/// next call.
 fn statHoles() u32 {
+    var fba = std.heap.FixedBufferAllocator.init(&HOLES_WORK);
+    const a = fba.allocator();
+    // The length first, the lines after it, in one list.
     var text: std.ArrayList(u8) = .empty;
-    defer text.deinit(lib.alloc.allocator);
-    E.holeCounts(&.{}, &text);
-    if (HOLES_BUF != 0) lib.alloc.hostDealloc(HOLES_BUF);
-    HOLES_BUF = lib.alloc.allocOrTrap(4 + text.items.len, 4);
-    mem.wr32(HOLES_BUF, @intCast(text.items.len));
-    mem.copyBytes(HOLES_BUF + 4, @intFromPtr(text.items.ptr), text.items.len);
-    return @intCast(HOLES_BUF);
+    text.appendSlice(a, &.{ 0, 0, 0, 0 }) catch trap();
+    E.holeCountsIn(a, HOLES_MARK[0..N_MARK], &text);
+    const at = @intFromPtr(text.items.ptr);
+    mem.wr32(at, @intCast(text.items.len - 4));
+    return @intCast(at);
 }
 
 /// Roc allocation calls of the last update (check host; docs/TEMPLATES_DESIGN.md 12.3).

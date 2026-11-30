@@ -54,6 +54,8 @@
     (answer-port 4 timeout)
     (expect-port-sent "log" 1 "\"hi\"")
     (expect-law)
+    (expect-react "plus")
+    (expect-react "drop \"row\"" :skip writes holes :at-most calls ix)
     (expect-calls 3)
     (expect-writes 0)
     (only web desktop dvui (expect-allocs "add-one"))

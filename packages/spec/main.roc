@@ -5,7 +5,7 @@
 ## on core's `TestHost` (the native runner). No platform dependency.
 ## Release name `boink-spec`; apps and runners import it as `spec`.
 package
-	[Dom, Emit, Native, Scm, Step]
+	[Dom, Emit, Native, React, Scm, Step]
 	{
 		roc: "nightly-2026-11-15-f25da45",
 		core: "../core/main.roc",

@@ -204,6 +204,10 @@ Emit := [].{
 				)
 			ExpectPortSent({ port, index, json }) => [q(port), index.to_str(), q(json)]
 			ExpectTasks(ks) => ks.map(q)
+			ExpectReact({ name, at_most, skip: skipped }) =>
+				[q(name)]
+					.concat(if (at_most.is_empty()) [] else [":at-most"].concat(at_most))
+					.concat(if (skipped.is_empty()) [] else [":skip"].concat(skipped))
 			Until({ ms, check }) => [ms.to_str(), Emit.step(check)]
 			Size({ width, height, scale }) => [width.to_str(), height.to_str(), Emit.dec(scale)]
 			Scheme(sc) => [if (sc == Dark) "dark" else "light"]
@@ -424,7 +428,7 @@ Emit := [].{
 
 expect {
 	match Step.parse(every) {
-		Ok(spec) => spec.steps.len() == 103 and spec.setup.len() == 9
+		Ok(spec) => spec.steps.len() == 105 and spec.setup.len() == 9
 		Err(_) => Bool.False
 	}
 }
@@ -588,6 +592,21 @@ expect {
 		and walk == Verdict("test \"w\"\nerror 1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
 		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\nfocus label \"a\" # 1:45\n")
 		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on desktop: the desktop platform has no location\n")
+}
+
+## The checkpoint (RT1b): its canonical line, the kinds in their order; read back the same.
+expect {
+	text = "(test \"r\" (steps (click (css \"#a\")) (expect-react \"plus\") (expect-react \"drop\" :skip holes writes :at-most ix calls)))"
+	want =
+		\\test "r"
+		\\click css "#a"
+		\\expect-react "plus"
+		\\expect-react "drop" :at-most calls ix :skip writes holes
+		\\
+	match Step.parse(text) {
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(want).map_ok(Step.shape) == Ok(Step.shape(spec))
+		Err(_) => Bool.False
+	}
 }
 
 ## Every quoted text survives, whatever it holds.

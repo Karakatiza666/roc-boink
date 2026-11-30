@@ -12,7 +12,9 @@
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
 # logging another key (tests/dvui/specs/walk.scm); on the desktop also one app mutant for each
-# family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check.
+# family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check. On every
+# driver the react app with one more hole call per refresh, killed by its counts golden
+# (react.HOST.counts; BOINK_SPECS 17, RT1b).
 #
 # The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
 # tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
@@ -360,7 +362,10 @@ kill_mutant() {
 		echo "spec-$host: the mutant ($what) was not killed $at: $(grep -m1 -E '^(fail|error) ' "$out")" >&2
 		return 1
 	fi
-	echo "spec-$host: mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
+	# No failing line: the counts compare (react lines, BOINK_SPECS 17.5) killed it.
+	local why
+	why=$(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')
+	echo "spec-$host: mutant ($what) killed: ${why:-by the counts golden}"
 }
 
 # kill_trace_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW passes the
@@ -442,6 +447,10 @@ if [ $mutant = 1 ]; then
 		kill_trace_mutant tests/dvui/sched/scopes.scm 'nap!(c, 20, "x")' 'nap!(c, 10, "x")' "all! with two children of 10 ms" || exit 1
 		kill_seed_mutant tests/dvui/sched/scopes.scm $'r = Task.all!(io, [|c| nap!(c, 20, "x"), |c| nap!(c, 10, "y"), |c| nap!(c, 0, "z")])?\n\tsay!(io, "all ${Str.join_with(r, ",")}")' $'_ = Task.all!(\n\t\tio,\n\t\t[\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "x")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "y")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t\t|c| {\n\t\t\t\tv = nap!(c, 10, "z")?\n\t\t\t\tsay!(c, v)\n\t\t\t\tOk(v)\n\t\t\t},\n\t\t],\n\t)?\n\tio.write!(|m| { ..m, log: ["all ${Str.join_with(m.log, ",")}"] })' "all! children that log as they end, all at 10 ms" || exit 1
 	fi
+	# RT1b (BOINK_SPECS 17): the react app with one more hole in every refresh (the "+" button's
+	# text a hole; tests/spec/react.roc and tests/dvui/apps/spec_react.roc alike): its verdict
+	# lines stay, its counts golden (react.HOST.counts) kills it.
+	kill_mutant tests/spec/specs/react.scm '[text("+")]' '[text_of(|_| "+")]' "one more hole call per refresh" || exit 1
 fi
 [ $only_mutants = 0 ] && echo "spec-$host: ${#specs[@]} of the $nspecs specs run${part:+ (part $part)}, each equal to its golden"
 [ $mutant = 1 ] && echo "spec-$host: $ran of the $taken mutants run${part:+ (part $part)}, each killed"

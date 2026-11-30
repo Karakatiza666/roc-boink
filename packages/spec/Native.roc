@@ -8,6 +8,7 @@ import Scm
 import Step
 import Emit
 import Dom
+import React
 
 ## The native runner (docs/BOINK_SPECS.md 5): runs a spec's steps for the
 ## `native` host on `TestHost`, with no browser, and gives one verdict line
@@ -98,10 +99,19 @@ Native := [].{
 			Err(problem) => return { ok: Bool.False, lines: [head, "error ${Scm.describe(problem)}"] }
 		}
 		var $st = with_setup(start(view, model, initial_location(spec)), spec)
-		var $out = { lines: [head], failed: 0 }
+		var $out = { lines: [head], failed: 0, n: 0 }
+		# The counts before the last action step (`expect-react`'s window; the mount first).
+		var $base = React.zero
 		for p in placed {
-			$out = match $out.failed {
-				0 =>
+			if $out.failed == 0 and Step.is_action(p.step) {
+				$base = react_counts($st)
+			}
+			$out = match ($out.failed, p.step) {
+				(0, ExpectReact(cp)) => {
+					(result, said) = checkpoint($st, $base, cp)
+					verdict($out, p, result) |> also(said)
+				}
+				(0, _) =>
 					match step($st, p.step) {
 						Ok(next) => {
 							$st = next
@@ -138,12 +148,17 @@ Native := [].{
 		_ = (cell.drain!)({})
 		model = init!(TestHost.recorder(cell.record!, access_of(cell, TestHost.root), TestHost.root))
 		mounted = absorb(with_setup(start(view, model, initial_location(spec)), spec), (cell.drain!)({}))
-		var $out = { lines: [head], failed: 0 }
+		var $out = { lines: [head], failed: 0, n: 0 }
 		var $st = match run_tasks!(cell, mounted) {
 			Ok(st) => st
 			Err(why) => return { ok: Bool.False, lines: [head, "error init!: ${why}"] }
 		}
+		# The counts before the last action step (`expect-react`'s window; the mount first).
+		var $base = React.zero
 		for p in placed {
+			if $out.failed == 0 and Step.is_action(p.step) {
+				$base = react_counts($st)
+			}
 			if $out.failed == 0 and p.step == Reload {
 				# A fresh start with the same store (upstream `reload`): `init!` and the mount
 				# again; picked files, timers, requests and tasks are gone.
@@ -154,11 +169,21 @@ Native := [].{
 				match run_tasks!(cell, absorb(fresh, (cell.drain!)({}))) {
 					Ok(st) => {
 						$st = st
+						# A new host: the window is its mount.
+						$base = React.zero
 						$out = verdict($out, p, Ok({}))
 					}
 					Err(why) => {
 						$out = verdict($out, p, Err("init!: ${why}"))
 					}
+				}
+			} else if $out.failed == 0 and Step.is_checkpoint(p.step) {
+				match p.step {
+					ExpectReact(cp) => {
+						(result, said) = checkpoint($st, $base, cp)
+						$out = verdict($out, p, result) |> also(said)
+					}
+					_ => {}
 				}
 			} else if $out.failed == 0 {
 				match settle!(cell, $st, |st| step(st, p.step)) {
@@ -198,7 +223,8 @@ Native := [].{
 
 # ---------------------------------------------------------------- verdicts
 
-Lines : { lines : List(Str), failed : U64 }
+# The lines so far, the step that failed (0: none) and the steps so far.
+Lines : { lines : List(Str), failed : U64, n : U64 }
 
 initial_location : Step.Spec -> Str
 initial_location = |spec|
@@ -214,17 +240,50 @@ initial_location = |spec|
 # The line of step `p` (number: the lines so far): ok, fail with its reason, or skip after a failure.
 verdict : Lines, Step.Placed, Try({}, Str) -> Lines
 verdict = |out, p, result| {
-	n = out.lines.len()
+	n = out.n + 1
 	line = Emit.step(p.step)
 	if out.failed != 0 {
-		{ ..out, lines: out.lines.append("skip ${n.to_str()} ${line}") }
+		{ ..out, lines: out.lines.append("skip ${n.to_str()} ${line}"), n }
 	} else {
 		match result {
-			Ok({}) => { ..out, lines: out.lines.append("ok ${n.to_str()} ${line}") }
-			Err(why) => { lines: out.lines.append("fail ${n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}"), failed: n }
+			Ok({}) => { ..out, lines: out.lines.append("ok ${n.to_str()} ${line}"), n }
+			Err(why) => { lines: out.lines.append("fail ${n.to_str()} ${line} # ${Scm.describe({ pos: p.pos, message: why })}"), failed: n, n }
 		}
 	}
 }
+
+# The `react` lines of a checkpoint, after its verdict line.
+also : Lines, List(Str) -> Lines
+also = |out, said| { ..out, lines: out.lines.concat(said) }
+
+# ---------------------------------------------------------------- expect-react
+
+# What TestHost counts (docs/BOINK_SPECS.md 17.4): its hole calls and DOM writes since the
+# start; the engine's and the task layer's counters, the blocks and the hole buckets it has
+# not (no read sets: every reachable scope refreshes, so its numbers are the model's own).
+react_counts : State(s) -> React.Counts
+react_counts = |st| {
+	engine = "TestHost has no engine counters (keys, index passes, awaits, settles, updates)"
+	tasks = "the native runner counts no tasks"
+	{
+		kinds: [("calls", TestHost.total_evals(st.host)), ("writes", TestHost.total_writes(st.host))],
+		holes: NoBuckets("TestHost has no read sets"),
+		refused: [("keys", engine), ("ix", engine), ("awaits", engine), ("settles", engine), ("updates", engine), ("starts", tasks), ("cancels", tasks), ("ends", tasks), ("running", tasks), ("blocks", "TestHost has no blocks")],
+	}
+}
+
+# A checkpoint: the render law (its failure fails the step), then the counts of the window
+# from `base` to now.
+checkpoint : State(s), React.Counts, { name : Str, at_most : List(Str), skip : List(Str) } -> (Try({}, Str), List(Str))
+checkpoint = |st, base, cp| {
+	law = TestHost.lawful(st.host)
+	said = React.lines(cp, React.window(base, react_counts(st)), { law, check: Err("TestHost has no debug check") })
+	(if (law) Ok({}) else Err(law_broken(st)), said)
+}
+
+# Why the render law does not hold.
+law_broken : State(s) -> Str
+law_broken = |st| "the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}"
 
 report : Lines, U64 -> Native.Report
 report = |out, count| {
@@ -1287,7 +1346,7 @@ step = |st, s|
 			if TestHost.lawful(st.host) {
 				Ok(st)
 			} else {
-				Err(Fail("the live DOM ${Emit.quote(TestHost.html(st.host))} is not the render ${Emit.quote(View.render(st.view, TestHost.model(st.host)))}"))
+				Err(Fail(law_broken(st)))
 			}
 		ExpectCalls(want) => {
 			got = TestHost.evals(st.host)
@@ -1418,6 +1477,38 @@ expect {
 expect form_check("(click (role button :name \"Nope\"))").lines.get(1) == Ok("fail 1 click role button \"Nope\" # 1:21: no element matches")
 expect form_check("(click (css \"button\"))").lines.get(1) == Ok("fail 1 click css \"button\" # 1:21: 2 elements match; add :nth K")
 expect form_check("(run-effect 1)").lines.get(1) == Ok("error 1:21: run-effect does not run on native: Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native); put it in (only ...) for the other hosts")
+
+# A checkpoint (RT1b): its verdict line, then its counts since the start of the last action
+# (the fill; the check between does not start a window), the kinds TestHost cannot count
+# refused, a skipped kind left out, the mode last. Before any action the window is the mount.
+expect {
+	r = form_check("(expect-react \"mount\" :skip keys ix awaits settles updates starts cancels ends running blocks)\n(fill (label \"Title\") \"hi\")\n(expect-value (label \"Title\") \"hi\")\n(expect-react \"fill\" :at-most calls :skip ix awaits settles updates cancels)")
+	r.lines
+		== [
+			"test \"form\"",
+			"ok 1 expect-react \"mount\" :skip keys ix awaits settles updates starts cancels ends running blocks",
+			"react \"mount\" calls 1",
+			"react \"mount\" writes 15",
+			"react \"mount\" law ok",
+			"react \"mount\" refused check # TestHost has no debug check",
+			"react \"mount\" refused holes # TestHost has no read sets",
+			"ok 2 fill label \"Title\" \"hi\"",
+			"ok 3 expect-value label \"Title\" \"hi\"",
+			"ok 4 expect-react \"fill\" :at-most calls :skip ix awaits settles updates cancels",
+			"react \"fill\" calls 1",
+			"react \"fill\" refused keys # TestHost has no engine counters (keys, index passes, awaits, settles, updates)",
+			"react \"fill\" writes 1",
+			"react \"fill\" refused starts # the native runner counts no tasks",
+			"react \"fill\" refused ends # the native runner counts no tasks",
+			"react \"fill\" refused running # the native runner counts no tasks",
+			"react \"fill\" refused blocks # TestHost has no blocks",
+			"react \"fill\" law ok",
+			"react \"fill\" refused check # TestHost has no debug check",
+			"react \"fill\" refused holes # TestHost has no read sets",
+			"react \"fill\" mode at-most calls",
+			"passed 4 of 4",
+		]
+}
 
 # Typing a key in the focused field, Enter submits.
 expect {

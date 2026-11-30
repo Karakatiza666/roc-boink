@@ -650,6 +650,13 @@ pub fn counts() -> Counters {
     ts().counts
 }
 
+/// Tasks running now (the spec driver's `expect-react` gauge `running`, RT1b; the harness's
+/// `expect running N`).
+#[cfg(feature = "spec")]
+pub fn running() -> usize {
+    ts().live.len()
+}
+
 /// Completions that answered a wait they did not belong to (always 0).
 pub fn misuse() -> u64 {
     ts().misuse

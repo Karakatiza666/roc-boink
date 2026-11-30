@@ -1,0 +1,50 @@
+react "mount" calls 12
+react "mount" keys 4
+react "mount" ix 0
+react "mount" awaits 1
+react "mount" settles 1
+react "mount" updates 2
+react "mount" writes 14
+react "mount" refused starts # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "mount" refused cancels # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "mount" refused ends # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "mount" refused running # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "mount" blocks 5
+react "mount" law ok
+react "mount" check ok
+react "ask" calls 6
+react "ask" keys 2
+react "ask" ix 0
+react "ask" awaits 1
+react "ask" settles 1
+react "ask" updates 2
+react "ask" writes 4
+react "ask" refused starts # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "ask" refused cancels # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "ask" refused ends # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "ask" refused running # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "ask" blocks 5
+react "ask" law ok
+react "ask" check ok
+react "ask" hole await-key all 1
+react "ask" hole keys all 1
+react "ask" hole show all 1
+react "ask" hole text all 3
+react "stop" calls 12
+react "stop" keys 4
+react "stop" ix 0
+react "stop" awaits 0
+react "stop" settles 0
+react "stop" updates 2
+react "stop" writes 1
+react "stop" refused starts # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "stop" refused cancels # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "stop" refused ends # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "stop" refused running # the web task layer (runtime.js) keeps no task counters; awaits counts the await starts
+react "stop" blocks 4
+react "stop" law ok
+react "stop" check ok
+react "stop" hole await-key all 2
+react "stop" hole keys all 2
+react "stop" hole show all 2
+react "stop" hole text all 6

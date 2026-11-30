@@ -8,7 +8,9 @@
 # (the counter's `css "div"` then also matches `<div id="app">`), the web runner without the
 # test clock (platforms/web/www/test-clock.js; the `advance` steps then fail), a web refusal
 # removed from `Step.refusal` (the fetch spec then runs on the web and fails), and a changed
-# golden line. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
+# golden line. The `expect-react` counts (BOINK_SPECS 17, RT1b) have two runner mutants, each
+# killed by react.scm's counts golden: every count one more, and the window that starts at
+# every step. The typed parity checks (BOINK_SPECS 6.5, SP3e: tests/parity/specs) have their
 # own mutants: the Playwright calls of Missing.roc that send nothing (`size` then fails), the
 # test clock without its seek, its frame count or its pending frames (served by a second
 # server whose platforms/web/www has the mutant test-clock.js), and the app mutants of
@@ -81,7 +83,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -359,11 +361,16 @@ run_mutant() {
 	[ $? -le 1 ] || { cat "$out.err" >&2; echo "spec-web: the mutant runner ($what) did not run" >&2; exit 1; }
 	name=$(basename "$spec" .scm)
 	part "$(head_of "$spec")" "$work/out/mutant-$key" >"$work/out/$name.mutant-$key"
-	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>/dev/null; then
+	if scripts/spec-verdict.sh web "$spec" "$work/out/$name.mutant-$key" 2>"$out.verdict"; then
 		echo "spec-web: the mutant ($what) was not killed" >&2
 		exit 1
 	fi
-	# The mutant's first failing line, or its last line when the spec's own failure became a pass.
+	# The counts compare (react lines, BOINK_SPECS 17.5) when the verdict lines were equal, else
+	# the mutant's first failing line, or its last line when the spec's own failure became a pass.
+	if grep -q 'react lines differ' "$out.verdict"; then
+		echo "spec-web: mutant ($what) killed: by the counts golden"
+		return
+	fi
 	echo "spec-web: mutant ($what) killed: $({ grep -m1 -E '^(fail|error) ' "$work/out/$name.mutant-$key" || tail -1 "$work/out/$name.mutant-$key"; } | sed 's/ # .*//')"
 }
 if [ $mutant = 1 ]; then
@@ -417,6 +424,11 @@ if [ $mutant = 1 ]; then
 		mutant 'expect-saved reads no bytes' tests/spec/Missing.roc 'new Uint8Array(await hit[1].arrayBuffer())' 'new Uint8Array(0)' examples/upload/specs/upload.scm saved-unread
 		mutant 'pointer-up sends nothing' tests/spec/web.roc 'PointerUp(loc) => Missing.pointer_up!(page, selector(loc)).map_ok(|_| st)' 'PointerUp(_) => Ok(st)' tests/spec/specs/steps.scm pointer-up-none
 		mutant 'drag does not move' tests/spec/Missing.roc 'mouse_move_with_steps!(page, x2, y2, 4)' 'mouse_move_with_steps!(page, x1, y1, 4)' examples/widgets/specs/widgets.scm drag-still
+		# RT1b (BOINK_SPECS 17): every delta count of a window one more (`React.window`), and the
+		# window that starts at every step, checks included (the check between "+" and its
+		# checkpoint then gives 0 calls): react.scm's counts golden (react.web.counts) kills both.
+		mutant 'the counts one more' packages/spec/React.roc 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, v.minus_saturated(before(k))))' 'kinds = now.kinds.map(|(k, v)| if (gauge(k)) (k, v) else (k, (v + 1).minus_saturated(before(k))))' tests/spec/specs/react.scm counts-one-more
+		mutant 'the window starts at every step' tests/spec/web.roc 'if $failed == 0 and checkpoints and Step.is_action(p.step) {' 'if $failed == 0 and checkpoints {' tests/spec/specs/react.scm window-every-step
 	}
 	# The runners of this run's runner mutants, built at the same time, then each mutant's run.
 	prep=1
