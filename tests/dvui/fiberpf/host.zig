@@ -7,7 +7,9 @@
 //! 5 a recursion that allocates at every level (needs the canary), 6 a never-taken
 //! `Box(a)` result (leaks) next to a never-taken thunk (dropped), 7 10,000 children.
 //!
-//! usage: host <mode> [canary 0|1 (1)] [max_ms (0: no limit)] [stack KiB] [guard KiB]
+//! usage: host <mode> [canary 0|1 (1)] [max_ms (0: no limit)] [stack KiB] [guard KiB] [host KiB (0)]
+//! (`-` for an argument: its default). `host KiB`: the stack the allocator path uses below
+//! its frame (`useHostStack`), as a malloc with deep frames.
 //! Prints a report and a verdict line; exits 0 when the mode's expectations hold,
 //! 1 when not, 3 on a fatal guard hit in host code (mode 5 without the canary).
 const std = @import("std");
@@ -28,9 +30,32 @@ extern fn realloc(p: ?*anyopaque, n: usize) ?*anyopaque;
 var LIVE: isize = 0;
 var TOTAL: usize = 0;
 
+/// The stack `roc_alloc` and `roc_realloc` use below their frame (`host KiB`; 0: none).
+var host_stack: usize = 0;
+
+/// Touch `host_stack` bytes of stack below the caller's frame, a page at a time from the
+/// top as a probed frame does: host code with a deep stack (glibc's malloc and Zig's
+/// compiler_rt do not probe their frames, up to 16 KiB seen; fiber.zig `guard_size`).
+/// Mode 5 calls `roc_alloc` at every level of its recursion, and a level's Roc frames
+/// are far smaller than `host_stack` (48 KiB in build.zig), so each call reaches below
+/// every address the next level's Roc code touches: the first guard page touched is
+/// always touched here, with `in_host` set. Without the canary that is the controlled
+/// fatal exit 3 whatever the frame layout; with it the canary (`canary_margin`, 64 KiB,
+/// more than `host_stack`) abandons the task first.
+fn useHostStack() void {
+    if (host_stack == 0) return;
+    const sp = rt.fiber.stackPointer();
+    var a = sp & ~@as(usize, 4095);
+    while (a + host_stack > sp) : (a -= 4096) {
+        const p: *const volatile u8 = @ptrFromInt(a);
+        _ = p.*;
+    }
+}
+
 export fn roc_alloc(len: usize, alignment: usize) callconv(.c) ?*anyopaque {
     guard.enterHost();
     defer guard.leaveHost();
+    useHostStack();
     if (alignment > 16) guard.fatal("roc_alloc: alignment > 16");
     LIVE += 1;
     TOTAL += 1;
@@ -47,6 +72,7 @@ export fn roc_realloc(p: ?*anyopaque, n: usize, alignment: usize) callconv(.c) ?
     _ = alignment;
     guard.enterHost();
     defer guard.leaveHost();
+    useHostStack();
     return realloc(p, n) orelse guard.fatal("out of memory");
 }
 export fn roc_dbg(b: [*]const u8, l: usize) callconv(.c) void {
@@ -198,6 +224,7 @@ const Root = struct {
 
 fn parseArg(it: *std.process.Args.Iterator, default: u64) !u64 {
     const a = it.next() orelse return default;
+    if (std.mem.eql(u8, a, "-")) return default;
     return std.fmt.parseInt(u64, a, 10);
 }
 
@@ -210,6 +237,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     var cfg: rt.fiber.Config = .{};
     cfg.stack_size = (try parseArg(&it, cfg.stack_size / 1024)) * 1024;
     cfg.guard_size = (try parseArg(&it, cfg.guard_size / 1024)) * 1024;
+    host_stack = (try parseArg(&it, 0)) * 1024;
 
     sched.init(gpa, cfg);
     sched.measure_depth = mode != 7;
@@ -257,9 +285,9 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
         \\[host]   tasks {d}, resumes {d}, stacks mapped {d}, abandoned {d} (guard hits {d}, canary hits {d}), unfinished {d}
         \\[host]   Box(a) results never taken (leaked) {d}
         \\[host]   Roc allocations: total {d}, live at exit {d}
-        \\[host]   deepest resident stack: {d} KiB; stack {d} KiB + guard {d} KiB, canary {s}
+        \\[host]   deepest resident stack: {d} KiB; stack {d} KiB + guard {d} KiB, canary {s}, host stack {d} KiB
         \\
-    , .{ mode, root_state, root.ret, wall_us, stats.spawned, stats.resumes, mapped, stats.abandoned, guard.guard_hits, guard.canary_hits, unfinished, box_leaks, TOTAL, LIVE, stats.deepest / 1024, cfg.stack_size / 1024, cfg.guard_size / 1024, if (guard.canary_enabled) "on" else "off" });
+    , .{ mode, root_state, root.ret, wall_us, stats.spawned, stats.resumes, mapped, stats.abandoned, guard.guard_hits, guard.canary_hits, unfinished, box_leaks, TOTAL, LIVE, stats.deepest / 1024, cfg.stack_size / 1024, cfg.guard_size / 1024, if (guard.canary_enabled) "on" else "off", host_stack / 1024 });
 
     const ok_root = root_state == .done and unfinished == 0;
     const ok = ok_root and switch (mode) {

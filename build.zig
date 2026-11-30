@@ -843,9 +843,10 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
         });
         host_mod.addObjectFile(app_a);
         const exe = b.addExecutable(.{ .name = b.fmt("fiberpf-{s}", .{opt}), .root_module = host_mod });
-        // Each run: mode, canary, max ms (0: none) [, stack KiB]; `timeout 60` each.
-        // `exit`: the expected exit code (3: the host's controlled fatal exit).
-        const runs = [_]struct { args: []const []const u8, exit: []const u8 = "0" }{
+        // Each run: mode, canary, max ms (0: none) [, stack KiB, guard KiB, host KiB] (`-`:
+        // the default); `timeout 60` each. `exit`: the expected exit code (3: the host's
+        // controlled fatal exit); `says`: a text its output must hold.
+        const runs = [_]struct { args: []const []const u8, exit: []const u8 = "0", says: []const u8 = "" }{
             .{ .args = &.{ "1", "1", "0" } },
             .{ .args = &.{ "4", "1", "0" } },
             .{ .args = &.{ "6", "1", "0" } },
@@ -857,14 +858,23 @@ fn addDvui(b: *std.Build, roc: []const u8) void {
             .{ .args = &.{ "5", "1", "0" } },
             .{ .args = &.{ "5", "1", "0" } },
             .{ .args = &.{ "5", "1", "0" } },
-            // Without the canary, where the overflow lands depends on the frame layout:
-            // with a 4 MiB stack it lands inside malloc (in_host set), a controlled fatal
-            // exit; with the default stack it lands in Roc code and the task is abandoned.
-            .{ .args = &.{ "5", "0", "0", "4096" }, .exit = "3" },
+            // Without the canary, where the overflow lands depends on the frame layout: in
+            // Roc code (the task is abandoned, exit 0) or inside malloc (in_host set, the
+            // controlled fatal exit 3). Each build always gives the same one, but a change of
+            // a frame on the fiber's path moves it: X2b (5a95a9e, sched.zig's `Defer` 16 to
+            // 24 B) moved the 4 MiB stack at --opt speed from 3 to 0 (FB1).
+            .{ .args = &.{ "5", "0", "0", "4096" }, .exit = "0|3" },
             .{ .args = &.{ "5", "0", "0" }, .exit = "0|3" },
+            // The allocator path uses 48 KiB of stack (host.zig `useHostStack`), more than a
+            // level of the recursion: the overflow always lands in host code. Without the
+            // canary it is the controlled fatal exit, on both stacks; with it the canary
+            // (64 KiB margin) abandons the task first.
+            .{ .args = &.{ "5", "0", "0", "-", "-", "48" }, .exit = "3", .says = "stack overflow inside host code" },
+            .{ .args = &.{ "5", "0", "0", "4096", "-", "48" }, .exit = "3", .says = "stack overflow inside host code" },
+            .{ .args = &.{ "5", "1", "0", "-", "-", "48" } },
         };
         for (runs) |r| {
-            const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("timeout 60 \"$@\"; c=$?; case $c in {s}) exit 0;; esac; echo \"[fiberpf] exit code $c, expected {s}\"; exit 1", .{ r.exit, r.exit }), "sh" });
+            const run = b.addSystemCommand(&.{ "sh", "-c", b.fmt("out=$(timeout 60 \"$@\" 2>&1); c=$?; printf '%s\\n' \"$out\"; case $c in {s}) ;; *) echo \"[fiberpf] exit code $c, expected {s}\"; exit 1;; esac; case $out in *\"{s}\"*) exit 0;; esac; echo \"[fiberpf] the output does not say: {s}\"; exit 1", .{ r.exit, r.exit, r.says, r.says }), "sh" });
             run.addArtifactArg(exe);
             run.addArgs(r.args);
             run.has_side_effects = true;
