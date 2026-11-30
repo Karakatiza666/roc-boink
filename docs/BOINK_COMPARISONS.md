@@ -596,7 +596,7 @@ Boink (from the probe; both handlers run, and a template has no way to stop the 
 | Animation, four targets with checked vocabularies | The build check of custom effects |
 | Language server, markup edits with no build | Releases, and a published jfb table |
 
-Decisions (user, 2026-11-30, `docs/BOINK_CONSOLIDATE.md`): JF1 to JF5 and JF7 are in release 0.0.1, with the design JD1 before JF5 and JF7. The review skips message replay, `lazy`, one render for each bubbled event, `on_property`, `on_visible`, run-time tag names and (for now) recursive views.
+Decisions (user, 2026-11-30, `docs/BOINK_CONSOLIDATE.md`): JF1 to JF5 and JF7 are in release 0.0.1, with the design JD1 before JF5 and JF7. The review skips message replay, `lazy`, one render for each bubbled event, `on_property`, `on_visible`, run-time tag names and (for now) recursive views. Keys are told apart in the handler body, not by an attribute: there is no `|key=` modifier. Modifiers such as `|prevent` are fine. `<boink:key>` is an idea only, not planned.
 
 ### 5.7 Method
 
@@ -931,7 +931,7 @@ Two Kite findings hold for any Roc host: a host must hand the model to a handler
 | 5 | Static ARIA check: a role with a state it does not support, a reference to an id that the template does not have | Yes; the HTML vocabulary is open | Small to medium, boink only |
 | 6 | Recovery from a trap on web: a restart with a budget, then `onFatal` | Yes. Hydration is the adopt step; the model is lost unless `keep` saved it | Medium |
 | 7 | Undo in desktop text fields | Not found; run Blitz first | Small to check |
-| 8 | Measured row heights and windowed columns | Yes: `window=` has a fixed height | Large, after TB |
+| 8 | Measured row heights and windowed columns | Yes: `window=` has a fixed height | Large, after TB. An idea only |
 
 Skip: running the whole view for each event; get/set mounts; the root record that the app writes; commands in the model; an own renderer and layout in place of CSS; an own tab order in place of the browser's; widgets only in the platform; the poll of the compiler's reload counter.
 
@@ -955,7 +955,7 @@ Skip: running the whole view for each event; get/set mounts; the root record tha
 | Conditions | Boink `36d0aee`. Nothing of Kite was built or run |
 | Method | Read: the README; the examples `im-counter` and `im-todo`; parts of the platform (`Ui`, `View`, `Event`, `Cmd`, `Env`, `Id`, `Window`, `Role`, `Grid`), of `host-im` (journal, hot reload, spec runner, settle, conformance gate) and of `host-dom` (applier, reconciler, URL rule); parts of about fifteen design notes and plans. Counted with `git log`, `wc` and `grep`. Most of the Rust was not read |
 | Not established | Whether it builds and its gates pass, on Linux or anywhere; frame times and sizes today; how the web host behaves in a browser; trantor and the Markdown submodule (not cloned); the probe results (not all are in the repository) |
-| Decisions | None yet |
+| Decisions | User, 2026-11-30: items 1, 2 and 4 to 7 of 13.10 are in release 0.0.1 (JF2, JF1, KT4 to KT7 in `docs/BOINK_CONSOLIDATE.md`). Item 8 is an idea, not planned. Item 3 is not planned |
 | Source | A clone under `.tmp/kite-research/` (not kept) |
 
 ## 14. Stale and conflicting statements between sources
