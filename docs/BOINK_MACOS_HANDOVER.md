@@ -227,7 +227,7 @@ Engine options: sets on, gates off, the convention check a start flag (`BOINK_ST
 | SLOT kinds | `boink_engine.h:136-146` names kinds 0, 1, 2, 4, 5, 6, 16 (`BOINK_SLOT_DERIVE`) and 17 (`BOINK_SLOT_AWAIT`, named 2026-11-28; a test pins the values to the engine's). The engine's slot kinds 16 (a derived value, K1 and K2) and 17 (an await block) reach the SLOT records too [source: hostlib/engine/compile.zig:1284-1285]. The applier must accept them as anchors with no view (1.8); use the names, not the numbers |
 | C3 | a windowed list (`Mac.each_window`, T13b): the `list` children are `row` and `list-gap` elements; a `list-gap` with `rows` = n is n table rows not mounted (no view). The first gap's `rows` is the start index, the `row` children after it are the rows in sight, the last gap's `rows` is the rows after them; `numberOfRows` is the sum. No value is in points |
 
-Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.11.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
+Commands: `tools/zig/zig build macos-engine` (default target `aarch64-macos.15.0`; `-Dtarget` and `-Dmacos-optimize` change it) and `tools/zig/zig build macos-engine-test` (on any machine).
 
 Windowed lists (C3, T13b). `Mac.each_window(props, lens, key, win, item)` with `Mac.list_window(rows)` in the model: `Lift.each_window` with `row` 1 and `stripe` 1, so the spacers count rows and there is no filler. The adapter code did not change. What the Swift applier does (M6, `Lists.swift` and `Applier.swift`):
 
@@ -493,7 +493,7 @@ Result, numbers, and the effects stage 2 decision.
 
 | Tool | Version | How |
 |---|---|---|
-| macOS | 11 or later, Apple silicon | |
+| macOS | 15 or later, Apple silicon | |
 | Xcode command line tools | current (Swift 5.9 or later [inferred]) | `xcode-select --install`; check `swiftc --version` |
 | Zig | 0.17.0 (`build.zig.zon` `minimum_zig_version`; `scripts/fetch-tools.sh` ZIG_VERSION) | `scripts/fetch-tools.sh` is Linux only; download `zig-aarch64-macos-0.17.0` from ziglang.org into `tools/zig`, or extend the script for Darwin (a change in the PR) |
 | Roc | nightly `2026-11-15-f25da45` (`.roc-version`) | from https://github.com/roc-lang/nightlies/releases, the macOS Apple silicon asset of that tag, into `tools/roc` |

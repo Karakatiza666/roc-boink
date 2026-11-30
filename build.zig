@@ -34,7 +34,7 @@
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
 //! -De2e-port=<port>, -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
 //! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
-//! aarch64-macos.11.0, safe, no test entries).
+//! aarch64-macos.15.0, safe, no test entries).
 
 const std = @import("std");
 const flavor_gen = @import("zig/boink/src/flavor.zig");
@@ -497,9 +497,9 @@ pub fn build(b: *std.Build) void {
 // docs/TEMPLATE_TARGETS.md 3.5 and T13: platforms/macos/engine/, the shared engine
 // (hostlib/engine) with `.tree` output and the C ABI `boink_engine_*` (boink_engine.h) for
 // the Swift backend.
-//   zig build macos-engine [-Dtarget=aarch64-macos.11.0]
+//   zig build macos-engine [-Dtarget=aarch64-macos.15.0]
 //                           libboink_engine.a into zig-out/lib/, boink_engine.h into
-//                           zig-out/include/ (default target aarch64-macos.11.0; on the Mac,
+//                           zig-out/include/ (default target aarch64-macos.15.0; on the Mac,
 //                           `scripts/macos.sh host` links it, T14); -Dmacos-test-entries
 //                           builds the test variant (test_root.zig: the entries of
 //                           boink_engine_test.h, for the Swift host's step mode)
@@ -511,12 +511,12 @@ pub fn build(b: *std.Build) void {
 //                           adapter over the real glue built for this machine, then the
 //                           aarch64-macos library and its symbol check (nm_check.zig)
 fn addMacosEngine(b: *std.Build) void {
-    const mac = std.Target.Query{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 11, .minor = 0, .patch = 0 } } };
+    const mac = std.Target.Query{ .cpu_arch = .aarch64, .os_tag = .macos, .os_version_min = .{ .semver = .{ .major = 15, .minor = 0, .patch = 0 } } };
     const target = b.standardTargetOptions(.{ .default_target = mac });
     const optimize = b.option(std.builtin.OptimizeMode, "macos-optimize", "Optimize mode of libboink_engine.a (default safe: a panic goes to boink_host_fatal)") orelse .safe;
     const test_entries = b.option(bool, "macos-test-entries", "zig build macos-engine: the test variant of libboink_engine.a (the entries of boink_engine_test.h)") orelse false;
     const lib = macosEngineLib(b, target, optimize, test_entries);
-    const step = b.step("macos-engine", "Build platforms/macos/engine into zig-out/lib/libboink_engine.a and boink_engine.h into zig-out/include/ (-Dtarget, default aarch64-macos.11.0)");
+    const step = b.step("macos-engine", "Build platforms/macos/engine into zig-out/lib/libboink_engine.a and boink_engine.h into zig-out/include/ (-Dtarget, default aarch64-macos.15.0)");
     step.dependOn(&b.addInstallArtifact(lib, .{}).step);
     step.dependOn(&b.addInstallFile(b.path("platforms/macos/engine/boink_engine.h"), "include/boink_engine.h").step);
 

@@ -79,9 +79,9 @@ TARGET=$PF/targets/arm64mac
 OUT=.tmp/macos
 mkdir -p "$OUT"
 
-# The Swift host's target. The engine is built for aarch64-macos 11.0 (build.zig); the
-# Swift files use AppKit API up to macOS 12 and are built, as upstream builds them, for
-# macOS 15, whose Swift runtime needs no back-deployment libraries.
+# The Swift host's target. The engine (build.zig), the Swift files and
+# Info.plist's LSMinimumSystemVersion all say macOS 15.0, the only tested value (as upstream
+# builds, for macOS 15, whose Swift runtime needs no back-deployment libraries).
 SWIFT_TARGET=arm64-apple-macos15.0
 
 # swiftc's options (as upstream scripts/src/Build.roc `swiftc_args`): no FORCE_LOAD
@@ -411,7 +411,7 @@ bundle() { # app
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
-	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

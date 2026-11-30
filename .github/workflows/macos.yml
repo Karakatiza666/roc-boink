@@ -443,7 +443,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .tmp/probe
-          tools/zig/zig build-lib -target aarch64-macos.11.0 -O ReleaseSafe -lc \
+          tools/zig/zig build-lib -target aarch64-macos.15.0 -O ReleaseSafe -lc \
             --dep fiber -Mroot=platforms/macos/probe/probe.zig -Mfiber=platforms/dvui/host/fiber.zig \
             -femit-bin=.tmp/probe/libprobe.a
           swiftc -O -target arm64-apple-macos15.0 -import-objc-header platforms/macos/probe/probe.h \
