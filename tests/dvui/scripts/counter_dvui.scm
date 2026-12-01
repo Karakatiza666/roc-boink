@@ -1,6 +1,6 @@
 ; Converted from tests/dvui/scripts/counter.txt by scripts/spec-from-txt.py dvui
 ; (docs/BOINK_SPECS.md 6.8, SP4b). The counter (examples/dvui/counter.roc), driven through the
-; engine (phase 7). The law (tree dump == View.render) is checked after the mount and after
+; engine (phase 7). The law (tree dump == View.render_in) is checked after the mount and after
 ; every event.
 (test "DVUI scripts/counter"
   (setup

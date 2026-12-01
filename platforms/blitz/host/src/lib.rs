@@ -63,6 +63,8 @@ pub mod goldens;
 pub mod headless;
 pub mod hosted;
 pub mod hostio;
+/// What a click on an `<a href>` does (DF5).
+pub mod links;
 pub mod motion;
 pub mod opdom;
 /// The Blitz host's colour scheme from the XDG desktop portal (desktop work queue Q6a).

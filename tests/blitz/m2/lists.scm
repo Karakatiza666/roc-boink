@@ -3,7 +3,7 @@
 ; document, no window. Typing is key presses into Blitz's text editor (its `input` events
 ; carry the value), checkboxes are clicked (Blitz toggles them; the router adds `change` with
 ; "true"/"false"), Enter in the field commits a `change`, the keyed list moves and removes
-; real Blitz nodes. The render law (Blitz DOM = View.render) is checked after every step.
+; real Blitz nodes. The render law (Blitz DOM = View.render_in) is checked after every step.
 (test "Blitz m2/lists"
   (setup
     (app "tests/blitz/m0/lists.roc")

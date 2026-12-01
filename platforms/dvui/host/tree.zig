@@ -933,7 +933,7 @@ pub const Tree = struct {
         }
     }
 
-    /// The tree as `View.render` prints the view.
+    /// The tree as `View.render_in` prints the view.
     pub fn dump(t: *const Tree, out: *std.ArrayList(u8)) void {
         var c = t.nodes.items[0].first;
         while (c != NONE) : (c = t.nodes.items[c].next) t.dumpNode(c, out);

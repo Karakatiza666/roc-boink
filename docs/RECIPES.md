@@ -205,7 +205,7 @@ Request data reaches the page only through `Html.render` and the flags element.
 | Text and attribute values | `Html.render` escapes text (`&`, `<`, `>`) and attribute values (also `"`). Every attribute is double-quoted, so `'` needs no escape |
 | The text of `style` and `script` elements | Printed raw, with no escape. Never put request data in a `style` or `script` child |
 | `on*` attributes, `srcdoc` (iframe: HTML of the page's own origin) | Never from request data |
-| URL attributes (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; any element) | A `javascript:` URL is refused (web): the attribute is left out, by `Html.render` and by the browser runtime, whatever it was before. It covers holes, properties and attributes written in the template. The scheme is read as a browser reads it (any case, tabs and newlines inside, controls and spaces before it). The check build prints `boink: refused a javascript: URL in href` in the console. Other schemes are not refused: check a request's URL when a `data:` document (`iframe`, `object`) or another site is a problem |
+| URL attributes (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; any element) | A `javascript:` URL is refused (web): the attribute is left out, by `Html.render` and by the browser runtime, whatever it was before. It covers holes, properties and attributes written in the template. The scheme is read as a browser reads it (any case, tabs and newlines inside, controls and spaces before it). The check build prints `boink: refused a javascript: URL in href` in the console. Other schemes are not refused: check a request's URL when a `data:` document (`iframe`, `object`) or another site is a problem. Blitz keeps the attribute; a click on a link there opens only http, https and mailto links ([recipe 5](#5-desktop-on-blitz)) |
 | SVG animation (`animate`, `set` with `attributeName="href"`: `to`, `from`, `by`, `values`) | Not checked. Never from request data without a check of the scheme |
 | `Ctx.navigate!` | A `javascript:` URL is refused by the same rule: nothing happens (the check build prints it in the console). `push_url!` and `replace_url!` take only URLs of the page's own origin: the browser throws on others |
 | `style:` values | Escaped as an attribute, but CSS from the request can still inject (`;`, `url(...)`) |
@@ -259,6 +259,14 @@ scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it i
 ```
 
 Blitz keeps the nesting the view writes, as the web host does: no HTML parser sits between a view and its DOM, so text or a `span` directly in a `table`, a `tr` or `td` outside a table, a `p` in a `p` or an `a` in an `a` mount as written, in plain Roc views and in templates alike. A limit of Blitz: it makes no CSS anonymous table boxes, so text or an element that is not a table part directly in a `table`, `thead`, `tbody`, `tfoot` or `tr` is in the DOM, and its holes and handlers work, but it is not shown (the web shows it). Put it in a `td`, `th` or `caption`, or next to the table.
+
+Links: a click on `<a href>` opens an http, https or mailto URL in the user's browser or mail program. Any other scheme (`file:`, `javascript:`, `smb:`, `tel:`, an app's own) opens nothing, whatever the view or the data put in the `href`, and is one line in the log. A link inside the app (`href="/about"`) opens nothing either: a desktop app has no pages and no address. Keep the place in the model, and change it in `on_click`:
+
+```roc
+el("button", [Html.on_click(|m| { ..m, page: About })], [text("About")])
+```
+
+`href="#id"` scrolls to that element. To open something else, such as a file or another program's scheme, call `Desktop.open!(io, target)` from a task: it takes any target the app chooses, so never one from data the app does not trust. A target with a leading `-` is `Err(OpenFailed(...))` (`xdg-open` would read it as an option; write `./-name` for such a file), and the title and body of `Desktop.notify!` are never options.
 
 An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 

@@ -132,8 +132,9 @@
 #                                       (it needs a display: CI step blitz-window); nothing is
 #                                       injected. Without APP, then the theme check (Q6a,
 #                                       tests/blitz/theme): todos against a fake desktop portal's
-#                                       colour scheme in a private D-Bus session, and the
-#                                       animation check (Q8): frames stop when a CSS
+#                                       colour scheme in a private D-Bus session, the link
+#                                       check (DF5, tests/blitz/links: links clicked over AT-SPI,
+#                                       a fake opener), and the animation check (Q8): frames stop when a CSS
 #                                       animation ends, the frame check (A9): frames run while a
 #                                       frame subscription is mounted and stop after its UNSUB,
 #                                       and the guard check (A5): the loop wakes at the 10 s
@@ -1063,7 +1064,7 @@ scripted() {
 }
 
 # Milestone M4: the real IO suite. The CLI ports and the sched apps, built into one directory.
-REAL_APPS=(stdio lines tool fsprobe wsprobe storeprobe)
+REAL_APPS=(stdio lines tool fsprobe wsprobe storeprobe openprobe)
 REAL_SCHED=(dashboard search uploads checks signup chat ticker)
 real() {
 	local dir=$OUT/real/bin a
@@ -1076,6 +1077,8 @@ real() {
 		rm -f "$dir/$a"
 		"$ROC" build --output="$dir/$a" "tests/blitz/sched/apps/$a.roc" > "$OUT/real/build-$a.log" 2>&1 || { cat "$OUT/real/build-$a.log"; echo "blitz: FAIL real: $a did not build"; return 1; }
 	done
+	rm -f "$dir/links"
+	"$ROC" build --output="$dir/links" tests/blitz/links/links.roc > "$OUT/real/build-links.log" 2>&1 || { cat "$OUT/real/build-links.log"; echo "blitz: FAIL real: links did not build"; return 1; }
 	sh tests/blitz/real/run.sh "$dir"
 }
 
@@ -1940,6 +1943,20 @@ theme_check() {
 	esac
 }
 
+# DF5, OP2: links of tests/blitz/links/links.roc clicked over AT-SPI in a real window, with a
+# fake `xdg-open` that writes its arguments down (tests/blitz/links/run.sh). A skip (77: no
+# AT-SPI launcher, no python3-gi Atspi) is reported, not failed.
+link_check() {
+	local exe code=0
+	exe=$(build_app tests/blitz/links/links.roc) || return 1
+	sh tests/blitz/links/run.sh "$exe" || code=$?
+	case $code in
+	0) echo "blitz: links ok (http, https and mailto reach the opener; other schemes and links inside the app do not)" ;;
+	77) echo "blitz: links skipped (no AT-SPI)" ;;
+	*) echo "blitz: FAIL links (exit $code)"; return 1 ;;
+	esac
+}
+
 bless() {
 	host
 	for entry in "${APPS[@]}"; do
@@ -1981,7 +1998,7 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) flavors ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/blitz/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && link_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

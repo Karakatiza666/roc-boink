@@ -5,9 +5,9 @@
 # of tests/dvui/net/servers.py, plain and TLS, with the routes of tests/dvui/real/routes.json
 # and ws_routes.json. No external network.
 #
-#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe (the html
-#                    ports in tests/blitz/real/apps) and dashboard search uploads checks
-#                    signup chat ticker (tests/blitz/sched/apps)
+#   run.sh BINDIR    BINDIR holds the linked apps: stdio lines tool fsprobe wsprobe storeprobe openprobe
+#                    (the html ports in tests/blitz/real/apps), links (tests/blitz/links) and
+#                    dashboard search uploads checks signup chat ticker (tests/blitz/sched/apps)
 #
 # - stdio and lines as CLI programs (`--boink-run`, no window): stdin from a file, stdout
 #   compared with the DVUI golden (base URLs replaced by @BASE@/@SBASE@), exit code 0, and
@@ -20,6 +20,9 @@
 #   (a canceled run and a scope end kill their child), timers, env, open and notify through
 #   fake programs on PATH, the in-memory clipboard, a headless chooser (BOINK_CHOOSER),
 #   Io.restrict, HTTP max_bytes.
+# - openprobe: what reaches `xdg-open` and `notify-send` (fake programs on PATH that write
+#   their arguments down), for texts with a leading `-` and with a shell's characters (OP2).
+# - links (tests/blitz/links): a link clicked with no window opens nothing (DF5).
 # - storeprobe: local storage in <data dir>/boink-storage.json across two starts, the session
 #   area in memory, a save through the save chooser, a bad file kept as `.bad` (ST1c).
 # - dashboard, search, uploads, checks, signup: task scripts (`--script`, the text DOM) with
@@ -209,7 +212,8 @@ fi
 need_servers
 mkdir -p "$DIR/fsprobe-work" "$DIR/bin"
 printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/xdg-open"
-printf '#!/bin/sh\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
+# (The golden is the DVUI suite's, whose host passes no `--`: openprobe checks the arguments.)
+printf '#!/bin/sh\n[ "$1" != -- ] || shift\necho "$@" >> "%s/launched.txt"\n' "$DIR" > "$DIR/bin/notify-send"
 chmod +x "$DIR/bin/xdg-open" "$DIR/bin/notify-send"
 t0=$(now_ns)
 PATH="$DIR/bin:$PATH" XDG_DATA_HOME="$DIR/xdg-data" BOINK_APP_NAME=fsprobe BOINK_CHOOSER=/picked/file.txt BOINK_CHECK=1 \
@@ -225,6 +229,69 @@ elif ! cmp -s "$DIR/fsprobe.out" "$DV/fsprobe.expected"; then
 else
 	good "fsprobe --boink-run: output equals the golden, exit 0, $ms ms"
 	grep '^\[host\] exit check' "$DIR/fsprobe.err" | sed 's/^/[real]   /'
+fi
+
+# Open and notify (OP2): a text of the app is one argument of the tool, never an option and
+# never read by a shell. The fake programs write one line a call: each argument in <>.
+# xdg-open takes no `--`: a target with a leading `-` starts nothing. notify-send takes it.
+mkdir -p "$DIR/open-bin"
+for t in xdg-open notify-send; do
+	printf '#!/bin/sh\n{ printf "%s"; for a; do printf " <%%s>" "$a"; done; echo; } >> "%s/opened.txt"\n' "$t" "$DIR" > "$DIR/open-bin/$t"
+	chmod +x "$DIR/open-bin/$t"
+done
+PATH="$DIR/open-bin:$PATH" BOINK_CHECK=1 timeout 30 "$BIN/openprobe" --boink-run > "$DIR/openprobe.out" 2> "$DIR/openprobe.err"
+code=$?
+no='failed: a target with a leading - is not opened (xdg-open reads it as an option)'
+cat > "$DIR/openprobe.want" <<'EOF'
+open <https://a.example/?q=b c&d;$(touch x)`touch y`|z> ok
+open <./-x> ok
+open < -x> ok
+EOF
+for t in --version -- - -x; do echo "open <$t> $no" >> "$DIR/openprobe.want"; done
+cat >> "$DIR/openprobe.want" <<'EOF'
+notify <Saved> <notes.txt> ok
+notify <--help> <-b> ok
+notify <-t> <5> ok
+notify <--> <--> ok
+notify <a; touch x> <$(touch y)> ok
+EOF
+cat > "$DIR/opened.want" <<'EOF'
+xdg-open <https://a.example/?q=b c&d;$(touch x)`touch y`|z>
+xdg-open <./-x>
+xdg-open < -x>
+notify-send <--> <Saved> <notes.txt>
+notify-send <--> <--help> <-b>
+notify-send <--> <-t> <5>
+notify-send <--> <--> <-->
+notify-send <--> <a; touch x> <$(touch y)>
+EOF
+if [ $code -ne 0 ]; then
+	bad "openprobe: exit code $code"
+	head -20 "$DIR/openprobe.err"
+elif ! cmp -s "$DIR/openprobe.out" "$DIR/openprobe.want"; then
+	bad "openprobe: standard output differs"
+	diff "$DIR/openprobe.want" "$DIR/openprobe.out"
+elif ! cmp -s "$DIR/opened.txt" "$DIR/opened.want"; then
+	bad "openprobe: the tools' arguments differ"
+	diff "$DIR/opened.want" "$DIR/opened.txt"
+else
+	good "openprobe --boink-run: 12 texts, each one argument: 4 targets with a leading - refused, notify-send after --, no shell"
+fi
+
+# A link with no window (DF5): the release host in the harness opens nothing, also for a
+# scheme that opens, and says so.
+printf 'click "#http"\nclick "#file"\n' > "$DIR/links.txt"
+rm -f "$DIR/opened.txt"
+PATH="$DIR/open-bin:$PATH" timeout 30 "$BIN/links" --boink-ui "$DIR/links.txt" > "$DIR/links.out" 2> "$DIR/links.err"
+code=$?
+if [ $code -ne 0 ]; then
+	bad "links --boink-ui: exit code $code"
+	head -20 "$DIR/links.out" "$DIR/links.err"
+elif [ -e "$DIR/opened.txt" ] || [ "$(grep 'link not opened' "$DIR/links.err")" != "[host] link not opened: http://a.example/p?q=1#f (no window)
+[host] link not opened: file:///etc/hostname (only http, https and mailto links open)" ]; then
+	bad "links --boink-ui: a link with no window: $(cat "$DIR/opened.txt" "$DIR/links.err" 2>/dev/null)"
+else
+	good "links --boink-ui: no window, nothing opened, one log line a click"
 fi
 
 # The store (ST1c): a first start writes the local area to <data dir>/boink-storage.json

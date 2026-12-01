@@ -650,7 +650,8 @@ fn esc_attr(t: &str) -> String {
     esc(t).replace('"', "&quot;")
 }
 
-/// The document config every host document gets (embedded assets, our shell, the fonts).
+/// The document config every host document gets (embedded assets, our shell, the links, the
+/// fonts).
 pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) -> DocumentConfig {
     DocumentConfig {
         font_ctx: Some(crate::fonts::context(fonts)),
@@ -659,6 +660,7 @@ pub fn config(shell: &Arc<HostShell>, w: u32, h: u32, scale: f32, fonts: Fonts) 
         ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(HOST_UA_CSS)],
         net_provider: Some(Arc::new(AssetNet)),
         shell_provider: Some(shell.clone()),
+        navigation_provider: Some(Arc::new(crate::links::Links)),
         html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)),
         ..Default::default()
     }

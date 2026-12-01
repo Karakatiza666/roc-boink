@@ -325,7 +325,7 @@ impl Dom {
         out
     }
 
-    /// The canonical form of a static render (`View.render`), for the render law: built in the
+    /// The canonical form of a static render (`View.render_in`), for the render law: built in the
     /// HTML namespace (the root is a `<body>`).
     pub fn canon_html(&mut self, html: &str) -> String {
         let f = self.build(html, Ns::Html);

@@ -543,7 +543,7 @@ pub fn apply_specs() -> bool {
     let n0 = crate::view::v().applied;
     crate::view::flush();
     let ops = crate::view::v().applied - n0;
-    // The static render (`View.render`) is the build's markup, not the new one.
+    // The static render (`View.render_in`) is the build's markup, not the new one.
     crate::view::v().law_on = false;
     eprintln!("[host] dev: markup {seq} swapped ({ops} ops) in {} us", t.elapsed().as_micros());
     if let Some(m) = mtime {

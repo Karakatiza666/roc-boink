@@ -500,6 +500,11 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
+		# DF5, OP2: a link that opens any scheme (links.rs), and a target with a leading `-`
+		# that reaches the opener (hostio/desktop.rs). The spec host records the opener's
+		# arguments and starts nothing.
+		kill_host_mutant tests/blitz/links/links.scm links-any-scheme "a link that opens any scheme" '^fail [0-9]* host "expect" "opened" #' "at the first refused link" || exit 1
+		kill_host_mutant tests/blitz/links/links.scm open-option "an open whose target is an option" '^fail [0-9]* until 2000 expect-text css "#said" ' "at the refused open" || exit 1
 		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.

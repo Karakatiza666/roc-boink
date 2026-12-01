@@ -9,8 +9,18 @@
 //!   `dismiss`), headless or not; else, in a window, rfd's dialog (the xdg desktop portal,
 //!   zenity as rfd's fallback) on a thread of its own, so the main thread never blocks in
 //!   a modal call. Headless without `BOINK_CHOOSER`: status 6.
-//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send TITLE BODY` as
-//!   children (`procs::run`: a cancel kills them); the answer has the exit code.
+//! - **Open and notify** (45, 46): `xdg-open TARGET` and `notify-send -- TITLE BODY` as
+//!   children (`procs::run`: a cancel kills them); the answer has the exit code. No shell: each
+//!   text is one argument. And no text is an option (OP2): notify-send takes `--` (GOption);
+//!   xdg-open takes none, so a target with a leading `-` starts nothing (status 6). The target's
+//!   scheme is not checked: the app's code chose it.
+//! - **Links** (`open_link`): the URL of a clicked link that `links.rs` lets through, with
+//!   xdg-open, only in a window. The child is on its own: xdg-open may become the browser and
+//!   run on (xdg-open(1), "Exit Codes"), so it keeps no pipe, holds no pool thread and outlives
+//!   the app.
+//!
+//! The unit tests and the spec host start none of these tools: they record the arguments
+//! (`links::testing::STARTED`).
 
 use super::{Cancel, post, status};
 use crate::completion::Waiter;
@@ -125,21 +135,125 @@ pub fn choose(w: Waiter, what: u64, text: &str) -> Arc<Cancel> {
     c
 }
 
-/// Kinds 45 and 46: `xdg-open TARGET`, `notify-send TITLE BODY` (`text` is
-/// `title\0body`); 200 with the exit code in `num`.
+/// The command that opens `target`: one argument, never an option (xdg-open reads any leading
+/// `-` as one and has no `--`). Err: why nothing is started.
+fn open_argv(target: &str) -> Result<Vec<String>, &'static str> {
+    if target.starts_with('-') && !crate::store::mutant("open-option") {
+        return Err("a target with a leading - is not opened (xdg-open reads it as an option)");
+    }
+    Ok(vec!["xdg-open".into(), target.into()])
+}
+
+/// The command of kind 45 (`text`: the target) or 46 (`text`: `title\0body`).
+pub fn argv(notify: bool, text: &str) -> Result<Vec<String>, &'static str> {
+    if !notify {
+        return open_argv(text);
+    }
+    let (t, b) = text.split_once('\0').unwrap_or((text, ""));
+    Ok(vec!["notify-send".into(), "--".into(), t.into(), b.into()])
+}
+
+/// Kinds 45 and 46: 200 with the exit code in `num`; 6 with the reason when the text would
+/// be an option.
 pub fn launch(w: Waiter, notify: bool, text: &str) -> Arc<Cancel> {
-    let argv: Vec<String> = if notify {
-        let (t, b) = text.split_once('\0').unwrap_or((text, ""));
-        vec!["notify-send".into(), t.into(), b.into()]
-    } else {
-        vec!["xdg-open".into(), text.into()]
-    };
     let c = Cancel::new();
-    let cc = c.clone();
     let q = super::queue();
-    super::submit(move || {
-        let (st, num, t, _) = if cc.is_canceled() { (status::CANCELED, 0, Vec::new(), Vec::new()) } else { super::procs::run("", &argv, Vec::new(), 1 << 20, &cc) };
-        post(&q, w, st, num & 0xFFFF_FFFF, t, Vec::new());
-    });
+    match argv(notify, text) {
+        Err(why) => post(&q, w, status::FAILED, 0, why, Vec::new()),
+        #[cfg(any(test, feature = "spec"))]
+        Ok(argv) => {
+            record(argv);
+            post(&q, w, status::OK, 0, Vec::new(), Vec::new());
+        }
+        #[cfg(not(any(test, feature = "spec")))]
+        Ok(argv) => {
+            let cc = c.clone();
+            super::submit(move || {
+                let (st, num, t, _) = if cc.is_canceled() { (status::CANCELED, 0, Vec::new(), Vec::new()) } else { super::procs::run("", &argv, Vec::new(), 1 << 20, &cc) };
+                post(&q, w, st, num & 0xFFFF_FFFF, t, Vec::new());
+            });
+        }
+    }
     c
+}
+
+/// A clicked link's URL (`links.rs`), in its default app. Without a window nothing is opened
+/// (as the clipboard and the file chooser, a headless run stays off the user's desktop); what
+/// does not work is one log line.
+pub fn open_link(url: &str) {
+    match open_argv(url) {
+        Err(why) => crate::links::report(format!("link not opened: {url} ({why})")),
+        #[cfg(any(test, feature = "spec"))]
+        Ok(argv) => record(argv),
+        #[cfg(not(any(test, feature = "spec")))]
+        Ok(argv) => {
+            if super::in_window() {
+                detached(argv);
+            } else {
+                crate::links::report(format!("link not opened: {url} (no window)"));
+            }
+        }
+    }
+}
+
+/// Start `argv` on its own (see above); a thread, never joined, waits for its end.
+#[cfg(not(any(test, feature = "spec")))]
+fn detached(argv: Vec<String>) {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let t = std::thread::Builder::new().name("boink-open".into()).stack_size(256 << 10).spawn(move || match cmd.status() {
+        Ok(st) if st.success() => {}
+        Ok(st) => crate::links::report(format!("link not opened: {} ({}: {st})", argv[1], argv[0])),
+        Err(e) => crate::links::report(format!("link not opened: {} ({}: {})", argv[1], argv[0], super::kind_name(&e))),
+    });
+    if t.is_err() {
+        crate::links::report("link not opened: cannot start a thread".into());
+    }
+}
+
+#[cfg(any(test, feature = "spec"))]
+fn record(argv: Vec<String>) {
+    crate::links::testing::STARTED.with_borrow_mut(|s| s.push(argv));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(w: &[&str]) -> Result<Vec<String>, &'static str> {
+        Ok(w.iter().map(|s| s.to_string()).collect())
+    }
+
+    /// OP2: a target is xdg-open's one argument, any scheme, or starts nothing.
+    #[test]
+    fn a_target_is_never_an_option() {
+        for t in ["https://a.example/?q=b c&d;$(touch x)`touch y`|z", "my-app:run", "file:///a", "/home/a b", "./-x", " -x", "\u{2212}x", "", "a -x", "a\n-x"] {
+            assert_eq!(argv(false, t), words(&["xdg-open", t]), "{t:?}");
+        }
+        for t in ["-", "--", "-x", "--help", "--version", "--manual", "-https://a.example/", "--\n"] {
+            assert!(argv(false, t).is_err(), "{t:?}");
+        }
+    }
+
+    /// OP2: the title and the body come after `--`, each one argument.
+    #[test]
+    fn a_notification_is_never_an_option() {
+        for (t, b) in [("Saved", "notes.txt"), ("--help", "-b"), ("-t", "5"), ("--", "--"), ("-", ""), ("", "-x"), ("a; touch x", "$(touch y)"), ("a b", "c\nd")] {
+            assert_eq!(argv(true, &format!("{t}\0{b}")), words(&["notify-send", "--", t, b]), "{t:?} {b:?}");
+        }
+        assert_eq!(argv(true, "--help"), words(&["notify-send", "--", "--help", ""]));
+    }
+
+    /// `open_link` goes through the same command, so a URL that starts with `-` (no parsed
+    /// URL does) would start nothing either.
+    #[test]
+    fn a_link_is_never_an_option() {
+        open_link("--help");
+        open_link("https://a.example/");
+        assert_eq!(crate::links::testing::STARTED.take(), [["xdg-open", "https://a.example/"]]);
+        assert_eq!(crate::links::testing::REPORTS.take().len(), 1);
+    }
 }

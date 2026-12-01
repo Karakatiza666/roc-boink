@@ -2946,9 +2946,13 @@ fn res_call(i: *mut Info, kind: u32, num: u64, a: &mut Args) -> Answer {
             answer(200, 0, b"", b"")
         }
         45 | 46 => {
-            note(format!("t{} {} {}", inf(i).serial, if kind == 45 { "open" } else { "notify" }, a.text()));
+            let text = a.text();
+            note(format!("t{} {} {text}", inf(i).serial, if kind == 45 { "open" } else { "notify" }));
             a.release();
-            answer(200, 0, b"", b"")
+            match hostio::desktop::argv(kind == 46, &text) {
+                Ok(_) => answer(200, 0, b"", b""),
+                Err(why) => answer(6, 0, why.as_bytes(), b""),
+            }
         }
         50 => run_call(i, num, a),
         51 => spawn_call(i, a),
@@ -3314,6 +3318,16 @@ fn res_command(w: &[String]) -> bool {
     if cmd == "clipboard" && w.len() == 2 {
         hostio::desktop::set_clipboard_text(&w[1]);
         return true;
+    }
+    // The links and the tools started (DF5, OP2; spec host only).
+    #[cfg(feature = "spec")]
+    if cmd == "expect" && w.len() >= 2 {
+        if let Some(r) = crate::links::testing::check(&w[1..]) {
+            if let Err(m) = r {
+                fail(m);
+            }
+            return true;
+        }
     }
     if cmd == "expect" && w.len() == 3 && w[1] == "clipboard" {
         let got = hostio::desktop::clipboard_text().unwrap_or_default();
