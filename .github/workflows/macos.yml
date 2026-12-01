@@ -40,6 +40,7 @@ jobs:
       shots: ${{ steps.pick.outputs.shots }}
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
+      release_sdk: ${{ steps.pick.outputs.release_sdk }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -65,6 +66,7 @@ jobs:
             echo "shots=$(list shot)"
             echo "outside=$(has outside)"
             echo "safari=$(has safari)"
+            echo "release_sdk=$(has release-sdk)"
             echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
@@ -623,6 +625,84 @@ jobs:
             "build and bundle=${{ steps.prep.outcome }}" \
             "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}"
+
+  # The macOS release SDK (the `release-sdk` line): the release build of libhost.a, built fresh,
+  # and its test code check (0 B of the test build: scripts/package-macos.sh host-check); then
+  # scripts/package-macos.sh sdk 0.0.1, which bundles roc-boink-core and roc-boink-appkit as
+  # scripts/release.sh does and writes manifest-macos.json. Then a user's build in
+  # $RUNNER_TEMP/user from the unpacked archive only: the bundles go into an empty Roc cache
+  # from 127.0.0.1 (their release URLs are not uploaded yet), bin/boink-macos-stubs, counter_tpl
+  # built with the SDK's bin/boink and launched with BOINK_TIMING=1 (exit 0 after its first
+  # turn), bundled with bin/boink-macos-bundle, and the signature verified. Artifact
+  # `release-macos`: the archive and manifest-macos.json (scripts/release-check-macos.sh
+  # compares it with release.sh's manifest.json).
+  release-sdk:
+    needs: select
+    if: needs.select.outputs.release_sdk == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      VERSION: 0.0.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - name: release host
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: test code check (0 B)
+        shell: bash
+        run: scripts/package-macos.sh host-check 2>&1 | tee host-check.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: package
+        shell: bash
+        run: scripts/package-macos.sh sdk "$VERSION" 2>&1 | tee package.log
+      - name: unpack as a user, prime an empty Roc cache
+        shell: bash
+        run: |
+          user=$RUNNER_TEMP/user
+          rm -rf "$user"
+          mkdir -p "$user/home"
+          tar -C "$user" -xzf "dist/macos-$VERSION/roc-boink-macos-$VERSION-arm64-macos.tar.gz"
+          (cd "$user/roc-boink-macos-$VERSION" && find . -type f)
+          scripts/package-macos.sh prime "$user/home" "dist/macos-$VERSION" 2>&1 | tee prime.log
+      - name: stubs, build, launch and bundle from the SDK
+        shell: bash
+        working-directory: ${{ runner.temp }}/user/roc-boink-macos-${{ env.VERSION }}
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/user/home/.cache
+          ROC: ${{ github.workspace }}/tools/roc/roc
+        run: |
+          log=$GITHUB_WORKSPACE/user.log
+          bin/boink-macos-stubs 2>&1 | tee "$log"
+          bin/boink build --output=build/Counter examples/counter_tpl/app.roc 2>&1 | tee -a "$log"
+          test -x build/Counter
+          code=0
+          # At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
+          BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 build/Counter > timing.out 2> timing.err || code=$?
+          sed 's/^/  /' timing.err | head -40 | tee -a "$log"
+          echo "launch: exit $code" | tee -a "$log"
+          test "$code" = 0
+          grep -q '^boink-timing:' timing.err
+          bin/boink-macos-bundle --exe build/Counter --app examples/counter_tpl --id dev.boink.counter --version "$VERSION" 2>&1 | tee -a "$log"
+          codesign --verify --strict build/Counter.app
+          codesign -dv build/Counter.app 2>&1 | tee -a "$log"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: |
+            dist/macos-${{ env.VERSION }}/roc-boink-macos-${{ env.VERSION }}-arm64-macos.tar.gz
+            dist/macos-${{ env.VERSION }}/manifest-macos.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-release-sdk
+          path: '*.log'
+          retention-days: 7
 
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.

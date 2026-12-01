@@ -41,6 +41,10 @@
 #   os macos-26 a second runner version: the apps, specs, bundles and releases jobs run on macos-15 and on
 #              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
+#   release-sdk  the macOS release SDK (scripts/package-macos.sh sdk 0.0.1) from a fresh release
+#              host and its test code check, then a user's build of counter_tpl from the
+#              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify);
+#              artifact release-macos
 engine
 check
 typecheck
@@ -104,3 +108,4 @@ release http_fetch_tpl
 release about_tpl
 outside
 safari
+release-sdk
