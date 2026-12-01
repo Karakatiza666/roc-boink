@@ -5,8 +5,9 @@
 
 Each upload path (a literal or a glob) must end in a file name with a literal extension of ALLOWED,
 so it cannot match an .app, .a, .o, .tar.gz or .tbd, a program (no extension) or a whole directory.
-A negated path (`!...`) only takes files away. The one exception is the archive of the release-sdk
-job, in a step whose `if` needs the job's upload line. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
+A negated path (`!...`) only takes files away. The one exception is the artifact release-macos
+of the release-sdk job, in a step whose `if` needs the job's upload line and which keeps it 7 days: the
+SDK archive, its two bundles and manifest-macos.json, by their names, and nothing else. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
 """
 import re
 import sys
@@ -20,17 +21,28 @@ ALLOWED = {"ax", "err", "json", "log", "md", "out", "png", "txt", "verdict"}
 # The files live in directories, never inside a bundle.
 BUNDLE = re.compile(r"\.(app|framework|xctest|dSYM)(/|$)")
 EXCEPTION_JOB = "release-sdk"
+EXCEPTION_NAME = "release-macos"
 EXCEPTION_IF = "needs.select.outputs.release_sdk_upload == 'true'"
-EXCEPTION_PATH = re.compile(r"dist/macos-X/roc-boink-macos-X-arm64-macos\.tar\.gz")
+EXCEPTION_PATH = re.compile(r"dist/macos-X/(roc-boink-macos-X-arm64-macos\.tar\.gz|roc-boink-(core|appkit)-\*\.tar\.zst)")
+EXCEPTION_OTHER = "dist/macos-X/manifest-macos.json"
 
 
-def why_not(path, job, cond):
+def why_not(path, job, cond, name, days):
     """Why `path` may not be uploaded, or None."""
     if path.startswith("!"):
         return None
     # An expression stands for one word.
+    given = path
     path = re.sub(r"\$\{\{.*?\}\}", "X", path)
-    if job == EXCEPTION_JOB and EXCEPTION_PATH.fullmatch(path):
+    if EXCEPTION_PATH.fullmatch(path) or name == EXCEPTION_NAME:
+        if job != EXCEPTION_JOB or name != EXCEPTION_NAME:
+            return "the release archive leaves only in the artifact %s of the job %s" % (EXCEPTION_NAME, EXCEPTION_JOB)
+        if not EXCEPTION_PATH.fullmatch(path) and path != EXCEPTION_OTHER:
+            return "not a file of the artifact %s" % EXCEPTION_NAME
+        if set(re.findall(r"\$\{\{\s*(.*?)\s*\}\}", given)) != {"env.VERSION"}:
+            return "another expression than env.VERSION in the name of a release file"
+        if days != 7:
+            return "the release archive is not kept 7 days"
         return None if cond.strip() == EXCEPTION_IF else "the release archive is uploaded without `if: %s`" % EXCEPTION_IF
     if "**" in path:
         return "`**` matches whole directories"
@@ -60,7 +72,7 @@ def main():
                 print("%s: %s: no path" % (job, given.get("name")))
             for path in paths:
                 seen += 1
-                why = why_not(path, job, str(step.get("if", "")))
+                why = why_not(path, job, str(step.get("if", "")), str(given.get("name")), given.get("retention-days"))
                 if why:
                     bad += 1
                     print("%s: %s: %s: %s" % (job, given.get("name"), path, why))

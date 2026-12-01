@@ -688,6 +688,8 @@ jobs:
           name: release-macos
           path: |
             dist/macos-${{ env.VERSION }}/roc-boink-macos-${{ env.VERSION }}-arm64-macos.tar.gz
+            dist/macos-${{ env.VERSION }}/roc-boink-core-*.tar.zst
+            dist/macos-${{ env.VERSION }}/roc-boink-appkit-*.tar.zst
             dist/macos-${{ env.VERSION }}/manifest-macos.json
           if-no-files-found: error
           retention-days: 7
