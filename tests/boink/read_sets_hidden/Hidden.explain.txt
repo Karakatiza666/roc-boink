@@ -1,0 +1,9 @@
+Hidden.boink:25:15  hole  text  reads todos.done todos
+Hidden.boink:32:15  hole  text  reads todos draft
+Hidden.boink:36:16  hole  text  reads todos
+Hidden.boink:39:24  hole  title  reads todos draft
+Hidden.boink:47:24  hole  title  reads todos draft
+Hidden.boink:48:17  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
+Hidden.boink:52:2  keys  {#each todos as todo (todo.id)}  reads todos
+Hidden.boink:52:54  handler  click, item  writes todos[].title
+Hidden.boink:52:73  hole  text  reads todos.title

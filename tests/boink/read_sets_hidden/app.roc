@@ -1,0 +1,22 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Hidden
+
+# roc check of the golden Hidden.roc (tests/spec/read_sets_hidden_tpl/Hidden.boink, linked; LX2).
+Model : Hidden.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Hidden.init!(flags, ctx)
+
+view : View(Model)
+view = Hidden.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Hidden.ops

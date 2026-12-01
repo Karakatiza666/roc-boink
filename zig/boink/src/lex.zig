@@ -397,7 +397,8 @@ pub fn freeUsesBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const To
                     // `for pat in`: names up to `in` are binders to the group end.
                     var j = i + 1;
                     while (j < toks.len and !(toks[j].kind == .lower and std.mem.eql(u8, src[toks[j].start..toks[j].end], "in"))) : (j += 1) {
-                        if (toks[j].kind == .lower) {
+                        // A record label (`{ model: x, .. }`) is not a binder.
+                        if (toks[j].kind == .lower and !(j + 1 < toks.len and toks[j + 1].kind == .colon)) {
                             try scope.append(gpa, src[toks[j].start..toks[j].end]);
                             try bind(gpa, binders, src[toks[j].start..toks[j].end], toks[j].start);
                         }
@@ -516,6 +517,8 @@ test "free names, paths, binders" {
         .{ .src = "if left(model) == 1 \" item left\" else \" items left\"", .want = "left model" },
         .{ .src = "f(|x| x, x)", .want = "f x" },
         .{ .src = "send!(x)", .want = "send! x" },
+        // A label in a `for` pattern is not a binder.
+        .{ .src = "{ for { m: x, .. } in xs { f(x) }\n m }", .want = "xs f m" },
         // A lambda ends with its arm: a comma after a later arm does not go back to it.
         .{ .src = "match k { A(x, z) => |y| x + y + z\n B => b,\n C => |y| y + c,\n}", .want = "k b c" },
     };

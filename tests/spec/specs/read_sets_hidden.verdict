@@ -1,0 +1,14 @@
+test "read sets: a hidden read; a title write"
+ok 1 expect-text css "#for" "01A,B"
+ok 2 expect-text css "#arm" "0A,B"
+ok 3 expect-text css "#line" "0# A,B"
+ok 4 expect-text css "#model" "xA,B"
+ok 5 click css "button" @0
+ok 6 expect-law
+ok 7 expect-text css "#for" "01Z,B"
+ok 8 expect-text css "#arm" "0Z,B"
+ok 9 expect-text css "#line" "0# Z,B"
+ok 10 expect-text css "#codes[title='0 Z,B']" "a"
+ok 11 expect-text css "#const[title='0 Z,B']" "a"
+ok 12 expect-text css "#model" "xZ,B"
+passed 12 of 12

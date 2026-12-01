@@ -1,0 +1,53 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/read_sets_hidden.scm (docs/TEMPLATES_DESIGN.md 5.5, LX2): in each
+# hole the scan of free names does not see a read of `todos` beside `todos.count_if(...)`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+Grp : { todos : List(Str), n : U64 }
+
+grps : List(Grp)
+grps = [{ todos: ["q"], n: 1 }]
+
+names : List(Todo) -> Str
+names = |ts| Str.join_with(ts.map(|t| t.title), ",")
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }], draft: "", filter: "x" }
+</script>
+
+<main>
+	<p id="for">{todos.count_if(|t| t.done).to_str().concat({
+		var $s = ""
+		for { todos: ts, .. } in grps {
+			$s = $s.concat(ts.len().to_str())
+		}
+		$s.concat(names(todos))
+	})}</p>
+	<p id="arm">{todos.count_if(|t| t.done).to_str().concat(match draft.is_empty() {
+		False =>
+			todos.len().to_str() True => names(todos)
+	})}</p>
+	<p id="line">{todos.count_if(|t| t.done).to_str().concat(
+		\\# ${names(todos)}
+	)}</p>
+	<p id="codes" title="{todos.count_if(|t| t.done)} {match draft.is_empty() {
+		False =>
+			todos.len().to_str() True => names(todos)
+	}}">a</p>
+	{@const hid = match draft.is_empty() {
+		False =>
+			todos.len().to_str() True => names(todos)
+	}}
+	<p id="const" title="{todos.count_if(|t| t.done)} {hid}">a</p>
+	<p id="model">{model.filter.concat(match model.filter.is_empty() {
+		True =>
+			model.draft False => names(model.todos)
+	})}</p>
+	{#each todos as todo (todo.id)}<button onclick={|_| todo.title = "Z"}>{todo.title}</button>{/each}
+</main>

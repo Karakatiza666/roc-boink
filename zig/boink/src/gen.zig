@@ -2358,11 +2358,45 @@ pub const Gen = struct {
     /// `todo.done` gives `done`, `todo` gives the empty path (all of it).
     const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty };
 
-    fn addBound(g: *Gen, out: *std.ArrayList(Bound), c: Code, scope_len: usize, exclude: ?[]const u8) E!void {
-        for (try g.uses(c)) |u| {
+    /// A code and its free names.
+    const UsesOf = struct { c: Code, us: []const lex.Use };
+
+    /// Each token of `name` in `c` is one of its free uses `us`. If not, it is a binder, or a
+    /// read that the scan of free names takes for a local: `name` is not narrowed. A field
+    /// (`.name`) and a label (`name:`) are not uses. In a code with a multi-line string (`\\`),
+    /// which the lexer does not know, no name is accounted for.
+    fn accounted(c: Code, us: []const lex.Use, name: []const u8) bool {
+        if (hasMultiLine(c.buf, c.toks)) return false;
+        var n: usize = 0;
+        for (us) |u| if (std.mem.eql(u8, u.name, name)) {
+            n += 1;
+        };
+        for (c.toks, 0..) |t, i| {
+            if (!isWord(c.buf, t, name)) continue;
+            if (i > 0 and c.toks[i - 1].kind == .dot) continue;
+            if (i + 1 < c.toks.len and c.toks[i + 1].kind == .colon) continue;
+            if (n == 0) return false;
+            n -= 1;
+        }
+        return n == 0;
+    }
+
+    /// A multi-line string (a line of `\\`) is in the text of `toks`: the lexer does not know it.
+    fn hasMultiLine(src: []const u8, toks: []const lex.Tok) bool {
+        for (toks) |t| if (t.kind == .op and src[t.start] == '\\') return true;
+        return false;
+    }
+
+
+    /// The template names of `c`, each with the paths it reads, appended to `out`,
+    /// and the codes it looked at, to `codes` (`bindings`).
+    fn addBound(g: *Gen, out: *std.ArrayList(Bound), codes: *std.ArrayList(UsesOf), c: Code, scope_len: usize, exclude: ?[]const u8) E!void {
+        const us = try g.uses(c);
+        try codes.append(g.a, .{ .c = c, .us = us });
+        for (us) |u| {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
-            if (b == .const_) try g.addBound(out, b.const_.code, b.const_.scope_len, exclude);
+            if (b == .const_) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, exclude);
             const ps = try g.usePaths(c, u, b);
             for (out.items) |*o| {
                 if (std.mem.eql(u8, o.name, u.name)) {
@@ -2476,7 +2510,15 @@ pub const Gen = struct {
 
     fn bindings(g: *Gen, codes: []const Code, exclude: ?[]const u8) E![]Bound {
         var out: std.ArrayList(Bound) = .empty;
-        for (codes) |c| try g.addBound(&out, c, g.scope.items.len, exclude);
+        var seen: std.ArrayList(UsesOf) = .empty;
+        for (codes) |c| try g.addBound(&out, &seen, c, g.scope.items.len, exclude);
+        // A read that the scan of free names does not see has no path: the name is read whole.
+        // Another code of the same hole can have it, as their names are bound together.
+        for (out.items) |*o| for (seen.items) |x| if (!accounted(x.c, x.us, o.name)) {
+            o.paths = .empty;
+            try o.paths.append(g.a, &.{});
+            break;
+        };
         return out.toOwnedSlice(g.a);
     }
 
@@ -3151,7 +3193,8 @@ pub const Gen = struct {
             // Its own names bound in a block: no name outside it is a template name.
             const c = k.const_;
             var deps: std.ArrayList(Bound) = .empty;
-            try g.addBound(&deps, c.code, c.scope_len, null);
+            var seen: std.ArrayList(UsesOf) = .empty;
+            try g.addBound(&deps, &seen, c.code, c.scope_len, null);
             const pl = try g.prelude(deps.items, mvar);
             if (pl.len == 0) {
                 try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped);
