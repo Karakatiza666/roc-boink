@@ -739,13 +739,13 @@ jobs:
           {
             echo "## Safari"
             echo '```'
-            cat .tmp/safari/versions.txt 2> /dev/null
+            cat .tmp/safari/versions.txt 2> /dev/null || true
             echo '```'
             echo "JSPI with no flag: \`$(cat .tmp/safari/feature.json 2> /dev/null || echo 'no result')\`"
             echo '```'
-            cat .tmp/safari/*.verdict 2> /dev/null | head -120
+            cat .tmp/safari/*.verdict 2> /dev/null | head -120 || true
             echo '```'
-            grep -h '^safari-spec:' safari.log 2> /dev/null
+            grep -h '^safari-spec:' safari.log 2> /dev/null || echo 'no safari-spec line in safari.log'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()

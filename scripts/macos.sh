@@ -670,7 +670,7 @@ checks() { # gated|report list
 	done < "$list"
 	# The names the release host's check looks for are those of this test host.
 	[ "$tier" = report ] || test_symbols || fails=$((fails + 1))
-	for item in "${todo[@]+"${todo[@]}"}"; do
+	for item in ${todo[@]+"${todo[@]}"}; do
 		set -- $item
 		echo "== $1 $2"
 		case $built in *" $2 "*) ;; *)
