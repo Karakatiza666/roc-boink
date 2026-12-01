@@ -60,9 +60,13 @@ pub mod engine;
 pub mod fonts;
 pub mod fragment;
 pub mod goldens;
+/// No usable GPU (GP1): the line the app ends with.
+pub mod gpu;
 pub mod headless;
 pub mod hosted;
 pub mod hostio;
+/// `Ctx` calls that do nothing here (NV1).
+pub mod ignored;
 /// What a click on an `<a href>` does (DF5).
 pub mod links;
 pub mod motion;

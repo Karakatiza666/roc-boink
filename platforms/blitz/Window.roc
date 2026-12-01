@@ -41,7 +41,9 @@ Window :: [].{
 	window : List(Attr(s)), View(s) -> View(s)
 	window = |attrs, content| View.el("boink-window", attrs, [View.show(|_| Bool.True, content)])
 
-	## The window's title.
+	## The window's title, which also names the window for assistive technology. With no
+	## `title` it is "Boink". An empty one leaves the window without a name, and when the
+	## attribute goes away the window keeps its last title.
 	title : Str -> Attr(s)
 	title = |t| Static("title", t)
 

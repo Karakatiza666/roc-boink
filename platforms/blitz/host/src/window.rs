@@ -203,6 +203,9 @@ struct App {
     animated: bool,
     log: Vec<String>,
     exit: Option<i32>,
+    /// A window's renderer could not be made (GP1, gpu.rs): the app ends with status 1, and
+    /// no turn runs any more.
+    no_gpu: bool,
     /// Wakes the loop from the AccessKit thread.
     wake: Arc<dyn Fn() + Send + Sync>,
     /// One wgpu device and vello renderer for every window (M7; patches/anyrender 0001);
@@ -394,7 +397,14 @@ impl App {
             None => VelloWindowRenderer::new(),
         };
         renderer.resume(Arc::new(window.clone()), surface.width, surface.height, || {});
-        renderer.complete_resume();
+        if !renderer.complete_resume() && let Some(e) = renderer.take_resume_error() {
+            eprintln!("[host] {}", crate::gpu::line(k, &e));
+            v.shell.detach();
+            self.no_gpu = true;
+            self.exit = Some(1);
+            el.exit();
+            return;
+        }
         if std::env::var_os("BOINK_LOG_TIMING").is_some() {
             eprintln!("[host] window {k}: renderer ready in {:.0} ms (at {:.0} ms)", tr.elapsed().as_secs_f64() * 1e3, self.t0.elapsed().as_secs_f64() * 1e3);
         }
@@ -442,6 +452,9 @@ impl App {
         }
         for k in opened {
             self.open_os(el, k);
+            if self.no_gpu {
+                return;
+            }
         }
         for k in changed {
             let (Some(v), Some(w)) = (ui::win(k), self.wins.get_mut(&k)) else { continue };
@@ -645,6 +658,9 @@ impl App {
 
     /// The loop turn (5.2), after the events of this wakeup.
     fn turn(&mut self, el: &dyn ActiveEventLoop) {
+        if self.no_gpu {
+            return;
+        }
         // Dev mode (dev.rs): SIGTERM from `boink dev` writes the windows' places and ends
         // the app through the normal shutdown, exit 0.
         if crate::dev::take_term() {
@@ -695,6 +711,9 @@ impl App {
         }
         self.print_log();
         self.sync_windows(el);
+        if self.no_gpu {
+            return;
+        }
         if let Some(dark) = scheme::change() {
             self.event_seen = true;
             self.system_scheme(dark);
@@ -835,6 +854,9 @@ impl ApplicationHandler for App {
         let _ = ui::all().take_opened();
         for k in open {
             self.open_os(el, k);
+            if self.no_gpu {
+                return;
+            }
         }
         // The `media` mount values, with the portal's first answer applied: before the
         // first frame, one turn each.
@@ -1075,6 +1097,7 @@ pub fn run(flags: &str, check: bool, opts: Options) -> i32 {
         animated: false,
         log: Vec::new(),
         exit: None,
+        no_gpu: false,
         wake: Arc::new(move || proxy2.wake_up()),
         gpu: if std::env::var_os("BOINK_SHARED_GPU").is_some_and(|v| v == "0") { None } else { Some(VelloSharedContext::new()) },
         system_dark: None,

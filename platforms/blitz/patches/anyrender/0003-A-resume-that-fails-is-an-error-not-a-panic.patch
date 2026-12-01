@@ -1,0 +1,326 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 1 Dec 2026 12:00:00 +0400
+Subject: [PATCH] A resume that fails is an error, not a panic
+
+VelloWindowRenderer::take_resume_error() gives what a resume could not make (the surface, the
+adapter, the device, the surface's configuration, the vello renderer) and why, instead of the
+panic, so that an embedder can tell the user. A WGPU_ADAPTER_NAME that names no adapter is
+such an error too (wgpu panics), and so are the errors the device reports while the surface is
+configured and the vello renderer is made.
+---
+ src/lib.rs             |   2 +-
+ src/window_renderer.rs | 172 +++++++++++++++++++++++++++++++----------
+ 2 files changed, 131 insertions(+), 43 deletions(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 659ab0b..8c66485 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,7 +9,7 @@ mod window_renderer;
+ pub use image_renderer::VelloImageRenderer;
+ pub use scene::VelloScenePainter;
+ pub use wgpu_context::DeviceHandle;
+-pub use window_renderer::{VelloRendererOptions, VelloSharedContext, VelloWindowRenderer, window_gpu_counts};
++pub use window_renderer::{ResumeError, VelloRendererOptions, VelloSharedContext, VelloWindowRenderer, window_gpu_counts};
+ 
+ pub use wgpu;
+ 
+diff --git a/src/window_renderer.rs b/src/window_renderer.rs
+index c697582..57820b6 100644
+--- a/src/window_renderer.rs
++++ b/src/window_renderer.rs
+@@ -20,7 +20,7 @@ use wgpu::{
+ };
+ use wgpu_context::{
+     AlphaConversion, DeviceHandle, SurfaceRenderer, SurfaceRendererConfiguration,
+-    TextureConfiguration, WGPUContext,
++    TextureConfiguration, WGPUContext, WgpuContextError,
+ };
+ 
+ use crate::{DEFAULT_THREADS, VelloScenePainter};
+@@ -87,6 +87,67 @@ impl VelloSharedContext {
+     }
+ }
+ 
++/// Why a [`VelloWindowRenderer`] did not resume ([`VelloWindowRenderer::take_resume_error`]):
++/// what could not be made, with the reason wgpu or vello gave.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum ResumeError {
++    /// No surface for the window.
++    Surface(String),
++    /// No adapter that can present to the surface.
++    Adapter(String),
++    /// The adapter gave no device.
++    Device(String),
++    /// The surface could not be configured on the device.
++    Configure(String),
++    /// No vello renderer on the device.
++    Renderer(String),
++}
++
++/// An adapter for `surface` and its device. `WGPU_ADAPTER_NAME` is checked here first:
++/// wgpu panics when it names no adapter that can present to the surface.
++async fn new_device(
++    instance: wgpu::Instance,
++    surface: &wgpu::Surface<'_>,
++    features: Option<Features>,
++    limits: Option<Limits>,
++) -> Result<DeviceHandle, ResumeError> {
++    #[cfg(not(target_arch = "wasm32"))]
++    if let Ok(name) = std::env::var("WGPU_ADAPTER_NAME") {
++        let want = name.to_lowercase();
++        let adapters = instance.enumerate_adapters(wgpu::Backends::all()).await;
++        if !adapters.iter().any(|a| {
++            a.is_surface_supported(surface) && a.get_info().name.to_lowercase().contains(&want)
++        }) {
++            return Err(ResumeError::Adapter(format!(
++                "WGPU_ADAPTER_NAME={name} names no adapter that can present to the surface"
++            )));
++        }
++    }
++    DeviceHandle::new_from_compatible_surface(instance, Some(surface), features, limits)
++        .await
++        .map_err(|e| match e {
++            WgpuContextError::RequestAdapterError(e) => ResumeError::Adapter(e.to_string()),
++            WgpuContextError::RequestDeviceError(e) => ResumeError::Device(e.to_string()),
++            e => ResumeError::Device(e.to_string()),
++        })
++}
++
++/// Run `f` with the errors `device` reports on this thread caught (uncaught, wgpu panics):
++/// its value, or the first error.
++async fn caught<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, String> {
++    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
++    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
++    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
++    let value = f();
++    let validation = validation.pop().await;
++    let internal = internal.pop().await;
++    let memory = memory.pop().await;
++    match validation.or(internal).or(memory) {
++        None => Ok(value),
++        Some(e) => Err(e.to_string()),
++    }
++}
++
+ /// Result of a successful asynchronous resume; both the active state and the
+ /// `WGPUContext` are returned so the renderer can reclaim the context.
+ struct InitOutput {
+@@ -97,7 +158,7 @@ struct InitOutput {
+ enum RenderState {
+     Suspended,
+     Pending {
+-        receiver: oneshot::Receiver<InitOutput>,
++        receiver: oneshot::Receiver<Result<InitOutput, ResumeError>>,
+     },
+     Active(ActiveRenderState),
+ }
+@@ -205,6 +266,7 @@ pub struct VelloWindowRenderer {
+     // The fields MUST be in this order, so that the surface is dropped before the window
+     // Window is cached even when suspended so that it can be reused when the app is resumed after being suspended
+     render_state: RenderState,
++    resume_error: Option<ResumeError>,
+     window_handle: Option<Arc<dyn WindowHandle>>,
+ 
+     /// Its own, or the shared context's.
+@@ -227,6 +289,7 @@ impl VelloWindowRenderer {
+         let config = config.into();
+         Self {
+             render_state: RenderState::Suspended,
++            resume_error: None,
+             wgpu_context: Rc::new(RefCell::new(build_wgpu_context(&config))),
+             shared: None,
+             config,
+@@ -248,6 +311,7 @@ impl VelloWindowRenderer {
+             .clone();
+         Self {
+             render_state: RenderState::Suspended,
++            resume_error: None,
+             wgpu_context,
+             shared: Some(shared.clone()),
+             config,
+@@ -257,6 +321,12 @@ impl VelloWindowRenderer {
+         }
+     }
+ 
++    /// Why the last `resume` gave no renderer (once), when `complete_resume` is false and the
++    /// renderer is neither pending nor active: it is suspended again. Upstream panics instead.
++    pub fn take_resume_error(&mut self) -> Option<ResumeError> {
++        self.resume_error.take()
++    }
++
+     pub fn current_device_handle(&self) -> Option<&DeviceHandle> {
+         match &self.render_state {
+             RenderState::Active(active) => Some(&active.render_surface.device_handle),
+@@ -342,15 +412,22 @@ impl WindowRenderer for VelloWindowRenderer {
+             return;
+         }
+ 
+-        let (sender, receiver) = oneshot::channel();
+-        self.render_state = RenderState::Pending { receiver };
++        self.resume_error = None;
+         self.window_handle = Some(window_handle.clone());
+ 
+-        let surface = self
+-            .wgpu_context
+-            .borrow()
+-            .create_surface(window_handle)
+-            .expect("Error creating surface");
++        let surface = match self.wgpu_context.borrow().create_surface(window_handle) {
++            Ok(surface) => surface,
++            Err(e) => {
++                self.resume_error = Some(ResumeError::Surface(match e {
++                    WgpuContextError::WgpuCreateSurfaceError(e) => e.to_string(),
++                    e => e.to_string(),
++                }));
++                on_ready();
++                return;
++            }
++        };
++        let (sender, receiver) = oneshot::channel();
++        self.render_state = RenderState::Pending { receiver };
+         let instance = self.wgpu_context.borrow().instance.clone();
+         let extra_features = self.wgpu_context.borrow().extra_features();
+         let override_limits = self.wgpu_context.borrow().override_limits();
+@@ -389,18 +466,11 @@ impl WindowRenderer for VelloWindowRenderer {
+             None => self.wgpu_context.borrow_mut().find_compatible_device_handle(Some(&surface)),
+         };
+ 
+-        spawn_init(async move {
++        let init = async move {
+             let device_handle = match existing_device_handle {
+                 Some(device_handle) => device_handle,
+                 None => {
+-                    let d = DeviceHandle::new_from_compatible_surface(
+-                        instance,
+-                        Some(&surface),
+-                        extra_features,
+-                        override_limits,
+-                    )
+-                    .await
+-                    .expect("Error creating DeviceHandle");
++                    let d = new_device(instance, &surface, extra_features, override_limits).await?;
+                     DEVICES_MADE.fetch_add(1, Ordering::Relaxed);
+                     d
+                 }
+@@ -433,7 +503,9 @@ impl WindowRenderer for VelloWindowRenderer {
+                 composite_alpha_mode = alpha_modes
+                     .first()
+                     .copied()
+-                    .expect("Surface didn't report any alpha modes");
++                    .ok_or_else(|| {
++                        ResumeError::Configure("the surface reports no alpha mode".into())
++                    })?;
+             }
+ 
+             #[cfg(not(target_vendor = "apple"))]
+@@ -453,29 +525,34 @@ impl WindowRenderer for VelloWindowRenderer {
+                     .then_some(AlphaConversion::Premultiply),
+             });
+ 
+-            let render_surface = SurfaceRenderer::new(
+-                surface,
+-                SurfaceRendererConfiguration {
+-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+-                    formats: vec![TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm],
+-                    width,
+-                    height,
+-                    present_mode: PresentMode::AutoVsync,
+-                    desired_maximum_frame_latency,
+-                    alpha_mode: composite_alpha_mode,
+-                    view_formats: vec![],
+-                },
+-                texture_config,
+-                device_handle,
+-            )
+-            .expect("Error creating SurfaceRenderer");
++            let device = device_handle.device.clone();
++            let render_surface = caught(&device, || {
++                SurfaceRenderer::new(
++                    surface,
++                    SurfaceRendererConfiguration {
++                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++                        formats: vec![TextureFormat::Rgba8Unorm, TextureFormat::Bgra8Unorm],
++                        width,
++                        height,
++                        present_mode: PresentMode::AutoVsync,
++                        desired_maximum_frame_latency,
++                        alpha_mode: composite_alpha_mode,
++                        view_formats: vec![],
++                    },
++                    texture_config,
++                    device_handle,
++                )
++            })
++            .await
++            .map_err(ResumeError::Configure)?
++            .map_err(|e| ResumeError::Configure(e.to_string()))?;
+ 
+             let renderer = match shared_device {
+                 Some((_, renderer)) => renderer,
+                 None => {
+-                    let renderer = Rc::new(RefCell::new(
++                    let renderer = caught(&device, || {
+                         VelloRenderer::new(
+-                            render_surface.device(),
++                            &device,
+                             RendererOptions {
+                                 antialiasing_support: AaSupport::all(),
+                                 use_cpu: false,
+@@ -483,8 +560,11 @@ impl WindowRenderer for VelloWindowRenderer {
+                                 pipeline_cache,
+                             },
+                         )
+-                        .unwrap(),
+-                    ));
++                    })
++                    .await
++                    .map_err(ResumeError::Renderer)?
++                    .map_err(|e| ResumeError::Renderer(e.to_string()))?;
++                    let renderer = Rc::new(RefCell::new(renderer));
+                     RENDERERS_MADE.fetch_add(1, Ordering::Relaxed);
+                     if let Some(sh) = &shared {
+                         sh.inner
+@@ -496,12 +576,15 @@ impl WindowRenderer for VelloWindowRenderer {
+                 }
+             };
+ 
+-            let _ = sender.send(InitOutput {
++            Ok(InitOutput {
+                 active: ActiveRenderState {
+                     renderer,
+                     render_surface,
+                 },
+-            });
++            })
++        };
++        spawn_init(async move {
++            let _ = sender.send(init.await);
+             on_ready();
+         });
+     }
+@@ -511,7 +594,7 @@ impl WindowRenderer for VelloWindowRenderer {
+             RenderState::Active { .. } => true,
+             RenderState::Suspended => false,
+             RenderState::Pending { receiver } => match receiver.try_recv() {
+-                Ok(Some(InitOutput { active })) => {
++                Ok(Some(Ok(InitOutput { active }))) => {
+                     // A shared context keeps its devices itself.
+                     if self.shared.is_none() {
+                         let device_handle = active.render_surface.device_handle.clone();
+@@ -520,6 +603,11 @@ impl WindowRenderer for VelloWindowRenderer {
+                     self.render_state = RenderState::Active(active);
+                     true
+                 }
++                Ok(Some(Err(e))) => {
++                    self.render_state = RenderState::Suspended;
++                    self.resume_error = Some(e);
++                    false
++                }
+                 _ => false,
+             },
+         }
+-- 
+2.53.0
+

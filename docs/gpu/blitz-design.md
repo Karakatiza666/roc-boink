@@ -329,6 +329,7 @@ serve embedded assets), `blitz` (the umbrella), Dioxus crates.
 | `ShellProvider` | per window: `request_redraw`, `set_cursor`, `set_window_title`, `set_ime_enabled` / `set_ime_cursor_area` → `Window::request_ime_update`, clipboard (6.4), `open_file_dialog` (7.3) |
 | `NetProvider` | `asset:` URLs and relative URLs served from the app's embedded assets, synchronously; anything else refused (no file system, no network from CSS) [decided: embedded only]. **M4:** remote `http(s)` URLs of `<img>`, CSS `url()` and `<link>` are never downloaded at run time either [decided]; each refusal is reported once on standard error with the URL and how to embed it (6.5) |
 | `NavigationProvider` | `links.rs` (DF5): a click on an `<a href>` hands an http, https or mailto URL (the parsed scheme) to the OS opener, in a window only; any other scheme and a URL inside the app are refused with one log line. Form navigation is ignored (submit comes as an event, 3.3) |
+| `Ctx.navigate!`, `push_url!`, `replace_url!`, `port_send!` (not a provider) | Nothing to act on: `main.roc` `say!` gives their kind to the host (`Host.call!` kind 58), and `ignored.rs` (NV1) writes one line at the first call of each |
 | `EventHandler` | the router of 2.5 |
 
 ### 3.3 Patches to carry (each a small upstream PR) and gaps found
@@ -436,6 +437,14 @@ unmounting a window closes it, unmounting the main window's `boink-window` ends 
 secondary window without `on_close` stays open; the window attributes (title, size, limits,
 position, resizable) are live; `Window.close!`/`set_title!` were not needed (attributes and
 unmounting do it).
+
+**No usable GPU (GP1, `host/src/gpu.rs`).** A window whose renderer cannot be made (no surface,
+adapter, device, configured surface or vello renderer: `ResumeError`, `patches/anyrender/0003`)
+ends the app: one line on standard error, no turn runs any more, the normal shutdown, exit 1. A
+later window is as the first: it would stay blank. The line and its wording are in
+docs/RECIPES.md, "No usable GPU". `scripts/blitz.sh gpu` (in `window`; `tests/blitz/gpu`)
+forces each case in a real window, with no Vulkan driver and with a Vulkan layer that makes one
+call fail; the host has no test hook for it.
 
 ### 5.4 Idle and IME
 

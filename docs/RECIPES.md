@@ -268,6 +268,26 @@ el("button", [Html.on_click(|m| { ..m, page: About })], [text("About")])
 
 `href="#id"` scrolls to that element. To open something else, such as a file or another program's scheme, call `Desktop.open!(io, target)` from a task: it takes any target the app chooses, so never one from data the app does not trust. A target with a leading `-` is `Err(OpenFailed(...))` (`xdg-open` would read it as an option; write `./-name` for such a file), and the title and body of `Desktop.notify!` are never options.
 
+A desktop app has no URL and no ports either: `ctx.navigate!`, `ctx.push_url!`, `ctx.replace_url!` and `ctx.port_send!` do nothing on Blitz. The first call of each, in a run of the app, is one line on standard error, such as `[host] ignored navigate!: Blitz has no URL (docs/RECIPES.md, "Desktop on Blitz")` or `[host] ignored port_send!: Blitz has no ports (docs/RECIPES.md, "Desktop on Blitz")`; later calls are silent. An app that also runs on the web can leave the calls in. On Blitz, keep the place in the model (above), and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` where the web has a port.
+
+### No usable GPU
+
+A Blitz window is drawn on the GPU: with Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. When a window cannot be drawn, the first one or one opened later, the app ends with exit status 1 and one line on standard error:
+
+```
+[host] no usable GPU: no GPU adapter for window 0. A window needs a Vulkan driver; check with `vulkaninfo --summary` (docs/RECIPES.md, "No usable GPU"): No suitable graphics adapter found; ...
+```
+
+It says what could not be made (the GPU adapter, its device, the window's surface, its configuration or the renderer), for which window (0 is the main one), what a window needs, the command that shows whether it is there, and the reason the graphics library gave.
+
+| OS | A window needs | Check with | When it is missing |
+|---|---|---|---|
+| Linux | a Vulkan driver | `vulkaninfo --summary` (package `vulkan-tools`): it lists at least one device | Install the GPU's Vulkan driver: `mesa-vulkan-drivers` for Intel and AMD (Debian, Ubuntu, Fedora), NVIDIA's own driver for NVIDIA. With no GPU, as in many virtual machines, Mesa's software driver (lavapipe, in the same package) draws on the CPU. OpenGL alone is not enough |
+| macOS | a GPU with Metal | `system_profiler SPDisplaysDataType`: it has a line `Metal Support` | A virtual machine may have none |
+| Windows | a driver with Direct3D 12 or Vulkan | `dxdiag`, tab Display: "Feature Levels" has 11_0 or higher | Install the GPU vendor's driver |
+
+Environment variables can hide a working driver: `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` (Linux) name the drivers Vulkan may load, `WGPU_BACKEND` the graphics API and `WGPU_ADAPTER_NAME` the adapter. Unset them and start the app again. The tests and the headless modes of an app (`--boink-ui`, `--boink-run`) need no GPU.
+
 An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
 ## 6. Desktop on DVUI

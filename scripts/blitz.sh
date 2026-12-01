@@ -134,11 +134,14 @@
 #                                       tests/blitz/theme): todos against a fake desktop portal's
 #                                       colour scheme in a private D-Bus session, the link
 #                                       check (DF5, tests/blitz/links: links clicked over AT-SPI,
-#                                       a fake opener), and the animation check (Q8): frames stop when a CSS
+#                                       a fake opener), the GPU check (GP1, tests/blitz/gpu: an
+#                                       app with no usable GPU ends with one line and exit 1),
+#                                       the animation check (Q8): frames stop when a CSS
 #                                       animation ends, the frame check (A9): frames run while a
 #                                       frame subscription is mounted and stop after its UNSUB,
 #                                       and the guard check (A5): the loop wakes at the 10 s
 #                                       guard of a leave
+#   scripts/blitz.sh gpu                the GPU check alone (part of window)
 #   scripts/blitz.sh windows            the multi-window check on this display (M6): the windows
 #                                       test app with three OS windows (main, preferences,
 #                                       bare) opens, paints, idles 1.5 s and closes itself;
@@ -979,8 +982,8 @@ names() {
 			runs=$((runs + 1))
 			case $want in
 			law) [ $code -eq 0 ] ;;
-			*) [ $code -eq 1 ] && cat "$out/out" "$out/err" | grep -q 'FAIL render law' ;;
-			esac || { echo "blitz: FAIL names --boink-ui $p ($k): exit $code, expected $want"; tail -3 "$out/out" "$out/err"; fails=$((fails + 1)); }
+			*) [ $code -eq 1 ] && grep -q 'FAIL render law' "$out/out" "$out/err" ;; # no pipe: under pipefail, cat dies of grep's early exit
+			esac || { echo "blitz: FAIL names --boink-ui $p ($k): exit $code, expected $want"; tail -n 3 "$out/out" "$out/err"; fails=$((fails + 1)); }
 		done
 	done < tests/blitz/m0/names.tsv
 	p='div|x="| y=|hole'
@@ -1957,6 +1960,23 @@ link_check() {
 	esac
 }
 
+# GP1: an app with no usable GPU ends with status 1 and one line (tests/blitz/gpu/run.sh):
+# later.roc with no Vulkan driver, and with a Vulkan layer that makes one call fail, for the
+# first window and a later one. Linux only (Vulkan). A skip (77: no lavapipe) is reported, not
+# failed.
+gpu_check() {
+	local exe so=$OUT/gpu-fail-layer.so code=0
+	[ "$OS" = Linux ] || { echo "blitz: gpu skipped (the check is for Vulkan on Linux)"; return 0; }
+	exe=$(build_app tests/blitz/gpu/later.roc) || return 1
+	env ZIG_LOCAL_CACHE_DIR="$OUT/zig-cache" ZIG_GLOBAL_CACHE_DIR="$OUT/zig-global-cache" tools/zig/zig cc -shared -fPIC -O1 -o "$so" tests/blitz/gpu/fail_layer.c || { echo "blitz: FAIL gpu: the layer did not build"; return 1; }
+	bash tests/blitz/gpu/run.sh "$exe" "$so" || code=$?
+	case $code in
+	0) echo "blitz: gpu ok (no usable GPU: one line and exit 1, for the first window and a later one)" ;;
+	77) echo "blitz: gpu skipped (no lavapipe)" ;;
+	*) echo "blitz: FAIL gpu (exit $code)"; return 1 ;;
+	esac
+}
+
 bless() {
 	host
 	for entry in "${APPS[@]}"; do
@@ -1998,7 +2018,8 @@ allocs) host > /dev/null; allocs ;;
 ops) ops_flavor && echo "$ROOT/$PF/ops.roc" ;;
 flavors) flavors ;;
 dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/blitz/dev/run.sh --selftest --window && keep_window && specs_window; else dev_test; fi ;;
-window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && link_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
+window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && link_check && gpu_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
+gpu) host > /dev/null; gpu_check ;;
 windows) host > /dev/null; windows_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;

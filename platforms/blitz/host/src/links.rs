@@ -50,7 +50,7 @@ fn shown(url: &str) -> String {
     }
 }
 
-/// One log line.
+/// One log line, which a spec can check (`expect link LINE`, `expect log LINE`).
 pub fn report(line: String) {
     eprintln!("[host] {line}");
     #[cfg(any(test, feature = "spec"))]
@@ -68,9 +68,9 @@ pub mod testing {
         pub static STARTED: RefCell<Vec<Vec<String>>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// `expect opened ARG...` and `expect link LINE` of a spec (`host` lines; the words after
-    /// `expect`): the tools started or the lines reported since the last such check are
-    /// exactly the one given, or none. None: another expectation.
+    /// `expect opened ARG...` and `expect link LINE` (`expect log LINE` for a line that is not
+    /// a link's) of a spec (`host` lines; the words after `expect`): the tools started or the
+    /// lines reported since the last such check are exactly the one given, or none. None: another expectation.
     pub fn check(w: &[String]) -> Option<Result<(), String>> {
         let want = &w[1..];
         let same = |got: Vec<Vec<String>>, what: &str| {
@@ -79,7 +79,7 @@ pub mod testing {
         };
         match w[0].as_str() {
             "opened" => Some(same(STARTED.take(), "started")),
-            "link" => Some(same(REPORTS.take().into_iter().map(|l| vec![l]).collect(), "reported")),
+            "link" | "log" => Some(same(REPORTS.take().into_iter().map(|l| vec![l]).collect(), "reported")),
             _ => None,
         }
     }

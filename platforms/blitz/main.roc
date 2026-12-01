@@ -198,7 +198,13 @@ ctx_for = |block| {
 			# engine at once, while the handler runs, and the refresh after the handler
 			# applies it to the stored eaches of the list the handler names with `=`.
 			10 => Host.edit!(a, b)
-			# Navigation, ports and modals have no Blitz meaning.
+			# `navigate!`, `push_url!`, `replace_url!` and `port_send!`: no URL and no ports
+			# here; the host logs the first call of each (NV1).
+			3 | 4 | 5 | 6 => {
+				_ = Host.call!(58, kind.to_u64(), "", [])
+				{}
+			}
+			# Modals have no Blitz meaning.
 			_ => {}
 		},
 	# Mode 0 now, 1 at the end of the scope, 2 a read only; the bits from 8 up

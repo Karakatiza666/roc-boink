@@ -159,7 +159,9 @@
 #                      after 3 s idle (first frame, idle CPU and frames checked; nothing
 #                      injected), then the system colour scheme from a fake
 #                      XDG desktop portal in a private D-Bus session (tests/blitz/theme,
-#                      desktop work queue Q6a), then the animation window check (Q8, Q13:
+#                      desktop work queue Q6a), then an app with no usable GPU (GP1,
+#                      tests/blitz/gpu: one line and exit 1, for the first window and a
+#                      later one), then the animation window check (Q8, Q13:
 #                      the frames stop at the host's report of the animations' end);
 #                      skipped (exit 77) without Xvfb, bwrap, dbus-run-session or lavapipe
 #   blitz-windows      scripts/blitz.sh windows: one view, three OS windows (main,

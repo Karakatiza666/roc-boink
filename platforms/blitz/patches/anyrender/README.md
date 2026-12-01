@@ -87,6 +87,37 @@ format-patch --zero-commit`; the author line is a placeholder), which keeps reba
 - **Drop when:** 0001 is dropped, or upstream exposes a count of devices.
 - **Look for:** a counter or a pool of devices in upstream's `window_renderer.rs`.
 
+## 0003 A resume that fails is an error, not a panic
+
+- **File:** `0003-A-resume-that-fails-is-an-error-not-a-panic.patch` (+131 −43, 2 files).
+- **Milestone:** GP1 (docs/BOINK_CONSOLIDATE.md; docs/RECIPES.md, "No usable GPU").
+- **What / why:** `VelloWindowRenderer::take_resume_error()` and `ResumeError`: when `resume`
+  cannot make the surface, the adapter, the device, the surface's configuration or the vello
+  renderer, the renderer is suspended again and keeps what and why (wgpu's text). Before, each
+  was an `expect` in `resume`, so an app on a machine with no Vulkan driver aborted with a panic
+  (exit 134). Errors the device reports on the calling thread while the surface is configured
+  and the renderer is made are caught by error scopes, which wgpu otherwise panics on; and a
+  `WGPU_ADAPTER_NAME` that names no adapter for the surface is checked first, as wgpu panics on
+  it. The async part of `resume` gives a `Result`, which `complete_resume` reads.
+- **Not covered:** what wgpu-hal itself panics on: the driver has no memory for the surface
+  (`vkCreateXlibSurfaceKHR` and its like have no other failure) or for a pipeline; an error on one
+  of vello's own pipeline threads (wgpu's scopes are per thread); and a device lost after the
+  resume (`render`, upstream's `expect`s).
+- **Without it:** the host does not build (`window.rs`, `gpu.rs`). With the old `expect`s, an
+  app with no usable GPU panics.
+- **Touches:** `src/lib.rs` (exports `ResumeError`). `src/window_renderer.rs`: `ResumeError`,
+  `new_device` and `caught` before `InitOutput`; the channel's type in `RenderState`; the
+  `resume_error` field; `resume` (the surface, and the async block, which is now a value) and
+  `complete_resume`.
+- **Covered by:** `scripts/blitz.sh gpu` (in `window`, CI step `blitz-window`;
+  `tests/blitz/gpu`): no driver, no driver and no GL, `WGPU_ADAPTER_NAME`, and a Vulkan layer
+  that fails the device or the swapchain or lets no GPU present to the surface, for the first
+  window and a later one.
+- **Rebase risk:** high, with 0001: its context is 0001's and 0002's code in `resume`.
+- **Drop when:** upstream's `resume` reports a failure instead of panicking.
+- **Look for:** a `Result` or an error callback in upstream's `WindowRenderer::resume` or
+  `complete_resume`.
+
 ## Updating the pin
 
 The version is pinned in two places: `source` (`name version sha256`) and
