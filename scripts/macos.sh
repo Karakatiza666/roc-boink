@@ -84,7 +84,9 @@
 #                                      there is one, with Full Keyboard Access off and on
 #                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
-#                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out
+#                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
+#                                      `tabprobe` (test/TabProbe.swift) with Full Keyboard Access off and
+#                                      on, into APP.tabs-0.out and APP.tabs-2.out
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -656,9 +658,14 @@ probe_run() { # app what steps args...
 }
 
 keys() { # app
-	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps
+	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps mode bad=0
 	[ -f "$steps" ] || { echo "macos: FAIL keys $app: no $steps" >&2; return 1; }
-	probe_run "$app" keys "$ROOT/$steps"
+	probe_run "$app" keys "$ROOT/$steps" || bad=1
+	sed 's/^undoprobe .*/tabprobe/' "$steps" > "$OUT/tabs.steps"
+	for mode in 0 2; do
+		probe_run "$app" "tabs-$mode" "$ROOT/$OUT/tabs.steps" -AppleKeyboardUIMode "$mode" || bad=1
+	done
+	return $bad
 }
 
 # The examples of a word: APP, or every example for `all`.
