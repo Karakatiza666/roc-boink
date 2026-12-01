@@ -1042,3 +1042,68 @@ test "an index mark sets `ix` and the read bit of its path on the each after it,
     try tt.expect(g.gated);
     try tt.expectEqual(compile.IX_SELF, g.ix);
 }
+
+test "a refused tag is boink-refused with its attributes, holes, handlers and children; a refused attribute name goes" {
+    var out = Out{};
+    defer out.deinit();
+    const r = try run(&out, &.{
+        el("div", 2),
+        el("p><img src=/ onerror=a", 2),
+        op(STATIC, "title", "t", 0),
+        op(STATIC, "x onclick", "a", 0),
+        op(ATTR, "lang", "", 5),
+        op(ATTR, "x\" y=\"", "", 6),
+        op(BOOL, "x><b", "", 7),
+        op(ON, "click", "", 8),
+        op(TEXT_OF, "", "", 9),
+        el("b", 0),
+        el("i", 0),
+    });
+    const tm = out.list.items[r];
+    try tt.expectEqualStrings("<div><boink-refused title=\"t\"><!----><b></b></boink-refused><i></i></div>", tm.html);
+    try tt.expectEqual(@as(usize, 2), tm.holes.len);
+    try tt.expectEqual(@as(u32, 5), tm.holes[0].f);
+    try tt.expectEqual(@as(u32, 9), tm.holes[1].f);
+    try tt.expectEqual(@as(usize, 1), tm.handlers.len);
+    try tt.expectEqual(tm.holes[0].ref, tm.handlers[0].ref);
+}
+
+test "no name makes markup: 18,720 elements" {
+    const alphabet = "a\"=><!- ";
+    var n: usize = 0;
+    for (1..5) |len| {
+        for (0..std.math.pow(usize, alphabet.len, len)) |k| {
+            var out = Out{};
+            defer out.deinit();
+            var word: [5]u8 = "x    ".*;
+            var d = k;
+            for (word[1 .. len + 1]) |*c| {
+                c.* = alphabet[d % alphabet.len];
+                d /= alphabet.len;
+            }
+            const w = word[0 .. len + 1];
+            // Only `x`, `a`, `!` and `-` are in a name that is kept.
+            const kept = std.mem.indexOfAny(u8, w, "\"=>< ") == null;
+            const t = if (kept) w else "boink-refused";
+            var buf: [4][64]u8 = undefined;
+            const name = if (kept) try std.fmt.bufPrint(&buf[0], " {s}=\"v\"", .{w}) else "";
+            const spaced = if (kept) try std.fmt.bufPrint(&buf[1], " {s}=\" y=\"", .{w}) else "";
+            const r = [4]u32{
+                try run(&out, &.{ el(w, 1), op(TEXT, "t", "", 0) }),
+                try run(&out, &.{ el("div", 1), op(STATIC, w, "v", 0), op(TEXT, "t", "", 0) }),
+                try run(&out, &.{ el("div", 1), op(STATIC, w, " y=", 0), op(TEXT, "t", "", 0) }),
+                try run(&out, &.{ el("input", 0), op(STATIC, w, "v", 0) }),
+            };
+            const want = [4][]const u8{
+                try std.fmt.bufPrint(&buf[2], "<{s}>t</{s}>", .{ t, t }),
+                try std.fmt.allocPrint(tt.allocator, "<div{s}>t</div>", .{name}),
+                try std.fmt.allocPrint(tt.allocator, "<div{s}>t</div>", .{spaced}),
+                try std.fmt.bufPrint(&buf[3], "<input{s}>", .{name}),
+            };
+            defer for (want[1..3]) |s| tt.allocator.free(s);
+            for (r, want) |i, s| try tt.expectEqualStrings(s, out.list.items[i].html);
+            n += 4;
+        }
+    }
+    try tt.expectEqual(@as(usize, 18720), n);
+}

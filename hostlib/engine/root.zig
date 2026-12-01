@@ -8,6 +8,8 @@
 pub const compile = @import("compile.zig");
 pub const keyed = @import("keyed.zig");
 pub const lis = @import("lis.zig");
+pub const style = @import("style.zig");
+pub const names = @import("names.zig");
 pub const Engine = @import("engine.zig").Engine;
 
 test {

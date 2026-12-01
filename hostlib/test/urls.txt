@@ -1,6 +1,9 @@
-# The attributes a page must not have (docs/RECIPES.md, "XSS"): WANT NAME VALUE, the value
-# percent-encoded (uppercase hex). Read by hostlib/urls.zig, tests/unit/UrlTests.roc (View.refuses) and
-# tests/spec/urls/app.roc (runtime.js, held to View.refuses by the render law).
+# The attributes a page must not have (docs/RECIPES.md, "XSS"): a `javascript:` URL, and the text
+# of an event handler. WANT NAME VALUE, the value percent-encoded (uppercase hex): on any element
+# that is no SVG animation. WANT-in TAG NAME VALUE (at the end): on an element with this tag.
+# Read by hostlib/urls.zig (`refuses`; with a tag `refusesIn`), tests/unit/UrlTests.roc
+# (View.refuses), tests/spec/urls/app.roc and tests/spec/anim_urls/app.roc (runtime.js, held to
+# View.refuses by the render law). A reader of WANT NAME VALUE skips the lines of another WANT.
 refuse href javascript:a
 refuse src javascript:a
 refuse action javascript:a
@@ -62,6 +65,22 @@ keep href %20/a
 keep href %20
 keep href
 keep src data:image/gif,a
+refuse onclick a
+refuse ONCLICK a
+refuse oNcLiCk a
+refuse OnError a
+refuse onload
+refuse onz a
+refuse once a
+keep on a
+keep on- a
+keep on-click a
+keep on:click a
+keep on1 a
+keep on_x a
+keep o-nclick a
+keep xonclick a
+keep data-onclick a
 keep title javascript:a
 keep value javascript:a
 keep cite javascript:a
@@ -70,3 +89,81 @@ keep hrefs javascript:a
 keep data-href javascript:a
 keep xhref javascript:a
 keep link:href javascript:a
+refuse-in set to javascript:a
+refuse-in animate to javascript:a
+refuse-in SET to javascript:a
+refuse-in Animate to javascript:a
+refuse-in x:set to javascript:a
+refuse-in x:animate to javascript:a
+refuse-in x:SET to javascript:a
+refuse-in a:b:set to javascript:a
+refuse-in animate from javascript:a
+refuse-in animate by javascript:a
+refuse-in animate values javascript:a
+refuse-in animate TO javascript:a
+refuse-in animate From javascript:a
+refuse-in animate BY javascript:a
+refuse-in animate vaLues javascript:a
+refuse-in set from javascript:a
+refuse-in set by javascript:a
+refuse-in set values javascript:a
+refuse-in set to JaVaScRiPt:a
+refuse-in set to %20javascript:a
+refuse-in set to %01javascript:a
+refuse-in set to %1Fjavascript:a
+refuse-in set to java%09script:a
+refuse-in set to java%0Ascript:a
+refuse-in set to javascript%0D:a
+refuse-in set to javascript:
+refuse-in set to javascript:a;b
+refuse-in animate values /a;javascript:a
+refuse-in animate values javascript:a;/a
+refuse-in animate values /a;/b;javascript:a
+refuse-in animate values /a;%20%0Ajavascript:a
+refuse-in animate values /a;%01java%09script:a
+refuse-in animate values /a;javascript:a;/b
+refuse-in animate values ;javascript:a
+refuse-in animate values /a;%0D;JAVASCRIPT:a
+refuse-in animate values javascript:a;
+refuse-in set href javascript:a
+refuse-in animate onbegin a
+refuse-in b href javascript:a
+keep-in b to javascript:a
+keep-in a to javascript:a
+keep-in svg to javascript:a
+keep-in settings to javascript:a
+keep-in reset to javascript:a
+keep-in set-x to javascript:a
+keep-in x:sets to javascript:a
+keep-in xset to javascript:a
+keep-in animates to javascript:a
+keep-in reanimate to javascript:a
+keep-in animateTransform to javascript:a
+keep-in animateMotion to javascript:a
+keep-in set:x to javascript:a
+keep-in mpath to javascript:a
+keep-in set attributeName javascript:a
+keep-in set tos javascript:a
+keep-in set x:to javascript:a
+keep-in set xlink:to javascript:a
+keep-in set data-to javascript:a
+keep-in set value javascript:a
+keep-in set begin javascript:a
+keep-in set keyTimes javascript:a
+keep-in set to red
+keep-in set to 0
+keep-in set to /javascript:a
+keep-in set to #javascript:a
+keep-in set to java%20script:a
+keep-in set to %C2%A0javascript:a
+keep-in set to javascript
+keep-in set to data:,a
+keep-in animate values 0;1
+keep-in animate values /a;/b
+keep-in animate values /javascript:a;/b
+keep-in animate values a%20javascript:a
+keep-in animate values javascript;:a
+keep-in animate values red;blue
+keep-in animate values ;
+keep-in b values javascript:a;javascript:a
+keep-in a href /a;javascript:a

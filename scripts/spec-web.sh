@@ -36,9 +36,9 @@
 # Run from the repo root after `zig build host`. --no-mutant runs the specs only (zig build
 # spec-web, ci step spec-web); --mutants runs the mutants only, on a runner checked on the
 # counter spec first (zig build spec-web-mutants); with K/N only the mutants whose number is K
-# modulo N (zig build spec-web-mutants-1 to -5, ci steps of the same names: `1/5` to `5/5`), so
+# modulo N (zig build spec-web-mutants-1 to -7, ci steps of the same names: `1/7` to `7/7`), so
 # each step stays well under the 600 s cap of a ci job (all 19 mutants took 421 s after SP5a,
-# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54; BOINK_SPECS 6.12). With no flag, the specs
+# SP5j and SP5d made them 29, SP5e 38, SP5f 43, RT1b 45, SP5g 48, JF2 54, TC4 55, XS1 76, SA1 82, 96 with the form fields of XS1; BOINK_SPECS 6.12). With no flag, the specs
 # and every mutant.
 # --serve-dir DIR runs SPEC...
 # (default: the spec list below) against the apps another build put in DIR (build/NAME:
@@ -88,7 +88,7 @@ mkdir -p "$TMPDIR"
 # The specs of one runner call at most; each call has `timeout 300`.
 chunk=${CHUNK:-25}
 [[ $chunk =~ ^[1-9][0-9]*$ ]] || { echo "spec-web: CHUNK takes a number of specs, got '$chunk'" >&2; exit 2; }
-specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm examples/macos/effects_tpl/specs/effects.scm tests/parity/specs/*.scm)
+specs=(examples/counter/specs/counter.scm tests/spec/specs/locators.scm tests/spec/specs/steps.scm tests/spec/specs/fields.scm tests/spec/specs/timers.scm tests/spec/specs/react.scm tests/spec/specs/react_tasks.scm tests/spec/specs/react_ix.scm tests/spec/specs/read_sets_items.scm tests/spec/specs/read_sets_nominal.scm tests/spec/specs/read_sets_hidden.scm examples/fetch/specs/fetch.scm examples/ports/specs/ports.scm examples/todomvc/specs/styled.scm tests/spec/specs/hosts.scm tests/spec/specs/urls.scm tests/spec/specs/anim_urls.scm tests/spec/specs/props.scm tests/spec/specs/styles.scm tests/spec/specs/names.scm tests/spec/specs/clobber.scm examples/macos/effects_tpl/specs/effects.scm tests/parity/specs/*.scm)
 # The specs of a served page (`(setup (page PATH))`, BOINK_SPECS 6.6, DP0): the web runner
 # opens `--base URL` + PATH as the server sends it. Here the server is serve.mjs, as an
 # external one: the runner gets its URL only through --base, and the app's page holds the
@@ -98,7 +98,7 @@ served=(examples/hydrate/specs/hydrate.scm examples/hydrate/specs/hydrate_moved.
 work=$root/.tmp/spec-web
 # The tree serve.mjs serves: this one, but with --mutants a site of the mutant run's own under
 # its work files (the www files and examples linked, the apps built into its build/OPT), and
-# each part its own work files, so the parts (1/5 to 5/5) can run at the same time in one tree:
+# each part its own work files, so the parts (1/7 to 7/7) can run at the same time in one tree:
 # none writes a wasm or a work file another reads.
 site=$root
 if [ $only_mutants = 1 ]; then
@@ -567,11 +567,64 @@ if [ $mutant = 1 ]; then
 	# JF2: `javascript:` URLs (docs/RECIPES.md, "XSS"): runtime.js that refuses none in a hole, in
 	# a template, in navigate!, that keeps the good value, that reads a tab as part of the
 	# scheme; a static render that refuses none.
-	served_mutant 'a hole refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (refuses(name, s)) {' 'if (false) {'
-	served_mutant 'a template refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (!all && refuses(a[1], v)) continue;' ''
-	served_mutant 'a refused URL keeps the one before' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'n.removeAttribute(name);' ''
+	served_mutant 'a hole refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (refuses(name, s, nameOf(n))) {' 'if (false) {'
+	served_mutant 'a template refuses no URL' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'if (!all && refuses(a[1], v, tag)) continue;' ''
+	served_mutant 'a refused URL keeps the one before' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'dropAttr(n, name);' ''
 	served_mutant 'runtime.js keeps tabs in a scheme' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js 'v.replace(/[\t\n\r]/g, '\'\'')' 'v'
-	served_mutant 'the static render refuses no URL' tests/spec/specs/urls.scm expect-law packages/core/View.roc 'Pair(n, v) => !View.refuses(n, v)' 'Pair(n, _) => n != ""'
+	served_mutant 'the static render refuses no URL' tests/spec/specs/urls.scm expect-law packages/core/View.roc 'Pair(n, v) => !View.refuses(tag, n, v)' 'Pair(n, _) => n != ""'
+	# XS1: the text of an event handler, in runtime.js (none refused; one case only; a flag) and
+	# in the static render (none refused; a flag).
+	served_mutant 'runtime.js writes handler texts' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js '/^on[a-z]/i.test(name) || ' ''
+	served_mutant 'runtime.js refuses handler texts in lower case only' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js '/^on[a-z]/i.test' '/^on[a-z]/.test'
+	served_mutant 'a flag refuses no handler' tests/spec/specs/urls.scm expect-law platforms/web/www/runtime.js "if (refuses(name, '')) break;" ''
+	served_mutant 'the static render writes handler texts' tests/spec/specs/urls.scm expect-law packages/core/View.roc '=> c >= '"'a'"' and c <= '"'z'" '=> c == 0'
+	served_mutant 'a flag of the static render refuses no handler' tests/spec/specs/urls.scm expect-law packages/core/View.roc 'Bare(n) => !View.refuses(tag, n, "")' 'Bare(_) => Bool.True'
+	# The properties that a page writes: any name, for a property and for a flag; none.
+	served_mutant 'a property of any name is written' tests/spec/specs/props.scm expect-count platforms/web/www/runtime.js 'if (op === PROP && PROPS.has(name) && ' 'if (op === PROP && '
+	served_mutant 'a flag of any property is written' tests/spec/specs/props.scm expect-count platforms/web/www/runtime.js 'if (PROPS.has(name)) Reflect' 'if (name in n) Reflect'
+	served_mutant 'no property is written' tests/spec/specs/props.scm expect-value platforms/web/www/runtime.js 'if (op === PROP && PROPS.has(name) && ' 'if (false && '
+	served_mutant 'no flag property is written' tests/spec/specs/props.scm expect-checked platforms/web/www/runtime.js 'if (PROPS.has(name)) Reflect.set(n, name, on);' ''
+	# A style hole: the engine and the static render that keep what is no one declaration.
+	served_mutant 'the static render keeps every style declaration' tests/spec/specs/styles.scm expect-law packages/core/Css.roc '!n.is_empty() and n.all(is_word) and check(value.to_utf8()) == Ok({})' 'check(value.to_utf8()) == Ok({}) or !n.is_empty() or name == value'
+	served_mutant 'the static render keeps a declaration with any name' tests/spec/specs/styles.scm expect-law packages/core/Css.roc 'n.all(is_word) and ' 'n.all(|c| c < 0x80) and '
+	served_mutant 'the static render reads no url token' tests/spec/specs/styles.scm expect-law packages/core/Css.roc 'if ($match == 3)' 'if ($match == 4)'
+	served_mutant 'the static render keeps a function whose name ends in url' tests/spec/specs/styles.scm expect-law packages/core/Css.roc 'if before > 0 {' 'if before > 99 {'
+	# Names: the engine is held to the static render, so a mutant of it breaks the law, or the law
+	# finds a name that it cannot build (the app does not mount).
+	served_mutant 'the static render keeps every tag' tests/spec/specs/names.scm 'error:the app did not mount' packages/core/View.roc 'if (View.keeps_tag(tag)) tag else' 'if (tag != "") tag else'
+	served_mutant 'the static render keeps every attribute name' tests/spec/specs/names.scm 'error:the app did not mount' packages/core/View.roc 'b.all(|c| c > '"' '"' and ' 'b.all(|c| c > '"' '"' or '
+	served_mutant 'the static render keeps C1 controls' tests/spec/specs/names.scm expect-law packages/core/View.roc 'c < 0xA0' 'c < 0x80'
+	served_mutant 'runtime.js ends an attribute name at any whitespace' tests/spec/specs/names.scm expect-law platforms/web/www/runtime.js 'const ATTRIBUTE = / ([^ =>]+)' 'const ATTRIBUTE = /\s+([^\s=>]+)'
+	served_mutant 'runtime.js ends a tag at any whitespace' tests/spec/specs/names.scm expect-law platforms/web/www/runtime.js 'const TAG = /<([^ >]+)' 'const TAG = /<([^\s>]+)'
+	# A form field's name that takes the place of a property of the form: the handlers, the marks
+	# and the parent by name (the walk of the mutant ends after 99 steps), and a read or a write by
+	# name in each part: the template, the insert, the write, the law, the animations, the effects.
+	served_mutant 'handlers by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);' 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = ['"'"'__boink'"'"', ...Array.from({ length: 6 }, Symbol)];'
+	served_mutant 'the marks of a leave by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);' 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = [Symbol(), '"'"'__boinkLeaving'"'"', ...Array.from({ length: 5 }, Symbol)];'
+	served_mutant 'a title is not written (in a form with a field: the law reads it too)' tests/spec/specs/clobber.scm expect-law platforms/web/www/runtime.js 'if (refuses(name, s, nameOf(n))) {' 'if (refuses(name, s, nameOf(n)) || name === '"'"'title'"'"') {'
+	served_mutant 'the marks of an animation by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);' 'const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = ['"'"''"'"', '"'"'Leaving'"'"', '"'"'Clone'"'"', '"'"'Motion'"'"', '"'"'Phase'"'"', '"'"'Fixed'"'"', '"'"'Flip'"'"'].map((k, i) => (i === 3 ? '"'"'__boink'"'"' + k : Symbol()));'
+	served_mutant 'the template by name' tests/spec/specs/clobber_dom.scm 'error:the app did not mount' platforms/web/www/runtime.js '      appendTo(into, el);' '      into.append(el);'
+	served_mutant 'an insert by name' tests/spec/specs/clobber_dom.scm 'error:the app did not mount' platforms/web/www/runtime.js 'else insertIn(parentOf(nodes[before]), node, nodes[before]);' 'else parentOf(nodes[before]).insertBefore(node, nodes[before]);'
+	served_mutant 'the path of a template by name' tests/spec/specs/clobber_dom.scm 'error:the app did not mount' platforms/web/www/runtime.js 'n = childrenOf(n)[ix];' 'n = n.childNodes[ix];'
+	served_mutant 'a write by name' tests/spec/specs/clobber_dom.scm 'error:the app did not mount' platforms/web/www/runtime.js '          setAttr(n, name, s);' '          n.setAttribute(name, s);'
+	served_mutant 'the law by name' tests/spec/specs/clobber_dom.scm 'error:the app did not mount' platforms/web/www/runtime.js '[...attrsOf(c)]' '[...c.attributes]'
+	served_mutant 'a removal of an attribute by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js 'dropAttr(n, name);' 'n.removeAttribute(name);'
+	served_mutant 'a FLIP by name' tests/spec/specs/clobber_dom.scm expect-law platforms/web/www/runtime.js 'const a = play(el, bind(' 'const a = el.animate(bind('
+	served_mutant 'a removal by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js 'for (const n of range(w[i++], w[i++])) removeNode(n);' 'for (const n of range(w[i++], w[i++])) n.remove();'
+	served_mutant 'a focus by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js '? focusHtml(el) : el.focus()' '? el.focus() : el.focus()'
+	served_mutant 'the fields of a form by name' tests/spec/specs/clobber_dom.scm expect-text platforms/web/www/runtime.js 'fieldsOf(form) : []' '(form.elements ?? []) : []'
+	served_mutant 'a walk by name' tests/spec/specs/clobber_walk.scm click platforms/web/www/runtime.js 'for (; n; n = parentOf(n)) if' 'for (; n; n = n.parentNode) if'
+	# The decoder that takes a U+FEFF at the start of a string away.
+	served_mutant 'the decoder drops U+FEFF' tests/spec/specs/bom.scm expect-count platforms/web/www/runtime.js 'new TextDecoder('"'"'utf-8'"'"', { ignoreBOM: true })' 'new TextDecoder()'
+	served_mutant 'the parents by name' tests/spec/specs/clobber.scm expect-text platforms/web/www/runtime.js 'const path = e.composedPath();' 'const path = []; for (let n = e.target; n && path.length < 99; n = n.parentNode) path.push(n);'
+	# SVG animation: the URL is followed by a click on the link, so each way that gets through
+	# fails at its own link.
+	served_mutant 'a template refuses no animated URL' tests/spec/specs/anim_urls.scm expect-document-title platforms/web/www/runtime.js 'refuses(a[1], v, tag)' 'refuses(a[1], v)'
+	served_mutant 'a hole refuses no animated URL' tests/spec/specs/anim_urls.scm expect-document-title platforms/web/www/runtime.js 'refuses(name, s, nameOf(n))' 'refuses(name, s)'
+	served_mutant 'runtime.js reads the first of the values only' tests/spec/specs/anim_urls.scm expect-document-title platforms/web/www/runtime.js '/(^|;)[' '/^['
+	served_mutant 'runtime.js reads a tag with no prefix' tests/spec/specs/anim_urls.scm expect-law platforms/web/www/runtime.js '(^|:)(animate|set)' '^(animate|set)'
+	served_mutant 'the static render refuses no animated URL' tests/spec/specs/anim_urls.scm expect-law packages/core/View.roc 'local == "animate" or local == "set"' 'local == "" and tag == ""'
+	served_mutant 'the static render reads the first of the values only' tests/spec/specs/anim_urls.scm expect-law packages/core/View.roc 'v.split_on(";").any(is_script_url)' 'is_script_url(v)'
 	served_mutant 'navigate! refuses no URL' tests/spec/specs/urls.scm expect-document-title platforms/web/www/runtime.js "if (!refuses('href', e.text)) " ''
 	# SP5e (BOINK_SPECS 6.15): the port hooks that record no send, that send no message, that
 	# answer no port call; runtime.js whose first port is another, so the hooks find no Map of

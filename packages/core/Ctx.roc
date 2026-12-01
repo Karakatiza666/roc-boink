@@ -261,7 +261,8 @@ Ctx(s) := {
 	replace_url! : Ctx(s), Str => {}
 	replace_url! = |ctx, url| say!(ctx, 5, url, "")
 
-	## Send `value` to the JS handler of port `name` (`app.onPort`).
+	## Send `value` to the JS handler of port `name` (`app.onPort`). A U+FEFF at the start of
+	## `value` reaches the handler; `JSON.parse` refuses such a text.
 	port_send! : Ctx(s), Str, Str => {}
 	port_send! = |ctx, name, value| say!(ctx, 6, name, value)
 

@@ -223,6 +223,8 @@ impl Dom {
                 };
                 let frag = self.deep_clone(src);
                 for (r, path) in t.refs.iter().enumerate() {
+                    // The spec gate's host mutant: a ref that names no node must be the fatal error below.
+                    let path: &[u32] = if crate::store::mutant("opdom-ref-path") { &[] } else { path };
                     let tops = &self.nodes[frag].children;
                     let Some(n) = fragment::resolve(tops, path, |n| self.nodes.get(n).map(|x| &x.children[..])) else {
                         crate::roc::fatal(&fragment::ref_miss("opdom", *tmpl, r, path, &t.html, tops.len()));

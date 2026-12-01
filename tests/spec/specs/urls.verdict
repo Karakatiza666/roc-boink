@@ -1,4 +1,4 @@
-test "urls: a javascript: URL from the model is refused"
+test "urls: a javascript: URL and the text of a handler are refused"
 ok 1 expect-law
 ok 2 expect-attr css "#hole" "href" "#good"
 ok 3 expect-attr css "#prop" "href" "#good"
@@ -8,8 +8,8 @@ ok 6 expect-count css "#table .refuse b[href='/good']" 25
 ok 7 click css "#bad"
 ok 8 expect-law
 ok 9 expect-count css "#table .refuse [href], #table .refuse [src], #table .refuse [action], #table .refuse [formaction], #table .refuse [xlink\\:href], #table .refuse [data]" 0
-ok 10 expect-count css "#table .keep > *" 114
-ok 11 expect-count css "#table .keep > [href], #table .keep > [src], #table .keep > [title], #table .keep > [value], #table .keep > [cite], #table .keep > [poster], #table .keep > [hrefs], #table .keep > [data-href], #table .keep > [xhref], #table .keep > [link\\:href]" 114
+ok 10 expect-count css "#table .keep > *" 141
+ok 11 expect-count css "#table .keep > [href], #table .keep > [src], #table .keep > [title], #table .keep > [value], #table .keep > [cite], #table .keep > [poster], #table .keep > [hrefs], #table .keep > [data-href], #table .keep > [xhref], #table .keep > [link\\:href], #table .keep > [on], #table .keep > [on-], #table .keep > [on-click], #table .keep > [on\\:click], #table .keep > [on1], #table .keep > [on_x], #table .keep > [o-nclick], #table .keep > [xonclick], #table .keep > [data-onclick]" 141
 ok 12 expect-count css "#links [href], #links [xlink\\:href], #links [action], #links [formaction]" 0
 ok 13 click css "#hole"
 ok 14 wait 100
@@ -38,14 +38,24 @@ ok 36 expect-document-title "Boink"
 ok 37 click css "#navigate"
 ok 38 wait 100
 ok 39 expect-document-title "Boink"
-ok 40 click css "#frames"
-ok 41 expect-visible css "#framed"
-ok 42 wait 100
-ok 43 expect-count css "#framed [src], #framed [data]" 0
-ok 44 expect-document-title "Boink"
-ok 45 expect-law
-ok 46 click css "#bad"
-ok 47 expect-attr css "#hole" "href" "#good"
-ok 48 expect-count css "#framed [src], #framed [data]" 3
-ok 49 expect-law
-passed 49 of 49
+ok 40 expect-count css "#table .refuse [onclick], #table .refuse [onerror], #table .refuse [onload], #table .refuse [onz], #table .refuse [once]" 0
+ok 41 expect-count css "#handlers [onclick], #handlers [onClick], #handlers [onfocus], #handlers [onerror]" 0
+ok 42 click css "#on-hole"
+ok 43 expect-document-title "Boink"
+ok 44 click css "#on-prop"
+ok 45 expect-document-title "Boink"
+ok 46 click css "#on-static"
+ok 47 expect-document-title "Boink"
+ok 48 click css "#on-svg"
+ok 49 expect-document-title "Boink"
+ok 50 click css "#frames"
+ok 51 expect-visible css "#framed"
+ok 52 wait 100
+ok 53 expect-count css "#framed [src], #framed [data]" 0
+ok 54 expect-document-title "Boink"
+ok 55 expect-law
+ok 56 click css "#bad"
+ok 57 expect-attr css "#hole" "href" "#good"
+ok 58 expect-count css "#framed [src], #framed [data]" 3
+ok 59 expect-law
+passed 59 of 59

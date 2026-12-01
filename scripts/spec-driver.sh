@@ -513,6 +513,7 @@ if [ $mutant = 1 ]; then
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.
 		kill_fatal_host_mutant tests/parity/specs/misplaced.scm parser-protos "Blitz prototypes parsed by html5ever" '^\[host\] FATAL: blitz applier: template [0-9]+: ref [0-9]+ \(path \[' || exit 1
+		kill_fatal_host_mutant tests/parity/specs/misplaced.scm opdom-ref-path "refs of opdom that name no node" '^\[host\] FATAL: opdom: template [0-9]+: ref [0-9]+ \(path \[' || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

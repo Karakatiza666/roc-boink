@@ -18,4 +18,4 @@ const put = (s) => {
 x.start(...put(flags));
 const p = x.render_static();
 const len = new Uint32Array(x.memory.buffer, p, 1)[0];
-await writeFile(out, new TextDecoder().decode(new Uint8Array(x.memory.buffer, p + 4, len)));
+await writeFile(out, new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(x.memory.buffer, p + 4, len)));

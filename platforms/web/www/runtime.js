@@ -136,12 +136,39 @@ const RAW_TEXT = new Set(['style', 'script']);
 const VOID = new Set(['area', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"' };
 const unescape = (t) => (t.includes('&') ? t.replace(/&(amp|lt|gt|quot);/g, (_, e) => ENTITY[e]) : t);
-const TAG = /<([^\s>]+)/y;
-const ATTRIBUTE = /\s+([^\s=>]+)(?:="([^"]*)")?/y;
-// A `javascript:` URL in an attribute that runs it is never written: the rule of `View.refuses`.
-const refuses = (name, v) => /^((xlink:)?href|src|(form)?action|data)$/i.test(name) && /^[\0- ]*javascript:/i.test(v.replace(/[\t\n\r]/g, ''));
+// A name ends where the printer ends it: other whitespace (U+00A0) can be in a name.
+const TAG = /<([^ >]+)/y;
+const ATTRIBUTE = / ([^ =>]+)(?:="([^"]*)")?/y;
+// The text of an event handler, or a `javascript:` URL in an attribute that runs it, also one that
+// an SVG animation writes in a link, is never written: the rule of `View.refuses`.
+const ANIMATION = /(^|:)(animate|set)$/i;
+const joined = (v) => v.replace(/[\t\n\r]/g, '');
+const refuses = (name, v, tag) =>
+  /^on[a-z]/i.test(name) || /^((xlink:)?href|src|(form)?action|data)$/i.test(name) && /^[\0- ]*javascript:/i.test(joined(v))
+  || /^(to|from|by|values)$/i.test(name) && ANIMATION.test(tag) && /(^|;)[\0- ]*javascript:/i.test(joined(v));
+// The properties that `prop_of` and `bool_of` write: the state of a control, which its attribute
+// does not show once it changed. Every other name is an attribute only (no `innerHTML`).
+const PROPS = new Set(['value', 'checked', 'selected', 'selectedIndex', 'indeterminate', 'muted', 'scrollTop', 'scrollLeft']);
 // The phase attributes of an animation, which the render law ignores.
 const PHASE = new Set(['data-closed', 'data-enter', 'data-leave', 'data-transition']);
+
+// What the runtime keeps on a node is behind symbols, and it reads and writes a node that can be a
+// form by the functions of the prototypes: a form field with the name of a property (`parentNode`,
+// `setAttribute`) takes its place on the form, in front of the form's own.
+const [HANDLERS, LEAVING, CLONE_OF, MOTION, PHASE_OF, FIXED, FLIPPED] = Array.from({ length: 7 }, Symbol);
+const own = (type, names) =>
+  names.split(' ').map((k) => {
+    const d = Object.getOwnPropertyDescriptor(type.prototype, k);
+    return Function.prototype.call.bind(d.get ?? d.value);
+  });
+const [parentOf, childrenOf, firstOf, nextOf, prevOf, kindOf, isIn, insertIn, appendTo, removeFrom, hasIn] = own(Node, 'parentNode childNodes firstChild nextSibling previousSibling nodeType isConnected insertBefore appendChild removeChild contains');
+const [nameOf, nsOf, attrsOf, getAttr, setAttr, dropAttr, flipAttr, hasAttr, findAll, rectOf, play, playsOf, scrolled, heightOf] = own(Element, 'localName namespaceURI attributes getAttribute setAttribute removeAttribute toggleAttribute hasAttribute querySelectorAll getBoundingClientRect animate getAnimations scrollTop clientHeight');
+const [styleOf, focusHtml] = own(HTMLElement, 'style focus');
+const [fieldsOf] = own(HTMLFormElement, 'elements');
+const [listenOn] = own(EventTarget, 'addEventListener');
+// Not `remove`: a comment and a text have one of their own.
+const removeNode = (n) => parentOf(n) && removeFrom(parentOf(n), n);
+const focusOn = (el) => (el instanceof HTMLElement ? focusHtml(el) : el.focus());
 
 // Elements whose children are HTML again, as the HTML parser has it:
 // HTML integration points of SVG, text integration points of MathML.
@@ -165,23 +192,23 @@ function build(html, ns = HTML_NS, all) {
   let i = 0;
   while (i < html.length) {
     const top = stack[stack.length - 1];
-    const into = top.localName === 'template' ? top.content : top;
+    const into = top instanceof HTMLTemplateElement ? top.content : top;
     if (RAW_TEXT.has(top.localName) && top.namespaceURI === HTML_NS) {
       // Raw text (`style`, `script`): as it is up to the end tag, no escapes (the host
       // and `View.render` write it so, as the HTML parser reads it).
       const j = html.indexOf(`</${top.localName}`, i);
       const end = j < 0 ? html.length : j;
-      if (end > i) into.append(html.slice(i, end));
+      if (end > i) appendTo(into, document.createTextNode(html.slice(i, end)));
       stack.pop();
       i = j < 0 ? end : html.indexOf('>', end) + 1;
     } else if (html[i] !== '<') {
       const j = html.indexOf('<', i);
       const end = j < 0 ? html.length : j;
-      into.append(unescape(html.slice(i, end)));
+      appendTo(into, document.createTextNode(unescape(html.slice(i, end))));
       i = end;
     } else if (html.startsWith('<!--', i)) {
       const end = html.indexOf('-->', i + 4);
-      into.append(document.createComment(html.slice(i + 4, end)));
+      appendTo(into, document.createComment(html.slice(i + 4, end)));
       i = end + 3;
     } else if (html[i + 1] === '/') {
       stack.pop();
@@ -198,12 +225,12 @@ function build(html, ns = HTML_NS, all) {
         if (a === null) break;
         i = ATTRIBUTE.lastIndex;
         const v = unescape(a[2] ?? '');
-        if (!all && refuses(a[1], v)) continue;
+        if (!all && refuses(a[1], v, tag)) continue;
         if (a[1].startsWith('xlink:')) el.setAttributeNS(XLINK_NS, a[1], v);
         else el.setAttribute(a[1], v);
       }
       i = html.indexOf('>', i) + 1;
-      into.append(el);
+      appendTo(into, el);
       if (!(tns === HTML_NS && VOID.has(tag))) stack.push(el);
     }
   }
@@ -237,7 +264,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // The wait imports need the instance, so they call `wait` and `ioCall` (below) late.
   const instance = await WebAssembly.instantiate(module, imports(module, (...a) => wait(...a), (...a) => ioCall(...a)));
   const x = instance.exports;
-  const decoder = new TextDecoder();
+  // A U+FEFF at the start of a string is a character of it.
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   const encoder = new TextEncoder();
   const u8 = () => new Uint8Array(x.memory.buffer);
   const str = (ptr, len) => decoder.decode(u8().subarray(ptr, ptr + len));
@@ -265,7 +293,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       all = root.querySelectorAll(v.slice(i + 1));
     } catch {}
     const el = v.startsWith('last') ? all[all.length - 1] : all[0];
-    if (el) setTimeout(() => el.focus(), 0);
+    if (el) setTimeout(focusOn, 0, el);
   });
   // Files picked in file inputs, by id. The bytes stay in JS.
   const files = new Map();
@@ -276,7 +304,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // keys: keys the keys holes gave (a full keys call: the list; a drop self: 1). Check hosts only.
   const stats = { calls: 0, keys: 0, ops: 0, ms: 0, write: 0 };
   // Adopt the server DOM on the first update. `hydrated`: true when it matched.
-  let hydrating = hydrate && root.firstChild !== null;
+  let hydrating = hydrate && firstOf(root) !== null;
   // True after a level-2 markup change of `boink dev` (`devApply`): no render law check then.
   let devMarkup = false;
   const hydration = { hydrated: false, error: null };
@@ -301,7 +329,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function range(first, last) {
     const out = [];
     const end = nodes[last];
-    for (let n = nodes[first]; ; n = n.nextSibling) {
+    for (let n = nodes[first]; ; n = nextOf(n)) {
       out.push(n);
       if (n === end) break;
     }
@@ -309,8 +337,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   }
 
   function insert(node, before) {
-    if (before === NONE) root.appendChild(node);
-    else nodes[before].parentNode.insertBefore(node, nodes[before]);
+    if (before === NONE) appendTo(root, node);
+    else insertIn(parentOf(nodes[before]), node, nodes[before]);
   }
 
   // `t0`: when the update started, for `stats.ms` (host and DOM work, without the law check).
@@ -433,13 +461,13 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   // The spec of `el` on side `side`; a REVIVE plays the outro's spec back when there is no intro.
   function specOf(el, side) {
-    return spec(el.getAttribute(`data-boink-${side}`) ?? el.getAttribute('data-boink-t') ?? el.getAttribute('data-boink-out') ?? 'css');
+    return spec(getAttr(el, `data-boink-${side}`) ?? getAttr(el, 'data-boink-t') ?? getAttr(el, 'data-boink-out') ?? 'css');
   }
 
   // A `css` phase takes over from a frames motion.
   function stop(el) {
-    el.__boinkMotion?.a.cancel();
-    el.__boinkMotion = null;
+    el[MOTION]?.a.cancel();
+    el[MOTION] = null;
     return el;
   }
 
@@ -453,28 +481,28 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // Play the frames of `k` on `el`: an intro in order, an outro mirrored (`P%` at `100-P%`). A
   // motion of the other side stops; the new one starts at the progress it had reached.
   function motion(el, k, side) {
-    el.__boinkPhase = null;
-    for (const p of ['data-closed', 'data-enter', 'data-leave', 'data-transition']) el.removeAttribute(p);
-    const old = el.__boinkMotion;
+    el[PHASE_OF] = null;
+    for (const p of ['data-closed', 'data-enter', 'data-leave', 'data-transition']) dropAttr(el, p);
+    const old = el[MOTION];
     let delay = k.delay;
     if (old) {
       if (old.side !== side) delay = -(1 - progress(old.a)) * k.duration;
       old.a.cancel();
-      el.__boinkMotion = null;
+      el[MOTION] = null;
     }
     if (!k.always && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     // `--boink-m-PROP`: the computed PROP of the element before the play.
     const cs = k.vars && getComputedStyle(el);
     const frames = k.vars ? bind(k.frames, (n) => (n.startsWith('m-') ? cs.getPropertyValue(n.slice(2)) : undefined)) : k.frames;
-    const play = side === 'in' ? frames : frames.map((f) => ({ ...f, offset: 1 - f.offset })).reverse();
-    const a = el.animate(play.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
-    const m = (el.__boinkMotion = { a, side });
+    const seq = side === 'in' ? frames : frames.map((f) => ({ ...f, offset: 1 - f.offset })).reverse();
+    const a = play(el, seq.filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay, easing: k.easing, fill: 'both' });
+    const m = (el[MOTION] = { a, side });
     // An intro that ended leaves no fill behind.
     if (side === 'in')
       a.finished.then(
         () => {
-          if (el.__boinkMotion === m) {
-            el.__boinkMotion = null;
+          if (el[MOTION] === m) {
+            el[MOTION] = null;
             a.cancel();
           }
         },
@@ -496,57 +524,58 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (let i = 0; i < w.length; ) {
       const op = w[i++];
       if (op === FLIP)
-        for (let n = nodes[w[i]]?.previousSibling; n; n = n.previousSibling)
-          if (n.nodeType === 1 && !flips.has(n) && n.hasAttribute('data-boink-animate')) flips.set(n, n.getBoundingClientRect());
+        for (let n = nodes[w[i]] && prevOf(nodes[w[i]]); n; n = prevOf(n))
+          if (kindOf(n) === 1 && !flips.has(n) && hasAttr(n, 'data-boink-animate')) flips.set(n, rectOf(n));
       i = skipOp(w, i, op);
     }
   }
   // A leaving element leaves the flow where it is (rect `a`), so its siblings move at once. Its
   // style attribute before is kept for `unfix`.
   function fix(el, a) {
-    el.__boinkFlip?.cancel();
-    el.__boinkFlip = null;
+    el[FLIPPED]?.cancel();
+    el[FLIPPED] = null;
     const cs = getComputedStyle(el);
     if (cs.position === 'absolute' || cs.position === 'fixed') return;
-    const keep = el.getAttribute('style');
+    const keep = getAttr(el, 'style');
     const { width, height } = cs;
-    el.style.position = 'absolute';
-    el.style.width = width;
-    el.style.height = height;
-    const b = el.getBoundingClientRect();
+    const style = el instanceof HTMLElement ? styleOf(el) : el.style;
+    style.position = 'absolute';
+    style.width = width;
+    style.height = height;
+    const b = rectOf(el);
     const c = getComputedStyle(el);
-    el.style.left = `${parseFloat(c.left) + a.left - b.left}px`;
-    el.style.top = `${parseFloat(c.top) + a.top - b.top}px`;
-    el.__boinkFixed = { keep, now: el.getAttribute('style') };
+    style.left = `${parseFloat(c.left) + a.left - b.left}px`;
+    style.top = `${parseFloat(c.top) + a.top - b.top}px`;
+    el[FIXED] = { keep, now: getAttr(el, 'style') };
   }
 
   // A REVIVE: the element goes back into the flow. A style write since `fix` stays.
   function unfix(el) {
-    const x = el.__boinkFixed;
+    const x = el[FIXED];
     if (!x) return;
-    el.__boinkFixed = null;
-    if (el.getAttribute('style') !== x.now) return;
-    if (x.keep === null) el.removeAttribute('style');
-    else el.setAttribute('style', x.keep);
+    el[FIXED] = null;
+    if (getAttr(el, 'style') !== x.now) return;
+    if (x.keep === null) dropAttr(el, 'style');
+    else setAttr(el, 'style', x.keep);
   }
 
   // After the ops: fix the leaving elements, then play each moved one from its old place.
   function flipPlay() {
     const recs = [...flips];
     flips.clear();
-    for (const [el, r] of recs) if (el.isConnected && !el.__boinkFixed && inLeave(el)) fix(el, r);
+    for (const [el, r] of recs) if (isIn(el) && !el[FIXED] && inLeave(el)) fix(el, r);
     const moving = [];
     for (const [el, first] of recs) {
-      if (!el.isConnected || inLeave(el)) continue;
-      el.__boinkFlip?.cancel();
-      el.__boinkFlip = null;
+      if (!isIn(el) || inLeave(el)) continue;
+      el[FLIPPED]?.cancel();
+      el[FLIPPED] = null;
       moving.push([el, first]);
     }
     // All the new places first (one layout), then the animations.
-    for (const m of moving) m.push(m[0].getBoundingClientRect());
+    for (const m of moving) m.push(rectOf(m[0]));
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (const [el, first, last] of moving) {
-      const k = spec(el.getAttribute('data-boink-animate') ?? '');
+      const k = spec(getAttr(el, 'data-boink-animate') ?? '');
       const dx = first.left - last.left;
       const dy = first.top - last.top;
       const sx = last.width ? first.width / last.width : 1;
@@ -555,8 +584,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
       if (k.css || (dx === 0 && dy === 0 && sx === 1 && sy === 1) || (reduce && !k.always)) continue;
       // The frames with the delta bound: `dx`, `dy` in px, `sx`, `sy` the old size over the new.
       const d = { dx: `${dx}px`, dy: `${dy}px`, sx: `${sx}`, sy: `${sy}` };
-      const a = el.animate(bind(k.frames, (n) => d[n]).filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
-      el.__boinkFlip = a;
+      const a = play(el, bind(k.frames, (n) => d[n]).filter((f) => Object.keys(f).length > 1), { duration: k.duration, delay: k.delay, easing: k.easing, fill: 'backwards', composite: 'add' });
+      el[FLIPPED] = a;
     }
   }
 
@@ -564,19 +593,19 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // range that play are those of its own clone.
   function stamp(t, base) {
     const id = ++clones;
-    for (let r = 0; r < t.refs.length; r++) if (nodes[base + r]) nodes[base + r].__boinkClone = id;
+    for (let r = 0; r < t.refs.length; r++) if (nodes[base + r]) nodes[base + r][CLONE_OF] = id;
   }
 
   // The marked elements of the range that play on side `side` ('in' or 'out').
   function playing(first, last, side) {
-    const own = nodes[last].__boinkClone;
+    const own = nodes[last][CLONE_OF];
     const sel = `[data-boink-t],[data-boink-${side}]`;
     const out = [];
     for (const n of range(first, last)) {
-      if (n.nodeType !== 1) continue;
-      for (const el of [n, ...n.querySelectorAll(sel)]) {
-        const spec = el.getAttribute(`data-boink-${side}`) ?? el.getAttribute('data-boink-t');
-        if (spec !== null && (el.__boinkClone === own || /(^| )global( |$)/.test(spec))) out.push(el);
+      if (kindOf(n) !== 1) continue;
+      for (const el of [n, ...findAll(n, sel)]) {
+        const spec = getAttr(el, `data-boink-${side}`) ?? getAttr(el, 'data-boink-t');
+        if (spec !== null && (el[CLONE_OF] === own || /(^| )global( |$)/.test(spec))) out.push(el);
       }
     }
     return out;
@@ -584,7 +613,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
 
   // `n` or a node above it has the mark of a leave.
   function inLeave(n) {
-    for (; n; n = n.parentNode) if (n.__boinkLeaving) return true;
+    for (; n; n = parentOf(n)) if (n[LEAVING]) return true;
     return false;
   }
 
@@ -592,17 +621,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function phases() {
     const ins = entering.splice(0);
     const outs = leaving.splice(0);
-    for (const [el, k, side] of motions.splice(0)) if (el.isConnected) motion(el, k, side);
+    for (const [el, k, side] of motions.splice(0)) if (isIn(el)) motion(el, k, side);
     for (const el of ins) getComputedStyle(el).opacity;
     for (const [, els] of outs) for (const el of els) getComputedStyle(el).opacity;
-    for (const el of ins) el.removeAttribute('data-closed');
-    for (const [, els, , leave] of outs) if (!leave.off) for (const el of els) el.setAttribute('data-closed', '');
+    for (const el of ins) dropAttr(el, 'data-closed');
+    for (const [, els, , leave] of outs) if (!leave.off) for (const el of els) setAttr(el, 'data-closed', '');
     for (const el of ins)
       settle([el], () => {
-        if (el.__boinkPhase !== 'in') return;
-        el.__boinkPhase = null;
-        el.removeAttribute('data-enter');
-        el.removeAttribute('data-transition');
+        if (el[PHASE_OF] !== 'in') return;
+        el[PHASE_OF] = null;
+        dropAttr(el, 'data-enter');
+        dropAttr(el, 'data-transition');
       });
     for (const [block, , list, leave] of outs)
       settle(list, () => {
@@ -624,7 +653,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const step = () => {
       if (over) return;
       const as = [];
-      for (const e of els) if (e.nodeType === 1 && e.isConnected) for (const a of e.getAnimations({ subtree: true })) if (a.playState !== 'finished' && a.effect?.getComputedTiming().endTime !== Infinity) as.push(a);
+      for (const e of els) if (kindOf(e) === 1 && isIn(e)) for (const a of playsOf(e, { subtree: true })) if (a.playState !== 'finished' && a.effect?.getComputedTiming().endTime !== Infinity) as.push(a);
       if (as.length === 0) end();
       else Promise.allSettled(as.map((a) => a.finished)).then(step);
     };
@@ -664,10 +693,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const before = w[i++];
           if (mode === SCAN) scanned.clones.push({ t, base, before });
           if (mode !== APPLY) break;
-          const frag = fragOf(t, childNs(before === NONE ? root : nodes[before].parentNode)).cloneNode(true);
+          const frag = fragOf(t, childNs(before === NONE ? root : parentOf(nodes[before]))).cloneNode(true);
           for (let r = 0; r < t.refs.length; r++) {
             let n = frag;
-            for (const ix of t.refs[r]) n = n.childNodes[ix];
+            for (const ix of t.refs[r]) n = childrenOf(n)[ix];
             nodes[base + r] = n;
           }
           if (t.anim) stamp(t, base);
@@ -685,7 +714,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           // A text hole starts as a comment in the template.
           if (n.nodeType === 8) {
             const t = document.createTextNode(s);
-            t.__boinkClone = n.__boinkClone;
+            t[CLONE_OF] = n[CLONE_OF];
             n.replaceWith(t);
             nodes[h] = t;
           } else n.data = s;
@@ -697,14 +726,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           let name;
           [name, i] = sref(w, i);
           [s, i] = inline(w, i);
-          if (refuses(name, s)) {
-            n.removeAttribute(name);
+          if (refuses(name, s, nameOf(n))) {
+            // A server page can hold the URL: an animation keeps the value it wrote until it starts anew.
+            const restart = hasAttr(n, name) && ANIMATION.test(nameOf(n));
+            dropAttr(n, name);
+            if (restart) n.replaceWith(n);
             break;
           }
           // The property shows the value. The attribute keeps the DOM equal to the static render.
           // Only HTML elements: SVG properties (className, width) are read-only objects.
-          if (op === PROP && n.namespaceURI === HTML_NS && n[name] !== s) n[name] = s;
-          n.setAttribute(name, s);
+          if (op === PROP && PROPS.has(name) && nsOf(n) === HTML_NS && n[name] !== s) Reflect.set(n, name, s);
+          setAttr(n, name, s);
           break;
         }
         case BOOL: {
@@ -712,15 +744,16 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           let name;
           [name, i] = sref(w, i);
           const on = w[i++] === 1;
-          if (name in n) n[name] = on;
-          n.toggleAttribute(name, on);
+          if (refuses(name, '')) break;
+          if (PROPS.has(name)) Reflect.set(n, name, on);
+          flipAttr(n, name, on);
           break;
         }
         case ON: {
           const n = nodes[w[i++]];
           let ev;
           [ev, i] = sref(w, i);
-          (n.__boink ??= {})[ev] = [w[i++], w[i++]];
+          (n[HANDLERS] ??= {})[ev] = [w[i++], w[i++]];
           listen(ev);
           break;
         }
@@ -729,17 +762,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const before = w[i++];
           // A move takes the focus away. Give it back, with the text selection.
           const a = document.activeElement;
-          const keep = a && a !== document.body && list.some((n) => n.contains(a)) ? a : null;
+          const keep = a && a !== document.body && list.some((n) => hasIn(n, a)) ? a : null;
           const sel = keep ? selectionOf(keep) : null;
           for (const n of list) insert(n, before);
           if (keep && document.activeElement !== keep) {
-            keep.focus();
+            focusOn(keep);
             if (sel) keep.setSelectionRange(...sel);
           }
           break;
         }
         case REMOVE: {
-          for (const n of range(w[i++], w[i++])) n.remove();
+          for (const n of range(w[i++], w[i++])) removeNode(n);
           break;
         }
         case SUB: {
@@ -765,8 +798,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             else motions.push([el, k, 'in']);
           }
           for (const el of els) {
-            el.__boinkPhase = 'in';
-            for (const a of ['data-closed', 'data-enter', 'data-transition']) el.setAttribute(a, '');
+            el[PHASE_OF] = 'in';
+            for (const a of ['data-closed', 'data-enter', 'data-transition']) setAttr(el, a, '');
           }
           entering.push(...els);
           break;
@@ -785,10 +818,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             else motions.push([el, k, 'out']);
           }
           for (const el of css) {
-            el.__boinkPhase = 'out';
-            el.removeAttribute('data-enter');
-            el.setAttribute('data-leave', '');
-            el.setAttribute('data-transition', '');
+            el[PHASE_OF] = 'out';
+            dropAttr(el, 'data-enter');
+            setAttr(el, 'data-leave', '');
+            setAttr(el, 'data-transition', '');
           }
           // Inert: the browser sends it no input, and `onEvent` drops its events. Each node
           // keeps one mark per leave (a top node can be in the ranges of two leaves), and a
@@ -796,8 +829,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           const list = range(first, last);
           const leave = { els, off: false };
           for (const n of list) {
-            (n.__boinkLeaving ??= []).push(leave);
-            if (n.nodeType === 1) n.inert = true;
+            (n[LEAVING] ??= []).push(leave);
+            if (kindOf(n) === 1) flipAttr(n, 'inert', true);
           }
           leaving.push([block, css, list, leave]);
           break;
@@ -805,17 +838,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
         case REVIVE: {
           const list = range(w[i++], w[i++]);
           // The newest leave of the range: a leave in it (an item) came before it.
-          const leave = list[list.length - 1].__boinkLeaving?.at(-1);
+          const leave = list[list.length - 1][LEAVING]?.at(-1);
           if (!leave) break;
           leave.off = true;
           // Only the marks of this leave: a node stays inert while another leave marks it.
           for (const n of list) {
-            const marks = n.__boinkLeaving?.filter((l) => l !== leave);
-            if (!marks || marks.length) n.__boinkLeaving = marks;
+            const marks = n[LEAVING]?.filter((l) => l !== leave);
+            if (!marks || marks.length) n[LEAVING] = marks;
             else {
-              n.__boinkLeaving = null;
-              if (n.nodeType === 1) {
-                n.inert = false;
+              n[LEAVING] = null;
+              if (kindOf(n) === 1) {
+                dropAttr(n, 'inert');
                 unfix(n);
               }
             }
@@ -827,10 +860,10 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
             else motions.push([el, k, 'in']);
           }
           for (const el of els) {
-            el.__boinkPhase = 'in';
-            el.removeAttribute('data-leave');
-            el.setAttribute('data-enter', '');
-            el.setAttribute('data-transition', '');
+            el[PHASE_OF] = 'in';
+            dropAttr(el, 'data-leave');
+            setAttr(el, 'data-enter', '');
+            setAttr(el, 'data-transition', '');
           }
           // `phases` takes `data-closed` away after the flush: the transitions reverse.
           entering.push(...els);
@@ -929,14 +962,14 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
     try {
       if (clones.length === 0 || clones[0].before !== NONE) throw new Error('no root block');
-      const end = adoptBlock(clones[0], root, root.firstChild, kids, texts);
+      const end = adoptBlock(clones[0], root, firstOf(root), kids, texts);
       if (end !== null) throw new Error('extra nodes after the view');
       hydration.hydrated = true;
       return true;
     } catch (e) {
       hydration.error = e.message;
       console.warn(`boink: the server HTML does not match the view (${e.message}). Mounting from the templates.`);
-      root.replaceChildren();
+      while (firstOf(root)) removeNode(firstOf(root));
       return false;
     }
   }
@@ -956,21 +989,22 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     const fail = (what) => {
       throw new Error(`${what} at template path ${path.join('.')}`);
     };
-    if (tn.nodeType === 1) {
-      if (cur === null || cur.nodeType !== 1 || cur.localName !== tn.localName) fail(`no <${tn.localName}>`);
+    const kind = kindOf(tn);
+    if (kind === 1) {
+      if (cur === null || kindOf(cur) !== 1 || nameOf(cur) !== nameOf(tn)) fail(`no <${nameOf(tn)}>`);
       if (r !== undefined) nodes[base + r] = cur;
-      let c = cur.firstChild;
-      const cs = tn.childNodes;
+      let c = firstOf(cur);
+      const cs = childrenOf(tn);
       for (let k = 0; k < cs.length; k++) c = adoptNode(cs[k], [...path, k], base, t, cur, c, kids, texts);
-      if (c !== null) fail(`extra nodes in <${tn.localName}>`);
-      return cur.nextSibling;
+      if (c !== null) fail(`extra nodes in <${nameOf(tn)}>`);
+      return nextOf(cur);
     }
-    if (tn.nodeType === 3) {
+    if (kind === 3) {
       // Static text. The parser joined it with the text of a hole next to it.
-      if (cur === null || cur.nodeType !== 3 || !cur.data.startsWith(tn.data)) fail('no static text');
+      if (cur === null || kindOf(cur) !== 3 || !cur.data.startsWith(tn.data)) fail('no static text');
       if (cur.data.length > tn.data.length) cur.splitText(tn.data.length);
       if (r !== undefined) nodes[base + r] = cur;
-      return cur.nextSibling;
+      return nextOf(cur);
     }
     if (r === undefined) fail('a comment without a ref');
     const h = base + r;
@@ -978,17 +1012,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     if (texts.has(h)) {
       const v = texts.get(h);
       if (v === '') {
-        nodes[h] = parent.insertBefore(document.createComment(''), cur);
+        nodes[h] = insertIn(parent, document.createComment(''), cur);
         return cur;
       }
-      if (cur === null || cur.nodeType !== 3 || !cur.data.startsWith(v)) fail('no hole text');
+      if (cur === null || kindOf(cur) !== 3 || !cur.data.startsWith(v)) fail('no hole text');
       if (cur.data.length > v.length) cur.splitText(v.length);
       nodes[h] = cur;
-      return cur.nextSibling;
+      return nextOf(cur);
     }
     // A slot anchor: adopt its children, then add the anchor after them.
     for (const c of kids.get(h) ?? []) cur = adoptBlock(c, parent, cur, kids, texts);
-    nodes[h] = parent.insertBefore(document.createComment(''), cur);
+    nodes[h] = insertIn(parent, document.createComment(''), cur);
     return cur;
   }
 
@@ -1897,14 +1931,17 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     }
   }
 
+  // The handlers of a node are its property HANDLERS, and the event gives the path to the root: a
+  // form field can take the place of a named property of its form (`parentNode`), not of these.
   function onEvent(e) {
     if (painting) return;
     const type = e.type;
     const found = [];
-    for (let n = e.target; n; n = n.parentNode) {
+    const path = e.composedPath();
+    for (const n of path.slice(path.indexOf(e.target))) {
       // A leaving block is inert: its events reach no handler.
-      if (n.__boinkLeaving) return;
-      const h = n.__boink && n.__boink[type];
+      if (n[LEAVING]) return;
+      const h = n[HANDLERS]?.[type];
       if (h) found.push(h);
       // An event that does not bubble (blur, focus, mouseenter) is only for its target.
       if (n === root || !e.bubbles) break;
@@ -1930,7 +1967,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // A pointer event: "CX CY OX OY W H", the client point, the point in the target's
   // border box and its size (px, rounded; `packages/ui` sliders and pickers).
   function pointerData(e, t) {
-    const r = t && t.getBoundingClientRect ? t.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const r = t instanceof Element ? rectOf(t) : { left: 0, top: 0, width: 0, height: 0 };
     const R = Math.round;
     return `${R(e.clientX)} ${R(e.clientY)} ${R(e.clientX - r.left)} ${R(e.clientY - r.top)} ${R(r.width)} ${R(r.height)}`;
   }
@@ -1938,12 +1975,12 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // The scroll offset and the client height of a scroll box (the document's for the page).
   function scrollData(t) {
     const b = t && t.nodeType === 9 ? t.scrollingElement : t;
-    return b && b.scrollTop != null ? `${Math.round(b.scrollTop)} ${b.clientHeight}` : '';
+    return b instanceof Element ? `${Math.round(scrolled(b))} ${heightOf(b)}` : '';
   }
 
   // The value of the first text field (an `input` that takes text, or a `textarea`) of a form.
   function submitData(form) {
-    for (const f of form.elements ?? []) {
+    for (const f of form instanceof HTMLFormElement ? fieldsOf(form) : []) {
       if (f.localName === 'textarea' || (f.localName === 'input' && /^(text|search|email|url|tel|password|number)$/.test(f.type))) return String(f.value);
     }
     return '';
@@ -1961,7 +1998,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   function listen(type) {
     if (listening.has(type)) return;
     listening.add(type);
-    root.addEventListener(type, onEvent, true);
+    listenOn(root, type, onEvent, true);
   }
 
   // ---- render law check ----
@@ -1969,24 +2006,26 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const escAttr = (t) => esc(t).replace(/"/g, '&quot;');
 
+  const contentOf = (n) => (n instanceof HTMLTemplateElement ? n.content : n);
   // A canonical form: comments dropped, adjacent texts joined, attributes sorted, `svg:` and `math:`
 // before SVG and MathML tags; without leaving nodes and the phase attributes of an animation.
   function canon(node) {
     let out = '';
     let text = '';
-    for (const c of node.childNodes) {
+    for (const c of childrenOf(contentOf(node))) {
       // A leaving block's nodes are not the view's any more.
-      if (c.__boinkLeaving) continue;
-      if (c.nodeType === 3) {
+      if (c[LEAVING]) continue;
+      const kind = kindOf(c);
+      if (kind === 3) {
         text += c.data;
         continue;
       }
-      if (c.nodeType !== 1) continue;
+      if (kind !== 1) continue;
       out += esc(text);
       text = '';
-      const attrs = [...c.attributes].filter((a) => !PHASE.has(a.name)).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
-      const tag = (c.namespaceURI === SVG_NS ? 'svg:' : c.namespaceURI === MATH_NS ? 'math:' : '') + c.localName;
-      out += `<${[tag, ...attrs].join(' ')}>${canon(c.content ?? c)}</${tag}>`;
+      const attrs = [...attrsOf(c)].filter((a) => !PHASE.has(a.name)).map((a) => `${a.name}="${escAttr(a.value)}"`).sort();
+      const tag = (nsOf(c) === SVG_NS ? 'svg:' : nsOf(c) === MATH_NS ? 'math:' : '') + nameOf(c);
+      out += `<${[tag, ...attrs].join(' ')}>${canon(c)}</${tag}>`;
     }
     return out + esc(text);
   }
@@ -2005,16 +2044,16 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
   // The child nodes as the canon sees them: elements and joined texts.
   function kids(node) {
     const out = [];
-    for (const c of (node.content ?? node).childNodes) {
-      if (c.nodeType === 3) {
+    for (const c of childrenOf(contentOf(node))) {
+      if (kindOf(c) === 3) {
         if (out.length > 0 && typeof out[out.length - 1] === 'string') out[out.length - 1] += c.data;
         else out.push(c.data);
-      } else if (c.nodeType === 1) out.push(c);
+      } else if (kindOf(c) === 1) out.push(c);
     }
     return out;
   }
 
-  const shown = (n) => (n === undefined ? 'nothing' : typeof n === 'string' ? `text ${JSON.stringify(n.length > 20 ? n.slice(0, 20) + '...' : n)}` : `<${n.localName}>`);
+  const shown = (n) => (n === undefined ? 'nothing' : typeof n === 'string' ? `text ${JSON.stringify(n.length > 20 ? n.slice(0, 20) + '...' : n)}` : `<${nameOf(n)}>`);
 
   // The first place where the HTML parser gives other nodes than the view: [path, view node, parsed node].
   function firstDiff(a, b, path) {
@@ -2023,8 +2062,8 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     for (let k = 0; k < Math.max(ka.length, kb.length); k++) {
       const u = ka[k];
       const v = kb[k];
-      if (typeof u === 'object' && typeof v === 'object' && u.localName === v.localName) {
-        const d = firstDiff(u, v, [...path, u.localName]);
+      if (typeof u === 'object' && typeof v === 'object' && nameOf(u) === nameOf(v)) {
+        const d = firstDiff(u, v, [...path, nameOf(u)]);
         if (d) return d;
       } else if (u !== v) return [path, u, v];
     }

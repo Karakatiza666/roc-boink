@@ -53,7 +53,7 @@ function notice(text) {
 // [code, len, text] at `p` (keep_save, keep_status).
 function triple(x, p) {
   const [code, len] = new Uint32Array(x.memory.buffer, p, 2);
-  return { code, text: new TextDecoder().decode(new Uint8Array(x.memory.buffer, p + 8, len)) };
+  return { code, text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(new Uint8Array(x.memory.buffer, p + 8, len)) };
 }
 
 // Save the model for the next page (a reload or a refresh).

@@ -1,0 +1,12 @@
+test "bom: U+FEFF at the start of a string is a character of it"
+ok 1 expect-count css "iframe[srcdoc]" 0
+ok 2 wait 100
+ok 3 expect-document-title "Boink"
+ok 4 expect-css css "#style" "color" "rgb(0, 0, 0)"
+ok 5 expect-law
+ok 6 click css "#on"
+ok 7 expect-attr css "#value" "title" "﻿on"
+ok 8 expect-value css "#field" "﻿on"
+ok 9 expect-attr css "#static" "title" "﻿on"
+ok 10 expect-law
+passed 10 of 10

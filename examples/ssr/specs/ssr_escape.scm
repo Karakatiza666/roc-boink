@@ -16,6 +16,9 @@
     (expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "<script type=\"application/json\" id=\"boink-flags\">\"/items/2\\nname=%2522%2527%2526%253Cimg%2520src%253Dx%2520onerror%253Dwindow.pwned%253D1%253E\\n")
     (expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "\\u003c/script>\\u003c!--\"</script>")
     (expect-body-lacks "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "</script><!--")
+    ; The flags element is before `#app`: an element of the view with its id comes after it, so
+    ; `getElementById` gives the flags.
+    (expect-body-has "/items/2" "</head><body><script type=\"application/json\" id=\"boink-flags\">")
     ; The browser: adopted, the decoded name as text and attribute, no element made of it.
     (expect-adopted)
     (expect-text (css "#hello") "Hello, \"'&<img src=x onerror=window.pwned=1>!")

@@ -180,7 +180,7 @@ const Web = struct {
         for (t.refs) |w| ops.push(w);
         if (DEBUG and E.CHECK) {
             var it = lib.urls.attributes(t.html);
-            while (it.next()) |a| tellRefused(a.name, a.name, a.value);
+            while (it.next()) |a| tellRefused(a.name, a.tag, a.name, a.value);
         }
     }
     pub inline fn clone(ti: u32, base: u32, before: u32) void {
@@ -201,13 +201,14 @@ const Web = struct {
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.pushInline(value);
-                if (DEBUG and E.CHECK) tellRefused(host_.slice(h.name), host_.slice(h.name), value);
+                if (DEBUG and E.CHECK) tellRefused(host_.slice(h.name), tagOf(h), host_.slice(h.name), value);
             },
             else => {
                 ops.op(ops.BOOL);
                 ops.push(node);
                 ops.pushName(h.name);
                 ops.push(@intFromBool(flag));
+                if (DEBUG and E.CHECK) tellRefused(host_.slice(h.name), "", host_.slice(h.name), "");
             },
         }
     }
@@ -613,7 +614,7 @@ export fn roc_log(s: RocStr) callconv(.c) void {
     eText(E_LOG, s);
 }
 export fn roc_navigate(s: RocStr) callconv(.c) void {
-    if (DEBUG and E.CHECK) tellRefused("navigate!", "href", slice(&s));
+    if (DEBUG and E.CHECK) tellRefused("navigate!", "", "href", slice(&s));
     eText(E_NAVIGATE, s);
 }
 export fn roc_push_url(s: RocStr) callconv(.c) void {
@@ -1709,11 +1710,25 @@ fn tellCapture(p: usize, rc: usize, n: u32) void {
     sayCopies();
 }
 
+/// The tag of an attribute hole's element: the ops of an element's attributes follow its own op.
+fn tagOf(h: *const E.Hole) []const u8 {
+    var op: [*]const Op = @ptrCast(@as(*const Op, @alignCast(@fieldParentPtr("a", h.name))));
+    while (op[0].code != compile.EL) op -= 1;
+    return slice(&op[0].a);
+}
+
 /// A console line when runtime.js refuses the value of this write (`refuses`), an attribute's
 /// or `navigate!`'s. No broken promise: the value can be any user's.
-fn tellRefused(place: []const u8, name: []const u8, value: []const u8) void {
-    if (!lib.urls.refuses(name, value)) return;
-    const line = std.mem.concat(gpa, u8, &.{ "boink: refused a javascript: URL in ", place, " (docs/RECIPES.md, \"XSS\"): ", value[0..@min(value.len, 60)] }) catch trap();
+fn tellRefused(place: []const u8, tag: []const u8, name: []const u8, value: []const u8) void {
+    if (!lib.urls.refusesIn(tag, name, value)) return;
+    const line = std.mem.concat(gpa, u8, &.{ "boink: refused ", if (lib.urls.isHandler(name)) "the handler text of " else "a javascript: URL in ", place, " (docs/RECIPES.md, \"XSS\"): ", value[0..@min(value.len, 60)] }) catch trap();
+    defer gpa.free(line);
+    lib.roc.logPushCopy(@intFromPtr(line.ptr), line.len, lib.roc.LOG_LEVEL_LOG);
+}
+
+/// A console line for what the engine leaves out of the page (hostlib/engine: style.zig, names.zig).
+fn tellLeftOut(what: []const u8, name: []const u8, value: []const u8) void {
+    const line = std.mem.concat(gpa, u8, &.{ "boink: refused ", what, " `", name[0..@min(name.len, 60)], "` (docs/RECIPES.md, \"XSS\")", if (value.len > 0) ": " else "", value[0..@min(value.len, 60)] }) catch trap();
     defer gpa.free(line);
     lib.roc.logPushCopy(@intFromPtr(line.ptr), line.len, lib.roc.LOG_LEVEL_LOG);
 }
@@ -1829,6 +1844,7 @@ fn heapLive() callconv(.c) usize {
 /// Turn the debug check on (JS check mode).
 fn debugOn() callconv(.c) void {
     E.CHECK = true;
+    compile.refused = &tellLeftOut;
 }
 
 /// Broken promises since the last call, as [len, bytes], then cleared. Len 0 when none.

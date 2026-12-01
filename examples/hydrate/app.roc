@@ -89,6 +89,8 @@ view =
 			# with no escapes, so `>` stays a child combinator in the server HTML too.
 			el("style", [], [text("#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */")]),
 			el("a", [attr("id", "link"), attr_of("href", |m| m.link)], [text("link")]),
+			# An animation cannot give a link that URL either.
+			el("svg", [attr("width", "90"), attr("height", "20")], [el("a", [attr("id", "svg-link"), attr("href", "#good")], [el("text", [attr("y", "15")], [text("link")]), el("set", [attr("attributeName", "href"), attr_of("to", |m| m.link)], [])])]),
 			el(
 				"button",
 				[

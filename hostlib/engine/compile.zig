@@ -32,6 +32,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const names = @import("names.zig");
 
 // Op codes, as in Template.roc.
 pub const EL: u8 = 1;
@@ -88,6 +89,10 @@ pub const MISPLACED: u8 = 15;
 
 /// Called for each MISPLACED op (`.tree` output): the event and the function name.
 pub var misplaced: ?*const fn (event: []const u8, what: []const u8) void = null;
+
+/// Told, in a debug engine, what the HTML output leaves out: a name (names.zig: `what` says of
+/// which, `value` is ""), or a style declaration (its name and value). The check host prints a line.
+pub var refused: ?*const fn (what: []const u8, name: []const u8, value: []const u8) void = null;
 pub const ON: u8 = 20;
 pub const ON_UP: u8 = 21;
 pub const ON_AT: u8 = 22;
@@ -1569,11 +1574,15 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         }
 
         // The element: HTML, the open tag with static attributes, holes and handlers, the
-        // children and the close tag; tree, the element with its attributes (op order),
+        // children and the close tag, with no name that HTML does not have (names.zig); tree, the element with its attributes (op order),
         // handlers and children.
         fn element(c: *Self, b: *Builder, w: *const Walk, i: usize, p: *usize) Allocator.Error!void {
             const gpa = c.gpa;
-            const tag = c.str(i, "a");
+            const named = c.str(i, "a");
+            const tag = if (!html or names.isTag(named)) named else tag: {
+                tell("the tag", named);
+                break :tag names.REFUSED;
+            };
             const start = p.*;
             while (p.* < c.ops.len and isAttr(c.ops[p.*].code)) p.* += 1;
             const attrs = .{ .start = start, .end = p.* };
@@ -1588,6 +1597,11 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                 for (attrs.start..attrs.end) |k| {
                     const a = &c.ops[k];
                     const name = c.str(k, "a");
+                    // Style holes have a rule of their own (style.zig).
+                    if (a.code >= STATIC and a.code <= BOOL and !names.isName(name)) {
+                        tell("the attribute name", name);
+                        continue;
+                    }
                     if (a.code == STATIC) {
                         const value = c.str(k, "b");
                         bits |= animBits(name, value);
@@ -1620,6 +1634,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
                                 else => continue,
                             };
                             if ((kind == HOLE_STYLE) != style) continue;
+                            if (!style and !names.isName(c.str(k, "a"))) continue;
                             try b.holes.append(gpa, .{ .kind = kind, .ref = r, .name = &a.a, .f = a.text, .deps = c.sets(c.str(k, "b"), 0, true) });
                         }
                     }
@@ -1730,6 +1745,10 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
             try b.html.appendSlice(gpa, "</");
             try b.html.appendSlice(gpa, tag);
             try b.html.append(gpa, '>');
+        }
+
+        fn tell(what: []const u8, name: []const u8) void {
+            if (opts.debug) if (refused) |f| f(what, name, "");
         }
 
         /// An attribute op (10 to 15, 20 and up): it follows its element. Ops DERIVE (16) and

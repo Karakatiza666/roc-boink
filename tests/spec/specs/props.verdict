@@ -1,0 +1,32 @@
+test "props: the state of a control, no markup and no script"
+ok 1 expect-count css "#sinks b" 10
+ok 2 expect-law
+ok 3 click css "#bad"
+ok 4 expect-count css "#sinks b" 10
+ok 5 expect-count css "#flags b" 1
+ok 6 expect-count css "#sinks img" 0
+ok 7 expect-count css "#sinks [class]" 0
+ok 8 expect-law
+ok 9 wait 100
+ok 10 expect-document-title "Boink"
+ok 11 click css "#bad"
+ok 12 expect-law
+ok 13 expect-count css "#sinks b" 10
+ok 14 fill css "#input" "typed"
+ok 15 check css "#check"
+ok 16 uncheck css "#check"
+ok 17 select-option css "#select" "b"
+ok 18 select-option css "#select" "a"
+ok 19 click css "#set"
+ok 20 expect-value css "#input" "b"
+ok 21 expect-checked css "#check" true
+ok 22 expect-value css "#select" "b"
+ok 23 expect-count css "#mixed:indeterminate" 1
+ok 24 expect-law
+ok 25 click css "#set"
+ok 26 expect-value css "#input" "a"
+ok 27 expect-checked css "#check" false
+ok 28 expect-value css "#select" "a"
+ok 29 expect-count css "#mixed:indeterminate" 0
+ok 30 expect-law
+passed 30 of 30

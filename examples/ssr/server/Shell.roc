@@ -21,7 +21,8 @@ Shell :: [].{
 	script_json = |s| Encoding.Json.to_str(s).replace_each("<", "\\u003c")
 
 	## The page: `body` is `Html.render` of the model of `flags`. `#app` holds the render
-	## and nothing else (no whitespace), or the runtime cannot adopt its nodes. No inline
+	## and nothing else (no whitespace), or the runtime cannot adopt its nodes. The flags element
+	## is before it, so no element of the view with the same id takes its place. No inline
 	## script: boot.js (one per build flavor) reads the flags element and mounts with
 	## `hydrate: true`, so the page runs under the strict `csp` below.
 	page : Str, Str -> Str
@@ -30,8 +31,8 @@ Shell :: [].{
 		\\<html lang="en"><head><meta charset="utf-8"><title>Boink SSR</title>
 		\\<link rel="modulepreload" href="/static/runtime.js">
 		\\<script type="module" src="/static/boot.js"></script>
-		\\</head><body><div id="app">${body}</div>
-		\\<script type="application/json" id="boink-flags">${script_json(flags)}</script>
+		\\</head><body><script type="application/json" id="boink-flags">${script_json(flags)}</script>
+		\\<div id="app">${body}</div>
 		\\</body></html>
 
 	## The Content-Security-Policy of every page: scripts from this origin only, and
@@ -54,6 +55,10 @@ expect {
 	!inner.contains("<") and Encoding.Json.parse(inner) == Ok(attack)
 }
 expect Shell.page("<p>x</p>", "").contains("<div id=\"app\"><p>x</p></div>")
+# The flags element is the first with its id, also when the view has one.
+expect {
+	(Shell.page("<p id=\"boink-flags\">x</p>", "f").split_first("id=\"boink-flags\"").map_ok(|p| p.before) ?? "").ends_with("<script type=\"application/json\" ")
+}
 expect !Shell.page("<p>x</p>", "").contains("<script>")
 expect !Shell.page("<p>x</p>", "").contains("<script type=\"module\">")
 expect Shell.check_size("x".repeat(64 * 1024)) == Ok("x".repeat(64 * 1024))

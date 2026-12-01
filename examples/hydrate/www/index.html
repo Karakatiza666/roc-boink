@@ -16,7 +16,10 @@
     if (location.search.includes('mangle')) root.querySelector('#pair')?.remove();
     window.serverNodes = [...root.querySelectorAll('*')];
     // ?stale: a server that does not refuse a javascript: URL (an older one); the client must.
-    if (location.search.includes('stale')) root.querySelector('#link').setAttribute('href', "javascript:void(document.title = 'stale')");
+    if (location.search.includes('stale')) {
+      root.querySelector('#link').setAttribute('href', "javascript:void(document.title = 'stale')");
+      root.querySelector('#svg-link set').setAttribute('to', "javascript:void(document.title = 'animated')");
+    }
     // The console lines of the check host.
     window.lines = [];
     const log = console.log;
@@ -25,6 +28,9 @@
   </script>
   <script type="module">
     import { mount } from './runtime.js';
+
+    // ?stale: the animation has written its URL when the runtime starts.
+    if (location.search.includes('stale')) await new Promise((done) => setTimeout(done, 300));
 
     // Hydrate: adopt the server nodes. ?nohydrate mounts from the templates.
     // Check mode compares the live DOM with the static render after each update.
@@ -35,6 +41,7 @@
       check: !location.search.includes('nocheck'),
       hydrate: !location.search.includes('nohydrate'),
     });
+    document.body.dataset.mounted = '';
   </script>
 </body>
 </html>

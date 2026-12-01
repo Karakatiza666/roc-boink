@@ -4,9 +4,10 @@ ok 2 expect-body-lacks "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwind
 ok 3 expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "<script type=\"application/json\" id=\"boink-flags\">\"/items/2\\nname=%2522%2527%2526%253Cimg%2520src%253Dx%2520onerror%253Dwindow.pwned%253D1%253E\\n"
 ok 4 expect-body-has "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "\\u003c/script>\\u003c!--\"</script>"
 ok 5 expect-body-lacks "/items/2?name=%22%27%26%3Cimg%20src%3Dx%20onerror%3Dwindow.pwned%3D1%3E" "</script><!--"
-ok 6 expect-adopted
-ok 7 expect-text css "#hello" "Hello, \"'&<img src=x onerror=window.pwned=1>!"
-ok 8 expect-attr css "#hello" "title" "\"'&<img src=x onerror=window.pwned=1>"
-ok 9 expect-count css "img" 0
-ok 10 expect-count css "#items li" 2
-passed 10 of 10
+ok 6 expect-body-has "/items/2" "</head><body><script type=\"application/json\" id=\"boink-flags\">"
+ok 7 expect-adopted
+ok 8 expect-text css "#hello" "Hello, \"'&<img src=x onerror=window.pwned=1>!"
+ok 9 expect-attr css "#hello" "title" "\"'&<img src=x onerror=window.pwned=1>"
+ok 10 expect-count css "img" 0
+ok 11 expect-count css "#items li" 2
+passed 11 of 11

@@ -1,0 +1,45 @@
+test "clobber_dom: a form's field takes the place of nothing"
+ok 1 expect-law
+ok 2 click css "#hot"
+ok 3 expect-text css "#end" "65 hot, parentNode: abc"
+ok 4 expect-law
+ok 5 click css "#hot"
+ok 6 expect-text css "#end" "0 hot, parentNode: abc"
+ok 7 expect-law
+ok 8 click css "#rows"
+ok 9 expect-text css "#end" "0 hot, parentNode: cba"
+ok 10 expect-law
+ok 11 advance 60
+ok 12 click css "#less"
+ok 13 expect-text css "#end" "0 hot, parentNode: ca"
+ok 14 expect-law
+ok 15 click css "#more"
+ok 16 expect-text css "#end" "0 hot, parentNode: abc"
+ok 17 expect-law
+ok 18 click css "#order"
+ok 19 expect-text css "#end" "0 hot, __boinkClone: abc"
+ok 20 expect-law
+ok 21 advance 60
+ok 22 click css "#leave"
+ok 23 expect-text css "#end" "0 hot, none: abc"
+ok 24 expect-law
+ok 25 click css "#back"
+ok 26 expect-text css "#end" "0 hot, parentNode: abc"
+ok 27 expect-law
+ok 28 click css "#leave"
+ok 29 expect-text css "#end" "0 hot, none: abc"
+ok 30 advance 700
+ok 31 expect-text css "#forms" ""
+ok 32 expect-text css "#fixed" ""
+ok 33 expect-law
+ok 34 click css "#back"
+ok 35 expect-text css "#end" "0 hot, parentNode: abc"
+ok 36 advance 450
+ok 37 expect-law
+ok 38 click css "#focus"
+ok 39 expect-text css "#sent" "focused"
+ok 40 expect-law
+ok 41 click css "#submit-elements"
+ok 42 expect-text css "#sent" "elements v"
+ok 43 expect-law
+passed 43 of 43

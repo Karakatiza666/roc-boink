@@ -5,11 +5,11 @@ app [Model, init!, view] {
 }
 
 import "../../../hostlib/test/urls.txt" as table : Str
-import html.Html exposing [attr, attr_of, class, computed, el, on_click, on_click_with, prop_of, show, text]
+import html.Html exposing [attr, attr_of, bool_of, class, computed, el, on_click, on_click_with, prop_of, show, text]
 import core.View
 import core.Ctx
 
-# The `javascript:` URLs of a page (docs/RECIPES.md, "XSS"; tests/spec/specs/urls.scm).
+# The `javascript:` URLs and the handler texts of a page (docs/RECIPES.md, "XSS"; tests/spec/specs/urls.scm).
 #
 # `#table`: each row of hostlib/test/urls.txt as a hole, a property and a static attribute. The
 # render law of the check host holds runtime.js to `View.refuses` on every one of them; the
@@ -66,6 +66,10 @@ row = |r| {
 js : Str -> Str
 js = |place| "\u(01) JavaScr\tipt:void(top.document.title = '${place}')"
 
+# The text of a handler that writes `place` in the title.
+handler : Str -> (Model -> Str)
+handler = |place| |m| if (m.bad) "document.title = '${place}'" else ""
+
 url : Str -> (Model -> Str)
 url = |place| |m| if (m.bad) js(place) else "#good"
 
@@ -114,6 +118,19 @@ view =
 					),
 				],
 				[text("navigate")],
+			),
+			# The text of an event handler: a hole, a property, a static attribute, a flag, one of
+			# SVG, and one that runs with no click.
+			el(
+				"div",
+				[attr("id", "handlers")],
+				[
+					el("button", [attr("id", "on-hole"), attr_of("onclick", handler("hole"))], [text("on")]),
+					el("button", [attr("id", "on-prop"), prop_of("ONCLICK", handler("prop"))], [text("on")]),
+					el("button", [attr("id", "on-static"), attr("oNcLiCk", "document.title = 'static'"), bool_of("onfocus", |m| m.bad)], [text("on")]),
+					el("svg", [], [el("text", [attr("id", "on-svg"), attr("y", "20"), attr_of("onClick", handler("svg"))], [text("on")])]),
+					computed(|m| m.bad, |bad| el("img", [attr("alt", ""), attr("src", "data:,"), attr("onerror", if (bad) "document.title = 'error'" else "")], [])),
+				],
 			),
 			el("div", [attr("id", "table")], rows.map(row)),
 		],

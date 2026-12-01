@@ -19,6 +19,11 @@
     ; without it, and a click on the link runs nothing.
     (expect-body-has "/hydrate/" "<a id=\"link\">link</a>")
     (expect-no-attr (css "#link") href)
+    (expect-body-has "/hydrate/" "<set attributeName=\"href\"></set>")
+    (expect-no-attr (css "#svg-link > *:last-child") to)
+    (click (css "#svg-link text"))
+    (wait 60)
+    (expect-document-title "Boink hydration")
     (click (css "#link"))
     (expect-document-title "Boink hydration")
     ; The raw response: a redirect is not followed, a missing file is 404.

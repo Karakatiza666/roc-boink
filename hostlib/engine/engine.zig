@@ -67,6 +67,7 @@
 
 const std = @import("std");
 pub const compile = @import("compile.zig");
+const style = @import("style.zig");
 pub const keyed = @import("keyed.zig");
 
 pub const NONE = compile.NONE;
@@ -1060,7 +1061,8 @@ pub fn Engine(comptime H: type) type {
         var STYLE_BUF: std.ArrayList(u8) = .empty;
 
         /// Write the `style` attribute of the element of style hole `hi`, the last of
-        /// its group: "name: value" of each style hole of the element, joined by "; ".
+        /// its group: "name: value" of each style hole of the element, joined by "; ", without
+        /// those that are not one declaration (style.zig).
         fn writeStyle(i: u32, hi: usize) void {
             const holes = tmpl(blk(i).tmpl).holes;
             const ref = holes[hi].ref;
@@ -1068,10 +1070,16 @@ pub fn Engine(comptime H: type) type {
             while (first > 0 and holes[first - 1].kind == HOLE_STYLE and holes[first - 1].ref == ref) first -= 1;
             STYLE_BUF.clearRetainingCapacity();
             for (first..hi + 1) |k| {
-                if (k > first) STYLE_BUF.appendSlice(gpa, "; ") catch H.oom();
-                STYLE_BUF.appendSlice(gpa, slice(holes[k].name)) catch H.oom();
+                const name = slice(holes[k].name);
+                const value = blk(i).cells[k].text.items;
+                if (!style.keeps(name, value)) {
+                    if (DEBUG) if (compile.refused) |f| f("the style declaration", name, value);
+                    continue;
+                }
+                if (STYLE_BUF.items.len > 0) STYLE_BUF.appendSlice(gpa, "; ") catch H.oom();
+                STYLE_BUF.appendSlice(gpa, name) catch H.oom();
                 STYLE_BUF.appendSlice(gpa, ": ") catch H.oom();
-                STYLE_BUF.appendSlice(gpa, blk(i).cells[k].text.items) catch H.oom();
+                STYLE_BUF.appendSlice(gpa, value) catch H.oom();
             }
             H.writeStyle(i, ref, &STYLE_BUF);
         }
@@ -2928,6 +2936,7 @@ test "derive child form: the ops that keep its shape for a new table, and its re
 }
 test {
     _ = @import("engine_scope_test.zig");
+    _ = @import("engine_style_test.zig");
     _ = @import("engine_each_with_test.zig");
     _ = @import("engine_anim_test.zig");
     _ = @import("engine_derive_test.zig");

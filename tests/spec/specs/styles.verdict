@@ -1,0 +1,47 @@
+test "styles: a style hole sets one property"
+ok 1 expect-law
+ok 2 expect-count css "#table .keep" 162
+ok 3 expect-count css "#table .refuse" 209
+ok 4 expect-count css "#table p[style='top: 1px; --after: 1']" 21
+ok 5 expect-css css "#semicolon" "color" "rgb(1, 2, 3)"
+ok 6 click css "#bad"
+ok 7 expect-law
+ok 8 expect-count css "#table .refuse[style='top: 1px; --after: 1']" 209
+ok 9 expect-count css "#table .keep[style='top: 1px; --after: 1']" 0
+ok 10 expect-css css "#semicolon" "width" "100px"
+ok 11 expect-css css "#semicolon" "height" "9px"
+ok 12 expect-css css "#semicolon" "color" "rgb(9, 9, 9)"
+ok 13 expect-css css "#escape" "width" "100px"
+ok 14 expect-css css "#escape" "height" "9px"
+ok 15 expect-css css "#escape" "color" "rgb(9, 9, 9)"
+ok 16 expect-css css "#string" "width" "100px"
+ok 17 expect-css css "#string" "height" "9px"
+ok 18 expect-css css "#string" "color" "rgb(9, 9, 9)"
+ok 19 expect-css css "#important" "width" "100px"
+ok 20 expect-css css "#important" "height" "9px"
+ok 21 expect-css css "#important" "color" "rgb(9, 9, 9)"
+ok 22 expect-css css "#block" "width" "100px"
+ok 23 expect-css css "#block" "height" "9px"
+ok 24 expect-css css "#block" "color" "rgb(9, 9, 9)"
+ok 25 expect-css css "#open" "width" "100px"
+ok 26 expect-css css "#open" "height" "9px"
+ok 27 expect-css css "#open" "color" "rgb(9, 9, 9)"
+ok 28 expect-css css "#comment" "width" "100px"
+ok 29 expect-css css "#comment" "height" "9px"
+ok 30 expect-css css "#comment" "color" "rgb(9, 9, 9)"
+ok 31 expect-css css "#url" "width" "100px"
+ok 32 expect-css css "#url" "height" "9px"
+ok 33 expect-css css "#url" "color" "rgb(9, 9, 9)"
+ok 34 expect-css css "#bracket" "width" "100px"
+ok 35 expect-css css "#bracket" "height" "9px"
+ok 36 expect-css css "#bracket" "color" "rgb(9, 9, 9)"
+ok 37 expect-css css "#joined" "width" "100px"
+ok 38 expect-css css "#joined" "height" "9px"
+ok 39 expect-css css "#name" "width" "100px"
+ok 40 expect-css css "#name" "height" "9px"
+ok 41 expect-css css "#image" "background-image" "url(\"data:image/gif;base64,AA==\")"
+ok 42 expect-css css "#image" "height" "9px"
+ok 43 click css "#bad"
+ok 44 expect-css css "#semicolon" "color" "rgb(1, 2, 3)"
+ok 45 expect-law
+passed 45 of 45

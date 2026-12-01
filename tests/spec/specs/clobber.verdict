@@ -1,0 +1,18 @@
+test "clobber: a field's name takes no event from the page"
+ok 1 click css "#l-__boink"
+ok 2 expect-text css "#n" "11"
+ok 3 click css "#l-__boinkLeaving"
+ok 4 expect-text css "#n" "22"
+ok 5 expect-law
+ok 6 click css "#l-parentNode"
+ok 7 expect-text css "#n" "33"
+ok 8 click css "#l-assignedSlot"
+ok 9 expect-text css "#n" "44"
+ok 10 click css "#l-host"
+ok 11 expect-text css "#n" "55"
+ok 12 click css "#l-addEventListener"
+ok 13 expect-text css "#n" "66"
+ok 14 click css "#l-getRootNode"
+ok 15 expect-text css "#n" "77"
+ok 16 expect-law
+passed 16 of 16

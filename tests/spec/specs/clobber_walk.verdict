@@ -1,0 +1,8 @@
+test "clobber_walk: the walk over the parents ends"
+ok 1 click css "#turn"
+ok 2 expect-text css "ul" "cba"
+ok 3 advance 60
+ok 4 click css "#turn"
+ok 5 expect-text css "ul" "abc"
+ok 6 expect-law
+passed 6 of 6

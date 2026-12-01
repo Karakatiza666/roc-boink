@@ -26,8 +26,8 @@ main! = |_args| {
 	expect_eq!(page, "document.querySelector('#top > style').textContent", "#top > #ticks { color: rgb(1, 2, 3) } /* a < b && c */", StyleText)?
 	page.find("li:nth-child(2) .inc").click!()?
 	expect_eq!(page, items_js, "i0: 0 i1: 1 i2: 0", ItemWrite)?
-	# The refused javascript: URL: one line of the check host, no broken promise.
-	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).join('|')", "boink: refused a javascript: URL in href (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedLine)?
+	# The refused javascript: URLs, of the link and of the animation: a line of the check host each, no broken promise.
+	expect_eq!(page, "lines.filter((l) => l.startsWith('boink: refused')).join('|')", "boink: refused a javascript: URL in href (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')|boink: refused a javascript: URL in to (docs/RECIPES.md, \"XSS\"): javascript:void(document.title = 'ran')", RefusedLine)?
 	# The same URL in `navigate!`: refused, and one more line. The browser itself refuses it in
 	# pushState and replaceState (`push_url!`, `replace_url!`).
 	page.find("#go").click!()?
@@ -37,8 +37,10 @@ main! = |_args| {
 	browser.close!()?
 
 	# Server HTML with the URL: the adopted link loses it.
-	{ browser: b3, page: p3 } = Browser.open_at!("hydrate/?stale", "#add")?
+	{ browser: b3, page: p3 } = Browser.open_at!("hydrate/?stale", "body[data-mounted]")?
 	expect_eq!(p3, "app.hydration.hydrated + ' ' + document.getElementById('link').hasAttribute('href')", "true false", StaleLink)?
+	# So does the animation, and the link has its own URL again.
+	expect_eq!(p3, "(() => { const a = document.getElementById('svg-link'); return a.lastElementChild.hasAttribute('to') + ' ' + a.href.animVal; })()", "false #good", StaleAnimation)?
 	b3.close!()?
 
 	# Server HTML that does not match the view: the reason the runtime mounts from the templates.

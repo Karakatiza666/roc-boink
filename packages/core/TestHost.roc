@@ -453,13 +453,13 @@ dom_of = |live|
 	match live {
 		LText(t) | LHole(_, t) => [Text(t)]
 		LEl(node, tag, las, lcs) => {
-			(attrs, styles) = resolved(las).fold(
+			(attrs, styles) = resolved(tag, las).fold(
 				([], []),
 				|(xs, ss), r|
 					match r {
 						Pair(n, v) => (xs.append((n, v)), ss)
 						Bare(n) => (xs.append((n, "")), ss)
-						Style(n, v) => (xs, ss.append((n, v)))
+						Style(n, v) => (xs, if (View.keeps_style(n, v)) ss.append((n, v)) else ss)
 					},
 			)
 			props = las.keep_oks(
@@ -525,7 +525,16 @@ mount = |node, model, env, path, st|
 		Text(t) => (LText(t), { ..st, writes: st.writes + 1 })
 		TextOf(f) => (LHole(f, Out.str(f, model, env)), { ..st, evals: st.evals + 1, writes: st.writes + 1 })
 		El(tag, attrs, cs) => {
-			(las, st1) = attrs.fold(
+			# As the engine: what is no name is not mounted, and its hole is not called.
+			named = attrs.keep_if(
+				|a|
+					match a {
+						Static(n, _) => View.keeps_name(n)
+						Hole(k, n, _) => k == 14 or View.keeps_name(n)
+						_ => Bool.True
+					},
+			)
+			(las, st1) = named.fold(
 				([], { ..st, writes: st.writes + 1, next: st.next + 1 }),
 				|(acc, s1), a| {
 					(la, s2) = mount_attr(a, model, env, s1)
@@ -533,7 +542,7 @@ mount = |node, model, env, path, st|
 				},
 			)
 			(lcs, st2) = mount_list(cs, model, env, path, st1)
-			(LEl(st.next, tag, las, lcs), st2)
+			(LEl(st.next, View.tag_of(tag), las, lcs), st2)
 		}
 		Each(keys, item) => mount_each(keys, item, NoSel, model, env, path, st)
 		EachBy(1, keys, _, item) => mount_each(keys, item, AllItems, model, env, path, st)
@@ -875,13 +884,13 @@ lower_bound = |tails, x, lo, hi|
 
 # ---- the live DOM, printed ----
 
-resolved : List(LAttr(s)) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
-resolved = |las|
+resolved : Str, List(LAttr(s)) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+resolved = |tag, las|
 	las.keep_oks(
 		|a|
 			match a {
-				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => if (View.refuses(n, v)) Err(Off) else Ok(Pair(n, v))
-				LBool(n, _, b) => if (b) Ok(Bare(n)) else Err(Off)
+				LStatic(n, v) | LDyn(n, _, v) | LProp(n, _, v) => if (View.refuses(tag, n, v)) Err(Off) else Ok(Pair(n, v))
+				LBool(n, _, b) => if (b and !View.refuses(tag, n, "")) Ok(Bare(n)) else Err(Off)
 				LStyle(n, _, v) => Ok(Style(n, v))
 				LOn(_, _, _) | LOnWith(_, _) | LNoop(_) => Err(Off)
 			},
@@ -909,7 +918,7 @@ printed = |live, law|
 						},
 					),
 			)
-			"${View.open_tag(tag, resolved(las))}${inner}${View.close_tag(tag)}"
+			"${View.open_tag(tag, resolved(tag, las))}${inner}${View.close_tag(tag)}"
 		}
 		LEach(_, _, items, _) => items.fold("", |acc, (_, li)| Str.concat(acc, printed(li, law)))
 		LShow(_, _, cur) => cur.fold("", |acc, c| Str.concat(acc, printed(c, law)))
@@ -1119,7 +1128,7 @@ is_pure = |act|
 
 elem_of : U64, Str, List(LAttr(s)) -> Elem
 elem_of = |node, tag, las|
-	resolved(las).fold(
+	resolved(tag, las).fold(
 		{ node, tag, id: "", classes: [] },
 		|e, r|
 			match r {

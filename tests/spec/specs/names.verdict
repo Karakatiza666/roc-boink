@@ -1,0 +1,27 @@
+test "names: a name that is none makes no markup"
+ok 1 expect-law
+ok 2 expect-count css "#table > .tag.keep" 19
+ok 3 expect-count css "#table > .tag.refuse" 80
+ok 4 expect-count css "#table > .attr.keep" 34
+ok 5 expect-count css "#table > .attr.refuse" 68
+ok 6 expect-count css "#table > .refuse > boink-refused[a='1'][b='0'][c='1']:first-child + i:last-child" 80
+ok 7 expect-count css "#table > .keep > boink-refused" 0
+ok 8 expect-count css "#table > .tag > [a='1'][b='0'][c='1']:first-child + i:last-child" 99
+ok 9 expect-count css "#table > .attr.refuse > b[c='1']" 272
+ok 10 expect-count css "#table > .attr > b:nth-child(4)[c='1'] + svg:last-child > g[c='1']" 102
+ok 11 expect-count css "#table > .attr [srcdoc], #table > .attr [y], #table > .attr [onclick], #table > .attr img" 0
+ok 12 click css "#kept"
+ok 13 expect-text css "#n" "1"
+ok 14 expect-text css "#kept" "kept 1child"
+ok 15 expect-attr css "#kept" "title" "1"
+ok 16 expect-count css "boink-refused#kept > b" 1
+ok 17 expect-count css "#table > .refuse > boink-refused[b='1']" 80
+ok 18 expect-law
+ok 19 click css "#bad"
+ok 20 expect-count css "#named > *" 8
+ok 21 expect-count css "#named > boink-refused" 3
+ok 22 expect-count css "#named img, #named [style], #named [srcdoc], #named [onload]" 0
+ok 23 wait 100
+ok 24 expect-document-title "Boink"
+ok 25 expect-law
+passed 25 of 25

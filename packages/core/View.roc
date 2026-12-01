@@ -1,6 +1,7 @@
 # The shape of `refuses` is adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 import Out
 import Attr
+import Css
 import Ctx
 import Io
 import Lens
@@ -256,40 +257,79 @@ View(s) := [
 	render : View(s), s -> Str
 	render = |view, model| render_at(view, model, [], Bool.False, Bool.True)
 
-	## The open tag of an element. Both backends print with it.
+	## The open tag of an element. Both backends print with it. What is no name is not
+	## printed (`tag_of`, `keeps_name`). A declaration that `keeps_style` refuses is left out
+	## of the `style` attribute.
 	open_tag : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> Str
 	open_tag = |tag, rattrs| {
 		(plain, styles) = rattrs.fold(
 			("", []),
 			|(acc, ss), r|
 				match r {
-					Pair(n, v) => ("${acc} ${n}=\"${escape_attr(v)}\"", ss)
-					Bare(n) => ("${acc} ${n}", ss)
-					Style(n, v) => (acc, ss.append("${n}: ${v}"))
+					Pair(n, v) => (if (View.keeps_name(n)) "${acc} ${n}=\"${escape_attr(v)}\"" else acc, ss)
+					Bare(n) => (if (View.keeps_name(n)) "${acc} ${n}" else acc, ss)
+					Style(n, v) => (acc, ss.append((n, v)))
 				},
 		)
-		style = if (styles.is_empty()) "" else " style=\"${escape_attr(Str.join_with(styles, "; "))}\""
-		"<${tag}${plain}${style}>"
+		kept = styles.keep_if(|(n, v)| View.keeps_style(n, v)).map(|(n, v)| "${n}: ${v}")
+		style = if (styles.is_empty()) "" else " style=\"${escape_attr(Str.join_with(kept, "; "))}\""
+		"<${View.tag_of(tag)}${plain}${style}>"
 	}
 
-	## Whether a page must not have attribute `name` with value `v`: an attribute whose URL a
-	## page loads or follows, with a `javascript:` URL, which runs as script. The scheme is
-	## read as the URL parser of a browser reads it: tabs and newlines are dropped anywhere,
-	## controls and spaces at the start, and the case does not matter. runtime.js has the
-	## same rule (`refuses`); hostlib/test/urls.txt holds both to one table.
-	refuses : Str, Str -> Bool
-	refuses = |name, v|
-		if ["href", "src", "action", "formaction", "xlink:href", "data"].contains(name.with_ascii_lowercased()) {
-			url = Str.to_utf8(v.with_ascii_lowercased()).keep_if(|b| b != 9 and b != 10 and b != 13)
-			start = url.find_first_index(|b| b > 32) ?? 0
-			url.sublist({ start, len: 11 }) == Str.to_utf8("javascript:")
-		} else {
-			Bool.False
+	## Whether `name` is an attribute name, as HTML has them: not empty, with no whitespace,
+	## control or `"'<>/=`. An attribute with another name is not printed. The engine has the
+	## same rule (hostlib/engine/names.zig); hostlib/test/names.txt holds both to one table.
+	keeps_name : Str -> Bool
+	keeps_name = |name| {
+		b = name.to_utf8()
+		!b.is_empty() and b.all(|c| c > ' ' and c != '"' and c != '\'' and c != '<' and c != '>' and c != '/' and c != '=' and c != 0x7F) and !has_c1(b)
+	}
+
+	## Whether `name` is a tag: a name that starts with an ASCII letter.
+	keeps_tag : Str -> Bool
+	keeps_tag = |name|
+		match name.to_utf8() {
+			[c, ..] => ((c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')) and View.keeps_name(name)
+			[] => Bool.False
 		}
+
+	## The tag that an element with the tag `tag` has in a page: `boink-refused` for one that
+	## is no tag. Its attributes, handlers and children stay.
+	tag_of : Str -> Str
+	tag_of = |tag| if (View.keeps_tag(tag)) tag else "boink-refused"
+
+	## Whether a page must not have attribute `name` with value `v`, which would run as script:
+	## an event handler (`on` and a letter, in any case: a handler is a Roc function), or a
+	## `javascript:` URL in an attribute whose URL a page loads or follows. The scheme is
+	## read as the URL parser of a browser reads it: tabs and newlines are dropped anywhere,
+	## controls and spaces at the start, and the case does not matter. An SVG animation (`tag`)
+	## can write its `to`, `from`, `by` or an entry of its `values` in the `href` of a link,
+	## whatever its `attributeName` is now. runtime.js has the
+	## same rule (`refuses`); hostlib/test/urls.txt holds both to one table.
+	refuses : Str, Str, Str -> Bool
+	refuses = |tag, name, v|
+		if is_handler(name) {
+			Bool.True
+		} else {
+			match name.with_ascii_lowercased() {
+				"href" | "src" | "action" | "formaction" | "xlink:href" | "data" => is_script_url(v)
+				"to" | "from" | "by" | "values" => is_animation(tag) and v.split_on(";").any(is_script_url)
+				_ => Bool.False
+			}
+		}
+
+	## Whether `name: value` is one declaration of a `style` attribute, which a page can have: a
+	## style hole sets one property. Refused: a name that is not made of letters, digits, `-`,
+	## `_` and non-ASCII characters; a value with a `;` or a `{` outside brackets, a `!` (so
+	## `!important`), a bracket with no partner, or a string, comment or `url(` with no end. The
+	## engine has the same rule (hostlib/engine/style.zig); hostlib/test/styles.txt holds both
+	## to one table.
+	keeps_style : Str, Str -> Bool
+	keeps_style = |name, value| Css.keeps(name, value)
 
 	## The close tag. A void element (for example `input`) has none.
 	close_tag : Str -> Str
-	close_tag = |tag| if (is_void(tag)) "" else "</${tag}>"
+	close_tag = |tag| if (is_void(tag)) "" else "</${View.tag_of(tag)}>"
 
 	## Whether the HTML parser reads the text of `tag` as raw text: `style` and
 	## `script`. Their text is printed as it is, with no escapes.
@@ -401,7 +441,7 @@ render_at = |node, model, env, law, urls| {
 			raw = View.is_raw_text(tag)
 			inner = cs.fold("", |acc, c| Str.concat(acc, if (raw) render_raw(c, model, env, law, urls) else render_at(c, model, env, law, urls)))
 			rattrs = resolve(attrs, texts)
-			"${View.open_tag(tag, if (urls) without_refused(rattrs) else rattrs)}${inner}${View.close_tag(tag)}"
+			"${View.open_tag(tag, if (urls) without_refused(View.tag_of(tag), rattrs) else rattrs)}${inner}${View.close_tag(tag)}"
 		}
 		Each(keys, item) | EachBy(_, keys, _, item) =>
 		# The accumulator is a plain string, so each concat appends in place.
@@ -475,15 +515,44 @@ resolve = |attrs, texts| {
 }
 
 # Attributes without those `View.refuses` names.
-without_refused : List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
-without_refused = |rattrs|
+without_refused : Str, List([Pair(Str, Str), Bare(Str), Style(Str, Str)]) -> List([Pair(Str, Str), Bare(Str), Style(Str, Str)])
+without_refused = |tag, rattrs|
 	rattrs.keep_if(
 		|r|
 			match r {
-				Pair(n, v) => !View.refuses(n, v)
-				_ => Bool.True
+				Pair(n, v) => !View.refuses(tag, n, v)
+				Bare(n) => !View.refuses(tag, n, "")
+				Style(_, _) => Bool.True
 			},
 	)
+
+# Whether `v` is a `javascript:` URL, as the URL parser of a browser reads it.
+is_script_url : Str -> Bool
+is_script_url = |v| {
+	url = Str.to_utf8(v.with_ascii_lowercased()).keep_if(|b| b != 9 and b != 10 and b != 13)
+	start = url.find_first_index(|b| b > 32) ?? 0
+	url.sublist({ start, len: 11 }) == Str.to_utf8("javascript:")
+}
+
+# Whether an element with the tag `tag` is an SVG animation that can write a link's URL: `animate`
+# or `set`, in any case, also with a prefix (`createElementNS` makes a `set` of `x:set`).
+is_animation : Str -> Bool
+is_animation = |tag| {
+	local = tag.with_ascii_lowercased().split_on(":").last() ?? ""
+	local == "animate" or local == "set"
+}
+
+# Whether `name` is an event handler's attribute: `on` and a letter, in any case.
+is_handler : Str -> Bool
+is_handler = |name|
+	match name.with_ascii_lowercased().to_utf8() {
+		['o', 'n', c, ..] => c >= 'a' and c <= 'z'
+		_ => Bool.False
+	}
+
+# Whether a name has a control of U+0080 to U+009F: the bytes C2 80 to C2 9F.
+has_c1 : List(U8) -> Bool
+has_c1 = |b| b.contains(0xC2) and b.fold({ last: 0.U8, found: Bool.False }, |st, c| { last: c, found: st.found or (st.last == 0xC2 and c < 0xA0) }).found
 
 escape_attr : Str -> Str
 escape_attr = |t| View.escape_text(t).replace_each("\"", "&quot;")
@@ -507,6 +576,15 @@ expect {
 			== "<a title=\"javascript:x\"><img></a>"
 		and View.render_in(view, "javascript:x", [], Bool.True) == "<a href=\"javascript:a\" title=\"javascript:x\"><img src=\"javascript:x\"></a>"
 		and View.render(view, "/x") == "<a title=\"/x\"><img src=\"/x\"></a>"
+}
+
+# No text is an event handler, from a static attribute, a hole, a property or a flag;
+# `render_in` keeps it.
+expect {
+	view = View.el("b", [Static("onClick", "a"), Hole(11, "ONCLICK", View.str_fn(|m| m)), Hole(12, "onerror", View.str_fn(|m| m)), Hole(13, "onload", View.flag_fn(|_| Bool.True)), Static("on-click", "a")], [])
+	View.render(view, "x")
+		== "<b on-click=\"a\"></b>"
+		and View.render_in(view, "x", [], Bool.True) == "<b onClick=\"a\" ONCLICK=\"x\" onerror=\"x\" onload on-click=\"a\"></b>"
 }
 
 expect {

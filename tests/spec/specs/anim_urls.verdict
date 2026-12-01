@@ -1,0 +1,63 @@
+test "anim_urls: no animation gives a link a javascript: URL"
+ok 1 expect-attr css "#hole > *:last-child" "to" "#good"
+ok 2 expect-attr css "#first > *:last-child" "values" "#good;#good"
+ok 3 click css "#bad"
+ok 4 wait 200
+ok 5 click css "#static text"
+ok 6 wait 60
+ok 7 expect-document-title "Boink"
+ok 8 click css "#hole text"
+ok 9 wait 60
+ok 10 expect-document-title "Boink"
+ok 11 click css "#prop text"
+ok 12 wait 60
+ok 13 expect-document-title "Boink"
+ok 14 click css "#derive text"
+ok 15 wait 60
+ok 16 expect-document-title "Boink"
+ok 17 click css "#from text"
+ok 18 wait 60
+ok 19 expect-document-title "Boink"
+ok 20 click css "#to text"
+ok 21 wait 60
+ok 22 expect-document-title "Boink"
+ok 23 click css "#by text"
+ok 24 wait 60
+ok 25 expect-document-title "Boink"
+ok 26 click css "#first text"
+ok 27 wait 60
+ok 28 expect-document-title "Boink"
+ok 29 click css "#later text"
+ok 30 wait 60
+ok 31 expect-document-title "Boink"
+ok 32 click css "#name text"
+ok 33 wait 60
+ok 34 expect-document-title "Boink"
+ok 35 click css "#xlink text"
+ok 36 wait 60
+ok 37 expect-document-title "Boink"
+ok 38 click css "#late"
+ok 39 wait 100
+ok 40 click css "#after text"
+ok 41 wait 60
+ok 42 expect-document-title "Boink"
+ok 43 click css "#added text"
+ok 44 wait 60
+ok 45 expect-document-title "Boink"
+ok 46 expect-law
+ok 47 expect-count css "#links [to], #links [from], #links [by], #links [values]" 1
+ok 48 expect-attr css "#kept > *:nth-child(1)" "values" "0;1"
+ok 49 expect-attr css "#kept > *:nth-child(2)" "to" "red"
+ok 50 expect-count css "#kept > g[to]" 1
+ok 51 expect-count css ".refuse [to], .refuse [from], .refuse [by], .refuse [values], .refuse [href], .refuse [onbegin]" 0
+ok 52 click css "#bad"
+ok 53 expect-attr css "#hole > *:last-child" "to" "#good"
+ok 54 expect-attr css "#first > *:last-child" "values" "#good;#good"
+ok 55 expect-law
+ok 56 click css "#bad"
+ok 57 click css "#prefix-button"
+ok 58 wait 100
+ok 59 click css "#prefix text"
+ok 60 wait 60
+ok 61 expect-document-title "Boink"
+passed 61 of 61

@@ -46,15 +46,19 @@ Html :: [].{
 	attr_of : Str, (s -> Str) -> Attr(s)
 	attr_of = |name, f| Hole(11, name, View.str_fn(f))
 
-	## A DOM property, for example `value`. The static backend writes it as an attribute.
+	## A DOM property: `value`, `checked`, `selected`, `selectedIndex`, `indeterminate`, `muted`,
+	## `scrollTop` or `scrollLeft`, with the attribute of the same name. Another name is an
+	## attribute only. The static backend writes it as an attribute.
 	prop_of : Str, (s -> Str) -> Attr(s)
 	prop_of = |name, f| Hole(12, name, View.str_fn(f))
 
-	## A boolean attribute, for example `checked`.
+	## A boolean attribute, for example `checked`, and the property when it is one of `prop_of`.
 	bool_of : Str, (s -> Bool) -> Attr(s)
 	bool_of = |name, f| Hole(13, name, View.flag_fn(f))
 
-	## One style property. All style properties of an element go in one `style` attribute.
+	## One style property. All style properties of an element go in one `style` attribute. A
+	## value that is more than the value of one property is left out (`View.keeps_style`): one
+	## with a `;` or `!important`, or with an open bracket, string or comment.
 	style_of : Str, (s -> Str) -> Attr(s)
 	style_of = |name, f| Hole(14, name, View.str_fn(f))
 

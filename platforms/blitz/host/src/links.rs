@@ -148,14 +148,16 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    /// The rows of hostlib/test/urls.txt: (refuse, name, value).
+    /// The rows of hostlib/test/urls.txt that have a URL: (refuse, name, value). Not the lines of
+    /// another WANT (on an element with a tag), nor those of an event handler, whose value is no URL.
     fn rows() -> Vec<(bool, String, String)> {
         let text = include_str!("../../../../hostlib/test/urls.txt");
         let row = |l: &str| {
             let mut f = l.splitn(3, ' ');
             (f.next() == Some("refuse"), f.next().unwrap().to_string(), decode(f.next().unwrap_or("")))
         };
-        text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).map(row).collect()
+        let handler = |name: &str| name.len() > 2 && name[..2].eq_ignore_ascii_case("on") && name.as_bytes()[2].is_ascii_alphabetic();
+        text.lines().filter(|l| l.starts_with("refuse ") || l.starts_with("keep ")).map(row).filter(|(_, name, _)| !handler(name)).collect()
     }
 
     /// `v`'s spelling of `javascript:` with the letters of `scheme`: its case, and the

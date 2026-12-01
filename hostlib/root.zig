@@ -20,4 +20,5 @@ test {
     _ = engine;
     _ = wordbuf;
     _ = urls;
+    _ = @import("tables_test.zig");
 }

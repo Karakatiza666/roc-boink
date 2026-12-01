@@ -17,7 +17,7 @@
 //!   zig build e2e-templates  the TodoMVC browser tests against the TodoMVC template
 //!   zig build e2e-deploy  the deploy examples (examples/ssr, examples/spa) on their own servers, their specs on the web runner
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
-//!   zig build spec-web, spec-web-mutants-1 to -5  the specs on the web runner and its mutants (scripts/spec-web.sh)
+//!   zig build spec-web, spec-web-mutants-1 to -7  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
 //!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
 //!   zig build spec-blitz-1, -2    spec-blitz's specs in two parts, one CI step each
@@ -332,24 +332,24 @@ pub fn build(b: *std.Build) void {
         // BLESS=1 writes the goldens. The Boink port, so never at the same time as e2e-web.
         // The mutants are their own steps, so each step stays well under the 600 s cap of a ci
         // job: spec-web-mutants runs them all (19 took 421 s after SP5a; 29 since SP5j, SP5d; 38 since SP5e;
-        // 48 since SP5g, 54 since JF2), spec-web-mutants-1 to -5 every fifth one (`--mutants 1/5` to
-        // `5/5`; four parts took 314 to 353 s on a busy machine, over the 250 s a part may take;
-        // docs/BOINK_SPECS.md 6.12).
+        // 48 since SP5g, 54 since JF2, 75 since XS1, 82 with TC4 and SA1, 96 with XS1's form fields), spec-web-mutants-1 to -7 every seventh
+        // one (`--mutants 1/7` to `7/7`; five parts took 212 to 402 s on a busy machine, over the
+        // 250 s a part may take; docs/BOINK_SPECS.md 6.12).
         const run = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--no-mutant" });
         run.has_side_effects = true;
         run.step.dependOn(host_step);
         // The template TodoMVC of tests/parity/specs/todos_flip_tpl.scm builds with boink (SP4a).
         if (boink_step) |s| run.step.dependOn(s);
         b.step("spec-web", "Run the specs on the web runner and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
-        for ([_][]const u8{ "", "1", "2", "3", "4", "5" }) |part| {
+        for ([_][]const u8{ "", "1", "2", "3", "4", "5", "6", "7" }) |part| {
             const mutants = b.addSystemCommand(&.{ "scripts/spec-web.sh", roc, opt, e2e_web_port, "--mutants" });
-            if (part.len > 0) mutants.addArg(b.fmt("{s}/5", .{part}));
+            if (part.len > 0) mutants.addArg(b.fmt("{s}/7", .{part}));
             mutants.has_side_effects = true;
             mutants.step.dependOn(host_step);
             if (part.len == 0) {
                 b.step("spec-web-mutants", "Run the web spec runner's mutants (scripts/spec-web.sh --mutants): each must fail its spec's golden").dependOn(&mutants.step);
             } else {
-                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/5)", .{ part, part })).dependOn(&mutants.step);
+                b.step(b.fmt("spec-web-mutants-{s}", .{part}), b.fmt("Run part {s} of the web spec runner's mutants (scripts/spec-web.sh --mutants {s}/7)", .{ part, part })).dependOn(&mutants.step);
             }
         }
         // The example specs of serve.mjs pages that spec-web does not list (scripts/spec-web.sh

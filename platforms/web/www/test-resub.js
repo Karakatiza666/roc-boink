@@ -15,7 +15,7 @@
     const r = await inst.apply(WebAssembly, a);
     if (!(r instanceof WebAssembly.Instance)) return r;
     const real = r.exports, x = { ...real }, R = { fire: null, ops: null };
-    const dec = new TextDecoder();
+    const dec = new TextDecoder('utf-8', { ignoreBOM: true });
     x.fire = (b, i, p, l) => {
       const data = dec.decode(new Uint8Array(real.memory.buffer, p, l));
       if (data === 'light' || data === 'dark') R.fire = [b, i];

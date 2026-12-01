@@ -1,8 +1,8 @@
-; A `javascript:` URL is no attribute of the page (docs/RECIPES.md, "XSS"): tests/spec/urls.
+; A `javascript:` URL, or the text of an event handler, is no attribute of the page (docs/RECIPES.md, "XSS"): tests/spec/urls.
 ; Each `expect-law` compares the page (runtime.js) with the static render (`View.refuses`) on
 ; every row of hostlib/test/urls.txt. A URL that runs writes the title. Web only: the native
 ; hosts load no page.
-(test "urls: a javascript: URL from the model is refused"
+(test "urls: a javascript: URL and the text of a handler are refused"
   (setup
     (app "tests/spec/urls/app.roc")
     (hosts web))
@@ -18,8 +18,8 @@
     (click (css "#bad"))
     (expect-law)
     (expect-count (css "#table .refuse [href], #table .refuse [src], #table .refuse [action], #table .refuse [formaction], #table .refuse [xlink\\:href], #table .refuse [data]") 0)
-    (expect-count (css "#table .keep > *") 114)
-    (expect-count (css "#table .keep > [href], #table .keep > [src], #table .keep > [title], #table .keep > [value], #table .keep > [cite], #table .keep > [poster], #table .keep > [hrefs], #table .keep > [data-href], #table .keep > [xhref], #table .keep > [link\\:href]") 114)
+    (expect-count (css "#table .keep > *") 141)
+    (expect-count (css "#table .keep > [href], #table .keep > [src], #table .keep > [title], #table .keep > [value], #table .keep > [cite], #table .keep > [poster], #table .keep > [hrefs], #table .keep > [data-href], #table .keep > [xhref], #table .keep > [link\\:href], #table .keep > [on], #table .keep > [on-], #table .keep > [on-click], #table .keep > [on\\:click], #table .keep > [on1], #table .keep > [on_x], #table .keep > [o-nclick], #table .keep > [xonclick], #table .keep > [data-onclick]") 141)
     (expect-count (css "#links [href], #links [xlink\\:href], #links [action], #links [formaction]") 0)
     ; Follow each link: nothing runs.
     (click (css "#hole"))
@@ -48,6 +48,17 @@
     (expect-document-title "Boink")
     (click (css "#navigate"))
     (wait 100)
+    (expect-document-title "Boink")
+    ; An event handler is a Roc function: no text is one.
+    (expect-count (css "#table .refuse [onclick], #table .refuse [onerror], #table .refuse [onload], #table .refuse [onz], #table .refuse [once]") 0)
+    (expect-count (css "#handlers [onclick], #handlers [onClick], #handlers [onfocus], #handlers [onerror]") 0)
+    (click (css "#on-hole"))
+    (expect-document-title "Boink")
+    (click (css "#on-prop"))
+    (expect-document-title "Boink")
+    (click (css "#on-static"))
+    (expect-document-title "Boink")
+    (click (css "#on-svg"))
     (expect-document-title "Boink")
     ; What runs with no click.
     (click (css "#frames"))

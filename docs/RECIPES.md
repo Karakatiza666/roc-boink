@@ -157,8 +157,8 @@ page_for = |raw_path, raw_query| {
 <html lang="en"><head><meta charset="utf-8"><title>Boink SSR</title>
 <link rel="modulepreload" href="/static/runtime.js">
 <script type="module" src="/static/boot.js"></script>
-</head><body><div id="app">BODY</div>
-<script type="application/json" id="boink-flags">"S as a JSON string literal"</script>
+</head><body><script type="application/json" id="boink-flags">"S as a JSON string literal"</script>
+<div id="app">BODY</div>
 </body></html>
 ```
 
@@ -204,13 +204,18 @@ Request data reaches the page only through `Html.render` and the flags element.
 |---|---|
 | Text and attribute values | `Html.render` escapes text (`&`, `<`, `>`) and attribute values (also `"`). Every attribute is double-quoted, so `'` needs no escape |
 | The text of `style` and `script` elements | Printed raw, with no escape. Never put request data in a `style` or `script` child |
-| `on*` attributes, `srcdoc` (iframe: HTML of the page's own origin) | Never from request data |
+| Attributes named `on` and a letter, in any case (`onclick`, `ONERROR`) | Refused (web): the attribute is left out, by `Html.render` and by the browser runtime, from a hole, a property, a flag or the view's own text. A handler is a Roc function (`Html.on_click`, `onclick={\|e\| ...}`). Names such as `once` are refused too; `on-click` and `data-onclick` are not. The check build prints `boink: refused the handler text of onclick` in the console |
+| `srcdoc` (iframe: HTML of the page's own origin) | Allowed. Never from request data: its scripts run with the page's origin, unless the `sandbox` attribute lacks `allow-scripts` or `allow-same-origin` |
 | URL attributes (`href`, `src`, `action`, `formaction`, `data`, `xlink:href`; any element) | A `javascript:` URL is refused (web): the attribute is left out, by `Html.render` and by the browser runtime, whatever it was before. It covers holes, properties and attributes written in the template. The scheme is read as a browser reads it (any case, tabs and newlines inside, controls and spaces before it). The check build prints `boink: refused a javascript: URL in href` in the console. Other schemes are not refused: check a request's URL when a `data:` document (`iframe`, `object`) or another site is a problem. Blitz keeps the attribute; a click on a link there opens only http, https and mailto links ([recipe 5](#5-desktop-on-blitz)) |
-| SVG animation (`animate`, `set` with `attributeName="href"`: `to`, `from`, `by`, `values`) | Not checked. Never from request data without a check of the scheme |
+| SVG animation (`animate`, `set`, in any case and with any prefix: `to`, `from`, `by`, `values`) | A `javascript:` URL is refused (web) by the rule of URL attributes, whatever the `attributeName` is, as an animation can write it in the `href` of a link. The value is read as a list with `;` between the entries, and one such entry is enough. A hole that hydrates on a page with such a URL removes it and restarts the animation |
+| `Html.prop_of`, `Html.bool_of` | Write the state of a control: the properties `value`, `checked`, `selected`, `selectedIndex`, `indeterminate`, `muted`, `scrollTop`, `scrollLeft`. Any other name is an attribute only, so `innerHTML`, `outerHTML`, `textContent` or `text` make no markup and no script. Set another property (`volume`, a custom element's) through a port |
+| Names of elements and attributes (plain Roc views: a name can come from a value) | A tag is an ASCII letter, then no whitespace, control or `"'<>/=`; an attribute name is not empty and has none of these. An element with another tag is written as `boink-refused`, with its attributes, holes, handlers and children; an attribute with another name is left out, also a hole. The same holds in `Html.render` and on every host with a DOM. The check build prints `boink: refused the tag` or `boink: refused the attribute name` in the console. A name that is one can still be a choice with effects (`script`, `srcdoc`): take it from a list of your own, never from request data |
 | `Ctx.navigate!` | A `javascript:` URL is refused by the same rule: nothing happens (the check build prints it in the console). `push_url!` and `replace_url!` take only URLs of the page's own origin: the browser throws on others |
-| `style:` values | Escaped as an attribute, but CSS from the request can still inject (`;`, `url(...)`) |
+| `style:` values (`Html.style_of`) | One property. A value that would end its declaration, or reach past it, is left out with its property, by `Html.render` and on every host: a `;` or a `{` outside brackets, a `!` (so `!important`: write it in a stylesheet), a bracket with no partner, a string, comment or `url(` with no end, a function whose name ends in `url` (`xurl(...)`). So `red;` (a `;` at the end), `red !important` and `url(a\20 b)` (an escape that a space ends; write `url("a b")`) are left out too. One exception: an element of an inline `<svg>` on Blitz, whose style another parser reads: there, no value from request data. The check build prints `boink: refused the style declaration` in the console. A `url(...)` in the property's own value (`background-image`) still makes a request |
+| A whole `style` attribute (`style={v}`, `Html.attr_of("style", ...)`), the text of a `style` element | Allowed, as CSS: it can cover the page and request any URL. Never from request data; use `style:` for one property |
 | The shell (`<title>`, anything outside `Html.render`) | The shell's own: escape it yourself |
-| The flags element | `script_json` above |
+| The flags element | `script_json` above. It is before `#app`: `getElementById` gives the first element with an id, so an element of the view with `id="boink-flags"` does not take its place |
+| `id` and `name` from request data | An element's `id` or `name` can take the place of one that page scripts look up, or of a property of its form. Put a prefix before it (`user-` and the value) |
 
 ### CSP
 

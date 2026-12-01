@@ -950,16 +950,14 @@ unit_tests() {
 	crt "${srcs[@]}" || UNIT_FAILS=$((UNIT_FAILS + 1))
 }
 
-# XS1d: tag and attribute names from the model (tests/blitz/m0/names.roc; the XS1 (f) probe's
-# payloads TAG|NAME|VALUE) on the plain host: no payload panics. Columns after the payload, of
-# a --boink-ui run (the harness checks the render law after each step): `law` the script
-# passes, `nolaw` it ends with exit 1 on the render law; first the mount, then a switch away
-# from the payload. The two `nolaw` payloads are limits of the printed text, not of the
-# reader, until XS1 (f) refuses such names: `a>b` prints one element more than the engine
-# counted, so its text stays when the block goes; the value of `x="` runs to the end of the
-# input, which is another one for a template than for the whole page. A payload with a hole in
-# the markup its name swallows has a ref that names no node: the fatal error of each applier
-# (exit 3), never an index panic (134).
+# XS1d, XS1 (f): tag and attribute names from the model (tests/blitz/m0/names.roc; the XS1 (f)
+# probe's payloads TAG|NAME|VALUE, with |hole for a text hole in the element) on the plain host.
+# The engine and `View.render` refuse a name that is none (names.zig), so every payload keeps
+# the render law, which the harness checks after each step. Columns after the payload, of a
+# --boink-ui run: `law` the script passes; first the mount, then a switch away from the
+# payload. And no payload panics the reader or ends in the fatal error of a ref that names no
+# node (exit 3): that error is tested on both appliers by the spec host mutants parser-protos
+# and opdom-ref-path.
 names() {
 	local exe out=$OUT/names code fails=0 runs=0 p mount swap k want esc
 	exe=$(build_app tests/blitz/m0/names.roc) || return 1
@@ -980,24 +978,11 @@ names() {
 			code=0
 			timeout 60 "$exe" --boink-ui "$out/ui.txt" > "$out/out" 2> "$out/err" || code=$?
 			runs=$((runs + 1))
-			case $want in
-			law) [ $code -eq 0 ] ;;
-			*) [ $code -eq 1 ] && grep -q 'FAIL render law' "$out/out" "$out/err" ;; # no pipe: under pipefail, cat dies of grep's early exit
-			esac || { echo "blitz: FAIL names --boink-ui $p ($k): exit $code, expected $want"; tail -n 3 "$out/out" "$out/err"; fails=$((fails + 1)); }
+			{ [ "$want" = law ] && [ $code -eq 0 ]; } || { echo "blitz: FAIL names --boink-ui $p ($k): exit $code, expected $want"; tail -n 3 "$out/out" "$out/err"; fails=$((fails + 1)); }
 		done
 	done < tests/blitz/m0/names.tsv
-	p='div|x="| y=|hole'
-	printf 'args "%s"\n' "${p//\"/\\\"}" > "$out/ui.txt"
-	for k in opdom "blitz applier"; do
-		code=0
-		if [ "$k" = opdom ]; then set -- --boink-run "$p"; else set -- --boink-ui "$out/ui.txt"; fi
-		timeout 60 "$exe" "$@" > "$out/out" 2> "$out/err" || code=$?
-		runs=$((runs + 1))
-		if [ $code -ne 3 ] || ! grep -q "^\[host\] FATAL: $k: template [0-9]*: ref 0 (path \[0, 0\]) names no node" "$out/err"; then
-			echo "blitz: FAIL names $1: exit $code, expected 3 and the $k's ref message"; tail -3 "$out/err"; fails=$((fails + 1))
-		fi
-	done
-	[ $fails -eq 0 ] && echo "blitz: pass names ($runs runs, no panic; a ref that names no node is fatal, exit 3, on both appliers)"
+	[ $runs -eq 36 ] || { echo "blitz: FAIL names: $runs runs, expected 36"; fails=$((fails + 1)); }
+	[ $fails -eq 0 ] && echo "blitz: pass names ($runs runs, the render law held, no panic)"
 	[ $fails -eq 0 ]
 }
 
