@@ -634,6 +634,11 @@ jobs:
     if: needs.select.outputs.outside == 'true'
     runs-on: macos-15
     timeout-minutes: 15
+    env:
+      # The Xcode of the release host (as the release builds it): Swift of Xcode 26 refers to
+      # _swift_coroFrameAlloc, which the Command Line Tools' SDK 15.5 does not export. The
+      # libhost cache key holds it; select-xcode fails when the image does not have it.
+      XCODE: Xcode_16.4.app
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
