@@ -59,7 +59,7 @@ server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 # Ready when this server holds the port (ss names its pid) and answers: the port can be taken
 # between the check above and the bind, and the tests must never run against that other server.
-ours() { ! command -v ss >/dev/null || ss -ltnpH "sport = :$port" 2>/dev/null | grep -q "pid=$server,"; }
+ours() { ! command -v ss >/dev/null || grep -q "pid=$server," <<<"$(ss -ltnpH "sport = :$port" 2>/dev/null)"; }
 for _ in $(seq 100); do
   kill -0 $server 2>/dev/null || { echo "dev server exited (port $port in use?)" >&2; exit 1; }
   ours && curl -sf -o /dev/null "$JOY_E2E_URL/counter/" && break

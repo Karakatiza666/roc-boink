@@ -1044,7 +1044,7 @@ fiberpf() {
 			case $want in *:*) says=${want#*:} want=${want%%:*} ;; esac
 			runs=$((runs + 1))
 			timeout 60 "$exe" $args > "$dir/out" 2>&1 || code=$?
-			if ! echo "$code" | grep -qxE "$want"; then
+			if ! grep -qxE "$want" <<<"$code"; then
 				echo "blitz: FAIL fiberpf --opt=$opt $args: exit $code, expected $want"
 				tail -5 "$dir/out"
 				fails=$((fails + 1))
