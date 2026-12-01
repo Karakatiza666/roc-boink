@@ -14,7 +14,9 @@
 #                                 target x64glibc removed), Host.roc, Worker.roc, LICENSE-UPL,
 #                                 THIRD_PARTY_LICENSES.md, UPSTREAM.md, and
 #                                 targets/arm64mac/libhost.a (the release build; no stubs)
-#           bin/boink             the template compiler
+#           bin/boink             the template compiler, built here for aarch64-macos.15.0 and
+#                                 the baseline CPU (any Apple silicon Mac with macOS 15), not
+#                                 for the build machine; minos over 15.0 fails the packing
 #           bin/boink-macos-stubs   the link stubs from the Mac's SDK (platforms/macos/sdk/)
 #           bin/boink-macos-bundle  NAME.app of a built app, ad-hoc signed (platforms/macos/sdk/)
 #           libexec/macos-sysroot.py  the sysroot helper of boink-macos-stubs
@@ -32,21 +34,21 @@
 #       macos-sysroot, or a header that does not name core by its release URL fails the
 #       packing. A host that is not the release build, or has a symbol of the test build,
 #       fails it too (`host-check`).
-#       --dry-run (any OS): no host, no archive; the bundles, the staged tree and its checks,
+#       --dry-run (any OS): no host, no archive; boink cross-built, the bundles, the staged tree and its checks,
 #       then the staged files are listed. Runs on Linux.
 #       BASE_URL overrides the release URL base (release.sh's default for VERSION).
 #   scripts/package-macos.sh host-check
 #       the test code rule on platforms/macos/targets/arm64mac/libhost.a: targets/arm64mac/
 #       variant is `release` and `nm` finds no symbol of host/test/*.swift and no engine test
-#       entry (test hooks add 0 B to a release build). macOS only.
+#       entry (test hooks add 0 B to a release build); and no object of it has a minos over
+#       15.0 (scripts/macos-minos.py). macOS only.
 #   scripts/package-macos.sh prime HOME OUT_DIR
 #       put the bundles of OUT_DIR/manifest-macos.json into the Roc cache of HOME
 #       (HOME/.cache/roc/packages) from a server on 127.0.0.1, as a download of their
 #       release URLs would (the CI smoke test: the URLs are not uploaded yet).
 #
 # Needs: tools/roc/roc (ROC), python3, tar; for `sdk` without --dry-run a Mac with
-# scripts/macos.sh host (release) and tools/zig/zig build boink run first (BOINK, default
-# zig-out/bin/boink). Bash 3.2 is enough (no GNU find or sha256sum).
+# scripts/macos.sh host (release) run first, and tools/zig/zig (ZIG) for boink. Bash 3.2 is enough (no GNU find or sha256sum).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -57,6 +59,9 @@ case $roc in /*) ;; *) roc=$ROOT/$roc ;; esac
 PF=platforms/macos
 TARGET=$PF/targets/arm64mac
 REL=$ROOT/.tmp/macos-release
+ZIG=${ZIG:-$ROOT/tools/zig/zig}
+# The minimum macOS of everything shipped (as scripts/macos.sh SWIFT_TARGET and build.zig `mac`).
+MIN_MACOS=15.0
 # shellcheck source=scripts/release-lib.sh
 . scripts/release-lib.sh
 
@@ -85,7 +90,20 @@ host_check() {
 	grep -q 'class StepRun' $PF/host/test/*.swift && grep -q 'class Transcript' $PF/host/test/*.swift \
 		&& grep -q 'class FakeClock' $PF/host/test/*.swift && grep -q 'struct SpecLoc' $PF/host/test/*.swift \
 		&& grep -q 'boink_engine_test_' $PF/engine/root.zig || die "a TEST_SYMBOLS name is no longer in the test sources"
+	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$lib" >&2 || die "$lib has an object for a newer macOS than $MIN_MACOS"
 	echo "package-macos: host-check: $lib is the release build with 0 symbols of the test build" >&2
+}
+
+# boink_dist OUT: boink for any Apple silicon Mac with macOS MIN_MACOS, on any build machine.
+# `zig build boink` targets the build machine (its CPU features and its macOS version). The
+# frontend schemas are modules (build.zig addSchemas, package-blitz.sh boink_dist).
+boink_dist() {
+	"$ZIG" build-exe -OReleaseSafe -fstrip -target "aarch64-macos.$MIN_MACOS" -mcpu=baseline \
+		--dep core_boink --dep html_boink --dep dvui_boink --dep macos_boink -Mroot=zig/boink/src/main.zig \
+		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon \
+		-Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon \
+		-femit-bin="$1" --cache-dir "$REL/boink-cache" >&2 || die "boink did not build"
+	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$1" >&2 || die "bin/boink does not run on every Mac with macOS $MIN_MACOS"
 }
 
 # replace FILE OLD NEW: replace the text; fail when it is not there (as release.sh).
@@ -242,8 +260,6 @@ sdk() {
 	local base=${BASE_URL:-https://github.com/Karakatiza666/roc-boink/releases/download/$version}
 	base=${base%/}
 	local name="roc-boink-macos-$version-arm64-macos"
-	local boink=${BOINK:-zig-out/bin/boink}
-	[ -x "$boink" ] || die "$boink is missing: run tools/zig/zig build boink"
 	[ $dry = 1 ] || host_check
 	python3 -I scripts/licenses-check.py || die "the license files do not agree with the tree"
 
@@ -278,7 +294,7 @@ sdk() {
 		mkdir -p "$top/$TARGET"
 		cp "$TARGET/libhost.a" "$top/$TARGET/libhost.a"
 	fi
-	cp "$boink" "$top/bin/boink"
+	boink_dist "$top/bin/boink"
 	cp $PF/sdk/boink-macos-stubs $PF/sdk/boink-macos-bundle "$top/bin/"
 	chmod 755 "$top/bin/"*
 	cp scripts/macos-sysroot.py "$top/libexec/"

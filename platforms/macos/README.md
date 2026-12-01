@@ -81,7 +81,7 @@ The link is part of `roc build`: it reads `libhost.a` and the stubs from `target
 
 Gatekeeper: apps are signed ad-hoc, not with a Developer ID, and not notarized. An app you build on your own Mac runs. A copy sent to another Mac through a browser, mail or AirDrop is quarantined and blocked: on that Mac, run `xattr -dr com.apple.quarantine MyApp.app`, or use System Settings, Privacy & Security, Open Anyway. The same holds for the SDK when a browser downloads it: use `curl`, or run `xattr -dr com.apple.quarantine` on the unpacked directory.
 
-`scripts/package-macos.sh sdk VERSION` makes the SDK on a Mac (after `scripts/macos.sh host` and `tools/zig/zig build boink`); `--dry-run` stages it on any OS without the host. It bundles `roc-boink-core` and `roc-boink-appkit` as `scripts/release.sh` does and writes `manifest-macos.json`; `scripts/release-check-macos.sh manifest.json manifest-macos.json` checks that the two halves of a release name the same bundles.
+`scripts/package-macos.sh sdk VERSION` makes the SDK on a Mac (after `scripts/macos.sh host`; it builds `bin/boink` itself, for macOS 15.0 and the baseline CPU); `--dry-run` stages it on any OS without the host. It bundles `roc-boink-core` and `roc-boink-appkit` as `scripts/release.sh` does and writes `manifest-macos.json`; `scripts/release-check-macos.sh manifest.json manifest-macos.json` checks that the two halves of a release name the same bundles.
 
 ## Runner jobs
 

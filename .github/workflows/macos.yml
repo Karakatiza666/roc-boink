@@ -650,12 +650,9 @@ jobs:
       - name: release host
         shell: bash
         run: scripts/macos.sh host 2>&1 | tee host.log
-      - name: test code check (0 B)
+      - name: test code check (0 B), minos of libhost.a
         shell: bash
         run: scripts/package-macos.sh host-check 2>&1 | tee host-check.log
-      - name: build boink
-        shell: bash
-        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
       - name: package
         shell: bash
         run: scripts/package-macos.sh sdk "$VERSION" 2>&1 | tee package.log
