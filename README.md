@@ -81,10 +81,10 @@ On a machine that many sessions share, run each build or test through `scripts/j
 
 | Tier | Slots (locks in `.tmp/`) | MemoryMax | Swap | Timeout |
 |---|---|---|---|---|
-| heavy | 2: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock` | 16G | 0 | 600 s at most |
+| heavy | 3: `heavy.lock` (the lock that `flock .tmp/heavy.lock` users take), `heavy2.lock`, `heavy3.lock` | 16G | 0 | 600 s at most |
 | medium | 2: `medium1.lock`, `medium2.lock` | 6G | 0 | 600 s at most |
 
-A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
+A job runs as medium when its measured peak is about 4 GB or less, so it has headroom under 6G. A build of the Roc compiler is always heavy. A zig build of the Roc compiler itself (40G) holds all three heavy slots. Peaks measured with `--peak` (worktree with a cold Zig cache, `-Droc=tools/roc/roc`):
 
 | Job | Peak | Tier |
 |---|---|---|

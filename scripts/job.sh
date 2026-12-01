@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # Run one job in a memory-capped scope, holding a slot of its tier for the job's lifetime.
-# Many sessions share this machine: two heavy jobs run at a time, and two medium jobs may
+# Many sessions share this machine: three heavy jobs run at a time, and two medium jobs may
 # run beside them. The slot counts are HEAVY_SLOTS and MEDIUM_SLOTS below (one line each).
 #
 #   scripts/job.sh heavy|medium [--timeout N] [--peak] -- COMMAND [ARG...]
 #
 #   tier    slots                              MemoryMax  swap  timeout
-#   heavy   2  .tmp/heavy.lock, heavy2.lock     16G        0     600 s at most
+#   heavy   3  .tmp/heavy.lock, heavy2.lock,    16G        0     600 s at most
+#              heavy3.lock
 #   medium  2  .tmp/medium1.lock, medium2.lock  6G         0     600 s at most
 #
 # Which tier: a job whose measured memory.peak is at most about 4 GB runs as medium (it
-# leaves headroom under 6G); a build of the Roc compiler is always heavy. The jobs measured
+# leaves headroom under 6G); a build of the Roc compiler is always heavy. A zig build of the
+# Roc compiler itself (MemoryMax=40G) holds all three heavy slots: 40G + 2 x 16G + 2 x 6G
+# would be over app.slice's 78G. The jobs measured
 # so far and their peaks are in README.md, "Capped jobs". A job not listed there runs as
 # heavy with --peak until its peak is known.
 #
 # The locks are in the main checkout's .tmp/ (from `git rev-parse --git-common-dir`), so
 # the same slots count from every worktree. Heavy slot 1 is heavy.lock, the lock that
-# `flock .tmp/heavy.lock CMD` and `.tmp/heavy-run` users take, and slot 2 is heavy2.lock (as
-# in heavy-run), so all of them count against each other. A job waits for whichever slot of
+# `flock .tmp/heavy.lock CMD` and `.tmp/heavy-run` users take, and slots 2 and 3 are heavy2.lock
+# and heavy3.lock (as in heavy-run), so all of them count against each other. A job waits for whichever slot of
 # its tier frees first: flock(1) cannot wait on two locks at once, so the wrapper tries every
 # slot without blocking, then waits in the kernel on one slot for up to 1 s (flock -w 1),
 # then on the next, and so on: no busy loop, and a slot that frees is taken within about a
@@ -36,7 +39,7 @@
 # inside its caller's scope). Do not wrap job.sh or a JOB_TIER ci.sh in `flock heavy.lock`:
 # the inner heavy job would wait for the outer one.
 set -u
-HEAVY_SLOTS=2  # heavy.lock heavy2.lock ...
+HEAVY_SLOTS=3  # heavy.lock heavy2.lock heavy3.lock ...
 MEDIUM_SLOTS=2 # medium1.lock medium2.lock ...
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 # mono: seconds on CLOCK_MONOTONIC, which stops while the machine is suspended
