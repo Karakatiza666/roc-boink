@@ -9,8 +9,6 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `hostlib/intern.zig` | `host/host.rs`, ported to Zig |
 | `hostlib/wordbuf.zig` | `host/host.rs`, ported to Zig |
 | `hostlib/canary.zig` | `host/host.rs`, ported to Zig |
-| `hostlib/engine/lis.zig` | `host/host.rs`, ported to Zig |
-| `hostlib/engine/keyed.zig` | The keyed diff of `host/host.rs`, adapted |
 | `hostlib/alloc.zig` | The exported functions and the 16-byte block header of `host/host.rs`. The allocator itself is not Joy's |
 | `platforms/web/host/host.zig` | The entry points, event and reply plumbing of `host/host.rs`, ported to Zig |
 | `platforms/web/www/runtime.js` | Parts of `www/runtime.js` (the command loop, interned names, effects; the shape of the refusal of `javascript:` URLs and of event handler attributes (`on` and a letter), `refuses`) |

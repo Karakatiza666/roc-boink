@@ -477,3 +477,257 @@ test "the number of allocations does not grow with the list" {
     }
     try t.expectEqual(count[0], count[1]);
 }
+
+// ---- brute force, scratch contents, mount, keys that share a hash ----
+
+/// The length of a longest strictly increasing subsequence, over all subsets.
+fn bruteLis(xs: []const u32) usize {
+    var best: usize = 0;
+    var set: usize = 0;
+    next: while (set < @as(usize, 1) << @intCast(xs.len)) : (set += 1) {
+        var last: ?u32 = null;
+        for (xs, 0..) |x, k| {
+            if (set >> @intCast(k) & 1 == 0) continue;
+            if (x == NO) continue :next;
+            if (last) |l| if (x <= l) continue :next;
+            last = x;
+        }
+        best = @max(best, @popCount(set));
+    }
+    return best;
+}
+
+test "markStay: random windows, with repeats, against all subsets" {
+    var prng = std.Random.DefaultPrng.init(11);
+    const r = prng.random();
+    for (0..2_000) |_| {
+        var xs: [12]u32 = undefined;
+        for (&xs) |*x| x.* = if (r.uintLessThan(u8, 4) == 0) NO else r.uintLessThan(u32, 12);
+        const hi = r.uintAtMost(usize, 10);
+        const lo = r.uintAtMost(usize, hi);
+        const before = xs;
+        var out: [3][12]u32 = @splat(@splat(7));
+        const n = lis.markStay(&xs, lo, hi, &out[0], &out[1], &out[2]);
+        try t.expectEqual(before, xs);
+        try t.expectEqual(bruteLis(xs[lo..hi]), n);
+        for (&out) |*arr| for (arr, 0..) |v, k| if (k < lo or k >= hi) try t.expectEqual(7, v);
+        var last: ?u32 = null;
+        var set: usize = 0;
+        for (xs, out[0]) |x, s| {
+            if (s == 7) continue;
+            try t.expectEqual(1, s);
+            try t.expect(x != NO);
+            if (last) |l| try t.expect(x > l);
+            last = x;
+            set += 1;
+        }
+        try t.expectEqual(n, set);
+    }
+}
+
+test "markStay: a window near the largest index, and bad pointers for an empty one" {
+    const xs = [_]u32{ NO - 1, NO, NO - 3, NO - 2 };
+    var stay: [4]u32 = @splat(0);
+    var a: [4]u32 = undefined;
+    var b: [4]u32 = undefined;
+    try t.expectEqual(2, lis.markStay(&xs, 0, 4, &stay, &a, &b));
+    try t.expectEqual([4]u32{ 0, 0, 1, 1 }, stay);
+    const p: [*]u32 = @ptrFromInt(16);
+    try t.expectEqual(0, lis.markStay(p, 0, 0, p, p, p));
+    try t.expectEqual(0, lis.markStay(p, 9, 9, p, p, p));
+}
+
+fn randomKeys(r: std.Random, buf: [][]const u8) void {
+    // Short names collide in the list; the empty key is one of them.
+    const names = [_][]const u8{ "", "a", "b", "c", "ab", "ba", "\x00", "a\x00", "\xff", "e", "f", "g" };
+    for (buf) |*k| k.* = names[r.uintLessThan(usize, names.len)];
+}
+
+// ---- contents of scratch and of reused memory ----
+
+/// Values that look valid: a constant, the position, NO_MATCH, or random small indexes.
+fn fillWords(r: std.Random, words: []u32, kind: usize) void {
+    for (words, 0..) |*w, i| w.* = switch (kind) {
+        0 => 0,
+        1 => 1,
+        2 => @intCast(i),
+        3 => @intCast(words.len - i),
+        4 => NO,
+        else => r.uintLessThan(u32, 24),
+    };
+}
+
+test "markStay: the scratch contents do not matter" {
+    var prng = std.Random.DefaultPrng.init(15);
+    const r = prng.random();
+    for (0..500) |_| {
+        var xs: [16]u32 = undefined;
+        for (&xs, 0..) |*x, i| x.* = @intCast(i);
+        r.shuffle(u32, &xs);
+        for (&xs) |*x| if (r.uintLessThan(u8, 4) == 0) {
+            x.* = NO;
+        };
+        const hi = r.uintAtMost(usize, 16);
+        const lo = r.uintAtMost(usize, hi);
+        var first: ?[16]u32 = null;
+        for (0..6) |ka| for (0..6) |kb| {
+            var stay: [16]u32 = @splat(0);
+            var a: [16]u32 = undefined;
+            var b: [16]u32 = undefined;
+            fillWords(r, &a, ka);
+            fillWords(r, &b, kb);
+            _ = lis.markStay(&xs, lo, hi, &stay, &a, &b);
+            if (first) |f| try t.expectEqual(f, stay) else first = stay;
+        };
+    }
+}
+
+/// Fills every block it gives out. (In Debug and ReleaseSafe `std.mem.Allocator` writes over
+/// the fill; in the other modes `plan` sees it.)
+const Filler = struct {
+    r: std.Random,
+    kind: usize,
+
+    const vtable: std.mem.Allocator.VTable = .{
+        .alloc = alloc,
+        .resize = std.mem.Allocator.noResize,
+        .remap = std.mem.Allocator.noRemap,
+        .free = free,
+    };
+
+    fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const f: *Filler = @ptrCast(@alignCast(ctx));
+        const p = t.allocator.rawAlloc(len, alignment, ra) orelse return null;
+        if (alignment == std.mem.Alignment.of(u32)) {
+            const words: [*]u32 = @ptrCast(@alignCast(p));
+            fillWords(f.r, words[0 .. len / 4], f.kind);
+        } else @memset(p[0..len], @intFromBool(f.kind != 0));
+        return p;
+    }
+
+    fn free(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        t.allocator.rawFree(memory, alignment, ra);
+    }
+};
+
+test "plan and firstDuplicate: the contents of new memory do not matter" {
+    var prng = std.Random.DefaultPrng.init(16);
+    const r = prng.random();
+    for (0..300) |_| {
+        var old_buf: [10][]const u8 = undefined;
+        var new_buf: [10][]const u8 = undefined;
+        const old = old_buf[0..r.uintAtMost(usize, 10)];
+        const new = new_buf[0..r.uintAtMost(usize, 10)];
+        randomKeys(r, old);
+        randomKeys(r, new);
+        const p = try keyed.plan(t.allocator, old, new);
+        defer p.deinit(t.allocator);
+        const dup = try keyed.firstDuplicate(t.allocator, old);
+        for (0..6) |kind| {
+            var filler: Filler = .{ .r = r, .kind = kind };
+            const gpa: std.mem.Allocator = .{ .ptr = &filler, .vtable = &Filler.vtable };
+            const q = try keyed.plan(gpa, old, new);
+            defer q.deinit(gpa);
+            try t.expectEqualSlices(u32, p.m4n, q.m4n);
+            try t.expectEqualSlices(bool, p.stay, q.stay);
+            try t.expectEqualSlices(bool, p.used, q.used);
+            try t.expectEqual(dup, try keyed.firstDuplicate(gpa, old));
+        }
+    }
+}
+
+// ---- mount ----
+
+test "plan: a mount, or a clear, reads no key" {
+    // Reading any of these keys faults.
+    const bad: [*]const u8 = @ptrFromInt(16);
+    const keys: [1_000][]const u8 = @splat(bad[0..1_000]);
+    const p = try keyed.plan(t.allocator, &.{}, &keys);
+    defer p.deinit(t.allocator);
+    for (p.m4n, p.stay) |m, s| try t.expect(m == NO and !s);
+    // Debug fills new memory with 0xaa, which reads as false: look at the bytes.
+    try t.expect(std.mem.allEqual(u8, std.mem.sliceAsBytes(p.stay), 0));
+    try t.expectEqual(1_000, p.m4n.len);
+    const q = try keyed.plan(t.allocator, &keys, &.{});
+    defer q.deinit(t.allocator);
+    try t.expectEqual(1_000, q.used.len);
+    for (q.used) |u| try t.expect(!u);
+}
+
+// ---- keys that share a hash ----
+
+// MurmurHash64A: the multiplier, and its inverse modulo 2^64.
+const M: u64 = 0xc6a4a7935bd1e995;
+const M_INVERSE: u64 = blk: {
+    // Newton's iteration doubles the correct low bits each round, from 3.
+    var x: u64 = M;
+    for (0..5) |_| x *%= 2 -% M *% x;
+    break :blk x;
+};
+
+fn fold(x: u64) u64 {
+    return x ^ (x >> 47); // its own inverse
+}
+
+/// The 16-byte key with the first word `first` and the hash `want`: the hash, undone step by
+/// step to the second word.
+fn unhash(first: u64, want: u64) [16]u8 {
+    const before = (16 *% M ^ fold(first *% M) *% M) *% M;
+    const after = fold(fold(want) *% M_INVERSE);
+    const second = fold((after *% M_INVERSE ^ before) *% M_INVERSE) *% M_INVERSE;
+    var out: [16]u8 = undefined;
+    std.mem.writeInt(u64, out[0..8], first, .little);
+    std.mem.writeInt(u64, out[8..], second, .little);
+    return out;
+}
+
+test "a key and a longer one that starts with it, with one hash, are two keys" {
+    const short = unhash(5, 77);
+    const word = std.mem.readInt(u64, short[8..], .little);
+    // The short key and one more word, solved as in `unhash`.
+    const one = (24 *% M ^ fold(5 *% M) *% M) *% M;
+    const before = (one ^ fold(word *% M) *% M) *% M;
+    const after = fold(fold(77) *% M_INVERSE);
+    const third = fold((after *% M_INVERSE ^ before) *% M_INVERSE) *% M_INVERSE;
+    var long: [24]u8 = undefined;
+    long[0..16].* = short;
+    std.mem.writeInt(u64, long[16..], third, .little);
+    const both = [_][]const u8{ &short, &long };
+    try t.expectEqual(null, try keyed.firstDuplicate(t.allocator, &both));
+    for (0..2) |i| {
+        const p = try keyed.plan(t.allocator, both[i..][0..1], both[1 - i ..][0..1]);
+        defer p.deinit(t.allocator);
+        try t.expectEqual(NO, p.m4n[0]);
+    }
+}
+
+test "2,000 keys that share half of the hash, or all of it" {
+    const n = 2_000;
+    var text: [n][16]u8 = undefined;
+    var old: [n][]const u8 = undefined;
+    var new: [n][]const u8 = undefined;
+    for (0..3) |shared| {
+        for (&text, &old, 0..) |*s, *k, j| {
+            const i: u64 = j;
+            s.* = switch (shared) {
+                0 => unhash(5, i << 32 | 77), // the low half
+                1 => unhash(5, 77 << 32 | i), // the high half
+                else => unhash(i, 77), // all of it
+            };
+            k.* = s;
+        }
+        try t.expectEqual(null, try keyed.firstDuplicate(t.allocator, &old));
+        new = old;
+        std.mem.reverse([]const u8, &new);
+        const p = try keyed.plan(t.allocator, &old, &new);
+        defer p.deinit(t.allocator);
+        for (p.m4n, 0..) |m, k| try t.expectEqual(n - 1 - k, m);
+        try t.expectEqual(n - 1, p.moves());
+        // Absent keys with the same hash.
+        const q = try keyed.plan(t.allocator, old[0 .. n / 2], old[n / 2 ..]);
+        defer q.deinit(t.allocator);
+        for (q.m4n) |m| try t.expectEqual(NO, m);
+        old[n - 1] = old[3];
+        try t.expectEqual([2]usize{ 3, n - 1 }, try keyed.firstDuplicate(t.allocator, &old));
+    }
+}

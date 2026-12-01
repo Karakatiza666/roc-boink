@@ -24,4 +24,4 @@ Who uses which part:
 
 `zig build test` runs the tests of `hostlib` and of `engine/` (`build.zig:222` to `227`, `590` to `596`).
 
-`mem.zig`, `roc.zig`, `intern.zig`, `wordbuf.zig`, `canary.zig` and `engine/lis.zig` are adapted from Joy (Apache-2.0): [licenses/joy](../licenses/joy/README.md).
+`mem.zig`, `roc.zig`, `intern.zig`, `wordbuf.zig` and `canary.zig` are adapted from Joy (Apache-2.0): [licenses/joy](../licenses/joy/README.md).

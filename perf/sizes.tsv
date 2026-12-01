@@ -1,24 +1,24 @@
 # perf/sizes.tsv: release sizes in bytes, made by scripts/perf-record.sh sizes --update (docs/BOINK_BENCHMARKS.md 3, 4). Do not edit by hand, except a budget: raise it in a commit that says why
 # columns: key, bytes, budget ("-": recorded, not gated)
-# commit: 6b5811d dirty
-# date: 2026-11-30T14:48:18Z
-# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-43-generic, governor powersave, load 9.83 14.26 14.66
+# commit: 3e167dc8 dirty
+# date: 2026-12-01T19:17:44Z
+# machine: AMD Ryzen AI 9 HX 370 w/ Radeon 890M, 24 threads, 91 GiB, kernel 7.0.0-43-generic, governor powersave, load 9.23 8.01 8.63
 # browser: - (no browser: sizes only)
 # driver: -
 # flavor: web/size: release (release-ops for a template app), --opt=size; web/speed: the same, --opt=speed; scripts/roc-build-app.sh with --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576; runtime.js.br: Brotli quality 11, Node zlib
 # tools: roc nightly-2026-11-15-f25da45, zig 0.17.0, node v26.7.0, boink 0.17.0
 # hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release
-web/size/counter.wasm	76794	77072
-web/size/jsbench.wasm	98979	100502
-web/size/todomvc.wasm	122594	123600
-web/size/stress.wasm	149253	151573
-web/size/shared.wasm	103073	104144
-web/size/outer_tpl.wasm	75593	75856
-web/size/widgets.wasm	327215	330704
-web/size/jsbench_tpl.wasm	87788	88201
-web/size/todomvc_tpl.wasm	105399	106454
-web/speed/jsbench_tpl.wasm	107285	107850
-web/size/parts_tpl.wasm	114158	-
+web/size/counter.wasm	77148	77184
+web/size/jsbench.wasm	99335	100502
+web/size/todomvc.wasm	122948	123600
+web/size/stress.wasm	149608	151573
+web/size/shared.wasm	103428	104144
+web/size/outer_tpl.wasm	75947	75968
+web/size/widgets.wasm	327569	330704
+web/size/jsbench_tpl.wasm	88144	88201
+web/size/todomvc_tpl.wasm	105755	106454
+web/speed/jsbench_tpl.wasm	107668	107850
+web/size/parts_tpl.wasm	114512	-
 web/runtime.js.raw	88063	88125
 web/runtime.js.br	24904	24939
 dvui/headless/libhost.a	3645828	-

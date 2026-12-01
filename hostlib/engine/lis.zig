@@ -1,33 +1,46 @@
-//! Longest increasing subsequence for keyed reconcile. Matched children on the
-//! LIS stay in place; the others move. Used by the `each` reconcile (keyed.zig).
-//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig.
+//! Longest strictly increasing subsequence by patience sorting: Schensted 1961; Fredman,
+//! "On computing the length of longest increasing subsequences", 1975.
 
-pub const NO_MATCH: u32 = 0xFFFF_FFFF;
+const std = @import("std");
 
-/// Set `stay[k] = 1` for each k in [lo, hi) on one LIS of the old positions
-/// `m4n[k]`. Entries equal to NO_MATCH are skipped. `tails` and `prevl` are
-/// scratch of at least `hi` words. Returns the LIS length.
-pub fn markStay(m4n: [*]const u32, lo: usize, hi: usize, stay: [*]u32, tails: [*]u32, prevl: [*]u32) usize {
-    var len: usize = 0;
+/// The entry of a new item, which has no old index.
+pub const NO_MATCH: u32 = std.math.maxInt(u32);
+
+/// Sets `stay[k] = 1` at the positions k of one longest strictly increasing subsequence of
+/// `m4n[lo..hi)` without its `NO_MATCH` entries, and returns the length. Other entries of
+/// `stay` are left alone. The scratch arrays have at least `hi` items, with any contents.
+pub fn markStay(m4n: [*]const u32, lo: usize, hi: usize, stay: [*]u32, scratch_a: [*]u32, scratch_b: [*]u32) usize {
+    // The top card of each pile; they increase strictly from left to right.
+    const tops = scratch_a + lo;
+    // The pile that the card of each position went to.
+    const pile_of = scratch_b;
+    var piles: usize = 0;
     for (lo..hi) |k| {
-        const v = m4n[k];
-        if (v == NO_MATCH) continue;
-        var a: usize = 0;
-        var b = len;
-        while (a < b) {
-            const mid = (a + b) / 2;
-            if (m4n[tails[mid]] < v) a = mid + 1 else b = mid;
+        const card = m4n[k];
+        pile_of[k] = NO_MATCH;
+        if (card == NO_MATCH) continue;
+        // Deal the card on the leftmost pile whose top is not below it, or on a new pile.
+        var pile: usize = 0;
+        var len = piles;
+        while (len > 0) {
+            const half = len / 2;
+            if (tops[pile + half] < card) {
+                pile += half + 1;
+                len -= half + 1;
+            } else len = half;
         }
-        prevl[k] = if (a > 0) tails[a - 1] else NO_MATCH;
-        tails[a] = @intCast(k);
-        if (a == len) len += 1;
+        tops[pile] = card;
+        pile_of[k] = @intCast(pile);
+        if (pile == piles) piles += 1;
     }
-    if (len > 0) {
-        var k = tails[len - 1];
-        while (k != NO_MATCH) {
-            stay[k] = 1;
-            k = prevl[k];
-        }
+    // The last card dealt on the pile to the left before a card was its top then: it is lower.
+    var left = piles;
+    var k = hi;
+    while (left > 0) {
+        k -= 1;
+        if (pile_of[k] != left - 1) continue;
+        stay[k] = 1;
+        left -= 1;
     }
-    return len;
+    return piles;
 }

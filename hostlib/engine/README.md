@@ -6,8 +6,8 @@ One engine in Zig for every Boink host. A host gives it a comptime type `H`; the
 |---|---|---|
 | `engine.zig` | 2,636 | Blocks, cells, precompiled hole tracking, refresh, gates, handler modes, debug check. `H` interface in the header (lines 14 to 44) |
 | `compile.zig` | 1,539 | Template compiler: the flat ops of `packages/core/Template.roc` to templates, `.html` or `.tree` output; read and write sets (`pathSet` line 477, `writeMask` line 499) |
-| `keyed.zig` | 175 | Keyed reconcile plan for an `each` |
-| `lis.zig` | 59 | Longest increasing subsequence |
+| `keyed.zig` | 150 | Keyed reconcile plan for an `each` |
+| `lis.zig` | 46 | Longest increasing subsequence |
 | `root.zig` | 17 | Module entry |
 | `compile_html_test.zig`, `compile_tree_test.zig` | 817 | Tests of the two outputs |
 

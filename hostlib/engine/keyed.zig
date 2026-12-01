@@ -1,120 +1,150 @@
-//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
-//! Keyed reconcile plan for an `each`: which old item each new key keeps, and
-//! which kept items stay in place (one LIS). The rest move.
+//! Keyed list reconcile: which old item each new key keeps, with the fewest moves.
 
 const std = @import("std");
 const lis = @import("lis.zig");
+const Allocator = std.mem.Allocator;
 
+/// The `m4n` entry of a new item.
 pub const NO_MATCH = lis.NO_MATCH;
 
-fn hash(key: []const u8) usize {
-    var h: u32 = 2166136261;
-    for (key) |b| {
-        h ^= b;
-        h *%= 16777619;
-    }
-    return h;
-}
-
+/// What `plan` returns. The caller owns it.
 pub const Plan = struct {
-    /// Old index for each new key, or NO_MATCH for a new item.
+    /// For each new key: the old index of the item it keeps, or `NO_MATCH`.
     m4n: []u32,
-    /// True for each new key whose old item stays in place.
+    /// For each new key: its item is kept and does not move.
     stay: []bool,
-    /// True for each old item that is kept.
+    /// For each old key: a new key keeps its item.
     used: []bool,
 
-    pub fn deinit(p: Plan, gpa: std.mem.Allocator) void {
+    /// Frees the plan; `gpa` is the allocator given to `plan`.
+    pub fn deinit(p: Plan, gpa: Allocator) void {
         gpa.free(p.m4n);
         gpa.free(p.stay);
         gpa.free(p.used);
     }
 
-    /// Kept items that move.
+    /// The number of kept items that move.
     pub fn moves(p: Plan) usize {
         var n: usize = 0;
-        for (p.m4n, p.stay) |m, s| {
-            if (m != NO_MATCH and !s) n += 1;
-        }
+        for (p.m4n, p.stay) |m, s| n += @intFromBool(m != NO_MATCH and !s);
         return n;
     }
 };
 
-/// The first holder of a duplicate key wins. A later duplicate is a new item.
-pub fn plan(gpa: std.mem.Allocator, old: []const []const u8, new: []const []const u8) !Plan {
-    const m4n = try gpa.alloc(u32, new.len);
-    errdefer gpa.free(m4n);
-    const used = try gpa.alloc(bool, old.len);
-    errdefer gpa.free(used);
-    const stay = try gpa.alloc(bool, new.len);
-    errdefer gpa.free(stay);
-    @memset(m4n, NO_MATCH);
-    @memset(used, false);
-    @memset(stay, false);
-    if (old.len <= 8) {
-        for (new, 0..) |nk, k| {
-            for (old, 0..) |ok, j| {
-                if (std.mem.eql(u8, nk, ok)) {
-                    if (!used[j]) {
-                        m4n[k] = @intCast(j);
-                        used[j] = true;
-                    }
-                    break;
+/// A hash table of key indexes: open addressing with double hashing (Knuth vol. 3, 6.4,
+/// algorithm D).
+const Table = struct {
+    /// A power of two of them; an index into the key list, or `NO_MATCH` if empty.
+    slots: []u32,
+    /// For each index in the table: the second hash of its key.
+    tags: []u32,
+
+    fn slotCount(n: usize) usize {
+        // More than n + n / 2, so a probe always ends at an empty slot.
+        return @as(usize, 2) << std.math.log2_int(usize, (n + n / 2) | 1);
+    }
+
+    /// The length of the memory of a table for `n` keys.
+    fn words(n: usize) usize {
+        return n + slotCount(n);
+    }
+
+    fn init(memory: []u32, n: usize) Table {
+        const t: Table = .{ .tags = memory[0..n], .slots = memory[n..][0..slotCount(n)] };
+        @memset(t.slots, NO_MATCH);
+        return t;
+    }
+
+    /// The index in the table whose key is `key`, or `NO_MATCH`. An absent key is entered
+    /// as `add`, if that is not null.
+    fn find(t: Table, keys: []const []const u8, key: []const u8, add: ?u32) u32 {
+        const h = hash(key);
+        var at: usize = h[0];
+        // An odd step visits every slot.
+        while (true) : (at +%= h[1] | 1) {
+            const slot = &t.slots[at & (t.slots.len - 1)];
+            const j = slot.*;
+            if (j == NO_MATCH) {
+                if (add) |new| {
+                    slot.* = new;
+                    t.tags[new] = h[1];
                 }
+                return NO_MATCH;
             }
-        }
-    } else {
-        // Open addressing over FNV-1a. A slot holds old index + 1; 0 is empty.
-        // (std.HashMap needs __multi3, which the wasm link does not have.)
-        var cap: usize = 16;
-        while (cap < old.len * 2) cap *= 2;
-        const table = try gpa.alloc(u32, cap);
-        defer gpa.free(table);
-        @memset(table, 0);
-        for (old, 0..) |ok, j| {
-            var at = hash(ok) & (cap - 1);
-            while (table[at] != 0) : (at = (at + 1) & (cap - 1)) {
-                if (std.mem.eql(u8, old[table[at] - 1], ok)) break;
-            } else table[at] = @intCast(j + 1);
-        }
-        for (new, 0..) |nk, k| {
-            var at = hash(nk) & (cap - 1);
-            while (table[at] != 0) : (at = (at + 1) & (cap - 1)) {
-                const j = table[at] - 1;
-                if (std.mem.eql(u8, old[j], nk)) {
-                    if (!used[j]) {
-                        m4n[k] = j;
-                        used[j] = true;
-                    }
-                    break;
-                }
-            }
+            if (t.tags[j] == h[1] and equal(keys[j], key)) return j;
         }
     }
-    const scratch = try gpa.alloc(u32, 3 * new.len);
-    defer gpa.free(scratch);
-    const s32 = scratch[0..new.len];
-    @memset(s32, 0);
-    _ = lis.markStay(m4n.ptr, 0, new.len, s32.ptr, scratch[new.len..].ptr, scratch[2 * new.len ..].ptr);
-    for (s32, 0..) |s, k| stay[k] = s == 1;
-    return .{ .m4n = m4n, .stay = stay, .used = used };
+};
+
+/// MurmurHash64A (Austin Appleby, 2008, public domain) with seed 0, as its low and its high
+/// half.
+fn hash(key: []const u8) [2]u32 {
+    const m = 0xc6a4a7935bd1e995;
+    var h: u64 = key.len *% @as(u64, m);
+    var rest = key;
+    while (rest.len >= 8) : (rest = rest[8..]) {
+        var k = std.mem.readInt(u64, rest[0..8], .little) *% m;
+        k = (k ^ (k >> 47)) *% m;
+        h = (h ^ k) *% m;
+    }
+    if (rest.len > 0) {
+        for (rest, 0..) |c, i| h ^= @as(u64, c) << @intCast(8 * i);
+        h *%= m;
+    }
+    h = (h ^ (h >> 47)) *% m;
+    h ^= h >> 47;
+    return .{ @truncate(h), @truncate(h >> 32) };
 }
 
-/// A key that is not unique: the indexes of its first two holders, or null.
-/// For the debug check of the keys of an `each` (docs 6.7).
-pub fn firstDuplicate(gpa: std.mem.Allocator, ks: []const []const u8) !?[2]usize {
-    var cap: usize = 16;
-    while (cap < ks.len * 2) cap *= 2;
-    const table = try gpa.alloc(u32, cap);
-    defer gpa.free(table);
-    @memset(table, 0);
-    for (ks, 0..) |k, n| {
-        var at = hash(k) & (cap - 1);
-        while (table[at] != 0) : (at = (at + 1) & (cap - 1)) {
-            const j = table[at] - 1;
-            if (std.mem.eql(u8, ks[j], k)) return .{ j, n };
-        }
-        table[at] = @intCast(n + 1);
+// A byte loop: std.mem.eql is larger in wasm.
+fn equal(a: []const u8, b: []const u8) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |x, y| if (x != y) return false;
+    return true;
+}
+
+/// Matches each key of `new` with the first old item of that key, for the first new use of
+/// it, and marks a largest set of kept items that stay in place.
+pub fn plan(gpa: Allocator, old: []const []const u8, new: []const []const u8) !Plan {
+    var p: Plan = .{ .m4n = &.{}, .stay = &.{}, .used = &.{} };
+    errdefer p.deinit(gpa);
+    p.m4n = try gpa.alloc(u32, new.len);
+    p.stay = try gpa.alloc(bool, new.len);
+    p.used = try gpa.alloc(bool, old.len);
+    @memset(p.m4n, NO_MATCH);
+    @memset(p.stay, false);
+    @memset(p.used, false);
+    if (old.len == 0 or new.len == 0) return p;
+
+    // The table first, then, when the matching is done, the three arrays of markStay.
+    const n = new.len;
+    const work = try gpa.alloc(u32, @max(Table.words(old.len), 3 * n));
+    defer gpa.free(work);
+
+    const table: Table = .init(work, old.len);
+    for (old, 0..) |key, j| _ = table.find(old, key, @intCast(j));
+    for (new, p.m4n) |key, *m| {
+        const j = table.find(old, key, null);
+        if (j == NO_MATCH or p.used[j]) continue;
+        p.used[j] = true;
+        m.* = j;
+    }
+
+    const marks = work[0..n];
+    @memset(marks, 0);
+    _ = lis.markStay(p.m4n.ptr, 0, n, marks.ptr, work[n..].ptr, work[2 * n ..].ptr);
+    for (p.stay, marks) |*s, mark| s.* = mark != 0;
+    return p;
+}
+
+/// The lowest index whose key occurs before it, as `.{ first index of that key, it }`.
+pub fn firstDuplicate(gpa: Allocator, ks: []const []const u8) !?[2]usize {
+    const memory = try gpa.alloc(u32, Table.words(ks.len));
+    defer gpa.free(memory);
+    const table: Table = .init(memory, ks.len);
+    for (ks, 0..) |key, b| {
+        const a = table.find(ks, key, @intCast(b));
+        if (a != NO_MATCH) return .{ a, b };
     }
     return null;
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `hostlib/engine/lis.zig` and `keyed.zig` are written again from a behavior specification and carry no Joy notice; a mount no longer hashes keys, and the key hash is MurmurHash64A.
+
 - LX2: a hole no longer goes stale when the scan of free names misses one of its reads (BOINK_CONSOLIDATE LX2, done; docs/TEMPLATES_DESIGN.md 5.5). A read of `todos` beside `todos.count_if(|t| t.done)` was not in the hole's mask when it came after a label `todos:` in a `for` pattern, in a match arm after another one on its line, in a multi-line string, in the other code of an attribute, or in a constant: a write of `todos[].title` did not refresh the hole. Each token of a name must now be a read that boink found; if not, the hole reads the name whole.
 - LX1: boink no longer stops on a match with a lambda in one arm, then an arm with no lambda and a comma (BOINK_CONSOLIDATE LX1, done). The scan of free names went back to the scope of a lambda whose arm had ended: `reached unreachable code`, exit 134.
 - R1b: the Blitz SDK archive has the license text of everything in it (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md`, `licenses/`; `scripts/blitz-licenses.py` fails when a crate of the build has no text), `zig/boink/licenses/` lists and holds the files of a `boink` archive, every example, test and script from Joy has a notice line where its type takes a comment (but `examples/todomvc_tpl/TodoMvc.boink` and its copy `examples/blitz/todomvc_tpl/TodoMvc.boink`, whose source hash is in a golden), and `scripts/licenses-check.py` checks these (`tests/release/licenses_test.py`: its mutants).
