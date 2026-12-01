@@ -3,7 +3,7 @@
 Boink, the Shpadoinkle architecture in Roc.
 
 > **Frozen: the DVUI desktop platform.** As of 2026-11-21 the DVUI platform (`platforms/dvui`, `packages/dvui`, `docs/dvui`) gets bug fixes only, no new features. The web platform is not affected.
-> It is superseded by the Blitz-based `desktop` platform, which is in development.
+> It is superseded by the Blitz platform (`platforms/blitz`).
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](docs/gpu/DVUI-FROZEN.md).
 
@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb` (`sudo apt install xvfb`) for the desktop platform's window checks (`desktop-window`, `desktop-windows`, `desktop-dev-window`, `desktop-a11y`): they run on a hidden X display, so no window opens on yours.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb` (`sudo apt install xvfb`) for the desktop platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display, so no window opens on yours.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
@@ -108,12 +108,12 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build spec-dvui` | 1.3 GiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
 | `zig build macos-engine-test` | 265 MiB | medium |
-| `zig build spec-desktop` (desktop host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
-| `zig build spec-desktop-1`, `spec-desktop-2` (desktop host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
+| `zig build spec-blitz` (desktop host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
+| `zig build spec-blitz-1`, `spec-blitz-2` (desktop host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
-| `scripts/desktop.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
+| `scripts/blitz.sh host` (cargo build of the desktop host) | 5.0 GiB | heavy |
 
-`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the desktop specs `zig build spec-desktop` are the parts `spec-desktop-1` and `spec-desktop-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-desktop` and its parts, the `desktop-test-*` parts) is heavy unless `scripts/desktop.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
+`zig build test` is the four parts `test-roc`, `test-native`, `test-node` (CI4) and `e2e-native` (the TestHost programs of `tests/native`, SP5h), the browser suite is the parts `e2e-web-1` to `e2e-web-7` (CI5), and the desktop specs `zig build spec-blitz` are the parts `spec-blitz-1` and `spec-blitz-2` (every other spec each, SP5k): `scripts/ci.sh` runs each as its own step, after the step `apps` (with `-Dprebuilt-apps`, so a part does not build the apps again). `scripts/ci.sh` times each step on `CLOCK_MONOTONIC`, so a suspend does not count; the time includes the wait for a slot, so a part's own run time is the `[job] ran` line of its log. A step that builds the desktop host when it is stale (`spec-blitz` and its parts, the `blitz-test-*` parts) is heavy unless `scripts/blitz.sh host` ran first. A job that is not in the table runs as heavy with `--peak` until its peak is known.
 
 ## Boink block platform
 
@@ -368,7 +368,7 @@ Every host uses one engine (`hostlib/engine/`) and one core package. A new front
 | `hostlib/engine/` (engine, template compiler, keyed reconcile, LIS; no tests) | 3,367 Zig | every host |
 | `packages/core/` | 3,747 Roc | every host |
 | Web adapter (`platforms/web/host/`, `platforms/web/www/runtime.js`) | 3,432 Zig, 1,595 JS | web |
-| Desktop adapter (`platforms/desktop/engine/`) | 2,633 Zig | Blitz desktop |
+| Desktop adapter (`platforms/blitz/engine/`) | 2,633 Zig | Blitz desktop |
 | DVUI adapter (`platforms/dvui/host/engine/`) | 499 Zig | DVUI |
 
 | A new target gets | A new target writes |

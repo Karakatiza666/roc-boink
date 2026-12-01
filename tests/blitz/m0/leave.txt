@@ -1,0 +1,15 @@
+# Step A4 (docs/ANIMATION_DESIGN.md 8.3): tests/blitz/queue/leave.roc with no Blitz
+# document (the M0 driver). Nothing plays here, so every leave ends at once: the nodes go
+# in the step that removed the part. The render law is checked after every step.
+click #a
+expect count #pa 1
+click #a
+expect count #pa 0
+click #b
+click #b
+expect count #pb 0
+click #g
+expect count #gin 1
+click #g
+expect count #pg 0
+expect law

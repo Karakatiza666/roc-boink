@@ -1,10 +1,10 @@
 ; tests/parity/todos/todos_flip.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the L3 TodoMVC
+; Blitz runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the L3 TodoMVC
 ; (examples/todomvc) has `Html.animate(Anim.flip({}))` on the root of each todo, and the
 ; template TodoMVC (examples/todomvc_tpl) has `animate:flip` on its <li>;
 ; scripts/parity-web.sh runs this script against both. A remove slides the todos after it up
-; to their places (400 ms, Svelte's cubic out). The web half: the desktop's L3 todos
-; (examples/desktop/todos.roc) has its own script, tests/desktop/m3/todos-flip.scm. The page
+; to their places (400 ms, Svelte's cubic out). The web half: the Blitz host's L3 todos
+; (examples/blitz/todos.roc) has its own script, tests/blitz/m3/todos-flip.scm. The page
 ; has no stylesheet and the row heights come from the font, so the script reads the motion
 ; (animations, `expect animating`) and the end (no transform), not the distances.
 (test "Parity todos_flip (examples/todomvc_tpl)"

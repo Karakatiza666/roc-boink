@@ -1,7 +1,7 @@
 # react record of tests/spec/specs/react_ix.scm: the counts of its expect-react checkpoints on each runner (docs/BOINK_SPECS.md 17.5)
 # written by scripts/react.sh update; edit only through it. "-": the runner does not run the spec, or has no count of the kind
 # kinds: delta calls keys ix awaits settles updates writes starts cancels ends hole; gauge running blocks; ok or broken law check
-# columns: checkpoint kind native web desktop dvui dvui-walk
+# columns: checkpoint kind native web blitz dvui dvui-walk
 mount	calls	-	7	7	-	-
 mount	keys	-	3	3	-	-
 mount	ix	-	0	0	-	-

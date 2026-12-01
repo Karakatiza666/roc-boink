@@ -119,7 +119,7 @@ Budget practice: one push per real attempt, with only the jobs the step needs in
 | Starter and player (M19 b, d) | audio (D9), ports (D8: `<boink:port>` and an audio session as a port service), `file_button`, storage, lyrics. The visualizer's Gallery mode waits for audio and files too |
 | Metal (D12) | `SurfaceMetal.swift`, `SurfaceShaders.swift`, `AVTiming.swift` are not taken: a surface with shader sources reports `fallback` |
 | Cleanup queue, open items | M10: a `startAwait` that does not set `ACT_BLOCK` survives its mutant (no path depends on it). M6 and M7: the focusin and focusout pin and the text-entry rule have no spec (no focus step). M16: the rotation sign and the FLIP axis direction are checked by ratios only. M12: stale timeout timers stay in the scheduler heap (harmless). Windowed each: no animation on scroll (user decision 2026-11-28): the engine must emit no animation record for rows a windowed each mounts or unmounts by scrolling (a shared-engine change, cleared with the engine owner, not built). The Linux `zig build macos-engine-test` nm-check step fails locally while the build exits 0 and the CI `engine` job is green: cause not found. Proposals for the owners: check only the blocks a select write could change in the convention check (spec runs only), a node mirror as an array by handle with attributes by index (`tests/macos/bench.md`). Unsettled: `store_struct` and `store_tag` add no visibility edge in the Roc compiler's `arc_solve.zig`, so a value stored into a struct that later crosses to a worker might keep a non-atomic count |
-| For the merge into master | `macos-ci` goes to the core owner, who rebases and gates it. M18's `de14d79` and `391e2e7` changed the shared glue generator `platforms/desktop/glue/ZigGlue.roc` (final decrements `acq_rel`, uniqueness checks as an atomic `acquire` load) and regenerated `platforms/desktop/engine/roc_platform_abi.zig` and the macOS glue; the web and DVUI glue were not regenerated and the desktop gates (`desktop-host`, `desktop-test-*`) were not run on this branch |
+| For the merge into master | `macos-ci` goes to the core owner, who rebases and gates it. M18's `de14d79` and `391e2e7` changed the shared glue generator `platforms/blitz/glue/ZigGlue.roc` (final decrements `acq_rel`, uniqueness checks as an atomic `acquire` load) and regenerated `platforms/blitz/engine/roc_platform_abi.zig` and the macOS glue; the web and DVUI glue were not regenerated and the desktop gates (`blitz-host`, `blitz-test-*`) were not run on this branch |
 
 ### 1.4 What was never run on a real Mac by a person
 
@@ -201,7 +201,7 @@ A reply is a boxed function, as on the web platform: the host calls it with `{ m
 | Tasks, workers | `tasks.zig`, `workers.zig` | the task layer on the DVUI scheduler (M9, HTTP wait tokens M12); the worker pool and its stop and crash containment (M18) |
 | Test host | `linux_host.zig`, `scene_eval.zig`, `anim_eval.zig`, `test_root.zig` | the Linux test target (M0): a recording sink, the step and spec modes, scene and keyframe evaluators; test entries are in `boink_engine_test.h` and cost the release library 0 B |
 | Records | `ops.zig`, `boink_engine.h` | the 36-byte `boink_op` and its codes |
-| Glue | `roc_platform_abi.zig` | `roc glue platforms/desktop/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
+| Glue | `roc_platform_abi.zig` | `roc glue platforms/blitz/glue/ZigGlue.roc` of `platforms/macos/main.roc` |
 | Tests | `adapter_test.zig`, `nm_check.zig` | the T4 replay on the adapter with a fake Roc; the symbol check of the aarch64-macos library |
 
 Engine options: sets on, gates off, the convention check a start flag (`BOINK_START_CHECK`), no style groups, the animation hooks `intro`, `leave`, `revive`, `flip` and `onLeave` (M14), the `startAwait` hook (M10), and a mount does not write a false boolean [source: platforms/macos/engine/adapter.zig:25-28, :113-125]. The leftover `hint_quiet` option is removed (2026-11-28; the engine has read none since C4c).
@@ -420,7 +420,7 @@ One PR to roc-shpadoinkle with:
 
 ### 4.2 Changes to shared parts
 
-A change to `hostlib/engine`, `packages/core`, `packages/html`, `platforms/web`, `platforms/desktop` or `zig/boink` goes in the same PR. Keep such changes few and small. For each one, the PR description gives:
+A change to `hostlib/engine`, `packages/core`, `packages/html`, `platforms/web`, `platforms/blitz` or `zig/boink` goes in the same PR. Keep such changes few and small. For each one, the PR description gives:
 
 | Field | Content |
 |---|---|

@@ -1,5 +1,5 @@
 ; tests/parity/frame/frame_tween.txt as a spec (docs/BOINK_SPECS.md 6.5, SP3e), on the web
-; and desktop runners with the same lines: a linear tween of 200 ms stepped by a frame
+; and Blitz runners with the same lines: a linear tween of 200 ms stepped by a frame
 ; subscription (step A9, docs/ANIMATION_DESIGN.md 8.7). The first frame after `to` starts it
 ; (`advance 0`: a frame at the same time). A frame calls only the 3 holes that read `bar`
 ; (its show, `#bar`, `#barbox`). The subscription goes when the value settled: no frame is
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/frame/frame_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-subs 0)

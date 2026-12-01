@@ -1,5 +1,5 @@
 ; tests/parity/anim/anim_events.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Desktop work queue Q8, step A3: transition and
+; Blitz runners with the same lines. Desktop work queue Q8, step A3: transition and
 ; animation events (Blitz patch 0037) reach the app's handlers through the router, as any DOM
 ; event. #a1's animationstart comes with the first resolve, its animationend after 1 s; #t1's
 ; transitionrun bubbles to #boxes; its transitionend comes when it completes, transitioncancel
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/anim/anim_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (advance 0)

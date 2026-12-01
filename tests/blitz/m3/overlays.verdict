@@ -1,0 +1,24 @@
+test "Blitz m3/overlays"
+ok 1 click css "#menu-btn"
+ok 2 expect-count css "#menu" 1
+ok 3 expect-visible css "#item-Open"
+ok 4 click css "#item-Open"
+ok 5 expect-count css "#menu" 0
+ok 6 expect-text css "#status" "picked Open; scrolled no; resized 0; saves 0"
+ok 7 click css "#open"
+ok 8 expect-count css "#dialog" 1
+ok 9 host "expect" "rects" "tests/blitz/m3/goldens/overlays-dialog.rects"
+ok 10 click css "#backdrop"
+ok 11 expect-count css "#dialog" 0
+ok 12 expect-attr css "#tab-a" "class" "on"
+ok 13 click css "#open"
+ok 14 press focused "Escape"
+ok 15 expect-count css "#dialog" 0
+ok 16 click css "#menu-btn"
+ok 17 press focused "Escape"
+ok 18 expect-count css "#menu" 0
+ok 19 click css "#tab-b"
+ok 20 expect-attr css "#tab-b" "class" "on"
+ok 21 expect-text css "#pane-b" "The second tab, with more text in it."
+ok 22 expect-law
+passed 22 of 22

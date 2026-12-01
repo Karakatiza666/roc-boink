@@ -1,0 +1,16 @@
+# Milestone M0 (docs/gpu/blitz-design.md 11): examples/blitz/counter.roc, headless.
+# Run by `scripts/blitz.sh test`; the output must equal counter.expected.
+expect text #count "0"
+expect model "{ count: 0 }"
+click #increment
+click #increment
+click #increment
+expect text #count "3"
+click #decrement
+expect text #count "2"
+expect model "{ count: 2 }"
+expect count button 2
+expect attr button#increment id "increment"
+expect dom "<div><button id=\"decrement\">-</button><span id=\"count\">2</span><button id=\"increment\">+</button></div>"
+click span#count
+expect law

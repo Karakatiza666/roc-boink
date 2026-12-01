@@ -1,8 +1,0 @@
-# Dev mode level 3 and the tasks of `init!` (tests/desktop/dev/keep_init.roc): the task
-# `init!` starts counts this start in `boots`; three clicks; `dev save`.
-until 3000 expect text #boots "boots 1"
-click #inc
-click #inc
-click #inc
-expect text #inc "count 3"
-dev save

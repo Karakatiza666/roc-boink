@@ -1,12 +1,12 @@
 ; tests/parity/builtin/builtin_custom_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on
-; the web and desktop runners with the same lines. Step D4b (docs/ANIMATION_DESIGN.md 8.5.7):
+; the web and Blitz runners with the same lines. Step D4b (docs/ANIMATION_DESIGN.md 8.5.7):
 ; revival of `Anim.custom`. Shown again at 100 ms of its outro (t = 0.5), the intro starts at
 ; the progress the outro had reached.
 (test "Parity builtin_custom_revive"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle3"))

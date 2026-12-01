@@ -1,0 +1,21 @@
+args "@BASE@/u"
+# Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/uploads.roc (the
+# html port of examples/dvui/uploads.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/uploads.roc on the real host (phase 12): 3 slots by `when!`, 4 PUTs
+# of 250,000 bytes per file (100 ms each at the server, 1 s for f3), f4 part 1 fails
+# with 500; Cancel all cancels the running row in its request; Retry runs it again.
+real
+expect running 1
+click #add
+click #add
+click #add
+click #add
+click #add
+expect texts div.item "file 0 0% RunningRetry" "file 1 0% RunningRetry" "file 2 0% RunningRetry" "file 3 0% QueuedRetry" "file 4 0% QueuedRetry"
+until 5000 expect texts div.item "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 0% RunningRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+click #cancel
+expect texts div.item "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 0% CanceledRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+until 2000 expect running 1
+click button @6
+until 8000 expect texts div.item "file 0 100% DoneRetry" "file 1 100% DoneRetry" "file 2 100% DoneRetry" "file 3 100% DoneRetry" "file 4 26% Failed(\"HTTP 500\")Retry"
+until 2000 expect running 1

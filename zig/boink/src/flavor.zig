@@ -2,9 +2,9 @@
 //! the edits of a set of axes. Each axis edit is defined once here; `Text` holds the
 //! per-platform text it finds. `table` maps (platform, axes) to the file name.
 //!
-//!   boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
-//!   boink flavor --pick --platform=web|desktop --axes=ops,keep     prints the file name
-//!   boink flavor --list --platform=web|desktop                     prints "file axes" rows
+//!   boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
+//!   boink flavor --pick --platform=web|blitz --axes=ops,keep       prints the file name
+//!   boink flavor --list --platform=web|blitz                       prints "file axes" rows
 //!
 //! | Axis    | Edit                                                                      |
 //! |---------|---------------------------------------------------------------------------|
@@ -18,7 +18,7 @@
 
 const std = @import("std");
 
-pub const Platform = enum { web, desktop };
+pub const Platform = enum { web, blitz };
 
 pub const Axes = struct {
     ops: bool = false,
@@ -63,7 +63,7 @@ pub const Axes = struct {
 pub const Row = struct { platform: Platform, axes: Axes, file: []const u8 };
 
 /// Every valid flavor. The empty axes are main.roc itself. Web: dev needs ops; release
-/// excludes keep and dev. Desktop: no release axis (one host links every app).
+/// excludes keep and dev. Blitz: no release axis (one host links every app).
 pub const table = [_]Row{
     .{ .platform = .web, .axes = .{}, .file = "main.roc" },
     .{ .platform = .web, .axes = .{ .release = true }, .file = "release.roc" },
@@ -74,12 +74,12 @@ pub const table = [_]Row{
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true }, .file = "ops-keep.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .dev = true }, .file = "dev.roc" },
     .{ .platform = .web, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "dev-keep.roc" },
-    .{ .platform = .desktop, .axes = .{}, .file = "main.roc" },
-    .{ .platform = .desktop, .axes = .{ .ops = true }, .file = "ops.roc" },
-    .{ .platform = .desktop, .axes = .{ .keep = true }, .file = "keep.roc" },
-    .{ .platform = .desktop, .axes = .{ .ops = true, .keep = true }, .file = "ops_keep.roc" },
-    .{ .platform = .desktop, .axes = .{ .ops = true, .dev = true }, .file = "ops_dev.roc" },
-    .{ .platform = .desktop, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "ops_keep_dev.roc" },
+    .{ .platform = .blitz, .axes = .{}, .file = "main.roc" },
+    .{ .platform = .blitz, .axes = .{ .ops = true }, .file = "ops.roc" },
+    .{ .platform = .blitz, .axes = .{ .keep = true }, .file = "keep.roc" },
+    .{ .platform = .blitz, .axes = .{ .ops = true, .keep = true }, .file = "ops_keep.roc" },
+    .{ .platform = .blitz, .axes = .{ .ops = true, .dev = true }, .file = "ops_dev.roc" },
+    .{ .platform = .blitz, .axes = .{ .ops = true, .keep = true, .dev = true }, .file = "ops_keep_dev.roc" },
 };
 
 /// The flavor file name of (platform, axes), or null when the platform has no such flavor.
@@ -95,7 +95,7 @@ pub fn rowOf(p: Platform, file: []const u8) ?Row {
 }
 
 /// The flavor that an app header names: its `platform "..."` path ends in
-/// `platforms/web/<file>` or `platforms/desktop/<file>` with a file of `table`.
+/// `platforms/web/<file>` or `platforms/blitz/<file>` with a file of `table`.
 /// Null: another platform (a URL, a test platform).
 pub fn appPlatform(src: []const u8) ?Row {
     const key = "platform \"";
@@ -134,7 +134,7 @@ const web_text: Text = .{
     .debug_exports = "\"debug_on\", \"debug_report\", \"heap_live\", \"live_templates\", \"stat_compiles\", \"stat_probes\", \"stat_allocs\", \"stat_alloc_bytes\", \"stat_all\", \"stat_keys\", \"keep_save\", \"keep_put\", \"keep_status\", ",
 };
 
-const desktop_text: Text = .{
+const blitz_text: Text = .{
     .keep_after = null,
     .lower = "view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)\n",
     .ops = "view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await_checked(part, ctx_for, settle_for!, settle_roots)))\n",
@@ -145,7 +145,7 @@ const desktop_text: Text = .{
 fn textOf(p: Platform) Text {
     return switch (p) {
         .web => web_text,
-        .desktop => desktop_text,
+        .blitz => blitz_text,
     };
 }
 
@@ -267,9 +267,9 @@ pub fn make(a: std.mem.Allocator, p: Platform, src: []const u8, from: []const u8
 }
 
 const usage =
-    \\usage: boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
-    \\       boink flavor --pick --platform=web|desktop --axes=ops,keep
-    \\       boink flavor --list --platform=web|desktop
+    \\usage: boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
+    \\       boink flavor --pick --platform=web|blitz --axes=ops,keep
+    \\       boink flavor --list --platform=web|blitz
     \\axes: ops keep dev release nosets
     \\
 ;
@@ -408,7 +408,7 @@ const test_main = "platform \"\"\n" ++
 
 test "pick: the table and the invalid points" {
     try std.testing.expectEqualStrings("dev-keep.roc", pick(.web, .{ .ops = true, .keep = true, .dev = true }).?);
-    try std.testing.expectEqualStrings("ops_keep_dev.roc", pick(.desktop, try Axes.parse("dev,keep,ops")).?);
+    try std.testing.expectEqualStrings("ops_keep_dev.roc", pick(.blitz, try Axes.parse("dev,keep,ops")).?);
     try std.testing.expectEqualStrings("nosets-release.roc", pick(.web, try Axes.parse("release,nosets")).?);
     try std.testing.expect(pick(.web, .{ .release = true, .keep = true }) == null);
     try std.testing.expectError(error.UnknownAxis, Axes.parse("ops,kep"));
@@ -418,32 +418,32 @@ test "pick: the table and the invalid points" {
     const web = appPlatform("app [Model] {\n\tpf: platform \"../../platforms/web/release.roc\",\n}\n").?;
     try std.testing.expect(web.platform == .web and web.axes.eql(.{ .release = true }));
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"../platforms/web/gates.roc\" }") == null);
-    const desk = appPlatform("app [Model] { pf: platform \"../platforms/desktop/main.roc\" }").?;
-    try std.testing.expect(desk.platform == .desktop and desk.axes.eql(.{}));
+    const desk = appPlatform("app [Model] { pf: platform \"../platforms/blitz/main.roc\" }").?;
+    try std.testing.expect(desk.platform == .blitz and desk.axes.eql(.{}));
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"https://x/y.tar.zst\" }") == null);
     try std.testing.expect(appPlatform("app [Model] { pf: platform \"../tests/pf/main.roc\" }") == null);
     // One row per (platform, axes).
     for (table, 0..) |r, i| for (table[i + 1 ..]) |q| try std.testing.expect(!(r.platform == q.platform and r.axes.eql(q.axes)));
 }
 
-test "make: desktop ops, keep and dev in one requires block" {
+test "make: blitz ops, keep and dev in one requires block" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    const got = try make(a, .desktop, test_main, "main.roc", .{ .ops = true, .keep = true, .dev = true }, &fail);
+    const got = try make(a, .blitz, test_main, "main.roc", .{ .ops = true, .keep = true, .dev = true }, &fail);
     defer a.free(got);
     try std.testing.expect(std.mem.startsWith(u8, got, "# Generated by boink flavor from main.roc (axes: ops keep dev). Do not edit.\n"));
     try std.testing.expect(std.mem.indexOf(u8, got, "\t\tview : View(Model),\n\t\t" ++ ops_entry ++ ",\n\t\tkeep : Ctx.Keep(Model)\n\t}\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, got, "inputs_dir: \"targets/dev/\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, got, desktop_text.ops) != null);
+    try std.testing.expect(std.mem.indexOf(u8, got, blitz_text.ops) != null);
     try std.testing.expect(std.mem.indexOf(u8, got, "Err(\"no keep\")") == null);
 }
 
 test "make: a missing anchor names the axis" {
     const a = std.testing.allocator;
     var fail: Fail = .{};
-    // The web text has `Template.lower_await(view, ...)`, not the desktop's `lower_await_checked`.
+    // The web text has `Template.lower_await(view, ...)`, not the Blitz host's `lower_await_checked`.
     try std.testing.expectError(error.Anchor, make(a, .web, test_main, "main.roc", .{ .ops = true }, &fail));
     try std.testing.expectEqualStrings("ops", fail.axis);
     try std.testing.expectEqual(@as(usize, 0), fail.count);
-    try std.testing.expectError(error.NoSuchFlavor, make(a, .desktop, test_main, "main.roc", .{ .release = true }, &fail));
+    try std.testing.expectError(error.NoSuchFlavor, make(a, .blitz, test_main, "main.roc", .{ .release = true }, &fail));
 }

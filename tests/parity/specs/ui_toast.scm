@@ -1,12 +1,12 @@
 ; tests/parity/ui/ui_toast.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the toasts of
+; Blitz runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the toasts of
 ; packages/ui. A new toast fades in and moves up from 8 px below (200 ms here, linear); a
 ; closed one fades out (100 ms) in place.
 (test "Parity ui_toast"
   (setup
     (app "tests/parity/ui/ui_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css ".ui-toast") 0)

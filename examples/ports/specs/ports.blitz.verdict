@@ -1,0 +1,2 @@
+test "Ports: three messages raise the level, then the subscription leaves"
+error 7:5: expect-port-sent does not run on blitz: the Blitz platform has no ports; put it in (only ...) for the other hosts

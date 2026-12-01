@@ -1,0 +1,18 @@
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md; scripts/blitz.sh dev): examples/blitz/todos.roc
+# on the `keep` flavor gets 3 todos, the dark theme and a size, then `dev save` writes the
+# model with `roc_keep_save` (the app's derived JSON codec) to dev-state.model and the state
+# file with `model <bytes>`, as SIGTERM does. keep-load.txt is the next build.
+expect count "#list > div" 0
+type #new "milk"
+key Enter
+type #new "eggs"
+key Enter
+type #new "bread"
+key Enter
+toggle "#list > div:nth-child(2) input"
+type #new "half"
+click #theme
+size 500 400
+expect count "#list > div" 3
+expect law
+dev save

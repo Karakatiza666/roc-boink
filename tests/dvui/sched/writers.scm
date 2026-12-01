@@ -1,15 +1,15 @@
-; Converted from tests/desktop/sched/writers.txt (and its DVUI twin
+; Converted from tests/blitz/sched/writers.txt (and its DVUI twin
 ; tests/dvui/sched/writers.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
 ; SP4e). The writers of a task (X2b, docs/BOINK_TASK_WRITES.md 3.3) on
-; tests/desktop/sched/apps/writers.roc (a port of the DVUI suite's). Each `next` lets the task
+; tests/blitz/sched/apps/writers.roc (a port of the DVUI suite's). Each `next` lets the task
 ; make one write; `expect calls` counts the holes of that write. The click writes nothing
 ; itself, and the task's own set is empty: no hole.
 (test "Sched writers"
   (setup
-    (app "tests/desktop/sched/apps/writers.roc")
+    (app "tests/blitz/sched/apps/writers.roc")
     (app "tests/dvui/apps/writers.roc" dvui)
     (seed 0)
-    (hosts desktop dvui))
+    (hosts blitz dvui))
   (steps
     (click (css "#go"))
     (expect-calls 0)
@@ -34,4 +34,4 @@
     ; The task ends: the defer of `busy` writes `busy`.
     (click (css "#next"))
     (expect-text (css "#busy") "done")
-    (only desktop dvui (host expect running 1))))
+    (only blitz dvui (host expect running 1))))

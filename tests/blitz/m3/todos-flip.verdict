@@ -1,0 +1,29 @@
+test "Blitz m3/todos-flip"
+ok 1 host "type" "#new" "milk"
+ok 2 press focused "Enter"
+ok 3 host "type" "#new" "eggs"
+ok 4 press focused "Enter"
+ok 5 host "type" "#new" "bread"
+ok 6 press focused "Enter"
+ok 7 expect-count css "#list > div" 3
+ok 8 expect-attr css "#list > div" @0 "data-boink-animate" "keyframes duration=400 delay=0 easing=cubic-bezier(0.33,1,0.68,1) frames=0%25{transform:translate(var(--boink-dx),var(--boink-dy))%20scale(var(--boink-sx),var(--boink-sy))}"
+ok 9 expect-animating false
+ok 10 expect-rect css "#list > div" @1 16 94 448 32
+ok 11 expect-rect css "#list > div" @2 16 130 448 32
+ok 12 click css "#list button.remove" @0
+ok 13 expect-count css "#list > div" 2
+ok 14 expect-css css "#list > div" @0 "transform" "matrix(1, 0, 0, 1, 0, 36)"
+ok 15 expect-css css "#list > div" @1 "transform" "matrix(1, 0, 0, 1, 0, 36)"
+ok 16 expect-animating true
+ok 17 advance 400
+ok 18 expect-animating false
+ok 19 expect-css css "#list > div" @0 "transform" "none"
+ok 20 expect-css css "#list > div" @1 "transform" "none"
+ok 21 expect-rect css "#list > div" @0 16 58 448 32
+ok 22 expect-rect css "#list > div" @1 16 94 448 32
+ok 23 expect-law
+ok 24 click css "#list button.remove" @1
+ok 25 expect-count css "#list > div" 1
+ok 26 expect-animating false
+ok 27 expect-law
+passed 27 of 27

@@ -1,14 +1,14 @@
 ; tests/parity/flip/flip_own.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step E4 (docs/ANIMATION_ENGINES.md 12.3): a FLIP of
+; Blitz runners with the same lines. Step E4 (docs/ANIMATION_ENGINES.md 12.3): a FLIP of
 ; items with their own transform. `#o1` (y 200 px) and `#o2` (220 px) have `transform:
 ; translateX(5px)` and `Anim.flip` (200 ms, linear). The FLIP's translate is added to the own
-; transform (`composite: add` on the web, `animation-composition: add` on the desktop): x
+; transform (`composite: add` on the web, `animation-composition: add` on the Blitz host): x
 ; stays 5 px while y goes from old - new to 0.
 (test "Parity flip_own"
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-css (css "#o1") transform "matrix(1, 0, 0, 1, 5, 0)")

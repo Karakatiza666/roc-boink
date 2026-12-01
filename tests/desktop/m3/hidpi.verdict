@@ -1,8 +1,0 @@
-test "Desktop m3/hidpi"
-ok 1 size 480 640 2
-ok 2 host "expect" "rects" "tests/desktop/m3/goldens/layout-2x.rects"
-ok 3 host "expect" "pixels" "tests/desktop/m3/goldens/layout-2x.png"
-ok 4 click css "#tab-b"
-ok 5 expect-count css "#pane-b" 1
-ok 6 expect-law
-passed 6 of 6

@@ -1,0 +1,32 @@
+test "Blitz queue/fixed"
+ok 1 size 400 300 1
+ok 2 click css "#open-layer"
+ok 3 expect-count css "#layer" 1
+ok 4 expect-visible css "#layer-ok"
+ok 5 click css "#layer-ok"
+ok 6 expect-count css "#layer" 0
+ok 7 expect-text css "#log" "layer ok"
+ok 8 click css "#open-layer"
+ok 9 host "pointer" "#layer-backdrop" "0.95" "0.95"
+ok 10 expect-count css "#layer" 0
+ok 11 expect-text css "#log" "layer ok|layer backdrop"
+ok 12 click css "#open-centred"
+ok 13 expect-rect css "#centred" 78 97.5 244 105
+ok 14 expect-visible css "#centred-ok"
+ok 15 click css "#centred-ok"
+ok 16 expect-count css "#centred" 0
+ok 17 click css "#open-centred"
+ok 18 click css "#centred-cancel"
+ok 19 expect-text css "#log" "layer ok|layer backdrop|centred ok|centred cancel"
+ok 20 click css "#open-centred"
+ok 21 host "pointer" "#centred-backdrop" "0.05" "0.95"
+ok 22 expect-count css "#centred" 0
+ok 23 expect-text css "#log" "layer ok|layer backdrop|centred ok|centred cancel|centred backdrop"
+ok 24 wheel css "#tall" 300
+ok 25 expect-scroll 0 300
+ok 26 expect-rect css "#bar" 0 0 400 32
+ok 27 click css "#bar-btn"
+ok 28 expect-text css "#log" "layer ok|layer backdrop|centred ok|centred cancel|centred backdrop|bar"
+ok 29 host "expect" "pixels" "tests/blitz/queue/goldens/fixed-scrolled.png"
+ok 30 expect-law
+passed 30 of 30

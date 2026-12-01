@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_user.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13): a user
+; and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13): a user
 ; transition, `swish` of engines_web.roc, written on `Anim.keyframes`: opacity 0, 0.8, 1 and
 ; translateX 40, 10, 0 px at 0, 50 and 100 % (200 ms, linear). The frames are exact: between
 ; two frames the value is linear in the time. The counter: one parse per spec text. The 4
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-keyframes 4)

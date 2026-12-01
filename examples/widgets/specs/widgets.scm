@@ -1,5 +1,5 @@
-; The `packages/ui` components on the web (examples/widgets; milestone M5 of the desktop
-; platform, the same intents as tests/desktop/m5/ui-*.scm): the select (combobox) with keys,
+; The `packages/ui` components on the web (examples/widgets; milestone M5 of the Blitz
+; platform, the same intents as tests/blitz/m5/ui-*.scm): the select (combobox) with keys,
 ; pointer and an outside click; the menu button; the modal dialog with its focus trap, Escape
 ; and the focus given back; the slider and the colour picker with pointer drags and keys; the
 ; tree view's keys; the table's sorting, column resizing and culled body; a toast. Real

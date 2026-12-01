@@ -1,0 +1,21 @@
+test "Blitz queue/frames"
+ok 1 size 200 300 1
+ok 2 click css "#start"
+ok 3 expect-subs 2
+ok 4 advance 0
+ok 5 expect-text css "#log" "/a0/b0"
+ok 6 advance 10
+ok 7 expect-text css "#log" "/a0/b0/a10"
+ok 8 expect-subs 1
+ok 9 advance 10
+ok 10 expect-text css "#log" "/a0/b0/a10/a20"
+ok 11 expect-subs 2
+ok 12 advance 10
+ok 13 expect-text css "#log" "/a0/b0/a10/a20/a30/c30"
+ok 14 expect-subs 0
+ok 15 expect-frames 6
+ok 16 expect-animating false
+ok 17 advance 10
+ok 18 expect-frames 6
+ok 19 expect-law
+passed 19 of 19

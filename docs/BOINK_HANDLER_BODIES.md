@@ -373,7 +373,7 @@ The generated keydown is the hand lowering cmv of 8.1 (`op_of(ev)` for `op_of(e)
 
 ### 9.3 Gates
 
-On `b28965d` with the R1 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new goldens of 9.1, every example `boink check`), `boink-lsp-test` (with the `match` hover), `e2e-templates` (19 of 19, with the build-and-exec roc shim), `dvui-tpl`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `desktop-host`, `desktop-test-2`, `desktop-test-3`, `sizes`: all pass. `markup.zig` is unchanged, so `scripts/desktop.sh specs_app` was not needed.
+On `b28965d` with the R1 change, each a capped job (16 GB, 600 s), one at a time: `zig build boink-test` (every golden regenerated, the new goldens of 9.1, every example `boink check`), `boink-lsp-test` (with the `match` hover), `e2e-templates` (19 of 19, with the build-and-exec roc shim), `dvui-tpl`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `blitz-host`, `blitz-test-2`, `blitz-test-3`, `sizes`: all pass. `markup.zig` is unchanged, so `scripts/blitz.sh specs_app` was not needed.
 
 ### 9.4 Mutants
 

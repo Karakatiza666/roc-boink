@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_motion.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
+; web and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
 ; builtin_motion.txt on html.Anim (the built-ins on the generic keyframes kind); the expected
 ; values are copied unchanged. Its own notes follow. Step A7 (docs/ANIMATION_DESIGN.md 8.5):
 ; the built-in kinds at fixed times. Each kind plays keyframes from its closed state to the
@@ -9,7 +9,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle"))

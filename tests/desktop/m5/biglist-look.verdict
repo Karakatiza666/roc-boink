@@ -1,6 +1,0 @@
-test "Desktop m5/biglist-look"
-ok 1 wheel css "#list" 3000
-ok 2 wheel css "#tw" 72
-ok 3 host "expect" "rects" "tests/desktop/m5/goldens/biglist-look.rects"
-ok 4 host "expect" "pixels" "tests/desktop/m5/goldens/biglist-look.png"
-passed 4 of 4

@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_reorder.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): a reorder of a
+; Blitz runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): a reorder of a
 ; keyed list with `Anim.flip` (200 ms, linear). The items are 20 px high: `#a` at 80, `#b`
 ; 100, `#c` 120, `#d` 140. Each moved item starts at its old place (a translate) and slides to
 ; its new one: half way at 100 ms, at its new place with no transform at 200 ms.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#a") 0 80 100 20)

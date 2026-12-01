@@ -1,12 +1,12 @@
 ; inspect.scm on the html twin (examples/file_inspector.roc: a file input labeled "Choose
-; file"; a drop on it picks the file, the web rule), on the web and the desktop. On the web the
+; file"; a drop on it picks the file, the web rule), on the web and the Blitz host. On the web the
 ; digest and the read are real work (Web Crypto, a Blob), so their checks wait in bounded
-; `until`s (the desktop's real task layer runs them too; the native runner, with virtual time
+; `until`s (the Blitz host's real task layer runs them too; the native runner, with virtual time
 ; only, refuses `until`), and the URL, a `blob:` one there, is not checked.
 (test "File inspector (html): inspect, save a copy, drop, clear"
   (setup
     (app "examples/file_inspector.roc")
-    (hosts web desktop)
+    (hosts web blitz)
     (file "hello.txt" "text/plain" "hello from a fixture\n")
     (file "notes.md" "text/markdown" "# Notes\n"))
   (steps

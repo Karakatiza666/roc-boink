@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_batch.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. FLIP of two keyed lists in one batch
+; Blitz runners with the same lines. FLIP of two keyed lists in one batch
 ; (docs/ANIMATION_DESIGN.md 8.6). The host keeps the old places of all marked items before the
 ; first op of the batch. `#mix` removes `#x1` from `#xlist` and reverses `#ylist` under it.
 ; The removal comes before the FLIP op of `#ylist`, so a host that keeps the places at that op
@@ -9,7 +9,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 400)
     (expect-rect (css "#x1") 0 280 100 20)

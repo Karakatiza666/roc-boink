@@ -1,5 +1,5 @@
 ; tests/parity/nest/nest_tops.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A5 follow-up (docs/ANIMATION_DESIGN.md 8.4):
+; Blitz runners with the same lines. Step A5 follow-up (docs/ANIMATION_DESIGN.md 8.4):
 ; nest_web.roc, nest_desktop.roc. The top nodes of the leaving item `#y` are top nodes of the
 ; `show` part's range too. Both items are shown at the first mount. `wait N`: N ms of real
 ; time (a task runs), then `advance N`.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/nest/nest_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css "#x") 1)

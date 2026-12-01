@@ -1,0 +1,10 @@
+test "Blitz m3/scheme"
+ok 1 expect-css css "body" "background-color" "rgb(255, 255, 255)"
+ok 2 scheme dark
+ok 3 expect-css css "body" "background-color" "rgb(20, 20, 24)"
+ok 4 expect-css css "#wrap" "color" "rgb(220, 220, 220)"
+ok 5 host "expect" "pixels" "tests/blitz/m3/goldens/layout-dark.png"
+ok 6 scheme light
+ok 7 expect-css css "body" "color" "rgb(20, 20, 20)"
+ok 8 expect-law
+passed 8 of 8

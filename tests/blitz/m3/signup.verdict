@@ -1,0 +1,25 @@
+test "Blitz m3/signup"
+ok 1 expect-attr css "#send" "disabled" ""
+ok 2 expect-count css ".error" 0
+ok 3 host "type" "#email" "ann"
+ok 4 expect-count css ".error" 1
+ok 5 expect-text css ".error" "Not an email"
+ok 6 host "type" "#email" "@x.org"
+ok 7 expect-count css ".error" 0
+ok 8 expect-value css "#email" "ann@x.org"
+ok 9 click css "#green"
+ok 10 expect-text css "#color" "green"
+ok 11 expect-attr css "#send" "disabled" ""
+ok 12 host "toggle" "#agree"
+ok 13 expect-no-attr css "#send" "disabled"
+ok 14 click css "#send"
+ok 15 expect-text css "#status" "sending"
+ok 16 until 2000 expect-text css "#status" "sent to ann@x.org (green)"
+ok 17 host "toggle" "#agree"
+ok 18 expect-attr css "#send" "disabled" ""
+ok 19 host "focus" "#email"
+ok 20 press focused "Enter"
+ok 21 expect-text css "#status" "sending"
+ok 22 until 2000 expect-text css "#status" "sent to ann@x.org (green)"
+ok 23 expect-law
+passed 23 of 23

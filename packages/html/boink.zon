@@ -5,7 +5,7 @@
     // Target selection (docs/BOINK_SCHEMA.md 17.1): an app whose platform file is in one of
     // these directories, or whose platform URL names one of these releases, gets this
     // schema. HTML is also the target when no schema claims the platform.
-    .platforms = .{ "platforms/web", "platforms/desktop" },
+    .platforms = .{ "platforms/web", "platforms/blitz" },
     .releases = .{ "boink-signals", "boink-signals-check" },
     .include = .{"core"},
     // The animation engine (docs/ANIMATION_ENGINES.md 2.3, 9): the module of `transition:`,

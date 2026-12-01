@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # The converter of SP4 (docs/BOINK_CONSOLIDATE.md rows SP4a to SP4c; docs/BOINK_SPECS.md 6.3,
 # the map of every old verb to its spec step): it writes an old `.txt` script of the
-# desktop harness, the DVUI script driver or tests/e2e/parity.mjs as a `.scm` spec, line for
+# Blitz harness, the DVUI script driver or tests/e2e/parity.mjs as a `.scm` spec, line for
 # line, its comments kept. A verb with a spec step becomes that step; a verb only a host's own
 # harness has becomes a `(host ...)` line in an `only` block of that host; a verb the map does
 # not name is an error with its line (the converter never drops a line).
 #
 #   scripts/spec-from-txt.py parity TXT APP OUT [--name NAME] [--hosts HOST...]
 #   scripts/spec-from-txt.py dvui TXT APP OUT [--name NAME] [--hosts HOST...] [--intro TEXT]
-#   scripts/spec-from-txt.py desktop TXT APP OUT [--name NAME] [--first N,...] [--intro TEXT]
+#   scripts/spec-from-txt.py blitz TXT APP OUT [--name NAME] [--first N,...] [--intro TEXT]
 #
-# parity: a tests/parity script (the shared language of parity.mjs and the desktop harness)
-# on its web app, for the web and desktop runners (`(hosts web desktop)`, and `(bare)`: the web
-# page without its stylesheets, as the desktop window; the DVUI drivers
+# parity: a tests/parity script (the shared language of parity.mjs and the Blitz harness)
+# on its web app, for the web and Blitz runners (`(hosts web blitz)`, and `(bare)`: the web
+# page without its stylesheets, as the Blitz window; the DVUI drivers
 # have no app of the html vocabulary). `web: STEP` is `(only web STEP)`; `resub` is the web
 # host line `(host resub)`. `type SEL "t"` is `fill`: parity.mjs typed into an empty field
 # (pressSequentially), which `fill` does too.
@@ -25,8 +25,8 @@
 # selectors `text "T"` and `name "N"` are the text and label locators, any other selector a
 # CSS one, a pick `@n` its `:nth n`; every verb without a spec step is a host line, its
 # files (goldens) made paths from the repo root. A trailing `# comment` becomes a comment line.
-# desktop (SP4c): a tests/desktop harness script (`--boink-ui`, uiscript.rs) on its app of the
-# html vocabulary, for the desktop runner (`(hosts desktop)`). The tokenizer is the dvui
+# blitz (SP4c): a tests/blitz harness script (`--boink-ui`, uiscript.rs) on its app of the
+# html vocabulary, for the Blitz runner (`(hosts blitz)`). The tokenizer is the dvui
 # mode's (script.rs has the same rules). `args` before the first step is a setup item; every
 # SEL is a CSS selector (`@n` its `:nth n`); `key K [N]` is N `(press "K")` steps in the
 # spec's chord spelling (`shift+Tab` is `"Shift+Tab"`, `ctrl+a` `"Control+a"`); `hover` is
@@ -35,7 +35,7 @@
 # and checks (`expect text/value/count/attr/noattr/checked/focus/visible/law/calls/blocks/
 # subs/rect/title "t"/tasks/delta/css/animating/animations/keyframes/frames/entry/scroll
 # viewport`) are those steps; every other verb (`type`, `toggle`, `focus`, `pointer`, ...,
-# `expect rects`, `expect pixels`, `expect model`, ...) is a host line in an `(only desktop
+# `expect rects`, `expect pixels`, `expect model`, ...) is a host line in an `(only blitz
 # ...)` block, a golden made a path from the repo root. The harness takes the first match of
 # a selector, a spec locator wants one: `--first N,...` gives the locators of those script
 # lines `:nth 0` (the lines where the harness's selector matched more than one element).
@@ -231,7 +231,7 @@ def parity(path, app, out, test_name, hosts, intro):
     lines.append(f"(test {q(test_name)}")
     lines.append("  (setup")
     lines.append(f"    (app {q(app)})")
-    # The web page without its stylesheets, as the desktop window (BOINK_SPECS 6.11).
+    # The web page without its stylesheets, as the Blitz window (BOINK_SPECS 6.11).
     lines.append("    (bare)")
     lines.append(f"    (hosts {' '.join(hosts)}))")
     lines.append("  (steps")
@@ -355,7 +355,7 @@ SCRIPT_DIR = "."
 
 
 def from_root(w):
-    """A word naming a file beside the script (a string, or the desktop harness's bare word
+    """A word naming a file beside the script (a string, or the Blitz harness's bare word
     such as `goldens/layout.rects`) as a string path from the repo root."""
     if "/" in w[1]:
         p = os.path.normpath(os.path.join(SCRIPT_DIR, w[1]))
@@ -495,15 +495,15 @@ def dvui(path, app, out, test_name, hosts, intro):
     write_spec(out, intro, head, test_name, f"    (app {q(app)} dvui)", setup, hosts, body)
 
 
-# ---------------------------------------------------------------- desktop (SP4c)
+# ---------------------------------------------------------------- blitz (SP4c)
 
-DESKTOP_MODS = {"ctrl": "Control", "control": "Control", "alt": "Alt", "shift": "Shift", "meta": "Meta", "super": "Meta"}
-DESKTOP_MOD_ORDER = ["Control", "Alt", "Shift", "Meta"]
+BLITZ_MODS = {"ctrl": "Control", "control": "Control", "alt": "Alt", "shift": "Shift", "meta": "Meta", "super": "Meta"}
+BLITZ_MOD_ORDER = ["Control", "Alt", "Shift", "Meta"]
 # The host steps (`Step.host_steps`): the parser wants them in an `only` block.
-DESKTOP_HOST_STEP = re.compile(r"^\((until \d+ \()?(ime|drag|screenshot|mark|delta|bench|labels)[ )]")
+BLITZ_HOST_STEP = re.compile(r"^\((until \d+ \()?(ime|drag|screenshot|mark|delta|bench|labels)[ )]")
 
 
-def desktop_chord(k):
+def blitz_chord(k):
     """A harness key (`uiscript::parse_key`: `shift+Tab`, `ctrl+a`, `Enter`) in the spec's
     chord spelling (modifiers Control, Alt, Shift, Meta in that order)."""
     *mods, key = k.split("+")
@@ -511,15 +511,15 @@ def desktop_chord(k):
         mods, key = k[:-1].split("+")[:-1], "+"
     got = []
     for m in mods:
-        if m.lower() not in DESKTOP_MODS:
+        if m.lower() not in BLITZ_MODS:
             raise Bad(f"key: unknown modifier {m}")
-        got.append(DESKTOP_MODS[m.lower()])
+        got.append(BLITZ_MODS[m.lower()])
     if not key:
         raise Bad(f"key: no key in {k}")
-    return "+".join([m for m in DESKTOP_MOD_ORDER if m in got] + [key])
+    return "+".join([m for m in BLITZ_MOD_ORDER if m in got] + [key])
 
 
-def desktop_loc(w, pick, first):
+def blitz_loc(w, pick, first):
     """The locator of a harness selector word: always CSS (Blitz's query_selector_all)."""
     if w[0] != "w" and w[0] != "s":
         raise Bad("a selector is missing")
@@ -528,11 +528,11 @@ def desktop_loc(w, pick, first):
     return f"(css {sq(w[1])} :nth 0)" if first else f"(css {sq(w[1])})"
 
 
-def desktop_expect(ws, pick, first):
+def blitz_expect(ws, pick, first):
     """An `expect ...` line (ws without `expect`) as its spec step, or a host line."""
     k = ws[0][1] if ws and ws[0][0] == "w" else None
     a = ws[1:]
-    loc = lambda: desktop_loc(a[0], pick, first)
+    loc = lambda: blitz_loc(a[0], pick, first)
     if k == "law" and not a:
         return "(expect-law)"
     if k in ("calls", "blocks", "subs", "keyframes", "frames") and len(a) == 1 and pick is None:
@@ -574,7 +574,7 @@ def desktop_expect(ws, pick, first):
     return host_line([("w", "expect")] + ws, pick)
 
 
-def desktop_step(ws, pick, first):
+def blitz_step(ws, pick, first):
     """One harness line as its spec steps (a list: `key K N` is N steps), or a host line."""
     if ws[0][0] != "w":
         raise Bad("a line starts with its verb")
@@ -583,18 +583,18 @@ def desktop_step(ws, pick, first):
     if v == "expect":
         if not a:
             raise Bad("expect without a check")
-        return [desktop_expect(a, pick, first)]
+        return [blitz_expect(a, pick, first)]
     if v == "until":
         if len(a) < 3 or a[1] != ("w", "expect"):
             raise Bad("until MS expect ...")
-        return [f"(until {num(a[0])} {desktop_expect(a[2:], pick, first)})"]
+        return [f"(until {num(a[0])} {blitz_expect(a[2:], pick, first)})"]
     if v == "click" and len(a) == 1:
-        return [f"(click {desktop_loc(a[0], pick, first)})"]
+        return [f"(click {blitz_loc(a[0], pick, first)})"]
     if v == "hover" and len(a) == 1:
-        return [f"(pointer-move {desktop_loc(a[0], pick, first)})"]
+        return [f"(pointer-move {blitz_loc(a[0], pick, first)})"]
     if v == "key" and len(a) in (1, 2) and pick is None:
         n = int(num(a[1])) if len(a) == 2 else 1
-        return [f"(press {sq(desktop_chord(a[0][1]))})"] * n
+        return [f"(press {sq(blitz_chord(a[0][1]))})"] * n
     if v in ("advance", "wait") and len(a) == 1 and pick is None:
         return [f"({v} {num(a[0])})"]
     if v == "size" and len(a) in (2, 3) and pick is None:
@@ -611,11 +611,11 @@ def desktop_step(ws, pick, first):
             return [f"(ime preedit {sq(a[1][1])}{' ' + num(a[2]) if len(a) == 3 else ''})"]
         raise Bad("ime enable|disable|preedit \"t\" [CURSOR]|commit \"t\"")
     if v == "wheel" and len(a) == 2:
-        return [f"(wheel {desktop_loc(a[0], pick, first)} {num(a[1])})"]
+        return [f"(wheel {blitz_loc(a[0], pick, first)} {num(a[1])})"]
     if v == "drag" and len(a) == 5:
-        return [f"(drag {desktop_loc(a[0], pick, first)} {' '.join(num(x) for x in a[1:])})"]
+        return [f"(drag {blitz_loc(a[0], pick, first)} {' '.join(num(x) for x in a[1:])})"]
     if v == "bench" and len(a) == 4 and a[0] == ("w", "wheel"):
-        return [f"(bench wheel {desktop_loc(a[1], pick, first)} {num(a[2])} {num(a[3])})"]
+        return [f"(bench wheel {blitz_loc(a[1], pick, first)} {num(a[2])} {num(a[3])})"]
     if v == "screenshot" and len(a) == 1 and pick is None:
         return [f"(screenshot {sq(a[0][1])})"]
     if v == "mark" and len(a) == 1 and pick is None:
@@ -623,11 +623,11 @@ def desktop_step(ws, pick, first):
     if v == "labels" and not a and pick is None:
         return ["(labels)"]
     if v in ("args", "sim", "real", "web:", "dvui"):
-        raise Bad(f"{v} where the desktop map has no step for it (args goes first)")
+        raise Bad(f"{v} where the Blitz map has no step for it (args goes first)")
     return [host_line(ws, pick)]
 
 
-def desktop(path, app, out, test_name, intro, first_lines):
+def blitz(path, app, out, test_name, intro, first_lines):
     global SCRIPT_DIR
     SCRIPT_DIR = os.path.dirname(path) or "."
     src = open(path).read().split("\n")
@@ -647,15 +647,15 @@ def desktop(path, app, out, test_name, intro, first_lines):
             if not seen_step and not setup and ws[0] == ("w", "args") and len(ws) == 2 and ws[1][0] == "s":
                 setup.append(f"(args {sq(ws[1][1])})")
                 continue
-            steps = desktop_step(ws, pick, n in first_lines)
+            steps = blitz_step(ws, pick, n in first_lines)
             seen_step = True
             if comment:
                 body.append(("c", comment))
             for s in steps:
-                body.append(("s", s, "desktop" if "(host " in s or DESKTOP_HOST_STEP.match(s) else None))
+                body.append(("s", s, "blitz" if "(host " in s or BLITZ_HOST_STEP.match(s) else None))
         except Bad as e:
             raise Bad(f"{path}:{n}: {e}") from None
-    write_spec(out, intro, head, test_name, f"    (app {q(app)})", setup, ["desktop"], body)
+    write_spec(out, intro, head, test_name, f"    (app {q(app)})", setup, ["blitz"], body)
 
 
 def write_spec(out, intro, head, test_name, app_line, setup, hosts, steps):
@@ -789,13 +789,13 @@ SCHED_HOST_STEP = re.compile(r"^\((until \d+ \()?(host|dispatch)[ )]")
 
 
 def sched(path, app, dvui_app, out, test_name, intro):
-    """A task script of tests/desktop/sched (the text-DOM driver's, html selectors; the
-    DVUI suite's twin has the same lines with DVUI selectors) as one spec for the desktop and
+    """A task script of tests/blitz/sched (the text-DOM driver's, html selectors; the
+    DVUI suite's twin has the same lines with DVUI selectors) as one spec for the Blitz and
     DVUI drivers. `args` first and a `sim [N]` before any other step are setup items; a `sim`
     after the host lines of its world (routes, peers, files, processes) stays there, a host
     line, since the simulation then starts the mount's tasks. With no DVUI_APP (a script the
-    desktop alone ran: search-real) the spec is the desktop's."""
-    only = "desktop dvui" if dvui_app else "desktop"
+    blitz alone ran: search-real) the spec is the Blitz host's."""
+    only = "blitz dvui" if dvui_app else "blitz"
     src = open(path).read().split("\n")
     head, body, seen_step, setup = [], [], False, []
     for n, raw in enumerate(src, 1):
@@ -829,8 +829,8 @@ def sched(path, app, dvui_app, out, test_name, intro):
 
 
 def main(argv):
-    usage = "usage: spec-from-txt.py parity|dvui|desktop|sched TXT APP OUT [--name NAME] [--hosts HOST...] [--first N,...] [--dvui-app APP] [--intro TEXT]"
-    if len(argv) < 5 or argv[1] not in ("parity", "dvui", "desktop", "sched"):
+    usage = "usage: spec-from-txt.py parity|dvui|blitz|sched TXT APP OUT [--name NAME] [--hosts HOST...] [--first N,...] [--dvui-app APP] [--intro TEXT]"
+    if len(argv) < 5 or argv[1] not in ("parity", "dvui", "blitz", "sched"):
         print(usage, file=sys.stderr)
         return 2
     _, mode, txt, app, out, *rest = argv
@@ -838,12 +838,12 @@ def main(argv):
     first = set()
     dvui_app = None
     if mode == "sched":
-        test_name, hosts = f"Sched {base}", ["desktop", "dvui"]
+        test_name, hosts = f"Sched {base}", ["blitz", "dvui"]
     elif mode == "parity":
-        test_name, hosts = f"Parity {base}", ["web", "desktop"]
-    elif mode == "desktop":
+        test_name, hosts = f"Parity {base}", ["web", "blitz"]
+    elif mode == "blitz":
         suite = txt.rsplit("/", 2)[-2]
-        test_name, hosts = f"Desktop {suite}/{base}", ["desktop"]
+        test_name, hosts = f"Blitz {suite}/{base}", ["blitz"]
     else:
         suite = txt.rsplit("/", 2)[-2]
         test_name, hosts = f"DVUI {suite}/{base}", ["dvui", "dvui-walk"]
@@ -851,9 +851,9 @@ def main(argv):
         twin = f"tests/dvui/sched/{base}.txt"
         intro = f"Converted from {txt}{f' (and its DVUI twin {twin})' if os.path.isfile(twin) else ''} by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10, SP4e)."
     elif mode == "parity":
-        intro = f"{txt} as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and desktop runners with the same lines."
-    elif mode == "desktop":
-        intro = f"Converted from {txt} by scripts/spec-from-txt.py desktop (docs/BOINK_SPECS.md 6.9, SP4c)."
+        intro = f"{txt} as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and Blitz runners with the same lines."
+    elif mode == "blitz":
+        intro = f"Converted from {txt} by scripts/spec-from-txt.py blitz (docs/BOINK_SPECS.md 6.9, SP4c)."
     else:
         intro = f"Converted from {txt} by scripts/spec-from-txt.py dvui (docs/BOINK_SPECS.md 6.8, SP4b)."
     while rest:
@@ -861,11 +861,11 @@ def main(argv):
             test_name, rest = rest[1], rest[2:]
         elif rest[0] == "--intro" and len(rest) > 1:
             intro, rest = rest[1], rest[2:]
-        elif rest[0] == "--first" and len(rest) > 1 and mode == "desktop":
+        elif rest[0] == "--first" and len(rest) > 1 and mode == "blitz":
             first, rest = {int(x) for x in rest[1].split(",") if x}, rest[2:]
         elif rest[0] == "--dvui-app" and len(rest) > 1 and mode == "sched":
             dvui_app, rest = rest[1], rest[2:]
-        elif rest[0] == "--hosts" and mode not in ("desktop", "sched"):
+        elif rest[0] == "--hosts" and mode not in ("blitz", "sched"):
             hosts, rest = rest[1:], []
         else:
             print(f"spec-from-txt: unknown argument {rest[0]}", file=sys.stderr)
@@ -875,8 +875,8 @@ def main(argv):
             sched(txt, app, dvui_app, out, test_name, intro)
         elif mode == "parity":
             parity(txt, app, out, test_name, hosts, intro)
-        elif mode == "desktop":
-            desktop(txt, app, out, test_name, intro, first)
+        elif mode == "blitz":
+            blitz(txt, app, out, test_name, intro, first)
         else:
             dvui(txt, app, out, test_name, hosts, intro)
     except Bad as e:

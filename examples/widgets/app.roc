@@ -9,8 +9,8 @@ import core.View
 import core.Ctx
 import Widgets
 
-# The `packages/ui` components on the web (milestone M5 of the desktop platform): Widgets.roc,
-# shared with desktop.roc. The flags give the table's row count ("" for 1,000).
+# The `packages/ui` components on the web (milestone M5 of the Blitz platform): Widgets.roc,
+# shared with blitz.roc. The flags give the table's row count ("" for 1,000).
 # Tests: examples/widgets/specs/widgets.scm.
 Model : Widgets.Model
 

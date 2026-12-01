@@ -1,12 +1,12 @@
 ; tests/parity/ui/ui_reduce.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): under reduced
+; Blitz runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): under reduced
 ; motion Ui.css has no transition (`prefers-reduced-motion: reduce`), so the popups, the
 ; dialog and the toasts show at once and go at once.
 (test "Parity ui_reduce"
   (setup
     (app "tests/parity/ui/ui_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (motion reduce)

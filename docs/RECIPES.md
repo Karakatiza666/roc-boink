@@ -4,7 +4,7 @@ A Boink app is three layers plus the app's own code. The app code (its `Model`, 
 
 | Layer | Package | Role |
 |---|---|---|
-| 1, platform | `platforms/web` (browser, wasm), `platforms/desktop` (Blitz), `platforms/dvui`, `platforms/macos`, `platforms/spec` (tests) | Runs the app: the host, effects, events |
+| 1, platform | `platforms/web` (browser, wasm), `platforms/blitz` (Blitz), `platforms/dvui`, `platforms/macos`, `platforms/spec` (tests) | Runs the app: the host, effects, events |
 | 2, core | `packages/core` (`core`) | `View` and its static render, `Lift`, `Lens`, `Ctx`, `Await`, `TestHost`. Imports no platform |
 | 3, vocabulary | `packages/html` (`html`), `packages/dvui`, `packages/macos` | The elements. `Html.render(view, model)` is pure Roc |
 | templates | `.boink` files, compiled by `boink` into Roc modules that import `core` only | The same as a module written by hand in Roc |
@@ -250,15 +250,15 @@ This is what tests hydration in this repo (`examples/hydrate/specs`, run by `too
 
 ## 5. Desktop on Blitz
 
-`platforms/desktop`: the same engine and core with an HTML and CSS renderer ([Blitz](https://github.com/DioxusLabs/blitz)) in a native window. A desktop app uses `packages/html` as its vocabulary, so its view is written as for the web; only the platform line of the header differs. Examples: `examples/desktop/`.
+`platforms/blitz`: the same engine and core with an HTML and CSS renderer ([Blitz](https://github.com/DioxusLabs/blitz)) in a native window. A desktop app uses `packages/html` as its vocabulary, so its view is written as for the web; only the platform line of the header differs. Examples: `examples/blitz/`.
 
 ```sh
-scripts/desktop.sh host                            # the host library (Rust and Zig) for this machine
-scripts/desktop.sh build examples/desktop/counter.roc   # build an app, print the binary's path
-scripts/desktop.sh run examples/desktop/todos.roc       # build an app and open it in a window
+scripts/blitz.sh host                               # the host library (Rust and Zig) for this machine
+scripts/blitz.sh build examples/blitz/counter.roc   # build an app, print the binary's path
+scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it in a window
 ```
 
-An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on the desktop too (`--host=desktop`), and `scripts/package-desktop.sh` makes an SDK archive with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
+An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on the desktop too (`--host=blitz`), and `scripts/package-blitz.sh` makes an SDK archive with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
 ## 6. Desktop on DVUI
 

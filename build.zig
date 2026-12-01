@@ -19,9 +19,9 @@
 //!   zig build spec-native  the specs natively with effects (platforms/spec) against their .verdict goldens; part of test
 //!   zig build spec-web, spec-web-mutants-1 to -5  the specs on the web runner and its mutants (scripts/spec-web.sh)
 //!   zig build spec-web-apps  the example specs of serve.mjs pages that spec-web does not list, on the apps of web-apps
-//!   zig build spec-desktop, spec-dvui  the specs on the desktop and DVUI spec drivers (scripts/spec-driver.sh)
-//!   zig build spec-desktop-1, -2  spec-desktop's specs in two parts, one CI step each
-//!   zig build spec-desktop-mutants-1, -2  the desktop spec driver's mutants, in two parts
+//!   zig build spec-blitz, spec-dvui    the specs on the Blitz and DVUI spec drivers (scripts/spec-driver.sh)
+//!   zig build spec-blitz-1, -2    spec-blitz's specs in two parts, one CI step each
+//!   zig build spec-blitz-mutants-1, -2    the Blitz spec driver's mutants, in two parts
 //!   zig build spec-dvui-walk -Ddvui  the specs on the DVUI walk (the spec driver on DVUI's testing backend)
 //!   zig build keep-test the web platform's `keep` (dev mode level 3, tests/keep/); part of test
 //!   zig build macos-engine  the macOS engine adapter (platforms/macos/engine) into zig-out/lib/libboink_engine.a
@@ -214,7 +214,7 @@ pub fn build(b: *std.Build) void {
     const roc_test_core = b.addSystemCommand(&.{ roc, "test", "packages/core/main.roc" });
     roc_test_core.has_side_effects = true;
     test_roc.dependOn(&roc_test_core.step);
-    // The components package (packages/ui, the desktop platform's milestone M5; web too).
+    // The components package (packages/ui, the Blitz platform's milestone M5; web too).
     const roc_test_ui = b.addSystemCommand(&.{ roc, "test", "packages/ui/main.roc" });
     roc_test_ui.has_side_effects = true;
     test_roc.dependOn(&roc_test_ui.step);
@@ -371,32 +371,32 @@ pub fn build(b: *std.Build) void {
         b.step("e2e-deploy", "Build and serve the deploy examples (examples/ssr, examples/spa) and run their specs on the web runner").dependOn(&run.step);
     }
     {
-        // The desktop spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
+        // The Blitz spec driver (docs/BOINK_SPECS.md 6.2, SP3): the specs' step lines
         // (tests/spec/emit.roc --driver) on the spec host (cargo feature `spec`, built by
-        // scripts/desktop.sh spec-host), each html app on the headless Blitz harness; the
+        // scripts/blitz.sh spec-host), each html app on the headless Blitz harness; the
         // verdict lines equal each spec's golden, and a counter without +1 fails. The mutants
         // are their own steps, as spec-web's (the whole run took 530 to 544 s under load after
-        // SP5a): spec-desktop-mutants runs them all, spec-desktop-mutants-1 and -2 every other one.
-        // The specs in two parts too (466 s alone at load 8 to 9 after SP5b, SP5k): spec-desktop
-        // runs them all, spec-desktop-1 and -2 every other spec (`--no-mutant 1/2`, `2/2`).
+        // SP5a): spec-blitz-mutants runs them all, spec-blitz-mutants-1 and -2 every other one.
+        // The specs in two parts too (466 s alone at load 8 to 9 after SP5b, SP5k): spec-blitz
+        // runs them all, spec-blitz-1 and -2 every other spec (`--no-mutant 1/2`, `2/2`).
         for ([_][]const u8{ "", "1", "2" }) |part| {
-            const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--no-mutant" });
+            const run = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--no-mutant" });
             if (part.len > 0) run.addArg(b.fmt("{s}/2", .{part}));
             run.has_side_effects = true;
             if (part.len == 0) {
-                b.step("spec-desktop", "Run the specs on the desktop spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
+                b.step("spec-blitz", "Run the specs on the Blitz spec driver (the Blitz harness) and compare its verdict lines with their .verdict goldens").dependOn(&run.step);
             } else {
-                b.step(b.fmt("spec-desktop-{s}", .{part}), b.fmt("Run part {s} of the specs on the desktop spec driver (scripts/spec-driver.sh desktop --no-mutant {s}/2)", .{ part, part })).dependOn(&run.step);
+                b.step(b.fmt("spec-blitz-{s}", .{part}), b.fmt("Run part {s} of the specs on the Blitz spec driver (scripts/spec-driver.sh blitz --no-mutant {s}/2)", .{ part, part })).dependOn(&run.step);
             }
         }
         for ([_][]const u8{ "", "1", "2" }) |part| {
-            const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "desktop", roc, b.graph.zig_exe, "--mutants" });
+            const mutants = b.addSystemCommand(&.{ "scripts/spec-driver.sh", "blitz", roc, b.graph.zig_exe, "--mutants" });
             if (part.len > 0) mutants.addArg(b.fmt("{s}/2", .{part}));
             mutants.has_side_effects = true;
             if (part.len == 0) {
-                b.step("spec-desktop-mutants", "Run the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants): each must fail its spec").dependOn(&mutants.step);
+                b.step("spec-blitz-mutants", "Run the Blitz spec driver's mutants (scripts/spec-driver.sh blitz --mutants): each must fail its spec").dependOn(&mutants.step);
             } else {
-                b.step(b.fmt("spec-desktop-mutants-{s}", .{part}), b.fmt("Run part {s} of the desktop spec driver's mutants (scripts/spec-driver.sh desktop --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
+                b.step(b.fmt("spec-blitz-mutants-{s}", .{part}), b.fmt("Run part {s} of the Blitz spec driver's mutants (scripts/spec-driver.sh blitz --mutants {s}/2)", .{ part, part })).dependOn(&mutants.step);
             }
         }
     }

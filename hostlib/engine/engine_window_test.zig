@@ -3,7 +3,7 @@
 //! handlers of a windowed each) moves the window only, so the rows its refresh mounts or
 //! unmounts play no intro, outro or FLIP. A plain handler that inserts or removes a row
 //! inside the window plays them, and so does an event with one plain act among window
-//! acts. Host neutral: the macOS adapter, the web host and the desktop engine all run
+//! acts. Host neutral: the macOS adapter, the web host and the Blitz adapter all run
 //! handlers through `runActs`. A fake host: a function is a number, a string is a slice;
 //! the ops it gets are a log.
 

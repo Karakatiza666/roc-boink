@@ -304,7 +304,7 @@ pub const Schema = struct {
     /// Empty: the frontend has no engine and no animation directives (DVUI).
     engine: []const u8 = "",
     /// What the platform lowers (docs/BOINK_SCHEMA.md 20, step DL): `ops`, the module's op
-    /// list with read and write masks (web, desktop); `view`, the module's `view` at run time
+    /// list with read and write masks (web, blitz); `view`, the module's `view` at run time
     /// (`Template.lower_checked`, DVUI, decision D7). With `view` boink writes the labels
     /// into the view (label scopes and handler labels) and writes no op list.
     lowering: Lowering = .ops,
@@ -458,7 +458,7 @@ const files = [_]struct { name: []const u8, s: Schema }{
 
 /// The core schema, alone (every frontend includes it).
 pub const core: Schema = resolve(core_file);
-/// The HTML schema with core: the web and the Blitz desktop.
+/// The HTML schema with core: the web and the Blitz host.
 pub const html: Schema = resolve(html_file);
 /// The DVUI schema with core (`packages/dvui/boink.zon`): a closed vocabulary.
 pub const dvui: Schema = resolve(dvui_file);
@@ -874,7 +874,7 @@ test "schema: target selection from the platform line (D6)" {
     try std.testing.expectEqualStrings("dvui", forPlatform("platforms/dvui/main.roc").name);
     try std.testing.expectEqualStrings("dvui", forPlatform("/abs/x/platforms/dvui/ops.roc").name);
     try std.testing.expectEqualStrings("html", forPlatform("../platforms/web/release.roc").name);
-    try std.testing.expectEqualStrings("html", forPlatform("../../platforms/desktop/main.roc").name);
+    try std.testing.expectEqualStrings("html", forPlatform("../../platforms/blitz/main.roc").name);
     // No match: HTML (a test platform, a file in another directory, no header).
     try std.testing.expectEqualStrings("html", forPlatform("./pf/main.roc").name);
     try std.testing.expectEqualStrings("html", forPlatform("../xplatforms/dvui/main.roc").name);

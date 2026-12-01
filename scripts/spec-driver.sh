@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The gates of the desktop and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
+# The gates of the Blitz and DVUI spec drivers (docs/BOINK_SPECS.md 6.2, step SP3; the DVUI
 # walk, runner dvui-walk: 6.4, SP3c): every
 # spec (examples/*/specs/*.scm, tests/spec/specs/*.scm, tests/dvui/specs/*.scm,
-# tests/dvui/scripts/*.scm, tests/dvui/sched/*.scm, tests/desktop/*/*.scm and
+# tests/dvui/scripts/*.scm, tests/dvui/sched/*.scm, tests/blitz/*/*.scm and
 # tests/parity/specs/*.scm) goes through
 # tests/spec/emit.roc (`--host HOST --driver`: the canonical step lines, or the runner's verdict lines when it runs
 # nothing), each spec's app of the runner's vocabulary is built on the spec host and runs the
@@ -11,7 +11,7 @@
 # runners: scripts/spec-verdict.sh compares up to each line's ` # ` (BOINK_SPECS 3.4).
 # Then mutants must fail the compare: the counter's app without its +1, the timers app with
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
-# logging another key (tests/dvui/specs/walk.scm); on the desktop also one app mutant for each
+# logging another key (tests/dvui/specs/walk.scm); on the Blitz host also one app mutant for each
 # family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check, and the
 # store's host mutants (ST1c: the spec's app on the spec host with BOINK_SPEC_MUTANT). On every
 # driver the react app with one more hole call per refresh, killed by its record
@@ -20,51 +20,51 @@
 # ran to their records (DIR/NAME.react; BOINK_SPECS 17.5); BLESS=1 does not write them
 # (scripts/react.sh update does).
 #
-# The specs of tests/dvui/specs/ run on the desktop and DVUI drivers only, those of
-# tests/desktop/specs/ on the desktop (the native and web gates do not take them), those of
-# tests/parity/specs/ on the web and desktop runners (their `(hosts web desktop)`: the DVUI
+# The specs of tests/dvui/specs/ run on the Blitz and DVUI drivers only, those of
+# tests/blitz/specs/ on the Blitz host (the native and web gates do not take them), those of
+# tests/parity/specs/ on the web and Blitz runners (their `(hosts web blitz)`: the DVUI
 # drivers skip them; SP4a), those of tests/dvui/scripts/ (the DVUI app scripts, SP4b) on the
-# DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the desktop skips them), those
-# of tests/desktop/DIR/ (the desktop harness suites, SP4c, `(hosts desktop)`) on the desktop,
-# their apps on the desktop platform (`--replace-dep` of platforms/desktop/main.roc; an app
+# DVUI drivers (`(hosts dvui dvui-walk)` or `(hosts dvui-walk)`: the Blitz host skips them), those
+# of tests/blitz/DIR/ (the Blitz harness suites, SP4c, `(hosts blitz)`) on the Blitz host,
+# their apps on the Blitz platform (`--replace-dep` of platforms/blitz/main.roc; an app
 # that exposes `ops` with the spec host's ops flavor, a .boink directory built by boink).
-# The task specs of tests/dvui/sched (SP4e, `(hosts desktop dvui)`: one spec per app, its
-# desktop app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
+# The task specs of tests/dvui/sched (SP4e, `(hosts blitz dvui)`: one spec per app, its
+# Blitz app beside its DVUI one) run at seeds 0 to 20 with a trace golden (`sweep`).
 #
-# Usage: scripts/spec-driver.sh desktop ROC ZIG [--no-mutant [K/N] | --mutants [K/N]]
+# Usage: scripts/spec-driver.sh blitz ROC ZIG [--no-mutant [K/N] | --mutants [K/N]]
 #        scripts/spec-driver.sh dvui|dvui-walk ROC ZIG HOST [--no-mutant [K/N] | --mutants [K/N]]
 # --no-mutant runs the specs only; --mutants runs the mutants only (on the step lines of the
 # specs, no spec run). With K/N (a part), only the specs or mutants whose number is K modulo N
 # (numbered from 1 in their order: the specs in the order of `specs` below, the mutants in the
-# order they are killed): zig build spec-desktop runs the specs, spec-desktop-1 and -2 every
+# order they are killed): zig build spec-blitz runs the specs, spec-blitz-1 and -2 every
 # other spec (`--no-mutant 1/2`, `2/2`; the specs alone took 466 s at load 8 to 9 after SP5b,
-# SP5k), spec-desktop-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
+# SP5k), spec-blitz-mutants-1 and -2 every other mutant (`--mutants 1/2`, `2/2`; with the
 # specs 530 to 544 s under load after SP5a), so each ci step stays well under the 600 s cap of
 # a job (docs/BOINK_SPECS.md 6.12). With neither flag, both (the DVUI drivers).
-# desktop: the spec host comes from `scripts/desktop.sh spec-host` (cargo feature `spec`).
+# blitz: the spec host comes from `scripts/blitz.sh spec-host` (cargo feature `spec`).
 # dvui: HOST is the spec host object (`main_spec.zig`; zig build spec-dvui passes it);
 # dvui-walk: HOST is the walk spec host library (`main_walk_spec.zig` on DVUI's testing
 # backend; zig build spec-dvui-walk -Ddvui passes it). Each app is linked with it (`zig cc`).
 # Each run has 60 s at most (the walk 120 s). The DVUI drivers build and run every spec at
 # --opt speed and dev, the walk also with the variants of VARIANTS (below; docs/BOINK_SPECS.md
-# 6.8); the desktop at dev, tests/desktop's specs at speed (opts_of). Work files:
+# 6.8); the Blitz host at dev, tests/blitz's specs at speed (opts_of). Work files:
 # .tmp/spec-HOST/ (the lines and outputs of a spec under lines/DIR and out/DIR;
 # .tmp/spec-HOST-KofN/ with --no-mutant K/N, .tmp/spec-HOST-mutants/ with --mutants,
 # .tmp/spec-HOST-mutants-KofN/ with --mutants K/N, so the parts can run at the same time). The
-# desktop spec host is made under a lock (scripts/desktop.sh spec-host), so parts that start
+# Blitz spec host is made under a lock (scripts/blitz.sh spec-host), so parts that start
 # together do not build it over each other. The elapsed seconds end the output. BLESS=1 writes the goldens from this
 # runner's lines, with no mutant. SPECS="A.scm ..." runs only those specs.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 host=${1:-}
-usage="usage: spec-driver.sh desktop|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant [K/N] | --mutants [K/N]]"
-case $host in desktop | dvui | dvui-walk) ;; *) echo "$usage" >&2; exit 2 ;; esac
+usage="usage: spec-driver.sh blitz|dvui|dvui-walk ROC ZIG [HOST] [--no-mutant [K/N] | --mutants [K/N]]"
+case $host in blitz | dvui | dvui-walk) ;; *) echo "$usage" >&2; exit 2 ;; esac
 [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
 abs() { case $1 in /*) echo "$1" ;; */*) echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;; *) command -v "$1" ;; esac; }
 roc=$(abs "$2") zig=$(abs "$3")
 shift 3
 host_obj=
-if [ "$host" != desktop ]; then
+if [ "$host" != blitz ]; then
 	[ $# -ge 1 ] || { echo "spec-driver: $host needs the spec host (object or library)" >&2; exit 2; }
 	host_obj=$(abs "$1")
 	shift
@@ -93,14 +93,14 @@ work=$root/.tmp/spec-$host
 work=$work${part:+-${part%/*}of${part#*/}}
 rm -rf "$work"
 mkdir -p "$work/lines" "$work/out" "$work/bin"
-specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/desktop/*/*.scm tests/parity/specs/*.scm)
+specs=(examples/*/specs/*.scm tests/spec/specs/*.scm tests/dvui/specs/*.scm tests/dvui/scripts/*.scm tests/dvui/sched/*.scm tests/blitz/*/*.scm tests/parity/specs/*.scm)
 # SPECS="A.scm B.scm": only these (a quick run while working on them; no mutant).
 if [ -n "${SPECS:-}" ]; then
 	read -r -a specs <<<"$SPECS"
 	mutant=0 only_mutants=0
 fi
 # --no-mutant K/N: the specs whose number is K modulo N. Every other spec, not halves of the
-# list: the costly ones (the tests/dvui/sched seed sweeps, the tests/desktop specs built at
+# list: the costly ones (the tests/dvui/sched seed sweeps, the tests/blitz specs built at
 # --opt speed) are in runs of one directory, so each part gets about half of them.
 nspecs=${#specs[@]}
 if [ -n "$part" ] && [ $only_mutants = 0 ]; then
@@ -111,7 +111,7 @@ fi
 
 # The step lines of every spec for this runner. Emit writes OUT/NAME.txt per spec, so each
 # spec directory has its own OUT (lines/DIR with / as _): specs of one file name in two
-# directories (tests/desktop/m2/counter.scm, tests/desktop/m3/counter.scm) keep their lines
+# directories (tests/blitz/m2/counter.scm, tests/blitz/m3/counter.scm) keep their lines
 # apart. key SPEC: that path of SPEC's lines and outputs without the extension.
 key() { local d; d=$(dirname "$1"); echo "${d//\//_}/$(basename "$1" .scm)"; }
 "$roc" build --output="$work/emit" tests/spec/emit.roc >"$work/emit.build" 2>&1
@@ -124,8 +124,8 @@ for d in $(for s in "${specs[@]}"; do dirname "$s"; done | sort -u); do
 done
 
 pf= pf_ops= boink=
-if [ "$host" = desktop ]; then
-	pf=$(scripts/desktop.sh spec-host) || { echo "spec-desktop: the spec host did not build" >&2; exit 1; }
+if [ "$host" = blitz ]; then
+	pf=$(scripts/blitz.sh spec-host) || { echo "spec-blitz: the spec host did not build" >&2; exit 1; }
 	pf=./${pf#"$root"/}
 fi
 
@@ -134,21 +134,21 @@ fi
 build_app() {
 	local dir=$1 src=$2 exe=$3 opt=${4:-dev} log=$3.build
 	rm -f "$exe" "$exe.a"
-	if [ "$host" = desktop ]; then
+	if [ "$host" = blitz ]; then
 		# An html app linked with the spec host (spec.roc's inputs): a web app (the parity
-		# and spec apps) or a desktop one (tests/desktop, examples/desktop; SP4c), by the
+		# and spec apps) or a Blitz one (tests/blitz, examples/blitz; SP4c), by the
 		# platform its header names.
 		# An app that exposes `ops` links the spec host's `ops` flavor (spec_ops.roc), and an
-		# app in a directory of .boink templates is built by boink (as scripts/desktop.sh
+		# app in a directory of .boink templates is built by boink (as scripts/blitz.sh
 		# build does with the plain host).
 		local dep=./platforms/web/main.roc with=$pf cmd=("$roc" build --opt="$opt")
-		grep -q 'platform "[./]*platforms/desktop/main\.roc"' "$dir/$src" && dep=./platforms/desktop/main.roc
+		grep -q 'platform "[./]*platforms/blitz/main\.roc"' "$dir/$src" && dep=./platforms/blitz/main.roc
 		if grep -qE '^app \[([^]]*[ ,])?ops[],]' "$dir/$src"; then
-			[ -n "$pf_ops" ] || pf_ops=$(scripts/desktop.sh spec-ops) || { echo "spec-desktop: the spec host's ops flavor was not made" >&2; return 1; }
+			[ -n "$pf_ops" ] || pf_ops=$(scripts/blitz.sh spec-ops) || { echo "spec-blitz: the spec host's ops flavor was not made" >&2; return 1; }
 			with=$pf_ops
 		fi
 		if compgen -G "$dir/$(dirname "$src")/*.boink" >/dev/null; then
-			[ -n "$boink" ] || boink=$(scripts/desktop.sh boink-bin) || { echo "spec-desktop: no boink" >&2; return 1; }
+			[ -n "$boink" ] || boink=$(scripts/blitz.sh boink-bin) || { echo "spec-blitz: no boink" >&2; return 1; }
 			cmd=("$boink" build --roc="$roc" --opt="$opt")
 		fi
 		(cd "$dir" && "${cmd[@]}" --replace-dep "$dep" "$with" --output="$exe" "$src") >"$log" 2>&1
@@ -165,13 +165,13 @@ limit=60
 [ "$host" = dvui-walk ] && limit=120
 
 # run_lines EXE SPEC LINES OUT [ENV...]: the verdict lines; exit 1 is a failed spec, which its
-# golden may expect; more is a crash, the time limit or an end that is not clean. The desktop
+# golden may expect; more is a crash, the time limit or an end that is not clean. The Blitz
 # driver gets the spec's path (BOINK_SPEC_SOURCE): its `allocs` lines key the limits of
-# tests/desktop/alloc_limits.txt by it, as the harness did by the script's path.
+# tests/blitz/alloc_limits.txt by it, as the harness did by the script's path.
 run_lines() {
 	local exe=$1 spec=$2 lines=$3 out=$4 flag=
 	shift 4
-	[ "$host" = desktop ] && flag=--boink-check
+	[ "$host" = blitz ] && flag=--boink-check
 	env BOINK_SPEC_SOURCE="$spec" "$@" timeout $limit "$exe" --boink-spec "$lines" $flag >"$out" 2>"$out.err"
 	local rc=$?
 	[ $rc -le 1 ] || { cat "$out" "$out.err" >&2; echo "spec-$host: $lines: the runner exited $rc" >&2; return 1; }
@@ -179,13 +179,13 @@ run_lines() {
 
 # The runs of each spec: every --opt level of OPTS, then the variants of VARIANTS. The DVUI
 # drivers run each spec at --opt speed and dev, as the old dvui-test-engine and dvui-test-walk
-# ran the tests/dvui scripts (SP4b); the desktop at dev, but the specs of tests/desktop/ at
-# speed, as scripts/desktop.sh built their apps for the harness suites (`roc build`'s
+# ran the tests/dvui scripts (SP4b); the Blitz host at dev, but the specs of tests/blitz/ at
+# speed, as scripts/blitz.sh built their apps for the harness suites (`roc build`'s
 # default; SP4c): their `allocs` lines check limits measured on that build
-# (tests/desktop/alloc_limits.txt), which a dev build exceeds.
+# (tests/blitz/alloc_limits.txt), which a dev build exceeds.
 opts="speed dev"
 opts_of() { # SPEC: its --opt levels on this runner
-	if [ "$host" != desktop ]; then echo "speed dev"; else case $1 in tests/desktop/* | tests/dvui/sched/*) echo speed ;; *) echo dev ;; esac; fi
+	if [ "$host" != blitz ]; then echo "speed dev"; else case $1 in tests/blitz/* | tests/dvui/sched/*) echo speed ;; *) echo dev ;; esac; fi
 }
 # VARIANTS: `RUNNER|SPEC|OPTS|ENV|APP`, a run of SPEC (`*`: every spec the runner builds an
 # app for) again at each of OPTS with ENV (`NAME=VALUE ...`) and, when APP is given, on APP in
@@ -206,11 +206,11 @@ dvui-walk|tests/dvui/scripts/todos-look.scm|speed dev|BOINK_CSS_FULL=1 BOINK_LAY
 # where its verdict lines and the trace lines on standard error (`  @T ...`) must equal the
 # goldens, then at seeds 1 to 20 (same-time timers in a seeded order, DESIGN.md R5), where
 # its verdict lines must equal the golden still (the old tests/dvui/sched/run.sh and
-# tests/desktop/sched/run.sh). One trace golden for both drivers: the traces of the desktop
+# tests/blitz/sched/run.sh). One trace golden for both drivers: the traces of the Blitz
 # and DVUI task layers are equal. BLESS=1 writes NAME.trace too.
 SEEDS=20
-# The hole and keys calls of a whole seed-0 run on the desktop (`[host] calls N` on standard
-# error) at most these (the old SCHED_CALLS of scripts/desktop.sh): `SPEC MAX`. The ticker's
+# The hole and keys calls of a whole seed-0 run on the Blitz host (`[host] calls N` on standard
+# error) at most these (the old SCHED_CALLS of scripts/blitz.sh): `SPEC MAX`. The ticker's
 # rows are in `Html.scope("@local", ...)` under a pair scope (W6, docs/gpu/blitz-design.md 12,
 # "Q12"): 233 is the W6 gate; rules: 139 calls with the DVUI app's labels (C4h), 902 without,
 # 160 the gate.
@@ -233,7 +233,7 @@ sweep() {
 		echo "spec-$host: $what: the task trace at seed 0 differs from $trace (BLESS=1 rewrites it)" >&2
 		return 1
 	fi
-	if [ "$host" = desktop ]; then
+	if [ "$host" = blitz ]; then
 		local max calls
 		max=$(awk -v s="$s" '$1 == s { print $2 }' <<<"$CALLS")
 		if [ -n "$max" ]; then
@@ -267,7 +267,7 @@ run_spec() {
 	lines=$work/lines/$name
 	got=$work/out/$name.$host.$opt$(echo "${vars:+.$vars}${app:+.$(basename "$app" .roc)}" | tr ' =/' '_-_')
 	what=$s
-	[ "$host" = desktop ] || what="$what --opt=$opt"
+	[ "$host" = blitz ] || what="$what --opt=$opt"
 	[ -n "$vars" ] && what="$what $vars"
 	[ -n "$app" ] && what="$what on $app"
 	if [ -f "$lines.refused" ]; then
@@ -382,7 +382,7 @@ kill_mutant() {
 	echo "spec-$host: mutant ($what) killed: $why"
 }
 
-# kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, desktop): the spec's own app on the spec
+# kill_host_mutant SPEC MUTANT WHAT FIRST AT (ST1c, blitz): the spec's own app on the spec
 # host with BOINK_SPEC_MUTANT=MUTANT (a host mutant of store.rs, spec mode only) must fail the
 # spec at FIRST (an extended regular expression; AT names it).
 kill_host_mutant() {
@@ -459,23 +459,23 @@ if [ $mutant = 1 ]; then
 	fi
 	# SP3e: the typed parity checks, one app mutant per family, each killed at its typed check
 	# (scripts/spec-web.sh kills the same mutants on the web runner).
-	if [ "$host" = desktop ]; then
+	if [ "$host" = blitz ]; then
 		while IFS='|' read -r -u 3 spec old new check what; do
 			case $spec in '#'* | '') continue ;; esac
 			kill_mutant "$spec" "$old" "$new" "$what" "^fail [0-9]* $check " "at $check" || exit 1
 		done 3<scripts/spec-parity-mutants.txt
-		# SP4c: the two mutants of examples/desktop/todos.roc that scripts/desktop.sh's sets and
-		# allocs ran against tests/desktop/m3/todos.txt. A `left` that copies the list first
+		# SP4c: the two mutants of examples/blitz/todos.roc that scripts/blitz.sh's sets and
+		# allocs ran against tests/blitz/m3/todos.txt. A `left` that copies the list first
 		# (one more allocation per update) fails on its allocation limits; a toggle under
 		# `[].done` that also changes the todo's key fails the engine's debug check.
-		kill_mutant tests/desktop/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" '^fail [0-9]* host "allocs" ' "at an allocs line" || exit 1
-		kill_mutant tests/desktop/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
+		kill_mutant tests/blitz/m3/todos.scm 'left = |m| m.todos.keep_if' 'left = |m| m.todos.map(|t| t).keep_if' "one more copy per update" '^fail [0-9]* host "allocs" ' "at an allocs line" || exit 1
+		kill_mutant tests/blitz/m3/todos.scm '{ ..t, done: v == "true" }).writes("[].done")' '{ ..t, done: v == "true", id: "${t.id}x" }).writes("[].done")' "a toggle under [].done that changes a key" 'broken promise: item label' "by the item label check" || exit 1
 		# ST1c: the store's host mutants (store.rs, BOINK_SPEC_MUTANT), each killed at its step.
 		kill_host_mutant examples/stopwatch/specs/reload.scm set-noop "a set (71) that writes nothing" '^fail 5 expect-storage ' "at expect-storage" || exit 1
 		kill_host_mutant examples/stopwatch/specs/reload.scm reload-keeps-engine "a reload that keeps the engine" '^fail 7 expect-subs ' "at expect-subs after the reload" || exit 1
-		kill_host_mutant tests/desktop/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
-		kill_host_mutant tests/desktop/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
-		kill_host_mutant tests/desktop/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
+		kill_host_mutant tests/blitz/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
+		kill_host_mutant tests/blitz/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
+		kill_host_mutant tests/blitz/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

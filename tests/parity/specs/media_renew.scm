@@ -1,12 +1,12 @@
 ; tests/parity/media/media_renew.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. The subscriptions are removed and added again in one
+; Blitz runners with the same lines. The subscriptions are removed and added again in one
 ; update (#renew changes the key of their switch): one mount turn from each new subscription,
 ; none from the old ones. The web runner's `resub` check of the same rule is media_resub.scm.
 (test "Parity media_renew"
   (setup
     (app "examples/scheme.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#renew"))

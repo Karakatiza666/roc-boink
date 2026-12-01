@@ -1,6 +1,6 @@
 ; A timer on the virtual clock (docs/BOINK_SPECS.md 6.3, SP3b), on all four runners with
 ; the same lines: `ctx.after!` is a timer on native and the web, whose clocks `advance`
-; moves; on the desktop and DVUI drivers it is a sleep on the task layer's simulation
+; moves; on the Blitz and DVUI drivers it is a sleep on the task layer's simulation
 ; (`seed`), whose clock `advance` moves. Native and the web ignore the seed and the file
 ; (a file of the task layer's simulated file system; tests/dvui/specs/tasks.scm reads it).
 (test "Timers: a click counts up after 500 ms"

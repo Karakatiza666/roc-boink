@@ -1,0 +1,28 @@
+test "Blitz perf/keys"
+ok 1 host "exit-heap" "0"
+ok 2 host "type" "#in" "x"
+ok 3 expect-value css "#in" "x"
+ok 4 click css "#bump"
+ok 5 expect-value css "#in" ""
+ok 6 expect-text css "#k" "1"
+ok 7 expect-text css "#s" "1"
+ok 8 host "repeat" "300" "click" "#bump"
+ok 9 mark "warm"
+ok 10 host "repeat" "1000" "click" "#bump"
+ok 11 host "repeat" "1000" "click" "#bump"
+ok 12 host "repeat" "1000" "click" "#bump"
+ok 13 host "allocs" "bump"
+ok 14 expect-text css "#s" "3301"
+ok 15 delta "warm" tmpls 0 0
+ok 16 delta "warm" roc -64 64
+ok 17 delta "warm" heap -32768 32768
+ok 18 click css "#rows"
+ok 19 host "allocs" "rows"
+ok 20 expect-count css "#list i" 2000
+ok 21 mark "rows"
+ok 22 click css "#shift"
+ok 23 host "allocs" "shift"
+ok 24 expect-text css "#list li:last-child i" "2000"
+ok 25 delta "rows" compiles 1 1
+ok 26 delta "rows" probes 0 8000
+passed 26 of 26

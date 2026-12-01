@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_flip_reorder.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on
-; the web and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
+; the web and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
 ; flip_reorder.txt on html.Anim (the built-ins on the generic keyframes kind); the expected
 ; values are copied unchanged. Its own notes follow. Step A8 (docs/ANIMATION_DESIGN.md 8.6): a
 ; reorder of a keyed list with `Anim.flip` (200 ms, linear). The items are 20 px high: `#a` at
@@ -9,7 +9,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#a") 0 80 100 20)

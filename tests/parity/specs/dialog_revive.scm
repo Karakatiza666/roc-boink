@@ -1,5 +1,5 @@
 ; tests/parity/dialog/dialog_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Step A5 (docs/ANIMATION_DESIGN.md 4.4): revival.
+; and Blitz runners with the same lines. Step A5 (docs/ANIMATION_DESIGN.md 4.4): revival.
 ; The part is shown again while it leaves: the leaving part comes back (no second part), and
 ; both transitions reverse from their current value. CSS Transitions 1 shortens a reversed
 ; transition to the part already run, so the way back from 0.5 to 1 takes 100 ms.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/dialog/dialog_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle"))

@@ -62,7 +62,7 @@ Html :: [].{
 	## the checked state of a checkbox ("true"/"false"), for a scroll "TOP HEIGHT" (px), for a
 	## transition or animation event the property or animation name, then " ::before" or
 	## " ::after" when a pseudo-element runs it ("opacity", "fadein ::before"; web host,
-	## the desktop host after its queue item Q8g).
+	## the Blitz host after its queue item Q8g).
 	on : Str, (Str, s -> s) -> Attr(s)
 	on = |event, k| On(event, 0, Pure(|s, _, _, ev| k(ev, s)))
 

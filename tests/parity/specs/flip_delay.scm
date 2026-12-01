@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_delay.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step E4 (docs/ANIMATION_ENGINES.md 12.3): a FLIP with a
+; Blitz runners with the same lines. Step E4 (docs/ANIMATION_ENGINES.md 12.3): a FLIP with a
 ; delay. `#p1` (y 140 px) and `#p2` (160 px), at x 100, have `Anim.flip({ duration: 200,
 ; delay: 100, easing: "linear" })`. During the delay each item holds its old place (the first
 ; frame, fill `backwards`); then it slides to its new one in 200 ms: half way at 200 ms, no
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#p1") 100 140 100 20)

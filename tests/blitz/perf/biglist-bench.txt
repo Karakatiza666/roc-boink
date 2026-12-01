@@ -1,0 +1,6 @@
+args "100000"
+# Performance pass (D1, D2): examples/biglist/blitz.roc, culled, 100,000 rows. 40 wheel
+# steps of 24 px (one row), each a frame as the window makes it: the event through Blitz and
+# the engine (with the example's status line), the ops applied, `resolve`, a vello_cpu paint.
+# Times on stderr (`[bench]` lines); run by tests/blitz/perf/biglist.sh.
+bench wheel #list 24 40

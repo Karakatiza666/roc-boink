@@ -13,7 +13,7 @@ import core.Lens
 
 # Step E3 (docs/ANIMATION_ENGINES.md 9, 13): the CSS engine `html.Anim`, whose built-ins are Roc on
 # the generic `keyframes` kind, held to the values of the old kinds of `core.Anim`. One app on two
-# hosts: the web and desktop spec runners run the specs tests/parity/specs/engines_*.scm on it.
+# hosts: the web and Blitz spec runners run the specs tests/parity/specs/engines_*.scm on it.
 #
 # The app is the builtin app (tests/parity/builtin/builtin_web.roc, without its `#gen` part) and the
 # flip app (tests/parity/flip/flip_web.roc) in one page (both on `html.Anim` since E6).

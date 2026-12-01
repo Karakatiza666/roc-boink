@@ -1,0 +1,15 @@
+test "Blitz m3/tabbing"
+ok 1 click css "#a"
+ok 2 press focused "Tab"
+ok 3 expect-focused css "#b"
+ok 4 press focused "Tab"
+ok 5 expect-focused css "#c"
+ok 6 press focused "Tab"
+ok 7 expect-focused css "#e"
+ok 8 press focused "Shift+Tab"
+ok 9 expect-focused css "#c"
+ok 10 press focused "Shift+Tab"
+ok 11 expect-focused css "#b"
+ok 12 expect-text css "#log" "focus a|focus b|focus c|focus e|focus c|focus b"
+ok 13 expect-law
+passed 13 of 13

@@ -36,7 +36,7 @@ The language (blocks, holes, handlers, scopes, sets, edits, components) and the 
 | Engine | op codes 1 to 27: a tag string and attributes | [source: packages/core/Template.roc:20-42] | no |
 | Engine | `.html` output (HTML string, paths, VOID) and `.tree` output (node prototypes), chosen at compile time | [source: hostlib/engine/compile.zig:1-30, 262, 1144] | `.html` only |
 | Engine | a host is a comptime parameter `H` with its own output | [source: hostlib/engine/engine.zig:14-30] | no |
-| Engine | desktop op buffer: TEMPLATE carries HTML | [source: platforms/desktop/engine/ops.zig:1-21; engine.zig:172-173] | needs a tree flavor |
+| Engine | desktop op buffer: TEMPLATE carries HTML | [source: platforms/blitz/engine/ops.zig:1-21; engine.zig:172-173] | needs a tree flavor |
 | Tooling | LSP: tags are components and `boink:*`; attributes are 4 directives and 9 fixed DOM events | [source: zig/boink/src/lsp_analyze.zig:698-700, 722-728, 756-765] | yes (events) |
 | Tooling | diagnostics, explain, check line map | boink doc 5.9 | no |
 
@@ -91,9 +91,9 @@ One turn:
 | Step | roc-native-macos | boink on macOS |
 |---|---|---|
 | Event in | AppKit action, `Host.dispatch`, a binary payload per kind [source: host/Host.swift:132-150] | AppKit action, `boink_engine_dispatch(block, handler, Str)` (3.5) |
-| Crossings | 1 (Swift to Roc) [source: host/Engine.swift:47-54] | Swift to Zig, Zig to Roc (handler), 1 native call per hole called again; Swift reads the op array and arena in place [source: platforms/desktop/engine/ops.zig:1-5] |
+| Crossings | 1 (Swift to Roc) [source: host/Engine.swift:47-54] | Swift to Zig, Zig to Roc (handler), 1 native call per hole called again; Swift reads the op array and arena in place [source: platforms/blitz/engine/ops.zig:1-5] |
 | Diff | pushed signals; an attribute is written only when its text changes [source: docs/architecture.adoc:122-127] | static read and write sets pick dirty scopes; holes called again, changed cells written; keyed LIS; edit reports [source: hostlib/engine/engine.zig:1-12] |
-| Batch to Swift | bytes copied into `[UInt8]`, read byte by byte [source: host/Host.swift:183; host/Model.swift:7-45] | fixed 36-byte records and an arena, no copy [source: platforms/desktop/engine/ops.zig:36-50] |
+| Batch to Swift | bytes copied into `[UInt8]`, read byte by byte [source: host/Host.swift:183; host/Model.swift:7-45] | fixed 36-byte records and an arena, no copy [source: platforms/blitz/engine/ops.zig:36-50] |
 | Apply | a switch over 31 codes, dirty marks, one sync [source: host/Views.swift:842-880] | the same sync; 11 codes (TEMPLATE, CLONE, TEXT, ATTR, PROP, BOOL, ON, MOVE, REMOVE, SUB, UNSUB) |
 | Retained trees besides AppKit | 2 | 2 [inferred] |
 
@@ -111,7 +111,7 @@ Conditions:
 
 | # | Condition | Why | Step |
 |---|---|---|---|
-| C1 | The applier makes Nodes at CLONE, and makes views and constraints only at batch end, or when the table first asks for a row | CLONE gives the static attributes and the mount ATTR ops follow; views made at CLONE make constraints and then replace them. Upstream INST carries the hole values [source: host/Host.swift:190-240; platforms/desktop/engine/engine.zig:245-256] | T14 (T4 counts the ops) |
+| C1 | The applier makes Nodes at CLONE, and makes views and constraints only at batch end, or when the table first asks for a row | CLONE gives the static attributes and the mount ATTR ops follow; views made at CLONE make constraints and then replace them. Upstream INST carries the hole values [source: host/Host.swift:190-240; platforms/blitz/engine/engine.zig:245-256] | T14 (T4 counts the ops) |
 | C2 | Lazy list rows are addressed by a handle range (a row is `base..base+protos.len` [source: hostlib/engine/compile.zig:16-18]). TEXT and ATTR to a row that is not shown go to a values array and make no Node | keeps "views only for the rows in sight" [source: docs/architecture.adoc:309-318] | T13 (record the layout), T14 |
 | C3 | Windowed lists use a table form of `each_window`: a start index and a row count, no px spacers or fillers. T13b: `Mac.each_window` (A4, no core change): a `list-gap` child with `rows` = n is n rows not mounted, so the first gap gives the start index, the `row` children the count, the sum the row count. LW3 (2026-11-27): the `.boink` form `{#each xs as x (x.id) window={win}}` (docs/TEMPLATES_DESIGN.md 5.13) lowers from the schema's `window` entry (docs/BOINK_SCHEMA.md 22), with no target name in gen. LW4 (2026-11-27): the macos entry gives the C3 form (`list-gap` spacers with a `rows` hole, no `px`, no fillers, no pin). Golden `tests/boink/target_macos_window` (its expects give the gaps of the `Mac.each_window` expects and the same render as `Mac.each_window`); `adapter_test.zig` replays the op list of that golden on the adapter for the T13b steps, with the same table checks as T13b | NSTableView needs a row count and a start index; fillers become false rows [source: docs/architecture.adoc:320-340] | T4w, T13b |
 | C4 | Keys get a new design: a schema attribute, or `onkeydown` with a prevent rule. Do not copy upstream `Keys` as it is | upstream keys are roc-signals keymaps (1.4) | T10, T11 |
@@ -222,8 +222,8 @@ Roc app object --- ops / holes / handlers ---> Zig engine adapter (hostlib/engin
 |---|---|---|---|
 | Vocabulary | `packages/macos/Mac.roc` | upstream `platform/Ui.roc` (builders as `View.node`, encoders kept with their `expect`s) | typed props with markers, as `Dvui.roc` does |
 | Schema | `packages/macos/boink.zon` | upstream docs/architecture.adoc:67-97 and the `*_word` grammars | element names without the `ui-` prefix [proposal; there is no HTML in a macOS template] |
-| Roc platform | `platforms/macos/main.roc` | `platforms/desktop/main.roc` and its `ops` flavor | `requires { Model, init!, view }`; target `arm64mac` |
-| Engine adapter | `platforms/macos/engine/` | `platforms/desktop/engine/` (op buffer, C ABI `boink_engine_*`) | a new comptime `H` with `.tree` output; TEMPLATE carries prototypes. Expected: no change in `hostlib/engine` [inferred from hostlib/engine/engine.zig:14-30 and the DVUI sink]. The adapter also owns the Roc runtime symbols (`hostlib/alloc.zig`, `roc.zig`), so Swift calls only the engine's C ABI [proposal] |
+| Roc platform | `platforms/macos/main.roc` | `platforms/blitz/main.roc` and its `ops` flavor | `requires { Model, init!, view }`; target `arm64mac` |
+| Engine adapter | `platforms/macos/engine/` | `platforms/blitz/engine/` (op buffer, C ABI `boink_engine_*`) | a new comptime `H` with `.tree` output; TEMPLATE carries prototypes. Expected: no change in `hostlib/engine` [inferred from hostlib/engine/engine.zig:14-30 and the DVUI sink]. The adapter also owns the Roc runtime symbols (`hostlib/alloc.zig`, `roc.zig`), so Swift calls only the engine's C ABI [proposal] |
 | Swift backend | `platforms/macos/host/` | upstream `host/` views; new `Applier.swift` in place of `Host.apply`; a hand-written C header for `boink_engine_*` | no roc-signals wire, no `SwiftGlue.roc`, no workers |
 | Effects, stage 1 | Swift | upstream timers | `<boink:every>`, `Timer`; enough for counter and todos |
 | Effects, stage 2 | after handoff (T17) | open: Swift from upstream (URLSession, files, storage) or the desktop's Rust scheduler, which is cross-built for `aarch64-apple-darwin` [source: docs/gpu/blitz-design.md:1198-1203] | the desktop `Task` model needs fibers; the Mac probe T4f comes first |

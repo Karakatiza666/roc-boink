@@ -2,7 +2,7 @@ import Step
 import Emit
 
 ## The counts of an `expect-react` checkpoint (docs/BOINK_SPECS.md 17, RT1b) for the runners
-## written in Roc (native, web); the desktop and DVUI drivers print the same lines.
+## written in Roc (native, web); the Blitz and DVUI drivers print the same lines.
 ##
 ## A runner reads its counters before each action step (`Step.is_action`) and at the
 ## checkpoint; the window is the difference (`window`): a delta kind's count since the start

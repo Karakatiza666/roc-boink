@@ -1,7 +1,7 @@
-; The steps of the desktop spec driver (docs/BOINK_SPECS.md 6.2) on the test page
+; The steps of the Blitz spec driver (docs/BOINK_SPECS.md 6.2) on the test page
 ; (tests/spec/spec_page.roc): fields, the focus, keys, visibility and attributes. The
-; native, web and desktop runners give the lines of fields.verdict (spec-native,
-; spec-web, spec-desktop; `check` is a click, which the checkbox counts); DVUI refuses it.
+; native, web and Blitz runners give the lines of fields.verdict (spec-native,
+; spec-web, spec-blitz; `check` is a click, which the checkbox counts); DVUI refuses it.
 (test "Fields: fill, press, focus and the checks of a page"
   (setup (app "tests/spec/spec_page.roc"))
   (steps

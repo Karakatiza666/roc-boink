@@ -1,0 +1,44 @@
+args "3"
+# The read and write sets on the Blitz host (docs/gpu/blitz-design.md 12, "Sets and dev
+# mode"): TodoMVC from a template (examples/blitz/todomvc_tpl), run on the `ops` flavor
+# (the op list boink generates, with the sets) and on the plain platform (`view`, every set
+# "all") by scripts/blitz.sh sets, which compares the DOM after each step and sums the
+# hole calls. Under --boink-check the debug check verifies each update that skipped a hole.
+# `allocs NAME`: the allocation gate, per flavor (tests/blitz/alloc_limits.txt).
+expect count ".todo-list li" 3
+type .new-todo "milk"
+key Enter
+expect count ".todo-list li" 4
+type .new-todo "eggs"
+key Enter
+allocs add
+expect text .todo-count "5 items left"
+toggle .toggle @1
+allocs toggle
+expect text .todo-count "4 items left"
+click ".filters a" @1
+allocs filter
+expect count ".todo-list li" 4
+click ".filters a" @2
+expect count ".todo-list li" 1
+click ".filters a" @0
+expect count ".todo-list li" 5
+dblclick ".todo-list label" @3
+expect count .edit 1
+type .edit " and bread"
+allocs edit-key
+key Enter
+expect text ".todo-list label" @3 "milk and bread"
+toggle .toggle @4
+click .clear-completed
+allocs clear
+expect count ".todo-list li" 3
+toggle #toggle-all
+allocs toggle-all
+expect text .todo-count "0 items left"
+toggle #toggle-all
+expect text .todo-count "3 items left"
+click .destroy @0
+allocs destroy
+expect count ".todo-list li" 2
+expect law

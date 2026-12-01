@@ -3,7 +3,7 @@
 # (org.a11y.Status IsEnabled, which AccessKit waits for) never reaches the user's session
 # bus, a11y bus, settings, runtime directory or files. Shared by the DVUI window step
 # (tests/dvui/window/run.sh -> tests/dvui/a11y/atspi.py) and the desktop platform's
-# check (tests/desktop/a11y/run.sh -> check.py).
+# check (tests/blitz/a11y/run.sh -> check.py).
 #
 #   private-session.sh WORK_DIR COMMAND [ARGS...]
 #

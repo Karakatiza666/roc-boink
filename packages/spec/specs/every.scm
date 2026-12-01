@@ -45,7 +45,7 @@
     (stub-http-reject "down" :kind network :detail "refused")
     (stub-http-reject "slow" :kind timeout :detail "")
     (run-effect 1)
-    (only web desktop dvui (expect-pending-effects 2))
+    (only web blitz dvui (expect-pending-effects 2))
     (tick-interval 1000)
     (emit-port "clock" "{\"t\":1}")
     (answer-port 1 reply "{}")
@@ -60,7 +60,7 @@
     (expect-law-fail "render y=1, live DOM y=0")
     (expect-calls 3)
     (expect-writes 0)
-    (only web desktop dvui (expect-allocs "add-one"))
+    (only web blitz dvui (expect-allocs "add-one"))
     (expect-blocks 2)
     (expect-subs 1)
     (expect-tasks)
@@ -70,15 +70,15 @@
     (mark-node (css "li" :nth 7) "n7")
     (expect-same-node (css "li" :nth 7) "n7")
     (advance 16)
-    (only web desktop dvui (wait 100) (until 3000 (expect-text (label "count") "2")))
+    (only web blitz dvui (wait 100) (until 3000 (expect-text (label "count") "2")))
     (dev-save)
     (dev-error "")
-    (only desktop dvui
+    (only blitz dvui
       (size 320 200)
       (size 480 640 1.5)
       (scheme dark)
       (scheme light))
-    (only desktop
+    (only blitz
       (motion reduce)
       (motion no-preference)
       (ime enable)
@@ -94,7 +94,7 @@
       (delta "start" heap 0 4096)
       (bench wheel (css "#list") 40 30)
       (labels))
-    (only desktop dvui
+    (only blitz dvui
       (dispatch (css "input" :nth 1) focus "false"))
     (expect-css (css "#barbox") width "25px")
     (expect-animating true)
@@ -117,7 +117,7 @@
     (expect-no-storage "gone")
     (expect-saved "a.txt" "line 1\nline 2")
     (until 500 (expect-status "/" 404))
-    (only desktop dvui
+    (only blitz dvui
       (host route GET "http://a.test/x" 200 "a\rb" 40)
       (host toggle "#agree" @1)
       (until 1000 (host expect running 0)))))

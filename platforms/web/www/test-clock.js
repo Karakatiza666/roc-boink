@@ -32,7 +32,7 @@
 // finished or a frame callback is pending. `testClock.settle()` resolves after two of the
 // browser's own frames, when the animation events of a seek have been sent.
 // `testClock.follow(ms)` and `testClock.followStep()` move the clock for the web runner's
-// `until`, as the desktop harness's `until` moves its animation clock: frames of 16 ms
+// `until`, as the Blitz harness's `until` moves its animation clock: frames of 16 ms
 // while a frame callback is pending, else with the real time since `follow`, at most ms in
 // all; `followStep()` is false when the time is spent.
 (() => {

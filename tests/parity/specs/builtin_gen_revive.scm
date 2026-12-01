@@ -1,5 +1,5 @@
 ; tests/parity/builtin/builtin_gen_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on
-; the web and desktop runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5):
+; the web and Blitz runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5):
 ; revival of the `keyframes` kind at the current progress, with the values of
 ; builtin_revive.txt. Shown again at 100 ms of its outro, the intro of #gfade and #gslide
 ; starts at the progress the outro had reached.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle4"))

@@ -22,5 +22,5 @@
 #       the spec with its recorded counts after each checkpoint; --where adds the `boink
 #       explain` positions of each hole bucket.
 #
-# R: native web desktop dvui dvui-walk. The program is scripts/react.py.
+# R: native web blitz dvui dvui-walk. The program is scripts/react.py.
 exec python3 -I "$(dirname "$0")/react.py" "$@"

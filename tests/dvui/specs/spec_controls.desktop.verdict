@@ -1,2 +1,0 @@
-test "Controls: fill, check, select and marks on DVUI"
-error 15:5: select-option does not run on desktop: the desktop driver does not read it yet; put it in (only ...) for the other hosts

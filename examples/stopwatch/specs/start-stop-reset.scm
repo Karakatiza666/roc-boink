@@ -8,7 +8,7 @@
   (setup
     (app "examples/stopwatch.roc")
     (app "examples/dvui/stopwatch.roc" dvui)
-    (hosts native web desktop dvui dvui-walk)
+    (hosts native web blitz dvui dvui-walk)
     (seed 1))
   (steps
     (click (role button :name "Start"))

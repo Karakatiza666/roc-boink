@@ -1,5 +1,0 @@
-test "Desktop m7/quit-exit"
-ok 1 click css "#increment"
-ok 2 expect-text css "#count" "1"
-ok 3 host "quit"
-passed 3 of 3

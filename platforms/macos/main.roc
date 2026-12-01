@@ -10,12 +10,12 @@
 ## (`ops = |ctx_for, _settle!| Template.lower_checked(view, ctx_for)`). `view` stays for
 ## the static render (`roc_render`), which the replay tests compare with. The second
 ## argument of `ops` is the settle of an await part (step M10, AW6 step 6.5b): it lowers
-## the settled part with `Template.settled_await_checked` (the desktop platform's ops
+## the settled part with `Template.settled_await_checked` (the Blitz platform's ops
 ## flavor) and hands the table to the host (`Host.settle!`).
 ##
 ## Effects, stage 1: timers and log (`Host.roc`). Tasks (step M9, decision D6): `Io`
 ## tasks (`ctx.run!`, `ctx.at(...).run!` with writers) run on the Zig scheduler of the
-## engine adapter, as on the desktop platform. HTTP, files and storage come in M11 to
+## engine adapter, as on the Blitz platform. HTTP, files and storage come in M11 to
 ## M13. Apps import the platform as `pf`.
 platform ""
 	requires {
@@ -217,7 +217,7 @@ header_list = |text|
 			},
 	)
 
-# The `Await` of a direct-style task of `block` (as the desktop platform's): kind 99 the
+# The `Await` of a direct-style task of `block` (as the Blitz platform's): kind 99 the
 # env of the block; kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body,
 # text, num in 8 bytes, text length in 4 bytes, little endian); the experimental `Await`
 # kinds 2 (sleep) and 5 (the time).

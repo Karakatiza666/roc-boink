@@ -1,6 +1,6 @@
 # The app mutants of the typed parity checks (docs/BOINK_SPECS.md 6.5, SP3e), one per family:
 # SPEC|OLD|NEW|CHECK|WHAT. OLD becomes NEW (once) in the spec's html app; the spec must then fail
-# first at a CHECK step, on the desktop (scripts/spec-driver.sh) and the web
+# first at a CHECK step, on the Blitz host (scripts/spec-driver.sh) and the web
 # (scripts/spec-web.sh) runners.
 tests/parity/specs/frame_tween.scm|milli(m.bar.value() / 10.0)|milli(m.bar.value() / 20.0)|expect-css|a bar half as wide
 tests/parity/specs/flip_remove.scm|.it { width: 100px;|.it { width: 101px;|expect-rect|items 1 px wider

@@ -1,6 +1,6 @@
 # Print the canonical step lines of `.scm` specs (docs/BOINK_SPECS.md 4).
 #
-#   emit [--host native|web|desktop|dvui|dvui-walk|macos] [--driver] [--out DIR] FILE.scm...
+#   emit [--host native|web|blitz|dvui|dvui-walk|macos] [--driver] [--out DIR] FILE.scm...
 #
 # Without --host: every step, `only` blocks as `only HOST...` prefixes.
 # With --host: the lines that runner reads (core steps and its own `only`
@@ -11,7 +11,7 @@
 # when a spec failed, 2 on a bad command line.
 #
 # --driver (with --host and --out; docs/BOINK_SPECS.md 6.2): the input of the
-# desktop or DVUI driver (`Emit.driver`): DIR/FILE.txt holds the step lines
+# Blitz or DVUI driver (`Emit.driver`): DIR/FILE.txt holds the step lines
 # with only the runner's app, each step with its place (` # L:C`). A spec the
 # runner runs nothing of (it does not parse, a step is refused, no app of the
 # runner's vocabulary) gets DIR/FILE.refused instead: the runner's verdict
@@ -31,7 +31,7 @@ import spec.Step
 import spec.Emit
 
 usage : Str
-usage = "usage: emit [--host native|web|desktop|dvui|dvui-walk|macos] [--driver] [--out DIR] FILE.scm..."
+usage = "usage: emit [--host native|web|blitz|dvui|dvui-walk|macos] [--driver] [--out DIR] FILE.scm..."
 
 main! = |raw_args| {
 	var $host = Err(All)

@@ -1,7 +1,0 @@
-args "prefs"
-# Dev mode, SIGTERM (scripts/desktop.sh dev sends it once the size step ran): the `wait`
-# stops, the state file is written with the size of this run, and the app ends through
-# the normal shutdown with exit 0 (the step after `wait` never runs).
-size 520 410
-wait 60000
-expect windows 99

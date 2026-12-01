@@ -1,0 +1,5 @@
+test "Blitz queue/effects"
+ok 1 size 360 280 1
+ok 2 host "expect" "pixels" "tests/blitz/queue/goldens/effects.png"
+ok 3 expect-law
+passed 3 of 3

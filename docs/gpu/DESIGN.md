@@ -878,7 +878,7 @@ Nothing outlives its owner, and every running task is reachable from a mounted b
 
 Kinds 70 to 73 and 80 to 84 (M11, M13) run on the web (runtime.js: `localStorage`, `sessionStorage`,
 the `File` objects of an input's or a drop's event) and on macOS (hostlib/store.zig:
-UserDefaults, the open panel and drops), on the desktop (`platforms/desktop/host/src/store.rs`: the local
+UserDefaults, the open panel and drops), on the desktop (`platforms/blitz/host/src/store.rs`: the local
 area in `<data dir>/boink-storage.json`, written atomically on the IO pool at the end of a turn and at the
 quit; the file chooser on its own thread, a drop from the OS on a file input; reads, digests and saves wait
 on the IO pool, as kind 30) and on DVUI (hostlib/store.zig in `tasks.zig`: the local area in

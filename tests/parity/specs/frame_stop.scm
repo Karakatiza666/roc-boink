@@ -1,12 +1,12 @@
 ; tests/parity/frame/frame_stop.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A9 (docs/ANIMATION_DESIGN.md 8.7): a click stops
+; Blitz runners with the same lines. Step A9 (docs/ANIMATION_DESIGN.md 8.7): a click stops
 ; the tween (`set` to its value), so its show unmounts the frame subscription between two
 ; frames: the frame it asked for is cancelled.
 (test "Parity frame_stop"
   (setup
     (app "tests/parity/frame/frame_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#go"))

@@ -11,8 +11,8 @@
 #   fmt                `roc fmt --check` of packages/, platforms/, examples/ (advisory: a
 #                      failure is reported as "warn" and does not fail the run; the tree is
 #                      not formatted yet)
-#   glue               scripts/glue.sh --check: every platform's committed glue (desktop Zig and
-#                      Rust, macOS, web, DVUI) equals the output of platforms/desktop/glue/ on
+#   glue               scripts/glue.sh --check: every platform's committed glue (Blitz Zig and
+#                      Rust, macOS, web, DVUI) equals the output of platforms/blitz/glue/ on
 #                      its main.roc
 #   apps               zig build web-apps: every app to wasm; when it passes, the e2e-web
 #                      parts run with -Dprebuilt-apps and do not build them again (each
@@ -110,85 +110,85 @@
 #   dvui-release-smoke zig build dvui-release-smoke -Ddvui: the SDK archive (release
 #                      path B) unpacked elsewhere builds and runs examples with roc alone
 #                      (its window checks only with DISPLAY)
-#   desktop-host       scripts/desktop.sh host: the patched Blitz sources and the cargo build
+#   blitz-host         scripts/blitz.sh host: the patched Blitz sources and the cargo build
 #                      of the Rust host (with the Zig engine), so the test parts start warm (a
 #                      cold host build takes about 2 min 12 s; CI2)
-#   desktop-test-1     scripts/desktop.sh test in three parts (one step took 514 s, and up to
-#   desktop-test-2     680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
-#   desktop-test-3     part 1 runs the sub-commands unit fiberpf scripted net real,
+#   blitz-test-1       scripts/blitz.sh test in three parts (one step took 514 s, and up to
+#   blitz-test-2       680 s with a host rebuild, against the 600 s cap of a job; CI1, CI2):
+#   blitz-test-3       part 1 runs the sub-commands unit fiberpf scripted net real,
 #                      part 2 ui sets, part 3 dev; a part runs every sub-command even
 #                      after a failure.
-#                      Together `test`: the Blitz desktop platform (platforms/desktop,
-#                      milestones M0 to M7): the patched Blitz sources (platforms/desktop/
+#                      Together `test`: the Blitz platform (platforms/blitz,
+#                      milestones M0 to M7): the patched Blitz sources (platforms/blitz/
 #                      patches/blitz), the Rust host with the Zig engine and Blitz, the glue
-#                      check, the headless app scripts of tests/desktop/m0, the compiler-rt
+#                      check, the headless app scripts of tests/blitz/m0, the compiler-rt
 #                      check, the scheduler's unit tests (its task scripts are specs of
-#                      spec-desktop since SP4e), fiberpf, scripted, the
-#                      release host's harness script (tests/desktop/m2/todos.txt; the harness
-#                      suites of M2 to M7 and the work queue are specs of spec-desktop since
+#                      spec-blitz since SP4e), fiberpf, scripted, the
+#                      release host's harness script (tests/blitz/m2/todos.txt; the harness
+#                      suites of M2 to M7 and the work queue are specs of spec-blitz since
 #                      SP4c), the read and write
-#                      sets (tests/desktop/sets; WRITES W5 edit reports: sets/edits) and dev mode headless (tests/desktop/dev,
+#                      sets (tests/blitz/sets; WRITES W5 edit reports: sets/edits) and dev mode headless (tests/blitz/dev,
 #                      SIGTERM and the quit file; level 3: the model kept over a rebuild,
 #                      keep-*.txt and run.sh --selftest-keep); M4's real IO: the HTTP and WebSocket wire tests
-#                      (tests/desktop/net) and the real suite (tests/desktop/real: CLI apps
+#                      (tests/blitz/net) and the real suite (tests/blitz/real: CLI apps
 #                      with --boink-run, task scripts in real mode) against the local servers of
 #                      tests/dvui/net/servers.py, plain and TLS, no external network (needs
 #                      python3 and openssl; skipped without cargo)
-#   spec-desktop-1     zig build spec-desktop-1 and -2, the two parts of zig build spec-desktop
-#   spec-desktop-2     (scripts/spec-driver.sh desktop --no-mutant 1/2, 2/2: every other spec
+#   spec-blitz-1       zig build spec-blitz-1 and -2, the two parts of zig build spec-blitz
+#   spec-blitz-2       (scripts/spec-driver.sh blitz --no-mutant 1/2, 2/2: every other spec
 #                      each; the specs in one step took 466 s at load 8 to 9, SP5k): the .scm
-#                      specs on the desktop spec driver (the
+#                      specs on the Blitz spec driver (the
 #                      Blitz harness on the spec host, cargo feature `spec`; scripts/spec-driver.sh,
 #                      docs/BOINK_SPECS.md 6.2): verdict lines equal the goldens. Since SP4c
-#                      also the harness suites of tests/desktop (m2 to m7,
+#                      also the harness suites of tests/blitz (m2 to m7,
 #                      queue, perf/keys, sets/labels; BOINK_SPECS 6.9) at --opt speed: real
 #                      Blitz documents with synthetic input, no window, rect and pixel goldens
 #                      with the bundled font, the allocation gate's limits per update
-#                      (tests/desktop/alloc_limits.txt); since SP4e (6.10) the task specs of
+#                      (tests/blitz/alloc_limits.txt); since SP4e (6.10) the task specs of
 #                      tests/dvui/sched with the DVUI driver's trace goldens, seeds 0 to 20, and
-#                      tests/desktop/sched/search-real.scm
-#   spec-desktop-mutants-1  zig build spec-desktop-mutants-1 and -2 (scripts/spec-driver.sh
-#   spec-desktop-mutants-2  desktop --mutants 1/2, 2/2: the driver's mutants, every other one
+#                      tests/blitz/sched/search-real.scm
+#   spec-blitz-mutants-1    zig build spec-blitz-mutants-1 and -2 (scripts/spec-driver.sh
+#   spec-blitz-mutants-2    blitz --mutants 1/2, 2/2: the driver's mutants, every other one
 #                      each: a counter without +1, the parity app mutants, the todos mutants of
 #                      the limits and the item label check, the sched trace and seed mutants;
 #                      split from the specs, which with them took 530 to 544 s under load,
 #                      SP5b)
-#   desktop-window     scripts/desktop.sh window: the todos app in a real window on this
+#   blitz-window       scripts/blitz.sh window: the todos app in a real window on this
 #                      display, closing itself after 3 s idle (first frame, idle CPU and frames
 #                      checked; nothing injected), then the system colour scheme from a fake
-#                      XDG desktop portal in a private D-Bus session (tests/desktop/theme,
+#                      XDG desktop portal in a private D-Bus session (tests/blitz/theme,
 #                      desktop work queue Q6a), then the animation window check (Q8, Q13:
 #                      the frames stop at the host's report of the animations' end);
 #                      skipped without DISPLAY or WAYLAND_DISPLAY
-#   desktop-windows    scripts/desktop.sh windows: one view, three OS windows (main,
+#   blitz-windows      scripts/blitz.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
 #                      (M6), on one GPU device and vello renderer (three with
 #                      BOINK_SHARED_GPU=0); skipped without a display
-#   desktop-dev-window scripts/desktop.sh dev --window: dev mode level 1 in real windows
-#                      (tests/desktop/dev/run.sh --selftest --window: the loop of `boink dev`
+#   blitz-dev-window   scripts/blitz.sh dev --window: dev mode level 1 in real windows
+#                      (tests/blitz/dev/run.sh --selftest --window: the loop of `boink dev`
 #                      imitated; a build error shown in the running app, a good build ends
 #                      it with the quit file, the next opens its windows at the sizes kept,
 #                      the loop's end ends it with SIGTERM); level 3 in a real window: todos
 #                      saves its model on SIGTERM, the next run opens with it, a field rename
-#                      starts fresh with the notice (scripts/desktop.sh keep_window);
+#                      starts fresh with the notice (scripts/blitz.sh keep_window);
 #                      skipped without a display
-#   desktop-a11y       scripts/desktop.sh a11y: counter, todos, widgets and windows read and
-#                      acted on over AT-SPI (tests/desktop/a11y) in a private D-Bus session
+#   blitz-a11y         scripts/blitz.sh a11y: counter, todos, widgets and windows read and
+#                      acted on over AT-SPI (tests/blitz/a11y) in a private D-Bus session
 #                      (the user's session and settings untouched); skipped without a
 #                      display, an AT-SPI bus launcher or python3-gi Atspi (exit 77); fails
 #                      when the user's dconf database changed during the step (M7)
-#   desktop-cross      scripts/desktop.sh cross: the host cross-built from Linux with Zig as
+#   blitz-cross        scripts/blitz.sh cross: the host cross-built from Linux with Zig as
 #                      C compiler and linker (M7) for x86_64 Windows (gnullvm), AArch64
 #                      Linux and both macOS: the scheduler's unit tests linked, libhost.a,
 #                      the counter linked by `roc build --target=` (macOS: up to the SDK's
 #                      frameworks, every other symbol accounted for) and the compiler-rt
 #                      check per target; a target rustup lacks is skipped, all missing is
 #                      a skip (exit 77)
-#   desktop-release-smoke  scripts/package-desktop.sh smoke: the desktop SDK (prebuilt
+#   blitz-release-smoke    scripts/package-blitz.sh smoke: the Blitz SDK (prebuilt
 #                      dist host, hermetic C runtime) unpacked elsewhere builds and runs its
 #                      examples with roc alone on PATH (M6), the TodoMVC template with the
 #                      SDK's boink and the `ops` flavor too; each build of the SDK
-#                      (package-desktop.sh build STEP) is a job of its own, as a cold build
+#                      (package-blitz.sh build STEP) is a job of its own, as a cold build
 #                      of all of them took 724 s (PK2), then the smoke with SKIP_BUILD=1
 #
 # Environment: JOB_TIER (unset by default): heavy or medium runs each step through
@@ -246,7 +246,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop-1 spec-desktop-2 spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-cross blitz-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -328,12 +328,12 @@ finish() {
 	fi
 }
 
-# desktop_part NAME SUB...: one capped step that runs scripts/desktop.sh SUB for each SUB, all
-# of them even when one fails (as `desktop.sh test` does), and fails when any failed.
-desktop_part() {
+# blitz_part NAME SUB...: one capped step that runs scripts/blitz.sh SUB for each SUB, all
+# of them even when one fails (as `blitz.sh test` does), and fails when any failed.
+blitz_part() {
 	name=$1
 	shift
-	capped "$name" env ROC="$ROC" sh -c 'rc=0; for s; do echo "[ci] scripts/desktop.sh $s"; scripts/desktop.sh "$s" || { echo "[ci] scripts/desktop.sh $s: FAIL"; rc=1; }; done; exit $rc' "$name" "$@"
+	capped "$name" env ROC="$ROC" sh -c 'rc=0; for s; do echo "[ci] scripts/blitz.sh $s"; scripts/blitz.sh "$s" || { echo "[ci] scripts/blitz.sh $s: FAIL"; rc=1; }; done; exit $rc' "$name" "$@"
 }
 
 skip() { # name why
@@ -505,85 +505,85 @@ else
 	skip dvui-test-window "no DISPLAY"
 fi
 capped dvui-release-smoke "${Z[@]}" dvui-release-smoke -Ddvui
-# The desktop platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
+# The Blitz platform's host is Rust: cargo on PATH or in ~/.cargo/bin (rustup's default).
 if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	# The host first, in its own step: every sub-command below builds it when it is stale,
 	# and a cold build (about 2 min 12 s) would eat a test part's 600 s.
-	capped desktop-host env ROC="$ROC" scripts/desktop.sh host
-	desktop_part desktop-test-1 unit fiberpf scripted net real
-	desktop_part desktop-test-2 ui sets
-	desktop_part desktop-test-3 dev
-	capped spec-desktop-1 "${Z[@]}" spec-desktop-1
-	capped spec-desktop-2 "${Z[@]}" spec-desktop-2
-	capped spec-desktop-mutants-1 "${Z[@]}" spec-desktop-mutants-1
-	capped spec-desktop-mutants-2 "${Z[@]}" spec-desktop-mutants-2
+	capped blitz-host env ROC="$ROC" scripts/blitz.sh host
+	blitz_part blitz-test-1 unit fiberpf scripted net real
+	blitz_part blitz-test-2 ui sets
+	blitz_part blitz-test-3 dev
+	capped spec-blitz-1 "${Z[@]}" spec-blitz-1
+	capped spec-blitz-2 "${Z[@]}" spec-blitz-2
+	capped spec-blitz-mutants-1 "${Z[@]}" spec-blitz-mutants-1
+	capped spec-blitz-mutants-2 "${Z[@]}" spec-blitz-mutants-2
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped desktop-window env ROC="$ROC" scripts/desktop.sh window
+		capped blitz-window env ROC="$ROC" scripts/blitz.sh window
 	else
-		skip desktop-window "no DISPLAY or WAYLAND_DISPLAY"
+		skip blitz-window "no DISPLAY or WAYLAND_DISPLAY"
 	fi
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped desktop-windows env ROC="$ROC" scripts/desktop.sh windows
+		capped blitz-windows env ROC="$ROC" scripts/blitz.sh windows
 	else
-		skip desktop-windows "no DISPLAY or WAYLAND_DISPLAY"
+		skip blitz-windows "no DISPLAY or WAYLAND_DISPLAY"
 	fi
 	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped desktop-dev-window env ROC="$ROC" scripts/desktop.sh dev --window
+		capped blitz-dev-window env ROC="$ROC" scripts/blitz.sh dev --window
 	else
-		skip desktop-dev-window "no DISPLAY or WAYLAND_DISPLAY"
+		skip blitz-dev-window "no DISPLAY or WAYLAND_DISPLAY"
 	fi
 	# Exit 77 is a skip (no display, no AT-SPI bus launcher, no python3-gi Atspi).
-	if wanted desktop-a11y; then
+	if wanted blitz-a11y; then
 		t0=$(now)
-		echo "[ci] desktop-a11y: scripts/desktop.sh a11y" > "$OUT/desktop-a11y.log"
-		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh a11y >> "$OUT/desktop-a11y.log" 2>&1
+		echo "[ci] blitz-a11y: scripts/blitz.sh a11y" > "$OUT/blitz-a11y.log"
+		scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh a11y >> "$OUT/blitz-a11y.log" 2>&1
 		code=$?
 		secs=$(($(now) - t0))
 		case $code in
-		0) record desktop-a11y pass "$secs" "$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/desktop-a11y.log" | head -1)" ;;
-		77) record desktop-a11y skip "$secs" "$(grep -o 'skip: .*' "$OUT/desktop-a11y.log" | head -1)" ;;
+		0) record blitz-a11y pass "$secs" "$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/blitz-a11y.log" | head -1)" ;;
+		77) record blitz-a11y skip "$secs" "$(grep -o 'skip: .*' "$OUT/blitz-a11y.log" | head -1)" ;;
 		*)
-			record desktop-a11y fail "$secs" "exit $code; log .tmp/ci/desktop-a11y.log"
-			tail -n 15 "$OUT/desktop-a11y.log" | sed 's/^/[ci]   /'
+			record blitz-a11y fail "$secs" "exit $code; log .tmp/ci/blitz-a11y.log"
+			tail -n 15 "$OUT/blitz-a11y.log" | sed 's/^/[ci]   /'
 			;;
 		esac
 	fi
 	# Exit 77 is a skip (no cross target installed: rustup target add).
-	if wanted desktop-cross; then
+	if wanted blitz-cross; then
 		t0=$(now)
-		echo "[ci] desktop-cross: scripts/desktop.sh cross" > "$OUT/desktop-cross.log"
-		scope "$TIMEOUT" env ROC="$ROC" scripts/desktop.sh cross >> "$OUT/desktop-cross.log" 2>&1
+		echo "[ci] blitz-cross: scripts/blitz.sh cross" > "$OUT/blitz-cross.log"
+		scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh cross >> "$OUT/blitz-cross.log" 2>&1
 		code=$?
 		secs=$(($(now) - t0))
 		case $code in
-		0) record desktop-cross pass "$secs" "$(grep -o 'cross [0-9]* built, [0-9]* skipped' "$OUT/desktop-cross.log" | tail -1)" ;;
-		77) record desktop-cross skip "$secs" "no cross target installed (rustup target add)" ;;
+		0) record blitz-cross pass "$secs" "$(grep -o 'cross [0-9]* built, [0-9]* skipped' "$OUT/blitz-cross.log" | tail -1)" ;;
+		77) record blitz-cross skip "$secs" "no cross target installed (rustup target add)" ;;
 		*)
-			record desktop-cross fail "$secs" "exit $code; log .tmp/ci/desktop-cross.log"
-			tail -n 15 "$OUT/desktop-cross.log" | sed 's/^/[ci]   /'
+			record blitz-cross fail "$secs" "exit $code; log .tmp/ci/blitz-cross.log"
+			tail -n 15 "$OUT/blitz-cross.log" | sed 's/^/[ci]   /'
 			;;
 		esac
 	fi
 	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2),
 	# then the smoke on them.
 	pk_jobs=()
-	for s in $(scripts/package-desktop.sh steps); do pk_jobs+=("scripts/package-desktop.sh build $s"); done
-	capped_jobs desktop-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-desktop.sh smoke"
+	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
+	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
 else
-	skip desktop-host "no cargo (rustup installs it)"
-	skip desktop-test-1 "no cargo (rustup installs it)"
-	skip desktop-test-2 "no cargo (rustup installs it)"
-	skip desktop-test-3 "no cargo (rustup installs it)"
-	skip spec-desktop-1 "no cargo (rustup installs it)"
-	skip spec-desktop-2 "no cargo (rustup installs it)"
-	skip spec-desktop-mutants-1 "no cargo (rustup installs it)"
-	skip spec-desktop-mutants-2 "no cargo (rustup installs it)"
-	skip desktop-window "no cargo (rustup installs it)"
-	skip desktop-windows "no cargo (rustup installs it)"
-	skip desktop-dev-window "no cargo (rustup installs it)"
-	skip desktop-a11y "no cargo (rustup installs it)"
-	skip desktop-cross "no cargo (rustup installs it)"
-	skip desktop-release-smoke "no cargo (rustup installs it)"
+	skip blitz-host "no cargo (rustup installs it)"
+	skip blitz-test-1 "no cargo (rustup installs it)"
+	skip blitz-test-2 "no cargo (rustup installs it)"
+	skip blitz-test-3 "no cargo (rustup installs it)"
+	skip spec-blitz-1 "no cargo (rustup installs it)"
+	skip spec-blitz-2 "no cargo (rustup installs it)"
+	skip spec-blitz-mutants-1 "no cargo (rustup installs it)"
+	skip spec-blitz-mutants-2 "no cargo (rustup installs it)"
+	skip blitz-window "no cargo (rustup installs it)"
+	skip blitz-windows "no cargo (rustup installs it)"
+	skip blitz-dev-window "no cargo (rustup installs it)"
+	skip blitz-a11y "no cargo (rustup installs it)"
+	skip blitz-cross "no cargo (rustup installs it)"
+	skip blitz-release-smoke "no cargo (rustup installs it)"
 fi
 
 echo "[ci] results: $RESULTS"

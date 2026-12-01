@@ -24,7 +24,7 @@ tests/dvui/window/run.sh uses): IsEnabled is a session-wide setting that the a11
 launcher stores in GSettings (dconf), so turning it on through the user's session bus
 changed their desktop settings (and left them changed when a run was killed). main()
 refuses to run unless BOINK_PRIVATE_BUS=1 and HOME is BOINK_A11Y_HOME (the private session
-sets both). Importing this file (tests/desktop/a11y/check.py does) changes nothing.
+sets both). Importing this file (tests/blitz/a11y/check.py does) changes nothing.
 
     sh tests/dvui/a11y/private-session.sh .tmp/a11y-dvui python3 -I -B tests/dvui/a11y/atspi.py EXE
 """

@@ -11,8 +11,8 @@ import core.Ctx
 import html.Anim
 
 # Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP of keyed `each` items. One app on two hosts,
-# held to the same values by the specs tests/parity/specs/flip_*.scm, which the web and desktop
-# spec runners run on this app (zig build spec-web, spec-desktop).
+# held to the same values by the specs tests/parity/specs/flip_*.scm, which the web and Blitz
+# spec runners run on this app (zig build spec-web, spec-blitz).
 #
 # `#list` has the items `#a` to `#d` (20 px high, one under the other), each with
 # `Anim.flip` (200 ms, linear) and a fade outro (200 ms, linear), so the values at fixed times

@@ -1,0 +1,9 @@
+test "Blitz m3/layout"
+ok 1 host "expect" "rects" "tests/blitz/m3/goldens/layout.rects"
+ok 2 expect-rect css "#l2" 18 135 50 30
+ok 3 expect-rect css "#cell2" 168 49 304 30
+ok 4 click css "#tab-b"
+ok 5 expect-count css "#pane-a" 0
+ok 6 host "expect" "rects" "tests/blitz/m3/goldens/layout-tab-b.rects"
+ok 7 expect-law
+passed 7 of 7

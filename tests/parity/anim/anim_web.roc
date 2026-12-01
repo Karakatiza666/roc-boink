@@ -11,9 +11,9 @@ import "anim_tw.css" as tw : Str
 
 # The animation parity test (docs/ANIMATION_DESIGN.md 8.2; desktop work queue Q8 and Q14): one
 # app on two hosts, held to the same exact values by one set of specs, tests/parity/specs/anim_*.scm,
-# which the web and desktop spec runners run on this app (zig build spec-web, spec-desktop).
-# anim_desktop.roc is the same app on the desktop platform (only the platform line differs), for
-# the animation window check of scripts/desktop.sh. A wrapper per animated element logs all
+# which the web and Blitz spec runners run on this app (zig build spec-web, spec-blitz).
+# anim_blitz.roc is the same app on the Blitz platform (only the platform line differs), for
+# the animation window check of scripts/blitz.sh. A wrapper per animated element logs all
 # eight event kinds with their event data into `#all`.
 #
 # - A0, the clock (anim_clock.scm): `#t1` transitions its opacity (1 s, linear) when `#go`

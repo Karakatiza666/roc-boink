@@ -232,8 +232,8 @@ http
           const ssr = await readFile(`build/${opt}/${app}.html`, 'utf8').catch(() => '');
           body = body.toString().replace('<!--ssr-->', () => ssr);
         }
-        // `bare` (the web spec runner, for a spec with `(setup (bare))`, 6.11): the page without its style, as the desktop window has
-        // none, so a spec's sizes, places and scroll offsets match the desktop's
+        // `bare` (the web spec runner, for a spec with `(setup (bare))`, 6.11): the page without its style, as the Blitz window has
+        // none, so a spec's sizes, places and scroll offsets match the Blitz host's
         // (docs/BOINK_SPECS.md 6.5): the shared page's <style>, and since SP4a (6.7) an app's
         // own page's stylesheets too (tests/parity/specs/todos_flip.scm: parity.mjs ran it on
         // a page with none, and examples/todomvc's style.css makes an add move the rows).

@@ -1,7 +1,7 @@
-//! `boink dev` on the web host and the desktop host, levels 1 to 3 (docs/TEMPLATES_DESIGN.md
+//! `boink dev` on the web host and the Blitz host, levels 1 to 3 (docs/TEMPLATES_DESIGN.md
 //! 12.1, D1 to D3; docs/DEV-MODEL-KEEP.md 7).
 //!
-//!   boink dev [--host=web|desktop] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
+//!   boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs]
 //!             [--no-host-build] [boink build options] app.roc [-- app arguments]
 //!
 //! The loop is the same on both hosts: build with `boink build --dev-keep`, poll the stamps
@@ -9,7 +9,7 @@
 //! again, or (level 2) send new markup with no build. What goes to the host is one message
 //! type (`Msg`), written two ways:
 //!
-//! | Msg      | Web (`dev.mjs`, one JSON line on its stdin) | Desktop (files next to `BOINK_DEV_STATE`)          |
+//! | Msg      | Web (`dev.mjs`, one JSON line on its stdin) | Blitz (files next to `BOINK_DEV_STATE`)          |
 //! |----------|---------------------------------------------|----------------------------------------------------|
 //! | `reload` | `{"type":"reload","build","nokeep"}`         | empty `dev-error`; SIGTERM (Windows: the quit file) |
 //! |          | (the page loads the new wasm)               | to the app; delete `dev-specs`; start the new exe  |
@@ -18,14 +18,14 @@
 //!
 //! Web: dev.mjs (Node) serves `<app dir>/.boink/<app>/web/app.wasm`; a change in
 //! `<app dir>/www/` reloads the page with no build; the page keeps the model (D4d).
-//! Desktop (`--host=desktop`, also the default for an app on `platforms/desktop/`): the exe
-//! is `<app dir>/.boink/<app>/desktop/<app>` (`<app>-dev` on the dev host). Each start gets
+//! Blitz (`--host=blitz`, also the default for an app on `platforms/blitz/`): the exe
+//! is `<app dir>/.boink/<app>/blitz/<app>` (`<app>-dev` on the dev host). Each start gets
 //! `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state` and `BOINK_DEV_BUILD=<good build>`;
 //! the app's output (the host's `[host] dev:` lines) goes to this terminal. Before the first
-//! build boink writes the desktop flavors (flavor.zig) and runs `scripts/desktop.sh dev-host`
+//! build boink writes the Blitz flavors (flavor.zig) and runs `scripts/blitz.sh dev-host`
 //! (a template app) or `host` (`--no-host-build`: the host library is already there).
 //! Level 2: a template app builds on the platform's dev flavor (`pick` of its platform
-//! line's axes with `ops` and `dev`: web dev.roc, desktop ops_dev.roc). When only `.boink`
+//! line's axes with `ops` and `dev`: web dev.roc, blitz ops_dev.roc). When only `.boink`
 //! files changed and the code is the same as in the running build (markup.zig), boink sends
 //! `specs` (`markup.encode` against the build's own spec) and runs no build.
 //! Level 3: `--dev-keep` stages the app and picks the keep flavor (main.zig `keepPlan`); the
@@ -48,11 +48,11 @@ const Opts = struct {
     max_builds: u32 = 0,
     server: ?[]const u8 = null,
     host: ?Host = null,
-    /// Desktop: do not run `scripts/desktop.sh dev-host` (or `host`) first.
+    /// Blitz: do not run `scripts/blitz.sh dev-host` (or `host`) first.
     no_host_build: bool = false,
 };
 
-const Host = enum { web, desktop };
+const Host = enum { web, blitz };
 
 pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: []const [:0]const u8) !u8 {
     var o: Opts = .{};
@@ -99,9 +99,9 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     const app_src = cwd.readFileAlloc(io, app_path, a, .limited(1 << 20)) catch "";
     const plat = flavor.appPlatform(app_src);
     // The host: --host, else the platform line of the app (web when it names neither).
-    const host: Host = o.host orelse if (plat != null and plat.?.platform == .desktop) .desktop else .web;
-    if (host == .desktop and (plat == null or plat.?.platform != .desktop)) {
-        try say(io, "boink dev: --host=desktop needs an app on platforms/desktop/<flavor>.roc\n", .{});
+    const host: Host = o.host orelse if (plat != null and plat.?.platform == .blitz) .blitz else .web;
+    if (host == .blitz and (plat == null or plat.?.platform != .blitz)) {
+        try say(io, "boink dev: --host=blitz needs an app on platforms/blitz/<flavor>.roc\n", .{});
         return 2;
     }
     if (host == .web) {
@@ -134,7 +134,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
     var level2 = false;
     if (hasBoink(io, app_dir) and !has_dep) if (devFlavor(app_src)) |f| {
         if (try findPlatform(a, io, self, f.base.platform, f.base.file)) |dir| {
-            if (host == .desktop) try writeFlavors(a, io, dir);
+            if (host == .blitz) try writeFlavors(a, io, dir);
             if (cwd.statFile(io, try std.fs.path.join(a, &.{ dir, f.dev }), .{})) |_| {
                 try pass.appendSlice(a, &.{ "--replace-dep", try std.fs.path.join(a, &.{ dir, f.base.file }), try std.fs.path.join(a, &.{ dir, f.dev }) });
                 level2 = true;
@@ -170,24 +170,24 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
         try say(io, "boink dev: {s} (watching {s})\n", .{ url, app_dir });
         dev.server = &server;
     } else {
-        const dir = (try findPlatform(a, io, self, .desktop, "main.roc")) orelse {
-            try say(io, "boink dev: cannot find platforms/desktop/main.roc\n", .{});
+        const dir = (try findPlatform(a, io, self, .blitz, "main.roc")) orelse {
+            try say(io, "boink dev: cannot find platforms/blitz/main.roc\n", .{});
             return 2;
         };
         // The keep flavors too (keepPlan picks them); each is written only when it changes.
         try writeFlavors(a, io, dir);
         if (!o.no_host_build) {
             // The host library the build links: the dev host (cargo feature `dev`) for level 2.
-            const script = try std.fs.path.resolveAlloc(a, &.{ dir, "..", "..", "scripts", "desktop.sh" });
+            const script = try std.fs.path.resolveAlloc(a, &.{ dir, "..", "..", "scripts", "blitz.sh" });
             const what = if (level2) "dev-host" else "host";
-            try say(io, "boink dev: scripts/desktop.sh {s}\n", .{what});
+            try say(io, "boink dev: scripts/blitz.sh {s}\n", .{what});
             var child = std.process.spawn(io, .{ .argv = &.{ script, what }, .stdout = .ignore }) catch |e| {
                 try say(io, "boink dev: cannot run {s}: {s}\n", .{ script, @errorName(e) });
                 return 2;
             };
             const term = try child.wait(io);
             if (!(term == .exited and term.exited == 0)) {
-                try say(io, "boink dev: scripts/desktop.sh {s} failed\n", .{what});
+                try say(io, "boink dev: scripts/blitz.sh {s} failed\n", .{what});
                 return 1;
             }
         }
@@ -201,7 +201,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
             .specs = try std.fs.path.join(a, &.{ sdir, "dev-specs" }),
         };
         try env.put("BOINK_DEV_STATE", dev.desk.state);
-        try say(io, "boink dev: desktop, level {s} (watching {s}; state {s})\n", .{ if (level2) "2" else "1", app_dir, dev.desk.state });
+        try say(io, "boink dev: blitz, level {s} (watching {s}; state {s})\n", .{ if (level2) "2" else "1", app_dir, dev.desk.state });
     }
     defer dev.end();
 
@@ -244,7 +244,7 @@ pub fn main(a: std.mem.Allocator, io: Io, env: *std.process.Environ.Map, args: [
 }
 
 /// What boink tells the host (docs/TEMPLATES_DESIGN.md 12.1, "Dev channel"). `Dev.post`
-/// writes it: a JSON line to dev.mjs (web), files and a restart (desktop).
+/// writes it: a JSON line to dev.mjs (web), files and a restart (blitz).
 const Msg = union(enum) {
     /// Build `build` is good: the page loads it; the desktop app restarts on it.
     /// `nokeep`: why the build has no `keep` ("" when it has).
@@ -255,7 +255,7 @@ const Msg = union(enum) {
     specs: struct { build: u32, seq: u32, data: []const u8 },
 };
 
-/// The desktop side of a session: the running app and the files next to its state.
+/// The Blitz side of a session: the running app and the files next to its state.
 const Desk = struct {
     env: *std.process.Environ.Map = undefined,
     args: []const []const u8 = &.{},
@@ -274,13 +274,13 @@ const Dev = struct {
     host: Host,
     /// Web: the dev server (dev.mjs).
     server: ?*std.process.Child = null,
-    /// Desktop: the app and its files.
+    /// Blitz: the app and its files.
     desk: Desk = .{},
     self: []const u8,
     pass: []const []const u8,
     app: []const u8,
     next: []const u8,
-    /// <app dir>/.boink/<app>/web or desktop: the build output.
+    /// <app dir>/.boink/<app>/web or blitz: the build output.
     out: []const u8,
     app_dir: []const u8,
     /// <app dir>/.boink/<app>: the generated modules of the last build.
@@ -385,7 +385,7 @@ const Dev = struct {
         // roc exits 0 even when it reports errors, so its summary line decides (as in
         // scripts/roc-build-app.sh). A build with warnings only is good.
         if (made and errorsIn(report) == 0) {
-            // Web: the server serves app.wasm. Desktop: `reload` renames it once the old app ended.
+            // Web: the server serves app.wasm. Blitz: `reload` renames it once the old app ended.
             if (d.host == .web) try Io.Dir.cwd().rename(d.next, Io.Dir.cwd(), try std.fs.path.join(a, &.{ d.out, "app.wasm" }), io);
             d.good = d.builds;
             try d.loadBase();
@@ -436,7 +436,7 @@ const Dev = struct {
                 .fail => |t| try d.send("{{\"type\":\"fail\",\"text\":{f}}}\n", .{std.json.fmt(t, .{})}),
                 .specs => |x| try d.send("{{\"type\":\"specs\",\"build\":{d},\"seq\":{d},\"data\":{f}}}\n", .{ x.build, x.seq, std.json.fmt(x.data, .{}) }),
             },
-            .desktop => switch (m) {
+            .blitz => switch (m) {
                 .reload => |r| try d.restart(r.build),
                 .fail => |t| try writeFileAtomic(d.io, d.desk.err, &.{noColours(t)}),
                 .specs => |x| {
@@ -448,7 +448,7 @@ const Dev = struct {
         }
     }
 
-    /// Desktop `reload`: no overlay, the old app ends (its state and model written), no
+    /// Blitz `reload`: no overlay, the old app ends (its state and model written), no
     /// stale `dev-specs`, then the new build starts.
     fn restart(d: *Dev, build_n: u32) !void {
         const io = d.io;
@@ -508,7 +508,7 @@ const Dev = struct {
 
     /// The end of the session: the app ends; the server's stdin ends (so it ends too).
     fn end(d: *Dev) void {
-        if (d.host == .desktop) d.stopApp();
+        if (d.host == .blitz) d.stopApp();
         if (d.server) |s| s.kill(d.io);
     }
 
@@ -578,15 +578,15 @@ fn noColours(text: []const u8) []const u8 {
     return S.buf[0..n];
 }
 
-/// Every desktop flavor of `table` in `dir` (platforms/desktop), from its main.roc; each
-/// file is written only when it changes (as `boink flavor -o` and `scripts/desktop.sh flavors`).
+/// Every Blitz flavor of `table` in `dir` (platforms/blitz), from its main.roc; each
+/// file is written only when it changes (as `boink flavor -o` and `scripts/blitz.sh flavors`).
 fn writeFlavors(a: std.mem.Allocator, io: Io, dir: []const u8) !void {
     const main_path = try std.fs.path.join(a, &.{ dir, "main.roc" });
     const src = try Io.Dir.cwd().readFileAlloc(io, main_path, a, .limited(16 << 20));
     for (flavor.table) |r| {
-        if (r.platform != .desktop or r.axes.eql(.{})) continue;
+        if (r.platform != .blitz or r.axes.eql(.{})) continue;
         var fail: flavor.Fail = .{};
-        const text = flavor.make(a, .desktop, src, "main.roc", r.axes, &fail) catch |e| {
+        const text = flavor.make(a, .blitz, src, "main.roc", r.axes, &fail) catch |e| {
             try say(io, "boink dev: {s} changed: the {s} edit of flavor.zig does not fit ({s})\n", .{ main_path, fail.axis, @errorName(e) });
             return e;
         };
@@ -709,7 +709,7 @@ fn say(io: Io, comptime fmt: []const u8, args: anytype) !void {
 }
 
 fn usage(io: Io) !u8 {
-    try say(io, "usage: boink dev [--host=web|desktop] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
+    try say(io, "usage: boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [boink build options] app.roc [-- app arguments]\n", .{});
     return 2;
 }
 

@@ -8,7 +8,7 @@ import core.TestHost
 import "ui.css" as ui_css : Str
 
 ## Components for `packages/html` views (docs/gpu/blitz-design.md 8.3, milestone M5): Roc
-## views over the model and plain CSS (`Ui.css`), the same on the web and the desktop
+## views over the model and plain CSS (`Ui.css`), the same on the web and the Blitz host
 ## (Blitz). Each keeps its state in the model behind a lens, so the static render (and so
 ## the render law) shows what is on screen. Keyboard: the WAI-ARIA authoring patterns
 ## (combobox, menu button, dialog, tree, slider, column header). Popups are layers in the
@@ -257,7 +257,7 @@ Ui :: [].{
 	## first and the last field); Escape closes; the focus goes back to `back`.
 	dialog : Str, Lens(s, Ui.Dialog), Str, List(View(s)) -> View(s)
 	dialog = |id, lens, title, body| {
-		# The DVUI host's meaning of `focus`, which the desktop keeps: "false" on blur.
+		# The DVUI host's meaning of `focus`, which the Blitz host keeps: "false" on blur.
 		guard = |to_last|
 			el(
 				"span",
@@ -755,7 +755,7 @@ toast_view = |id|
 	)
 
 # A full-window layer during a drag: it gets the pointer's moves and its release, wherever
-# the pointer is (no pointer capture on the desktop).
+# the pointer is (no pointer capture on the Blitz host).
 drag_layer : Str, (Str, s -> s), (s -> s) -> View(s)
 drag_layer = |cursor, move, up|
 	el("div", [class("ui-drag-layer"), attr("style", "cursor: ${cursor}"), Html.on("pointermove", move), Html.on("pointerup", |_, m| up(m))], [])

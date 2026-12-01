@@ -1,12 +1,12 @@
 ; tests/parity/builtin/builtin_gen_reduce.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on
-; the web and desktop runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5):
+; the web and Blitz runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5):
 ; under reduced motion the `keyframes` kind is instant (builtin_reduce.txt, flip_reduce.txt);
 ; `always` (the intro of the items) still plays.
 (test "Parity builtin_gen_reduce"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (motion reduce)

@@ -1,17 +1,17 @@
-; Converted from tests/desktop/sched/uploads.txt (and its DVUI twin
+; Converted from tests/blitz/sched/uploads.txt (and its DVUI twin
 ; tests/dvui/sched/uploads.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/desktop/sched/apps/uploads.roc (from examples/dvui/uploads.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/uploads.roc (from examples/dvui/uploads.roc, phase 11):
 ; bounded concurrency (the slots! task promotes Queued to Running while fewer than 3 run, by
 ; when!), cancel all, retry, a failed part, the defer that resets a stopped row. Each part PUT
 ; takes 100 ms; f4 part 1 fails.
 (test "Sched uploads"
   (setup
-    (app "tests/desktop/sched/apps/uploads.roc")
+    (app "tests/blitz/sched/apps/uploads.roc")
     (app "examples/dvui/uploads.roc" dvui)
     (args "http://a.test")
-    (hosts desktop dvui))
+    (hosts blitz dvui))
   (steps
-    (only desktop dvui
+    (only blitz dvui
       (host route PUT "http://a.test/f0?part=0" 200 "" 100)
       (host route PUT "http://a.test/f0?part=1" 200 "" 100)
       (host route PUT "http://a.test/f0?part=2" 200 "" 100)
@@ -45,7 +45,7 @@
     (expect-text (css "div.item" :nth 2) "file 2 0% RunningRetry")
     (expect-text (css "div.item" :nth 3) "file 3 0% QueuedRetry")
     (expect-text (css "div.item" :nth 4) "file 4 0% QueuedRetry")
-    (only desktop dvui (host expect running 4))
+    (only blitz dvui (host expect running 4))
     (advance 250)
     (expect-count (css "div.item") 5)
     (expect-text (css "div.item" :nth 0) "file 0 52% RunningRetry")
@@ -76,12 +76,12 @@
     (expect-text (css "div.item" :nth 2) "file 2 100% DoneRetry")
     (expect-text (css "div.item" :nth 3) "file 3 52% CanceledRetry")
     (expect-text (css "div.item" :nth 4) "file 4 26% Failed(\"HTTP 500\")Retry")
-    (only desktop dvui (host expect running 1))
+    (only blitz dvui (host expect running 1))
     (advance 500)
-    (only desktop dvui (host expect running 1))
+    (only blitz dvui (host expect running 1))
     ; Retry the canceled row: Queued, then promoted, then done.
     (click (css "button" :nth 6))
-    (only desktop dvui (host expect running 2))
+    (only blitz dvui (host expect running 2))
     (advance 400)
     (expect-count (css "div.item") 5)
     (expect-text (css "div.item" :nth 0) "file 0 100% DoneRetry")
@@ -89,4 +89,4 @@
     (expect-text (css "div.item" :nth 2) "file 2 100% DoneRetry")
     (expect-text (css "div.item" :nth 3) "file 3 100% DoneRetry")
     (expect-text (css "div.item" :nth 4) "file 4 26% Failed(\"HTTP 500\")Retry")
-    (only desktop dvui (host expect running 1))))
+    (only blitz dvui (host expect running 1))))

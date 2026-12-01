@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_size.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. A FLIP where an item does not move but changes its size
+; Blitz runners with the same lines. A FLIP where an item does not move but changes its size
 ; (docs/ANIMATION_ENGINES.md 3.1, "FLIP skip"; step E1). A `keyframes` FLIP (html.Anim's
 ; `flip`) plays when `sx` or `sy` is not 1, also with `dx = dy = 0`. Before (x 100): `#s1` 40,
 ; `#s2` 60, `#s3` 80 (100 by 20 px).
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#s1") 100 40 100 20)

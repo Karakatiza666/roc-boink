@@ -285,7 +285,7 @@ The user can still change a decision. Each row is "decided (recommended form, 20
 | `zig/boink/src/gen.zig` | `Options.schema`; `kindOf` looks up the prefix; `checkMods` also rejects an unknown prefix (`UNKNOWN DIRECTIVE`); `bind:`, `class:`, the `hole` form, the plain attribute holes, raw text and `lowerSub` read the schema. `media_features` and `bool_attrs` are gone |
 | `zig/boink/src/lsp_analyze.zig` | `Request.schema`; the `<boink:*>` tags and their attributes, the directives, the events, the media features and the void elements come from it |
 | `zig/boink/src/scope.zig` | `gen.kindOf(schemam.current, at)` |
-| `scripts/dev-desktop.sh` | the `--mutant` build passes the two schema modules |
+| `scripts/dev-blitz.sh` | the `--mutant` build passes the two schema modules |
 | `tests/boink/err_directive_unknown` (new) | `fade:in` is an error at its column; `xmlns:xlink` and `xlink:href` in the same file pass |
 
 ### 11.2 Schema format as built
@@ -338,7 +338,7 @@ The user can still change a decision. Each row is "decided (recommended form, 20
 | `raw_text` | not listed | `pre`, `textarea` | a fixed HTML list in gen |
 | subscription order | not stated | `order` field; `resolve` sorts by it | core and HTML entries interleave (`task` between `url` and `media`), and the messages and completion keep the old order |
 | `task` | built-in, schema says the host has tasks | a core entry with `task = true` | the same, as one flag |
-| `.zon` load | `@import` | `@import` of a named module; zig cannot import a file outside the module's directory | build.zig names the modules; `scripts/dev-desktop.sh --mutant` too |
+| `.zon` load | `@import` | `@import` of a named module; zig cannot import a file outside the module's directory | build.zig names the modules; `scripts/dev-blitz.sh --mutant` too |
 | Messages of `bind:`, `class:`, `style:`, `<boink:*>` | not stated | built from the schema (prefix, names); the same text for the HTML schema | no message names a fixed prefix |
 | `on:click`, `:odd` | pass as plain (D1) | `UNKNOWN DIRECTIVE` | the strict rule; no template in the tree uses them |
 
@@ -421,7 +421,7 @@ Lowering rule: `call(` + `arg` with the arg + `(` value or `{}` + `)` + one `.me
 | `place` | `any` or `each_item_root` | `any` only (D5 adds `each_item_root`, section 14) | `each_item_root` is D5. A directive on a component is already an error (`COMPONENT`, `err_directive_component`) |
 | Directive order | included lists first | a frontend's own directives first, then core's | messages and completion keep `bind:`, `class:`, `style:` first |
 | Errors | `roc check` reports a wrong kind or value once | two times, at the same `.boink` place | the call is in the view and in the op list; both copies are mapped (`check_map_anim/report.txt`) |
-| Callers of `Anim.css` (O2) | 3 test files change | not changed by D3 | the five callers (`tests/desktop/queue/{leave,guard,revive}.roc`, `tests/parity/dialog/dialog_{web,desktop}.roc`) are owned by another session; each needs `Anim.css` to become `Anim.css({})`. Until then they do not compile |
+| Callers of `Anim.css` (O2) | 3 test files change | not changed by D3 | the five callers (`tests/blitz/queue/{leave,guard,revive}.roc`, `tests/parity/dialog/dialog_{web,desktop}.roc`) are owned by another session; each needs `Anim.css` to become `Anim.css({})`. Until then they do not compile |
 | Release wasm | all 78 byte-identical | 77 of 78; `parts_tpl` has the same size (136,324 B) and 8 bytes in a different order | the Roc compiler orders two index pairs differently when `Anim.roc` imports `Attr` (a build of `Anim.roc` without the import and the three calls is byte-identical). `parts_tpl` does not use `Anim` |
 | Language server | completion of `prefix:` and modifiers | also the args (`in:css`) and a hover of the directive name | from `arg_sets`; the explain row of a directive has no part to show |
 
@@ -628,7 +628,7 @@ The gen unit test "bind and hole entries (16)" compiles a template with these th
 | emit, explain, explain --json and gen (`.roc`, `.roc.map`) of every `.boink` in `tests/` and `examples/` and the 43 probes of `.tmp/sd3/probes`, `7bd2e80` against the change (682 files, `.tmp/bc/snap.sh`) | byte-identical for `tests/` and `examples/`: the HTML entries give the same Roc text as the old Zig code. 5 probes differ, in one message each (16.6) |
 | Goldens (`tests/boink/`) | no change |
 | Release wasm of the 78 apps (`-Dboink-release`), against `7bd2e80` | 78 of 78 byte-identical |
-| Hole calls (`l3-sets`, the allocation limits of `desktop-test`) | no change: the same generated code |
+| Hole calls (`l3-sets`, the allocation limits of `blitz-test`) | no change: the same generated code |
 
 ### 16.6 Messages that changed
 
@@ -647,7 +647,7 @@ The hint comes from the entry's `doc`, so a frontend gives its own.
 |---|---|
 | `zig build boink-test` | pass (90 PASS lines; unit tests with the new "bind and hole entries (16)" and "schema: bind entries by tag") |
 | `zig build boink-lsp-test` | pass (`tests/lsp/run.sh`: 0 failed; the exact lists of `tests/lsp/client.py` do not change) |
-| `scripts/ci.sh --only test,e2e-web-1,e2e-web-2,l3-sets,parity-web,desktop-test-1,desktop-test-2` | all pass (`desktop-test-1` builds the desktop host; run then as the one step `desktop-test`, split in CI1) |
+| `scripts/ci.sh --only test,e2e-web-1,e2e-web-2,l3-sets,parity-web,blitz-test-1,blitz-test-2` | all pass (`blitz-test-1` builds the desktop host; run then as the one step `blitz-test`, split in CI1) |
 | `zig build e2e-templates` (roc shim of `ci.sh`) | 19 passed, 0 failed |
 | `scripts/roc-test.sh` of `packages/html/main.roc` | pass |
 
@@ -681,7 +681,7 @@ Step T6 of docs/TEMPLATE_TARGETS.md: target selection (decision D6) and the DVUI
 | Platform string | Target |
 |---|---|
 | `../../../platforms/dvui/main.roc` | dvui |
-| `../platforms/web/release.roc`, `../../platforms/desktop/main.roc` | html |
+| `../platforms/web/release.roc`, `../../platforms/blitz/main.roc` | html |
 | `./pf/main.roc`, `https://.../<hash>.tar.zst`, no `app.roc` | html (no match) |
 | `https://.../boink-signals.tar.zst` | html (release name) |
 
@@ -701,7 +701,7 @@ The schema API for the language server (T9): `schema.forFile(a, io, path)` for a
 
 `include` merges `elements` and `attributes` (the included first). `builder`, `closed`, `platforms` and `releases` are the schema's own. Compile errors (`resolve`): two elements with one name; a tag name with a character that is not a tag character; a `rows` rule with an empty name; in a closed schema, no `elements`, or a live value, flag, `bind:` entry or void or raw element that is not in its vocabulary, or a `bind:` event that is not in `events`.
 
-The HTML schema gets `platforms = .{ "platforms/web", "platforms/desktop" }`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
+The HTML schema gets `platforms = .{ "platforms/web", "platforms/blitz" }`, `releases = .{ "boink-signals", "boink-signals-check" }` and `builder = .{ .call = "View.el", .rows = .{ .parent = "table", .row = "tr", .group = "tbody" } }`. It stays open.
 
 ### 17.3 Code changes
 
@@ -895,7 +895,7 @@ Step E5 of docs/ANIMATION_ENGINES.md (sections 5, 6 and 14 there). Section 12 is
 | Field or entry | `core` (`packages/core/boink.zon`) | `html` (`packages/html/boink.zon`) | `dvui` (`packages/dvui/boink.zon`) | Section |
 |---|---|---|---|---|
 | `include` | - | `core` | `core` | 4 |
-| `platforms`, `releases` | - | `platforms/web`, `platforms/desktop`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
+| `platforms`, `releases` | - | `platforms/web`, `platforms/blitz`; `boink-signals`, `boink-signals-check` | `platforms/dvui`; none | 17.1 |
 | `builder` | - | `View.el`, rows `table`, `tr`, `tbody` | `View.node` | 17.2 |
 | `closed` | - | false | true (`elements`, `attributes`) | 17.2, 17.4 |
 | `lowering` | - (an included schema cannot set it) | `ops` (the default) | `view` | 20.1 |
@@ -1084,7 +1084,7 @@ Step T11 of docs/TEMPLATE_TARGETS.md: `packages/macos` (`Mac.roc`, `main.roc`, `
 | `zig/boink/src/schema.zig` | `Typed.tag` and `typedOf(tag, name)` (21.5); `Element.table` and `isTable`; the `macos` schema and target; tests |
 | `zig/boink/src/gen.zig` | the table rule (`checkTableItem`, 21.3); the typed lookups by tag; a test |
 | `zig/boink/src/lsp_analyze.zig` | the word completion by tag; a test |
-| `build.zig`, `zig/boink/build.zig`, `scripts/desktop.sh` (boink and `specs_app`), `scripts/dev-desktop.sh`, `scripts/package-desktop.sh`, `tests/desktop/dev/run.sh` | the module `macos_boink` beside the other schemas |
+| `build.zig`, `zig/boink/build.zig`, `scripts/blitz.sh` (boink and `specs_app`), `scripts/dev-blitz.sh`, `scripts/package-blitz.sh`, `tests/blitz/dev/run.sh` | the module `macos_boink` beside the other schemas |
 | `platforms/macos/UPSTREAM.md` | the `Mac.roc` row in place of `Words.roc` |
 
 Why one module and not `Words.roc` imported by `Mac.roc`: the schema names the encoders as `Mac.length_word(...)` (TEMPLATE_TARGETS.md 3.2), an app imports one module for the types, the encoders and the builders, and upstream also has them in one module (`Ui.roc`). With two modules, `Mac.roc` would repeat 22 encoder names or the schema would name a second module.
@@ -1176,7 +1176,7 @@ Worktree on master `c4a1137`; each job in a 16 GB, 600 s scope.
 | `zig build boink-test` | pass (on `4ad54f9` and again after the move to `c4a1137`) |
 | Byte identity | gen (`.roc`, `.roc.map`), emit, explain and explain `--json`, with their messages and exit status, of the 77 tracked `.boink` files of master: the boink of master and the T11 boink give the same bytes for all 77. So no HTML or DVUI golden changes |
 | `scripts/perf-record.sh sizes` | pass: every size equals the record of `c4a1137` |
-| `scripts/desktop.sh` `specs_app` tool (`tests/desktop/dev/specs.zig` with `markup.zig` and the 4 schema modules) | builds |
+| `scripts/blitz.sh` `specs_app` tool (`tests/blitz/dev/specs.zig` with `markup.zig` and the 4 schema modules) | builds |
 | `scripts/macos-upstream-check.sh` | pass (6 taken files) |
 
 ### 21.7 Mutants

@@ -1,8 +1,0 @@
-test "Desktop sets/labels"
-ok 1 expect-text css "#count" "0"
-ok 2 click css "#inc"
-ok 3 expect-text css "#count" "1"
-ok 4 click css "#inc"
-ok 5 expect-text css "#count" "2"
-ok 6 expect-law
-passed 6 of 6

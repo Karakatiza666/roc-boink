@@ -11,9 +11,9 @@ import core.Io
 
 # The timer and task app of the spec runners (docs/BOINK_SPECS.md 6.3, SP3b):
 # "Later" counts up 500 ms after the click (`ctx.after!`: a timer on native and
-# the web, a sleep on the desktop task layer), and a task node "wait" sleeps for
+# the web, a sleep on the Blitz task layer), and a task node "wait" sleeps for
 # a second while it is mounted. tests/spec/specs/timers.scm (all four runners),
-# tests/dvui/specs/tasks.scm and tests/dvui/specs/real.scm (desktop and DVUI);
+# tests/dvui/specs/tasks.scm and tests/dvui/specs/real.scm (Blitz and DVUI);
 # tests/dvui/apps/spec_timers.roc is the same app in the DVUI vocabulary.
 Model : { count : U64 }
 

@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_custom.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
+; web and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
 ; builtin_custom.txt on html.Anim (the built-ins on the generic keyframes kind); the expected
 ; values are copied unchanged, except the count: `expect keyframes 7`, not 3, since the lists
 ; of this app add 4 specs at the start (flip, flip always, the fade outro, glide). Its own
@@ -11,7 +11,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle3"))

@@ -1,5 +1,5 @@
 ; tests/parity/builtin/builtin_gen_flip.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.1): a
+; web and Blitz runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.1): a
 ; `keyframes` FLIP (`--boink-dx`, `--boink-dy`, `--boink-sx`, `--boink-sy` bound by the host)
 ; gives the values of `flip` (flip_reorder.txt). The items are 20 px high: a reverse moves #ga
 ; 60 px down, #gb 20 down, #gc 20 up, #gd 60 up.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle4"))

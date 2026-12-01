@@ -1,7 +1,0 @@
-# Dev mode level 3, D4c-1 (tests/desktop/dev/keep_crash.roc): save a model whose `boom`
-# makes the next build's `keep.load` crash; the save itself works.
-click #inc
-click #inc
-click #inc
-click #boom-load
-dev save

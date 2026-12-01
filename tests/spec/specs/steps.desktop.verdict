@@ -1,2 +1,0 @@
-test "Steps: focus, select, submit, pointer, marks, press"
-error 7:5: mark-node does not run on desktop: the desktop driver does not read it yet; put it in (only ...) for the other hosts

@@ -1,0 +1,24 @@
+# The host of the fiber test platform (tests/blitz/fiberpf/pf) on the Blitz platform's
+# fibers (`platforms/blitz/sched`): the Rust port of tests/dvui/fiberpf/host.zig.
+# `FIBERPF_APP` names the app archive (`roc build --target=x64glibc` of app.roc).
+[package]
+name = "boink-fiberpf-host"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "fiberpf"
+path = "src/main.rs"
+
+[dependencies]
+boink-sched = { path = "../../../../platforms/blitz/sched" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+debug = false

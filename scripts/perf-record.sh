@@ -13,10 +13,10 @@
 #   web/size/parts_tpl.wasm   release-ops, --opt=size, recorded only (budget "-", in NOBUDGET):
 #                          the components app (BOINK_TASK_WRITES "AW6.3a result")
 #   web/runtime.js.raw, web/runtime.js.br   raw, and Brotli quality 11 (Node's zlib)
-#   desktop/libhost-<profile>.a, dvui/headless/libhost.a   host bytes, recorded only
+#   blitz/libhost-<profile>.a, dvui/headless/libhost.a     host bytes, recorded only
 #                          (budget "-"): only --hosts measures them (zig build dvui-release,
-#                          and scripts/package-desktop.sh sizes, which reads the last cargo
-#                          build of the desktop host and does not build it)
+#                          and scripts/package-blitz.sh sizes, which reads the last cargo
+#                          build of the Blitz host and does not build it)
 # The check (exit 1 on a FAIL):
 #   size > budget                       FAIL "over budget"; --update refuses to write it.
 #                                       Raise the budget by hand in a commit that says why.
@@ -32,7 +32,7 @@
 # (PERF_MEM, default 16G, no swap; PERF_TIMEOUT seconds per build, default and at most 600),
 # one at a time. So do not run the script itself in one scope with a time limit: the whole
 # run takes longer than one job may. Work files: .tmp/perf/ (TMPDIR=.tmp/tmp). ROC: the compiler (default tools/roc/roc).
-# The other kinds of BOINK_BENCHMARKS (web, jfb, desktop, dvui) come with BM2 and BM5.
+# The other kinds of BOINK_BENCHMARKS (web, jfb, blitz, dvui) come with BM2 and BM5.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 2
@@ -60,7 +60,7 @@ for a in "$@"; do
 done
 case $kind in
 sizes) ;;
-web | jfb | desktop | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK_BENCHMARKS.md 10, BM2 to BM5)" >&2; exit 2 ;;
+web | jfb | blitz | dvui) echo "perf-record.sh $kind: not made yet (docs/BOINK_BENCHMARKS.md 10, BM2 to BM5)" >&2; exit 2 ;;
 *) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
@@ -132,11 +132,11 @@ if [ $HOSTS -eq 1 ]; then
 	else
 		echo "[perf] note: zig build dvui-release failed (log .tmp/perf/dvui-release.log); DVUI host not measured" >&2
 	fi
-	if cap scripts/package-desktop.sh sizes > "$WORK/desktop-sizes.log" 2>&1; then
-		sed -n 's/^libhost.a (\([a-z]*\), debug info stripped): \([0-9]*\) bytes$/desktop\/libhost-\1.a\t\2/p' "$WORK/desktop-sizes.log" >> "$MEASURED"
+	if cap scripts/package-blitz.sh sizes > "$WORK/blitz-sizes.log" 2>&1; then
+		sed -n 's/^libhost.a (\([a-z]*\), debug info stripped): \([0-9]*\) bytes$/blitz\/libhost-\1.a\t\2/p' "$WORK/blitz-sizes.log" >> "$MEASURED"
 	fi
-	grep -q '^desktop/' "$MEASURED" || echo "[perf] note: no desktop libhost.a (build it first: scripts/package-desktop.sh sdk or scripts/desktop.sh); not measured" >&2
-	HOSTS_LINE="# hosts: measured with --hosts at the commit above; desktop from the last cargo build in .tmp/desktop/target (stripped of debug info), DVUI by zig build dvui-release"
+	grep -q '^blitz/' "$MEASURED" || echo "[perf] note: no Blitz libhost.a (build it first: scripts/package-blitz.sh sdk or scripts/blitz.sh); not measured" >&2
+	HOSTS_LINE="# hosts: measured with --hosts at the commit above; blitz from the last cargo build in .tmp/blitz/target (stripped of debug info), DVUI by zig build dvui-release"
 fi
 
 # ---------------------------------------------------------------- check against the record
@@ -171,7 +171,7 @@ done < "$MEASURED"
 # A line with no key: a key that the script no longer measures (host lines only with --hosts).
 if [ -f "$RECORD" ]; then
 	while IFS=$'\t' read -r key _; do
-		case $key in desktop/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; esac
+		case $key in blitz/* | dvui/*) [ $HOSTS -eq 1 ] || continue ;; esac
 		if ! awk -F'\t' -v k="$key" '$1 == k { f = 1 } END { exit !f }' "$MEASURED"; then
 			if [ $UPDATE -eq 1 ]; then
 				echo "[perf] $key: no longer measured; its line goes"
@@ -211,7 +211,7 @@ if [ $UPDATE -eq 1 ]; then
 		while IFS=$'\t' read -r key bytes; do
 			line=$(recorded "$key")
 			case $key in
-			desktop/* | dvui/*) bud=- ;;
+			blitz/* | dvui/*) bud=- ;;
 			*)
 				if [ -n "$line" ]; then
 					bud=${line#*$'\t'}
@@ -226,7 +226,7 @@ if [ $UPDATE -eq 1 ]; then
 			printf '%s\t%s\t%s\n' "$key" "$bytes" "$bud"
 		done < "$MEASURED"
 		# Host lines not measured this time are kept.
-		[ $HOSTS -eq 1 ] || { [ -f "$RECORD" ] && grep -E '^(desktop|dvui)/' "$RECORD"; }
+		[ $HOSTS -eq 1 ] || { [ -f "$RECORD" ] && grep -E '^(blitz|dvui)/' "$RECORD"; }
 	} > "$new"
 	mkdir -p "$(dirname "$RECORD")"
 	mv "$new" "$RECORD"

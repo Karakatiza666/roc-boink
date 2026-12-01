@@ -1,5 +1,5 @@
 ; tests/parity/builtin/builtin_gen_back.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5): a
+; web and Blitz runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.5): a
 ; `keyframes` FLIP after a revival, with the values of flip_revive.txt. #gb leaves and comes
 ; back first at 100 ms of its outro: it goes back into the flow and slides 20 px up; its
 ; opacity goes back up from 0.5 (its intro, `always global`).
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle4"))

@@ -1,0 +1,131 @@
+# Our anyrender_vello patches
+
+The rule of `../blitz/README.md` applies: we patch actual bugs and missing features only, and accept the library's own choices.
+
+The desktop host renders each window with `anyrender_vello`'s `VelloWindowRenderer` (crates.io,
+not part of the Blitz repository; upstream is <https://github.com/dioxuslabs/anyrender>). It is
+built **with these patches applied**, as the Blitz crates are (`../blitz/README.md`):
+`scripts/blitz.sh sources` (run by `host`) unpacks the crate named in `source` (from cargo's
+registry cache, else from `https://static.crates.io`, checked against the SHA-256 in `source`,
+which is crates.io's checksum of the crate), applies `series` with `git apply` in
+`.tmp/blitz/anyrender-src/anyrender_vello`, and stamps it; the host's `[patch.crates-io]`
+entry points there.
+
+**These patches are carried here, not sent upstream** (decided by the user on 2026-11-22). We
+open no upstream issue or PR for them; this README documents each one so that it can be carried
+through anyrender_vello updates. Each patch is still one self-contained commit (`git
+format-patch --zero-commit`; the author line is a placeholder), which keeps rebases easy.
+**Upstream version it applies to:** `anyrender_vello 0.16.0` (the version Blitz `6636442` uses).
+
+## 0001 Share the wgpu device and the vello renderer between window renderers
+
+- **File:** `0001-Share-the-wgpu-device-and-the-vello-renderer-between.patch` (+117 −29, 2 files).
+- **Milestone:** M7 (`docs/gpu/blitz-design.md` 12, M7 "One GPU device for all windows"; the
+  problem was found in M6, deviation 2).
+- **What / why:** `VelloSharedContext` and `VelloWindowRenderer::with_shared_context`: the window
+  renderers of one context share one wgpu `Instance`, and per device one `DeviceHandle` and one
+  vello `Renderer` (its compiled pipelines). A window renderer makes a device and a vello renderer
+  only when none of the context can present to its surface; otherwise its resume makes a surface
+  only. Before, every OS window had its own instance, adapter, device and pipelines (milestone M7,
+  `docs/gpu/blitz-design.md` 12). `ActiveRenderState` holds the vello renderer, and the renderer
+  its `WGPUContext`, behind `Rc<RefCell<..>>` (shared or its own); renderers made with
+  `new`/`with_options` behave as before. Checked: the host's suites, the windows check on Wayland
+  and X11, `cargo check` of the host for macOS and Windows.
+- **Without it:** the host does not build. Without the sharing itself (`BOINK_SHARED_GPU=0` gives
+  the old behaviour), each extra window's renderer takes 30–80 ms instead of 7–11 ms (Wayland) or
+  2–4 ms (X11); three windows reach their last first frame in 371–418 ms instead of 273–331 ms on
+  Wayland.
+- **Touches:** `src/lib.rs` (exports `VelloSharedContext`). `src/window_renderer.rs`: new
+  `VelloSharedContext` (`new`, `device_count`); `ActiveRenderState`; the `VelloWindowRenderer`
+  struct, `with_options` and the new `with_shared_context`; in `impl RenderContext`,
+  `try_register_custom_resource` and `unregister_resource`; in `impl WindowRenderer`, `resume`,
+  `complete_resume`, `suspend` and `render`.
+- **Covered by:** the host build (`platforms/blitz/host/src/window.rs` uses
+  `VelloSharedContext` and `VelloWindowRenderer::with_shared_context`), and `scripts/blitz.sh
+  windows` (needs a display; CI step `blitz-windows`): the windows example opens three OS
+  windows, and the host's line at the end, `gpu: N devices, M vello renderers for K windows`
+  (counted by patch 0002), must say 1 device and 1 vello renderer for 3 windows; run again
+  with `BOINK_SHARED_GPU=0` it must say 3 and 3, so the check sees the difference (measured
+  2026-11-22 on Wayland: 1 and 1, and 3 and 3). **Measured again** (2026-11-23, desktop work queue Q3c, with
+  `scripts/blitz.sh` touching the unpacked files): `series` without 0002, then empty, made
+  the crate again (`anyrender_vello 0.16.0 with 1 patches`, `with 0 patches`) and cargo
+  recompiled it each time; the host failed to build both times (without 0002:
+  `window_gpu_counts` not found; without both: also `VelloSharedContext` and
+  `with_shared_context`), so the M7 claims stand. The a11y check's windows app runs on the shared
+  device too. **No automated check of the timing**: run the windows example with
+  `BOINK_LOG_TIMING=1`, once with `BOINK_SHARED_GPU=0`, and compare the renderer times (the M7 table
+  in `docs/gpu/blitz-design.md` 12).
+- **Rebase risk:** high. It rewrites much of `window_renderer.rs`: the struct, resume, suspend and
+  render. Any anyrender_vello release that changes how a window renderer makes its device or
+  surface conflicts.
+- **Drop when:** upstream shares devices between window renderers.
+- **Look for:** in upstream's `window_renderer.rs`, a way to build a `VelloWindowRenderer` from a
+  shared instance, device or `WGPUContext` (a constructor taking one, or a shared context type).
+  If upstream's API differs, change `window.rs` to use it when dropping the patch.
+
+## 0002 Count the wgpu devices and vello renderers that window renderers make
+
+- **File:** `0002-Count-the-wgpu-devices-and-vello-renderers-that-wind.patch` (+27 −9, 2 files).
+- **Milestone:** after M7 (`docs/gpu/blitz-design.md` 12, "Allocation gate, patch tests, SDK
+  ops flavor, dev quit file"): test support for 0001, as Blitz's 0015 is for 0016–0018.
+- **What / why:** `anyrender_vello::window_gpu_counts()`: how many wgpu devices and vello
+  `Renderer`s the window renderers of the process have made so far, shared or not (two
+  process-wide counters, incremented where `resume` makes a `DeviceHandle` and a vello
+  renderer). The host prints them when `--boink-exit-after` ends the app, and
+  `scripts/blitz.sh windows` checks that three windows of one `VelloSharedContext` made one
+  of each (0001), and three with `BOINK_SHARED_GPU=0`. A `VelloSharedContext`'s own
+  `device_count` (0001) cannot see the unshared path.
+- **Without it:** the host does not build (`window.rs` calls `window_gpu_counts`). Drop it
+  together with 0001, or keep the count in the host some other way.
+- **Touches:** `src/lib.rs` (exports `window_gpu_counts`). `src/window_renderer.rs`: the two
+  statics and `window_gpu_counts` before `VelloSharedContext`; in `resume`, the device made
+  when none is shared and the vello renderer made when none is shared.
+- **Covered by:** `scripts/blitz.sh windows` (above), and the host build: **measured**
+  (2026-11-23, Q3c) without 0002 the host does not compile (`window_gpu_counts`).
+- **Rebase risk:** low on its own, but its context is 0001's code in `resume`: rebase it after
+  0001.
+- **Drop when:** 0001 is dropped, or upstream exposes a count of devices.
+- **Look for:** a counter or a pool of devices in upstream's `window_renderer.rs`.
+
+## Updating the pin
+
+The version is pinned in two places: `source` (`name version sha256`) and
+`platforms/blitz/host/Cargo.toml` (`anyrender_vello = "0.16.0"`). Move it when Blitz moves to
+another anyrender_vello version (step 7 of `../blitz/README.md`, "Updating the pin"), or on purpose.
+Run builds and tests memory-capped, one at a time, as in that README.
+
+1. **Find the new version's checksum**: the `cksum` of that version in
+   `https://index.crates.io/an/yr/anyrender_vello`. It equals the SHA-256 of the `.crate` file.
+2. **Rebase the patch** in a scratch repository under `.tmp/blitz/anyrender-dev`:
+
+   ```sh
+   ROOT=$PWD; R=.tmp/blitz/anyrender-dev/repo    # OLD.crate, NEW.crate: the two .crate files
+   rm -rf $R && mkdir -p $R && tar -xzf OLD.crate -C $R --strip-components=1
+   git -C $R init -q && git -C $R add -A && git -C $R commit -qm base && git -C $R branch base
+   git -C $R checkout -qb ours
+   for p in $(cat "$ROOT/platforms/blitz/patches/anyrender/series"); do
+     git -C $R am -q "$ROOT/platforms/blitz/patches/anyrender/$p"
+   done
+   git -C $R checkout -qb new base
+   git -C $R rm -qr . && tar -xzf NEW.crate -C $R --strip-components=1
+   git -C $R add -A && git -C $R commit -qm new
+   git -C $R rebase new ours
+   ```
+
+   Fix the conflicts. If upstream now shares devices, drop 0001 and 0002 instead (see "Look
+   for").
+3. **Write them back**: `git -C $R format-patch --zero-commit --no-signature -o
+   "$ROOT/platforms/blitz/patches/anyrender" new..ours`, replacing the old files; keep
+   `series`.
+4. **Move the pin**: write the new `name version sha256` into `source` and the new version into
+   the host's `Cargo.toml`.
+5. **Apply and test**: `scripts/blitz.sh sources` (applies both series), `scripts/blitz.sh test`,
+   then with a display `scripts/blitz.sh windows` and `scripts/blitz.sh a11y`. Do the timing
+   check by hand (above).
+6. **Update this README**: the "Upstream version" sentence, the patches' Size and Touches.
+
+To confirm that upstream has landed it: remove the patch from `series`, change `window.rs` to
+upstream's API, and run step 5. (`scripts/blitz.sh` touches the unpacked files, so cargo
+rebuilds the crate when the series shrinks; before 2026-11-23 it did not, the crate's own file
+times being older than any build, and a build without a patch kept the patched one.) When `series` is empty, delete the host's
+`[patch.crates-io]` entry for `anyrender_vello`.

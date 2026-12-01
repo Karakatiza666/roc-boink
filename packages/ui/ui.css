@@ -1,5 +1,5 @@
 /* Boink UI (packages/ui, Ui.css): the components' stylesheet. Plain CSS that both
- * the browsers and Blitz (the desktop) apply. Restyle with the custom properties below
+ * the browsers and the Blitz host apply. Restyle with the custom properties below
  * (on :root, or on any ancestor: a `.dark` class, a Tailwind `@theme`), or with rules on
  * the `ui-*` classes after this sheet. */
 :root {
@@ -34,7 +34,7 @@
 }
 .ui-menu-button { min-width: 0; }
 .ui-select-value { flex: 1; }
-/* Carets and arrows are CSS triangles (no glyphs: the desktop's bundled font has none). */
+/* Carets and arrows are CSS triangles (no glyphs: the Blitz host's bundled font has none). */
 .ui-caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--ui-muted); }
 .ui-select-button:focus, .ui-menu-button:focus, .ui-tree:focus, .ui-slider:focus, .ui-color-area:focus,
 .ui-color-hue:focus, .ui-col-resize:focus, .ui-th-button:focus { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
@@ -127,7 +127,7 @@
   border: 1px solid var(--ui-border); border-radius: var(--ui-radius); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
 }
 .ui-toast-text { flex: 1; }
-/* The close button's cross is two CSS bars (no glyph: the desktop's bundled font has none). */
+/* The close button's cross is two CSS bars (no glyph: the Blitz host's bundled font has none). */
 .ui-toast-close {
   position: relative; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: var(--ui-radius);
   background: transparent; color: var(--ui-muted);

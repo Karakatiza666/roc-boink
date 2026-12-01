@@ -4,7 +4,7 @@
 ; in the entry, Tab to the next widget, a key no widget takes, the pointer over a widget,
 ; a widget's box, the color scheme, and a walk verb as a host line (the slider's drag).
 ; The engine driver refuses it (focus; walk.dvui.verdict); its app is of the dvui
-; vocabulary only (walk.desktop.verdict).
+; vocabulary only (walk.blitz.verdict).
 (test "Walk: focus, keys, pointer and the theme through DVUI's widgets"
   (setup (app "tests/dvui/apps/spec_walk.roc" dvui))
   (steps

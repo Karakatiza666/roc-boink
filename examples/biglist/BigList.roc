@@ -4,8 +4,8 @@ import core.Lens
 import core.Attr
 
 ## A long list with culling (`Html.each_window`, docs/gpu/blitz-design.md 8.4), shared by
-## the web app (app.roc, tests/e2e/biglist_test.roc) and the desktop app (desktop.roc,
-## tests/desktop/m5). Two windows over one list of N rows: `#list`, zebra-striped with plain
+## the web app (app.roc, tests/e2e/biglist_test.roc) and the desktop app (blitz.roc,
+## tests/blitz/m5). Two windows over one list of N rows: `#list`, zebra-striped with plain
 ## CSS `:nth-child(even)`, rows with a checkbox and a text field; `#tw`, striped with
 ## Tailwind's `odd:` and `even:` (tw.css, from biglist.css). Rows are 24 px high.
 BigList :: [].{
@@ -14,7 +14,7 @@ BigList :: [].{
 	Model : { rows : List(BigList.Row), win : Html.ListWindow, tw : Html.ListWindow, plain : Bool }
 
 	## A model with `n` rows; `plain`: the rows in a plain `each`, every row mounted (the
-	## baseline of the culling measurement, tests/desktop/m5/README.md).
+	## baseline of the culling measurement, tests/blitz/m5/README.md).
 	init : U64, Bool -> BigList.Model
 	init = |n, plain| {
 		plain,

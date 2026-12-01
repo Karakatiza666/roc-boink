@@ -1,5 +1,5 @@
 ; tests/parity/anim/anim_mix.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Desktop work queue Q8a (Stylo patch 0004): an animation
+; Blitz runners with the same lines. Desktop work queue Q8a (Stylo patch 0004): an animation
 ; changes a property that also has a `transition`. CSS Transitions 1 3: "transitions do not
 ; start when the computed value of a property changes as a result of declarative animation (as
 ; opposed to scripted animation)". #m1 (plain CSS: `transition: opacity 300ms` and `@keyframes
@@ -15,7 +15,7 @@
   (setup
     (app "tests/parity/anim/anim_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (advance 0)

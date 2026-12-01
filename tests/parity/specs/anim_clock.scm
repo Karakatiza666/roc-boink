@@ -1,12 +1,12 @@
 ; tests/parity/anim/anim_clock.txt as a spec (docs/BOINK_SPECS.md 6.5, SP3e), on the web and
-; desktop runners with the same lines. Desktop work queue Q8, step A0
+; Blitz runners with the same lines. Desktop work queue Q8, step A0
 ; (docs/ANIMATION_DESIGN.md 8): every CSS transition and animation moves with the host clock,
 ; here the runner's virtual clock, which moves only with `advance`.
 (test "Parity anim_clock: CSS transitions and animations on the virtual clock"
   (setup
     (app "tests/parity/anim/anim_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-css (css "#a1") opacity "0")

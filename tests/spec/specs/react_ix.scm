@@ -2,11 +2,11 @@
 ; tests/spec/react_tpl, whose rows show their index (`{i}`, a hole that reads `rows#`). A
 ; prepend calls the keys hole, mounts the new row and refreshes the index holes of the three
 ; rows that moved (three index passes); the buckets name each hole by its kind and read set.
-; The web and desktop runners run templates of the html vocabulary.
+; The web and Blitz runners run templates of the html vocabulary.
 (test "react ix: index passes and hole buckets of a template"
   (setup
     (app "tests/spec/react_tpl/app.roc")
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (expect-react "mount" :skip starts cancels ends running)
     (click (css "#prepend"))

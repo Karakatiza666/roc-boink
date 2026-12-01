@@ -1,0 +1,304 @@
+## The Blitz platform (layer 1, docs/gpu/blitz-design.md): a native app that
+## renders its `View` (from `packages/html`, the web's frontend) with Blitz and
+## runs `Io` tasks on fibers. The host is in Rust (`host/`) and links the Zig
+## engine shared with the web (`hostlib/engine`, adapter in `engine/`). The app
+## contract is the block platform's: `init!` gets the command-line arguments
+## (joined by newlines) and a `Ctx`, `view` is built once.
+## Milestone M2: Blitz renders the view in a winit window (Vello on wgpu).
+## Apps import it as `pf`.
+platform ""
+	requires {
+		[Model : model] for init! : Str, Ctx(Model) => Model,
+		view : View(Model)
+	}
+	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket, Window]
+	packages {
+		# The core package (layer 2). Apps add this same path (or the same URL
+		# in a release), so the app, `packages/html` and the platform see one
+		# nominal `View`, `Ctx` and `Io`.
+		core: "../../packages/core/main.roc",
+		# The Roc nightly that this platform is built and tested with.
+		roc: "nightly-2026-11-15-f25da45",
+		# roc-websocket: `WebSocket` implements its feature records (`Ws.Core`
+		# and the rest). Apps that name `Ws.*` types add the same URL.
+		ws: "https://github.com/Karakatiza666/roc-websocket/releases/download/0.0.7/EBNZjRmQ5PZiJAE5UMUFePtQFdb1FnsQX1qagVuiCwM9.tar.zst",
+	}
+	provides {
+		"roc_drop_diff": drop_diff_for_host,
+		"roc_drop_hole": drop_hole_for_host,
+		"roc_drop_keys": drop_keys_for_host,
+		"roc_drop_model": drop_model_for_host,
+		"roc_drop_str": drop_str_for_host,
+		"roc_init": init_for_host!,
+		"roc_inspect": inspect_for_host,
+		"roc_keep_load": keep_load_for_host,
+		"roc_keep_save": keep_save_for_host,
+		"roc_render": render_for_host,
+		"roc_view": view_for_host,
+	}
+	hosted {
+		"roc_call": Host.call!,
+		"roc_cancel_key": Host.cancel_key!,
+		"roc_edit": Host.edit!,
+		"roc_env": Host.env!,
+		"roc_first": Host.first!,
+		"roc_join": Host.join!,
+		"roc_model": Host.model!,
+		"roc_scope_close": Host.scope_close!,
+		"roc_scope_open": Host.scope_open!,
+		"roc_spawn": Host.spawn!,
+		"roc_start": Host.start!,
+		"roc_take": Host.take!,
+		"roc_write": Host.write!,
+		"roc_ws": Host.ws!,
+	}
+	targets: {
+		inputs_dir: "targets/",
+		# The host (`libhost.a`: the Rust host with the Zig engine bundled) and a
+		# hermetic C runtime: Zig's PIE start file, glibc 2.31 stub libraries and
+		# LLVM's libunwind (made by `scripts/blitz.sh host`, shipped prebuilt by
+		# `scripts/package-blitz.sh`). The executable runs on any x86_64 Linux
+		# with glibc 2.31 or newer.
+		x64glibc: {
+			inputs: ["Scrt1.o", "libhost.a", app, "libunwind.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libld.so.2", "libc.so.6"],
+			output: Exe,
+		},
+		# Milestone M7. The same C runtime for AArch64 Linux (Zig's aarch64 glibc 2.31
+		# stubs and libunwind; cross-built by `scripts/blitz.sh cross`).
+		arm64glibc: {
+			inputs: ["Scrt1.o", "libhost.a", app, "libunwind.a", "libc_nonshared.a", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1", "libld.so.2", "libc.so.6"],
+			output: Exe,
+		},
+		# Windows (MinGW, UCRT): the host is Rust's x86_64-pc-windows-gnullvm build; the C
+		# runtime is Zig's mingw-w64 (crt2.obj, libmingw32, Zig's libc parts, compiler-rt,
+		# LLVM's libunwind) and the import libraries of the system DLLs the host calls,
+		# all made by Zig (`scripts/blitz.sh cross`, or `host` on Windows).
+		x64mingw: {
+			inputs: ["crt2.obj", "libhost.a", app, "unwind.lib", "libmingw32.lib", "zigc.lib", "compiler_rt.lib", "kernel32.lib", "user32.lib", "shell32.lib", "gdi32.lib", "advapi32.lib", "opengl32.lib", "bcrypt.lib", "ntdll.lib", "userenv.lib", "ws2_32.lib", "dbghelp.lib", "api-ms-win-core-synch-l1-2-0.lib", "api-ms-win-crt-conio-l1-1-0.lib", "api-ms-win-crt-convert-l1-1-0.lib", "api-ms-win-crt-environment-l1-1-0.lib", "api-ms-win-crt-filesystem-l1-1-0.lib", "api-ms-win-crt-heap-l1-1-0.lib", "api-ms-win-crt-locale-l1-1-0.lib", "api-ms-win-crt-math-l1-1-0.lib", "api-ms-win-crt-multibyte-l1-1-0.lib", "api-ms-win-crt-private-l1-1-0.lib", "api-ms-win-crt-process-l1-1-0.lib", "api-ms-win-crt-runtime-l1-1-0.lib", "api-ms-win-crt-stdio-l1-1-0.lib", "api-ms-win-crt-string-l1-1-0.lib", "api-ms-win-crt-time-l1-1-0.lib", "api-ms-win-crt-utility-l1-1-0.lib"],
+			output: Exe,
+		},
+		# macOS: roc links with its own libSystem stub; the host also needs libobjc and
+		# these frameworks, whose .tbd stubs come from the Mac's own SDK (copied by
+		# `scripts/blitz.sh host` on macOS; never downloaded, never shipped).
+		arm64mac: {
+			inputs: ["libhost.a", app, "libobjc.tbd", "libiconv.tbd", "AppKit.tbd", "ApplicationServices.tbd", "Carbon.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "CoreText.tbd", "CoreVideo.tbd", "Foundation.tbd", "Metal.tbd", "QuartzCore.tbd", "Security.tbd"],
+			output: Exe,
+		},
+		x64mac: {
+			inputs: ["libhost.a", app, "libobjc.tbd", "libiconv.tbd", "AppKit.tbd", "ApplicationServices.tbd", "Carbon.tbd", "CoreFoundation.tbd", "CoreGraphics.tbd", "CoreText.tbd", "CoreVideo.tbd", "Foundation.tbd", "Metal.tbd", "QuartzCore.tbd", "Security.tbd"],
+			output: Exe,
+		},
+	}
+
+import core.View
+import core.Io
+import core.Ctx
+import core.Out
+import core.Await
+import core.Template
+import Host
+import Args
+import Clipboard
+import Desktop
+import File
+import Process
+import Task
+import Timer
+import WebSocket
+import Window
+
+init_for_host! : Str => Box(Model)
+init_for_host! = |flags| Box.box(init!(flags, ctx_for(0)))
+
+view_for_host : {} -> Template(Model)
+view_for_host = |{}| Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)
+
+render_for_host : Box(Model) -> Str
+render_for_host = |b| View.render(view, Box.unbox(b))
+
+# The model as text (`Str.inspect`), for `expect model` in test scripts
+# (`--boink-test`, docs/dvui/TESTING.md).
+inspect_for_host : Box(Model) -> Str
+inspect_for_host = |b| Str.inspect(Box.unbox(b))
+
+# Dev mode level 3 (docs/DEV-MODEL-KEEP.md 7.1): the model kept over a rebuild. The
+# plain platform has no `keep`, so both say so; the `keep` flavor (`keep.roc`, made
+# from this file by scripts/blitz.sh) calls the app's `keep`. Every flavor provides
+# them, so the one prebuilt host links against every app.
+keep_save_for_host : Box(Model) -> Try(Str, Str)
+keep_save_for_host = |_| Err("no keep")
+
+keep_load_for_host : Str, Box(Model) -> Try(Box(Model), Str)
+keep_load_for_host = |_, _| Err("no keep")
+
+# The `Io` of a task whose writes and reads go through `block`: the root
+# model, with the env of the block at the time of each write and read.
+io_for : U32 -> Io(Model)
+io_for = |block|
+	Io.new({
+		call!: |k, n, t, b| Host.call!(k, n, t, b),
+		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
+		model!: |{}| (Box.unbox(Host.model!(block)), Host.env!(block)),
+		start!: |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block)))),
+	})
+
+# The Ctx of a block. On this platform every reply effect is a task: an HTTP
+# reply is a request in a task that writes the reply, a timer is a sleep, a
+# debounce is a sleep under its key (so `ctx.cancel!` reaches both). The host
+# has one async mechanism. `Io` tasks (`ctx.run!`, task nodes) are `Task`s:
+# core builds their `Io` from `await_for` and `access!` (`Io.of_task`).
+ctx_for : U32 -> Ctx(Model)
+ctx_for = |block| {
+	send!: |q|
+		match q {
+			Reply(e, reply) => send_effect!(block, e, reply)
+			Task(task!) =>
+				Host.start!(
+					block,
+					"",
+					Box.box(
+						|{}| {
+							# The end write (the identity for an `Io` task).
+							reply = task!(await_for(block))
+							Host.write!(block, 0, Box.box(|{ model, env }| Box.box(reply(Box.unbox(model), env, 0.U64))))
+						},
+					),
+				)
+		},
+	say!: |kind, a, b|
+		match kind {
+			1 => Host.cancel_key!(block, a)
+			2 => {
+				_ = Host.call!(11, 2, a, [])
+				{}
+			}
+			# `Ctx.focus!` (milestone M5): the host moves the focus after the update.
+			9 => {
+				_ = Host.call!(49, if (b == "last") 1 else 0, a, [])
+				{}
+			}
+			# An edit report (W5, docs/BOINK_WRITES.md 3.4): the host passes it to the
+			# engine at once, while the handler runs, and the refresh after the handler
+			# applies it to the stored eaches of the list the handler names with `=`.
+			10 => Host.edit!(a, b)
+			# Navigation, ports and modals have no Blitz meaning.
+			_ => {}
+		},
+	# Mode 0 now, 1 at the end of the scope, 2 a read only. The env is for
+	# the parts (`Ctx.zoom` reads the part with it).
+	access!: |mode, r| {
+		if mode < 2 {
+			Host.write!(block, mode, Box.box(|{ model, env }| Box.box(r(Box.unbox(model), env, 0.U64))))
+		}
+		(Box.unbox(Host.model!(block)), Host.env!(block))
+	},
+}
+
+send_effect! : U32, Ctx.Effect, (Ctx.Payload -> Out.Reply(Model)) => {}
+send_effect! = |block, e, reply| {
+	start! = |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block))))
+	match e {
+		Http(method, url, headers, body, timeout_ms) =>
+			start!(
+				"",
+				|io| {
+					r = io.request!({ url, method, headers, body, timeout_ms })
+					p = match r {
+						Ok(res) => { status: res.status, headers: res.headers, body: res.body, time: 0, value: "" }
+						Err(HttpErr(Timeout)) => no_payload(1)
+						Err(_) => no_payload(0)
+					}
+					write_reply!(io, reply, p)
+				},
+			)
+		Timer(key, ms) =>
+			start!(
+				key,
+				|io| {
+					match io.sleep!(ms) {
+						Ok({}) => write_reply!(io, reply, { ..no_payload(200), time: io.now!() })
+						Err(Canceled) => {}
+					}
+				},
+			)
+		Digest(alg, bytes) =>
+			start!("", |io| write_reply!(io, reply, { ..no_payload(200), body: io.op!(16, 0, alg, bytes).body }))
+		# No browser file ids and no URL on the Blitz host.
+		HttpFile(_, _, _, _) | DigestFile(_, _) => start!("", |io| write_reply!(io, reply, no_payload(0)))
+		Url => start!("", |io| write_reply!(io, reply, no_payload(200)))
+	}
+}
+
+# Write the reply of an effect, as the block platform applies a reply. A
+# top-level function, not a closure in `send_effect!`: a local closure that
+# captures `reply` and runs inside the task box crashes the compiler
+# (nightly-2026-11-18, `roc build`, post-check; docs/gpu/DESIGN.md, phase 5 notes).
+write_reply! : Io(Model), (Ctx.Payload -> Out.Reply(Model)), Ctx.Payload => {}
+write_reply! = |io, reply, p| io.write_at!(|m, env| reply(p)(m, env, 0.U64))
+
+no_payload : U16 -> Ctx.Payload
+no_payload = |status| { status, headers: [], body: [], time: 0, value: "" }
+
+# The `Await` of a direct-style task of `block`: the experimental `Await`
+# kinds (core/Await.roc) over the task kinds; kind 99 the env of the block
+# (core no longer asks it: `access!` gives the env);
+# kind 100 + k the `Io.call!` kind k, packed for `Io.of_task` (body, text,
+# num in 8 bytes, text length in 4 bytes, little endian). It calls the host
+# directly, not through `io_for(block)`: that `Io` here crashes the compiler at
+# `--opt=speed` (nightly-2026-11-18, post-check monotype; DESIGN.md phase 5 notes).
+await_for : U32 -> Await
+await_for = |block|
+	Await.new(
+		|kind, n, a, b, c|
+			if kind == 99 {
+				{ status: 200, body: Host.env!(block).fold([], |acc, i| acc.concat(le_bytes(i, 8))) }
+			} else if kind >= 100 {
+				r = Host.call!(kind - 100, n, a, c)
+				text = r.text.to_utf8()
+				{ status: r.status, body: r.body.concat(text).concat(le_bytes(r.num, 8)).concat(le_bytes(text.len(), 4)) }
+			} else {
+				match kind {
+					1 => {
+						r = Host.call!(1, 0, "${a} ${b}\n", c)
+						{ status: if (r.status == 2) 0 else r.status, body: r.body }
+					}
+					2 => {
+						_ = Host.call!(2, n, "", [])
+						{ status: 200, body: [] }
+					}
+					3 => { status: 200, body: Host.call!(16, 0, a, c).body }
+					5 => { status: 200, body: Host.call!(5, 0, "", []).num.to_i64_wrap().to_str().to_utf8() }
+					_ => { status: 0, body: [] }
+				}
+			},
+	)
+
+# The `n` low bytes of `x`, little endian.
+le_bytes : U64, U64 -> List(U8)
+le_bytes = |x, n| {
+	var $out = []
+	var $v = x
+	var $i = 0
+	while $i < n {
+		$out = $out.append(($v % 256).to_u8_wrap())
+		$v = $v // 256
+		$i = $i + 1
+	}
+	$out
+}
+
+drop_str_for_host : Str -> {}
+drop_str_for_host = |_| {}
+
+drop_keys_for_host : List(Str) -> {}
+drop_keys_for_host = |_| {}
+
+drop_model_for_host : Box(Model) -> {}
+drop_model_for_host = |_| {}
+
+drop_hole_for_host : Box((Template.Call(Model) -> Str)) -> {}
+drop_hole_for_host = |_| {}
+
+# The host does not call it. Its type makes the glue emit the layout of `Template.Pair` (a gate call).
+drop_diff_for_host : Box((Template.Pair(Model) -> List(Bool))) -> {}
+drop_diff_for_host = |_| {}

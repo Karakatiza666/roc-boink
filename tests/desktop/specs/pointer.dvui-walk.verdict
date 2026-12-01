@@ -1,2 +1,0 @@
-test "Pointer: rect, drag, wheel, bench and title on the desktop"
-error 1:1: the dvui-walk runner needs an app of the dvui vocabulary: (setup (app "PATH.roc" dvui))

@@ -1,0 +1,34 @@
+test "Blitz queue/flip_window"
+ok 1 size 200 300 1
+ok 2 host "expect" "windows" "1"
+ok 3 expect-keyframes 1
+ok 4 click css "#mrev"
+ok 5 expect-css css "#m1" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 6 advance 200
+ok 7 expect-css css "#m1" "transform" "none"
+ok 8 expect-animating false
+ok 9 click css "#open"
+ok 10 host "expect" "windows" "2"
+ok 11 host "expect" "title" "#side" "Side"
+ok 12 expect-rect css "#w1" 0 20 100 20
+ok 13 expect-rect css "#w3" 0 60 100 20
+ok 14 expect-law
+ok 15 click css "#wrev"
+ok 16 expect-keyframes 1
+ok 17 expect-css css "#w1" "transform" "matrix(1, 0, 0, 1, 0, -40)"
+ok 18 expect-css css "#w2" "transform" "none"
+ok 19 expect-css css "#w3" "transform" "matrix(1, 0, 0, 1, 0, 40)"
+ok 20 expect-css css "#w1" "animation-name" "boink-k0-in"
+ok 21 expect-css css "#m1" "transform" "none"
+ok 22 advance 100
+ok 23 expect-css css "#w1" "transform" "matrix(1, 0, 0, 1, 0, -20)"
+ok 24 expect-css css "#w3" "transform" "matrix(1, 0, 0, 1, 0, 20)"
+ok 25 expect-animating true
+ok 26 advance 100
+ok 27 expect-css css "#w1" "transform" "none"
+ok 28 expect-css css "#w3" "transform" "none"
+ok 29 expect-rect css "#w1" 0 60 100 20
+ok 30 expect-rect css "#w3" 0 20 100 20
+ok 31 expect-animating false
+ok 32 expect-law
+passed 32 of 32

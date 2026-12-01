@@ -1,5 +1,5 @@
 ; tests/parity/builtin/builtin_gen.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.1): the
+; and Blitz runners with the same lines. Step E1 (docs/ANIMATION_ENGINES.md 3.1): the
 ; generic `keyframes` kind gives the values of the old kinds at the same times
 ; (builtin_motion.txt): #gfade the values of #fade, #gslide (its open state
 ; `var(--boink-m-PROP)`, measured before the play) the values of #slide. The items #ga to #gd
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-keyframes 0)

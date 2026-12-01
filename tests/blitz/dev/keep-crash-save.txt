@@ -1,0 +1,12 @@
+# Dev mode level 3, D4c-1 (tests/blitz/dev/keep_crash.roc): `keep.save` crashes. The
+# host ran it on a fiber, so the app goes on: stderr has `model not saved: crashed
+# (...)`, the state file is written with no `model` record and no model file stays, and the
+# app takes input after it and exits 0 (the dead call's leak allowed at exit).
+click #inc
+click #inc
+click #boom-save
+expect text #boom "boom save"
+dev save
+click #inc
+expect text #inc "count 3"
+expect law

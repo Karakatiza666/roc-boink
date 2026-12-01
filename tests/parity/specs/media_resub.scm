@@ -17,8 +17,8 @@
     (expect-law)
     ; Web only: the same id removed and added twice in one update (the web host line
     ; `resub`, platforms/web/www/test-resub.js): only the last entry sends its first value.
-    ; The desktop's check of the same rule is the host's unit test `media_resub_is_fresh`
-    ; (platforms/desktop/host/src/view.rs).
+    ; The Blitz host's check of the same rule is the host's unit test `media_resub_is_fresh`
+    ; (platforms/blitz/host/src/view.rs).
     (only web (host resub))
     (expect-subs 2)
     (expect-text (css "#log") "scheme light, motion no-preference, scheme light, motion no-preference, scheme dark, scheme dark")

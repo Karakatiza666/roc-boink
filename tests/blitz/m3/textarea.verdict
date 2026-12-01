@@ -1,0 +1,12 @@
+test "Blitz m3/textarea"
+ok 1 host "type" "#notes" "one"
+ok 2 press focused "Enter"
+ok 3 host "type" "#notes" "two"
+ok 4 expect-value css "#notes" "one\ntwo"
+ok 5 host "expect" "model-has" "notes: \"one"
+ok 6 expect-text css "#status" ""
+ok 7 click css "#first"
+ok 8 expect-text css "#log" "notes change one\ntwo|focus true"
+ok 9 expect-focused css "#first"
+ok 10 expect-law
+passed 10 of 10

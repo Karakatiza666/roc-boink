@@ -2,7 +2,7 @@ import Scm
 import Step
 import "specs/every.scm" as every : Str
 
-## The canonical step lines (docs/BOINK_SPECS.md 4): the form the desktop
+## The canonical step lines (docs/BOINK_SPECS.md 4): the form the Blitz host
 ## (Rust) and DVUI (Zig) drivers read with the tokenizer they have today.
 ## An interchange form, never written by hand.
 ##
@@ -63,7 +63,7 @@ Emit := [].{
 			Ok("skip ${Emit.quote(spec.name)} only ${Str.join_with(named.map(Step.host_name), " ")}")
 		}
 
-	## What the desktop or DVUI driver gets for a spec (docs/BOINK_SPECS.md
+	## What the Blitz or DVUI driver gets for a spec (docs/BOINK_SPECS.md
 	## 6.2). `Lines`: the lines of `for_host` with only the app of the
 	## runner's vocabulary (`Step.app_for`), each step line ending with
 	## ` # L:C`, its place in the `.scm`: a comment to the drivers'
@@ -334,7 +334,7 @@ Emit := [].{
 			}
 		}
 		if $out.is_empty() {
-			return Err({ pos, message: "only names at least one host: native, web, desktop, dvui, dvui-walk or macos" })
+			return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
 		}
 		body = toks.drop_first($i)
 		match body.first() {
@@ -458,13 +458,13 @@ expect {
 		\\    (click (role button :name "+"))
 		\\    (expect-text (label "count") "1")
 		\\    (click (css "li" :nth 2))
-		\\    (only desktop dvui (size 320 200))))
+		\\    (only blitz dvui (size 320 200))))
 	want =
 		\\test "Counter"
 		\\click role button "+"
 		\\expect-text label "count" "1"
 		\\click css "li" @2
-		\\only desktop dvui size 320 200 1
+		\\only blitz dvui size 320 200 1
 		\\
 	Step.parse(text).map_ok(Emit.lines) == Ok(want)
 }
@@ -472,14 +472,14 @@ expect {
 ## The lines of one host: no prefixes, the other hosts' steps gone.
 expect {
 	text =
-		\\(test "h" (setup (args "-v")) (steps (click (label "a")) (only web (back)) (only desktop (scheme dark))))
+		\\(test "h" (setup (args "-v")) (steps (click (label "a")) (only web (back)) (only blitz (scheme dark))))
 	want =
 		\\test "h"
 		\\args "-v"
 		\\click label "a"
 		\\scheme dark
 		\\
-	(Step.parse(text) ?? { name: "", setup: [], steps: [] }) |> Emit.for_host(Desktop) == Ok(want)
+	(Step.parse(text) ?? { name: "", setup: [], steps: [] }) |> Emit.for_host(Blitz) == Ok(want)
 }
 
 ## The driver lines: the runner's app only, each step with its place.
@@ -490,7 +490,7 @@ expect {
 		\\  (steps
 		\\    (click (role button :name "+"))
 		\\    (only dvui (expect-calls 1))))
-	desktop =
+	blitz =
 		\\test "d"
 		\\app "a.roc" html
 		\\click role button "+" # 4:5
@@ -501,13 +501,13 @@ expect {
 		\\click role button "+" # 4:5
 		\\expect-calls 1 # 5:16
 		\\
-	Emit.driver(text, Desktop) == Lines(desktop) and Emit.driver(text, Dvui) == Lines(dvui)
+	Emit.driver(text, Blitz) == Lines(blitz) and Emit.driver(text, Dvui) == Lines(dvui)
 }
 
 ## The driver lines read back as the runner's steps (the places are comments).
 expect {
 	text = "(test \"r\" (setup (app \"a.roc\")) (steps (click (css \"#a\" :nth 1)) (expect-text (label \"x # y\") \"1\")))"
-	match Emit.driver(text, Desktop) {
+	match Emit.driver(text, Blitz) {
 		Lines(lines) => Emit.read(lines).map_ok(|sp| sp.steps.map(|p| p.step)) == Ok([Click({ by: Css("#a"), nth: Nth(1) }), ExpectText({ by: Label("x # y"), nth: Unique }, "1")])
 		Verdict(_) => Bool.False
 	}
@@ -516,10 +516,10 @@ expect {
 ## A runner that runs nothing gets its verdict lines: a refused step, no app of
 ## its vocabulary, a spec that does not parse.
 expect {
-	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\")) (steps\n  (navigate \"/a\")))", Desktop)
+	refused = Emit.driver("(test \"r\" (setup (app \"a.roc\")) (steps\n  (navigate \"/a\")))", Blitz)
 	no_app = Emit.driver("(test \"n\" (setup (app \"a.roc\")) (steps (expect-law)))", Dvui)
 	bad = Emit.driver("(test \"b\" (steps (clik)))", Dvui)
-	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on desktop: the desktop platform has no location; put it in (only ...) for the other hosts\n")
+	refused == Verdict("test \"r\"\nerror 2:3: navigate does not run on blitz: the Blitz platform has no location; put it in (only ...) for the other hosts\n")
 		and no_app == Verdict("test \"n\"\nerror 1:1: the dvui runner needs an app of the dvui vocabulary: (setup (app \"PATH.roc\" dvui))\n")
 		and bad == Verdict("error 1:18: unknown step clik\n")
 }
@@ -535,15 +535,15 @@ expect {
 ## A host line: its words quoted, its pick bare, so a driver's tokenizer sees the
 ## old script line; `until` repeats a host check.
 expect {
-	text = "(test \"h\" (setup (app \"a.roc\")) (steps (only desktop (host route GET \"/x\" 200 \"a b\" 40) (host toggle \"#x\" @2) (until 50 (host expect running 0)))))"
+	text = "(test \"h\" (setup (app \"a.roc\")) (steps (only blitz (host route GET \"/x\" 200 \"a b\" 40) (host toggle \"#x\" @2) (until 50 (host expect running 0)))))"
 	want =
 		\\test "h"
 		\\app "a.roc" html
-		\\host "route" "GET" "/x" "200" "a b" "40" # 1:54
-		\\host "toggle" "#x" @2 # 1:89
-		\\until 50 host "expect" "running" "0" # 1:111
+		\\host "route" "GET" "/x" "200" "a b" "40" # 1:52
+		\\host "toggle" "#x" @2 # 1:87
+		\\until 50 host "expect" "running" "0" # 1:109
 		\\
-	Emit.driver(text, Desktop) == Lines(want)
+	Emit.driver(text, Blitz) == Lines(want)
 }
 
 ## A spec for the web runner only: every other runner skips it with one line,
@@ -551,48 +551,48 @@ expect {
 expect {
 	text = "(test \"w\" (setup (page \"/a/\") (hosts web)) (steps (expect-status \"/a/\" 200) (expect-hydrated)))"
 	skipped = Verdict("skip \"w\" only web\n")
-	Emit.driver(text, Desktop) == skipped and Emit.driver(text, Dvui) == skipped and Emit.driver(text, DvuiWalk) == skipped
+	Emit.driver(text, Blitz) == skipped and Emit.driver(text, Dvui) == skipped and Emit.driver(text, DvuiWalk) == skipped
 }
 
 ## The served-page checks' lines; the web setup is not in a driver's lines.
 expect {
-	text = "(test \"s\" (setup (app \"a.roc\") (page \"/p\") (hosts web desktop)) (steps (expect-header \"/p\" Content-Type \"text/html\") (expect-body-lacks \"http://x.test/\" \"a b\")))"
+	text = "(test \"s\" (setup (app \"a.roc\") (page \"/p\") (hosts web blitz)) (steps (expect-header \"/p\" Content-Type \"text/html\") (expect-body-lacks \"http://x.test/\" \"a b\")))"
 	lines =
 		\\test "s"
 		\\app "a.roc" html
 		\\page "/p"
-		\\hosts web desktop
+		\\hosts web blitz
 		\\expect-header "/p" "Content-Type" "text/html"
 		\\expect-body-lacks "http://x.test/" "a b"
 		\\
-	refused = Verdict("test \"s\"\nerror 1:72: expect-header does not run on desktop: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts\n")
-	Step.parse(text).map_ok(Emit.lines) == Ok(lines) and Emit.driver(text, Desktop) == refused
+	refused = Verdict("test \"s\"\nerror 1:70: expect-header does not run on blitz: a check of a served page (an HTTP response, hydration); the web runner reads it; put it in (only ...) for the other hosts\n")
+	Step.parse(text).map_ok(Emit.lines) == Ok(lines) and Emit.driver(text, Blitz) == refused
 }
 
-## `bare` (docs/BOINK_SPECS.md 6.11) is a line of its own, read back the same; the desktop
+## `bare` (docs/BOINK_SPECS.md 6.11) is a line of its own, read back the same; the Blitz
 ## and DVUI drivers ignore it: it is not in their lines.
 expect {
-	text = "(test \"b\" (setup (app \"a.roc\") (bare) (hosts web desktop)) (steps (click (css \"#a\"))))"
-	lines = "test \"b\"\napp \"a.roc\" html\nbare\nhosts web desktop\nclick css \"#a\"\n"
+	text = "(test \"b\" (setup (app \"a.roc\") (bare) (hosts web blitz)) (steps (click (css \"#a\"))))"
+	lines = "test \"b\"\napp \"a.roc\" html\nbare\nhosts web blitz\nclick css \"#a\"\n"
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	Emit.lines(spec) == lines
-		and Emit.read(lines).map_ok(|sp| sp.setup) == Ok([App({ path: "a.roc", view: Html }), Bare, Hosts([Web, Desktop])])
-		and Emit.driver(text, Desktop) == Lines("test \"b\"\napp \"a.roc\" html\nclick css \"#a\" # 1:67\n")
+		and Emit.read(lines).map_ok(|sp| sp.setup) == Ok([App({ path: "a.roc", view: Html }), Bare, Hosts([Web, Blitz])])
+		and Emit.driver(text, Blitz) == Lines("test \"b\"\napp \"a.roc\" html\nclick css \"#a\" # 1:65\n")
 }
 
 ## A verb with a spec step is not a host line; a host step is in `only`; the walk's
 ## steps are refused on the engine; a location is refused on the drivers.
 expect {
-	typed = Step.parse("(test \"t\" (steps (only desktop (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
+	typed = Step.parse("(test \"t\" (steps (only blitz (host expect text \"#a\" \"1\"))))").map_err(Scm.describe)
 	bare = Step.parse("(test \"t\" (steps (host route GET \"/x\" 200 \"\")))").map_err(Scm.describe)
 	walk = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", Dvui)
 	walked = Emit.driver("(test \"w\" (setup (app \"a.roc\" dvui)) (steps (focus (label \"a\"))))", DvuiWalk)
-	place = Emit.driver("(test \"l\" (setup (app \"a.roc\") (initial-location \"/a\")) (steps (expect-law)))", Desktop)
-	typed == Err("1:32: host expect has a spec step: write (expect-text ...)")
+	place = Emit.driver("(test \"l\" (setup (app \"a.roc\") (initial-location \"/a\")) (steps (expect-law)))", Blitz)
+	typed == Err("1:30: host expect has a spec step: write (expect-text ...)")
 		and bare == Err("1:18: host is a host step; put it in (only HOST ...)")
 		and walk == Verdict("test \"w\"\nerror 1:45: focus does not run on dvui: the DVUI driver does not read it yet; put it in (only ...) for the other hosts\n")
 		and walked == Lines("test \"w\"\napp \"a.roc\" dvui\nfocus label \"a\" # 1:45\n")
-		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on desktop: the desktop platform has no location\n")
+		and place == Verdict("test \"l\"\nerror 1:1: initial-location does not run on blitz: the Blitz platform has no location\n")
 }
 
 ## The checkpoint (RT1b): its canonical line, the kinds in their order; read back the same.
@@ -693,7 +693,7 @@ expect {
 		\\
 	bad = Step.parse("(test \"g\" (steps (files (css \"x\") \"none.txt\")))")
 	match Step.parse(text) {
-		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Desktop).is_ok()
+		Ok(spec) => Emit.lines(spec) == want and Emit.read(Emit.lines(spec)).map_ok(Step.shape) == Ok(Step.shape(spec)) and bad.is_err() and Step.for_host(spec, Blitz).is_ok()
 		Err(_) => Bool.False
 	}
 }

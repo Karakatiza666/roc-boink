@@ -5,7 +5,7 @@ Usage: hosted-check.py <platform main.roc> <host object or archive>...
 
 The names are the keys of the `hosted { ... }` block of main.roc ("roc_settle": ...).
 A host file is a wasm object (the web host: the symbol table of its "linking" section)
-or a native object or archive (desktop libhost.a, the DVUI host object: `nm -g
+or a native object or archive (Blitz libhost.a, the DVUI host object: `nm -g
 --defined-only`). Each name must be a global symbol that some host file defines. An app
 links only the hosted functions it calls, so a host that lacks one builds every app that
 does not call it (AW1 declared `roc_settle` before any host defined it); this check fails

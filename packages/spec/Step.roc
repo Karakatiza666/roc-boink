@@ -155,7 +155,7 @@ Step := [
 	## The runners (docs/BOINK_SPECS.md 1). `Dvui` is the DVUI spec driver on the
 	## engine, `DvuiWalk` the same driver on the DVUI walk (DVUI's testing
 	## backend: real widgets, synthetic input; docs/BOINK_SPECS.md 6.4).
-	Host : [Native, Web, Desktop, Dvui, DvuiWalk, Macos]
+	Host : [Native, Web, Blitz, Dvui, DvuiWalk, Macos]
 
 	## The setup of a spec. `App` names the app and its view vocabulary.
 	## `Page` is the path of the page the web runner opens on the run's base URL
@@ -163,7 +163,7 @@ Step := [
 	## serve.mjs's `/NAME/` page of the app. `Hosts` names the only runners that
 	## run the spec; the others skip it with one line (`runs_on`). `Bare` opens
 	## the app's page without its stylesheets (serve.mjs's `bare`, docs/BOINK_SPECS.md
-	## 6.11), as the desktop window has none; the other runners have no stylesheet
+	## 6.11), as the Blitz window has none; the other runners have no stylesheet
 	## and ignore it.
 	## `Storage` seeds the spec-local store before the app starts (`local-storage`,
 	## `session-storage`); `File` is a file the `files` and `drop` steps pick by name.
@@ -318,7 +318,7 @@ Step := [
 				while $i < rest.len() {
 					match Scm.arg(rest, $i) {
 						Sym(h, hpos) => {
-							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, desktop, dvui, dvui-walk or macos" }
+							host = Step.host_of(h) ? |_| { pos: hpos, message: "unknown host ${h}; a host is native, web, blitz, dvui, dvui-walk or macos" }
 							if $hosts.contains(host) {
 								return Err({ pos: hpos, message: "host ${h} is named twice" })
 							}
@@ -329,7 +329,7 @@ Step := [
 					}
 				}
 				if $hosts.is_empty() {
-					return Err({ pos, message: "only names at least one host: native, web, desktop, dvui, dvui-walk or macos" })
+					return Err({ pos, message: "only names at least one host: native, web, blitz, dvui, dvui-walk or macos" })
 				}
 				sub = rest.drop_first($i)
 				if sub.is_empty() {
@@ -355,7 +355,7 @@ Step := [
 		match h {
 			"native" => Ok(Native)
 			"web" => Ok(Web)
-			"desktop" => Ok(Desktop)
+			"blitz" => Ok(Blitz)
 			"dvui" => Ok(Dvui)
 			"macos" => Ok(Macos)
 			"dvui-walk" => Ok(DvuiWalk)
@@ -367,7 +367,7 @@ Step := [
 		match h {
 			Native => "native"
 			Web => "web"
-			Desktop => "desktop"
+			Blitz => "blitz"
 			Dvui => "dvui"
 			Macos => "macos"
 			DvuiWalk => "dvui-walk"
@@ -454,7 +454,7 @@ Step := [
 		}
 	}
 
-	## Why a runner cannot take a spec's setup: the desktop and DVUI
+	## Why a runner cannot take a spec's setup: the Blitz and DVUI
 	## platforms have no location for `initial-location`. Every runner
 	## seeds the store (`local-storage`, `session-storage`; ST1b, ST1c).
 	setup_refusal : Spec, Host -> Try({}, Str)
@@ -467,7 +467,7 @@ Step := [
 				},
 		)
 		match host {
-			Desktop | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Desktop) "desktop" else "DVUI"} platform has no location")
+			Blitz | Dvui | DvuiWalk if has_location => Err("initial-location does not run on ${Step.host_name(host)}: the ${if (host == Blitz) "Blitz" else "DVUI"} platform has no location")
 			_ => Ok({})
 		}
 	}
@@ -550,7 +550,7 @@ Step := [
 			(Web, Host({ words, .. })) if Step.web_host(words) => Err(Runs)
 			(Web, Until({ check: Host({ words, .. }), .. })) if Step.web_host(words) => Err(Runs)
 			(Web, s) if Step.is_host(s) => Ok("a host step of another runner")
-			(Native, s) | (Desktop, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
+			(Native, s) | (Blitz, s) | (Dvui, s) | (DvuiWalk, s) if Step.served(s) => Ok("a check of a served page (an HTTP response, hydration); the web runner reads it")
 			(Native, ExpectAllocs(_)) => Ok("the native runner has no allocator")
 			(Native, ExpectPendingEffects(_)) => Ok(no_effects)
 			(Native, Wait(_)) => Ok("the native runner has virtual time only")
@@ -564,29 +564,29 @@ Step := [
 			(Native, ExpectPromise(_)) | (Native, ExpectLawFail(_)) => Ok("TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web)")
 			(Native, DevSave) => Ok("TestHost has no dev mode")
 			(Native, DevError(_)) => Ok("TestHost has no dev mode")
-			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and desktop runners have)")
+			(Native, s) if Step.rendered(s) => Ok("TestHost has no layout, style or animation clock (the web and Blitz runners have)")
 			(Native, ExpectEntry(_, _)) => Ok("the native runner does not read it yet")
 			(Native, s) if Step.is_host(s) => Ok("a host step of another runner")
-			(Desktop, Navigate(_)) | (Desktop, Back) | (Desktop, Forward) | (Desktop, ExpectLocation(_)) => Ok("the desktop platform has no location")
+			(Blitz, Navigate(_)) | (Blitz, Back) | (Blitz, Forward) | (Blitz, ExpectLocation(_)) => Ok("the Blitz platform has no location")
 			(Dvui, Navigate(_)) | (Dvui, Back) | (Dvui, Forward) | (Dvui, ExpectLocation(_)) => Ok("the DVUI platform has no location")
 			(DvuiWalk, Navigate(_)) | (DvuiWalk, Back) | (DvuiWalk, Forward) | (DvuiWalk, ExpectLocation(_)) => Ok("the DVUI platform has no location")
-			(Desktop, EmitPort(_)) | (Desktop, AnswerPort(_)) | (Desktop, ExpectPortSent(_)) => Ok("the desktop platform has no ports")
+			(Blitz, EmitPort(_)) | (Blitz, AnswerPort(_)) | (Blitz, ExpectPortSent(_)) => Ok("the Blitz platform has no ports")
 			(Dvui, EmitPort(_)) | (Dvui, AnswerPort(_)) | (Dvui, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(DvuiWalk, EmitPort(_)) | (DvuiWalk, AnswerPort(_)) | (DvuiWalk, ExpectPortSent(_)) => Ok("the DVUI platform has no ports")
 			(Dvui, s) | (DvuiWalk, s) if Step.css_check(s) => Ok("DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions)")
-			(Desktop, s) if !Step.desktop_runs(s) => Ok(Step.not_yet(s, "desktop"))
+			(Blitz, s) if !Step.blitz_runs(s) => Ok(Step.not_yet(s, "Blitz"))
 			(Dvui, s) if !Step.dvui_runs(s) => Ok(Step.not_yet(s, "DVUI"))
-			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, desktop, dvui and dvui-walk)")
+			(Macos, ExpectReact(_)) => Ok("the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk)")
 			(Macos, s) if !Step.macos_runs(s) => Ok("the macOS runner does not read it")
 			(DvuiWalk, s) if !Step.dvui_walk_runs(s) => Ok(Step.not_yet(s, "DVUI walk"))
 			_ => Err(Runs)
 		}
 
-	## The steps the desktop driver reads (the Blitz harness, `--boink-spec`;
+	## The steps the Blitz driver reads (the Blitz harness, `--boink-spec`;
 	## docs/BOINK_SPECS.md 6.2). A step not listed is refused (`refusal`), so a
 	## new step is refused until the driver reads it.
-	desktop_runs : Step -> Bool
-	desktop_runs = |step|
+	blitz_runs : Step -> Bool
+	blitz_runs = |step|
 		match step {
 			Click(_) | Fill(_, _) | Check(_) | Uncheck(_) | Press(_) | Focus(_) | PointerMove(_) => Bool.True
 			ExpectText(_, _) | ExpectValue(_, _) | ExpectVisible(_) | ExpectAbsent(_) | ExpectAttr(_) | ExpectNoAttr(_) => Bool.True
@@ -597,7 +597,7 @@ Step := [
 			Wheel(_, _) | Drag(_) | ExpectRect(_) | BenchWheel(_) => Bool.True
 			ExpectCss(_) | ExpectAnimating(_) | ExpectAnimations(_) | ExpectKeyframes(_) | ExpectFrames(_) | ExpectScroll(_) | ExpectEntry(_, _) => Bool.True
 			Files(_) | Drop(_) | Reload | ExpectStorage(_, _) | ExpectNoStorage(_) | ExpectSaved(_, _) => Bool.True
-			Until({ check, .. }) => Step.desktop_runs(check)
+			Until({ check, .. }) => Step.blitz_runs(check)
 			_ => Bool.False
 		}
 
@@ -653,7 +653,7 @@ Step := [
 		}
 
 	## The checks of CSS animations, computed style and the frame clock (the
-	## typed parity checks, docs/BOINK_SPECS.md 6.5): the web and desktop
+	## typed parity checks, docs/BOINK_SPECS.md 6.5): the web and Blitz
 	## runners run them; DVUI has no CSS.
 	css_check : Step -> Bool
 	css_check = |step|
@@ -683,7 +683,7 @@ Step := [
 			_ => Step.css_check(step)
 		}
 
-	## The reason the desktop or DVUI driver gives for a step it does not read.
+	## The reason the Blitz or DVUI driver gives for a step it does not read.
 	not_yet : Step, Str -> Str
 	not_yet = |step, host|
 		match step {
@@ -817,7 +817,7 @@ Step := [
 	## `expect-react` (docs/BOINK_SPECS.md 17). Every step but a check (`is_check`, `until`'s
 	## included), a mark (`mark-node`, `mark`, `delta`), a report of the host (`labels`,
 	## `screenshot`, `dump`) and a staged answer (`stub-http`, `stub-http-reject`,
-	## `answer-port`). The desktop and DVUI drivers apply the same rule to their step words
+	## `answer-port`). The Blitz and DVUI drivers apply the same rule to their step words
 	## (`specsteps.rs`, `specsteps.zig`: `acts`).
 	is_action : Step -> Bool
 	is_action = |step|
@@ -954,7 +954,7 @@ Step := [
 	## the old tests/e2e/parity.mjs that no other runner has. `resub` replays, in one
 	## update, an UNSUB and a SUB of the colour scheme subscription's id twice
 	## (platforms/web/www/test-resub.js; docs/BOINK_SPECS.md 6.7). `expect running N`
-	## (the task layer's line on desktop and DVUI) counts the running tasks (`app.tasks()`).
+	## (the task layer's line on Blitz and DVUI) counts the running tasks (`app.tasks()`).
 	web_host : List(Str) -> Bool
 	web_host = |words|
 		match words {
@@ -1445,7 +1445,7 @@ Step := [
 				F(sx) => Scm.symbol(sx, "a host")?
 				T(t) => t.text
 			}
-			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is native, web, desktop, dvui or dvui-walk")
+			host = Step.host_of(h) ? |_| Scm.bad(Step.sx_of(i), "unknown host ${h}; a host is native, web, blitz, dvui or dvui-walk")
 			if $out.contains(host) {
 				return Err(Scm.bad(Step.sx_of(i), "host ${h} is named twice"))
 			}
@@ -1453,7 +1453,7 @@ Step := [
 			$c = next
 		}
 		if $out.is_empty() {
-			return Err({ pos: c.pos, message: "hosts names at least one host: native, web, desktop, dvui or dvui-walk" })
+			return Err({ pos: c.pos, message: "hosts names at least one host: native, web, blitz, dvui or dvui-walk" })
 		}
 		Ok((Hosts($out), $c))
 	}
@@ -1700,7 +1700,7 @@ Step := [
 	}
 
 	## `(host VERB ARG...)`: a line of the host's own script vocabulary (the
-	## old `.txt` verbs of tests/desktop and tests/dvui, docs/BOINK_SPECS.md
+	## old `.txt` verbs of tests/blitz and tests/dvui, docs/BOINK_SPECS.md
 	## 6.3), for the checks and actions no other runner shares. A bare word,
 	## a string, a number or a boolean is one word of the line; a bare `@K`
 	## is the line's pick (`@n`). A verb with a spec step of its own is an
@@ -2526,7 +2526,7 @@ counter =
 	\\    (click (role button :name "-"))
 	\\    (expect-text (label "count") "1")
 	\\    (expect-law)
-	\\    (only desktop dvui (size 320 200))))
+	\\    (only blitz dvui (size 320 200))))
 
 expect {
 	plus = { by: Role({ role: "button", name: "+" }), nth: Unique }
@@ -2535,7 +2535,7 @@ expect {
 			spec.name == "Counter: two clicks up, one down"
 				and spec.setup == []
 				and spec.steps.map(|p| p.step) == [Click(plus), ExpectCalls(1), Click(plus), Click({ by: Role({ role: "button", name: "-" }), nth: Unique }), ExpectText({ by: Label("count"), nth: Unique }, "1"), ExpectLaw, Size({ width: 320, height: 200, scale: 1 })]
-				and spec.steps.map(|p| p.only) == [[], [], [], [], [], [], [Desktop, Dvui]]
+				and spec.steps.map(|p| p.only) == [[], [], [], [], [], [], [Blitz, Dvui]]
 				and spec.steps.map(|p| p.pos.line) == [3, 4, 5, 6, 7, 8, 9]
 		Err(_) => Bool.False
 	}
@@ -2565,17 +2565,17 @@ expect {
 expect steps_of("(test \"s\" (steps (stub-http \"u\" :url \"/api\" :status 200 :body \"{}\" :headers ((\"a\" \"b\")))))") == [StubHttp({ label: "u", url: "/api", status: 200, body: "{}", headers: [{ name: "a", value: "b" }] })]
 expect steps_of("(test \"s\" (steps (stub-http-reject \"r\" :kind timeout :detail \"\")))") == [StubHttpReject({ label: "r", kind: Timeout, detail: "" })]
 expect steps_of("(test \"s\" (steps (press \"Control+Shift+a\")))") == [Press({ target: Focused, chord: { ctrl: Bool.True, alt: Bool.False, shift: Bool.True, meta: Bool.False, key: "a" } })]
-expect steps_of("(test \"s\" (steps (only desktop (ime preedit \"ka\"))))") == [Ime(Preedit({ text: "ka", cursor: AtEnd }))]
+expect steps_of("(test \"s\" (steps (only blitz (ime preedit \"ka\"))))") == [Ime(Preedit({ text: "ka", cursor: AtEnd }))]
 expect steps_of("(test \"s\" (steps (only web (answer-port 1 too-large))))") == [AnswerPort({ occurrence: 1, answer: TooLarge })]
 
 ## for_host: the core steps and the host's own; a step native cannot run.
 expect {
 	text =
-		\\(test "h" (steps (click (label "a")) (only desktop (labels)) (only web native (expect-law))))
+		\\(test "h" (steps (click (label "a")) (only blitz (labels)) (only web native (expect-law))))
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
-	desktop = Step.for_host(spec, Desktop).map_ok(|ps| ps.map(|p| p.step))
+	blitz = Step.for_host(spec, Blitz).map_ok(|ps| ps.map(|p| p.step))
 	native = Step.for_host(spec, Native).map_ok(|ps| ps.map(|p| p.step))
-	desktop == Ok([Click({ by: Label("a"), nth: Unique }), Labels]) and native == Ok([Click({ by: Label("a"), nth: Unique }), ExpectLaw])
+	blitz == Ok([Click({ by: Label("a"), nth: Unique }), Labels]) and native == Ok([Click({ by: Label("a"), nth: Unique }), ExpectLaw])
 }
 
 expect {
@@ -2610,38 +2610,38 @@ expect {
 		and Step.for_host(spec, Native).is_ok()
 }
 ## The checks of the check host's debug check run on the web only (SP5g): TestHost has
-## none, and the desktop, DVUI and macOS drivers do not read them.
+## none, and the Blitz, DVUI and macOS drivers do not read them.
 expect {
 	spec = Step.parse("(test \"p\" (steps (expect-promise \"broken promise: x\") (expect-law-fail \"render a, live DOM b\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_ok(|ps| ps.map(|p| p.step)) == Ok([ExpectPromise("broken promise: x"), ExpectLawFail("render a, live DOM b")])
 		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-promise does not run on native: TestHost has no debug check: its broken promises and the render law's first failure are the check host's (web); put it in (only ...) for the other hosts")
-		and [Desktop, Dvui, DvuiWalk, Macos].all(|h| Step.for_host(spec, h).is_err())
+		and [Blitz, Dvui, DvuiWalk, Macos].all(|h| Step.for_host(spec, h).is_err())
 }
 ## The web runner seeds the store and runs the storage steps (SP5j) and the steps of picked
-## files and saves (SP5f); so do the desktop (ST1c) and the DVUI drivers (ST1b).
+## files and saves (SP5f); so do the Blitz host (ST1c) and the DVUI drivers (ST1b).
 expect {
 	spec = Step.parse("(test \"s\" (setup (local-storage \"k\" \"v\") (session-storage \"t\" \"1\")) (steps (reload) (expect-storage \"k\" \"v\") (expect-no-storage \"x\")))") ?? { name: "", setup: [], steps: [] }
 	saved = Step.parse("(test \"s\" (setup (file \"a.txt\" \"text/plain\" \"hi\")) (steps (files (css \"#f\") \"a.txt\") (drop (css \"#f\") \"a.txt\") (expect-saved \"a.txt\" \"hi\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.setup_refusal(spec, Web) == Ok({})
-		and Step.setup_refusal(spec, Desktop) == Ok({})
-		and Step.for_host(spec, Desktop).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.setup_refusal(spec, Blitz) == Ok({})
+		and Step.for_host(spec, Blitz).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, Web).map_ok(|ps| ps.len()) == Ok(3)
-		and Step.for_host(saved, Desktop).map_ok(|ps| ps.len()) == Ok(3)
+		and Step.for_host(saved, Blitz).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.setup_refusal(spec, Dvui) == Ok({})
 		and Step.for_host(spec, Dvui).map_ok(|ps| ps.len()) == Ok(3)
 		and Step.for_host(saved, DvuiWalk).map_ok(|ps| ps.len()) == Ok(3)
 }
-## SP5f: `pointer-up` is a core step (native and web; the desktop and DVUI drivers refuse it);
-## `drag` is a host step of the desktop and web runners.
+## SP5f: `pointer-up` is a core step (native and web; the Blitz and DVUI drivers refuse it);
+## `drag` is a host step of the Blitz and web runners.
 expect {
 	up = Step.parse("(test \"p\" (steps (pointer-up (css \"#a\"))))") ?? { name: "", setup: [], steps: [] }
-	drag = Step.parse("(test \"d\" (steps (only desktop web (drag (css \"#a\") 0.5 0.5 0.1 0.5))))") ?? { name: "", setup: [], steps: [] }
+	drag = Step.parse("(test \"d\" (steps (only blitz web (drag (css \"#a\") 0.5 0.5 0.1 0.5))))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(up, Web).is_ok()
 		and Step.for_host(up, Native).is_ok()
-		and Step.for_host(up, Desktop).map_err(Scm.describe) == Err("1:18: pointer-up does not run on desktop: the desktop driver does not read it yet; put it in (only ...) for the other hosts")
+		and Step.for_host(up, Blitz).map_err(Scm.describe) == Err("1:18: pointer-up does not run on blitz: the Blitz driver does not read it yet; put it in (only ...) for the other hosts")
 		and Step.for_host(drag, Web).map_ok(|ps| ps.len()) == Ok(1)
-		and Step.for_host(drag, Desktop).map_ok(|ps| ps.len()) == Ok(1)
+		and Step.for_host(drag, Blitz).map_ok(|ps| ps.len()) == Ok(1)
 }
 
 ## Ten bad specs, each with its error at its line and column.
@@ -2653,7 +2653,7 @@ expect problem_of("(test \"t\" (steps (click (button \"+\"))))") == "1:25: unkno
 expect problem_of("(test \"t\" (steps (click (role button))))") == "1:25: a role locator is (role ROLE :name \"NAME\"), optionally with :nth K"
 expect problem_of("(test \"t\" (steps\n  (labels)))") == "2:3: labels is a host step; put it in (only HOST ...)"
 expect problem_of("(test \"t\" (steps (expect-rows (css \"list\") 5)))") == "1:18: expect-rows is a host step; put it in (only HOST ...)"
-expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, desktop, dvui, dvui-walk or macos"
+expect problem_of("(test \"t\" (steps (only mac (labels))))") == "1:24: unknown host mac; a host is native, web, blitz, dvui, dvui-walk or macos"
 expect problem_of("(test \"t\" (steps (only web (only dvui (labels)))))") == "1:28: only blocks do not nest"
 expect problem_of("(test \"t\" (steps (until 3000 (click (label \"a\")))))") == "1:30: until repeats a check (an expect- step), got click"
 expect problem_of("(test \"t\" (setup (args \"a\")))") == "1:1: the test has no (steps ...) section"
@@ -2662,20 +2662,20 @@ expect problem_of("(test \"t\" (steps (expect-checked (label \"a\") yes)))") == 
 expect problem_of("(test \"t\" (steps (run-effect 0)))") == "1:30: the effect occurrence is one-based"
 expect problem_of("(test \"t\" (steps (press \"Shift+Shift+a\")))") == "1:25: press repeats Shift"
 expect problem_of("(test \"t\" (steps (stub-http \"u\" :url \"/a\" :status 42 :body \"\")))") == "1:51: :status must be 100 to 999"
-expect problem_of("(test \"t\" (steps (only desktop (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
+expect problem_of("(test \"t\" (steps (only blitz (until 100 (expect-rect (css \"#a\") 1 2 3 4)))))") == "parsed"
 expect problem_of("(test \"t\" (steps (until 100 (host expect running 0))))") == "1:18: until is a host step; put it in (only HOST ...)"
 
 ## The checkpoint (RT1b, docs/BOINK_SPECS.md 17): a name, then :at-most and :skip in either
 ## order, the kinds kept in the order of `react_kinds`; every runner but macOS reads it.
 expect {
 	text =
-		\\(test "r" (steps (click (css "#a")) (expect-react "plus") (only web desktop (expect-react "drop" :skip holes writes :at-most all))))
+		\\(test "r" (steps (click (css "#a")) (expect-react "plus") (only web blitz (expect-react "drop" :skip holes writes :at-most all))))
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	spec.steps.map(|p| p.step) == [Click({ by: Css("#a"), nth: Unique }), ExpectReact({ name: "plus", at_most: [], skip: [] }), ExpectReact({ name: "drop", at_most: ["all"], skip: ["writes", "holes"] })]
 		and Step.for_host(spec, Dvui).is_ok()
 		and Step.for_host(spec, DvuiWalk).is_ok()
 		and Step.for_host(spec, Native).is_ok()
-		and Step.for_host(spec, Macos).map_err(Scm.describe) == Err("1:37: expect-react does not run on macos: the macOS runner reads no reactivity counters yet (RT1b: native, web, desktop, dvui and dvui-walk); put it in (only ...) for the other hosts")
+		and Step.for_host(spec, Macos).map_err(Scm.describe) == Err("1:37: expect-react does not run on macos: the macOS runner reads no reactivity counters yet (RT1b: native, web, blitz, dvui and dvui-walk); put it in (only ...) for the other hosts")
 		and Step.is_check(ExpectReact({ name: "plus", at_most: [], skip: [] }))
 }
 expect problem_of("(test \"t\" (steps (expect-react \"a\") (only web (expect-react \"a\"))))") == "1:47: expect-react \"a\" is given twice; a checkpoint name is unique in the spec"
@@ -2717,7 +2717,7 @@ no_effects : Str
 no_effects = "Native.check runs no effect (roc test); Native.run! on the spec platform does (zig build spec-native)"
 
 ## The typed parity checks (docs/BOINK_SPECS.md 6.5): core steps of the web and
-## desktop runners; native and DVUI refuse them, with their reasons; a desktop
+## Blitz runners; native and DVUI refuse them, with their reasons; a Blitz
 ## host line of the same check is an error.
 expect {
 	text =
@@ -2748,16 +2748,16 @@ expect {
 expect {
 	spec = Step.parse("(test \"a\" (steps (expect-css (css \"#a\") opacity \"1\")))") ?? { name: "", setup: [], steps: [] }
 	Step.for_host(spec, Web).is_ok()
-		and Step.for_host(spec, Desktop).is_ok()
-		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-css does not run on native: TestHost has no layout, style or animation clock (the web and desktop runners have); put it in (only ...) for the other hosts")
+		and Step.for_host(spec, Blitz).is_ok()
+		and Step.for_host(spec, Native).map_err(Scm.describe) == Err("1:18: expect-css does not run on native: TestHost has no layout, style or animation clock (the web and Blitz runners have); put it in (only ...) for the other hosts")
 		and Step.for_host(spec, Dvui).map_err(Scm.describe) == Err("1:18: expect-css does not run on dvui: DVUI has no CSS animations or computed style; the walk's animation checks are host lines (expect tween, expect transitions); put it in (only ...) for the other hosts")
 }
 expect {
 	spec = Step.parse("(test \"a\" (steps (expect-entry (css \"#a\") \"x\")))") ?? { name: "", setup: [], steps: [] }
-	Step.for_host(spec, Web).is_ok() and Step.for_host(spec, Desktop).is_ok() and Step.for_host(spec, DvuiWalk).is_err()
+	Step.for_host(spec, Web).is_ok() and Step.for_host(spec, Blitz).is_ok() and Step.for_host(spec, DvuiWalk).is_err()
 }
-expect problem_of("(test \"t\" (steps (only desktop (host expect css \"#a\" opacity \"1\"))))") == "1:32: host expect has a spec step: write (expect-css ...)"
-expect problem_of("(test \"t\" (steps (only desktop (host expect entry \"#a\" \"x\"))))") == "1:32: host expect has a spec step: write (expect-entry ...)"
+expect problem_of("(test \"t\" (steps (only blitz (host expect css \"#a\" opacity \"1\"))))") == "1:30: host expect has a spec step: write (expect-css ...)"
+expect problem_of("(test \"t\" (steps (only blitz (host expect entry \"#a\" \"x\"))))") == "1:30: host expect has a spec step: write (expect-entry ...)"
 
 ## The served-page checks and the web setup (docs/BOINK_SPECS.md 6.6).
 expect {
@@ -2768,7 +2768,7 @@ expect {
 				and spec.steps.map(|p| p.step) == [ExpectStatus({ url: "/items/3", status: 200 }), ExpectHeader({ url: "/x.js", name: "content-type", value: "text/javascript" }), ExpectBodyHas({ url: "/", text: "<div" }), ExpectBodyLacks({ url: "https://a.test/", text: "</script><!--" }), ExpectHydrated]
 				and Step.runs_on(spec, Web)
 				and !Step.runs_on(spec, Native)
-				and !Step.runs_on(spec, Desktop)
+				and !Step.runs_on(spec, Blitz)
 		Err(_) => Bool.False
 	}
 }
@@ -2776,12 +2776,12 @@ expect problem_of("(test \"s\" (steps (expect-status \"items\" 200)))") == "1:33
 expect problem_of("(test \"s\" (steps (expect-status \"/\" 99)))") == "1:37: an HTTP status is 100 to 999"
 expect problem_of("(test \"s\" (steps (expect-body-has \"/\" \"\")))") == "1:39: the text must not be empty"
 expect problem_of("(test \"s\" (setup (hosts web web)) (steps (expect-law)))") == "1:29: host web is named twice"
-expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, desktop, dvui or dvui-walk"
+expect problem_of("(test \"s\" (setup (hosts browser)) (steps (expect-law)))") == "1:25: unknown host browser; a host is native, web, blitz, dvui or dvui-walk"
 
 ## `bare` (docs/BOINK_SPECS.md 6.11): no arguments, once, and not with a served page.
 expect {
 	spec = Step.parse("(test \"b\" (setup (app \"a.roc\") (bare)) (steps (expect-law)))") ?? { name: "", setup: [], steps: [] }
-	spec.setup == [App({ path: "a.roc", view: Html }), Bare] and Step.runs_on(spec, Desktop) and Step.runs_on(spec, Dvui)
+	spec.setup == [App({ path: "a.roc", view: Html }), Bare] and Step.runs_on(spec, Blitz) and Step.runs_on(spec, Dvui)
 }
 expect problem_of("(test \"b\" (setup (bare) (bare)) (steps (expect-law)))") == "1:25: bare is given more than once"
 expect problem_of("(test \"b\" (setup (page \"/p\") (bare)) (steps (expect-law)))") == "1:30: bare is for an app's page on serve.mjs; a served page (page ...) is opened as its server sends it"
@@ -2842,16 +2842,16 @@ expect {
 		and Step.for_host(resub, Native).map_err(Scm.describe) == Err("1:35: host does not run on native: a host step of another runner")
 }
 
-## `dispatch` (SP4e): a host step of the desktop and DVUI drivers, in an `only` block;
+## `dispatch` (SP4e): a host step of the Blitz and DVUI drivers, in an `only` block;
 ## its canonical line reads back to the same step; web and native refuse it.
 expect {
 	text =
-		\\(test "d" (steps (only desktop dvui (dispatch (css "input" :nth 1) input "ro")) (only web native (dispatch (css "#a") focus ""))))
+		\\(test "d" (steps (only blitz dvui (dispatch (css "input" :nth 1) input "ro")) (only web native (dispatch (css "#a") focus ""))))
 	spec = Step.parse(text) ?? { name: "", setup: [], steps: [] }
 	d = Dispatch({ target: { by: Css("input"), nth: Nth(1) }, event: "input", data: "ro" })
 	spec.steps.map(|p| p.step).first() == Ok(d)
-		and Step.for_host(spec, Desktop).is_ok()
+		and Step.for_host(spec, Blitz).is_ok()
 		and Step.for_host(spec, Dvui).is_ok()
-		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:98: dispatch does not run on web: a host step of another runner")
+		and Step.for_host(spec, Web).map_err(Scm.describe) == Err("1:96: dispatch does not run on web: a host step of another runner")
 }
 expect problem_of("(test \"d\" (steps (dispatch (css \"#a\") input \"x\")))") == "1:18: dispatch is a host step; put it in (only HOST ...)"

@@ -92,7 +92,7 @@ Missing :: [].{
 	## `locator.dispatchEvent('drop', { dataTransfer })` with a `DataTransfer` handle.
 	drop! = |page, selector, files| Missing.ok!(page, selector, "(el) => { const dt = new DataTransfer(); for (const [n, t, x] of ${files}) dt.items.add(new File([x], n, { type: t })); const r = el.getBoundingClientRect(); const at = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, dataTransfer: dt }; el.dispatchEvent(new DragEvent('dragenter', at)); el.dispatchEvent(new DragEvent('dragover', at)); const kept = el.dispatchEvent(new DragEvent('drop', at)); if (kept && el.localName === 'input' && el.type === 'file') { el.files = dt.files; el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true })) } return '' }")
 
-	## A drag with the mouse over the element (the host step `drag`, as the desktop
+	## A drag with the mouse over the element (the host step `drag`, as the Blitz
 	## harness's): from the fractions `fx, fy` of its box to `tx, ty` (they may lie outside
 	## it), a move to the start, a press, four moves, a release. `on_el!` runs a script on
 	## the element (`on!` or `on_css!`). Playwright's mouse (`mouse_move!`, `mouse_down!`,

@@ -1,7 +1,7 @@
 ; The steps of the DVUI spec driver (docs/BOINK_SPECS.md 6.2) on tests/dvui/apps/spec_controls.roc:
 ; fill, check, select-option, marks and the checks, with the label, role, text and css
 ; locators. Its app is of the dvui vocabulary only, so the html runners refuse it
-; (spec_controls.desktop.verdict; spec-native and spec-web do not take tests/dvui/specs).
+; (spec_controls.blitz.verdict; spec-native and spec-web do not take tests/dvui/specs).
 (test "Controls: fill, check, select and marks on DVUI"
   (setup (app "tests/dvui/apps/spec_controls.roc" dvui))
   (steps

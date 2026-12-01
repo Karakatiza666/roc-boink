@@ -1,7 +1,0 @@
-test "Desktop m4/images"
-ok 1 host "expect" "refused" "https://example.com/logo.png"
-ok 2 expect-rect css "#remote" 8 71 0 0
-ok 3 until 2000 expect-attr css "#data" "src" "asset:dot.svg"
-ok 4 wait 50
-ok 5 expect-rect css "#data" 8 130 40 20
-passed 5 of 5

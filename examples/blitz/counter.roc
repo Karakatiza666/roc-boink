@@ -1,0 +1,28 @@
+app [Model, init!, view] {
+	core: "../../packages/core/main.roc",
+	html: "../../packages/html/main.roc",
+	pf: platform "../../platforms/blitz/main.roc",
+}
+
+import html.Html exposing [attr, el, on_click, text, text_of]
+import core.View
+import core.Ctx
+
+# The smallest desktop app, written against `packages/html` (the web's frontend):
+# one hole, two handlers. Milestone M0 runs it headless (`scripts/blitz.sh test`).
+Model : { count : I64 }
+
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { count: 0 }
+
+view : View(Model)
+view =
+	el(
+		"div",
+		[],
+		[
+			el("button", [attr("id", "decrement"), on_click(|m| { count: m.count - 1 })], [text("-")]),
+			el("span", [attr("id", "count")], [text_of(|m| m.count.to_str())]),
+			el("button", [attr("id", "increment"), on_click(|m| { count: m.count + 1 })], [text("+")]),
+		],
+	)

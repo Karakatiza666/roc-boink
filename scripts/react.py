@@ -16,8 +16,8 @@ import subprocess
 import sys
 
 ROOT = os.environ.get("REACT_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNNERS = ["native", "web", "desktop", "dvui", "dvui-walk"]
-ENGINE_RUNNERS = ["web", "desktop", "dvui", "dvui-walk"]
+RUNNERS = ["native", "web", "blitz", "dvui", "dvui-walk"]
+ENGINE_RUNNERS = ["web", "blitz", "dvui", "dvui-walk"]
 
 USAGE = """usage:
   scripts/react.sh check  [--runner R]... [--out DIR] [--output FILE] [--record FILE] [SPEC...]
@@ -26,7 +26,7 @@ USAGE = """usage:
   scripts/react.sh diff   A B [--tsv] [--runner R]... [SPEC...]
   scripts/react.sh compare REV_A REV_B [--keep] [--runner R]... [SPEC...]
   scripts/react.sh show   SPEC [--where]
-R is one of: native web desktop dvui dvui-walk. --out DIR (one runner): the work directory of a
+R is one of: native web blitz dvui dvui-walk. --out DIR (one runner): the work directory of a
 spec gate run (its layout as the gate writes it); --output FILE (one runner, one SPEC): one
 output of that runner. Without either: the work directories of the last spec gate runs. A label
 A or B of diff is a run of `run --label` (.tmp/react/LABEL), or `rec` for the records."""
@@ -39,13 +39,13 @@ DRIVER_GLOBS = [
     "tests/dvui/specs/*.scm",
     "tests/dvui/scripts/*.scm",
     "tests/dvui/sched/*.scm",
-    "tests/desktop/*/*.scm",
+    "tests/blitz/*/*.scm",
     "tests/parity/specs/*.scm",
 ]
 SPEC_GLOBS = {
     "native": ["examples/*/specs/*.scm", "tests/spec/specs/*.scm"],
     "web": ["examples/*/specs/*.scm", "tests/spec/specs/*.scm", "tests/parity/specs/*.scm"],
-    "desktop": DRIVER_GLOBS,
+    "blitz": DRIVER_GLOBS,
     "dvui": DRIVER_GLOBS,
     "dvui-walk": DRIVER_GLOBS,
 }
@@ -55,7 +55,7 @@ SPEC_GLOBS = {
 GATE_DIRS = {
     "native": ["build/spec-native"],
     "web": [".tmp/spec-web", ".tmp/spec-web-apps"],
-    "desktop": [".tmp/spec-desktop", ".tmp/spec-desktop-1of2", ".tmp/spec-desktop-2of2"],
+    "blitz": [".tmp/spec-blitz", ".tmp/spec-blitz-1of2", ".tmp/spec-blitz-2of2"],
     "dvui": [".tmp/spec-dvui"],
     "dvui-walk": [".tmp/spec-dvui-walk"],
 }
@@ -745,10 +745,10 @@ def cmd_run(argv):
             n = copy_outputs("web", os.path.join(ROOT, ".tmp/spec-web"), out)
         else:
             want = [s for s in specs if s in all_specs([runner])] if specs else all_specs([runner])
-            step = {"desktop": ["spec-desktop"], "dvui": ["spec-dvui"], "dvui-walk": ["spec-dvui-walk", "-Ddvui"]}[runner]
-            # SPECS also leaves the mutants out. The desktop's whole list in two jobs (a job
-            # has 600 s at most; spec-desktop-1 and -2 split it the same way).
-            parts = [want[0::2], want[1::2]] if runner == "desktop" and len(want) > 20 else [want]
+            step = {"blitz": ["spec-blitz"], "dvui": ["spec-dvui"], "dvui-walk": ["spec-dvui-walk", "-Ddvui"]}[runner]
+            # SPECS also leaves the mutants out. The Blitz host's whole list in two jobs (a job
+            # has 600 s at most; spec-blitz-1 and -2 split it the same way).
+            parts = [want[0::2], want[1::2]] if runner == "blitz" and len(want) > 20 else [want]
             rc = 0
             n = 0
             for part in parts:

@@ -1,0 +1,71 @@
+# Allocation limits of the Blitz harness scenarios (docs/TEMPLATES_DESIGN.md 12.3, the web's
+# tests/e2e/alloc_limits.txt; read by the harness line `allocs NAME`,
+# platforms/blitz/host/src/uiscript.rs, and `(host allocs NAME)` in a spec on the Blitz spec
+# driver): `KEY CALLS BYTES`, the Roc allocation calls
+# (allocations and reallocations, moved or not: glibc's choice to move depends on the
+# heap's layout, so the web's "reallocations that move" would vary between runs here) and
+# the requested bytes of the last update of
+# the step before the `allocs` line, from the start of its handler or write to the end of
+# its refresh, the debug check not included (platforms/blitz/engine/engine.zig). KEY is
+# `[FLAVOR/]SCRIPT.NAME`: SCRIPT the script's or spec's path under tests/blitz without
+# `.txt` or `.scm` (the specs build their apps at --opt speed, as the harness suites did),
+# FLAVOR the build of the sets test (ops: the template's op list with the read sets;
+# view: the plain platform). A count over its limit fails the script, and so does a
+# missing line. `ALLOC_RECORD=1 scripts/blitz.sh allocs` prints the measured lines.
+# Change a limit only in a commit that says why (a compiler nightly, a design step).
+# Recorded 2026-11-22, roc nightly 2026-11-15 (tools/roc/roc), the Blitz host's release
+# profile, from a tree with the boink session's uncommitted W1 edits to hostlib/engine.
+
+# examples/blitz/todos.roc (L3): the add of a third todo, a toggle, a remove.
+# The remove was 5 calls: W4a (079c8d8, drop self) asks the keys hole for one key at the
+# writer's index, and the range goes as two env entries, a new Roc list (`envArg` rebuilds
+# ENV_LIST): one more call on a short list, where the full keys list it saves is small.
+# The add was 6 / 456: since Q9b (2026-11-24, same nightly) it reports its append
+# (`Html.on_edit`, `=todos`), so the engine mounts the new item with no keys list of the
+# todos (-40 bytes); toggle and remove unchanged.
+# The toggle was 6 / 568: since Q12 (W6, 2026-11-24, same nightly) its handler has the item
+# label `[].done` (`todos[].done`, a write that keeps the list), so the engine calls no keys
+# hole for the todos and builds no keys list (one call, -88 bytes; 10 -> 9 hole calls).
+m3/todos.add 6 416
+m3/todos.toggle 5 480
+m3/todos.remove 6 416
+
+# examples/biglist/blitz.roc, 100,000 rows in `each_window`: a scroll by 5 rows, then by
+# 1. Was 12 calls / 6,401,156 bytes and 10 / 6,401,148: the app's `status` hole copied the
+# 100,000 rows with keep_if(...).len() on every refresh; it counts them with count_if now.
+m5/biglist.scroll 11 1140
+m5/biglist.scroll-row 9 1132
+
+# examples/blitz/switch_keys.roc: a new key after 3,300 (remount and switch), the mount
+# of 2,000 rows each with a switch, the shift of their values.
+perf/keys.bump 8 1232
+perf/keys.rows 14003 1824072
+perf/keys.shift 2008 80920
+
+# examples/blitz/todomvc_tpl (the TodoMVC template), tests/blitz/sets/todomvc.txt.
+# ops: the op list with the read and write sets.
+ops/sets/todomvc.add 10 1336
+ops/sets/todomvc.toggle 9 1408
+ops/sets/todomvc.filter 8 1224
+ops/sets/todomvc.edit-key 9 1408
+ops/sets/todomvc.clear 3 272
+ops/sets/todomvc.toggle-all 11 1024
+ops/sets/todomvc.destroy 3 176
+# view: the plain platform (`Template.lower_checked(view)`, every set "all").
+view/sets/todomvc.add 10 1336
+view/sets/todomvc.toggle 12 1528
+view/sets/todomvc.filter 16 1544
+view/sets/todomvc.edit-key 12 1528
+view/sets/todomvc.clear 6 392
+view/sets/todomvc.toggle-all 14 1144
+view/sets/todomvc.destroy 6 296
+
+# tests/blitz/sets/edits.roc (WRITES W5, Q9; recorded 2026-11-24, same nightly), 100 rows,
+# tests/blitz/sets/edits.txt: the steps whose handler reports its edit of the list
+# (`Html.on_edit`, applied by the engine with no keys call of the rows). The same steps
+# without reports (the copy of `scripts/blitz.sh edits`, a full reconcile) were 402
+# calls / 15,272 bytes (swap), 404 / 29,548 (remove) and 407 / 21,216 (append). The
+# remove's bytes are the app's (`Html.on_edit`'s `remove_at` builds the new list).
+reports/sets/edits.swap 1 56
+reports/sets/edits.remove 11 14636
+reports/sets/edits.append 16 6344

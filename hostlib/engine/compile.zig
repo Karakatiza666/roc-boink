@@ -643,7 +643,7 @@ pub fn Compiler(comptime Op: type, comptime S: type, comptime F: type, comptime 
         // that a set names is kept once. A read path gets the next of 63 read bits; past
         // them read paths share bit 63 (OVERFLOW), which every write of something wakes. A
         // write set is a list of path ids, as a `Deps` 0 (nothing), ALL (all) or its set
-        // id: an opaque value to the hosts, which make only 0 and ALL themselves (desktop's
+        // id: an opaque value to the hosts, which make only 0 and ALL themselves (Blitz's
         // `ALL_WRITES`). A set never changes its paths, so its id stays good while the app
         // runs (a pending reply keeps it, also over a dev swap). No table has a cap: no
         // write is all because of a table limit.

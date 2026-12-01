@@ -1,5 +1,5 @@
 ; tests/parity/ui/ui_dialog.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the dialog of
+; Blitz runners with the same lines. Step A10 (docs/ANIMATION_DESIGN.md 8.8): the dialog of
 ; packages/ui and its dimmed backdrop fade in 200 ms and out in 100 ms (this app's times,
 ; linear). The dialog also scales from 0.95 (its transform depends on its size, so the script
 ; reads only the opacity).
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/ui/ui_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css "#dlg") 0)
@@ -34,7 +34,7 @@
     (advance 50)
     (expect-css (css "#dlg") opacity "0.5")
     (expect-css (css ".ui-dim") opacity "0.5")
-    ; Gone at the exact end time, not 1 ms before it (the desktop ends a leave on its clock in
+    ; Gone at the exact end time, not 1 ms before it (the Blitz host ends a leave on its clock in
     ; ms: 0.2 s + 0.1 s is not 0.3 s in f64, docs/gpu/blitz-design.md 12, "Leave end time").
     (advance 49)
     (expect-count (css "#dlg") 1)

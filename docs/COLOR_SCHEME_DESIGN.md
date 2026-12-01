@@ -10,7 +10,7 @@ CSS sees `prefers-color-scheme` on both hosts. Roc code does not.
 | Host | CSS sees the scheme | Roc sees it |
 |---|---|---|
 | Web | yes (browser) | no: only through a port the embedding page writes by hand |
-| Desktop (Blitz) | yes, since Q6a: the XDG portal `color-scheme` (`platforms/desktop/host/src/portal.rs`), applied in `platforms/desktop/host/src/window.rs:456-471` and `:754-763` | no |
+| Desktop (Blitz) | yes, since Q6a: the XDG portal `color-scheme` (`platforms/blitz/host/src/portal.rs`), applied in `platforms/blitz/host/src/window.rs:456-471` and `:754-763` | no |
 | DVUI | n/a | yes: `Dvui.on_scheme` (`packages/dvui/Dvui.roc:1260-1263`) |
 
 App logic that needs the value (a chart palette, a canvas, an icon set, a "Theme: system" label)
@@ -37,7 +37,7 @@ engine: a zero-size node; emits SUB / UNSUB  hostlib/engine/compile.zig:22 (only
    +----+---------------------------------------------+
    v                                                  v
 web: runtime.js startSub(kind, arg)          desktop: view.rs flush() records "task", "every"
-     platforms/web/www/runtime.js:599-641              platforms/desktop/host/src/view.rs:82-90
+     platforms/web/www/runtime.js:599-641              platforms/blitz/host/src/view.rs:82-90
      source fires: fire(block, index, data)            window subs: router.rs:189-195, ui.rs:96-102
      -> wasm export `fire` (host.zig:386)              -> Pending::Fire -> engine::fire (ui.rs:113-130)
 ```
@@ -171,7 +171,7 @@ case 'media': {
 - Server render and hydration: the static render uses the model's own default (Svelte's
   "fallback"); the mount turn then corrects it. Looks stay in CSS, so the first paint is right.
 
-### 6.3 Desktop (`platforms/desktop/host`)
+### 6.3 Desktop (`platforms/blitz/host`)
 
 | Where | Change |
 |---|---|
@@ -220,7 +220,7 @@ How to check (a gate of step M1, in `scripts/boink-test.sh` or a new `scripts/me
 | Templates | `zig/boink` gen tests (`scripts/boink-test.sh`) | lowering of both features; unknown feature, missing `on`, children: `SUBSCRIPTION` errors |
 | Shared parity | `tests/parity/media/media_*.txt` in the shared step language, run by `tests/e2e/parity.mjs` (web, `page.emulateMedia({ colorScheme, reducedMotion })`, real `change` events) and by the desktop harness (`scheme`, `motion` steps) | mount value; light to dark gives exactly one turn; same value again gives none; hidden node (`View.show`): no turn and `app.subs()` drops (web); law check `ok` |
 | Web e2e | `tests/e2e/scheme_test.roc` (roc-playwright has no `emulateMedia`, so only the default case: mount gives `light`) | smoke in `zig build e2e-web` |
-| Desktop real window | `tests/desktop/theme/check.py`: one more case with `examples/desktop/scheme.roc` (shows the scheme as text) on the private D-Bus session with the fake portal | portal dark at start: the Roc text is `dark` (event log `BOINK_LOG_EVENTS`: one `sub media "dark"`); `SettingChanged` to light: one more turn; no portal: `light`, one turn |
+| Desktop real window | `tests/blitz/theme/check.py`: one more case with `examples/blitz/scheme.roc` (shows the scheme as text) on the private D-Bus session with the fake portal | portal dark at start: the Roc text is `dark` (event log `BOINK_LOG_EVENTS`: one `sub media "dark"`); `SettingChanged` to light: one more turn; no portal: `light`, one turn |
 | Size | 7, steps 1 to 3 | byte-identical wasm for the 4 apps |
 
 Revert checks (each must make a test fail): remove the mount fire; remove the change fire; remove the
@@ -237,9 +237,9 @@ after the M1 commit hash is known.
 |---|---|---|---|
 | M0 (done, 17357a2) | web/boink | `Html.on_scheme`, `on_reduced_motion`, private `media` (`packages/html/Html.roc`); core tests; `scripts/api-check.sh` | `scripts/roc-test.sh` passes; revert checks fail |
 | M1 (done, 9.1) | web/boink | `runtime.js` case and `mounted` queue; `examples/scheme.roc`; `parity.mjs` steps `scheme light\|dark`; web e2e smoke | CI steps `e2e-web`, `parity-web` pass; section 7 `cmp` is byte-identical for the 4 apps |
-| M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/desktop/theme` case | CI steps `desktop-test`, `desktop-window`, `parity-web` pass; revert checks fail |
+| M2 (done, 9.2) | desktop | `view.rs`, `ui.rs`, `window.rs`, `uiscript.rs`; the shared `tests/parity/media/*.txt` scripts (written with M2, after M1, run on both hosts); `tests/blitz/theme` case | CI steps `blitz-test`, `blitz-window`, `parity-web` pass; revert checks fail |
 | M3 (done, 9.3) | web/boink | `<boink:media>` in `zig/boink/src/gen.zig`, LSP completion (`zig/boink/src/lsp_analyze.zig`), `docs/TEMPLATES_DESIGN.md` 4.7 row | `scripts/boink-test.sh`, CI step `boink-lsp` |
-| M4 (done, 9.4) | both | `examples/desktop/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
+| M4 (done, 9.4) | both | `examples/blitz/todos.roc` shows "system" in its Theme label from `on_scheme`; `CHANGELOG.md`; Q6b row done in `docs/gpu/blitz-design.md` | `release` dry run |
 
 ### 9.1 Results of M0 and M1 (web/boink session, 2026-11-25)
 
@@ -316,13 +316,13 @@ CI steps (the commands of `scripts/ci.sh`, each in a scope of 16 GB, time inside
 
 | Where | What |
 |---|---|
-| `platforms/desktop/host/src/view.rs:37-62` | `Media` and `media_op`: a `media` SUB records the feature, the keywords and its place in op order, with nothing sent; an UNSUB removes it |
-| `platforms/desktop/host/src/ui.rs:351-396` | `media_now` (the keyword from the window document's viewport: `color_scheme`, `reduced_motion`; else the default), `media_fires` (only a keyword that differs from the last one sent; mount values in op order), `run_media` (at most 16 rounds) |
-| `platforms/desktop/host/src/window.rs:672`, `:792` | the loop turn, after the portal's scheme and motion changes and `ThemeChanged` reached the documents; and once at the start, after the first windows open with the portal's first answer, so the mount values come before the first frame (one turn each) |
-| `platforms/desktop/host/src/uiscript.rs:374`, `:1143` | the harness sends them in `settle` (so `scheme` and `motion` go through the same path); new step `expect subs N` (the web's `app.subs()`) |
-| `examples/desktop/scheme.roc` | the desktop copy of `examples/scheme.roc` (only the platform line differs) |
-| `tests/parity/media/media_*.txt`, `.expected` | the 4 scripts, moved from `.tmp/parity-media/`; `expect subs` runs on both hosts now (no `web:`); `media_change` also goes back to `no-preference`; desktop outputs in `.expected` (`scripts/desktop.sh ui parity/media/NAME`) |
-| `tests/desktop/theme/check.py:274-298` | 3 cases with `examples/desktop/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
+| `platforms/blitz/host/src/view.rs:37-62` | `Media` and `media_op`: a `media` SUB records the feature, the keywords and its place in op order, with nothing sent; an UNSUB removes it |
+| `platforms/blitz/host/src/ui.rs:351-396` | `media_now` (the keyword from the window document's viewport: `color_scheme`, `reduced_motion`; else the default), `media_fires` (only a keyword that differs from the last one sent; mount values in op order), `run_media` (at most 16 rounds) |
+| `platforms/blitz/host/src/window.rs:672`, `:792` | the loop turn, after the portal's scheme and motion changes and `ThemeChanged` reached the documents; and once at the start, after the first windows open with the portal's first answer, so the mount values come before the first frame (one turn each) |
+| `platforms/blitz/host/src/uiscript.rs:374`, `:1143` | the harness sends them in `settle` (so `scheme` and `motion` go through the same path); new step `expect subs N` (the web's `app.subs()`) |
+| `examples/blitz/scheme.roc` | the desktop copy of `examples/scheme.roc` (only the platform line differs) |
+| `tests/parity/media/media_*.txt`, `.expected` | the 4 scripts, moved from `.tmp/parity-media/`; `expect subs` runs on both hosts now (no `web:`); `media_change` also goes back to `no-preference`; desktop outputs in `.expected` (`scripts/blitz.sh ui parity/media/NAME`) |
+| `tests/blitz/theme/check.py:274-298` | 3 cases with `examples/blitz/scheme.roc` and `BOINK_LOG_EVENTS`: portal dark and `reduced-motion` 1 (`dark`, `reduce`, both before the first frame); `SettingChanged` to light (one more turn, `light`); no portal (`light`, `no-preference`) |
 
 Decisions:
 
@@ -341,10 +341,10 @@ Decisions:
 
 | Gate (CI step, working tree with the uncommitted M1 and C1 edits) | Result |
 |---|---|
-| `desktop-test` | pass, 361 s (ui 64 of 64, with the 4 media scripts; unit test `media_resub_is_fresh`) |
-| `desktop-window` | pass, 41 s (theme: 6 scheme, 4 motion and 3 media cases) |
+| `blitz-test` | pass, 361 s (ui 64 of 64, with the 4 media scripts; unit test `media_resub_is_fresh`) |
+| `blitz-window` | pass, 41 s (theme: 6 scheme, 4 motion and 3 media cases) |
 | `parity-web` (the same 4 scripts of `tests/parity/media/`) | pass |
-| `desktop-windows`, `desktop-dev-window`, `desktop-a11y`, `desktop-cross`, `desktop-release-smoke` | pass |
+| `blitz-windows`, `blitz-dev-window`, `blitz-a11y`, `blitz-cross`, `blitz-release-smoke` | pass |
 
 ### 9.3 Results of M3 (web/boink session, 2026-11-25)
 
@@ -408,13 +408,13 @@ The sizes are smaller than in 9.1: both sides use this tree's `platforms/web`, w
 
 | Where | What |
 |---|---|
-| `examples/desktop/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
-| `tests/desktop/queue/scheme.scm` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
-| `tests/desktop/m2` (`todos`, `ime`), `m3`, `queue` `.expected` and goldens | one `sub media "light"` mount turn at start; a click of Theme is 2 ops (class and label); `todos.rects`, `todos-removed.rects`: the button is 196.6 px wide (the field 243.4 px); pixel goldens `todos-light`, `todos-dark`, `todos-system-dark` with the new label (each image checked by eye) |
-| `tests/desktop/a11y/check.py:204-206` | the todos push button is "Theme: system (...)" (the scheme of the session) |
+| `examples/blitz/todos.roc:39`, `:86-100`, `:132-133` | model field `system_dark : Bool`; `Html.on_scheme` in a scope `system_dark`; the Theme button's label `theme_label`: "Theme: system (light)", "Theme: system (dark)", or "Theme: dark" when the button forces dark |
+| `tests/blitz/queue/scheme.scm` | `expect text #theme` after each `scheme light\|dark` step and each click: the label follows the system; forced dark ignores it; back to the system shows the scheme of now |
+| `tests/blitz/m2` (`todos`, `ime`), `m3`, `queue` `.expected` and goldens | one `sub media "light"` mount turn at start; a click of Theme is 2 ops (class and label); `todos.rects`, `todos-removed.rects`: the button is 196.6 px wide (the field 243.4 px); pixel goldens `todos-light`, `todos-dark`, `todos-system-dark` with the new label (each image checked by eye) |
+| `tests/blitz/a11y/check.py:204-206` | the todos push button is "Theme: system (...)" (the scheme of the session) |
 | `tests/lsp/client.py:351-355` | `tests/boink/media/Media.boink` through the server: completion at `feature="` gives `prefers-color-scheme`, `prefers-reduced-motion`; after `<boink:media ` gives `feature`, `on` |
 
-A `Str` field (`system : Str`) made an add and a toggle copy 24 more bytes (`allocs add` 440 B, `allocs toggle` 504 B, over the limits of `tests/desktop/alloc_limits.txt`). A `Bool` field fits in the record's padding: the limits stay as they are.
+A `Str` field (`system : Str`) made an add and a toggle copy 24 more bytes (`allocs add` 440 B, `allocs toggle` 504 B, over the limits of `tests/blitz/alloc_limits.txt`). A `Bool` field fits in the record's padding: the limits stay as they are.
 
 | Revert check (each must fail) | Result |
 |---|---|
@@ -424,14 +424,14 @@ A `Str` field (`system : Str`) made an add and a toggle copy 24 more bytes (`all
 
 | Gate (CI step, a clean worktree at 7ca25fb with the M4 files only) | Result | Time |
 |---|---|---|
-| `desktop-test` | pass (ui 64 of 64; dev keep: todos kept, 190 bytes; allocs within the limits) | 379 s |
-| `desktop-window` | pass | 41 s |
-| `desktop-a11y` | pass (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows 19) | 17 s |
+| `blitz-test` | pass (ui 64 of 64; dev keep: todos kept, 190 bytes; allocs within the limits) | 379 s |
+| `blitz-window` | pass | 41 s |
+| `blitz-a11y` | pass (AT-SPI: counter 5 nodes, todos 10, widgets 70, windows 19) | 17 s |
 | `zig build boink-lsp-test` | pass (2 new completion cases, worker and in-process) | n/a |
 | `release` (`zig build release`, dry run to `dist/0.0.1/`, gitignored) | pass | 3 s |
-| `desktop-windows`, `desktop-dev-window` | pass | 6 s, 41 s |
-| `desktop-cross` | pass (4 built) | 488 s |
-| `desktop-release-smoke` | pass | 459 s |
+| `blitz-windows`, `blitz-dev-window` | pass | 6 s, 41 s |
+| `blitz-cross` | pass (4 built) | 488 s |
+| `blitz-release-smoke` | pass | 459 s |
 
 ## 10. Decisions (were open questions; web/boink session, 2026-11-24)
 

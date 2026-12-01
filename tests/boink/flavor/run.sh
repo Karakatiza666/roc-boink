@@ -3,7 +3,7 @@
 # 1. Golden: for each flavor of `boink flavor --list`, the output from <platform>/main.roc
 #    (a snapshot) without its header line, as a diff against that main.roc, equals
 #    <platform>/<flavor>.diff. The diffs were made from the files of the old generators
-#    (build.zig, scripts/roc-build-app.sh, scripts/desktop.sh `flavor`) at master 3ae849d.
+#    (build.zig, scripts/roc-build-app.sh, scripts/blitz.sh `flavor`) at master 3ae849d.
 # 2. Live: every flavor of platforms/<platform>/main.roc is made (each edit finds its text).
 # To take a new snapshot after a main.roc edit: copy main.roc here, make each diff again
 # with `diff -u --label main.roc --label <file> main.roc <boink output without line 1>`,
@@ -13,7 +13,7 @@ boink=$1 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work"
 fail=0
-for p in web desktop; do
+for p in web blitz; do
   rows=$(timeout 10 "$boink" flavor --list --platform=$p) || { echo "FAIL flavor --list $p"; exit 1; }
   while read -r file axes; do
     [ -n "$axes" ] || continue

@@ -2,12 +2,12 @@
 ; its DVUI twin (examples/dvui/stopwatch.roc), with `#clock` for the time: a fresh stopwatch
 ; reads zero, with Lap disabled and no laps, and its store holds no laps. `expect-count ... 1`
 ; for the macOS spec's `expect-visible` (the DVUI engine driver has no boxes); the seed starts
-; the task layer's simulation on the desktop and DVUI drivers (its `every` and storage tasks).
+; the task layer's simulation on the Blitz and DVUI drivers (its `every` and storage tasks).
 (test "Stopwatch: initial"
   (setup
     (app "examples/stopwatch.roc")
     (app "examples/dvui/stopwatch.roc" dvui)
-    (hosts native web desktop dvui dvui-walk)
+    (hosts native web blitz dvui dvui-walk)
     (seed 1))
   (steps
     (expect-text (css "#clock") "0:00.00")

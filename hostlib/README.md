@@ -19,7 +19,7 @@ Who uses which part:
 | User | Parts | How |
 |---|---|---|
 | Web block host (`platforms/web/host/host.zig`) | all | module `hostlib` (wasm32), `lib.engine` |
-| Desktop adapter, Blitz (`platforms/desktop/engine/engine.zig`) | `engine/` only | module `boink_engine` (native, `build.zig:737`) |
+| Desktop adapter, Blitz (`platforms/blitz/engine/engine.zig`) | `engine/` only | module `boink_engine` (native, `build.zig:737`) |
 | DVUI adapter (`platforms/dvui/host/engine/engine.zig`) | `engine/` only | module `boink_engine` (native) |
 
 `zig build test` runs the tests of `hostlib` and of `engine/` (`build.zig:222` to `227`, `590` to `596`).

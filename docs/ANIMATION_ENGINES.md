@@ -179,7 +179,7 @@ wobble = |{}| Anim.move({ duration: 300, css: |t, u, d|
 | `tick(t, u)` | no (Svelte also discourages it); use `Motion` for values |
 | `css(t, u)` with easing | yes, the same contract |
 
-Hosts: the web substitutes the variables into the parsed frames text before `el.animate` (no reliance on `var()` in WAAPI) [inferred]. The desktop sets inline custom properties and uses the rule registered once per spec; Stylo already resolves `var()` in a registered `@keyframes` rule from inline custom properties: `slide` does so today, and its parity scripts pass on the desktop [source] motion.rs:51, 172; blitzview.rs:860-866; scripts/desktop.sh:298-299. The desktop FLIP then moves from "inline transform plus transition" (blitzview.rs:902) to a keyframes play; its stop and exact end rules (8.6.6) must be kept, so this is the riskiest host change (gate E3).
+Hosts: the web substitutes the variables into the parsed frames text before `el.animate` (no reliance on `var()` in WAAPI) [inferred]. The desktop sets inline custom properties and uses the rule registered once per spec; Stylo already resolves `var()` in a registered `@keyframes` rule from inline custom properties: `slide` does so today, and its parity scripts pass on the desktop [source] motion.rs:51, 172; blitzview.rs:860-866; scripts/blitz.sh:298-299. The desktop FLIP then moves from "inline transform plus transition" (blitzview.rs:902) to a keyframes play; its stop and exact end rules (8.6.6) must be kept, so this is the riskiest host change (gate E3).
 
 ## 5. R1: how boink resolves `in:spin` (answer 4)
 
@@ -358,7 +358,7 @@ The part `#gen` (`#toggle4`) registers its specs only when it shows, so the old 
 
 | Item | Contract |
 |---|---|
-| Scripts | add the 6 `builtin_gen*` scripts to `scripts/desktop.sh` (they are not in its list yet). `builtin_desktop.roc` has the same `#gen` part |
+| Scripts | add the 6 `builtin_gen*` scripts to `scripts/blitz.sh` (they are not in its list yet). `builtin_desktop.roc` has the same `#gen` part |
 | Frames | the decoded `frames` is the intro rule's body; the outro rule has each `P%` as `(100 - P)%` (as `custom`, 8.5.7.3) |
 | `--boink-m-PROP` | set the inline custom property `--boink-m-PROP` to the computed PROP before the play; find the names in the frames text (`var(--boink-m-` ...`)`) |
 | FLIP | set `--boink-dx: Npx`, `--boink-dy: Npx`, `--boink-sx: N`, `--boink-sy: N` inline, play the rule once (additive to the element's own transform); keep the 8.6.6 stop and exact-end rules |
@@ -366,14 +366,14 @@ The part `#gen` (`#toggle4`) registers its specs only when it shows, so the old 
 
 ### 12.4 E2 result (desktop, 2026-11-26)
 
-| Item | Desktop host (`platforms/desktop/host/src/motion.rs`, `blitzview.rs`) |
+| Item | Desktop host (`platforms/blitz/host/src/motion.rs`, `blitzview.rs`) |
 |---|---|
 | Frames | `Kind::Keyframes` has the rules of `custom`: the intro rule is the decoded `frames`, the outro rule has each `P%` at `(100 - P)%` |
 | `--boink-m-PROP` | the names come from the frames text at parse; at the play, after the old motion stops and a style pass, each inline `--boink-m-PROP` is the resolved PROP; the end or a stop removes them |
 | FLIP | inline `--boink-dx`, `--boink-dy` (`Npx`), `--boink-sx`, `--boink-sy` (1 when the new size is 0), then the intro rule as an inline `animation` (fill `backwards`) with `animation-composition: add`: the delta is added to the element's own transform, as on the web. Plays on a move or a change of size. Stop and exact end as 8.6.6 of `docs/ANIMATION_DESIGN.md` |
 | Two animations on one element | a built-in and a `keyframes` FLIP share the inline `animation` as one list; Stylo patch 0010 makes the running one keep its underlying value when the list changes |
 | Counter | `data-boink-animate` values are registered at TEMPLATE; `builtin_gen` gives 4 |
-| Gate | the six `builtin_gen*` scripts pass in `scripts/desktop.sh ui` with the web's values; details and revert checks in `docs/gpu/blitz-design.md` 12, "E2: generic kinds" |
+| Gate | the six `builtin_gen*` scripts pass in `scripts/blitz.sh ui` with the web's values; details and revert checks in `docs/gpu/blitz-design.md` 12, "E2: generic kinds" |
 
 ## 13. E3 result (modules, web gate, 2026-11-26)
 
@@ -448,7 +448,7 @@ The message says "The type involved is: Anim. The difference is inside this type
 
 ### 13.5 Parity gate (web)
 
-`tests/parity/engines/engines_web.roc` is the builtin app (without `#gen`) and the flip app in one page on `html.Anim`, with the same ids and the same layout (the flip lists first). `scripts/parity-web.sh` runs it after the flip part; `PARITY_ENGINES_DIR` sets another directory. `engines_desktop.roc` is the desktop draft (only the platform line differs); `scripts/desktop.sh` does not run it yet (E2).
+`tests/parity/engines/engines_web.roc` is the builtin app (without `#gen`) and the flip app in one page on `html.Anim`, with the same ids and the same layout (the flip lists first). `scripts/parity-web.sh` runs it after the flip part; `PARITY_ENGINES_DIR` sets another directory. `engines_desktop.roc` is the desktop draft (only the platform line differs); `scripts/blitz.sh` does not run it yet (E2).
 
 | Script | Copy of | Holds |
 |---|---|---|
@@ -526,7 +526,7 @@ An L3 app builds its view in the wasm, so the change is mostly the Roc code of `
 
 | Item | Contract |
 |---|---|
-| Parity | `tests/parity/engines/engines_desktop.roc` is a draft (only the platform line differs from the web copy). Add it and the 13 `engines_*.txt` scripts to `scripts/desktop.sh ui`; the values are the web's |
+| Parity | `tests/parity/engines/engines_desktop.roc` is a draft (only the platform line differs from the web copy). Add it and the 13 `engines_*.txt` scripts to `scripts/blitz.sh ui`; the values are the web's |
 | Wire | only `keyframes` (E1, E2) and `custom`, `css`; no new kind. `flip` is now `keyframes` with `translate(var(--boink-dx),var(--boink-dy)) scale(var(--boink-sx),var(--boink-sy))` |
 | `engines_glide` | the frames of a user `animate:` function have `calc(var(--boink-dy) * 0.52 * 0.5)` etc. in a transform: the host binds the variables inline and Stylo resolves the `calc()` |
 | `engines_glide` leave step | the web host records the old rects before the first op of the batch (13.5 finding, fixed): 20, 20, 30 px. The desktop records from a style pass before the batch's first op (8.6.6), so it is expected to give the same values |
@@ -549,7 +549,7 @@ An L3 app builds its view in the wasm, so the change is mostly the Roc code of `
 
 | Item (13.8) | Desktop result |
 |---|---|
-| Parity | `engines_desktop.roc` and the 13 `engines_*.txt` scripts are in `scripts/desktop.sh ui` and give the web's values with no new host code: the built-ins of `html.Anim` arrive as `keyframes` and `custom`, which E2 plays |
+| Parity | `engines_desktop.roc` and the 13 `engines_*.txt` scripts are in `scripts/blitz.sh ui` and give the web's values with no new host code: the built-ins of `html.Anim` arrive as `keyframes` and `custom`, which E2 plays |
 | `flip` as `keyframes` | plays as the E2 `keyframes` FLIP (`engines_flip_reorder`, `_leave`, `_revive`, `_reduce`, `_remove` pass) |
 | `calc()` in a transform | Stylo resolves `calc(var(--boink-dy) * 0.52 * 0.5)` in a keyframe of `transform` with the inline variables: no patch. A value between two sampled keyframes can differ from the web's text in the 7th digit (Stylo keeps keyframe offsets and lengths as f32: `-14.999999`, the web `-15`); the harness compares `expect css` numbers at 6 significant digits, as a browser serializes them (`uiscript.rs` `six_digits`) |
 | `engines_glide` leave step | the desktop records the old rects of all FLIP ops before the batch's first op, so `#ud`, `#uc`, `#ua` start at 20, 20, 30 px (10, 15 at 100 ms). The web does the same since 3533d86, and the script has these values: `engines_glide` passes on both hosts. `parity/flip/flip_batch` (the same record rule) passes on the desktop with no host change |
@@ -650,7 +650,7 @@ The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the
 |---|---|
 | `packages/html/Html.roc` | `import Anim` (the sibling `html.Anim`) for `import core.Anim`. `Html.transition`, `intro`, `outro`, `animate` take `html.Anim`; they stay aliases of `Anim.transition` etc. No `as CssAnim` alias was in the package |
 | `packages/html/Anim.roc` | doc comments only: no reference to `core.Anim` |
-| `examples/todomvc/app.roc`, `examples/desktop/todos.roc` | `import html.Anim`; the call `Html.animate(Anim.flip({}))` does not change |
+| `examples/todomvc/app.roc`, `examples/blitz/todos.roc` | `import html.Anim`; the call `Html.animate(Anim.flip({}))` does not change |
 | `tests/boink/anim_always`, `anim_directives`, `anim_flip`, `anim_user` (`app.roc`, the L3 twins) | `Html.intro(...)`, `Html.outro(...)`, `Html.transition(...)`, `Html.animate(...)` again (E5 used `Anim.intro(...)` as a workaround) |
 | `tests/boink/check_map_user` | the `<script>` function of another engine's type is a local `Tween := { spec : Str }`, not `core.Anim`; `report.txt` regenerated |
 | `tests/boink/err_anim_no_engine/run.sh` | comment: html has the `html.Anim` engine |
@@ -674,7 +674,7 @@ The D part (its files and the deletion of `packages/core/Anim.roc`) comes in the
 |---|---|
 | `packages/ui/Ui.roc` | 5 type mismatches (`Html.transition(Anim.css({}))` at lines 104, 215, 285, 291, 750): every app on `packages/ui` (`examples/widgets`, the DVUI examples, `tests/parity/ui`) fails to build |
 | `tests/parity/builtin/builtin_{web,desktop}.roc`, `dialog/dialog_{web,desktop}.roc`, `flip/flip_{web,desktop}.roc` | `import core.Anim` with `Html.transition` etc.: type mismatch |
-| `tests/desktop/queue/guard.roc`, `leave.roc`, `revive.roc` | the same |
+| `tests/blitz/queue/guard.roc`, `leave.roc`, `revive.roc` | the same |
 | `tests/parity/engines/types/good.roc`, `bad.roc` | the two-engine probe (13.4): `import core.Anim`; it ends with `core/Anim.roc` |
 | `tests/parity/engines/engines_{web,desktop}.roc` | comments only |
 | `packages/core/Anim.roc`, `packages/core/main.roc` | the deletion |
@@ -709,12 +709,12 @@ Lands in one commit with the S part (15). After it no file imports `core.Anim`; 
 | `packages/core/Anim.roc` | deleted |
 | `packages/core/main.roc` | `Anim` left the `package [...]` list; the doc line names `AnimSpec` only |
 | `packages/ui/Ui.roc` | `import html.Anim`; the 5 `Html.transition(Anim.css({}))` calls do not change (`css` is the same text in both engines) |
-| `tests/parity/{builtin,dialog,flip}/*_{web,desktop}.roc`, `tests/desktop/queue/{guard,leave,revive}.roc` | `import html.Anim`; the calls do not change |
+| `tests/parity/{builtin,dialog,flip}/*_{web,desktop}.roc`, `tests/blitz/queue/{guard,leave,revive}.roc` | `import html.Anim`; the calls do not change |
 | `tests/parity/engines/engines_{web,desktop}.roc` | a comment (the builtin and flip apps are on `html.Anim` too) |
 | `tests/parity/engines/types/` | the probe of 13.4 on two engines with distinct names: `html.Anim` and `Tween` (new `Tween.roc`, a stand-in second engine with its own nominal type and `intro`). `good.roc`: no errors. `bad.roc`: 3 type mismatches at the columns 30, 59 and 97 of the argument, and the message names both types (`Tween`, `Anim`) |
-| `tests/desktop/m3/todos-flip.scm`, `.expected` | the exact `data-boink-animate` text is the `html.Anim` text of `flip({})` (as `todos_flip.txt` on the web, 15.3); text only |
-| `scripts/package-desktop.sh` | the dev specs tool of the release smoke builds `markup.zig` with the 3 `boink.zon` modules (the same E5 break that `3b07c64` fixed in `scripts/desktop.sh`) |
-| `platforms/desktop/**`, `packages/dvui/**` | no change: the host names kinds only in comments (`Anim.custom`, `Anim.flip`, still the names of `html.Anim`); per-kind host code goes at E4 |
+| `tests/blitz/m3/todos-flip.scm`, `.expected` | the exact `data-boink-animate` text is the `html.Anim` text of `flip({})` (as `todos_flip.txt` on the web, 15.3); text only |
+| `scripts/package-blitz.sh` | the dev specs tool of the release smoke builds `markup.zig` with the 3 `boink.zon` modules (the same E5 break that `3b07c64` fixed in `scripts/blitz.sh`) |
+| `platforms/blitz/**`, `packages/dvui/**` | no change: the host names kinds only in comments (`Anim.custom`, `Anim.flip`, still the names of `html.Anim`); per-kind host code goes at E4 |
 
 ### 16.2 Behaviour
 
@@ -724,7 +724,7 @@ No desktop `.expected` changed apart from the `todos-flip` text above. The built
 
 | Mutant | Result |
 |---|---|
-| a copy of `tests/desktop/queue/guard.roc` with `import core.Anim` (a leftover import) | `roc check` fails: "The package import `core.Anim` does not name a public module declared by that package", and `Anim.css does not exist` |
+| a copy of `tests/blitz/queue/guard.roc` with `import core.Anim` (a leftover import) | `roc check` fails: "The package import `core.Anim` does not name a public module declared by that package", and `Anim.css does not exist` |
 
 ### 16.4 Gates
 
@@ -733,8 +733,8 @@ Worktree at `6a6e678` with the S part (`boink.patch`) and the D part; each job o
 | Gate | Result |
 |---|---|
 | `roc check` of each changed Roc file (`packages/ui`, `html`, `core`, the parity apps of `builtin`, `dialog`, `flip`, `engines`, `ui`, the type probe, the 3 queue apps) | no errors |
-| `desktop-host`, `desktop-test-1`, `desktop-test-2` (`ui` 111 of 111, `sets`, `allocs`), `desktop-test-3` (`dev`) | pass |
-| `desktop-window` (runs `queue/guard.roc`: the outro ends at the 10 s guard, 10,301 ms) | pass |
+| `blitz-host`, `blitz-test-1`, `blitz-test-2` (`ui` 111 of 111, `sets`, `allocs`), `blitz-test-3` (`dev`) | pass |
+| `blitz-window` (runs `queue/guard.roc`: the outro ends at the 10 s guard, 10,301 ms) | pass |
 | `dvui-check` (also `roc check` of `examples/dvui/*`, which import `packages/ui`), `dvui-test-engine`, `dvui-test-walk` | pass |
 | `zig build test`, `boink-test`, `boink-lsp-test` | pass |
 | `e2e-web-1`, `e2e-web-2` (with `examples/widgets` on `packages/ui`) | pass |
@@ -753,7 +753,7 @@ Since E6 every app uses `html.Anim`. Its specs have the kinds `keyframes`, `cust
 | `packages/html/boink.zon` fold templates | `keyframes` (`fade`, `fly`, `slide`, `scale`, `blur`, `flip`); `custom` has no template |
 | `tests/parity/**` literal texts | `keyframes` (`builtin_*.roc` `gen_fade`, `gen_slide`, `gen_flip`), `css global` (`nest_*.roc`) |
 | `packages/core/AnimSpec.roc` | none: the `"fade"` texts of its expects are test strings of `always` and `global` |
-| `hostlib/engine` tests, `platforms/desktop/**` tests | old texts (`fade duration=...`, `flip ...`), but no web host reads them: `animBits` reads only the attribute name and a last `global`; the desktop texts are the D session's |
+| `hostlib/engine` tests, `platforms/blitz/**` tests | old texts (`fade duration=...`, `flip ...`), but no web host reads them: `animBits` reads only the attribute name and a last `global`; the desktop texts are the D session's |
 
 ### 17.2 What changed in `runtime.js`
 
@@ -796,14 +796,14 @@ Acceptance: `grep -n 'fade\|slide\|flip' platforms/web/www/runtime.js` finds onl
 
 ## 18. E4 result, desktop half (2026-11-26)
 
-The desktop host (`platforms/desktop/host/src/motion.rs`, `blitzview.rs`) loses the per-kind code that E2 kept "playing as before", with the web's rule of 17.2: the host reads no kind name.
+The desktop host (`platforms/blitz/host/src/motion.rs`, `blitzview.rs`) loses the per-kind code that E2 kept "playing as before", with the web's rule of 17.2: the host reads no kind name.
 
 ### 18.1 Who still sent an old kind
 
 | Place | Old kind | Done |
 |---|---|---|
 | apps, `packages/*`, `examples/*`, `tests/**/*.roc`, `tests/boink`, the fold templates of `packages/html/boink.zon` | none (`git grep` of the old kind names before `duration=` and of literal `data-boink-*` texts) | - |
-| `scripts/dev-desktop.sh` (a manual dev-mode check, not a CI step) | expected `flip duration=400 ...` and `flip duration=123 ...` on the template TodoMVC (stale since E5) | the `html.Anim` `keyframes` texts; not run |
+| `scripts/dev-blitz.sh` (a manual dev-mode check, not a CI step) | expected `flip duration=400 ...` and `flip duration=123 ...` on the template TodoMVC (stale since E5) | the `html.Anim` `keyframes` texts; not run |
 | host unit tests (`blitzview.rs`: `builtin_takes_over_from_css_and_back`, `flip_reads_places_after_the_batch_before`, `builtin_specs_register_at_template`; `motion.rs`) | `fade ...`, `flip ...` | `keyframes` texts |
 | `hostlib/engine/engine_anim_test.zig` | `fade ...`, `flip ...` as opaque text (`animBits` reads only the attribute name and `global`) | unchanged (H1 holds hostlib) |
 
@@ -824,7 +824,7 @@ The `slide` measure is the generic `var(--boink-m-PROP)` measure of E2 (one path
 |---|---|---|
 | `tests/parity/flip/flip_delay.txt` | both (part `#e4` of the flip app at the right, list `#plist`, button `#prev`) | a FLIP with `delay: 100`: the old place holds during the delay (-20 px at 0, 50, 100 ms), then -15, -10, -5 at 150, 200, 250 ms, `none` at 300 ms; a reverse back, then a reverse during its delay: nothing moves |
 | `tests/parity/flip/flip_own.txt` | both (part `#e4`, list `#olist`, button `#orev`) | items with their own `transform: translateX(5px)`: `matrix(1, 0, 0, 1, 5, -20)`, `5, -10`, then `5, 0`; a second reverse at 100 ms starts at `5, 10` |
-| `tests/desktop/queue/flip_window.scm` | desktop only (the web has one document; `tests/desktop/queue/flip_window.roc`) | a FLIP in a secondary window whose spec was registered in the main window before it opened: `#w1` -40, -20, `none`; `expect keyframes 1`; the main window's list does not move |
+| `tests/blitz/queue/flip_window.scm` | desktop only (the web has one document; `tests/blitz/queue/flip_window.roc`) | a FLIP in a secondary window whose spec was registered in the main window before it opened: `#w1` -40, -20, `none`; `expect keyframes 1`; the main window's list does not move |
 
 ### 18.4 Mutants and gates
 
@@ -835,5 +835,5 @@ The `slide` measure is the generic `var(--boink-m-PROP)` measure of E2 (one path
 | the FLIP record names the main window | `queue/flip_window` fails (the host aborts) |
 | a new window does not get the rules at its open | equivalent: `sync_keyframes` writes them after the same batch |
 
-Gates (work tree at 1603a45 with the change; each job in a 16 GB, 600 s scope): desktop-host, desktop-test-1, -2 (`ui` 115 of 115), -3, desktop-window, desktop-release-smoke (with E6's `package-desktop.sh` dev specs fix), parity-web (58 scripts), the host's unit tests (66), sizes (equal to the record; host sizes are not recorded): all pass. Details: `docs/gpu/blitz-design.md` 12, "E4".
+Gates (work tree at 1603a45 with the change; each job in a 16 GB, 600 s scope): blitz-host, blitz-test-1, -2 (`ui` 115 of 115), -3, blitz-window, blitz-release-smoke (with E6's `package-blitz.sh` dev specs fix), parity-web (58 scripts), the host's unit tests (66), sizes (equal to the record; host sizes are not recorded): all pass. Details: `docs/gpu/blitz-design.md` 12, "E4".
 

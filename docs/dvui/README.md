@@ -1,7 +1,7 @@
 # Boink on the desktop (DVUI, frozen)
 
 > **Frozen.** As of 2026-11-21 the DVUI desktop platform gets bug fixes only, no new features.
-> It is superseded by the Blitz-based `desktop` platform, which is in development.
+> It is superseded by the Blitz platform (`platforms/blitz`).
 > It is kept as a working reference and fallback until the new platform reaches parity.
 > What was left to do: [docs/gpu/DVUI-FROZEN.md](../gpu/DVUI-FROZEN.md).
 >

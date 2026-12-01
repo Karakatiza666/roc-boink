@@ -12,7 +12,7 @@
 # `?manual-time`, so serve.mjs puts the test clock (platforms/web/www/test-clock.js,
 # `window.testClock`: intervals, animations and frames) in the page, which is the app's
 # page as served, with its own stylesheets. A spec with `(setup (bare))` adds `&bare`: the
-# page without its stylesheets, as the desktop window (BOINK_SPECS 6.11; the parity specs
+# page without its stylesheets, as the Blitz window (BOINK_SPECS 6.11; the parity specs
 # of tests/parity/specs). After each action the runner gives the clock the
 # animations it started (`testClock.sync`). A spec that changed the viewport or the media
 # preferences (`size`, `scheme`, `motion`) leaves the next one Playwright's defaults again.
@@ -651,7 +651,7 @@ step! = |page, st, s|
 			Ok(st)
 		}
 		# Repeat the check until it holds. With the test clock, the clock moves between two
-		# tries as the desktop harness's animation clock in its `until`: frames of 16 ms
+		# tries as the Blitz harness's animation clock in its `until`: frames of 16 ms
 		# while a frame callback is pending, else with the real time, at most `ms` ms in all
 		# (`testClock.follow`); then one more try. Without it, every 50 ms of real time.
 		Until({ ms, check }) => {
@@ -672,7 +672,7 @@ step! = |page, st, s|
 				}
 				_ = Sleep.millis!(if (follows) 16 else 50)
 			}
-			# The clock's time is spent: one more try, as the desktop harness.
+			# The clock's time is spent: one more try, as the Blitz harness.
 			if !$more {
 				$last = step!(page, st, check)
 			}
@@ -789,7 +789,7 @@ step! = |page, st, s|
 			got = page.evaluate!("window.testResub ? testResub.run(app) : 'the page has no resub hook (serve.mjs gives it to a page URL with resub)'").map_err(Str.inspect)?
 			if (got == "ok") Ok(st) else Err("resub: ${got}")
 		}
-		# The task layer's line of the desktop and DVUI hosts: the tasks that run now.
+		# The task layer's line of the Blitz and DVUI hosts: the tasks that run now.
 		Host({ words: ["expect", "running", n], .. }) => stat!(page, st, "app.tasks()", U64.from_str(n) ?? 0)
 		_ => Err("${Step.name(s)} does not run on web")
 	}
@@ -836,7 +836,7 @@ hydrated_js : Str
 hydrated_js = "(() => { const h = window.app?.hydration; if (!h) return 'the page has no app.hydration'; if (h.hydrated !== true) return 'not hydrated: ' + (h.error ?? 'app.hydration.hydrated is ' + h.hydrated); const kept = window.serverNodes; if (!Array.isArray(kept)) return 'the page keeps no server nodes (window.serverNodes, the test hook of a check-flavor page script)'; const now = [...document.querySelectorAll(\"#app *\")]; if (now.length !== kept.length) return now.length + ' elements under #app, ' + kept.length + ' server nodes'; const k = now.findIndex((n, i) => n !== kept[i]); return k < 0 ? '' : 'element ' + k + ' under #app (<' + now[k].localName + '>) is not the server node' })()"
 
 ## Whether the numbers of `got` (space-separated) are each within 0.5 of `want`
-## (the desktop harness's tolerance for boxes and offsets).
+## (the Blitz harness's tolerance for boxes and offsets).
 near_all : Str, List(Dec) -> Bool
 near_all = |got, want| {
 	nums = got.split_on(" ").map(|v| Dec.from_str(v) ?? -1000000)

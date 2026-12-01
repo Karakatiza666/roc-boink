@@ -1,4 +1,4 @@
-/* Tailwind input of tests/parity/anim/anim_desktop.roc (desktop work queue Q8): only the
+/* Tailwind input of tests/parity/anim/anim_blitz.roc (desktop work queue Q8): only the
    utilities and the theme it uses. */
 @import "tailwindcss" source(none);
-@source "./anim_desktop.roc";
+@source "./anim_blitz.roc";

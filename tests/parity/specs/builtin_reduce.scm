@@ -1,12 +1,12 @@
 ; tests/parity/builtin/builtin_reduce.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5, decision
+; web and Blitz runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5, decision
 ; 4 of 8.1): under reduced motion a built-in is instant; `.always()` (#always) still plays.
 ; The `css` kind follows the app's CSS.
 (test "Parity builtin_reduce"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (motion reduce)

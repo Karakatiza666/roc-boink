@@ -13,7 +13,7 @@
 //!       `forApp`, `forFile`; docs/BOINK_SCHEMA.md 17.1). For check, build, test and run, a
 //!       value that is not a boink target is roc's (`--target=x64glibc`).
 //!   boink lsp                                the language server on stdio (lsp.zig, 12.2)
-//!   boink dev [dev options] [build options] app.roc   build and reload on the web or desktop host (dev.zig, 12.1)
+//!   boink dev [dev options] [build options] app.roc   build and reload on the web or Blitz host (dev.zig, 12.1)
 
 const std = @import("std");
 const Io = std.Io;
@@ -35,9 +35,9 @@ const usage =
     \\       boink emit [--target=<target>] <file.boink>
     \\       boink explain [--json] [--target=<target>] <file.boink>
     \\       boink lsp
-    \\       boink flavor --platform=web|desktop --axes=ops,keep [-o out.roc] main.roc
-    \\       boink flavor --pick|--list --platform=web|desktop [--axes=...]
-    \\       boink dev [--host=web|desktop] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
+    \\       boink flavor --platform=web|blitz --axes=ops,keep [-o out.roc] main.roc
+    \\       boink flavor --pick|--list --platform=web|blitz [--axes=...]
+    \\       boink dev [--host=web|blitz] [--port=N] [--poll-ms=N] [--max-seconds=N] [--max-builds=N] [--server=dev.mjs] [--no-host-build] [build options] app.roc [-- app arguments]
     \\
 ;
 
@@ -393,7 +393,7 @@ fn keepPlan(ctx: *Ctx, app: []const u8, app_dir: []const u8, pass: []const []con
         p.off = try std.fmt.allocPrint(ctx.a, "the {s} platform has no flavor with the axes {f}", .{ @tagName(base.platform), axes });
         return p;
     };
-    const hint = if (base.platform == .web) "zig build" else "scripts/desktop.sh flavors";
+    const hint = if (base.platform == .web) "zig build" else "scripts/blitz.sh flavors";
     if (dir == null) {
         const self = try std.process.executablePathAlloc(ctx.io, a);
         dir = try devm.findPlatform(a, ctx.io, self, base.platform, to_file) orelse {
@@ -693,7 +693,7 @@ fn stage(ctx: *Ctx, app_dir: []const u8, name: []const u8, boinks: []const []con
     var old: std.ArrayList([]const u8) = .empty;
     var it2 = out_dir.iterate();
     while (try it2.next(io)) |e| {
-        // `dev-*`: the desktop dev host's files (dev-state, dev-error, dev-specs), not the copy's.
+        // `dev-*`: the Blitz dev host's files (dev-state, dev-error, dev-specs), not the copy's.
         if (e.kind == .file and !keep.contains(e.name) and !std.mem.startsWith(u8, e.name, "dev-")) try old.append(ctx.a, try ctx.a.dupe(u8, e.name));
     }
     for (old.items) |n| out_dir.deleteFile(io, n) catch {};

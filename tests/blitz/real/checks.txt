@@ -1,0 +1,25 @@
+args "@BASE@/c"
+# Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/checks.roc (the
+# html port of examples/dvui/checks.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/checks.roc on the real host (phase 12): a check canceled by typing
+# (in its request), a check that passes, submit waiting with `when!` for the checks,
+# then the POST.
+real
+type "div.field input" "al" @0
+fire "div.field input" focus "false" @0
+expect texts div.field "checking..." "" ""
+wait 100
+type "div.field input" "ali" @0
+expect texts div.field "" "" ""
+until 1000 expect running 0
+fire "div.field input" focus "false" @0
+until 3000 expect texts div.field "ok" "" ""
+click button
+expect texts div.field "ok" "required" "required"
+expect text main "okrequiredrequiredSubmitIdle"
+type "div.field input" "a@b.c" @1
+type "div.field input" "x" @2
+click button
+expect text main "okchecking...checking...SubmitWaiting"
+until 3000 expect text main "okokokSubmitSent"
+expect running 0

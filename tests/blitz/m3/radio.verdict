@@ -1,0 +1,16 @@
+test "Blitz m3/radio"
+ok 1 click css "#red"
+ok 2 expect-checked css "#red" true
+ok 3 expect-checked css "#green" false
+ok 4 click css "#blue"
+ok 5 expect-checked css "#red" false
+ok 6 expect-checked css "#blue" true
+ok 7 click css "#blue"
+ok 8 click css "#green-label"
+ok 9 expect-checked css "#green" true
+ok 10 expect-checked css "#blue" false
+ok 11 expect-text css "#color" "green"
+ok 12 expect-text css "#log" "red true|blue true|green true"
+ok 13 expect-focused css "#green"
+ok 14 expect-law
+passed 14 of 14

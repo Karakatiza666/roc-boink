@@ -13,7 +13,7 @@ import core.Lens
 
 # The motion of the `packages/ui` components (step A10, docs/ANIMATION_DESIGN.md 8.8): one app
 # on two hosts, held to the same values by the specs tests/parity/specs/ui_*.scm, which the web
-# and desktop spec runners run on this app (zig build spec-web, spec-desktop).
+# and Blitz spec runners run on this app (zig build spec-web, spec-blitz).
 #
 # The select's list, the menu's list, the dialog and its backdrop, and the toasts have
 # `Html.transition(Anim.css({}))` in packages/ui/Ui.roc; `Ui.css` gives the motion. This app

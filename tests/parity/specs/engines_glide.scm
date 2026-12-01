@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_glide.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13): a user
+; and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13): a user
 ; `animate:` function, `glide` of engines_web.roc, written on `Anim.move` with the symbolic
 ; delta: `translate(calc(dx * u), calc(dy * u * 0.5))`, 200 ms linear. The host binds
 ; `var(--boink-dx)` and `var(--boink-dy)` per item; the y move is half the delta. The items of
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-rect (css "#ua") 0 240 100 20)

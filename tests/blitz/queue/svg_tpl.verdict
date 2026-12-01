@@ -1,0 +1,26 @@
+test "Blitz queue/svg_tpl"
+ok 1 size 480 400 1
+ok 2 host "expect" "ns" "#static-path" "svg"
+ok 3 host "expect" "ink" "#static" "360" "440"
+ok 4 expect-count css "#each path" 2
+ok 5 host "expect" "ns" "#p0" "svg"
+ok 6 host "expect" "ns" "#p1" "svg"
+ok 7 host "expect" "ink" "#each" "720" "880"
+ok 8 host "expect" "ink" "#per-item" "720" "880"
+ok 9 click css "#add"
+ok 10 click css "#add"
+ok 11 expect-count css "#each path" 4
+ok 12 host "expect" "ns" "#p3" "svg"
+ok 13 host "expect" "ink" "#each" "900" "1100"
+ok 14 host "expect" "ns" "#sw-rect" "svg"
+ok 15 host "expect" "ink" "#switch" "720" "880"
+ok 16 click css "#mode"
+ok 17 host "expect" "ns" "#sw-circle" "svg"
+ok 18 host "expect" "ink" "#switch" "250" "380"
+ok 19 click css "#fo"
+ok 20 host "expect" "ns" "#fo-el" "svg"
+ok 21 expect-attr css "#fo-el" "width" "100"
+ok 22 host "expect" "ns" "#fo-p" "html"
+ok 23 expect-text css "#fo-p" "in"
+ok 24 expect-law
+passed 24 of 24

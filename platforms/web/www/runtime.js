@@ -1915,7 +1915,7 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
     // field, for a submit the value of the form's first text field, for a scroll
     // "TOP HEIGHT" of the box (px; `Html.each_window`). For a transition or animation
     // event: its property or animation name, then " ::before" or " ::after" when a
-    // pseudo-element runs it (the same data as the desktop host).
+    // pseudo-element runs it (the same data as the Blitz host).
     const t = e.target;
     const anim = e.propertyName ?? e.animationName;
     const data = anim != null ? anim + (e.pseudoElement ? ' ' + e.pseudoElement : '') : type === 'submit' ? submitData(t) : type === 'scroll' ? scrollData(t) : type.startsWith('pointer') ? pointerData(e, t) : t && t.type === 'file' ? fileData(t) : type.startsWith('key') ? e.key : t && (t.type === 'checkbox' || t.type === 'radio') ? String(t.checked) : t && t.value != null ? String(t.value) : '';

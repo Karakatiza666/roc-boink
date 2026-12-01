@@ -1,12 +1,12 @@
 ; tests/parity/flip/flip_remove.txt as a spec (docs/BOINK_SPECS.md 6.5, SP3e), on the web and
-; desktop runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): an item removes
+; Blitz runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): an item removes
 ; itself (`Html.on_click_remove`, the engine's drop-self path, not a reconcile). `#c` leaves
 ; the flow at its place; `#d` slides up.
 (test "Parity flip_remove: an item that removes itself leaves the flow, the next slides up"
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#c>.rm"))

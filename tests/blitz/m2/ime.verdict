@@ -1,0 +1,30 @@
+test "Blitz m2/ime"
+ok 1 size 480 640 1
+ok 2 host "expect" "ime" "off"
+ok 3 click css "#new"
+ok 4 expect-focused css "#new"
+ok 5 host "expect" "ime" "on"
+ok 6 host "expect" "ime-area"
+ok 7 host "type" "#new" "mil"
+ok 8 ime enable
+ok 9 ime preedit "にほん" 9
+ok 10 expect-value css "#new" "mil"
+ok 11 ime preedit "日本" 6
+ok 12 ime commit "日本"
+ok 13 expect-value css "#new" "mil日本"
+ok 14 expect-attr css "#new" "value" "mil日本"
+ok 15 ime preedit "ご" 3
+ok 16 ime preedit "" 0
+ok 17 ime commit ""
+ok 18 expect-value css "#new" "mil日本"
+ok 19 press focused "Backspace"
+ok 20 expect-value css "#new" "mil日"
+ok 21 press focused "Enter"
+ok 22 expect-text css "#list > div span" "mil日"
+ok 23 expect-value css "#new" ""
+ok 24 expect-document-title "Todos (1)"
+ok 25 click css "#theme"
+ok 26 host "expect" "ime" "off"
+ok 27 ime disable
+ok 28 expect-law
+passed 28 of 28

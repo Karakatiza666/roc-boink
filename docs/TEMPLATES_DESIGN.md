@@ -914,7 +914,7 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 | Save to paint of the new page (100 ms poll, one settle poll, build, reload) | 780 to 850 ms | 290 to 370 ms |
 | Save to overlay (syntax error) | 130 to 210 ms | 320 ms |
 
-Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` puts `dev.mjs`, `dev-client.js` and `index.html` into the check bundles only. A release wasm built with the new boink is byte-identical to one built with the boink before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `boink dev` and does not change.
+Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` puts `dev.mjs`, `dev-client.js` and `index.html` into the check bundles only. A release wasm built with the new boink is byte-identical to one built with the boink before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/blitz/dev/run.sh`, `host/src/dev.rs`) does not use `boink dev` and does not change.
 
 **D2 result (2026-11-24).** Level 2 on the web host. Decisions of the probe:
 
@@ -961,7 +961,7 @@ Why the root stays block 0: `refreshAll` and the debug check (`verify`) start at
 | Web dev host (`dev_host.zig`, `runtime.js` `devApply`) | It has no unmount and no deinit (the page ends with the wasm instance), so the exit problems do not occur there. The refresh after 4096 swaps is fixed in the engine. No change to `dev_host.zig` or `runtime.js` |
 | Release | The release host objects (release, gates-release, nosets-release) and the release wasms (`--opt=size`, flavor `release`) of TodoMVC, the TodoMVC template, jsbench and `subs.roc` (`every`) are byte-identical to those built before D3a (`cmp`) |
 
-The desktop adapter (`platforms/desktop/engine/engine.zig`) can then drop its work-arounds: `DEV_OPEN`, `DEV_HEAP`, `DEV_STRS`, `devTrack`, `devMoved`, `devStrGone`, `devRemoveRoot` and its own `devDeinit`. Its unmount and deinit call `E.removeRoot()`, and its deinit calls `E.devDeinit()` (when `DEV`) after `E.freeAllTemplates()` and before it decrefs `LOWERED` (the desktop's `dropLowered` takes the view out of `LOWERED`).
+The desktop adapter (`platforms/blitz/engine/engine.zig`) can then drop its work-arounds: `DEV_OPEN`, `DEV_HEAP`, `DEV_STRS`, `devTrack`, `devMoved`, `devStrGone`, `devRemoveRoot` and its own `devDeinit`. Its unmount and deinit call `E.removeRoot()`, and its deinit calls `E.devDeinit()` (when `DEV`) after `E.freeAllTemplates()` and before it decrefs `LOWERED` (the desktop's `dropLowered` takes the view out of `LOWERED`).
 
 **D4b result (2026-11-24).** `boink dev` puts `keep` in its copy of the app (`docs/DEV-MODEL-KEEP.md` 7.1, boink row). Each build of `boink dev` is `boink build --dev-keep`:
 
@@ -1025,7 +1025,7 @@ Next, with the boink side of D3: one message definition in `dev.zig` (a `Msg` un
 
 Use a socket only when one of these comes true: the host must send boink more than its stderr; the desktop gate fails at a 20 ms poll; or there are more than about 4 message files.
 
-**D3 boink side result (2026-11-24).** `boink dev --host=desktop app.roc [-- app arguments]` (the default host for an app on `platforms/desktop/`). One loop and one message type for both hosts (`zig/boink/src/dev.zig`, `Msg` and `Dev.post`):
+**D3 boink side result (2026-11-24).** `boink dev --host=blitz app.roc [-- app arguments]` (the default host for an app on `platforms/blitz/`). One loop and one message type for both hosts (`zig/boink/src/dev.zig`, `Msg` and `Dev.post`):
 
 | Msg | Web writer | Desktop writer |
 |---|---|---|
@@ -1035,13 +1035,13 @@ Use a socket only when one of these comes true: the host must send boink more th
 
 | Part | What |
 |---|---|
-| Build | `boink build --dev-keep` (no `--opt`, as `scripts/desktop.sh build`) into `<app dir>/.boink/<app>/desktop/next`, renamed to `<app>-dev` (dev host) or `<app>` when the old app ended. A template app gets `--replace-dep main.roc ops_dev.roc` (`pick`), and `keepPlan` swaps it for `ops_keep_dev.roc` |
-| Setup | boink writes the 5 desktop flavors (flavor.zig `writeOut`: only a change), then runs `scripts/desktop.sh dev-host` (a template app) or `host`; `--no-host-build` skips that |
+| Build | `boink build --dev-keep` (no `--opt`, as `scripts/blitz.sh build`) into `<app dir>/.boink/<app>/blitz/next`, renamed to `<app>-dev` (dev host) or `<app>` when the old app ended. A template app gets `--replace-dep main.roc ops_dev.roc` (`pick`), and `keepPlan` swaps it for `ops_keep_dev.roc` |
+| Setup | boink writes the 5 desktop flavors (flavor.zig `writeOut`: only a change), then runs `scripts/blitz.sh dev-host` (a template app) or `host`; `--no-host-build` skips that |
 | Files | `BOINK_DEV_STATE=<app dir>/.boink/<app>/dev-state`. The staging of `boink build` no longer deletes the `dev-*` files there |
 | Terminal | The app's stdout and stderr are boink's, so `[host] dev: model kept (N bytes)` and the swap lines show there; boink adds `started build N` and `build N ended (exit C)` |
 | Tests only | `--max-builds=N`: end at the first change that needs a build after N builds (the running app ends with SIGTERM) |
 
-Test: `scripts/dev-desktop.sh <roc>` (headless, `--boink-check --boink-ui`), 21 checks on a copy of `examples/desktop/todomvc_tpl` (no `keep`): build 1 on `ops_keep_dev`, 3 todos; an h1 edit gives `specs 1 1` and the host swaps it (no build); a handler edit gives build 2, build 1 ends with exit 0, `dev-specs` is gone, `BOINK_DEV_BUILD=2`, `[host] dev: model kept (251 bytes)`; an h1 edit gives `specs 2 2` against build 2's spec and the host swaps it; the new handler runs; the end stops build 2 with exit 0. Builds 2.9 s each, `markup N with no build` 2 ms, swap under 1 ms. Revert checks: `dev-specs` with build+1 fails 9 checks (`markup 1 is for build 2 ... ignored`); no delete before a start fails 2 checks (`markup 1 is for build 1, this app is build 2: ignored`).
+Test: `scripts/dev-blitz.sh <roc>` (headless, `--boink-check --boink-ui`), 21 checks on a copy of `examples/blitz/todomvc_tpl` (no `keep`): build 1 on `ops_keep_dev`, 3 todos; an h1 edit gives `specs 1 1` and the host swaps it (no build); a handler edit gives build 2, build 1 ends with exit 0, `dev-specs` is gone, `BOINK_DEV_BUILD=2`, `[host] dev: model kept (251 bytes)`; an h1 edit gives `specs 2 2` against build 2's spec and the host swaps it; the new handler runs; the end stops build 2 with exit 0. Builds 2.9 s each, `markup N with no build` 2 ms, swap under 1 ms. Revert checks: `dev-specs` with build+1 fails 9 checks (`markup 1 is for build 2 ... ignored`); no delete before a start fails 2 checks (`markup 1 is for build 1, this app is build 2: ignored`).
 
 ### 12.2 Language server
 

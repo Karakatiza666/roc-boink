@@ -1,0 +1,20 @@
+args "@BASE@/d"
+# Milestone M4: the DVUI real-host script on tests/blitz/sched/apps/dashboard.roc (the
+# html port of examples/dvui/dashboard.roc), run by tests/blitz/real/run.sh. The DVUI note:
+# examples/dvui/dashboard.roc on the real host (phase 12) against the local server
+# (routes.json): five requests at once, each panel as it arrives (a 503, not a
+# number, a 404), asia past its 5 s timeout (the request is aborted: the server
+# counts it), then the total. Reload mid-round cancels the round with its request
+# in flight (counted too); the exit cancels the last round (run.sh checks 3 aborts).
+real
+until 3000 expect text label "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"
+expect running 4
+expect text main "Reload@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))loading..."
+until 8000 expect text main "Reload@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: failed (timed out)\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))total: 12 visits"
+expect running 0
+# Reload: a new round; its asia request is in flight when Reload comes again.
+click #reload
+until 3000 expect running 4
+click #reload
+until 3000 expect running 4
+expect text label "@BASE@/d/eu: 12\n@BASE@/d/us: failed (Status(503))\n@BASE@/d/asia: ...\n@BASE@/d/africa: failed (not a number)\n@BASE@/d/oceania: failed (Status(404))"

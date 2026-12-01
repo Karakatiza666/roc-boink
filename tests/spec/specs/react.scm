@@ -4,7 +4,7 @@
 ; call and one write, though a check comes between; "add" the keys hole and the new item;
 ; the advance after another "+" nothing (the advance is the last action). The counts are in
 ; react.react, a column per runner (native has no engine counters and refuses those kinds);
-; the verdict lines, in react.verdict, are the same on every runner. The desktop and DVUI
+; the verdict lines, in react.verdict, are the same on every runner. The Blitz and DVUI
 ; task layers run on the simulation (`seed`), so the mount's await settles before the first
 ; step there; native and the web ignore the seed.
 (test "react: checkpoints of the reactivity counts"

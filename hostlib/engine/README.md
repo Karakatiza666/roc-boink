@@ -118,7 +118,7 @@ Empty or inline hooks cost nothing. One engine per process.
 
 | Output | Template form | Used by |
 |---|---|---|
-| `.html` | An HTML string and node paths; matches `View.render` | web (`platforms/web/host/host.zig:126`), Blitz desktop (`platforms/desktop/engine/engine.zig:173`) |
+| `.html` | An HTML string and node paths; matches `View.render` | web (`platforms/web/host/host.zig:126`), Blitz desktop (`platforms/blitz/engine/engine.zig:173`) |
 | `.tree` | Node prototypes in pre-order for a retained tree | DVUI (`platforms/dvui/host/engine/engine.zig:111`) |
 
 Source: `compile.zig` header, lines 1 to 31.

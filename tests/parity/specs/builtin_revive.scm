@@ -1,12 +1,12 @@
 ; tests/parity/builtin/builtin_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5): revival
+; web and Blitz runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5): revival
 ; of built-in kinds. Shown again at 100 ms of its outro, each element starts its intro at the
 ; progress it had reached, so the value goes back up from where it was (the 8.4 note).
 (test "Parity builtin_revive"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle"))

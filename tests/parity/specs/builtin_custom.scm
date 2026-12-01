@@ -1,5 +1,5 @@
 ; tests/parity/builtin/builtin_custom.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the
-; web and desktop runners with the same lines. Step D4b (docs/ANIMATION_DESIGN.md 8.5.7):
+; web and Blitz runners with the same lines. Step D4b (docs/ANIMATION_DESIGN.md 8.5.7):
 ; `Anim.custom` plays its keyframes (decoded from the spec's `frames=` token): the intro from
 ; t = 0 to 1, the outro back. #cust: opacity t and translateX(u * 40px) and margin-left u *
 ; 8px (a property name with a hyphen), 200 ms linear. #lin: a fade with the easing linear(0,
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle3"))

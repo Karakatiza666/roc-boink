@@ -1,16 +1,16 @@
-; Converted from tests/desktop/sched/rules.txt (and its DVUI twin tests/dvui/sched/rules.txt)
+; Converted from tests/blitz/sched/rules.txt (and its DVUI twin tests/dvui/sched/rules.txt)
 ; by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10, SP4e). The scheduler's rules on
-; tests/desktop/sched/apps/rules.roc (from tests/dvui/apps/rules.roc) (phase 10). The
+; tests/blitz/sched/apps/rules.roc (from tests/dvui/apps/rules.roc) (phase 10). The
 ; simulation host: a virtual clock moved by `advance`, the law after every task turn. The
 ; `watch` node's task waits (when!) for three presses.
 (test "Sched rules"
   (setup
-    (app "tests/desktop/sched/apps/rules.roc")
+    (app "tests/blitz/sched/apps/rules.roc")
     (app "tests/dvui/apps/rules.roc" dvui)
     (seed 0)
-    (hosts desktop dvui))
+    (hosts blitz dvui))
   (steps
-    (only desktop dvui (host expect running 1))
+    (only blitz dvui (host expect running 1))
     ; A `show`n task node: starts with its part, canceled in its sleep when it hides.
     (click (css "#tick"))
     (advance 250)
@@ -18,7 +18,7 @@
     (click (css "#tick"))
     (advance 300)
     (expect-text (css "#ticks") "2")
-    (only desktop dvui (host expect running 1))
+    (only blitz dvui (host expect running 1))
     ; ctx.latest!: a second press cancels the first task (key "timer"); ctx.cancel! stops it.
     (click (css "#restart"))
     (advance 100)
@@ -42,10 +42,10 @@
     ; io.run!: the child is owned by the handler's block, not by its starter, which ends at once.
     (click (css "#spawn"))
     (advance 299)
-    (only desktop dvui (host expect running 2))
+    (only blitz dvui (host expect running 2))
     (advance 1)
     (expect-text (css "#timer") "child done")
-    (only desktop dvui (host expect running 1))
+    (only blitz dvui (host expect running 1))
     ; R4: the handler's write applies before its task runs.
     (click (css "#flag"))
     (expect-text (css "#saw") "flag set")
@@ -67,7 +67,7 @@
     (expect-text (css "#reached") "no")
     (click (css "#press"))
     (expect-text (css "#reached") "yes at 3")
-    (only desktop dvui (host expect running 0))
+    (only blitz dvui (host expect running 0))
     ; Item tasks: owned by the item's block; removing the item cancels them.
     (click (css "div.item button.start" :nth 0))
     (click (css "div.item button.start" :nth 1))
@@ -93,4 +93,4 @@
     (click (css "div.item button.remove" :nth 1))
     (expect-count (css "div.item label.name") 1)
     (expect-text (css "div.item label.name" :nth 0) "row 2")
-    (only desktop dvui (host expect running 0))))
+    (only blitz dvui (host expect running 0))))

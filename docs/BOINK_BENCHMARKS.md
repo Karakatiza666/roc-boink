@@ -7,10 +7,10 @@ Status: design, 2026-11-26. Item 7 of `docs/BOINK_COMPARISONS.md` 2.9: "Record t
 | Part | Decision |
 |---|---|
 | Where | One new directory, `perf/`. `perf/sizes.tsv` holds the stable numbers (gated). `perf/runs/` holds one file per timed run (recorded, not gated). `perf/jfb/boink-keyed/` holds the js-framework-benchmark entry |
-| Producer | One script, `scripts/perf-record.sh <sizes\|web\|jfb\|desktop\|dvui> [--update]`. No number goes into `perf/` by hand |
+| Producer | One script, `scripts/perf-record.sh <sizes\|web\|jfb\|blitz\|dvui> [--update]`. No number goes into `perf/` by hand |
 | Conditions | Every file starts with the same `# key: value` header: commit (and "dirty"), date, machine, browser, build flavor, compiler versions, runs (section 4) |
 | CI gate | `sizes` only: a new `scripts/ci.sh` step. A size over its budget fails. A size that differs from the record also fails ("stale record"), in both directions, as `tests/e2e/alloc_limits.txt` does for allocations |
-| Not gated | All times (web, jfb, desktop, DVUI). Hole calls and allocations stay gated where they are today (e2e tests, `alloc_limits.txt`), not copied into `perf/` |
+| Not gated | All times (web, jfb, blitz, DVUI). Hole calls and allocations stay gated where they are today (e2e tests, `alloc_limits.txt`), not copied into `perf/` |
 | jfb entry | The template app `examples/jsbench_tpl`, release host (`release-ops`), `--opt=speed`. The L3 `examples/jsbench.roc` runs locally as a second column, not as an entry |
 | jfb run | Local only, at a pinned jfb commit, headless Chrome, each benchmark group in its own capped scope (section 6.3). Submission upstream is the user's decision (Q1) |
 | Comparison with roc-signals | jfb keyed CPU and memory groups, plus shipped bytes, on one machine in one session (section 8) |
@@ -24,12 +24,12 @@ Status: design, 2026-11-26. Item 7 of `docs/BOINK_COMPARISONS.md` 2.9: "Record t
 | `scripts/release.sh` | Bundles packages; it measures no size [source: `scripts/release.sh:1-30`] | No | No |
 | `runtime.js` size | 83,219 B raw [measured] | No | No |
 | Hole calls | e2e tests (for example `tests/e2e/jsbench_test.roc:74-75`), `scripts/boink-ops-diff.sh`, `scripts/l3-sets.sh` | In the tests | Yes |
-| Allocation calls and bytes per update | `tests/e2e/alloc_limits.txt` (96 lines), `tests/desktop/alloc_limits.txt` (69 lines); "change a limit only in a commit that says why" [source: `tests/e2e/alloc_limits.txt:1-10`] | Yes | Yes |
+| Allocation calls and bytes per update | `tests/e2e/alloc_limits.txt` (96 lines), `tests/blitz/alloc_limits.txt` (69 lines); "change a limit only in a commit that says why" [source: `tests/e2e/alloc_limits.txt:1-10`] | Yes | Yes |
 | Web times | `zig build bench` = `scripts/bench.sh` + `scripts/bench.mjs`: 9 jfb operations on the block host, median of 10, "script" and "total" in page `performance.now()` [source: `build.zig`, step `bench`; `scripts/bench.mjs:1-30`] | Printed; one run, against Joy, copied into `docs/BOINK_SIGNALS.md:797-815` (2026-10-12) | No |
 | Flavor of the web bench | The default build: the check host, with `?nocheck` [source: `build.zig:33`; `scripts/bench.sh:24`; `platforms/web/www/index.html:19`]. Not the release host that users ship | - | - |
-| Desktop times | `tests/desktop/perf/run.sh` (resolve median and p90 per shape and size), `biglist.sh` (wheel: event, resolve, paint), `q5.sh` (`[time]` per step, `frame_bench`); `scripts/desktop.sh perf` [source: `tests/desktop/perf/run.sh:1-17`; `biglist.sh:1-6`; `q5.sh:1-9`; `scripts/desktop.sh:2038`] | Numbers in prose: `docs/gpu/PERF-PASS.md:27-37`, `docs/gpu/blitz-design.md:1820`, `:3390` | Only behaviour tests next to them |
+| Desktop times | `tests/blitz/perf/run.sh` (resolve median and p90 per shape and size), `biglist.sh` (wheel: event, resolve, paint), `q5.sh` (`[time]` per step, `frame_bench`); `scripts/blitz.sh perf` [source: `tests/blitz/perf/run.sh:1-17`; `biglist.sh:1-6`; `q5.sh:1-9`; `scripts/blitz.sh:2038`] | Numbers in prose: `docs/gpu/PERF-PASS.md:27-37`, `docs/gpu/blitz-design.md:1820`, `:3390` | Only behaviour tests next to them |
 | DVUI | Idle CPU under 2 % in the window tests [source: `tests/dvui/window/run.sh:10`] | No | Yes (idle CPU only) |
-| Desktop host size | `libhost.a` bytes printed by `scripts/package-desktop.sh:447-449` | No | No |
+| Desktop host size | `libhost.a` bytes printed by `scripts/package-blitz.sh:447-449` | No | No |
 
 What is missing: a stored size record, a size gate in CI, conditions next to any number, a run against another framework with a common driver, and memory numbers.
 
@@ -38,7 +38,7 @@ What is missing: a stored size record, a size gate in CI, conditions next to any
 | File | Content | Gated |
 |---|---|---|
 | `perf/sizes.tsv` | Header (section 4), then `<key>\t<bytes>\t<budget>` lines | Yes |
-| `perf/runs/<date>-<kind>-<commit7>.tsv` | Header, then `<case>\t<metric>\t<value>\t<unit>` lines. `<kind>`: `web`, `jfb`, `desktop`, `dvui` | No |
+| `perf/runs/<date>-<kind>-<commit7>.tsv` | Header, then `<case>\t<metric>\t<value>\t<unit>` lines. `<kind>`: `web`, `jfb`, `blitz`, `dvui` | No |
 | `perf/jfb/boink-keyed/` | The jfb entry (section 6.2); `dist/` is built, and ignored by the existing `dist/` line of `.gitignore` | - |
 
 Keys of `perf/sizes.tsv`:
@@ -126,15 +126,15 @@ App changes, in both jsbench apps (they share DOM and seed): drop `lbl` and `rem
 
 TMPDIR is `.tmp/tmp`; npm's cache goes to `.tmp/npm` (`npm_config_cache`). A group that dies at its cap or timeout is recorded as a finding, not retried with a higher cap. Headless is a known difference from official runs (they keep a visible window [source: jfb `README.md` 2.4]); it is in the header.
 
-## 7. Desktop and DVUI (`perf-record.sh desktop|dvui`)
+## 7. Desktop and DVUI (`perf-record.sh blitz|dvui`)
 
 | Host | Record | From |
 |---|---|---|
-| Desktop (Blitz) | Resolve median, p90 per shape, size, kind | `tests/desktop/perf/run.sh` `[perf]` lines |
-| Desktop | Wheel step event, resolve, paint: median, p90, max at 100k culled, 10k and 1k mounted | `tests/desktop/perf/biglist.sh` `[bench]` lines |
-| Desktop | Per step Roc+engine, op apply, resolve, paint, AccessKit at 10k rows; `frame_bench` medians | `tests/desktop/perf/q5.sh` |
+| Desktop (Blitz) | Resolve median, p90 per shape, size, kind | `tests/blitz/perf/run.sh` `[perf]` lines |
+| Desktop | Wheel step event, resolve, paint: median, p90, max at 100k culled, 10k and 1k mounted | `tests/blitz/perf/biglist.sh` `[bench]` lines |
+| Desktop | Per step Roc+engine, op apply, resolve, paint, AccessKit at 10k rows; `frame_bench` medians | `tests/blitz/perf/q5.sh` |
 | Desktop | Peak RSS of each app run (`/usr/bin/time -f %M`), new | the same runs |
-| Desktop | Stripped `libhost.a` bytes | `scripts/package-desktop.sh:447-449` |
+| Desktop | Stripped `libhost.a` bytes | `scripts/package-blitz.sh:447-449` |
 | DVUI | Idle CPU per window script; peak RSS per script, new | `tests/dvui/window/run.sh` (needs a display; skipped without one) |
 | DVUI | Prebuilt host bytes | `zig build dvui-release` output |
 
@@ -179,7 +179,7 @@ Fair common subset:
 | BM2 | Run file format and header (4) in the script; `bench.mjs` gets the release columns, jfb selectors, TSV output; `perf-record.sh web` | `scripts/bench.mjs`, `scripts/bench.sh`, `scripts/perf-record.sh`, `perf/runs/` | desktop session | One `web` run file committed; the 9 operations pass their row checks | BM0 |
 | BM3 | jfb entry: drop `lbl`/`remove`, unselected-row `class` check, `perf/jfb/boink-keyed/`, its build in the script | `examples/jsbench_tpl/Bench.boink`, `examples/jsbench.roc`, `tests/e2e/jsbench_test.roc`, `perf/jfb/` | desktop session | web (jsbench_test with the same `JSBENCH_*` call counts); allocs unchanged; sizes record updated with the reason | BM2 |
 | BM4 | First local jfb run (6.3): `isKeyed`, CPU, memory, startup and size groups for boink, boink-l3, vanillajs, and RS when it builds | `perf/runs/`, `scripts/perf-record.sh` | desktop session | `isKeyed` with no `ERROR`; every group finishes under its cap; the run file with its conditions committed | BM3 |
-| BM5 | `perf-record.sh desktop` and `dvui` around the existing perf scripts, plus peak RSS and host bytes | `scripts/perf-record.sh`, `perf/runs/` | desktop session | One run file each committed; existing perf scripts unchanged in output | BM2 |
+| BM5 | `perf-record.sh blitz` and `dvui` around the existing perf scripts, plus peak RSS and host bytes | `scripts/perf-record.sh`, `perf/runs/` | desktop session | One run file each committed; existing perf scripts unchanged in output | BM2 |
 | BM6 | Docs: `docs/BOINK_SIGNALS.md` 7.3 and `docs/BOINK_COMPARISONS.md` 2.7 point to `perf/`; CHANGELOG | docs | desktop session | Links and line numbers checked | BM4 |
 
 No step touches `zig/boink` or `hostlib/engine`. `Bench.boink` is an example; its compiled output changes only in static class text.

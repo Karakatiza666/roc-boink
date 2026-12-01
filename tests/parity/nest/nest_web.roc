@@ -12,7 +12,7 @@ import core.Io
 
 # Step A5 follow-up (docs/ANIMATION_DESIGN.md 8.4; docs/gpu/blitz-design.md 12, A5): one app
 # on two hosts, held to the same values by the spec tests/parity/specs/nest_tops.scm, which the
-# web and desktop spec runners run on this app. A leaving block whose top nodes are also top nodes of a block that leaves and
+# web and Blitz spec runners run on this app. A leaving block whose top nodes are also top nodes of a block that leaves and
 # comes back.
 #
 # The `show` part holds only an `each`, so its range starts at the first live item. When

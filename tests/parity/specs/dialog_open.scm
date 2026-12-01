@@ -1,12 +1,12 @@
 ; tests/parity/dialog/dialog_open.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Step A4 (docs/ANIMATION_DESIGN.md 8):
+; and Blitz runners with the same lines. Step A4 (docs/ANIMATION_DESIGN.md 8):
 ; `Html.transition(Anim.css)` on the elements of a `show` part. The first render plays no
 ; intro: nothing is open.
 (test "Parity dialog_open"
   (setup
     (app "tests/parity/dialog/dialog_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (expect-count (css "#dlg") 0)

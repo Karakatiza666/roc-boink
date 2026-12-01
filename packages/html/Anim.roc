@@ -2,7 +2,7 @@ import core.Attr
 import core.AnimSpec
 
 ## The CSS animation engine (docs/ANIMATION_ENGINES.md 2, 3, 4): the default engine of the
-## `html` frontend, on the web and the desktop host. An `Anim` is a spec text that
+## `html` frontend, on the web and the Blitz host. An `Anim` is a spec text that
 ## `Anim.transition`, `Anim.intro`, `Anim.outro` and `Anim.animate` put in a static attribute
 ## (`data-boink-t`, `-in`, `-out`, `-animate`). The host plays it; there is no Roc call at run
 ## time. A distinct nominal type: a value of another engine is a type error

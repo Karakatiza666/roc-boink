@@ -1,0 +1,32 @@
+# The Blitz platform's fibers and scheduler (docs/gpu/blitz-design.md 4): corosensei
+# coroutines on pooled stacks with a guard, the SIGSEGV guard handler and the canary,
+# and the task scheduler (a port of the DVUI host's sched.zig). Roc-agnostic: the host
+# (`../host`) and the fiber test platform (`tests/blitz/fiberpf/host`) link it.
+[package]
+name = "boink-sched"
+version = "0.0.0"
+edition = "2024"
+license = "UPL-1.0"
+rust-version = "1.100"
+publish = false
+
+[lib]
+name = "boink_sched"
+path = "src/lib.rs"
+
+[dependencies]
+corosensei = { version = "0.3.4", default-features = false }
+
+# Milestone M7: the stacks and the guard per OS (fiber.rs, guard.rs): mmap and a SIGSEGV
+# handler on Unix, VirtualAlloc and a vectored exception handler on Windows.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

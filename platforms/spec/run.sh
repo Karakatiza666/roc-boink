@@ -112,12 +112,12 @@ elif [ $mutant = 1 ] && [ $fail = 0 ] && [ -z "${BLESS:-}" ]; then
     echo "spec-native: mutant (a changed golden line of $spec) killed"
   fi
   # This script with every spec that has a `(hosts ...)` skipped: before the skip check, such a
-  # spec takes the skip line of a runner it does not name (the desktop's). On
+  # spec takes the skip line of a runner it does not name (the Blitz host's). On
   # tests/spec/specs/hosts.scm, `(hosts native web)`, that line names native, which
   # spec-verdict.sh refuses from the native runner.
   m="$out/mutant-hosts"
   mkdir -p "$m"
-  line='  grep -qF "(hosts " "$spec" && "$emit" --host desktop --driver --out "$out/lines" "$spec"'
+  line='  grep -qF "(hosts " "$spec" && "$emit" --host blitz --driver --out "$out/lines" "$spec"'
   printf '%s\n' "$line" >"$m/line"
   sed "/^  # (the skip check)\$/r $m/line" "$0" >"$m/run.sh"
   if [ "$(grep -cxF -- "$line" "$m/run.sh")" != 1 ]; then

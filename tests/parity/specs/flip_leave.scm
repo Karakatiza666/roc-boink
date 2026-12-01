@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_leave.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP with a
+; Blitz runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP with a
 ; leaving item. `#b` leaves with its fade outro (200 ms, linear); it leaves the flow at its
 ; place (position absolute), so `#c` and `#d` slide up at once. A reorder during the leave
 ; moves the others from where they are; the leaving item stays at its place until its outro
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#drop"))

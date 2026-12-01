@@ -10,7 +10,7 @@ import BigList
 import "tw.css" as tw : Str
 
 # A list of 100,000 rows that mounts only what its box shows (`Html.each_window`,
-# docs/gpu/blitz-design.md 8.4): BigList.roc, shared with the desktop app (desktop.roc).
+# docs/gpu/blitz-design.md 8.4): BigList.roc, shared with the desktop app (blitz.roc).
 # The flags give the row count ("" for 100,000). Tests: tests/e2e/biglist_test.roc.
 Model : BigList.Model
 

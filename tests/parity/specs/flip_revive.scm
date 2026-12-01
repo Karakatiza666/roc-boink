@@ -1,5 +1,5 @@
 ; tests/parity/flip/flip_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web and
-; desktop runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP after a
+; Blitz runners with the same lines. Step A8 (docs/ANIMATION_DESIGN.md 8.6): FLIP after a
 ; revival. `#b` leaves (fade, 200 ms) and comes back first at 100 ms of its outro: it goes
 ; back into the flow and slides from its place (100) to its new one (80); its opacity goes
 ; back up from 0.5 (A5, A7).
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/flip/flip_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#drop"))

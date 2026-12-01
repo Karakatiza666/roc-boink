@@ -910,7 +910,7 @@ Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 afte
 | Empty own set | `compile.zig` (`maskOf`, `setIds`) | A list value is the empty set: the node's start act, the task's end reply and a write with no writer wake nothing (Y0b.5) |
 | Web | `platforms/web/host/host.zig` | `roc_access` takes `tagged & 0xff` as the mode and `writerSet(task set, tagged >> 8)` for the write and for a defer; a reply or task started while a task runs keeps the task's set (`eReply`), so a child's captured writers map through its parent's list. Before, a child of a task kept `ACT_DEPS` (all): the desktop and DVUI hosts already gave a child its parent's set |
 | DVUI | `platforms/dvui/host/tasks.zig`, `engine/engine.zig`, `sched.zig`, `platforms/dvui/main.roc` | `Host.write!` splits the mode, the write gets `E.writerSet(...)`; a `Defer` keeps its write set (`writes`) from when it was made |
-| Desktop | `platforms/desktop/host/src/tasks.rs`, `engine.rs`, `platforms/desktop/engine/engine.zig`, `platforms/desktop/sched/src/sched.rs`, `platforms/desktop/main.roc` | The same, through the engine export `boink_engine_writer_set` |
+| Desktop | `platforms/blitz/host/src/tasks.rs`, `engine.rs`, `platforms/blitz/engine/engine.zig`, `platforms/blitz/sched/src/sched.rs`, `platforms/blitz/main.roc` | The same, through the engine export `boink_engine_writer_set` |
 
 ### X2b.2 Choices made here (section 5 left them open)
 
@@ -930,8 +930,8 @@ Built 2026-11-27 on `8124634` (X1). The shape follows user decisions 1 to 3 afte
 | Engine test (section 5) | `engine_writers_test.zig`: a `busy` write calls the busy hole only, not the hits hole; the group `busy+error` is one refresh of both holes (2 calls); `>/` calls all; the click's and the node's own refresh call nothing. `compile_html_test.zig`: the lists, the group set, the own set, lead tokens, `>/`, past the list, a port's `b` |
 | Mutants (each in a capped scope with a time limit: `zig test` 300 s, a host suite 600 s) | All 13 killed. Engine: the `+` split ignored, writer tokens kept in the handler's own set, a list that is not the empty set, a handler or task node that ignores its tokens, a task node that reads tokens past its lead, a writer index off by one, tag 0 that keeps the list, a subscription other than a task node with writers. Hosts: the tag ignored on the web (`Mismatch(Busy, "")`, the write woke nothing), on DVUI and on the desktop (`writers` fails at its first `next`); a web child that keeps all (`Mismatch(ChildCalls, "5")`) |
 | Web | `examples/writers.roc` and `tests/e2e/writers_test.roc` (part 1, check host): the click 0 hole calls, `busy` 1, the group 2, a child's `hits` 1, the root 5, the `busy` defer at the end; render law ok |
-| DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.scm` (speed and dev, seeds 0 to 20) and its desktop port `tests/desktop/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
-| Suites | `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-tpl`, `desktop-host`, `desktop-test-1` (sched seeds 0 to 20, `SCHED_CALLS` ticker 202), `desktop-test-2`, `desktop-test-3` pass. boink output is unchanged (no boink source changed), so `boink-test` was not run |
+| DVUI, desktop | `tests/dvui/apps/writers.roc` with `tests/dvui/sched/writers.scm` (speed and dev, seeds 0 to 20) and its desktop port `tests/blitz/sched/apps/writers.roc` (seeds 0 to 20, golden equal to the DVUI one): the same calls 0, 1, 2, 1, 5 |
+| Suites | `test`, `e2e-web-1`, `e2e-web-2`, `l3-sets`, `parity-web`, `dvui-check`, `dvui-test-engine`, `dvui-test-sched`, `dvui-tpl`, `blitz-host`, `blitz-test-1` (sched seeds 0 to 20, `SCHED_CALLS` ticker 202), `blitz-test-2`, `blitz-test-3` pass. boink output is unchanged (no boink source changed), so `boink-test` was not run |
 
 ### X2b.4 Size
 
@@ -978,7 +978,7 @@ Built 2026-11-27 on `5a95a9e` (X2b), rebased on `3a8e6bd` (C4h; it changes no bo
 | `l3-sets` | 21 passed, 0 failed |
 | `dvui-tpl` | pass |
 | `e2e-web-1` | 30/30, `writers_tpl_test` among them (the new test is in part 1) |
-| desktop-host, desktop-test-2/3 | not run: the boink output of the desktop apps is byte-identical |
+| blitz-host, blitz-test-2/3 | not run: the boink output of the desktop apps is byte-identical |
 | `stress_tpl` hole calls (`scripts/boink-ops-diff.sh`, size) | 6,571 -> 3,948 before (5a95a9e boink) and after: equal. TodoMVC 200 -> 149, jsbench 12,027 -> 12,015, both the same |
 | Sizes (`scripts/perf-record.sh sizes`) | every size equals the record (`outer_tpl` 70,547 B, budget 70,592 B) |
 
@@ -1256,7 +1256,7 @@ No size grows. The template apps and `counter` lift nothing at run time and are 
 
 ### Y0e.4 Gates
 
-All on `a29219c` + Y0e, in the worktree, one at a time under the shared lock (logs in `.tmp/y0e/gates/`): `test` pass (188 s), `e2e-web-1` pass (428 s), `e2e-web-2` pass (339 s; the allocation limits of `tests/e2e/alloc_limits.txt` unchanged and met), `l3-sets` pass (327 s), `parity-web` pass (59 s), `zig build e2e-templates` with the roc-run-shim pass (22 of 22), `sizes` pass (no size over its budget), `dvui-check` pass (107 s), `desktop-host` pass (191 s), `desktop-test-2` pass (192 s). Nothing filed upstream.
+All on `a29219c` + Y0e, in the worktree, one at a time under the shared lock (logs in `.tmp/y0e/gates/`): `test` pass (188 s), `e2e-web-1` pass (428 s), `e2e-web-2` pass (339 s; the allocation limits of `tests/e2e/alloc_limits.txt` unchanged and met), `l3-sets` pass (327 s), `parity-web` pass (59 s), `zig build e2e-templates` with the roc-run-shim pass (22 of 22), `sizes` pass (no size over its budget), `dvui-check` pass (107 s), `blitz-host` pass (191 s), `blitz-test-2` pass (192 s). Nothing filed upstream.
 
 ## AW2 result: the await block in the engine and the hosts
 
@@ -1270,11 +1270,11 @@ Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Eng
 | `engine.zig` | `awaitKey` at mount and refresh: the key hole is called; the same key refreshes the part; a new key frees the part (`dropPart`), mounts the pending part (`awaitPart`, with its intro on a refresh) and calls the start with the pending block's handle and the key, through the optional hook `H.startAwait`, with `ACT_DEPS` 0 (the task writes nothing, X2b). `settle(bh, table)`: see AW2.2. `lawPage(static, out)` (check hosts): see AW2.2. `writeFrom` split into `setEnv` and `setOrigin`; `introOf` taken out of `mountNew`; `addEntry` no longer sets `IN_DERIVE` (its derive caller does). The debug check verifies the key of an await. Debug counts `STAT_AWAITS`, `STAT_SETTLES`, `STAT_SETTLE_CALLS` |
 | `engine_await_test.zig` (new) | A fake host: 3 key changes give 2 cancels (frees of pending blocks) and 1 settle that calls 1 hole; a settle after a `show` hid the await is dropped and reported; a nested await and `lawPage`; awaits in `each` items with their env and `lawPage` |
 | Web host | `startAwait`: the task's owner is the pending block (`CUR_OWNER`), and it is no child of the running task (`CUR_TASK` NONE), so an await mounted by a settle is not canceled when the settling task ends. `roc_settle(block, table)` moves the table out of its box and calls `E.settle`. `render_static` gives the law page (check flavor). The glue `roc_platform_abi.zig` is made again (`roc glue`, as AW1's); it has no gate pair any more, so `PairArg` is a local struct, and keep results are read with `payload_ok`/`payload_err`. `stat_all(4 + k)` (check flavor) gives the await counts: no new export name, which would be a new entry in `main.roc`'s export list and in boink's flavor anchors |
-| Desktop | `Native.startAwait` sets `ACT` to the pending block (index NONE, event "await"), so `Host.start!` makes it the owner; `boink_engine_act_writes` is 0 for it. `boink_engine_settle`; `roc_settle` (`hosted.rs`) goes to `tasks::settle_await`, which drops the table of a canceled task and calls the engine on the main stack. `boink_engine_render` gives the law page. A start in record mode (before `sim` or `real`) keeps its act, so an await mounted at init is owned by its pending block, not the root. Glue made again (`scripts/desktop.sh glue`) |
+| Desktop | `Native.startAwait` sets `ACT` to the pending block (index NONE, event "await"), so `Host.start!` makes it the owner; `boink_engine_act_writes` is 0 for it. `boink_engine_settle`; `roc_settle` (`hosted.rs`) goes to `tasks::settle_await`, which drops the table of a canceled task and calls the engine on the main stack. `boink_engine_render` gives the law page. A start in record mode (before `sim` or `real`) keeps its act, so an await mounted at init is owned by its pending block, not the root. Glue made again (`scripts/blitz.sh glue`) |
 | DVUI | The same: `Desk.startAwait`, `settle`, `tasks.settleAwait`, `roc_settle` in `hosted.zig`, the law page in `render()`, record mode keeps the act (`tasks.recordAct`, the event copied). Glue made again |
-| Desktop and DVUI platforms | `Host.settle!`, `"roc_settle"` hosted; `view_for_host` is `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)` (new in core: `lower_await` with the checked attribute lowering); `render_for_host` renders in law mode. `zig/boink/src/flavor.zig`'s desktop anchor and `tests/boink/flavor/desktop/` take the new line |
-| `scripts/hosted-check.py` (new) | Each name in a platform's `hosted { }` block must be a global symbol the host defines (wasm object: its linking symbol table; native: `nm -g --defined-only`). Run by `scripts/e2e-web.sh` (the four web host flavors), `scripts/desktop.sh host` and `dvui-test-engine`. On the main checkout's web host it reports `defines no roc_settle` |
-| Tests | `examples/settles.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.scm` (`spec-dvui`) and its desktop port `tests/desktop/sched/apps/awaits.roc` (`scripts/desktop.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
+| Desktop and DVUI platforms | `Host.settle!`, `"roc_settle"` hosted; `view_for_host` is `Template.lower_await_checked(view, ctx_for, settle_for!, settle_roots)` (new in core: `lower_await` with the checked attribute lowering); `render_for_host` renders in law mode. `zig/boink/src/flavor.zig`'s desktop anchor and `tests/boink/flavor/blitz/` take the new line |
+| `scripts/hosted-check.py` (new) | Each name in a platform's `hosted { }` block must be a global symbol the host defines (wasm object: its linking symbol table; native: `nm -g --defined-only`). Run by `scripts/e2e-web.sh` (the four web host flavors), `scripts/blitz.sh host` and `dvui-test-engine`. On the main checkout's web host it reports `defines no roc_settle` |
+| Tests | `examples/settles.roc` and `tests/e2e/settles_test.roc` (web, part 1); `tests/dvui/apps/awaits.roc` with `tests/dvui/sched/awaits.scm` (`spec-dvui`) and its desktop port `tests/blitz/sched/apps/awaits.roc` (`scripts/blitz.sh sched`, parity with the DVUI golden). `tests/e2e/await_swap_test.roc` models the engine's stale guard: `accept_stale` is now caught (1 broken promise) |
 
 ### AW2.2 Choices made here, and why
 
@@ -1300,8 +1300,8 @@ Built 2026-11-27 on `4cae492`, as 4.3 (Engine) and the AW2 row of section 5. Eng
 | `e2e-web-1` | pass, 407 s (`settles_test`: 4 starts and 3 settles at mount; key b then c: `Loading b`, tasks 1, then `c:"after 300" n=0`; starts, settles, settle calls 7, 4, 2; compiles +1; the nested await settles; tasks 0, so the `io.run!` child of "a" (5 s) was canceled; a write after the settle; a new key under `focus`; a hidden await: no settle after 1.7 s; law ok) |
 | `e2e-web-2`, `l3-sets`, `parity-web` | pass (297, 298, 56 s) |
 | `e2e-templates`, `boink-test` (zig steps, roc-run-shim) | pass (21 of 21; 285, 60 s) |
-| `desktop-host` | pass (hosted-check: 15 hosted functions of `libhost.a`) |
-| `desktop-test-1`, `-2`, `-3` | pass (288, 154, 119 s; `awaits`: golden equal at seed 0 and to the DVUI golden, steps at seeds 1 to 20) |
+| `blitz-host` | pass (hosted-check: 15 hosted functions of `libhost.a`) |
+| `blitz-test-1`, `-2`, `-3` | pass (288, 154, 119 s; `awaits`: golden equal at seed 0 and to the DVUI golden, steps at seeds 1 to 20) |
 | `dvui-check`, `dvui-test-engine`, `dvui-tpl` | pass (80, 79, 62 s; hosted-check: 14 hosted functions of the DVUI host object) |
 | `dvui-test-sched` (zig step) | pass (30 runs, `awaits` at speed and dev) |
 | `await_swap_test` | correct host 0; `no_swap` 10, `stale` 3 (law); `accept_stale` 1 broken promise (the engine's stale guard) |
@@ -1415,7 +1415,7 @@ Per app (`scripts/perf-record.sh sizes`, release): an app with no await pays +99
 | `e2e-web-1` | pass, 405 s (`settles_test` with the new compile checks) |
 | `e2e-web-2`, `l3-sets`, `parity-web` | pass (340, 338, 55 s) |
 | `e2e-templates` (zig step, roc-run-shim) | pass (22 of 22) |
-| `desktop-host`, `desktop-test-1`, `-2`, `-3` | pass (145, 312, 160, 137 s) |
+| `blitz-host`, `blitz-test-1`, `-2`, `-3` | pass (145, 312, 160, 137 s) |
 | `dvui-check`, `dvui-test-engine`, `dvui-tpl`, `dvui-test-sched` | pass (84, 98, 71, 134 s) |
 | `sizes` | every size-build app +99 B, within budget; `web/speed/jsbench_tpl.wasm` 103,627 -> 103,782 B (+155 B), over its budget of 103,680 B by 102 B; the user raised it to 104,832 B (measured + 1 %, rounded up to 64 B; 2026-11-27) |
 | `test` (rerun on `231c8ab` + AW2c with the last engine-test step) | pass, 259 s |
@@ -1531,7 +1531,7 @@ Engine tests with the hunk on `a29219c`: 99 of 99 pass (`.tmp/aw3/devswap-test.r
 | `e2e-web-1`, `e2e-web-2` (`scripts/ci.sh`) | pass (400, 423 s) |
 | `parts check` | pass |
 | `test` (`scripts/ci.sh`) | pass, 200 s |
-| `desktop-host`, `dvui-tpl` (`scripts/ci.sh`; core changed) | pass (191, 86 s) |
+| `blitz-host`, `dvui-tpl` (`scripts/ci.sh`; core changed) | pass (191, 86 s) |
 | `sizes` | pass: every size equals the record (AW3.5) |
 | `l3-sets` | not run: no engine change in this patch |
 
@@ -1610,7 +1610,7 @@ Every size equals the record (`counter` 73,575, `jsbench` 95,754, `todomvc` 119,
 | engine tests (`zig test hostlib/engine/engine_await_test.zig`) | 97 of 97 pass, with the new B4 test |
 | `e2e-templates` (zig step, roc-run-shim) | `boink e2e: passed 23, failed 0` (with `search_tpl_test`: `CountCalls` 2, `RetryPending` "Searching fail\|2") |
 | `e2e-web-2` (`scripts/ci.sh`; part 2 holds `search_tpl_test`, `tests/e2e/parts.txt`) | pass, 31 of 31 browser tests, 330 s |
-| `desktop-host` (`scripts/ci.sh`) | pass, 413 s |
+| `blitz-host` (`scripts/ci.sh`) | pass, 413 s |
 | `sizes` | pass: every size equals the record |
 
 ### AW5.7 Mutants (each capped and time-limited; `.tmp/aw5/mut/`, results `.tmp/aw5/mut-*.res`)
@@ -2000,9 +2000,9 @@ v2b is kept: the smaller total (+39 B against +92 B) and one lambda-set pair les
 | `zig build boink-test` | pass; only the four await goldens changed |
 | `zig build boink-lsp-test` | pass, `lsp: 0 failed` |
 | e2e-templates in two capped parts (test lists of `scripts/boink-e2e.sh`) | `boink e2e: passed 16, failed 0` (240 s) and `passed 8, failed 0` (109 s) |
-| desktop (`desktop-host`, `desktop-test-1`, `-2`, `-3`) | pass (165, 351, 175, 150 s); hosted-check of `libhost.a` 15 of 15 |
+| desktop (`blitz-host`, `blitz-test-1`, `-2`, `-3`) | pass (165, 351, 175, 150 s); hosted-check of `libhost.a` 15 of 15 |
 | ci `dvui-test-sched`, `dvui-tpl`, `dvui-check` | pass (115, 65, 92 s) |
-| `roc glue` (`platforms/desktop/glue/ZigGlue.roc`, and `RustGlue.roc` for desktop) of web, desktop and DVUI `main.roc` | patch output equals base output, and equals the committed glue |
+| `roc glue` (`platforms/blitz/glue/ZigGlue.roc`, and `RustGlue.roc` for desktop) of web, desktop and DVUI `main.roc` | patch output equals base output, and equals the committed glue |
 | sizes | pass: no size over its budget; template apps equal the record (AW9.1.2) |
 
 ### AW9.1.5 Mutants (each capped and reverted; `.tmp/aw9/mut-*.res`)
@@ -2989,7 +2989,7 @@ Each capped, one at a time, on `5052d22` with the change (`.tmp/tc2/b-*.res`, lo
 | `test` | pass |
 | `sizes` | pass: every size equals the record (the change is `DEBUG` only) |
 
-boink, core and the engine are unchanged, so boink-test, desktop-test-1 and dvui-test-sched were not run.
+boink, core and the engine are unchanged, so boink-test, blitz-test-1 and dvui-test-sched were not run.
 
 Row DP5b (drop the `/greet` limit, keep a spec that writes while the task waits) is covered by TC2.2 except its note on `ssr_await_check`, whose clicks still come after the settle; the write while the task waits is `ssr_await_write_check`.
 
@@ -3164,7 +3164,7 @@ Every web row +385 B of engine (speed/jsbench_tpl +414 B); runtime.js 0 B (82,12
 | `zig build boink-test` (medium) | 235 PASS, 0 FAIL (with the unit test "component write labels (AW14 D2)", and the AW6.3 test's part events now `click q`, `click tags`) |
 | `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
 | `roc check tests/boink/comp_pass_prop/app.roc` | No errors found (0 errors, 0 warnings; it checks Parent.roc and Middle.roc) |
-| ci `desktop-host`, `dvui-test-engine` (heavy) | pass |
+| ci `blitz-host`, `dvui-test-engine` (heavy) | pass |
 | ci `test-roc`, `test-native`, `test-node`, `macos-engine`, `dvui-tpl`, `dvui-check`, `spec-dvui`, `e2e-templates-1`, `e2e-templates-2` (11/11), `e2e-web-1` to `e2e-web-3`, `e2e-web-5` to `e2e-web-7`, `l3-sets`, `spec-web` (medium) | pass |
 | ci `e2e-web-4` (medium) | pass, 10/10 browser tests (second run). The first run stopped before any test: `free-port.sh` gave 8788 and another session's server took it before the suite bound it (`port 8788 is in use`), a pick-then-bind race outside this change |
 | ci `sizes` (heavy), after the two budget raises (AW14.4) | pass: every size equals the record |
@@ -3280,7 +3280,7 @@ runtime.js 0 B (82,122 raw, 22,847 Brotli). LC1b adds about 20 B and rule R with
 | `zig test hostlib/engine/engine.zig`, `root.zig` (medium) | 113/113, 119/119 |
 | `zig build boink-test` (medium) | 235 PASS, 0 FAIL; every golden byte-identical |
 | `zig build boink-lsp-test` (medium) | pass, lsp 0 failed |
-| ci `desktop-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
+| ci `blitz-host`, `dvui-test-engine`, `sizes` (heavy) | pass |
 | ci `dvui-tpl` (the new cards and comps counts), `spec-dvui`, `dvui-check`, `macos-engine`, `test-roc`, `test-native`, `test-node`, `e2e-templates-1` (16/16), `e2e-templates-2` (11/11, comps_tpl_test DropTag `7\|1`) (medium) | pass |
 | ci `e2e-web-1` to `e2e-web-7` (7, 10, 9, 10, 10, 10, 10 browser tests), `l3-sets` (24/24), `spec-web` (medium) | pass |
 | Other count files (`comp.txt`, `items.txt`, `loads.txt`, `labels.txt`, the other `examples/dvui_tpl` scripts, the html template tests) | unchanged, pass |
@@ -3359,7 +3359,7 @@ Built 2026-11-30 on `fe5273e`, rebased on `1e112f8` (RT1b landed) and `4e39d45`,
 | Layer | Knows the task? | Before TC3 |
 |---|---|---|
 | Engine (`hostlib/engine/engine.zig` `settle`) | No: it gets a block handle and a table. A handle that is not the live pending part of an await is either a canceled task (the host's job) or a host that did not cancel (`staleSettle`, the broken promise). The report is the check that the host canceled, so the engine cannot own the drop without losing that check | Reports every stale settle, rightly |
-| Desktop (`platforms/desktop/host/src/tasks.rs` `settle_await`) | Yes (`Info.canceled`) | Drops it: `settle dropped (canceled)` |
+| Desktop (`platforms/blitz/host/src/tasks.rs` `settle_await`) | Yes (`Info.canceled`) | Drops it: `settle dropped (canceled)` |
 | DVUI (`platforms/dvui/host/tasks.zig` `settleAwait`) | Yes | Drops it, the same line |
 | macOS (`platforms/macos/engine/tasks.zig` `settle`) | Yes | Drops it, the same line |
 | Web (`platforms/web/host/host.zig` `roc_settle`) | Yes (`CUR_TASK`, `taskLive`: its owner is NONE or a freed block) | Passed it to the engine: the bug |
@@ -3376,7 +3376,7 @@ The same gap at the task's end (the RT1b finding, relayed by the manager: `react
 | `platforms/web/host/host.zig` `finish_task` | Before `takeReply`, from the slot's kind and owner: the end write of a canceled task (`kind == .task`, `!taskLive`) is dropped with no call and no refresh, and counted in `stat_dropped` (now "replies dropped without a call": block gone, or a canceled task's end write; `app.dropped()` is what RT1i exposes). The check comes before `takeReply` because its `writeFrom` is more than a context: it sets the env, the origin steps and `CUR_OWNER` (the owner of the next task a handler or `init!` starts) and allocates, for a write that is not made. A defer still applies however its task ended (R8): defers get their own reply kind, `deferred`, so `finish_task` tells them from a task's end |
 | `examples/storage.roc` | `write_after!` ends `Ok(key)` whatever its wait answered (the repro's form; it ended `Err(Canceled)` after a canceled wait to avoid the bug). The `show` also holds `#ticker`, a task node that sleeps for a minute |
 | `tests/e2e/storage_test.roc` | After the hide, waits for no running task (`TasksEnded`), checks no write (`CanceledWritesNothing`, as before), no settle (`CanceledSettlesNothing`: `stat_all(5)`, the check host's settles, is 3: `#a`, `#b`, `#kept`), one update for the hide (`HideOneUpdate`: `stat_all(13)`, the check host's updates) and the law (its promises: no stale settle). `#kept` is awaited before the show, so its settle is outside the hide's window. A second show before the law: the check host read the engine's promises only at an update (finding F1; TC3b removes this show). The 300 ms sleep is gone |
-| `tests/desktop/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
+| `tests/blitz/sched/apps/awaits.roc`, `tests/dvui/apps/awaits.roc` | A "late" await in its own `show` (`#late-toggle`), whose task (`ignore!`) ends `Ok(k)` whatever its wait answered |
 | `tests/spec/specs/react_tasks.web.counts` | "stop": calls 6, keys 2, updates 1, each hole bucket 1 (text 3), as desktop (F2) |
 | `tests/dvui/sched/awaits.scm` (desktop, DVUI) | A route for `/late` (1 s); at the end: show, hide 100 ms later, 1 s, no running task; show again, 1 s, the part `late` (a task that is not canceled still settles). Verdict and trace goldens: `t8 ... cancel (block gone)`, `response canceled`, `settle dropped (canceled)`; `t9 ... settle (0 hole calls)` |
 
@@ -3400,7 +3400,7 @@ The web mutants ran on the final code (the `roc_settle` one also on the first fo
 | Web, final form on `4e39d45` (`s-*.res`; `finish_task`'s drop before `takeReply` and counted) | `e2e-web-1` (storage_test), `e2e-web-2` (blocks_test), `e2e-web-6` (review_test, tasks_test: the `app.dropped()` tests), `spec-web`, `test-native`: pass; `sizes`: pass |
 | Web, rebased on `1e112f8`, the count not yet there (`r-*.res`) | `spec-web` (react_tasks 7 of 7 with the new web counts), `e2e-web-1` (storage_test), `e2e-templates-2`, `test-node`: pass; `sizes`: pass, the same deltas as on `fe5273e` |
 | Web, on `fe5273e` with the final patch (`v3-*.res`; `v4-e2e-web-1.res` after storage_test's last step) | `e2e-web-1` to `e2e-web-7`, `spec-web`, `e2e-templates-1`, `e2e-templates-2`, `l3-sets`, `test-node`, `test-roc`: pass; `sizes`: pass |
-| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage.roc` only, which none of these builds) | `desktop-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-desktop-1`, `spec-desktop-2`, `desktop-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
+| Desktop, DVUI, macOS, boink (on the first patch, `roc_settle` and the awaits spec; the later changes are in `platforms/web` and `examples/storage.roc` only, which none of these builds) | `blitz-host` (heavy), `dvui-test-engine` (heavy), `spec-dvui`, `dvui-test-sched`, `dvui-tpl`, `dvui-check`, `spec-blitz-1`, `spec-blitz-2`, `blitz-test-1` to `-3`, `macos-engine`, `test-native`, `zig build boink-test` (265 PASS), `zig build macos-linux-test`: pass |
 
 ### TC3.5 Findings
 
@@ -3436,7 +3436,7 @@ Base: `58abeb4`. Row KT4 of docs/BOINK_CONSOLIDATE.md, done (2026-11-30). Eviden
 
 ### KT4.1 The rules
 
-No `.boink` file used `focus!` before KT4. The spellings that a handler of a template can use are `ctx.focus!(s)` (the method form, as `packages/ui/Ui.roc`) and `Ctx.focus!(ctx, s)` (as `examples/desktop/windows.roc`); `focus_last!` takes a selector too. The check takes all four.
+No `.boink` file used `focus!` before KT4. The spellings that a handler of a template can use are `ctx.focus!(s)` (the method form, as `packages/ui/Ui.roc`) and `Ctx.focus!(ctx, s)` (as `examples/blitz/windows.roc`); `focus_last!` takes a selector too. The check takes all four.
 
 | Rule | Decision |
 |---|---|

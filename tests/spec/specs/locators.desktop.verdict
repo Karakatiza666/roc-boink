@@ -1,2 +1,0 @@
-test "Locators: each kind once, the clock and navigate"
-error 18:5: navigate does not run on desktop: the desktop platform has no location; put it in (only ...) for the other hosts

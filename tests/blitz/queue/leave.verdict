@@ -1,0 +1,52 @@
+test "Blitz queue/leave"
+ok 1 size 300 300 1
+ok 2 click css "#a"
+ok 3 expect-count css "#pa" 1
+ok 4 expect-css css "#pa" "opacity" "0"
+ok 5 expect-attr css "#pa" "data-enter" ""
+ok 6 advance 250
+ok 7 expect-css css "#pa" "opacity" "1"
+ok 8 expect-no-attr css "#pa" "data-transition"
+ok 9 expect-text css "#ends" "1"
+ok 10 expect-animating false
+ok 11 click css "#a"
+ok 12 expect-count css "#pa" 1
+ok 13 expect-attr css "#pa" "data-leave" ""
+ok 14 expect-attr css "#pa" "inert" ""
+ok 15 expect-animating true
+ok 16 advance 100
+ok 17 expect-css css "#pa" "opacity" "0.5"
+ok 18 expect-law
+ok 19 advance 150
+ok 20 expect-count css "#pa" 0
+ok 21 expect-count css "#spin" 0
+ok 22 expect-animating false
+ok 23 expect-text css "#ends" "1"
+ok 24 click css "#b"
+ok 25 expect-count css "#pb" 1
+ok 26 click css "#b"
+ok 27 expect-count css "#pb" 1
+ok 28 advance 1000
+ok 29 expect-count css "#pb" 1
+ok 30 expect-animating true
+ok 31 advance 8900
+ok 32 expect-count css "#pb" 1
+ok 33 advance 200
+ok 34 expect-count css "#pb" 0
+ok 35 expect-animating false
+ok 36 click css "#g"
+ok 37 expect-count css "#gin" 1
+ok 38 expect-css css "#gin" "opacity" "0"
+ok 39 advance 250
+ok 40 expect-css css "#gin" "opacity" "1"
+ok 41 expect-text css "#ends" "2"
+ok 42 click css "#g"
+ok 43 expect-count css "#gin" 1
+ok 44 advance 100
+ok 45 expect-css css "#gin" "opacity" "0.5"
+ok 46 advance 150
+ok 47 expect-count css "#pg" 0
+ok 48 expect-text css "#ends" "2"
+ok 49 expect-animating false
+ok 50 expect-law
+passed 50 of 50

@@ -12,8 +12,8 @@ import html.Anim
 import core.Lens
 
 # The built-in kinds of step A7 (docs/ANIMATION_DESIGN.md 8.5): one app on two hosts, held to the
-# same values by the specs tests/parity/specs/builtin_*.scm, which the web and desktop spec
-# runners run on this app (zig build spec-web, spec-desktop).
+# same values by the specs tests/parity/specs/builtin_*.scm, which the web and Blitz spec
+# runners run on this app (zig build spec-web, spec-blitz).
 #
 # The `show` part `#box` has one element per kind, all 200 ms and linear (so the values at
 # fixed times are exact), and three others: `#mix` (an intro and an outro of two kinds, the

@@ -1,0 +1,36 @@
+test "Blitz m5/ui-table"
+ok 1 size 640 720 1
+ok 2 expect-attr css "#people" "role" "table"
+ok 3 expect-attr css "#people" "aria-rowcount" "1001"
+ok 4 expect-count css "#people-body [role=row]" 11
+ok 5 expect-text css "#people-body .ui-tr:nth-child(3)" "Ada 020Oslo"
+ok 6 expect-attr css "#people [role=columnheader]" @0 "aria-sort" "none"
+ok 7 click css "#people-sort-1"
+ok 8 expect-attr css "#people [role=columnheader]" @1 "aria-sort" "ascending"
+ok 9 expect-text css "#people-body .ui-tr:nth-child(3)" "Ada 020Oslo"
+ok 10 expect-text css "#people-body .ui-tr:nth-child(4)" "Chen 5020Oslo"
+ok 11 click css "#people-sort-1"
+ok 12 expect-attr css "#people [role=columnheader]" @1 "aria-sort" "descending"
+ok 13 expect-text css "#people-body .ui-tr:nth-child(3)" "Fay 95769Pune"
+ok 14 click css "#people-sort-0"
+ok 15 expect-text css "#people-body .ui-tr:nth-child(3)" "Ada 020Oslo"
+ok 16 expect-text css "#people-body .ui-tr:nth-child(4)" "Ada 10448Baku"
+ok 17 expect-rect css "#people-body .ui-tr:nth-child(3) .ui-td" @0 9 345.5 180 19
+ok 18 drag css "#people-resize-0" 0.5 0.5 -10 0.5
+ok 19 expect-attr css "#people-resize-0" "aria-valuenow" "117"
+ok 20 expect-rect css "#people-body .ui-tr:nth-child(3) .ui-td" @0 9 345.5 117 19
+ok 21 press focused "ArrowRight"
+ok 22 expect-attr css "#people-resize-0" "aria-valuenow" "125"
+ok 23 drag css "#people-resize-1" 0.5 0.5 -10 0.5
+ok 24 expect-attr css "#people-resize-1" "aria-valuenow" "40"
+ok 25 wheel css "#people-body" 196
+ok 26 expect-text css "#people-body .ui-tr:nth-child(2)" "Ada 12060Oslo"
+ok 27 expect-css css "#people-body .ui-tr:nth-child(2)" "background-color" "rgb(242, 242, 244)"
+ok 28 expect-css css "#people-body .ui-tr:nth-child(3)" "background-color" "rgba(0, 0, 0, 0)"
+ok 29 expect-css css "#people-body .ui-tr:nth-child(4)" "background-color" "rgb(242, 242, 244)"
+ok 30 wheel css "#people-body" 28
+ok 31 expect-text css "#people-body .ui-tr:nth-child(3)" "Ada 12866Kyiv"
+ok 32 expect-css css "#people-body .ui-tr:nth-child(3)" "background-color" "rgba(0, 0, 0, 0)"
+ok 33 wheel css "#people-body" 100000
+ok 34 expect-count css "#people-body [role=row]" 12
+passed 34 of 34

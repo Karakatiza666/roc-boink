@@ -1,12 +1,12 @@
 ; tests/parity/builtin/builtin_once.txt as a spec (docs/BOINK_SPECS.md 6.5, SP3e), on the web
-; and desktop runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5): the host
+; and Blitz runners with the same lines. Step A7 (docs/ANIMATION_DESIGN.md 8.5): the host
 ; registers the keyframes of a spec once, when its template arrives, not at each play. The
 ; app has 9 built-in specs (#p2 has the spec of #fade).
 (test "Parity builtin_once: each built-in spec is registered once"
   (setup
     (app "tests/parity/builtin/builtin_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle"))

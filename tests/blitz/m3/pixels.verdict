@@ -1,0 +1,7 @@
+test "Blitz m3/pixels"
+ok 1 host "expect" "pixels" "tests/blitz/m3/goldens/layout.png"
+ok 2 click css "#menu-btn"
+ok 3 pointer-move css "#hover"
+ok 4 host "expect" "pixels" "tests/blitz/m3/goldens/layout-menu.png"
+ok 5 expect-law
+passed 5 of 5

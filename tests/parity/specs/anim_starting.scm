@@ -1,5 +1,5 @@
 ; tests/parity/anim/anim_starting.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on the web
-; and desktop runners with the same lines. Desktop work queue Q8, step A2: CSS Transitions 2
+; and Blitz runners with the same lines. Desktop work queue Q8, step A2: CSS Transitions 2
 ; `@starting-style` (Stylo patch 0003, Blitz 0036). A new element with a starting style fades
 ; in from it; before, it showed at opacity 1 at once. #s1 is plain CSS, #s2 Tailwind v4's
 ; `starting:opacity-0`.
@@ -7,7 +7,7 @@
   (setup
     (app "tests/parity/anim/anim_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#show"))
@@ -36,7 +36,7 @@
     (expect-animations (css "#s3") 0)
     ; The event data of a pseudo-element's transition (Q8g). Chromium puts a pseudo-element's
     ; events of one frame before the other elements' (docs/ANIMATION_DESIGN.md 8.2.3; the
-    ; desktop follows the spec's order, Q8f), so these check entries, not the whole log.
+    ; Blitz host follows the spec's order, Q8f), so these check entries, not the whole log.
     (expect-entry (css "#all") "s3 transitionrun opacity ::before")
     (expect-entry (css "#all") "s3 transitionend opacity ::before")
     (expect-entry (css "#all") "s1 transitionend opacity")

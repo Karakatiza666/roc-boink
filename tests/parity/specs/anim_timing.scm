@@ -1,16 +1,16 @@
 ; tests/parity/anim/anim_timing.txt as a spec (docs/BOINK_SPECS.md 6.5, SP3e), on the web and
-; desktop runners with the same lines. Desktop work queue Q8c: `until` moves the animation
-; clock with the loop's time, at most MS (on the web: with the real time, as the desktop
+; Blitz runners with the same lines. Desktop work queue Q8c: `until` moves the animation
+; clock with the loop's time, at most MS (on the web: with the real time, as the Blitz
 ; harness; frames of 16 ms while a frame callback is pending).
 ; A smooth scroll (a fragment link under `scroll-behavior: smooth`, 300 ms) runs on real
-; time on both: the desktop driver waits for its end after the step that started it, the
+; time on both: the Blitz driver waits for its end after the step that started it, the
 ; web runner's `expect-scroll` waits for the offsets to hold, as a claim; a wheel step waits
 ; until the offsets rest.
 (test "Parity anim_timing: until moves the clock; scroll offsets after a jump and a wheel"
   (setup
     (app "tests/parity/anim/anim_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (advance 1100)

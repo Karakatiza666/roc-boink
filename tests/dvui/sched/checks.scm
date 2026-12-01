@@ -1,16 +1,16 @@
-; Converted from tests/desktop/sched/checks.txt (and its DVUI twin
+; Converted from tests/blitz/sched/checks.txt (and its DVUI twin
 ; tests/dvui/sched/checks.txt) by scripts/spec-from-txt.py sched (docs/BOINK_SPECS.md 6.10,
-; SP4e). tests/desktop/sched/apps/checks.roc (from examples/dvui/checks.roc, phase 11):
+; SP4e). tests/blitz/sched/apps/checks.roc (from examples/dvui/checks.roc, phase 11):
 ; per-field server checks as row tasks keyed by the value (typing cancels a check by data),
 ; and submit, which waits with when! until no field is checking. HTTP is the script's routes.
 (test "Sched checks"
   (setup
-    (app "tests/desktop/sched/apps/checks.roc")
+    (app "tests/blitz/sched/apps/checks.roc")
     (app "examples/dvui/checks.roc" dvui)
     (args "http://a.test")
-    (hosts desktop dvui))
+    (hosts blitz dvui))
   (steps
-    (only desktop dvui
+    (only blitz dvui
       (host route GET "http://a.test/validate/username?v=al" 200 "taken" 100)
       (host route GET "http://a.test/validate/username?v=ali" 200 "ok" 100)
       (host route GET "http://a.test/validate/email?v=a@b.c" 200 "ok" 50)
@@ -25,14 +25,14 @@
     (expect-text (css "div.field" :nth 1) "")
     (expect-text (css "div.field" :nth 2) "")
     (advance 50)
-    (only desktop dvui (dispatch (css "div.field input" :nth 0) input "ali"))
+    (only blitz dvui (dispatch (css "div.field input" :nth 0) input "ali"))
     (expect-count (css "div.field") 3)
     (expect-text (css "div.field" :nth 0) "")
     (expect-text (css "div.field" :nth 1) "")
     (expect-text (css "div.field" :nth 2) "")
-    (only desktop dvui (host expect running 0))
+    (only blitz dvui (host expect running 0))
     (advance 100)
-    (only desktop dvui (dispatch (css "div.field input" :nth 0) focus "false"))
+    (only blitz dvui (dispatch (css "div.field input" :nth 0) focus "false"))
     (advance 100)
     (expect-count (css "div.field") 3)
     (expect-text (css "div.field" :nth 0) "ok")
@@ -47,7 +47,7 @@
     (expect-text (css "div.field" :nth 2) "required")
     (expect-text (css "main" :nth 0) "okrequiredrequiredSubmitIdle")
     ; Fill the rest; submit asks for both checks and waits until they end.
-    (only desktop dvui
+    (only blitz dvui
       (dispatch (css "div.field input" :nth 1) input "a@b.c")
       (dispatch (css "div.field input" :nth 2) input "x"))
     (click (css "button"))
@@ -70,4 +70,4 @@
     (expect-text (css "main" :nth 0) "okokokSubmitPosting")
     (advance 30)
     (expect-text (css "main" :nth 0) "okokokSubmitSent")
-    (only desktop dvui (host expect running 0))))
+    (only blitz dvui (host expect running 0))))

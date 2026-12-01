@@ -1,5 +1,5 @@
 ; tests/parity/engines/engines_custom_revive.txt as a spec (docs/BOINK_SPECS.md 6.5, SP4a), on
-; the web and desktop runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
+; the web and Blitz runners with the same lines. Step E3 (docs/ANIMATION_ENGINES.md 13):
 ; builtin_custom_revive.txt on html.Anim (the built-ins on the generic keyframes kind); the
 ; expected values are copied unchanged. Its own notes follow. Step D4b
 ; (docs/ANIMATION_DESIGN.md 8.5.7): revival of `Anim.custom`. Shown again at 100 ms of its
@@ -8,7 +8,7 @@
   (setup
     (app "tests/parity/engines/engines_web.roc")
     (bare)
-    (hosts web desktop))
+    (hosts web blitz))
   (steps
     (size 200 300)
     (click (css "#toggle3"))

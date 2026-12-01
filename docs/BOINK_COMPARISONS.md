@@ -556,7 +556,7 @@ Joy's contract with the DOM is more complete than Boink's. The results in the Bo
 | `<select>` with options from a list | Pinned through its options (`joy:www/runtime.js:430-451`) | `bind:value` over `{#each}` options, model "b": shows "a" [measured] | JF1 |
 | A handler refuses the input | The field is restored after the event, the caret kept (`:436`, `:596-600`, `:2305-2311`); test `joy:tests/check_controlled_input.mjs` | Field `abcde`, model `abc` [measured]. The engine writes only changed cells (`hostlib/engine/engine.zig:1101`) | JF1 |
 | Radio | `checked` pinned over the group | `bind:value` gives the model "true"; the static render has two `value` attributes [measured]. `bind` in `packages/html/boink.zon` has no radio case | JF1 |
-| IME | A composing field is not pinned (`joy:www/runtime.js:565`); `is_composing` in the key record | No `isComposing` in `platforms/web/www/runtime.js`. The Blitz host passes preedit and commit (`platforms/desktop/host/src/window.rs:250-256`) | JF1 |
+| IME | A composing field is not pinned (`joy:www/runtime.js:565`); `is_composing` in the key record | No `isComposing` in `platforms/web/www/runtime.js`. The Blitz host passes preedit and commit (`platforms/blitz/host/src/window.rs:250-256`) | JF1 |
 | SSR of form controls | A textarea's value is its text (`joy-html:package/Html.roc:471`) | Before boot: textarea empty, select "a" with model "b" [measured] | JF1 |
 | Input before hydration | Kept, and sent through the control's own handler (`joy:www/runtime.js:1065-1073`, `deliverTypedAhead` `:1925`) | The text of two `bind:` fields is erased, with `hydrated: true` and no error; a ticked box stays ticked and the model says no [measured] | JF3 |
 | A hydration mismatch | Repaired in place (`joy:www/runtime.js:928-937`); its README lists two known issues with foreign nodes | The root is cleared and mounted again, with a warning | none |
@@ -907,7 +907,7 @@ Two Kite findings hold for any Roc host: a host must hand the model to a handler
 | SSR | None. A comment says "a server-rendered page plus this IS hydration", but no server renderer exists. Adoption is by a pre-order number in `data-n` and the tag; on drift it creates nodes | `Html.render` and hydration, with the gaps of 5.5 (JF3) |
 | A trap on web | A fresh instance adopts the page; the model is lost; after a budget of restarts, `onFatal` (`kite:crates/host-dom/js/applier.mjs:182-220`) | The error is thrown again and the instance stays in use (`platforms/web/www/runtime.js`, `guarded`) |
 | Accessibility, web | Roles and 22 `aria-*` attributes [source: `kite:notes/2026-08-18-platform-gap-census.md`] | HTML's |
-| Accessibility, native | None: no AccessKit in `Cargo.lock`; its own census ranks it in tier 1, and only tests read the semantic tree | AccessKit on Blitz and DVUI, with AT-SPI tests (`tests/desktop/a11y`, `tests/dvui/a11y`) |
+| Accessibility, native | None: no AccessKit in `Cargo.lock`; its own census ranks it in tier 1, and only tests read the semantic tree | AccessKit on Blitz and DVUI, with AT-SPI tests (`tests/blitz/a11y`, `tests/dvui/a11y`) |
 
 ### 13.9 Dev loop and tests
 

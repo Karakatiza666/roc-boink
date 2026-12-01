@@ -20,8 +20,8 @@ import "specs/fields.scm" as fields_spec : Str
 # (focus, blur, select-option, submit, pointer-down, pointer-up, dblclick, marks), press, and
 # a file input that counts its `drop` events (`drop` and `files` on it). Each spec runs on
 # the native runner (the expect below) and on the web runner (scripts/spec-web.sh),
-# with equal verdict lines. specs/fields.scm: the steps of the desktop spec driver (6.2),
-# on the desktop runner too (scripts/spec-driver.sh); its checkbox counts its `click`
+# with equal verdict lines. specs/fields.scm: the steps of the Blitz spec driver (6.2),
+# on the Blitz runner too (scripts/spec-driver.sh); its checkbox counts its `click`
 # events, so a `check` that only sets `checked` fails it.
 Model : { clicks : U64, name : Str, ticks : U64, at : I64, path : Str, size : Str, sent : Str, downs : U64, ups : U64, taps : U64, doubles : U64, agrees : U64, picked : Str, drops : U64 }
 
