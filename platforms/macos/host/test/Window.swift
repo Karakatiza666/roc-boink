@@ -106,11 +106,15 @@ extension StepRun {
         }
     }
 
-    /// Run the run loop until `done` holds, at most `seconds`; whether it held.
+    /// Take and send the app's events until `done` holds, at most `seconds`; whether it held.
+    /// `RunLoop.run` would dequeue no event: the steps run inside applicationDidFinishLaunching,
+    /// before NSApp's own event loop, and the window server's activation is an event.
     func waitFor(_ seconds: Double, _ done: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
         }
         return done()
     }

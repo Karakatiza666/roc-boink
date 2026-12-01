@@ -160,19 +160,38 @@ extension StepRun {
 
     // MARK: The Edit menu
 
-    /// The window becomes key in the active app, within 5 s of the run loop.
+    /// What decides whether the app can become active, for the log of a failed `key-window`.
+    func activationFacts() -> String {
+        let me = NSRunningApplication.current
+        let front = NSWorkspace.shared.frontmostApplication
+        let policy: String
+        switch NSApp.activationPolicy() {
+        case .regular: policy = "regular"
+        case .accessory: policy = "accessory"
+        case .prohibited: policy = "prohibited"
+        @unknown default: policy = "unknown"
+        }
+        let window = host.window
+        return "policy \(policy), finished launching \(me.isFinishedLaunching), frontmost \(front?.localizedName ?? "none") (\(front?.bundleIdentifier ?? "no bundle")), bundle \(Bundle.main.bundleIdentifier ?? "none"), hidden \(NSApp.isHidden), can become key \(window.canBecomeKey), visible \(window.isVisible), on the active space \(window.isOnActiveSpace), occlusion visible \(window.occlusionState.contains(.visible)), screen \(StepRun.sizeWord(window.screen?.frame.size))"
+    }
+
+    /// The window becomes key in the active app, within 5 s of events: activation is
+    /// cooperative and arrives as an event, so `waitFor` takes and sends events.
     func makeKeyWindow() throws {
         let window = host.window
         if !window.isKeyWindow {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-            let deadline = Date().addingTimeInterval(5)
-            while !window.isKeyWindow, Date() < deadline {
-                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            fputs("boink-macos: before activation: \(activationFacts())\n", __stderrp)
+            _ = waitFor(5) {
+                // The app became active with no key window: the window asks again.
+                if NSApp.isActive, !window.isKeyWindow { window.makeKey() }
+                return window.isKeyWindow
             }
         }
         fputs("boink-macos: key window \(window.isKeyWindow), app active \(NSApp.isActive), first responder \(StepRun.className(window.firstResponder))\n", __stderrp)
         if !window.isKeyWindow {
+            fputs("boink-macos: after 5 s: \(activationFacts())\n", __stderrp)
             out.line("FAIL: the window did not become key in 5 s (app active \(NSApp.isActive))")
             throw Stop.failed
         }
