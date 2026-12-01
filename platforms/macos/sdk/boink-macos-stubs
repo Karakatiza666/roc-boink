@@ -1,0 +1,58 @@
+#!/bin/bash
+# boink-macos-stubs [PLATFORM_DIR]: the link stubs of the macOS platform, from this Mac's own
+# SDK (scripts/package-macos.sh puts this file in the SDK's bin/). Run it once after you unpack
+# the SDK, and again after the Command Line Tools change.
+#
+# It writes two things into PLATFORM_DIR/targets/ (default: the SDK's platforms/macos):
+# - arm64mac/*.tbd: the stubs of the libraries that main.roc's `arm64mac` inputs name
+#   (libobjc, the Swift runtime libraries Core, Dispatch and ObjectiveC, and the frameworks
+#   AppKit, CoreFoundation, CoreGraphics, Foundation and QuartzCore);
+# - macos-sysroot/: libSystem and those stubs with every stub they re-export, at their SDK
+#   paths, which roc's linker takes as its -syslibroot.
+# `roc build` then links an app with roc's own linker: no ld, swiftc or xcrun.
+#
+# The stubs are Apple's files. They are made on your Mac from your own SDK and are never in the
+# SDK archive. Needs the Command Line Tools (`xcode-select --install`), which give xcrun and
+# python3. Bash 3.2 (the macOS /bin/bash) is enough.
+set -eu
+
+die() { echo "boink-macos-stubs: $*" >&2; exit 1; }
+case $0 in */*) bin=${0%/*} ;; *) bin=. ;; esac
+bin=$(cd "$bin" && pwd -P)
+if [ $# -ge 1 ]; then
+	pf=$1
+elif [ -f "$bin/../platforms/macos/main.roc" ]; then
+	pf=$bin/../platforms/macos # the SDK: bin/ beside platforms/
+else
+	pf=$bin/.. # the repository: platforms/macos/sdk/
+fi
+[ $# -le 1 ] || die "usage: boink-macos-stubs [PLATFORM_DIR]"
+[ -f "$pf/main.roc" ] || die "$pf has no main.roc (name the platform directory)"
+pf=$(cd "$pf" && pwd -P)
+# The sysroot helper: libexec/ in the SDK, scripts/ in the repository.
+helper=$bin/../libexec/macos-sysroot.py
+[ -f "$helper" ] || helper=$bin/../../../scripts/macos-sysroot.py
+[ -f "$helper" ] || die "macos-sysroot.py is missing (the SDK's libexec/)"
+
+[ "$(uname -s)" = Darwin ] || die "this needs macOS: the stubs come from this Mac's SDK"
+sdk=$(xcrun --sdk macosx --show-sdk-path 2> /dev/null) || die "no macOS SDK: install the Command Line Tools (xcode-select --install)"
+[ -f "$sdk/usr/lib/libSystem.tbd" ] || die "$sdk has no usr/lib/libSystem.tbd"
+command -v python3 > /dev/null || die "no python3 (it comes with the Command Line Tools)"
+
+# The same lists as scripts/macos.sh (SDK_LIBS, SDK_FRAMEWORKS) and main.roc's `arm64mac` inputs.
+libs="usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd"
+frameworks="AppKit CoreFoundation CoreGraphics Foundation QuartzCore"
+
+target=$pf/targets/arm64mac
+mkdir -p "$target"
+roots="usr/lib/libSystem.tbd $libs"
+for f in $libs; do
+	cp "$sdk/$f" "$target/" || die "$f is not in $sdk"
+done
+for f in $frameworks; do
+	cp "$sdk/System/Library/Frameworks/$f.framework/$f.tbd" "$target/$f.tbd" || die "$f.tbd is not in $sdk"
+	roots="$roots System/Library/Frameworks/$f.framework/$f.tbd"
+done
+# shellcheck disable=SC2086
+python3 -I "$helper" "$sdk" "$pf/targets/macos-sysroot" $roots
+echo "boink-macos-stubs: $(cd "$target" && ls ./*.tbd | wc -l | tr -d ' ') stubs in $target, the sysroot in $pf/targets/macos-sysroot (from $sdk)"
