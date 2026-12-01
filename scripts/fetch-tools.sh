@@ -33,12 +33,15 @@ if [ ! -x "$root/tools/zig/zig" ]; then
 fi
 
 # Download Roc when it is missing or another nightly (a pin change in .roc-version).
-if [ ! -x "$root/tools/roc/roc" ] || ! "$root/tools/roc/roc" version | grep -q "nightly-$ROC_NIGHTLY"; then
+have=
+if [ -x "$root/tools/roc/roc" ]; then have=$("$root/tools/roc/roc" version) || have=; fi
+if [[ $have != *"nightly-$ROC_NIGHTLY"* ]]; then
   name=roc_nightly-$roc_asset-$ROC_NIGHTLY
   curl -sSfL -o "$tmp/roc.tar.gz" "https://github.com/roc-lang/nightlies/releases/download/nightly-$ROC_NIGHTLY/$name.tar.gz"
   mkdir -p "$tmp/roc" && tar -xzf "$tmp/roc.tar.gz" -C "$tmp/roc"
   mkdir -p "$root/tools/roc"
-  cp "$(find "$tmp/roc" -type f -name roc | head -1)" "$root/tools/roc/roc"
+  found=$(find "$tmp/roc" -type f -name roc)
+  cp "${found%%$'\n'*}" "$root/tools/roc/roc"
 fi
 
 if [ "$os" = Darwin ]; then

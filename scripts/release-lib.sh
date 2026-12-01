@@ -88,9 +88,10 @@ url_of() { sed -n "s/^$1 //p" "$2/urls.txt" | grep .; }
 # clean LOG: roc reported no error, and no warning outside a package that is not ours (roc
 # exits 1 on an error but still writes the output, and 2 when it only warns, so the report
 # decides).
+# (A here-string: under pipefail `printf | grep -q` ends with 141 when grep closes the pipe first.)
 clean() {
   local all upstream
   all=$(printf '%s\n' "$1" | grep -c '^── ● ')
   upstream=$(printf '%s\n' "$1" | grep -cE '^── ● .*roc/packages/[A-Za-z0-9]+/')
-  [ "$all" -eq "$upstream" ] && ! printf '%s\n' "$1" | grep -qE '^── ✗ |[1-9][0-9]* errors? and'
+  [ "$all" -eq "$upstream" ] && ! grep -qE '^── ✗ |[1-9][0-9]* errors? and' <<<"$1"
 }
