@@ -20,3 +20,5 @@
     (expect-count (css ".todo-list li") 1)
     (expect-text (css ".todo-list li:nth-child(1) label") "Second")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

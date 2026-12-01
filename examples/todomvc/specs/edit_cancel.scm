@@ -17,3 +17,5 @@
     (dblclick (css ".todo-list li:nth-child(1) label"))
     (expect-value (css ".todo-list li:nth-child(1) .edit") "Keep me")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

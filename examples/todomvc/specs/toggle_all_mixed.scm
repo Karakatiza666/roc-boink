@@ -18,3 +18,5 @@
     (expect-count (css ".todo-list li.completed") 3)
     (expect-text (css ".todo-count") "0 items left")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

@@ -33,3 +33,5 @@
     (expect-text (css "#state") "error: The request timed out")
     (expect-pending-effects 0)
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

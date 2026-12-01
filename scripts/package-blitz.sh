@@ -30,7 +30,8 @@
 #         packages/core, packages/html, packages/ui   the Roc packages (with their CSS)
 #         examples/blitz/        counter, todos (Tailwind), windows, todomvc_tpl (TodoMVC
 #                                from a template); examples/widgets
-#         THIRD_PARTY_LICENSES.md, README.md
+#         LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md, licenses/ (made by
+#                                scripts/blitz-licenses.py), README.md
 #       No other .roc goes in: one there (spec.roc, a test's leftover) fails the packaging.
 #       SKIP_BUILD=1 reuses the last build (`build`).
 #   scripts/package-blitz.sh build [STEP...]
@@ -161,52 +162,6 @@ PY
 	rm -rf "$work"
 }
 
-licenses() { # out
-	local out=$1
-	{
-		echo "# Third-party licenses"
-		echo
-		echo "A Boink desktop executable contains code from the projects below. The Rust"
-		echo "crates (with their licenses as their authors declare them) are listed from"
-		echo "\`cargo metadata\` of the host; their full license texts are in each crate's source."
-		echo
-		echo "## Rust crates linked into libhost.a"
-		echo
-		echo "| Crate | Version | License |"
-		echo "|---|---|---|"
-		(cd "$PF/host" && "$CARGO" metadata --format-version 1 --offline --filter-platform x86_64-unknown-linux-gnu 2> /dev/null) | python3 -I -c '
-import json, sys
-m = json.load(sys.stdin)
-ids = set()
-res = m.get("resolve") or {}
-for n in res.get("nodes", []):
-    ids.add(n["id"])
-for p in sorted(m["packages"], key=lambda p: (p["name"], p["version"])):
-    if p["id"] in ids and p["name"] not in ("roc-boink-blitz-host", "boink-sched"):
-        print("| %s | %s | %s |" % (p["name"], p["version"], p.get("license") or "see the crate"))
-'
-		echo
-		echo "## Noto Sans (SIL Open Font License 1.1; the bundled UI font, Latin subsets)"
-		echo
-		echo '```'
-		cat "$PF/host/fonts/OFL.txt"
-		echo '```'
-		echo
-		echo "## Zig standard library and compiler_rt (MIT; the engine is Zig)"
-		echo
-		echo '```'
-		cat tools/zig/LICENSE 2> /dev/null || echo "MIT License, Copyright (c) Zig contributors"
-		echo '```'
-		echo
-		echo "## LLVM libunwind (Apache-2.0 WITH LLVM-exception; targets/x64glibc/libunwind.a, built by Zig)"
-		echo
-		echo "## glibc stub libraries (targets/x64glibc/*.so.*): symbol tables made by Zig, no glibc code; the"
-		echo "## executable uses the system's glibc (LGPL-2.1-or-later) at run time."
-		echo
-		echo "## Roc builtins (UPL-1.0): https://github.com/roc-lang/roc/blob/main/LICENSE"
-	} > "$out"
-}
-
 sdk() {
 	local version=${1:-0.0.1} out=${2:-dist/blitz-${1:-0.0.1}}
 	local name="roc-boink-blitz-$version-x86_64-linux"
@@ -259,7 +214,8 @@ sdk() {
 	cp examples/blitz/counter.roc examples/blitz/todos.roc examples/blitz/todos.css examples/blitz/tw.css examples/blitz/windows.roc "$stage/examples/blitz/"
 	cp examples/blitz/todomvc_tpl/app.roc examples/blitz/todomvc_tpl/TodoMvc.boink "$stage/examples/blitz/todomvc_tpl/"
 	cp examples/widgets/Widgets.roc examples/widgets/blitz.roc "$stage/examples/widgets/"
-	licenses "$stage/THIRD_PARTY_LICENSES.md"
+	# LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md and licenses/.
+	CARGO=$CARGO python3 -I scripts/blitz-licenses.py "$stage" || { echo "package-blitz: the license files are not complete" >&2; exit 1; }
 	cat > "$stage/README.md" <<EOF
 # Boink Blitz $version (x86_64 Linux, glibc 2.31 or newer)
 
@@ -300,8 +256,9 @@ Executables need libc, libm, libpthread, libdl and librt at run time; Wayland or
 Vulkan or OpenGL, fontconfig and AT-SPI are used when present. \`roc build\` keeps
 symbols: \`strip\` an executable before shipping it. The host's options:
 \`--boink-size WxH\`, \`--boink-check\` (render law and convention checks), \`--boink-run\` (no
-window: command-line tools), \`--boink-ui FILE\` (the headless test harness). Licenses of
-the code inside an executable: THIRD_PARTY_LICENSES.md.
+window: command-line tools), \`--boink-ui FILE\` (the headless test harness). Licenses: LICENSE
+(Boink), THIRD_PARTY_LICENSES.md (the code inside an executable), THIRD_PARTY_NOTICES.md
+and licenses/.
 EOF
 	mkdir -p "$out"
 	out=$(cd "$out" && pwd)

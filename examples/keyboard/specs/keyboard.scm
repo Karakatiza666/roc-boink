@@ -26,3 +26,5 @@
     (press "z")
     (expect-text (css "#keys-seen") "Keys seen: 6")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

@@ -39,3 +39,5 @@
     (expect-text (css ".todo-list li:nth-child(2) label") "Two")
     (expect-text (css ".todo-list li:nth-child(3) label") "Three")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

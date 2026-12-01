@@ -599,9 +599,10 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
 	cross_step blitz-cross-linux-arm64 aarch64-unknown-linux-gnu
 	# The SDK's builds, one job each (a cold build of all of them takes about 720 s, PK2),
-	# then the smoke on them.
+	# then the mutants of the license checks and the smoke.
 	pk_jobs=()
 	for s in $(scripts/package-blitz.sh steps); do pk_jobs+=("scripts/package-blitz.sh build $s"); done
+	pk_jobs+=("python3 -I tests/release/licenses_test.py --crates")
 	capped_jobs blitz-release-smoke "${pk_jobs[@]}" "env ROC=$ROC SKIP_BUILD=1 scripts/package-blitz.sh smoke"
 else
 	skip blitz-host "no cargo (rustup installs it)"

@@ -29,3 +29,5 @@ main! = |_args| {
 	browser.close!()?
 	Ok({})
 }
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

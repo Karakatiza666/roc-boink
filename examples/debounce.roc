@@ -54,3 +54,5 @@ view =
 			el("p", [attr("id", "searches")], [text_of(|m| "searches: ${m.searches.to_str()}")]),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

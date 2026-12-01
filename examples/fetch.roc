@@ -76,3 +76,5 @@ view =
 			el("p", [attr("id", "state")], [text_of(|m| m.state)]),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

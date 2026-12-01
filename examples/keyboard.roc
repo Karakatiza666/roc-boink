@@ -44,3 +44,5 @@ view =
 			listening(keyboard("keydown", ["Escape"], True, |_, m| { ..m, escapes: m.escapes + 1 })),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

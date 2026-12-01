@@ -40,3 +40,5 @@
     (expect-focused (css "#open"))
     (expect-text (css "#counts") "opened 4, confirmed 2, closed 4")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

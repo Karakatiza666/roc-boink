@@ -75,3 +75,5 @@ for (const [name] of ops) {
 }
 console.log(`\nms, median of ${runs} runs (half for 10k rows, at least 3), ${warmup} warmup runs.`);
 console.log('script: the click (host and DOM writes). total: script plus forced style and layout.');
+
+// Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

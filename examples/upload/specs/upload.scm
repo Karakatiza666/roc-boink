@@ -29,3 +29,5 @@
     (expect-text (css "#picked") "picked: drop.txt (3 bytes, text/plain)")
     (until 3000 (expect-text (css "#hash") "sha256: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

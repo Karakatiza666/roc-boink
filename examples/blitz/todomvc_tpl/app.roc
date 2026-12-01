@@ -30,3 +30,5 @@ view = TodoMvc.view
 # The op list for the `ops` flavor (scripts/blitz.sh).
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = TodoMvc.ops
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

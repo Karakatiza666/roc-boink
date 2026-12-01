@@ -137,3 +137,5 @@ view =
 			el("p", [attr("id", "saved")], [text_of(|m| m.saved)]),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

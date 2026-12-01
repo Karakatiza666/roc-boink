@@ -117,3 +117,5 @@ nouns = ["table", "chair", "house", "bbq", "desk", "car", "pony", "cookie", "san
 		<span class="preloadicon glyphicon glyphicon-remove" aria-hidden="true"></span>
 	</div>
 </div>
+
+<!-- Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed. -->

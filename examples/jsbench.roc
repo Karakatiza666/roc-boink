@@ -167,3 +167,5 @@ row =
 			el("td", [class("col-md-6")], []),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

@@ -91,3 +91,5 @@ main! = |_args| {
 		Err(BrowserTestsFailed)
 	}
 }
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

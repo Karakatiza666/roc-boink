@@ -40,3 +40,5 @@ view =
 			show(|m| !m.paused, every(1000, |t, m| { ..m, level: m.level + 1, now: t })),
 		],
 	)
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

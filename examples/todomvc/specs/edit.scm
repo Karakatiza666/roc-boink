@@ -24,3 +24,5 @@
     (expect-value (css ".todo-list li:nth-child(1) .edit") "Buy oat milk")
     (press (css ".todo-list li:nth-child(1) .edit") "Escape")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

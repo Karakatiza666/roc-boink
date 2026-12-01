@@ -15,3 +15,5 @@
     (expect-css (css ".todo-list>li .destroy") display "none")
     (expect-absent (css ".todo-list>li .destroy"))
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

@@ -43,6 +43,7 @@ Parts of this repository are copied or adapted from [Joy](https://github.com/nic
 | `tests/e2e/jsbench_test.roc` | `tests/apps/jsbench_keyed.roc`, `tests/check_jsbench.mjs` |
 | `examples/todomvc/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/index.html`, and `www/style.css` unchanged |
 | `examples/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, its tests (now specs) and their helpers, `www/index.html`, and `www/style.css` unchanged |
+| `examples/blitz/todomvc_tpl/` | `examples/todomvc/`: what the app does and its DOM, through `examples/todomvc_tpl/` |
 | `tests/e2e/Browser.roc` | `tests/e2e/` |
 | `tests/e2e/run.roc` | `tests/e2e/` |
 | `tests/e2e/counter_test.roc` | `tests/e2e/` |

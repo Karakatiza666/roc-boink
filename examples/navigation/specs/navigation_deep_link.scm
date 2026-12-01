@@ -9,3 +9,5 @@
     (expect-text (css "#query") "Current query: deep link")
     (expect-current-location "/navigation/?q=deep%20link")
     (expect-law)))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

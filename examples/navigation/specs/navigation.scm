@@ -28,3 +28,5 @@
     (click (css "#reload"))
     (expect-text (css "#query") "Current query:")
     (expect-current-location "/navigation/?reloaded=1")))
+
+; Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.

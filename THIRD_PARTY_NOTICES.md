@@ -7,7 +7,7 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | You use | It contains third-party code from |
 |---|---|
 | A Boink web platform bundle (`roc-boink-web*`: `host.wasm`, `runtime.js`, Roc modules), or a web app built with it | Joy, roc-cloudflare-workers, Roc glue, Zig (with musl and LLVM compiler-rt) |
-| The `boink` command | Zig (with musl and LLVM compiler-rt) |
+| The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
 | The tree-sitter grammar for `.boink` | tree-sitter (generated parser and its headers) |

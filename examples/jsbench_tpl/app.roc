@@ -25,3 +25,5 @@ view = Bench.view
 # The op list for the release-ops platform flavor (scripts/roc-build-app.sh).
 ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 ops = Bench.ops
+
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
