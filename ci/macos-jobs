@@ -22,6 +22,8 @@
 #              recorded when there is none (scripts/macos.sh ax); APP `all`: every example
 #   shot APP   (apps job, reported) screenshots, light and dark, in the shots-OS artifact; APP `all` (the same line also feeds the releases job, below)
 #   window APP (apps job) resize and close, gated; the key view loop and full screen, reported
+#   keys APP   (apps job, reported) probes of undo and of the key view loop: tests/macos/keys-<APP less _tpl>.steps
+#              (scripts/macos.sh keys APP); todos_tpl, gallery_tpl
 #   timings    the benchmark's times (tests/macos/bench.md): bench_rows_tpl and bench_grid_tpl
 #              launched with BOINK_TIMING on the release host and the test host, three times
 #              each, then their bench specs three times on the test host
@@ -46,9 +48,16 @@
 #              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify),
 #              with the Command Line Tools 16.4 and with the SDK of Xcode 26.3; no archive upload
 #   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
-#   axprobe    the accessibility tree of Counter.app and, as the control, of Calculator, read by another
-#              process (scripts/macos-axprobe.swift) and by System Events; a report
-# This run only (the full list is in ci/macos-jobs.full): 3 Mac runners, no waves.
+#   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
+#              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
+# This run only (the full list is in ci/macos-jobs.full): 1 Mac runner, then 2, then 3.
+typecheck
+keys todos_tpl
+keys gallery_tpl
+release counter_tpl
+release stopwatch_tpl
+release http_fetch_tpl
+release about_tpl
 axprobe
 release-sdk
 outside
