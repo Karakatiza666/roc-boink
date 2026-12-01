@@ -89,18 +89,19 @@ build() { # dir app [bare]
 		note '```'
 		tail -15 "$dir/out/$app.build.log" | tee -a "$SUMMARY"
 		note '```'
+		return 1
 	fi
-	return 0
 }
 
 launch() { # dir app
 	local exe=$1/out/$2 code=0
-	[ -x "$exe" ] || { note "- launch $2: no executable"; return 0; }
+	[ -x "$exe" ] || { note "- launch $2: no executable"; return 1; }
 	env BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$exe" > "$1/out/$2.out" 2> "$1/out/$2.err" || code=$?
-	if grep -q '^boink-timing:' "$1/out/$2.err"; then
+	if [ "$code" = 0 ] && grep -q '^boink-timing:' "$1/out/$2.err"; then
 		note "- launch $2: **runs** (exit $code), $(grep -m1 '^boink-timing:' "$1/out/$2.err" | cut -c1-80)"
 	else
-		note "- launch $2: **no boink-timing line** (exit $code); stderr: $(head -c 300 "$1/out/$2.err" | tr '\n' ' ')"
+		note "- launch $2: **no boink-timing line, or a failed exit** (exit $code); stderr: $(head -c 300 "$1/out/$2.err" | tr '\n' ' ')"
+		return 1
 	fi
 }
 

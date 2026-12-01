@@ -676,33 +676,41 @@ jobs:
         continue-on-error: true
         shell: bash
         run: scripts/macos.sh typecheck 2>&1 | tee outside-typecheck.log
+      # The gate of the job: both apps must build and run. The steps after it still run.
       - name: (a) stubs generated from the CLT SDK
-        continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
           echo "#### (a) stubs from the CLT SDK" | tee -a .tmp/outside/summary.md
+          echo "- SDKs of the Command Line Tools: $(ls /Library/Developer/CommandLineTools/SDKs | tr '\n' ' ')" | tee -a .tmp/outside/summary.md
           scripts/macos-outside.sh stubs "$RUNNER_TEMP/user/a" 2>&1 | tee outside-a-stubs.log
+          fails=0
           for app in counter_tpl stopwatch_tpl; do
-            scripts/macos-outside.sh build "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log
-            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log
+            scripts/macos-outside.sh build "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log || fails=$((fails + 1))
+            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/a" "$app" 2>&1 | tee -a outside-a.log || fails=$((fails + 1))
           done
+          echo "- **(a): $fails of 4 checks (build and launch of 2 apps) failed**" | tee -a .tmp/outside/summary.md
+          [ $fails = 0 ] || { echo "::error::outside (a): $fails of 4 builds and launches failed"; exit 1; }
       - name: (b) no Apple tools, stubs from the build (measured, not shipped)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
           echo "#### (b) no Apple tools, the checkout's stubs" | tee -a .tmp/outside/summary.md
           scripts/macos-outside.sh bundled "$RUNNER_TEMP/user/b" 2>&1 | tee outside-b-stubs.log
+          fails=0
           for app in counter_tpl stopwatch_tpl; do
-            scripts/macos-outside.sh build "$RUNNER_TEMP/user/b" "$app" bare 2>&1 | tee -a outside-b.log
-            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/b" "$app" 2>&1 | tee -a outside-b.log
+            scripts/macos-outside.sh build "$RUNNER_TEMP/user/b" "$app" bare 2>&1 | tee -a outside-b.log || fails=$((fails + 1))
+            scripts/macos-outside.sh launch "$RUNNER_TEMP/user/b" "$app" 2>&1 | tee -a outside-b.log || fails=$((fails + 1))
             if cmp -s "$RUNNER_TEMP/user/a/out/$app" "$RUNNER_TEMP/user/b/out/$app"; then
               echo "- $app: (a) and (b) are byte-identical" | tee -a .tmp/outside/summary.md
             else
               echo "- $app: (a) and (b) differ (or one is missing)" | tee -a .tmp/outside/summary.md
             fi
           done
+          echo "- **(b): $fails of 4 checks (build and launch of 2 apps) failed (a report)**" | tee -a .tmp/outside/summary.md
+          [ $fails = 0 ] || { echo "::warning::outside (b): $fails of 4 builds and launches failed"; exit 1; }
       - name: job summary
         if: always()
         shell: bash
