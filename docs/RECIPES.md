@@ -353,10 +353,11 @@ ENTRYPOINT ["/server"]
 
 ## Outside this repo
 
-The release bundles (README, [Release](../README.md#release)) are `boink` (core), `boink-html`, `boink-signals` (the web platform, release host) and `boink-signals-check` (check host and render law). With them:
+The release bundles (README, [Release](../README.md#release)) are `roc-boink-core`, `roc-boink-html`, `roc-boink-html-widgets` (the components, alias `ui`) and the web platform: `roc-boink-web` (release host) and `roc-boink-web-check` (check host and render law), and for template apps `roc-boink-web-templates` and `roc-boink-web-templates-check`. With them:
 
 | What | How |
 |---|---|
-| A hand-written web app (no `.boink` files) | The app header names the bundle URLs from `urls.txt` in place of the relative paths (README, Release); build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `runtime.js` from the release |
+| A hand-written web app (no `.boink` files) | The app header names the bundle URLs (`header.roc`) in place of the relative paths; build it with `roc build --target=wasm32 ...` as the README shows; host it as in recipe 1 or recipe 2, with `roc-boink-runtime.js` from the release |
+| A template app | The header of `header-templates.roc`; `boink gen .`, then the same `roc build`. The app exposes `ops` (README, Release) |
 | The server of recipe 2 | `examples/spa/server/main.roc` imports only basic-webserver and `http`, so it builds as it is outside the repo |
-| Template apps, recipe 3 | Built from a checkout of this repo: `scripts/roc-build-app.sh` and `scripts/ssr.sh` pick the platform flavor that runs a template's op list, which the release bundles do not carry |
+| SSR with hydration, recipe 3 | The client's platform is `roc-boink-web-templates`, the server's is basic-webserver. Client, server and the package of the page name the same `roc-boink-core` and `roc-boink-html` URLs; `boink gen --target=html lib` writes the page module, then `roc build` builds the client and the server |

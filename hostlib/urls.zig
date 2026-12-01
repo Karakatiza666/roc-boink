@@ -1,3 +1,4 @@
+//! The shape of `refuses` is adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 //! The URLs a page refuses, for the check host's console line (platforms/web/host/host.zig).
 //! The page's rule is `refuses` of runtime.js and `View.refuses`; test/urls.txt holds all three.
 

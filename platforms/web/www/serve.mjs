@@ -1,5 +1,5 @@
 // Dev server for the Boink examples, adapted from Joy's www/serve.mjs
-// (licenses/joy/). Run from the repo root: node platforms/web/www/serve.mjs <port> <opt>
+// (Apache-2.0, licenses/joy/), changed. Run from the repo root: node platforms/web/www/serve.mjs <port> <opt>
 // Each app is under its own prefix, for example /counter/. The wasm comes
 // from build/<opt>/<app>.wasm. A page
 // with the marker <!--ssr--> gets build/<opt>/<app>.html there. A page URL with

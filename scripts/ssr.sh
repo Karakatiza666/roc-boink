@@ -28,7 +28,7 @@ mkdir -p "$TMPDIR"
 
 die() { echo "ssr.sh: $*" >&2; exit 1; }
 
-# roc exits 0 even when it reports errors, and 2 when it only warns. A warning in a
+# roc exits 1 on an error but still writes the output, and 2 when it only warns. A warning in a
 # downloaded release (roc/packages/<hash>/) is not ours and does not fail the step.
 ours_clean() {
   local all upstream

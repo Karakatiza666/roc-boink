@@ -1,3 +1,4 @@
+//! Adapted from Joy's host (niclas-ahden/joy, Apache-2.0; licenses/joy/): ported to Zig, changed.
 //! Keyed reconcile plan for an `each`: which old item each new key keeps, and
 //! which kept items stay in place (one LIS). The rest move.
 

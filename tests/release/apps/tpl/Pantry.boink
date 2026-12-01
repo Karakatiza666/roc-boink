@@ -1,0 +1,28 @@
+<script module lang="roc">
+start : Model
+start = { filter: "", lines: [{ id: "rice", n: 1 }, { id: "beans", n: 2 }] }
+</script>
+
+<script lang="roc">
+Line : { id : Str, n : U64 }
+
+Model : { filter : Str, lines : List(Line) }
+
+total : List(Line) -> U64
+total = |lines| lines.fold(0, |sum, l| sum + l.n)
+</script>
+
+<section id="pantry">
+	<input id="filter" bind:value={filter} />
+	{#if filter == ""}
+		<p id="hint">all lines</p>
+	{:else}
+		<p id="hint">lines like {filter}</p>
+	{/if}
+	<ul id="lines">
+		{#each lines as line (line.id)}
+			<li><span class="n">{line.id}: {line.n.to_str()}</span><button class="more" onclick={|_| line.n = line.n + 1}>+</button></li>
+		{/each}
+	</ul>
+	<p id="total">total {total(lines).to_str()}</p>
+</section>

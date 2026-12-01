@@ -1,3 +1,4 @@
+// Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 // The web dev server of `boink dev` (docs/TEMPLATES_DESIGN.md 12.1, D1). boink starts it; do not
 // run it alone: node dev.mjs <port> <app www dir> <build dir>
 //
@@ -16,8 +17,8 @@
 // sessionStorage; dev-client.js saves it when the page goes). The page posts its line
 // (`kept (N bytes)` or `not kept: <reason>; fresh start`) to /__boink/keep, and the server
 // prints it on stderr, which is boink's terminal. runtime.js itself does not change.
-// The server ends when stdin ends (boink stopped). Nothing here is in a release build:
-// the release copies runtime.js only (scripts/release.sh).
+// The server ends when stdin ends (boink stopped). Nothing here is in a release build of an
+// app: of the release bundles only the check platforms have it (scripts/release.sh).
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';

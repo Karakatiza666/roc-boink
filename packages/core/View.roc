@@ -1,3 +1,4 @@
+# The shape of `refuses` is adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 import Out
 import Attr
 import Ctx

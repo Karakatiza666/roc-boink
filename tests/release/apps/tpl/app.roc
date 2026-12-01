@@ -1,0 +1,29 @@
+app [Model, init!, ops, view] {
+	core: "@CORE@",
+	html: "@HTML@",
+	pf: platform "@PLATFORM@",
+}
+
+import core.Ctx
+import core.Template
+import core.TestHost
+import core.View
+import Pantry
+
+# A pantry list from a template, Pantry.boink (`boink gen` writes Pantry.roc). `ops` is the op
+# list of the template; the roc-boink-web-templates platforms run it.
+Model : Pantry.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| Pantry.start
+
+view : View(Model)
+view = Pantry.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Pantry.ops
+
+expect {
+	h = TestHost.start(view, Pantry.start).fire_on("button", 1, "click", "")
+	h.lawful() and h.html().contains("total 4")
+}

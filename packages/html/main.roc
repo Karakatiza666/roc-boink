@@ -2,7 +2,7 @@
 ## other HTML names, over the core view IR, and `Anim`, the CSS animation
 ## engine (docs/ANIMATION_ENGINES.md 2, 3). Apps use the same `core` URL as
 ## this package and the platform.
-## Release name `boink-html`; apps import it as `html`.
+## Release name `roc-boink-html`; apps import it as `html`.
 package [Anim, Html] {
 	core: "../core/main.roc",
 	roc: "nightly-2026-11-15-f25da45",

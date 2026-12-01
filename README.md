@@ -17,9 +17,9 @@ The block platform has three layers, each its own Roc package:
 
 | Layer | Directory | Release name | Header alias | Content |
 |---|---|---|---|---|
-| 1, block runtime | `platforms/web/` | `boink-signals` | `pf` | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
-| 2, core | `packages/core/` | `boink` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
-| 3, HTML frontend | `packages/html/` | `boink-html` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
+| 1, block runtime | `platforms/web/` | `roc-boink-web` | `pf` | Template lowering, hosted effects, the Zig host (`targets/wasm32/host.wasm`), `www/runtime.js` |
+| 2, core | `packages/core/` | `roc-boink-core` | `core` | `View` (the view IR and its static render), `Lift` and `Lens` (typed lifting), `Ctx` and `Await` (effects), `Out`, `Attr`, `TestHost` (pure test backend) |
+| 3, HTML frontend | `packages/html/` | `roc-boink-html` | `html` | `Html`: `el`, `text_of`, `on_click`, `each`, `focus`, subscriptions |
 
 The platform and `html` depend on `core`. An app depends on all three, with the same `core` path or URL, so all of them see one nominal `View` type. The release name is the name of a bundle in a release (`urls.txt`, `CHANGELOG.md`); the header alias is the short name an app header gives it (Roc aliases cannot contain `-`).
 
@@ -38,7 +38,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 | `hostlib/` | Host code of the block host, and the engine the hosts share (`hostlib/engine/`). See [hostlib/README.md](hostlib/README.md) |
 | `experiments/` | Design prototypes |
 | `licenses/` | Licences of code taken from other projects: [Joy](licenses/joy/README.md) |
-| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles) |
+| `scripts/` | `fetch-tools.sh` (toolchain), `roc-build-app.sh`, `e2e-web.sh`, `bench.sh`, `prerender.mjs` (used by the build), `release.sh` (release bundles), `release-apps.sh` (apps on the bundles alone) |
 | `build.zig` | Builds the hosts, the apps, and runs the tests |
 
 ## Setup
@@ -61,7 +61,8 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `tools/zig/zig build e2e-web-1` .. `e2e-web-7` | The seven parts of the Boink browser suite (`tests/e2e/parts.txt`, one CI step each). A new test needs a line there |
 | `scripts/react.sh check`, `update` | The counts of the specs' `expect-react` checkpoints against their records, `DIR/NAME.react` beside each spec (`docs/BOINK_SPECS.md` 17.5). Every spec gate ends with `check`, which prints one line per changed count. A change that moves a count runs `update`, which writes the record and prints the changes, and commits the record in the same commit |
 | `tools/zig/zig build bench` | js-framework-benchmark operations on the block host. Same port as `e2e-web`: do not run both at once |
-| `tools/zig/zig build release` | Bundles `boink` (`packages/core`), `boink-html` (`packages/html`) and `boink-signals` (the block platform, release and check flavors) into `dist/<version>/` (see [Release](#release)) |
+| `tools/zig/zig build release` | Bundles `roc-boink-core` (`packages/core`), `roc-boink-html` (`packages/html`), `roc-boink-html-widgets` (`packages/ui`) and `roc-boink-web*` (the web platform, four flavors) into `dist/<version>/` (see [Release](#release)) |
+| `tools/zig/zig build release-apps` | Bundles a release into `.tmp/release-apps/dist`, then builds apps that use only its bundles (a hand-written SPA, a template SPA, SSR with hydration) and runs them in headless Chromium |
 
 | Option | Default | Effect |
 |---|---|---|
@@ -71,7 +72,8 @@ scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .ro
 | `-De2e-web-port=<port>` | `8788` | Boink dev server port |
 | `-Dboink-release` | off | Build the Boink examples with the release host and no render law check (the browser tests need the check build) |
 | `-Dversion=<v>` | `0.0.1` | Version of `zig build release` |
-| `-Drelease-url=<url>` | GitHub release of the version | Base URL that the release bundles will be downloaded from |
+| `-Drelease-url=<url>` | `https://github.com/Karakatiza666/roc-boink/releases/download/<version>` | Base URL that the release bundles will be downloaded from |
+| `-Drelease-out=<dir>` | `dist/<version>` | Output directory of `zig build release`. A release that is there is replaced |
 
 ### Capped jobs
 
@@ -100,7 +102,8 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build test-native` (64 to 78 s) | 1.1 GiB | medium |
 | `zig build test-node -Dprebuilt-apps` (22 s; 228 to 335 s when it builds the apps) | 1.2 GiB | medium |
 | `zig build e2e-native` (8 s) | 1.3 GiB | medium |
-| `zig build release` | 184 MiB | medium |
+| `zig build release` (6 s) | 576 MiB | medium |
+| `zig build release-apps` (68 s) | 689 MiB | medium |
 | `zig build dvui-check` | 395 MiB | medium |
 | `zig build spec-dvui` | 1.3 GiB | medium |
 | `zig build dvui-tpl` | 1.3 GiB | medium |
@@ -381,24 +384,33 @@ Estimates for macOS (AppKit), from [docs/TEMPLATE_TARGETS.md](docs/TEMPLATE_TARG
 
 ## Release
 
-`tools/zig/zig build release` builds the hosts, then `scripts/release.sh` writes to `dist/<version>/`:
+`tools/zig/zig build release` builds the hosts and `boink`, then `scripts/release.sh` writes to `dist/<version>/`:
 
 | File | Content |
 |---|---|
-| `<hash>.tar.zst` (4 files) | `boink`, `boink-html`, `boink-signals` (the platform with the release host) and `boink-signals-check` (the platform with the check host and the render law check). `urls.txt` says which is which |
-| `urls.txt` | One line per bundle: release name, then URL |
-| `header.roc` | An app header with the release platform and both packages |
-| `runtime.js` | The browser runtime. The same file is in every platform bundle, in `www/` |
+| `roc-boink-core-<hash>.tar.zst` | The core package |
+| `roc-boink-html-<hash>.tar.zst` | The HTML package |
+| `roc-boink-html-widgets-<hash>.tar.zst` | The components package (`packages/ui` with `ui.css`, alias `ui`) |
+| `roc-boink-web-<hash>.tar.zst` | The web platform with the release host |
+| `roc-boink-web-check-<hash>.tar.zst` | The web platform with the check host and the render law check, for development, with the files of `boink dev` (`www/dev.mjs`, `www/dev-client.js`, `www/index.html`) |
+| `roc-boink-web-templates-<hash>.tar.zst` | `roc-boink-web` for an app with `.boink` templates (it exposes `ops`) |
+| `roc-boink-web-templates-check-<hash>.tar.zst` | `roc-boink-web-check` for such an app |
+| `roc-boink-runtime.js` | The browser runtime. The same file is in every platform bundle (`www/runtime.js`) |
+| `urls.txt` | One line per bundle: name, then URL |
+| `manifest.json` | Version, commit, Roc version, base URL, and for each bundle and the runtime: name, hash, file, URL, SHA-256, bytes |
+| `header.roc`, `header-templates.roc` | An app header with the release platform and both packages, for a hand-written app and for a template app |
+| `SHA256SUMS` | The checksums of the other files (`sha256sum -c SHA256SUMS`) |
+| `LICENSE`, `THIRD_PARTY_NOTICES.md`, `licenses-*` | The licenses. They are in every bundle too (there `licenses/`) |
 
-A bundle file name is the hash of its content (Roc checks it), so the release names are only in `urls.txt`. `boink-html` and the platforms hold the URL of `boink`. So the script bundles `boink` first and puts its URL in the others. `roc bundle` downloads the URL dependencies of a package to check them, so the script serves `dist/<version>/` on a local port (8799, or `RELEASE_PORT`) while it runs, and Roc then finds `boink` in its cache by hash. Upload all files of `dist/<version>/` to the release URL (default `https://github.com/Karakatiza666/roc-shpadoinkle/releases/download/<version>`).
+A bundle file is `<name>-<hash>.tar.zst`. Roc checks the hash of the content, and takes the rest of the URL as the identity of the package, so the name is the same in every release and holds no version. `roc-boink-html` and the platforms hold the URL of `roc-boink-core`, so a release is for one base URL: `-Drelease-url` moves it, and a new version gives new bundles. The script ends with a check of the release from an empty Roc cache: it serves the bundles on a free port of `127.0.0.1` and runs `roc deps` and `roc check` on apps that name the release URLs. `dist/<version>/` is replaced only when all of this passed. Every header of a release names `roc-boink-core` by its one URL. Before an upload, run `RELEASE_GATE=1 tools/zig/zig build release-apps`: with `RELEASE_GATE=1` a Roc nightly that the basic-webserver release is not built for fails the run, and without it the SSR app is skipped with a warning. Upload its files to the release URL.
 
-To use a release in an app:
+To use a release in an app, take the header from `header.roc`:
 
 ```roc
 app [Model, init!, view] {
-	pf: platform "<boink-signals URL>",   # or boink-signals-check while developing
-	core: "<boink URL>",
-	html: "<boink-html URL>",
+	pf: platform "<roc-boink-web URL>",   # or roc-boink-web-check while developing
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
 }
 
 import html.Html exposing [el, text, text_of, on_click]
@@ -407,10 +419,33 @@ import core.Ctx
 ```
 
 ```sh
-roc build --opt=speed --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+roc build --opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
 ```
 
-`www/index.html` imports `runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with the check platform. Storage (`storage_get!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.
+An app with templates takes the header from `header-templates.roc`, exposes the op list of its template, and runs `boink gen` (`tools/zig/zig build boink` makes `zig-out/bin/boink`) before the same `roc build`:
+
+```roc
+app [Model, init!, view, ops] {
+	pf: platform "<roc-boink-web-templates URL>",   # or roc-boink-web-templates-check
+	core: "<roc-boink-core URL>",
+	html: "<roc-boink-html URL>",
+}
+
+import core.Ctx
+import core.Template
+import core.View
+import Page
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Page.ops
+```
+
+```sh
+boink gen .    # Page.boink to Page.roc
+roc build --opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576 --output=www/app.wasm app.roc
+```
+
+`www/index.html` imports `roc-boink-runtime.js` and calls `mount({ wasm: './app.wasm', root, flags: '', check })`, as `platforms/web/www/index.html` does. Set `check: true` only with a check platform. Storage (`storage_get!` and the rest) keeps its keys under the mount option `storagePrefix`; the default is the path of the wasm URL and `:` (`/todos/app.wasm:` for `./app.wasm` on `/todos/`), so two apps on one origin keep apart and the app does not see the dev server's `boink-dev-keep`. Pass `storagePrefix` when the app's wasm URL changes between releases, or to share keys between apps.
 
 ## Run an app
 

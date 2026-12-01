@@ -46,7 +46,7 @@ keeps the generators before S2, for the record.
 | ops-keep.roc | O K | sed in `scripts/roc-build-app.sh`, each template app build with `keep` | boink `keepPlan`; since S7 `scripts/roc-build-app.sh` only with its `keep` word (test only) |
 | dev.roc | O D | build.zig `devPlatform` | `zig/boink/src/dev.zig` |
 | dev-keep.roc | O D K | build.zig `keepFlavor(devPlatform)` | boink `keepPlan` swap |
-| 2 release bundles (`boink-signals`, `-check`; the `-gates` and `-gates-check` bundles are gone since C3) | R, (none) | `scripts/release.sh` `platform()`, its own edits | `urls.txt` |
+| 4 release bundles: `roc-boink-web`, `roc-boink-web-check`, `roc-boink-web-templates`, `roc-boink-web-templates-check` (one flavor each: Roc enters a URL platform only through main.roc of its bundle) | R; (none); O R; O | `scripts/release.sh` `platform()`, its own edits | `urls.txt` |
 
 ### 2.2 Desktop (`platforms/desktop/`)
 

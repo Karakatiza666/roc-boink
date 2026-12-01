@@ -914,7 +914,7 @@ Not decided. Closures in the model (a view or a handler held as data) rule out 1
 | Save to paint of the new page (100 ms poll, one settle poll, build, reload) | 780 to 850 ms | 290 to 370 ms |
 | Save to overlay (syntax error) | 130 to 210 ms | 320 ms |
 
-Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` copies only `runtime.js` from `www/`. A release wasm built with the new boink is byte-identical to one built with the boink before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `boink dev` and does not change.
+Release: the dev code is in new files only (`dev.mjs`, `dev-client.js`, `dev.zig`). `runtime.js` and the host do not change, and `scripts/release.sh` puts `dev.mjs`, `dev-client.js` and `index.html` into the check bundles only. A release wasm built with the new boink is byte-identical to one built with the boink before D1 (TodoMVC L3 and template, the D1 commit message has the hashes). A template app builds on the check platform (`main.roc`, the view lowered), not on the `ops` flavor of `scripts/roc-build-app.sh`; pass `--replace-dep` for another platform. The desktop loop (`tests/desktop/dev/run.sh`, `host/src/dev.rs`) does not use `boink dev` and does not change.
 
 **D2 result (2026-11-24).** Level 2 on the web host. Decisions of the probe:
 

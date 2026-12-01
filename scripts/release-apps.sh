@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# The release test: apps that use only the release bundles, built as a user builds them and run
+# in headless Chromium (ci step release-apps). The apps of tests/release/apps are copied to a
+# directory of their own with an empty home and Roc cache, and only roc, boink and node on PATH;
+# the bundles come from a local server of the release (scripts/release-lib.sh), under their
+# release URLs:
+#   spa   a hand-written single page app with a component of roc-boink-html-widgets, on roc-boink-web and roc-boink-web-check
+#   tpl   a single page app with a .boink template (boink gen, then roc build), on
+#         roc-boink-web-templates and roc-boink-web-templates-check
+#   ssr   a template page in a package, rendered by a basic-webserver server and hydrated by a
+#         client on roc-boink-web-templates
+# Each app's expects run first (`roc test`, with TestHost of roc-boink-core), and before them
+# the expects of the released packages.
+#
+# Usage, after scripts/release.sh: scripts/release-apps.sh [dist_dir]   (default dist/0.0.1)
+# ROC and BOINK override tools/roc/roc and zig-out/bin/boink. RELEASE_NO_SEED=1 downloads the
+# packages of other projects too, in place of a copy from the user's Roc cache.
+#
+# A basic-webserver release is built for one Roc nightly. When .roc-version is another one, the
+# ssr app is skipped with a warning; with RELEASE_GATE=1 that fails. The release and its nightly
+# are the pin lines of scripts/e2e-deploy.sh. RELEASE_APPS_ROC_VERSION stands in for
+# .roc-version (the test of that path).
+set -u
+cd "$(dirname "$0")/.." || exit 2
+root=$(pwd)
+dist=$(cd "${1:-dist/0.0.1}" && pwd) || exit 2
+roc=${ROC:-tools/roc/roc}
+roc=$(cd "$(dirname "$roc")" && pwd)/$(basename "$roc")
+boink=${BOINK:-zig-out/bin/boink}
+boink=$(cd "$(dirname "$boink")" && pwd)/$(basename "$boink")
+export TMPDIR=${TMPDIR:-$root/.tmp/tmp}
+mkdir -p "$TMPDIR" .tmp/release-apps
+. scripts/release-lib.sh
+
+die() { echo "release-apps: $*" >&2; exit 1; }
+
+pw=$root/tools/playwright/node_modules/.bin
+[ -x "$pw/playwright" ] || die "Playwright not found in tools/. Run scripts/fetch-tools.sh (needs npm)."
+[ -x "$boink" ] || die "no $boink: run tools/zig/zig build boink"
+node=$(command -v node) || die "no node"
+webserver=$(sed -n 's/^webserver=//p' scripts/e2e-deploy.sh)
+webserver_nightly=$(sed -n 's/^webserver_nightly=//p' scripts/e2e-deploy.sh)
+http=$(grep -o 'https://github.com/roc-lang/http/[^"]*' examples/ssr/server/main.roc)
+[ -n "$webserver" ] && [ -n "$webserver_nightly" ] && [ -n "$http" ] || die "no basic-webserver pin in scripts/e2e-deploy.sh or http URL in examples/ssr/server/main.roc"
+ours=${RELEASE_APPS_ROC_VERSION:-$(tr -d ' \n' <.roc-version)}
+ssr=1
+if [ "$ours" != "$webserver_nightly" ]; then
+  msg="the ssr app did not run: .roc-version is $ours, but basic-webserver ($webserver) is built for $webserver_nightly"
+  [ "${RELEASE_GATE:-}" != 1 ] || die "$msg (RELEASE_GATE=1)"
+  echo "release-apps: WARNING: $msg" >&2
+  ssr=0
+fi
+
+(cd "$dist" && sha256sum --quiet -c SHA256SUMS) || die "SHA256SUMS of $dist does not match"
+work=$(mktemp -d "$root/.tmp/release-apps/run.XXXXXX")
+serve_pid= page_pid=
+stop() {
+  [ -n "$1" ] || return 0
+  kill -TERM "$1" 2>/dev/null
+  for _ in $(seq 50); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done
+  kill -KILL "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+}
+trap 'stop "$page_pid"; stop "$serve_pid"; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
+
+new_home "$work/home"
+serve_dir "$dist" "$work" || exit 1
+fetch_all "$work/home" "$work" "$dist" || exit 1
+mkdir -p "$work/bin" "$work/apps" "$work/www" "$work/tmp"
+ln -s "$roc" "$work/bin/roc"
+ln -s "$boink" "$work/bin/boink"
+ln -s "$node" "$work/bin/node"
+cp -r tests/release/apps/. "$work/apps/"
+
+# run CMD...: a command of the user, in $work/apps: only roc, boink and node, the empty home.
+run() { (cd "$work/apps" && env -i PATH="$work/bin" HOME="$work/home" TMPDIR="$work/tmp" "$@"); }
+
+# header FILE [PLATFORM]: the URLs of the release into the header of FILE.
+header() {
+  sed -i -e "s|@CORE@|$(url_of roc-boink-core "$dist")|" -e "s|@HTML@|$(url_of roc-boink-html "$dist")|" -e "s|@UI@|$(url_of roc-boink-html-widgets "$dist")|" \
+    -e "s|@WEBSERVER@|$webserver|" -e "s|@HTTP@|$http|" "$work/apps/$1"
+  [ $# -lt 2 ] || sed -i "s|platform \"[^\"]*\"|platform \"$(url_of "$2" "$dist")\"|" "$work/apps/$1"
+  ! grep -q '"@' "$work/apps/$1" || die "a URL is missing in the header of $1"
+}
+
+# expects FILE: `roc test`.
+expects() {
+  local log
+  log=$(run roc test "$1" 2>&1)
+  if printf '%s\n' "$log" | grep -qE '^All \([0-9]+\) tests passed' && clean "$log"; then
+    echo "ok   roc test $1: $(printf '%s\n' "$log" | grep -oE '^All \([0-9]+\) tests passed')"
+  else
+    printf '%s\n' "$log" >&2
+    die "roc test $1 failed"
+  fi
+}
+
+# build OUT ARG...: `roc build ARG... --output=OUT`.
+build() {
+  local out=$1 log
+  shift
+  mkdir -p "$(dirname "$out")"
+  log=$(run roc build "--output=$out" "$@" 2>&1)
+  if [ ! -f "$out" ] || ! clean "$log"; then
+    printf '%s\n' "$log" >&2
+    die "roc build $* failed"
+  fi
+  echo "ok   roc build $*: $(wc -c <"$out") B"
+}
+wasm="--opt=size --target=wasm32 --wasm-memory=0 --wasm-stack-size=1048576"
+
+# web APP NAME: APP on the platform NAME into www/NAME/ (the page checks on a -check one).
+web() {
+  header "$1/app.roc" "$2"
+  expects "$1/app.roc"
+  build "$work/www/$2/app.wasm" $wasm "$1/app.roc"
+  cp "$dist/roc-boink-runtime.js" "$work/apps/index.html" "$work/www/$2/"
+}
+for name in roc-boink-core roc-boink-html roc-boink-html-widgets; do
+  hash=$(url_of $name "$dist")
+  hash=${hash##*-}
+  ln -s "$work/home/.cache/roc/packages/${hash%.tar.zst}" "$work/apps/$name"
+  expects "$name/main.roc"
+done
+web spa roc-boink-web
+web spa roc-boink-web-check
+web_gen() { run boink gen "$@" || die "boink gen $* failed"; }
+header tpl/app.roc roc-boink-web-templates
+web_gen tpl
+web tpl roc-boink-web-templates
+web tpl roc-boink-web-templates-check
+if [ $ssr = 1 ]; then
+  web_gen --target=html ssr/lib
+  header ssr/lib/main.roc
+  header ssr/client/app.roc roc-boink-web-templates
+  header ssr/server/main.roc
+  expects ssr/server/main.roc
+  build "$work/www/ssr/app.wasm" $wasm ssr/client/app.roc
+  build "$work/server" --opt=speed ssr/server/main.roc
+  cp "$dist/roc-boink-runtime.js" "$work/apps/ssr/client/boot.js" "$work/www/ssr/"
+fi
+
+# The browser test is a tool of this repository: it builds with the user's Roc cache.
+log=$("$roc" build --output="$work/apps_test" tests/release/apps_test.roc 2>&1)
+[ -x "$work/apps_test" ] || { printf '%s\n' "$log" >&2; die "tests/release/apps_test.roc did not build"; }
+export PATH="$pw:$PATH" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright"
+
+# up URL: wait until the page server answers.
+up() {
+  for _ in $(seq 100); do
+    curl -sf -o /dev/null "$1" && return 0
+    kill -0 "$page_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  cat "$work/page.log" >&2
+  die "no answer at $1"
+}
+page() { RELEASE_PAGE=$1 RELEASE_URL=$2 timeout 60 "$work/apps_test" || die "$1 at $2 failed"; }
+
+port=$(scripts/free-port.sh 1 auto) || exit 1
+PATH=$work/bin "$node" "$work/apps/serve.mjs" "$work/www" "$port" >"$work/page.log" 2>&1 &
+page_pid=$!
+up "http://127.0.0.1:$port/roc-boink-web/"
+page spa "http://127.0.0.1:$port/roc-boink-web/"
+page spa "http://127.0.0.1:$port/roc-boink-web-check/"
+page tpl "http://127.0.0.1:$port/roc-boink-web-templates/"
+page tpl "http://127.0.0.1:$port/roc-boink-web-templates-check/"
+stop "$page_pid"
+page_pid=
+if [ $ssr = 1 ]; then
+  port=$(scripts/free-port.sh 1 auto) || exit 1
+  env -i PORT="$port" BOINK_WWW="$work/www/ssr" TMPDIR="$work/tmp" "$work/server" >"$work/page.log" 2>&1 &
+  page_pid=$!
+  up "http://127.0.0.1:$port/plum/fig"
+  page ssr "http://127.0.0.1:$port/plum/fig"
+  stop "$page_pid"
+  page_pid=
+fi
+[ $ssr = 1 ] && echo "release-apps: ok" || echo "release-apps: ok (ssr skipped)"

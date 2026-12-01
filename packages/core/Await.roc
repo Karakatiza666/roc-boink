@@ -1,3 +1,4 @@
+# Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 ## Experimental (docs 5.3): direct-style effects with JSPI
 ## (`WebAssembly.Suspending`). A task started with `Ctx.spawn!` or
 ## `Html.on_click_await` gets an `Await` and waits for a result in place:

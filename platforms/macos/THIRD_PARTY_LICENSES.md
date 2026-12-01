@@ -2,9 +2,10 @@
 
 From roc-native-macos 1b4142f6f5ceea9915662bfb3568bdb12b0230c9, `THIRD_PARTY_LICENSES.md`, less the entries of the parts not taken (docs/TEMPLATE_TARGETS.md 3.6). `UPSTREAM.md` lists the parts taken.
 
-The repository's own code is under the [UPL 1.0](LICENSE-UPL). This file lists
-code it copies from elsewhere, the packages it fetches, and what its
-applications link at run time.
+The files taken from roc-native-macos are under its [UPL 1.0](LICENSE-UPL). Boink's own
+code is under the [UPL 1.0](../../LICENSE) too, with its own copyright line, and
+[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) lists the rest. This file
+lists code copied from elsewhere, the packages fetched, and what its applications link at run time.
 
 ## Entries removed
 

@@ -2,8 +2,10 @@
 //! packages/html (layers 2 and 3), examples/, tests/ (unit, e2e). Steps:
 //!   zig build           build the Zig web hosts into platforms/web/targets/
 //!   zig build web-apps  build every app of examples/ to wasm into build/<opt>/
-//!   zig build release   bundle boink (packages/core), boink-html (packages/html) and
-//!                       boink-signals (the block platform) into dist/<version>/ (scripts/release.sh)
+//!   zig build release   bundle roc-boink-core (packages/core), roc-boink-html (packages/html) and
+//!                       roc-boink-web* (the web platform) into dist/<version>/ (scripts/release.sh)
+//!   zig build release-apps   bundle a release into .tmp/release-apps/dist, then build and run apps
+//!                       that use only its bundles (scripts/release-apps.sh)
 //!   zig build test      roc expects, Zig unit tests, the allocator driver, keep-test, the TestHost programs
 //!   zig build test-roc, test-native, test-node, e2e-native  its four parts, one CI step each
 //!   zig build e2e-web   the browser suite (Playwright, headless Chromium)
@@ -29,7 +31,7 @@
 //! Options: -Dopt=speed|size|dev (roc), -Dsmall-buffers (host), -Droc=<path>,
 //! -Dprebuilt-apps (the e2e-web-N parts skip the apps build: ci.sh's step apps ran),
 //! -Dboink-release (Boink examples without the render law check; e2e-web needs the check),
-//! -De2e-web-port=<port>, -Dversion=<v> and -Drelease-url=<url> (zig build release),
+//! -De2e-web-port=<port>, -Dversion=<v>, -Drelease-url=<url> and -Drelease-out=<dir> (zig build release),
 //! -Dtarget=<triple>, -Dmacos-optimize=<mode> and -Dmacos-test-entries (zig build macos-engine; default
 //! aarch64-macos.15.0, safe, no test entries).
 
@@ -405,20 +407,33 @@ pub fn build(b: *std.Build) void {
     bench.step.dependOn(web_apps_step);
     b.step("bench", "Time js-framework-benchmark operations on the block host").dependOn(&bench.step);
 
-    // Release bundles of the three layers: boink (packages/core),
-    // boink-html (packages/html) and boink-signals (the block
-    // platform, release and check flavors), into dist/<version>/ (scripts/release.sh).
+    // Release bundles of the three layers: roc-boink-core (packages/core), roc-boink-html
+    // (packages/html) and roc-boink-web* (the web platform, four flavors), into dist/<version>/
+    // (scripts/release.sh). release-apps bundles into a directory of its own, so it does not
+    // replace a staged release, and tests apps on those bundles (scripts/release-apps.sh).
     const version = b.option([]const u8, "version", "Version for zig build release") orelse "0.0.1";
     const release_url = b.option([]const u8, "release-url", "Base URL of the release bundles (default: the GitHub release of -Dversion)");
-    const release = b.addSystemCommand(&.{ "scripts/release.sh", version });
-    if (release_url) |url| release.addArg(url);
-    release.setEnvironmentVariable("ROC", roc);
-    release.has_side_effects = true;
-    release.step.dependOn(host_step);
-    // The platform flavors of the bundles come from `boink flavor`.
-    release.step.dependOn(&boink_install.step);
-    release.setEnvironmentVariable("BOINK", boink_path);
-    b.step("release", "Bundle boink, boink-html and boink-signals into dist/<version>/").dependOn(&release.step);
+    const release_out = b.option([]const u8, "release-out", "Output directory of zig build release (default: dist/<version>; a release there is replaced)");
+    const apps_dist = ".tmp/release-apps/dist";
+    for ([_]?[]const u8{ release_out, apps_dist }, 0..) |out, i| {
+        const release = b.addSystemCommand(&.{ "scripts/release.sh", version, release_url orelse "", out orelse "" });
+        release.setEnvironmentVariable("ROC", roc);
+        release.has_side_effects = true;
+        release.step.dependOn(host_step);
+        // The platform flavors of the bundles come from `boink flavor`.
+        release.step.dependOn(&boink_install.step);
+        release.setEnvironmentVariable("BOINK", boink_path);
+        if (i == 0) {
+            b.step("release", "Bundle roc-boink-core, roc-boink-html and roc-boink-web* into dist/<version>/").dependOn(&release.step);
+            continue;
+        }
+        const run = b.addSystemCommand(&.{ "scripts/release-apps.sh", apps_dist });
+        run.setEnvironmentVariable("ROC", roc);
+        run.setEnvironmentVariable("BOINK", boink_path);
+        run.has_side_effects = true;
+        run.step.dependOn(&release.step);
+        b.step("release-apps", "Build and run apps that use only the release bundles (headless Chromium)").dependOn(&run.step);
+    }
 
     addDvui(b, roc);
     addTailwind(b);

@@ -22,8 +22,8 @@
 # zig build makes every platform flavor (zig/boink/src/flavor.zig, docs/BUILD_FLAVORS.md).
 # Run from the repo root.
 #
-# roc exits 0 even when it reports errors, and 2 when it only warns. So the
-# summary line decides. Allowed warnings: `dbg` in an optimized build, and warnings
+# roc exits 1 on an error but still writes the output, and 2 when it only warns. So the
+# summary line decides, not the output. Allowed warnings: `dbg` in an optimized build, and warnings
 # in downloaded releases.
 set -u
 roc=$1 opt=$2 src=$3 out=$4 flavor=${5:-}

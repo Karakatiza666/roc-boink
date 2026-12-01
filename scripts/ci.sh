@@ -67,7 +67,13 @@
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
 #                      todos; skipped without Playwright)
-#   release            zig build release        (dist/<version>/, gitignored)
+#   release            zig build release into .tmp/ci/release (a staged dist/<version>/ is not
+#                      touched), with its check of the bundles from an empty Roc cache
+#   release-apps       zig build release-apps   (scripts/release-apps.sh: a hand-written SPA, a
+#                      template SPA and an SSR app on the release bundles alone, outside the
+#                      tree, in headless Chromium; the SSR app is skipped with a warning when
+#                      .roc-version is not the nightly of the basic-webserver release, which
+#                      fails with RELEASE_GATE=1; no Playwright: skip)
 #   sizes              scripts/perf-record.sh sizes: the release wasm sizes and runtime.js
 #                      against perf/sizes.tsv (docs/BOINK_BENCHMARKS.md 3); fails only when a
 #                      size is over its budget; a size that differs from the record passes and
@@ -240,7 +246,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop-1 spec-desktop-2 spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke desktop-host desktop-test-1 desktop-test-2 desktop-test-3 spec-desktop-1 spec-desktop-2 spec-desktop-mutants-1 spec-desktop-mutants-2 desktop-window desktop-windows desktop-dev-window desktop-a11y desktop-cross desktop-release-smoke"
 if [ $LIST -eq 1 ]; then
 	for s in $STEPS; do echo "$s"; done
 	exit 0
@@ -457,7 +463,12 @@ else
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
-capped release "${Z[@]}" release
+capped release "${Z[@]}" release -Drelease-out=.tmp/ci/release
+if [ -x tools/playwright/node_modules/.bin/playwright ]; then
+	capped release-apps "${Z[@]}" release-apps
+else
+	skip release-apps "no Playwright (scripts/fetch-tools.sh installs it)"
+fi
 # Not in one capped scope: perf-record.sh runs each build as its own capped job (600 s at
 # most), and the whole run is longer than one job may be.
 if wanted sizes; then

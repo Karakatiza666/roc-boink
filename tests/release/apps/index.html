@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Release app</title></head>
+<body><div id="app"></div>
+<script type="module">
+import { mount } from './roc-boink-runtime.js';
+// The check flavors are in the directories that end in "-check".
+const check = location.pathname.endsWith('-check/');
+window.app = await mount({ wasm: './app.wasm', root: document.getElementById('app'), flags: '2', check });
+</script></body></html>

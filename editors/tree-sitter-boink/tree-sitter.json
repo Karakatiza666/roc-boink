@@ -13,7 +13,7 @@
   ],
   "metadata": {
     "version": "0.1.0",
-    "license": "MIT",
+    "license": "UPL-1.0",
     "description": "boink .boink templates (Boink): HTML with Roc holes, blocks and directives"
   },
   "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }

@@ -1,0 +1,20 @@
+<script module lang="roc">
+## The model of a request path: the same function on the server and in the browser.
+of_path : Str -> Model
+of_path = |path| { path, words: path.split_on("/").keep_if(|w| w != ""), likes: 0 }
+</script>
+
+<script lang="roc">
+Model : { path : Str, words : List(Str), likes : U64 }
+</script>
+
+<article id="page">
+	<h1 id="path">{path}</h1>
+	<ul id="words">
+		{#each words as word (word)}
+			<li>{word}</li>
+		{/each}
+	</ul>
+	<button id="like" onclick={|_| likes = likes + 1}>like</button>
+	<output id="likes">{likes.to_str()}</output>
+</article>

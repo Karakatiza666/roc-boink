@@ -3,7 +3,7 @@
 ## writes again: select, dialog, menu, toasts, table, tree view, colour picker, slider. Roc views
 ## and plain CSS (`Ui.css`, custom properties `--ui-*` that Tailwind or an app restyles),
 ## the same on the web and on the desktop. Each has keyboard access and ARIA roles.
-## Release name `boink-ui`; apps import it as `ui`.
+## Release name `roc-boink-html-widgets`; apps import it as `ui`.
 package [Ui] {
 	core: "../core/main.roc",
 	html: "../html/main.roc",
