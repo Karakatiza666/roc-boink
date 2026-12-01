@@ -62,8 +62,8 @@ stubs() { # dir
 
 bundled() { # dir
 	local dir=$1
-	cp "$ROOT"/platforms/macos/targets/arm64mac/*.tbd "$dir/platforms/macos/targets/arm64mac/"
-	cp -R "$ROOT/platforms/macos/targets/macos-sysroot" "$dir/platforms/macos/targets/macos-sysroot"
+	cp "$ROOT"/platforms/macos/targets/arm64mac/*.tbd "$dir/platforms/macos/targets/arm64mac/" || return 1
+	cp -R "$ROOT/platforms/macos/targets/macos-sysroot" "$dir/platforms/macos/targets/macos-sysroot" || return 1
 	note "- stubs and sysroot taken from the checkout's host build"
 }
 

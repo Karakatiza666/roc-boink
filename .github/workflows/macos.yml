@@ -647,6 +647,11 @@ jobs:
         if: steps.libhost.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/macos.sh host 2>&1 | tee host.log
+      # The cache holds targets/arm64mac only: the sysroot (made by `host`) is made here on a hit.
+      - name: sysroot
+        if: steps.libhost.outputs.cache-hit == 'true'
+        shell: bash
+        run: scripts/macos.sh sysroot
       - name: build boink
         shell: bash
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log
