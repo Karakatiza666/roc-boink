@@ -29,7 +29,8 @@
 #   COMMAND gets BOINK_PRIVATE_BUS=1 and BOINK_A11Y_HOME (its HOME); the checks refuse to run
 #   without them. TMPDIR is passed on.
 # - Afterwards the user's dconf database must be unchanged (mtime and SHA-256), else
-#   the run fails.
+#   the run fails. BOINK_USER_DCONF names it when the caller's HOME is private already
+#   (scripts/ci.sh's window steps), where the caller's own path is not the user's.
 #
 # COMMAND's stderr goes to WORK_DIR/check.err (shown on a failure). Exit: COMMAND's (0
 # pass, 1 fail, 77 skip), 1 when dconf changed, 77 when there is no display, no
@@ -46,7 +47,7 @@ for p in /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launc
 done
 [ -n "$launcher" ] || { echo "[a11y] skip: no at-spi-bus-launcher"; exit 77; }
 
-dconf=${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user
+dconf=${BOINK_USER_DCONF:-${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user}
 stamp() {
 	if [ ! -f "$1" ]; then echo none; return; fi
 	if command -v sha256sum > /dev/null; then h=$(sha256sum < "$1"); else h=$(shasum -a 256 < "$1"); fi

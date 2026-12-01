@@ -222,7 +222,7 @@ and a class of `PAGE` to 0037's `animation_events.rs`.
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
 The a11y check is `tests/blitz/a11y/check.py`, run only through `scripts/blitz.sh a11y`
-(needs a display; CI step `blitz-a11y`). "Host build" means the host does not compile without
+(needs a display; CI step `blitz-a11y`, on a hidden one). "Host build" means the host does not compile without
 the patch, because it uses an item the patch adds. "blitz-tests" are Blitz's own integration
 tests (`tests/blitz-tests`, one binary `all`) that a patch adds; run them in the dev checkout
 with `cargo test -j6 -p blitz-tests --test all NAME` (they need fontconfig: pkg-config, or for

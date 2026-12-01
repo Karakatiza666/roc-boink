@@ -153,17 +153,19 @@
 #                      the limits and the item label check, the sched trace and seed mutants;
 #                      split from the specs, which with them took 530 to 544 s under load,
 #                      SP5b)
-#   blitz-window       scripts/blitz.sh window: the todos app in a real window on this
-#                      display, closing itself after 3 s idle (first frame, idle CPU and frames
-#                      checked; nothing injected), then the system colour scheme from a fake
+#   blitz-window       scripts/blitz.sh window: the todos app in a real window on a hidden
+#                      display (as the next three: scripts/hidden-display.sh, Xvfb in a
+#                      sandbox, never the user's display; HOME private), closing itself
+#                      after 3 s idle (first frame, idle CPU and frames checked; nothing
+#                      injected), then the system colour scheme from a fake
 #                      XDG desktop portal in a private D-Bus session (tests/blitz/theme,
 #                      desktop work queue Q6a), then the animation window check (Q8, Q13:
 #                      the frames stop at the host's report of the animations' end);
-#                      skipped without DISPLAY or WAYLAND_DISPLAY
+#                      skipped (exit 77) without Xvfb, bwrap, dbus-run-session or lavapipe
 #   blitz-windows      scripts/blitz.sh windows: one view, three OS windows (main,
 #                      preferences, bare) with their titles and sizes, closing themselves
 #                      (M6), on one GPU device and vello renderer (three with
-#                      BOINK_SHARED_GPU=0); skipped without a display
+#                      BOINK_SHARED_GPU=0); hidden display, skipped as blitz-window
 #   blitz-dev-window   scripts/blitz.sh dev --window: dev mode level 1 in real windows
 #                      (tests/blitz/dev/run.sh --selftest --window: the loop of `boink dev`
 #                      imitated; a build error shown in the running app, a good build ends
@@ -171,12 +173,14 @@
 #                      the loop's end ends it with SIGTERM); level 3 in a real window: todos
 #                      saves its model on SIGTERM, the next run opens with it, a field rename
 #                      starts fresh with the notice (scripts/blitz.sh keep_window);
-#                      skipped without a display
+#                      hidden display, skipped as blitz-window
 #   blitz-a11y         scripts/blitz.sh a11y: counter, todos, widgets and windows read and
 #                      acted on over AT-SPI (tests/blitz/a11y) in a private D-Bus session
-#                      (the user's session and settings untouched); skipped without a
-#                      display, an AT-SPI bus launcher or python3-gi Atspi (exit 77); fails
-#                      when the user's dconf database changed during the step (M7)
+#                      (the user's session and settings untouched); on the hidden display,
+#                      the test sets the X input focus on the app's window itself (Xvfb has
+#                      no window manager); skipped as blitz-window, or without an AT-SPI
+#                      bus launcher or python3-gi Atspi (exit 77); fails when the user's
+#                      dconf database changed during the step (M7)
 #   blitz-cross-windows      scripts/blitz.sh cross TRIPLE: the host cross-built from Linux with Zig
 #   blitz-cross-macos-arm64  as C compiler and linker (M7), one target a step (a cold build of all
 #   blitz-cross-macos-x64    four does not fit one 600 s job): x86_64-pc-windows-gnullvm,
@@ -362,6 +366,51 @@ skip() { # name why
 	if wanted "$1"; then record "$1" skip 0 "$2"; fi
 }
 
+# window_step NAME SUB...: scripts/blitz.sh SUB... on a hidden display, never on the user's:
+# scripts/hidden-display.sh (Xvfb in a bwrap sandbox with a private /tmp, runtime directory,
+# network, IPC and D-Bus session; DISPLAY and WAYLAND_DISPLAY of the caller are not used).
+# HOME and XDG_* are private, in .tmp/ci/NAME.home (kept between runs, like the other build
+# outputs in .tmp/ci); the Roc package cache (~/.cache/roc/packages) is bound read-only into
+# its cache, since the sandbox has no network. Exit 77 is a skip with the reason the log
+# gives: the wrapper's (no Xvfb, bwrap, dbus-run-session or lavapipe) or the step's own
+# (blitz-a11y: no AT-SPI bus launcher or python3-gi Atspi). blitz-a11y's pass note is its
+# AT-SPI line, and names the checks it skipped ("[a11y] skip: ..."), which are not passes.
+window_step() {
+	name=$1
+	shift
+	if ! wanted "$name"; then return 0; fi
+	t0=$(now)
+	h=$OUT/$name.home
+	mkdir -p "$h/.config" "$h/.local/share" "$h/.local/state" "$h/.cache/roc"
+	ro=()
+	pk=${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages
+	if [ -d "$pk" ]; then
+		mkdir -p "$h/.cache/roc/packages"
+		ro=(--ro-bind "$pk" "$h/.cache/roc/packages")
+	fi
+	cargo_home=${CARGO_HOME:-$HOME/.cargo}
+	inner=$TIMEOUT
+	[ "$inner" -le 60 ] || inner=$((TIMEOUT - 30)) # the sandbox ends before the scope's timeout
+	echo "[ci] $name: scripts/blitz.sh $* (on a hidden display: scripts/hidden-display.sh; HOME .tmp/ci/$name.home)" > "$OUT/$name.log"
+	scope "$TIMEOUT" scripts/hidden-display.sh --timeout "$inner" "${ro[@]}" -- \
+		env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" \
+		XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" \
+		CARGO_HOME="$cargo_home" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" PATH="$cargo_home/bin:$PATH" \
+		BOINK_USER_DCONF="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user" \
+		ROC="$ROC" scripts/blitz.sh "$@" >> "$OUT/$name.log" 2>&1
+	code=$?
+	if [ $code -eq 77 ]; then
+		record "$name" skip $(($(now) - t0)) "$(grep -o 'skip: .*' "$OUT/$name.log" | head -1)"
+	elif [ $code -eq 0 ] && [ "$name" = blitz-a11y ]; then
+		note=$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/$name.log" | head -1)
+		n=$(grep -c '^\[a11y\] skip: ' "$OUT/$name.log")
+		[ "$n" -eq 0 ] || note="$note; skipped (not passed): $(grep '^\[a11y\] skip: ' "$OUT/$name.log" | sed 's/^\[a11y\] skip: //' | head -1)"
+		record "$name" pass $(($(now) - t0)) "$note"
+	else
+		finish "$name" $code
+	fi
+}
+
 # ---------------------------------------------------------------- pins
 pins() {
 	want=$(tr -d ' \n' < .roc-version)
@@ -539,37 +588,10 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	capped spec-blitz-2 "${Z[@]}" spec-blitz-2
 	capped spec-blitz-mutants-1 "${Z[@]}" spec-blitz-mutants-1
 	capped spec-blitz-mutants-2 "${Z[@]}" spec-blitz-mutants-2
-	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped blitz-window env ROC="$ROC" scripts/blitz.sh window
-	else
-		skip blitz-window "no DISPLAY or WAYLAND_DISPLAY"
-	fi
-	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped blitz-windows env ROC="$ROC" scripts/blitz.sh windows
-	else
-		skip blitz-windows "no DISPLAY or WAYLAND_DISPLAY"
-	fi
-	if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-		capped blitz-dev-window env ROC="$ROC" scripts/blitz.sh dev --window
-	else
-		skip blitz-dev-window "no DISPLAY or WAYLAND_DISPLAY"
-	fi
-	# Exit 77 is a skip (no display, no AT-SPI bus launcher, no python3-gi Atspi).
-	if wanted blitz-a11y; then
-		t0=$(now)
-		echo "[ci] blitz-a11y: scripts/blitz.sh a11y" > "$OUT/blitz-a11y.log"
-		scope "$TIMEOUT" env ROC="$ROC" scripts/blitz.sh a11y >> "$OUT/blitz-a11y.log" 2>&1
-		code=$?
-		secs=$(($(now) - t0))
-		case $code in
-		0) record blitz-a11y pass "$secs" "$(grep -o 'AT-SPI: [a-z]* [0-9]* nodes.*windows [0-9]* nodes' "$OUT/blitz-a11y.log" | head -1)" ;;
-		77) record blitz-a11y skip "$secs" "$(grep -o 'skip: .*' "$OUT/blitz-a11y.log" | head -1)" ;;
-		*)
-			record blitz-a11y fail "$secs" "exit $code; log .tmp/ci/blitz-a11y.log"
-			tail -n 15 "$OUT/blitz-a11y.log" | sed 's/^/[ci]   /'
-			;;
-		esac
-	fi
+	window_step blitz-window window
+	window_step blitz-windows windows
+	window_step blitz-dev-window dev --window
+	window_step blitz-a11y a11y
 	cross_step blitz-cross-windows x86_64-pc-windows-gnullvm
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
