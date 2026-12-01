@@ -78,10 +78,11 @@ serve_dir "$new" "$stage"
 # bundle NAME: bundle the staged directory NAME (main.roc first, then every other file in it)
 # as NAME-<hash>.tar.zst and print that name. A file joins a bundle when it is copied there.
 bundle() {
-  local dir="$stage/$1" tmp="$stage/bundle" files log got
+  local dir="$stage/$1" tmp="$stage/bundle" files list log got
   rm -rf "$tmp"
   mkdir -p "$tmp"
-  mapfile -t files < <(cd "$dir" && find . -type f ! -path ./main.roc -printf '%P\n' | LC_ALL=C sort)
+  list=$(cd "$dir" && find . -type f ! -path ./main.roc -printf '%P\n' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $1"
+  mapfile -t files <<<"$list"
   log=$(cd "$dir" && roc_in "$home" bundle --output-dir "$tmp" --compression 19 main.roc "${files[@]}" 2>&1) || true
   got=("$tmp"/*.tar.zst)
   if [ ${#got[@]} -ne 1 ] || [ ! -f "${got[0]}" ]; then
@@ -175,7 +176,8 @@ web_tpl_check=$(platform roc-boink-web-templates-check ops)
 cp platforms/web/www/runtime.js "$new/roc-boink-runtime.js"
 notices "$new"
 # A release page has no directories: licenses/joy/LICENSE is licenses-joy-LICENSE there.
-for f in $(cd "$new" && find licenses -type f); do mv "$new/$f" "$new/${f//\//-}"; done
+list=$(cd "$new" && find licenses -type f)
+for f in $list; do mv "$new/$f" "$new/${f//\//-}"; done
 rm -r "$new/licenses"
 # Core first: fetch_all downloads the bundles in this order.
 cat >"$new/urls.txt" <<TXT
@@ -212,8 +214,14 @@ for f in "$stage"/roc-boink-*/main.roc "$new"/header*.roc; do
 done
 
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=unknown
-[ "$commit" = unknown ] || [ -z "$(git status --porcelain)" ] || commit+=-dirty
-python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$("$roc" version | grep -o 'nightly-[0-9a-z-]*' | head -1)" "$base" <<'PY'
+if [ "$commit" != unknown ]; then
+  changes=$(git status --porcelain) || die "git status failed"
+  [ -z "$changes" ] || commit+=-dirty
+fi
+nightly=$("$roc" version) || die "$roc version failed"
+[[ $nightly =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $nightly"
+nightly=${BASH_REMATCH[0]}
+python3 -I - "$new" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" <<'PY'
 import hashlib, json, os, sys
 new, version, commit, run, roc, base = sys.argv[1:]
 files = []
@@ -266,7 +274,7 @@ check_app() { # NAME HEADER EXTRA
     case $log in *"$want"*) ;; *) printf '%s\n' "$log" >&2; die "roc deps of an app on $1 does not name $want" ;; esac
   done
   log=$(roc_in "$check_home" check "$app" 2>&1) || true
-  if ! printf '%s\n' "$log" | grep -qE '^No errors found|^── 0 errors? and' || ! clean "$log"; then
+  if ! grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || ! clean "$log"; then
     printf '%s\n' "$log" >&2
     die "roc check of an app on $1 failed"
   fi
@@ -277,7 +285,7 @@ check_app roc-boink-web header.roc ""
 sed -i "s|^\thtml: |\tui: \"$ui_url\",\n&|" "$stage/check/roc-boink-web.roc"
 printf 'import ui.Ui\n\nlabel : View(Model)\nlabel = Html.el("style", [], [Html.text(Ui.css)])\n' >>"$stage/check/roc-boink-web.roc"
 log=$(roc_in "$check_home" check "$stage/check/roc-boink-web.roc" 2>&1) || true
-printf '%s\n' "$log" | grep -qE '^No errors found|^── 0 errors? and' || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
+grep -qE '^No errors found|^── 0 errors? and' <<<"$log" || { printf '%s\n' "$log" >&2; die "roc check of an app on roc-boink-html-widgets failed"; }
 echo "ok   roc-boink-html-widgets: roc check of an app" >&2
 check_app roc-boink-web-check header.roc ""
 check_app roc-boink-web-templates header-templates.roc "$ops"
