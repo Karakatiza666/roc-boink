@@ -1,0 +1,28 @@
+<script lang="roc">
+import core.Ctx
+
+# A lambda in one arm of a match, then an arm with no lambda and a comma (LX1): boink stopped.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+K : [A(U64, U64), B, C]
+
+k : U64 -> K
+k = |n| if n == 0 B else A(n, n)
+
+id : U64 -> U64
+id = |q| q
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{(match k(todos.len()) {
+	A(x, z) => |y| x + y + z
+	B => id,
+	C => |y| y + 1,
+})(todos.len())}</main>

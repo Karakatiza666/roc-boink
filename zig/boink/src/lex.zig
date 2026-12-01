@@ -311,6 +311,9 @@ pub fn freeUsesBinders(gpa: std.mem.Allocator, src: []const u8, toks: []const To
         if (g.kind == .match_ and (t.nl_before or t.semi or (i > 0 and toks[i - 1].kind == .lbrace and groups.items.len > 0)) and !isClose(t.kind)) {
             if (armPatternEnd(toks, i)) |arrow| {
                 if (g.arm_scope) |n| scope.shrinkRetainingCapacity(n);
+                // A lambda of the arm before this one ends with that arm: its names are gone, so
+                // a comma must not go back to them.
+                if (lambda_marks.items.len > 0) lambda_marks.items[lambda_marks.items.len - 1] = std.math.maxInt(usize);
                 g.arm_scope = scope.items.len;
                 var j = i;
                 while (j < arrow) : (j += 1) {
@@ -513,6 +516,8 @@ test "free names, paths, binders" {
         .{ .src = "if left(model) == 1 \" item left\" else \" items left\"", .want = "left model" },
         .{ .src = "f(|x| x, x)", .want = "f x" },
         .{ .src = "send!(x)", .want = "send! x" },
+        // A lambda ends with its arm: a comma after a later arm does not go back to it.
+        .{ .src = "match k { A(x, z) => |y| x + y + z\n B => b,\n C => |y| y + c,\n}", .want = "k b c" },
     };
     for (cases) |c| {
         var ep: u32 = 0;
