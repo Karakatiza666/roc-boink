@@ -6278,7 +6278,19 @@ pub const Gen = struct {
         if (g.comp_ops.items.len > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# The ops of the components used here.");
-            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st, boink_settle!|", .{sp}));
+            // BG4: in a component, `_scope` or `_props` when no use reads it (a use that passes
+            // none of its props reads only `scope`).
+            var comp_sp: []const u8 = sp;
+            if (C) {
+                var reads_scope = false;
+                var reads_props = false;
+                for (g.comp_ops.items) |c| {
+                    reads_scope = reads_scope or usesWord(c, "scope");
+                    reads_props = reads_props or usesWord(c, "props");
+                }
+                comp_sp = try g.print("{s}scope, {s}props, ", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_" });
+            }
+            try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st, boink_settle!|", .{comp_sp}));
             try o.ln(a, 1, "match boink_n {");
             for (g.comp_ops.items, 0..) |c, k| try o.ln(a, 2, try g.print("{d} => {s}", .{ k, c }));
             try o.ln(a, 2, "_ => []");

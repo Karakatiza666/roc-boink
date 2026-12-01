@@ -1,0 +1,6 @@
+<script lang="roc" component>
+# The inner component: a hole that reads its state, and no props.
+Model : { n : U64 }
+</script>
+
+<p class="inner">n {n}</p>
