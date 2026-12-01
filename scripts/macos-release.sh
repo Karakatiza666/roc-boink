@@ -361,6 +361,13 @@ ats() {
 	return $bad
 }
 
+# spctl's answer about a bundle, on one line.
+assess() { # app
+	local text code=0
+	text=$(lim 10 spctl --assess --type execute -vv "$1" 2>&1) || code=$?
+	printf '%s (exit %s)' "$(printf '%s' "$text" | tr '\n' ' ')" "$code"
+}
+
 quarantine() {
 	local src=$ROOT/$OUT/About.app dir=$ROOT/$REL/quarantine app code status
 	note "### Quarantine and Gatekeeper (About.app, ad-hoc signed, not notarized)"
@@ -368,17 +375,21 @@ quarantine() {
 	rm -rf "${dir:?}"
 	mkdir -p "$dir"
 	app=$dir/About.app
-	ditto "$src" "$app"
-	status=$(spctl --status 2>&1)
+	# Each command is bounded, under the step's limit of 3 minutes in sum: 142 stands for one
+	# that took its whole time (SIGALRM), a Gatekeeper dialog that waits being the likely reason.
+	lim 15 ditto "$src" "$app" || wrong "ditto: exit $?"
+	status=$(lim 5 spctl --status 2>&1) || status="$status (exit $?)"
 	note "- spctl --status: $status"
 	case $status in *enabled* | *disabled*) ;; *) wrong "spctl --status could not be read" ;; esac
-	note "- spctl --assess, no quarantine flag: $(spctl --assess --type execute -vv "$app" 2>&1 | tr '\n' ' ')"
-	xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app" || wrong "the quarantine flag was not set"
-	note "- quarantine set: \`$(xattr -p com.apple.quarantine "$app")\`"
-	note "- spctl --assess, quarantined: $(spctl --assess --type execute -vv "$app" 2>&1 | tr '\n' ' ')"
-	open "$app" 2>&1 | tee -a "$SUMMARY"
-	code=${PIPESTATUS[0]}
+	note "- spctl --assess, no quarantine flag: $(assess "$app")"
+	lim 5 xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app" || wrong "the quarantine flag was not set"
+	note "- quarantine set: \`$(lim 5 xattr -p com.apple.quarantine "$app")\`"
+	note "- spctl --assess, quarantined: $(assess "$app")"
+	lim 20 open "$app" > "$REL/quarantine-open.txt" 2>&1
+	code=$?
+	note "- open of the quarantined app: exit $code, it printed: $(tr '\n' ' ' < "$REL/quarantine-open.txt")"
 	sleep 6
+	note "- its processes: $(lim 5 ps -axo pid,stat,etime,comm | grep -F "$app" | tr '\n' ' ')"
 	if pgrep -x About > /dev/null; then
 		note "- open of the quarantined app: exit $code, About **is running** after 6 s"
 		case $status in *enabled*) wrong "Gatekeeper is on and the quarantined app runs" ;; esac
@@ -386,11 +397,13 @@ quarantine() {
 	else
 		note "- open of the quarantined app: exit $code, About **is not running** after 6 s (a dialog may wait)"
 	fi
-	log show --last 1m --style compact --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent"' 2> /dev/null | tail -15 > "$REL/quarantine-syspolicyd.txt"
-	screencapture -x "$REL/quarantine-screen.png" 2> /dev/null
+	lim 20 screencapture -x "$REL/quarantine-screen.png" 2> /dev/null || note "- screencapture: exit $?"
+	lim 25 log show --last 1m --style compact --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent"' 2> /dev/null > "$REL/quarantine-log.txt" || note "- log show: exit $?"
+	tail -15 "$REL/quarantine-log.txt" > "$REL/quarantine-syspolicyd.txt"
+	rm -f "$REL/quarantine-log.txt"
 	note "- syspolicyd and CoreServicesUIAgent log lines: $(wc -l < "$REL/quarantine-syspolicyd.txt" | tr -d ' ') (in the artifact)"
-	xattr -dr com.apple.quarantine "$app"
-	open "$app"
+	lim 10 xattr -dr com.apple.quarantine "$app" || wrong "xattr -dr: exit $?"
+	lim 20 open "$app" || note "- second open: exit $?"
 	sleep 5
 	if pgrep -x About > /dev/null; then note "- after \`xattr -dr com.apple.quarantine\`: About **is running**"; pkill -x About; else wrong "after \`xattr -dr\`: About is not running"; fi
 	return $bad
