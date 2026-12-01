@@ -3,6 +3,8 @@
 #   roc-boink-core                 the core package (layer 2): packages/core
 #   roc-boink-html                 the HTML package (layer 3): packages/html
 #   roc-boink-html-widgets         the components package: packages/ui (alias `ui`)
+#   roc-boink-appkit               the macOS controls package: packages/macos (alias `macos`;
+#                                  the macOS SDK names it, scripts/package-macos.sh)
 #   roc-boink-web                  the web platform (layer 1): platforms/web with the release
 #                                  host
 #   roc-boink-web-check            the same platform with the check host and the render law
@@ -137,6 +139,14 @@ fetch "$home" "$stage" "$html_file" package
 ui_file=$(bundle roc-boink-html-widgets)
 ui_url="$base/$ui_file"
 
+# The macOS controls on layer 3: packages/macos. The macOS SDK makes the same bundle itself
+# (scripts/package-macos.sh); scripts/release-check-macos.sh compares the two manifests.
+mkdir "$stage/roc-boink-appkit"
+cp packages/macos/*.roc "$stage/roc-boink-appkit/"
+notices "$stage/roc-boink-appkit"
+replace "$stage/roc-boink-appkit/main.roc" 'core: "../core/main.roc"' "core: \"$core_url\""
+appkit_file=$(bundle roc-boink-appkit)
+
 # Layer 1: platforms/web, one bundle for each flavor (Roc enters a URL platform only through
 # main.roc of its bundle). main.roc is the flavor of `boink flavor`
 # (docs/BUILD_FLAVORS.md) with the bundle edits only: no header line, the core URL, the `law`
@@ -182,6 +192,7 @@ cat >"$new/urls.txt" <<TXT
 roc-boink-core $core_url
 roc-boink-html $html_url
 roc-boink-html-widgets $ui_url
+roc-boink-appkit $base/$appkit_file
 roc-boink-web $base/$web
 roc-boink-web-check $base/$web_check
 roc-boink-web-templates $base/$web_tpl
