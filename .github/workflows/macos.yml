@@ -626,8 +626,10 @@ jobs:
             "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
             "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}"
 
-  # The macOS release SDK (the `release-sdk` line): the release build of libhost.a, built fresh,
-  # and its test code check (0 B of the test build: scripts/package-macos.sh host-check); then
+  # The macOS release SDK (the `release-sdk` line): first the test build of libhost.a,
+  # where each pattern of the test code check must match (scripts/package-macos.sh host-control,
+  # which then removes that build); then the release build, built fresh with no cache, and its
+  # test code check (0 B of the test build: scripts/package-macos.sh host-check); then
   # scripts/package-macos.sh sdk 0.0.1, which bundles roc-boink-core and roc-boink-appkit as
   # scripts/release.sh does and writes manifest-macos.json. Then a user's build in
   # $RUNNER_TEMP/user from the unpacked archive only: the bundles go into an empty Roc cache
@@ -647,6 +649,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - uses: ./.github/actions/select-xcode
+      - name: test host, the control of the test code check
+        shell: bash
+        run: |
+          scripts/macos.sh host test 2>&1 | tee host-test.log
+          scripts/package-macos.sh host-control 2>&1 | tee host-control.log
       - name: release host
         shell: bash
         run: scripts/macos.sh host 2>&1 | tee host.log

@@ -37,6 +37,10 @@
 #       --dry-run (any OS): no host, no archive; boink cross-built, the bundles, the staged tree and its checks,
 #       then the staged files are listed. Runs on Linux.
 #       BASE_URL overrides the release URL base (release.sh's default for VERSION).
+#   scripts/package-macos.sh host-control
+#       the positive control of host-check, on a test build (scripts/macos.sh host test): each
+#       pattern of scripts/macos-test-symbols.txt matches there on its own. Then it removes
+#       targets/arm64mac and the engine library, so the release host is built fresh. macOS only.
 #   scripts/package-macos.sh host-check
 #       the test code rule on platforms/macos/targets/arm64mac/libhost.a: targets/arm64mac/
 #       variant is `release` and `nm` finds no symbol of host/test/*.swift and no engine test
@@ -67,29 +71,22 @@ MIN_MACOS=15.0
 
 die() { echo "package-macos: $*" >&2; exit 1; }
 
-# The symbols of the test build (as the macos-ci branch's scripts/macos.sh TEST_SYMBOLS): the
-# types of host/test/*.swift (StepRun with its extensions, Transcript, FakeClock, SpecLoc) and
-# the engine's test entries. A release libhost.a must have none.
-TEST_SYMBOLS=(-e 7StepRunC -e 10TranscriptC -e 9FakeClockC -e 7SpecLocV -e boink_engine_test_)
+host_control() {
+	local lib=$TARGET/libhost.a variant
+	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
+	[ "$variant" = test ] || die "$lib is the $variant build, not test (scripts/macos.sh host test)"
+	scripts/macos-test-symbols.sh control "$lib" || die "a pattern of the test code check is stale, or $lib could not be checked"
+	# The test build must not be there when the release host is built, nor its engine library.
+	rm -rf "$TARGET" zig-out/lib/libboink_engine.a
+	echo "package-macos: host-control: every pattern matches the test build, which is now removed" >&2
+}
+
 host_check() {
-	local lib=$TARGET/libhost.a variant n
+	local lib=$TARGET/libhost.a variant
 	[ -f "$lib" ] || die "no $lib (scripts/macos.sh host)"
 	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
 	[ "$variant" = release ] || die "$lib is the $variant build, not release (scripts/macos.sh host)"
-	# A failing or empty nm must not read as 0 symbols: the list is made first, and has the
-	# engine's own entries.
-	mkdir -p "$REL"
-	nm "$lib" > "$REL/nm.txt" 2> "$REL/nm.err" || { head -5 "$REL/nm.err" >&2; die "nm $lib failed"; }
-	grep -q 'T _boink_engine_' "$REL/nm.txt" || die "nm $lib lists no boink_engine_ entry"
-	n=$(grep -c "${TEST_SYMBOLS[@]}" "$REL/nm.txt" || true)
-	if [ "$n" -ne 0 ]; then
-		grep "${TEST_SYMBOLS[@]}" "$REL/nm.txt" | head -20 | sed 's/^/  /' >&2
-		die "the release host has $n symbols of the test build"
-	fi
-	# The names are not stale: each is in the test sources.
-	grep -q 'class StepRun' $PF/host/test/*.swift && grep -q 'class Transcript' $PF/host/test/*.swift \
-		&& grep -q 'class FakeClock' $PF/host/test/*.swift && grep -q 'struct SpecLoc' $PF/host/test/*.swift \
-		&& grep -q 'boink_engine_test_' $PF/engine/root.zig || die "a TEST_SYMBOLS name is no longer in the test sources"
+	scripts/macos-test-symbols.sh release "$lib" || die "$lib has test code, or its symbols could not be checked"
 	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$lib" >&2 || die "$lib has an object for a newer macOS than $MIN_MACOS"
 	echo "package-macos: host-check: $lib is the release build with 0 symbols of the test build" >&2
 }
@@ -364,6 +361,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
 sdk) sdk "$@" ;;
+host-control) host_control ;;
 host-check) host_check ;;
 prime) prime "$@" ;;
 *)
