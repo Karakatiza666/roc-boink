@@ -139,8 +139,10 @@ sdk_path() {
 }
 
 versions() {
+	local v
 	xcodebuild -version 2> /dev/null | tr '\n' ' ' && echo
-	swiftc --version 2>&1 | head -1
+	v=$(swiftc --version 2>&1) || { echo "macos: swiftc --version failed: $v" >&2; return 1; }
+	echo "${v%%$'\n'*}"
 	echo "SDK $(xcrun --sdk macosx --show-sdk-version) at $(sdk_path)"
 }
 
@@ -235,11 +237,12 @@ build() { # app
 }
 
 nm_check() { # exe
-	local exe=$1 bad=0 lib
+	local exe=$1 bad=0 lib libs
 	[ -f "$exe" ] || { echo "macos: no $exe" >&2; return 1; }
 	# `nm -m` names the library of each undefined symbol `(from libX)`; one without it
 	# (`dynamically looked up`, or none) is missing.
-	nm -m "$exe" | grep '(undefined)' > "$OUT/imports.txt" || true
+	nm -m "$exe" > "$OUT/nm-m.txt" || { echo "macos: FAIL nm: nm -m $exe failed"; return 1; }
+	grep '(undefined)' "$OUT/nm-m.txt" > "$OUT/imports.txt" || { echo "macos: FAIL nm: nm -m $exe lists no undefined symbol (every app has some)"; return 1; }
 	echo "macos: nm: $(wc -l < "$OUT/imports.txt" | tr -d ' ') undefined symbols, by library:"
 	sed -n 's/.*(from \([^)]*\)).*/\1/p' "$OUT/imports.txt" | sort | uniq -c | sed 's/^/  /'
 	if grep -v '(from ' "$OUT/imports.txt" > "$OUT/missing.txt"; then
@@ -247,6 +250,9 @@ nm_check() { # exe
 		sed 's/^/  /' "$OUT/missing.txt"
 		bad=1
 	fi
+	otool -L "$exe" > "$OUT/otool-L.txt" || { echo "macos: FAIL nm: otool -L $exe failed"; return 1; }
+	libs=$(awk 'NR > 1 { print $1 }' "$OUT/otool-L.txt")
+	[ -n "$libs" ] || { echo "macos: FAIL nm: otool -L $exe lists no library"; return 1; }
 	# Each library the app loads is on this Mac (in the dyld shared cache: dlopen, not a file test).
 	while read -r lib; do
 		if python3 -I -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$lib" 2> /dev/null; then
@@ -255,7 +261,7 @@ nm_check() { # exe
 			echo "macos: FAIL nm: $lib does not open"
 			bad=1
 		fi
-	done < <(otool -L "$exe" | tail -n +2 | awk '{print $1}')
+	done <<< "$libs"
 	test_symbols || bad=1
 	[ $bad -eq 0 ] && echo "macos: nm: pass"
 	return $bad
@@ -298,7 +304,7 @@ app() { # app
 	echo "macos: app $app: exit $code, transcript $OUT/$app.out ($(wc -l < "$OUT/$app.out" | tr -d ' ') lines)"
 	if [ -s "$OUT/$app.err" ]; then
 		echo "macos: app $app: stderr:"
-		sed 's/^/  /' "$OUT/$app.err" | head -100
+		sed -n '1,100s/^/  /p' "$OUT/$app.err"
 	fi
 	[ -f "$OUT/$app.png" ] && echo "macos: app $app: screenshot $OUT/$app.png ($(du -k "$OUT/$app.png" | cut -f1) KB)"
 	# The stack probes of the app's code (M9): a frame over a page calls ___chkstk_darwin.
@@ -321,7 +327,7 @@ timing() { # app flags
 		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 "$exe" $flags > "$OUT/$app.timing.out" 2> "$OUT/$app.timing.err" || code=$?
 	echo "macos: timing $app ($(cat "$TARGET/variant") build, flags '$flags'): exit $code"
 	if ! grep '^boink-timing:' "$OUT/$app.timing.err"; then
-		sed 's/^/  /' "$OUT/$app.timing.err" | head -40
+		sed -n '1,40s/^/  /p' "$OUT/$app.timing.err"
 		echo "macos: FAIL timing $app: no boink-timing line"
 		return 1
 	fi
@@ -365,8 +371,8 @@ live() { # app
 	env -u ROC_ASSETS BOINK_STEPS="$steps" perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 90 "$exe" > "$out" 2> "$ROOT/$OUT/$app.live.err" || code=$?
 	kill "$server" 2> /dev/null || true
 	echo "macos: live $app: exit $code, transcript $out ($(wc -l < "$out" | tr -d ' ') lines), server log:"
-	sed 's/^/  /' "$ROOT/$OUT/live-server.log" | head -10
-	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed 's/^/  /' "$ROOT/$OUT/$app.live.err" | head -60; }
+	sed -n '1,10s/^/  /p' "$ROOT/$OUT/live-server.log"
+	[ -s "$ROOT/$OUT/$app.live.err" ] && { echo "macos: live $app: stderr:"; sed -n '1,60s/^/  /p' "$ROOT/$OUT/$app.live.err"; }
 	# The first fetch: the badge, the size and the URL, the preview; then the ping; then a refused connection.
 	for want in '"200"' "\"#1: 13 bytes from $url\"" '"Hello, world."' '"Ping: 200, 13 bytes"' '"NETWORK"'; do
 		if grep -qF -- "$want" "$out"; then echo "  ok   the dumps have $want"; else echo "  FAIL the dumps lack $want"; bad=1; fi
@@ -400,7 +406,7 @@ spec() { # app spec
 			perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" > "$verdict" 2> "$err" || code=$?
 		if [ "$code" -gt 1 ]; then
 			cat "$verdict"
-			sed 's/^/  /' "$err" | head -100
+			sed -n '1,100s/^/  /p' "$err"
 			echo "macos: FAIL spec $app $name: the runner exited $code"
 			return 1
 		fi
@@ -408,13 +414,13 @@ spec() { # app spec
 	echo "macos: spec $app $name: exit $code, $(tail -1 "$verdict")"
 	# AppKit reports a table operation made inside another as "reentrant" (step M4, M6).
 	if grep -qi 'reentrant' "$err"; then
-		grep -i 'reentrant' "$err" | head -5
+		grep -i -m 5 'reentrant' "$err"
 		echo "macos: FAIL spec $app $name: AppKit reported a reentrant table operation"
 		return 1
 	fi
 	if [ -s "$err" ]; then
 		echo "macos: spec $app $name: stderr (dumps and log):"
-		sed 's/^/  /' "$err" | head -100
+		sed -n '1,100s/^/  /p' "$err"
 	fi
 	if ! scripts/spec-verdict.sh macos "$scm" "$verdict"; then
 		echo "macos: FAIL spec $app $name: the verdict lines differ from the golden"
@@ -440,7 +446,7 @@ run_steps() { # app steps out [args...]
 show_err() { # file what
 	[ -s "$1" ] || return 0
 	echo "macos: $2: stderr:"
-	sed 's/^/  /' "$1" | head -100
+	sed -n '1,100s/^/  /p' "$1"
 }
 
 # The Edit menu (item 1): a Mac-only golden.
@@ -734,11 +740,12 @@ EOF
 # What a reader needs of a bundle, in the log (the bundle itself is not an artifact): its
 # files (bytes, sha256), Info.plist and the signature.
 bundle_log() { # dir
-	local f
+	local f files
+	files=$(cd "$1" && find . -type f | sed 's|^\./||' | sort) && [ -n "$files" ] || { echo "macos: FAIL bundle: no file list of $1"; return 1; }
 	echo "macos: files of $(basename "$1") (bytes, sha256):"
 	while read -r f; do
 		echo "  $f $(wc -c < "$1/$f" | tr -d ' ') $(shasum -a 256 < "$1/$f" | cut -d' ' -f1)"
-	done < <(cd "$1" && find . -type f | sed 's|^\./||' | sort)
+	done <<< "$files"
 	echo "macos: Info.plist of $(basename "$1"):"
 	sed 's/^/  /' "$1/Contents/Info.plist"
 	echo "macos: codesign -dv of $(basename "$1"):"
@@ -747,7 +754,7 @@ bundle_log() { # dir
 
 # A file check of the bundle (no launch, no Finder).
 bundle_check() { # app
-	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min
+	local app=$1 name dir src=examples/macos/$1/assets bad=0 f min files
 	name=$(bundle_name "$app")
 	dir=$ROOT/$OUT/$name.app
 	need() { # what command...
@@ -767,9 +774,10 @@ bundle_check() { # app
 	need "Resources/AppIcon.icns is an icns" test "$(head -c 4 "$dir/Contents/Resources/AppIcon.icns")" = icns
 	rm -rf "${OUT:?}/check.iconset"
 	need "Resources/AppIcon.icns holds the 1024 px icon" sh -c "iconutil -c iconset '$dir/Contents/Resources/AppIcon.icns' -o '$OUT/check.iconset' && test -f '$OUT/check.iconset/icon_512x512@2x.png'"
+	files=$(cd "$src" && find . -type f | sed 's|^\./||' | sort) && [ -n "$files" ] || { echo "macos: FAIL bundle-check $name.app: no file list of $src"; return 1; }
 	while read -r f; do
 		need "Resources/assets/$f is $src/$f" cmp "$src/$f" "$dir/Contents/Resources/assets/$f"
-	done < <(cd "$src" && find . -type f | sed 's|^\./||' | sort)
+	done <<< "$files"
 	need "the ad-hoc signature holds" codesign --verify --strict "$dir"
 	[ $bad -eq 0 ] || { echo "macos: FAIL bundle-check $name.app"; return 1; }
 	echo "macos: bundle-check $name.app: pass"

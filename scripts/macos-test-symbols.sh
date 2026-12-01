@@ -42,7 +42,7 @@ grep ' T _boink_engine_' "$work/nm.txt" > "$work/engine" || die "the nm listing 
 
 bad=0
 while IFS= read -r p; do
-	n=$(grep -cF -e "$p" "$work/nm.txt" || true)
+	n=$(grep -cF -e "$p" "$work/nm.txt") || [ $? = 1 ] || die "the listing of $name could not be searched for $p"
 	echo "macos-test-symbols: $mode: $p: $n" >&2
 	case $mode in
 	control) [ "$n" -gt 0 ] || { echo "macos-test-symbols: the pattern $p matches nothing in the test build (stale)" >&2; bad=1; } ;;

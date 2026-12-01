@@ -324,6 +324,7 @@ quarantine() {
 	ditto "$src" "$app"
 	status=$(spctl --status 2>&1)
 	note "- spctl --status: $status"
+	case $status in *enabled* | *disabled*) ;; *) wrong "spctl --status could not be read" ;; esac
 	note "- spctl --assess, no quarantine flag: $(spctl --assess --type execute -vv "$app" 2>&1 | tr '\n' ' ')"
 	xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app" || wrong "the quarantine flag was not set"
 	note "- quarantine set: \`$(xattr -p com.apple.quarantine "$app")\`"

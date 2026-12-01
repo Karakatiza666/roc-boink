@@ -129,7 +129,8 @@ user_build() {
 	tar -C "$dir" -xzf "$out/$file"
 	top=$dir/${file%-arm64-macos.tar.gz}
 	cd "$top"
-	[ -z "$(find . -name '*.tbd')" ] || die "user-build: the archive has stubs"
+	got=$(find . -name '*.tbd') || die "user-build: find failed"
+	[ -z "$got" ] || die "user-build: the archive has stubs"
 	export XDG_CACHE_HOME=$dir/home/.cache ROC=$roc
 	bin/boink-macos-stubs || die "user-build $set: boink-macos-stubs failed"
 	bin/boink build --output=build/Counter examples/counter_tpl/app.roc || die "user-build $set: boink build failed"
@@ -183,6 +184,14 @@ boink_dist() {
 	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$1" >&2 || die "bin/boink does not run on every Mac with macOS $MIN_MACOS"
 }
 
+# roc_nightly: the nightly that roc names.
+roc_nightly() {
+	local v
+	v=$("$roc" version) || die "$roc version failed"
+	[[ $v =~ nightly-[0-9a-z-]+ ]] || die "$roc version names no nightly: $v"
+	printf '%s\n' "${BASH_REMATCH[0]}"
+}
+
 # replace FILE OLD NEW: replace the text; fail when it is not there (as release.sh).
 replace() {
 	python3 -I - "$1" "$2" "$3" << 'PY'
@@ -206,24 +215,27 @@ boink_texts() { sed -n 's/^| `\([^`]*\)` | `\([^`]*\)` |.*/\1 \2/p' zig/boink/li
 
 # sdk_licenses DIR: the license files of the SDK into DIR. A missing text fails.
 sdk_licenses() {
-	local src dest n=0
+	local src dest n=0 texts
+	texts=$(boink_texts) || die "cannot read zig/boink/licenses/README.md"
 	notices "$1"
 	while read -r src dest; do
 		[ -s "$src" ] || die "no license text $src (for $dest)"
 		mkdir -p "$1/$(dirname "$dest")"
 		cp "$src" "$1/$dest"
 		n=$((n + 1))
-	done < <(boink_texts)
+	done <<< "$texts"
 	[ "$n" -gt 0 ] || die "zig/boink/licenses/README.md lists no file"
 	check_licenses "$1"
 }
 
 # check_licenses DIR: the SDK in DIR has each text of the table, unchanged.
 check_licenses() {
-	local src dest
+	local src dest texts
+	texts=$(boink_texts) || die "cannot read zig/boink/licenses/README.md"
+	[ -n "$texts" ] || die "zig/boink/licenses/README.md lists no file"
 	while read -r src dest; do
 		cmp -s "$src" "$1/$dest" || die "the SDK has no $dest, or another text than $src"
-	done < <(boink_texts)
+	done <<< "$texts"
 	for dest in licenses/boink/zig-LICENSE licenses/boink/musl-COPYRIGHT licenses/boink/llvm-LICENSE.TXT licenses/joy/LICENSE licenses/joy/README.md; do
 		[ -s "$1/$dest" ] || die "the SDK has no $dest"
 	done
@@ -232,10 +244,11 @@ check_licenses() {
 # bundle WORK NAME OUT: bundle WORK/NAME as release.sh's bundle() does (main.roc first, then
 # every other file in C order, compression 19) into OUT/NAME-HASH.tar.zst; print that name.
 bundle() {
-	local dir=$1/$2 tmp=$1/bundle log files=() f got
+	local dir=$1/$2 tmp=$1/bundle log files=() f got list
 	rm -rf "$tmp"
 	mkdir -p "$tmp"
-	while IFS= read -r f; do files+=("$f"); done < <(cd "$dir" && find . -type f ! -path ./main.roc | sed 's#^\./##' | LC_ALL=C sort)
+	list=$(cd "$dir" && find . -type f ! -path ./main.roc | sed 's#^\./##' | LC_ALL=C sort) && [ -n "$list" ] || die "no file list of $2"
+	while IFS= read -r f; do files+=("$f"); done <<< "$list"
 	log=$(cd "$dir" && roc_in "$1/home" bundle --output-dir "$tmp" --compression 19 main.roc "${files[@]}" 2>&1) || true
 	got=$(cd "$tmp" && ls ./*.tar.zst 2> /dev/null || true)
 	if [ "$(printf '%s' "$got" | grep -c .)" -ne 1 ]; then
@@ -268,7 +281,8 @@ bundles() { # work out base
 
 readme() { # version core_url appkit_url
 	local nightly
-	nightly=$(grep -o 'nightly-[0-9a-z-]*' $PF/main.roc | head -1)
+	nightly=$(grep -o 'nightly-[0-9a-z-]*' $PF/main.roc) || die "$PF/main.roc names no nightly"
+	nightly=${nightly%%$'\n'*}
 	cat << EOF
 # Boink for macOS $1 (Apple silicon, macOS 15 or newer)
 
@@ -422,15 +436,17 @@ sdk() {
 		# COPYFILE_DISABLE: no ._ files of macOS extended attributes.
 		COPYFILE_DISABLE=1 tar -C "$REL" -czf "$archive" "$dirname"
 	fi
-	local commit
+	local commit tracked= sources= nightly
+	nightly=$(roc_nightly)
 	commit=$(git rev-parse HEAD 2> /dev/null) || commit=unknown
 	# Untracked files count only where the bundles and the SDK come from: the runner has logs and
 	# a Zig cache in the checkout, which are not sources.
-	if [ "$commit" != unknown ] && { [ -n "$(git status --porcelain --untracked-files=no)" ] \
-		|| [ -n "$(git status --porcelain -- packages platforms hostlib zig examples licenses scripts)" ]; }; then
-		commit+=-dirty
+	if [ "$commit" != unknown ]; then
+		tracked=$(git status --porcelain --untracked-files=no) || die "git status failed"
+		sources=$(git status --porcelain -- packages platforms hostlib zig examples licenses scripts) || die "git status failed"
+		[ -z "$tracked$sources" ] || commit+=-dirty
 	fi
-	python3 -I - "$out" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$("$roc" version | grep -o 'nightly-[0-9a-z-]*' | head -1)" "$base" "$core_file" "$appkit_file" "${archive##*/}" << 'PY'
+	python3 -I - "$out" "$version" "$commit" "${GITHUB_RUN_ID:-}" "$nightly" "$base" "$core_file" "$appkit_file" "${archive##*/}" << 'PY'
 import hashlib, json, os, sys
 out, version, commit, run, roc, base, core, appkit, archive = sys.argv[1:]
 files = []
@@ -456,7 +472,7 @@ PY
 
 prime() { # home out
 	[ $# -eq 2 ] || die "usage: scripts/package-macos.sh prime HOME OUT_DIR"
-	local home=$1 out=$2 work f
+	local home=$1 out=$2 work f list
 	[ -f "$out/manifest-macos.json" ] || die "no $out/manifest-macos.json (scripts/package-macos.sh sdk)"
 	mkdir -p "$home" "$REL"
 	work=$(mktemp -d "$REL/prime.XXXXXX")
@@ -464,7 +480,8 @@ prime() { # home out
 	# shellcheck disable=SC2064
 	trap "[ -z \"\$serve_pid\" ] || kill \"\$serve_pid\" 2> /dev/null || true; rm -rf '$work'" EXIT
 	serve_dir "$(cd "$out" && pwd)" "$work"
-	for f in $(python3 -I -c 'import json, sys; print(" ".join(f["file"] for f in json.load(open(sys.argv[1]))["files"] if f["file"].endswith(".tar.zst")))' "$out/manifest-macos.json"); do
+	list=$(python3 -I -c 'import json, sys; print(" ".join(f["file"] for f in json.load(open(sys.argv[1]))["files"] if f["file"].endswith(".tar.zst")))' "$out/manifest-macos.json") && [ -n "$list" ] || die "$out/manifest-macos.json names no bundle"
+	for f in $list; do
 		fetch "$home" "$work" "$f" package || die "cannot fetch $f"
 		echo "package-macos: $f in $home/.cache/roc/packages" >&2
 	done

@@ -50,31 +50,40 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: pick
+        shell: bash
         run: |
+          set -euo pipefail
           jobs=$(sed 's/#.*//; s/[[:space:]]*$//; /^$/d' ci/macos-jobs)
           echo "$jobs"
-          has() { printf '%s\n' "$jobs" | grep -qx "$1" && echo true || echo false; }
-          list() { printf '%s\n' "$jobs" | sed -n "s/^$1 //p" | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))'; }
+          [ -n "$jobs" ] || { echo "::error::ci/macos-jobs lists no job"; exit 1; }
+          # No `printf | grep -q` here: under pipefail it ends with 141 when grep closes the pipe first.
+          has() { case $'\n'$jobs$'\n' in *$'\n'"$1"$'\n'*) echo true ;; *) echo false ;; esac; }
+          # list WORD: the rest of each line `WORD ...`; lines WORD...: those lines whole.
+          list() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = sys.argv[1] + " "; print(json.dumps([l[len(p):].strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$1"; }
+          lines() { JOBS=$jobs python3 -I -c 'import json, os, sys; p = tuple(a + " " for a in sys.argv[1:]); print(json.dumps([l.strip() for l in os.environ["JOBS"].splitlines() if l.startswith(p)]))' "$@"; }
+          oses() { OSES=$(list os) python3 -I -c 'import json, os; print(json.dumps(["macos-15"] + [o for o in json.loads(os.environ["OSES"]) if o != "macos-15"]))'; }
+          # The value first, so that a command that fails fails the step (`echo "x=$(false)"` does not).
+          out() { local v; v=$("${@:2}"); [ -n "$v" ] || { echo "::error::no value of $1"; exit 1; }; echo "$1=$v"; }
           {
-            echo "engine=$(has engine)"
-            echo "check=$(has check)"
-            echo "typecheck=$(has typecheck)"
-            echo "host=$(has host)"
-            echo "probe=$(has probe)"
-            echo "apps=$(list app)"
-            echo "checks=$(printf '%s\n' "$jobs" | grep -E '^(edit|edit-mutant|ax|shot|window) ' | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')"
-            echo "specs=$(list spec)"
-            echo "bundles=$(list bundle)"
-            echo "lives=$(list live)"
-            echo "timings=$(has timings)"
+            out engine has engine
+            out check has check
+            out typecheck has typecheck
+            out host has host
+            out probe has probe
+            out apps list app
+            out checks lines edit edit-mutant ax shot window
+            out specs list spec
+            out bundles list bundle
+            out lives list live
+            out timings has timings
             # macos-15 always; `os macos-26` lines add a runner version to the core jobs (apps, specs with the bundles, releases).
-            echo "releases=$(list release)"
-            echo "shots=$(list shot)"
-            echo "outside=$(has outside)"
-            echo "safari=$(has safari)"
-            echo "release_sdk=$(has release-sdk)"
-            echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
-            echo "release_sdk_upload=$(has release-sdk-upload)"
+            out releases list release
+            out shots list shot
+            out outside has outside
+            out safari has safari
+            out release_sdk has release-sdk
+            out oses oses
+            out release_sdk_upload has release-sdk-upload
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -223,7 +232,8 @@ jobs:
         run: |
           set -o pipefail
           fails=0
-          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["APPS"])))'); do
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["APPS"])))')
+          for app in $apps; do
             echo "== $app"
             { scripts/macos.sh build "$app" && scripts/macos.sh app "$app"; } 2>&1 | tee "app-$app.log" || fails=$((fails + 1))
           done
@@ -327,7 +337,8 @@ jobs:
         run: |
           set -o pipefail
           fails=0
-          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["BUNDLES"])))'); do
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["BUNDLES"])))')
+          for app in $apps; do
             echo "== $app"
             name=$(echo "${app%_tpl}" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
             { scripts/macos.sh build "$app" && scripts/macos.sh bundle "$app"; } < /dev/null 2>&1 | tee "bundle-$app.log" || fails=$((fails + 1))
@@ -436,7 +447,8 @@ jobs:
         run: |
           set -o pipefail
           fails=0
-          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["LIVES"])))'); do
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["LIVES"])))')
+          for app in $apps; do
             echo "== $app"
             { scripts/macos.sh build "$app" && scripts/macos.sh live "$app"; } < /dev/null 2>&1 | tee "live-$app.log" || fails=$((fails + 1))
           done
@@ -516,7 +528,8 @@ jobs:
           mkdir -p .tmp/release
           fails=0
           { echo "### Launch smoke (release host, ${{ matrix.os }})"; echo; echo "| app | result | open | first timing line |"; echo "|---|---|---|---|"; } | tee -a .tmp/release/summary.md
-          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))'); do
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))')
+          for app in $apps; do
             scripts/macos-release.sh smoke "$app" < /dev/null || fails=$((fails + 1))
           done
           [ $fails = 0 ]
@@ -550,7 +563,8 @@ jobs:
         run: |
           fails=0
           { echo "### Window captures (${{ matrix.os }})"; echo; echo "| app | capture | ended |"; echo "|---|---|---|"; } | tee -a .tmp/release/summary.md
-          for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))'); do
+          apps=$(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))')
+          for app in $apps; do
             scripts/macos-release.sh shot "$app" < /dev/null || fails=$((fails + 1))
           done
           [ $fails = 0 ]
@@ -765,7 +779,8 @@ jobs:
           sudo xcode-select -s /Library/Developer/CommandLineTools
           # The select-xcode action put DEVELOPER_DIR in the environment, which wins over xcode-select.
           echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
-          { echo "- developer dir: $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcode-select -p)"; DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc --version 2>&1 | head -1 | sed 's/^/- swiftc: /'; echo "- SDK $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --sdk macosx --show-sdk-version)"; } | tee -a .tmp/outside/summary.md
+          swift=$(DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc --version 2>&1)
+          { echo "- developer dir: $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcode-select -p)"; echo "- swiftc: ${swift%%$'\n'*}"; echo "- SDK $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --sdk macosx --show-sdk-version)"; } | tee -a .tmp/outside/summary.md
       - name: swiftc -typecheck of the host with the Command Line Tools' Swift
         id: clt
         continue-on-error: true
