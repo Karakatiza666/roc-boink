@@ -8,7 +8,7 @@
 ## Apps import it as `pf`.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(Model) => Model,
+		[Model : model] for init! : Str, Ctx(model) => model,
 		view : View(Model)
 	}
 	exposes [Args, Clipboard, Desktop, File, Process, Task, Timer, WebSocket, Window]
@@ -139,7 +139,18 @@ io_for = |block|
 		call!: |k, n, t, b| Host.call!(k, n, t, b),
 		write!: |mode, f| Host.write!(block, mode, Box.box(|{ model, env }| Box.box(f(Box.unbox(model), env)))),
 		model!: |{}| (Box.unbox(Host.model!(block)), Host.env!(block)),
-		start!: |key, task!| Host.start!(block, key, Box.box(|{}| task!(io_for(block)))),
+		start!: |key, task!| Host.start!(
+			block,
+			key,
+			Box.box(
+				|{}| {
+					# Without the annotation, Roc after f25da45 takes the host's entries for polymorphic.
+					io : Io(Model)
+					io = io_for(block)
+					task!(io)
+				},
+			),
+		),
 	})
 
 # The Ctx of a block. On this platform every reply effect is a task: an HTTP

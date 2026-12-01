@@ -3,7 +3,7 @@
 @@ -9,7 +9,8 @@
  platform ""
  	requires {
- 		[Model : model] for init! : Str, Ctx(Model) => Model,
+ 		[Model : model] for init! : Str, Ctx(model) => model,
 -		view : View(Model)
 +		view : View(Model),
 +		keep : Ctx.Keep(Model)

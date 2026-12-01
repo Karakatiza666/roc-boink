@@ -19,7 +19,7 @@
 ## M13. Apps import the platform as `pf`.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(Model) => Model,
+		[Model : model] for init! : Str, Ctx(model) => model,
 		ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model),
 		view : View(Model)
 	}

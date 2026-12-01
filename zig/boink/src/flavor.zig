@@ -127,7 +127,7 @@ const Text = struct {
 };
 
 const web_text: Text = .{
-    .keep_after = "\t\t[Model : model] for init! : Str, Ctx(Model) => Model,\n",
+    .keep_after = "\t\t[Model : model] for init! : Str, Ctx(model) => model,\n",
     .lower = "view_for_host = |{}| Template.lower_await(view, ctx_for, settle_for!, Law.settle_roots)\n",
     .ops = "view_for_host = |{}| ops(ctx_for, |block, part| settle_for!(block, Template.settled_await(part, ctx_for, settle_for!, Law.settle_roots)))\n",
     .dev_export = "\"start\", ",
@@ -389,7 +389,7 @@ pub fn writeOut(a: std.mem.Allocator, io: std.Io, dest: []const u8, text: []cons
 
 const test_main = "platform \"\"\n" ++
     "\trequires {\n" ++
-    "\t\t[Model : model] for init! : Str, Ctx(Model) => Model,\n" ++
+    "\t\t[Model : model] for init! : Str, Ctx(model) => model,\n" ++
     "\t\tview : View(Model)\n" ++
     "\t}\n" ++
     "\ttargets: {\n" ++

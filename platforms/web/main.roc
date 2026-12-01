@@ -1,7 +1,7 @@
 # Parts adapted from Joy (niclas-ahden/joy, Apache-2.0; licenses/joy/), changed.
 platform ""
 	requires {
-		[Model : model] for init! : Str, Ctx(Model) => Model,
+		[Model : model] for init! : Str, Ctx(model) => model,
 		view : View(Model)
 	}
 	exposes [Task, WebSocket]
