@@ -52,8 +52,11 @@ serve "$port" "l3-rel-$opt"
 serve "$((port + 1))" "l3-ops-$opt"
 serve "$((port + 2))" "l3-sets-$opt"
 bad=0
+# stress=1954 (was 1876; SE1, 2026-12-02): an item write refreshes a sibling plain each of
+# examples/stress.roc in full, all its kept items, as for stress.inc in tests/e2e/alloc_limits.txt.
+# Budgets are relaxed until 0.0.1; BOINK_CONSOLIDATE SE2 takes the 78 calls back.
 BOINK_PLAYWRIGHT="$pw/playwright/index.mjs" PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" \
-  BOINK_DIFF_APPS="todomvc stress" BOINK_DIFF_MAX="todomvc=159 stress=1876" \
+  BOINK_DIFF_APPS="todomvc stress" BOINK_DIFF_MAX="todomvc=159 stress=1954" \
   timeout 300 node scripts/boink-ops-diff.mjs "http://127.0.0.1:$port" "http://127.0.0.1:$((port + 1))" || bad=1
 export PATH="$(dirname "$roc"):$pw/.bin:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="$root/tools/ms-playwright" JOY_E2E_URL="http://127.0.0.1:$((port + 2))" JOY_OPT="l3-sets-$opt"

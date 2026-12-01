@@ -193,6 +193,7 @@ A handler runs in a block. Its env is the write origin. After the write:
 | Ancestors of the origin (up to the root) | Yes | They can read the whole part that changed |
 | The origin and its descendants | Yes | They read the changed part |
 | Other items of the same `each` | No | An item reads only its own item. The types make this true |
+| Items of another `each` (a sibling over the same list, with other keys or the same keys) | As for a write from outside its items | The origin is a list of steps. A step is an item of one `each`: its key and the handle of its block (index and generation). Only the `each` that holds that block has a hot item (SE1) |
 | Sibling unkeyed `focus` scopes | Yes | Two lenses can overlap |
 | Items of an `each` after a select write (`on_select`) | Only the item on the origin path. No keys call, no reconcile | A select handler writes only the selection, so no list an `each` shows (checked, 4.7). The quiet hint is gone (W7, C4c) |
 | Kept items of an `each` after a shape write | Only the item on the origin path. The keys call and the reconcile run: new items mount, gone items go, kept items move | A shape handler changes no item that stays in a list (checked, 4.7) |

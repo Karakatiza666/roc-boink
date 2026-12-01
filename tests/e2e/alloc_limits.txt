@@ -30,6 +30,10 @@
 # 19 2064. The first add shows the footer, whose derive mounts its first table and the
 # child (13 calls): todomvc.add 5 224 -> 18 2048. An update that keeps the count allocates
 # nothing more. All L3 builds (speed, size, l3-sets).
+# SE1 (2026-12-02): stress.inc 135 -> 138 calls (27,641 bytes; all L3 builds): an item write
+# refreshes a sibling each in full, so the plain `each` of examples/stress.roc allocates the
+# id string of its 3 kept items that are not the writer's. Budgets are relaxed until 0.0.1;
+# BOINK_CONSOLIDATE SE2 takes the 3 calls back.
 
 speed/todomvc.add 18 2048
 speed/todomvc.toggle 19 2064
@@ -38,7 +42,7 @@ speed/jsbench.swap 1 48
 speed/jsbench.append 5004 266156
 speed/outer.note 11 166074
 speed/stress.add 20 1288
-speed/stress.inc 135 29864
+speed/stress.inc 138 29864
 
 size/todomvc.add 18 2048
 size/todomvc.toggle 19 2064
@@ -47,7 +51,7 @@ size/jsbench.swap 1 48
 size/jsbench.append 5004 266156
 size/outer.note 11 166074
 size/stress.add 20 1288
-size/stress.inc 135 29864
+size/stress.inc 138 29864
 
 boink-speed/todomvc.add 8 320
 boink-speed/todomvc.toggle 10 424
@@ -88,7 +92,7 @@ boink-check-ops-size/stress.inc 9 328
 l3-sets-speed/todomvc.add 18 2048
 l3-sets-speed/todomvc.toggle 19 2064
 l3-sets-speed/stress.add 20 1288
-l3-sets-speed/stress.inc 135 29864
+l3-sets-speed/stress.inc 138 29864
 l3-sets-speed/jsbench.select 10 384
 l3-sets-speed/jsbench.swap 1 48
 l3-sets-speed/jsbench.append 5004 266156
@@ -96,7 +100,7 @@ l3-sets-speed/jsbench.append 5004 266156
 l3-sets-size/todomvc.add 18 2048
 l3-sets-size/todomvc.toggle 19 2064
 l3-sets-size/stress.add 20 1288
-l3-sets-size/stress.inc 135 29864
+l3-sets-size/stress.inc 138 29864
 l3-sets-size/jsbench.select 10 384
 l3-sets-size/jsbench.swap 1 48
 l3-sets-size/jsbench.append 5004 266156

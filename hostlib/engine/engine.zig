@@ -1605,10 +1605,12 @@ pub fn Engine(comptime H: type) type {
         // -------------------------------------------------------------------
         // Refresh (rule 6.6). `on` is the number of origin steps the current scope
         // path matches, or null when the path is not a prefix of the origin path.
-        // A step is an `each` item (by key).
+        // A step is an `each` item: its key and the handle of its block (index and
+        // generation), so an item of another each with the same key, or a new block at
+        // the index of a freed one, is not the step (SE1).
         // -------------------------------------------------------------------
 
-        const Step = struct { off: u32, len: u32 };
+        const Step = struct { off: u32, len: u32, id: u32 };
         pub var STEPS: std.ArrayList(Step) = .empty;
         pub var STEP_BYTES: std.ArrayList(u8) = .empty;
 
@@ -1626,7 +1628,7 @@ pub fn Engine(comptime H: type) type {
                 if (b.kind == .item) {
                     const off: u32 = @intCast(STEP_BYTES.items.len);
                     STEP_BYTES.appendSlice(gpa, b.key.items) catch H.oom();
-                    STEPS.append(gpa, .{ .off = off, .len = @intCast(b.key.items.len) }) catch H.oom();
+                    STEPS.append(gpa, .{ .off = off, .len = @intCast(b.key.items.len), .id = handleOf(at) }) catch H.oom();
                 }
             }
             std.mem.reverse(Step, STEPS.items);
@@ -1636,6 +1638,15 @@ pub fn Engine(comptime H: type) type {
         fn nextStep(on: ?u32) ?Step {
             const n = on orelse return null;
             return if (n < STEPS.items.len) STEPS.items[n] else null;
+        }
+
+        /// The key of the hot item of each `si` of block `i`: the next origin step, when its
+        /// block is an item of this each. A sibling each over the same list (other keys or
+        /// the same) has none, and refreshes as for a write from outside its items (SE1).
+        fn hotKey(i: u32, si: usize, on: ?u32) ?[]const u8 {
+            const s = nextStep(on) orelse return null;
+            for (blk(i).slots[si].kids.items) |id| if (handleOf(id) == s.id) return stepKey(s);
+            return null;
         }
 
         fn refreshBlock(i: u32, on: ?u32) void {
@@ -1836,7 +1847,7 @@ pub fn Engine(comptime H: type) type {
             defer if (fan) gpa.free(sel_old);
             // Only the item that holds the write can have changed. Other items read only their own item.
             // After a drop self none changed: the writer is gone, or it removed nothing.
-            const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else if (nextStep(on)) |s| stepKey(s) else null;
+            const hot: ?[]const u8 = if (DROP_BLK == i and DROP_SLOT == si) null else hotKey(i, si, on);
             // A drop-self handler wrote this list: `dropSelf` freed its item, or it removed nothing.
             const dropped = DROP_BLK == i and DROP_SLOT == si;
             // A handler that changes this list only by edit reports (W5): apply them, no keys call.
@@ -1854,7 +1865,11 @@ pub fn Engine(comptime H: type) type {
                 // holes by their read sets.
                 // An index pass (IX1) over an item whose inner list reads its index: its keys
                 // were not woken, but every inner item reads the index that changed.
-                const every = all or (IX_PASS and sl.ix & compile.IX_OUTER != 0) or (SETS and WRITE != .select and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
+                // SE1: a select write from an item of a sibling each (a step past this level whose
+                // block is not in this slot) can write a field of an item of this list
+                // (`select={x.name}`): every item refreshes, each skips its holes by their read sets.
+                const sibling = WRITE == .select and hot == null and nextStep(on) != null;
+                const every = all or sibling or (IX_PASS and sl.ix & compile.IX_OUTER != 0) or (SETS and WRITE != .select and !edited and !dropped and hot == null and sl.keys_deps & DEPS != 0);
                 if (!fan and !every and hot == null) return;
                 for (blk(i).slots[si].kids.items) |id| {
                     const k = blk(id).key.items;
@@ -2663,7 +2678,7 @@ pub fn Engine(comptime H: type) type {
                         defer H.dropStr(s);
                         if (!std.mem.eql(u8, st.key.items, slice(&s))) stale(why, "the selected key", st.key.items, slice(&s));
                     }
-                    const hot: ?[]const u8 = if (nextStep(on)) |s| stepKey(s) else null;
+                    const hot: ?[]const u8 = hotKey(i, si, on);
                     for (blk(i).slots[si].kids.items) |kid| {
                         const k = blk(kid).key.items;
                         const on_path = if (hot) |h| std.mem.eql(u8, k, h) else false;
@@ -2945,6 +2960,7 @@ test {
     _ = @import("engine_await_test.zig");
     _ = @import("engine_window_test.zig");
     _ = @import("engine_index_test.zig");
+    _ = @import("engine_origin_test.zig");
     _ = @import("engine_context_test.zig");
     _ = @import("engine_edits_test.zig");
 }

@@ -1,0 +1,10 @@
+test "item labels: eaches over one list with other keys"
+ok 1 expect-text css ".b" @0 "A"
+ok 2 click css ".a" @0
+ok 3 expect-calls 5
+ok 4 expect-text css ".a" @0 "Z"
+ok 5 expect-text css ".b" @0 "Z"
+ok 6 expect-text css ".b" @1 "B"
+ok 7 expect-text css ".c" @0 "Z"
+ok 8 expect-law
+passed 8 of 8

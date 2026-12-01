@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/item_label.scm and item_label_other.scm
+# (docs/BOINK_SIGNALS.md 4.6, SE1): eaches over one list with other keys, and an item handler
+# that writes the list of a sibling each. The origin of an item write is the item of its own
+# each: a sibling each refreshes as for a write from outside its items. The selection of the
+# inner each of `others` is a field of its item (`select={other.a}`), which a sibling each shows.
+Todo : { id : U64, title : Str }
+
+Other : { id : U64, a : Str, tags : List(Str) }
+
+Model : { todos : List(Todo), others : List(Other) }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	todos: [{ id: 1, title: "A" }, { id: 2, title: "B" }],
+	others: [{ id: 1, a: "x", tags: ["S"] }, { id: 2, a: "x", tags: ["S"] }],
+}
+</script>
+
+<main>
+	{#each todos as todo (todo.id)}
+		<p>
+			<button class="a" onclick={|_| todo.title = "Z"}>{todo.title}</button>
+			<button class="o" onclick={|_| others = others.map(|o| { ..o, a: "Y" })}>o</button>
+		</p>
+	{/each}
+	{#each todos as two (two.id.to_str().concat("z"))}
+		<i class="b">{two.title}</i>
+	{/each}
+	{#each todos as same (same.id)}
+		<i class="c">{same.title}</i>
+	{/each}
+	{#each others as other (other.id)}
+		<p><i class="d">{other.a}</i>{#each other.tags as t (t) select={other.a}}<b class="s" onclick={|_| select}>{t}</b>{/each}</p>
+	{/each}
+	{#each others as same (same.id)}
+		<i class="e">{same.a}</i>
+	{/each}
+</main>

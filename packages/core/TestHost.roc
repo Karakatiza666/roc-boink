@@ -9,15 +9,17 @@ import Await
 # Mount builds a live tree with one cell for each hole. A handler writes the
 # model, then only the scopes it can reach are refreshed.
 
-# One step of a scope path: an `each` item by key.
-Step : [Item(Str)]
+# One step of a scope path: an `each` item, by the identity of its `each` and its key. An
+# item of another `each` over the same list can have the same key (SE1).
+Step : [Item(U64, Str)]
 
-# Counters: holes called, DOM writes made; and the identity the next mounted element gets
-# (`next`: it goes on from step to step, so an element keeps its identity while it stays).
+# Counters: holes called, DOM writes made; and the identity the next mounted element and the
+# next mounted `each` get (`next`, `each`: they go on from step to step, so an element or an
+# `each` keeps its identity while it stays).
 # `done`: the holes and writes of every update before this one (the totals since the start
 # are `done` plus this update's: `total_evals`, `total_writes`; the spec runner's
 # `expect-react` window, docs/BOINK_SPECS.md 17).
-Stats : { evals : U64, writes : U64, next : U64, done : { evals : U64, writes : U64 } }
+Stats : { evals : U64, writes : U64, next : U64, each : U64, done : { evals : U64, writes : U64 } }
 
 # The kind of a write (4.6). `Select` (`on_select`, mode 3) writes only the selection:
 # it changes no list an `each` shows. `Shape` changes no item that stays in a list.
@@ -49,6 +51,9 @@ LAttr(s) := [
 # `AllItems`: an `each_with`, whose items all refresh at each refresh (no read sets here).
 LSel(s) := [NoSel, HasSel(Out.Text(s), Str), AllItems]
 
+# The item template of a mounted `each`, with the identity of the `each` (a step names it).
+EachItem(s) : { id : U64, view : View(s) }
+
 # What the host keeps for each mounted node.
 Live(s) := [
 	LText(Str),
@@ -56,8 +61,8 @@ Live(s) := [
 	## Identity, tag, attributes, children.
 	LEl(U64, Str, List(LAttr(s)), List(Live(s))),
 
-	## Keys hole, item template, live items by key, selection.
-	LEach(Out.Keys(s), View(s), List((Str, Live(s))), LSel(s)),
+	## Keys hole, item template and identity, live items by key, selection.
+	LEach(Out.Keys(s), EachItem(s), List((Str, Live(s))), LSel(s)),
 
 	## Flag hole, template, live child (empty when hidden).
 	LShow(Out.Text(s), View(s), List(Live(s))),
@@ -92,7 +97,7 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## Mount `view` on `m`.
 	start : View(s), s -> TestHost(s)
 	start = |view, m| {
-		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0, done: { evals: 0, writes: 0 } })
+		(live, stats) = mount(view, m, [], [], { evals: 0, writes: 0, next: 0, each: 0, done: { evals: 0, writes: 0 } })
 		{ view, model: m, live, stats }
 	}
 
@@ -309,8 +314,8 @@ TestHost(s) :: { view : View(s), model : s, live : Live(s), stats : Stats }.{
 	## `model`, `env`, depth 0, the event data `ev` and a Ctx of `block`.
 	CtxCall(s) : { act : Ctx.Act(s), model : s, env : List(U64), event : Str, ev : Str, block : TestHost.Block }
 
-	## Where a handler or task lives: the keys of the `each` items around it,
-	## and its env when it ran. A reply finds the block again by its keys, so a
+	## Where a handler or task lives: the `each` items around it (each by its `each` and key),
+	## and its env when it ran. A reply finds the block again by these steps, so a
 	## moved item gets the reply at its new place and a removed one none (as
 	## the web host).
 	Block :: { path : List(Step), env : List(U64) }
@@ -411,20 +416,20 @@ block_env = |live, want, path, env|
 			LEl(_, _, _, lcs) => first_env(lcs, want, path, env)
 			LShow(_, _, cur) => first_env(cur, want, path, env)
 			LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => block_env(lc, want, path, env)
-			LEach(_, _, items, _) =>
+			LEach(_, ei, items, _) =>
 				match want.get(path.len()) {
-					Ok(Item(key)) => {
+					Ok(Item(e, key)) if e == ei.id => {
 						var $i = 0.U64
 						for item in items {
 							(k, li) = item
 							if k == key {
-								return block_env(li, want, path.append(Item(k)), env.append(View.item_at(k, $i)))
+								return block_env(li, want, path.append(Item(ei.id, k)), env.append(View.item_at(k, $i)))
 							}
 							$i = $i + 1
 						}
 						Err(Gone)
 					}
-					Err(_) => Err(Gone)
+					_ => Err(Gone)
 				}
 		}
 	}
@@ -591,14 +596,15 @@ mount = |node, model, env, path, st|
 mount_each : Out.Keys(s), View(s), LSel(s), s, List(U64), List(Step), Stats -> (Live(s), Stats)
 mount_each = |keys, item, lsel, model, env, path, st| {
 	ks = Out.keys(keys, model, env)
+	id = st.each
 	(items, st1) = ks.fold(
-		([], { ..st, evals: st.evals + 1 }),
+		([], { ..st, evals: st.evals + 1, each: id + 1 }),
 		|(acc, s1), k| {
-			(li, s2) = mount(item, model, env.append(View.item_at(k, acc.len())), path.append(Item(k)), s1)
+			(li, s2) = mount(item, model, env.append(View.item_at(k, acc.len())), path.append(Item(id, k)), s1)
 			(acc.append((k, li)), s2)
 		},
 	)
-	(LEach(keys, item, items, lsel), st1)
+	(LEach(keys, { id, view: item }, items, lsel), st1)
 }
 
 # ---- refresh (update rule, 6.6) ----
@@ -668,9 +674,16 @@ refresh = |live, model, env, path, origin, w, g, st|
 		}
 		LEach(keys, item, olds, lsel) => {
 			# Only the item that holds the write can have changed. Other items read only their own item.
+			# An item of another `each` is not hot, though its key can be the same (SE1).
 			hot = match next_step(path, origin) {
-				Ok(Item(k)) => Ok(k)
+				Ok(Item(e, k)) if e == item.id => Ok(k)
 				_ => Err(All)
+			}
+			# A select write from an item of a sibling `each` can write a field of an item of
+			# this list (`select={x.name}`): every item refreshes (SE1).
+			sibling = match next_step(path, origin) {
+				Ok(Item(e, _)) => e != item.id
+				_ => Bool.False
 			}
 			# The old and the new selected key, when the selection changed, or all
 			# items of an `each_with`. These items refresh fully.
@@ -688,8 +701,8 @@ refresh = |live, model, env, path, origin, w, g, st|
 					([], st0),
 					|(acc, s1), (k, li)| {
 						ienv = env.append(View.item_at(k, acc.len()))
-						ipath = path.append(Item(k))
-						if fan.contains(k) {
+						ipath = path.append(Item(item.id, k))
+						if fan.contains(k) or sibling {
 							(li2, s2) = refresh(li, model, ienv, ipath, [], w, g, s1)
 							(acc.append((k, li2)), s2)
 						} else if hot == Ok(k) {
@@ -791,7 +804,7 @@ refresh_gated = |d, wide, lc, model, env, path, origin, w, g, st|
 				match lc {
 					LEach(keys, item, olds, NoSel) => {
 						hot = match next_step(path, origin) {
-							Ok(Item(k)) => Ok(k)
+							Ok(Item(e, k)) if e == item.id => Ok(k)
 							_ => Err(All)
 						}
 						(lc2, st1) = refresh_each({ keys, item, lsel: NoSel, fan: [], hot, w, gate: Ok(d), wide }, olds, model, env, path, origin, g, st)
@@ -805,7 +818,7 @@ refresh_gated = |d, wide, lc, model, env, path, origin, w, g, st|
 
 # An `each` in a refresh: hot item key (or all), selection, the selected keys that changed, and the write kind.
 # `gate`: the gate of a gated list whose part changed.
-EachRefresh(s) : { keys : Out.Keys(s), item : View(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write, gate : Try(Out.Diff(s), [NoGate]), wide : Bool }
+EachRefresh(s) : { keys : Out.Keys(s), item : EachItem(s), lsel : LSel(s), fan : List(Str), hot : Try(Str, [All]), w : Write, gate : Try(Out.Diff(s), [NoGate]), wide : Bool }
 
 # Keyed reconcile of an `each`, then refresh of the items the rule selects.
 refresh_each : EachRefresh(s), List((Str, Live(s))), s, List(U64), List(Step), List(Step), Gating(s), Stats -> (Live(s), Stats)
@@ -829,7 +842,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 		([], [], { ..st, evals: st.evals + 1 }),
 		|(acc, ks1, s1), k| {
 			ienv = env.append(View.item_at(k, acc.len()))
-			ipath = path.append(Item(k))
+			ipath = path.append(Item(e.item.id, k))
 			match old_at.get(k) {
 				Ok(oi) => {
 					li = match olds.get(oi) {
@@ -850,7 +863,7 @@ refresh_each = |e, olds, model, env, path, origin, g, st| {
 					}
 				}
 				Err(_) => {
-					(li, s2) = mount(e.item, model, ienv, ipath, s1)
+					(li, s2) = mount(e.item.view, model, ienv, ipath, s1)
 					(acc.append((k, li)), ks1, s2)
 				}
 			}
@@ -1031,7 +1044,7 @@ settle_in = |live, n, part, model, env, path, st, i|
 				(items2, st1, i1, _) = items.fold(
 					([], st, i, 0),
 					|(acc, s1, j, x), (k, li)| {
-						(li2, s2, j2) = settle_in(li, n, part, model, env.append(View.item_at(k, x)), path.append(Item(k)), s1, j)
+						(li2, s2, j2) = settle_in(li, n, part, model, env.append(View.item_at(k, x)), path.append(Item(item.id, k)), s1, j)
 						(acc.append((k, li2)), s2, j2, x + 1)
 					},
 				)
@@ -1161,8 +1174,8 @@ walk = |live, env, path, chain, acc|
 			)
 			lcs.fold({ n: acc.n + 1, out: acc.out.concat(own) }, |a2, c| walk(c, env, path, me, a2))
 		}
-		LEach(_, _, items, _) =>
-			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(k)), chain, st.w), i: st.i + 1 }).w
+		LEach(_, ei, items, _) =>
+			items.fold({ w: acc, i: 0 }, |st, (k, li)| { w: walk(li, env.append(View.item_at(k, st.i)), path.append(Item(ei.id, k)), chain, st.w), i: st.i + 1 }).w
 		LShow(_, _, cur) => cur.fold(acc, |a2, c| walk(c, env, path, chain, a2))
 		LSwitch(_, _, _, _, lc) | LGate(_, lc) | LDerive(_, lc) | LAwait(_, _, _, _, _, lc) => walk(lc, env, path, chain, acc)
 		LSub(node, kind, arg, a) => {
@@ -1245,7 +1258,7 @@ list_path : List(Step) -> List(Step)
 list_path = |path|
 	match path.find_last_index(
 		|st| match st {
-			Item(_) => Bool.True
+			Item(_, _) => Bool.True
 		},
 	) {
 		Ok(i) => path.take_first(i)
@@ -1280,7 +1293,7 @@ apply = |h, es, ev| {
 
 # The counters of a new update: this one's go to `done`.
 next_stats : Stats -> Stats
-next_stats = |st| { evals: 0, writes: 0, next: st.next, done: { evals: st.done.evals + st.evals, writes: st.done.writes + st.writes } }
+next_stats = |st| { evals: 0, writes: 0, next: st.next, each: st.each, done: { evals: st.done.evals + st.evals, writes: st.done.writes + st.writes } }
 
 refresh_all : TestHost(s), s, List(Entry(s)) -> TestHost(s)
 refresh_all = |h, model, es| {

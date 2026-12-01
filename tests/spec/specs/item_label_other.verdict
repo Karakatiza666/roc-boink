@@ -1,0 +1,11 @@
+test "item labels: an item handler writes the list of a sibling each"
+ok 1 click css ".o" @0
+ok 2 expect-text css ".d" @0 "Y"
+ok 3 expect-text css ".d" @1 "Y"
+ok 4 expect-law
+ok 5 click css ".s" @0
+ok 6 expect-text css ".d" @0 "S"
+ok 7 expect-text css ".e" @0 "S"
+ok 8 expect-text css ".e" @1 "Y"
+ok 9 expect-law
+passed 9 of 9
