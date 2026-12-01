@@ -32,7 +32,7 @@
 #              runs the Stopwatch's UserDefaults across two launches, App Transport
 #              Security of http_fetch_tpl, a quarantine flag on About.app (spctl, open). So list stopwatch_tpl,
 #              http_fetch_tpl and about_tpl for those. Results are in the job summary; the build, the launch
-#              smoke and the UserDefaults check gate (an app not listed is missing), the rest warns
+#              smoke, the UserDefaults check and the quarantine check gate (an app not listed is missing), the rest warns
 #   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
 #   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
 #              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line
