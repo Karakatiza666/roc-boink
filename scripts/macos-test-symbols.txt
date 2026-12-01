@@ -3,6 +3,8 @@
 7StepRunC
 10TranscriptC
 9FakeClockC
+9FiredItemC
+14FullScreenEndsC
 7SpecLocV
 # The engine's test entries (boink_engine_test.h):
 boink_engine_test_

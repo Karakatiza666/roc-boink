@@ -6,12 +6,15 @@
 Each upload path (a literal or a glob) must end in a file name with a literal extension of ALLOWED,
 so it cannot match an .app, .a, .o, .tar.gz or .tbd, a program (no extension) or a whole directory.
 A negated path (`!...`) only takes files away. The one exception is the archive of the release-sdk
-job, in a step whose `if` needs the job's upload line. Local check: it needs PyYAML, no Mac.
+job, in a step whose `if` needs the job's upload line. A step of scripts/ci.sh (macos-artifacts): it needs PyYAML, no Mac.
 """
 import re
 import sys
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    sys.exit("macos-artifacts-check: the Python package PyYAML is missing (sudo apt install python3-yaml)")
 
 ALLOWED = {"ax", "err", "json", "log", "md", "out", "png", "txt", "verdict"}
 # The files live in directories, never inside a bundle.

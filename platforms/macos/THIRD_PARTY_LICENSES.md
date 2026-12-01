@@ -18,6 +18,15 @@ https://github.com/niclas-ahden/joy, Copyright 2024 Niclas Åhdén. Two parts of
 
 The license is [licenses/joy/LICENSE](../../licenses/joy/LICENSE). [licenses/joy/README.md](../../licenses/joy/README.md) is the one list of the files. The macOS SDK has `licenses/joy/` at its root, at the same relative path.
 
+## Zig (MIT), and the code it ports
+
+https://ziglang.org. `licenses/boink/` at the root of the macOS SDK has the texts (in the repository: [zig/boink/licenses/](../../zig/boink/licenses/README.md)).
+
+| Part | It contains | Texts |
+|---|---|---|
+| `targets/arm64mac/libhost.a`, and an app linked with it | the Zig standard library, in the engine adapter. No compiler_rt, no musl, no LLVM code: macOS's libSystem and the Swift runtime supply the rest at run time | `zig-LICENSE` |
+| `bin/boink` | the Zig standard library and compiler_rt, with functions that Zig ported from musl (`roundq`) and from LLVM compiler-rt (128-bit float and integer arithmetic). It is linked with libSystem: the musl C library is not in it | `zig-LICENSE`, `musl-COPYRIGHT`, `llvm-LICENSE.TXT` |
+
 ## Entries removed
 
 Each upstream entry is about a part that is not taken. No upstream entry is left.

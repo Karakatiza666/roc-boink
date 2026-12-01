@@ -42,7 +42,7 @@ def edit(old, new):
 
 shutil.rmtree(DIR, ignore_errors=True)
 git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, check=True).stdout
-for f in git("ls-files", "hostlib", "platforms/web", "packages", "examples", "tests/e2e", "scripts", "licenses", "platforms/blitz/licenses", "zig/boink/licenses", "platforms/blitz/host/Cargo.lock", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore").splitlines():
+for f in git("ls-files", "hostlib", "platforms/web", "platforms/macos", "packages", "examples", "tests/e2e", "scripts", "licenses", "platforms/blitz/licenses", "zig/boink/licenses", "platforms/blitz/host/Cargo.lock", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitignore").splitlines():
     if os.path.isfile(f):
         os.makedirs(os.path.dirname(os.path.join(DIR, f)), exist_ok=True)
         shutil.copyfile(f, os.path.join(DIR, f))
@@ -67,6 +67,23 @@ mutant("another holder line", "LICENSE", edit("Heorhii Bulakh", "Nobody"), "LICE
 mutant("a crate version that the lock file does not have", TSV, edit("wuff\t0.2.10", "wuff\t0.2.9"), "wuff 0.2.9 is not in the lock file")
 mutant("a missing crate text", "platforms/blitz/licenses/MPL-2.0.txt", os.remove, "no text MPL-2.0.txt for stylo")
 mutant("a missing file of the boink archive", "zig/boink/licenses/musl-COPYRIGHT", os.remove, "zig/boink/licenses/README.md lists zig/boink/licenses/musl-COPYRIGHT")
+
+mutant("the macOS file does not name a text", "platforms/macos/THIRD_PARTY_LICENSES.md", edit("musl-COPYRIGHT", "musl"), "platforms/macos/THIRD_PARTY_LICENSES.md does not name musl-COPYRIGHT")
+
+
+# The macOS SDK (scripts/package-macos.sh licenses): a missing text fails the packing.
+def sdk(name, want):
+    out = os.path.join(DIR, ".tmp/sdk")
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    verdict(name, subprocess.run(["bash", os.path.join(DIR, "scripts/package-macos.sh"), "licenses", out], cwd=DIR, capture_output=True, text=True, timeout=60), want)
+
+
+sdk("the macOS SDK has its license texts", None)
+text = os.path.join(DIR, "zig/boink/licenses/llvm-LICENSE.TXT")
+os.rename(text, text + ".gone")
+sdk("the macOS SDK without the LLVM text", "no license text zig/boink/licenses/llvm-LICENSE.TXT (for licenses/boink/llvm-LICENSE.TXT)")
+os.rename(text + ".gone", text)
 
 if "--crates" in sys.argv:
     tsv = open(TSV).read()

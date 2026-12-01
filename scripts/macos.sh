@@ -261,29 +261,16 @@ nm_check() { # exe
 	return $bad
 }
 
-# The test build's code in the host library (test hooks add 0 B to a release build): the
-# symbols of the types of host/test/*.swift (StepRun with its extensions in Steps, Spec,
-# Editing, Window and Accessibility.swift; Transcript, FakeClock, FiredItem, FullScreenEnds, SpecLoc) and the
-# engine's test entries. A release libhost.a must have none; a test one must have them, or the
-# names below are stale and the release check proves nothing.
-TEST_SYMBOLS=(-e 7StepRunC -e 10TranscriptC -e 9FakeClockC -e 9FiredItemC -e 14FullScreenEndsC -e 7SpecLocV -e boink_engine_test_)
+# The test build's code in the host library (test hooks add 0 B to a release build): a release
+# libhost.a has no symbol of scripts/macos-test-symbols.txt, and a test one has each of them, or
+# the list is stale and the release check proves nothing (scripts/macos-test-symbols.sh).
 test_symbols() {
-	local lib=$TARGET/libhost.a variant n
+	local lib=$TARGET/libhost.a variant
 	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
-	[ -f "$lib" ] || { echo "macos: no $lib" >&2; return 1; }
-	n=$(nm "$lib" 2> /dev/null | grep -c "${TEST_SYMBOLS[@]}" || true)
-	echo "macos: test code in $lib ($variant build): $n symbols"
 	case $variant in
-	release)
-		if [ "$n" -ne 0 ]; then
-			nm "$lib" | grep "${TEST_SYMBOLS[@]}" | head -20 | sed 's/^/  /'
-			echo "macos: FAIL test code: the release host has $n symbols of the test build"
-			return 1
-		fi
-		;;
-	test)
-		[ "$n" -gt 0 ] || { echo "macos: FAIL test code: the test host has no symbol of the test build (the names are stale)"; return 1; }
-		;;
+	release) TMPDIR=${TMPDIR:-$ROOT/$OUT} scripts/macos-test-symbols.sh release "$lib" ;;
+	test) TMPDIR=${TMPDIR:-$ROOT/$OUT} scripts/macos-test-symbols.sh control "$lib" ;;
+	*) echo "macos: FAIL test code: $lib is the $variant build, not release or test" >&2; return 1 ;;
 	esac
 }
 

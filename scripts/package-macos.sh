@@ -22,7 +22,9 @@
 #           libexec/macos-sysroot.py  the sysroot helper of boink-macos-stubs
 #           examples/counter_tpl/ app.roc (core and roc-boink-appkit by their release URLs)
 #                                 and Counter.boink
-#           LICENSE, THIRD_PARTY_NOTICES.md, licenses/, README.md
+#           LICENSE, THIRD_PARTY_NOTICES.md, licenses/ (licenses/boink/: the texts for the
+#                                 Zig code in bin/boink and libhost.a, as the table of
+#                                 zig/boink/licenses/README.md), README.md
 #         roc-boink-core-HASH.tar.zst, roc-boink-appkit-HASH.tar.zst   the two bundles the
 #                                 SDK names, made here as scripts/release.sh makes them
 #         manifest-macos.json     version, commit, run, roc, base_url, and for the two bundles
@@ -37,6 +39,8 @@
 #       --dry-run (any OS): no host, no archive; boink cross-built, the bundles, the staged tree and its checks,
 #       then the staged files are listed. Runs on Linux.
 #       BASE_URL overrides the release URL base (release.sh's default for VERSION).
+#   scripts/package-macos.sh licenses DIR
+#       write the license files of the SDK into DIR, as `sdk` does (a missing text fails it).
 #   scripts/package-macos.sh host-control
 #       the positive control of host-check, on a test build (scripts/macos.sh host test): each
 #       pattern of scripts/macos-test-symbols.txt matches there on its own. Then it removes
@@ -197,6 +201,34 @@ notices() {
 	cp -R licenses "$1/"
 }
 
+# boink_texts: the files of a boink archive, `SOURCE ARCHIVE_PATH` a line.
+boink_texts() { sed -n 's/^| `\([^`]*\)` | `\([^`]*\)` |.*/\1 \2/p' zig/boink/licenses/README.md; }
+
+# sdk_licenses DIR: the license files of the SDK into DIR. A missing text fails.
+sdk_licenses() {
+	local src dest n=0
+	notices "$1"
+	while read -r src dest; do
+		[ -s "$src" ] || die "no license text $src (for $dest)"
+		mkdir -p "$1/$(dirname "$dest")"
+		cp "$src" "$1/$dest"
+		n=$((n + 1))
+	done < <(boink_texts)
+	[ "$n" -gt 0 ] || die "zig/boink/licenses/README.md lists no file"
+	check_licenses "$1"
+}
+
+# check_licenses DIR: the SDK in DIR has each text of the table, unchanged.
+check_licenses() {
+	local src dest
+	while read -r src dest; do
+		cmp -s "$src" "$1/$dest" || die "the SDK has no $dest, or another text than $src"
+	done < <(boink_texts)
+	for dest in licenses/boink/zig-LICENSE licenses/boink/musl-COPYRIGHT licenses/boink/llvm-LICENSE.TXT licenses/joy/LICENSE licenses/joy/README.md; do
+		[ -s "$1/$dest" ] || die "the SDK has no $dest"
+	done
+}
+
 # bundle WORK NAME OUT: bundle WORK/NAME as release.sh's bundle() does (main.roc first, then
 # every other file in C order, compression 19) into OUT/NAME-HASH.tar.zst; print that name.
 bundle() {
@@ -299,7 +331,8 @@ unpacked directory.
 
 ## Licenses
 
-\`LICENSE\` (UPL 1.0), \`THIRD_PARTY_NOTICES.md\` and \`licenses/\`; for the platform,
+\`LICENSE\` (UPL 1.0), \`THIRD_PARTY_NOTICES.md\` and \`licenses/\` (\`licenses/boink/\` for the
+Zig code in \`bin/boink\` and \`libhost.a\`); for the platform,
 \`platforms/macos/LICENSE-UPL\` and \`platforms/macos/THIRD_PARTY_LICENSES.md\`.
 EOF
 }
@@ -322,6 +355,7 @@ check_stage() {
 	done
 	grep -qF "macos: \"$appkit_url\"," "$top/examples/counter_tpl/app.roc" || die "the example does not name roc-boink-appkit by $appkit_url"
 	! grep -n 'x64glibc' "$top/$PF/main.roc" >&2 || die "the platform keeps the Linux test target"
+	check_licenses "$top"
 }
 
 sdk() {
@@ -378,7 +412,7 @@ sdk() {
 	replace "$top/examples/counter_tpl/app.roc" 'core: "../../../packages/core/main.roc",' "core: \"$core_url\","
 	replace "$top/examples/counter_tpl/app.roc" 'macos: "../../../packages/macos/main.roc",' "macos: \"$appkit_url\","
 	replace "$top/examples/counter_tpl/app.roc" 'pf: platform "../../../platforms/macos/main.roc",' 'pf: platform "../../platforms/macos/main.roc",'
-	notices "$top"
+	sdk_licenses "$top"
 	readme "$version" "$core_url" "$appkit_url" > "$top/README.md"
 	check_stage "$top" "$core_url" "$appkit_url"
 
@@ -443,6 +477,10 @@ sdk) sdk "$@" ;;
 user-tools) user_tools "${1:-}" ;;
 user-build) user_build "$@" ;;
 host-control) host_control ;;
+licenses)
+	[ $# -eq 1 ] && [ -d "$1" ] || die "usage: scripts/package-macos.sh licenses DIR"
+	sdk_licenses "$1"
+	;;
 host-check) host_check ;;
 prime) prime "$@" ;;
 *)

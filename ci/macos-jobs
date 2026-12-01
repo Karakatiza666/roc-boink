@@ -8,7 +8,7 @@
 #   app NAME   the apps job: the test host (scripts/macos.sh host test), then examples/macos/NAME
 #              built and run on tests/macos/<NAME less _tpl>.steps (scripts/macos.sh app NAME);
 #              one line per app
-#   bundle APP  the bundles job (step M8): the test host, APP built and put in NAME.app
+#   bundle APP  the specs job, after the specs (step M8): the test host, APP built and put in NAME.app
 #              (scripts/macos.sh bundle APP), file-checked, its specs run on the bundle's program
 #   live APP   the lives job (step M12): the test host, APP built and run in the step mode with
 #              real HTTP requests to a python3 http.server on 127.0.0.1 (scripts/macos.sh live)
@@ -38,7 +38,7 @@
 #   safari     the hydrate and await examples in real Safari through SafariDriver (QA item 7, row BR1): the web host
 #              and the two apps built on the runner, the specs run by scripts/safari-spec.py, the verdict lines
 #              compared with the goldens; the summary shows the Safari version and the JSPI check (no flag)
-#   os macos-26 a second runner version: the apps, specs, bundles and releases jobs run on macos-15 and on
+#   os macos-26 a second runner version: the apps, specs (with the bundles) and releases jobs run on macos-15 and on
 #              this one (a matrix; macos-15 is always in). Each costs the jobs' minutes again, so add it
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
 #   release-sdk  the macOS release SDK (scripts/package-macos.sh sdk 0.0.1) from a fresh release

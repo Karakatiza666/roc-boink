@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display (`scripts/hidden-display.sh`: Xvfb in a bubblewrap sandbox with software Vulkan), so no window opens on yours; without one of these the steps are skipped. `blitz-a11y` also needs `at-spi2-core` and `gir1.2-atspi-2.0`.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3` with PyYAML (`sudo apt install python3-yaml`), Node 22 or later. `npm` for the browser suite only. `xvfb`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display (`scripts/hidden-display.sh`: Xvfb in a bubblewrap sandbox with software Vulkan), so no window opens on yours; without one of these the steps are skipped. `blitz-a11y` also needs `at-spi2-core` and `gir1.2-atspi-2.0`.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
