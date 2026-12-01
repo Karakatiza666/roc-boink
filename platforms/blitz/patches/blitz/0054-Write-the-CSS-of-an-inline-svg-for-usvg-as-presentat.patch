@@ -1,0 +1,955 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 1 Dec 2026 11:00:00 +0200
+Subject: [PATCH] Write the CSS of an inline svg for usvg as presentation
+ attributes
+
+An inline <svg> is serialized to SVG text and parsed by usvg, which
+reads its style attributes (and those of any namespace) and <style>
+elements with simplecss. simplecss does not follow CSS Syntax 3: a value
+ends at a term it does not know, and a function at its first ')'. So
+"fill: blue *stroke:#ff0000", one invalid declaration to Stylo and to
+browsers, set the stroke.
+
+svg_source now writes no CSS. The declarations of the style attribute
+are the ones Stylo parsed, the rules of the <style> elements in the svg
+are parsed with cssparser and matched by Stylo, and what cascades to an
+element is written as presentation attributes in place of its own
+attributes of those names. Properties that Stylo knows for Gecko only
+(stop-color, marker-*, ...) and those whose values Servo's Stylo parses
+only in part (filter, image-rendering, stroke-linejoin, text-rendering)
+are split by cssparser, and usvg reads the value as it reads that
+attribute. The keywords that usvg ignores as attributes
+(mix-blend-mode, isolation, font-kerning, image-rendering) are written
+in a style attribute from a fixed list.
+
+The root's transform and opacity from CSS are painted by its CSS box
+alone; usvg applied them a second time.
+---
+ packages/blitz-dom/src/node/mod.rs        |   2 +
+ packages/blitz-dom/src/node/serialize.rs  |  87 +++--
+ packages/blitz-dom/src/stylo/mod.rs       |   4 +
+ packages/blitz-dom/src/stylo/svg_style.rs | 432 ++++++++++++++++++++++
+ tests/blitz-tests/tests/all.rs            |   1 +
+ tests/blitz-tests/tests/inline_svg_css.rs | 245 ++++++++++++
+ 6 files changed, 748 insertions(+), 23 deletions(-)
+ create mode 100644 packages/blitz-dom/src/stylo/svg_style.rs
+ create mode 100644 tests/blitz-tests/tests/inline_svg_css.rs
+
+diff --git a/packages/blitz-dom/src/node/mod.rs b/packages/blitz-dom/src/node/mod.rs
+index cfd38a16..a6d9b8b3 100644
+--- a/packages/blitz-dom/src/node/mod.rs
++++ b/packages/blitz-dom/src/node/mod.rs
+@@ -24,6 +24,8 @@ pub use element::{
+     SpecialElementType, Status,
+ };
+ pub use node::*;
++#[cfg(feature = "svg")]
++pub(crate) use serialize::has_local_name;
+ pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
+ pub use stylo_data::ComputedStyleRef;
+ #[cfg(feature = "svg")]
+diff --git a/packages/blitz-dom/src/node/serialize.rs b/packages/blitz-dom/src/node/serialize.rs
+index 3d09d77d..08a5b8a7 100644
+--- a/packages/blitz-dom/src/node/serialize.rs
++++ b/packages/blitz-dom/src/node/serialize.rs
+@@ -1,11 +1,29 @@
+ //! Serialization of nodes to HTML, and of inline `<svg>` subtrees to SVG source for usvg.
+ 
+ use html_escape::{encode_quoted_attribute_to_string, encode_text_to_string};
+-use markup5ever::{Namespace, QualName, local_name, ns};
++use markup5ever::{Namespace, QualName, ns};
+ use style_traits::values::ToCss;
+ use stylo_taffy::CopyStyleGetters;
+ 
+ use super::{Node, NodeData};
++#[cfg(feature = "svg")]
++use crate::stylo::SvgStyles;
++
++/// Without the `svg` feature nothing is serialized for usvg.
++#[cfg(not(feature = "svg"))]
++enum SvgStyles {}
++
++#[cfg(not(feature = "svg"))]
++impl SvgStyles {
++    fn attributes(
++        &self,
++        _: &Node,
++        _: &super::ElementData,
++        _: Option<&str>,
++    ) -> Vec<(&str, String)> {
++        match *self {}
++    }
++}
+ 
+ #[derive(Clone, Copy)]
+ enum OutputStyle {
+@@ -14,7 +32,7 @@ enum OutputStyle {
+ }
+ 
+ #[derive(Clone, Copy)]
+-struct SerializeOpts {
++struct SerializeOpts<'a> {
+     style: OutputStyle,
+     /// Replace `currentColor` in attribute values with the element's computed `color`
+     resolve_current_color: bool,
+@@ -25,9 +43,12 @@ struct SerializeOpts {
+     skip_root_transform: bool,
+     /// Leave the root background to CSS box painting rather than usvg
+     skip_root_background: bool,
++    /// Write the presentation attributes these styles give an element, in place of the `<style>`
++    /// elements and `style` attributes, whose CSS usvg reads with rules of its own
++    svg_styles: Option<&'a SvgStyles>,
+ }
+ 
+-impl SerializeOpts {
++impl SerializeOpts<'_> {
+     const fn html(style: OutputStyle) -> Self {
+         Self {
+             style,
+@@ -35,12 +56,19 @@ impl SerializeOpts {
+             xml_namespaces: false,
+             skip_root_transform: false,
+             skip_root_background: false,
++            svg_styles: None,
+         }
+     }
+ }
+ 
+ const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+ 
++/// Whether the local part of `name` is `local`: usvg takes the `style` elements and attributes of
++/// any namespace.
++pub(crate) fn has_local_name(name: &str, local: &str) -> bool {
++    name.rsplit(':').next() == Some(local)
++}
++
+ /// Writes an attribute's serialized name, per the HTML fragment serialization algorithm
+ fn write_attr_name(name: &QualName, writer: &mut String) {
+     match name.ns {
+@@ -153,16 +181,19 @@ impl Node {
+     }
+ 
+     /// Serializes this `<svg>` subtree as a standalone SVG document for usvg, with
+-    /// `currentColor` resolved against each element's computed `color`.
++    /// `currentColor` resolved against each element's computed `color` and the CSS of its
++    /// `<style>` elements and `style` attributes written as presentation attributes.
+     #[cfg(feature = "svg")]
+     pub fn svg_source(&self) -> String {
+         let mut output = String::new();
++        let styles = SvgStyles::new(self);
+         let opts = SerializeOpts {
+             style: OutputStyle::Normal,
+             resolve_current_color: true,
+             xml_namespaces: true,
+             skip_root_transform: true,
+             skip_root_background: true,
++            svg_styles: Some(&styles),
+         };
+         self.write_outer_html_in_style(&mut output, opts, 0);
+         output
+@@ -216,6 +247,8 @@ impl Node {
+                     writer.push('\n');
+                 }
+             }
++            NodeData::Element(data)
++                if opts.svg_styles.is_some() && has_local_name(&data.name.local, "style") => {}
+             NodeData::Element(data) => {
+                 if matches!(style, OutputStyle::Pretty) {
+                     for _ in 0..nesting {
+@@ -242,12 +275,21 @@ impl Node {
+                     }
+                 }
+ 
++                let from_css = opts
++                    .svg_styles
++                    .map(|styles| styles.attributes(self, data, current_color.as_deref()))
++                    .unwrap_or_default();
++                // usvg takes attributes by their local name
++                let skip = |local: &str| {
++                    nesting == 0
++                        && (opts.skip_root_transform && local == "transform"
++                            || opts.skip_root_background && local == "background-color")
++                };
+                 let mut declared_prefixes = Vec::new();
+                 for attr in data.attrs() {
+-                    if opts.skip_root_transform
+-                        && nesting == 0
+-                        && attr.name.ns == ns!()
+-                        && attr.name.local == local_name!("transform")
++                    if skip(&attr.name.local)
++                        || opts.svg_styles.is_some() && has_local_name(&attr.name.local, "style")
++                        || from_css.iter().any(|(name, _)| *name == &*attr.name.local)
+                     {
+                         continue;
+                     }
+@@ -270,24 +312,23 @@ impl Node {
+                     } else {
+                         encode_quoted_attribute_to_string(&attr.value, writer);
+                     }
+-                    if opts.skip_root_background
+-                        && nesting == 0
+-                        && attr.name.ns == ns!()
+-                        && attr.name.local == local_name!("style")
++                    writer.push('"');
++                }
++                for (name, value) in &from_css {
++                    // The root's CSS box is painted with its opacity. Without the attribute, a
++                    // property is inherited or has its initial value, as with `unset`.
++                    if skip(name)
++                        || nesting == 0 && *name == "opacity"
++                        || matches!(&**value, "unset" | "revert" | "revert-layer")
+                     {
+-                        if !attr.value.trim().is_empty() {
+-                            writer.push(';');
+-                        }
+-                        writer.push_str("background-color:initial!important");
++                        continue;
+                     }
++                    writer.push(' ');
++                    writer.push_str(name);
++                    writer.push_str("=\"");
++                    encode_quoted_attribute_to_string(value, writer);
+                     writer.push('"');
+                 }
+-                if opts.skip_root_background
+-                    && nesting == 0
+-                    && data.attr(local_name!("style")).is_none()
+-                {
+-                    writer.push_str(" style=\"background-color:initial!important\"");
+-                }
+                 if !has_children {
+                     writer.push_str(" /");
+                 }
+@@ -358,7 +399,7 @@ mod tests {
+         assert_eq!(
+             source,
+             concat!(
+-                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="background-color:initial!important">"#,
++                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">"#,
+                 r#"<rect xmlns="urn:notsvg" />"#,
+                 r##"<rect xmlns:svg="http://www.w3.org/2000/svg" svg:href="#a" xmlns:ns="urn:notxlink" ns:href="#b" />"##,
+                 "</svg>",
+diff --git a/packages/blitz-dom/src/stylo/mod.rs b/packages/blitz-dom/src/stylo/mod.rs
+index 8775209f..8a1bb48f 100644
+--- a/packages/blitz-dom/src/stylo/mod.rs
++++ b/packages/blitz-dom/src/stylo/mod.rs
+@@ -7,6 +7,8 @@ mod prefs;
+ mod presentational_hints;
+ #[cfg(feature = "svg")]
+ mod svg_attrs;
++#[cfg(feature = "svg")]
++mod svg_style;
+ mod traversal;
+ mod user_agent;
+ 
+@@ -14,6 +16,8 @@ pub(crate) use device::{DeviceChanges, make_device, make_media_data};
+ pub(crate) use dom::BlitzNode;
+ pub(crate) use prefs::init_stylo_prefs;
+ pub(crate) use presentational_hints::PresentationalHints;
++#[cfg(feature = "svg")]
++pub(crate) use svg_style::SvgStyles;
+ pub use user_agent::UserAgentStylesheet;
+ #[cfg(feature = "resolve-stats")]
+ pub use dom::dom_steps;
+diff --git a/packages/blitz-dom/src/stylo/svg_style.rs b/packages/blitz-dom/src/stylo/svg_style.rs
+new file mode 100644
+index 00000000..a1f29c20
+--- /dev/null
++++ b/packages/blitz-dom/src/stylo/svg_style.rs
+@@ -0,0 +1,432 @@
++//! The CSS of an inline `<svg>`, as the presentation attributes that usvg reads.
++//!
++//! usvg reads a `style` attribute and the rules of a `<style>` element with simplecss, which
++//! does not follow CSS Syntax 3: a value ends at a term it does not know and a function at its
++//! first `)`, so text that is one declaration to Stylo (and to a browser) can be two to usvg.
++//! The source written for usvg therefore has no CSS. Declarations are found with cssparser,
++//! selectors are matched by Stylo, the cascade is done here, and what each element ends up with
++//! is written as presentation attributes, in place of its own attributes of those names.
++//!
++//! The value of a property Stylo knows is the one Stylo parsed, so an invalid declaration is
++//! dropped. The value of a property that Stylo has for Gecko only (`stop-color`, `marker-end`,
++//! `text-anchor`, ...) or knows fewer values of than usvg is written as it is, and usvg reads it
++//! as it reads that attribute.
++
++use std::collections::BTreeMap;
++use std::sync::LazyLock;
++
++use cssparser::{
++    AtRuleParser, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser, ParserState,
++    QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, ToCss, Token,
++    parse_important,
++};
++use markup5ever::{local_name, ns};
++use selectors::matching::QuirksMode;
++use selectors::parser::{Component, Selector, SelectorList};
++use style::properties::declaration_block::parse_style_attribute;
++use style::properties::{PropertyDeclarationBlock, PropertyId};
++use style::selector_parser::{SelectorImpl, SelectorParser};
++use style::stylesheets::{CssRuleType, UrlExtraData};
++use style_traits::CssStringWriter;
++
++use crate::node::{ElementData, Node, NodeData, has_local_name};
++
++/// The properties usvg takes from CSS (its `AId::is_presentation`), without `background-color`,
++/// which it reads on the root only, where the CSS box paints it.
++const PROPERTIES: &[&str] = &[
++    "alignment-baseline",
++    "baseline-shift",
++    "clip-path",
++    "clip-rule",
++    "color",
++    "color-interpolation",
++    "color-interpolation-filters",
++    "color-rendering",
++    "direction",
++    "display",
++    "dominant-baseline",
++    "fill",
++    "fill-opacity",
++    "fill-rule",
++    "filter",
++    "flood-color",
++    "flood-opacity",
++    "font-family",
++    "font-kerning",
++    "font-optical-sizing",
++    "font-size",
++    "font-size-adjust",
++    "font-stretch",
++    "font-style",
++    "font-variant",
++    "font-variation-settings",
++    "font-weight",
++    "glyph-orientation-horizontal",
++    "glyph-orientation-vertical",
++    "image-rendering",
++    "isolation",
++    "letter-spacing",
++    "lighting-color",
++    "marker-end",
++    "marker-mid",
++    "marker-start",
++    "mask",
++    "mask-type",
++    "mix-blend-mode",
++    "opacity",
++    "overflow",
++    "paint-order",
++    "shape-rendering",
++    "stop-color",
++    "stop-opacity",
++    "stroke",
++    "stroke-dasharray",
++    "stroke-dashoffset",
++    "stroke-linecap",
++    "stroke-linejoin",
++    "stroke-miterlimit",
++    "stroke-opacity",
++    "stroke-width",
++    "text-anchor",
++    "text-decoration",
++    "text-overflow",
++    "text-rendering",
++    "transform",
++    "transform-origin",
++    "unicode-bidi",
++    "vector-effect",
++    "visibility",
++    "white-space",
++    "word-spacing",
++    "writing-mode",
++];
++
++/// The `PROPERTIES` whose values Stylo doesn't parse all of for Servo (`filter: url(#id)`,
++/// `image-rendering: optimizeSpeed`, `stroke-linejoin: miter-clip`) or doesn't serialize as usvg
++/// reads them (`text-rendering`, in lowercase).
++const USVG_VALUES: &[&str] = &[
++    "filter",
++    "image-rendering",
++    "stroke-linejoin",
++    "text-rendering",
++];
++
++/// The `PROPERTIES`, each with its id when its value is the one Stylo parsed.
++static PROPERTY_IDS: LazyLock<Vec<(&str, Option<PropertyId>)>> = LazyLock::new(|| {
++    let id = |property: &'static str| {
++        let from_stylo = !USVG_VALUES.contains(&property);
++        let id = PropertyId::parse_enabled_for_all_content(property).ok();
++        (property, id.filter(|_| from_stylo))
++    };
++    PROPERTIES.iter().copied().map(id).collect()
++});
++
++/// The values usvg reads from CSS only and ignores as attributes. They are written in a `style`
++/// attribute: keywords of this list, so no text of the document is.
++fn style_only(property: &str, value: &str) -> Option<&'static str> {
++    let keywords: &[&str] = match property {
++        "font-kerning" => &["auto", "none", "normal"],
++        "image-rendering" => &["smooth", "high-quality", "crisp-edges", "pixelated"],
++        "isolation" => &["auto", "isolate"],
++        "mix-blend-mode" => &[
++            "normal",
++            "multiply",
++            "screen",
++            "overlay",
++            "darken",
++            "lighten",
++            "color-dodge",
++            "color-burn",
++            "hard-light",
++            "soft-light",
++            "difference",
++            "exclusion",
++            "hue",
++            "saturation",
++            "color",
++            "luminosity",
++        ],
++        _ => return None,
++    };
++    keywords.iter().find(|keyword| **keyword == value).copied()
++}
++
++/// A declaration of one of `PROPERTIES`.
++struct Declaration {
++    property: &'static str,
++    value: String,
++    important: bool,
++}
++
++/// The declarations in `css`, a declaration list that Stylo parsed to `block`.
++fn declarations(block: &PropertyDeclarationBlock, css: &str) -> Vec<Declaration> {
++    let mut declarations = Vec::new();
++    if !block.is_empty() {
++        for (property, id) in PROPERTY_IDS.iter() {
++            let Some(id) = id else { continue };
++            let mut value = CssStringWriter::new();
++            if block.property_value_to_css(id, &mut value).is_ok() && !value.is_empty() {
++                declarations.push(Declaration {
++                    property,
++                    value,
++                    important: block.property_priority(id).important(),
++                });
++            }
++        }
++    }
++    let mut input = Parser::new(css);
++    for (properties, value, important) in
++        RuleBodyParser::new(&mut input, &mut AsWritten).flatten()
++    {
++        declarations.extend(properties.into_iter().map(|property| Declaration {
++            property,
++            value: value.to_string(),
++            important,
++        }));
++    }
++    declarations
++}
++
++/// Parses the declarations of the `PROPERTIES` whose value is not taken from Stylo.
++struct AsWritten;
++
++/// The properties a declaration sets, the text of its value and whether it is important.
++type WrittenDeclaration<'i> = (Vec<&'static str>, &'i str, bool);
++
++impl<'i> DeclarationParser<'i> for AsWritten {
++    type Declaration = WrittenDeclaration<'i>;
++    type Error = ();
++
++    fn parse_value(
++        &mut self,
++        name: CowRcStr<'i>,
++        input: &mut Parser<'i>,
++        _start: &ParserState,
++    ) -> Result<Self::Declaration, ParseError<()>> {
++        let is_marker = name.eq_ignore_ascii_case("marker");
++        let properties: Vec<_> = (PROPERTY_IDS.iter())
++            .filter(|(property, id)| {
++                id.is_none()
++                    && (name.eq_ignore_ascii_case(property)
++                        || is_marker && property.starts_with("marker-"))
++            })
++            .map(|(property, _)| *property)
++            .collect();
++        if properties.is_empty() {
++            return Err(ParseError::unexpected_token());
++        }
++        let value = input.parse_until_before(Delimiter::Bang, rest_of)?;
++        let important = input.try_parse(parse_important).is_ok();
++        Ok((properties, value, important))
++    }
++}
++
++impl<'i> AtRuleParser<'i> for AsWritten {
++    type Prelude = ();
++    type AtRule = WrittenDeclaration<'i>;
++    type Error = ();
++}
++
++impl<'i> QualifiedRuleParser<'i> for AsWritten {
++    type Prelude = ();
++    type QualifiedRule = WrittenDeclaration<'i>;
++    type Error = ();
++}
++
++impl<'i> RuleBodyItemParser<'i, WrittenDeclaration<'i>, ()> for AsWritten {
++    fn parse_declarations(&self) -> bool {
++        true
++    }
++    fn parse_qualified(&self) -> bool {
++        false
++    }
++}
++
++/// The rest of the text `input` covers.
++fn rest_of<'i>(input: &mut Parser<'i>) -> Result<&'i str, ParseError<()>> {
++    let start = input.position();
++    while input.next().is_ok() {}
++    Ok(input.slice_from(start))
++}
++
++struct Rule {
++    selectors: Vec<SelectorList<SelectorImpl>>,
++    declarations: Vec<Declaration>,
++}
++
++/// Whether what `selector` matches can depend on an element's state, such as `:hover`. The
++/// source is a snapshot that is not taken again when a state changes, so these selectors match
++/// nothing (nor do they in usvg).
++fn is_dynamic(selector: &Selector<SelectorImpl>) -> bool {
++    selector.iter_raw_match_order().any(|component| {
++        matches!(
++            component,
++            Component::NonTSPseudoClass(_)
++                | Component::Negation(_)
++                | Component::Is(_)
++                | Component::Where(_)
++                | Component::Has(_)
++                | Component::NthOf(_)
++        )
++    })
++}
++
++/// Parses the style rules of a `<style>` element. At-rules are left out, as usvg leaves them out.
++struct Rules<'a>(&'a UrlExtraData);
++
++impl<'i> QualifiedRuleParser<'i> for Rules<'_> {
++    type Prelude = Vec<SelectorList<SelectorImpl>>;
++    type QualifiedRule = Rule;
++    type Error = ();
++
++    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, ParseError<()>> {
++        let selectors = rest_of(input)?;
++        let selectors = SelectorParser::parse_author_origin_no_namespace(selectors, self.0)
++            .map_err(|_| ParseError::unexpected_token())?;
++        Ok((selectors.slice().iter())
++            .filter(|selector| !is_dynamic(selector))
++            .map(|selector| SelectorList::from_one(selector.clone()))
++            .collect())
++    }
++
++    fn parse_block(
++        &mut self,
++        selectors: Self::Prelude,
++        _start: &ParserState,
++        input: &mut Parser<'i>,
++    ) -> Result<Rule, ParseError<()>> {
++        let css = rest_of(input)?;
++        let block =
++            parse_style_attribute(css, self.0, None, QuirksMode::NoQuirks, CssRuleType::Style);
++        Ok(Rule {
++            selectors,
++            declarations: declarations(&block, css),
++        })
++    }
++}
++
++impl AtRuleParser<'_> for Rules<'_> {
++    type Prelude = ();
++    type AtRule = Rule;
++    type Error = ();
++}
++
++/// The style rules of the `<style>` elements in an inline `<svg>`.
++pub(crate) struct SvgStyles(Vec<Rule>);
++
++impl SvgStyles {
++    pub(crate) fn new(svg: &Node) -> Self {
++        let mut rules = Vec::new();
++        collect_rules(svg, &mut rules);
++        Self(rules)
++    }
++
++    /// The attributes that the `<style>` elements and the `style` attribute give an element, in
++    /// place of its own attributes of those names, with `currentColor` replaced by
++    /// `current_color`.
++    pub(crate) fn attributes(
++        &self,
++        node: &Node,
++        element: &ElementData,
++        current_color: Option<&str>,
++    ) -> Vec<(&'static str, String)> {
++        let mut matching: Vec<_> = (self.0.iter())
++            .filter_map(|rule| {
++                let specificity = (rule.selectors.iter())
++                    .filter(|selector| node.matches_selector_raw(selector))
++                    .map(|selector| selector.slice()[0].specificity())
++                    .max()?;
++                Some((specificity, &rule.declarations))
++            })
++            .collect();
++        // Stable: rules of one specificity stay in source order
++        matching.sort_by_key(|(specificity, _)| *specificity);
++
++        let inline = element.style_attribute.as_ref().map(|block| {
++            let guard = node.guard().read();
++            let css = element.attr(local_name!("style")).unwrap_or_default();
++            declarations(block.read_with(&guard), css)
++        });
++
++        let mut cascaded: BTreeMap<&'static str, &Declaration> = BTreeMap::new();
++        for declaration in (matching.iter().flat_map(|(_, rule)| rule.iter()))
++            .chain(inline.iter().flatten())
++        {
++            let slot = cascaded.entry(declaration.property).or_insert(declaration);
++            if declaration.important || !slot.important {
++                *slot = declaration;
++            }
++        }
++
++        let mut attributes = Vec::new();
++        let mut style = String::new();
++        for (property, declaration) in cascaded {
++            let mut value = String::new();
++            write_value(
++                &mut Parser::new(&declaration.value),
++                current_color,
++                &mut value,
++            );
++            let value = value.trim();
++            if let Some(keyword) = style_only(property, value) {
++                style.extend([property, ":", keyword, ";"]);
++            } else {
++                attributes.push((property, value.to_string()));
++            }
++        }
++        if !style.is_empty() {
++            attributes.push(("style", style));
++        }
++        attributes
++    }
++}
++
++fn collect_rules(node: &Node, rules: &mut Vec<Rule>) {
++    if let NodeData::Element(element) = &node.data
++        && has_local_name(&element.name.local, "style")
++    {
++        let is_style = element.name.local == local_name!("style")
++            && matches!(element.name.ns, ns!(svg) | ns!(html));
++        let is_css = element
++            .attr(local_name!("type"))
++            .is_none_or(|ty| ty.is_empty() || ty.eq_ignore_ascii_case("text/css"));
++        if is_style && is_css {
++            let url_data = crate::url::DocumentUrl::default().url_extra_data();
++            let css = node.text_content();
++            let mut input = Parser::new(&css);
++            rules.extend(StyleSheetParser::new(&mut input, &mut Rules(&url_data)).flatten());
++        }
++        return;
++    }
++    for &child_id in &node.children {
++        collect_rules(&node.tree()[child_id], rules);
++    }
++}
++
++/// Writes a property's value without comments, and with `currentColor` replaced by
++/// `current_color`.
++fn write_value(input: &mut Parser, current_color: Option<&str>, out: &mut String) {
++    while let Ok(token) = input.next_including_whitespace_and_comments() {
++        let token = token.clone();
++        match (&token, current_color) {
++            (Token::WhiteSpace(_) | Token::Comment(_), _) => out.push(' '),
++            (Token::Ident(name), Some(color)) if name.eq_ignore_ascii_case("currentcolor") => {
++                out.push_str(color)
++            }
++            _ => {
++                let _ = token.to_css(out);
++            }
++        }
++        let end = match token {
++            Token::Function(_) | Token::ParenthesisBlock => ')',
++            Token::SquareBracketBlock => ']',
++            Token::CurlyBracketBlock => '}',
++            _ => continue,
++        };
++        let _: Result<(), ParseError<()>> = input.parse_nested_block(|input| {
++            write_value(input, current_color, out);
++            Ok(())
++        });
++        out.push(end);
++    }
++}
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 3fbfab26..88782f0d 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -52,6 +52,7 @@ mod inline_bfc_padding;
+ mod inline_box_baseline;
+ mod inline_box_scrollable_overflow;
+ mod inline_fragment_rects;
++mod inline_svg_css;
+ mod inline_svg_restyle;
+ mod inline_svg_serialize;
+ mod inner_html_leak;
+diff --git a/tests/blitz-tests/tests/inline_svg_css.rs b/tests/blitz-tests/tests/inline_svg_css.rs
+new file mode 100644
+index 00000000..8e596cc1
+--- /dev/null
++++ b/tests/blitz-tests/tests/inline_svg_css.rs
+@@ -0,0 +1,245 @@
++//! usvg gets the CSS of an inline `<svg>` as presentation attributes: its own CSS reader ends
++//! values and functions at other places than CSS Syntax 3.
++
++use std::sync::Arc;
++
++use blitz_dom::{DocumentConfig, LocalName, QualName, ns};
++use blitz_html::{HtmlDocument, HtmlProvider};
++
++fn load(html: &str) -> HtmlDocument {
++    let mut doc = HtmlDocument::from_html(
++        html,
++        DocumentConfig {
++            html_parser_provider: Some(Arc::new(HtmlProvider)),
++            ..Default::default()
++        },
++    );
++    doc.resolve(0.0);
++    doc
++}
++
++fn source(html: &str) -> String {
++    let doc = load(html);
++    let svg_id = doc.query_selector("svg").unwrap().unwrap();
++    doc.get_node(svg_id).unwrap().svg_source()
++}
++
++/// The attributes of the `<rect>` with the style `css`, as written for usvg
++fn rect(css: &str) -> String {
++    let css = css.replace('"', "&quot;");
++    let source = source(&format!(r#"<svg><rect style="{css}"/></svg>"#));
++    let start = source.find("<rect").unwrap() + "<rect".len();
++    let end = start + source[start..].find(" />").unwrap();
++    source[start..end].trim().replace("&quot;", "'")
++}
++
++/// The fill and stroke of the first path, and the opacity of the group around it
++fn first_path(html: &str) -> (Option<[u8; 3]>, Option<[u8; 3]>, f32) {
++    fn color(paint: &usvg::Paint) -> Option<[u8; 3]> {
++        match paint {
++            usvg::Paint::Color(c) => Some([c.red, c.green, c.blue]),
++            _ => None,
++        }
++    }
++    fn find(group: &usvg::Group) -> Option<(Option<[u8; 3]>, Option<[u8; 3]>, f32)> {
++        group.children().iter().find_map(|node| match node {
++            usvg::Node::Group(group) => find(group),
++            usvg::Node::Path(path) => Some((
++                path.fill().and_then(|fill| color(fill.paint())),
++                path.stroke().and_then(|stroke| color(stroke.paint())),
++                group.opacity().get(),
++            )),
++            _ => None,
++        })
++    }
++    let doc = load(html);
++    let svg_id = doc.query_selector("svg").unwrap().unwrap();
++    let tree = doc.get_node(svg_id).unwrap().element_data().unwrap();
++    find(tree.svg_data().unwrap().root()).unwrap()
++}
++
++const GREEN: [u8; 3] = [0, 128, 0];
++const RED: [u8; 3] = [255, 0, 0];
++
++/// Each is the value of one declaration by CSS Syntax 3
++const ONE_VALUE: [&str; 4] = [
++    "blue *stroke:#ff0000",
++    "f(g(a);stroke:red)",
++    "url(&quot;);stroke:#ff0000;x:a&quot;)",
++    "f(/*);stroke:#ff0000;a:/*)*/)",
++];
++
++#[test]
++fn a_value_sets_one_property() {
++    for value in ONE_VALUE {
++        for property in ["fill", "stop-color", "filter", "marker-end", "unknown", "--x"] {
++            let (_, stroke, opacity) = first_path(&format!(
++                r##"<svg><rect width="9" height="9" fill="green" style="{property}: {value}"/></svg>"##
++            ));
++            assert_eq!((stroke, opacity), (None, 1.0), "{property}: {value}");
++        }
++    }
++    let html =
++        r#"<svg><rect width="9" height="9" fill="green" style="fill: blue *opacity:0"/></svg>"#;
++    assert_eq!(first_path(html), (Some(GREEN), None, 1.0));
++}
++
++#[test]
++fn a_value_sets_one_property_in_a_style_element() {
++    for value in ONE_VALUE {
++        let (_, stroke, _) = first_path(&format!(
++            r##"<svg><style>rect {{ stop-color: {value} }}</style><rect width="9" height="9"/></svg>"##
++        ));
++        assert_eq!(stroke, None, "{value}");
++    }
++}
++
++#[test]
++fn no_css_is_written() {
++    let source = source(
++        r#"<svg style="fill: red"><style>g { fill: blue }</style><xlink:style>g { fill: blue }</xlink:style>
++        <g style="stroke: red" xlink:style="opacity: 0" xml:style="opacity: 0"></g></svg>"#,
++    );
++    assert!(!source.contains("style"), "{source}");
++    assert!(!source.contains('{'), "{source}");
++    assert!(source.contains(r#"<g fill="blue" stroke="red" />"#), "{source}");
++}
++
++/// usvg takes the `style` attribute of any namespace.
++#[test]
++fn a_prefixed_style_attribute_is_not_written() {
++    let mut doc = load(r#"<svg><rect width="9" height="9" fill="green"/></svg>"#);
++    let rect = doc.query_selector("rect").unwrap().unwrap();
++    for (prefix, ns) in [("xlink", ns!(xlink)), ("xml", ns!(xml))] {
++        let name = QualName::new(Some(prefix.into()), ns, LocalName::from("style"));
++        doc.mutate()
++            .set_attribute(rect, name, "stop-opacity: 1 *stroke:#ff0000");
++        doc.resolve(0.0);
++        let svg = doc.query_selector("svg").unwrap().unwrap();
++        let source = doc.get_node(svg).unwrap().svg_source();
++        assert!(!source.contains(":style"), "{source}");
++    }
++}
++
++#[test]
++fn an_invalid_declaration_leaves_the_attribute() {
++    let html = r#"<svg><rect width="9" height="9" fill="green" style="fill: f(g(a);stroke:red)"/></svg>"#;
++    assert_eq!(first_path(html), (Some(GREEN), None, 1.0));
++}
++
++#[test]
++fn values_are_the_ones_stylo_parsed() {
++    for (css, attributes) in [
++        ("fill: #f00", r#"fill="rgb(255, 0, 0)""#),
++        ("FILL: RED", r#"fill="red""#),
++        ("fill: rgb(0 160 0 / 60%)", r#"fill="rgba(0, 160, 0, 0.6)""#),
++        ("fill: \\72 ed", r#"fill="red""#),
++        ("fill: url(#a) none", r##"fill="url('#a') none""##),
++        ("fill: inherit", r#"fill="inherit""#),
++        ("fill: red !important; fill: blue", r#"fill="red""#),
++        ("stroke: blue; stroke-width: 4", r#"stroke="blue" stroke-width="4px""#),
++        ("stroke-dasharray: 5 3", r#"stroke-dasharray="5px, 3px""#),
++        ("opacity: 50%", r#"opacity="0.5""#),
++        ("clip-path: url(#c)", r##"clip-path="url('#c')""##),
++        ("mask: url(#m)", r##"mask="url('#m')""##),
++        ("transform: matrix(1,0,0,1,5,6)", r#"transform="matrix(1, 0, 0, 1, 5, 6)""#),
++        ("text-decoration: underline", r#"text-decoration="underline""#),
++        ("overflow: hidden", r#"overflow="hidden""#),
++    ] {
++        assert_eq!(rect(css), attributes, "{css}");
++    }
++}
++
++#[test]
++fn values_stylo_does_not_parse_are_written() {
++    for (css, attributes) in [
++        ("stop-color: red; stop-opacity: .5", r#"stop-color="red" stop-opacity="0.5""#),
++        ("stop-color: /*;*/ red /*}*/ !important; stop-color: blue", r#"stop-color="red""#),
++        ("marker: url(#m)", r##"marker-end="url(#m)" marker-mid="url(#m)" marker-start="url(#m)""##),
++        ("text-anchor: middle", r#"text-anchor="middle""#),
++        ("text-rendering: geometricPrecision", r#"text-rendering="geometricPrecision""#),
++        ("filter: url(#f)", r##"filter="url(#f)""##),
++        ("image-rendering: optimizeSpeed", r#"image-rendering="optimizeSpeed""#),
++        ("stop-color: blue *stroke: red", r#"stop-color="blue *stroke: red""#),
++    ] {
++        assert_eq!(rect(css), attributes, "{css}");
++    }
++}
++
++#[test]
++fn font_sets_its_longhands() {
++    let font = rect("font: italic bold 12px/1.5 Inter, serif");
++    for attribute in [
++        r#"font-family="Inter, serif""#,
++        r#"font-size="12px""#,
++        r#"font-style="italic""#,
++        r#"font-weight="bold""#,
++        r#"font-stretch="normal""#,
++    ] {
++        assert!(font.contains(attribute), "{font}");
++    }
++}
++
++#[test]
++fn values_usvg_takes_from_css_only_are_keywords_of_a_list() {
++    for (css, attributes) in [
++        ("mix-blend-mode: multiply; isolation: isolate", r#"style="isolation:isolate;mix-blend-mode:multiply;""#),
++        ("image-rendering: pixelated", r#"style="image-rendering:pixelated;""#),
++        ("image-rendering: pixelated *stroke: red", r#"image-rendering="pixelated *stroke: red""#),
++    ] {
++        assert_eq!(rect(css), attributes, "{css}");
++    }
++}
++
++#[test]
++fn attribute_rule_and_style_attribute_cascade() {
++    let fill = |sheet: &str, rect: &str| {
++        let (fill, ..) = first_path(&format!(
++            r#"<svg><style>{sheet}</style><rect width="9" height="9" fill="blue" {rect}/></svg>"#
++        ));
++        fill.unwrap()
++    };
++    assert_eq!(fill("", ""), [0, 0, 255]);
++    assert_eq!(fill("rect { fill: red }", ""), RED);
++    assert_eq!(fill("rect { fill: red }", r#"style="fill: green""#), GREEN);
++    assert_eq!(fill(".a { fill: green } rect { fill: red }", r#"class="a""#), GREEN);
++    assert_eq!(fill("rect { fill: red } rect { fill: green }", ""), GREEN);
++    assert_eq!(fill(".a, g rect { fill: green } rect.b { fill: red }", r#"class="a""#), GREEN);
++    // The source is not written again when a state changes
++    assert_eq!(fill("rect { fill: green } rect:not(:hover) { fill: red }", ""), GREEN);
++    assert_eq!(
++        fill("rect { fill: green !important }", r#"style="fill: red""#),
++        GREEN
++    );
++    assert_eq!(
++        fill("rect { fill: red !important }", r#"style="fill: green !important""#),
++        GREEN
++    );
++    assert_eq!(fill("@media print { rect { fill: red } } rect { fill: green }", ""), GREEN);
++}
++
++#[test]
++fn current_color_in_css() {
++    let html = |css: &str| {
++        format!(
++            r#"<svg style="color: green"><style>{css}</style><rect width="9" height="9"/></svg>"#
++        )
++    };
++    assert_eq!(first_path(&html("rect { fill: CurrentColor }")).0, Some(GREEN));
++    let html = r#"<svg style="color: red"><stop style="stop-color: currentcolor"/></svg>"#;
++    assert!(source(html).contains(r#"<stop stop-color="rgb(255, 0, 0)" />"#));
++}
++
++#[test]
++fn unset_inherits() {
++    let html = r#"<svg fill="green"><rect width="9" height="9" fill="red" style="all: unset"/></svg>"#;
++    assert_eq!(first_path(html), (Some(GREEN), None, 1.0));
++}
++
++#[test]
++fn the_css_box_paints_the_root_s_transform_opacity_and_background() {
++    let source = source(
++        r#"<svg opacity=".5" style="transform: scale(2); opacity: .5; background-color: red"><g/></svg>"#,
++    );
++    assert!(source.ends_with(r#"xlink"><g /></svg>"#), "{source}");
++}

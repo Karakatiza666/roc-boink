@@ -121,6 +121,13 @@ tests of `button_fit_content` (2 fail without 0053, measured 2026-11-26); `cargo
 blitz-dom --no-default-features --features svg,woff,accessibility` 131 passed and the same 1
 failed; `cargo check` of `blitz-dom` (with `writing-mode,resolve-stats`) and `stylo_taffy`
 (with `writing-mode`) with no code warnings.
+0054 (BOINK_CONSOLIDATE SV1), the same way: `cargo test -p blitz-tests --test all` 525 passed
+and the same 2 failed (`inline_svg_restyle`), with the 13 new tests of `inline_svg_css` (all 13
+fail without 0054, measured 2026-12-01); `cargo test -p blitz-dom --no-default-features
+--features svg,woff,accessibility` 131 passed and the same 1 failed; `cargo test -p
+blitz-paint` 12 passed; `cargo check` of `blitz-dom` without `svg` with no code warnings. Give
+each dev checkout its own cargo target directory: with a shared one cargo can take the other
+checkout's build for fresh, and the tests then run the wrong code.
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -218,6 +225,7 @@ and a class of `PAGE` to 0037's `animation_events.rs`.
 | 0051 | the viewport's overlay scrollbars | Q3h | blitz-tests `viewport_scrollbars` (measured); host `perf::tests::scrollbars_show_on_scroll_and_fade` (measured) | medium |
 | 0052 | `get_animations`: the end time of each entry | A4 | blitz-tests `get_animations_gives_the_end_time` (measured); `queue/leave` (measured); host build | low |
 | 0053 | a button's `auto` width is fit-content in block layout | Q3i | blitz-tests `button_fit_content` (measured); `queue/buttons` (measured) | low |
+| 0054 | the CSS of an inline `svg` reaches usvg as presentation attributes | SV1 | blitz-tests `inline_svg_css` (measured); `queue/svg_style` (measured) | medium |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -1942,6 +1950,51 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
 - **Limits:** a table cell or caption that is a button (`display: table-cell`) goes through
   `to_taffy_style`, which reads no flags, so it is not changed. A float is already
   shrink-to-fit.
+
+### 0054 Write the CSS of an inline svg for usvg as presentation attributes
+
+- **File:** `0054-Write-the-CSS-of-an-inline-svg-for-usvg-as-presentat.patch` (6 files).
+- **What:** an inline `<svg>` is serialized to SVG text for usvg, and usvg reads the `style`
+  attributes and `<style>` elements in it with simplecss, which does not follow CSS Syntax 3: a
+  value ends at a term it does not know, a function at its first `)`. `svg_source` now writes no
+  CSS. The new `stylo/svg_style.rs` takes the declarations Stylo parsed for the `style` attribute
+  (also those set with `set_style_property`), reads the rules of the `<style>` elements in the
+  svg with cssparser, matches them with Stylo's selectors, cascades (specificity, order,
+  `!important`; the style attribute after the rules of its importance), and the result is written as presentation
+  attributes in place of the element's own attributes of those names. `currentColor` is replaced
+  by the element's color in them.
+- **Values:** a property Stylo knows has the value Stylo parsed, so an invalid declaration is
+  dropped, as in browsers. A property Stylo has for Gecko only (`stop-color`, `marker`,
+  `text-anchor`, `paint-order`, ...) and the ones whose values Servo's Stylo does not all parse
+  or writes in another case (`USVG_VALUES`: `filter`, `image-rendering`, `stroke-linejoin`,
+  `text-rendering`) are found by cssparser and written as they are: usvg reads that value as it
+  reads the attribute of that name. usvg takes `mix-blend-mode`, `isolation`, `font-kerning` and
+  some `image-rendering` values from CSS only; these are written in a `style` attribute, as
+  keywords of a fixed list, never as text of the document.
+- **Other names:** usvg takes a `style` element or attribute by its local name, so `xlink:style`
+  was CSS too. None is written. Only `style` elements in the SVG or HTML namespace give rules.
+- **Root:** the `transform` and `opacity` that CSS gives the root are painted by its CSS box
+  alone (usvg applied them again), and no `background-color` is written.
+- **Selectors:** at-rules, and selectors with a pseudo-class for a state (`:hover`) or with a
+  nested list (`:not()`, `:is()`), match nothing: the source is a snapshot. usvg left them out too.
+- **Without it:** `style="fill: blue *stroke:#ff0000"` on an svg child sets its stroke, though
+  no browser takes it for a declaration. A style hole then sets a second property.
+- **Touches:** `blitz-dom/src/stylo/svg_style.rs` (new), `stylo/mod.rs`, `node/mod.rs`,
+  `node/serialize.rs` (`SerializeOpts`, `svg_source`, `write_outer_html_in_style`, one expected
+  string of its tests). `tests/blitz-tests/tests/inline_svg_css.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `inline_svg_css` (13 tests, all fail without it). The host's
+  `queue/svg_style`: 11 checks fail without it, and its 2 pixel goldens are the ones of the host
+  without it.
+- **Rebase risk:** medium: `PROPERTIES` is usvg's `AId::is_presentation`; compare them when usvg
+  moves, and the properties it ignores as attributes (`parse_svg_element`) with `style_only`.
+- **Drop when:** usvg reads CSS by CSS Syntax 3, or Blitz hands it computed styles.
+- **Look for:** `svg_source`, `resolve_current_color`, `DeclarationTokenizer` in usvg.
+- **Limits:** a rule that depends on an element outside the svg is matched when the svg is built;
+  a later class change out there does not build it again (the `inline_svg_restyle` failures are
+  the same limit for `currentColor`). A CSS `transform` with units (`rotate(45deg)`) and a value
+  with `var()` are not read by usvg, as before. Blitz itself takes `xlink:style` for the style
+  attribute (`ElementData::attr` and the mutator compare local names): Stylo reads its text. A CSS `filter`, `clip-path` or `mask` of the
+  root is applied by its CSS box and by usvg, as before.
 
 ## Not patched
 

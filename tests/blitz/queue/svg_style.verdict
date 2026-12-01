@@ -1,0 +1,19 @@
+test "Blitz queue/svg_style"
+ok 1 size 620 240 1
+ok 2 host "expect" "ink" "#hole-1" "360" "440"
+ok 3 host "expect" "ink" "#hole-2" "360" "440"
+ok 4 host "expect" "ink" "#hole-3" "360" "440"
+ok 5 host "expect" "ink" "#hole-4" "360" "440"
+ok 6 host "expect" "ink" "#hole-5" "360" "440"
+ok 7 host "expect" "ink" "#hole-6" "360" "440"
+ok 8 host "expect" "ink" "#fixed-1" "360" "440"
+ok 9 host "expect" "ink" "#fixed-2" "360" "440"
+ok 10 host "expect" "ink" "#fixed-3" "360" "440"
+ok 11 host "expect" "ink" "#fixed-4" "360" "440"
+ok 12 host "expect" "ink" "#prefixed" "360" "440"
+ok 13 click css "#hide"
+ok 14 host "expect" "pixels" "tests/blitz/queue/goldens/svg_style.png" "2" "0"
+ok 15 click css "#flip"
+ok 16 host "expect" "pixels" "tests/blitz/queue/goldens/svg_style-flip.png" "2" "0"
+ok 17 expect-law
+passed 17 of 17
