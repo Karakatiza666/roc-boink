@@ -53,9 +53,9 @@ wait_proc() { # name seconds
 
 # Wait up to N seconds for System Events to see a window of the process NAME.
 wait_window() { # name seconds
-	local i count
-	for ((i = 0; i < $2 * 2; i++)); do
-		count=$(osascript -e "tell application \"System Events\" to tell process \"$1\" to count windows" 2> /dev/null)
+	local i count end=$((SECONDS + $2 + 10))
+	for ((i = 0; i < $2 * 2 && SECONDS < end; i++)); do
+		count=$(lim 10 osascript -e "tell application \"System Events\" to tell process \"$1\" to count windows" 2> /dev/null)
 		[ -n "$count" ] && [ "$count" -gt 0 ] 2> /dev/null && return 0
 		sleep 0.5
 	done
@@ -65,29 +65,54 @@ wait_window() { # name seconds
 # Quit NAME: Cmd-Q through System Events, then the quit event, then a kill. Prints how it ended.
 quit_app() { # name
 	local i
-	osascript -e "tell application \"System Events\" to tell process \"$1\" to set frontmost to true" \
+	lim 10 osascript -e "tell application \"System Events\" to tell process \"$1\" to set frontmost to true" \
 		-e 'delay 0.3' -e 'tell application "System Events" to keystroke "q" using command down' > /dev/null 2>&1
 	for ((i = 0; i < 10; i++)); do pgrep -x "$1" > /dev/null || { echo "quit by Cmd-Q"; return 0; }; sleep 0.5; done
-	osascript -e "tell application \"$1\" to quit" > /dev/null 2>&1
+	lim 10 osascript -e "tell application \"$1\" to quit" > /dev/null 2>&1
 	for ((i = 0; i < 10; i++)); do pgrep -x "$1" > /dev/null || { echo "quit by the quit event"; return 0; }; sleep 0.5; done
 	pkill -x "$1"
 	sleep 1
 	echo "killed"
 }
 
+# lim N COMMAND...: at most N seconds (macOS has no timeout(1)): perl's alarm ends it.
+lim() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
+
+# ax_script WHAT: the AppleScript on stdin, at most 40 s. Its result on stdout; what it logs (the
+# errors of its reads, the number of elements) and its own failure go to stderr and the summary,
+# never into the result, which the checks search.
+ax_script() {
+	local code=0
+	lim 40 osascript 2> "$REL/ax.err" || code=$?
+	[ $code = 0 ] || echo "osascript: exit $code" >> "$REL/ax.err"
+	[ ! -s "$REL/ax.err" ] || sed "s/^/- $1: /" "$REL/ax.err" | tee -a "$SUMMARY" >&2
+	return $code
+}
+
 # The values of the static texts of window 1 of NAME, one a line (System Events, the real AX tree).
 ax_texts() { # name
-	osascript <<APPLESCRIPT 2>&1
+	ax_script ax_texts <<APPLESCRIPT
+set errs to {}
+set bad to 0
 tell application "System Events"
 	tell process "$1"
 		set out to {}
-		repeat with e in (entire contents of window 1)
+		set els to entire contents of window 1
+		repeat with e in els
 			try
 				if role of e is "AXStaticText" then set end of out to (value of e as text)
+			on error m number n
+				set bad to bad + 1
+				if (count of errs) < 3 then set end of errs to (n as text) & " " & m
 			end try
 		end repeat
+		set n to count of els
 	end tell
 end tell
+log (n as text) & " elements, " & (bad as text) & " failed reads"
+repeat with m in errs
+	log m as text
+end repeat
 set AppleScript's text item delimiters to linefeed
 return out as text
 APPLESCRIPT
@@ -95,30 +120,44 @@ APPLESCRIPT
 
 # Press the button TITLE of window 1 of NAME (AXPress).
 ax_press() { # name title
-	osascript <<APPLESCRIPT 2>&1
+	ax_script ax_press <<APPLESCRIPT
+set errs to {}
+set bad to 0
 tell application "System Events"
 	tell process "$1"
-		repeat with e in (entire contents of window 1)
+		set els to entire contents of window 1
+		repeat with e in els
 			try
 				if role of e is "AXButton" and title of e is "$2" then
 					perform action "AXPress" of e
 					return "pressed $2"
 				end if
+			on error m number n
+				set bad to bad + 1
+				if (count of errs) < 3 then set end of errs to (n as text) & " " & m
 			end try
 		end repeat
+		set n to count of els
 	end tell
 end tell
+log (n as text) & " elements, " & (bad as text) & " failed reads"
+repeat with m in errs
+	log m as text
+end repeat
 return "no button $2"
 APPLESCRIPT
 }
 
 # Replace the text of the first text field of window 1 of NAME by typing.
 ax_type() { # name text
-	osascript <<APPLESCRIPT 2>&1
+	ax_script ax_type <<APPLESCRIPT
+set errs to {}
+set bad to 0
 tell application "System Events"
 	tell process "$1"
 		set frontmost to true
-		repeat with e in (entire contents of window 1)
+		set els to entire contents of window 1
+		repeat with e in els
 			try
 				if role of e is "AXTextField" then
 					set focused of e to true
@@ -127,10 +166,18 @@ tell application "System Events"
 					keystroke "$2"
 					return "typed"
 				end if
+			on error m number n
+				set bad to bad + 1
+				if (count of errs) < 3 then set end of errs to (n as text) & " " & m
 			end try
 		end repeat
+		set n to count of els
 	end tell
 end tell
+log (n as text) & " elements, " & (bad as text) & " failed reads"
+repeat with m in errs
+	log m as text
+end repeat
 return "no text field"
 APPLESCRIPT
 }
@@ -349,7 +396,42 @@ quarantine() {
 	return $bad
 }
 
+# The accessibility tree from outside (a report): NAME.app of APP, and Apple's Calculator as the
+# control, each read by scripts/macos-axprobe.swift and by the osascript functions above. The same
+# answer from both apps is the client or the runner; a different one is ours.
+axprobe() { # app
+	local name bundle target pid code verdict=
+	name=$(bundle_name "$1")
+	bundle=$ROOT/$OUT/$name.app
+	note "### Accessibility from outside ($name.app, control: Calculator)"
+	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
+	lim 90 swiftc -O scripts/macos-axprobe.swift -o "$REL/axprobe" > "$REL/axprobe.build.log" 2>&1 || { cat "$REL/axprobe.build.log"; wrong "macos-axprobe.swift did not build"; return 1; }
+	for target in "$name" Calculator; do
+		code=0
+		if [ "$target" = Calculator ]; then lim 20 open -a Calculator; else lim 20 open "$bundle"; fi || { wrong "$target: open failed"; continue; }
+		opened "$target" "$target" || true
+		pid=$(pgrep -x "$target") || { wrong "$target: no process"; continue; }
+		lim 40 "$REL/axprobe" "${pid%%$'\n'*}" > "$REL/axprobe-$target.log" 2>&1 || code=$?
+		echo "== $target (exit $code)"
+		sed 's/^/  /' "$REL/axprobe-$target.log"
+		note "- $target: exit $code: $(grep -E '^(AXIsProcessTrusted|windows|elements|failed reads|verdict)' "$REL/axprobe-$target.log" | tr '\n' ';')"
+		case $code in 0 | 1 | 3) ;; *) wrong "$target: the probe ended with $code" ;; esac
+		verdict="$verdict$code "
+		note "- $target, System Events static texts: \`$(ax_texts "$target" | tr '\n' '|' | cut -c1-200)\`"
+		note "- $target, $(quit_app "$target")"
+	done
+	case $verdict in
+	"0 0 ") note "- **both apps show their controls to another process**" ;;
+	"1 0 ") note "- **$name shows no control and Calculator does: ours**" ;;
+	"0 1 " | "1 1 ") note "- **the control shows none either: not a fault of $name by this probe**" ;;
+	"3 3 ") note "- **the client is not trusted: no statement about $name**" ;;
+	*) note "- **incomplete: no statement about $name**" ;;
+	esac
+	return $bad
+}
+
 case ${1:-} in
+axprobe) axprobe "$2" ;;
 prep) prep "$2" ;;
 smoke) smoke "$2" ;;
 shot) shot "$2" ;;

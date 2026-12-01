@@ -4,7 +4,8 @@
 # At most 5 macOS runners at once (GitHub's macOS arm64 capacity), in waves chained by needs:
 #   wave 1: host, engine, typecheck, check, lives (lives caches the test host for wave 2)
 #   wave 2: apps, specs (with the bundles), timings, releases, safari
-#   wave 3: outside, probe, release-sdk
+#   wave 3: outside, probe, release-sdk, axprobe
+# A job whose needs are all skipped starts at once, so a list of wave 3 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps, specs and releases in wave 2 (peak 8).
 name: macos
 on:
@@ -45,6 +46,7 @@ jobs:
       shots: ${{ steps.pick.outputs.shots }}
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
+      axprobe: ${{ steps.pick.outputs.axprobe }}
       release_sdk: ${{ steps.pick.outputs.release_sdk }}
       release_sdk_upload: ${{ steps.pick.outputs.release_sdk_upload }}
     steps:
@@ -81,6 +83,7 @@ jobs:
             out shots list shot
             out outside has outside
             out safari has safari
+            out axprobe has axprobe
             out release_sdk has release-sdk
             out oses oses
             out release_sdk_upload has release-sdk-upload
@@ -694,6 +697,55 @@ jobs:
             dist/macos-${{ env.VERSION }}/manifest-macos.json
           retention-days: 7
 
+  # The accessibility tree of a release app as another process sees it, with Calculator as the control
+  # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
+  axprobe:
+    needs: [select, apps, specs, timings, releases, safari]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.axprobe == 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v6
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host (release)
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: build and bundle counter_tpl
+        shell: bash
+        run: scripts/macos-release.sh prep counter_tpl 2>&1 | tee prep.log
+      - name: the tree from outside
+        id: ax
+        continue-on-error: true
+        timeout-minutes: 7
+        shell: bash
+        run: scripts/macos-release.sh axprobe counter_tpl < /dev/null 2>&1 | tee axprobe.log
+      - name: warning of the report
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          scripts/macos-outcomes.sh warn "accessibility from outside=${{ steps.ax.outcome }}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: axprobe
+          path: |
+            *.log
+            .tmp/release/*.log
+            .tmp/release/*.md
+          include-hidden-files: true
+          retention-days: 7
+
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
   probe:
@@ -894,7 +946,7 @@ jobs:
   # ubuntu (no Mac minutes) and fails the run only for a real failure.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, probe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, axprobe, probe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
