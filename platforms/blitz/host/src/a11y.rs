@@ -4,7 +4,8 @@
 //! (`BaseDocument::build_accessibility_tree`, with our patches 0010 and 0011 for ARIA
 //! states, native control state, actions and bounds); the host adds what only it knows:
 //!
-//! - the window node's name is the window's title;
+//! - the window node's name is the window's title, as the host last set it
+//!   (`HostShell::title`; winit does not tell it on X11);
 //! - a node with a `click` handler (any element the app made clickable, not only the
 //!   roles Blitz knows) offers the Click action.
 //!
@@ -71,8 +72,35 @@ pub struct A11y {
     adapter: Adapter,
     /// An assistive technology asked for the tree (and has not deactivated it).
     pub active: bool,
+    updates: Updates,
+}
+
+/// The tree updates of one window (what `A11y` gives its adapter).
+#[derive(Default)]
+struct Updates {
     /// The window title of the last tree sent.
     title: String,
+}
+
+impl Updates {
+    /// The whole tree of `view`.
+    fn whole(&mut self, view: &mut BlitzView) -> Option<TreeUpdate> {
+        self.title = view.shell.title();
+        view.doc.invalidate_accessibility_tree();
+        update_tree(view, false)
+    }
+
+    /// The nodes that changed, after a frame, when the tree may have changed (`needs_tree`,
+    /// or a new title). `stale`: the host's reasons.
+    fn frame(&mut self, view: &mut BlitzView, stale: bool) -> Option<TreeUpdate> {
+        let title = view.shell.title();
+        let retitled = title != self.title;
+        if !retitled && !needs_tree(view, stale) {
+            return None;
+        }
+        self.title = title;
+        update_tree(view, retitled)
+    }
 }
 
 /// Whether a frame's tree may differ from the last one sent: Blitz's `has_changes` or its
@@ -100,26 +128,21 @@ impl A11y {
     pub fn new(win: usize, window: &dyn Window, wake: Arc<dyn Fn() + Send + Sync>) -> Option<A11y> {
         let handle = window.window_handle().ok()?.as_raw();
         let adapter = Adapter::with_combined_handler(handle, Arc::new(Handler { win, wake }));
-        Some(A11y { adapter, active: false, title: String::new() })
+        Some(A11y { adapter, active: false, updates: Updates::default() })
     }
 
-    /// Send the whole tree of `view` (an assistive technology asked for it); `title` is
-    /// the OS window's title (the window node's name when the view sets none).
-    pub fn update(&mut self, view: &mut BlitzView, title: &str) {
-        self.title = title.to_string();
-        view.doc.invalidate_accessibility_tree();
-        if let Some(t) = update_tree(view, title, false) {
+    /// Send the whole tree of `view` (an assistive technology asked for it).
+    pub fn update(&mut self, view: &mut BlitzView) {
+        if let Some(t) = self.updates.whole(view) {
             self.adapter.update_if_active(|| t);
         }
     }
 
-    /// After a frame: send the nodes that changed if an assistive technology listens and
-    /// the tree may have changed (`needs_tree`, or a new title). `stale`: the host's reasons.
-    pub fn frame(&mut self, view: &mut BlitzView, title: &str, stale: bool) {
-        let retitled = title != self.title;
-        if self.active && (needs_tree(view, stale) || retitled) {
-            self.title = title.to_string();
-            if let Some(t) = update_tree(view, title, retitled) {
+    /// After a frame: send the nodes that changed (`Updates::frame`) if an assistive
+    /// technology listens.
+    pub fn frame(&mut self, view: &mut BlitzView, stale: bool) {
+        if self.active {
+            if let Some(t) = self.updates.frame(view, stale) {
                 self.adapter.update_if_active(|| t);
             }
         }
@@ -150,15 +173,15 @@ pub fn take_events() -> Vec<(usize, AkEvent)> {
 }
 
 /// The whole tree of a window's document (`complete`).
-pub fn tree(view: &BlitzView, window_title: &str) -> TreeUpdate {
+pub fn tree(view: &BlitzView) -> TreeUpdate {
     let mut t = view.doc.build_accessibility_tree();
-    complete(view, window_title, &mut t);
+    complete(view, &mut t);
     t
 }
 
 /// The nodes of a window's document that changed since the last update (all of them the
 /// first time), `complete`d; with the window node when `retitled`. None: no change.
-pub fn update_tree(view: &mut BlitzView, window_title: &str, retitled: bool) -> Option<TreeUpdate> {
+pub fn update_tree(view: &mut BlitzView, retitled: bool) -> Option<TreeUpdate> {
     let mut t = view.doc.accessibility_update();
     if retitled && !t.as_ref().is_some_and(|t| t.nodes.iter().any(|(id, _)| id.0 == u64::MAX)) {
         let t = t.get_or_insert_with(|| TreeUpdate { nodes: Vec::new(), tree: None, tree_id: accesskit::TreeId::ROOT, focus: AkId(view.doc.get_focussed_node_id().map_or(u64::MAX, |n| n.as_u64())) });
@@ -167,14 +190,14 @@ pub fn update_tree(view: &mut BlitzView, window_title: &str, retitled: bool) -> 
         t.nodes.push((AkId(u64::MAX), w));
     }
     let mut t = t?;
-    complete(view, window_title, &mut t);
+    complete(view, &mut t);
     Some(t)
 }
 
 /// What the host adds to Blitz's nodes: the window named by its title, the Click action on
 /// every node with a `click` handler, SetValue on text fields.
-fn complete(view: &BlitzView, window_title: &str, t: &mut TreeUpdate) {
-    let title = view.shell.state().title.unwrap_or_else(|| window_title.to_string());
+fn complete(view: &BlitzView, t: &mut TreeUpdate) {
+    let title = view.shell.title();
     for (id, node) in t.nodes.iter_mut() {
         if id.0 == u64::MAX {
             if !title.is_empty() {
@@ -286,5 +309,123 @@ fn action(win: usize, req: &ActionRequest) -> Vec<Pending> {
             ui::deliver_dom(win, DomEvent::new(n, ev, EventDispatchSource::UserAgent))
         }
         _ => Vec::new(),
+    }
+}
+
+/// AX1: the window node's name is the title the host last set. No window is attached here, so
+/// winit's `title()` cannot be read (on X11 it is there and returns "").
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blitzview::Blitz;
+    use crate::engine::{NONE, Op};
+    use crate::fonts::Fonts;
+
+    const WINDOW: AkId = AkId(u64::MAX);
+
+    /// The window node's name in an update: None when the update has no window node,
+    /// Some("") for a window node with no name.
+    fn name(t: Option<TreeUpdate>) -> Option<String> {
+        let t = t?;
+        let (_, n) = t.nodes.iter().find(|(id, _)| *id == WINDOW)?;
+        Some(n.label().unwrap_or("").to_string())
+    }
+
+    /// A main window with `main` as its attributes, and a second one (handle 1) with `second`.
+    fn two(main: &str, second: &str) -> Blitz {
+        let mut b = Blitz::new(400, 300, 1.0, Fonts::Bundled);
+        b.apply_all(&[
+            Op::Template {
+                id: 0,
+                html: format!("<boink-window {main}><p>m</p></boink-window><boink-window {second}><!----></boink-window>"),
+                refs: vec![vec![0], vec![1], vec![1, 0]],
+            },
+            Op::Template { id: 1, html: "<b>two</b>".into(), refs: vec![] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Clone { tmpl: 1, base: 3, before: 2 },
+        ]);
+        b
+    }
+
+    fn whole(b: &mut Blitz, k: usize, u: &mut Updates) -> Option<String> {
+        let v = b.win(k).unwrap();
+        v.resolve();
+        name(u.whole(v))
+    }
+
+    /// A frame with no reason of the host's own (`stale`) but the title.
+    fn frame(b: &mut Blitz, k: usize, u: &mut Updates) -> Option<String> {
+        let v = b.win(k).unwrap();
+        v.resolve();
+        let n = name(u.frame(v, false));
+        v.doc.clear_changes();
+        n
+    }
+
+    fn title(b: &mut Blitz, h: u32, t: &str) {
+        b.apply_all(&[Op::Attr { h, name: "title".into(), value: t.into() }]);
+    }
+
+    #[test]
+    fn a_window_with_no_title_is_boink() {
+        let mut b = Blitz::new(400, 300, 1.0, Fonts::Bundled);
+        let mut u = Updates::default();
+        assert_eq!(whole(&mut b, 0, &mut u).as_deref(), Some("Boink"), "the first frame");
+        assert_eq!(frame(&mut b, 0, &mut u), None, "nothing changed");
+        // An assistive technology that comes back gets the same name.
+        assert_eq!(whole(&mut b, 0, &mut u).as_deref(), Some("Boink"), "asked again");
+        assert!(tree(b.main()).nodes.iter().any(|(id, n)| *id == WINDOW && n.label() == Some("Boink")));
+    }
+
+    #[test]
+    fn the_first_frame_has_the_views_title() {
+        let mut b = two("title=\"Main\"", "title=\"Two\"");
+        assert_eq!(whole(&mut b, 0, &mut Updates::default()).as_deref(), Some("Main"));
+        assert_eq!(whole(&mut b, 1, &mut Updates::default()).as_deref(), Some("Two"));
+    }
+
+    /// A retitle sends the window node of its own window, and no other window's. The second
+    /// window's document does not change with its title: only its window node is sent.
+    #[test]
+    fn a_retitle_renames_its_own_window() {
+        let mut b = two("", "title=\"Two\"");
+        let (mut u0, mut u1) = (Updates::default(), Updates::default());
+        assert_eq!(whole(&mut b, 0, &mut u0).as_deref(), Some("Boink"));
+        assert_eq!(whole(&mut b, 1, &mut u1).as_deref(), Some("Two"));
+        frame(&mut b, 0, &mut u0);
+        frame(&mut b, 1, &mut u1);
+        title(&mut b, 1, "Deux");
+        assert_eq!(frame(&mut b, 0, &mut u0), None, "the main window keeps its name");
+        let v = b.win(1).unwrap();
+        v.resolve();
+        let t = u1.frame(v, false).expect("the retitle is sent");
+        assert_eq!(t.nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [WINDOW]);
+        assert_eq!(name(Some(t)).as_deref(), Some("Deux"));
+        assert_eq!(frame(&mut b, 1, &mut u1), None, "sent once");
+        title(&mut b, 0, "Main");
+        assert_eq!(frame(&mut b, 0, &mut u0).as_deref(), Some("Main"));
+        assert_eq!(frame(&mut b, 1, &mut u1), None, "the second window keeps its name");
+    }
+
+    /// With the `title` attribute gone the OS window keeps its last title, and so does the
+    /// node; an empty title is an empty title on both. After each, a new title is followed.
+    #[test]
+    fn a_removed_title_keeps_the_os_windows_title() {
+        let mut b = two("", "title=\"Two\"");
+        let mut u = Updates::default();
+        assert_eq!(whole(&mut b, 1, &mut u).as_deref(), Some("Two"));
+        frame(&mut b, 1, &mut u);
+        b.apply_all(&[Op::Bool { h: 1, name: "title".into(), on: false }]);
+        let _ = b.take_changed();
+        let v = b.win(1).unwrap();
+        assert_eq!(v.attrs.title, None);
+        assert_eq!(v.shell.title(), "Two", "the OS window's title");
+        assert_eq!(frame(&mut b, 1, &mut u), None);
+        assert_eq!(whole(&mut b, 1, &mut u).as_deref(), Some("Two"));
+        title(&mut b, 1, "");
+        assert_eq!(b.win(1).unwrap().shell.title(), "");
+        assert_eq!(frame(&mut b, 1, &mut u).as_deref(), Some(""), "a window node with no name");
+        title(&mut b, 1, "Three");
+        assert_eq!(frame(&mut b, 1, &mut u).as_deref(), Some("Three"));
     }
 }

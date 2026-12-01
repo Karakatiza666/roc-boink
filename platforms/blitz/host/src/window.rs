@@ -336,9 +336,8 @@ impl App {
             eprintln!("[host] dev: window {} restored at {}x{}{}", g.key, g.size.0, g.size.1, g.pos.map_or(String::new(), |(x, y)| format!(" +{x}+{y}")));
         }
         let v = ui::win(k).expect("the window's document");
-        let title = v.shell.state().title.unwrap_or_else(|| "Boink".into());
         // Hidden until the AccessKit adapter exists (macOS and Windows need that order).
-        let mut wa = WindowAttributes::default().with_title(title).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
+        let mut wa = WindowAttributes::default().with_title(v.shell.title()).with_surface_size(logical(size)).with_resizable(attrs.resizable).with_visible(false);
         if let Some(dark) = self.system_dark {
             wa = wa.with_theme(Some(theme(dark)));
         }
@@ -466,6 +465,12 @@ impl App {
                     w.window.set_outer_position(LogicalPosition::new(x, y).into());
                 }
             }
+            // The title names the AccessKit window node, which a frame sends; a secondary
+            // window's `title` is an attribute in another document, so its own document
+            // asks for no frame.
+            if a.title != w.applied.title && w.a11y.as_ref().is_some_and(|a11y| a11y.active) {
+                w.ask();
+            }
             w.applied = a;
         }
         for k in ui::raise_requests() {
@@ -530,7 +535,7 @@ impl App {
         }
         // The tree when it may have changed (Q5): Blitz's changes or the host's reasons.
         if let Some(a) = w.a11y.as_mut() {
-            a.frame(b, &w.window.title(), w.a11y_stale);
+            a.frame(b, w.a11y_stale);
         }
         b.doc.clear_changes();
         // Level 2: the first frame after a swap gives its save-to-paint time.
@@ -593,12 +598,11 @@ impl App {
             match e {
                 accesskit_xplat::WindowEvent::InitialTreeRequested => {
                     if let Some(w) = self.wins.get_mut(&k) {
-                        let title = w.window.title();
                         if let Some(a) = w.a11y.as_mut() {
                             a.active = true;
                             if let Some(v) = ui::win(k) {
                                 v.resolve();
-                                a.update(v, &title);
+                                a.update(v);
                             }
                         }
                     }

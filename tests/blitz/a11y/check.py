@@ -6,9 +6,9 @@ docs/gpu/blitz-design.md 9.2). Reuses the helpers of tests/dvui/a11y/atspi.py.
 
 BIN_DIR holds the apps, built against the Blitz platform: counter
 (examples/blitz/counter.roc), todos (examples/blitz/todos.roc), widgets
-(examples/widgets/blitz.roc) and windows (examples/blitz/windows.roc). Each app
-runs in a real window on this display (self-closing: `--boink-exit-after`, and killed at
-the end of its check), and the script reads its accessible tree from the AT-SPI bus:
+(examples/widgets/blitz.roc), titles (titles.roc, here) and windows
+(examples/blitz/windows.roc). Each app runs in a real window on this display
+(self-closing: `--boink-exit-after`, and killed at the end of its check), and the script reads its accessible tree from the AT-SPI bus:
 roles, names, states, values and text, then acts through AT-SPI (Action `click`,
 EditableText `SetTextContents`, Value `SetCurrentValue`) and reads the result.
 
@@ -476,6 +476,29 @@ def check_widgets(bin_dir, tmp):
         a.close()
 
 
+def check_titles(bin_dir, tmp):
+    """The window nodes' names (AX1): the default one, one that follows the model while
+    nothing else in its window changes, an empty one, and one that stays."""
+    a = App(os.path.join(bin_dir, "titles"), [], os.path.join(tmp, "titles.log"))
+    try:
+        if a.app is None:
+            return fail("titles: not on the AT-SPI bus in 15 s")
+        frames = lambda ns: sorted(n for d, _, r, n in ns if r == "frame" and d == 1)
+        nodes, _ = until(a.app, lambda ns: len(frames(ns)) == 3 and find(ns, "push button", "Clear") is not None)
+        if SHOW:
+            A.dump(nodes)
+        COUNTS["titles"] = len(nodes)
+        for button, want in ((None, "Second 0"), ("Rename", "Second 1"), ("Clear", ""), ("Rename", "Second 2")):
+            if button is not None:
+                A.press(find(nodes, "push button", button), FAILS, button)
+            want = sorted(["Boink", want, "Third"])
+            nodes, ok = until(a.app, lambda ns: frames(ns) == want)
+            if not ok:
+                fail(f"titles: {'at the start' if button is None else 'after ' + button} the frames are {frames(nodes)}, want {want}")
+    finally:
+        a.close()
+
+
 def check_windows(bin_dir, tmp):
     a = App(os.path.join(bin_dir, "windows"), ["prefs", "bare"], os.path.join(tmp, "windows.log"))
     try:
@@ -534,7 +557,7 @@ def main():
     Atspi.init()
     tmp = os.path.join(os.environ.get("TMPDIR", "/nonexistent"), "a11y-blitz")
     os.makedirs(tmp, exist_ok=True)
-    for check in (check_counter, check_todos, check_widgets, check_windows):
+    for check in (check_counter, check_todos, check_widgets, check_titles, check_windows):
         check(bin_dir, tmp)
     if FAILS:
         print(f"[a11y] {len(FAILS)} failure(s); app logs in {tmp}")
@@ -545,7 +568,7 @@ def main():
         + "; roles, names, states (focusable, checkable/checked, selectable/selected, modal, editable, expandable/expanded),"
         " no unknown objects, sort attributes, the active descendant (focused, active-descendant-changed), values (slider, separator),"
         " text; click on buttons, check box, column header, combobox, option; SetTextContents on an entry;"
-        " SetCurrentValue on a slider; three windows as frames, one closed and the app quit over AT-SPI"
+        " SetCurrentValue on a slider; window names that follow their titles; three windows as frames, one closed and the app quit over AT-SPI"
         + "".join(f"; skipped (not passed): {m}" for m in SKIPS)
     )
     return 0

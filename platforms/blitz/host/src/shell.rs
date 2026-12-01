@@ -20,6 +20,9 @@ use winit::cursor::{Cursor, CursorIcon};
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::window::{ImeCapabilities, ImeEnableRequest, ImeRequest, ImeRequestData, Window};
 
+/// The title of a window the view gives none.
+const DEFAULT_TITLE: &str = "Boink";
+
 /// What Blitz asked of the shell, for tests and for the loop.
 #[derive(Default, Debug, Clone)]
 pub struct ShellState {
@@ -74,6 +77,12 @@ impl HostShell {
 
     pub fn state(&self) -> ShellState {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The OS window's title: the one last set, else the default. Read this, not winit's
+    /// `title()`, which winit-x11 (0.31.0-beta.4) does not implement (it returns "").
+    pub fn title(&self) -> String {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).title.clone().unwrap_or_else(|| DEFAULT_TITLE.into())
     }
 
     /// The pastes Blitz asked for since the last call.

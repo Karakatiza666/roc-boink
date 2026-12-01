@@ -432,7 +432,7 @@ impl Spec {
         for k in open {
             let Some(v) = ui::win(k) else { continue };
             v.resolve();
-            let tree = crate::a11y::tree(v, "");
+            let tree = crate::a11y::tree(v);
             for (id, node) in tree.nodes.iter() {
                 if let Some(r) = aria_name(node.role()) {
                     out.insert(id.0, (r.to_string(), normalize(node.label().unwrap_or(""))));

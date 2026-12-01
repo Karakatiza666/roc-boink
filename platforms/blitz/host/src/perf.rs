@@ -403,10 +403,10 @@ input.field{width:200px}";
         let host_stale = matches!(act, Act::Text | Act::Swap | Act::Append | Act::Type);
         f.needs_tree = crate::a11y::needs_tree(v, host_stale);
         let t = Instant::now();
-        f.ak_sent = crate::a11y::update_tree(v, "bench", false).map_or(0, |t| t.nodes.len());
+        f.ak_sent = crate::a11y::update_tree(v, false).map_or(0, |t| t.nodes.len());
         f.a11y = t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let tree = crate::a11y::tree(v, "bench");
+        let tree = crate::a11y::tree(v);
         f.a11y_whole = t.elapsed().as_secs_f64() * 1e3;
         f.ak_nodes = tree.nodes.len();
         v.doc.clear_changes();
@@ -1035,7 +1035,7 @@ mod tests {
             for (seed, shape, rows) in [(1u64, Shape::List, 200), (2, Shape::Doc, 200), (3, Shape::Table, 150), (4, Shape::Items, 200), (5, Shape::List, 200), (6, Shape::Doc, 200)] {
                 let mut a = a11y_doc(shape, rows);
                 let mut rng = Rng(0x2545_F491_4F6C_DD1D ^ seed);
-                let first = crate::a11y::update_tree(a.d.b.main(), "t", false).expect("the first update");
+                let first = crate::a11y::update_tree(a.d.b.main(), false).expect("the first update");
                 assert!(first.tree.is_some(), "the first update is the whole tree");
                 assert!(first.nodes.len() >= 1000, "{shape:?}: {} nodes", first.nodes.len());
                 let mut inc = Tree::new(first, true);
@@ -1046,12 +1046,12 @@ mod tests {
                     }
                     a.d.resolve();
                     let v = a.d.b.main();
-                    if let Some(u) = crate::a11y::update_tree(v, "t", false) {
+                    if let Some(u) = crate::a11y::update_tree(v, false) {
                         assert!(u.tree.is_none(), "{shape:?} step {step}: an update sent the whole tree");
                         sent += u.nodes.len();
                         inc.update_and_process_changes(u, &mut Quiet);
                     }
-                    let update = crate::a11y::tree(v, "t");
+                    let update = crate::a11y::tree(v);
                     // A control named by a `<label for>` has the name of the first such label
                     // in tree order (Q5c: the index of labels agrees with a search).
                     for n in [a.field, a.cb] {
@@ -1075,7 +1075,7 @@ mod tests {
         #[test]
         fn a11y_inline_box_beside_blocks_moves() {
             let mut a = a11y_doc(Shape::List, 60);
-            let first = crate::a11y::update_tree(a.d.b.main(), "t", false).expect("the first update");
+            let first = crate::a11y::update_tree(a.d.b.main(), false).expect("the first update");
             let mut inc = Tree::new(first, true);
             let base = a.d.next;
             a.d.next += 2;
@@ -1088,10 +1088,10 @@ mod tests {
                 a.d.apply(ops);
                 a.d.resolve();
                 let v = a.d.b.main();
-                if let Some(u) = crate::a11y::update_tree(v, "t", false) {
+                if let Some(u) = crate::a11y::update_tree(v, false) {
                     inc.update_and_process_changes(u, &mut Quiet);
                 }
-                let whole = Tree::new(crate::a11y::tree(v, "t"), true);
+                let whole = Tree::new(crate::a11y::tree(v), true);
                 same(&inc, &whole, &format!("step {k}"));
             }
         }
@@ -1099,7 +1099,7 @@ mod tests {
         /// The ids (and roles) of the nodes the next update sends.
         fn sent(d: &mut Doc) -> Vec<(u64, accesskit::Role)> {
             d.resolve();
-            crate::a11y::update_tree(d.b.main(), "t", false).map_or(Vec::new(), |u| u.nodes.iter().map(|(id, n)| (id.0, n.role())).collect())
+            crate::a11y::update_tree(d.b.main(), false).map_or(Vec::new(), |u| u.nodes.iter().map(|(id, n)| (id.0, n.role())).collect())
         }
 
         /// A local change sends a few nodes of a 50,000-node document, a scroll one node:
@@ -1108,7 +1108,7 @@ mod tests {
         #[test]
         fn a11y_updates_follow_the_change() {
             let (mut d, field) = build_frame_doc(Shape::List, 10_000);
-            let whole = crate::a11y::update_tree(d.b.main(), "t", false).expect("the first update");
+            let whole = crate::a11y::update_tree(d.b.main(), false).expect("the first update");
             assert!(whole.nodes.len() > 50_000, "{} nodes", whole.nodes.len());
             assert!(sent(&mut d).is_empty(), "idle");
             let (el, label) = d.rows[5_000];
@@ -1146,7 +1146,7 @@ mod tests {
         #[test]
         fn a11y_label_lookup_walks_no_document() {
             let (mut d, field) = build_frame_doc_with(Shape::List, 10_000, true);
-            let whole = crate::a11y::update_tree(d.b.main(), "t", false).expect("the first update");
+            let whole = crate::a11y::update_tree(d.b.main(), false).expect("the first update");
             let named = whole.nodes.iter().find(|(id, _)| id.0 == field.as_u64()).and_then(|(_, n)| n.label().map(str::to_string));
             assert_eq!(named.as_deref(), Some("Field"), "the field's name");
             d.b.main().doc.set_focus_to(field);
@@ -1155,7 +1155,7 @@ mod tests {
                 key(d.b.main(), Key::Character(c.into()), Code::KeyX);
                 d.resolve();
                 let steps = blitz_dom::dom_steps();
-                let u = crate::a11y::update_tree(d.b.main(), "t", false).expect("a key typed sends the field");
+                let u = crate::a11y::update_tree(d.b.main(), false).expect("a key typed sends the field");
                 let walked = blitz_dom::dom_steps() - steps;
                 let ids: Vec<u64> = u.nodes.iter().map(|(id, _)| id.0).collect();
                 let label = u.nodes.iter().find(|(id, _)| id.0 == field.as_u64()).and_then(|(_, n)| n.label().map(str::to_string));

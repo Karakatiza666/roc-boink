@@ -1647,10 +1647,10 @@ fn step_times(line: &str, (t0, apply0, engine0, calls0, ops0): (Instant, u64, u6
     // The nodes a window sends (Q5a: the changed ones; the whole tree at the first step),
     // and the whole tree it sent before Q5a.
     let t = Instant::now();
-    let sent = crate::a11y::update_tree(v, "", false).map_or(0, |t| t.nodes.len());
+    let sent = crate::a11y::update_tree(v, false).map_or(0, |t| t.nodes.len());
     let a11y = t.elapsed().as_secs_f64() * 1e3;
     let t = Instant::now();
-    let tree = crate::a11y::tree(v, "");
+    let tree = crate::a11y::tree(v);
     let whole = t.elapsed().as_secs_f64() * 1e3;
     let nodes = v.doc.tree().len();
     eprintln!(
