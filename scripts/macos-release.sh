@@ -3,8 +3,9 @@
 # "Runner checks"). The release build has no test hooks, so each check reads what a user could read:
 # the process's exit status, its stderr, the unified log, `defaults`, System Events (osascript),
 # `screencapture`. Run on the macOS runner (job `releases`); it needs a logged-in GUI session.
-# Every command writes its findings to .tmp/release/summary.md (the job summary) and returns 0 when it
-# could run: an unproven step reports what it saw, it does not judge.
+# Every command writes its findings to .tmp/release/summary.md (the job summary) and returns 1 when the
+# result is wrong or missing (an app that was never built is missing). The workflow decides which
+# commands gate the job (smoke, stopwatch) and which only warn (shot, ats, quarantine).
 #
 #   scripts/macos-release.sh prep APP     build APP, bundle it (an icon stand-in when it has none)
 #   scripts/macos-release.sh smoke APP    open the bundle with BOINK_TIMING=1 (it quits after turn 1)
@@ -24,6 +25,16 @@ SUMMARY=$REL/summary.md
 mkdir -p "$OUT" "$REL"
 
 note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
+
+# A wrong or missing result: the command goes on and returns `bad` at its end.
+bad=0
+wrong() { note "- **WRONG: $***"; bad=1; }
+# The app's process and window, at most 10 s each.
+opened() { # name what
+	wait_proc "$1" 10 || { wrong "$2: no process $1 in 10 s"; return 1; }
+	wait_window "$1" 10 || { wrong "$2: no window of $1 in 10 s"; return 1; }
+	sleep 1
+}
 
 bundle_name() { # app: about_tpl is About
 	local name=${1%_tpl}
@@ -142,7 +153,7 @@ smoke() { # app
 	local app=$1 name bundle code=0 timing
 	name=$(bundle_name "$app")
 	bundle=$ROOT/$OUT/$name.app
-	[ -d "$bundle" ] || { note "| $app | no bundle | | |"; return 0; }
+	[ -d "$bundle" ] || { note "| $app | **FAIL** | no bundle | |"; return 1; }
 	rm -f "${REL:?}/${app:?}.out" "${REL:?}/${app:?}.err"
 	# `open -W` waits for the app, which quits after its first turn (BOINK_TIMING=1); 40 s at most.
 	perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 40 \
@@ -155,6 +166,7 @@ smoke() { # app
 		note "| $app | **FAIL** | open exit $code | ${timing:-no boink-timing line} |"
 		log show --last 3m --style compact --predicate "process == \"$name\"" 2> /dev/null | tail -30 > "$REL/$app.log.txt"
 		ls -t ~/Library/Logs/DiagnosticReports 2> /dev/null | grep -i "$name" | head -3 >> "$REL/$app.log.txt"
+		return 1
 	fi
 }
 
@@ -180,11 +192,11 @@ shot() { # app
 	local app=$1 name bundle wid ended
 	name=$(bundle_name "$app")
 	bundle=$ROOT/$OUT/$name.app
-	[ -d "$bundle" ] || { note "| $app | no bundle | |"; return 0; }
+	[ -d "$bundle" ] || { note "| $app | **FAIL**: no bundle | |"; return 1; }
 	open "$bundle"
 	if ! wait_proc "$name" 10; then
-		note "| $app | the process did not start | |"
-		return 0
+		note "| $app | **FAIL**: the process did not start | |"
+		return 1
 	fi
 	sleep 3
 	wid=$(windowid "$name" 2> /dev/null)
@@ -192,58 +204,87 @@ shot() { # app
 		:
 	else
 		screencapture -x "$REL/$app.png" 2> /dev/null
-		wid="${wid:-none}, full screen"
+		wid="${wid:-none}, **FAIL**: full screen instead of the window"
+		bad=1
 	fi
 	ended=$(quit_app "$name")
 	note "| $app | window ${wid:-none}, $(du -k "$REL/$app.png" 2> /dev/null | cut -f1) KB | $ended |"
+	[ "$ended" != killed ] || bad=1
+	return $bad
+}
+
+# `defaults read` of a store into the summary and into `stored`; whether its laps are there (0), it was
+# read or has no such domain and they are not (1), or it could not be read (2).
+read_laps() { # id
+	local code=0
+	stored=$(defaults read "$1" 2>&1) || code=$?
+	printf '```\n%s\n```\n' "$(printf '%s\n' "$stored" | head -20)" | tee -a "$SUMMARY"
+	if [ $code -ne 0 ]; then
+		case $stored in *"does not exist"*) return 1 ;; *) return 2 ;; esac
+	fi
+	case $stored in *laps*=*) return 0 ;; *) return 1 ;; esac
 }
 
 stopwatch() {
-	local id=dev.boink.Stopwatch bundle=$ROOT/$OUT/Stopwatch.app texts
+	local id=dev.boink.Stopwatch bundle=$ROOT/$OUT/Stopwatch.app texts said code stored=
 	note "### UserDefaults across two launches (Stopwatch.app, $id)"
-	[ -d "$bundle" ] || { note "no $bundle"; return 0; }
+	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
+	press() { # launch title
+		said=$(ax_press Stopwatch "$2")
+		note "- $1: $said"
+		[ "$said" = "pressed $2" ] || wrong "$1: $2 was not pressed"
+	}
+	quit() { # launch
+		said=$(quit_app Stopwatch)
+		note "- $1: $said"
+		[ "$said" != killed ] || wrong "$1: the app did not quit"
+	}
 	defaults delete "$id" > /dev/null 2>&1
+	note "- before launch 1, \`defaults read $id\`:"
+	code=0; read_laps "$id" || code=$?
+	[ $code = 1 ] || wrong "laps are stored before launch 1, or the store could not be read"
 	# Launch 1: Start, Lap, quit with Cmd-Q.
-	open "$bundle"; wait_proc Stopwatch 10; wait_window Stopwatch 10; sleep 1
-	note "- launch 1: $(ax_press Stopwatch Start)"
+	open "$bundle" || wrong "launch 1: open failed"
+	opened Stopwatch "launch 1"
+	press "launch 1" Start
 	sleep 1.5
-	note "- launch 1: $(ax_press Stopwatch Lap)"
+	press "launch 1" Lap
 	sleep 0.5
-	note "- launch 1: $(quit_app Stopwatch)"
+	quit "launch 1"
 	note "- after launch 1, \`defaults read $id\`:"
-	note '```'
-	defaults read "$id" 2>&1 | head -20 | tee -a "$SUMMARY"
-	note '```'
+	read_laps "$id" || wrong "no laps stored after launch 1"
 	# Launch 2: the lap comes back.
-	open "$bundle"; wait_proc Stopwatch 10; wait_window Stopwatch 10; sleep 1
+	open "$bundle" || wrong "launch 2: open failed"
+	opened Stopwatch "launch 2"
 	texts=$(ax_texts Stopwatch)
 	note "- launch 2 static texts: $(printf '%s' "$texts" | tr '\n' '|')"
-	case $texts in *"Lap 1:"*) note "- **persisted: Lap 1 is shown after the second launch**" ;; *) note "- **not persisted: no Lap 1 in the second launch**" ;; esac
-	note "- launch 2: $(quit_app Stopwatch)"
+	case $texts in *"Lap 1:"*) note "- **persisted: Lap 1 is shown after the second launch**" ;; *) wrong "not persisted: no Lap 1 in the second launch" ;; esac
+	quit "launch 2"
 	# Seeded: a store written from outside shows at the start.
 	defaults delete "$id" > /dev/null 2>&1
-	defaults write "$id" boink.storage -dict laps 50
-	open "$bundle"; wait_proc Stopwatch 10; wait_window Stopwatch 10; sleep 1
+	defaults write "$id" boink.storage -dict laps 50 || wrong "seeded run: defaults write failed"
+	open "$bundle" || wrong "seeded run: open failed"
+	opened Stopwatch "seeded run"
 	texts=$(ax_texts Stopwatch)
 	note "- seeded (laps 50) static texts: $(printf '%s' "$texts" | tr '\n' '|')"
-	case $texts in *"Lap 1: 0:00.50"*) note "- **seeded value read: Lap 1: 0:00.50**" ;; *) note "- **seeded value not shown**" ;; esac
+	case $texts in *"Lap 1: 0:00.50"*) note "- **seeded value read: Lap 1: 0:00.50**" ;; *) wrong "seeded value not shown" ;; esac
 	# Reset clears the key.
-	note "- reset: $(ax_press Stopwatch Reset)"
+	press "seeded run" Reset
 	sleep 0.5
-	note "- seeded run: $(quit_app Stopwatch)"
+	quit "seeded run"
 	note "- after Reset, \`defaults read $id\`:"
-	note '```'
-	defaults read "$id" 2>&1 | head -20 | tee -a "$SUMMARY"
-	note '```'
+	code=0; read_laps "$id" || code=$?
+	[ $code = 1 ] || wrong "Reset left the laps in the store, or the store could not be read"
 	defaults delete "$id" > /dev/null 2>&1
+	return $bad
 }
 
 ats() {
-	local name bundle port dir=$ROOT/$REL/ats-www pid texts host=boink-ats.test url
+	local name bundle port dir=$ROOT/$REL/ats-www pid texts host=boink-ats.test url want
 	name=$(bundle_name http_fetch_tpl)
 	bundle=$ROOT/$OUT/$name.app
 	note "### App Transport Security ($name.app)"
-	[ -d "$bundle" ] || { note "no $bundle"; return 0; }
+	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
 	note "- NSAppTransportSecurity in Info.plist: $(plutil -extract NSAppTransportSecurity raw "$bundle/Contents/Info.plist" 2>&1 | head -1)"
 	mkdir -p "$dir"
 	echo "hello from the ATS check" > "$dir/hello.txt"
@@ -253,32 +294,38 @@ ats() {
 	sleep 1
 	echo "127.0.0.1 $host" | sudo tee -a /etc/hosts > /dev/null
 	for url in "http://127.0.0.1:$port/hello.txt" "http://$host:$port/hello.txt"; do
-		open "$bundle"; wait_proc "$name" 10; wait_window "$name" 10; sleep 1
+		open "$bundle" || wrong "$url: open failed"
+		opened "$name" "$url"
 		note "- type $url: $(ax_type "$name" "$url")"
 		sleep 0.5
 		note "- press Fetch: $(ax_press "$name" Fetch)"
 		sleep 3
 		texts=$(ax_texts "$name")
 		note "- static texts after Fetch: \`$(printf '%s' "$texts" | tr '\n' '|' | cut -c1-400)\`"
+		# The IP literal is fetched (the body shows); ATS refuses the host name (NETWORK shows).
+		case $url in *"$host"*) want=NETWORK ;; *) want="hello from the ATS check" ;; esac
+		case $texts in *"$want"*) ;; *) wrong "$url: no '$want' in the window" ;; esac
 		screencapture -x "$REL/ats-$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_').png" 2> /dev/null
 		quit_app "$name" > /dev/null
 	done
 	sudo sed -i '' "/ $host\$/d" /etc/hosts
 	kill "$pid" 2> /dev/null
 	note "- expected: the IP literal passes, the host name shows NETWORK with an ATS message (the plist has no exception)"
+	return $bad
 }
 
 quarantine() {
-	local src=$ROOT/$OUT/About.app dir=$ROOT/$REL/quarantine app code
+	local src=$ROOT/$OUT/About.app dir=$ROOT/$REL/quarantine app code status
 	note "### Quarantine and Gatekeeper (About.app, ad-hoc signed, not notarized)"
-	[ -d "$src" ] || { note "no $src"; return 0; }
+	[ -d "$src" ] || { wrong "no $src"; return 1; }
 	rm -rf "${dir:?}"
 	mkdir -p "$dir"
 	app=$dir/About.app
 	ditto "$src" "$app"
-	note "- spctl --status: $(spctl --status 2>&1)"
+	status=$(spctl --status 2>&1)
+	note "- spctl --status: $status"
 	note "- spctl --assess, no quarantine flag: $(spctl --assess --type execute -vv "$app" 2>&1 | tr '\n' ' ')"
-	xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app"
+	xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$app" || wrong "the quarantine flag was not set"
 	note "- quarantine set: \`$(xattr -p com.apple.quarantine "$app")\`"
 	note "- spctl --assess, quarantined: $(spctl --assess --type execute -vv "$app" 2>&1 | tr '\n' ' ')"
 	open "$app" 2>&1 | tee -a "$SUMMARY"
@@ -286,6 +333,7 @@ quarantine() {
 	sleep 6
 	if pgrep -x About > /dev/null; then
 		note "- open of the quarantined app: exit $code, About **is running** after 6 s"
+		case $status in *enabled*) wrong "Gatekeeper is on and the quarantined app runs" ;; esac
 		pkill -x About
 	else
 		note "- open of the quarantined app: exit $code, About **is not running** after 6 s (a dialog may wait)"
@@ -296,7 +344,8 @@ quarantine() {
 	xattr -dr com.apple.quarantine "$app"
 	open "$app"
 	sleep 5
-	if pgrep -x About > /dev/null; then note "- after \`xattr -dr com.apple.quarantine\`: About **is running**"; pkill -x About; else note "- after \`xattr -dr\`: About is not running"; fi
+	if pgrep -x About > /dev/null; then note "- after \`xattr -dr com.apple.quarantine\`: About **is running**"; pkill -x About; else wrong "after \`xattr -dr\`: About is not running"; fi
+	return $bad
 }
 
 case ${1:-} in

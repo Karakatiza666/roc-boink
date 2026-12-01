@@ -27,10 +27,10 @@
 #              each, then their bench specs three times on the test host
 #   release APP  the releases job (QA item 4): the RELEASE host (no test hooks), APP built, bundled (an icon
 #              stand-in when it has none) and opened with BOINK_TIMING=1, which quits after turn 1. The job also
-#              runs, when their bundles exist: the Stopwatch's UserDefaults across two launches, App Transport
+#              runs the Stopwatch's UserDefaults across two launches, App Transport
 #              Security of http_fetch_tpl, a quarantine flag on About.app (spctl, open). So list stopwatch_tpl,
-#              http_fetch_tpl and about_tpl for those. Results are in the job summary; the unproven checks
-#              (osascript, Gatekeeper) do not fail the job
+#              http_fetch_tpl and about_tpl for those. Results are in the job summary; the build, the launch
+#              smoke and the UserDefaults check gate (an app not listed is missing), the rest warns
 #   shot APP   the same job: APP bundled, opened, its window captured, quit (a PNG in the artifact, 7 days)
 #   outside    the outside-user job (QA item 6): the release host built with Xcode, then only what a user would
 #              get copied outside the checkout, counter_tpl and stopwatch_tpl built there with the Command Line

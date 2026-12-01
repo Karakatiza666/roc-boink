@@ -79,7 +79,7 @@
 #                                      `resize 640 480` (the content and the page take the size), then
 #                                      `close` (performClose: the app must end, exit 0, after the line
 #                                      `close: the app terminates`); .tmp/macos/APP.window.out
-#   scripts/macos.sh window-report APP the window, reported (not judged): the key view loop (`keyloop`)
+#   scripts/macos.sh window-report APP the window, reported (the job warns, it does not fail): the key view loop (`keyloop`)
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
 #                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
@@ -623,7 +623,7 @@ window() { # app
 
 # The window, reported: the key view loop with Full Keyboard Access off and on, and full screen.
 window_report() { # app
-	local app=$1 name=${1%_tpl} steps=$ROOT/$OUT/keyloop.steps mode code
+	local app=$1 name=${1%_tpl} steps=$ROOT/$OUT/keyloop.steps mode code bad=0
 	{
 		echo start
 		echo keyloop
@@ -638,8 +638,12 @@ window_report() { # app
 		echo "macos: window-report $app, AppleKeyboardUIMode $mode: exit $code"
 		grep -e '^keyloop' -e '^fullscreen' -e '^FAIL' "$OUT/$app.keyloop-$mode.out" | sed 's/^/  /' || true
 		grep -e 'keyloop:' -e 'fullscreen:' -e 'key window' -e 'activation:' -e 'after 5 s:' "$OUT/$app.keyloop-$mode.err" | sed 's/^/  /' || true
+		if [ "$code" -ne 0 ] || grep -q -e '^FAIL' -e '^keyloop empty' "$OUT/$app.keyloop-$mode.out" || ! grep -q '^fullscreen off' "$OUT/$app.keyloop-$mode.out"; then
+			echo "macos: FAIL window-report $app, AppleKeyboardUIMode $mode: a failed step, an empty key loop, or full screen not left"
+			bad=1
+		fi
 	done
-	return 0
+	return $bad
 }
 
 # The examples of a word: APP, or every example for `all`.

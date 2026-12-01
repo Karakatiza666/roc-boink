@@ -230,10 +230,15 @@ jobs:
           python3 -c 'import json,os; print("\n".join(json.loads(os.environ["CHECKS"])))' > check-list.txt
           scripts/macos.sh checks gated check-list.txt
       - name: reports
+        id: reports
         if: ${{ !cancelled() && needs.select.outputs.checks != '[]' }}
         continue-on-error: true
         shell: bash
-        run: scripts/macos.sh checks report check-list.txt
+        run: scripts/macos.sh checks report check-list.txt 2>&1 | tee checks-report.log
+      - name: warnings of the reports
+        if: ${{ always() && needs.select.outputs.checks != '[]' }}
+        shell: bash
+        run: scripts/macos-outcomes.sh warn "shot and window reports=${{ steps.reports.outcome }}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -480,8 +485,9 @@ jobs:
   # The release host (no test hooks), each `release APP` line built and bundled (an icon stand-in for an app with
   # no assets/icon.png) and opened with BOINK_TIMING=1 (it quits after turn 1: a launch smoke); then the Stopwatch's
   # UserDefaults across two launches, App Transport Security of http_fetch_tpl, a quarantine flag on About.app
-  # (spctl, open), and window captures of the `shot APP` lines. The checks that depend on the window server,
-  # System Events or Gatekeeper are unproven on a runner: they run with continue-on-error and put what they saw
+  # (spctl, open), and window captures of the `shot APP` lines. The apps' builds, the launch smoke and the UserDefaults
+  # check gate the job; ATS, quarantine and the captures warn. All run with continue-on-error, so that each runs,
+  # and the last steps read their outcomes (scripts/macos-outcomes.sh; a timeout is a failure). What they saw is
   # in the job summary. The artifact holds logs and screenshots only.
   releases:
     needs: select
@@ -513,6 +519,7 @@ jobs:
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log
       # A failed build or bundle is a real failure, but the checks after it still run: the gate step at the end fails the job.
       - name: build and bundle the apps
+        id: prep
         continue-on-error: true
         timeout-minutes: 6
         shell: bash
@@ -527,40 +534,53 @@ jobs:
           done < .tmp/release/apps.txt
           test ! -s .tmp/release/prep-failed.txt
       - name: launch smoke (BOINK_TIMING=1, quits after turn 1)
+        id: smoke
+        if: ${{ !cancelled() && env.RELEASES != '[]' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: |
           mkdir -p .tmp/release
+          fails=0
           { echo "### Launch smoke (release host, ${{ matrix.os }})"; echo; echo "| app | result | open | first timing line |"; echo "|---|---|---|---|"; } | tee -a .tmp/release/summary.md
           for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["RELEASES"])))'); do
-            scripts/macos-release.sh smoke "$app" < /dev/null
+            scripts/macos-release.sh smoke "$app" < /dev/null || fails=$((fails + 1))
           done
-          ! grep -q 'FAIL' .tmp/release/summary.md
+          [ $fails = 0 ]
       - name: Stopwatch UserDefaults across two launches
+        id: stopwatch
+        if: ${{ !cancelled() && env.RELEASES != '[]' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: scripts/macos-release.sh stopwatch < /dev/null 2>&1 | tee release-stopwatch.log
       - name: App Transport Security (http_fetch_tpl)
+        id: ats
+        if: ${{ !cancelled() && env.RELEASES != '[]' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: scripts/macos-release.sh ats < /dev/null 2>&1 | tee release-ats.log
       - name: quarantine flag and Gatekeeper (about_tpl)
+        id: quarantine
+        if: ${{ !cancelled() && env.RELEASES != '[]' }}
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
       - name: window captures
+        id: shots
+        if: ${{ !cancelled() && env.SHOTS != '[]' }}
         continue-on-error: true
         timeout-minutes: 4
         shell: bash
         run: |
+          fails=0
           { echo "### Window captures (${{ matrix.os }})"; echo; echo "| app | capture | ended |"; echo "|---|---|---|"; } | tee -a .tmp/release/summary.md
           for app in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["SHOTS"])))'); do
-            scripts/macos-release.sh shot "$app" < /dev/null
+            scripts/macos-release.sh shot "$app" < /dev/null || fails=$((fails + 1))
           done
+          [ $fails = 0 ]
       - name: job summary
         if: always()
         shell: bash
@@ -582,14 +602,25 @@ jobs:
             .tmp/release/*.log
           include-hidden-files: true
           retention-days: 7
-      - name: gate (the apps that did not build or bundle)
+      - name: warnings of the reported checks
+        if: always()
+        shell: bash
+        run: |
+          scripts/macos-outcomes.sh warn \
+            "ATS=${{ env.RELEASES == '[]' && 'not-asked' || steps.ats.outcome }}" \
+            "quarantine=${{ env.RELEASES == '[]' && 'not-asked' || steps.quarantine.outcome }}" \
+            "window captures=${{ env.SHOTS == '[]' && 'not-asked' || steps.shots.outcome }}"
+      - name: gate (builds, launch smoke, UserDefaults)
         if: always()
         shell: bash
         run: |
           if [ -s .tmp/release/prep-failed.txt ]; then
             echo "::error::not built or bundled: $(tr '\n' ' ' < .tmp/release/prep-failed.txt)"
-            exit 1
           fi
+          scripts/macos-outcomes.sh gate \
+            "build and bundle=${{ steps.prep.outcome }}" \
+            "launch smoke=${{ env.RELEASES == '[]' && 'not-asked' || steps.smoke.outcome }}" \
+            "Stopwatch UserDefaults=${{ env.RELEASES == '[]' && 'not-asked' || steps.stopwatch.outcome }}"
 
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
@@ -678,6 +709,7 @@ jobs:
           echo "DEVELOPER_DIR=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
           { echo "- developer dir: $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcode-select -p)"; DEVELOPER_DIR=/Library/Developer/CommandLineTools swiftc --version 2>&1 | head -1 | sed 's/^/- swiftc: /'; echo "- SDK $(DEVELOPER_DIR=/Library/Developer/CommandLineTools xcrun --sdk macosx --show-sdk-version)"; } | tee -a .tmp/outside/summary.md
       - name: swiftc -typecheck of the host with the Command Line Tools' Swift
+        id: clt
         continue-on-error: true
         shell: bash
         run: scripts/macos.sh typecheck 2>&1 | tee outside-typecheck.log
@@ -697,6 +729,7 @@ jobs:
           echo "- **(a): $fails of 4 checks (build and launch of 2 apps) failed**" | tee -a .tmp/outside/summary.md
           [ $fails = 0 ] || { echo "::error::outside (a): $fails of 4 builds and launches failed"; exit 1; }
       - name: (b) no Apple tools, stubs from the build (measured, not shipped)
+        id: bare
         if: ${{ !cancelled() }}
         continue-on-error: true
         shell: bash
@@ -715,7 +748,11 @@ jobs:
             fi
           done
           echo "- **(b): $fails of 4 checks (build and launch of 2 apps) failed (a report)**" | tee -a .tmp/outside/summary.md
-          [ $fails = 0 ] || { echo "::warning::outside (b): $fails of 4 builds and launches failed"; exit 1; }
+          [ $fails = 0 ]
+      - name: warnings of the reported checks
+        if: always()
+        shell: bash
+        run: scripts/macos-outcomes.sh warn "CLT typecheck=${{ steps.clt.outcome }}" "outside (b)=${{ steps.bare.outcome }}"
       - name: job summary
         if: always()
         shell: bash
@@ -736,8 +773,8 @@ jobs:
   # `sudo safaridriver --enable`, the web host and the two apps built on the runner, the specs' canonical step lines
   # (tests/spec/emit.roc --host web) run through W3C WebDriver (scripts/safari-spec.py, plain urllib), and the verdict
   # lines compared with the .verdict goldens. The summary shows the Safari version and whether JSPI
-  # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. Unproven on a runner: the enable step and
-  # the driver's steps, so the job does not fail the workflow.
+  # (WebAssembly.Suspending and WebAssembly.promising) is on with no flag. The driver's start and both
+  # verdicts gate the job; JSPI off or absent is printed (the fallback path's verdicts gate).
   safari:
     needs: select
     if: needs.select.outputs.safari == 'true'
@@ -747,7 +784,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
       - name: hydrate and await in Safari
-        continue-on-error: true
         shell: bash
         run: scripts/safari-spec.sh 2>&1 | tee safari.log
       - name: job summary
@@ -765,6 +801,7 @@ jobs:
             echo '```'
             grep -h '^safari-spec:' safari.log 2> /dev/null || echo 'no safari-spec line in safari.log'
           } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '"JSPI":true' .tmp/safari/feature.json 2> /dev/null || echo "::notice::JSPI is off, absent or not read in this Safari (the verdicts gate)"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -789,6 +826,7 @@ jobs:
     timeout-minutes: 3
     permissions:
       actions: read
+      checks: read
     steps:
       - name: table of the jobs
         env:
@@ -797,7 +835,15 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" > jobs.json
           python3 - << 'PY' | tee table.md >> "$GITHUB_STEP_SUMMARY"
-          import json
+          import json, os, subprocess
+          def warnings(job):
+              # A job's id is its check run's id. "?" when the annotations cannot be read.
+              try:
+                  out = subprocess.run(["gh", "api", "--paginate", "repos/%s/check-runs/%d/annotations?per_page=100" % (os.environ["GITHUB_REPOSITORY"], job["id"]),
+                                        "--jq", ".[].annotation_level"], capture_output=True, text=True, timeout=30, check=True).stdout
+                  return str(out.split().count("warning"))
+              except (OSError, subprocess.SubprocessError):
+                  return "?"
           # --paginate prints one JSON object per page.
           dec, text, i, jobs = json.JSONDecoder(), open("jobs.json").read(), 0, []
           while i < len(text):
@@ -821,11 +867,12 @@ jobs:
               elif c == "cancelled" and not ran:
                   word = "no runner (cancelled with no step run)"
               elif c == "cancelled":
-                  word = "cancelled"
+                  # A job past its timeout-minutes is cancelled too.
+                  word, failed = "cancelled or timed out", failed + 1
               else:
-                  word = str(c)
-              rows.append("| %s | %s | %d |" % (j["name"], word, len(ran)))
-          print("## Jobs\n\n| job | result | steps run |\n|---|---|---|")
+                  word, failed = str(c), failed + 1
+              rows.append("| %s | %s | %d | %s |" % (j["name"], word, len(ran), warnings(j) if ran else "0"))
+          print("## Jobs\n\n| job | result | steps run | warnings |\n|---|---|---|---|")
           print("\n".join(rows))
           print("\n%d failed." % failed)
           open("failed.txt", "w").write(str(failed))
