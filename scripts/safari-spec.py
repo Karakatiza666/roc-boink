@@ -203,6 +203,15 @@ class Runner:
             got = d.s("GET", "/element/%s/attribute/%s" % (find(d, sel, nth), toks[j][1]))
             if got != toks[j + 1][1]:
                 raise Fail("%s is %r" % (toks[j][1], got))
+        elif verb == "expect-no-attr":
+            sel, nth, j = locator(toks, 1)
+            got = d.s("GET", "/element/%s/attribute/%s" % (find(d, sel, nth), toks[j][1]))
+            if got is not None:
+                raise Fail("%s is %r" % (toks[j][1], got))
+        elif verb == "expect-document-title":
+            got = d.s("GET", "/title")
+            if got != toks[1][1]:
+                raise Fail("the title is %r" % got)
         elif verb == "advance":
             r = d.sync_js("return window.testClock ? 'ok ' + String(testClock.advance(%d)) : 'none'" % int(toks[1][1]))
             if r == "none":
