@@ -45,7 +45,12 @@
 #       the test code rule on platforms/macos/targets/arm64mac/libhost.a: targets/arm64mac/
 #       variant is `release` and `nm` finds no symbol of host/test/*.swift and no engine test
 #       entry (test hooks add 0 B to a release build); and no object of it has a minos over
-#       15.0 (scripts/macos-minos.py). macOS only.
+#       15.0 (scripts/macos-minos.py); and the Command Line Tools' SDK, 15.5 or older, exports
+#       each undefined _swift_ symbol (scripts/macos-undefined.py): a host built with a newer
+#       Swift than the user's SDK does not link. macOS only.
+#   scripts/package-macos.sh user-tools
+#       print the selected developer directory, SDK and swiftc, and fail unless they are the
+#       Command Line Tools with SDK 15.5 or older. macOS only.
 #   scripts/package-macos.sh prime HOME OUT_DIR
 #       put the bundles of OUT_DIR/manifest-macos.json into the Roc cache of HOME
 #       (HOME/.cache/roc/packages) from a server on 127.0.0.1, as a download of their
@@ -66,10 +71,28 @@ REL=$ROOT/.tmp/macos-release
 ZIG=${ZIG:-$ROOT/tools/zig/zig}
 # The minimum macOS of everything shipped (as scripts/macos.sh SWIFT_TARGET and build.zig `mac`).
 MIN_MACOS=15.0
+# The oldest Command Line Tools the SDK is linked with: 16.4 (Swift 6.1.2, SDK 15.5).
+PROMISED_SDK=15.5
+CLT=${CLT:-/Library/Developer/CommandLineTools}
 # shellcheck source=scripts/release-lib.sh
 . scripts/release-lib.sh
 
 die() { echo "package-macos: $*" >&2; exit 1; }
+
+# user_tools: the tools of the user half of the release-sdk job are the Command Line Tools with the
+# promised SDK or an older one, so that a newer Xcode cannot hide a symbol the user's SDK lacks.
+user_tools() {
+	local path version
+	[ -z "${DEVELOPER_DIR:-}${SDKROOT:-}${TOOLCHAINS:-}" ] || die "user-tools: DEVELOPER_DIR, SDKROOT or TOOLCHAINS is set, and wins over xcode-select"
+	path=$(xcrun --sdk macosx --show-sdk-path) || die "user-tools: no SDK"
+	version=$(xcrun --sdk macosx --show-sdk-version) || die "user-tools: no SDK version"
+	echo "package-macos: user-tools: developer dir $(xcode-select -p), SDK $version at $path" >&2
+	swiftc --version >&2 || die "user-tools: no swiftc"
+	case $path in "$CLT"/*) ;; *) die "user-tools: the SDK is not the Command Line Tools' ($CLT)" ;; esac
+	[[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "user-tools: the SDK version '$version' is not a version"
+	python3 -I -c 'import sys; a, b = ([int(p) for p in (v.split(".") + ["0"])[:2]] for v in sys.argv[1:]); sys.exit(a > b)' "$version" "$PROMISED_SDK" \
+		|| die "user-tools: the SDK $version is newer than the promised $PROMISED_SDK"
+}
 
 host_control() {
 	local lib=$TARGET/libhost.a variant
@@ -88,6 +111,13 @@ host_check() {
 	[ "$variant" = release ] || die "$lib is the $variant build, not release (scripts/macos.sh host)"
 	scripts/macos-test-symbols.sh release "$lib" || die "$lib has test code, or its symbols could not be checked"
 	python3 -I scripts/macos-minos.py "$MIN_MACOS" "$lib" >&2 || die "$lib has an object for a newer macOS than $MIN_MACOS"
+	mkdir -p "$REL"
+	"${NM:-nm}" "$lib" > "$REL/nm.txt" 2> "$REL/nm.err" || { head -5 "$REL/nm.err" >&2; die "nm $lib failed"; }
+	# libSystem and the libraries of main.roc's arm64mac inputs.
+	python3 -I scripts/macos-undefined.py "$PROMISED_SDK" "$CLT/SDKs/MacOSX.sdk" "$REL/nm.txt" \
+		usr/lib/libSystem.tbd usr/lib/libobjc.tbd usr/lib/swift/libswiftCore.tbd usr/lib/swift/libswiftDispatch.tbd usr/lib/swift/libswiftObjectiveC.tbd \
+		System/Library/Frameworks/Foundation.framework/Foundation.tbd >&2 \
+		|| die "$lib does not link with the Command Line Tools' SDK $PROMISED_SDK (build the host with Xcode 16.4)"
 	echo "package-macos: host-check: $lib is the release build with 0 symbols of the test build" >&2
 }
 
@@ -169,7 +199,8 @@ The host is prebuilt (\`platforms/macos/targets/arm64mac/libhost.a\`, the Swift 
 the Zig engine adapter). You need:
 
 - an Apple silicon Mac with macOS 15 or newer;
-- the Command Line Tools (\`xcode-select --install\`); Xcode is not needed;
+- the Command Line Tools (\`xcode-select --install\`), tested with 16.4 (SDK $PROMISED_SDK); older
+  ones are not tested; Xcode is not needed;
 - \`roc\` $nightly on PATH.
 
 ## Once: the link stubs
@@ -361,6 +392,7 @@ cmd=${1:-}
 shift || true
 case $cmd in
 sdk) sdk "$@" ;;
+user-tools) user_tools ;;
 host-control) host_control ;;
 host-check) host_check ;;
 prime) prime "$@" ;;
