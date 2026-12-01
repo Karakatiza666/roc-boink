@@ -6,7 +6,7 @@
 // First AXIsProcessTrusted: the reads of an untrusted client fail whatever the app does, so a
 // tree it cannot read says nothing about the app (exit 3). Then a line per element: its role,
 // subrole, title, description, placeholder, value and number of children; a control with no title, title
-// element, description or placeholder is marked UNNAMED. A read that fails is named with its AXError.
+// element or description is marked UNNAMED (a placeholder is not a name; it is said when there is one). A read that fails is named with its AXError.
 // Limits: 300 elements, 14 levels, 2 s a message, 25 s in all. Exit 0: the tree was read and has
 // a control or a text in a window; 1: every read worked and it has none; 4: it has none, but reads
 // failed or there is no window, so that says nothing. The window's own title bar (its buttons and its
@@ -39,6 +39,7 @@ let containers: Set<String> = ["AXGroup", "AXScrollArea", "AXScrollBar", "AXSpli
 /// The roles a user acts on: each should have a name.
 let acted: Set<String> = ["AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXRadioButton", "AXRadioGroup", "AXPopUpButton", "AXMenuButton", "AXComboBox", "AXSlider", "AXIncrementor", "AXTabGroup", "AXLink"]
 var unnamed = 0
+var placeholderOnly = 0
 var failed: [String: Int] = [:]
 var cut = ""
 
@@ -76,17 +77,19 @@ func walk(_ element: AXUIElement, _ depth: Int, _ title: String) {
     if elements >= 300 { cut = "the limit of 300 elements"; return }
     elements += 1
     if depth > 1, counts(element, depth, title) { inWindows += 1 }
-    let described = text(element, kAXTitleAttribute) + text(element, kAXDescriptionAttribute) + text(element, kAXPlaceholderValueAttribute)
+    let described = text(element, kAXTitleAttribute) + text(element, kAXDescriptionAttribute)
+    let placeholder = text(element, kAXPlaceholderValueAttribute)
     var mark = ""
     if described.isEmpty, acted.contains(plain(element, kAXRoleAttribute)), !titleBar.contains(plain(element, kAXSubroleAttribute)),
         read(element, kAXTitleUIElementAttribute).value == nil {
-        mark = " UNNAMED"
+        mark = placeholder.isEmpty ? " UNNAMED" : " UNNAMED (placeholder only)"
         unnamed += 1
+        if !placeholder.isEmpty { placeholderOnly += 1 }
     }
     let (children, error) = read(element, kAXChildrenAttribute)
     let list = children as? [AXUIElement] ?? []
     let count = error == .success || absent(error) ? "\(list.count)" : "<\(word(error))>"
-    print("\(String(repeating: "  ", count: depth))\(text(element, kAXRoleAttribute).trimmingCharacters(in: .whitespaces))\(text(element, kAXSubroleAttribute))\(described)\(text(element, kAXValueAttribute)) children=\(count)\(mark)")
+    print("\(String(repeating: "  ", count: depth))\(text(element, kAXRoleAttribute).trimmingCharacters(in: .whitespaces))\(text(element, kAXSubroleAttribute))\(described)\(placeholder)\(text(element, kAXValueAttribute)) children=\(count)\(mark)")
     if depth >= 14 { cut = "the limit of 14 levels"; return }
     // A title bar button's own children are the title bar's too.
     if depth > 1, titleBar.contains(plain(element, kAXSubroleAttribute)) { return }
@@ -107,7 +110,7 @@ for window in list { walk(window, 1, plain(window, kAXTitleAttribute)) }
 for (what, n) in failed.sorted(by: { $0.key < $1.key }) { print("failed reads: \(n) of \(what)") }
 if !cut.isEmpty { print("cut at \(cut)") }
 print("elements: \(list.count) windows, \(inWindows) controls and texts inside them")
-print("unnamed: \(unnamed) controls")
+print("unnamed: \(unnamed) controls, \(placeholderOnly) of them with a placeholder only")
 if !trusted {
     print("verdict: UNTRUSTED client: what it could not read says nothing about the app")
     exit(3)
