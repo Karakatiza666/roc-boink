@@ -43,7 +43,7 @@ Ways to deploy an app with these layers (SPA, a SPA served by basic-webserver, S
 
 ## Setup
 
-Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`): they run on a hidden X display (`scripts/hidden-display.sh`: Xvfb in a bubblewrap sandbox with software Vulkan), so no window opens on yours; without one of these the steps are skipped. `blitz-a11y` also needs `at-spi2-core` and `gir1.2-atspi-2.0`.
+Requirements: Linux (x86_64 or arm64), `curl`, `python3`, Node 22 or later. `npm` for the browser suite only. `xvfb`, `weston`, `bubblewrap`, `dbus-daemon` and `mesa-vulkan-drivers` (`sudo apt install xvfb weston bubblewrap dbus-daemon mesa-vulkan-drivers`) for the Blitz platform's window checks (`blitz-window`, `blitz-windows`, `blitz-dev-window`, `blitz-a11y`, `blitz-wayland`): they run on a hidden display (`scripts/hidden-display.sh`: a bubblewrap sandbox with software Vulkan and Xvfb, or for `blitz-wayland` weston, a Wayland compositor that runs without a screen), so no window opens on yours; without one of these the steps are skipped (without `weston`, only `blitz-wayland`; without `xvfb`, the other four). `blitz-a11y` and `blitz-wayland` also need `at-spi2-core` and `gir1.2-atspi-2.0`.
 
 ```sh
 scripts/fetch-tools.sh    # Zig 0.17.0, Roc nightly 2026-11-15-f25da45 (from .roc-version), Playwright 1.64.0 and Chromium into tools/
@@ -110,10 +110,11 @@ A job runs as medium when its measured peak is about 4 GB or less, so it has hea
 | `zig build macos-engine-test` | 265 MiB | medium |
 | `zig build spec-blitz` (Blitz host already built; 264 to 466 s, so ci runs it in two parts) | 3.2 GiB (3.9 GiB when it rebuilt the spec flavor of the host crate) | medium |
 | `zig build spec-blitz-1`, `spec-blitz-2` (Blitz host already built; 136 to 177 s each, SP5k) | 2.0 to 3.5 GiB | medium |
-| ci step `blitz-window` (Blitz host already built, as for the next three; 87 to 114 s) | 1.1 GiB | medium |
+| ci step `blitz-window` (Blitz host already built, as for the next four; 87 to 114 s) | 1.1 GiB | medium |
 | ci step `blitz-windows` (9 to 16 s) | 1.3 GiB | medium |
 | ci step `blitz-dev-window` (76 to 115 s; the peak with a rebuild of a host flavor, 1.2 to 1.7 GiB warm) | 2.0 GiB | medium |
 | ci step `blitz-a11y` (52 to 71 s) | 1.2 GiB | medium |
+| ci step `blitz-wayland` (33 to 35 s) | 570 MiB | medium |
 | `zig build dvui-test-engine` | 4.5 GiB | heavy |
 | `scripts/blitz.sh host` (cargo build of the Blitz host) | 5.0 GiB | heavy |
 

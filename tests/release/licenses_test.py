@@ -83,5 +83,22 @@ if "--crates" in sys.argv:
         crate(f"a crate with no text ({c.split()[0]})", tsv.replace(c, ""), f"{c.split()[0]} {c.split()[1]} (")
     crate("a text that is not there", tsv.replace("nicoburns-wuff-0bb77cb34481", "gone"), "wuff 0.2.10 (MIT): no license text")
     crate("a row for a crate that has its text", tsv + "ring\t0.17.14\tMPL-2.0.txt\n", "ring 0.17.14 is not in the host's graph, or")
+    # A cargo that has wayland-protocols-plasma in the tree again.
+    fake = os.path.join(DIR, "cargo")
+    real = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
+    open(fake, "w").write(f'#!/bin/sh\n"{real}" "$@" || exit $?\n[ "$1" != tree ] || echo "wayland-protocols-plasma v0.3.12"\n')
+    os.chmod(fake, 0o755)
+    r = subprocess.run(crates, capture_output=True, text=True, timeout=120, env={**os.environ, "CARGO": fake})
+    verdict("wayland-protocols-plasma in the crate graph", r, "wayland-protocols-plasma 0.3.12 is in the host's graph")
+
+    # The names of KDE's protocols in an object.
+    def objects(name, data, want):
+        path = os.path.join(DIR, "libhost.a")
+        open(path, "wb").write(data)
+        verdict(name, subprocess.run([*crates[:-1], "--objects", path], capture_output=True, text=True, timeout=60), want)
+
+    objects("an object without KDE names", b"!<arch>\n\0wl_surface\0org_kde_\0backend_kde_x\0", None)
+    for n in ("org_kde_kwin_blur_manager", "org_kde_kwin_server_decoration", "zkde_screencast_unstable_v1", "kde_output_device_v2"):
+        objects(f"an object with {n}", b"!<arch>\n\0" + n.encode() + b"_interface\0", n)
 print(f"[licenses-test] {'fail' if fails else 'pass'}" + (f": {fails}" if fails else ""))
 sys.exit(1 if fails else 0)

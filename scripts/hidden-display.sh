@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Run COMMAND on a hidden X display (Xvfb) in a sandbox that cannot reach the user's
+# Run COMMAND on a hidden display (X: Xvfb; with --wayland: weston) in a sandbox that cannot reach the user's
 # session. The Blitz platform's window checks (ci steps blitz-window, blitz-windows,
-# blitz-dev-window, blitz-a11y) open real windows, start D-Bus services and turn AT-SPI
+# blitz-dev-window, blitz-a11y, blitz-wayland) open real windows, start D-Bus services and turn AT-SPI
 # on; run on the user's display they would show windows on the desktop, write sockets in
 # the real /tmp and runtime directory, and talk to the user's session bus, a11y bus,
 # notifications, browser or file chooser. Here they do none of that: no window on the
 # user's desktop, no socket or lock outside the sandbox, no call to the user's session.
 #
-#   scripts/hidden-display.sh [--timeout N] [--gpu] [--ro-bind SRC DEST]... -- COMMAND [ARG...]
+#   scripts/hidden-display.sh [--timeout N] [--wayland] [--gpu] [--ro-bind SRC DEST]... -- COMMAND [ARG...]
 #
 #   --timeout N          COMMAND's time limit in seconds (default and maximum 600); Xvfb's
 #                        is N + 30
+#   --wayland            a headless Wayland compositor (weston) in place of Xvfb: no X server in
+#                        the sandbox, no DISPLAY; WAYLAND_DISPLAY is weston's socket
 #   --gpu                keep the real Vulkan drivers and /dev (default: lavapipe, no /dev/dri)
 #   --ro-bind SRC DEST   SRC read-only at DEST in the sandbox (bwrap --ro-bind; DEST is made
 #                        when missing), e.g. the Roc package cache into a private HOME's
@@ -41,17 +43,22 @@
 # - Xvfb with a time limit (timeout), on a display number the host does not use (from :10
 #   up), -displayfd (the number is read when the server is ready, no polling), -nolisten tcp;
 #   stopped by its PID (the timeout's, which relays the signal) on every exit path.
+# - With --wayland, weston in Xvfb's place: --backend=headless (no input devices), its own
+#   configuration file and HOME in RUN (the user's weston.ini is not read), no Xwayland, the
+#   pixman renderer, its socket `hidden-wayland` in the private runtime directory; the same time
+#   limit, stopped by its PID in the same way. It is ready when its systemd-notify module says so
+#   on a notify socket in the private runtime directory (no polling). Its log is RUN/weston.log.
 # - COMMAND under dbus-run-session with a bus configuration of its own: its only
 #   activatable service is the AT-SPI bus launcher (the system's session.conf would let
 #   a call start dconf-service, xdg-desktop-portal, gnome-keyring, snapd's agent, ...).
 #   A COMMAND that starts its own private bus (tests/dvui/a11y/private-session.sh: env -i
 #   and a second dbus-run-session) nests inside it.
 # - The environment: every variable that points at the user's session is unset
-#   (WAYLAND_DISPLAY, DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, AT_SPI_BUS_ADDRESS,
+#   (the caller's WAYLAND_DISPLAY, DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, AT_SPI_BUS_ADDRESS,
 #   SESSION_MANAGER, GNOME_*, XDG_SESSION_*, agents' sockets, input methods, ...; also any
 #   other whose value names the runtime directory or an X socket), the VS Code snap's
 #   overrides are put back (X_VSCODE_SNAP_ORIG), then DISPLAY=:<N> and an empty XAUTHORITY
-#   are set, TMPDIR=/tmp/tmp, GSETTINGS_BACKEND=memory (no GIO program writes the user's
+#   are set (with --wayland, WAYLAND_DISPLAY alone), TMPDIR=/tmp/tmp, GSETTINGS_BACKEND=memory (no GIO program writes the user's
 #   dconf database), NO_AT_BRIDGE=1 and GTK_MODULES unset (a GTK program would not load
 #   atk-bridge; libatspi users such as the a11y check are not affected), GTK_USE_PORTAL=0
 #   (moot: no portal on the bus; GTK's own default outside snaps and flatpaks).
@@ -63,12 +70,13 @@
 # - Vulkan: lavapipe (VK_DRIVER_FILES and the older VK_ICD_FILENAMES), because Xvfb has no
 #   DRI3; LIBGL_ALWAYS_SOFTWARE=1 for a GL fallback. One line says which driver it used.
 #
-# Exit: COMMAND's status; 77 with a `hidden-display: skip: REASON` line when Xvfb, bwrap,
+# Exit: COMMAND's status; 77 with a `hidden-display: skip: REASON` line when Xvfb (weston with
+# --wayland, and its systemd-notify module), bwrap,
 # dbus-run-session or lavapipe is missing or bwrap cannot make its namespaces here; 1 when
-# Xvfb does not start. RUN/tmp and RUN/runtime are removed at the end (HIDDEN_DISPLAY_KEEP=1
+# Xvfb or weston does not start. RUN/tmp and RUN/runtime are removed at the end (HIDDEN_DISPLAY_KEEP=1
 # keeps them); RUN/xvfb.log and RUN/stub-calls.log stay, and RUN directories older than 7
-# days are removed. Test-only: HIDDEN_DISPLAY_NO_X=1 runs everything but Xvfb (no DISPLAY),
-# to probe the sandbox where Xvfb is not installed.
+# days are removed. Test-only: HIDDEN_DISPLAY_NO_X=1 runs everything but Xvfb or weston (no display),
+# to probe the sandbox itself.
 set -u
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 say() { echo "hidden-display: $*" >&2; }
@@ -119,14 +127,14 @@ if [ "${1:-}" = --inner ]; then
 		export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP LIBGL_ALWAYS_SOFTWARE=1
 	fi
 
-	xpid= xvfb= cpid=
-	stop() { # stop COMMAND, then Xvfb, each by the PID started here
+	xpid= xvfb= cpid= server=Xvfb
+	stop() { # stop COMMAND, then the display server, each by the PID started here
 		if [ -n "$cpid" ]; then kill -TERM "$cpid" 2> /dev/null; wait "$cpid" 2> /dev/null; cpid=; fi
 		if [ -n "$xpid" ]; then
-			# Xvfb itself (the child of its timeout), else the timeout, which relays TERM.
+			# The server itself (the child of its timeout), else the timeout, which relays TERM.
 			kill -TERM "${xvfb:-$xpid}" 2> /dev/null
 			wait "$xpid" 2> /dev/null
-			say "Xvfb stopped (pid ${xvfb:-?}, TERM; its timeout pid $xpid ended with status $?)"
+			say "$server stopped (pid ${xvfb:-?}, TERM; its timeout pid $xpid ended with status $?)"
 			xpid=
 		fi
 	}
@@ -136,7 +144,38 @@ if [ "${1:-}" = --inner ]; then
 	trap 'stop; exit 143' TERM
 
 	if [ "${HIDDEN_DISPLAY_NO_X:-}" = 1 ]; then
-		say "HIDDEN_DISPLAY_NO_X=1: no Xvfb, no DISPLAY (test-only)"
+		say "HIDDEN_DISPLAY_NO_X=1: no display server (test-only)"
+	elif [ "$HD_WAYLAND" = 1 ]; then
+		server=weston
+		unset XAUTHORITY
+		# weston's systemd-notify module sends READY=1 here once its event loop runs. The reader
+		# says `bound` first, so weston starts with the socket there.
+		exec {nfd}< <(exec python3 -I -u -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+s.bind(sys.argv[1])
+s.settimeout(30)
+print("bound")
+while b"READY=1" not in s.recv(4096).split(b"\n"):
+    pass
+print("ready")' "$XDG_RUNTIME_DIR/weston-notify" 2> /dev/null)
+		line=
+		read -r -t 30 -u "$nfd" line
+		[ "$line" = bound ] || { say "FAIL: no notify socket for weston"; exit 1; }
+		HOME=$run/weston XDG_CONFIG_HOME=$run/weston NOTIFY_SOCKET=$XDG_RUNTIME_DIR/weston-notify \
+			timeout -k 5 $((tmo + 30)) weston --config="$run/weston/weston.ini" --backend=headless --renderer=pixman \
+			--width=1920 --height=1080 --idle-time=0 --socket=hidden-wayland > "$run/weston.log" 2>&1 < /dev/null &
+		xpid=$!
+		line=
+		read -r -t 30 -u "$nfd" line
+		if [ "$line" != ready ]; then
+			say "FAIL: weston did not start (log $run/weston.log):"
+			tail -n 15 "$run/weston.log" >&2
+			exit 1
+		fi
+		export WAYLAND_DISPLAY=hidden-wayland
+		xvfb=$(tr -dc '0-9' < "/proc/$xpid/task/$xpid/children" 2> /dev/null)
+		say "weston $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ready (its notify socket; weston pid ${xvfb:-?} under timeout pid $xpid, in the sandbox)"
 	else
 		# -displayfd 1: Xvfb writes the display number to its stdout (this pipe) once it
 		# accepts connections; EOF if it dies first. timeout relays our TERM to Xvfb.
@@ -166,8 +205,8 @@ fi
 
 # ---------------------------------------------------------------------------------------
 # Outside: check, prepare RUN, start the sandbox.
-usage() { echo "usage: hidden-display.sh [--timeout N] [--gpu] [--ro-bind SRC DEST]... -- COMMAND [ARG...]" >&2; exit 2; }
-tmo=600 gpu=0 robinds=()
+usage() { echo "usage: hidden-display.sh [--timeout N] [--wayland] [--gpu] [--ro-bind SRC DEST]... -- COMMAND [ARG...]" >&2; exit 2; }
+tmo=600 gpu=0 wayland=0 robinds=()
 while [ $# -gt 0 ]; do
 	case $1 in
 	--timeout)
@@ -175,6 +214,7 @@ while [ $# -gt 0 ]; do
 		case $tmo in '' | *[!0-9]*) usage ;; esac
 		[ "$tmo" -le 600 ] || { say "--timeout $tmo is over 600 s"; exit 2; }
 		shift 2 ;;
+	--wayland) wayland=1; shift ;;
 	--gpu) gpu=1; shift ;;
 	--ro-bind)
 		[ $# -ge 3 ] && [ -e "$2" ] || { say "--ro-bind: no such file or directory: ${2:-}"; exit 2; }
@@ -187,7 +227,15 @@ done
 [ $# -gt 0 ] || usage
 
 command -v bwrap > /dev/null || skip "no bwrap (apt install bubblewrap)"
-[ "${HIDDEN_DISPLAY_NO_X:-}" = 1 ] || command -v Xvfb > /dev/null || skip "no Xvfb (apt install xvfb)"
+if [ "${HIDDEN_DISPLAY_NO_X:-}" = 1 ]; then
+	:
+elif [ $wayland = 1 ]; then
+	command -v weston > /dev/null || skip "no weston (apt install weston)"
+	[ -n "$(find /usr/lib /usr/lib64 -maxdepth 3 -name systemd-notify.so -print -quit 2> /dev/null)" ] || skip "weston has no systemd-notify module"
+	command -v python3 > /dev/null || skip "no python3 (weston's ready signal)"
+else
+	command -v Xvfb > /dev/null || skip "no Xvfb (apt install xvfb)"
+fi
 command -v dbus-run-session > /dev/null || skip "no dbus-run-session (apt install dbus-daemon)"
 [ $gpu = 1 ] || [ -f "$LVP" ] || skip "no lavapipe ($LVP; apt install mesa-vulkan-drivers), or use --gpu"
 err=$(bwrap --unshare-net --unshare-ipc --unshare-pid --bind / / --dev /dev --proc /proc true 2>&1) ||
@@ -201,6 +249,10 @@ run=$(mktemp -d "$base/run.XXXXXX") || exit 1
 mkdir -p "$run/tmp/tmp" "$run/tmp/.X11-unix" "$run/runtime" "$run/bin" "$run/bus/services"
 chmod 1777 "$run/tmp" "$run/tmp/.X11-unix"
 chmod 700 "$run/runtime"
+if [ $wayland = 1 ]; then
+	mkdir -p "$run/weston"
+	printf '[core]\nmodules=systemd-notify.so\nshell=kiosk-shell.so\nxwayland=false\n' > "$run/weston/weston.ini"
+fi
 : > "$run/xauthority"
 : > "$run/stub-calls.log"
 
@@ -281,7 +333,7 @@ fwd() { # forward a signal to the sandbox's PID 1 (this script's inner half), el
 	kill -TERM "${c:-$bpid}" 2> /dev/null
 }
 trap fwd HUP INT TERM
-HD_RUN=$run HD_DISPLAY=$dn HD_TIMEOUT=$tmo HD_GPU=$gpu HD_RT=$rt HD_REAL_RT=$real_rt \
+HD_RUN=$run HD_DISPLAY=$dn HD_TIMEOUT=$tmo HD_GPU=$gpu HD_WAYLAND=$wayland HD_RT=$rt HD_REAL_RT=$real_rt \
 	bwrap "${args[@]}" -- bash "$self" --inner -- "$@" 3> "$run/bwrap-info.json" <&0 &
 bpid=$!
 wait "$bpid"

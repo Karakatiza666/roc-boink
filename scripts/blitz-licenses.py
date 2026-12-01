@@ -4,11 +4,14 @@ after scripts/blitz.sh sources).
 
     blitz-licenses.py STAGE               write them into the SDK's stage directory
     blitz-licenses.py --check [SOURCES]   write nothing; SOURCES replaces sources.tsv (the test)
+    blitz-licenses.py --objects FILE...   only look for the names of LGPL protocols in the files
 
 The crates are those of `cargo tree --locked` (the host with its dev feature, x86_64 Linux, normal
 and build dependencies, proc macros too), from the sources cargo builds, our patched ones included.
-A crate without a license text, an embedded font that is not in FONTS, and a row of sources.tsv that
-no crate needs each fail."""
+A crate without a license text, an embedded font that is not in FONTS, a crate of FORBIDDEN, a row of
+sources.tsv that no crate needs, and a libhost.a of the stage with a name of KDE's Wayland protocols
+(LGPL) in it each fail."""
+import glob
 import json
 import os
 import re
@@ -27,8 +30,26 @@ LICENSE_FILE = re.compile(r"^(un)?licen[sc]e|^copying|^copyright|^notice", re.I)
 NOT_BUILT = re.compile(r"/(tests?|examples|benches|assets/images|testing-tools|vendored_python|\.git)(/|$)")
 # The font files in the crates' sources (blitz-dom's and sctk-adwaita's are in libhost.a).
 FONTS = {("blitz-dom", "assets/moz-bullet-font.otf"), ("sctk-adwaita", "src/title/Cantarell-Regular.ttf")}
+# Crates that must not come back, with the reason.
+FORBIDDEN = {"wayland-protocols-plasma": "its bindings are generated from LGPL protocol files (platforms/blitz/patches/winit_wayland/)"}
+# The interface names of KDE's protocols: wayland-scanner writes each into the bindings, as symbols
+# and as the string the server is asked for.
+KDE = re.compile(rb"(?:org_kde|zkde|(?<![A-Za-z0-9_])kde)_[a-z][a-z0-9_]*")
 
 bad = []
+
+
+def kde_names(path):
+    with open(path, "rb") as f:
+        return sorted({m.decode() for m in KDE.findall(f.read())})
+
+
+if sys.argv[1:2] == ["--objects"]:
+    found = {f: kde_names(f) for f in sys.argv[2:]}
+    for f, names in found.items():
+        print(f"blitz-licenses: {f}: names of KDE's protocols (LGPL): {', '.join(names) or 'none'}", file=sys.stderr)
+    sys.exit(1 if any(found.values()) or not found else 0)
+
 cargo = os.environ.get("CARGO") or os.path.expanduser("~/.cargo/bin/cargo")
 
 
@@ -82,6 +103,9 @@ def graph():
     for p in meta["packages"]:
         d = os.path.dirname(p["manifest_path"])
         found[(p["name"], p["version"], None if p["source"] else d)] = p
+    for n, v, _ in sorted(all_, key=str):
+        if n in FORBIDDEN:
+            sys.exit(f"blitz-licenses: {n} {v} is in the host's graph: {FORBIDDEN[n]}")
     missing = [k for k in all_ if k not in found]
     if missing:
         sys.exit(f"blitz-licenses: not in cargo metadata: {missing}")
@@ -193,6 +217,7 @@ whole = {  # files that the SDK ships as they are
     "licenses/noto-sans/OFL.txt": f"{HOST}/fonts/OFL.txt",
     "licenses/tailwindcss/LICENSE": f"{TEXTS}/tailwindcss-4.3.5/LICENSE",
     "licenses/MPL-2.0.txt": f"{TEXTS}/MPL-2.0.txt",
+    "licenses/LGPL-2.1.txt": f"{TEXTS}/LGPL-2.1.txt",
 }
 whole |= {f"licenses/boink/{f}": f"zig/boink/licenses/{f}" for f in ("README.md", "zig-LICENSE", "musl-COPYRIGHT", "llvm-LICENSE.TXT")}
 for l in sorted(os.listdir(f"{rust}/licenses")) if os.path.isdir(f"{rust}/licenses") else []:
@@ -206,9 +231,25 @@ ofl = read(f"{HOST}/fonts/OFL.txt")
 ofl = ofl[ofl.index("-----"):]
 if "Copyright" not in cantarell or "SIL Open Font License, Version 1.1" not in cantarell or "PERMISSION & CONDITIONS" not in ofl:
     bad.append("Cantarell (sctk-adwaita): its name table has no copyright line or does not name the OFL, or OFL.txt has no text")
-lgpl = [f for f in own_texts(by_name["wayland-protocols-plasma"]) if f.endswith("COPYING.LIB")]
-if not lgpl or "Version 2.1" not in read(lgpl[0])[:400]:
-    bad.append("wayland-protocols-plasma: no LGPL-2.1 text (COPYING.LIB)")
+# The LGPL protocol file of a linked crate: its interfaces are names that the check of the objects
+# knows (its positive control), and no object has one.
+lgpl_xml = os.path.join(by_name["wayland-protocols-misc"], "protocols/server-decoration.xml")
+interfaces = re.findall(r'<interface +name="([^"]+)"', read(lgpl_xml))
+if "LGPL" not in read(lgpl_xml) or not interfaces or not all(KDE.fullmatch(i.encode()) for i in interfaces):
+    bad.append(f"{lgpl_xml}: not the LGPL file with interfaces that KDE matches: {interfaces}")
+for at, _, fs in (w for p, how in crates if how == "linked" for w in os.walk(os.path.dirname(p["manifest_path"]))):
+    for f in fs:
+        path = os.path.join(at, f)
+        if f.endswith(".xml") and path != lgpl_xml and re.search(r"\bL?GPL|General Public", read(path)):
+            bad.append(f"{path}: a protocol file under the (L)GPL in a linked crate")
+if not check:
+    libs = glob.glob(f"{glob.escape(args[0])}/platforms/blitz/targets/**/libhost.a", recursive=True)
+    if not libs:
+        bad.append(f"no libhost.a in {args[0]}")
+    for f in libs:
+        names_in = kde_names(f)
+        if names_in:
+            bad.append(f"{f} has names of KDE's protocols (LGPL): {', '.join(names_in)}")
 exception = read(f"{glibc}/csu/abi-note.S").split("*/")[0].lstrip("/* ")
 if "unlimited" not in exception:
     bad.append("glibc's csu/abi-note.S has no linking exception")
@@ -227,7 +268,6 @@ stage = args[0]
 for dest, src in whole.items():
     os.makedirs(os.path.dirname(f"{stage}/{dest}"), exist_ok=True)
     shutil.copyfile(src, f"{stage}/{dest}")
-shutil.copyfile(lgpl[0], f"{stage}/licenses/LGPL-2.1.txt")
 shutil.copytree(PATCHES, f"{stage}/licenses/blitz-patches")
 
 
@@ -252,14 +292,15 @@ The licenses of the code in this SDK and in an executable built with it. Boink's
 | | Mozilla's CA root certificates, in webpki-root-certs (CDLA-Permissive-2.0) | "License texts", webpki-root-certs |
 | | The shaders of Vello (Apache-2.0 OR MIT, or the Unlicense), wgpu and naga (MIT OR Apache-2.0) | "License texts", vello_shaders, wgpu, wgpu-core, naga |
 | | Blitz's default style sheet, from Firefox (MPL-2.0), with the Mozilla Bullet font in it | `licenses/MPL-2.0.txt`, "Source code under the MPL" |
-| | Code generated from the KDE Wayland protocol files, in wayland-protocols-plasma (the crate: MIT; `blur.xml`: LGPL-2.1-or-later) | "License texts", wayland-protocols-plasma; `licenses/LGPL-2.1.txt` |
-| `targets/*/libunwind.a` | LLVM libunwind, built by Zig (Apache-2.0 WITH LLVM-exception) | `licenses/boink/llvm-LICENSE.TXT` |
+| `targets/*/libunwind.a` | LLVM libunwind, and `gcc_personality_v0` of LLVM compiler-rt, built by Zig (Apache-2.0 WITH LLVM-exception) | `licenses/boink/llvm-LICENSE.TXT` |
 | `targets/*/Scrt1.o`, `libc_nonshared.a` | Start code and wrappers of the GNU C Library (LGPL-2.1-or-later with the exception below) | "GNU C Library" below, `licenses/glibc/`, `licenses/LGPL-2.1.txt` |
 | `targets/*/*.so.*` | Stub libraries: symbol tables made by Zig. An executable uses the system's GNU C Library at run time | none |
 | `bin/boink` | Boink, the Zig standard library and compiler_rt. No libc, no Rust, no tree-sitter | `licenses/boink/`, `THIRD_PARTY_NOTICES.md` |
 | `packages/`, `examples/` | Roc modules; code adapted from Joy (Apache-2.0) | `licenses/joy/` |
 | `examples/blitz/tw.css` | Output of Tailwind CSS 4.3.5 (MIT) | `licenses/tailwindcss/` |
 | An executable that `roc build` makes | all of `libhost.a`, `libunwind.a`, `Scrt1.o`, `libc_nonshared.a`, and the Roc builtins (UPL-1.0) | the texts above; `THIRD_PARTY_NOTICES.md`, "Roc" |
+
+No code from KDE's Wayland protocol files (LGPL-2.1-or-later) is in `libhost.a`. Boink's winit-wayland does not use wayland-protocols-plasma (`licenses/blitz-patches/winit_wayland/`). One linked crate, wayland-protocols-misc (MIT), has such a file in its source, `protocols/server-decoration.xml`, with the interfaces {', '.join(f'`{i}`' for i in interfaces)}. No name that starts with `org_kde_`, `zkde_` or `kde_` is in a `libhost.a` of this SDK: the packaging searches the bytes of each one for them and fails on a hit, and generated code has the name of its interface in it.
 
 A crate with a choice of licenses ("A OR B") is used here under any of them.
 
@@ -276,7 +317,7 @@ Boink builds these with changes: Blitz (blitz-dom, blitz-html, blitz-paint, blit
 From `cargo tree` of the host's lock file. "Linked" says if the crate's code is in `libhost.a`; the others ran in the build (procedural macros, build scripts). The last column has the numbers of the crate's texts below.
 
 | Crate | Version | License | Linked | Texts |
-|---|---|---|---|---|""", *table, "\n## Cantarell\n\nThe copyright and license records of the font file (they name the OFL 1.1), and the text of that license.\n", block(cantarell + "\n\n" + ofl), "\n## GNU C Library\n\nThe notice of the start code (`csu/abi-note.S`; `start.S`, the stat wrappers, `atexit.c`, `at_quick_exit.c` and `pthread_atfork.c` have the same permission). `csu/init.c`, one constant, has the LGPL-2.1-or-later notice without it. The source is in Zig (https://ziglang.org), `lib/libc/glibc/`.\n", block(exception), "\n## License texts\n"]
+|---|---|---|---|---|""", *table, "\n## Cantarell\n\nThe copyright and license records of the font file (they name the OFL 1.1), and the text of that license.\n", block(cantarell + "\n\n" + ofl), "\n## GNU C Library\n\nThe notice of the start code (`csu/abi-note.S`; `start-2.33.S`, `elf-init-2.33.c`, the stat and mknod wrappers, `atexit.c`, `at_quick_exit.c`, `pthread_atfork.c` and `stack_chk_fail_local.c` give the same permission). `csu/init.c`, one constant in `Scrt1.o`, has the LGPL-2.1-or-later notice without it. The source is in Zig (https://ziglang.org), `lib/libc/glibc/`.\n", block(exception), "\n## License texts\n"]
 for text, n in texts.items():
     out += [f"### {n}\n\n{', '.join(dict.fromkeys(names[n]))}\n", block(text), ""]
 open(f"{stage}/THIRD_PARTY_LICENSES.md", "w").write("\n".join(out).rstrip("\n") + "\n")

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 1 Dec 2026 12:00:00 +0400
+Subject: [PATCH] Leave out KWin's blur protocol
+
+The bindings of wayland-protocols-plasma are generated from blur.xml,
+which is under the LGPL. Blur uses ext-background-effect alone, and the
+dependency goes. kwin_blur.rs stays and is not compiled.
+---
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -149,10 +149,6 @@
+     "unstable",
+ ]
+ 
+-[dependencies.wayland-protocols-plasma]
+-version = "0.3.8"
+-features = ["client"]
+-
+ [dependencies.winit-common]
+ version = "=0.31.0-beta.4"
+ features = [
+diff --git a/src/types/bgr_effects.rs b/src/types/bgr_effects.rs
+--- a/src/types/bgr_effects.rs
++++ b/src/types/bgr_effects.rs
+@@ -3,17 +3,14 @@
+ use sctk::reexports::client::globals::{BindError, GlobalList};
+ use sctk::reexports::client::protocol::wl_surface::WlSurface;
+ use sctk::reexports::protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
+-use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
+ 
+ use crate::state::WinitState;
+ use crate::types::ext_background_effect::ExtBackgroundEffectManager;
+-use crate::types::kwin_blur::KWinBlurManager;
+ 
+ /// Wrapper around various background effects for [`WlSurface`].
+ #[derive(Debug, Clone)]
+ pub enum BgrEffectManager {
+     Ext(ExtBackgroundEffectManager),
+-    KWin(KWinBlurManager),
+ }
+ 
+ impl BgrEffectManager {
+@@ -21,9 +18,7 @@
+         globals: &GlobalList,
+         queue_handle: &QueueHandle<WinitState>,
+     ) -> Result<Self, BindError> {
+-        ExtBackgroundEffectManager::new(globals, queue_handle)
+-            .map(Self::Ext)
+-            .or_else(|_| KWinBlurManager::new(globals, queue_handle).map(Self::KWin))
++        ExtBackgroundEffectManager::new(globals, queue_handle).map(Self::Ext)
+     }
+ 
+     /// Creates a new blur effect for the surface.
+@@ -34,11 +29,6 @@
+     ) -> SurfaceBlurEffect {
+         match self {
+             BgrEffectManager::Ext(mgr) => SurfaceBlurEffect::Ext(mgr.blur(surface, queue_handle)),
+-            BgrEffectManager::KWin(mgr) => SurfaceBlurEffect::Kwin(
+-                mgr.blur(surface, queue_handle),
+-                mgr.clone(),
+-                surface.clone(),
+-            ),
+         }
+     }
+ }
+@@ -46,7 +36,6 @@
+ #[derive(Debug)]
+ pub enum SurfaceBlurEffect {
+     Ext(ExtBackgroundEffectSurfaceV1),
+-    Kwin(OrgKdeKwinBlur, KWinBlurManager, WlSurface),
+ }
+ 
+ impl SurfaceBlurEffect {
+@@ -61,11 +50,6 @@
+                 surface.set_blur_region(region);
+                 true
+             },
+-            SurfaceBlurEffect::Kwin(blur, ..) => {
+-                blur.set_region(region);
+-                blur.commit();
+-                true
+-            },
+         }
+     }
+ }
+@@ -74,12 +58,6 @@
+     fn drop(&mut self) {
+         match self {
+             SurfaceBlurEffect::Ext(surface) => surface.destroy(),
+-            SurfaceBlurEffect::Kwin(blur, mgr, wl_surface) => {
+-                blur.set_region(None);
+-                blur.commit();
+-                blur.release();
+-                mgr.unset(wl_surface);
+-            },
+         }
+     }
+ }
+diff --git a/src/types/mod.rs b/src/types/mod.rs
+--- a/src/types/mod.rs
++++ b/src/types/mod.rs
+@@ -3,7 +3,6 @@
+ pub mod bgr_effects;
+ pub mod cursor;
+ pub mod ext_background_effect;
+-pub mod kwin_blur;
+ pub mod wp_fractional_scaling;
+ pub mod wp_tablet_input_v2;
+ pub mod wp_viewporter;

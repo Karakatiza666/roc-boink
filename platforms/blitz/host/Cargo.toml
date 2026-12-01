@@ -161,3 +161,7 @@ stylo = { path = "../../../.tmp/blitz/stylo-src/stylo" }
 # the `prefers-reduced-motion` atom, which Stylo patch 0002 names), unpacked and patched by
 # `scripts/blitz.sh sources` in .tmp/blitz/stylo-src.
 stylo_atoms = { path = "../../../.tmp/blitz/stylo-src/stylo_atoms" }
+# winit-wayland with our patch (platforms/blitz/patches/winit_wayland/: no KWin blur, so no code
+# generated from LGPL protocol files), unpacked and patched by `scripts/blitz.sh sources` in
+# .tmp/blitz/winit-src.
+winit-wayland = { path = "../../../.tmp/blitz/winit-src/winit-wayland" }

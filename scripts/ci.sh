@@ -184,6 +184,11 @@
 #                      no window manager); skipped as blitz-window, or without an AT-SPI
 #                      bus launcher or python3-gi Atspi (exit 77); fails when the user's
 #                      dconf database changed during the step (M7)
+#   blitz-wayland      scripts/blitz.sh wayland: the counter and the template TodoMVC in real
+#                      windows on Wayland (tests/blitz/wayland): weston's headless backend in
+#                      the same sandbox (scripts/hidden-display.sh --wayland), no X server;
+#                      each opens, draws, takes an action over AT-SPI (that backend has no
+#                      input devices) and closes; skipped without weston, and as blitz-a11y
 #   blitz-cross-windows      scripts/blitz.sh cross TRIPLE: the host cross-built from Linux with Zig
 #   blitz-cross-macos-arm64  as C compiler and linker (M7), one target a step (a cold build of all
 #   blitz-cross-macos-x64    four does not fit one 600 s job): x86_64-pc-windows-gnullvm,
@@ -255,7 +260,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -384,6 +389,8 @@ window_step() {
 	if ! wanted "$name"; then return 0; fi
 	t0=$(now)
 	h=$OUT/$name.home
+	server=()
+	[ "$name" != blitz-wayland ] || server=(--wayland)
 	mkdir -p "$h/.config" "$h/.local/share" "$h/.local/state" "$h/.cache/roc"
 	ro=()
 	pk=${XDG_CACHE_HOME:-$HOME/.cache}/roc/packages
@@ -397,7 +404,7 @@ window_step() {
 	echo "[ci] $name: scripts/blitz.sh $* (on a hidden display: scripts/hidden-display.sh; HOME .tmp/ci/$name.home)" > "$OUT/$name.log"
 	# PATH is set before the sandbox, which puts its stubs (xdg-open, notify-send, ...) first:
 	# a PATH set inside would drop them.
-	scope "$TIMEOUT" env PATH="$cargo_home/bin:$PATH" scripts/hidden-display.sh --timeout "$inner" "${ro[@]}" -- \
+	scope "$TIMEOUT" env PATH="$cargo_home/bin:$PATH" scripts/hidden-display.sh --timeout "$inner" "${server[@]}" "${ro[@]}" -- \
 		env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" \
 		XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" \
 		CARGO_HOME="$cargo_home" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
@@ -599,6 +606,7 @@ if command -v cargo > /dev/null || [ -x "$HOME/.cargo/bin/cargo" ]; then
 	window_step blitz-windows windows
 	window_step blitz-dev-window dev --window
 	window_step blitz-a11y a11y
+	window_step blitz-wayland wayland
 	cross_step blitz-cross-windows x86_64-pc-windows-gnullvm
 	cross_step blitz-cross-macos-arm64 aarch64-apple-darwin
 	cross_step blitz-cross-macos-x64 x86_64-apple-darwin
@@ -622,6 +630,7 @@ else
 	skip blitz-windows "no cargo (rustup installs it)"
 	skip blitz-dev-window "no cargo (rustup installs it)"
 	skip blitz-a11y "no cargo (rustup installs it)"
+	skip blitz-wayland "no cargo (rustup installs it)"
 	for s in ${CROSS_STEPS//,/ }; do skip "$s" "no cargo (rustup installs it)"; done
 	skip blitz-release-smoke "no cargo (rustup installs it)"
 fi

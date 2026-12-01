@@ -26,7 +26,10 @@
 #                                       E2: underlying values without animations) in
 #                                       .tmp/blitz/stylo-src, and stylo_atoms 0.24.0 with
 #                                       platforms/blitz/patches/stylo_atoms (Q8: the
-#                                       prefers-reduced-motion atom) in .tmp/blitz/stylo-src
+#                                       prefers-reduced-motion atom) in .tmp/blitz/stylo-src,
+#                                       and winit-wayland 0.31.0-beta.4 with platforms/blitz/
+#                                       patches/winit_wayland (BL1: no KWin blur) in
+#                                       .tmp/blitz/winit-src
 #   scripts/blitz.sh host               sources, then cargo build of the host (build.rs builds the Zig engine),
 #                                       then platforms/blitz/targets/<this machine's target>/
 #                                       (x64glibc, arm64glibc, arm64mac or x64mac): libhost.a
@@ -151,6 +154,8 @@
 #                                       the three share one GPU device and vello renderer
 #                                       (anyrender patches 0001, 0002), and with
 #                                       BOINK_SHARED_GPU=0 make three of each
+#   scripts/blitz.sh wayland            counter and todomvc_tpl in real windows on Wayland (BL1,
+#                                       tests/blitz/wayland); inside scripts/hidden-display.sh --wayland
 #   scripts/blitz.sh a11y               the AT-SPI check (M6, tests/blitz/a11y): counter,
 #                                       todos, widgets, titles, files and windows in real windows on this
 #                                       display, read and acted on over AT-SPI in a private
@@ -283,6 +288,7 @@ sources() {
 	accesskit || return 1
 	stylo || return 1
 	stylo_atoms || return 1
+	winit_wayland || return 1
 	local rev want db
 	rev=$(sed -n 's/^blitz-dom = { git = "[^"]*", rev = "\([0-9a-f]*\)".*/\1/p' "$PF/host/Cargo.toml")
 	[ -n "$rev" ] || { echo "blitz: no Blitz rev in $PF/host/Cargo.toml"; return 1; }
@@ -317,7 +323,8 @@ sources() {
 # work queue Q3: accesskit_atspi_common (platforms/blitz/patches/accesskit/README.md:
 # expanded, sort and active descendant on AT-SPI); Q4: stylo
 # (platforms/blitz/patches/stylo/README.md: `accent-color` for Servo); Q8: stylo_atoms
-# (platforms/blitz/patches/stylo_atoms/README.md: the `prefers-reduced-motion` atom).
+# (platforms/blitz/patches/stylo_atoms/README.md: the `prefers-reduced-motion` atom); BL1:
+# winit-wayland (platforms/blitz/patches/winit_wayland/README.md: no KWin blur).
 patched_crate() { # PATCHES DIR
 	local patches=$1 dir=$2 name ver sum want crate p src dl=$2/download
 	read -r name ver sum < "$patches/source"
@@ -357,6 +364,9 @@ stylo() {
 }
 stylo_atoms() {
 	patched_crate "$PF/patches/stylo_atoms" "$OUT/stylo-src"
+}
+winit_wayland() {
+	patched_crate "$PF/patches/winit_wayland" "$OUT/winit-src"
 }
 
 # The C runtime an app links with (milestone M6, hermetic): Zig's start file and glibc
@@ -1918,6 +1928,18 @@ guard_window_check() {
 	echo "blitz: guard window ok (the loop woke at the guard: the outro ended $at ms after the first frame; $host frame(s) by the host in 14 s)"
 }
 
+# BL1: the counter and the template TodoMVC in a real window on Wayland, in weston
+# (scripts/hidden-display.sh --wayland, tests/blitz/wayland/run.sh): each opens, draws, takes
+# an action over AT-SPI and closes; with the compositor's socket gone the counter opens nothing.
+wayland_check() {
+	local counter todomvc code=0
+	counter=$(build_app examples/blitz/counter.roc) || return 1
+	todomvc=$(build_app examples/blitz/todomvc_tpl/app.roc) || return 1
+	sh tests/blitz/wayland/run.sh "$counter" "$todomvc" || code=$?
+	[ $code -ne 77 ] || echo "blitz: wayland skipped"
+	return $code
+}
+
 # Desktop work queue Q6a: the system colour scheme from a fake XDG desktop portal in a
 # private D-Bus session (tests/blitz/theme/run.sh): the todos window is dark, light or
 # follows a change as the portal says; Q6b M2: examples/blitz/scheme.roc, the values Roc
@@ -2020,6 +2042,7 @@ dev) shift; host > /dev/null; if [ "${1:-}" = --window ]; then bash tests/blitz/
 window) shift; host > /dev/null; window_check "$@" && { [ $# -gt 0 ] || { theme_check && link_check && gpu_check && anim_window_check && frame_window_check && guard_window_check; }; } ;;
 gpu) host > /dev/null; gpu_check ;;
 windows) host > /dev/null; windows_check ;;
+wayland) host > /dev/null; wayland_check ;;
 a11y) host > /dev/null; a11y ;;
 cross) shift; cross "$@" ;;
 windows-bundle) windows_bundle ;;
