@@ -491,6 +491,8 @@ edit_mutant() { # app
 	[ -z "$dup" ] || { echo "macos: FAIL edit-mutant: libhost.a has members of one name: $dup"; return 1; }
 	(cd "$m/members" && ar -x "$lib")
 	rm -f "${m:?}"/members/__.SYMDEF*
+	# The Zig archive's members carry no file mode: ar extracts them with no permission at all.
+	chmod u+rw "$m"/members/*
 	for f in "$m"/obj/*.o; do
 		[ -f "$m/members/$(basename "$f")" ] || { echo "macos: FAIL edit-mutant: $(basename "$f") is not a member of libhost.a"; return 1; }
 		cp "$f" "$m/members/"
