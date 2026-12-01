@@ -99,7 +99,13 @@ extension StepRun {
             out.line("undoprobe \(tag): no focus, or an editor with no undo manager")
             return
         }
-        if undo.groupingLevel == 0 { undo.removeAllActions() }
+        // Level 0 with an empty history: a group that the clearing above left open is ended first.
+        editor.breakUndoCoalescing()
+        for _ in 0..<4 where undo.groupingLevel > 0 {
+            _ = waitFor(0.1) { false }
+            if undo.groupingLevel > 0 { undo.endUndoGrouping() }
+        }
+        undo.removeAllActions()
         let counts = NSCountedSet()
         let center = NotificationCenter.default
         var tokens: [NSObjectProtocol] = []
@@ -157,6 +163,9 @@ extension StepRun {
             report(key, "taken \(took) fired \(fired.item?.title ?? "none") item \(item?.title ?? "none") enabled \(item?.isEnabled ?? false)")
         }
 
+        if undo.groupingLevel != 0 || undo.canUndo || undo.canRedo {
+            out.line("undoprobe \(tag): CONFOUNDED: this row starts with level \(undo.groupingLevel), can undo \(undo.canUndo), can redo \(undo.canRedo)")
+        }
         report("start")
         if events {
             for c in "milk" {
