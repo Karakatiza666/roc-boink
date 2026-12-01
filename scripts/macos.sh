@@ -85,8 +85,9 @@
 #                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
 #   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
 #                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out, then
-#                                      `tabprobe` (test/TabProbe.swift) with Full Keyboard Access off and
-#                                      on, into APP.tabs-0.out and APP.tabs-2.out
+#                                      tests/macos/tabs-NAME.steps (`tabprobe`, test/TabProbe.swift) in two
+#                                      rounds, each an app of its own, and in a GitHub job the same with
+#                                      the user's AppleKeyboardUIMode 3; APP.tabs-*.out
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -443,7 +444,7 @@ run_steps() { # app steps out [args...]
 	[ "$(cat "$TARGET/variant" 2> /dev/null)" = test ] || { echo "macos: $TARGET/libhost.a is not the test build (scripts/macos.sh host test)" >&2; return 2; }
 	rm -f "${out:?}" "${out%.out}.err"
 	env -u ROC_ASSETS $(assets_of "$app" "$exe") BOINK_STEPS="$steps" \
-		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 120 "$exe" "$@" > "$out" 2> "${out%.out}.err"
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "${STEPS_LIMIT:-120}" "$exe" "$@" > "$out" 2> "${out%.out}.err"
 }
 
 # The stderr of a run, into the log.
@@ -657,14 +658,45 @@ probe_run() { # app what steps args...
 	fi
 }
 
+# AppleKeyboardUIMode of the user as it was (empty: not set), read back.
+keyboard_back() { # value
+	local now
+	if [ -n "$1" ]; then defaults write -g AppleKeyboardUIMode -int "$1"; else defaults delete -g AppleKeyboardUIMode; fi
+	now=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || now=
+	echo "macos: AppleKeyboardUIMode put back: ${now:-not set}"
+	[ "$now" = "$1" ] || { echo "macos: FAIL AppleKeyboardUIMode is '$now', it was '$1'"; return 1; }
+}
+
 keys() { # app
-	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps mode bad=0
+	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps tabs=tests/macos/tabs-${1%_tpl}.steps round mode had now bad=0
 	[ -f "$steps" ] || { echo "macos: FAIL keys $app: no $steps" >&2; return 1; }
 	probe_run "$app" keys "$ROOT/$steps" || bad=1
-	sed 's/^undoprobe .*/tabprobe/' "$steps" > "$OUT/tabs.steps"
-	for mode in 0 2; do
-		probe_run "$app" "tabs-$mode" "$ROOT/$OUT/tabs.steps" -AppleKeyboardUIMode "$mode" || bad=1
+	[ -f "$tabs" ] || { echo "macos: FAIL keys $app: no $tabs" >&2; return 1; }
+	# Each round is an app of its own, at most 30 s. `keyboard` is the round with AppleKeyboardUIMode 3
+	# of the user (the argument -AppleKeyboardUIMode 2 of a process left full keyboard access false),
+	# in a GitHub job only; it is read back, and put back as it was.
+	for mode in plain keyboard; do
+		if [ $mode = keyboard ]; then
+			[ "${GITHUB_ACTIONS:-}" = true ] || { echo "macos: keys $app: no job: the user's AppleKeyboardUIMode is left alone"; break; }
+			had=$(defaults read -g AppleKeyboardUIMode 2> /dev/null) || had=
+			# shellcheck disable=SC2064
+			trap "keyboard_back '$had'" EXIT
+			defaults write -g AppleKeyboardUIMode -int 3 || bad=1
+			now=$(defaults read -g AppleKeyboardUIMode 2>&1) || true
+			echo "macos: keys $app: AppleKeyboardUIMode was ${had:-not set}, 3 written, read back: $now"
+		fi
+		for round in recalculated automatic; do
+			sed "s/ROUND/$round/" "$tabs" > "$OUT/tabs.steps"
+			STEPS_LIMIT=30 probe_run "$app" "tabs-$mode-$round" "$ROOT/$OUT/tabs.steps" || bad=1
+			if [ $mode = keyboard ] && ! grep -q 'full keyboard access true' "$OUT/$app.tabs-$mode-$round.out"; then
+				echo "macos: keys $app: the setting did NOT take: the app reports full keyboard access false, so $round says nothing about it"
+			fi
+		done
 	done
+	if [ -n "${now:-}" ]; then
+		trap - EXIT
+		keyboard_back "$had" || bad=1
+	fi
 	return $bad
 }
 

@@ -1,31 +1,36 @@
-// `tabprobe` (scripts/macos.sh keys, a report): real Tab keys through the app's events, and the
-// first responder after each, from the window and from the first text field. Three rounds: the
-// window as the host leaves it; after the probe calls `recalculateKeyViewLoop`; with
-// `autorecalculatesKeyViewLoop` on. Tabs that move only in a later round name the missing call.
+// `tabprobe ROUND` and `tabpass WORD` (scripts/macos.sh keys, a report): real Tab keys through the
+// app's events, and the first responder after each, from the window and from the first text field.
+// ROUND is what the probe does, once, on a fresh start: `recalculated` calls
+// `recalculateKeyViewLoop`, `automatic` sets `autorecalculatesKeyViewLoop`. `tabpass` only sends
+// the Tabs again, after the steps in between changed the views: a loop that misses a new row says
+// that it must be computed after a change. `tabpass end` is the last one.
 
 import AppKit
 
 extension StepRun {
     static let maxTabs = 8
 
-    /// Run `w` if it is the Tab probe; false for any other verb.
+    /// Run `w` if it is a step of the Tab probe; false for any other verb.
     func tabProbeStep(_ w: [String]) throws -> Bool {
-        guard w[0] == "tabprobe" else { return false }
-        if w.count != 1 { throw Stop.bad }
+        guard w[0] == "tabprobe" || w[0] == "tabpass" else { return false }
+        if w.count != 2 { throw Stop.bad }
         let window = host.window
-        loopFacts("before the window is key")
-        try makeKeyWindow()
+        if w[0] == "tabprobe" {
+            loopFacts("as the host leaves it")
+            try makeKeyWindow()
+            switch w[1] {
+            case "recalculated": window.recalculateKeyViewLoop()
+            case "automatic": window.autorecalculatesKeyViewLoop = true
+            default: throw Stop.bad
+            }
+        }
         var field: NSView?
         host.root.walk { n in if field == nil, let f = n.view as? NSTextField, f.isEditable { field = f } }
-        for round in ["as is", "recalculated", "automatic"] {
-            if round == "recalculated" { window.recalculateKeyViewLoop() }
-            if round == "automatic" { window.autorecalculatesKeyViewLoop = true }
-            loopFacts(round)
-            tabs("\(round), from the window", nil)
-            if let field { tabs("\(round), from the first text field", field) }
-            out.flush()
-        }
-        out.line("tabprobe: end")
+        loopFacts(w[1])
+        tabs("\(w[1]), from the window", nil)
+        if let field { tabs("\(w[1]), from the first text field", field) }
+        if w[0] == "tabpass", w[1] == "end" { out.line("tabprobe: end") }
+        out.flush()
         return true
     }
 
