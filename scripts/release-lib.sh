@@ -54,9 +54,10 @@ roc_in() {
 
 # fetch HOME WORK FILE package|platform: download the bundle FILE of the served directory into
 # the Roc cache of HOME. Roc keeps a download by its content hash, so an app that names the
-# bundle's release URL (with no such file uploaded yet) finds it there.
+# bundle's release URL (with no such file uploaded yet) finds it there. 127.0.0.1, where the server
+# listens: roc sends a `localhost` URL to the first loopback address of getaddrinfo, ::1 on some Macs.
 fetch() {
-  local dir=$2/fetch url="http://localhost:$serve_port/$3" hash log
+  local dir=$2/fetch url="http://127.0.0.1:$serve_port/$3" hash log
   hash=${3##*-}
   hash=${hash%.tar.zst}
   rm -rf "$dir"
@@ -68,7 +69,8 @@ fetch() {
   fi
   if ! log=$(roc_in "$1" deps "$dir/main.roc" 2>&1) || [ ! -d "$1/.cache/roc/packages/$hash" ]; then
     printf '%s\n' "$log" >&2
-    echo "cannot fetch $3 from the local server" >&2
+    echo "cannot fetch $3 from the local server, whose log is:" >&2
+    sed 's/^/  /' "$2/server.log" >&2
     return 1
   fi
 }
