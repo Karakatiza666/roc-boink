@@ -336,6 +336,7 @@ A method with a reply calls `send!` with an `Effect` tag (`Http`, `HttpFile`, `T
 | Effect queue fields are inline (length, words) | JS reads them before the next call |
 | `debounce!` is a keyed timer in JS. A new timer with the same key drops the old reply (`drop_reply`) | The old reply holds a closure; the host must free it |
 | A modal view also sets `open` with `bool_of` | `showModal` adds `open`. Without it in the model, the render law fails |
+| A modal view follows the `close` event (`on("close", ...)` sets `open` to false) | Escape and a `<form method="dialog">` close the dialog in the browser. Each close sends one `close` event, an open sends none |
 
 Not ported from Joy: random, local storage, focus effects, file ranges (`request_file`), the timeout of a file upload.
 

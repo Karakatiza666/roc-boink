@@ -592,6 +592,9 @@ if [ $mutant = 1 ]; then
 	ps=examples/promises/specs
 	served_mutant 'the debug check silenced' $ps/keys.scm expect-promise platforms/web/www/runtime.js 'const p = x.debug_report?.() ?? 0;' 'const p = 0;'
 	served_mutant 'the law check silenced' $ps/scope.scm expect-law-fail platforms/web/www/runtime.js 'if (want !== got) {' 'if (false) {'
+	# TC4: close_modal! that closes only a dialog that still has `open`: the update removed it
+	# first, so the dialog stays modal, the page inert, and the second click on #open times out.
+	served_mutant 'close_modal! keeps the open guard' examples/modal/specs/modal.scm 'click css "#open"' platforms/web/www/runtime.js "d.open ||= d.matches(':modal')" 'd.open'
 fi
 [ $mutant = 1 ] && echo "spec-web: $ran of the $taken mutants run${part:+ (part $part)}, each killed"
 echo "spec-web: ok ($SECONDS s)"

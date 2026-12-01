@@ -4,18 +4,19 @@ app [Model, init!, view] {
 	html: "../packages/html/main.roc",
 }
 
-import html.Html exposing [attr, bool_of, el, on_click_with, text, text_of]
+import html.Html exposing [attr, bool_of, el, on, on_click_with, text, text_of]
 import core.View
 import core.Ctx
 
 # The Joy modal example (niclas-ahden/joy) on the block host.
 # `show_modal!` and `close_modal!` drive the `<dialog>`. The model also keeps
 # the `open` state, so the static render has the same `open` attribute as the
-# live DOM (the render law).
-Model : { opened : U64, confirmed : U64, open : Bool }
+# live DOM (the render law). The browser can close the dialog itself: Escape, or
+# a button of a `<form method="dialog">`. The `close` event tells the model.
+Model : { opened : U64, confirmed : U64, closed : U64, open : Bool }
 
 init! : Str, Ctx(Model) => Model
-init! = |_flags, _ctx| { opened: 0, confirmed: 0, open: False }
+init! = |_flags, _ctx| { opened: 0, confirmed: 0, closed: 0, open: False }
 
 view : View(Model)
 view =
@@ -36,10 +37,14 @@ view =
 				],
 				[text("Delete everything")],
 			),
-			el("p", [attr("id", "counts")], [text_of(|m| "opened ${m.opened.to_str()}, confirmed ${m.confirmed.to_str()}")]),
+			el("p", [attr("id", "counts")], [text_of(|m| "opened ${m.opened.to_str()}, confirmed ${m.confirmed.to_str()}, closed ${m.closed.to_str()}")]),
 			el(
 				"dialog",
-				[attr("id", "confirm"), bool_of("open", |m| m.open)],
+				[
+					attr("id", "confirm"),
+					bool_of("open", |m| m.open),
+					on("close", |_, m| { ..m, closed: m.closed + 1, open: False }),
+				],
 				[
 					el("p", [attr("id", "prompt")], [text("Really delete everything?")]),
 					el(
@@ -55,19 +60,7 @@ view =
 						],
 						[text("Yes, delete")],
 					),
-					el(
-						"button",
-						[
-							attr("id", "keep"),
-							on_click_with(
-								|m, ctx| {
-									ctx.close_modal!("#confirm")
-									{ ..m, open: False }
-								},
-							),
-						],
-						[text("Keep it")],
-					),
+					el("form", [attr("method", "dialog")], [el("button", [attr("id", "keep")], [text("Keep it")])]),
 				],
 			),
 		],

@@ -5,6 +5,28 @@ ok 3 expect-visible css "#prompt"
 ok 4 expect-count css "#confirm:modal" 1
 ok 5 click css "#yes"
 ok 6 expect-absent css "#prompt"
-ok 7 expect-text css "#counts" "opened 1, confirmed 1"
-ok 8 expect-law
-passed 8 of 8
+ok 7 expect-law
+ok 8 click css "#open"
+ok 9 expect-visible css "#prompt"
+ok 10 expect-count css "#confirm:modal" 1
+ok 11 expect-text css "#counts" "opened 2, confirmed 1, closed 1"
+ok 12 expect-law
+ok 13 press focused "Escape"
+ok 14 expect-absent css "#prompt"
+ok 15 expect-text css "#counts" "opened 2, confirmed 1, closed 2"
+ok 16 expect-law
+ok 17 click css "#open"
+ok 18 expect-count css "#confirm:modal" 1
+ok 19 click css "#keep"
+ok 20 expect-absent css "#prompt"
+ok 21 expect-text css "#counts" "opened 3, confirmed 1, closed 3"
+ok 22 expect-law
+ok 23 click css "#open"
+ok 24 expect-count css "#confirm:modal" 1
+ok 25 click css "#yes"
+ok 26 expect-absent css "#prompt"
+ok 27 expect-count css "#confirm:modal" 0
+ok 28 expect-focused css "#open"
+ok 29 expect-text css "#counts" "opened 4, confirmed 2, closed 4"
+ok 30 expect-law
+passed 30 of 30

@@ -1324,17 +1324,18 @@ export async function mount({ wasm, root, flags = '', check = false, hydrate = f
           outPorts.get(e.name)?.(e.value);
           break;
         case 13: {
-          // The view can set `open` already (to keep the render law). Open it again as a modal.
+          // The view can set `open` first. close() here would send a close event.
           const d = dialog(e.text);
           if (d && !d.matches(':modal')) {
-            if (d.open) d.close();
+            d.open = false;
             d.showModal();
           }
           break;
         }
         case 14: {
           const d = dialog(e.text);
-          if (d && d.open) d.close();
+          // The view can remove `open` first.
+          if (d && (d.open ||= d.matches(':modal'))) d.close();
           break;
         }
         case 15:
