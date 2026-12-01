@@ -71,7 +71,10 @@ app [Model, init!, ops, view] {
 }
 ```
 
+<!-- mkdir: bx1: boink creates it; remove this line -->
+
 ```sh
+mkdir -p build
 $SDK/bin/boink build --output=build/MyApp myapp/app.roc     # roc build, with the link
 $SDK/bin/boink-macos-bundle --exe build/MyApp --app myapp --id com.example.myapp --version 1.0.0 [--icon myapp/assets/icon.png]
 open build/MyApp.app

@@ -114,10 +114,16 @@ user_tools() {
 }
 
 # user_build SET OUT_DIR DIR: what a user does, in DIR, with the archive of OUT_DIR alone and the
-# selected tools: unpack, stubs, boink build, launch, bundle, codesign --verify.
+# selected tools: unpack, then the commands of its README.md, line by line as they are written
+# there (readme_lines); after them the launch, codesign --verify and the opened app are checked.
+# The commands of the sections of the SDK's README that a user runs: their indented lines.
+readme_lines() { # README
+	awk '/^## / { on = ($0 == "## Once: the link stubs" || $0 == "## Build, bundle, run") } on && sub(/^    /, "")' "$1"
+}
+
 user_build() {
 	[ $# -eq 3 ] || die "usage: scripts/package-macos.sh user-build clt16|xcode26 OUT_DIR DIR"
-	local set=$1 out=$2 dir=$3 want file got top code=0
+	local set=$1 out=$2 dir=$3 want file got top code=0 line lines=() ran= pid i
 	user_tools "$set"
 	read -r want file <<< "$(python3 -I -c 'import json, sys; print(*[(f["sha256"], f["file"]) for f in json.load(open(sys.argv[1]))["files"] if f["name"] == "roc-boink-macos"][0])' "$out/manifest-macos.json")"
 	got=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$out/$file")
@@ -132,17 +138,39 @@ user_build() {
 	got=$(find . -name '*.tbd') || die "user-build: find failed"
 	[ -z "$got" ] || die "user-build: the archive has stubs"
 	export XDG_CACHE_HOME=$dir/home/.cache ROC=$roc
-	bin/boink-macos-stubs || die "user-build $set: boink-macos-stubs failed"
-	bin/boink build --output=build/Counter examples/counter_tpl/app.roc || die "user-build $set: boink build failed"
+	while IFS= read -r line; do lines+=("$line"); done < <(readme_lines README.md)
+	for line in ${lines[@]+"${lines[@]}"}; do
+		echo "package-macos: user-build $set: README: $line" >&2
+		# At most 300 s a line (macOS has no timeout(1)): perl's alarm ends it.
+		perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 300 bash -c "$line" < /dev/null || die "user-build $set: the README's line failed: $line"
+		case $line in
+		bin/boink-macos-stubs*) ran+=stubs. ;;
+		"bin/boink build "*) ran+=build.; user_launch "$set" ;;
+		bin/boink-macos-bundle*)
+			ran+=bundle.
+			codesign --verify --strict build/Counter.app || die "user-build $set: the signature does not hold"
+			;;
+		"open "*)
+			ran+=open.
+			pid=
+			for ((i = 0; i < 40; i++)); do pid=$(pgrep -x Counter) && break; sleep 0.5; done
+			[ -n "$pid" ] || die "user-build $set: no process Counter 20 s after: $line"
+			kill $pid || die "user-build $set: Counter ended by itself after: $line"
+			;;
+		esac
+	done
+	[ "$ran" = stubs.build.bundle.open. ] || die "user-build $set: the README's commands are not stubs, build, bundle, open: $ran"
+	echo "package-macos: user-build $set: linked, launched, bundled, verified, opened" >&2
+}
+
+# The program of user_build: at most 60 s, its first turn's timing line, exit 0.
+user_launch() { # set
+	local set=$1 code=0
 	[ -x build/Counter ] || die "user-build $set: boink build made no program"
-	# At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
 	BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 build/Counter > timing.out 2> timing.err || code=$?
 	sed -n '1,40s/^/  /p' timing.err
 	[ $code = 0 ] || die "user-build $set: the launch exits $code"
 	grep -q '^boink-timing:' timing.err || die "user-build $set: the launch has no boink-timing line"
-	bin/boink-macos-bundle --exe build/Counter --app examples/counter_tpl --id dev.boink.counter --version 0.0.1 || die "user-build $set: boink-macos-bundle failed"
-	codesign --verify --strict build/Counter.app || die "user-build $set: the signature does not hold"
-	echo "package-macos: user-build $set: linked, launched, bundled, verified" >&2
 }
 
 host_control() {
@@ -308,6 +336,9 @@ Line Tools change.
 
 ## Build, bundle, run
 
+<!-- mkdir: bx1: boink creates it; remove this line -->
+
+    mkdir -p build
     bin/boink build --output=build/Counter examples/counter_tpl/app.roc
     bin/boink-macos-bundle --exe build/Counter --app examples/counter_tpl --id com.example.counter --version 1.0.0
     open build/Counter.app

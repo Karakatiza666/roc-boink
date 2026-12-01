@@ -620,8 +620,9 @@ jobs:
   # scripts/release.sh does and writes manifest-macos.json. Then a user's build twice
   # from that archive only, in $RUNNER_TEMP/user (scripts/package-macos.sh user-build): the
   # bundles go into an empty Roc cache from 127.0.0.1 (their release URLs are not uploaded yet),
-  # bin/boink-macos-stubs, counter_tpl built with the SDK's bin/boink, launched with
-  # BOINK_TIMING=1 (exit 0 after its first turn), bundled, and the signature verified. The logs,
+  # the commands of the archive's README.md line by line (stubs, counter_tpl built with the SDK's
+  # bin/boink, bundled, opened), a launch with BOINK_TIMING=1 (exit 0 after its first turn) and
+  # the signature verified. The logs,
   # sizes, hashes and manifest-macos.json are uploaded; the archive only with the line
   # `release-sdk-upload` (artifact `release-macos`).
   release-sdk:
