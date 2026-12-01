@@ -83,6 +83,8 @@
 #                                      after the start and after tests/macos/keyloop-NAME.steps when
 #                                      there is one, with Full Keyboard Access off and on
 #                                      (-AppleKeyboardUIMode 0 and 2), then `fullscreen`
+#   scripts/macos.sh keys APP          probes of the keys, reported, no golden: tests/macos/keys-NAME.steps
+#                                      (`undoprobe`, test/UndoProbe.swift) into .tmp/macos/APP.keys.out
 #   scripts/macos.sh checks gated|report LIST   the lines `KIND APP` of LIST (the check lines of
 #                                      ci/macos-jobs; APP `all` is every example) as the workflow's apps
 #                                      job runs them, each app built once: `gated` the checked kinds,
@@ -639,6 +641,26 @@ window_report() { # app
 	return $bad
 }
 
+# The probes of the keys: each must come to its end. What they say is for a person.
+probe_run() { # app what steps args...
+	local app=$1 what=$2 steps=$3 out=$OUT/$1.$2.out code=0
+	shift 3
+	run_steps "$app" "$steps" "$out" "$@" || code=$?
+	echo "macos: $what $app: exit $code, what it printed:"
+	sed 's/^/  /' "$out"
+	show_err "$OUT/$app.$what.err" "$what $app"
+	if [ "$code" -ne 0 ] || ! grep -q 'probe: end$' "$out"; then
+		echo "macos: FAIL $what $app: the probe did not come to its end"
+		return 1
+	fi
+}
+
+keys() { # app
+	local app=$1 steps=tests/macos/keys-${1%_tpl}.steps
+	[ -f "$steps" ] || { echo "macos: FAIL keys $app: no $steps" >&2; return 1; }
+	probe_run "$app" keys "$ROOT/$steps"
+}
+
 # The examples of a word: APP, or every example for `all`.
 apps_of() { # word
 	local f
@@ -662,7 +684,8 @@ checks() { # gated|report list
 			gated/edit | gated/edit-mutant | gated/ax | gated/window) todo+=("$kind $app") ;;
 			report/shot) todo+=("shot $app") ;;
 			report/window) todo+=("window-report $app") ;;
-			gated/shot | report/edit | report/edit-mutant | report/ax) ;;
+			report/keys) todo+=("keys $app") ;;
+			gated/shot | gated/keys | report/edit | report/edit-mutant | report/ax) ;;
 			*) echo "macos: FAIL checks: unknown line '$kind $word'"; fails=$((fails + 1)) ;;
 			esac
 		done
@@ -795,6 +818,7 @@ edit) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit APP" >&2; exit 2; }; 
 edit-mutant) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh edit-mutant APP" >&2; exit 2; }; edit_mutant "$2" ;;
 ax) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh ax APP" >&2; exit 2; }; ax "$2" ;;
 shot) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh shot APP" >&2; exit 2; }; shot "$2" ;;
+keys) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh keys APP" >&2; exit 2; }; keys "$2" ;;
 window) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window APP" >&2; exit 2; }; window "$2" ;;
 window-report) [ $# -eq 2 ] || { echo "usage: scripts/macos.sh window-report APP" >&2; exit 2; }; window_report "$2" ;;
 checks) [ $# -eq 3 ] && { [ "$2" = gated ] || [ "$2" = report ]; } || { echo "usage: scripts/macos.sh checks gated|report LIST" >&2; exit 2; }; checks "$2" "$3" ;;

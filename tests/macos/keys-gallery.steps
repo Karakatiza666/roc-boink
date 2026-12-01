@@ -1,0 +1,4 @@
+# The undo probe (platforms/macos/host/test/UndoProbe.swift) on a text area. A report.
+start
+choose segmented "Text"
+undoprobe text-area

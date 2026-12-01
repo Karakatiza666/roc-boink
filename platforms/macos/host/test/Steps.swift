@@ -145,7 +145,7 @@ final class StepRun {
     static let appkitCounters = ["makeView", "constraints", "insertRows", "removeRows", "moveRow", "reload", "stringValue"]
     static let maxFires = 10_000
     /// The Mac-only steps, which print their own lines and no `=` line.
-    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs)
+    static let quietVerbs = quietEditVerbs.union(windowVerbs).union(axVerbs).union(["undoprobe"])
 
     let host: Host
     let out = Transcript()
@@ -523,6 +523,8 @@ final class StepRun {
             // The window (Window.swift) and its accessibility tree (Accessibility.swift).
             if try windowStep(w) { return }
             if try axStep(w) { return }
+            // What a driver and a control do to the undo groups (UndoProbe.swift).
+            if try undoProbeStep(w) { return }
             // click, submit, toggle: LOC; fill, choose: LOC "TEXT".
             let verbs: [String: (event: String, data: Bool)] = [
                 "click": ("click", false), "submit": ("submit", false), "toggle": ("change", false),
