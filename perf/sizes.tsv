@@ -14,13 +14,13 @@ web/size/todomvc.wasm	120658	121664
 web/size/stress.wasm	147312	149632
 web/size/shared.wasm	101137	102208
 web/size/outer_tpl.wasm	73657	73920
-web/size/widgets.wasm	325278	328768
+web/size/widgets.wasm	325279	328768
 web/size/jsbench_tpl.wasm	85859	86272
 web/size/todomvc_tpl.wasm	103457	104512
 web/speed/jsbench_tpl.wasm	105227	105792
 web/size/parts_tpl.wasm	112222	-
-web/runtime.js.raw	85316	85376
-web/runtime.js.br	23911	23936
+web/runtime.js.raw	85314	85376
+web/runtime.js.br	23901	23936
 dvui/headless/libhost.a	3645828	-
 blitz/libhost-release.a	211893312	-
 blitz/libhost-dist.a	54674904	-
