@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # An outside user's build of a macOS app (platforms/macos/README.md, "Runner checks"): only what a
 # user would get is copied to a directory outside the checkout, and the app is built there with the
-# Command Line Tools (no Xcode). The release has no macOS part today (scripts/release.sh is web
-# only), so `stage` copies the closest stand-in from the checkout. When a macOS release exists,
-# replace `stage` by the unpacking of its archive into STAGE_DIR and keep the rest: `stubs`,
-# `build` and `launch` read only STAGE_DIR.
+# Command Line Tools (no Xcode). `stage` copies a stand-in from the checkout, not the SDK archive of
+# scripts/package-macos.sh (the release-sdk job builds an app from that). `stubs`, `build` and
+# `launch` read only STAGE_DIR.
 #
 #   scripts/macos-outside.sh stage DIR        copy the stand-in of a release into DIR (outside the checkout)
 #   scripts/macos-outside.sh stubs DIR        the .tbd stubs and the sysroot in DIR, made from the SDK of
@@ -15,7 +14,7 @@
 #   scripts/macos-outside.sh build DIR APP [bare]   build APP in DIR; `bare`: with no Apple tools (a clean
 #                                             environment, DEVELOPER_DIR pointing nowhere)
 #   scripts/macos-outside.sh launch DIR APP   run the built app with BOINK_TIMING=1 (it quits after turn 1)
-#   scripts/macos-outside.sh gaps             what a release lacks today, checked against the checkout
+#   scripts/macos-outside.sh gaps             what differs from the SDK of a release, checked against the checkout
 #
 # Needs in the checkout: scripts/macos.sh host (the release build) and zig build boink. Results go to
 # .tmp/outside/summary.md of the checkout (the job summary).
@@ -40,7 +39,7 @@ stage() { # dir
 	done
 	cp "$ROOT/zig-out/bin/boink" "$dir/bin/boink"
 	cp -R "$ROOT/tools/roc" "$dir/tools/roc"
-	# The sysroot maker: a release has no such script today (gap), so it is copied here.
+	# The sysroot maker (the SDK has it in libexec/).
 	cp "$ROOT/scripts/macos-sysroot.py" "$dir/scripts/"
 	note "- staged in \`$dir\`: platform (libhost.a $(du -k "$dir/platforms/macos/targets/arm64mac/libhost.a" | cut -f1) KB, variant $(cat "$dir/platforms/macos/targets/arm64mac/variant")), packages, 2 examples, boink, roc, the sysroot script. No .git, tests, .tmp, docs."
 }
@@ -106,14 +105,17 @@ launch() { # dir app
 }
 
 gaps() {
-	note "### What a release lacks for an outside user (checked against this checkout)"
-	grep -qi macos "$ROOT/scripts/release.sh" && note "- release.sh mentions macOS" || note "- no macOS artifact: scripts/release.sh has no macOS part"
-	grep -q '^stubs)' "$ROOT/scripts/macos.sh" && note "- scripts/macos.sh has a \`stubs\` command" || note "- no \`stubs\` command: the stubs and the sysroot are made only inside \`scripts/macos.sh host\`, with the engine build (needs Zig and the checkout)"
-	[ -f "$ROOT/platforms/macos/targets/arm64mac/libhost.a" ] && note "- libhost.a exists only after a local build (no prebuilt libhost.a or boink binary for arm64 macOS is published)"
-	[ -f "$ROOT/examples/macos/stopwatch_tpl/assets/icon.png" ] || note "- \`bundle\` needs assets/icon.png in the example and the checkout (only about_tpl has one)"
-	grep -q 'xcodebuild -version' "$ROOT/scripts/macos.sh" && note "- \`scripts/macos.sh versions\` calls xcodebuild (fails under the Command Line Tools only when pipefail is on)"
-	note "- a \`boink\` or \`roc\` binary downloaded with a browser is quarantined and not notarized: Gatekeeper blocks it in Terminal (see the releases job, quarantine)"
-	grep -qiE 'Command Line Tools|CLT' "$ROOT/docs/RECIPES.md" && note "- RECIPES names the Command Line Tools" || note "- docs/RECIPES.md does not list what an outside build needs (macOS 15, the Command Line Tools, Zig, a Roc nightly)"
+	note "### This job against the macOS SDK of a release (checked against this checkout)"
+	if grep -q '^sdk()' "$ROOT/scripts/package-macos.sh" && [ -f "$ROOT/platforms/macos/sdk/boink-macos-stubs" ]; then
+		note "- \`scripts/package-macos.sh sdk\` makes the SDK archive: the prebuilt libhost.a, \`bin/boink\`, \`bin/boink-macos-stubs\` (the stubs and the sysroot, from the user's own SDK), \`bin/boink-macos-bundle\`. The release-sdk job builds an app from it; this job does not read it, its stage is a stand-in from the checkout"
+	else
+		note "- **no macOS SDK: scripts/package-macos.sh or boink-macos-stubs is missing**"
+	fi
+	note "- \`roc\` is not in the SDK: a user installs the nightly its README names"
+	note "- \`scripts/macos.sh bundle\` (this checkout's, not the SDK's) needs assets/icon.png in the example; the SDK's \`boink-macos-bundle\` takes \`--icon\` or none"
+	grep -q 'xcodebuild -version' "$ROOT/scripts/macos.sh" && note "- \`scripts/macos.sh versions\` calls xcodebuild, which the Command Line Tools alone do not have (a checkout command, not the SDK's)"
+	note "- a \`boink\` or \`roc\` binary downloaded with a browser is quarantined and not notarized: Gatekeeper blocks it (the SDK's README, Gatekeeper)"
+	if grep -qiE 'Command Line Tools|CLT' "$ROOT/docs/RECIPES.md"; then note "- docs/RECIPES.md names the Command Line Tools"; else note "- docs/RECIPES.md does not list what an outside build needs (macOS 15, the Command Line Tools, a Roc nightly); the SDK's README does"; fi
 }
 
 case ${1:-} in

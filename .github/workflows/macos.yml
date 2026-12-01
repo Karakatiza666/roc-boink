@@ -782,9 +782,8 @@ jobs:
   # checkout (no .git, tests, .tmp, docs) and counter_tpl and stopwatch_tpl are built there with the Command Line
   # Tools selected: (a) with .tbd stubs generated there from the CLT SDK; (b) with no Apple tools (a clean
   # environment, DEVELOPER_DIR pointing nowhere) and the stubs taken from the checkout's build, which is measured
-  # only and never shipped. The release has no macOS part yet (scripts/release.sh is web only), so `stage` copies
-  # the closest stand-in; the gaps are listed in the summary. To point it at a real release later, replace the
-  # `stage` step by the unpacking of its archive into the same directories.
+  # only and never shipped. `stage` copies a stand-in of the SDK from the checkout, not the archive of
+  # scripts/package-macos.sh (release-sdk builds from that); the differences are listed in the summary.
   outside:
     needs: [select, apps, specs, timings, releases, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.outside == 'true') }}
