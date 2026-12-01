@@ -392,10 +392,12 @@ window_step() {
 	inner=$TIMEOUT
 	[ "$inner" -le 60 ] || inner=$((TIMEOUT - 30)) # the sandbox ends before the scope's timeout
 	echo "[ci] $name: scripts/blitz.sh $* (on a hidden display: scripts/hidden-display.sh; HOME .tmp/ci/$name.home)" > "$OUT/$name.log"
-	scope "$TIMEOUT" scripts/hidden-display.sh --timeout "$inner" "${ro[@]}" -- \
+	# PATH is set before the sandbox, which puts its stubs (xdg-open, notify-send, ...) first:
+	# a PATH set inside would drop them.
+	scope "$TIMEOUT" env PATH="$cargo_home/bin:$PATH" scripts/hidden-display.sh --timeout "$inner" "${ro[@]}" -- \
 		env HOME="$h" XDG_CONFIG_HOME="$h/.config" XDG_DATA_HOME="$h/.local/share" \
 		XDG_STATE_HOME="$h/.local/state" XDG_CACHE_HOME="$h/.cache" \
-		CARGO_HOME="$cargo_home" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" PATH="$cargo_home/bin:$PATH" \
+		CARGO_HOME="$cargo_home" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
 		BOINK_USER_DCONF="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user" \
 		ROC="$ROC" scripts/blitz.sh "$@" >> "$OUT/$name.log" 2>&1
 	code=$?
