@@ -10,10 +10,12 @@ Boink's own code is under the Universal Permissive License 1.0 (`LICENSE`). Some
 | The `boink` command | Zig (with musl and LLVM compiler-rt); its archive has their texts in `licenses/boink/` |
 | The packages `roc-boink-core` and `roc-boink-html` | Joy |
 | The package `roc-boink-html-widgets` | none of its own (an app with it uses the two packages above) |
+| The package `roc-boink-appkit` (the macOS controls) | none of its own (an app with it uses `roc-boink-core`) |
 | The tree-sitter grammar for `.boink` | tree-sitter (generated parser and its headers) |
 | The examples and tests | Joy (`licenses/joy/README.md` lists the files) |
 | A desktop SDK | Joy (the shared host library and the packages), and see `THIRD_PARTY_LICENSES.md` in the SDK archive |
 | The macOS platform | Joy (the shared host library and the packages), roc-native-macos (`platforms/macos/LICENSE-UPL`, `platforms/macos/UPSTREAM.md`) |
+| The macOS SDK (`roc-boink-macos-*-arm64-macos.tar.gz`), or a macOS app built with it | Joy (the shared host library in `libhost.a`, and the core package), roc-native-macos, Zig (with musl and LLVM compiler-rt); see `platforms/macos/THIRD_PARTY_LICENSES.md` in the SDK archive |
 | The DVUI platform (source) | Taffy (`zig/taffy/LICENSE`), tls-records (`zig/tls-records/LICENSE`), and the packages its build downloads, under their own licenses |
 
 A web app that you ship contains the platform, so ship these notices and `licenses/` with it. The Roc compiler also links its builtins into your app (Roc, below), and Roc downloads roc-websocket and any other package that an app header names.

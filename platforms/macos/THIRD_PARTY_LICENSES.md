@@ -7,6 +7,17 @@ code is under the [UPL 1.0](../../LICENSE) too, with its own copyright line, and
 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) lists the rest. This file
 lists code copied from elsewhere, the packages fetched, and what its applications link at run time.
 
+## Joy (Apache License 2.0)
+
+https://github.com/niclas-ahden/joy, Copyright 2024 Niclas Åhdén. Two parts of a macOS app hold code adapted from Joy:
+
+| Part | Where |
+|---|---|
+| The shared host library (`hostlib/`, among them the keyed diff) | linked into `targets/arm64mac/libhost.a` through the engine adapter |
+| Modules of the core package (`roc-boink-core`) | compiled into every app; the html package (`roc-boink-html`) has such modules too, and a macOS app does not use it |
+
+The license is [licenses/joy/LICENSE](../../licenses/joy/LICENSE). [licenses/joy/README.md](../../licenses/joy/README.md) is the one list of the files. The macOS SDK has `licenses/joy/` at its root, at the same relative path.
+
 ## Entries removed
 
 Each upstream entry is about a part that is not taken. No upstream entry is left.
