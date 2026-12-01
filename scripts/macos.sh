@@ -263,10 +263,10 @@ nm_check() { # exe
 
 # The test build's code in the host library (test hooks add 0 B to a release build): the
 # symbols of the types of host/test/*.swift (StepRun with its extensions in Steps, Spec,
-# Editing, Window and Accessibility.swift; Transcript, FakeClock, FiredItem, SpecLoc) and the
+# Editing, Window and Accessibility.swift; Transcript, FakeClock, FiredItem, FullScreenEnds, SpecLoc) and the
 # engine's test entries. A release libhost.a must have none; a test one must have them, or the
 # names below are stale and the release check proves nothing.
-TEST_SYMBOLS=(-e 7StepRunC -e 10TranscriptC -e 9FakeClockC -e 9FiredItemC -e 7SpecLocV -e boink_engine_test_)
+TEST_SYMBOLS=(-e 7StepRunC -e 10TranscriptC -e 9FakeClockC -e 9FiredItemC -e 14FullScreenEndsC -e 7SpecLocV -e boink_engine_test_)
 test_symbols() {
 	local lib=$TARGET/libhost.a variant n
 	variant=$(cat "$TARGET/variant" 2> /dev/null || echo none)
@@ -637,7 +637,7 @@ window_report() { # app
 		run_steps "$app" "$steps" "$OUT/$app.keyloop-$mode.out" -AppleKeyboardUIMode "$mode" || code=$?
 		echo "macos: window-report $app, AppleKeyboardUIMode $mode: exit $code"
 		grep -e '^keyloop' -e '^fullscreen' -e '^FAIL' "$OUT/$app.keyloop-$mode.out" | sed 's/^/  /' || true
-		grep -e 'keyloop:' -e 'fullscreen:' -e 'key window' "$OUT/$app.keyloop-$mode.err" | sed 's/^/  /' || true
+		grep -e 'keyloop:' -e 'fullscreen:' -e 'key window' -e 'activation:' -e 'after 5 s:' "$OUT/$app.keyloop-$mode.err" | sed 's/^/  /' || true
 	done
 	return 0
 }

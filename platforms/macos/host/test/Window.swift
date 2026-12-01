@@ -67,7 +67,7 @@ extension StepRun {
     /// `keyloop`: the key view loop as Tab walks it.
     func keyLoop() {
         let window = host.window
-        fputs("boink-macos: keyloop: full keyboard access \(NSApp.isFullKeyboardAccessEnabled), autorecalculates the key view loop \(window.autorecalculatesKeyViewLoop), initial first responder \(StepRun.className(window.initialFirstResponder))\n", __stderrp)
+        fputs("boink-macos: keyloop: full keyboard access \(NSApp.isFullKeyboardAccessEnabled), autorecalculates the key view loop \(window.autorecalculatesKeyViewLoop), initial first responder \(StepRun.className(window.initialFirstResponder)), its next valid key view \(StepRun.className((window.initialFirstResponder)?.nextValidKeyView))\n", __stderrp)
         _ = window.makeFirstResponder(nil)
         var words: [String] = []
         var seen = Set<ObjectIdentifier>()
@@ -124,14 +124,16 @@ extension StepRun {
         let window = host.window
         try? makeKeyWindow()
         fputs("boink-macos: fullscreen: collection behavior \(window.collectionBehavior.rawValue), style mask \(window.styleMask.rawValue)\n", __stderrp)
+        // The style mask changes when a transition starts; a toggle before it ends is ignored.
+        let ended = FullScreenEnds(window)
         window.toggleFullScreen(nil)
-        guard waitFor(5, { window.styleMask.contains(.fullScreen) }) else {
+        guard waitFor(5, { ended.entered }) else {
             out.line("fullscreen: not entered in 5 s")
             return
         }
         out.line("fullscreen on: content \(StepRun.sizeWord(window.contentView?.bounds.size))")
         window.toggleFullScreen(nil)
-        guard waitFor(5, { !window.styleMask.contains(.fullScreen) }) else {
+        guard waitFor(5, { ended.left }) else {
             out.line("fullscreen: not left in 5 s")
             return
         }
@@ -153,4 +155,19 @@ extension StepRun {
         out.line("FAIL: close: the app still runs 5 s after performClose (window visible \(host.window.isVisible))")
         throw Stop.failed
     }
+}
+
+/// The ends of a window's full screen transitions.
+final class FullScreenEnds {
+    var entered = false
+    var left = false
+    private var tokens: [NSObjectProtocol] = []
+
+    init(_ window: NSWindow) {
+        let center = NotificationCenter.default
+        tokens.append(center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: nil) { [unowned self] _ in self.entered = true })
+        tokens.append(center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: nil) { [unowned self] _ in self.left = true })
+    }
+
+    deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 }
