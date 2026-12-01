@@ -2363,7 +2363,7 @@ pub const Gen = struct {
             if (exclude) |x| if (std.mem.eql(u8, x, u.name)) continue;
             const b = g.resolveIn(u.name, scope_len) orelse continue;
             if (b == .const_) try g.addBound(out, b.const_.code, b.const_.scope_len, exclude);
-            const ps = try g.usePaths(c, u);
+            const ps = try g.usePaths(c, u, b);
             for (out.items) |*o| {
                 if (std.mem.eql(u8, o.name, u.name)) {
                     try o.paths.appendSlice(g.a, ps);
@@ -2378,15 +2378,53 @@ pub const Gen = struct {
     }
 
     /// List functions whose one argument is a function of an item: `xs.all(|t| t.done)`.
-    const item_fns = [_][]const u8{ "all", "any", "keep_if", "drop_if", "count_if", "map", "find_first", "find_last", "find_first_index", "find_last_index" };
+    /// These return a value the lambda computes from the fields it reads.
+    const item_fns = [_][]const u8{ "all", "any", "count_if", "map", "find_first_index", "find_last_index" };
+    /// These return items (RS1): the code past the call can read any field of them, so
+    /// they narrow only when `.len()` or `.is_empty()` comes directly after the call.
+    const item_list_fns = [_][]const u8{ "keep_if", "drop_if", "find_first", "find_last" };
+
+    /// The type text of the place `b.path` names, when the script declares it: the Model
+    /// field types and the script's aliases, as for an each's item type. Null when unknown.
+    fn useType(g: *Gen, b: BindKind, path: []const []const u8) !?[]const u8 {
+        var ty: ?[]const u8 = null;
+        var rest = path;
+        switch (b) {
+            .field => |fname| ty = g.fieldType(fname),
+            .item => |id| ty = g.eaches.items[id].item_type,
+            .model => {
+                if (path.len == 0) return null;
+                ty = g.fieldType(path[0]);
+                rest = path[1..];
+            },
+            .alias => |al| {
+                const r = g.resolveIn(al.root, al.scope_len) orelse return null;
+                return g.useType(r, try g.concatPath(al.path, path));
+            },
+            else => return null,
+        }
+        for (rest) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
+        return ty;
+    }
+
+    /// The type is `List(...)`, directly or through a script alias (RS2: a nominal type
+    /// with a method named `any` is not a list).
+    fn isListType(g: *Gen, ty: []const u8) bool {
+        var t = std.mem.trim(u8, ty, " \t\r\n");
+        for (g.aliases) |al| if (std.mem.eql(u8, al.name, t)) {
+            t = std.mem.trim(u8, al.body, " \t\r\n");
+        };
+        return std.mem.startsWith(u8, t, "List(") and t[t.len - 1] == ')';
+    }
 
     /// The paths a use reads, relative to its name: its field chain, or, when the chain
     /// is a list given to an item function whose lambda literal reads only fields of its
     /// item, the chain and each of those fields (W3: `todos.all(|t| t.done)` reads
     /// `todos.done`, so a write of `todos.draft` misses it; a write of `todos` reaches
     /// it at the dot). A chained call with a lambda after it reads the items again: the
-    /// whole chain.
-    fn usePaths(g: *Gen, c: Code, u: lex.Use) E![]const []const []const u8 {
+    /// whole chain. The chain narrows only when its declared type is `List(...)` (RS2),
+    /// and a function that returns items only when `.len()` or `.is_empty()` follows (RS1).
+    fn usePaths(g: *Gen, c: Code, u: lex.Use, b: BindKind) E![]const []const []const u8 {
         const whole = try g.a.dupe([]const []const u8, &.{u.path});
         const t = c.toks;
         const buf = c.buf;
@@ -2395,10 +2433,19 @@ pub const Gen = struct {
         } else return whole;
         const j = at + 1 + 2 * u.path.len;
         if (j + 6 >= t.len or t[j].kind != .dot or t[j + 1].kind != .lower or t[j + 2].kind != .lparen) return whole;
-        if (!inList(&item_fns, buf[t[j + 1].start..t[j + 1].end])) return whole;
+        const fname = buf[t[j + 1].start..t[j + 1].end];
+        const returns_items = inList(&item_list_fns, fname);
+        if (!returns_items and !inList(&item_fns, fname)) return whole;
         if (t[j + 3].kind != .pipe or t[j + 4].kind != .lower or t[j + 5].kind != .pipe) return whole;
         const close = lex.matching(t, j + 2) orelse return whole;
         if (close <= j + 6) return whole;
+        const ty = try g.useType(b, u.path) orelse return whole;
+        if (!g.isListType(ty)) return whole;
+        if (returns_items) {
+            if (close + 4 >= t.len or t[close + 1].kind != .dot or t[close + 2].kind != .lower or t[close + 3].kind != .lparen or t[close + 4].kind != .rparen) return whole;
+            const after = buf[t[close + 2].start..t[close + 2].end];
+            if (!std.mem.eql(u8, after, "len") and !std.mem.eql(u8, after, "is_empty")) return whole;
+        }
         const param = buf[t[j + 4].start..t[j + 4].end];
         // A call chained on the result that takes a lambda: the items are read again.
         var k = close + 1;

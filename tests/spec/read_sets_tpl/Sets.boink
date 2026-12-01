@@ -1,0 +1,43 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/read_sets_items.scm and read_sets_nominal.scm
+# (docs/TEMPLATES_DESIGN.md 5.5, RS1 and RS2): holes whose read sets boink narrows to the
+# fields an item function's lambda reads, and holes it must not narrow. `keep_if`, `drop_if`,
+# `find_first` and `find_last` return items, so a hole that uses those items past the lambda
+# reads the whole list (RS1); `bag.any` is a method of a nominal type, not List's `any`, so it
+# reads all of `bag` (RS2).
+Todo : { id : U64, title : Str, done : Bool }
+
+Item : { on : Bool }
+
+Bag := { items : List(Item), bonus : U64 }.{
+	any : Bag, (Item -> Bool) -> Bool
+	any = |b, f| b.bonus > 1 and b.items.any(f)
+}
+
+Model : { todos : List(Todo), bag : Bag }
+
+none : Todo
+none = { id: 0, title: "-", done: Bool.False }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	todos: [{ id: 1, title: "A", done: Bool.True }, { id: 2, title: "B", done: Bool.False }],
+	bag: { items: [{ on: Bool.True }], bonus: 0 },
+}
+</script>
+
+<main>
+	{#each todos as todo (todo.id)}
+		<button onclick={|_| todo.title = "Z"}>{todo.title}</button>
+	{/each}
+	<p id="first">{(todos.find_first(|t| t.done) ?? none).title}</p>
+	{@const done_list = todos.keep_if(|t| t.done)}
+	<p id="names">{Str.join_with(done_list.map(|t| t.title), ",")}</p>
+	<p id="count">{todos.keep_if(|t| t.done).len()}</p>
+	<p id="any">{if bag.any(|t| t.on) "yes" else "no"}</p>
+	<button id="bonus" onclick={|_| bag.bonus = 2}>bonus</button>
+</main>

@@ -1,0 +1,40 @@
+<script lang="roc">
+import core.Ctx
+
+# Read sets of item functions (docs/TEMPLATES_DESIGN.md 5.5, RS1 and RS2), for `boink explain`:
+# the receiver's type is a `List(...)` through an alias, a record alias and an item type;
+# the functions that return items narrow only before `.len()` or `.is_empty()`. Sets.boink
+# (tests/spec/read_sets_tpl) has a nominal type's method named `any`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Todos : List(Todo)
+
+Box : { todos : List(Todo), n : U64 }
+
+Group : { id : U64, items : List({ on : Bool, name : Str }) }
+
+Model : { todos : Todos, box : Box, groups : List(Group) }
+
+none : Todo
+none = { id: 0, title: "-", done: Bool.False }
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], box: { todos: [], n: 0 }, groups: [] }
+</script>
+
+<main>
+	<p>{todos.drop_if(|t| t.done).is_empty()}</p>
+	<p>{todos.drop_if(|t| t.done).len()}</p>
+	<p>{(todos.find_last(|t| t.done) ?? none).title}</p>
+	<p>{todos.count_if(|t| t.done)}</p>
+	<p>{box.todos.all(|t| t.done)}</p>
+	<p>{model.box.todos.keep_if(|t| t.done).len()}</p>
+	{#each groups as g (g.id)}
+		<div>
+			<p>{g.items.any(|x| x.on)}</p>
+			<p>{Str.join_with(g.items.keep_if(|x| x.on).map(|x| x.name), ",")}</p>
+		</div>
+	{/each}
+</main>

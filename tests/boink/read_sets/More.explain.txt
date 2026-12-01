@@ -1,0 +1,9 @@
+More.boink:28:6  hole  text  reads todos.done
+More.boink:29:6  hole  text  reads todos.done
+More.boink:30:6  hole  text  reads todos
+More.boink:31:6  hole  text  reads todos.done
+More.boink:32:6  hole  text  reads box.todos.done
+More.boink:33:6  hole  text  reads box.todos.done
+More.boink:34:2  keys  {#each groups as g (g.id)}  reads groups
+More.boink:36:8  hole  text  reads groups.items.on
+More.boink:37:8  hole  text  reads groups.items

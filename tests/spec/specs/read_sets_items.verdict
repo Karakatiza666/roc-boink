@@ -1,0 +1,11 @@
+test "read sets: find_first and a const of keep_if; a title write"
+ok 1 expect-text css "#first" "A"
+ok 2 expect-text css "#names" "A"
+ok 3 expect-text css "#count" "1"
+ok 4 click css "button" @0
+ok 5 expect-text css "button" @0 "Z"
+ok 6 expect-text css "#first" "Z"
+ok 7 expect-text css "#names" "Z"
+ok 8 expect-text css "#count" "1"
+ok 9 expect-law
+passed 9 of 9

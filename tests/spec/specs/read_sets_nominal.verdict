@@ -1,0 +1,6 @@
+test "read sets: a nominal method named any; a write of bag.bonus"
+ok 1 expect-text css "#any" "no"
+ok 2 click css "#bonus"
+ok 3 expect-text css "#any" "yes"
+ok 4 expect-law
+passed 4 of 4
