@@ -368,15 +368,57 @@ assess() { # app
 	printf '%s (exit %s)' "$(printf '%s' "$text" | tr '\n' ' ')" "$code"
 }
 
+# The on-screen windows: a line "PID LAYER OWNER" each. wins_build makes the tool.
+wins_build() {
+	cat > "$REL/wins.swift" <<'SWIFT'
+import CoreGraphics
+import Foundation
+let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+for w in list {
+    print("\(w[kCGWindowOwnerPID as String] as? Int ?? 0) \(w[kCGWindowLayer as String] as? Int ?? 0) \(w[kCGWindowOwnerName as String] as? String ?? "?")")
+}
+SWIFT
+	lim 60 swiftc -O "$REL/wins.swift" -o "$REL/wins" > "$REL/wins.build.log" 2>&1
+}
+
+# The processes of About.app: a line "PID STATE PATH" each, by the program's path, whatever directory
+# the bundle runs from (Gatekeeper may move a quarantined one).
+about_procs() {
+	lim 5 ps -axww -o pid=,stat=,comm= | grep '/About\.app/Contents/MacOS/About$'
+}
+
+# The pids of those that have a window.
+about_windows() {
+	local pid rest wins
+	wins=$(lim 5 "$REL/wins")
+	about_procs | while read -r pid rest; do
+		! printf '%s\n' "$wins" | grep -q "^$pid 0 " || printf '%s ' "$pid"
+	done
+}
+
+# End every process of the bundle: at most 12 s; whether none is left.
+about_end() {
+	local i pid rest
+	about_procs | while read -r pid rest; do kill -9 "$pid" 2> /dev/null; done
+	for i in 1 2; do
+		[ -n "$(about_procs)" ] || return 0
+		sleep 1
+	done
+	return 1
+}
+
+# Sum of the limits: 335 s, under the step's 7 minutes.
 quarantine() {
-	local src=$ROOT/$OUT/About.app dir=$ROOT/$REL/quarantine app code status
+	local src=$ROOT/$OUT/About.app dir=$ROOT/$REL/quarantine app code status old wins dialog shown i new pid rest
 	note "### Quarantine and Gatekeeper (About.app, ad-hoc signed, not notarized)"
 	[ -d "$src" ] || { wrong "no $src"; return 1; }
 	rm -rf "${dir:?}"
 	mkdir -p "$dir"
 	app=$dir/About.app
-	# Each command is bounded, under the step's limit of 3 minutes in sum: 142 stands for one
-	# that took its whole time (SIGALRM), a Gatekeeper dialog that waits being the likely reason.
+	wins_build || { cat "$REL/wins.build.log"; wrong "the window list tool did not build"; return 1; }
+	about_end || wrong "a process of About.app is left from before: $(about_procs | tr '\n' ' ')"
+	# Each command is bounded: 142 stands for one that took its whole time (SIGALRM); `open` waits
+	# while the Gatekeeper dialog is up.
 	lim 15 ditto "$src" "$app" || wrong "ditto: exit $?"
 	status=$(lim 5 spctl --status 2>&1) || status="$status (exit $?)"
 	note "- spctl --status: $status"
@@ -388,24 +430,49 @@ quarantine() {
 	lim 20 open "$app" > "$REL/quarantine-open.txt" 2>&1
 	code=$?
 	note "- open of the quarantined app: exit $code, it printed: $(tr '\n' ' ' < "$REL/quarantine-open.txt")"
-	sleep 6
-	note "- its processes: $(lim 5 ps -axo pid,stat,etime,comm | grep -F "$app" | tr '\n' ' ')"
-	if pgrep -x About > /dev/null; then
-		note "- open of the quarantined app: exit $code, About **is running** after 6 s"
-		case $status in *enabled*) wrong "Gatekeeper is on and the quarantined app runs" ;; esac
-		pkill -x About
-	else
-		note "- open of the quarantined app: exit $code, About **is not running** after 6 s (a dialog may wait)"
-	fi
+	sleep 4
+	# Decided by the windows: the app's own, or the dialog (a window of CoreServicesUIAgent). A process
+	# of the app may exist and be held while the dialog is up.
+	old=" $(about_procs | awk '{ printf "%s ", $1 }')"
+	note "- its processes (pid, state, path): $(about_procs | tr '\n' ';')"
+	wins=$(lim 5 "$REL/wins")
+	dialog=$(printf '%s\n' "$wins" | grep -c ' CoreServicesUIAgent$')
+	shown=$(about_windows)
+	note "- windows on the screen: of the app: ${shown:-none}; of CoreServicesUIAgent: $dialog; all: $(printf '%s\n' "$wins" | tr '\n' ';')"
 	lim 20 screencapture -x "$REL/quarantine-screen.png" 2> /dev/null || note "- screencapture: exit $?"
+	case $status in
+	*enabled*)
+		if [ -n "$shown" ]; then
+			wrong "Gatekeeper is on and the quarantined app shows a window"
+		elif [ "$dialog" -gt 0 ]; then
+			note "- **blocked: Gatekeeper's dialog is up and the app has no window**"
+		else
+			wrong "neither Gatekeeper's dialog nor a window of the app"
+		fi
+		;;
+	*) note "- Gatekeeper is off: the dialog is not expected" ;;
+	esac
 	lim 25 log show --last 1m --style compact --predicate 'process == "syspolicyd" OR process == "CoreServicesUIAgent"' 2> /dev/null > "$REL/quarantine-log.txt" || note "- log show: exit $?"
 	tail -15 "$REL/quarantine-log.txt" > "$REL/quarantine-syspolicyd.txt"
 	rm -f "$REL/quarantine-log.txt"
 	note "- syspolicyd and CoreServicesUIAgent log lines: $(wc -l < "$REL/quarantine-syspolicyd.txt" | tr -d ' ') (in the artifact)"
+	# Every process of the bundle ends, and the dialog with its agent (launchd starts it again).
+	pkill -x CoreServicesUIAgent
+	about_end || wrong "a process of the quarantined app did not end: $(about_procs | tr '\n' ' ')"
 	lim 10 xattr -dr com.apple.quarantine "$app" || wrong "xattr -dr: exit $?"
 	lim 20 open "$app" || note "- second open: exit $?"
-	sleep 5
-	if pgrep -x About > /dev/null; then note "- after \`xattr -dr com.apple.quarantine\`: About **is running**"; pkill -x About; else wrong "after \`xattr -dr\`: About is not running"; fi
+	new=
+	for i in 1 2 3; do
+		sleep 1
+		new=$(about_windows)
+		[ -z "$new" ] || break
+	done
+	note "- after \`xattr -dr com.apple.quarantine\`: processes $(about_procs | tr '\n' ';'), with a window: ${new:-none}"
+	[ -n "$new" ] || wrong "after \`xattr -dr\`: no process of About.app has a window"
+	for pid in $new; do
+		case $old in *" $pid "*) wrong "after \`xattr -dr\`: process $pid is the one from before" ;; *) note "- **after \`xattr -dr\`: the app runs (new process $pid, with a window)**" ;; esac
+	done
+	about_end || wrong "About.app did not end"
 	return $bad
 }
 

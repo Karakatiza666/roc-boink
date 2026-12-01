@@ -486,8 +486,8 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.select.outputs.oses) }}
-    # The sum of the checks' own limits is 22 minutes.
-    timeout-minutes: 25
+    # The sum of the checks' own limits is 26 minutes.
+    timeout-minutes: 30
     env:
       RELEASES: ${{ needs.select.outputs.releases }}
       SHOTS: ${{ needs.select.outputs.shots }}
@@ -556,7 +556,7 @@ jobs:
         id: quarantine
         if: ${{ !cancelled() && env.RELEASES != '[]' }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 7
         shell: bash
         run: scripts/macos-release.sh quarantine < /dev/null 2>&1 | tee release-quarantine.log
       - name: window captures
