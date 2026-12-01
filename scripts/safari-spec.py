@@ -238,7 +238,10 @@ class Runner:
 
 def run_spec(d, base, lines_file, page, out):
     lines = [l.rstrip("\n") for l in open(lines_file, encoding="utf-8") if l.strip()]
+    # The emitter writes the setup (app, page, hosts) between the test line and the steps.
     head, steps = lines[0], lines[1:]
+    while steps and steps[0].split(" ", 1)[0] in ("app", "page", "hosts"):
+        steps = steps[1:]
     verdict = [head]
     failed = 0
     try:
