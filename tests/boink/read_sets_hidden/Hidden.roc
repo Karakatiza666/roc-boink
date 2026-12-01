@@ -178,7 +178,7 @@ boink_view =
 
 # The names of the mask bits in `b`: paths of the model (a list's items are one path).
 boink_labels : Str
-boink_labels = "todos.done todos draft todos[].title todos.title"
+boink_labels = "todos.done todos.title todos draft todos[].title"
 
 boink_spec_0 : List({ c : U8, n : U32, a : Str, b : Str, i : U64, j : U64 })
 boink_spec_0 = [
@@ -189,26 +189,26 @@ boink_spec_0 = [
 	{ c: 3, n: 0, a: "", b: "3", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "arm", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "6", i: 1, j: 0 },
+	{ c: 3, n: 0, a: "", b: "12", i: 1, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "line", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "2", i: 2, j: 0 },
+	{ c: 3, n: 0, a: "", b: "4", i: 2, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "codes", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "title", b: "6", i: 3, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "12", i: 3, j: 0 },
 	{ c: 2, n: 0, a: "a", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "const", i: 0, j: 0 },
-	{ c: 11, n: 0, a: "title", b: "6", i: 4, j: 0 },
+	{ c: 11, n: 0, a: "title", b: "12", i: 4, j: 0 },
 	{ c: 2, n: 0, a: "a", b: "", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "p", b: "", i: 0, j: 0 },
 	{ c: 10, n: 0, a: "id", b: "model", i: 0, j: 0 },
 	{ c: 3, n: 0, a: "", b: "", i: 5, j: 0 },
 	{ c: 7, n: 1, a: "=", b: "", i: 0, j: 0 },
-	{ c: 4, n: 0, a: "", b: "2", i: 0, j: 0 },
+	{ c: 4, n: 0, a: "", b: "4", i: 0, j: 0 },
 	{ c: 1, n: 1, a: "button", b: "", i: 0, j: 0 },
-	{ c: 20, n: 0, a: "click", b: "8", i: 0, j: 0 },
-	{ c: 3, n: 0, a: "", b: "16", i: 6, j: 0 },
+	{ c: 20, n: 0, a: "click", b: "16", i: 0, j: 0 },
+	{ c: 3, n: 0, a: "", b: "2", i: 6, j: 0 },
 ]
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }

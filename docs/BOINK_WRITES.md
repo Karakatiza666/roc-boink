@@ -552,7 +552,7 @@ Condition: the fingerprint, the quiet mode and the `focus_keyed` rule are what a
 
 | Row | After this phase |
 |---|---|
-| E1 conservative sets | Finer: paths, not root fields, and the fields a lambda literal reads. A call of a named function still reads the whole path of its argument (`left(model)` reads all) |
+| E1 conservative sets | Finer: paths, not root fields, and the fields a lambda literal reads. A call of a `<script>` function reads what the function reads of its argument (since DS1, TEMPLATES_DESIGN 5.5); a call of another function reads the whole path of its argument |
 | E2 code with no write set | L3 handlers with a named lens or `.writes(...)`, subscriptions, and replies under a lens or scope have one. Root replies in plain Roc stay "all" |
 | E3 root write to some rows | An `update` report: only the named rows refresh, with no gate and no copy. A `map` with an opaque function stays O(n) |
 | E4 derived values from nothing | Stays, but runs only after a write to a path it reads |

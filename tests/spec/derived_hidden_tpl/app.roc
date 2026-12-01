@@ -1,0 +1,23 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Hidden
+
+# The template app of tests/spec/specs/derived_hidden.scm (docs/TEMPLATES_DESIGN.md 5.5,
+# DS1): reads that the scan of free names does not see.
+Model : Hidden.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Hidden.init!(flags, ctx)
+
+view : View(Model)
+view = Hidden.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Hidden.ops

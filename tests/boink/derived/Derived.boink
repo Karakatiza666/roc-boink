@@ -1,0 +1,112 @@
+<script lang="roc">
+import core.Ctx
+import core.Io
+
+# Read sets through functions of `<script>` (docs/TEMPLATES_DESIGN.md 5.5, DS1), for
+# `boink explain`: each call reads what the function reads of its argument.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+none : Todo
+none = { id: 0, title: "-", done: Bool.False }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+# A record pattern.
+left_p : Model -> U64
+# A comment between the annotation and the definition.
+
+left_p = |{ todos, .. }| todos.keep_if(|t| !t.done).len()
+
+left_r : Model -> U64
+left_r = |{ todos: ts, .. }| ts.keep_if(|t| !t.done).len()
+
+# It calls another function.
+label : Model -> Str
+label = |m| if left(m) == 1 "item" else "items"
+
+open_ann : { todos : List(Todo), .. } -> U64
+open_ann = |m| m.todos.count_if(|t| t.done)
+
+# No annotation: the type of `m.todos` is not known, so the list is read whole.
+noann = |m| m.todos.count_if(|t| t.done)
+
+left_of : List(Todo) -> U64
+left_of = |ts| ts.keep_if(|t| !t.done).len()
+
+first_title : Model -> Str
+first_title = |m| (m.todos.find_first(|t| t.done) ?? none).title
+
+visible : Model, Todo -> Bool
+visible = |m, t|
+	if m.filter == "all"
+		Bool.True
+	else
+		(m.filter == "active") == !t.done
+
+rank : Todo -> U64
+rank = |t| if t.done 1 else 0
+
+fetch! : U64, Io({}) => Try(U64, [Canceled])
+fetch! = |n, io| {
+	io.sleep!(10)?
+	Ok(n)
+}
+
+expect left_p({ todos: [none], draft: "", filter: "" }) == 1
+expect label({ todos: [none], draft: "", filter: "" }) == "item"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>
+	<input bind:value={draft} />
+	<p>{left(model)}</p>
+	<p>{left_p(model)}</p>
+	<p>{left_r(model)}</p>
+	<p>{label(model)}</p>
+	<p>{open_ann(model)}</p>
+	<p>{noann(model)}</p>
+	<p>{left_of(todos)} {left_of(model.todos)}</p>
+	<p>{first_title(model)}</p>
+	{#if draft == ""}
+		<div>
+			{@const n = left(model)}
+			<b>{n}</b>
+			{#each todos as todo (todo.id)}
+				<i>{todo.title} of {n}</i>
+			{/each}
+		</div>
+	{/if}
+	{#snippet count(all)}
+		<u>{left(all)}</u>
+	{/snippet}
+	{@render count(model)}
+	{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}
+		<div>
+			<b>{t.title} of {left(model)}</b>
+			<button onclick={|_| t.title = label(model)}>Name</button>
+			{#if visible(model, t)}<i>shown</i>{/if}
+		</div>
+	{/each}
+	<!-- A task: no call is followed, so the default key is the whole `t`. -->
+	{#each todos as t (t.id)}
+		<div>
+			{#await |io| fetch!(rank(t), io)}
+				<p>...</p>
+			{:then n}
+				<p>{n}</p>
+			{/await}
+		</div>
+	{/each}
+	{#await |io| fetch!(left(model), io)}
+		<p>...</p>
+	{:then n}
+		<p>{n}</p>
+	{/await}
+</main>

@@ -126,7 +126,7 @@ Rules that follow from this:
 
 | Rule | Why |
 |---|---|
-| Give a helper the fields it reads, not `model`: `left : List(Todo) -> U64` and `{left(todos)}` | boink does not look into a function: `left(model)` reads all, so its hole runs on every write (todos: 70 hole calls with `left(todos)`; with `left(model)`, 90 in the DL design estimate, not measured) |
+| A helper can take the model or a field: `left : Model -> U64` and `{left(model)}`, or `left : List(Todo) -> U64` and `{left(todos)}`. Give it a type annotation | boink reads what a function of `<script>` uses of its parameter: both read `todos.done`, so the hole runs only after a write of it. With no annotation, `todos.keep_if(...)` in it reads all of `todos`. boink does not follow a function of another module: give it the field it reads, as `{Todos.left(model)}` reads all |
 | Put attribute holes that read different fields on different elements when one of them is costly | the attribute holes of one element share one set (a hole of the view has no set of its own): a write of one field runs every attribute hole of the element. Text holes do not need this: a text hole whose set differs from the others of its element has its own scope (SC1) |
 | Write a constant as a static value (`width="fill"`, `pad="8 4 8 4"`), not in braces (`width={Fill}`) | a value in braces is a hole |
 | Use braces for a value that reads the model (`width={if wide Fill else Px(320)}`) | the encoder types it; this is the reason for a typed prop |

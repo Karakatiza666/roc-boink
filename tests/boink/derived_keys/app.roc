@@ -1,0 +1,22 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Keys
+
+# roc check of the golden Keys.roc (tests/spec/derived_keys_tpl/Keys.boink, linked; DS1).
+Model : Keys.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Keys.init!(flags, ctx)
+
+view : View(Model)
+view = Keys.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Keys.ops

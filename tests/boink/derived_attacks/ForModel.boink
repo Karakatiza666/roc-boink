@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+# A label of a `for` pattern is not a binder: `model.filter` is read.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+Grp : { todos : List(Str), model : Str, n : U64 }
+
+grps : List(Grp)
+grps = [{ todos: ["q"], model: "x", n: 1 }]
+
+left : Model -> Str
+left = |m| m.draft
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{left(model).concat({
+	var $s = ""
+	for { model: x, .. } in grps {
+		$s = $s.concat(x)
+	}
+	$s.concat(model.filter)
+})}</main>

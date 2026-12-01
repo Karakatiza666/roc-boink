@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# A function that calls itself, and two that call each other.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : Model -> Str
+f = |m| if m.draft == "" "" else f(m)
+
+a : Model -> Str
+a = |m| if m.draft == "" "" else b(m)
+
+b : Model -> Str
+b = |m| if m.filter == "" "" else a(m)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)} {a(model)}</main>

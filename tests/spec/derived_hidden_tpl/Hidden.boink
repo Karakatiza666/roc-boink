@@ -1,0 +1,82 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/derived_hidden.scm (docs/TEMPLATES_DESIGN.md 5.5, DS1): a call of a
+# script function that reads `draft` or `todos.done`, beside a read of the same name that the scan of
+# free names does not see. The last three have the hidden read in the script function.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+Grp : { todos : List(Str), model : Str, m : Str }
+
+grps : List(Grp)
+grps = [{ todos: ["q"], model: "x", m: "y" }]
+
+left : Model -> Str
+left = |m| m.draft
+
+left_of : List(Todo) -> U64
+left_of = |ts| ts.count_if(|t| !t.done)
+
+names : List(Todo) -> Str
+names = |ts| Str.join_with(ts.map(|t| t.title), ",")
+
+in_for : Model -> Str
+in_for = |m| {
+	var $s = m.draft
+	for { m: x, .. } in grps {
+		$s = $s.concat(x)
+	}
+	$s.concat(names(m.todos))
+}
+
+in_arm : Model -> Str
+in_arm = |m| match m.filter.is_empty() {
+	True =>
+		m.draft False => names(m.todos)
+}
+
+in_line : Model -> Str
+in_line = |m|
+	m.draft.concat(
+		\\# ${names(m.todos)}
+	)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.True }], draft: "d", filter: "x" }
+</script>
+
+<main>
+	<p id="for">{left(model).concat({
+		var $s = ""
+		for { model: x, .. } in grps {
+			$s = $s.concat(x)
+		}
+		$s.concat(names(model.todos))
+	})}</p>
+	<p id="forlist">{left_of(todos).to_str().concat({
+		var $s = ""
+		for { todos: ts, .. } in grps {
+			$s = $s.concat(ts.len().to_str())
+		}
+		$s.concat(names(todos))
+	})}</p>
+	<p id="arm">{left(model).concat(match draft.is_empty() {
+		True =>
+			model.draft False => names(model.todos)
+	})}</p>
+	<p id="line">{left(model).concat(
+		\\# ${names(model.todos)}
+	)}</p>
+	<p id="codes" title="{left(model)} {match draft.is_empty() {
+		True =>
+			model.draft False => names(model.todos)
+	}}">a</p>
+	<p id="in_for">{in_for(model)}</p>
+	<p id="in_arm">{in_arm(model)}</p>
+	<p id="in_line">{in_line(model)}</p>
+	{#each todos as todo (todo.id)}<button onclick={|_| todo.title = "Z"}>{todo.title}</button>{/each}
+</main>

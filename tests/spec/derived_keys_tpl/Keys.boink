@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/derived_keys.scm (docs/TEMPLATES_DESIGN.md 5.5, DS1): a script
+# function of `model` in the filter of an `{#each}` at the root. The fields it reads are key
+# fields: a root write of one calls the keys.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), filter : Str }
+
+visible : Model, Todo -> Bool
+visible = |m, t| m.filter == "all" or !t.done
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [{ id: 1, title: "A", done: Bool.True }, { id: 2, title: "B", done: Bool.False }], filter: "all" }
+</script>
+
+<main>
+	<button id="flt" onclick={|_| filter = if filter == "all" "left" else "all"}>f</button>
+	<ul id="vis">{#each todos.keep_if(|t| visible(model, t)) as t (t.id)}<li>{t.title}</li>{/each}</ul>
+</main>

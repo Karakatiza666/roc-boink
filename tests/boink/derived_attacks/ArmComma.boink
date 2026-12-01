@@ -1,0 +1,33 @@
+<script lang="roc">
+import core.Ctx
+
+# A lambda in an arm, a comma after a later arm (a lexer fault: boink stopped).
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+K : [A(U64, U64), B, C]
+
+g : K -> (U64 -> U64)
+g = |k| match k {
+	A(x, z) => |y| x + y + z
+	B => Foo.foo,
+	C => |y| y + 1,
+}
+
+Foo := [].{
+	foo : U64 -> U64
+	foo = |q| q
+}
+
+left : Model -> Str
+left = |m| m.draft
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{left(model).concat(g(A(1, 2))(2).to_str())}</main>

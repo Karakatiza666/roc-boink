@@ -1,0 +1,2 @@
+LocalCallee.boink:16:1  function  f  m reads all (`f` uses `m` whole at LocalCallee.boink:18:7)
+LocalCallee.boink:27:8  hole  text  reads all (`f` uses `m` whole at LocalCallee.boink:18:7)

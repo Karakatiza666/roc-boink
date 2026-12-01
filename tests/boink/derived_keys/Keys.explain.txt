@@ -1,0 +1,4 @@
+Keys.boink:12:1  function  visible  m reads filter; t reads done
+Keys.boink:21:32  handler  click, full  writes filter
+Keys.boink:22:15  keys  {#each todos.keep_if(|t| visible(model, t)) as t (t.id)}  reads filter todos
+Keys.boink:22:76  hole  text  reads todos.title

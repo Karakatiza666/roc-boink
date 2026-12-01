@@ -1,0 +1,23 @@
+app [Model, init!, view, ops] {
+	pf: platform "../../../platforms/web/main.roc",
+	core: "../../../packages/core/main.roc",
+	html: "../../../packages/html/main.roc",
+}
+
+import core.View
+import core.Ctx
+import core.Template
+import Parent
+
+# roc check of the goldens Parent.roc and Card.roc (docs/TEMPLATES_DESIGN.md 5.5, DS1): read sets
+# through the functions of `<script>` in a component and in a component prop.
+Model : Parent.Model
+
+init! : Str, Ctx(Model) => Model
+init! = |flags, ctx| Parent.init!(flags, ctx)
+
+view : View(Model)
+view = Parent.view
+
+ops : (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
+ops = Parent.ops

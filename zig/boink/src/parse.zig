@@ -780,7 +780,7 @@ pub fn scanScript(gpa: std.mem.Allocator, src: []const u8, body: Span) !ScriptIn
     };
 }
 
-/// The fields of a record type text `{ a : T, b : U }`, or null.
+/// The fields of a record type text `{ a : T, b : U }` (also open: `{ a : T, .. }`), or null.
 pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
     const t = std.mem.trim(u8, ty, " \t\r\n");
     if (t.len < 2 or t[0] != '{' or t[t.len - 1] != '}') return null;
@@ -797,7 +797,8 @@ pub fn recordFields(gpa: std.mem.Allocator, ty: []const u8) !?[]Field {
             ',' => if (depth == 0) {
                 const part = std.mem.trim(u8, inner[start..k], " \t\r\n");
                 start = k + 1;
-                if (part.len == 0) continue;
+                // `..`: an open record. `..rest` has no known fields.
+                if (part.len == 0 or std.mem.eql(u8, part, "..")) continue;
                 const colon = std.mem.indexOfScalar(u8, part, ':') orelse return null;
                 try out.append(gpa, .{ .name = std.mem.trim(u8, part[0..colon], " \t"), .ty = std.mem.trim(u8, part[colon + 1 ..], " \t\r\n") });
             },
@@ -815,6 +816,10 @@ test "record fields" {
     try std.testing.expectEqualStrings("List(Todo)", f[0].ty);
     try std.testing.expectEqualStrings("(Str, U64)", f[1].ty);
     try std.testing.expectEqualStrings("{ a : Str }", f[2].ty);
+    const open = (try recordFields(arena.allocator(), "{ todos : List(Todo), .. }")).?;
+    try std.testing.expectEqual(@as(usize, 1), open.len);
+    try std.testing.expectEqualStrings("List(Todo)", open[0].ty);
+    try std.testing.expectEqual(@as(?[]Field, null), try recordFields(arena.allocator(), "{ todos : List(Todo), ..rest }"));
 }
 
 test "attribute names: prefix, arg and modifiers by grammar only (docs/BOINK_SCHEMA.md 2.1)" {

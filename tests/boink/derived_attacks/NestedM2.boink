@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# A lambda with a parameter of the same name: not each `m` is the parameter of `f`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : Model -> Str
+f = |m| {
+	a = m.draft
+	g = |m| m.filter
+	"${g(m)}${a}"
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)}</main>

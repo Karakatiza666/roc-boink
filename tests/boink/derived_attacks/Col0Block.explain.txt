@@ -1,0 +1,2 @@
+Col0Block.boink:10:1  function  f  not followed (does not lex)
+Col0Block.boink:22:8  hole  text  reads all (cannot follow `f`: does not lex)

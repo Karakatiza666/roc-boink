@@ -1,0 +1,2 @@
+Imported.boink:12:1  function  f  not followed (an imported name)
+Imported.boink:23:8  hole  text  reads all (cannot follow `f`: an imported name)

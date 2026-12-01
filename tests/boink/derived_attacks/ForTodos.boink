@@ -1,0 +1,30 @@
+<script lang="roc">
+import core.Ctx
+
+# The same for a field argument.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+Grp : { todos : List(Str), model : Str, n : U64 }
+
+grps : List(Grp)
+grps = [{ todos: ["q"], model: "x", n: 1 }]
+
+left_of : List(Todo) -> U64
+left_of = |ts| ts.count_if(|t| !t.done)
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{left_of(todos).to_str().concat({
+	var $s = ""
+	for { todos: ts, .. } in grps {
+		$s = $s.concat(ts.len().to_str())
+	}
+	$s.concat(Str.join_with(todos.map(|t| t.title), ","))
+})}</main>

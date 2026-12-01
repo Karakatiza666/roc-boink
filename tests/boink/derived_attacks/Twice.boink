@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# A column-0 local of the name of a function: which one a call means is not known.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : Model -> Str
+f = |m| m.draft
+
+g : Model -> Str
+g = |m| {
+f = |x| x.filter
+	f(m)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)}</main>

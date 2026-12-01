@@ -1,0 +1,9 @@
+test "derived: a script function in a filter"
+ok 1 expect-text css "#vis" "AB"
+ok 2 click css "#flt"
+ok 3 expect-law
+ok 4 expect-text css "#vis" "B"
+ok 5 click css "#flt"
+ok 6 expect-law
+ok 7 expect-text css "#vis" "AB"
+passed 7 of 7

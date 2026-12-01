@@ -1,0 +1,22 @@
+test "derived: the holes that a script function reads for"
+ok 1 expect-text css "#left" "2 items"
+ok 2 expect-text css "#first" "A"
+ok 3 fill css "#draft" "x"
+ok 4 expect-calls 1
+ok 5 expect-law
+ok 6 click css "button" @0
+ok 7 expect-text css "#left" "1 item"
+ok 8 expect-text css "#first" "B"
+ok 9 expect-text css "button" @2 "B of 1"
+ok 10 expect-calls 5
+ok 11 expect-law
+ok 12 click css "button" @3
+ok 13 expect-text css "#first" "item"
+ok 14 expect-text css "button" @2 "item of 1"
+ok 15 expect-calls 3
+ok 16 expect-law
+ok 17 click css "button" @0
+ok 18 expect-text css "#left" "2 items"
+ok 19 expect-text css "#first" "A"
+ok 20 expect-law
+passed 20 of 20

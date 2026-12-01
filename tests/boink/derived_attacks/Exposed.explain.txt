@@ -1,0 +1,4 @@
+Exposed.boink:15:1  function  left  m reads draft
+Exposed.boink:17:1  function  seen  not followed (an imported name)
+Exposed.boink:28:3  hole  text  reads draft
+Exposed.boink:28:17  hole  text  reads all (cannot follow `seen`: an imported name)

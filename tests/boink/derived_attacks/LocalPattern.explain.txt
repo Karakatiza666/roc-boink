@@ -1,0 +1,2 @@
+LocalPattern.boink:16:1  function  f  m reads all (`f` uses `m` whole at LocalPattern.boink:18:7)
+LocalPattern.boink:27:8  hole  text  reads all (`f` uses `m` whole at LocalPattern.boink:18:7)

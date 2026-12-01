@@ -84,14 +84,16 @@ export JSBENCH_SWAP_CALLS=0 JSBENCH_APPEND_KEYS=1000 JSBENCH_APPEND_CALLS=3001
 # (docs/BOINK_WRITES.md W3) it misses the toggle-all hole and the "clear completed"
 # `{#if}`, which read `todos.done`. An item hole reads its bound paths alone (AW13), so it
 # also misses the row's class, checkbox, title and `{#if}` holes (`todos.done`,
-# `todos.editing`, `todos.title`): 6 holes, not 10 (before AW13), 12 (W1's root fields) or
-# 16 (no sets).
-export TODOMVC_EDIT_CALLS=6
+# `todos.editing`, `todos.title`), and `left(model)` reads `todos.done` (DS1), so it misses
+# the two `left` holes: 4 holes, not 6 (before DS1), 10 (before AW13), 12 (W1's root fields)
+# or 16 (no sets).
+export TODOMVC_EDIT_CALLS=4
 # The keydowns of the template are statements (docs/BOINK_RUN_WRITES.md 16): each act reports
 # the arms that ran. A key that runs no arm calls no hole (`a`, `x`); Escape writes only
 # `todos.editing` and `todos.draft`, so the row's checkbox and title holes (`todos.done`,
-# `todos.title`) are not called (AW13: 7, was 9). examples/todomvc/tests/key_calls_test.roc.
-export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 7, commit 11, drop 7"
+# `todos.title`, AW13) and the two `left` holes (`todos.done`, DS1) are not called: 5, was 7
+# before DS1 and 9 before AW13. examples/todomvc/tests/key_calls_test.roc.
+export TODOMVC_KEY_CALLS="a 0, Enter 12, x 0, Escape 5, commit 11, drop 7"
 pass=0 fail=0
 # The TodoMVC behavior specs on the template's build, with the goldens of the L3 app's
 # (docs/BOINK_SPECS.md 6.11): spec-web serves build/boink-<opt> on its own server, from the

@@ -1,0 +1,21 @@
+<script lang="roc">
+import core.Ctx
+
+# A rest name and a nested pattern are not followed.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : Model -> Str
+f = |{ draft, ..rest }| "${draft}${Str.inspect(rest)}"
+
+g : Model -> Str
+g = |{ draft: (d, _), .. }| d
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)} {g(model)}</main>

@@ -1,0 +1,26 @@
+<script lang="roc">
+import core.Ctx
+
+# `any` is a method of the nominal type `Bag`, not of a list: all of `bag`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str, bag : Bag }
+
+Bag := { items : List(Bool), bonus : U64 }.{
+	any : Bag, ({ on : Bool } -> Bool) -> Bool
+	any = |b, g| b.bonus > 1 and g({ on: Bool.True })
+}
+
+f : Bag -> Bool
+f = |b| b.any(|t| t.on)
+
+g : Model -> Bool
+g = |m| m.bag.any(|t| t.on)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all", bag: Bag.{ items: [], bonus: 0 } }
+</script>
+
+<main>{f(bag)} {g(model)}</main>

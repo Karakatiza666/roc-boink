@@ -1,3 +1,4 @@
+SnippetNames.boink:20:1  function  word  x reads all (`word` uses `x` whole at SnippetNames.boink:20:15)
 SnippetNames.boink:41:19  hole  text  reads sub.b alt.b
 SnippetNames.boink:44:26  hole  title  reads sub.b alt.b
 SnippetNames.boink:47:26  hole  title  reads sub.b alt.b

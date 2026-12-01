@@ -1,3 +1,5 @@
+TodoMvc.boink:12:1  function  left  m reads todos.done
+TodoMvc.boink:15:1  function  visible  f reads all (`visible` uses `f` whole at TodoMvc.boink:15:18); t reads done
 TodoMvc.boink:33:76  hole  bind:value  reads draft
 TodoMvc.boink:33:76  handler  bind:value (input), no list  writes draft
 TodoMvc.boink:33:104  handler  keydown|shape  writes draft todos next_id
@@ -32,8 +34,8 @@ TodoMvc.boink:48:200  rest  writes nothing
 TodoMvc.boink:48:251  arm 0  writes todos
 TodoMvc.boink:48:277  handler  blur, item  writes todos
 TodoMvc.boink:55:7  hole  {#if}  reads todos
-TodoMvc.boink:57:38  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
-TodoMvc.boink:57:60  hole  text  reads all (it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it)
+TodoMvc.boink:57:38  hole  text  reads todos.done
+TodoMvc.boink:57:60  hole  text  reads todos.done
 TodoMvc.boink:59:38  hole  class:selected  reads filter
 TodoMvc.boink:59:68  handler  click, full  writes filter
 TodoMvc.boink:60:44  hole  class:selected  reads filter

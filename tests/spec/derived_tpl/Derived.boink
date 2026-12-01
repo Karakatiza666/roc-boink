@@ -1,0 +1,42 @@
+<script lang="roc">
+import core.Ctx
+
+# The template of tests/spec/specs/derived.scm (docs/TEMPLATES_DESIGN.md 5.5, DS1): derived values
+# are functions of `<script>`. `left(model)` and `label(model)`, also in an item, read
+# `todos.done`; `first_title(model)` returns a field of an item, so it reads `todos`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str }
+
+none : Todo
+none = { id: 0, title: "-", done: Bool.False }
+
+left : Model -> U64
+left = |m| m.todos.keep_if(|t| !t.done).len()
+
+label : Model -> Str
+label = |{ todos, .. }| if todos.count_if(|t| !t.done) == 1 "item" else "items"
+
+first_title : Model -> Str
+first_title = |m| (m.todos.find_first(|t| !t.done) ?? none).title
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	todos: [{ id: 1, title: "A", done: Bool.False }, { id: 2, title: "B", done: Bool.False }],
+	draft: "",
+}
+</script>
+
+<main>
+	<input id="draft" bind:value={draft} />
+	<p id="left">{left(model)} {label(model)}</p>
+	<p id="first">{first_title(model)}</p>
+	{#each todos as todo (todo.id)}
+		<div>
+			<button onclick={|_| todo.done = !todo.done}>{todo.title} of {left(model)}</button>
+			<button onclick={|_| todo.title = label(model)}>name</button>
+		</div>
+	{/each}
+</main>

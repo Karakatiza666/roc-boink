@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+import Card
+
+Model : { a : Card.Model, name : Str }
+
+heading : Model -> Str
+heading = |m| "The ${m.name}"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { a: { count: 0, note: "n" }, name: "T" }
+</script>
+
+<main>
+	<input bind:value={name} />
+	<!-- The prop reads `name`, so the scope of this use has the labels `name` and `a`. -->
+	<Card state={a} label={heading(model)} />
+</main>

@@ -1,0 +1,31 @@
+<script lang="roc">
+import core.Ctx
+
+# The same in a hole.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+
+K : [A(U64, U64), B, C]
+
+k : K
+k = B
+
+id : U64 -> U64
+id = |q| q
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{(match k {
+	A(x, z) => |y| x + y + z
+	B => id,
+	C => |y| y + 1,
+})(todos.len())} {left(model)}</main>

@@ -1,0 +1,2 @@
+ParamCallee.boink:16:1  function  f  left reads all (`f` uses `left` whole at ParamCallee.boink:16:15); m reads all (`f` uses `m` whole at ParamCallee.boink:16:20)
+ParamCallee.boink:24:8  hole  text  reads all (`f` uses `m` whole at ParamCallee.boink:16:20)

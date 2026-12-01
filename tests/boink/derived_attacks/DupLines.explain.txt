@@ -1,0 +1,2 @@
+DupLines.boink:12:1  function  left  not followed (can be defined twice)
+DupLines.boink:20:8  hole  text  reads all (cannot follow `left`: can be defined twice)

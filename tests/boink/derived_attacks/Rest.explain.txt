@@ -1,0 +1,4 @@
+Rest.boink:10:1  function  f  { draft, ..rest } reads all (cannot follow `f`: pattern)
+Rest.boink:13:1  function  g  { draft: (d, _), .. } reads all (cannot follow `g`: pattern)
+Rest.boink:21:8  hole  text  reads all (cannot follow `f`: pattern)
+Rest.boink:21:19  hole  text  reads all (cannot follow `g`: pattern)

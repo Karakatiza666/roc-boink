@@ -1,0 +1,7 @@
+── ● MODEL IN AN ITEM ── Err.boink:21:23
+
+21 | 			{#await |_io| Ok(f(model))}
+     			                   ^
+
+`model` in an `{#each}` item reads everything: name the fields it uses.
+

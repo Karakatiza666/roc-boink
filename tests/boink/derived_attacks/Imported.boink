@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+import Other exposing [f]
+
+# `f` is of the module `Other`: the column-0 local `f` of a block is another one.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+g : Model -> Str
+g = |m| {
+f = |x| x.draft
+h = |x| x.filter
+	f(m).concat(h(m))
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)}</main>

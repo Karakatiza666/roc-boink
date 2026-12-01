@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+# An indented second definition of the name.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+	left = |x| x.draft.concat(x.filter)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{left(model)}</main>

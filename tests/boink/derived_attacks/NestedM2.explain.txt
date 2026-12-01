@@ -1,0 +1,2 @@
+NestedM2.boink:10:1  function  f  m reads all (cannot follow `f`: `m` has two meanings in it)
+NestedM2.boink:22:8  hole  text  reads all (cannot follow `f`: `m` has two meanings in it)

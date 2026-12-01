@@ -1377,7 +1377,8 @@ fn explainAt(a: Allocator, req: Request, src: []const u8, off: u32) Allocator.Er
     var best: ?u32 = null;
     for (rows) |r| {
         // A static directive has no part to show: its name has its own hover.
-        if (std.mem.eql(u8, r.kind, "static")) continue;
+        // A `function` row is in the script.
+        if (std.mem.eql(u8, r.kind, "static") or std.mem.eql(u8, r.kind, "function")) continue;
         const start = offsetOf(src, .{ .line = r.line - 1, .character = 0 }) + (r.col - 1);
         if (start > off) continue;
         const end = if (r.len) |n| start + n else partEnd(src, start) orelse continue;

@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# `left(model)` in an item reads `draft` only, but the second read of `model` (two arms on one
+# line) is hidden from the scan of free names: `model` in an item.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<ul>{#each todos as todo (todo.id)}<li>{left(model).concat(match todo.done {
+	True =>
+		model.draft False => model.filter
+})}</li>{/each}</ul>

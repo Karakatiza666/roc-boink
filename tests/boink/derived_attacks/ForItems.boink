@@ -1,0 +1,27 @@
+<script lang="roc">
+import core.Ctx
+
+# The same beside the lambda of an item function.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+Grp : { todos : List(Str), model : Str, n : U64 }
+
+grps : List(Grp)
+grps = [{ todos: ["q"], model: "x", n: 1 }]
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{todos.count_if(|t| t.done).to_str().concat({
+	var $s = ""
+	for { todos: ts, .. } in grps {
+		$s = $s.concat(ts.len().to_str())
+	}
+	$s.concat(Str.join_with(todos.map(|t| t.title), ","))
+})}</main>

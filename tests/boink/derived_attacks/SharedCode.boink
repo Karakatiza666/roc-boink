@@ -1,0 +1,20 @@
+<script lang="roc">
+import core.Ctx
+
+# The codes of one attribute bind their names together: the second one hides a read of `model`.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main><p title="{left(model)} {(|x| { f = |model| model.draft
+ f(x).concat(model.filter) })({ draft: draft })}">a</p></main>

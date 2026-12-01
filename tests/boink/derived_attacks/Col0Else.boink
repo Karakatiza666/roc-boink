@@ -1,0 +1,19 @@
+<script lang="roc">
+import core.Ctx
+
+# A column-0 `else` is a part of the body: both fields.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : Model -> Str
+f = |m| if m.draft == "x" "a"
+else m.filter
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(model)}</main>

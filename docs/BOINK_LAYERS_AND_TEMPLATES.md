@@ -366,7 +366,7 @@ A handler is one or more statements, split by `;`:
 | `model = e` | whole scope write | full |
 | `f!(ctx, ...)` | effect | `With` handler |
 
-Mode inference. The generator knows the paths each keys hole reads (from its expression, conservative: a call with `model` reads all):
+Mode inference. The generator knows the paths each keys hole reads (from its expression, conservative: a call with `model` reads what the `<script>` function reads of it, and all when boink cannot follow the function):
 
 | Written path | Mode |
 |---|---|

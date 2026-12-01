@@ -1,0 +1,7 @@
+── ● MODEL IN AN ITEM ── Err.boink:20:9
+
+20 | 		<p>{f(model)}</p>
+     		      ^
+
+`model` in an `{#each}` item reads everything: name the fields it uses.
+

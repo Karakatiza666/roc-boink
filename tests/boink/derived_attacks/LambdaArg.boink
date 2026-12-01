@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+
+# A lambda before the argument: its commas are not the commas of the call.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f : (Str, Str -> Str), Model, Model -> Str
+f = |h, a, b| h(a.draft, b.filter)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(|x, y| "${x}${y}", model, model)}</main>

@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# A lambda parameter `model`, then the template name: `model` is whole.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{left(model).concat({
+	f = |model| model.draft
+	f({ draft: draft }).concat(model.filter)
+})}</main>

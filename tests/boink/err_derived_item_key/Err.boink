@@ -1,0 +1,18 @@
+<script lang="roc">
+import core.Ctx
+
+# `left(model)` in the key of an `{#each}`: not followed.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str, on : Bool }
+
+left : Model -> Str
+left = |m| m.draft
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all", on: Bool.False }
+</script>
+
+<ul>{#each todos as todo (Str.concat(todo.id.to_str(), left(model)))}<li>{todo.title}</li>{/each}</ul>

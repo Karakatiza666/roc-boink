@@ -537,6 +537,8 @@ const Arm = struct {
     mask: bool = false,
     /// `boink explain`: a note on its row (the keys of a marked each, IX1).
     note: []const u8 = "",
+    /// `boink explain`: the script function that makes its read set all ("": none).
+    why: []const u8 = "",
     /// The `{:then}` or `{:catch}` part it is in (AW3): its table is that part's
     /// (`boink_texts_p{part}`), whose function takes the values of the part and of the
     /// parts around it. null: the module's tables.
@@ -781,6 +783,16 @@ pub const Gen = struct {
     fields: []parse.Field = &.{},
     props: []parse.Field = &.{},
     aliases: []parse.Alias = &.{},
+    /// The functions of `<script>`, whose reads of a parameter boink follows (`scanFns`).
+    fns: []ScriptFn = &.{},
+    /// In the task of an `{#await}`: no call is followed (its default key keeps the names).
+    fn_whole: bool = false,
+    /// The codes that one hole binds together with the code that `note` looks at (the parts
+    /// of an attribute and of the directives that join with it, the conditions of an `{#if}`,
+    /// the key and the filter of an `{#each}`): `noteModel` checks them all.
+    group: []const Code = &.{},
+    /// False in the key of an `{#each}`: `noteModel` does not permit `f(model)` there.
+    model_calls: bool = true,
     component: bool = false,
     scope: std.ArrayList(Binding) = .empty,
     each_stack: std.ArrayList(u32) = .empty,
@@ -860,6 +872,8 @@ pub const Gen = struct {
     /// For `boink explain` and the language server: the leaves and runs of handlers.
     ex_leaves: std.ArrayList(Explained) = .empty,
     next_deps: u64 = ALL_FIELDS, // the read set of the next arm (`addArm`)
+    /// Why `next_deps` is all, when a script function made it so (`boundWhy`).
+    next_why: []const u8 = "",
     /// The label table of the module (W3): the paths of the model the masks name, a bit
     /// each in order of first use (`pathBit`).
     paths: std.ArrayList([]const u8) = .empty,
@@ -1611,10 +1625,101 @@ pub const Gen = struct {
 
     fn note(g: *Gen, c: Code, pos: u32) E!void {
         if (c.mapped) try g.checkBoinkNames(c.buf, c.toks);
-        for (try g.uses(c)) |u| {
+        // A code alone is its own group: a constant it reads is checked with its other constants.
+        const saved = g.group;
+        const one = [_]Code{c};
+        if (saved.len == 0) g.group = &one;
+        defer g.group = saved;
+        const us = try g.uses(c);
+        for (us) |u| {
             if (c.mapped) try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
-            try g.noteName(u.name, usePos(c, u, pos), g.scope.items.len, 0);
+            try g.noteUse(c, us, u, usePos(c, u, pos), g.scope.items.len, 0);
         }
+    }
+
+    /// `noteName` of the use `u` in `c`, or `noteModel`.
+    fn noteUse(g: *Gen, c: Code, us: []const lex.Use, u: lex.Use, pos: u32, scope_len: usize, each_from: usize) E!void {
+        if (!try g.noteModel(c, us, u, pos, scope_len, each_from)) try g.noteName(u.name, pos, scope_len, each_from);
+    }
+
+    /// `name` is accounted for (`accounted`) in `c`, in each code of `g.group`, and in the
+    /// code of each constant that they read: the codes that one hole binds together.
+    fn groupAccounted(g: *Gen, c: Code, name: []const u8, scope_len: usize) E!bool {
+        const Item = struct { c: Code, scope_len: usize };
+        var todo: std.ArrayList(Item) = .empty;
+        try todo.append(g.a, .{ .c = c, .scope_len = scope_len });
+        for (g.group) |x| try todo.append(g.a, .{ .c = x, .scope_len = g.scope.items.len });
+        var i: usize = 0;
+        while (i < todo.items.len) : (i += 1) {
+            // A chain of constants that long: not followed.
+            if (i >= max_paths) return false;
+            const x = todo.items[i];
+            const us = try g.uses(x.c);
+            if (!accounted(x.c, us, name) or !accounted(x.c, us, "model")) return false;
+            for (us) |v| if (g.resolveIn(v.name, x.scope_len)) |b| if (b == .const_) {
+                const k = b.const_;
+                for (todo.items) |y| {
+                    if (y.c.buf.ptr == k.code.buf.ptr and y.c.start == k.code.start) break;
+                } else try todo.append(g.a, .{ .c = k.code, .scope_len = k.scope_len });
+            };
+        }
+        return true;
+    }
+
+    /// The codes of the attributes of `el` that one hole joins with `at` (`joinHole`), and
+    /// the parts of each: the codes that `at`'s hole binds together.
+    fn attrGroup(g: *Gen, el: *const parse.Element, at: *const parse.Attr) E![]const Code {
+        const sc = g.opts.schema;
+        const name = if (g.attrKind(at.*) == .hole) try g.holeName(sc.directive(at.prefix).?, at) else at.name.text(g.src);
+        var out: std.ArrayList(Code) = .empty;
+        for (el.attrs) |*x| {
+            const join = if (g.attrKind(x.*) == .hole) (sc.directive(x.prefix).?.join and std.mem.eql(u8, try g.holeName(sc.directive(x.prefix).?, x), name)) else (g.attrKind(x.*) == .plain and std.mem.eql(u8, x.name.text(g.src), name));
+            if (x != at and !join) continue;
+            switch (x.value) {
+                .expr => |e| try out.append(g.a, g.exprCode(e)),
+                .mixed => |parts| for (parts) |p| if (p == .expr) try out.append(g.a, g.exprCode(p.expr)),
+                else => {},
+            }
+        }
+        return out.items;
+    }
+
+    /// The fields that the key or the filter `c` of an `{#each}` reads are key fields: a root
+    /// write of one refreshes the keys. `f(model)` gives the fields that `f` reads (in a filter;
+    /// `model` in a key is MODEL IN AN ITEM).
+    fn keyFields(g: *Gen, c: Code) E!void {
+        const us = try g.uses(c);
+        for (us) |u| if (g.resolve(u.name)) |b| switch (b) {
+            .field => |f| try g.key_fields.append(g.a, f),
+            .model => {
+                const at = tokAt(c.toks, u.start) orelse continue;
+                const r = try g.argReads(c, us, at, at + 1 + 2 * u.path.len, u.path, g.scope.items.len) orelse continue;
+                for (r.paths) |q| if (q.len > 0 and g.isField(q[0]) and !inList(g.key_fields.items, q[0])) try g.key_fields.append(g.a, q[0]);
+            },
+            else => {},
+        };
+    }
+
+    fn noteOuter(g: *Gen, info: *EachInfo, fname: []const u8, pos: u32) E!void {
+        if (inList(info.outer.items, fname)) return;
+        try info.outer.append(g.a, fname);
+        try info.outer_pos.append(g.a, pos);
+    }
+
+    /// `left(model)` in an item, when each path that the script function `left` reads
+    /// starts with a field: each such field is an outer field, as when the item names it,
+    /// also the list of the each: a write in one item then reaches the other items.
+    /// false: not such a use.
+    fn noteModel(g: *Gen, c: Code, us: []const lex.Use, u: lex.Use, pos: u32, scope_len: usize, each_from: usize) E!bool {
+        if (g.each_stack.items.len <= each_from or !g.model_calls) return false;
+        const b = g.resolveIn(u.name, scope_len) orelse return false;
+        if (b != .model) return false;
+        const at = tokAt(c.toks, u.start) orelse return false;
+        if (!try g.groupAccounted(c, u.name, scope_len)) return false;
+        const r = try g.argReads(c, us, at, at + 1 + 2 * u.path.len, u.path, scope_len) orelse return false;
+        for (r.paths) |q| if (q.len == 0 or !g.isField(q[0])) return false;
+        for (g.each_stack.items[each_from..]) |id| for (r.paths) |q| try g.noteOuter(&g.eaches.items[id], q[0], pos);
+        return true;
     }
 
     /// A use of `name`: a field read inside an `{#each}` (from `each_from` on)
@@ -1627,13 +1732,11 @@ pub const Gen = struct {
             .field => |fname| for (g.each_stack.items[@min(each_from, g.each_stack.items.len)..]) |id| {
                 const info = &g.eaches.items[id];
                 if (info.src.root == .field and std.mem.eql(u8, info.src.root.field, fname)) continue;
-                if (!inList(info.outer.items, fname)) {
-                    try info.outer.append(g.a, fname);
-                    try info.outer_pos.append(g.a, pos);
-                }
+                try g.noteOuter(info, fname, pos);
             },
             .const_ => |c| if (c.each_from) |ef| {
-                for (try g.uses(c.code)) |u| try g.noteName(u.name, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
+                const us = try g.uses(c.code);
+                for (us) |u| try g.noteUse(c.code, us, u, usePos(c.code, u, pos), c.scope_len, @max(ef, each_from));
             },
             .alias => |al| try g.noteName(al.root, pos, al.scope_len, each_from),
             // AW6.4: `ctx` in an item of an each over a part value is zoomed to the item, and
@@ -1663,9 +1766,14 @@ pub const Gen = struct {
             },
         };
         if (body.mapped) try g.checkBoinkNames(body.buf, body.toks);
+        const c: Code = .{ .buf = body.buf, .start = body.start, .end = body.end, .toks = body.toks, .mapped = body.mapped };
+        const saved = g.group;
+        const one = [_]Code{c};
+        g.group = &one;
+        defer g.group = saved;
         for (body.uses) |u| {
             if (body.mapped) try g.checkUnbound(u.name, u.start, body.buf, body.toks, true);
-            try g.noteName(u.name, if (body.mapped) u.start else pos, g.scope.items.len, 0);
+            try g.noteUse(c, body.uses, u, usePos(c, u, pos), g.scope.items.len, 0);
         }
     }
 
@@ -1915,10 +2023,14 @@ pub const Gen = struct {
                             g.scope.shrinkRetainingCapacity(before);
                         },
                         .static => try g.checkStatic(at),
-                        else => switch (at.value) {
-                            .expr => |e| try g.note(g.exprCode(e), e.span.start),
-                            .mixed => |parts| for (parts) |p| if (p == .expr) try g.note(g.exprCode(p.expr), p.expr.span.start),
-                            else => {},
+                        else => {
+                            g.group = try g.attrGroup(el, at);
+                            defer g.group = &.{};
+                            switch (at.value) {
+                                .expr => |e| try g.note(g.exprCode(e), e.span.start),
+                                .mixed => |parts| for (parts) |p| if (p == .expr) try g.note(g.exprCode(p.expr), p.expr.span.start),
+                                else => {},
+                            }
                         },
                     }
                 }
@@ -1927,18 +2039,27 @@ pub const Gen = struct {
             .text, .snippet => {},
             .expr => |e| try g.note(g.exprCode(e), e.span.start),
             .if_ => |x| {
+                var conds: std.ArrayList(Code) = .empty;
+                for (x.arms) |arm| try conds.append(g.a, g.exprCode(arm.cond));
                 for (x.arms) |arm| {
+                    g.group = conds.items;
                     try g.note(g.exprCode(arm.cond), arm.cond.span.start);
+                    g.group = &.{};
                     try g.analyse(arm.body);
                 }
                 if (x.else_) |el| try g.analyse(el);
             },
             .each => |*ea| {
                 const id = try g.pushEach(ea);
+                const kc = g.exprCode(ea.key.?);
+                // The key and the filter are one hole.
+                const kp: []const Code = if (g.eaches.items[id].keep) |pc| try g.a.dupe(Code, &.{ kc, pc }) else &.{kc};
                 // The filter of a derived index list reads at the list: a write to its fields changes the list (not quiet).
                 if (g.eaches.items[id].keep) |pc| {
+                    g.group = kp;
+                    defer g.group = &.{};
                     try g.note(pc, pc.start);
-                    for (try g.uses(pc)) |u| if (g.resolve(u.name)) |b| if (b == .field) try g.key_fields.append(g.a, b.field);
+                    try g.keyFields(pc);
                 }
                 if (ea.else_) |el| try g.analyse(el);
                 if (ea.select) |se| try g.note(g.exprCode(se), se.span.start);
@@ -1949,9 +2070,17 @@ pub const Gen = struct {
                     if (!inList(g.key_fields.items, wp.root.field)) try g.key_fields.append(g.a, wp.root.field);
                 }
                 const before = try g.pushItemScope(id);
-                const kc = g.exprCode(ea.key.?);
-                try g.note(kc, kc.start);
-                for (try g.uses(kc)) |u| if (g.resolve(u.name)) |b| if (b == .field) try g.key_fields.append(g.a, b.field);
+                {
+                    // `model` in a key is not followed: MODEL IN AN ITEM.
+                    g.group = kp;
+                    g.model_calls = false;
+                    defer {
+                        g.group = &.{};
+                        g.model_calls = true;
+                    }
+                    try g.note(kc, kc.start);
+                }
+                try g.keyFields(kc);
                 try g.analyse(ea.body);
                 g.popItemScope(before);
             },
@@ -1973,7 +2102,12 @@ pub const Gen = struct {
             .await_ => |*aw| try g.analyseAwait(aw),
             .render => |r| switch (try g.renderKind(r)) {
                 .snippet => |sn| {
+                    // The arguments are one group: a hole of the body can read them together.
+                    var args: std.ArrayList(Code) = .empty;
+                    for (sn.args) |arg| try args.append(g.a, codeOf(g.src, arg, true));
+                    g.group = args.items;
                     for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
+                    g.group = &.{};
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
                     try g.snippetParams(sn.snip);
                     try g.analyse(sn.snip.body);
@@ -1988,7 +2122,9 @@ pub const Gen = struct {
     /// template name in its body.
     fn analyseAwait(g: *Gen, aw: *const parse.Await) E!void {
         if (!g.opts.schema.awaits) return g.fail(aw.open, "AWAIT TARGET", "`{{#await}}` on the {s} schema: not yet; the html, dvui and macos targets have it (docs/BOINK_TASK_WRITES.md 4.1).", .{g.opts.schema.name});
+        g.fn_whole = true;
         try g.note(g.exprCode(aw.task), aw.task.span.start);
+        g.fn_whole = false;
         if (aw.key) |k| try g.note(g.exprCode(k), k.span.start);
         try g.analyse(aw.pending);
         for ([_]?parse.AwaitPart{ aw.then_, aw.catch_ }) |op| if (op) |pt| {
@@ -2035,7 +2171,9 @@ pub const Gen = struct {
     /// pending part.
     fn lowerAwait(g: *Gen, aw: *const parse.Await, pre: bool) E!VNode {
         const tc = g.exprCode(aw.task);
+        g.fn_whole = true;
         const bs = try g.bindings(&.{tc}, null);
+        g.fn_whole = false;
         // A task binds what it reads at its start (decision D3): the start gets the model and
         // the env of the host's call, so a task may read an item, its index or `selected`
         // (AW6.2), also in a `{:then}` or `{:catch}` part (AW9.2), and in the view lowering
@@ -2453,7 +2591,20 @@ pub const Gen = struct {
     /// A name the code reads, and the paths under it that it reads (W3): one for each use,
     /// `todo.done` gives `done`, `todo` gives the empty path (all of it).
     /// `own`: a constant that binds its names in a block of its own (`foreign`): those names.
-    const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty, own: ?[]Bound = null };
+    /// `why`: the script function that makes a use read all of the name, for `boink explain`.
+    const Bound = struct { name: []const u8, kind: BindKind, paths: std.ArrayList([]const []const u8) = .empty, own: ?[]Bound = null, why: []const u8 = "" };
+
+    /// The paths a use reads, relative to its name, or a call under its argument. `why`: the
+    /// script function that made one of them the whole value ("": none).
+    const Reads = struct { paths: []const []const []const u8, why: []const u8 = "" };
+
+    /// Where a use's type comes from (`useType`).
+    const TypeRoot = union(enum) {
+        /// A template name.
+        bind: BindKind,
+        /// A local of a script function: its type text. Null: unknown.
+        text: ?[]const u8,
+    };
 
     /// A code and its free names.
     const UsesOf = struct { c: Code, us: []const lex.Use };
@@ -2478,10 +2629,25 @@ pub const Gen = struct {
         return n == 0;
     }
 
-    /// A multi-line string (a line of `\\`) is in the text of `toks`: the lexer does not know it.
-    fn hasMultiLine(src: []const u8, toks: []const lex.Tok) bool {
-        for (toks) |t| if (t.kind == .op and src[t.start] == '\\') return true;
-        return false;
+    /// Append `path`, unless a path in the list already reads it. Shared calls make the same
+    /// paths again and again (`f(m)` two times in each function of a chain). Past
+    /// `max_paths` the result is false: the name is read whole.
+    fn addPath(g: *Gen, out: *std.ArrayList([]const []const u8), path: []const []const u8) !bool {
+        for (out.items) |q| if (q.len <= path.len) {
+            for (q, path[0..q.len]) |x, y| {
+                if (!std.mem.eql(u8, x, y)) break;
+            } else return true;
+        };
+        if (out.items.len >= max_paths) return false;
+        try out.append(g.a, path);
+        return true;
+    }
+    /// As many as a label table has paths (`pathBit`).
+    const max_paths = 64;
+
+    fn tokAt(t: []const lex.Tok, start: u32) ?usize {
+        for (t, 0..) |tk, k| if (tk.start == start) return k;
+        return null;
     }
 
     /// A name in the code of the constant `k` is another binding (or none) where the first `at`
@@ -2501,6 +2667,13 @@ pub const Gen = struct {
         return false;
     }
 
+    /// The first reason that a script function gave for `model` (or a snippet's name for it)
+    /// read whole: a prop is all by itself, and another name read whole is its own path.
+    fn boundWhy(bs: []const Bound) []const u8 {
+        for (bs) |b| if (b.why.len > 0 and (b.kind == .model or b.kind == .alias)) return b.why;
+        return "";
+    }
+
     /// The template names of `c`, each with the paths it reads, appended to `out`,
     /// and the codes it looked at, to `codes` (`boundIn`). The names of a constant go into
     /// `out` too when they are the same bindings where `out` is bound (`at`); else they are
@@ -2513,16 +2686,20 @@ pub const Gen = struct {
             const b = g.resolveIn(u.name, scope_len) orelse continue;
             const own = b == .const_ and g.foreign(b.const_, at);
             if (b == .const_ and !own) try g.addBound(out, codes, b.const_.code, b.const_.scope_len, at, exclude);
-            const ps = try g.usePaths(c, u, b);
+            const r = try g.usePaths(c, us, u, .{ .bind = b }, scope_len);
+            const why = for (r.paths) |q| {
+                if (q.len == 0) break r.why;
+            } else "";
             for (out.items) |*o| {
                 if (std.mem.eql(u8, o.name, u.name)) {
-                    try o.paths.appendSlice(g.a, ps);
+                    try o.paths.appendSlice(g.a, r.paths);
+                    if (o.why.len == 0) o.why = why;
                     break;
                 }
             } else {
-                var bound: Bound = .{ .name = u.name, .kind = b };
+                var bound: Bound = .{ .name = u.name, .kind = b, .why = why };
                 if (own) bound.own = try g.boundIn(&.{b.const_.code}, b.const_.scope_len, null);
-                try bound.paths.appendSlice(g.a, ps);
+                try bound.paths.appendSlice(g.a, r.paths);
                 try out.append(g.a, bound);
             }
         }
@@ -2535,24 +2712,28 @@ pub const Gen = struct {
     /// they narrow only when `.len()` or `.is_empty()` comes directly after the call.
     const item_list_fns = [_][]const u8{ "keep_if", "drop_if", "find_first", "find_last" };
 
-    /// The type text of the place `b.path` names, when the script declares it: the Model
-    /// field types and the script's aliases, as for an each's item type. Null when unknown.
-    fn useType(g: *Gen, b: BindKind, path: []const []const u8) !?[]const u8 {
+    /// The type text of the place `root.path` names, when the script declares it: the Model
+    /// field types and the script's aliases, as for an each's item type, or the annotation
+    /// of a script function. Null when unknown.
+    fn useType(g: *Gen, root: TypeRoot, path: []const []const u8) !?[]const u8 {
         var ty: ?[]const u8 = null;
         var rest = path;
-        switch (b) {
-            .field => |fname| ty = g.fieldType(fname),
-            .item => |id| ty = g.eaches.items[id].item_type,
-            .model => {
-                if (path.len == 0) return null;
-                ty = g.fieldType(path[0]);
-                rest = path[1..];
+        switch (root) {
+            .text => |t| ty = t,
+            .bind => |b| switch (b) {
+                .field => |fname| ty = g.fieldType(fname),
+                .item => |id| ty = g.eaches.items[id].item_type,
+                .model => {
+                    if (path.len == 0) return null;
+                    ty = g.fieldType(path[0]);
+                    rest = path[1..];
+                },
+                .alias => |al| {
+                    const r = g.resolveIn(al.root, al.scope_len) orelse return null;
+                    return g.useType(.{ .bind = r }, try g.concatPath(al.path, path));
+                },
+                else => return null,
             },
-            .alias => |al| {
-                const r = g.resolveIn(al.root, al.scope_len) orelse return null;
-                return g.useType(r, try g.concatPath(al.path, path));
-            },
-            else => return null,
         }
         for (rest) |seg| ty = if (ty) |t| try g.fieldOfType(t, seg) else null;
         return ty;
@@ -2575,14 +2756,16 @@ pub const Gen = struct {
     /// it at the dot). A chained call with a lambda after it reads the items again: the
     /// whole chain. The chain narrows only when its declared type is `List(...)` (RS2),
     /// and a function that returns items only when `.len()` or `.is_empty()` follows (RS1).
-    fn usePaths(g: *Gen, c: Code, u: lex.Use, b: BindKind) E![]const []const []const u8 {
-        const whole = try g.a.dupe([]const []const u8, &.{u.path});
+    /// An argument of a script function (`left(model)`, `visible(filter, t)`) reads what the
+    /// function reads under it (`argReads`), also the item in the lambda.
+    /// `scope_len`: the template names in scope in `c` (0 in the body of a script function).
+    fn usePaths(g: *Gen, c: Code, us: []const lex.Use, u: lex.Use, root: TypeRoot, scope_len: usize) E!Reads {
+        const whole: Reads = .{ .paths = try g.a.dupe([]const []const u8, &.{u.path}) };
         const t = c.toks;
         const buf = c.buf;
-        const at = for (t, 0..) |tk, k| {
-            if (tk.start == u.start) break k;
-        } else return whole;
+        const at = tokAt(t, u.start) orelse return whole;
         const j = at + 1 + 2 * u.path.len;
+        if (try g.argReads(c, us, at, j, u.path, scope_len)) |r| return r;
         if (j + 6 >= t.len or t[j].kind != .dot or t[j + 1].kind != .lower or t[j + 2].kind != .lparen) return whole;
         const fname = buf[t[j + 1].start..t[j + 1].end];
         const returns_items = inList(&item_list_fns, fname);
@@ -2590,7 +2773,7 @@ pub const Gen = struct {
         if (t[j + 3].kind != .pipe or t[j + 4].kind != .lower or t[j + 5].kind != .pipe) return whole;
         const close = lex.matching(t, j + 2) orelse return whole;
         if (close <= j + 6) return whole;
-        const ty = try g.useType(b, u.path) orelse return whole;
+        const ty = try g.useType(root, u.path) orelse return whole;
         if (!g.isListType(ty)) return whole;
         if (returns_items) {
             if (close + 4 >= t.len or t[close + 1].kind != .dot or t[close + 2].kind != .lower or t[close + 3].kind != .lparen or t[close + 4].kind != .rparen) return whole;
@@ -2617,12 +2800,471 @@ pub const Gen = struct {
                 if (n + 2 < t.len and t[n + 2].kind == .lparen) break;
                 try chain.append(g.a, buf[t[n + 1].start..t[n + 1].end]);
             }
-            // The item itself (`visible(filter, t)`, `{ ..t, ... }`): all of it.
+            // A script function of the item (`visible(filter, t)`): what it reads of it.
+            if (try g.argReads(c, us, i, n, chain.items, scope_len)) |r| {
+                for (r.paths) |q| {
+                    if (q.len == 0) return .{ .paths = whole.paths, .why = r.why };
+                    if (!try g.addPath(&out, try g.concatPath(u.path, q))) return whole;
+                }
+                continue;
+            }
+            // The item itself (`{ ..t, ... }`): all of it.
             if (chain.items.len == 0) return whole;
-            try out.append(g.a, try g.concatPath(u.path, chain.items));
+            if (!try g.addPath(&out, try g.concatPath(u.path, chain.items))) return whole;
         }
         if (out.items.len == 0) return whole;
-        return out.toOwnedSlice(g.a);
+        return .{ .paths = out.items };
+    }
+
+    // ---- script functions: the paths a call reads (5.5) ----
+
+    /// A definition of `<script>`: a function `name = |p, { a, b, .. }| body`, or a name that
+    /// boink cannot follow (`why`).
+    const ScriptFn = struct {
+        name: []const u8,
+        pos: u32,
+        /// Why a call is not followed ("": it is).
+        why: []const u8 = "",
+        params: []Param = &.{},
+        body: Code = undefined,
+        uses: []lex.Use = &.{},
+        /// A call of it was looked at: it has a `function` row in `boink explain`.
+        called: bool = false,
+
+        const Param = struct {
+            toks: []const lex.Tok,
+            /// The type text in the annotation. Null: unknown.
+            ty: ?[]const u8 = null,
+            state: enum { none, busy, done } = .none,
+            reads: Reads = .{ .paths = whole_path },
+
+            fn text(p: Param, src: []const u8) []const u8 {
+                return if (p.toks.len == 0) "" else src[p.toks[0].start..p.toks[p.toks.len - 1].end];
+            }
+        };
+    };
+    const whole_path: []const []const []const u8 = &.{&.{}};
+
+    const Col0 = union(enum) { def: []const u8, annotation: []const u8, other, body };
+
+    /// What the line of a script that starts at `p` is, by its column 0. `body`: a part of the
+    /// text before it (an indented line, `else`, `}`, `.concat(...)`, `Str.concat(...)`).
+    fn col0(src: []const u8, p: usize, end: usize) Col0 {
+        const line = src[p .. std.mem.indexOfScalarPos(u8, src[0..end], p, '\n') orelse end];
+        if (line.len == 0 or !(std.ascii.isAlphabetic(line[0]) or line[0] == '_')) return .body;
+        var q: usize = 0;
+        while (q < line.len and (std.ascii.isAlphanumeric(line[q]) or line[q] == '_' or line[q] == '!')) q += 1;
+        // `name!=x` is `name != x`.
+        if (q > 0 and q < line.len and line[q - 1] == '!' and line[q] == '=') q -= 1;
+        const name = line[0..q];
+        if (std.mem.eql(u8, name, "expect") or std.mem.eql(u8, name, "import")) return .other;
+        // `Name(a) :`, `Name :=`, `Name ::`: a type.
+        if (std.ascii.isUpper(line[0]) and q < line.len and line[q] == '(') q = (std.mem.indexOfScalarPos(u8, line, q, ')') orelse return .body) + 1;
+        while (q < line.len and (line[q] == ' ' or line[q] == '\t')) q += 1;
+        if (q == line.len) return .body;
+        if (line[q] == ':') return if (std.ascii.isUpper(line[0])) .other else .{ .annotation = name };
+        if (line[q] != '=' or std.ascii.isUpper(line[0])) return .body;
+        if (q + 1 < line.len and (line[q + 1] == '=' or line[q + 1] == '>')) return .body;
+        return .{ .def = name };
+    }
+
+    fn nextLine(src: []const u8, p: usize, end: usize) usize {
+        return if (std.mem.indexOfScalarPos(u8, src[0..end], p, '\n')) |nl| nl + 1 else end;
+    }
+
+    /// The definitions of the script text `copy`, in `fns`. boink copies that text unchanged
+    /// (`emitCopy`), so what a function reads there is what the program reads. The text of a
+    /// definition goes to the next column-0 line that starts a definition, an annotation, a
+    /// type, an `expect` or an `import`; a text that does not lex is not followed.
+    fn scanFns(g: *Gen, copy: parse.Span, scripts: []const parse.Script) E!void {
+        var out: std.ArrayList(ScriptFn) = .empty;
+        const src = g.src;
+        const end: usize = copy.end;
+        const exposed = try exposedIn(g.a, src, scripts);
+        var defs: std.ArrayList([]const u8) = .empty;
+        var p: usize = copy.start;
+        var ann: ?struct { name: []const u8, text: []const u8 } = null;
+        while (p < end) {
+            const at = p;
+            const line = col0(src, p, end);
+            p = nextLine(src, p, end);
+            while (p < end and col0(src, p, end) == .body) p = nextLine(src, p, end);
+            try defNames(g.a, src, at, p, &defs);
+            switch (line) {
+                .body, .other => ann = null,
+                .annotation => |name| {
+                    const colon = std.mem.indexOfScalarPos(u8, src, at + name.len, ':').?;
+                    ann = .{ .name = name, .text = src[colon + 1 .. p] };
+                },
+                .def => |name| {
+                    const eq = std.mem.indexOfScalarPos(u8, src, at + name.len, '=').?;
+                    const of: ?[]const u8 = if (ann) |x| (if (std.mem.eql(u8, x.name, name)) x.text else null) else null;
+                    var f: ScriptFn = .{ .name = name, .pos = @intCast(at) };
+                    f.why = try g.readFn(&f, eq + 1, p, of);
+                    ann = null;
+                    if (inList(exposed, name)) f.why = "an imported name";
+                    try out.append(g.a, f);
+                },
+            }
+        }
+        // A name defined two times, in any place of the script (a local, an indented line,
+        // `left` and `= ...` on two lines): which one a call means is not known.
+        for (out.items) |*f| {
+            var n: usize = 0;
+            for (defs.items) |d| if (std.mem.eql(u8, d, f.name)) {
+                n += 1;
+            };
+            if (n != 1) f.why = "can be defined twice";
+        }
+        g.fns = out.items;
+    }
+
+    /// The parameters and the body of the definition whose text is `src[from..end]`. The
+    /// result: why a call of it is not followed, or "".
+    fn readFn(g: *Gen, f: *ScriptFn, from: usize, end: usize, annotation: ?[]const u8) E![]const u8 {
+        const src = g.src;
+        if (f.name[f.name.len - 1] == '!') return "an effect";
+        var ep: u32 = 0;
+        // The lexer does not know a multi-line string (`\\`).
+        const toks = lex.lexAll(g.a, src, from, end, &ep) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return "does not lex",
+        };
+        if (hasMultiLine(src, toks)) return "multi-line string";
+        if (toks.len < 3 or toks[0].kind != .pipe) return "not a lambda";
+        var ps: std.ArrayList(ScriptFn.Param) = .empty;
+        const close = try splitParams(g.a, toks, &ps) orelse return "not a lambda";
+        f.params = ps.items;
+        if (close + 1 >= toks.len) return "does not lex";
+        if (annotation) |t| {
+            const tys = try annTypes(g.a, t) orelse return "an effect";
+            if (tys.len == ps.items.len) for (ps.items, tys) |*x, ty| {
+                x.ty = ty;
+            };
+        }
+        f.body = codeOf(src, toks[close + 1 ..], true);
+        f.uses = try g.uses(f.body);
+        return "";
+    }
+
+    /// The names that the text `src[from..end]` defines at its top level, appended to `out`:
+    /// each name before a `=`, and each name of a pattern before one (`{ a, b } = r`). In a text
+    /// that does not lex, or with a multi-line string, boink cannot tell a string or a comment
+    /// from code: with a pattern or a `#` in it, each word is one.
+    fn defNames(a: Allocator, src: []const u8, from: usize, end: usize, out: *std.ArrayList([]const u8)) !void {
+        var ep: u32 = 0;
+        const lexed: ?[]const lex.Tok = lex.lexAll(a, src, from, end, &ep) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => null,
+        };
+        if (lexed) |toks| if (!hasMultiLine(src, toks)) {
+            var level: usize = 0;
+            for (toks, 0..) |t, i| {
+                switch (t.kind) {
+                    .lbrace, .lparen, .lbrack => level += 1,
+                    .rbrace, .rparen, .rbrack => level -= 1,
+                    else => {},
+                }
+                // In brackets: a local of a block, or a method of a type.
+                if (t.kind != .eq or i == 0 or level > 0) continue;
+                const b = toks[i - 1];
+                if (b.kind == .lower) try out.append(a, src[b.start..b.end]);
+                if (b.kind != .rbrace and b.kind != .rparen and b.kind != .rbrack) continue;
+                var depth: usize = 0;
+                var k = i;
+                while (k > 0) {
+                    k -= 1;
+                    switch (toks[k].kind) {
+                        .rbrace, .rparen, .rbrack => depth += 1,
+                        .lbrace, .lparen, .lbrack => {
+                            depth -= 1;
+                            if (depth == 0) break;
+                        },
+                        .lower => if (toks[k + 1].kind != .colon) try out.append(a, src[toks[k].start..toks[k].end]),
+                        else => {},
+                    }
+                }
+            }
+            return;
+        };
+        var each_word = std.mem.indexOfScalar(u8, src[from..end], '#') != null;
+        const first = out.items.len;
+        var p = from;
+        while (std.mem.indexOfScalarPos(u8, src[0..end], p, '=')) |eq| {
+            p = eq + 1;
+            if (p < end and (src[p] == '=' or src[p] == '>')) {
+                p += 1;
+                continue;
+            }
+            var q = eq;
+            while (q > from and std.ascii.isWhitespace(src[q - 1])) q -= 1;
+            const e = q;
+            while (q > from and isNameChar(src[q - 1])) q -= 1;
+            if (q < e) try out.append(a, src[q..e]) else if (q > from and std.mem.indexOfScalar(u8, "!<>", src[q - 1]) == null) each_word = true;
+        }
+        if (!each_word) return;
+        // Its own name, which the text starts with, is one definition.
+        out.items.len = first;
+        p = from;
+        var own: []const u8 = "";
+        while (p < end) : (p += 1) {
+            if (!isNameChar(src[p])) continue;
+            const w = p;
+            while (p < end and isNameChar(src[p])) p += 1;
+            if (w == from) own = src[w..p];
+            if (w == from or !std.mem.eql(u8, own, src[w..p])) try out.append(a, src[w..p]);
+        }
+    }
+
+    /// The names that the `import` statements of the scripts expose, also on more than one line.
+    fn exposedIn(a: Allocator, src: []const u8, scripts: []const parse.Script) ![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        for (scripts) |s| {
+            // The words, with no comments.
+            var words: std.ArrayList([]const u8) = .empty;
+            var lines = std.mem.splitScalar(u8, src[s.body.start..s.body.end], '\n');
+            while (lines.next()) |line| {
+                const code = if (std.mem.indexOfScalar(u8, line, '#')) |h| line[0..h] else line;
+                var p: usize = 0;
+                while (p < code.len) : (p += 1) {
+                    if (std.mem.indexOfScalar(u8, "[],", code[p]) != null) try words.append(a, code[p .. p + 1]);
+                    if (std.mem.indexOfScalar(u8, "[], \t\r", code[p]) != null) continue;
+                    const from = p;
+                    while (p + 1 < code.len and std.mem.indexOfScalar(u8, "[], \t\r", code[p + 1]) == null) p += 1;
+                    try words.append(a, code[from .. p + 1]);
+                }
+            }
+            const w = words.items;
+            for (w, 0..) |x, k| {
+                if (!std.mem.eql(u8, x, "import")) continue;
+                // `import X exposing [`, `import X as Y exposing [`
+                var i = k + 2;
+                if (i + 1 < w.len and std.mem.eql(u8, w[i], "as")) i += 2;
+                if (i + 1 >= w.len or !std.mem.eql(u8, w[i], "exposing") or !std.mem.eql(u8, w[i + 1], "[")) continue;
+                i += 2;
+                while (i < w.len and !std.mem.eql(u8, w[i], "]")) : (i += 1) try out.append(a, w[i]);
+            }
+        }
+        return out.items;
+    }
+
+    /// A multi-line string (a line of `\\`) is in the text of `toks`: the lexer does not know it.
+    fn hasMultiLine(src: []const u8, toks: []const lex.Tok) bool {
+        for (toks) |t| if (t.kind == .op and src[t.start] == '\\') return true;
+        return false;
+    }
+
+    /// The parameters of the lambda at `toks[0]` (a `|`); the index of the `|` that closes them.
+    fn splitParams(a: Allocator, toks: []const lex.Tok, out: *std.ArrayList(ScriptFn.Param)) !?usize {
+        var depth: usize = 0;
+        var from: usize = 1;
+        for (toks[1..], 1..) |t, i| switch (t.kind) {
+            .lbrace, .lbrack, .lparen => depth += 1,
+            .rbrace, .rbrack, .rparen => depth -= 1,
+            .comma, .pipe => if (depth == 0) {
+                try out.append(a, .{ .toks = toks[from..i] });
+                from = i + 1;
+                if (t.kind == .pipe) return i;
+            },
+            else => {},
+        };
+        return null;
+    }
+
+    /// The parameter types of an annotation's text `T1, T2 -> R`, each null when boink does
+    /// not read it. No types when it has no `->`. Null: an effect (`=>`).
+    fn annTypes(a: Allocator, text: []const u8) !?[]const ?[]const u8 {
+        var ep: u32 = 0;
+        const toks = lex.lexAll(a, text, 0, text.len, &ep) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return &.{},
+        };
+        var out: std.ArrayList(?[]const u8) = .empty;
+        if (lex.findTop(toks, 0, .fat_arrow) != null) return null;
+        var depth: usize = 0;
+        var from: usize = 0;
+        for (toks, 0..) |t, i| switch (t.kind) {
+            .lbrace, .lbrack, .lparen => depth += 1,
+            .rbrace, .rbrack, .rparen => depth -= 1,
+            .comma, .op => if (depth == 0) {
+                const arrow = t.kind == .op and std.mem.eql(u8, text[t.start..t.end], "->");
+                if (t.kind == .op and !arrow) continue;
+                if (i == from) return &.{};
+                const ty = text[toks[from].start..toks[i - 1].end];
+                // A comment in it is not a part of the type.
+                try out.append(a, if (std.mem.indexOfScalar(u8, ty, '#') == null) ty else null);
+                if (arrow) return out.items;
+                from = i + 1;
+            },
+            else => {},
+        };
+        return &.{};
+    }
+
+    /// The paths that script function `f` reads under its parameter `k`.
+    fn paramReads(g: *Gen, f: *ScriptFn, k: usize) E!Reads {
+        const p = &f.params[k];
+        switch (p.state) {
+            .done => return p.reads,
+            .busy => return .{ .paths = whole_path, .why = try g.print("cannot follow `{s}`: recursion", .{f.name}) },
+            .none => {},
+        }
+        p.state = .busy;
+        p.reads = try g.paramReadsOf(f, p);
+        p.state = .done;
+        return p.reads;
+    }
+
+    fn paramReadsOf(g: *Gen, f: *ScriptFn, p: *const ScriptFn.Param) E!Reads {
+        const src = g.src;
+        const pt = p.toks;
+        const by_pattern: Reads = .{ .paths = whole_path, .why = try g.print("cannot follow `{s}`: pattern", .{f.name}) };
+        var out: std.ArrayList([]const []const u8) = .empty;
+        if (pt.len == 1 and pt[0].kind == .lower) {
+            if (try g.localReads(f, p.text(src), p.ty, &.{}, &out)) |why| return .{ .paths = whole_path, .why = why };
+        } else if (pt.len >= 2 and pt[0].kind == .lbrace and pt[pt.len - 1].kind == .rbrace) {
+            // `{ a, b: c, .. }`
+            const last = pt.len - 1;
+            var i: usize = 1;
+            while (i < last) {
+                if (pt[i].kind == .dotdot) {
+                    // `..rest` and `.. as rest` name what is left.
+                    if (i + 1 != last and !(i + 2 == last and pt[i + 1].kind == .comma)) return by_pattern;
+                    break;
+                }
+                if (pt[i].kind != .lower) return by_pattern;
+                const field = src[pt[i].start..pt[i].end];
+                var local = field;
+                i += 1;
+                if (pt[i].kind == .colon) {
+                    if (pt[i + 1].kind != .lower) return by_pattern;
+                    local = src[pt[i + 1].start..pt[i + 1].end];
+                    i += 2;
+                }
+                if (i < last) {
+                    if (pt[i].kind != .comma) return by_pattern;
+                    i += 1;
+                }
+                const ty = if (p.ty) |t| try g.fieldOfType(t, field) else null;
+                if (try g.localReads(f, local, ty, try g.a.dupe([]const u8, &.{field}), &out)) |why| return .{ .paths = whole_path, .why = why };
+            }
+        } else return by_pattern;
+        // No use: whole, as for a parameter boink cannot follow.
+        if (out.items.len == 0) return .{ .paths = whole_path, .why = try g.print("`{s}` does not use `{s}`", .{ f.name, p.text(src) }) };
+        return .{ .paths = out.items };
+    }
+
+    /// Append the paths that the body of `f` reads under its local `name`, after `pre`. The
+    /// result: why the local is read in a way boink cannot follow, or null.
+    fn localReads(g: *Gen, f: *ScriptFn, name: []const u8, ty: ?[]const u8, pre: []const []const u8, out: *std.ArrayList([]const []const u8)) E!?[]const u8 {
+        if (std.mem.eql(u8, name, "_")) return null;
+        if (!accounted(f.body, f.uses, name)) return try g.print("cannot follow `{s}`: `{s}` has two meanings in it", .{ f.name, name });
+        for (f.uses) |u| if (std.mem.eql(u8, u.name, name)) {
+            const r = try g.usePaths(f.body, f.uses, u, .{ .text = ty }, 0);
+            for (r.paths) |q| {
+                const path = try g.concatPath(pre, q);
+                if (path.len == 0) return if (r.why.len > 0) r.why else try g.print("`{s}` uses `{s}` whole at {f}", .{ f.name, name, g.diag.loc(u.start) });
+                if (!try g.addPath(out, path)) return try g.print("cannot follow `{s}`: it reads more than {d} paths", .{ f.name, max_paths });
+            }
+        };
+        return null;
+    }
+
+    /// The use at token `first` of `c`, with its field chain `path` up to token `next`, is a
+    /// whole argument of a call of a script function (`left(model)`, `visible(filter, t)`):
+    /// the paths that the function reads under it, after `path`. Null: not such an argument.
+    /// `scope_len`: the template names in scope in `c`.
+    fn argReads(g: *Gen, c: Code, us: []const lex.Use, first: usize, next: usize, path: []const []const u8, scope_len: usize) E!?Reads {
+        if (g.fn_whole) return null;
+        const t = c.toks;
+        if (first == 0 or next >= t.len) return null;
+        if (t[next].kind != .comma and t[next].kind != .rparen) return null;
+        if (t[first - 1].kind != .comma and t[first - 1].kind != .lparen) return null;
+        var depth: usize = 0;
+        var arg: usize = 0;
+        var i = first;
+        while (i > 0) {
+            i -= 1;
+            switch (t[i].kind) {
+                .rparen, .rbrack, .rbrace => depth += 1,
+                .lparen, .lbrack, .lbrace => {
+                    if (depth == 0) break;
+                    depth -= 1;
+                },
+                .comma => if (depth == 0) {
+                    arg += 1;
+                },
+                // A lambda before it in the list: the commas of its parameters are not the list's.
+                .pipe => if (depth == 0) return null,
+                else => {},
+            }
+        } else return null;
+        if (t[i].kind != .lparen or t[i].virtual or i == 0) return null;
+        const callee = t[i - 1];
+        if (callee.kind != .lower or callee.effect or callee.end != t[i].start) return null;
+        if (i >= 2) {
+            // `x |> f(model)`, `x->f(model)`: `model` is the second argument. (`x.f(model)`:
+            // `f` is a method, not a free use, below.)
+            const b = t[i - 2];
+            if (b.kind == .op and (std.mem.eql(u8, c.buf[b.start..b.end], "|>") or std.mem.eql(u8, c.buf[b.start..b.end], "->"))) return null;
+        }
+        const name = c.buf[callee.start..callee.end];
+        const f = for (g.fns) |*x| {
+            if (std.mem.eql(u8, x.name, name)) break x;
+        } else return null;
+        // Another thing of that name: a template name, a parameter of the function around, a
+        // local. A local that the scan of free names does not see (`{ f } = r`) is a token
+        // of the name with no call on it.
+        if (g.resolveIn(name, scope_len) != null) return null;
+        for (g.fns) |*h| if (h.why.len == 0 and h.body.toks.ptr == t.ptr) for (h.params) |p| for (p.toks) |tk| if (isWord(c.buf, tk, name)) return null;
+        for (us) |u| {
+            if (u.start == callee.start) break;
+        } else return null;
+        for (t, 0..) |tk, k| if (isWord(c.buf, tk, name) and !(k > 0 and t[k - 1].kind == .dot) and !(k + 1 < t.len and t[k + 1].kind == .lparen and t[k + 1].start == tk.end)) return null;
+        f.called = true;
+        if (f.why.len > 0) return .{ .paths = try g.a.dupe([]const []const u8, &.{path}), .why = try g.print("cannot follow `{s}`: {s}", .{ name, f.why }) };
+        if (arg >= f.params.len) return null;
+        const r = try g.paramReads(f, arg);
+        const o = try g.a.alloc([]const []const u8, r.paths.len);
+        for (r.paths, o) |q, *x| x.* = try g.concatPath(path, q);
+        return .{ .paths = o, .why = r.why };
+    }
+
+    /// The `function` row of `boink explain`: what `f` reads of each parameter.
+    fn explainFn(g: *Gen, o: *std.ArrayList(u8), f: *ScriptFn, lc: diagm.LineCol, json: bool, more: bool) E!void {
+        if (json) {
+            try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"function\", \"what\": \"{s}\", ", .{ g.opts.file, lc.line, lc.col, f.name });
+            if (f.why.len > 0) {
+                try o.appendSlice(g.a, "\"why\": ");
+                try jsonStr(g.a, o, f.why);
+            } else try o.appendSlice(g.a, "\"params\": [");
+        } else {
+            try o.print(g.a, "{s}:{d}:{d}  function  {s}  ", .{ g.opts.file, lc.line, lc.col, f.name });
+            if (f.why.len > 0) try o.print(g.a, "not followed ({s})", .{f.why});
+        }
+        for (if (f.why.len > 0) f.params[0..0] else f.params, 0..) |p, k| {
+            const name = try collapse(g.a, p.text(g.src));
+            const r = try g.paramReads(f, k);
+            var paths: std.ArrayList([]const u8) = .empty;
+            const all = for (r.paths) |q| {
+                if (q.len == 0) break true;
+                const s = try g.joinPath(q[0], q[1..]);
+                if (!inList(paths.items, s)) try paths.append(g.a, s);
+            } else false;
+            if (json) {
+                try o.print(g.a, "{s}{{\"name\": ", .{if (k == 0) "" else ", "});
+                try jsonStr(g.a, o, name);
+                if (all) {
+                    try o.appendSlice(g.a, ", \"reads\": null, \"why\": ");
+                    try jsonStr(g.a, o, r.why);
+                } else for (paths.items, 0..) |s, i| try o.print(g.a, "{s}\"{s}\"", .{ if (i == 0) ", \"reads\": [" else ", ", s });
+                try o.appendSlice(g.a, if (all) "}" else "]}");
+            } else {
+                try o.print(g.a, "{s}{s} reads ", .{ if (k == 0) "" else "; ", name });
+                if (all) try o.print(g.a, "all ({s})", .{r.why}) else try o.appendSlice(g.a, try std.mem.join(g.a, " ", paths.items));
+            }
+        }
+        if (json) try o.print(g.a, "{s}, \"len\": {d}}}{s}\n", .{ if (f.why.len > 0) "" else "]", f.name.len, if (more) "," else "" }) else try o.append(g.a, '\n');
     }
 
     fn bindings(g: *Gen, codes: []const Code, exclude: ?[]const u8) E![]Bound {
@@ -2637,6 +3279,7 @@ pub const Gen = struct {
         // Another code of the same hole can have it, as their names are bound together.
         for (out.items) |*o| for (seen.items) |x| if (!accounted(x.c, x.us, o.name)) {
             o.paths = .empty;
+            o.why = "";
             try o.paths.append(g.a, &.{});
             break;
         };
@@ -2762,14 +3405,17 @@ pub const Gen = struct {
         try key.appendSlice(g.a, result.text.items);
         const deps = g.next_deps;
         g.next_deps = ALL_FIELDS;
+        const why = g.next_why;
+        g.next_why = "";
         // A keys hole sits at its `{#each` with the item already bound: not a point of the template.
         if (g.opts.explain != .none and table != &g.keys) try g.checkScope(loc);
         if (dedup) for (table.items, 0..) |*arm, k| if (std.meta.eql(arm.part, g.cur_part) and std.mem.eql(u8, arm.key, key.items)) {
             try arm.also.append(g.a, loc);
+            if (arm.why.len == 0) arm.why = why;
             arm.deps |= deps;
             return @intCast(k);
         };
-        try table.append(g.a, .{ .loc = loc, .what = what, .lines = lines, .result = result, .key = key.items, .deps = deps, .part = g.cur_part });
+        try table.append(g.a, .{ .loc = loc, .what = what, .lines = lines, .result = result, .key = key.items, .deps = deps, .why = why, .part = g.cur_part });
         return @intCast(table.items.len - 1);
     }
 
@@ -2822,18 +3468,19 @@ pub const Gen = struct {
     /// labels: what a hole reads, what a handler writes (and its write mode), what a
     /// component or plain view reads and writes at its place. "all" says why.
     fn explainReport(g: *Gen) E![]const u8 {
-        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0 };
+        const Row = struct { pos: u32, kind: []const u8, what: []const u8, deps: u64, verb: []const u8 = "", note: []const u8 = "", len: u32 = 0, why: []const u8 = "", fun: ?*ScriptFn = null };
         var rows: std.ArrayList(Row) = .empty;
         for ([_]struct { []const u8, []const Arm }{ .{ "hole", g.texts.items }, .{ "keys", g.keys.items } }) |tbl| {
             for (tbl[1]) |arm| {
-                try rows.append(g.a, .{ .pos = arm.loc, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .note = arm.note });
-                for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .note = arm.note });
+                try rows.append(g.a, .{ .pos = arm.loc, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .note = arm.note, .why = arm.why });
+                for (arm.also.items) |at| try rows.append(g.a, .{ .pos = at, .kind = tbl[0], .what = arm.what, .deps = arm.deps, .note = arm.note, .why = arm.why });
             }
         }
         for (g.ex_handlers.items) |h| try rows.append(g.a, .{ .pos = h.pos, .kind = "handler", .what = h.what, .deps = h.deps });
         for (g.ex_leaves.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = x.kind, .what = x.what, .deps = x.deps, .len = x.len });
         for (g.ex_scopes.items) |sc| try rows.append(g.a, .{ .pos = sc.pos, .kind = "scope", .what = sc.what, .deps = sc.deps, .verb = sc.verb, .note = sc.note });
         for (g.ex_statics.items) |x| try rows.append(g.a, .{ .pos = x.pos, .kind = "static", .what = x.what, .deps = 0 });
+        for (g.fns) |*f| if (f.called) try rows.append(g.a, .{ .pos = f.pos, .kind = "function", .what = f.name, .deps = 0, .len = @intCast(f.name.len), .fun = f });
         std.mem.sort(Row, rows.items, {}, struct {
             fn lt(_: void, x: Row, y: Row) bool {
                 return x.pos < y.pos;
@@ -2848,6 +3495,11 @@ pub const Gen = struct {
             const writes = isWriteKind(r.kind);
             const verb = if (r.verb.len > 0) r.verb else if (writes) "writes" else if (std.mem.eql(u8, r.kind, "scope")) "labels" else "reads";
             const why_kind = if (r.verb.len > 0) "hole" else if (writes) "handler" else r.kind;
+            if (r.fun) |f| {
+                try g.explainFn(&o, f, lc, json, k + 1 < rows.items.len);
+                continue;
+            }
+            const why = if (r.why.len == 0) g.allWhy(why_kind) else if (g.component) try g.print("{s}; it reads the label scope of the use's place", .{r.why}) else r.why;
             if (json) {
                 try o.print(g.a, "  {{\"file\": \"{s}\", \"line\": {d}, \"col\": {d}, \"kind\": \"{s}\", \"what\": ", .{ g.opts.file, lc.line, lc.col, r.kind });
                 try jsonStr(g.a, &o, r.what);
@@ -2856,7 +3508,7 @@ pub const Gen = struct {
                     try o.appendSlice(g.a, "[]");
                 } else if (labels.len == 0) {
                     try o.appendSlice(g.a, "null, \"why\": ");
-                    try jsonStr(g.a, &o, g.allWhy(why_kind));
+                    try jsonStr(g.a, &o, why);
                 } else {
                     try o.append(g.a, '[');
                     var it = std.mem.splitScalar(u8, labels, ' ');
@@ -2884,7 +3536,7 @@ pub const Gen = struct {
                     try o.print(g.a, "{s}:{d}:{d}  {s}  {s}  {s} ", .{ g.opts.file, lc.line, lc.col, r.kind, r.what, verb });
                 if (r.deps == 0) {
                     try o.appendSlice(g.a, "nothing");
-                } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{g.allWhy(why_kind)}) else try o.appendSlice(g.a, labels);
+                } else if (labels.len == 0) try o.print(g.a, "all ({s})", .{why}) else try o.appendSlice(g.a, labels);
                 if (r.note.len > 0) try o.print(g.a, " ({s})", .{r.note});
                 try o.append(g.a, '\n');
             }
@@ -2908,7 +3560,7 @@ pub const Gen = struct {
         }
         if (std.mem.eql(u8, kind, "handler")) return "it writes `model`, or a place boink cannot follow";
         if (std.mem.eql(u8, kind, "scope")) return "no place (`state`, `at`), or a prop that reads `model`";
-        return "it reads `model`, a prop, or a value boink cannot follow: a named function of the model reads all of it";
+        return "it reads all of `model`, a prop, or a value boink cannot follow";
     }
 
     /// The paths of the bits of `mask`, split by a space: the labels of a label scope. "":
@@ -3118,6 +3770,7 @@ pub const Gen = struct {
         const bs = try g.bindings(codes, null);
         const lines = try g.prelude(bs, "boink_m");
         g.next_deps = try g.readSet(bs);
+        g.next_why = boundWhy(bs);
         return g.addArm(&g.texts, true, loc, what, lines, result);
     }
 
@@ -5086,6 +5739,7 @@ pub const Gen = struct {
         }
         const tag_text = try g.tagText(ea);
         g.next_deps = if (g.component) ALL_FIELDS else (try g.boundBits(kb)) | (try g.placeBits(info.src)) | (try g.enclosingBits(kb));
+        if (!g.component) g.next_why = boundWhy(kb);
         const keys = try g.addArm(&g.keys, false, ea.open, tag_text, klines, kr);
         // The stored mark (W5): a root field shown index for index, whose keys read only it,
         // so an edit report of another list cannot match this each.
@@ -6843,6 +7497,7 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
     const pk = private orelse return diag.report(0, "NO MODEL", "There is no `<script lang=\"roc\">` with the model type `Model`.", .{});
     const pinfo = infos.items[pk];
     g.aliases = pinfo.aliases;
+    try g.scanFns(pinfo.copy, file.scripts);
     for (pinfo.aliases) |al| {
         if (std.mem.eql(u8, al.name, g.model)) {
             g.fields = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "MODEL", "`{s}` is not a record type.", .{g.model});
@@ -6931,6 +7586,209 @@ fn jsonStr(a: Allocator, o: *std.ArrayList(u8), s: []const u8) !void {
         else => try o.append(a, ch),
     };
     try o.append(a, '"');
+}
+
+fn testFns(a: Allocator, d: *Diag, src: []const u8) !Gen {
+    d.* = .{ .gpa = a, .file = "T.boink", .src = src };
+    var g: Gen = .{ .a = a, .src = src, .opts = .{ .file = "T.boink", .module = "T" }, .diag = d };
+    const info = try parse.scanScript(a, src, .{ .start = 0, .end = @intCast(src.len) });
+    g.aliases = info.aliases;
+    try g.scanFns(info.copy, &.{.{ .module = false, .component = false, .model = "Model", .body = .{ .start = 0, .end = @intCast(src.len) } }});
+    return g;
+}
+
+/// `name p1 | p2`: the paths that the function reads under each parameter (`*`: whole), or
+/// `name -why` when it is not followed.
+fn testReads(a: Allocator, g: *Gen, o: *std.ArrayList(u8)) !void {
+    for (g.fns) |*f| {
+        try o.print(a, "{s}", .{f.name});
+        if (f.why.len > 0) try o.print(a, " -{s}", .{f.why});
+        for (if (f.why.len > 0) f.params[0..0] else f.params, 0..) |_, k| {
+            if (k > 0) try o.appendSlice(a, " |");
+            for ((try g.paramReads(f, k)).paths) |q| try o.print(a, " {s}", .{if (q.len == 0) "*" else try std.mem.join(a, ".", q)});
+        }
+        try o.append(a, '\n');
+    }
+}
+
+test "script functions (DS1): the types of an annotation" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cases = [_]struct { []const u8, ?[]const u8 }{
+        .{ "Model -> U64", "Model" },
+        .{ "\n\tStr,\n\tList(Todo) -> { a : Str, b : U64 }", "Str;List(Todo)" },
+        .{ "(Model -> Str), Model -> Str", "(Model -> Str);Model" },
+        .{ "{ todos : List(Todo), .. } -> U64", "{ todos : List(Todo), .. }" },
+        .{ "{ todos : List(Todo), # all\n\tn : U64 }, Str -> U64", "?;Str" },
+        .{ "U64", "" },
+        .{ "Model => {}", null },
+        .{ "(Model => {}), Model -> U64", "(Model => {});Model" },
+        .{ "Model, (", "" },
+    };
+    for (cases) |c| {
+        const tys = try Gen.annTypes(a, c[0]);
+        try std.testing.expectEqual(c[1] == null, tys == null);
+        var o: std.ArrayList(u8) = .empty;
+        for (tys orelse continue, 0..) |t, k| try o.print(a, "{s}{s}", .{ if (k == 0) "" else ";", t orelse "?" });
+        try std.testing.expectEqualStrings(c[1].?, o.items);
+    }
+}
+
+test "script functions (DS1): the extent of a definition, by column 0" {
+    const Want = enum { def, annotation, other, body };
+    const cases = [_]struct { []const u8, Want }{
+        .{ "left = |m| m.a", .def },       .{ "left=|m| m.a", .def },
+        .{ "left : Model -> U64", .annotation }, .{ "go! = |m| m.a", .def },
+        .{ "Todo : { id : U64 }", .other }, .{ "Pair(a, b) : (a, b)", .other },
+        .{ "Bag := [A]", .other },         .{ "Bag :: [A]", .other },
+        .{ "expect left(m) == 1", .other }, .{ "import core.Ctx", .other },
+        .{ "else m.filter", .body },       .{ ".concat(m.filter)", .body },
+        .{ "}", .body },                   .{ "", .body },
+        .{ "\tx = m.a", .body },           .{ "Str.inspect(m)", .body },
+        .{ "Ok(x) => m.a", .body },        .{ "a == m.b", .body },
+        .{ "a!= m.b", .body },             .{ "x => m.a", .body },
+        .{ "# x = 1", .body },             .{ "Ok(", .body },
+    };
+    for (cases) |c| try std.testing.expectEqualStrings(@tagName(c[1]), @tagName(Gen.col0(c[0], 0, c[0].len)));
+}
+
+test "script functions (DS1): parameter forms, types, names that are not followed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const src =
+        \\import X exposing [
+        \\  imported,
+        \\]
+        \\
+        \\Todo : { title : Str, done : Bool }
+        \\
+        \\Model : { todos : List(Todo), draft : Str, filter : Str }
+        \\
+        \\plain = |m| m.draft
+        \\fields = |{ draft, filter: f, .. }| draft.concat(f)
+        \\commas = |{
+        \\  draft,
+        \\  filter,
+        \\  ..,
+        \\}| draft.concat(filter)
+        \\open = |{ draft, .. }| draft
+        \\rest = |{ draft, ..r }| draft
+        \\named = |{ draft, .. as r }| draft
+        \\nested = |{ draft: (d, _), .. }| d
+        \\tuple = |(m, n)| m.draft
+        \\ignored = |_, { draft: _d, filter, .. }| filter
+        \\two = |a, b| a.draft.concat(b.filter)
+        \\
+        \\annotated : Model -> U64
+        \\# A comment.
+        \\
+        \\annotated = |m| m.todos.count_if(|t| t.done)
+        \\
+        \\other : Model -> U64
+        \\unannotated = |m| m.todos.count_if(|t| t.done)
+        \\
+        \\count : Model, Str -> U64
+        \\count = |m| m.todos.count_if(|t| t.done)
+        \\
+        \\pattern : Model -> U64
+        \\pattern = |{ todos, .. }| todos.count_if(|t| t.done)
+        \\
+        \\effect : Model => Str
+        \\effect = |m| m.draft
+        \\run! = |m| m.draft
+        \\value = 3
+        \\free = plain
+        \\twice = |m| m.draft
+        \\twice = |m| m.filter
+        \\imported = |m| m.draft
+        \\text = |m|
+        \\  \\ ${m.draft}
+        \\
+        \\cut = |m| {
+        \\  x = m.draft
+        \\y = m.filter
+        \\}
+        \\
+    ;
+    var d: Diag = undefined;
+    var g = try testFns(a, &d, src);
+    var o: std.ArrayList(u8) = .empty;
+    try testReads(a, &g, &o);
+    try std.testing.expectEqualStrings(
+        \\plain draft
+        \\fields draft filter
+        \\commas draft filter
+        \\open draft
+        \\rest *
+        \\named *
+        \\nested *
+        \\tuple *
+        \\ignored * | filter
+        \\two draft | filter
+        \\annotated todos.done
+        \\unannotated todos
+        \\count todos
+        \\pattern todos.done
+        \\effect -an effect
+        \\run! -an effect
+        \\value -not a lambda
+        \\free -not a lambda
+        \\twice -can be defined twice
+        \\twice -can be defined twice
+        \\imported -an imported name
+        \\text -multi-line string
+        \\cut -does not lex
+        \\y -does not lex
+        \\
+    , o.items);
+}
+
+test "script functions (DS1): a name defined two times, a chain of calls" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const twice = [_][]const u8{
+        "left = |m| m.a\n\tleft = |x| x.b\n",
+        "left = |m| m.a\n\nleft\n\t= |m| m.b\n",
+        "  left = |m| m.b\nleft = |m| m.a\n",
+        "left = |m| m.a\n{ left, other } = r\n",
+        "left = |m| m.a\n(left, other) = r\n",
+        "left = |m| m.a\nt =\n\t\\\\ x\n\tleft = |x| x.b\n",
+    };
+    for (twice) |src| {
+        var d: Diag = undefined;
+        const g = try testFns(a, &d, src);
+        try std.testing.expectEqualStrings("left", g.fns[0].name);
+        try std.testing.expectEqualStrings("can be defined twice", g.fns[0].why);
+    }
+    const once = [_][]const u8{
+        // Not definitions: a comment, a comparison, a label, an argument.
+        "# exposing left, left = 3\nleft = |m| m.a\nf = |left2| if left2 == left(3) { left: 1 } else r\n",
+        "# import X exposing [left]\nleft = |m| m.a\n",
+    };
+    for (once) |src| {
+        var d: Diag = undefined;
+        const g = try testFns(a, &d, src);
+        try std.testing.expectEqualStrings("", g.fns[0].why);
+    }
+    // Each function of the chain calls the one before it two times: one path at each level,
+    // not 2, 4, 8, ... (the list is checked at each level, so a fault stops at the second).
+    var o: std.ArrayList(u8) = .empty;
+    try o.appendSlice(a, "f0 = |m| m.a\n");
+    for (1..25) |k| try o.print(a, "f{d} = |m| f{d}(m).concat(f{d}(m))\n", .{ k, k - 1, k - 1 });
+    var d: Diag = undefined;
+    var g = try testFns(a, &d, o.items);
+    for (g.fns) |*f| try std.testing.expectEqual(@as(usize, 1), (try g.paramReads(f, 0)).paths.len);
+    // A path below another one is in it, and past `max_paths` the parameter is whole.
+    o = .empty;
+    try o.appendSlice(a, "p = |m| m.a.concat(m.a.b)\nq = |m| [m.x0");
+    for (1..65) |k| try o.print(a, ", m.x{d}", .{k});
+    try o.appendSlice(a, "]\n");
+    g = try testFns(a, &d, o.items);
+    try std.testing.expectEqual(@as(usize, 1), (try g.paramReads(&g.fns[0], 0)).paths.len);
+    try std.testing.expectEqual(@as(usize, 0), (try g.paramReads(&g.fns[1], 0)).paths[0].len);
 }
 
 test "modifier checks moved from the parser (D1): the same titles, texts and places" {

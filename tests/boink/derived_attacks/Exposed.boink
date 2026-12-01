@@ -1,0 +1,29 @@
+<script lang="roc">
+import core.Ctx
+# import X exposing [left]
+import Other as O exposing [
+	other, # [left]
+	seen,
+]
+
+# A comment that says exposing left, and markup that does, expose nothing; `seen` is imported.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+
+seen = |m| m.draft
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>
+	<p>import X exposing [left]</p>
+	<!-- exposing [left] -->
+	{left(model)} {seen(model)}
+</main>

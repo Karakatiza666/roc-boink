@@ -1,0 +1,4 @@
+Nominal.boink:15:1  function  f  b reads all (`f` uses `b` whole at Nominal.boink:15:9)
+Nominal.boink:18:1  function  g  m reads bag
+Nominal.boink:26:8  hole  text  reads bag
+Nominal.boink:26:17  hole  text  reads bag

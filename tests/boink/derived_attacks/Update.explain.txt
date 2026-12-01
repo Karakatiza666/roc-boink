@@ -1,0 +1,2 @@
+Update.boink:10:1  function  f  m reads all (`f` uses `m` whole at Update.boink:10:13)
+Update.boink:18:8  hole  text  reads all (`f` uses `m` whole at Update.boink:10:13)

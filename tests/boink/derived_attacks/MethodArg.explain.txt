@@ -1,0 +1,2 @@
+MethodArg.boink:10:1  function  f  m reads all (`f` uses `m` whole at MethodArg.boink:10:36)
+MethodArg.boink:18:8  hole  text  reads all (`f` uses `m` whole at MethodArg.boink:10:36)

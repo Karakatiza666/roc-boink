@@ -1,0 +1,4 @@
+[
+  {"file": "NotLambda.boink", "line": 13, "col": 1, "kind": "function", "what": "f", "why": "not a lambda", "len": 1},
+  {"file": "NotLambda.boink", "line": 21, "col": 8, "kind": "hole", "what": "text", "reads": null, "why": "cannot follow `f`: not a lambda"}
+]

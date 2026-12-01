@@ -1,0 +1,5 @@
+Recursion.boink:10:1  function  f  m reads all (cannot follow `f`: recursion)
+Recursion.boink:13:1  function  a  m reads all (cannot follow `a`: recursion)
+Recursion.boink:16:1  function  b  m reads all (cannot follow `a`: recursion)
+Recursion.boink:24:8  hole  text  reads all (cannot follow `f`: recursion)
+Recursion.boink:24:19  hole  text  reads all (cannot follow `a`: recursion)

@@ -1,0 +1,7 @@
+── ● MODEL IN AN ITEM ── Err.boink:18:61
+
+18 | <ul>{#each todos as todo (Str.concat(todo.id.to_str(), left(model)))}<li>{todo.title}</li>{/each}</ul>
+                                                                 ^
+
+`model` in an `{#each}` item reads everything: name the fields it uses.
+

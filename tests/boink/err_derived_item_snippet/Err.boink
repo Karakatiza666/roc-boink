@@ -1,0 +1,22 @@
+<script lang="roc">
+import core.Ctx
+
+# The same through the arguments of a snippet.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str, on : Bool }
+
+left : Model -> Str
+left = |m| m.draft
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all", on: Bool.False }
+</script>
+
+{#snippet two(a, b)}<b>{a} {b}</b>{/snippet}
+<ul>{#each todos as todo (todo.id)}<li>{@render two(left(model), match on {
+	True =>
+		left(model) False => model.filter
+})}</li>{/each}</ul>

@@ -1,0 +1,19 @@
+test "derived: a hidden read; a title write"
+ok 1 expect-text css "#for" "dxA,B"
+ok 2 expect-text css "#forlist" "11A,B"
+ok 3 expect-text css "#arm" "dA,B"
+ok 4 expect-text css "#line" "d# A,B"
+ok 5 expect-text css "#in_for" "dyA,B"
+ok 6 expect-text css "#in_arm" "A,B"
+ok 7 expect-text css "#in_line" "d# A,B"
+ok 8 click css "button" @0
+ok 9 expect-law
+ok 10 expect-text css "#for" "dxZ,B"
+ok 11 expect-text css "#forlist" "11Z,B"
+ok 12 expect-text css "#arm" "dZ,B"
+ok 13 expect-text css "#line" "d# Z,B"
+ok 14 expect-text css "#codes[title='d Z,B']" "a"
+ok 15 expect-text css "#in_for" "dyZ,B"
+ok 16 expect-text css "#in_arm" "Z,B"
+ok 17 expect-text css "#in_line" "d# Z,B"
+passed 17 of 17

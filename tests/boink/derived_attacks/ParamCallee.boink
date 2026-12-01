@@ -1,0 +1,24 @@
+<script lang="roc">
+import core.Ctx
+
+# The callee `left` is a parameter of `f`, not the function of the script.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+left : Model -> Str
+left = |m| m.draft
+
+other : Model -> Str
+other = |m| m.filter
+
+f : (Model -> Str), Model -> Str
+f = |left, m| left(m)
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f(other, model)}</main>

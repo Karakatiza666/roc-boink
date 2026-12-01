@@ -1,0 +1,17 @@
+Hidden.boink:17:1  function  left  m reads draft
+Hidden.boink:20:1  function  left_of  ts reads done
+Hidden.boink:23:1  function  names  not followed (can be defined twice)
+Hidden.boink:26:1  function  in_for  m reads draft todos
+Hidden.boink:35:1  function  in_arm  m reads all (cannot follow `in_arm`: `m` has two meanings in it)
+Hidden.boink:41:1  function  in_line  not followed (multi-line string)
+Hidden.boink:53:15  hole  text  reads draft todos
+Hidden.boink:60:19  hole  text  reads todos todos.done
+Hidden.boink:67:15  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Hidden.boink:71:16  hole  text  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Hidden.boink:74:24  hole  title  reads all (it reads all of `model`, a prop, or a value boink cannot follow)
+Hidden.boink:78:18  hole  text  reads draft todos
+Hidden.boink:79:18  hole  text  reads all (cannot follow `in_arm`: `m` has two meanings in it)
+Hidden.boink:80:19  hole  text  reads all (cannot follow `in_line`: multi-line string)
+Hidden.boink:81:2  keys  {#each todos as todo (todo.id)}  reads todos
+Hidden.boink:81:54  handler  click, item  writes todos[].title
+Hidden.boink:81:73  hole  text  reads todos.title

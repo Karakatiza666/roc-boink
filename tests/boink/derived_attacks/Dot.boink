@@ -1,0 +1,23 @@
+<script lang="roc">
+import core.Ctx
+
+# `bag.f(filter)` is a method of `Bag`: not the function `f` of the script.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), bag : Bag, sub : { draft : Str, filter : Str } }
+
+Bag := { n : U64 }.{
+	f : Bag, { draft : Str, filter : Str } -> Str
+	f = |_, r| r.filter
+}
+
+f : { draft : Str, filter : Str } -> Str
+f = |r| r.draft
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], bag: Bag.{ n: 0 }, sub: { draft: "", filter: "all" } }
+</script>
+
+<main>{bag.f(model.sub)}</main>

@@ -1,0 +1,41 @@
+<script lang="roc">
+import core.Ctx
+
+# Each function calls the one before it two times: one path, not 2 to the 24th.
+Todo : { id : U64, title : Str, done : Bool }
+
+Model : { todos : List(Todo), draft : Str, filter : Str }
+
+f0 = |m| m.draft
+f1 = |m| f0(m).concat(f0(m))
+f2 = |m| f1(m).concat(f1(m))
+f3 = |m| f2(m).concat(f2(m))
+f4 = |m| f3(m).concat(f3(m))
+f5 = |m| f4(m).concat(f4(m))
+f6 = |m| f5(m).concat(f5(m))
+f7 = |m| f6(m).concat(f6(m))
+f8 = |m| f7(m).concat(f7(m))
+f9 = |m| f8(m).concat(f8(m))
+f10 = |m| f9(m).concat(f9(m))
+f11 = |m| f10(m).concat(f10(m))
+f12 = |m| f11(m).concat(f11(m))
+f13 = |m| f12(m).concat(f12(m))
+f14 = |m| f13(m).concat(f13(m))
+f15 = |m| f14(m).concat(f14(m))
+f16 = |m| f15(m).concat(f15(m))
+f17 = |m| f16(m).concat(f16(m))
+f18 = |m| f17(m).concat(f17(m))
+f19 = |m| f18(m).concat(f18(m))
+f20 = |m| f19(m).concat(f19(m))
+f21 = |m| f20(m).concat(f20(m))
+f22 = |m| f21(m).concat(f21(m))
+f23 = |m| f22(m).concat(f22(m))
+f24 = |m| f23(m).concat(f23(m))
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| { todos: [], draft: "", filter: "all" }
+</script>
+
+<main>{f24(model)}</main>
