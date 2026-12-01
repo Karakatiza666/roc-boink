@@ -101,5 +101,6 @@ shot stopwatch_tpl
 release counter_tpl
 release stopwatch_tpl
 release http_fetch_tpl
+release about_tpl
 outside
 safari
