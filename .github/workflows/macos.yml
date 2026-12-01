@@ -5,6 +5,7 @@
 #   wave 1: host, engine, typecheck, check, lives (lives caches the test host for wave 2)
 #   wave 2: apps, specs (with the bundles), timings, releases, safari
 #   wave 3: outside, probe, release-sdk, axprobe, keysprobe
+#   wave 4: release-sdk-clt26 (macos-26, the archive of release-sdk)
 # A job whose needs are all skipped starts at once, so a list of wave 3 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps, specs and releases in wave 2 (peak 8).
 name: macos
@@ -47,6 +48,7 @@ jobs:
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
       axprobe: ${{ steps.pick.outputs.axprobe }}
+      release_sdk_clt26: ${{ steps.pick.outputs.release_sdk_clt26 }}
       keysprobe: ${{ steps.pick.outputs.keysprobe }}
       release_sdk: ${{ steps.pick.outputs.release_sdk }}
       release_sdk_upload: ${{ steps.pick.outputs.release_sdk_upload }}
@@ -89,6 +91,7 @@ jobs:
             out release_sdk has release-sdk
             out oses oses
             out release_sdk_upload has release-sdk-upload
+            out release_sdk_clt26 has release-sdk-clt26
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -702,6 +705,46 @@ jobs:
             dist/macos-${{ env.VERSION }}/manifest-macos.json
           retention-days: 7
 
+  # A user's build from the archive of release-sdk (its artifact, with the line release-sdk-upload) on macos-26
+  # with the real Command Line Tools 26: no host is built here. No archive, or no such tools, is red.
+  release-sdk-clt26:
+    needs: [select, release-sdk]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.release_sdk_clt26 == 'true') }}
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      VERSION: 0.0.1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-macos
+          path: dist/macos-0.0.1
+      - name: the archive and the bundles are those of manifest-macos.json
+        shell: bash
+        run: |
+          ls -l "dist/macos-$VERSION"
+          python3 -I -c 'import hashlib, json, os, sys; d = sys.argv[1]; m = json.load(open(d + "/manifest-macos.json"))["files"]; bad = [f["file"] for f in m if hashlib.sha256(open(os.path.join(d, f["file"]), "rb").read()).hexdigest() != f["sha256"]]; names = sorted(f["name"] for f in m); extra = set(os.listdir(d)) - {f["file"] for f in m} - {"manifest-macos.json"}; print(names, "wrong sha256:", bad, "extra:", extra); sys.exit(bool(bad or extra or names != ["roc-boink-appkit", "roc-boink-core", "roc-boink-macos"]))' "dist/macos-$VERSION" 2>&1 | tee clt26-archive.log
+      - name: what the image has
+        if: always()
+        shell: bash
+        run: |
+          { sw_vers; ls -d /Library/Developer/CommandLineTools /Library/Developer/CommandLineTools/SDKs/* /Applications/Xcode*.app 2>&1 || true; pkgutil --pkgs | grep CLTools || echo "no CLTools package"; } 2>&1 | tee clt26-found.log
+      - name: user half, Command Line Tools 26
+        shell: bash
+        run: |
+          [ -d /Library/Developer/CommandLineTools ] || { echo "::error::no Command Line Tools on this image: $(tr '\n' ' ' < clt26-found.log)"; exit 1; }
+          sudo xcode-select -s /Library/Developer/CommandLineTools
+          unset DEVELOPER_DIR SDKROOT TOOLCHAINS
+          scripts/package-macos.sh user-build clt26 "dist/macos-$VERSION" "$RUNNER_TEMP/user/clt26" 2>&1 | tee user-clt26.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-release-sdk-clt26
+          path: '*.log'
+          retention-days: 7
+
   # The accessibility tree of a release app as another process sees it, with Calculator as the control
   # (scripts/macos-release.sh axprobe). The build gates; what the probe saw is a report.
   axprobe:
@@ -1003,7 +1046,7 @@ jobs:
   # ubuntu (no Mac minutes) and fails the run only for a real failure.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, axprobe, keysprobe, probe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, release-sdk-clt26, axprobe, keysprobe, probe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

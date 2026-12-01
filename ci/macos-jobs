@@ -48,6 +48,8 @@
 #              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify),
 #              with the Command Line Tools 16.4 and with the SDK of Xcode 26.3; no archive upload
 #   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
+#   release-sdk-clt26  with release-sdk and release-sdk-upload: a user's build from that archive on macos-26
+#              with the Command Line Tools 26; it gates, and is red when the image has no such tools
 #   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
 #   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with

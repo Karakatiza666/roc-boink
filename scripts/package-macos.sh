@@ -91,7 +91,7 @@ die() { echo "package-macos: $*" >&2; exit 1; }
 #            that the user's SDK lacks
 #   xcode26  the SDK 26.x of an Xcode, not of the Command Line Tools
 user_tools() {
-	local path version
+	local path version pkg
 	[ -z "${DEVELOPER_DIR:-}${SDKROOT:-}${TOOLCHAINS:-}" ] || die "user-tools: DEVELOPER_DIR, SDKROOT or TOOLCHAINS is set, and wins over xcode-select"
 	path=$(xcrun --sdk macosx --show-sdk-path) || die "user-tools: no SDK"
 	version=$(xcrun --sdk macosx --show-sdk-version) || die "user-tools: no SDK version"
@@ -109,7 +109,15 @@ user_tools() {
 		case $path in /Applications/Xcode*.app/*) ;; *) die "user-tools: the SDK is not an Xcode's" ;; esac
 		echo "package-macos: user-tools: this is the Xcode SDK $version, NOT the Command Line Tools'" >&2
 		;;
-	*) die "user-tools: no set $1 (clt16, xcode26)" ;;
+	clt26)
+		case $path in "$CLT"/*) ;; *) die "user-tools: the SDK is not the Command Line Tools' ($CLT): $path" ;; esac
+		[ "$(xcode-select -p)" = "$CLT" ] || die "user-tools: the developer dir is not $CLT: $(xcode-select -p)"
+		pkg=$(pkgutil --pkg-info=com.apple.pkg.CLTools_Executables) || die "user-tools: no package com.apple.pkg.CLTools_Executables: the Command Line Tools are not installed"
+		printf '%s\n' "$pkg" | sed 's/^/package-macos: user-tools clt26: pkgutil: /' >&2
+		case $pkg in *"version: 26."*) ;; *) die "user-tools: the Command Line Tools are not 26.x" ;; esac
+		[ "${version%%.*}" = 26 ] || die "user-tools: the SDK $version is not 26.x"
+		;;
+	*) die "user-tools: no set $1 (clt16, clt26, xcode26)" ;;
 	esac
 }
 
@@ -122,7 +130,7 @@ readme_lines() { # README
 }
 
 user_build() {
-	[ $# -eq 3 ] || die "usage: scripts/package-macos.sh user-build clt16|xcode26 OUT_DIR DIR"
+	[ $# -eq 3 ] || die "usage: scripts/package-macos.sh user-build clt16|clt26|xcode26 OUT_DIR DIR"
 	local set=$1 out=$2 dir=$3 want file got top code=0 line lines=() ran= pid i
 	user_tools "$set"
 	read -r want file <<< "$(python3 -I -c 'import json, sys; print(*[(f["sha256"], f["file"]) for f in json.load(open(sys.argv[1]))["files"] if f["name"] == "roc-boink-macos"][0])' "$out/manifest-macos.json")"
