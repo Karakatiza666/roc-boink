@@ -43,8 +43,9 @@
 #              only for a run that checks the version (macos-26: arm64, Xcode 26.3 present)
 #   release-sdk  the macOS release SDK (scripts/package-macos.sh sdk 0.0.1) from a fresh release
 #              host and its test code check, then a user's build of counter_tpl from the
-#              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify);
-#              artifact release-macos
+#              unpacked archive (stubs, build, BOINK_TIMING launch, bundle, codesign --verify),
+#              with the Command Line Tools 16.4 and with the SDK of Xcode 26.3; no archive upload
+#   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
 engine
 check
 typecheck

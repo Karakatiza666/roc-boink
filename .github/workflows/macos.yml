@@ -41,6 +41,7 @@ jobs:
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
       release_sdk: ${{ steps.pick.outputs.release_sdk }}
+      release_sdk_upload: ${{ steps.pick.outputs.release_sdk_upload }}
     steps:
       - uses: actions/checkout@v7
       - id: pick
@@ -68,6 +69,7 @@ jobs:
             echo "safari=$(has safari)"
             echo "release_sdk=$(has release-sdk)"
             echo "oses=$(list os | python3 -c 'import json,sys; print(json.dumps(["macos-15"] + [o for o in json.load(sys.stdin) if o != "macos-15"]))')"
+            echo "release_sdk_upload=$(has release-sdk-upload)"
           } >> "$GITHUB_OUTPUT"
       # `app <name>` lines: the apps job runs each named app in the step mode; `spec <app>
       # <name>` lines: the specs job runs each spec of an app (step M3).
@@ -631,13 +633,13 @@ jobs:
   # which then removes that build); then the release build, built fresh with no cache, and its
   # test code check (0 B of the test build: scripts/package-macos.sh host-check); then
   # scripts/package-macos.sh sdk 0.0.1, which bundles roc-boink-core and roc-boink-appkit as
-  # scripts/release.sh does and writes manifest-macos.json. Then a user's build in
-  # $RUNNER_TEMP/user from the unpacked archive only: the bundles go into an empty Roc cache
-  # from 127.0.0.1 (their release URLs are not uploaded yet), bin/boink-macos-stubs, counter_tpl
-  # built with the SDK's bin/boink and launched with BOINK_TIMING=1 (exit 0 after its first
-  # turn), bundled with bin/boink-macos-bundle, and the signature verified. Artifact
-  # `release-macos`: the archive and manifest-macos.json (scripts/release-check-macos.sh
-  # compares it with release.sh's manifest.json).
+  # scripts/release.sh does and writes manifest-macos.json. Then a user's build twice
+  # from that archive only, in $RUNNER_TEMP/user (scripts/package-macos.sh user-build): the
+  # bundles go into an empty Roc cache from 127.0.0.1 (their release URLs are not uploaded yet),
+  # bin/boink-macos-stubs, counter_tpl built with the SDK's bin/boink, launched with
+  # BOINK_TIMING=1 (exit 0 after its first turn), bundled, and the signature verified. The logs,
+  # sizes, hashes and manifest-macos.json are uploaded; the archive only with the line
+  # `release-sdk-upload` (artifact `release-macos`).
   release-sdk:
     needs: select
     if: needs.select.outputs.release_sdk == 'true'
@@ -667,41 +669,34 @@ jobs:
       - name: package
         shell: bash
         run: scripts/package-macos.sh sdk "$VERSION" 2>&1 | tee package.log
-      - name: unpack as a user, prime an empty Roc cache
+      # Two stub sets, one archive. Each half unsets DEVELOPER_DIR, which would win over
+      # xcode-select. The second runs also when the first fails, and both must pass.
+      - name: user half, Command Line Tools 16.4
+        id: user16
         shell: bash
         run: |
-          user=$RUNNER_TEMP/user
-          rm -rf "$user"
-          mkdir -p "$user/home"
-          tar -C "$user" -xzf "dist/macos-$VERSION/roc-boink-macos-$VERSION-arm64-macos.tar.gz"
-          (cd "$user/roc-boink-macos-$VERSION" && find . -type f)
-          scripts/package-macos.sh prime "$user/home" "dist/macos-$VERSION" 2>&1 | tee prime.log
-      - name: stubs, build, launch and bundle from the SDK
-        shell: bash
-        working-directory: ${{ runner.temp }}/user/roc-boink-macos-${{ env.VERSION }}
-        env:
-          XDG_CACHE_HOME: ${{ runner.temp }}/user/home/.cache
-          ROC: ${{ github.workspace }}/tools/roc/roc
-        run: |
-          log=$GITHUB_WORKSPACE/user.log
-          # A user's tools: the select-xcode action's DEVELOPER_DIR would win over xcode-select.
           sudo xcode-select -s /Library/Developer/CommandLineTools
           unset DEVELOPER_DIR SDKROOT TOOLCHAINS
-          "$GITHUB_WORKSPACE/scripts/package-macos.sh" user-tools 2>&1 | tee "$log"
-          bin/boink-macos-stubs 2>&1 | tee -a "$log"
-          bin/boink build --output=build/Counter examples/counter_tpl/app.roc 2>&1 | tee -a "$log"
-          test -x build/Counter
-          code=0
-          # At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
-          BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 build/Counter > timing.out 2> timing.err || code=$?
-          sed 's/^/  /' timing.err | head -40 | tee -a "$log"
-          echo "launch: exit $code" | tee -a "$log"
-          test "$code" = 0
-          grep -q '^boink-timing:' timing.err
-          bin/boink-macos-bundle --exe build/Counter --app examples/counter_tpl --id dev.boink.counter --version "$VERSION" 2>&1 | tee -a "$log"
-          codesign --verify --strict build/Counter.app
-          codesign -dv build/Counter.app 2>&1 | tee -a "$log"
+          scripts/package-macos.sh user-build clt16 "dist/macos-$VERSION" "$RUNNER_TEMP/user/clt16" 2>&1 | tee user-clt16.log
+      # The Xcode SDK, not the Command Line Tools 26: those are on the macos-26 image, which has
+      # no Xcode 16.4 to build the archive with.
+      - name: user half, the SDK of Xcode 26.3 (not the Command Line Tools)
+        if: ${{ !cancelled() && (steps.user16.outcome == 'success' || steps.user16.outcome == 'failure') }}
+        shell: bash
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          unset DEVELOPER_DIR SDKROOT TOOLCHAINS
+          scripts/package-macos.sh user-build xcode26 "dist/macos-$VERSION" "$RUNNER_TEMP/user/xcode26" 2>&1 | tee user-xcode26.log
+      - name: sizes and hashes
+        if: always()
+        shell: bash
+        run: |
+          if [ -d "dist/macos-$VERSION" ]; then
+            (cd "dist/macos-$VERSION" && ls -l && shasum -a 256 -- *) 2>&1 | tee release-files.log
+          fi
+      # The archive leaves the runner only with the line `release-sdk-upload` in ci/macos-jobs.
       - uses: actions/upload-artifact@v7
+        if: needs.select.outputs.release_sdk_upload == 'true'
         with:
           name: release-macos
           path: |
@@ -713,7 +708,9 @@ jobs:
         if: always()
         with:
           name: log-release-sdk
-          path: '*.log'
+          path: |
+            *.log
+            dist/macos-${{ env.VERSION }}/manifest-macos.json
           retention-days: 7
 
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a

@@ -51,7 +51,7 @@ The test build has the step mode (`BOINK_STEPS=FILE`), the spec mode, and counte
 
 ## Build an app from the SDK
 
-The release SDK `roc-boink-macos-VERSION-arm64-macos.tar.gz` holds the platform with a prebuilt `libhost.a` (the release build), `bin/boink`, `bin/boink-macos-stubs`, `bin/boink-macos-bundle` and `examples/counter_tpl`. You need an Apple silicon Mac with macOS 15 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed) and `roc` `nightly-2026-11-15-f25da45` on PATH.
+The release SDK `roc-boink-macos-VERSION-arm64-macos.tar.gz` holds the platform with a prebuilt `libhost.a` (the release build), `bin/boink`, `bin/boink-macos-stubs`, `bin/boink-macos-bundle` and `examples/counter_tpl`. You need an Apple silicon Mac with macOS 15 or newer, the Command Line Tools (`xcode-select --install`; Xcode is not needed) and `roc` `nightly-2026-11-15-f25da45` on PATH. The host is built with Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the stubs of the Command Line Tools 16.4 (SDK 15.5, the oldest checked) and of the SDK 26.2 of Xcode 26.3 (not of the Command Line Tools 26).
 
 ```sh
 curl -LO https://github.com/Karakatiza666/roc-boink/releases/download/0.0.1/roc-boink-macos-0.0.1-arm64-macos.tar.gz   # curl sets no quarantine flag

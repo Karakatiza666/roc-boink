@@ -48,9 +48,12 @@
 #       15.0 (scripts/macos-minos.py); and the Command Line Tools' SDK, 15.5 or older, exports
 #       each undefined _swift_ symbol (scripts/macos-undefined.py): a host built with a newer
 #       Swift than the user's SDK does not link. macOS only.
-#   scripts/package-macos.sh user-tools
+#   scripts/package-macos.sh user-tools clt16|xcode26
 #       print the selected developer directory, SDK and swiftc, and fail unless they are the
-#       Command Line Tools with SDK 15.5 or older. macOS only.
+#       Command Line Tools with SDK 15.5 or older (clt16), or an Xcode's SDK 26.x (xcode26).
+#   scripts/package-macos.sh user-build clt16|xcode26 OUT_DIR DIR
+#       user-tools, then a user's build of counter_tpl in DIR (absolute) from OUT_DIR's archive:
+#       stubs, boink build, launch, bundle, codesign --verify. macOS only.
 #   scripts/package-macos.sh prime HOME OUT_DIR
 #       put the bundles of OUT_DIR/manifest-macos.json into the Roc cache of HOME
 #       (HOME/.cache/roc/packages) from a server on 127.0.0.1, as a download of their
@@ -79,19 +82,62 @@ CLT=${CLT:-/Library/Developer/CommandLineTools}
 
 die() { echo "package-macos: $*" >&2; exit 1; }
 
-# user_tools: the tools of the user half of the release-sdk job are the Command Line Tools with the
-# promised SDK or an older one, so that a newer Xcode cannot hide a symbol the user's SDK lacks.
+# user_tools SET: the selected tools are those of a stub set the release check links with.
+#   clt16    the Command Line Tools with SDK 15.5 or older: a newer one would hide a symbol
+#            that the user's SDK lacks
+#   xcode26  the SDK 26.x of an Xcode, not of the Command Line Tools
 user_tools() {
 	local path version
 	[ -z "${DEVELOPER_DIR:-}${SDKROOT:-}${TOOLCHAINS:-}" ] || die "user-tools: DEVELOPER_DIR, SDKROOT or TOOLCHAINS is set, and wins over xcode-select"
 	path=$(xcrun --sdk macosx --show-sdk-path) || die "user-tools: no SDK"
 	version=$(xcrun --sdk macosx --show-sdk-version) || die "user-tools: no SDK version"
-	echo "package-macos: user-tools: developer dir $(xcode-select -p), SDK $version at $path" >&2
+	echo "package-macos: user-tools $1: developer dir $(xcode-select -p), SDK $version at $path" >&2
 	swiftc --version >&2 || die "user-tools: no swiftc"
-	case $path in "$CLT"/*) ;; *) die "user-tools: the SDK is not the Command Line Tools' ($CLT)" ;; esac
 	[[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "user-tools: the SDK version '$version' is not a version"
-	python3 -I -c 'import sys; a, b = ([int(p) for p in (v.split(".") + ["0"])[:2]] for v in sys.argv[1:]); sys.exit(a > b)' "$version" "$PROMISED_SDK" \
-		|| die "user-tools: the SDK $version is newer than the promised $PROMISED_SDK"
+	case $1 in
+	clt16)
+		case $path in "$CLT"/*) ;; *) die "user-tools: the SDK is not the Command Line Tools' ($CLT)" ;; esac
+		python3 -I -c 'import sys; a, b = ([int(p) for p in (v.split(".") + ["0"])[:2]] for v in sys.argv[1:]); sys.exit(a > b)' "$version" "$PROMISED_SDK" \
+			|| die "user-tools: the SDK $version is newer than the promised $PROMISED_SDK"
+		;;
+	xcode26)
+		[ "${version%%.*}" = 26 ] || die "user-tools: the SDK $version is not 26.x"
+		case $path in /Applications/Xcode*.app/*) ;; *) die "user-tools: the SDK is not an Xcode's" ;; esac
+		echo "package-macos: user-tools: this is the Xcode SDK $version, NOT the Command Line Tools'" >&2
+		;;
+	*) die "user-tools: no set $1 (clt16, xcode26)" ;;
+	esac
+}
+
+# user_build SET OUT_DIR DIR: what a user does, in DIR, with the archive of OUT_DIR alone and the
+# selected tools: unpack, stubs, boink build, launch, bundle, codesign --verify.
+user_build() {
+	[ $# -eq 3 ] || die "usage: scripts/package-macos.sh user-build clt16|xcode26 OUT_DIR DIR"
+	local set=$1 out=$2 dir=$3 want file got top code=0
+	user_tools "$set"
+	read -r want file <<< "$(python3 -I -c 'import json, sys; print(*[(f["sha256"], f["file"]) for f in json.load(open(sys.argv[1]))["files"] if f["name"] == "roc-boink-macos"][0])' "$out/manifest-macos.json")"
+	got=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$out/$file")
+	[ -n "$want" ] && [ "$got" = "$want" ] || die "user-build: $file is not the archive of manifest-macos.json"
+	echo "package-macos: user-build $set: $file $got" >&2
+	rm -rf "${dir:?}"
+	mkdir -p "$dir/home"
+	prime "$dir/home" "$out"
+	tar -C "$dir" -xzf "$out/$file"
+	top=$dir/${file%-arm64-macos.tar.gz}
+	cd "$top"
+	[ -z "$(find . -name '*.tbd')" ] || die "user-build: the archive has stubs"
+	export XDG_CACHE_HOME=$dir/home/.cache ROC=$roc
+	bin/boink-macos-stubs || die "user-build $set: boink-macos-stubs failed"
+	bin/boink build --output=build/Counter examples/counter_tpl/app.roc || die "user-build $set: boink build failed"
+	[ -x build/Counter ] || die "user-build $set: boink build made no program"
+	# At most 60 s (macOS has no timeout(1)): perl's alarm ends the app.
+	BOINK_TIMING=1 perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 60 build/Counter > timing.out 2> timing.err || code=$?
+	sed -n '1,40s/^/  /p' timing.err
+	[ $code = 0 ] || die "user-build $set: the launch exits $code"
+	grep -q '^boink-timing:' timing.err || die "user-build $set: the launch has no boink-timing line"
+	bin/boink-macos-bundle --exe build/Counter --app examples/counter_tpl --id dev.boink.counter --version 0.0.1 || die "user-build $set: boink-macos-bundle failed"
+	codesign --verify --strict build/Counter.app || die "user-build $set: the signature does not hold"
+	echo "package-macos: user-build $set: linked, launched, bundled, verified" >&2
 }
 
 host_control() {
@@ -199,8 +245,10 @@ The host is prebuilt (\`platforms/macos/targets/arm64mac/libhost.a\`, the Swift 
 the Zig engine adapter). You need:
 
 - an Apple silicon Mac with macOS 15 or newer;
-- the Command Line Tools (\`xcode-select --install\`), tested with 16.4 (SDK $PROMISED_SDK); older
-  ones are not tested; Xcode is not needed;
+- the Command Line Tools (\`xcode-select --install\`); Xcode is not needed. The host is built with
+  Swift 6.1.2 (Xcode 16.4). The release check links, launches and bundles an app with the
+  stubs of the Command Line Tools 16.4 (SDK $PROMISED_SDK, the oldest checked) and of the
+  SDK 26.2 of Xcode 26.3 (not of the Command Line Tools 26);
 - \`roc\` $nightly on PATH.
 
 ## Once: the link stubs
@@ -392,7 +440,8 @@ cmd=${1:-}
 shift || true
 case $cmd in
 sdk) sdk "$@" ;;
-user-tools) user_tools ;;
+user-tools) user_tools "${1:-}" ;;
+user-build) user_build "$@" ;;
 host-control) host_control ;;
 host-check) host_check ;;
 prime) prime "$@" ;;
