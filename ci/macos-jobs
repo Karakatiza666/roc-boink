@@ -50,6 +50,8 @@
 #   release-sdk-upload  with release-sdk: upload the archive too (artifact release-macos)
 #   axprobe    the accessibility trees of Counter, Stopwatch, Http_fetch and Gallery and, as the control, of
 #              Calculator, read by another process (scripts/macos-axprobe.swift) and by System Events; a report
+#   keysprobe  undo, redo and Tab as real keys from outside (System Events) on Todos.app and Gallery.app, with
+#              TextEdit as the control; a report
 # This run only (the full list is in ci/macos-jobs.full): 1 Mac runner, then 2, then 3.
 typecheck
 keys todos_tpl

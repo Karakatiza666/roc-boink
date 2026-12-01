@@ -4,7 +4,7 @@
 # At most 5 macOS runners at once (GitHub's macOS arm64 capacity), in waves chained by needs:
 #   wave 1: host, engine, typecheck, check, lives (lives caches the test host for wave 2)
 #   wave 2: apps, specs (with the bundles), timings, releases, safari
-#   wave 3: outside, probe, release-sdk, axprobe
+#   wave 3: outside, probe, release-sdk, axprobe, keysprobe
 # A job whose needs are all skipped starts at once, so a list of wave 3 jobs alone has no waves.
 # A `os macos-26` line adds one runner to each of apps, specs and releases in wave 2 (peak 8).
 name: macos
@@ -47,6 +47,7 @@ jobs:
       outside: ${{ steps.pick.outputs.outside }}
       safari: ${{ steps.pick.outputs.safari }}
       axprobe: ${{ steps.pick.outputs.axprobe }}
+      keysprobe: ${{ steps.pick.outputs.keysprobe }}
       release_sdk: ${{ steps.pick.outputs.release_sdk }}
       release_sdk_upload: ${{ steps.pick.outputs.release_sdk_upload }}
     steps:
@@ -84,6 +85,7 @@ jobs:
             out outside has outside
             out safari has safari
             out axprobe has axprobe
+            out keysprobe has keysprobe
             out release_sdk has release-sdk
             out oses oses
             out release_sdk_upload has release-sdk-upload
@@ -749,6 +751,57 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
+  # Undo, redo and Tab as real keys on the release bundles, with TextEdit as the control
+  # (scripts/macos-release.sh keysprobe). The build gates; what the probe saw is a report.
+  keysprobe:
+    needs: [select, apps, specs, timings, releases, safari]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.keysprobe == 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-mac
+      - uses: ./.github/actions/select-xcode
+      - uses: actions/cache@v6
+        id: libhost
+        with:
+          path: platforms/macos/targets/arm64mac
+          key: libhost-arm64mac-${{ env.XCODE }}-${{ hashFiles('platforms/macos/host/*.swift', 'platforms/macos/engine/**', 'platforms/dvui/host/sched.zig', 'platforms/dvui/host/fiber.zig', 'platforms/dvui/host/guard.zig', 'hostlib/engine/**', 'hostlib/store.zig', 'build.zig', 'build.zig.zon', 'scripts/macos.sh', 'scripts/macos-sysroot.py', 'scripts/fetch-tools.sh') }}
+      - name: host (release)
+        if: steps.libhost.outputs.cache-hit != 'true'
+        shell: bash
+        run: scripts/macos.sh host 2>&1 | tee host.log
+      - name: build boink
+        shell: bash
+        run: tools/zig/zig build boink 2>&1 | tee boink-build.log
+      - name: build and bundle the apps
+        shell: bash
+        run: |
+          for app in todos_tpl gallery_tpl; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
+      - name: the keys from outside
+        id: keys
+        continue-on-error: true
+        # At most 300 s for each of three apps.
+        timeout-minutes: 16
+        shell: bash
+        run: scripts/macos-release.sh keysprobe < /dev/null 2>&1 | tee keysprobe.log
+      - name: warning of the report
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .tmp/release/summary.md ]; then cat .tmp/release/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          scripts/macos-outcomes.sh warn "keys from outside=${{ steps.keys.outcome }}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: keysprobe
+          path: |
+            *.log
+            .tmp/release/*.log
+            .tmp/release/*.md
+          include-hidden-files: true
+          retention-days: 7
+
   # T4f (plan M5): the fiber probe. platforms/dvui/host/fiber.zig (aarch64 switch) under a
   # running NSApplication: an NSTimer's callbacks resume one task at a time, 100 tasks.
   probe:
@@ -948,7 +1001,7 @@ jobs:
   # ubuntu (no Mac minutes) and fails the run only for a real failure.
   summary:
     if: ${{ always() }}
-    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, axprobe, probe, outside, safari]
+    needs: [select, engine, check, typecheck, host, apps, specs, timings, lives, releases, release-sdk, axprobe, keysprobe, probe, outside, safari]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:

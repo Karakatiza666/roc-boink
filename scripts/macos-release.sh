@@ -83,7 +83,7 @@ lim() { perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$@"; }
 # never into the result, which the checks search.
 ax_script() {
 	local code=0
-	lim 40 osascript 2> "$REL/ax.err" || code=$?
+	lim "${AX_LIM:-40}" osascript 2> "$REL/ax.err" || code=$?
 	[ $code = 0 ] || echo "osascript: exit $code" >> "$REL/ax.err"
 	[ ! -s "$REL/ax.err" ] || sed "s/^/- $1: /" "$REL/ax.err" | tee -a "$SUMMARY" >&2
 	return $code
@@ -456,7 +456,170 @@ axprobe() { # app...
 	return $bad
 }
 
+# One key to NAME from outside, then what another process reads: the focused element's role, value,
+# title and description, and the title and state of the first two items of the Edit menu (Undo,
+# Redo), one line with "; " between. At most 12 s. The key goes out only when NAME is frontmost.
+key_read() { # name applescript-of-the-key
+	AX_LIM=12 ax_script "key_read" <<APPLESCRIPT
+on line1(t)
+	set AppleScript's text item delimiters to {linefeed, return, tab}
+	set p to text items of t
+	set AppleScript's text item delimiters to "\\\\n"
+	set t to p as text
+	set AppleScript's text item delimiters to ""
+	return t
+end line1
+set out to ""
+tell application "System Events"
+	if frontmost of process "$1" is false then
+		set frontmost of process "$1" to true
+		delay 0.4
+	end if
+	if frontmost of process "$1" is false then error "not frontmost, the key was not sent"
+	$2
+	delay 0.4
+	tell process "$1"
+		set v to "<unread>"
+		set d to ""
+		try
+			set f to value of attribute "AXFocusedUIElement"
+			set d to (value of attribute "AXRole" of f) as text
+			try
+				set d to d & " title=" & ((value of attribute "AXTitle" of f) as text)
+			end try
+			try
+				set d to d & " description=" & ((value of attribute "AXDescription" of f) as text)
+			end try
+			try
+				set v to (value of attribute "AXValue" of f) as text
+			on error m number n
+				log (n as text) & " value: " & m
+			end try
+		on error m number n
+			log (n as text) & " focused element: " & m
+		end try
+		repeat with i from 1 to 2
+			try
+				set e to menu item i of menu 1 of menu bar item "Edit" of menu bar 1
+				set out to out & "; item " & (i as text) & " \"" & (name of e) & "\" enabled " & (enabled of e as text)
+			on error m number n
+				log (n as text) & " Edit item " & (i as text) & ": " & m
+			end try
+		end repeat
+	end tell
+end tell
+return "value=[" & my line1(v) & "]; focus " & my line1(d) & out
+APPLESCRIPT
+}
+
+# The first element of ROLE in the window of NAME takes the focus, or ("press" DESCRIPTION) is pressed.
+key_focus() { # name role press|focus description
+	local act='set focused of e to true'
+	[ "$3" = focus ] || act='perform action "AXPress" of e'
+	AX_LIM=20 ax_script "key_focus $2" <<APPLESCRIPT
+tell application "System Events"
+	tell process "$1"
+		set frontmost to true
+		set els to entire contents of window 1
+		repeat with e in els
+			try
+				if role of e is "$2" and ("$4" is "" or (value of attribute "AXDescription" of e) is "$4") then
+					$act
+					return "done"
+				end if
+			on error m number n
+				log (n as text) & " " & m
+			end try
+		end repeat
+	end tell
+end tell
+return "no $2 $4"
+APPLESCRIPT
+}
+
+# What undo and redo must give after "milk" was typed: Cmd-A, C, X, V, V, Z, Z, Z, then Shift-Cmd-Z
+# three times (a value after each; the first is after the typing).
+KEYS_WANT='[milk][milk][milk][][milk][milkmilk][milk][][milk][][milk][milkmilk]'
+
+# The keys and the Tabs of one app, at most 180 s after its launch; its values go into `values`.
+keys_app() { # name role
+	local name=$1 role=$2 end=$((SECONDS + 180)) row key script k got
+	values=
+	row() { # label applescript
+		if [ $SECONDS -ge $end ]; then wrong "$name: $1: the limit of 180 s"; return 1; fi
+		got=$(key_read "$name" "$2") || { wrong "$name: $1: not read"; return 1; }
+		note "- $name, $1: \`$got\`"
+	}
+	if [ "$role" = AXTextArea ] && [ "$name" = Gallery ]; then
+		got=$(key_focus "$name" AXRadioButton press Text)
+		note "- $name, the Text page: $got"
+		[ "$got" = "done" ] || { wrong "$name: the Text page was not opened"; return 1; }
+		sleep 0.5
+	fi
+	got=$(key_focus "$name" "$role" focus "")
+	note "- $name, focus of the first $role: $got"
+	[ "$got" = "done" ] || { wrong "$name: no focus"; return 1; }
+	for k in m i l k; do row "type $k" "keystroke \"$k\"" || return 1; done
+	while :; do
+		got=${got#value=}
+		values=$values${got%%]*}]
+		key=$(printf '%s\n' a c x v v z z z Z Z Z | sed -n "$(($(printf %s "$values" | tr -cd ']' | wc -c)))p")
+		[ -n "$key" ] || break
+		case $key in
+		Z) row "Shift-Cmd-Z" 'keystroke "z" using {command down, shift down}' || return 1 ;;
+		*) row "Cmd-$key" "keystroke \"$key\" using command down" || return 1 ;;
+		esac
+	done
+	key_focus "$name" "$role" focus "" > /dev/null
+	for k in 1 2 3 4 5 6 7 8; do row "Tab $k" 'key code 48' || return 0; done
+}
+
+# What the values say: "ours" only when the control is right and the app is not.
+keys_verdict() { # name values control-values
+	if [ -z "$2" ] || [ -z "$3" ] || [ "$(printf %s "$2$3" | tr -cd ']' | wc -c | tr -d ' ')" != 24 ] || [[ $2$3 == *"<unread>"* ]]; then
+		note "- **$1: no statement (an incomplete sequence)**"
+	elif [ "$2" = "$KEYS_WANT" ]; then
+		note "- **$1: undo and redo behave**"
+	elif [ "$3" = "$KEYS_WANT" ]; then
+		note "- **$1: OURS: TextEdit behaves and $1 does not: \`$2\`, wanted \`$KEYS_WANT\`**"
+	elif [ "$2" = "$3" ]; then
+		note "- **$1: harness: TextEdit gives the same wrong values: \`$2\`**"
+	else
+		note "- **$1: no statement: TextEdit is wrong in another way: \`$3\`, $1 \`$2\`**"
+	fi
+}
+
+# Undo, redo and Tab as a user's keys (a report), on the release bundles and, as the control,
+# TextEdit (an empty plain text file, its process ended without a save). At most 300 s an app: open
+# 20, process and window 45, keys 180 and the last 12, focus 40. Tab has no control: TextEdit's text
+# takes it, so the Tabs are printed and have no verdict.
+keysprobe() {
+	local name role bundle text=$ROOT/$REL/keysprobe.txt values todos= gallery= control= pid
+	note "### Keys from outside: undo, redo, Tab (Todos, Gallery, control: TextEdit)"
+	: > "$text"
+	for name in Todos Gallery TextEdit; do
+		role=AXTextArea
+		[ $name != Todos ] || role=AXTextField
+		bundle=$ROOT/$OUT/$name.app
+		values=
+		if [ $name = TextEdit ]; then
+			lim 20 open -a TextEdit "$text" || { wrong "$name: open failed"; continue; }
+		else
+			[ -d "$bundle" ] || { wrong "$name: no $bundle"; continue; }
+			lim 20 open "$bundle" || { wrong "$name: open failed"; continue; }
+		fi
+		if opened $name $name; then keys_app $name $role || true; fi
+		case $name in Todos) todos=$values ;; Gallery) gallery=$values ;; *) control=$values ;; esac
+		# Ended, not quit: TextEdit would ask for, or write, a save.
+		for pid in $(pgrep -x $name); do kill -9 "$pid"; done
+	done
+	keys_verdict Todos "$todos" "$control"
+	keys_verdict Gallery "$gallery" "$control"
+	return $bad
+}
+
 case ${1:-} in
+keysprobe) keysprobe ;;
 axprobe) shift; axprobe "$@" ;;
 prep) prep "$2" ;;
 smoke) smoke "$2" ;;
