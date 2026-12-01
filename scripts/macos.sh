@@ -740,7 +740,22 @@ bundle() { # app
 EOF
 	codesign --force --sign - "$dir"
 	echo "macos: $dir"
+	bundle_log "$dir"
 	bundle_check "$app"
+}
+
+# What a reader needs of a bundle, in the log (the bundle itself is not an artifact): its
+# files (bytes, sha256), Info.plist and the signature.
+bundle_log() { # dir
+	local f
+	echo "macos: files of $(basename "$1") (bytes, sha256):"
+	while read -r f; do
+		echo "  $f $(wc -c < "$1/$f" | tr -d ' ') $(shasum -a 256 < "$1/$f" | cut -d' ' -f1)"
+	done < <(cd "$1" && find . -type f | sed 's|^\./||' | sort)
+	echo "macos: Info.plist of $(basename "$1"):"
+	sed 's/^/  /' "$1/Contents/Info.plist"
+	echo "macos: codesign -dv of $(basename "$1"):"
+	codesign -dv "$1" 2>&1 | sed 's/^/  /'
 }
 
 # A file check of the bundle (no launch, no Finder).
