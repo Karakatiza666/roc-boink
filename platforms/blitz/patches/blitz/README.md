@@ -128,6 +128,9 @@ fail without 0054, measured 2026-12-01); `cargo test -p blitz-dom --no-default-f
 blitz-paint` 12 passed; `cargo check` of `blitz-dom` without `svg` with no code warnings. Give
 each dev checkout its own cargo target directory: with a shared one cargo can take the other
 checkout's build for fresh, and the tests then run the wrong code.
+0055 (BOINK_CONSOLIDATE LK1), the same way: `cargo test -p blitz-tests --test all` 519 passed
+and the same 2 failed (`inline_svg_restyle`), with the 7 new tests of `link_keyboard` (5 fail
+without 0055, measured 2026-12-01, on the series to 0053).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -174,7 +177,9 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 0051 adds one after them; it moves the code of upstream's `scrollbars` feature
 (`node/scrollbar.rs`, `draw_scrollbars` in `render.rs`), which no earlier patch touches. 0052
 adds a field to 0037's `AnimationInfo` and sets it in 0045's `get_animations`, and a test
-and a class of `PAGE` to 0037's `animation_events.rs`.
+and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle_activation_key`
+(with 0022's line as context); its line in `tests/blitz-tests/tests/all.rs` is beside upstream's
+`link_cursor`, not at the end.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -226,6 +231,7 @@ and a class of `PAGE` to 0037's `animation_events.rs`.
 | 0052 | `get_animations`: the end time of each entry | A4 | blitz-tests `get_animations_gives_the_end_time` (measured); `queue/leave` (measured); host build | low |
 | 0053 | a button's `auto` width is fit-content in block layout | Q3i | blitz-tests `button_fit_content` (measured); `queue/buttons` (measured) | low |
 | 0054 | the CSS of an inline `svg` reaches usvg as presentation attributes | SV1 | blitz-tests `inline_svg_css` (measured); `queue/svg_style` (measured) | medium |
+| 0055 | Enter follows a focused link | LK1 | blitz-tests `link_keyboard` (measured); `links/enter` (measured); host `links::tests::enter_is_a_click`; the link check of `scripts/blitz.sh window` (measured) | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -1995,6 +2001,40 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   with `var()` are not read by usvg, as before. Blitz itself takes `xlink:style` for the style
   attribute (`ElementData::attr` and the mutator compare local names): Stylo reads its text. A CSS `filter`, `clip-path` or `mask` of the
   root is applied by its CSS box and by usvg, as before.
+### 0055 Follow a focused link with Enter
+
+- **File:** `0055-Follow-a-focused-link-with-Enter.patch` (+340 −5, 3 files; the code +12 −5).
+- **Milestone:** BOINK_CONSOLIDATE LK1. **Patch rule:** missing feature.
+- **What / why:** 0009 gives buttons, checkboxes and radio buttons their keyboard activation; a
+  focused link had none, so a keyboard user could not follow it. Enter on keydown now queues the
+  same synthetic click for a focused `a` with an `href`. The click's handlers run, and its
+  default action (`handle_click`) scrolls to a fragment or calls the `NavigationProvider`, as
+  for a pointer click; there is no second way to a navigation. As in Chromium 156 (measured
+  2026-12-01, real key presses):
+  - an auto-repeated keydown does not click a link (a button it does, as before), so a held
+    Enter opens one page;
+  - any modifier, Ctrl, Alt and Meta too (a button takes Shift only, as before);
+  - Space, and Enter's keyup, do nothing; nor does Enter at an `a` with no `href` or at another
+    focused element inside a link (a button in one is a button: its click reaches the link);
+  - a prevented keydown gives no click, a prevented click no navigation; the `href` and the
+    focus are read after the keydown's handlers.
+- **Without it:** Enter on a focused link does nothing.
+- **Touches:** `blitz-dom/src/events/keyboard.rs` (`handle_activation_key`, from 0009).
+  `tests/blitz-tests/tests/link_keyboard.rs` (new), `all.rs`.
+- **Covered by:** blitz-tests `link_keyboard` (7 tests; 5 fail without it, 2 check that it does
+  not activate too much). The host's `links/enter` (fails without it at its first Enter) and the
+  link check in a real window (a press, a refused scheme, Space, and an Enter held through 21
+  repeats: one call of the opener).
+- **Rebase risk:** low. One condition in a function of ours. **Drop when:** upstream follows a
+  focused link on Enter.
+- **Look for:** as 0009. If upstream has it and this patch stays, a link is followed twice.
+- **Limits:** a modifier is in the click's `mods`, which `handle_click` does not read (nor for a
+  pointer click): a new tab or window is the browser's. A link inside a disabled button gets no
+  click (0022), and a link with a `disabled` attribute of its own gets one that does not follow
+  it, as with a pointer (`handle_click`); Chromium follows both. `handle_click` knows no `area`.
+  A window that gets the input focus while Enter is held gets keydowns that are not
+  auto-repeats (winit-x11: its synthetic press, then the first real one), and each follows the
+  focused link: two calls of the opener per focus-in (measured 2026-12-01).
 
 ## Not patched
 

@@ -1,4 +1,5 @@
-//! Links (`<a href>`; DF5): the one place that decides what a click on a link does. Blitz
+//! Links (`<a href>`; DF5): the one place that decides what a click on a link does (Enter on a
+//! focused link is a click: LK1, Blitz patch 0055). Blitz
 //! resolves the `href` against the document's base URL with the `url` crate and, when no
 //! handler prevented the click's default, hands the parsed URL to the document's
 //! `NavigationProvider`; a link to a fragment of the document scrolls there inside Blitz. A
@@ -92,8 +93,10 @@ mod tests {
     use crate::fonts::Fonts;
     use crate::shell::HostShell;
     use blitz_dom::{EventDriver, LocalName, NodeId, NoopEventHandler, QualName, ns};
-    use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData, EventDispatchSource, MouseEventButton, MouseEventButtons, PointerCoords};
-    use keyboard_types::Modifiers;
+    use blitz_traits::events::{
+        BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, DomEvent, DomEventData, EventDispatchSource, KeyState, MouseEventButton, MouseEventButtons, PointerCoords, UiEvent,
+    };
+    use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
 
     /// A host document with one link, and the link.
     fn page() -> (BlitzView, NodeId) {
@@ -121,6 +124,31 @@ mod tests {
             active_pointers: Default::default(),
         };
         EventDriver::new(&mut v.doc, NoopEventHandler).handle_dom_event(DomEvent::new(a, DomEventData::Click(click), EventDispatchSource::UserAgent));
+        (STARTED.take(), REPORTS.take())
+    }
+
+    /// Enter pressed on the focused link with this `href`, its keydown sent once per item of
+    /// `downs` (an auto-repeat or not): as `click`.
+    fn enter(v: &mut BlitzView, a: NodeId, href: &str, downs: &[bool]) -> (Vec<Vec<String>>, Vec<String>) {
+        v.doc.mutate().set_attribute(a, QualName::new(None, ns!(), LocalName::from("href")), href);
+        v.resolve();
+        v.doc.set_focus_to(a);
+        assert_eq!(v.doc.get_focussed_node_id(), Some(a));
+        let key = |state, repeat| BlitzKeyEvent {
+            key: Key::Named(NamedKey::Enter),
+            code: Code::Enter,
+            modifiers: Modifiers::empty(),
+            location: Location::Standard,
+            is_auto_repeating: repeat,
+            is_composing: false,
+            state,
+            text: None,
+        };
+        let mut driver = EventDriver::new(&mut v.doc, NoopEventHandler);
+        for &repeat in downs {
+            driver.handle_ui_event(UiEvent::KeyDown(key(KeyState::Pressed, repeat)));
+        }
+        driver.handle_ui_event(UiEvent::KeyUp(key(KeyState::Released, false)));
         (STARTED.take(), REPORTS.take())
     }
 
@@ -244,6 +272,24 @@ mod tests {
         }
         assert!(refuse > 25 && rows.len() > 60, "the table was read");
         assert_eq!(keep, ["https://a.example/javascript:a", "mailto:a@a.example"]);
+    }
+
+    /// LK1: Enter on the focused link is a click on it, once while the key is held.
+    #[test]
+    fn enter_is_a_click() {
+        let (mut v, a) = page();
+        for (href, url) in [("http://a.example/p?q=1#f", "http://a.example/p?q=1#f"), ("https://a.example", "https://a.example/"), ("mailto:--help", "mailto:--help")] {
+            assert_eq!(enter(&mut v, a, href, &[false]), opened(url), "{href}");
+        }
+        for href in ["file:///etc/hostname", "javascript:a", "ms-settings:display", "/about", "", "--help", "#end", "https://"] {
+            let entered = enter(&mut v, a, href, &[false]);
+            assert_eq!(entered, click(&mut v, a, href), "{href:?}");
+            assert!(entered.0.is_empty(), "{href:?}: {entered:?}");
+        }
+        assert_eq!(enter(&mut v, a, "https://a.example", &[false, true, true, true]), opened("https://a.example/"), "held");
+        assert_eq!(enter(&mut v, a, "https://a.example", &[true, true]), (vec![], vec![]), "held since before the focus came");
+        let twice = enter(&mut v, a, "https://a.example", &[false, false]);
+        assert_eq!(twice.0.len(), 2, "{twice:?}");
     }
 
     /// The respelling itself: the table's letters, case and other characters.

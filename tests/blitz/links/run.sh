@@ -1,8 +1,8 @@
 #!/bin/sh
-# Links in a real window (DF5, OP2): tests/blitz/links/check.py clicks links of links.roc over
-# AT-SPI, with a fake `xdg-open` that writes its arguments down. Only that program is on the
-# app's PATH, so nothing is opened on any desktop. In a private, isolated session
-# (tests/dvui/a11y/private-session.sh), as the a11y check.
+# Links in a real window (DF5, OP2, LK1): tests/blitz/links/check.py clicks links of links.roc
+# over AT-SPI and presses Enter on them, with a fake `xdg-open` that writes its arguments down.
+# Only that program is on the app's PATH, so nothing is opened on any desktop. In a private,
+# isolated session (tests/dvui/a11y/private-session.sh), as the a11y check.
 #
 #   tests/blitz/links/run.sh LINKS_BIN
 #

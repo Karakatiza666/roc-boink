@@ -265,7 +265,7 @@ scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it i
 
 Blitz keeps the nesting the view writes, as the web host does: no HTML parser sits between a view and its DOM, so text or a `span` directly in a `table`, a `tr` or `td` outside a table, a `p` in a `p` or an `a` in an `a` mount as written, in plain Roc views and in templates alike. A limit of Blitz: it makes no CSS anonymous table boxes, so text or an element that is not a table part directly in a `table`, `thead`, `tbody`, `tfoot` or `tr` is in the DOM, and its holes and handlers work, but it is not shown (the web shows it). Put it in a `td`, `th` or `caption`, or next to the table.
 
-Links: a click on `<a href>` opens an http, https or mailto URL in the user's browser or mail program. Any other scheme (`file:`, `javascript:`, `smb:`, `tel:`, an app's own) opens nothing, whatever the view or the data put in the `href`, and is one line in the log. A link inside the app (`href="/about"`) opens nothing either: a desktop app has no pages and no address. Keep the place in the model, and change it in `on_click`:
+Links: a click on `<a href>`, or Enter on the focused one, opens an http, https or mailto URL in the user's browser or mail program. Any other scheme (`file:`, `javascript:`, `smb:`, `tel:`, an app's own) opens nothing, whatever the view or the data put in the `href`, and is one line in the log. A link inside the app (`href="/about"`) opens nothing either: a desktop app has no pages and no address. Keep the place in the model, and change it in `on_click`:
 
 ```roc
 el("button", [Html.on_click(|m| { ..m, page: About })], [text("About")])

@@ -509,6 +509,10 @@ if [ $mutant = 1 ]; then
 		# arguments and starts nothing.
 		kill_host_mutant tests/blitz/links/links.scm links-any-scheme "a link that opens any scheme" '^fail [0-9]* host "expect" "opened" #' "at the first refused link" || exit 1
 		kill_host_mutant tests/blitz/links/links.scm open-option "an open whose target is an option" '^fail [0-9]* until 2000 expect-text css "#said" ' "at the refused open" || exit 1
+		# LK1: Enter on a link takes the same way: a link that opens any scheme, and an app whose
+		# key subscription does not prevent Enter's default.
+		kill_host_mutant tests/blitz/links/enter.scm links-any-scheme "Enter on a link that opens any scheme" '^fail [0-9]* host "expect" "opened" #' "at the first refused link" || exit 1
+		kill_mutant tests/blitz/links/enter.scm 'Html.keyboard("keydown", ["Enter"], True,' 'Html.keyboard("keydown", ["Enter"], False,' "a key subscription that does not prevent Enter" '^fail [0-9]* expect-text css "#clicks" ' "at the prevented Enter" || exit 1
 		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
 		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
 		# checked ref walk ends the app with the fatal error that names the template.

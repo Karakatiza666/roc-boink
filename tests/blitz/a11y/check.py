@@ -20,8 +20,6 @@ to run otherwise (BOINK_PRIVATE_BUS=1 and HOME equal to BOINK_A11Y_HOME).
 
 Exit 0 when every check passes, 1 on a failure, 77 when AT-SPI is not available.
 """
-import ctypes
-import ctypes.util
 import os
 import subprocess
 import sys
@@ -36,7 +34,7 @@ if os.environ.get("BOINK_PRIVATE_BUS") != "1" or not os.environ.get("BOINK_A11Y_
     sys.exit(2)
 
 try:
-    import atspi as A  # tests/dvui/a11y/atspi.py: walk, states, text_of, value_of, find_app, press, dump
+    import atspi as A  # tests/dvui/a11y/atspi.py: walk, states, text_of, value_of, find_app, press, focus_window, dump
     from gi.repository import Atspi, GLib
 except SystemExit:
     raise
@@ -59,99 +57,6 @@ def skip(msg):
     """Checks that did not run here (not passed): printed, and named in the last line."""
     SKIPS.append(msg)
     print(f"[a11y] skip: {msg}")
-
-
-class _XErrorEvent(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resourceid", ctypes.c_ulong),
-                ("serial", ctypes.c_ulong), ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
-                ("minor_code", ctypes.c_ubyte)]
-
-
-_XERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent))
-
-
-def focus_window(pid, limit=5.0):
-    """Give the X input focus to the top-level window of process `pid`, as a window manager
-    would when it maps (AX2). On a hidden display (Xvfb, scripts/hidden-display.sh) there is
-    no window manager, so no window ever has the focus, and AccessKit reports an object
-    focused only while its window has it (accesskit_consumer); the app never takes the focus
-    itself, so the test gives it: XSetInputFocus on the window whose _NET_WM_PID is `pid`
-    (winit sets it), through libX11 with ctypes (no python Xlib needed). Tries for at most
-    `limit` s (the window may not be viewable yet). Returns None once XGetInputFocus names
-    the window (or on Wayland, where the compositor gives the focus), else the reason."""
-    if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
-        return None
-    name = ctypes.util.find_library("X11") or "libX11.so.6"
-    try:
-        x = ctypes.CDLL(name)
-    except OSError as e:
-        return f"no libX11 to set the X input focus ({e})"
-    vp, ul, pul = ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)
-    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = vp, [ctypes.c_char_p]
-    x.XCloseDisplay.argtypes = [vp]
-    x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ul, [vp]
-    x.XInternAtom.restype, x.XInternAtom.argtypes = ul, [vp, ctypes.c_char_p, ctypes.c_int]
-    x.XQueryTree.argtypes = [vp, ul, pul, pul, ctypes.POINTER(pul), ctypes.POINTER(ctypes.c_uint)]
-    x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int, ul, pul,
-                                     ctypes.POINTER(ctypes.c_int), pul, pul, ctypes.POINTER(ctypes.c_void_p)]
-    x.XFree.argtypes = [vp]
-    x.XSetInputFocus.argtypes = [vp, ul, ctypes.c_int, ul]
-    x.XGetInputFocus.argtypes = [vp, pul, ctypes.POINTER(ctypes.c_int)]
-    x.XSync.argtypes = [vp, ctypes.c_int]
-    x.XSetErrorHandler.restype, x.XSetErrorHandler.argtypes = vp, [vp]
-    errors = []
-
-    def on_error(_dpy, ev):  # an X error is reported here, not by Xlib's default (exit)
-        errors.append(ev.contents.error_code)
-        return 0
-    handler = _XERROR_HANDLER(on_error)
-    dpy = x.XOpenDisplay(None)
-    if not dpy:
-        return f"cannot open the X display {os.environ.get('DISPLAY')!r} to set the input focus"
-    # The handler is the whole process's: put back below, before `handler` is collected.
-    before = x.XSetErrorHandler(ctypes.cast(handler, vp))
-    try:
-        root = x.XDefaultRootWindow(dpy)
-        wm_pid = x.XInternAtom(dpy, b"_NET_WM_PID", 0)
-        cardinal = 6  # XA_CARDINAL
-
-        def windows_of_pid():
-            r, p, kids, n = ul(), ul(), pul(), ctypes.c_uint()
-            if not x.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
-                return []
-            ws = [kids[i] for i in range(n.value)]
-            if kids:
-                x.XFree(kids)
-            found = []
-            for w in ws:
-                t, f, items, after, data = ul(), ctypes.c_int(), ul(), ul(), ctypes.c_void_p()
-                if x.XGetWindowProperty(dpy, w, wm_pid, 0, 1, 0, cardinal, ctypes.byref(t), ctypes.byref(f),
-                                        ctypes.byref(items), ctypes.byref(after), ctypes.byref(data)) == 0 and data.value:
-                    if f.value == 32 and items.value == 1 and ctypes.cast(data, pul)[0] == pid:
-                        found.append(w)
-                    x.XFree(data)
-            return found
-
-        deadline = time.time() + limit
-        ws = []
-        while time.time() < deadline:
-            ws = windows_of_pid()
-            for w in ws:
-                del errors[:]
-                x.XSetInputFocus(dpy, w, 2, 0)  # RevertToParent, CurrentTime
-                x.XSync(dpy, 0)
-                got, revert = ul(), ctypes.c_int()
-                x.XGetInputFocus(dpy, ctypes.byref(got), ctypes.byref(revert))
-                if not errors and got.value == w:
-                    print(f"[a11y] the X input focus is on window 0x{w:x} of pid {pid} (no window manager gives it; AX2)", flush=True)
-                    return None
-            time.sleep(0.1)
-        if not ws:
-            return f"no top-level X window with _NET_WM_PID {pid} in {limit:g} s"
-        return f"XSetInputFocus on the window of pid {pid} did not take in {limit:g} s (X errors {errors})"
-    finally:
-        x.XCloseDisplay(dpy)
-        x.XSetErrorHandler(before)
 
 
 def nodes_of(app):
@@ -424,7 +329,7 @@ def check_widgets(bin_dir, tmp):
             # with object:active-descendant-changed (accesskit patch 0003).
             # AX2: the window must have the input focus first (no window manager on a
             # hidden display); when it cannot be given, the three focus checks are skipped.
-            nofocus = focus_window(a.proc.pid)
+            nofocus = A.focus_window(a.proc.pid)
             if nofocus is not None:
                 skip(f"widgets: 3 focus checks (combo box focused after grab_focus, option Pear focused, active-descendant-changed): {nofocus}")
             events = Events("object:active-descendant-changed")

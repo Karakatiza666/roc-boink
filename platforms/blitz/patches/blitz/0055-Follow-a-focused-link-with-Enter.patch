@@ -1,0 +1,408 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Tue, 1 Dec 2026 13:47:07 +0200
+Subject: [PATCH] Follow a focused link with Enter
+
+Enter on a focused link did nothing: the keyboard activation handles
+buttons, checkboxes and radio buttons only, so a keyboard user could not
+follow a link. As in Chromium, Enter on keydown now clicks a focused
+element that is a link (an `a` with an `href`), with any modifier, and
+once while the key is held: an auto-repeated keydown does not click, so a
+held Enter opens no second page. The synthetic click goes through the
+click's handlers and default action, as a pointer click does. Space does
+not click a link.
+---
+ packages/blitz-dom/src/events/keyboard.rs |  17 +-
+ tests/blitz-tests/tests/all.rs            |   1 +
+ tests/blitz-tests/tests/link_keyboard.rs  | 327 ++++++++++++++++++++++
+ 3 files changed, 340 insertions(+), 5 deletions(-)
+ create mode 100644 tests/blitz-tests/tests/link_keyboard.rs
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index fbff2f8e..d932dcdc 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -94,9 +94,10 @@ pub(crate) fn handle_key_or_input_event(
+ /// Keyboard activation of a focused control (HTML "activation behavior"): Enter on keydown
+ /// clicks a button (`button`, `input type=button|submit|reset|image`); Space on keyup clicks a
+ /// button, a checkbox or a radio button whose Space keydown started the activation (a keyup
+-/// alone, after the focus moved to the control, does nothing, as in browsers). The click is
+-/// a synthetic one, so the click's own default action (submit, toggle) follows as for a
+-/// pointer click.
++/// alone, after the focus moved to the control, does nothing, as in browsers). Enter on keydown
++/// also clicks a link (an `a` with an `href`), with any modifier, but not again while the key is
++/// held. The click is a synthetic one, so the click's own default action (submit, toggle,
++/// follow) follows as for a pointer click.
+ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, event: &BlitzKeyEvent, keyup: bool) {
+     if doc.focus_node_id != Some(target) {
+         return;
+@@ -113,8 +114,14 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+             && matches!(input_type, Some("button" | "submit" | "reset" | "image")));
+     let is_check = element.name.local == local_name!("input")
+         && matches!(input_type, Some("checkbox" | "radio"));
++    let is_link =
++        element.name.local == local_name!("a") && element.attr(local_name!("href")).is_some();
+     let space = event.key == Key::Character(" ".into());
+-    if event.modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META) {
++    let enter = event.key == Key::Named(NamedKey::Enter);
++    let follows_link = is_link && enter && !event.is_auto_repeating;
++    if !follows_link
++        && event.modifiers.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
++    {
+         return;
+     }
+     let activate = match keyup {
+@@ -123,7 +130,7 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+             if space && (is_button || is_check) {
+                 doc.space_activation = Some(target);
+             }
+-            event.key == Key::Named(NamedKey::Enter) && is_button
++            follows_link || (enter && is_button)
+         }
+         true => space && doc.space_activation.take() == Some(target),
+     };
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 3fbfab26..0b19f132 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -60,6 +60,7 @@ mod interaction_state_teardown;
+ mod lang_attribute;
+ mod line_break;
+ mod link_cursor;
++mod link_keyboard;
+ mod link_rel_attribute;
+ mod native_wheel_data;
+ mod one_axis_clip;
+diff --git a/tests/blitz-tests/tests/link_keyboard.rs b/tests/blitz-tests/tests/link_keyboard.rs
+new file mode 100644
+index 00000000..d196d8c9
+--- /dev/null
++++ b/tests/blitz-tests/tests/link_keyboard.rs
+@@ -0,0 +1,327 @@
++//! Enter on a focused link (`a` with `href`) clicks it, as in browsers: once while the key is
++//! held, with any modifier. Space does not.
++
++use std::sync::{Arc, Mutex};
++
++use blitz_dom::{
++    Document, DocumentConfig, EventDriver, EventHandler, QualName, local_name, ns,
++};
++use blitz_html::{HtmlDocument, HtmlProvider};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{DomEvent, EventState, KeyState, UiEvent};
++use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
++use blitz_traits::node_id::NodeId;
++use blitz_traits::shell::{ColorScheme, Viewport};
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++const PAGE: &str = r##"<html><body style="margin:0">
++    <a id="link" href="https://a.example/x">link</a>
++    <a id="neg" tabindex="-1" href="https://a.example/neg">neg</a>
++    <a id="frag" href="#end">frag</a>
++    <a id="none" tabindex="0">none</a>
++    <a id="outer" href="https://a.example/outer"><span id="span" tabindex="0">span</span><input id="field"><input id="box" type="checkbox"></a>
++    <button id="button" type="button">button</button>
++    <div style="height:2000px"></div><p id="end">end</p>
++</body></html>"##;
++
++#[derive(Clone, Default)]
++struct Navigated(Arc<Mutex<Vec<String>>>);
++
++impl NavigationProvider for Navigated {
++    fn navigate_to(&self, options: NavigationOptions) {
++        self.0.lock().unwrap().push(options.url.to_string());
++    }
++}
++
++/// What a test's handler does at the event of this name.
++enum Do {
++    Prevent(&'static str),
++    RemoveHref(&'static str),
++    Focus(&'static str, NodeId),
++}
++
++struct Handler {
++    events: Vec<String>,
++    does: Option<Do>,
++}
++
++impl EventHandler for &mut Handler {
++    fn handle_event(
++        &mut self,
++        _chain: &[NodeId],
++        event: &mut DomEvent,
++        doc: &mut dyn Document,
++        event_state: &mut EventState,
++    ) {
++        let name = event.name();
++        if ["keydown", "click", "keyup"].contains(&name) {
++            self.events.push(name.to_string());
++        }
++        match self.does {
++            Some(Do::Prevent(at)) if at == name => event_state.prevent_default(),
++            Some(Do::RemoveHref(at)) if at == name => {
++                let href = QualName::new(None, ns!(), local_name!("href"));
++                doc.inner_mut().mutate().clear_attribute(event.target, href);
++            }
++            Some(Do::Focus(at, node)) if at == name => {
++                doc.inner_mut().set_focus_to(node);
++            }
++            _ => {}
++        }
++    }
++}
++
++struct Page {
++    harness: Harness,
++    navigated: Navigated,
++}
++
++impl Page {
++    fn new() -> Self {
++        let navigated = Navigated::default();
++        let doc = HtmlDocument::from_html(
++            PAGE,
++            DocumentConfig {
++                viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
++                html_parser_provider: Some(Arc::new(HtmlProvider) as _),
++                navigation_provider: Some(Arc::new(navigated.clone()) as _),
++                ..Default::default()
++            },
++        );
++        let mut harness = Harness::wrap(doc);
++        harness.pump();
++        Self { harness, navigated }
++    }
++
++    /// The focus on `selector`, then these events: the keydown, click and keyup events that
++    /// were dispatched and the URLs navigated to.
++    fn run(
++        &mut self,
++        selector: &str,
++        events: Vec<UiEvent>,
++        does: Option<Do>,
++    ) -> (String, Vec<String>) {
++        let node = self.harness.node(selector);
++        self.harness.base_mut().set_focus_to(node);
++        assert_eq!(self.harness.focused(), Some(node), "{selector} has the focus");
++        let mut handler = Handler {
++            events: Vec::new(),
++            does,
++        };
++        let mut driver = EventDriver::new(&mut self.harness.doc, &mut handler);
++        for event in events {
++            driver.handle_ui_event(event);
++        }
++        self.harness.pump();
++        (
++            handler.events.join(" "),
++            std::mem::take(&mut *self.navigated.0.lock().unwrap()),
++        )
++    }
++}
++
++fn down(key: Key, modifiers: Modifiers, repeat: bool) -> UiEvent {
++    let mut event = key_event(key, KeyState::Pressed, modifiers);
++    event.is_auto_repeating = repeat;
++    UiEvent::KeyDown(event)
++}
++
++fn up(key: Key, modifiers: Modifiers) -> UiEvent {
++    UiEvent::KeyUp(key_event(key, KeyState::Released, modifiers))
++}
++
++fn press(key: Key, modifiers: Modifiers) -> Vec<UiEvent> {
++    vec![down(key.clone(), modifiers, false), up(key, modifiers)]
++}
++
++const ENTER: Key = Key::Named(NamedKey::Enter);
++
++fn enter() -> Vec<UiEvent> {
++    press(ENTER, Modifiers::empty())
++}
++
++fn got(events: &str, urls: &[&str]) -> (String, Vec<String>) {
++    (
++        events.to_string(),
++        urls.iter().map(|url| url.to_string()).collect(),
++    )
++}
++
++#[test]
++fn enter_follows_the_focused_link() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#link", enter(), None),
++        got("keydown click keyup", &["https://a.example/x"])
++    );
++    assert_eq!(
++        page.run("#neg", enter(), None),
++        got("keydown click keyup", &["https://a.example/neg"])
++    );
++}
++
++#[test]
++fn a_held_enter_follows_it_once() {
++    let mut page = Page::new();
++    let held = |first| {
++        let mut events: Vec<_> = (0..4)
++            .map(|n| down(ENTER, Modifiers::empty(), first || n > 0))
++            .collect();
++        events.push(up(ENTER, Modifiers::empty()));
++        events
++    };
++    assert_eq!(
++        page.run("#link", held(false), None),
++        got(
++            "keydown click keydown keydown keydown keyup",
++            &["https://a.example/x"]
++        )
++    );
++    // The focus came to the link while Enter was held: no keydown of it is the first one
++    assert_eq!(
++        page.run("#link", held(true), None),
++        got("keydown keydown keydown keydown keyup", &[])
++    );
++    // Pressed again
++    assert_eq!(
++        page.run("#link", [enter(), enter()].concat(), None),
++        got(
++            "keydown click keyup keydown click keyup",
++            &["https://a.example/x", "https://a.example/x"]
++        )
++    );
++    // A button clicks at each repeat, as in Chromium
++    assert_eq!(
++        page.run("#button", held(false), None),
++        got(
++            "keydown click keydown click keydown click keydown click keyup",
++            &[]
++        )
++    );
++}
++
++#[test]
++fn a_modifier_does_not_stop_it() {
++    let mut page = Page::new();
++    for modifiers in [
++        Modifiers::CONTROL,
++        Modifiers::SHIFT,
++        Modifiers::ALT,
++        Modifiers::META,
++        Modifiers::CONTROL | Modifiers::SHIFT,
++    ] {
++        assert_eq!(
++            page.run("#link", press(ENTER, modifiers), None),
++            got("keydown click keyup", &["https://a.example/x"]),
++            "{modifiers:?}"
++        );
++        // A button takes Shift only
++        let clicked = modifiers == Modifiers::SHIFT;
++        assert_eq!(
++            page.run("#button", press(ENTER, modifiers), None),
++            got(
++                if clicked {
++                    "keydown click keyup"
++                } else {
++                    "keydown keyup"
++                },
++                &[]
++            ),
++            "{modifiers:?}"
++        );
++    }
++}
++
++#[test]
++fn only_an_enter_keydown_follows_it() {
++    let mut page = Page::new();
++    for key in [
++        Key::Character(" ".into()),
++        Key::Character("a".into()),
++        Key::Named(NamedKey::Escape),
++        Key::Named(NamedKey::ArrowDown),
++    ] {
++        assert_eq!(
++            page.run("#link", press(key.clone(), Modifiers::empty()), None),
++            got("keydown keyup", &[]),
++            "{key:?}"
++        );
++    }
++    assert_eq!(
++        page.run("#link", vec![up(ENTER, Modifiers::empty())], None),
++        got("keyup", &[])
++    );
++}
++
++#[test]
++fn a_prevented_keydown_or_click_does_not_follow_it() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#link", enter(), Some(Do::Prevent("keydown"))),
++        got("keydown keyup", &[])
++    );
++    assert_eq!(
++        page.run("#link", enter(), Some(Do::Prevent("click"))),
++        got("keydown click keyup", &[])
++    );
++    assert_eq!(
++        page.run("#link", enter(), Some(Do::Prevent("keyup"))),
++        got("keydown click keyup", &["https://a.example/x"])
++    );
++}
++
++#[test]
++fn only_the_focused_link_itself_is_followed() {
++    let mut page = Page::new();
++    for (selector, why) in [
++        ("#none", "no href"),
++        ("#span", "in a link"),
++        ("#field", "a field in a link"),
++        ("#box", "a checkbox in a link"),
++    ] {
++        assert_eq!(
++            page.run(selector, enter(), None),
++            got("keydown keyup", &[]),
++            "{selector}: {why}"
++        );
++    }
++    // The focus and the href are read after the handlers ran
++    let button = page.harness.node("#button");
++    assert_eq!(
++        page.run("#link", enter(), Some(Do::Focus("keydown", button))),
++        got("keydown keyup", &[])
++    );
++    assert_eq!(
++        page.run("#neg", enter(), Some(Do::RemoveHref("keydown"))),
++        got("keydown keyup", &[])
++    );
++    // A Space pressed on the checkbox and released on the link activates neither, and the
++    // checkbox's activation ends there
++    let space = || Key::Character(" ".into());
++    let none = Modifiers::empty();
++    page.run("#box", vec![down(space(), none, false)], None);
++    assert_eq!(
++        page.run("#link", vec![up(space(), none)], None),
++        got("keyup", &[])
++    );
++    assert_eq!(
++        page.run("#box", vec![up(space(), none)], None),
++        got("keyup", &[])
++    );
++}
++
++#[test]
++fn a_fragment_link_scrolls() {
++    let mut page = Page::new();
++    assert_eq!(
++        page.run("#frag", enter(), None),
++        got("keydown click keyup", &[])
++    );
++    let scrolled = page.harness.base().is_animating() || page.harness.base().viewport_scroll().y > 0.0;
++    assert!(scrolled, "Enter on #frag scrolls to #end");
++    // A handler that prevents the click stops the scroll
++    let mut page = Page::new();
++    page.run("#frag", enter(), Some(Do::Prevent("click")));
++    assert!(!page.harness.base().is_animating());
++    assert_eq!(page.harness.base().viewport_scroll().y, 0.0);
++}

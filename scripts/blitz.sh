@@ -133,8 +133,8 @@
 #                                       injected. Without APP, then the theme check (Q6a,
 #                                       tests/blitz/theme): todos against a fake desktop portal's
 #                                       colour scheme in a private D-Bus session, the link
-#                                       check (DF5, tests/blitz/links: links clicked over AT-SPI,
-#                                       a fake opener), the GPU check (GP1, tests/blitz/gpu: an
+#                                       check (DF5, LK1, tests/blitz/links: links clicked over
+#                                       AT-SPI and followed with Enter, a fake opener), the GPU check (GP1, tests/blitz/gpu: an
 #                                       app with no usable GPU ends with one line and exit 1),
 #                                       the animation check (Q8): frames stop when a CSS
 #                                       animation ends, the frame check (A9): frames run while a
@@ -1931,9 +1931,10 @@ theme_check() {
 	esac
 }
 
-# DF5, OP2: links of tests/blitz/links/links.roc clicked over AT-SPI in a real window, with a
-# fake `xdg-open` that writes its arguments down (tests/blitz/links/run.sh). A skip (77: no
-# AT-SPI launcher, no python3-gi Atspi) is reported, not failed.
+# DF5, OP2, LK1: links of tests/blitz/links/links.roc clicked over AT-SPI in a real window and
+# followed with Enter, with a fake `xdg-open` that writes its arguments down
+# (tests/blitz/links/run.sh). A skip (77: no AT-SPI launcher, no python3-gi Atspi) is reported,
+# not failed, and so is one of the Enter part alone.
 link_check() {
 	local exe code=0
 	exe=$(build_app tests/blitz/links/links.roc) || return 1

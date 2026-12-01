@@ -28,6 +28,8 @@ sets both). Importing this file (tests/blitz/a11y/check.py does) changes nothing
 
     sh tests/dvui/a11y/private-session.sh .tmp/a11y-dvui python3 -I -B tests/dvui/a11y/atspi.py EXE
 """
+import ctypes
+import ctypes.util
 import os
 import shutil
 import subprocess
@@ -145,6 +147,149 @@ def press(acc, fails, what):
     except Exception as e:  # noqa: BLE001
         fails.append(f"push button {what}: no click action ({e})")
         return False
+
+
+class _XErrorEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("display", ctypes.c_void_p), ("resourceid", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong), ("error_code", ctypes.c_ubyte), ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte)]
+
+
+_XERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent))
+
+
+def focus_window(pid, limit=5.0):
+    """Give the X input focus to the top-level window of process `pid`, as a window manager
+    would when it maps (AX2). On a hidden display (Xvfb, scripts/hidden-display.sh) there is
+    no window manager, so no window ever has the focus, and AccessKit reports an object
+    focused only while its window has it (accesskit_consumer); the app never takes the focus
+    itself, so the test gives it: XSetInputFocus on the window whose _NET_WM_PID is `pid`
+    (winit sets it), through libX11 with ctypes (no python Xlib needed). Tries for at most
+    `limit` s (the window may not be viewable yet). Returns None once XGetInputFocus names
+    the window (or on Wayland, where the compositor gives the focus), else the reason."""
+    if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
+        return None
+    name = ctypes.util.find_library("X11") or "libX11.so.6"
+    try:
+        x = ctypes.CDLL(name)
+    except OSError as e:
+        return f"no libX11 to set the X input focus ({e})"
+    vp, ul, pul = ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)
+    x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = vp, [ctypes.c_char_p]
+    x.XCloseDisplay.argtypes = [vp]
+    x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ul, [vp]
+    x.XInternAtom.restype, x.XInternAtom.argtypes = ul, [vp, ctypes.c_char_p, ctypes.c_int]
+    x.XQueryTree.argtypes = [vp, ul, pul, pul, ctypes.POINTER(pul), ctypes.POINTER(ctypes.c_uint)]
+    x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int, ul, pul,
+                                     ctypes.POINTER(ctypes.c_int), pul, pul, ctypes.POINTER(ctypes.c_void_p)]
+    x.XFree.argtypes = [vp]
+    x.XSetInputFocus.argtypes = [vp, ul, ctypes.c_int, ul]
+    x.XGetInputFocus.argtypes = [vp, pul, ctypes.POINTER(ctypes.c_int)]
+    x.XSync.argtypes = [vp, ctypes.c_int]
+    x.XSetErrorHandler.restype, x.XSetErrorHandler.argtypes = vp, [vp]
+    errors = []
+
+    def on_error(_dpy, ev):  # an X error is reported here, not by Xlib's default (exit)
+        errors.append(ev.contents.error_code)
+        return 0
+    handler = _XERROR_HANDLER(on_error)
+    dpy = x.XOpenDisplay(None)
+    if not dpy:
+        return f"cannot open the X display {os.environ.get('DISPLAY')!r} to set the input focus"
+    # The handler is the whole process's: put back below, before `handler` is collected.
+    before = x.XSetErrorHandler(ctypes.cast(handler, vp))
+    try:
+        root = x.XDefaultRootWindow(dpy)
+        wm_pid = x.XInternAtom(dpy, b"_NET_WM_PID", 0)
+        cardinal = 6  # XA_CARDINAL
+
+        def windows_of_pid():
+            r, p, kids, n = ul(), ul(), pul(), ctypes.c_uint()
+            if not x.XQueryTree(dpy, root, ctypes.byref(r), ctypes.byref(p), ctypes.byref(kids), ctypes.byref(n)):
+                return []
+            ws = [kids[i] for i in range(n.value)]
+            if kids:
+                x.XFree(kids)
+            found = []
+            for w in ws:
+                t, f, items, after, data = ul(), ctypes.c_int(), ul(), ul(), ctypes.c_void_p()
+                if x.XGetWindowProperty(dpy, w, wm_pid, 0, 1, 0, cardinal, ctypes.byref(t), ctypes.byref(f),
+                                        ctypes.byref(items), ctypes.byref(after), ctypes.byref(data)) == 0 and data.value:
+                    if f.value == 32 and items.value == 1 and ctypes.cast(data, pul)[0] == pid:
+                        found.append(w)
+                    x.XFree(data)
+            return found
+
+        deadline = time.time() + limit
+        ws = []
+        while time.time() < deadline:
+            ws = windows_of_pid()
+            for w in ws:
+                del errors[:]
+                x.XSetInputFocus(dpy, w, 2, 0)  # RevertToParent, CurrentTime
+                x.XSync(dpy, 0)
+                got, revert = ul(), ctypes.c_int()
+                x.XGetInputFocus(dpy, ctypes.byref(got), ctypes.byref(revert))
+                if not errors and got.value == w:
+                    print(f"[a11y] the X input focus is on window 0x{w:x} of pid {pid} (no window manager gives it; AX2)", flush=True)
+                    return None
+            time.sleep(0.1)
+        if not ws:
+            return f"no top-level X window with _NET_WM_PID {pid} in {limit:g} s"
+        return f"XSetInputFocus on the window of pid {pid} did not take in {limit:g} s (X errors {errors})"
+    finally:
+        x.XCloseDisplay(dpy)
+        x.XSetErrorHandler(before)
+
+
+def on_hidden_display():
+    """Whether DISPLAY is the display of scripts/hidden-display.sh: PID 1 of its sandbox is that
+    script, with the display's number in its environment (elsewhere PID 1 is not ours to read)."""
+    try:
+        with open("/proc/1/environ", "rb") as f:
+            number = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if b"=" in v).get(b"HD_DISPLAY")
+    except OSError:
+        return False
+    return number is not None and not os.environ.get("WAYLAND_DISPLAY") and os.environ.get("DISPLAY") == f":{number.decode()}"
+
+
+class Keys:
+    """Key presses on the X display, as a keyboard's: XTEST (libXtst, which libatspi links too),
+    through ctypes. They go to the window with the X input focus (focus_window). Only on a
+    hidden display: on the user's own one they would go to the window the user types in."""
+
+    def __init__(self):
+        if not on_hidden_display():
+            raise OSError("not on a hidden display (scripts/hidden-display.sh)")
+        self.x = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+        self.t = ctypes.CDLL(ctypes.util.find_library("Xtst") or "libXtst.so.6")
+        vp, ul = ctypes.c_void_p, ctypes.c_ulong
+        self.x.XOpenDisplay.restype, self.x.XOpenDisplay.argtypes = vp, [ctypes.c_char_p]
+        self.x.XCloseDisplay.argtypes = [vp]
+        self.x.XSync.argtypes = [vp, ctypes.c_int]
+        self.x.XStringToKeysym.restype, self.x.XStringToKeysym.argtypes = ul, [ctypes.c_char_p]
+        self.x.XKeysymToKeycode.restype, self.x.XKeysymToKeycode.argtypes = ctypes.c_ubyte, [vp, ul]
+        self.t.XTestFakeKeyEvent.argtypes = [vp, ctypes.c_uint, ctypes.c_int, ul]
+        self.dpy = self.x.XOpenDisplay(None)
+        if not self.dpy:
+            raise OSError(f"cannot open the X display {os.environ.get('DISPLAY')!r}")
+
+    def send(self, name, down):
+        """The key of the keysym `name` ("Return", "space", "Control_L") goes down or up."""
+        code = self.x.XKeysymToKeycode(self.dpy, self.x.XStringToKeysym(name.encode()))
+        self.t.XTestFakeKeyEvent(self.dpy, code, 1 if down else 0, 0)
+        self.x.XSync(self.dpy, 0)
+
+    def press(self, name, held=0.0):
+        """A press of `name`, let go after `held` s (the X server repeats it meanwhile)."""
+        self.send(name, True)
+        try:
+            time.sleep(held)
+        finally:
+            self.send(name, False)
+
+    def close(self):
+        self.x.XCloseDisplay(self.dpy)
 
 
 def dump(nodes):
