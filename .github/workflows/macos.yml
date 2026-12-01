@@ -704,7 +704,7 @@ jobs:
     needs: [select, apps, specs, timings, releases, safari]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.select.outputs.axprobe == 'true') }}
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-mac
@@ -721,15 +721,17 @@ jobs:
       - name: build boink
         shell: bash
         run: tools/zig/zig build boink 2>&1 | tee boink-build.log
-      - name: build and bundle counter_tpl
+      - name: build and bundle the apps
         shell: bash
-        run: scripts/macos-release.sh prep counter_tpl 2>&1 | tee prep.log
+        run: |
+          for app in counter_tpl stopwatch_tpl http_fetch_tpl gallery_tpl; do scripts/macos-release.sh prep "$app" < /dev/null; done 2>&1 | tee prep.log
       - name: the tree from outside
         id: ax
         continue-on-error: true
-        timeout-minutes: 7
+        # 90 s for the probe's build, then at most 175 s for each of five apps.
+        timeout-minutes: 17
         shell: bash
-        run: scripts/macos-release.sh axprobe counter_tpl < /dev/null 2>&1 | tee axprobe.log
+        run: scripts/macos-release.sh axprobe counter_tpl stopwatch_tpl http_fetch_tpl gallery_tpl < /dev/null 2>&1 | tee axprobe.log
       - name: warning of the report
         if: always()
         shell: bash

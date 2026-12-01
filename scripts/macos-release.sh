@@ -409,42 +409,55 @@ quarantine() {
 	return $bad
 }
 
-# The accessibility tree from outside (a report): NAME.app of APP, and Apple's Calculator as the
-# control, each read by scripts/macos-axprobe.swift and by the osascript functions above. The same
-# answer from both apps is the client or the runner; a different one is ours.
-axprobe() { # app
-	local name bundle target pid code verdict=
-	name=$(bundle_name "$1")
-	bundle=$ROOT/$OUT/$name.app
-	note "### Accessibility from outside ($name.app, control: Calculator)"
-	[ -d "$bundle" ] || { wrong "no $bundle"; return 1; }
+# The accessibility tree from outside (a report): the bundle of each APP and, once, Apple's
+# Calculator as the control, each read by scripts/macos-axprobe.swift and by the osascript functions
+# above. The same answer from an app and the control is the client or the runner; a different one
+# is ours. At most 175 s an app (open 20, process and window 45, probe 40, texts 40, quit 30).
+axprobe() { # app...
+	local app name target pid code got control= names=() codes=() i
+	note "### Accessibility from outside ($*, control: Calculator)"
+	[ $# -gt 0 ] || { wrong "axprobe: no app"; return 1; }
 	lim 90 swiftc -O scripts/macos-axprobe.swift -o "$REL/axprobe" > "$REL/axprobe.build.log" 2>&1 || { cat "$REL/axprobe.build.log"; wrong "macos-axprobe.swift did not build"; return 1; }
-	for target in "$name" Calculator; do
+	for app in "$@"; do names+=("$(bundle_name "$app")"); done
+	for target in "${names[@]}" Calculator; do
 		code=0
-		if [ "$target" = Calculator ]; then lim 20 open -a Calculator; else lim 20 open "$bundle"; fi || { wrong "$target: open failed"; continue; }
-		opened "$target" "$target" || true
-		pid=$(pgrep -x "$target") || { wrong "$target: no process"; continue; }
-		lim 40 "$REL/axprobe" "${pid%%$'\n'*}" > "$REL/axprobe-$target.log" 2>&1 || code=$?
-		echo "== $target (exit $code)"
-		sed 's/^/  /' "$REL/axprobe-$target.log"
-		note "- $target: exit $code: $(grep -E '^(AXIsProcessTrusted|windows|elements|failed reads|verdict)' "$REL/axprobe-$target.log" | tr '\n' ';')"
-		case $code in 0 | 1 | 3) ;; *) wrong "$target: the probe ended with $code" ;; esac
-		verdict="$verdict$code "
-		note "- $target, System Events static texts: \`$(ax_texts "$target" | tr '\n' '|' | cut -c1-200)\`"
-		note "- $target, $(quit_app "$target")"
+		got=none
+		if [ "$target" != Calculator ] && [ ! -d "$ROOT/$OUT/$target.app" ]; then
+			wrong "$target: no $ROOT/$OUT/$target.app"
+		elif ! if [ "$target" = Calculator ]; then lim 20 open -a Calculator; else lim 20 open "$ROOT/$OUT/$target.app"; fi; then
+			wrong "$target: open failed"
+		else
+			opened "$target" "$target" || true
+			if pid=$(pgrep -x "$target"); then
+				lim 40 "$REL/axprobe" "${pid%%$'\n'*}" > "$REL/axprobe-$target.log" 2>&1 || code=$?
+				got=$code
+				echo "== $target (exit $code)"
+				sed 's/^/  /' "$REL/axprobe-$target.log"
+				note "- $target: exit $code: $(grep -E '^(AXIsProcessTrusted|windows|elements|unnamed|failed reads|cut|verdict)' "$REL/axprobe-$target.log" | tr '\n' ';')"
+				case $code in 0 | 1 | 3) ;; *) wrong "$target: the probe ended with $code" ;; esac
+				note "- $target, System Events static texts: \`$(ax_texts "$target" | tr '\n' '|' | cut -c1-200)\`"
+				note "- $target, $(quit_app "$target")"
+			else
+				wrong "$target: no process"
+			fi
+		fi
+		if [ "$target" = Calculator ]; then control=$got; else codes+=("$got"); fi
 	done
-	case $verdict in
-	"0 0 ") note "- **both apps show their controls to another process**" ;;
-	"1 0 ") note "- **$name shows no control and Calculator does: ours**" ;;
-	"0 1 " | "1 1 ") note "- **the control shows none either: not a fault of $name by this probe**" ;;
-	"3 3 ") note "- **the client is not trusted: no statement about $name**" ;;
-	*) note "- **incomplete: no statement about $name**" ;;
-	esac
+	for ((i = 0; i < ${#names[@]}; i++)); do
+		name=${names[i]}
+		case ${codes[i]}/$control in
+		0/0) note "- **$name and the control show their controls to another process**" ;;
+		1/0) note "- **$name shows no control and Calculator does: ours**" ;;
+		0/1 | 1/1) note "- **the control shows none either: not a fault of $name by this probe**" ;;
+		3/3) note "- **the client is not trusted: no statement about $name**" ;;
+		*) note "- **incomplete (${codes[i]}, control $control): no statement about $name**" ;;
+		esac
+	done
 	return $bad
 }
 
 case ${1:-} in
-axprobe) axprobe "$2" ;;
+axprobe) shift; axprobe "$@" ;;
 prep) prep "$2" ;;
 smoke) smoke "$2" ;;
 shot) shot "$2" ;;
