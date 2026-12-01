@@ -1,0 +1,150 @@
+<script lang="roc">
+# XS1d: the template route of tests/parity/misplaced (written by gen.py; do not edit). Each
+# case is mounted in six places: plain, an `{#each}` item, an `{#if}`, the pending and settled
+# parts of an `{#await}`, and a `{#snippet}`.
+import core.Ctx
+import core.Io
+
+Row : { k : Str, s : Str }
+
+Model : { key : Str, on : Bool, s : Str, c : Str, rows : List(Row) }
+
+keys : List(Str)
+keys = ["a", "b1", "b2", "d", "e", "g", "h", "j", "k"]
+
+next_key : Str -> Str
+next_key = |k| {
+	rest = keys.drop_first(1)
+	pairs = keys.map_with_index(|x, i| (x, rest.get(i) ?? x))
+	match pairs.find_first(|(x, _)| x == k) {
+		Ok((_, n)) => n
+		Err(_) => k
+	}
+}
+
+wait! : Str, Io({}) => Try(Str, [Canceled])
+wait! = |k, io| {
+	io.sleep!(1)?
+	Ok(k)
+}
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_args, _ctx| { key: "a", on: Bool.True, s: "S", c: "C", rows: [{ k: "r", s: "S" }] }
+</script>
+
+{#snippet case_a(x, y)}
+	<div id="r-fn"><table><span id="t-fn">{x}</span></table><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_b1(x, y)}
+	<div id="r-fn"><table>X{x}<tr><td id="t-fn">c</td></tr></table><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_b2(x, y)}
+	<div id="r-fn"><table><tr>X{x}<td id="t-fn">c</td></tr></table><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_d(x, y)}
+	<div id="r-fn"><div><tr id="t-fn"><td>{x}</td></tr></div><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_e(x, y)}
+	<div id="r-fn"><div><td id="t-fn">{x}</td></div><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_g(x, y)}
+	<div id="r-fn"><p><p id="t-fn">{x}</p></p><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_h(x, y)}
+	<div id="r-fn"><a><a id="t-fn">{x}</a></a><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_j(x, y)}
+	<div id="r-fn"><p><div id="t-fn">{x}</div></p><b id="after-fn">{y}</b></div>
+{/snippet}
+
+{#snippet case_k(x, y)}
+	<div id="r-fn"><div><table>X</table><i>i</i><b id="t-fn">{x}</b></div><b id="after-fn">{y}</b></div>
+{/snippet}
+
+<div id="root">
+	<button id="go" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>go</button>
+	<button id="next" onclick={|_| key = next_key(key)}>next</button>
+	<p id="key">{key}</p>
+	{#if key == "a"}
+		<div id="case">
+			<div id="r-plain"><table><span id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</span></table><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><table><span id="t-each">{r.s}</span></table><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><table><span id="t-if">{s}</span></table><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><table><span id="t-pend">{s}</span></table><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><table><span id="t-await">{s}</span></table><b id="after-await">{c}</b></div>{/await}
+			{@render case_a(s, c)}
+		</div>
+	{:else if key == "b1"}
+		<div id="case">
+			<div id="r-plain"><table>X{s}<tr><td id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>c</td></tr></table><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><table>X{r.s}<tr><td id="t-each">c</td></tr></table><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><table>X{s}<tr><td id="t-if">c</td></tr></table><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><table>X{s}<tr><td id="t-pend">c</td></tr></table><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><table>X{s}<tr><td id="t-await">c</td></tr></table><b id="after-await">{c}</b></div>{/await}
+			{@render case_b1(s, c)}
+		</div>
+	{:else if key == "b2"}
+		<div id="case">
+			<div id="r-plain"><table><tr>X{s}<td id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>c</td></tr></table><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><table><tr>X{r.s}<td id="t-each">c</td></tr></table><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><table><tr>X{s}<td id="t-if">c</td></tr></table><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><table><tr>X{s}<td id="t-pend">c</td></tr></table><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><table><tr>X{s}<td id="t-await">c</td></tr></table><b id="after-await">{c}</b></div>{/await}
+			{@render case_b2(s, c)}
+		</div>
+	{:else if key == "d"}
+		<div id="case">
+			<div id="r-plain"><div><tr id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}><td>{s}</td></tr></div><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><div><tr id="t-each"><td>{r.s}</td></tr></div><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><div><tr id="t-if"><td>{s}</td></tr></div><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><div><tr id="t-pend"><td>{s}</td></tr></div><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><div><tr id="t-await"><td>{s}</td></tr></div><b id="after-await">{c}</b></div>{/await}
+			{@render case_d(s, c)}
+		</div>
+	{:else if key == "e"}
+		<div id="case">
+			<div id="r-plain"><div><td id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</td></div><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><div><td id="t-each">{r.s}</td></div><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><div><td id="t-if">{s}</td></div><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><div><td id="t-pend">{s}</td></div><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><div><td id="t-await">{s}</td></div><b id="after-await">{c}</b></div>{/await}
+			{@render case_e(s, c)}
+		</div>
+	{:else if key == "g"}
+		<div id="case">
+			<div id="r-plain"><p><p id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</p></p><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><p><p id="t-each">{r.s}</p></p><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><p><p id="t-if">{s}</p></p><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><p><p id="t-pend">{s}</p></p><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><p><p id="t-await">{s}</p></p><b id="after-await">{c}</b></div>{/await}
+			{@render case_g(s, c)}
+		</div>
+	{:else if key == "h"}
+		<div id="case">
+			<div id="r-plain"><a><a id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</a></a><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><a><a id="t-each">{r.s}</a></a><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><a><a id="t-if">{s}</a></a><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><a><a id="t-pend">{s}</a></a><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><a><a id="t-await">{s}</a></a><b id="after-await">{c}</b></div>{/await}
+			{@render case_h(s, c)}
+		</div>
+	{:else if key == "j"}
+		<div id="case">
+			<div id="r-plain"><p><div id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</div></p><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><p><div id="t-each">{r.s}</div></p><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><p><div id="t-if">{s}</div></p><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><p><div id="t-pend">{s}</div></p><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><p><div id="t-await">{s}</div></p><b id="after-await">{c}</b></div>{/await}
+			{@render case_j(s, c)}
+		</div>
+	{:else if key == "k"}
+		<div id="case">
+			<div id="r-plain"><div><table>X</table><i>i</i><b id="t-plain" onclick={|_| { c = c.concat("!"); s = s.concat("?"); rows = rows.map(|r| { ..r, s: r.s.concat("?") }) }}>{s}</b></div><b id="after-plain">{c}</b></div>
+			{#each rows as r (r.k)}<div id="r-each"><div><table>X</table><i>i</i><b id="t-each">{r.s}</b></div><b id="after-each">{r.s}</b></div>{/each}
+			{#if on}<div id="r-if"><div><table>X</table><i>i</i><b id="t-if">{s}</b></div><b id="after-if">{c}</b></div>{/if}
+			{#await |io| wait!(key, io)}<div id="r-pend"><div><table>X</table><i>i</i><b id="t-pend">{s}</b></div><b id="after-pend">{c}</b></div>{:then v}<div id="r-await"><div><table>X</table><i>i</i><b id="t-await">{s}</b></div><b id="after-await">{c}</b></div>{/await}
+			{@render case_k(s, c)}
+		</div>
+	{/if}
+</div>

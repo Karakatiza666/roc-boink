@@ -165,14 +165,21 @@ The adapter uses **`.html` output, as the web does**, and writes an op buffer li
   where the template keeps it; offsets also stay valid when the arena grows. Rust reads
   `boink_engine_ops` and `boink_engine_arena`, applies, then calls `boink_engine_ops_clear`.
 
-Why `.html` and not the DVUI's `.tree` output: the DOM a template makes is then **byte-identical to
-the browser's** (adjacent static texts joined, void tags without children, one `style` group per
-element). Blitz parses the template HTML with html5ever, as the browser does, so the web and the
-desktop share the render law and the e2e expectations. `DocumentMutator` has exactly the operations
-the applier needs [measured in the spike]: `deep_clone_node`, `node_at_path` (refs are paths, the
-same scheme Dioxus uses), `set_node_text`, `set_attribute`, `insert_nodes_before`, `remove_node`.
-The template's HTML is parsed once per document into a detached fragment (via
-`HtmlParserProvider`, or blitz-html's parser into a `<template>` element).
+Why `.html` and not the DVUI's `.tree` output: the DOM a template makes is then **the same as the
+web host's** (adjacent static texts joined, void tags without children, one `style` group per
+element), so the web and the desktop share the render law and the e2e expectations. No host reads
+the template HTML with an HTML parser (XS1d): a parser's tree construction moves nodes (foster
+parenting of text in a `table`, implied end tags of `p` in `p`, the adoption agency of `a` in
+`a`, RCDATA in `title`), and the engine's ref paths then name other nodes. The web builds it with
+DOM calls (`runtime.js` `build`), and the Blitz host with its one reader of the engine's grammar
+(`host/src/fragment.rs`, total: every input ends, nothing panics), whose two sinks are the Blitz
+document (`create_element`, `create_text_node`, `create_comment_node`, `append_children`) and
+opdom; the reader makes exactly the nodes the engine printed. `DocumentMutator` has the operations
+the applier needs [measured in the spike]: `deep_clone_node`, `set_node_text`, `set_attribute`,
+`insert_nodes_before`, `remove_node`; refs are paths (the scheme Dioxus uses), walked with a
+check (`fragment::resolve`: a ref that names no node is a fatal error with the template id). The
+template's HTML is built once per document and namespace into detached top-level nodes, the
+prototype each CLONE copies.
 
 Why a buffer and not per-op `extern "C"` callbacks:
 
@@ -779,8 +786,8 @@ scripts in `test`, the CI step `blitz-window`.
   `set_attribute` parses only "true"/"false"). The canon skips children of void elements
   (Blitz gives `input type=submit` a text child).
 - **`<style>` text is unescaped by the applier.** The engine (`compile.zig` `escape`) and
-  `View.render` escape `<`, `>`, `&` in template text, but html5ever reads `<style>` as raw text,
-  so Tailwind's `syntax: "<length>"` reached Stylo as `&lt;length&gt;`. The web has the same bug
+  `View.render` escape `<`, `>`, `&` in template text, but html5ever (the M2 applier's reader)
+  reads `<style>` as raw text, so Tailwind's `syntax: "<length>"` reached Stylo as `&lt;length&gt;`. The web has the same bug
   (template `innerHTML`). Fix for the core (later): no escaping inside raw-text elements, in the
   engine and in `View.render`. **Fixed in M3** (12 M3).
 - **Router semantics** (`router.rs`): data as `runtime.js`; `submit` and `change` synthesised;
@@ -2226,7 +2233,10 @@ Three blitz-host items, in this order; none needs a Blitz patch.
     fragment is parsed with a detached context element of that namespace (`svg`, `math`,
     or `<template>` for HTML as before), so html5ever's fragment algorithm does the rest:
     SVG names and attributes in their case (`foreignObject`, `viewBox`), HTML again inside
-    an integration point. One parse per (template, namespace) per document
+    an integration point. (Since XS1d no parser is involved: the host's reader,
+    `fragment.rs`, builds the part in that namespace with the names as the view writes them,
+    folded to lowercase on HTML elements, as `runtime.js` does.) One prototype per (template,
+    namespace) per document
     (`BlitzView::protos` keyed by both); a template id sent again drops the prototypes of
     every namespace. No Blitz change: inserting SVG nodes into an inline `svg` already
     rebuilds its snapshot (damage.rs). Patch rule: not a Blitz question.

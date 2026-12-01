@@ -58,6 +58,7 @@ pub mod completion;
 pub mod dev;
 pub mod engine;
 pub mod fonts;
+pub mod fragment;
 pub mod goldens;
 pub mod headless;
 pub mod hosted;

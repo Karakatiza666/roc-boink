@@ -1,0 +1,67 @@
+test "XS1d misplaced markup, the law, plain Roc"
+ok 1 expect-text css "#key" "a"
+ok 2 advance 50
+ok 3 expect-promise "broken promise: html nesting: at div > div > div > div, the view has <table>, the HTML parser gives <span>. A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 4 expect-law
+ok 5 click css "#go"
+ok 6 expect-law
+ok 7 click css "#next"
+ok 8 expect-text css "#key" "b1"
+ok 9 advance 50
+ok 10 expect-promise "broken promise: html nesting: at div > div > div > div, the view has <table>, the HTML parser gives text \"XS?\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 11 expect-law
+ok 12 click css "#go"
+ok 13 expect-promise "broken promise: html nesting: at div > div > div > div, the view has <table>, the HTML parser gives text \"XS??\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 14 expect-law
+ok 15 click css "#next"
+ok 16 expect-text css "#key" "b2"
+ok 17 advance 50
+ok 18 expect-law
+ok 19 click css "#go"
+ok 20 expect-promise "broken promise: html nesting: at div > div > div > div, the view has <table>, the HTML parser gives text \"XS???\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 21 expect-law
+ok 22 click css "#next"
+ok 23 expect-text css "#key" "d"
+ok 24 advance 50
+ok 25 expect-promise "broken promise: html nesting: at div > div > div > div > div, the view has <tr>, the HTML parser gives text \"S???\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 26 expect-law
+ok 27 click css "#go"
+ok 28 expect-promise "broken promise: html nesting: at div > div > div > div > div, the view has <tr>, the HTML parser gives text \"S????\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 29 expect-law
+ok 30 click css "#next"
+ok 31 expect-text css "#key" "e"
+ok 32 advance 50
+ok 33 expect-promise "broken promise: html nesting: at div > div > div > div > div, the view has <td>, the HTML parser gives text \"S????\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 34 expect-law
+ok 35 click css "#go"
+ok 36 expect-promise "broken promise: html nesting: at div > div > div > div > div, the view has <td>, the HTML parser gives text \"S?????\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 37 expect-law
+ok 38 click css "#next"
+ok 39 expect-text css "#key" "g"
+ok 40 advance 50
+ok 41 expect-promise "broken promise: html nesting: at div > div > div > div > p, the view has <p>, the HTML parser gives nothing. A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 42 expect-law
+ok 43 click css "#go"
+ok 44 expect-law
+ok 45 click css "#next"
+ok 46 expect-text css "#key" "h"
+ok 47 advance 50
+ok 48 expect-promise "broken promise: html nesting: at div > div > div > div > a, the view has <a>, the HTML parser gives nothing. A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 49 expect-law
+ok 50 click css "#go"
+ok 51 expect-law
+ok 52 click css "#next"
+ok 53 expect-text css "#key" "j"
+ok 54 advance 50
+ok 55 expect-promise "broken promise: html nesting: at div > div > div > div > p, the view has <div>, the HTML parser gives nothing. A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 56 expect-law
+ok 57 click css "#go"
+ok 58 expect-law
+ok 59 click css "#next"
+ok 60 expect-text css "#key" "k"
+ok 61 advance 50
+ok 62 expect-promise "broken promise: html nesting: at div > div > div > div > div, the view has <table>, the HTML parser gives text \"X\". A server render of this view does not hydrate as it is: use valid HTML nesting"
+ok 63 expect-law
+ok 64 click css "#go"
+ok 65 expect-law
+passed 65 of 65

@@ -13,7 +13,9 @@
 # a timer of 5 s (`kill_mutant`); on the walk also the walk spec's app with its key handler
 # logging another key (tests/dvui/specs/walk.scm); on the Blitz host also one app mutant for each
 # family of the typed parity checks (BOINK_SPECS 6.5), each killed at its typed check, and the
-# store's host mutants (ST1c: the spec's app on the spec host with BOINK_SPEC_MUTANT). On every
+# store's host mutants (ST1c: the spec's app on the spec host with BOINK_SPEC_MUTANT), and the
+# Blitz prototypes parsed by html5ever again (XS1d, BOINK_SPEC_MUTANT=parser-protos: the
+# misplaced-markup spec ends in the fatal error of a ref that names no node). On every
 # driver the react app with one more hole call per refresh, killed by its record
 # (tests/spec/specs/react.react through scripts/react.sh check; BOINK_SPECS 17.5).
 # After the specs, scripts/react.sh check holds the `expect-react` counts of the specs this run
@@ -403,6 +405,28 @@ kill_host_mutant() {
 	echo "spec-$host: host mutant ($what) killed: $(grep -m1 -E '^(fail|error) ' "$out" | sed 's/ # .*//')"
 }
 
+# kill_fatal_host_mutant SPEC MUTANT WHAT MSG (XS1d, blitz): the spec's own app on the spec host
+# with BOINK_SPEC_MUTANT=MUTANT must end in the host's fatal error (exit 3) whose `[host] FATAL:`
+# line matches MSG (an extended regular expression), not pass, fail a check or panic.
+kill_fatal_host_mutant() {
+	local s=$1 mutant=$2 what=$3 msg=$4 name lines app exe out rc
+	pick || return 0
+	name=$(basename "$s" .scm)
+	lines=$work/lines/$(key "$s").txt
+	app=$(sed -n 's/^app "\([^"]*\)" .*/\1/p' "$lines" | head -1)
+	set -- $(opts_of "$s")
+	exe=$work/bin/host-mutant-$name
+	[ -x "$exe" ] || build_app "$root" "$app" "$exe" "$1" || return 1
+	out=$work/out/$(key "$s").host-mutant-$mutant
+	env BOINK_SPEC_SOURCE="$s" BOINK_SPEC_MUTANT="$mutant" timeout $limit "$exe" --boink-spec "$lines" --boink-check >"$out" 2>"$out.err"
+	rc=$?
+	if [ $rc -ne 3 ] || ! grep -m1 '^\[host\] FATAL: ' "$out.err" | grep -qE "$msg"; then
+		echo "spec-$host: the host mutant ($what) was not killed by the fatal error: exit $rc, $(grep -h -m1 -E '^\[host\] FATAL|panicked|^(fail|error) ' "$out.err" "$out" | head -1)" >&2
+		return 1
+	fi
+	echo "spec-$host: host mutant ($what) killed: $(grep -m1 '^\[host\] FATAL: ' "$out.err" | cut -c1-200)"
+}
+
 # kill_trace_mutant SPEC OLD NEW WHAT (SP4e): the sched spec's app with OLD made NEW passes the
 # spec's checks at seed 0 but its task trace differs from NAME.trace: the trace golden kills it.
 kill_trace_mutant() {
@@ -476,6 +500,10 @@ if [ $mutant = 1 ]; then
 		kill_host_mutant tests/blitz/specs/files.scm files-no-handle "files with no handle" '^fail 6 expect-text ' "at the read of the picked file" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm save-unrecorded "a save (82) not recorded" '^fail 12 expect-saved ' "at expect-saved" || exit 1
 		kill_host_mutant tests/blitz/specs/files.scm digest-sha1 "a digest (81) of SHA-1 for SHA-256" '^fail 7 expect-text ' "at the hash" || exit 1
+		# XS1d: the Blitz prototypes parsed by html5ever again (host/src/blitzview.rs
+		# `parser_prototype`): the misplaced-markup spec's first mount moves nodes, and the
+		# checked ref walk ends the app with the fatal error that names the template.
+		kill_fatal_host_mutant tests/parity/specs/misplaced.scm parser-protos "Blitz prototypes parsed by html5ever" '^\[host\] FATAL: blitz applier: template [0-9]+: ref [0-9]+ \(path \[' || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

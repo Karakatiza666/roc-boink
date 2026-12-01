@@ -7,10 +7,11 @@
   (steps
     (size 480 400)
     ; Desktop work queue Q0 (docs/gpu/blitz-design.md 12): a template part cloned into an `svg`
-    ; is parsed in the SVG namespace, one cloned into a `foreignObject` or a MathML `mi` in
-    ; the HTML one (the fragment parsing algorithm with the insertion parent as its context, as
-    ; `runtime.js` `childNs` does on the web). Before the fix every part was parsed alone in
-    ; HTML context: the each's paths were HTML elements in the svg and Blitz drew none.
+    ; is built in the SVG namespace, one cloned into a `foreignObject` or a MathML `mi` in
+    ; the HTML one (the namespace a child of the insertion parent gets, as `runtime.js`
+    ; `childNs` does on the web; host/src/fragment.rs since XS1d). Before the fix every part
+    ; was parsed alone in HTML context: the each's paths were HTML elements in the svg and
+    ; Blitz drew none.
     ;
     ; The root's static svg (parsed with its svg): drawn.
     (only blitz

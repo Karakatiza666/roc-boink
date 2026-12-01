@@ -1,0 +1,18 @@
+args "0"
+# XS1d (docs/BOINK_CONSOLIDATE.md; scripts/blitz.sh misplaced_swap): a level-2 markup swap
+# (dev host, dev-specs) whose new template has markup an HTML parser moves: TodoMVC's
+# `<h1>todos</h1>` edited to `<p><p>my todos</p></p>`. The dev-specs file is in place before
+# the start, so the first poll swaps it. The host builds the swapped template with its one
+# reader, as every template: the header keeps one `p` holding the other, and the input after
+# it keeps its refs (value hole, keydown handler). With html5ever's parse (before XS1d) the
+# header got four children (p, p, an empty p for the stray `</p>`, input) where the engine
+# counted two, so the input's refs bound to the second `p` and typing added nothing. The
+# render law is off after a swap, so only these checks see it.
+until 20000 expect count "header > p" 1
+expect text "header > p > p" "my todos"
+expect count "header > h1" 0
+type .new-todo "milk"
+key Enter
+expect count ".todo-list li" 1
+expect text ".todo-list li label" "milk"
+expect value .new-todo ""

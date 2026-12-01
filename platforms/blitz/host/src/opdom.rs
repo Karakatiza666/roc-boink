@@ -1,10 +1,12 @@
 //! A small text DOM that applies the engine's op buffer, for headless tests of the
 //! engine and the render law with no renderer (milestone M0; the Blitz applier of M2
 //! applies the same ops to `blitz-dom`). It is a port of `runtime.js`'s `apply` and
-//! `build` (platforms/web/www/runtime.js): templates are built from their HTML
-//! with no parser rules (tags, quoted attributes, the four escapes, comments as
-//! anchors), cloned per block, and nodes are addressed by handle; handle refs are
-//! template paths. `canon` is runtime.js's canonical form for the render law.
+//! `build` (platforms/web/www/runtime.js): templates are built from their HTML by the
+//! host's one reader of the engine's grammar (`fragment::build`, the one the Blitz applier
+//! uses too: no parser rules, the same names and namespaces), once per namespace they are
+//! cloned into, cloned per block, and nodes are addressed by handle; handle refs are template
+//! paths, walked with `fragment::resolve` (a ref that names no node is a fatal error with the
+//! template id). `canon` is runtime.js's canonical form for the render law.
 //!
 //! LEAVE (docs/ANIMATION_DESIGN.md 4.2): the nodes of a leaving block stay until the
 //! engine removes them; `canon` skips them, as `runtime.js` does. This DOM plays no
@@ -13,14 +15,15 @@
 //! node can be in the ranges of two leaves (an item that leaves in a part that leaves).
 
 use crate::engine::{NONE, Op};
+use crate::fragment::{self, AttrName, Ns, Sink};
 use std::collections::HashMap;
-
-const VOID: [&str; 12] = ["area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
 #[derive(Clone, Debug)]
 pub enum Kind {
     Fragment,
-    Element { tag: String, attrs: Vec<(String, String)> },
+    /// `tag` and the attribute names after the tree rules (`fragment::element_name`,
+    /// `fragment::attr_name`; an xlink attribute as `xlink:NAME`).
+    Element { ns: Ns, tag: String, attrs: Vec<(String, String)> },
     Text(String),
     Comment(String),
 }
@@ -32,9 +35,12 @@ pub struct Node {
     pub children: Vec<usize>,
 }
 
+/// A template: its HTML and refs, and a fragment for each namespace it was cloned into (made at
+/// the first CLONE there, as `runtime.js` `fragOf` and the Blitz applier's prototypes).
 struct Tmpl {
+    html: String,
     refs: Vec<Vec<u32>>,
-    frag: usize,
+    frags: HashMap<Ns, usize>,
 }
 
 /// A handler a node listens with: (event, block handle, handler index).
@@ -60,13 +66,6 @@ impl Default for Dom {
     }
 }
 
-fn unescape(t: &str) -> String {
-    if !t.contains('&') {
-        return t.to_string();
-    }
-    t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
-}
-
 fn esc(t: &str) -> String {
     t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -78,7 +77,7 @@ fn esc_attr(t: &str) -> String {
 impl Dom {
     pub fn new() -> Dom {
         let mut d = Dom { nodes: Vec::new(), root: 0, handles: Vec::new(), templates: HashMap::new(), listeners: HashMap::new(), subs: HashMap::new(), leaving: HashMap::new() };
-        d.root = d.add(Kind::Element { tag: "body".into(), attrs: Vec::new() });
+        d.root = d.add(Kind::Element { ns: Ns::Html, tag: "body".into(), attrs: Vec::new() });
         d
     }
 
@@ -107,81 +106,22 @@ impl Dom {
         self.nodes[n].parent = Some(p);
     }
 
-    /// A fragment from template or static-render HTML (`runtime.js` `build`).
-    pub fn build(&mut self, html: &str) -> usize {
+    /// A fragment of template or static-render HTML whose top elements are in `ns`
+    /// (`runtime.js` `build`, through `fragment::build`).
+    pub fn build(&mut self, html: &str, ns: Ns) -> usize {
         let frag = self.add(Kind::Fragment);
-        let mut stack = vec![frag];
-        let b = html.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            let top = *stack.last().unwrap();
-            let raw = match &self.nodes[top].kind {
-                Kind::Element { tag, .. } if tag == "style" || tag == "script" => Some(tag.clone()),
-                _ => None,
-            };
-            if let Some(tag) = raw {
-                // Raw text (`style`, `script`): as it is up to the end tag, no escapes.
-                let close = format!("</{tag}");
-                let end = html[i..].find(&close).map_or(b.len(), |j| i + j);
-                if end > i {
-                    let t = self.add(Kind::Text(html[i..end].to_string()));
-                    self.append(top, t);
-                }
-                stack.pop();
-                i = if end < b.len() { end + html[end..].find('>').expect("unterminated tag") + 1 } else { end };
-            } else if b[i] != b'<' {
-                let end = html[i..].find('<').map_or(b.len(), |j| i + j);
-                let t = self.add(Kind::Text(unescape(&html[i..end])));
-                self.append(top, t);
-                i = end;
-            } else if html[i..].starts_with("<!--") {
-                let end = i + 4 + html[i + 4..].find("-->").expect("unterminated comment");
-                let c = self.add(Kind::Comment(html[i + 4..end].to_string()));
-                self.append(top, c);
-                i = end + 3;
-            } else if b[i + 1] == b'/' {
-                stack.pop();
-                i += html[i..].find('>').expect("unterminated tag") + 1;
-            } else {
-                i += 1;
-                let start = i;
-                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
-                    i += 1;
-                }
-                let tag = html[start..i].to_string();
-                let mut attrs = Vec::new();
-                loop {
-                    let ws = i;
-                    while i < b.len() && b[i].is_ascii_whitespace() {
-                        i += 1;
-                    }
-                    if i == ws || i >= b.len() || b[i] == b'>' {
-                        break;
-                    }
-                    let ns = i;
-                    while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'=' && b[i] != b'>' {
-                        i += 1;
-                    }
-                    let name = html[ns..i].to_string();
-                    let mut value = String::new();
-                    if html[i..].starts_with("=\"") {
-                        let vs = i + 2;
-                        let ve = vs + html[vs..].find('"').expect("unterminated attribute");
-                        value = unescape(&html[vs..ve]);
-                        i = ve + 1;
-                    }
-                    attrs.push((name, value));
-                }
-                i += html[i..].find('>').expect("unterminated tag") + 1;
-                let void = VOID.contains(&tag.as_str());
-                let el = self.add(Kind::Element { tag, attrs });
-                self.append(top, el);
-                if !void {
-                    stack.push(el);
-                }
-            }
+        for k in fragment::build(self, html, ns) {
+            self.append(frag, k);
         }
         frag
+    }
+
+    /// The namespace a child element of `n` gets.
+    fn child_ns(&self, n: usize) -> Ns {
+        match &self.nodes[n].kind {
+            Kind::Element { ns, tag, .. } => ns.child_of(tag),
+            _ => Ns::Html,
+        }
     }
 
     fn deep_clone(&mut self, n: usize) -> usize {
@@ -242,11 +182,19 @@ impl Dom {
         kids[a..=b].to_vec()
     }
 
+    /// Set (or, with None, remove) attribute `name` of element `n`, by the name the tree rules
+    /// give it on that element; a set keeps the attribute's place (DOM `setAttribute`).
     fn set_attr(&mut self, n: usize, name: &str, value: Option<&str>) {
-        if let Kind::Element { attrs, .. } = &mut self.nodes[n].kind {
-            attrs.retain(|(k, _)| k != name);
-            if let Some(v) = value {
-                attrs.push((name.to_string(), v.to_string()));
+        if let Kind::Element { ns, attrs, .. } = &mut self.nodes[n].kind {
+            let name = fragment::attr_name(*ns, name);
+            let name = name.qualified();
+            match (attrs.iter().position(|(k, _)| *k == name), value) {
+                (Some(i), Some(v)) => attrs[i].1 = v.to_string(),
+                (None, Some(v)) => attrs.push((name.into_owned(), v.to_string())),
+                (Some(i), None) => {
+                    attrs.remove(i);
+                }
+                (None, None) => {}
             }
         } else {
             panic!("opdom: attribute {name} on a node that is not an element");
@@ -257,20 +205,31 @@ impl Dom {
     pub fn apply(&mut self, op: &Op) {
         match op {
             Op::Template { id, html, refs } => {
-                let frag = self.build(html);
-                self.templates.insert(*id, Tmpl { refs: refs.clone(), frag });
+                // The fragments are made at the first CLONE into each namespace; an id sent
+                // again (E8) drops the old ones.
+                self.templates.insert(*id, Tmpl { html: html.clone(), refs: refs.clone(), frags: HashMap::new() });
             }
             Op::Clone { tmpl, base, before } => {
-                let t = self.templates.get(tmpl).unwrap_or_else(|| panic!("opdom: no template {tmpl}"));
-                let (src, refs) = (t.frag, t.refs.clone());
-                let frag = self.deep_clone(src);
-                for (r, path) in refs.iter().enumerate() {
-                    let mut n = frag;
-                    for &ix in path {
-                        n = self.nodes[n].children[ix as usize];
+                let parent = if *before == NONE { Some(self.root) } else { self.nodes[self.node(*before)].parent };
+                let ns = parent.map_or(Ns::Html, |p| self.child_ns(p));
+                let Some(mut t) = self.templates.remove(tmpl) else { crate::roc::fatal(&format!("opdom: no template {tmpl}")) };
+                let src = match t.frags.get(&ns) {
+                    Some(&f) => f,
+                    None => {
+                        let f = self.build(&t.html, ns);
+                        t.frags.insert(ns, f);
+                        f
                     }
+                };
+                let frag = self.deep_clone(src);
+                for (r, path) in t.refs.iter().enumerate() {
+                    let tops = &self.nodes[frag].children;
+                    let Some(n) = fragment::resolve(tops, path, |n| self.nodes.get(n).map(|x| &x.children[..])) else {
+                        crate::roc::fatal(&fragment::ref_miss("opdom", *tmpl, r, path, &t.html, tops.len()));
+                    };
                     self.set_handle(base + r as u32, n);
                 }
+                self.templates.insert(*tmpl, t);
                 for k in self.nodes[frag].children.clone() {
                     self.insert(k, *before);
                 }
@@ -350,7 +309,7 @@ impl Dom {
             }
             match &self.nodes[c].kind {
                 Kind::Text(s) => text.push_str(s),
-                Kind::Element { tag, attrs } => {
+                Kind::Element { tag, attrs, .. } => {
                     out.push_str(&esc(&text));
                     text.clear();
                     let mut a: Vec<String> = attrs.iter().map(|(k, v)| format!("{k}=\"{}\"", esc_attr(v))).collect();
@@ -366,9 +325,10 @@ impl Dom {
         out
     }
 
-    /// The canonical form of a static render (`View.render`), for the render law.
+    /// The canonical form of a static render (`View.render`), for the render law: built in the
+    /// HTML namespace (the root is a `<body>`).
     pub fn canon_html(&mut self, html: &str) -> String {
-        let f = self.build(html);
+        let f = self.build(html, Ns::Html);
         let s = self.canon(f);
         // Free the detached nodes of this check.
         self.nodes.truncate(f);
@@ -417,7 +377,7 @@ impl Dom {
     }
 
     fn matches_one(&self, n: usize, c: &Compound) -> bool {
-        let Kind::Element { tag, attrs } = &self.nodes[n].kind else { return false };
+        let Kind::Element { tag, attrs, .. } = &self.nodes[n].kind else { return false };
         let get = |k: &str| attrs.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
         (c.tag.is_empty() || *tag == c.tag)
             && c.id.as_deref().is_none_or(|id| get("id") == Some(id))
@@ -466,6 +426,24 @@ impl Dom {
     }
 }
 
+/// The text DOM is a sink of the host's reader (`fragment::build`).
+impl Sink for Dom {
+    type Node = usize;
+    fn element(&mut self, ns: Ns, name: &str, attrs: Vec<(AttrName<'_>, String)>) -> usize {
+        let attrs = attrs.into_iter().map(|(a, v)| (a.qualified().into_owned(), v)).collect();
+        self.add(Kind::Element { ns, tag: name.to_string(), attrs })
+    }
+    fn text(&mut self, text: &str) -> usize {
+        self.add(Kind::Text(text.to_string()))
+    }
+    fn comment(&mut self, text: &str) -> usize {
+        self.add(Kind::Comment(text.to_string()))
+    }
+    fn append(&mut self, parent: usize, child: usize) {
+        Dom::append(self, parent, child);
+    }
+}
+
 /// One compound selector.
 struct Compound {
     tag: String,
@@ -507,14 +485,14 @@ mod tests {
     #[test]
     fn build_and_canon() {
         let mut d = Dom::new();
-        let f = d.build("<div class=\"a\" id=\"x\">a &amp; b<!----><input type=\"text\"><br></div>");
+        let f = d.build("<div class=\"a\" id=\"x\">a &amp; b<!----><input type=\"text\"><br></div>", Ns::Html);
         assert_eq!(d.canon(f), "<div class=\"a\" id=\"x\">a &amp; b<input type=\"text\"></input><br></br></div>");
     }
 
     #[test]
     fn raw_text_of_style_and_script() {
         let mut d = Dom::new();
-        let f = d.build("<style>a > b { content: \"<&amp;>\" }</style><script>if (a < b) {}</script><p>a &lt; b</p>");
+        let f = d.build("<style>a > b { content: \"<&amp;>\" }</style><script>if (a < b) {}</script><p>a &lt; b</p>", Ns::Html);
         // As it is in the raw text elements (the canon escapes every text the same way).
         assert_eq!(d.canon(f), "<style>a &gt; b { content: \"&lt;&amp;amp;&gt;\" }</style><script>if (a &lt; b) {}</script><p>a &lt; b</p>");
     }
@@ -531,5 +509,88 @@ mod tests {
         assert_eq!(d.handlers_for(b, "click", true), vec![(0, 3)]);
         d.apply(&Op::Remove { first: 0, last: 0 });
         assert_eq!(d.canon(d.root), "<button>+</button>");
+    }
+
+    use crate::fragment::testing::{self, View};
+
+    fn view(d: &Dom) -> impl Fn(usize) -> View<usize> + '_ {
+        |n| match &d.nodes[n].kind {
+            Kind::Element { ns, tag, attrs } => View::Element { ns: *ns, name: tag.clone(), attrs: attrs.clone(), kids: d.nodes[n].children.clone() },
+            Kind::Text(t) => View::Text(t.clone()),
+            Kind::Comment(t) => View::Comment(t.clone()),
+            Kind::Fragment => View::Comment("fragment".into()),
+        }
+    }
+
+    fn built(html: &str, ns: Ns) -> String {
+        let mut d = Dom::new();
+        let f = d.build(html, ns);
+        testing::dump(&d.nodes[f].children, &view(&d))
+    }
+
+    /// XS1d: opdom is a sink of the host's reader, so it builds the printed cases as the
+    /// reader's own tests have them, and every ref of a case names its node.
+    #[test]
+    fn printed_cases() {
+        for c in testing::CASES {
+            let mut d = Dom::new();
+            let f = d.build(c.html, c.ns);
+            let tops = d.nodes[f].children.clone();
+            assert_eq!(testing::dump(&tops, &view(&d)), c.tree, "case {}", c.name);
+            for (path, want) in c.refs {
+                let n = fragment::resolve(&tops, path, |n| d.nodes.get(n).map(|x| &x.children[..])).unwrap_or_else(|| panic!("case {}: ref {path:?}", c.name));
+                assert_eq!(testing::named(&view(&d), n), *want, "case {}: ref {path:?}", c.name);
+            }
+        }
+        for (ns, html, want) in testing::XS1D_VECTORS {
+            assert_eq!(built(html, *ns), *want, "{html:?}");
+        }
+    }
+
+    /// The XS1 (f) payloads (their trees pinned) and the probe's 18,720 inputs, 430 of which
+    /// panicked in opdom's old reader (`expect` at :138 and :169, `b[i + 1]` at :142).
+    #[test]
+    fn names_from_the_model() {
+        for (html, want) in testing::PAYLOADS {
+            assert_eq!(built(html, Ns::Html), *want, "{html:?}");
+            let mut d = Dom::new();
+            d.canon_html(html);
+        }
+        let mut d = Dom::new();
+        let mut n = 0;
+        for html in testing::names_search() {
+            d.canon_html(&html);
+            n += 1;
+        }
+        assert_eq!(n, 18_720);
+    }
+
+    #[test]
+    fn total() {
+        let mut d = Dom::new();
+        for html in testing::totality_inputs(20_000) {
+            let f = d.build(&html, Ns::Html);
+            d.nodes.truncate(f);
+        }
+    }
+
+    /// A template is built in the namespace of the parent it is cloned into (one fragment per
+    /// namespace), and ATTR names follow the element's namespace: folded on HTML elements,
+    /// kept on SVG ones, `xlink:` in the xlink namespace.
+    #[test]
+    fn namespaces_and_attribute_names() {
+        let mut d = Dom::new();
+        d.apply(&Op::Template { id: 0, html: "<svg><!----></svg><DIV><!----></DIV>".into(), refs: vec![vec![0, 0], vec![1, 0], vec![1]] });
+        d.apply(&Op::Template { id: 1, html: "<Use viewBox=\"0 0 1 1\"></Use>".into(), refs: vec![vec![0]] });
+        d.apply(&Op::Clone { tmpl: 0, base: 0, before: NONE });
+        d.apply(&Op::Clone { tmpl: 1, base: 3, before: 0 });
+        d.apply(&Op::Clone { tmpl: 1, base: 4, before: 1 });
+        d.apply(&Op::Attr { h: 3, name: "xlink:href".into(), value: "#a".into() });
+        d.apply(&Op::Attr { h: 4, name: "tabIndex".into(), value: "1".into() });
+        d.apply(&Op::Attr { h: 2, name: "tabIndex".into(), value: "2".into() });
+        d.apply(&Op::Attr { h: 2, name: "TABINDEX".into(), value: "3".into() });
+        assert_eq!(d.templates[&1].frags.len(), 2, "one fragment per namespace");
+        assert_eq!(testing::dump(&d.nodes[d.root].children.clone(), &view(&d)), r##"<svg:svg><svg:Use viewBox="0 0 1 1" xlink:href="#a"></><!----></><div tabindex="3"><use viewbox="0 0 1 1" tabindex="1"></><!----></>"##);
+        assert_eq!(d.canon(d.root), r##"<svg><Use viewBox="0 0 1 1" xlink:href="#a"></Use></svg><div tabindex="3"><use tabindex="1" viewbox="0 0 1 1"></use></div>"##);
     }
 }

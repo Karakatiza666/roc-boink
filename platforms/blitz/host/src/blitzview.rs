@@ -17,16 +17,23 @@
 //!   the new document's `<body>`, so every block the engine clones before that anchor
 //!   lands in the window. Removing the element closes the window (and the windows inside
 //!   it); removing the main window's element ends the app (the window loop's rule).
-//! - TEMPLATE: the HTML is kept and parsed once per document and namespace that clones it
-//!   (blitz-html's html5ever sink, the HTML fragment parsing algorithm; its top-level
-//!   children are the prototype). The namespace is the one a child of the insertion parent
-//!   gets (`Ns::child_of`, `runtime.js` `childNs`): a part cloned into an `svg` is parsed
-//!   with a detached `svg` element as its context, so its elements are SVG (desktop work
-//!   queue Q0); into `math`, with a `math` element; anywhere else, and into an HTML
-//!   integration point (`foreignObject`, `desc`, `title`, MathML's text elements), with a
-//!   detached `<template>` element, so `<tr>` and friends parse as in the browser.
-//! - CLONE: `deep_clone_node` of each top-level child, refs resolved as paths from the
-//!   fragment (the first step picks the top-level child), inserted before the `before`
+//! - TEMPLATE: the HTML is kept and built once per document and namespace that clones it,
+//!   by the host's one reader of the engine's grammar (`fragment::build` into `BlitzSink`:
+//!   `create_element`, `create_text_node`, `create_comment_node`, `append_children`; XS1d).
+//!   No HTML parser: the reader makes exactly the nodes the engine printed, so markup a
+//!   parser would move (text or a `span` in a `table`, `p` in `p`, `a` in `a`) keeps the
+//!   view's nesting and the engine's ref paths, as on the web (`runtime.js` `build`) and in
+//!   opdom, the reader's other sink. Its detached top-level nodes are the prototype. The
+//!   namespace is the one a child of the insertion parent gets (`fragment::Ns::child_of`,
+//!   `runtime.js` `childNs`): a part cloned into an `svg` is SVG (desktop work queue Q0), into
+//!   `math` MathML, anywhere else and into an HTML integration point (`foreignObject`,
+//!   `desc`, `title`, MathML's text elements) HTML. Names follow `runtime.js`: folded to
+//!   lowercase on HTML elements, kept on foreign ones, `xlink:NAME` in the xlink namespace
+//!   (also for ATTR, PROP and BOOL).
+//! - CLONE: `deep_clone_node` of each top-level node, refs resolved as paths from them (the
+//!   first step picks the top-level node) by a checked walk (`fragment::resolve`): a ref that
+//!   names no node (a name outside the grammar, XS1 (f), or an engine bug) is a fatal error
+//!   with the template id, never an index panic. The clones are inserted before the `before`
 //!   handle or at the end of the main `<body>`.
 //! - TEXT on a comment (a text hole starts as `<!---->`) replaces it with a text node.
 //! - PROP `value` on a text input keeps the editor (its caret and an IME composition in
@@ -35,8 +42,8 @@
 //! - BOOL `checked` also sets the checkbox state (Blitz parses only "true"/"false").
 //! - REMOVE drops the nodes (the engine never reinserts a removed block: its handles go
 //!   back to the template's free list) and forgets their listeners.
-//! - `<style>` and `<script>`: the engine writes their text raw (no escapes), as html5ever
-//!   reads raw text elements (milestone M3; `View.render` and `runtime.js` agree).
+//! - `<style>` and `<script>`: the engine writes their text raw (no escapes), and the reader
+//!   reads it so (milestone M3; `View.render` and `runtime.js` agree).
 //!
 //! - INTRO and LEAVE (docs/ANIMATION_DESIGN.md 4.2, 4.3, 5.1, 5.2, 8.3; the `css` kind of
 //!   `Html.transition`, `intro`, `outro`): the elements that play are the marked ones
@@ -103,19 +110,13 @@ use crate::engine::{NONE, Op};
 use crate::fonts::Fonts;
 use crate::motion::{Side, Spec};
 use crate::shell::{AssetNet, BASE_URL, HostShell};
-use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Node, NodeData, NodeId, QualName, UserAgentStylesheet, local_name, ns};
-use blitz_html::{DocumentHtmlParser, HtmlDocument};
+use crate::fragment::{self, AttrName, Ns, Sink};
+use blitz_dom::{AnimationPlayState, BaseDocument, DocumentConfig, DocumentMutator, LocalName, Namespace, Node, NodeData, NodeId, Prefix, QualName, UserAgentStylesheet, local_name, ns};
+use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-
-const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
-
-/// An HTML void element (no children in the DOM the engine makes).
-pub fn is_void(tag: &str) -> bool {
-    VOID.contains(&tag)
-}
 
 /// The `id` of dev mode's error overlay (`BlitzView::set_overlay`).
 pub const OVERLAY_ID: &str = "boink-dev-error";
@@ -486,45 +487,104 @@ pub struct WinAttrs {
     pub resizable: bool,
 }
 
-/// The namespace a template part is parsed in: the namespace of a child element of its
-/// insertion parent (desktop work queue Q0).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Ns {
-    Html,
-    Svg,
-    Math,
-}
-
-impl Ns {
-    /// The namespace of a child element of `parent`, as the HTML parser has it (`runtime.js`
-    /// `childNs`): SVG in SVG and MathML in MathML, except in the elements whose children are
-    /// HTML again (SVG's HTML integration points, MathML's text integration points).
-    fn child_of(parent: Option<&QualName>) -> Ns {
-        let Some(q) = parent else { return Ns::Html };
-        if q.ns == ns!(svg) && !matches!(&*q.local, "foreignObject" | "desc" | "title") {
-            Ns::Svg
-        } else if q.ns == ns!(mathml) && !matches!(&*q.local, "mi" | "mo" | "mn" | "ms" | "mtext") {
-            Ns::Math
-        } else {
-            Ns::Html
-        }
-    }
-
-    /// The detached context element of the fragment parse.
-    fn context(self) -> QualName {
-        match self {
-            Ns::Html => QualName::new(None, ns!(html), local_name!("template")),
-            Ns::Svg => QualName::new(None, ns!(svg), local_name!("svg")),
-            Ns::Math => QualName::new(None, ns!(mathml), local_name!("math")),
-        }
+/// The `Ns` of an element's name.
+pub(crate) fn ns_of(q: &QualName) -> Ns {
+    if q.ns == ns!(svg) {
+        Ns::Svg
+    } else if q.ns == ns!(mathml) {
+        Ns::Math
+    } else {
+        Ns::Html
     }
 }
 
-/// A template's HTML parsed in a document: its top-level nodes (the prototype each CLONE
-/// copies) and the detached nodes that hold them, dropped when the id gets another template.
+fn ns_url(ns: Ns) -> Namespace {
+    match ns {
+        Ns::Html => ns!(html),
+        Ns::Svg => ns!(svg),
+        Ns::Math => ns!(mathml),
+    }
+}
+
+/// The namespace a template part cloned into `parent` gets: the one of a child element of the
+/// insertion parent (desktop work queue Q0; `runtime.js` `childNs`).
+fn child_ns(parent: Option<&QualName>) -> Ns {
+    parent.map_or(Ns::Html, |q| ns_of(q).child_of(&q.local))
+}
+
+/// An attribute's name in Blitz: no namespace, or `xlink:` in the xlink one (as html5ever's
+/// `adjust_foreign_attributes` made it; Blitz's `svg_source` writes the prefix back).
+fn attr_qual(a: &AttrName<'_>) -> QualName {
+    if a.xlink {
+        QualName::new(Some(Prefix::from("xlink")), ns!(xlink), LocalName::from(&*a.local))
+    } else {
+        QualName::new(None, ns!(), LocalName::from(&*a.local))
+    }
+}
+
+/// The name an ATTR, PROP or BOOL op's `name` gets on the element `el` (`fragment::attr_name`).
+fn op_attr(el: Option<&QualName>, name: &str) -> QualName {
+    attr_qual(&fragment::attr_name(el.map_or(Ns::Html, ns_of), name))
+}
+
+/// The reader's Blitz sink: a template's nodes made with the mutator's own calls, so
+/// everything an element sets up (`ElementData::new`: id, classes, form states; on insertion
+/// into the document: stylesheets, images, text editors, the id map) runs as for any node.
+struct BlitzSink<'a, 'd> {
+    m: &'a mut DocumentMutator<'d>,
+}
+
+impl Sink for BlitzSink<'_, '_> {
+    type Node = NodeId;
+    fn element(&mut self, ns: Ns, name: &str, attrs: Vec<(AttrName<'_>, String)>) -> NodeId {
+        let attrs = attrs.into_iter().map(|(a, value)| blitz_dom::Attribute { name: attr_qual(&a), value }).collect();
+        self.m.create_element(QualName::new(None, ns_url(ns), LocalName::from(name)), attrs)
+    }
+    fn text(&mut self, text: &str) -> NodeId {
+        self.m.create_text_node(text)
+    }
+    fn comment(&mut self, text: &str) -> NodeId {
+        self.m.create_comment_node(text)
+    }
+    fn append(&mut self, parent: NodeId, child: NodeId) {
+        self.m.append_children(parent, &[child]);
+    }
+}
+
+/// A template's prototype in a document: its top-level nodes, detached, built in `ns` by the
+/// host's reader.
+fn prototype(m: &mut DocumentMutator, html: &str, ns: Ns) -> Vec<NodeId> {
+    #[cfg(feature = "spec")]
+    if crate::store::mutant("parser-protos") {
+        return parser_prototype(m, html, ns);
+    }
+    fragment::build(&mut BlitzSink { m }, html, ns)
+}
+
+/// The spec gate's host mutant `parser-protos` (`BOINK_SPEC_MUTANT`, spec host only; XS1d):
+/// the prototype parsed by html5ever as before XS1d (the HTML fragment parsing algorithm with
+/// a detached `template`, `svg` or `math` context element). The misplaced-markup specs must
+/// fail with it (scripts/spec-driver.sh).
+#[cfg(feature = "spec")]
+fn parser_prototype(m: &mut DocumentMutator, html: &str, ns: Ns) -> Vec<NodeId> {
+    let context = match ns {
+        Ns::Html => QualName::new(None, ns!(html), local_name!("template")),
+        Ns::Svg => QualName::new(None, ns!(svg), local_name!("svg")),
+        Ns::Math => QualName::new(None, ns!(mathml), local_name!("math")),
+    };
+    let t = m.create_element(context, Vec::new());
+    blitz_html::DocumentHtmlParser::parse_inner_html_into_mutator(m, t, html);
+    let kids = m.child_ids(t).to_vec();
+    match m.try_template_contents(t) {
+        Some(c) if kids.is_empty() => m.child_ids(c).to_vec(),
+        _ => kids,
+    }
+}
+
+/// A template's prototype in a document (its detached top-level nodes, which each CLONE
+/// copies), dropped when the id gets another template.
 struct Proto {
     kids: Vec<NodeId>,
-    holders: Vec<NodeId>,
 }
 
 /// One window's document.
@@ -533,7 +593,7 @@ pub struct BlitzView {
     pub shell: Arc<HostShell>,
     pub body: NodeId,
     pub listeners: HashMap<NodeId, Vec<Listener>>,
-    /// (Template id, namespace) -> the fragment parsed in this document (detached).
+    /// (Template id, namespace) -> the prototype built in this document (detached).
     protos: HashMap<(u32, Ns), Proto>,
     /// This window's `boink-window` element: (the window whose document holds it, node).
     pub el: Option<(usize, NodeId)>,
@@ -740,7 +800,7 @@ impl BlitzView {
 
     /// Template `id` was sent again: the engine freed the template that had this id and
     /// compiled another one into it (a switch branch no block used, E8). Drop the old
-    /// prototype, so the next CLONE parses the new HTML.
+    /// prototype, so the next CLONE builds the new HTML.
     fn forget_proto(&mut self, id: u32) {
         let gone: Vec<(u32, Ns)> = self.protos.keys().filter(|(t, _)| *t == id).copied().collect();
         if gone.is_empty() {
@@ -749,7 +809,7 @@ impl BlitzView {
         let mut m = self.doc.mutate();
         for key in gone {
             let Some(p) = self.protos.remove(&key) else { continue };
-            for n in p.holders {
+            for n in p.kids {
                 if m.doc.get_node(n).is_some() {
                     m.remove_and_drop_node_with(n, &mut |_| {});
                 }
@@ -1329,28 +1389,17 @@ impl Blitz {
                         None => Some(body),
                         Some(b) => m.doc.get_node(b).unwrap().parent,
                     };
-                    let ns = Ns::child_of(parent.and_then(|p| m.element_name(p)));
+                    let ns = child_ns(parent.and_then(|p| m.element_name(p)));
                     let key = (*tmpl, ns);
                     if !protos.contains_key(&key) {
-                        let t = m.create_element(ns.context(), Vec::new());
-                        DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, t, html);
-                        let mut kids: Vec<NodeId> = m.child_ids(t).to_vec();
-                        let mut holders = vec![t];
-                        if let Some(c) = m.try_template_contents(t) {
-                            holders.push(c);
-                            if kids.is_empty() {
-                                kids = m.child_ids(c).to_vec();
-                            }
-                        }
-                        protos.insert(key, Proto { kids, holders });
+                        let kids = prototype(&mut m, html, ns);
+                        protos.insert(key, Proto { kids });
                     }
-                    let kids = protos[&key].kids.clone();
-                    let clones: Vec<NodeId> = kids.iter().map(|&c| m.deep_clone_node(c)).collect();
+                    let clones: Vec<NodeId> = protos[&key].kids.iter().map(|&c| m.deep_clone_node(c)).collect();
                     for (r, path) in refs.iter().enumerate() {
-                        let mut n = clones[path[0] as usize];
-                        for &ix in &path[1..] {
-                            n = m.doc.get_node(n).unwrap().children[ix as usize];
-                        }
+                        let Some(n) = fragment::resolve(&clones, path, |n| m.doc.get_node(n).map(|x| &x.children[..])) else {
+                            crate::roc::fatal(&fragment::ref_miss("blitz applier", *tmpl, r, path, html, clones.len()));
+                        };
                         set_handle(handles, base + r as u32, n);
                     }
                     match b {
@@ -1398,9 +1447,11 @@ impl Blitz {
                 }
                 Op::Attr { h, name, value } => {
                     let n = node(handles, *h);
-                    m.set_attribute(n, attr_name(name), value);
+                    let q = op_attr(m.element_name(n), name);
+                    let style = q.ns == ns!() && &*q.local == "style";
+                    m.set_attribute(n, q, value);
                     // A write of the style attribute replaces a fix (8.6): a REVIVE keeps it.
-                    if name == "style" && !anim.fixed.is_empty() {
+                    if style && !anim.fixed.is_empty() {
                         anim.fixed.remove(&(k, n));
                     }
                     if let Some(&w) = win_of_el.get(&(k, n)) {
@@ -1409,24 +1460,28 @@ impl Blitz {
                 }
                 Op::Prop { h, name, value } => {
                     let n = node(handles, *h);
-                    let keep_editor = name == "value"
+                    let q = op_attr(m.element_name(n), name);
+                    let keep_editor = q.ns == ns!()
+                        && &*q.local == "value"
                         && m.doc.get_node(n).unwrap().element_data().and_then(|e| e.text_input_data()).is_some_and(|t| t.editor.text() == value.as_str());
                     if keep_editor {
                         if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
-                            el.attrs.set(attr_name(name), value);
+                            el.attrs.set(q, value);
                         }
                     } else {
-                        m.set_attribute(n, attr_name(name), value);
+                        m.set_attribute(n, q, value);
                     }
                 }
                 Op::Bool { h, name, on } => {
                     let n = node(handles, *h);
+                    let q = op_attr(m.element_name(n), name);
+                    let checked = q.ns == ns!() && &*q.local == "checked";
                     if *on {
-                        m.set_attribute(n, attr_name(name), "");
+                        m.set_attribute(n, q, "");
                     } else {
-                        m.clear_attribute(n, attr_name(name));
+                        m.clear_attribute(n, q);
                     }
-                    if name == "checked" {
+                    if checked {
                         if let Some(el) = m.doc.get_node_mut(n).unwrap().element_data_mut() {
                             if el.checkbox_input_checked().is_some() {
                                 el.set_checkbox_input_checked(*on);
@@ -1716,7 +1771,8 @@ impl Blitz {
                     out.push_str(&esc(&text));
                     text.clear();
                     let tag = el.name.local.to_string();
-                    let mut a: Vec<String> = el.attrs().iter().filter(|at| !PHASE.contains(&&*at.name.local)).map(|at| format!("{}=\"{}\"", at.name.local, esc_attr(&at.value))).collect();
+                    let xlink = |at: &blitz_dom::Attribute| if at.name.ns == ns!(xlink) { "xlink:" } else { "" };
+                    let mut a: Vec<String> = el.attrs().iter().filter(|at| !PHASE.contains(&&*at.name.local)).map(|at| format!("{}{}=\"{}\"", xlink(at), at.name.local, esc_attr(&at.value))).collect();
                     a.sort();
                     let mut open = vec![tag.clone()];
                     open.extend(a);
@@ -1725,7 +1781,7 @@ impl Blitz {
                             Some(wv) => self.canon_of(w, wv.body),
                             None => String::new(),
                         },
-                        _ if VOID.contains(&tag.as_str()) => String::new(),
+                        _ if fragment::is_void(ns_of(&el.name), &tag) => String::new(),
                         _ => self.canon_of(k, c),
                     };
                     out.push_str(&format!("<{}>{inner}</{tag}>", open.join(" ")));
@@ -1800,6 +1856,208 @@ mod tests {
 
     fn view() -> Blitz {
         Blitz::new(400, 300, 1.0, Fonts::Bundled)
+    }
+
+    use crate::fragment::testing::{self, Gen, Lcg, View};
+
+    /// A Blitz node as the reader's test dump sees it.
+    fn bview(doc: &BaseDocument) -> impl Fn(NodeId) -> View<NodeId> + '_ {
+        |n| {
+            let node = doc.get_node(n).unwrap();
+            match &node.data {
+                NodeData::Element(el) => View::Element {
+                    ns: ns_of(&el.name),
+                    name: el.name.local.to_string(),
+                    attrs: el.attrs().iter().map(|a| (format!("{}{}", if a.name.ns == ns!(xlink) { "xlink:" } else { "" }, a.name.local), a.value.clone())).collect(),
+                    kids: node.children.to_vec(),
+                },
+                NodeData::Text(t) => View::Text(t.content.clone()),
+                NodeData::Comment { contents } => View::Comment(contents.clone()),
+                _ => View::Comment("not an element, text or comment".into()),
+            }
+        }
+    }
+
+    /// `html` built by the reader into a Blitz document (in `ns`), dumped; the built nodes are
+    /// dropped after.
+    fn blitz_dump(v: &mut Blitz, html: &str, ns: Ns) -> String {
+        let doc = &mut v.main().doc;
+        let tops = {
+            let mut m = doc.mutate();
+            fragment::build(&mut BlitzSink { m: &mut m }, html, ns)
+        };
+        let out = testing::dump(&tops, &bview(doc));
+        let mut m = doc.mutate();
+        for t in tops {
+            m.remove_and_drop_node_with(t, &mut |_| {});
+        }
+        out
+    }
+
+    /// XS1d: the Blitz sink builds the printed cases as the reader's own tests have them (the
+    /// html5ever parse of these moved or dropped nodes: foster parenting, implied end tags,
+    /// the adoption agency, RCDATA, `<template>` contents, the leading newline of `pre`), and
+    /// the XS1 (d) vectors and XS1 (f) payloads.
+    #[test]
+    fn printed_cases_on_blitz() {
+        let mut v = view();
+        for c in testing::CASES {
+            let doc = &mut v.main().doc;
+            let tops = fragment::build(&mut BlitzSink { m: &mut doc.mutate() }, c.html, c.ns);
+            assert_eq!(testing::dump(&tops, &bview(doc)), c.tree, "case {}", c.name);
+            for (path, want) in c.refs {
+                let n = fragment::resolve(&tops, path, |n| doc.get_node(n).map(|x| &x.children[..])).unwrap_or_else(|| panic!("case {}: ref {path:?}", c.name));
+                assert_eq!(testing::named(&bview(doc), n), *want, "case {}: ref {path:?}", c.name);
+            }
+        }
+        for (ns, html, want) in testing::XS1D_VECTORS {
+            assert_eq!(blitz_dump(&mut v, html, *ns), *want, "{html:?}");
+        }
+        for (html, want) in testing::PAYLOADS {
+            assert_eq!(blitz_dump(&mut v, html, Ns::Html), *want, "{html:?}");
+        }
+    }
+
+    /// The XS1 (f) probe's 18,720 inputs and the totality search, on the Blitz sink: every
+    /// build returns.
+    #[test]
+    fn total_on_blitz() {
+        let mut v = view();
+        let mut n = 0;
+        // The 10,000-deep nesting is the reader's own test (no recursion in `build`); Blitz's
+        // node drop recurses.
+        let inputs: Vec<String> = testing::totality_inputs(200_000).into_iter().filter(|h| h.len() < 1_000).collect();
+        for html in testing::names_search().iter().chain(inputs.iter()) {
+            // Dropped after the build's mutator is flushed: a flush processes the `<style>`
+            // elements it saw get children (detached ones too).
+            let doc = &mut v.main().doc;
+            let tops = fragment::build(&mut BlitzSink { m: &mut doc.mutate() }, html, Ns::Html);
+            let mut m = doc.mutate();
+            for t in tops {
+                m.remove_and_drop_node_with(t, &mut |_| {});
+            }
+            n += 1;
+        }
+        assert_eq!(n, 18_720 + 200_000 + 17);
+    }
+
+    /// Markup a parser moves, through the applier: every ref of each case names its node in
+    /// the clone, and the Blitz DOM equals opdom's static-render canon (the render law).
+    #[test]
+    fn misplaced_markup_keeps_the_views_nesting() {
+        for c in testing::CASES.iter().filter(|c| c.ns == Ns::Html) {
+            let mut v = view();
+            let refs: Vec<Vec<u32>> = c.refs.iter().map(|(p, _)| p.to_vec()).collect();
+            v.apply_all(&[Op::Template { id: 0, html: c.html.into(), refs }, Op::Clone { tmpl: 0, base: 0, before: NONE }]);
+            for (k, (path, want)) in c.refs.iter().enumerate() {
+                let (_, n) = v.node_of(k as u32).unwrap();
+                assert_eq!(testing::named(&bview(&v.main().doc), n), *want, "case {}: ref {path:?}", c.name);
+            }
+            let mut d = crate::opdom::Dom::new();
+            assert_eq!(v.canon(), d.canon_html(c.html), "case {}", c.name);
+        }
+    }
+
+    /// ATTR names follow the element's namespace, as on the web: `xlink:href` in the xlink
+    /// namespace, SVG names as written, HTML names folded to lowercase.
+    #[test]
+    fn op_attribute_names() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<svg><use></use></svg><DIV></DIV>".into(), refs: vec![vec![0, 0], vec![1]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+            Op::Attr { h: 0, name: "xlink:href".into(), value: "#a".into() },
+            Op::Attr { h: 0, name: "viewBox".into(), value: "0 0 1 1".into() },
+            Op::Attr { h: 1, name: "tabIndex".into(), value: "1".into() },
+            Op::Attr { h: 1, name: "TABINDEX".into(), value: "2".into() },
+        ]);
+        assert_eq!(v.canon(), "<svg><use viewBox=\"0 0 1 1\" xlink:href=\"#a\"></use></svg><div tabindex=\"2\"></div>");
+        let (_, u) = v.node_of(0).unwrap();
+        let el = v.main().get(u).element_data().unwrap();
+        assert!(el.attrs().iter().any(|a| a.name.ns == ns!(xlink) && &*a.name.local == "href"), "xlink:href in the xlink namespace");
+        let mut d = crate::opdom::Dom::new();
+        assert_eq!(v.canon(), d.canon_html("<svg><use viewBox=\"0 0 1 1\" xlink:href=\"#a\"></use></svg><DIV tabIndex=\"2\"></DIV>"));
+    }
+
+    /// What html5ever's parse did and the builder's path still does (design 2.3): the
+    /// element set-up of `ElementData::new` (`checked` on a checkbox) and of the insertion into
+    /// the document (a `<style>` styles it).
+    #[test]
+    fn clone_sets_up_elements() {
+        let mut v = view();
+        v.apply_all(&[
+            Op::Template { id: 0, html: "<style>#p{color:rgb(1, 2, 3)}</style><p id=\"p\">x</p><input type=\"checkbox\" checked=\"\">".into(), refs: vec![vec![1], vec![2]] },
+            Op::Clone { tmpl: 0, base: 0, before: NONE },
+        ]);
+        let (_, c) = v.node_of(1).unwrap();
+        assert_eq!(v.main().get(c).element_data().unwrap().checkbox_input_checked(), Some(true));
+        let (_, p) = v.node_of(0).unwrap();
+        v.main().resolve();
+        assert_eq!(v.main().doc.resolved_style_value(p, "color"), "rgb(1, 2, 3)");
+    }
+
+    /// A well-formed view tree: content an HTML parser leaves as it is (no table, no `p` with a
+    /// block in it, no `a` in `a`, no RCDATA or raw text, SVG holding only SVG elements, no CR).
+    fn well_formed(r: &mut Lcg, depth: usize, ctx: &str, in_a: bool) -> Gen {
+        let text = |r: &mut Lcg| {
+            let parts = ["a", "b", " ", "&", "<", ">", "\"", "é", "x;"];
+            (0..1 + r.below(4)).map(|_| parts[r.below(parts.len())]).collect::<String>()
+        };
+        let pick = r.below(if depth == 0 { 2 } else { 5 });
+        if pick == 0 {
+            return Gen::Text(text(r));
+        }
+        if pick == 1 {
+            return Gen::Hole;
+        }
+        let tags: &[&str] = match ctx {
+            "svg" | "g" => &["g", "circle", "use"],
+            "ul" => &["li"],
+            "p" | "span" | "b" | "i" | "a" => if in_a { &["span", "b", "i"] } else { &["span", "b", "i", "a"] },
+            _ => if in_a { &["div", "ul", "p", "span", "svg"] } else { &["div", "ul", "p", "span", "a", "svg"] },
+        };
+        let tag = tags[r.below(tags.len())];
+        let mut attrs = Vec::new();
+        if r.below(2) == 0 {
+            attrs.push(("id".to_string(), text(r)));
+        }
+        match tag {
+            "svg" => attrs.push(("viewBox".to_string(), "0 0 1 1".to_string())),
+            "use" => attrs.push(("xlink:href".to_string(), "#a".to_string())),
+            "circle" | "g" => {}
+            _ if r.below(2) == 0 => attrs.push(("data-x".to_string(), text(r))),
+            _ => {}
+        }
+        let svg = matches!(ctx, "svg" | "g") || tag == "svg";
+        let kids = (0..r.below(4))
+            .map(|_| if svg && tag != "svg" && tag != "g" { Gen::Hole } else { well_formed(r, depth - 1, tag, in_a || tag == "a") })
+            .collect();
+        Gen::El(tag.to_string(), attrs, kids)
+    }
+
+    /// The builder is the browser's tree for well-formed views: on 2,000 random well-formed
+    /// trees, html5ever's fragment parse (in a `div`) and the builder make the same Blitz nodes.
+    #[test]
+    fn builder_agrees_with_html5ever_on_well_formed_views() {
+        let mut v = view();
+        let mut r = Lcg(11);
+        for k in 0..2_000 {
+            let g: Vec<Gen> = (0..1 + r.below(3)).map(|_| well_formed(&mut r, 4, "div", false)).collect();
+            let mut html = String::new();
+            testing::print(&g, false, &mut html);
+            let built = blitz_dump(&mut v, &html, Ns::Html);
+            let doc = &mut v.main().doc;
+            let parsed = {
+                let mut m = doc.mutate();
+                let ctx = m.create_element(QualName::new(None, ns!(html), local_name!("div")), Vec::new());
+                blitz_html::DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, ctx, &html);
+                let ids = m.child_ids(ctx);
+                let out = testing::dump(&ids, &bview(&*m.doc));
+                m.remove_and_drop_node_with(ctx, &mut |_| {});
+                out
+            };
+            assert_eq!(built, parsed, "tree {k}: {html:?}");
+        }
     }
 
     #[test]
@@ -2029,7 +2287,7 @@ mod tests {
         assert_eq!(ns_of(&mut v, 8), html);
         assert_eq!(ns_of(&mut v, 9), math);
         assert_eq!(ns_of(&mut v, 11), html);
-        assert_eq!(v.main().protos.len(), 6, "one parse per (template, namespace)");
+        assert_eq!(v.main().protos.len(), 6, "one prototype per (template, namespace)");
         assert_eq!(
             v.canon(),
             "<svg><path d=\"M0 0h1v1Z\"></path><path d=\"M0 0h1v1Z\"></path><foreignObject><p>x</p></foreignObject></svg><div><path d=\"M0 0h1v1Z\"></path></div><math><mi><p>x</p></mi></math>"

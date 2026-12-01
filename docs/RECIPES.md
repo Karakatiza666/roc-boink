@@ -258,6 +258,8 @@ scripts/blitz.sh build examples/blitz/counter.roc   # build an app, print the bi
 scripts/blitz.sh run examples/blitz/todos.roc       # build an app and open it in a window
 ```
 
+Blitz keeps the nesting the view writes, as the web host does: no HTML parser sits between a view and its DOM, so text or a `span` directly in a `table`, a `tr` or `td` outside a table, a `p` in a `p` or an `a` in an `a` mount as written, in plain Roc views and in templates alike. A limit of Blitz: it makes no CSS anonymous table boxes, so text or an element that is not a table part directly in a `table`, `thead`, `tbody`, `tfoot` or `tr` is in the DOM, and its holes and handlers work, but it is not shown (the web shows it). Put it in a `td`, `th` or `caption`, or next to the table.
+
 An app in a directory with `.boink` templates is built by `boink` (the `ops` flavor when the app exposes `ops`). `boink dev` runs on Blitz too (`--host=blitz`), and `scripts/package-blitz.sh` makes the SDK archive `roc-boink-blitz-VERSION-x86_64-linux.tar.gz` with a prebuilt host, for app authors who have only `roc`. Design: [docs/gpu/blitz-design.md](gpu/blitz-design.md).
 
 ## 6. Desktop on DVUI

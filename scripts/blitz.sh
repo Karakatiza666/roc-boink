@@ -942,7 +942,59 @@ unit_tests() {
 			echo "blitz: pass $1 ($(grep -c '^> ' "$got") steps; $(tail -1 "$got" | sed 's/^> //'))"
 		fi
 	done
+	names || UNIT_FAILS=$((UNIT_FAILS + 1))
 	crt "${srcs[@]}" || UNIT_FAILS=$((UNIT_FAILS + 1))
+}
+
+# XS1d: tag and attribute names from the model (tests/blitz/m0/names.roc; the XS1 (f) probe's
+# payloads TAG|NAME|VALUE) on the plain host: no payload panics. Columns after the payload, of
+# a --boink-ui run (the harness checks the render law after each step): `law` the script
+# passes, `nolaw` it ends with exit 1 on the render law; first the mount, then a switch away
+# from the payload. The two `nolaw` payloads are limits of the printed text, not of the
+# reader, until XS1 (f) refuses such names: `a>b` prints one element more than the engine
+# counted, so its text stays when the block goes; the value of `x="` runs to the end of the
+# input, which is another one for a template than for the whole page. A payload with a hole in
+# the markup its name swallows has a ref that names no node: the fatal error of each applier
+# (exit 3), never an index panic (134).
+names() {
+	local exe out=$OUT/names code fails=0 runs=0 p mount swap k want esc
+	exe=$(build_app tests/blitz/m0/names.roc) || return 1
+	mkdir -p "$out"
+	while IFS=$'\t' read -r p mount swap; do
+		esc=${p//\"/\\\"}
+		code=0
+		timeout 60 "$exe" --boink-run "$p" > "$out/out" 2> "$out/err" || code=$?
+		runs=$((runs + 1))
+		[ $code -eq 0 ] || { echo "blitz: FAIL names --boink-run $p: exit $code"; tail -3 "$out/err"; fails=$((fails + 1)); }
+		for k in mount swap; do
+			want=$mount
+			printf 'args "%s"\nexpect count span 1\n' "$esc" > "$out/ui.txt"
+			if [ $k = swap ]; then
+				want=$swap
+				printf 'click #swap\nexpect text #key "div|title|v"\n' >> "$out/ui.txt"
+			fi
+			code=0
+			timeout 60 "$exe" --boink-ui "$out/ui.txt" > "$out/out" 2> "$out/err" || code=$?
+			runs=$((runs + 1))
+			case $want in
+			law) [ $code -eq 0 ] ;;
+			*) [ $code -eq 1 ] && cat "$out/out" "$out/err" | grep -q 'FAIL render law' ;;
+			esac || { echo "blitz: FAIL names --boink-ui $p ($k): exit $code, expected $want"; tail -3 "$out/out" "$out/err"; fails=$((fails + 1)); }
+		done
+	done < tests/blitz/m0/names.tsv
+	p='div|x="| y=|hole'
+	printf 'args "%s"\n' "${p//\"/\\\"}" > "$out/ui.txt"
+	for k in opdom "blitz applier"; do
+		code=0
+		if [ "$k" = opdom ]; then set -- --boink-run "$p"; else set -- --boink-ui "$out/ui.txt"; fi
+		timeout 60 "$exe" "$@" > "$out/out" 2> "$out/err" || code=$?
+		runs=$((runs + 1))
+		if [ $code -ne 3 ] || ! grep -q "^\[host\] FATAL: $k: template [0-9]*: ref 0 (path \[0, 0\]) names no node" "$out/err"; then
+			echo "blitz: FAIL names $1: exit $code, expected 3 and the $k's ref message"; tail -3 "$out/err"; fails=$((fails + 1))
+		fi
+	done
+	[ $fails -eq 0 ] && echo "blitz: pass names ($runs runs, no panic; a ref that names no node is fatal, exit 3, on both appliers)"
+	[ $fails -eq 0 ]
 }
 
 test_all() {
@@ -1396,11 +1448,12 @@ dev_test() {
 # repository), built with BOINK_DEV_HOST=1, and three edits made into dev-specs files:
 # DIR/specs1 (the h1 text "my todos"), DIR/same (the h1 text "MY todos": the length of
 # specs1) and DIR/specs2 (only the header's class "header big"), all for build 1;
-# DIR/stale is specs1 for build 9. Prints the binary.
+# DIR/stale is specs1 for build 9; DIR/misplaced (XS1d: the h1 made `<p><p>my todos</p></p>`,
+# markup an HTML parser moves) for build 1. Prints the binary.
 specs_app() { # dir [keep]
 	local d=$1 tool=$OUT/dev-specs-tool/specs b exe e
 	rm -rf "$d"
-	mkdir -p "$d/app" "$d/e1" "$d/e2" "$d/e3" "$OUT/dev-specs-tool"
+	mkdir -p "$d/app" "$d/e1" "$d/e2" "$d/e3" "$d/e4" "$OUT/dev-specs-tool"
 	cp examples/blitz/todomvc_tpl/TodoMvc.boink "$d/app/"
 	sed -e 's#"\.\./\.\./\.\./#"../../../../#g' examples/blitz/todomvc_tpl/app.roc > "$d/app/app.roc"
 	if [ "${2:-}" = keep ]; then
@@ -1411,7 +1464,8 @@ specs_app() { # dir [keep]
 	sed 's#<h1>todos</h1>#<h1>my todos</h1>#' "$d/app/TodoMvc.boink" > "$d/e1/TodoMvc.boink"
 	sed 's#<header class="header">#<header class="header big">#' "$d/app/TodoMvc.boink" > "$d/e2/TodoMvc.boink"
 	sed 's#<h1>todos</h1>#<h1>MY todos</h1>#' "$d/app/TodoMvc.boink" > "$d/e3/TodoMvc.boink"
-	for e in e1 e2 e3; do cmp -s "$d/app/TodoMvc.boink" "$d/$e/TodoMvc.boink" && { echo "blitz: FAIL dev specs: edit $e was not made (TodoMvc.boink changed)" >&2; return 1; }; done
+	sed 's#<h1>todos</h1>#<p><p>my todos</p></p>#' "$d/app/TodoMvc.boink" > "$d/e4/TodoMvc.boink"
+	for e in e1 e2 e3 e4; do cmp -s "$d/app/TodoMvc.boink" "$d/$e/TodoMvc.boink" && { echo "blitz: FAIL dev specs: edit $e was not made (TodoMvc.boink changed)" >&2; return 1; }; done
 	local dk=
 	[ "${2:-}" = keep ] && dk=1
 	exe=$(BOINK_DEV_HOST=1 BOINK_DEV_KEEP=$dk build_app "$d/app/app.roc") || { echo "blitz: FAIL dev specs: the TodoMVC copy did not build on the dev host" >&2; return 1; }
@@ -1422,11 +1476,12 @@ specs_app() { # dir [keep]
 		-Mcore_boink=packages/core/boink.zon -Mhtml_boink=packages/html/boink.zon -Mdvui_boink=packages/dvui/boink.zon -Mmacos_boink=packages/macos/boink.zon \
 		-femit-bin="$tool" --cache-dir "$OUT/zig-cache" --global-cache-dir "$OUT/zig-global-cache" >&2 || return 1
 	b=$(boink_bin) || return 1
-	for e in e1 e2 e3; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done
+	for e in e1 e2 e3 e4; do "$b" emit "$d/$e/TodoMvc.boink" > "$d/$e/TodoMvc.roc" || return 1; done
 	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e1/TodoMvc.roc" 1 1 "$d/specs1" >&2 || return 1
 	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e2/TodoMvc.roc" 1 2 "$d/specs2" >&2 || return 1
 	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e1/TodoMvc.roc" 9 3 "$d/stale" >&2 || return 1
 	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e3/TodoMvc.roc" 1 4 "$d/same" >&2 || return 1
+	"$tool" "$d/app/.boink/app/TodoMvc.roc" "$d/e4/TodoMvc.roc" 1 1 "$d/misplaced" >&2 || return 1
 	[ "$(stat -c %s "$d/same")" = "$(stat -c %s "$d/specs1")" ] || { echo "blitz: FAIL dev specs: same and specs1 differ in length" >&2; return 1; }
 	echo "$exe"
 }
@@ -1469,6 +1524,25 @@ specs_test() {
 		echo "blitz: FAIL dev specs (exit $code)"; grep -B2 -A3 FAIL "$d/out" | head -20; grep '\[host\] dev:' "$d/err"; return 1
 	fi
 	echo "blitz: dev specs: three markup swaps with no build (h1 text; h1 text again with the same file stamp, seen by its seq; the header class against the build's spec), 3 todos kept with their handlers, another build's file ignored, $(grep -o 'markup 1 swapped ([0-9]* ops) in [0-9]* us' "$d/err")"
+	misplaced_swap "$exe" "$d"
+}
+
+# XS1d: a level-2 swap whose new template has markup an HTML parser moves (DIR/misplaced of
+# specs_app), on the app EXE of specs_app in DIR: the file is in place before the start, so
+# the first poll swaps it (no waiting loop). The host builds the swapped template with its
+# one reader (host/src/fragment.rs), so the header keeps the view's nesting and the input
+# after it its refs (tests/blitz/dev/misplaced.txt; the render law is off after a swap, so
+# only this script sees a mis-bind).
+misplaced_swap() { # exe dir
+	local exe=$1 d=$2 code=0
+	rm -rf "$d/misplaced-run"
+	mkdir -p "$d/misplaced-run"
+	cp "$d/misplaced" "$d/misplaced-run/dev-specs"
+	BOINK_DEV_STATE="$d/misplaced-run/dev-state" BOINK_DEV_BUILD=1 timeout 60 "$exe" --boink-check --boink-ui tests/blitz/dev/misplaced.txt > "$d/misplaced.out" 2> "$d/misplaced.err" || code=$?
+	if [ $code -ne 0 ] || ! grep -q '\[host\] dev: markup 1 swapped' "$d/misplaced.err" || grep -q '^FAIL' "$d/misplaced.out"; then
+		echo "blitz: FAIL dev misplaced swap (exit $code)"; grep -B2 -A3 FAIL "$d/misplaced.out" | head -20; grep -E '\[host\] dev:|FATAL|panicked' "$d/misplaced.err" | head; return 1
+	fi
+	echo "blitz: dev misplaced swap: <p><p>my todos</p></p> swapped in, the header has one p, the input after it keeps its value hole and handler, $(grep -o 'markup 1 swapped ([0-9]* ops) in [0-9]* us' "$d/misplaced.err")"
 }
 
 # In a real window (dev --window): the window loop takes both swaps and the stale file, an

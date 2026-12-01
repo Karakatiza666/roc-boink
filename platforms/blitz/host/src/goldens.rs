@@ -64,7 +64,7 @@ fn walk(b: &BlitzView, n: NodeId, depth: usize, out: &mut String) {
     out.push_str(&line);
     out.push('\n');
     // A void element's children are Blitz's (the label of `input type=submit`), not ours.
-    if crate::blitzview::is_void(&tag) {
+    if crate::fragment::is_void(crate::blitzview::ns_of(&el.name), &tag) {
         return;
     }
     for &c in node.children.iter() {
