@@ -523,6 +523,11 @@ if [ $mutant = 1 ]; then
 		# checked ref walk ends the app with the fatal error that names the template.
 		kill_fatal_host_mutant tests/parity/specs/misplaced.scm parser-protos "Blitz prototypes parsed by html5ever" '^\[host\] FATAL: blitz applier: template [0-9]+: ref [0-9]+ \(path \[' || exit 1
 		kill_fatal_host_mutant tests/parity/specs/misplaced.scm opdom-ref-path "refs of opdom that name no node" '^\[host\] FATAL: opdom: template [0-9]+: ref [0-9]+ \(path \[' || exit 1
+		# UR1: the answer mark of ui::run (host/src/ui.rs, router.rs): a keydown handler's write
+		# taken as an answer, a mark never ended, a mark never begun.
+		kill_host_mutant tests/blitz/m3/undo.scm undo-keydown-answers "a keydown handler's write that answers the edit" '^fail 275 expect-value css "#in" "EXT" ' "at the undo after a write from elsewhere" || exit 1
+		kill_host_mutant tests/blitz/m3/undo.scm undo-no-end "an answer that does not end" '^fail 275 expect-value css "#in" "EXT" ' "at the undo after a write from elsewhere" || exit 1
+		kill_host_mutant tests/blitz/m3/undo.scm undo-no-begin "no answer" '^fail 246 expect-value css "#up" "" ' "at the undo of an upper-cased edit" || exit 1
 	fi
 	# SP4e: the sched specs' two goldens. The scopes app's `all!` with its first child as fast as
 	# its second (results in list order: the log is the same, the trace is not), and its `all!`

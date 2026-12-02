@@ -860,6 +860,11 @@ impl BlitzView {
         self.doc.get_node(n).unwrap()
     }
 
+    /// The editor data of node `n` when it is a text field.
+    pub fn text_input(&mut self, n: NodeId) -> Option<&mut blitz_dom::node::TextInputData> {
+        self.doc.get_node_mut(n)?.element_data_mut()?.text_input_data_mut()
+    }
+
     pub fn text_content(&self, n: NodeId) -> String {
         self.doc.get_node(n).unwrap().text_content()
     }

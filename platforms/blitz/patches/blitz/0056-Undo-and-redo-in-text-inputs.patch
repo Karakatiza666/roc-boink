@@ -1,0 +1,1513 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 30 Nov 2026 15:29:36 +0200
+Subject: [PATCH] Undo and redo in text inputs
+
+A text input had no history: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y (Cmd+Z and
+Cmd+Shift+Z on macOS) did nothing. TextInputData gets one per field
+(node/text_history.rs), boxed and made at the first edit: steps of the
+replaced range with its old and new text and the selection before and
+after. Adjacent typing is one step, so are adjacent Backspaces and
+adjacent Deletes; a caret move, a pointer press, a blur, Enter, a word
+delete, a cut, a paste, an IME composition or a replaced selection is a
+step or starts one. A composition is one step also when winit sends an
+empty preedit before its commit. BaseDocument::undo_or_redo_text_input
+is the one entry: one input event when a step was taken, none
+otherwise. A write of the value ends the history, unless the embedder
+says that it answers the field's own edit (begin_answer, end_answer):
+it joins that edit's step then.
+---
+ packages/blitz-dom/src/events/keyboard.rs   |  79 +-
+ packages/blitz-dom/src/events/pointer.rs    |   1 +
+ packages/blitz-dom/src/node/mod.rs          |   2 +
+ packages/blitz-dom/src/node/node.rs         |   3 +
+ packages/blitz-dom/src/node/text.rs         | 162 ++++
+ packages/blitz-dom/src/node/text_history.rs | 918 ++++++++++++++++++++
+ packages/blitz-dom/src/util.rs              |  30 +-
+ tests/blitz-tests/tests/all.rs              |   1 +
+ tests/blitz-tests/tests/text_undo.rs        | 131 +++
+ 9 files changed, 1325 insertions(+), 2 deletions(-)
+ create mode 100644 packages/blitz-dom/src/node/text_history.rs
+ create mode 100644 tests/blitz-tests/tests/text_undo.rs
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index fbff2f8e..ff7fe1a7 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -1,4 +1,8 @@
+-use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
++use crate::{
++    BaseDocument,
++    node::{GeneratedTextInputEvent, undo_key},
++    util::ACTION_MOD,
++};
+ use blitz_traits::node_id::NodeId;
+ use blitz_traits::{
+     SmolStr,
+@@ -61,6 +65,15 @@ pub(crate) fn handle_key_or_input_event(
+             return;
+         }
+ 
++        if let KeyboardOrTextInputEvent::KeyPress(event) = &event
++            && event.state.is_pressed()
++            && let Some(redo) = undo_key(event)
++            && doc.nodes[node_id].element_data().is_some_and(|e| e.text_input_data().is_some())
++        {
++            doc.undo_or_redo_text_input(node_id, redo);
++            return;
++        }
++
+         let node = &mut doc.nodes[node_id];
+         let Some(element_data) = node.element_data_mut() else {
+             return;
+@@ -145,6 +158,33 @@ pub(crate) fn handle_activation_key(doc: &mut BaseDocument, target: NodeId, even
+ }
+ 
+ impl BaseDocument {
++    /// Undo (`redo` false) or redo the last step of the text input `node_id`, as Ctrl+Z,
++    /// Ctrl+Shift+Z and Ctrl+Y do in it; the entry for any other caller too (an edit menu, an
++    /// accessibility action). Nothing while it composes, nor in a `readonly` or disabled field.
++    /// When a step was taken: one `input` event, the caret scrolled into view, the
++    /// accessibility node marked, and true.
++    pub(crate) fn undo_or_redo_text_input(&mut self, node_id: NodeId, redo: bool) -> bool {
++        if self.is_in_disabled_form_control(node_id) {
++            return false;
++        }
++        let Some(element) = self.nodes.get_mut(node_id).and_then(|n| n.element_data_mut()) else {
++            return false;
++        };
++        if element.has_attr(local_name!("readonly")) {
++            return false;
++        }
++        let Some(input) = element.text_input_data_mut() else {
++            return false;
++        };
++        if !input.undo_or_redo(&mut self.font_ctx.lock().unwrap(), &mut self.layout_ctx, redo) {
++            return false;
++        }
++        self.apply_generated_text_input_event(node_id, GeneratedTextInputEvent::Input);
++        self.clamp_text_input_scroll(node_id);
++        self.mark_accessibility_node(node_id);
++        true
++    }
++
+     pub(crate) fn apply_generated_text_input_event(
+         &mut self,
+         node_id: NodeId,
+@@ -213,3 +253,40 @@ fn implicit_form_submission(doc: &mut BaseDocument, text_target: NodeId) {
+ 
+     doc.request_form_submit(form_owner_id, form_owner_id);
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{DocumentConfig, qual_name};
++    use blitz_traits::events::BlitzImeEvent;
++
++    /// The entry checks the field itself: a caller other than the keys (an edit menu, an
++    /// accessibility action) can reach a field that has no focus, a disabled one too.
++    #[test]
++    fn the_entry_undoes_nothing_in_a_disabled_field() {
++        let mut doc = BaseDocument::new(DocumentConfig::default());
++        let root = doc.root_node().id;
++        let mut m = doc.mutate();
++        let html = m.create_element(qual_name!("html"), vec![]);
++        let body = m.create_element(qual_name!("body"), vec![]);
++        let input = m.create_element(qual_name!("input"), vec![]);
++        m.append_children(body, &[input]);
++        m.append_children(html, &[body]);
++        m.append_children(root, &[html]);
++        drop(m);
++        doc.resolve(0.0);
++        let text = |doc: &BaseDocument| {
++            let element = doc.get_node(input).unwrap().element_data().unwrap();
++            element.text_input_data().unwrap().editor.raw_text().to_string()
++        };
++        let field = doc.nodes[input].element_data_mut().unwrap().text_input_data_mut().unwrap();
++        let commit = BlitzImeEvent::Commit("a".into());
++        field.apply_ime_event(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx, commit);
++        doc.mutate().set_attribute(input, qual_name!("disabled"), "");
++        assert!(!doc.undo_or_redo_text_input(input, false));
++        assert_eq!(text(&doc), "a");
++        doc.mutate().clear_attribute(input, qual_name!("disabled"));
++        assert!(doc.undo_or_redo_text_input(input, false));
++        assert_eq!(text(&doc), "");
++    }
++}
+diff --git a/packages/blitz-dom/src/events/pointer.rs b/packages/blitz-dom/src/events/pointer.rs
+index 60e22764..e41d3a77 100644
+--- a/packages/blitz-dom/src/events/pointer.rs
++++ b/packages/blitz-dom/src/events/pointer.rs
+@@ -529,6 +529,7 @@ pub(crate) fn handle_pointerdown(
+             let el = node.data.downcast_element_mut().unwrap();
+             if let SpecialElementData::TextInput(ref mut text_input_data) = el.special_data {
+                 let mut font_ctx = doc.font_ctx.lock().unwrap();
++                text_input_data.close_undo_group();
+                 let mut driver = text_input_data
+                     .editor
+                     .driver(&mut font_ctx, &mut doc.layout_ctx);
+diff --git a/packages/blitz-dom/src/node/mod.rs b/packages/blitz-dom/src/node/mod.rs
+index cfd38a16..b3414b10 100644
+--- a/packages/blitz-dom/src/node/mod.rs
++++ b/packages/blitz-dom/src/node/mod.rs
+@@ -11,6 +11,8 @@ mod stylo_data;
+ #[cfg(feature = "svg")]
+ mod svg;
+ mod text;
++mod text_history;
++pub(crate) use text_history::undo_key;
+ 
+ pub use attributes::{Attribute, Attributes};
+ #[cfg(feature = "custom-widget")]
+diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
+index 9f0397e3..a6dd1d96 100644
+--- a/packages/blitz-dom/src/node/node.rs
++++ b/packages/blitz-dom/src/node/node.rs
+@@ -888,6 +888,9 @@ impl Node {
+         {
+             shell_provider.set_ime_enabled(false);
+         }
++        if let Some(input) = self.element_data_mut().and_then(|e| e.text_input_data_mut()) {
++            input.close_undo_group();
++        }
+     }
+ 
+     pub fn is_focussed(&self) -> bool {
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index f4aace1c..60dda629 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -6,6 +6,7 @@ use blitz_traits::{
+ use keyboard_types::{Key, Modifiers, NamedKey};
+ use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
+ 
++use super::text_history::{EditKind, Sel, Snapshot, TextHistory};
+ use crate::util::ACTION_MOD;
+ 
+ #[derive(Debug, Clone, Copy, Default, PartialEq)]
+@@ -107,6 +108,8 @@ pub struct TextInputData {
+     /// The `placeholder` attribute's text laid out in the input's font at scale 1 (painted,
+     /// scaled, while the input is empty), if it has one
+     pub placeholder: Option<Box<parley::Layout<TextBrush>>>,
++    /// The undo and redo steps; none until the first edit (8 bytes in a field nobody edits)
++    pub(crate) history: Option<Box<TextHistory>>,
+ }
+ 
+ // FIXME: Implement Clone for PlainEditor
+@@ -125,6 +128,7 @@ impl TextInputData {
+             scroll_offset: 0.0,
+             content_box_subpixel_offset: taffy::Point::ZERO,
+             placeholder: None,
++            history: None,
+         }
+     }
+ 
+@@ -135,11 +139,128 @@ impl TextInputData {
+         text: &str,
+     ) {
+         if self.editor.text() != text {
++            self.end_composition();
++            let answer = self.history.as_ref().is_some_and(|h| h.answering) && !self.editor.is_composing();
++            let before = answer.then(|| self.editor.raw_text().to_string());
+             self.editor.set_text(text);
+             self.editor.driver(font_ctx, layout_ctx).refresh_layout();
++            let sel = self.selection();
++            if let Some(history) = &mut self.history {
++                history.composition = None;
++                match before {
++                    Some(before) => history.answer(&before, text, sel),
++                    None => history.clear(),
++                }
++            }
++        }
++    }
++
++    /// The writes of the value ([`Self::set_text`]) up to [`Self::end_answer`] answer the last
++    /// edit, undo or redo of the user in this field (the app's `input` or `change` handler set
++    /// the value): they join its step. A write outside of an answer ends the undo history.
++    pub fn begin_answer(&mut self) {
++        if let Some(history) = &mut self.history {
++            history.answering = true;
++        }
++    }
++
++    /// See [`Self::begin_answer`].
++    pub fn end_answer(&mut self) {
++        if let Some(history) = &mut self.history {
++            history.answering = false;
++        }
++    }
++
++    /// The next edit starts a new undo step (a pointer press, the field lost the focus).
++    pub(crate) fn close_undo_group(&mut self) {
++        self.end_composition();
++        if let Some(history) = &mut self.history {
++            history.close();
++        }
++    }
++
++    /// The anchor and the focus of the selection
++    pub(crate) fn selection(&self) -> Sel {
++        let selection = self.editor.raw_selection();
++        (selection.anchor().index(), selection.focus().index())
++    }
++
++    /// A composition that an empty preedit ended, with no commit after it, becomes a step.
++    fn end_composition(&mut self) {
++        if self.editor.is_composing() {
++            return;
++        }
++        let sel = self.selection();
++        if let Some(history) = &mut self.history
++            && let Some(before) = history.composition.take()
++        {
++            history.record(EditKind::Other, before, self.editor.raw_text(), sel);
+         }
+     }
+ 
++    /// Run an edit of the user and record its undo step. An IME composition is one step: from
++    /// what the field was before its first preedit to what it is at its commit. `ime`: the edit
++    /// is a preedit (`Some(true)`) or a commit (`Some(false)`). winit sends an empty preedit
++    /// before the commit: it keeps the composition's step open, and the next edit of another
++    /// kind closes it.
++    fn edit(
++        &mut self,
++        kind: EditKind,
++        ime: Option<bool>,
++        edit: impl FnOnce(&mut Self) -> Option<GeneratedTextInputEvent>,
++    ) -> Option<GeneratedTextInputEvent> {
++        if ime.is_none() {
++            self.end_composition();
++        }
++        let composition = self.history.as_mut().and_then(|h| h.composition.take());
++        let kind = if composition.is_some() { EditKind::Other } else { kind };
++        let before = composition.unwrap_or_else(|| Snapshot {
++            text: self.editor.raw_text().to_string(),
++            sel: self.selection(),
++        });
++        let event = edit(self);
++        if self.editor.is_composing() || ime == Some(true) {
++            self.history.get_or_insert_default().composition = Some(before);
++            return event;
++        }
++        if matches!(event, Some(GeneratedTextInputEvent::Select))
++            && let Some(history) = &mut self.history
++        {
++            history.close();
++        }
++        if before.text != self.editor.raw_text() {
++            let sel = self.selection();
++            let history = self.history.get_or_insert_default();
++            history.record(kind, before, self.editor.raw_text(), sel);
++        }
++        event
++    }
++
++    /// Undo or redo a step (`BaseDocument::undo_or_redo_text_input`): true when the text
++    /// changed. Nothing while composing.
++    pub(crate) fn undo_or_redo(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++        redo: bool,
++    ) -> bool {
++        if self.editor.is_composing() {
++            return false;
++        }
++        self.end_composition();
++        let Some(history) = &mut self.history else {
++            return false;
++        };
++        let Some((text, (anchor, focus))) = history.step(self.editor.raw_text(), redo) else {
++            return false;
++        };
++        self.editor.set_text(&text);
++        self.editor
++            .driver(font_ctx, layout_ctx)
++            .select_byte_range(anchor, focus);
++        true
++    }
++
+     /// Recompute [`Self::scroll_offset`] so that the caret stays visible within the input's
+     /// content box.
+     ///
+@@ -248,6 +369,19 @@ impl TextInputData {
+             return None;
+         }
+ 
++        self.edit(EditKind::of_key(&event), None, |input| {
++            input.edit_by_key(font_ctx, layout_ctx, shell_provider, event)
++        })
++    }
++
++    fn edit_by_key(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++        shell_provider: &dyn ShellProvider,
++        event: BlitzKeyEvent,
++    ) -> Option<GeneratedTextInputEvent> {
++
+         let mods = event.modifiers;
+         let shift = mods.contains(Modifiers::SHIFT);
+         let action_mod = mods.contains(ACTION_MOD);
+@@ -414,6 +548,18 @@ impl TextInputData {
+         layout_ctx: &mut LayoutContext<TextBrush>,
+         shell_provider: &dyn ShellProvider,
+         command: &str,
++    ) -> Option<GeneratedTextInputEvent> {
++        self.edit(EditKind::of_apple_command(command), None, |input| {
++            input.edit_by_apple_command(font_ctx, layout_ctx, shell_provider, command)
++        })
++    }
++
++    fn edit_by_apple_command(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++        shell_provider: &dyn ShellProvider,
++        command: &str,
+     ) -> Option<GeneratedTextInputEvent> {
+         let editor = &mut self.editor;
+         let mut driver = editor.driver(font_ctx, layout_ctx);
+@@ -804,6 +950,22 @@ impl TextInputData {
+         font_ctx: &mut FontContext,
+         layout_ctx: &mut LayoutContext<TextBrush>,
+         event: BlitzImeEvent,
++    ) -> Option<GeneratedTextInputEvent> {
++        let ime = match &event {
++            BlitzImeEvent::Preedit(..) => Some(true),
++            BlitzImeEvent::Commit(_) => Some(false),
++            _ => None,
++        };
++        self.edit(EditKind::Other, ime, |input| {
++            input.edit_by_ime(font_ctx, layout_ctx, event)
++        })
++    }
++
++    fn edit_by_ime(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++        event: BlitzImeEvent,
+     ) -> Option<GeneratedTextInputEvent> {
+         let editor = &mut self.editor;
+         let mut driver = editor.driver(font_ctx, layout_ctx);
+diff --git a/packages/blitz-dom/src/node/text_history.rs b/packages/blitz-dom/src/node/text_history.rs
+new file mode 100644
+index 00000000..08758859
+--- /dev/null
++++ b/packages/blitz-dom/src/node/text_history.rs
+@@ -0,0 +1,918 @@
++//! Undo and redo of a text input.
++//!
++//! One history per field. A step is the range of the text that an edit replaced, with the old
++//! and the new text and the selection before and after. The top undo step ends at the field's
++//! text and the top redo step starts at it: a write of the value from outside the field either
++//! ends the history ([`TextHistory::clear`]) or moves the field's text under both tops
++//! ([`TextHistory::answer`]).
++
++use std::ops::Range;
++
++use blitz_traits::events::BlitzKeyEvent;
++use keyboard_types::{Key, Modifiers, NamedKey};
++
++use crate::util::{ACTION_MOD, shortcut_letter};
++
++/// The most undo and redo steps of a field
++const MAX_STEPS: usize = 1000;
++/// The most bytes of text in the steps of a field, its largest step not counted: that one is at
++/// most the texts of one edit, and one large paste takes no other step away
++const MAX_BYTES: usize = 1 << 20;
++
++/// What an edit does, for joining adjacent edits of one kind in one step
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) enum EditKind {
++    Typing,
++    Backspace,
++    Delete,
++    /// An edit that is a step of its own (Enter, a word delete, a cut, a paste, an IME
++    /// composition)
++    Other,
++}
++
++impl EditKind {
++    pub(crate) fn of_key(event: &BlitzKeyEvent) -> Self {
++        let action_mod = event.modifiers.contains(ACTION_MOD);
++        match &event.key {
++            Key::Named(NamedKey::Backspace) if !action_mod => Self::Backspace,
++            Key::Named(NamedKey::Delete) if !action_mod => Self::Delete,
++            Key::Character(c) if !action_mod && c != "\n" => Self::Typing,
++            _ => Self::Other,
++        }
++    }
++
++    pub(crate) fn of_apple_command(command: &str) -> Self {
++        match command {
++            "deleteBackward:" | "deleteBackwardByDecomposingPreviousCharacter:" => Self::Backspace,
++            "deleteForward:" => Self::Delete,
++            _ => Self::Other,
++        }
++    }
++}
++
++/// A key that asks for an undo (`Some(false)`) or a redo (`Some(true)`): Ctrl+Z, Ctrl+Shift+Z
++/// and Ctrl+Y; on macOS Cmd+Z and Cmd+Shift+Z. The letter's case says nothing (caps lock).
++pub(crate) fn undo_key(event: &BlitzKeyEvent) -> Option<bool> {
++    let mods = event.modifiers;
++    let others = (Modifiers::CONTROL | Modifiers::ALT | Modifiers::META) - ACTION_MOD;
++    if !mods.contains(ACTION_MOD) || mods.intersects(others) {
++        return None;
++    }
++    let shift = mods.contains(Modifiers::SHIFT);
++    match shortcut_letter(event) {
++        Some('z') => Some(shift),
++        Some('y') if !shift && cfg!(not(target_os = "macos")) => Some(true),
++        _ => None,
++    }
++}
++
++/// A selection as byte indices: the anchor and the focus
++pub(crate) type Sel = (usize, usize);
++
++/// A field's text and selection
++pub(crate) struct Snapshot {
++    pub(crate) text: String,
++    pub(crate) sel: Sel,
++}
++
++#[derive(Debug)]
++struct Step {
++    /// Where the text differs
++    start: usize,
++    old: Box<str>,
++    new: Box<str>,
++    before: Sel,
++    after: Sel,
++}
++
++impl Step {
++    /// The step from `old` to `new`
++    fn between(old: &str, new: &str, before: Sel, after: Sel) -> Self {
++        let start = old
++            .char_indices()
++            .zip(new.chars())
++            .find(|((_, a), b)| a != b)
++            .map_or(old.len().min(new.len()), |((i, _), _)| i);
++        let (old, new) = (&old[start..], &new[start..]);
++        let same_end: usize = old
++            .chars()
++            .rev()
++            .zip(new.chars().rev())
++            .take_while(|(a, b)| a == b)
++            .map(|(a, _)| a.len_utf8())
++            .sum();
++        Self {
++            start,
++            old: old[..old.len() - same_end].into(),
++            new: new[..new.len() - same_end].into(),
++            before,
++            after,
++        }
++    }
++
++    fn is_empty(&self) -> bool {
++        self.old.is_empty() && self.new.is_empty()
++    }
++
++    fn bytes(&self) -> usize {
++        self.old.len() + self.new.len()
++    }
++
++    /// `text` with `from` at the step's place replaced by `to`, if it has `from` there
++    fn replace(&self, text: &str, from: &str, to: &str) -> Option<String> {
++        let range: Range<usize> = self.start..self.start + from.len();
++        if text.get(range.clone()) != Some(from) {
++            return None;
++        }
++        let mut text = text.to_string();
++        text.replace_range(range, to);
++        Some(text)
++    }
++
++    fn undone(&self, text: &str) -> Option<String> {
++        self.replace(text, &self.new, &self.old)
++    }
++
++    fn redone(&self, text: &str) -> Option<String> {
++        self.replace(text, &self.old, &self.new)
++    }
++}
++
++/// The undo and redo steps of a text input
++#[derive(Default)]
++pub(crate) struct TextHistory {
++    undo: Vec<Step>,
++    redo: Vec<Step>,
++    /// The kind of the last step while an adjacent edit of that kind can join it
++    group: Option<EditKind>,
++    /// What the field was before the IME composition in progress (or one that an empty
++    /// preedit ended, until the commit or the next edit)
++    pub(crate) composition: Option<Snapshot>,
++    /// Writes of the value answer the field's own edit now
++    /// ([`TextInputData::begin_answer`](super::TextInputData::begin_answer))
++    pub(crate) answering: bool,
++}
++
++impl TextHistory {
++    /// Forget the steps
++    pub(crate) fn clear(&mut self) {
++        self.undo.clear();
++        self.redo.clear();
++        self.group = None;
++    }
++
++    /// The next edit starts a new step
++    pub(crate) fn close(&mut self) {
++        self.group = None;
++    }
++
++    /// The user's edit made the field `text` with selection `sel` from `before`
++    pub(crate) fn record(&mut self, kind: EditKind, before: Snapshot, text: &str, sel: Sel) {
++        if before.text == text {
++            return;
++        }
++        self.redo.clear();
++        let selected = before.sel.0 != before.sel.1;
++        let joined = self
++            .undo
++            .pop_if(|s| !selected && self.group == Some(kind) && s.after == before.sel);
++        let step = match joined.map(|s| (s.undone(&before.text), s.before)) {
++            Some((Some(base), at)) => Step::between(&base, text, at, sel),
++            // The text changed without the history
++            Some((None, _)) => {
++                self.undo.clear();
++                Step::between(&before.text, text, before.sel, sel)
++            }
++            None => Step::between(&before.text, text, before.sel, sel),
++        };
++        // The deletion of a selection is a step of its own
++        let alone = kind == EditKind::Other || (selected && kind != EditKind::Typing);
++        self.group = (!alone && !step.is_empty()).then_some(kind);
++        if !step.is_empty() {
++            self.undo.push(step);
++        }
++        self.trim();
++    }
++
++    /// A write that answers the field's own edit (or undo, or redo) made the field `text` with
++    /// selection `sel` from `before`: the text between the top steps is that one now, so one
++    /// undo takes the edit and its answer away, and the steps below and the redo steps stay.
++    /// `sel`, the selection the write left, is the selection after the top step.
++    pub(crate) fn answer(&mut self, before: &str, text: &str, sel: Sel) {
++        if let Some(step) = self.undo.pop() {
++            match step.undone(before) {
++                Some(base) => {
++                    let step = Step::between(&base, text, step.before, sel);
++                    if step.is_empty() {
++                        self.group = None;
++                    } else {
++                        self.undo.push(step);
++                    }
++                }
++                None => return self.clear(),
++            }
++        }
++        if let Some(step) = self.redo.pop() {
++            match step.redone(before) {
++                Some(target) => {
++                    let step = Step::between(text, &target, sel, step.after);
++                    if !step.is_empty() {
++                        self.redo.push(step);
++                    }
++                }
++                None => return self.clear(),
++            }
++        }
++        self.trim();
++    }
++
++    /// Undo (or redo) a step of the field with the text `text`: its new text and selection
++    pub(crate) fn step(&mut self, text: &str, redo: bool) -> Option<(String, Sel)> {
++        self.group = None;
++        let (from, to) = if redo {
++            (&mut self.redo, &mut self.undo)
++        } else {
++            (&mut self.undo, &mut self.redo)
++        };
++        let step = from.pop()?;
++        let (text, sel) = if redo {
++            (step.redone(text), step.after)
++        } else {
++            (step.undone(text), step.before)
++        };
++        to.push(step);
++        if text.is_none() {
++            self.clear();
++        }
++        Some((text?, sel))
++    }
++
++    /// Keep the steps under the caps: the oldest undo steps go first
++    fn trim(&mut self) {
++        let over = |undo: &[Step], redo: &[Step]| {
++            let bytes = undo.iter().chain(redo).map(Step::bytes);
++            undo.len() + redo.len() > MAX_STEPS
++                || bytes.clone().sum::<usize>() - bytes.max().unwrap_or(0) > MAX_BYTES
++        };
++        let mut gone = 0;
++        while gone < self.undo.len() && over(&self.undo[gone..], &self.redo) {
++            gone += 1;
++        }
++        self.undo.drain(..gone);
++        if over(&self.undo, &self.redo) {
++            self.redo.clear();
++        }
++        if self.undo.is_empty() {
++            self.group = None;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::{GeneratedTextInputEvent, TextBrush, TextInputData};
++    use blitz_traits::SmolStr;
++    use blitz_traits::events::{BlitzImeEvent, BlitzKeyEvent, KeyState};
++    use blitz_traits::shell::{ClipboardError, ShellProvider};
++    use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
++    use parley::{FontContext, LayoutContext};
++    use std::sync::Mutex;
++
++    use super::*;
++
++    #[derive(Default)]
++    struct Shell(Mutex<String>);
++
++    impl ShellProvider for Shell {
++        fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
++            *self.0.lock().unwrap() = text;
++            Ok(())
++        }
++    }
++
++    /// A field, its contexts and what its `input` handler makes of a text
++    struct Field {
++        input: TextInputData,
++        fonts: FontContext,
++        layouts: LayoutContext<TextBrush>,
++        shell: Shell,
++        handler: fn(&str, &str) -> String,
++        model: String,
++    }
++
++    fn field(multiline: bool) -> Field {
++        controlled(multiline, |_, new| new.to_string())
++    }
++
++    fn controlled(multiline: bool, handler: fn(&str, &str) -> String) -> Field {
++        Field {
++            input: TextInputData::new(multiline),
++            fonts: FontContext::new(),
++            layouts: LayoutContext::new(),
++            shell: Shell::default(),
++            handler,
++            model: String::new(),
++        }
++    }
++
++    impl Field {
++        /// The answer of a controlled field: the model's value is written back
++        fn answer(&mut self, event: Option<GeneratedTextInputEvent>) -> bool {
++            if !matches!(event, Some(GeneratedTextInputEvent::Input)) {
++                return false;
++            }
++            let text = self.input.editor.raw_text().to_string();
++            self.model = (self.handler)(&self.model, &text);
++            let model = self.model.clone();
++            self.input.begin_answer();
++            self.input.set_text(&mut self.fonts, &mut self.layouts, &model);
++            self.input.end_answer();
++            true
++        }
++
++        fn press(&mut self, key: Key, modifiers: Modifiers) -> bool {
++            self.press_at(key, Code::Unidentified, modifiers)
++        }
++
++        fn press_at(&mut self, key: Key, code: Code, modifiers: Modifiers) -> bool {
++            let event = BlitzKeyEvent {
++                text: None,
++                key,
++                code,
++                modifiers,
++                location: Location::Standard,
++                is_auto_repeating: false,
++                is_composing: false,
++                state: KeyState::Pressed,
++            };
++            // As the document does (`undo_or_redo_text_input`)
++            let event = match undo_key(&event) {
++                Some(redo) => self
++                    .input
++                    .undo_or_redo(&mut self.fonts, &mut self.layouts, redo)
++                    .then_some(GeneratedTextInputEvent::Input),
++                None => self.input.apply_keypress_event(
++                    &mut self.fonts,
++                    &mut self.layouts,
++                    &self.shell,
++                    event,
++                ),
++            };
++            self.answer(event)
++        }
++
++        fn chord(&mut self, c: &str, more: Modifiers) -> bool {
++            self.press(Key::Character(c.into()), ACTION_MOD | more)
++        }
++
++        /// A chord of the key `c` at the place of `code`
++        fn chord_at(&mut self, c: &str, code: Code, more: Modifiers) -> bool {
++            self.press_at(Key::Character(c.into()), code, ACTION_MOD | more)
++        }
++
++        fn named(&mut self, key: NamedKey) -> bool {
++            self.press(Key::Named(key), Modifiers::empty())
++        }
++
++        fn backspace(&mut self, modifiers: Modifiers) {
++            if cfg!(target_os = "macos") {
++                let command = match modifiers.is_empty() {
++                    true => SmolStr::new("deleteBackward:"),
++                    false => SmolStr::new("deleteWordBackward:"),
++                };
++                let event = self.input.apply_apple_standard_keybinding(
++                    &mut self.fonts,
++                    &mut self.layouts,
++                    &self.shell,
++                    &command,
++                );
++                self.answer(event);
++            } else {
++                self.press(Key::Named(NamedKey::Backspace), modifiers);
++            }
++        }
++
++        fn type_text(&mut self, text: &str) {
++            for c in text.chars() {
++                self.press(Key::Character(c.to_string().into()), Modifiers::empty());
++            }
++        }
++
++        fn ime(&mut self, event: BlitzImeEvent) {
++            let event = self
++                .input
++                .apply_ime_event(&mut self.fonts, &mut self.layouts, event);
++            self.answer(event);
++        }
++
++        /// A write from elsewhere
++        fn write(&mut self, text: &str) {
++            self.model = text.to_string();
++            self.input.set_text(&mut self.fonts, &mut self.layouts, text);
++        }
++
++        fn undo(&mut self) -> bool {
++            self.chord("z", Modifiers::empty())
++        }
++
++        fn redo(&mut self) -> bool {
++            self.chord("z", Modifiers::SHIFT)
++        }
++
++        fn state(&self) -> (&str, Sel) {
++            (self.input.editor.raw_text(), self.input.selection())
++        }
++
++        fn history(&mut self) -> &mut TextHistory {
++            self.input.history.get_or_insert_default()
++        }
++    }
++
++    #[test]
++    fn steps_are_the_differing_range() {
++        let s = Step::between("añb", "aéb", (0, 0), (1, 1));
++        assert_eq!((s.start, &*s.old, &*s.new), (1, "ñ", "é"));
++        assert_eq!(s.undone("aéb").as_deref(), Some("añb"));
++        assert_eq!(s.redone("añb").as_deref(), Some("aéb"));
++        assert_eq!(s.undone("a"), None);
++        // Only where its new text stands
++        assert_eq!(s.undone("axy"), None);
++        let s = Step::between("aa", "aaa", (2, 2), (3, 3));
++        assert_eq!((s.start, &*s.old, &*s.new), (2, "", "a"));
++        assert!(Step::between("x", "x", (0, 0), (0, 0)).is_empty());
++    }
++
++    #[test]
++    fn typing_is_one_step() {
++        let mut f = field(false);
++        f.type_text("one two");
++        assert!(f.undo());
++        assert_eq!(f.state(), ("", (0, 0)));
++        assert!(!f.undo());
++        assert!(f.redo());
++        assert_eq!(f.state(), ("one two", (7, 7)));
++        assert!(!f.redo());
++    }
++
++    #[test]
++    fn a_caret_move_starts_a_step() {
++        let mut f = field(false);
++        f.type_text("abc");
++        f.named(NamedKey::ArrowLeft);
++        f.type_text("X");
++        f.undo();
++        assert_eq!(f.state(), ("abc", (2, 2)));
++        f.undo();
++        assert_eq!(f.state(), ("", (0, 0)));
++        // Also one that comes back to the same place
++        f.type_text("ab");
++        f.named(NamedKey::ArrowLeft);
++        f.named(NamedKey::ArrowRight);
++        f.type_text("cd");
++        f.undo();
++        assert_eq!(f.state(), ("ab", (2, 2)));
++        // A pointer press and a blur (`close_undo_group`)
++        f.type_text("ef");
++        f.input.close_undo_group();
++        f.type_text("gh");
++        f.undo();
++        assert_eq!(f.state().0, "abef");
++    }
++
++    #[test]
++    fn enter_is_a_step() {
++        let mut f = field(true);
++        f.type_text("ab");
++        f.named(NamedKey::Enter);
++        f.type_text("cd");
++        for text in ["ab\n", "ab", ""] {
++            f.undo();
++            assert_eq!(f.state().0, text);
++        }
++        for text in ["ab", "ab\n", "ab\ncd"] {
++            f.redo();
++            assert_eq!(f.state().0, text);
++        }
++    }
++
++    #[test]
++    fn deletes_of_one_kind_are_one_step() {
++        let mut f = field(false);
++        f.type_text("one two");
++        f.backspace(Modifiers::empty());
++        f.backspace(Modifiers::empty());
++        f.backspace(ACTION_MOD);
++        // parley's `previous_logical_word`: at the end of the text, over a last word of one
++        // letter it goes to the word before it too. Chromium gives "one ".
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state().0, "one t");
++        f.undo();
++        assert_eq!(f.state(), ("one two", (7, 7)));
++        f.named(NamedKey::Home);
++        f.named(NamedKey::Delete);
++        f.named(NamedKey::Delete);
++        assert_eq!(f.state().0, "e two");
++        f.type_text("i");
++        f.undo();
++        assert_eq!(f.state(), ("e two", (0, 0)));
++        f.undo();
++        assert_eq!(f.state(), ("one two", (0, 0)));
++    }
++
++    #[test]
++    fn each_word_delete_is_a_step() {
++        let mut f = field(false);
++        f.type_text("one two three");
++        f.backspace(ACTION_MOD);
++        let first = f.state().0.to_string();
++        f.backspace(ACTION_MOD);
++        assert_ne!(f.state().0, first);
++        f.undo();
++        assert_eq!(f.state().0, first);
++        f.undo();
++        assert_eq!(f.state().0, "one two three");
++        // Also forward
++        f.named(NamedKey::Home);
++        f.press(Key::Named(NamedKey::Delete), ACTION_MOD);
++        let first = f.state().0.to_string();
++        f.press(Key::Named(NamedKey::Delete), ACTION_MOD);
++        assert_ne!(f.state().0, first);
++        f.undo();
++        assert_eq!(f.state().0, first);
++    }
++
++    #[test]
++    fn a_composition_over_a_selection_is_one_step() {
++        // winit's order: an empty preedit before the commit
++        let mut f = field(false);
++        f.type_text("abcd");
++        let Field { input, fonts, layouts, .. } = &mut f;
++        input.editor.driver(fonts, layouts).select_byte_range(2, 4);
++        f.ime(BlitzImeEvent::Preedit("日".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Preedit("".into(), None));
++        f.ime(BlitzImeEvent::Commit("日".into()));
++        assert_eq!(f.state(), ("ab日", (5, 5)));
++        assert!(f.undo());
++        assert_eq!(f.state(), ("abcd", (2, 4)));
++        assert!(f.redo());
++        assert_eq!(f.state(), ("ab日", (5, 5)));
++        // A canceled one over a selection is one step too, closed by the next edit
++        f.chord("a", Modifiers::empty());
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Preedit("".into(), None));
++        f.type_text("x");
++        assert_eq!(f.state().0, "x");
++        f.undo();
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state(), ("ab日", (0, 5)));
++        // And closed by an undo
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Preedit("".into(), None));
++        assert!(f.undo());
++        assert_eq!(f.state(), ("ab日", (0, 5)));
++    }
++
++    #[test]
++    fn late_answers_join_their_edits() {
++        // A window runs the app once per loop turn: keys can come before the first answer
++        let late = |f: &mut Field, text: &str| {
++            f.input.begin_answer();
++            f.input.set_text(&mut f.fonts, &mut f.layouts, text);
++            f.input.end_answer();
++        };
++        let mut f = field(false);
++        for c in ["a", "b"] {
++            let event = BlitzKeyEvent {
++                text: None,
++                key: Key::Character(c.into()),
++                code: Code::Unidentified,
++                modifiers: Modifiers::empty(),
++                location: Location::Standard,
++                is_auto_repeating: false,
++                is_composing: false,
++                state: KeyState::Pressed,
++            };
++            f.input.apply_keypress_event(&mut f.fonts, &mut f.layouts, &f.shell, event);
++        }
++        late(&mut f, "A");
++        late(&mut f, "AB");
++        // The selection the last write left (the write of "A" moved the caret to 1)
++        let after = (f.state().0.to_string(), f.state().1);
++        assert_eq!(after.0, "AB");
++        assert!(f.undo());
++        assert_eq!(f.state(), ("", (0, 0)));
++        assert!(f.redo());
++        assert_eq!((f.state().0.to_string(), f.state().1), after);
++        // Type `a`, then undo, both answers late: empty, and the redo gives the typed text
++        let mut f = field(false);
++        f.input.apply_ime_event(&mut f.fonts, &mut f.layouts, BlitzImeEvent::Commit("a".into()));
++        assert!(f.input.undo_or_redo(&mut f.fonts, &mut f.layouts, false));
++        late(&mut f, "A");
++        late(&mut f, "");
++        assert_eq!(f.state().0, "");
++        assert!(!f.undo());
++        assert!(f.input.undo_or_redo(&mut f.fonts, &mut f.layouts, true));
++        assert_eq!(f.state().0, "a");
++    }
++
++    #[test]
++    fn a_field_nobody_edits_has_no_history() {
++        assert_eq!(size_of::<Option<Box<TextHistory>>>(), size_of::<usize>());
++        let mut f = field(false);
++        f.named(NamedKey::ArrowLeft);
++        f.named(NamedKey::Escape);
++        f.input.begin_answer();
++        f.input.end_answer();
++        assert!(f.input.history.is_none());
++        f.type_text("a");
++        assert!(f.input.history.is_some());
++    }
++
++    #[test]
++    fn replacing_a_selection_starts_a_step() {
++        let mut f = field(false);
++        f.type_text("abc");
++        f.chord("a", Modifiers::empty());
++        f.type_text("Z");
++        f.undo();
++        assert_eq!(f.state(), ("abc", (0, 3)));
++        f.chord("a", Modifiers::empty());
++        f.backspace(Modifiers::empty());
++        f.type_text("q");
++        f.undo();
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state(), ("abc", (0, 3)));
++        f.undo();
++        assert_eq!(f.state().0, "");
++        // A selection the embedder made
++        f.type_text("ab");
++        let Field { input, fonts, layouts, .. } = &mut f;
++        input.editor.driver(fonts, layouts).select_byte_range(1, 2);
++        f.type_text("c");
++        f.undo();
++        assert_eq!(f.state(), ("ab", (1, 2)));
++        // A deleted selection is a step of its own: the Backspace after it is not in it
++        f.backspace(Modifiers::empty());
++        f.backspace(Modifiers::empty());
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state().0, "a");
++        f.undo();
++        assert_eq!(f.state(), ("ab", (1, 2)));
++    }
++
++    #[test]
++    fn cut_and_paste_are_steps() {
++        let mut f = field(false);
++        f.type_text("ab");
++        f.ime(BlitzImeEvent::Commit("PQ".into()));
++        f.type_text("c");
++        f.undo();
++        assert_eq!(f.state(), ("abPQ", (4, 4)));
++        f.undo();
++        assert_eq!(f.state(), ("ab", (2, 2)));
++        f.chord("a", Modifiers::empty());
++        assert!(f.chord("x", Modifiers::empty()));
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state(), ("ab", (0, 2)));
++    }
++
++    #[test]
++    fn an_edit_drops_the_redo_steps() {
++        let mut f = field(false);
++        f.type_text("abc");
++        f.undo();
++        f.type_text("Q");
++        assert!(!f.redo());
++        assert_eq!(f.state().0, "Q");
++        f.undo();
++        assert_eq!(f.state().0, "");
++    }
++
++    #[test]
++    fn an_ime_commit_is_a_step_and_a_preedit_none() {
++        let mut f = field(false);
++        f.type_text("ab");
++        f.chord("a", Modifiers::empty());
++        f.named(NamedKey::End);
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        assert!(!f.undo());
++        assert_eq!(f.state().0, "abに");
++        f.ime(BlitzImeEvent::Preedit("日".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Commit("日本".into()));
++        f.ime(BlitzImeEvent::Disabled);
++        f.undo();
++        assert_eq!(f.state(), ("ab", (2, 2)));
++        f.redo();
++        assert_eq!(f.state().0, "ab日本");
++        // A canceled preedit over a selection deletes the selection
++        f.chord("a", Modifiers::empty());
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Preedit("".into(), None));
++        assert_eq!(f.state().0, "");
++        f.undo();
++        assert_eq!(f.state().0, "ab日本");
++        // A canceled preedit without one changes nothing
++        f.named(NamedKey::End);
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        f.ime(BlitzImeEvent::Preedit("".into(), None));
++        f.undo();
++        assert_eq!(f.state().0, "ab");
++    }
++
++    #[test]
++    fn the_keys() {
++        let mut f = field(false);
++        f.type_text("abc");
++        assert!(!f.press(Key::Character("z".into()), ACTION_MOD | Modifiers::ALT));
++        // Caps lock
++        assert!(f.chord("Z", Modifiers::empty()));
++        assert_eq!(f.state().0, "");
++        assert!(f.chord("Z", Modifiers::SHIFT));
++        assert_eq!(f.state().0, "abc");
++        f.undo();
++        let mac = cfg!(target_os = "macos");
++        // Ctrl+Shift+Y is no redo
++        assert!(!f.chord("y", Modifiers::SHIFT));
++        assert_eq!(f.state().0, "");
++        assert_eq!(f.chord("y", Modifiers::empty()), !mac);
++        assert_eq!(f.state().0, if mac { "" } else { "abc" });
++        // The other system's modifier
++        let other = if mac { Modifiers::CONTROL } else { Modifiers::META };
++        f.press(Key::Character("z".into()), other);
++        assert_eq!(f.state().0, if mac { "" } else { "abc" });
++    }
++
++    #[test]
++    fn the_keys_of_other_layouts() {
++        let none = Modifiers::empty();
++        let mut f = field(false);
++        f.type_text("abc");
++        // Russian, Greek, Hebrew
++        for (z, y) in [("я", "н"), ("Я", "Н"), ("ζ", "υ"), ("ז", "ט")] {
++            assert!(f.chord_at(z, Code::KeyZ, none), "{z}");
++            assert!(f.chord_at(z, Code::KeyZ, Modifiers::SHIFT), "{z}");
++            assert!(f.chord_at(z, Code::KeyZ, none), "{z}");
++            assert_eq!(f.chord_at(y, Code::KeyY, none), cfg!(not(target_os = "macos")), "{y}");
++            f.redo();
++            assert_eq!(f.state().0, "abc");
++        }
++        assert!(!f.chord_at("я", Code::KeyZ, Modifiers::ALT));
++        assert!(!f.chord_at("я", Code::KeyZ, Modifiers::ALT_GRAPH));
++        // The letter counts in Latin layouts. AZERTY and Dvorak: the key of US Z and Y
++        for (c, code) in [("w", Code::KeyZ), (";", Code::KeyZ), ("f", Code::KeyY)] {
++            assert!(!f.chord_at(c, code, none), "{c}");
++        }
++        // Bépo, Vietnamese letters
++        for c in ["à", "ộ"] {
++            assert!(!f.chord_at(c, Code::KeyZ, none), "{c}");
++        }
++        assert_eq!(f.state().0, "abc");
++        // AZERTY, Dvorak, QWERTZ: the Z
++        for code in [Code::KeyW, Code::Slash, Code::KeyY] {
++            assert!(f.chord_at("z", code, none), "{code}");
++            f.redo();
++        }
++        assert_eq!(f.state().0, "abc");
++    }
++
++    #[test]
++    fn a_write_from_elsewhere_ends_the_history() {
++        let mut f = field(false);
++        f.type_text("abc");
++        f.undo();
++        f.redo();
++        f.type_text("d");
++        f.undo();
++        f.write("EXT");
++        assert!(!f.undo());
++        assert!(!f.redo());
++        assert_eq!(f.state().0, "EXT");
++        f.type_text("d");
++        let typed = f.state().0.to_string();
++        f.undo();
++        assert_eq!(f.state().0, "EXT");
++        assert!(!f.undo());
++        f.redo();
++        assert_eq!(f.state().0, typed);
++        // A write of the text the field has is none
++        f.write(&typed);
++        assert!(f.undo());
++        // Also while it composes
++        f.ime(BlitzImeEvent::Preedit("に".into(), Some((3, 3))));
++        f.write("NEW");
++        assert_eq!(f.state().0, "NEW");
++        assert!(!f.undo());
++        assert!(!f.redo());
++    }
++
++    #[test]
++    fn an_answer_joins_its_edit() {
++        let mut f = controlled(false, |_, new| new.to_uppercase());
++        f.type_text("abc");
++        assert_eq!(f.state().0, "ABC");
++        f.undo();
++        assert_eq!(f.state(), ("", (0, 0)));
++        assert!(!f.undo());
++        f.redo();
++        assert_eq!(f.state(), ("ABC", (3, 3)));
++        assert!(!f.redo());
++    }
++
++    #[test]
++    fn a_refused_edit_is_no_step() {
++        let mut f = controlled(false, |old, new| if new.contains('x') { old } else { new }.to_string());
++        f.type_text("x");
++        assert!(!f.undo());
++        f.type_text("ab");
++        f.type_text("x");
++        assert_eq!(f.state().0, "ab");
++        f.undo();
++        assert_eq!(f.state().0, "");
++        f.redo();
++        assert_eq!(f.state().0, "ab");
++    }
++
++    #[test]
++    fn a_rewritten_undo_or_redo_keeps_the_stacks() {
++        // Refuses an empty text and any text of one letter
++        let mut f = controlled(true, |old, new| if new.len() < 2 && !old.is_empty() { old } else { new }.to_string());
++        f.ime(BlitzImeEvent::Commit("ab".into()));
++        f.ime(BlitzImeEvent::Commit("cd".into()));
++        f.ime(BlitzImeEvent::Commit("ef".into()));
++        f.undo();
++        f.undo();
++        assert_eq!(f.state().0, "ab");
++        // Refused: nothing below is left, and the redo steps stay
++        assert!(f.undo());
++        assert_eq!(f.state().0, "ab");
++        assert!(!f.undo());
++        f.redo();
++        assert_eq!(f.state().0, "abcd");
++        f.redo();
++        assert_eq!(f.state().0, "abcdef");
++        // Rewritten (a text that became shorter gets a "!"): each undo goes one step down, and
++        // the redo steps go back up through the answers
++        let mut f = controlled(false, |old, new| {
++            format!("{new}{}", if new.len() < old.len() { "!" } else { "" })
++        });
++        for text in ["a", "b", "c"] {
++            f.ime(BlitzImeEvent::Commit(text.into()));
++        }
++        for text in ["ab!", "a!", "!"] {
++            assert!(f.undo());
++            assert_eq!(f.state().0, text);
++        }
++        assert!(!f.undo());
++        for text in ["a!", "ab!", "abc"] {
++            assert!(f.redo());
++            assert_eq!(f.state().0, text);
++        }
++        assert!(!f.redo());
++    }
++
++    #[test]
++    fn the_caps() {
++        let mut f = field(false);
++        for _ in 0..MAX_STEPS + 5 {
++            f.history().record(
++                EditKind::Other,
++                Snapshot { text: "".into(), sel: (0, 0) },
++                "a",
++                (1, 1),
++            );
++        }
++        assert_eq!(f.history().undo.len(), MAX_STEPS);
++        let big = "b".repeat(MAX_BYTES / 2 + 1);
++        for _ in 0..3 {
++            f.history().record(
++                EditKind::Other,
++                Snapshot { text: "".into(), sel: (0, 0) },
++                &big,
++                (1, 1),
++            );
++        }
++        // The largest step is not counted
++        assert_eq!(f.history().undo.len(), 2);
++        // A paste over the cap takes no step away
++        let mut f = field(false);
++        let huge = "b".repeat(MAX_BYTES + 1);
++        let mut record = |before: &str, text: &str| {
++            let sel = (text.len(), text.len());
++            let before = Snapshot { text: before.into(), sel: (before.len(), before.len()) };
++            f.history().record(EditKind::Other, before, text, sel);
++            f.history().undo.len()
++        };
++        assert_eq!(record("", "a"), 1);
++        let pasted = format!("a{huge}");
++        assert_eq!(record("a", &pasted), 2);
++        // Nor does the next edit; a second one takes what is before itself
++        let typed = format!("{pasted}c");
++        assert_eq!(record(&pasted, &typed), 3);
++        assert_eq!(record(&typed, &format!("{typed}{huge}")), 2);
++    }
++}
+diff --git a/packages/blitz-dom/src/util.rs b/packages/blitz-dom/src/util.rs
+index 47d81f9d..df24dede 100644
+--- a/packages/blitz-dom/src/util.rs
++++ b/packages/blitz-dom/src/util.rs
+@@ -1,6 +1,7 @@
+ use crate::node::{Node, NodeData};
+ use color::{AlphaColor, Srgb};
+-use keyboard_types::Modifiers;
++use blitz_traits::events::BlitzKeyEvent;
++use keyboard_types::{Code, Key, Modifiers};
+ use std::borrow::Cow;
+ use style::color::AbsoluteColor;
+ 
+@@ -9,6 +10,33 @@ pub(crate) const ACTION_MOD: Modifiers = Modifiers::META;
+ #[cfg(not(target_os = "macos"))]
+ pub(crate) const ACTION_MOD: Modifiers = Modifiers::CONTROL;
+ 
++/// The letter of a shortcut, in lower case: the key's own letter, in any layout of Latin letters
++/// (AZERTY, Dvorak). A layout of another script (Cyrillic, Greek) has none of these, so there
++/// the letter that a US keyboard has on that key counts, as in browsers.
++pub(crate) fn shortcut_letter(event: &BlitzKeyEvent) -> Option<char> {
++    let Key::Character(c) = &event.key else {
++        return None;
++    };
++    let c = c.chars().next()?;
++    if c.is_ascii_alphabetic() {
++        return Some(c.to_ascii_lowercase());
++    }
++    // Latin, Latin-1, Latin Extended A, B and Additional
++    let latin = matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}');
++    if latin || !c.is_alphabetic() || event.modifiers.intersects(Modifiers::ALT | Modifiers::ALT_GRAPH) {
++        return None;
++    }
++    match event.code {
++        Code::KeyA => Some('a'),
++        Code::KeyC => Some('c'),
++        Code::KeyV => Some('v'),
++        Code::KeyX => Some('x'),
++        Code::KeyY => Some('y'),
++        Code::KeyZ => Some('z'),
++        _ => None,
++    }
++}
++
+ pub type Color = AlphaColor<Srgb>;
+ 
+ /// Decode raw font bytes, decompressing WOFF/WOFF2 if the `woff` feature is enabled.
+diff --git a/tests/blitz-tests/tests/all.rs b/tests/blitz-tests/tests/all.rs
+index 3fbfab26..4a21ae3f 100644
+--- a/tests/blitz-tests/tests/all.rs
++++ b/tests/blitz-tests/tests/all.rs
+@@ -131,3 +131,4 @@ mod clip_path_hit;
+ mod focus_rendered_inert;
+ mod viewport_scrollbars;
+ mod button_fit_content;
++mod text_undo;
+diff --git a/tests/blitz-tests/tests/text_undo.rs b/tests/blitz-tests/tests/text_undo.rs
+new file mode 100644
+index 00000000..5ba930e4
+--- /dev/null
++++ b/tests/blitz-tests/tests/text_undo.rs
+@@ -0,0 +1,131 @@
++//! Undo and redo in text inputs: what the document adds to the field's history (the pointer,
++//! the focus, `readonly` and writes of the `value` attribute).
++
++use blitz_dom::{BaseDocument, DocumentMutator, QualName, local_name, ns};
++use blitz_test_harness::{Harness, key_event};
++use blitz_traits::events::{KeyState, UiEvent};
++use keyboard_types::{Key, Modifiers};
++
++const HTML: &str = r#"<html><body style="margin:0">
++    <input id="a" style="display:block; width:300px; height:40px; border:0; padding:0">
++    <input id="b" style="display:block; width:300px; height:40px; border:0; padding:0">
++    <input id="ro" readonly style="display:block; width:300px; height:40px; border:0; padding:0">
++</body></html>"#;
++
++#[cfg(target_os = "macos")]
++const MOD: Modifiers = Modifiers::META;
++#[cfg(not(target_os = "macos"))]
++const MOD: Modifiers = Modifiers::CONTROL;
++
++fn undo(harness: &mut Harness) {
++    harness.press_with(Key::Character("z".into()), MOD);
++}
++
++fn text(harness: &Harness, selector: &str) -> String {
++    let node = harness.node(selector);
++    let doc = harness.base();
++    let input = doc.get_node(node).unwrap().element_data().unwrap();
++    input.text_input_data().unwrap().editor.raw_text().to_string()
++}
++
++#[test]
++fn a_pointer_press_starts_a_step() {
++    let mut harness = Harness::from_html(HTML);
++    harness.click("#a");
++    harness.type_text("ab");
++    // At the end of the text, where the caret is (elsewhere than the first press: no double
++    // click)
++    harness.click_at(250.0, 20.0);
++    harness.type_text("cd");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "ab");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "");
++}
++
++#[test]
++fn each_field_has_its_history_and_a_blur_starts_a_step() {
++    let mut harness = Harness::from_html(HTML);
++    let focus = |harness: &mut Harness, selector: &str| {
++        let node = harness.node(selector);
++        harness.base_mut().set_focus_to(node);
++    };
++    harness.click("#a");
++    harness.type_text("ab");
++    focus(&mut harness, "#b");
++    harness.type_text("q");
++    focus(&mut harness, "#a");
++    harness.type_text("cd");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "ab");
++    undo(&mut harness);
++    undo(&mut harness);
++    assert_eq!((text(&harness, "#a"), text(&harness, "#b")), (String::new(), "q".into()));
++}
++
++/// The DOM events of Ctrl+Z (Ctrl+Shift+Z with `redo`): its keydown and keyup.
++fn undo_events(harness: &mut Harness, redo: bool) -> Vec<String> {
++    let mods = if redo { MOD | Modifiers::SHIFT } else { MOD };
++    harness.dispatch_recorded([
++        UiEvent::KeyDown(key_event(Key::Character("z".into()), KeyState::Pressed, mods)),
++        UiEvent::KeyUp(key_event(Key::Character("z".into()), KeyState::Released, mods)),
++    ])
++}
++
++#[test]
++fn an_undo_sends_one_input_and_none_at_the_end() {
++    let mut harness = Harness::from_html(HTML);
++    harness.click("#a");
++    harness.type_text("ab");
++    assert_eq!(undo_events(&mut harness, false), ["keydown", "input", "keyup"]);
++    assert_eq!(text(&harness, "#a"), "");
++    assert_eq!(undo_events(&mut harness, false), ["keydown", "keyup"]);
++    assert_eq!(undo_events(&mut harness, true), ["keydown", "input", "keyup"]);
++    assert_eq!(text(&harness, "#a"), "ab");
++    assert_eq!(undo_events(&mut harness, true), ["keydown", "keyup"]);
++}
++
++#[test]
++fn a_readonly_or_disabled_field_undoes_nothing() {
++    for name in [local_name!("readonly"), local_name!("disabled")] {
++        let mut harness = Harness::from_html(HTML);
++        harness.click("#a");
++        harness.type_text("ab");
++        let node = harness.node("#a");
++        let attr = QualName::new(None, ns!(), name.clone());
++        DocumentMutator::new(&mut harness.base_mut()).set_attribute(node, attr, "");
++        assert_eq!(undo_events(&mut harness, false), ["keydown", "keyup"], "{name}");
++        assert_eq!(text(&harness, "#a"), "ab");
++    }
++}
++
++fn write(doc: &mut BaseDocument, node: blitz_dom::NodeId, value: &str) {
++    let name = QualName::new(None, ns!(), local_name!("value"));
++    DocumentMutator::new(doc).set_attribute(node, name, value);
++}
++
++#[test]
++fn a_value_write_ends_the_history_unless_it_answers() {
++    let mut harness = Harness::from_html(HTML);
++    let node = harness.node("#a");
++    harness.click("#a");
++    harness.type_text("ab");
++    write(&mut harness.base_mut(), node, "EXT");
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "EXT");
++
++    harness.type_text("d");
++    {
++        let mut doc = harness.base_mut();
++        let field = |doc: &mut BaseDocument, begin: bool| {
++            let input = doc.get_node_mut(node).unwrap().element_data_mut().unwrap();
++            let input = input.text_input_data_mut().unwrap();
++            if begin { input.begin_answer() } else { input.end_answer() }
++        };
++        field(&mut doc, true);
++        write(&mut doc, node, "ANSWER");
++        field(&mut doc, false);
++    }
++    undo(&mut harness);
++    assert_eq!(text(&harness, "#a"), "EXT");
++}

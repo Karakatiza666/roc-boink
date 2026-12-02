@@ -4402,6 +4402,47 @@ unchanged) and blitz-test-3 (`dev`), each in one 16 GB, 600 s scope: all pass. T
 of the parity check (`zig build host boink`, then `scripts/parity-web.sh` with ci.sh's roc
 shim at `speed`, each capped the same way) passes, every flip script included.
 
+### UR1: undo and redo in text fields (2026-12-01)
+
+Neither Blitz nor parley 0.13.0 keeps a text history, so Blitz patch 0056 adds one per field:
+`TextInputData::history`, an `Option<Box<TextHistory>>` (`node/text_history.rs`) that the first
+edit creates. A step is the range an edit replaced, its old and new text and the selection
+before and after, not a copy of the text. Every edit of the user goes through
+`TextInputData::edit` (keys, macOS commands, IME events, pastes), which compares the text before
+and after; every write of the value goes through `set_text`.
+
+- **Steps.** Adjacent typing is one step, adjacent Backspaces one, adjacent Deletes one; a caret
+  move, a pointer press, a blur, Enter, each word delete, a cut, a paste, a deleted selection and
+  an IME composition are steps of their own or start one. A composition is one step from before
+  its first preedit to its commit; winit sends an empty preedit before the commit (X11, Windows),
+  so an empty preedit keeps the step open and the next edit of another kind closes it.
+- **Entry.** `BaseDocument::undo_or_redo_text_input(node, redo)` (`events/keyboard.rs`): nothing
+  in a disabled or `readonly` field or while composing; else one step, one `input` event, the
+  caret scrolled into view, the accessibility node marked. Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y call
+  it (`undo_key`, by `shortcut_letter`: the key's letter in a Latin layout, the US letter of its
+  position in another script). A later edit menu or accessibility action calls the same entry.
+- **The app's writes.** The host marks the writes that answer an edit: the router records
+  `answers: Some((window, target))` on the dispatches of an `input` or `change` event, the
+  target's handlers and its ancestors' (`router.rs`), and `ui::run` calls
+  `TextInputData::begin_answer` before such a dispatch and `end_answer` after its ops (and the
+  writes queued while it ran) are applied, looking the field up again (`ui.rs` `answer`;
+  versioned node ids: a removed field is not found). A `set_text` inside the mark moves the
+  field's text under the top undo and redo steps (the edit and its answer are one step), and
+  the selection the write left is the step's selection after (`TextHistory::answer`). Any other
+  `set_text` with another text ends the history: a `keydown`, `click` or `submit` handler, a
+  task (tasks run after `ui::run`, in the loop's turn or the harness's settle), a timer.
+- **Late answers.** A window runs the app once per loop turn (`window.rs` `turn`), so several
+  keys can come before the first answer; each answer joins the top step, so nothing is lost or
+  doubled (blitz-dom `late_answers_join_their_edits`). Not run in a window.
+- **Limits.** 1000 steps and 1 MiB of step text per field, its largest step not counted (a big
+  paste takes no other step away); the oldest undo steps go first, then the redo steps.
+- **Patch 0057.** Ctrl+A, C, X and V use `shortcut_letter` too (caps lock, other scripts);
+  Ctrl+Shift+C and X do nothing in a text input, Ctrl+Shift+V pastes.
+- **Not covered.** A real input method (ibus, fcitx), Wayland, Windows (cross-built only),
+  macOS (Cmd+Z comes from `ACTION_MOD`, untested; an Edit menu on a macOS build would take
+  Cmd+Z as the `undo:` selector before the key reaches the editor, and no selector is handled);
+  edits through `with_text_input` (AT-SPI set-value) are writes and end the history (KT7b).
+
 ## 13. Risks
 
 | Risk | Mitigation |
@@ -4414,3 +4455,4 @@ shim at `speed`, each capped the same way) passes, every flip script included.
 | GPU driver problems on user machines | wgpu GL fallback; `BOINK_RENDERER=cpu` |
 | IME on Wayland compositors varies | manual checklist per release; Blitz's IME tests headless |
 | Accessibility tree quality of Blitz | AT-SPI checks in M6; fixes upstream |
+

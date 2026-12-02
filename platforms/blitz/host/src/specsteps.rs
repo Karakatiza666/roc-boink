@@ -658,7 +658,7 @@ impl Spec {
                 let found = b().listeners.get(&n).and_then(|ls| ls.iter().find(|(e, _, _)| e == event)).map(|&(_, block, handler)| (block, handler));
                 let Some((block, handler)) = found else { return Err(format!("no {event} handler on the element")) };
                 let k = cur();
-                ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone() }], &mut self.r.log);
+                ui::run(k, vec![Pending::Dispatch { event: event.clone(), block, handler, data: data.clone(), answers: None }], &mut self.r.log);
                 self.r.settle();
             }
             "press" => {

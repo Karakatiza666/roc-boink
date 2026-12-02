@@ -53,3 +53,5 @@
 0053-Use-a-button-s-auto-inline-size-as-fit-content-in-bl.patch
 0054-Write-the-CSS-of-an-inline-svg-for-usvg-as-presentat.patch
 0055-Follow-a-focused-link-with-Enter.patch
+0056-Undo-and-redo-in-text-inputs.patch
+0057-Copy-cut-and-paste-under-caps-lock.patch

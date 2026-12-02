@@ -277,6 +277,8 @@ What `Desktop.open!` starts is on its own: the app never ends it, also when the 
 
 A desktop app has no URL and no ports either: `ctx.navigate!`, `ctx.push_url!`, `ctx.replace_url!` and `ctx.port_send!` do nothing on Blitz. The first call of each, in a run of the app, is one line on standard error, such as `[host] ignored navigate!: Blitz has no URL (docs/RECIPES.md, "Desktop on Blitz")` or `[host] ignored port_send!: Blitz has no ports (docs/RECIPES.md, "Desktop on Blitz")`; later calls are silent. An app that also runs on the web can leave the calls in. On Blitz, keep the place in the model (above), and call the OS through `pf.Desktop`, `pf.File` and `pf.Process` where the web has a port.
 
+Undo and redo in text fields: Ctrl+Z undoes, Ctrl+Shift+Z and Ctrl+Y redo, in a text input or a textarea (the letter counts in any Latin layout, under caps lock too; in a Cyrillic, Greek or Hebrew layout the key where a US keyboard has Z or Y). Each field has its own undo history. What your `input` or `change` handler makes of an edit (upper-cased, trimmed, formatted), also the handler of an element around the field, is undone together with that edit: one Ctrl+Z gives back the text before it, and the model gets that text through the field's `input` event. Any other write to the field (by a `keydown` or `click` handler, a task, a timer, another field's handler) starts its history anew. Typing is one step, pauses included; a caret move, a click in the field, leaving it, Enter, each word delete (Ctrl+Backspace, Ctrl+Delete), a cut, a paste and an input method's composition start a new one, and so do Backspace and Delete after typing. Undo and redo send one `input` event when they changed the text and none when there is nothing to undo; they send no `change` by themselves (leaving the field does, as after typing). Nothing happens in a `readonly` or disabled field, or while an input method composes. A field keeps at most 1000 steps and 1 MiB of their text. This differs from browsers, which keep one history per page and, after the app writes a field, undo into texts nobody wrote and send `input` events for undos that change nothing.
+
 ### No usable GPU
 
 A Blitz window is drawn on the GPU: with Vulkan on Linux, Metal on macOS, Direct3D 12 or Vulkan on Windows. When a window cannot be drawn, the first one or one opened later, the app ends with exit status 1 and one line on standard error:
@@ -309,7 +311,7 @@ A Blitz window does not do everything a browser does with keys. These do not wor
 - `<input type="reset">` does nothing, and `<input type="image">` does not submit its form.
 - A positive `tabindex` does not change the Tab order: Tab follows the document.
 - The Menu key does nothing.
-- Escape does not clear a search field, and Shift+Insert and Ctrl+Shift+V (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button.
+- Escape does not clear a search field, and Shift+Insert (paste), Ctrl+Delete, PageUp and PageDown in a `textarea` and the arrow keys in a number field do nothing. There is no paste by the middle mouse button or from a context menu.
 - `details` sends no `toggle` event.
 
 Not available: `<input>` of type `date`, `time`, `datetime-local` and `color` has no editor or picker (typing and Enter change nothing), `contenteditable` cannot be edited, `popover` and `popovertarget` show nothing, and an unknown `type` is not a text field. Use text fields or controls of the app's own.

@@ -80,7 +80,8 @@ pub fn enter_spec_mode() {
 /// `files-no-handle` (`files` and `drop` send the lines but keep no handle),
 /// `save-unrecorded` (82 records nothing), `digest-sha1` (81's SHA-256 is SHA-1),
 /// `files-unshown` (a file input does not show its files), `textarea-from-content` (a bound
-/// textarea's editor is made from the text in it).
+/// textarea's editor is made from the text in it); the answer mark of `ui::run` (UR1):
+/// `undo-keydown-answers`, `undo-no-end`, `undo-no-begin`.
 #[cfg(feature = "spec")]
 pub fn mutant(name: &str) -> bool {
     static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();

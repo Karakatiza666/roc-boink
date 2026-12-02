@@ -58,14 +58,17 @@ pub fn is_file_input(d: &BaseDocument, n: NodeId) -> bool {
     d.get_node(n).and_then(|x| x.element_data()).is_some_and(|e| &*e.name.local == "input" && e.attr(local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("file")))
 }
 
-/// A recorded event: a handler to dispatch or a subscription to fire.
+/// A recorded event: a handler to dispatch or a subscription to fire. `answers`: the text
+/// field (window, node) whose edit an `input` or `change` handler answers (`ui::run`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
-    Dispatch { event: String, block: u32, handler: u32, data: String },
+    Dispatch { event: String, block: u32, handler: u32, data: String, answers: Option<(usize, NodeId)> },
     Fire { kind: String, block: u32, sub: u32, data: String },
 }
 
 pub struct Router<'a> {
+    /// The window of the document.
+    pub win: usize,
     pub listeners: &'a HashMap<NodeId, Vec<Listener>>,
     /// Live subscriptions: (block, index) -> (kind, arg).
     pub subs: &'a HashMap<(u32, u32), (String, String)>,
@@ -158,11 +161,21 @@ pub fn key_data(k: &BlitzKeyEvent) -> String {
 impl Router<'_> {
     /// Record the handlers for `event` on `chain` (nearest first) with `data`.
     fn dispatch(&mut self, chain: &[NodeId], event: &str, data: &str) {
+        self.record(chain, event, data, None);
+    }
+
+    /// `dispatch` of an `input` or `change` event: its handlers answer the edit of the text
+    /// field `target`, the event's own or one under theirs (Blitz patch 0056).
+    fn answer(&mut self, chain: &[NodeId], event: &str, data: &str, target: NodeId) {
+        self.record(chain, event, data, Some((self.win, target)));
+    }
+
+    fn record(&mut self, chain: &[NodeId], event: &str, data: &str, answers: Option<(usize, NodeId)>) {
         for n in chain {
             if let Some(ls) = self.listeners.get(n) {
                 for (e, b, h) in ls {
                     if e == event {
-                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string() });
+                        self.out.push(Pending::Dispatch { event: event.to_string(), block: *b, handler: *h, data: data.to_string(), answers });
                     }
                 }
             }
@@ -232,7 +245,9 @@ impl EventHandler for Router<'_> {
         match &event.data {
             DomEventData::KeyDown(k) | DomEventData::KeyUp(k) | DomEventData::KeyPress(k) => {
                 let key = key_name(k);
-                self.dispatch(chain, name, &key);
+                // The spec gate's mutant: a keydown handler's writes answer the field too.
+                let answers = crate::store::mutant("undo-keydown-answers").then_some((self.win, target));
+                self.record(chain, name, &key, answers);
                 if self.key_subs(name, k) {
                     st.prevent_default();
                 }
@@ -246,12 +261,12 @@ impl EventHandler for Router<'_> {
             }
             DomEventData::Input(i) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { i.value.clone() };
-                self.dispatch(chain, "input", &data);
+                self.answer(chain, "input", &data, target);
                 self.fire_window(name, "");
             }
             DomEventData::Change(c) => {
                 let data = if is_check(d, target) { target_data(d, target) } else { c.value.clone() };
-                self.dispatch(chain, "change", &data);
+                self.answer(chain, "change", &data, target);
                 self.fire_window(name, "");
             }
             DomEventData::Submit(_) => {

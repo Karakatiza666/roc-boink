@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shp <shp@localhost>
+Date: Mon, 30 Nov 2026 16:21:52 +0200
+Subject: [PATCH] Copy, cut and paste under caps lock
+
+Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V in a text input, and Ctrl+C of the
+document's selection, looked at the key's own letter only: copy, cut and
+paste in a text input at its lower case, so they did nothing under caps
+lock, and none of them worked in a layout of another script. They use
+shortcut_letter now, as undo does. Ctrl+Shift+C, X and V do nothing in a
+text input, under caps lock too.
+---
+ packages/blitz-dom/src/events/keyboard.rs   |  6 +--
+ packages/blitz-dom/src/node/text.rs         | 16 +++---
+ packages/blitz-dom/src/node/text_history.rs | 54 ++++++++++++++++++++-
+ 3 files changed, 65 insertions(+), 11 deletions(-)
+
+diff --git a/packages/blitz-dom/src/events/keyboard.rs b/packages/blitz-dom/src/events/keyboard.rs
+index ff7fe1a7..c9044dfa 100644
+--- a/packages/blitz-dom/src/events/keyboard.rs
++++ b/packages/blitz-dom/src/events/keyboard.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     BaseDocument,
+     node::{GeneratedTextInputEvent, undo_key},
+-    util::ACTION_MOD,
++    util::{ACTION_MOD, shortcut_letter},
+ };
+ use blitz_traits::node_id::NodeId;
+ use blitz_traits::{
+@@ -39,8 +39,8 @@ pub(crate) fn handle_key_or_input_event(
+         if event.state.is_pressed() {
+             let action_mod = event.modifiers.contains(ACTION_MOD);
+             if action_mod {
+-                if let Key::Character(c) = &event.key {
+-                    if c.to_lowercase() == "c" {
++                if let Key::Character(_) = &event.key {
++                    if shortcut_letter(event) == Some('c') {
+                         // Check if we have a text selection (and no focused text input)
+                         let has_focused_text_input = doc.focus_node_id.is_some_and(|id| {
+                             doc.get_node(id)
+diff --git a/packages/blitz-dom/src/node/text.rs b/packages/blitz-dom/src/node/text.rs
+index 60dda629..c0bf7ab7 100644
+--- a/packages/blitz-dom/src/node/text.rs
++++ b/packages/blitz-dom/src/node/text.rs
+@@ -7,7 +7,7 @@ use keyboard_types::{Key, Modifiers, NamedKey};
+ use parley::{ContentWidths, FontContext, InlineBoxKind, LayoutContext};
+ 
+ use super::text_history::{EditKind, Sel, Snapshot, TextHistory};
+-use crate::util::ACTION_MOD;
++use crate::util::{ACTION_MOD, shortcut_letter};
+ 
+ #[derive(Debug, Clone, Copy, Default, PartialEq)]
+ /// Parley Brush type for Blitz which contains the Blitz node id
+@@ -386,26 +386,28 @@ impl TextInputData {
+         let shift = mods.contains(Modifiers::SHIFT);
+         let action_mod = mods.contains(ACTION_MOD);
+ 
++        let letter = shortcut_letter(&event).filter(|_| action_mod);
+         let is_multiline = self.is_multiline;
+         let editor = &mut self.editor;
+         let mut driver = editor.driver(font_ctx, layout_ctx);
+         match event.key {
+-            Key::Character(c) if action_mod && matches!(c.as_str(), "c" | "x" | "v") => {
+-                match c.to_lowercase().as_str() {
++            // Ctrl+Shift+C and X do nothing; Ctrl+Shift+V pastes as Ctrl+V does
++            Key::Character(_) if matches!((letter, shift), (Some('c' | 'x'), false) | (Some('v'), _)) => {
++                match letter {
+                     // Copying leaves the value as it was: no `input` event.
+-                    "c" => {
++                    Some('c') => {
+                         if let Some(text) = driver.editor.selected_text() {
+                             let _ = shell_provider.set_clipboard_text(text.to_owned());
+                         }
+                         return None;
+                     }
+                     // A cut is an edit only when it removed something.
+-                    "x" => {
++                    Some('x') => {
+                         let text = driver.editor.selected_text()?;
+                         let _ = shell_provider.set_clipboard_text(text.to_owned());
+                         driver.delete_selection()
+                     }
+-                    "v" => {
++                    Some('v') => {
+                         let _ = shell_provider.request_clipboard_text();
+                         return None;
+                     }
+@@ -414,7 +416,7 @@ impl TextInputData {
+ 
+                 return Some(GeneratedTextInputEvent::Input);
+             }
+-            Key::Character(c) if action_mod && matches!(c.to_lowercase().as_str(), "a") => {
++            Key::Character(_) if letter == Some('a') => {
+                 if shift {
+                     driver.collapse_selection()
+                 } else {
+diff --git a/packages/blitz-dom/src/node/text_history.rs b/packages/blitz-dom/src/node/text_history.rs
+index 08758859..12d6433f 100644
+--- a/packages/blitz-dom/src/node/text_history.rs
++++ b/packages/blitz-dom/src/node/text_history.rs
+@@ -281,13 +281,18 @@ mod tests {
+     use super::*;
+ 
+     #[derive(Default)]
+-    struct Shell(Mutex<String>);
++    struct Shell(Mutex<String>, Mutex<usize>);
+ 
+     impl ShellProvider for Shell {
+         fn set_clipboard_text(&self, text: String) -> Result<(), ClipboardError> {
+             *self.0.lock().unwrap() = text;
+             Ok(())
+         }
++
++        fn request_clipboard_text(&self) -> Result<(), ClipboardError> {
++            *self.1.lock().unwrap() += 1;
++            Ok(())
++        }
+     }
+ 
+     /// A field, its contexts and what its `input` handler makes of a text
+@@ -875,6 +880,53 @@ mod tests {
+         assert!(!f.redo());
+     }
+ 
++    /// Copy, cut and paste by these keys: the clipboard, the pastes and the text after them
++    fn clipboard_keys(keys: [(&str, Code); 4], more: Modifiers) -> (String, usize, String) {
++        let mut f = field(false);
++        f.type_text("abc");
++        let [a, c, x, v] = keys;
++        f.chord_at(a.0, a.1, Modifiers::empty());
++        f.chord_at(c.0, c.1, more);
++        let copied = std::mem::take(&mut *f.shell.0.lock().unwrap());
++        f.chord_at(x.0, x.1, more);
++        f.chord_at(v.0, v.1, more);
++        let cut = f.shell.0.lock().unwrap().clone();
++        let pastes = *f.shell.1.lock().unwrap();
++        (format!("{copied}|{cut}"), pastes, f.state().0.to_string())
++    }
++
++    #[test]
++    fn copy_cut_and_paste_in_every_layout() {
++        use Code::{KeyA, KeyB, KeyC, KeyI, KeyJ, KeyK, KeyQ, KeyV, KeyX, Period};
++        let (none, shift) = (Modifiers::empty(), Modifiers::SHIFT);
++        let done = ("abc|abc".to_string(), 1, "".to_string());
++        let nothing = ("|".to_string(), 0, "abc".to_string());
++        // With Shift: no copy and no cut, a paste
++        let pasted = ("|".to_string(), 1, "abc".to_string());
++        // US, caps lock, Russian, Greek, Hebrew, AZERTY, Dvorak
++        for keys in [
++            [("a", KeyA), ("c", KeyC), ("x", KeyX), ("v", KeyV)],
++            [("A", KeyA), ("C", KeyC), ("X", KeyX), ("V", KeyV)],
++            [("ф", KeyA), ("с", KeyC), ("ч", KeyX), ("м", KeyV)],
++            [("Α", KeyA), ("Ψ", KeyC), ("Χ", KeyX), ("Ω", KeyV)],
++            [("ש", KeyA), ("ב", KeyC), ("ס", KeyX), ("ה", KeyV)],
++            [("a", KeyQ), ("c", KeyC), ("x", KeyX), ("v", KeyV)],
++            [("a", KeyA), ("c", KeyI), ("x", KeyB), ("v", Period)],
++        ] {
++            assert_eq!(clipboard_keys(keys, none), done, "{keys:?}");
++            // In lower case too (caps lock and Shift)
++            assert_eq!(clipboard_keys(keys, shift), pasted, "{keys:?}");
++        }
++        // Dvorak: what is on the keys of US C, X and V. Turkish F: an ö on X, a v on C
++        for keys in [
++            [("a", KeyA), ("j", KeyC), ("q", KeyX), ("k", KeyV)],
++            [("a", KeyA), ("j", KeyC), ("ö", KeyX), ("é", KeyV)],
++            [("a", KeyA), ("h", KeyJ), ("t", KeyK), ("я", KeyK)],
++        ] {
++            assert_eq!(clipboard_keys(keys, none), nothing, "{keys:?}");
++        }
++    }
++
+     #[test]
+     fn the_caps() {
+         let mut f = field(false);

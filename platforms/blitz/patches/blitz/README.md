@@ -131,6 +131,11 @@ checkout's build for fresh, and the tests then run the wrong code.
 0055 (BOINK_CONSOLIDATE LK1), the same way: `cargo test -p blitz-tests --test all` 519 passed
 and the same 2 failed (`inline_svg_restyle`), with the 7 new tests of `link_keyboard` (5 fail
 without 0055, measured 2026-12-01, on the series to 0053).
+0056 and 0057 (BOINK_CONSOLIDATE UR1, `docs/gpu/blitz-design.md` 12 "UR1"), the same way: `cargo
+test -p blitz-tests --test all` 517 passed and the same 2 failed (`inline_svg_restyle`), with the
+5 new tests of `text_undo`; `cargo test -p blitz-dom --no-default-features --features
+svg,woff,accessibility --lib` 153 passed and the same 1 failed, with the 22 new tests of `text_history` and
+`events::keyboard` (they need a font).
 Not checked with `rustfmt` (not installed here).
 
 To change a patch: make the change on a branch of `.tmp/blitz/blitz-dev` (a clone at the rev
@@ -179,7 +184,9 @@ a line to `tests/blitz-tests/tests/all.rs` after 0037's. 0048 edits 0028's lines
 adds a field to 0037's `AnimationInfo` and sets it in 0045's `get_animations`, and a test
 and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle_activation_key`
 (with 0022's line as context); its line in `tests/blitz-tests/tests/all.rs` is beside upstream's
-`link_cursor`, not at the end.
+`link_cursor`, not at the end. 0056 → 0057: 0057 uses 0056's
+`shortcut_letter`, edits `edit_by_key` next to 0056's lines and adds a test to its
+`text_history.rs`; 0056 adds a line to `tests/blitz-tests/tests/all.rs` after 0053's.
 
 | # | Short name | Milestone | Covered by | Rebase risk |
 |---|---|---|---|---|
@@ -232,6 +239,8 @@ and a class of `PAGE` to 0037's `animation_events.rs`. 0055 edits 0009's `handle
 | 0053 | a button's `auto` width is fit-content in block layout | Q3i | blitz-tests `button_fit_content` (measured); `queue/buttons` (measured) | low |
 | 0054 | the CSS of an inline `svg` reaches usvg as presentation attributes | SV1 | blitz-tests `inline_svg_css` (measured); `queue/svg_style` (measured) | medium |
 | 0055 | Enter follows a focused link | LK1 | blitz-tests `link_keyboard` (measured); `links/enter` (measured); host `links::tests::enter_is_a_click`; the link check of `scripts/blitz.sh window` (measured) | low |
+| 0056 | undo and redo in text inputs | UR1 | blitz-dom `text_history`, blitz-tests `text_undo`; `m3/undo` (measured); host build | medium |
+| 0057 | copy, cut and paste under caps lock and in other scripts; Ctrl+Shift+V pastes | UR1 | blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo` | low |
 
 Harness scripts are `tests/blitz/NAME.txt`, run by `scripts/blitz.sh ui [NAME]` (and by
 `test`). The host's unit tests run with `cargo test` in `platforms/blitz/host` (and by `test`).
@@ -2035,6 +2044,70 @@ target. Run every build and test in a memory-capped scope, one at a time, for ex
   A window that gets the input focus while Enter is held gets keydowns that are not
   auto-repeats (winit-x11: its synthetic press, then the first real one), and each follows the
   focused link: two calls of the opener per focus-in (measured 2026-12-01).
+
+### 0056 Undo and redo in text inputs
+
+- **File:** `0056-Undo-and-redo-in-text-inputs.patch` (+1325 −2, 9 files).
+- **Milestone:** UR1 (from KT7's 0054). **Patch rule:** missing feature (UI Events and Input
+  Events name `historyUndo` and `historyRedo`; every browser has them).
+- **What / why:** neither Blitz nor parley keeps a text history. `TextInputData` gets one per
+  field (`node/text_history.rs`), an `Option<Box<TextHistory>>` made at the first edit (8 bytes
+  in a field nobody edits): steps of the replaced range with its old and new text and the
+  selection before and after; at most 1000 steps and 1 MiB of text per field, its largest step
+  not counted (so one large paste drops no step). `undo_key`: Ctrl+Z, and Ctrl+Shift+Z and
+  Ctrl+Y (macOS: Cmd+Z and Cmd+Shift+Z); the letter by `shortcut_letter` (`util.rs`): the key's
+  own letter in a Latin layout, the `code` in a layout of another script. The one entry is
+  `BaseDocument::undo_or_redo_text_input` (`events/keyboard.rs`): nothing in a disabled or
+  `readonly` field or while composing; else one step, one `input` event, the caret scrolled
+  into view and the accessibility node marked. `edit` wraps the key, Apple command and IME
+  edits: it compares the text before and after, so every edit is recorded. **Grouping:**
+  adjacent typing is one step, adjacent Backspaces one, adjacent Deletes one; a caret move, a
+  pointer press, a blur, Enter, each word delete, a cut, a paste, an IME composition or a
+  replaced selection is a step of its own or starts one; a pause does not. A composition is one
+  step from before its first preedit to its commit; an empty preedit (winit sends one before
+  the commit) keeps it open, and the next edit of another kind, an undo, a pointer press or a
+  blur closes it. **Writes of the value:** `set_text` with another text ends the history,
+  unless it comes between `begin_answer` and `end_answer`, which the host calls around the
+  updates that answer the field's own edit (undo and redo included). Then the text between the
+  top undo and the top redo step becomes the written one: the edit and its answer are one step,
+  and a rewritten undo or redo keeps the steps on both sides; the selection the write left is
+  the step's selection after. A step applies only where its text stands; else the history
+  ends.
+- **Without it:** the keys do nothing; the host does not compile.
+- **Touches:** `node/text.rs` (`set_text`, `begin_answer`, `end_answer`, `edit`, `undo_or_redo`,
+  the three `apply_*`), new `node/text_history.rs`, `node/mod.rs`, `node/node.rs` (`blur`),
+  `events/keyboard.rs` (`handle_key_or_input_event`, `undo_or_redo_text_input`),
+  `events/pointer.rs` (`handle_pointerdown`), `util.rs` (`shortcut_letter`),
+  `tests/blitz-tests/tests/text_undo.rs` (new), `all.rs`.
+- **Covered by:** blitz-dom `text_history` (20 tests) and `events::keyboard::tests` (1), and
+  blitz-tests `text_undo` (5); the Blitz
+  mutants of UR1 (`docs/gpu/blitz-design.md` 12 "UR1"). The host's `m3/undo` fails at its first
+  undo without it (measured).
+- **Rebase risk:** medium (`apply_keypress_event`, `apply_apple_standard_keybinding` and
+  `apply_ime_event` get a wrapper). **Drop when:** upstream has an undo history. Keep
+  `begin_answer` in mind then: a history that does not know the app's answers gives texts
+  nobody wrote.
+- **Look for:** `undo` in `blitz-dom` or parley's `PlainEditor`.
+- **Limits:** Blitz edits a `readonly` field by typing (as before). A program's edit through
+  `with_text_input` is not recorded; a step it moved away from its text ends the history. No
+  `undo:` or `redo:` selector of macOS is handled.
+
+### 0057 Copy, cut and paste under caps lock
+
+- **File:** `0057-Copy-cut-and-paste-under-caps-lock.patch` (+65 −11, 3 files).
+- **Milestone:** UR1 (from KT7's 0055). **Patch rule:** bug.
+- **What / why:** Ctrl+C, X and V in a text input matched the lower-case letter only, and these,
+  Ctrl+A and Ctrl+C of the document's selection had no letter in a layout of another script.
+  All use 0056's `shortcut_letter`. In a text input Ctrl+Shift+C and X do nothing, under caps
+  lock too (there the letter is the lower-case one), and Ctrl+Shift+V pastes as Ctrl+V does.
+- **Without it:** copy, cut and paste do nothing under caps lock, nor in a Cyrillic or Greek
+  layout; Ctrl+Shift+V does nothing.
+- **Touches:** `node/text.rs` (`edit_by_key`, next to 0056's lines), `events/keyboard.rs`, a test in
+  `text_history.rs`.
+- **Covered by:** blitz-dom `copy_cut_and_paste_in_every_layout`; `m3/undo`. The document copy
+  has no test.
+- **Rebase risk:** low. **Drop when:** upstream matches the letters without regard to case.
+- **Look for:** `"c" | "x" | "v"` in `text.rs`.
 
 ## Not patched
 

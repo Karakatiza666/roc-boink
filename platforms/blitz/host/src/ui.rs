@@ -65,13 +65,13 @@ pub fn deliver(k: usize, ev: UiEvent) -> Vec<Pending> {
     let BlitzView { doc, listeners, shell, .. } = b;
     let mut out = Vec::new();
     {
-        let r = Router { listeners, subs, out: &mut out };
+        let r = Router { win: k, listeners, subs, out: &mut out };
         let mut driver = EventDriver::new(doc, r);
         driver.handle_ui_event(ev);
     }
     // A paste the event asked for (Ctrl+V): the clipboard's text, at once.
     for text in shell.take_pastes() {
-        let r = Router { listeners, subs, out: &mut out };
+        let r = Router { win: k, listeners, subs, out: &mut out };
         EventDriver::new(doc, r).handle_ui_event(UiEvent::Paste(text));
     }
     open_choosers(k);
@@ -95,7 +95,7 @@ pub fn deliver_dom(k: usize, ev: blitz_traits::events::DomEvent) -> Vec<Pending>
     let Some(b) = v.blitz.as_mut().and_then(|b| b.win(k)) else { return Vec::new() };
     let BlitzView { doc, listeners, .. } = b;
     let mut out = Vec::new();
-    let r = Router { listeners, subs, out: &mut out };
+    let r = Router { win: k, listeners, subs, out: &mut out };
     EventDriver::new(doc, r).handle_dom_event(ev);
     open_choosers(k);
     out
@@ -139,7 +139,7 @@ pub fn element_event(k: usize, n: blitz_dom::NodeId, event: &str, data: &str) ->
         for x in &chain {
             for (e, block, handler) in b.listeners.get(x).map(|l| l.as_slice()).unwrap_or(&[]) {
                 if e == event {
-                    out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string() });
+                    out.push(Pending::Dispatch { event: event.to_string(), block: *block, handler: *handler, data: data.to_string(), answers: None });
                 }
             }
         }
@@ -216,10 +216,22 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
     // keeps two handlers that focus each other from running forever.
     let mut moves = 0;
     while let Some(p) = queue.pop_front() {
+        // The writes of an `input` or `change` handler, and of the tasks it starts that run at
+        // once, answer the user's edit of the field: they join its undo step (Blitz patch 0056).
+        let answers = match &p {
+            Pending::Dispatch { answers, .. } => *answers,
+            Pending::Fire { .. } => None,
+        };
+        if let Some((w, n)) = answers {
+            view::flush();
+            if !crate::store::mutant("undo-no-begin") {
+                answer(w, n, true);
+            }
+        }
         let ops0 = view::v().applied;
         let t = std::time::Instant::now();
         let (line, live) = match &p {
-            Pending::Dispatch { event, block, handler, data } => (format!("{event} {data:?}"), engine::dispatch(*block, *handler, data)),
+            Pending::Dispatch { event, block, handler, data, .. } => (format!("{event} {data:?}"), engine::dispatch(*block, *handler, data)),
             // The time an `every` gets is not golden.
             Pending::Fire { kind, block, sub, data } if kind == "every" => ("sub every (time)".to_string(), engine::fire(*block, *sub, data)),
             Pending::Fire { kind, block, sub, data } => (format!("sub {kind} {data:?}"), engine::fire(*block, *sub, data)),
@@ -228,6 +240,9 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
         view::flush();
         crate::tasks::after_dispatch();
         view::flush();
+        if let Some((w, n)) = answers.filter(|_| !crate::store::mutant("undo-no-end")) {
+            answer(w, n, false);
+        }
         let ops = view::v().applied - ops0;
         if live {
             log.push(format!("  {line} ({ops} ops)"));
@@ -258,6 +273,14 @@ pub fn run(k: usize, pending: Vec<Pending>, log: &mut Vec<String>) {
     }
 }
 
+/// Begin (`begin`) or end the answer to the user's edit of text field `n` of window `k`
+/// (Blitz's `TextInputData::begin_answer`): nothing when the handler removed the field.
+fn answer(k: usize, n: blitz_dom::NodeId, begin: bool) {
+    if let Some(input) = win(k).and_then(|v| v.text_input(n)) {
+        if begin { input.begin_answer() } else { input.end_answer() }
+    }
+}
+
 /// What a close request on a window (the window manager's close button) does.
 pub enum Close {
     /// The window's `boink-window` has an `on_close` handler: run it (the model decides;
@@ -278,7 +301,7 @@ pub fn close_request(k: usize) -> Close {
     let handlers: Vec<Pending> = all
         .win(d)
         .and_then(|v| v.listeners.get(&n))
-        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new() }).collect())
+        .map(|ls| ls.iter().filter(|(e, _, _)| e == "close").map(|(e, b, h)| Pending::Dispatch { event: e.clone(), block: *b, handler: *h, data: String::new(), answers: None }).collect())
         .unwrap_or_default();
     if !handlers.is_empty() {
         Close::Handler(handlers)
@@ -341,7 +364,7 @@ pub fn focus_node(k: usize, n: blitz_dom::NodeId) -> Vec<Pending> {
     }
     b.doc.set_focus_to(n);
     let BlitzView { doc, listeners, .. } = b;
-    let r = Router { listeners, subs, out: &mut out };
+    let r = Router { win: k, listeners, subs, out: &mut out };
     EventDriver::new(doc, r).flush_pending_events();
     out
 }
@@ -383,7 +406,7 @@ fn apply_focus(log: &mut Vec<String>) -> Vec<Pending> {
         // reply, as `focus()` returns nothing on the web.
         b.doc.set_focus_to(n);
         let BlitzView { doc, listeners, .. } = b;
-        let r = Router { listeners, subs, out: &mut out };
+        let r = Router { win: k, listeners, subs, out: &mut out };
         EventDriver::new(doc, r).flush_pending_events();
     }
     out
@@ -404,7 +427,7 @@ fn flush_queued_events(out: &mut Vec<Pending>) {
             continue;
         }
         let BlitzView { doc, listeners, .. } = b;
-        let r = Router { listeners, subs, out: &mut *out };
+        let r = Router { win: k, listeners, subs, out: &mut *out };
         EventDriver::new(doc, r).flush_pending_events();
     }
 }
@@ -429,7 +452,7 @@ pub fn run_queued_events(log: &mut Vec<String>) {
             }
             let mut out = Vec::new();
             let BlitzView { doc, listeners, .. } = b;
-            let r = Router { listeners, subs, out: &mut out };
+            let r = Router { win: k, listeners, subs, out: &mut out };
             EventDriver::new(doc, r).flush_pending_events();
             if !out.is_empty() {
                 any = true;
