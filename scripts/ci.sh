@@ -8,9 +8,10 @@
 # Steps, in order (names for --only/--skip):
 #   pins               every `roc:` pin in a .roc header (git ls-files), the DVUI host's
 #                      ROC_NIGHTLY and `roc version` equal .roc-version
-#   fmt                `roc fmt --check` of packages/, platforms/, examples/ (advisory: a
-#                      failure is reported as "warn" and does not fail the run; the tree is
-#                      not formatted yet)
+#   fmt                `roc fmt --check` of packages/macos (gated: a file not formatted fails
+#                      the step, FM1), then of packages/, platforms/, examples/ (advisory: a
+#                      failure is reported as "warn" and does not fail the run; the rest of the
+#                      tree is not formatted yet)
 #   glue               scripts/glue.sh --check: every platform's committed glue (Blitz Zig and
 #                      Rust, macOS, web, DVUI) equals the output of platforms/blitz/glue/ on
 #                      its main.roc
@@ -460,15 +461,20 @@ pins() {
 }
 if wanted pins; then pins; fi
 
-# ---------------------------------------------------------------- fmt (advisory)
+# ---------------------------------------------------------------- fmt (packages/macos gated, the rest advisory)
+FMT_GATED=packages/macos
 if wanted fmt; then
 	t0=$(now)
+	scope 300 "$ROC" fmt --check "$FMT_GATED" > "$OUT/fmt-gated.log" 2>&1
+	gated=$?
 	scope 300 "$ROC" fmt --check packages platforms examples > "$OUT/fmt.log" 2>&1
 	code=$?
-	if [ $code -eq 0 ]; then
+	if [ $gated -ne 0 ]; then
+		record fmt fail $(($(now) - t0)) "$FMT_GATED is not formatted: $(grep -o '[^ ]*\.roc' "$OUT/fmt-gated.log" | tr '\n' ' ')(roc fmt FILE); log .tmp/ci/fmt-gated.log"
+	elif [ $code -eq 0 ]; then
 		record fmt pass $(($(now) - t0)) ""
 	else
-		record fmt warn $(($(now) - t0)) "$(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) not formatted (advisory); log .tmp/ci/fmt.log"
+		record fmt warn $(($(now) - t0)) "$FMT_GATED formatted; $(grep -c '^    .*\.roc$' "$OUT/fmt.log") file(s) elsewhere not formatted (advisory); log .tmp/ci/fmt.log"
 	fi
 fi
 
