@@ -40,46 +40,46 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 
 # ---- root field writes that read the old value ----
 boink_over_bar : Model, (Motion.Tween -> Motion.Tween) -> Model
-boink_over_bar = |m, boink_f| { ..m, bar: boink_f(m.bar) }
+boink_over_bar = |boink_m, boink_f| { ..boink_m, bar: boink_f(boink_m.bar) }
 
 boink_over_spring : Model, (Motion.Spring -> Motion.Spring) -> Model
-boink_over_spring = |m, boink_f| { ..m, spring: boink_f(m.spring) }
+boink_over_spring = |boink_m, boink_f| { ..boink_m, spring: boink_f(boink_m.spring) }
 
 boink_over_other : Model, (U64 -> U64) -> Model
-boink_over_other = |m, boink_f| { ..m, other: boink_f(m.other) }
+boink_over_other = |boink_m, boink_f| { ..boink_m, other: boink_f(boink_m.other) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Frame.boink:28:8 {#if}
 		0 => {
-			bar = m.bar
+			bar = boink_m.bar
 			boink_flag(bar.moving())
 		}
 		# Frame.boink:29:16 text
 		1 => {
-			bar = m.bar
+			bar = boink_m.bar
 			boink_str(milli(bar.value()))
 		}
 		# Frame.boink:30:27 style
 		2 => {
-			bar = m.bar
+			bar = boink_m.bar
 			boink_str(width(bar.value()))
 		}
 		# Frame.boink:33:8 {#if}
 		3 => {
-			spring = m.spring
+			spring = boink_m.spring
 			boink_flag(spring.moving())
 		}
 		# Frame.boink:34:19 text
 		4 => {
-			spring = m.spring
+			spring = boink_m.spring
 			boink_str(milli(spring.value()))
 		}
 		# Frame.boink:36:17 text
 		5 => {
-			other = m.other
+			other = boink_m.other
 			boink_str(other)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Frame.boink"
@@ -87,49 +87,49 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Frame.boink:22:31 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_bar($boink_m, |bar| bar.to(1.0))
 			$boink_m
 		}
 		# Frame.boink:23:33 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_bar($boink_m, |bar| bar.to(0.0))
 			$boink_m
 		}
 		# Frame.boink:24:33 click, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_bar($boink_m, |bar| bar.set(bar.value()))
 			$boink_m
 		}
 		# Frame.boink:25:33 click, no list
 		3 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_spring($boink_m, |spring| spring.to(100.0))
 			$boink_m
 		}
 		# Frame.boink:26:32 click, no list
 		4 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_other($boink_m, |other| other + 1)
 			$boink_m
 		}
 		# Frame.boink:28:42 frame, no list
 		5 => {
-			var $boink_m = m
-			e = F64.from_str(ev) ?? 0
+			var $boink_m = boink_m
+			e = F64.from_str(boink_ev) ?? 0
 			$boink_m = boink_over_bar($boink_m, |bar| bar.step(e))
 			$boink_m
 		}
 		# Frame.boink:33:45 frame, no list
 		6 => {
-			var $boink_m = m
-			e = F64.from_str(ev) ?? 0
+			var $boink_m = boink_m
+			e = F64.from_str(boink_ev) ?? 0
 			$boink_m = boink_over_spring($boink_m, |spring| spring.step(e))
 			$boink_m
 		}
@@ -138,10 +138,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

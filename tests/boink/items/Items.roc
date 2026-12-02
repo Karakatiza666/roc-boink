@@ -34,76 +34,76 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each rows as r (r.id)}, Items.boink:20:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Row
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Items.boink:20:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Items.boink:20:3)"
 
 boink_over_0 : Model, List(U64), U64, (Row -> Row) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, rows: m.rows.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:20:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, rows: boink_m.rows.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:20:3)" }
 
 # ---- {#each rows.keep_if(|x| x.n > 0) as p (p.id)}, Items.boink:29:3, depth 0 ----
 boink_item_1 : Model, List(U64), U64 -> Row
-boink_item_1 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Items.boink:29:3)"
+boink_item_1 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Items.boink:29:3)"
 
 boink_over_1 : Model, List(U64), U64, (Row -> Row) -> Model
-boink_over_1 = |m, env, d, boink_f| { ..m, rows: m.rows.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:29:3)" }
+boink_over_1 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, rows: boink_m.rows.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:29:3)" }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:22:6 text
 		0 => {
-			r = boink_item_0(m, env, d)
+			r = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(r.n)
 		}
 		# Items.boink:30:57 text
 		1 => {
-			p = boink_item_1(m, env, d)
+			p = boink_item_1(boink_m, boink_env, boink_d)
 			boink_str(p.n)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Items.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:20:3 {#each rows as r (r.id)}
-		0 => boink_range(m.rows, env, d).map(|r| boink_str(r.id))
+		0 => boink_range(boink_m.rows, boink_env, boink_d).map(|r| boink_str(r.id))
 		# Items.boink:29:3 {#each rows.keep_if(|x| x.n > 0) as p (p.id)}
 		1 => {
 			boink_keep = |x| x.n > 0
-			m.rows.fold_with_index([], |boink_acc, p, boink_at| if (boink_keep(p)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(p.id))) else boink_acc)
+			boink_m.rows.fold_with_index([], |boink_acc, p, boink_at| if (boink_keep(p)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(p.id))) else boink_acc)
 		}
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Items.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, _ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Items.boink:23:38 click, item
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |r| { ..r, n: r.n + 1 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |r| { ..r, n: r.n + 1 })
 			$boink_m
 		}
 		# Items.boink:24:39 click, item
 		1 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |r| { ..r, id: r.id + 100 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |r| { ..r, id: r.id + 100 })
 			$boink_m
 		}
 		# Items.boink:30:41 click, item
 		2 => {
-			var $boink_m = m
-			$boink_m = boink_over_1($boink_m, env, d, |p| { ..p, n: p.n - 1 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_1($boink_m, boink_env, boink_d, |p| { ..p, n: p.n - 1 })
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Items.boink"
@@ -111,13 +111,13 @@ boink_acts = |boink_i, m, env, d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

@@ -40,78 +40,78 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each todos as todo (todo.id)}, Arms.boink:42:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Todo
-boink_item_0 = |m, env, d| m.todos.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Arms.boink:42:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.todos.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Arms.boink:42:3)"
 
 boink_over_0 : Model, List(U64), U64, (Todo -> Todo) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, todos: m.todos.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Arms.boink:42:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, todos: boink_m.todos.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Arms.boink:42:3)" }
 
 # ---- root field writes that read the old value ----
 boink_over_count : Model, (I64 -> I64) -> Model
-boink_over_count = |m, boink_f| { ..m, count: boink_f(m.count) }
+boink_over_count = |boink_m, boink_f| { ..boink_m, count: boink_f(boink_m.count) }
 
 boink_over_next : Model, (U64 -> U64) -> Model
-boink_over_next = |m, boink_f| { ..m, next: boink_f(m.next) }
+boink_over_next = |boink_m, boink_f| { ..boink_m, next: boink_f(boink_m.next) }
 
 boink_over_todos : Model, (List(Todo) -> List(Todo)) -> Model
-boink_over_todos = |m, boink_f| { ..m, todos: boink_f(m.todos) }
+boink_over_todos = |boink_m, boink_f| { ..boink_m, todos: boink_f(boink_m.todos) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Arms.boink:44:173 text
 		0 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.title)
 		}
 		# Arms.boink:44:186 text
 		1 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.draft)
 		}
 		# Arms.boink:44:203 {#if}
 		2 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_flag(todo.editing)
 		}
 		# Arms.boink:47:6 text
 		3 => {
-			count = m.count
+			count = boink_m.count
 			boink_str(count)
 		}
 		# Arms.boink:47:14 text
 		4 => {
-			note = m.note
+			note = boink_m.note
 			boink_str(note)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Arms.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Arms.boink:42:3 {#each todos as todo (todo.id)}
-		0 => boink_range(m.todos, env, d).map(|todo| boink_str(todo.id))
+		0 => boink_range(boink_m.todos, boink_env, boink_d).map(|todo| boink_str(todo.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Arms.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Arms.boink:21:2 keydown, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
+			e = boink_ev
 			match e {
 				"+" => {
 					$boink_a = $boink_a.bitwise_or(2)
@@ -129,7 +129,7 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# Arms.boink:32:33 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
 			if $boink_m.count > 0 {
 				$boink_a = $boink_a.bitwise_or(2)
@@ -142,7 +142,7 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# Arms.boink:34:33 click, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
 			for k in [1, 2] { if k > 1 {
 					$boink_a = $boink_a.bitwise_or(2)
@@ -152,7 +152,7 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# Arms.boink:36:32 click, full
 		3 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			if $boink_m.count > 9 {
 				$boink_m = reset($boink_m)
 			}
@@ -160,15 +160,15 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# Arms.boink:44:23 keydown, item
 		4 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
+			e = boink_ev
 			if e == "Escape" {
 				$boink_a = $boink_a.bitwise_or(2)
-				$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, editing: Bool.False, draft: todo.title })
+				$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, editing: Bool.False, draft: todo.title })
 			} else if e == "Enter" {
 				$boink_a = $boink_a.bitwise_or(4)
-				$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, title: todo.draft, editing: Bool.False })
+				$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, title: todo.draft, editing: Bool.False })
 			}
 			($boink_m, $boink_a)
 		}
@@ -177,11 +177,11 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Arms.boink:38:31 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
 			if $boink_m.count > 0 { boink_ctx.log!("big")
 				$boink_a = $boink_a.bitwise_or(2)
@@ -192,7 +192,7 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 		}
 		# Arms.boink:40:32 click, shape, edits todos
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			Ctx.edit!(boink_ctx, "arm", "1")
 			boink_r1 = $boink_m.next
 			Ctx.edit!(boink_ctx, "append", "1")
@@ -204,16 +204,16 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =

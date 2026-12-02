@@ -32,19 +32,19 @@ Page :: [].{
 
 # ---- root field writes that read the old value ----
 boink_over_row : Model, (Row.Model -> Row.Model) -> Model
-boink_over_row = |m, boink_f| { ..m, row: boink_f(m.row) }
+boink_over_row = |boink_m, boink_f| { ..boink_m, row: boink_f(boink_m.row) }
 
 # ---- components ----
 # Page.boink:17:2 <Row> state
-boink_scope_0 = { get: |m, _env, _d| m.row, over: |m, _env, _d, boink_f| boink_over_row(m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.row, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_row(boink_m, boink_f), step: 0, modes: 7 }
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Page.boink:18:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.focus!("#row-1")
 			$boink_m
 		}
@@ -53,7 +53,7 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =

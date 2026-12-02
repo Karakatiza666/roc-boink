@@ -43,11 +43,11 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Arms.boink:24:8 text
 		0 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str((match k(todos.len()) {
 				A(x, z) => |y| x + y + z
 				B => id,
@@ -59,7 +59,7 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_view : View(Model)
 boink_view =

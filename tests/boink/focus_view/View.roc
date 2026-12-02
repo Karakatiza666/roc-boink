@@ -33,11 +33,11 @@ View :: [].{
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# View.boink:18:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.focus!("#plain-input")
 			$boink_m
 		}
@@ -46,7 +46,7 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =
@@ -55,7 +55,7 @@ boink_view =
 		[],
 		[
 			View.el("p", [Static("id", "top")], [View.text("top")]),
-			Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view),
+			Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view),
 			View.el("button", [boink_on_with("click", 0, 0)], [View.text("plain")]),
 		],
 	)
@@ -87,7 +87,7 @@ boink_spec_0 = [
 boink_raw : U64, (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 boink_raw = |boink_n, boink_cx, boink_settle!|
 	match boink_n {
-		0 => Template.lower_settle(Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view), boink_cx, boink_settle!)
+		0 => Template.lower_settle(Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view), boink_cx, boink_settle!)
 		_ => Template.{ ops: [], gates: [] }
 	}
 

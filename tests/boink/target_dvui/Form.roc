@@ -24,16 +24,16 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Form.boink:11:32 value, also Form.boink:12:11
 		0 => {
-			name = m.name
+			name = boink_m.name
 			boink_str(name)
 		}
 		# Form.boink:13:32 selected, also Form.boink:17:11
 		1 => {
-			pick = m.pick
+			pick = boink_m.pick
 			boink_str(pick)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Form.boink"
@@ -41,19 +41,19 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Form.boink:11:51 input, no list
 		0 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, name: e }
 			$boink_m
 		}
 		# Form.boink:13:52 change, no list
 		1 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, pick: e }
 			$boink_m
 		}
@@ -62,10 +62,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

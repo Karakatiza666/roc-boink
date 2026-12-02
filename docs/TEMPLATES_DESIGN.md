@@ -117,7 +117,7 @@ M2 adds `examples/jsbench_tpl` (`Bench.boink`, the rows as `{#each rows as row (
 | Model type | The record alias `Model` (or `<script lang="roc" model="Name">`) in `<script>`. boink reads its field names and the type text of each field (for `List(T)` item types) |
 | Exports | Every type alias of `<script>` under its own name, `view : View(Model)`, and everything in `<script module>` |
 | App root | Stays plain Roc: `app.roc` imports `Foo` and sets `Model : Foo.Model`, `init!`, `view = Foo.view` (golden `app.roc`) |
-| Component | `<script lang="roc" component>`: `Model` is the part of the root model the component reads and writes, `Props` (optional record alias) its props. Exports `view = boink_view` with `boink_view = \|scope, props\| ...` (4.6) |
+| Component | `<script lang="roc" component>`: `Model` is the part of the root model the component reads and writes, `Props` (optional record alias) its props. Exports `view = boink_view` with `boink_view = \|boink_sc, boink_props\| ...` (4.6) |
 
 ### 4.2 Markup
 
@@ -203,7 +203,7 @@ The rules of an `{#await}` block, as built (docs/BOINK_TASK_WRITES.md, [AW1 resu
 
 | Limit | Now | Plan row |
 |---|---|---|
-| An await in a component | html (AW6.3): the task, its start, the parts and their tables take `scope, props`; the task may read the state and the props, and the default key has both (`Str.inspect((q, label))`); each use has its own start (`boink_await_K(scope, props)`). A component's part has no `/@part` root: it is bounded under the use's write base (LC1b), so its root is in its await's scope; its nodes have relative scopes, and a node that reads only part values has `/@part` (AW14b); its handlers are masked by `scope.modes`. DVUI (AW6.3d): the same start, task and parts in the component's view, with the same relative scopes (AW14b); golden `tests/boink/target_dvui_await_comp`, example `examples/dvui_tpl/cards`. The error `AWAIT COMPONENT` is gone (macOS has `AWAIT TARGET`) | AW6 |
+| An await in a component | html (AW6.3): the task, its start, the parts and their tables take `boink_sc, boink_props`; the task may read the state and the props, and the default key has both (`Str.inspect((q, label))`); each use has its own start (`boink_await_K(boink_sc, boink_props)`). A component's part has no `/@part` root: it is bounded under the use's write base (LC1b), so its root is in its await's scope; its nodes have relative scopes, and a node that reads only part values has `/@part` (AW14b); its handlers are masked by `boink_sc.modes`. DVUI (AW6.3d): the same start, task and parts in the component's view, with the same relative scopes (AW14b); golden `tests/boink/target_dvui_await_comp`, example `examples/dvui_tpl/cards`. The error `AWAIT COMPONENT` is gone (macOS has `AWAIT TARGET`) | AW6 |
 | A task that reads an `{#each}` item, its index or `selected` | Done on html (AW6.2 and AW9.2, docs/BOINK_TASK_WRITES.md "AW6.2 result" and "AW9.2 result"): the task binds the item at its start from the call, the default key has the item paths the task reads (`Str.inspect(row.q)`), a removed item cancels its task. In a `{:then}` or `{:catch}` part too (AW9.2): the platform lowers the part, and the part's start binds the items around the await (`examples/rows_tpl`, a nested `{#await}` in each row's part). The template's `view` starts the same tasks (a test host, `Template.lower`). On DVUI too (AW9.3, docs/BOINK_TASK_WRITES.md "AW9.3 result", golden `tests/boink/target_dvui_await_item`). In a view (DVUI, and a part view on html) the label scope of an item task's default key is the paths its task reads (`/rows.q`), not the list around it, so a write of another field of the item (`rows[].n`) does not call the key hole. The other holes of an item read their bound paths alone (AW13, docs/BOINK_TASK_WRITES.md "AW13 result"), on DVUI and on the op list (html, macOS): `{row.n}` reads `rows.n`, so a write of `rows[].q` does not call it; a whole item reads the list (`rows`). A hole of a `{:then}` or `{:catch}` part in an item is in the scope of what it reads (AW12, docs/BOINK_TASK_WRITES.md "AW12 result"): `/@part` for a hole that reads only part values, `/rows.n` for `{row.n}`, the index path (`/rows#`, IX1) for the index, the list (`/rows`) for the whole item | AW6.2, AW9.2, AW9.3, AW12 (done) |
 | DVUI templates | Done (AW6.1a): the view has `Await` in a scope of its key's read set, and each part view has the AW5 labels (docs/dvui/TEMPLATES.md, golden `tests/boink/target_dvui_await`). An item task compiles on DVUI since AW9.3 (golden `tests/boink/target_dvui_await_item`, script `items.txt`) | AW6.1 (done); AW6.1b: a DVUI example app; AW9.3 (done) |
 | macOS | error `AWAIT TARGET` (AW6.5a): the macOS platform settles nothing and its engine adapter starts no task yet | AW6 |
@@ -219,25 +219,25 @@ Expressions are Roc, copied without change. boink only decides which names to bi
 | Name | Bound to | Where |
 |---|---|---|
 | A field of the model (`draft`) | `m.draft` | anywhere |
-| An `{#each}` item (`todo`) | `boink_item_K(m, env, d + 0)` | its body |
-| `model` | `m`, the whole model | anywhere; a hole that uses it reads everything |
+| An `{#each}` item (`todo`) | `boink_item_K(boink_m, boink_env, boink_d + 0)` | its body |
+| `model` | `boink_m`, the whole model | anywhere; a hole that uses it reads everything |
 | The handler's parameter (`e` of `onclick={\|e\| ...}`) | the event data (`Str`; a subscription gives its own type, 4.7) | the handler's statements |
 | `ctx` | the `Ctx(Model)` at the root; in an item the `Ctx` of the item (`Ctx(Item)`, replies `Item -> Item`) of the innermost `{#each}` | handlers with a `Ctx` |
 | The index of an `{#each}` (`i`) | `env.get(d + depth) ?? 0` | its body |
-| `selected` | `boink_sel_K(m, env, d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
+| `selected` | `boink_sel_K(boink_m, boink_env, boink_d)`: the item's key equals the `select=` field | the body of an `{#each ... select=}` |
 | `{@const}` names, `{#key e as k}` | its expression | later in its block |
 | `{:then v}`, `{:catch e}`, `{#await t then v}` | the value of the task, or its error: a parameter of the part's function, constant in the part. The task of an await nested in the part can read it; it is not in that await's default key, since a new value mounts the part again | the part, and the awaits nested in it |
 | A snippet parameter | its argument: a path is an alias, any other expression a constant | the snippet body; the body sees no other template names (lexical scope) |
-| In a component: a field of `Model` | `(scope.get)(m, env, d).f` | anywhere |
-| In a component: a field of `Props` | `(props.f)(m, env, d)` | anywhere; props are read only |
+| In a component: a field of `Model` | `(boink_sc.get)(boink_m, boink_env, boink_d).f` | anywhere |
+| In a component: a field of `Props` | `(boink_props.f)(boink_m, boink_env, boink_d)` | anywhere; props are read only |
 | Any other name | not bound: a `<script>` name, an import, a lambda parameter | |
 
 | Rule | Error |
 |---|---|
-| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter, handler parameter) or a reserved name (`model`, `ctx`, `m`, `env`, `d`, `ev`; in a component also `scope`, `props`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the parameters of the generated code |
+| A `<script>` name equal to a model field, a prop, a template name (item, index, constant, key, snippet parameter, handler parameter) or a reserved name (`model`, `ctx`) | boink error with both places. Roc reports a lambda parameter that shadows a top-level name as a warning (`duplicate definition`, checked 2026-11-21), and app builds fail on warnings; the reserved names are the template's own names (the model, the `Ctx` of a handler), and the other names of the generated code start with `boink_` (GN1) |
 | A handler parameter equal to a model field, a prop, a reserved name or a template name in scope (`{#each todos as todo ...}` and `onclick={\|todo\| ...}`) | boink error `NAME CLASH` at the parameter, with the other place where boink knows it (the field in `<script>`, the template name). A `<script>` name: the error of the row above. `_` binds nothing and never clashes |
-| A reserved name used in a template expression where it is not bound (`{m.count}`) | boink error: it would read the generated code's parameter |
-| Names starting with `boink_` | reserved for generated code |
+| `m`, `env`, `d` or `ev` (in a component also `scope`, `props`) read where nothing binds it (`{m.count}`): no field, `<script>` name or template name, and no Roc binder in the hole or handler (no lambda, `=`, `=>`, `for` or multi-line string) | boink error `RESERVED NAME`, which names the model `model` and the field (`count`, or `model.count`). Bound by anything, these are the user's names like any other (golden `tests/boink/gen_names`, spec `tests/spec/specs/gen_names.scm`) |
+| Names starting with `boink_` | reserved for generated code: a field, a `<script>` name, a template name, a snippet parameter, or a name in a hole or handler that starts with it is boink error `NAME CLASH` |
 | An `{#each}` source that is not a path (`todos.sort_with(...)`) | boink error. A path with `.keep_if(f)` is a derived index list (5.12) |
 
 ### 4.5 Handler statements
@@ -309,7 +309,7 @@ Arm sets (boink 0.17.0, step V2, `docs/BOINK_RUN_WRITES.md` 3 and 15): each arm 
 | The op | `b` is the static set, then `#b<base>` and one `#<mask>` for each arm: `"3 #b0 #1 #2"` |
 | `boink explain` | `arm k  writes ...` at the first leaf of each arm, `rest  writes ...` (the base) at the handler (R1's `run` rows are gone); the hover of a handler lists them, the hover of a leaf shows its arm |
 
-Two field writes to one item, one after the other (`todo.editing = Bool.False; todo.draft = todo.title`), are one item update (option 2f, `docs/BOINK_RUN_WRITES.md` 12.7): `boink_over_K($boink_m, env, d, |todo| { ..todo, editing: Bool.False, draft: todo.title })`. The write set stays the two fields. Only when nothing but white space is between them, the fields differ, and a later write reads the item only at a field no earlier write of the group wrote and reads no other template name. The Escape arm of the TodoMVC template's edit field is one (V3).
+Two field writes to one item, one after the other (`todo.editing = Bool.False; todo.draft = todo.title`), are one item update (option 2f, `docs/BOINK_RUN_WRITES.md` 12.7): `boink_over_K($boink_m, boink_env, boink_d, |todo| { ..todo, editing: Bool.False, draft: todo.title })`. The write set stays the two fields. Only when nothing but white space is between them, the fields differ, and a later write reads the item only at a field no earlier write of the group wrote and reads no other template name. The Escape arm of the TodoMVC template's edit field is one (V3).
 
 ### 4.6 Components, snippets, plain views (version 2)
 
@@ -317,14 +317,14 @@ A component is a `.boink` file with `<script lang="roc" component>`. It works on
 
 ```roc
 # Use site (Shop.boink): <Counter state={item.tally} label={item.name} />
-boink_scope_1 = { get: |m, env, d| boink_item_0(m, env, d).tally, over: |m, env, d, boink_f| boink_over_0(m, env, d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
-boink_prop_1_label = |m, env, d| { item = boink_item_0(m, env, d); item.name }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
+boink_prop_1_label = |boink_m, boink_env, boink_d| { item = boink_item_0(boink_m, boink_env, boink_d); item.name }
 ... Counter.view(boink_scope_1, { label: boink_prop_1_label }) ...
 
 # Component (Counter.roc): reads and writes through the scope, holes take scope and props.
-boink_over_count = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
-boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(...))
-boink_view = |scope, props| View.el(...)
+boink_over_count = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
+boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(...))
+boink_view = |boink_sc, boink_props| View.el(...)
 ```
 
 | Field | Meaning |
@@ -333,7 +333,7 @@ boink_view = |scope, props| View.el(...)
 | `step` | env entries above the component (the depth of the use site, plus the parent's `step`): an `{#each}` in the component reads `env.get(d + scope.step + depth)` |
 | `modes` | a mask on the write modes the component infers for itself (5.6): `7` at the root; `5` (no quiet bit) when the part holds a list an `{#each}` shows or a key reads (since boink 0.14.0 the only quiet bit is a `select`'s, mode 3); `1` in an item, where a handler of the parent would have mode 0 or 1 |
 
-The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no children and no `Ctx` handlers in version 2. Props are functions of `(m, env, d)`, so a prop can read an item.
+The record is structural, so the component's functions have no type annotations; `roc check` of the use site types them. A component has no children and no `Ctx` handlers in version 2. Props are functions of `(boink_m, boink_env, boink_d)`, so a prop can read an item.
 
 A snippet is expanded where it is rendered, in both passes, so each use has its own holes and its own analysis: an argument that is a path (`{@render field("Flash", flash)}`) is an alias, and `value = e` in a handler `{|e| value = e}` of the snippet writes `flash`; any other argument is a constant. A snippet cannot render itself. A snippet body sees only its parameters and the model (lexical scope), not the names at the render site.
 
@@ -507,8 +507,8 @@ Layout of `Foo.roc`, in this order (golden):
 2. `<script>`, verbatim from its first line after the imports.
 3. `Foo :: [].{ ... }`: the type aliases (`Model : Model`), `<script module>` with one more tab, `view = boink_view`.
 4. Helpers `boink_str`, `boink_flag`, `boink_join` (later from a core module `Gen`).
-5. For each `{#each}` K (K numbers the eaches in document order): `boink_item_K`, `boink_over_K`, `boink_drop_K` (only those used). Each takes the base `d` and reads `env.get(d + depth)` (`env.get(d)` at depth 0). A nested source reads through the outer accessor: `boink_item_1 = |m, env, d| boink_item_0(m, env, d).tags.get(env.get(d + 1) ?? 0) ?? crash ...`, `boink_over_1 = |m, env, d, f| boink_over_0(m, env, d, |boink_x| { ..boink_x, tags: boink_x.tags.update(...) ?? crash ... })`.
-6. For each root field written with its old value: `boink_over_<field> = |m, f| { ..m, field: f(m.field) }` (the lens form that `examples/copies.roc` checks for copies).
+5. For each `{#each}` K (K numbers the eaches in document order): `boink_item_K`, `boink_over_K`, `boink_drop_K` (only those used). Each takes the base `boink_d` and reads `boink_env.get(boink_d + depth)` (`boink_env.get(boink_d)` at depth 0). A nested source reads through the outer accessor: `boink_item_1 = |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tags.get(boink_env.get(boink_d + 1) ?? 0) ?? crash ...`, `boink_over_1 = |boink_m, boink_env, boink_d, f| boink_over_0(boink_m, boink_env, boink_d, |boink_x| { ..boink_x, tags: boink_x.tags.update(...) ?? crash ... })`.
+6. For each root field written with its old value: `boink_over_<field> = |boink_m, f| { ..boink_m, field: f(boink_m.field) }` (the lens form that `examples/copies.roc` checks for copies).
 7. `boink_texts`, `boink_keys`, `boink_acts`: one `match` each, one arm per index, a `# Foo.boink:line:col directive` comment above each arm.
 8. `boink_t`, `boink_k`, `boink_on` and `boink_view`.
 
@@ -516,17 +516,17 @@ Arm shapes of holes:
 
 | Template | Arm |
 |---|---|
-| hole `e` with free names `a`, `x` | `{ a = m.a; x = boink_item_K(m, env, d); boink_str(e) }` (one line each, in order of first use) |
+| hole `e` with free names `a`, `x` | `{ a = boink_m.a; x = boink_item_K(boink_m, boink_env, boink_d); boink_str(e) }` (one line each, in order of first use) |
 
 Handler acts (boink 0.16.0, `docs/BOINK_HANDLER_BODIES.md` 3.3): the body becomes `{ var $boink_m = m; <the body>; $boink_m }`. The user's text is copied line by line, indented by its depth, and Roc threads `$boink_m` through the control flow.
 
 | Template | Lowering |
 |---|---|
-| A template name in copied text (not a leaf) | Read in place on the current model: `$boink_m.f`, `boink_item_K($boink_m, env, d)`, `ev` for the handler's parameter, `boink_ctx` for `ctx`; a `{@const}` name is a fresh local read before its statement |
+| A template name in copied text (not a leaf) | Read in place on the current model: `$boink_m.f`, `boink_item_K($boink_m, boink_env, boink_d)`, `boink_ev` for the handler's parameter, `boink_ctx` for `ctx`; a `{@const}` name is a fresh local read before its statement |
 | `f = e`, `e` does not use `f` | `$boink_m = { ..$boink_m, f: e }`, names in `e` read in place |
 | `f = e`, `e` uses `f`; `f.a.b = e` | `boink_r1 = $boink_m.g` for each other name of `e`, then `$boink_m = boink_over_f($boink_m, \|f\| e)`; `boink_over_f($boink_m, \|f\| { ..f, a: { ..f.a, b: e } })` |
-| `x = e` or `x.a.b = e`, `x` an item | the reads as above, then `$boink_m = boink_over_K($boink_m, env, d, \|x\| e)` (`\|_\|` when `e` does not use `x`) |
-| `drop(x)`, `select` | `$boink_m = boink_drop_K($boink_m, env, d)`, `boink_select_K` |
+| `x = e` or `x.a.b = e`, `x` an item | the reads as above, then `$boink_m = boink_over_K($boink_m, boink_env, boink_d, \|x\| e)` (`\|_\|` when `e` does not use `x`) |
+| `drop(x)`, `select` | `$boink_m = boink_drop_K($boink_m, boink_env, boink_d)`, `boink_select_K` |
 | `model = e` | `$boink_m = e` |
 | An edit statement (4.5) | its bound arguments and report lines, then the reassignment; a guarded edit is `if <in range> { report; $boink_m = ... }` |
 | An arm (boink 0.17.0, V2) | `$boink_a = $boink_a.bitwise_or(<2^(k+1)>)` before its first leaf; `var $boink_a = 1.U64` first in the act; a pure act ends with `($boink_m, $boink_a)`, an act with a `Ctx` with `Ctx.edit!(boink_ctx, "arm", $boink_a.to_str())` (4.5) |
@@ -562,7 +562,7 @@ The golden case `check_map` (section 8) checks one report of each kind.
 
 ### 5.10 The op list (M4, release-ops flavor)
 
-Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |scope, props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
+Each generated module also exports `ops`, the view as template ops (`Template(Model)`, a list of `Template.Op` in pre-order). A component exports `ops = |boink_sc, boink_props, cx, st, settle!| ...`, a list for its parent. Since AW6.3a the parent gives the component the settle of its own `ops` (`Tag.ops(..., boink_cx, boink_st, boink_settle!)`); a component in which nothing settles (no await, no component) names it `_boink_settle!` (docs/BOINK_TASK_WRITES.md "AW6.3a result"). `Template.lower` makes the same list at run time from the `View`. The flavor `release-ops` of the platform takes `ops` from the app in place of `Template.lower(view)`, and has no static render, so the `View` tree is not built in it. `scripts/roc-build-app.sh <roc> <opt> <app> <out> release-ops` makes the flavor (`platforms/web/release-ops.roc`) from `release.roc`. The app root exposes `ops = Foo.ops` (the other flavors ignore it). The check host keeps `Template.lower(view)`, because the render law needs the `View`.
 
 Since boink 0.14.0 (W7) the op list is the only way a template app is built: `scripts/roc-build-app.sh` builds an app directory with `.boink` files on `ops` (check host) when no flavor is given and on `release-ops` for `release` (so `zig build apps`, `e2e-web` and `scripts/boink-e2e.sh` all run the op list). The view flavor (`Template.lower(view)` of the template's `View`, no labels) is gone. The `View` stays for three uses: the render law of the check host (`Law.render(view, model)`), the test-only baseline `release-nosets` of `scripts/boink-ops-diff.sh` (it compares the DOM of the op list with that of `Template.lower(view)` over the steps), and the `roc test` of the golden cases below. A template app has no static render in a release build, so it cannot use a `<!--ssr-->` page (`scripts/prerender.mjs`); no template example has one. Not done: the release bundles (`scripts/release.sh`) have no `ops` flavor of the platform, so a template app built against a bundle URL still gets `Template.lower(view)`, and since boink 0.14.0 it has no quiet hint there.
 
@@ -817,7 +817,7 @@ Found while implementing; the golden in `tests/boink/todomvc/` has them.
 | `import` lines in `<script>` | copied with the script | moved to the import block, without duplicates; the copy starts after them | Roc wants imports before definitions; `core.Ctx` was imported twice |
 | Item accessor calls | `boink_item_0(m, env, d + 0)` | `boink_item_0(m, env, d)`; the accessor adds its depth | `d + 0` said nothing; the accessor knows its depth |
 | Accessor numbers | by depth | by `{#each}` in document order; the depth is in the section comment | Two sibling eaches at depth 0 need two accessors |
-| Helper parameters | `\|a\|`, `\|b\|`, `\|parts\|`, `\|p\|` | `\|boink_v\|`, `\|boink_b\|`, `\|boink_parts\|`, `\|boink_p\|` | A lambda parameter that shadows a top-level name of the module is a Roc warning, and app builds fail on warnings. The other generated parameters (`m env d ev i c f event mode`) are reserved names (4.4) |
+| Helper parameters | `\|a\|`, `\|b\|`, `\|parts\|`, `\|p\|` | `\|boink_v\|`, `\|boink_b\|`, `\|boink_parts\|`, `\|boink_p\|` | A lambda parameter that shadows a top-level name of the module is a Roc warning, and app builds fail on warnings. The other generated parameters start with `boink_` too (GN1: `boink_m`, `boink_env`, `boink_d`, `boink_ev`, `boink_sc`, `boink_props`) |
 | Handler comments | free text (`quiet: draft is no each source`) | `<loc> <event>, <no list\|shape\|full\|item\|list>` (`quiet` until boink 0.13.0), or `<event>\|<mode>` when the template gives the mode; `bind:value (input)` for a binding | Systematic |
 | Fingerprint comment | `outer reads` | `outer fields` | Writes count too (5.6) |
 | Location of `{#if c}` | 68:12 (a typo in the golden) | 68:13, the start of `c` | Every hole comment points at its expression |
@@ -833,7 +833,7 @@ Found while implementing; the golden in `tests/boink/todomvc/` has them.
 
 | Item | Before | Now | Why |
 |---|---|---|---|
-| Components | `Scope(s, a)` of the layers doc (4.3) | a record `{ get, over, step, modes }` made at the use site, and props as functions of `(m, env, d)` | No new core type: the record is structural, and the use site knows the path, the depth and the modes |
+| Components | `Scope(s, a)` of the layers doc (4.3) | a record `{ get, over, step, modes }` made at the use site, and props as functions of `(boink_m, boink_env, boink_d)` | No new core type: the record is structural, and the use site knows the path, the depth and the modes |
 | Snippets | `Scope(s, a)` | expanded in place | Each use gets its own holes and analysis (outer fields, write modes); no new runtime value |
 | `{#key e as k}` | its own match function with `k` | a prelude line `k = e` | Holes under the block already read the model; the block remounts when `e` changes |
 | Reserved names | `model event ctx m env d ev i c f mode` | `model event ctx m env d ev` (and `scope props` in components) | The generated code now names its other parameters `boink_i`, `boink_f`, `boink_event`, `boink_mode`, so `i` and `f` are free for templates (an index is often `i`) |

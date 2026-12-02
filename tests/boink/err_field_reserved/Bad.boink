@@ -1,5 +1,5 @@
 <script lang="roc">
-Model : { d : Bool }
+Model : { boink_d : Bool }
 </script>
 
-<p>{if d "yes" else "no"}</p>
+<p>{if boink_d "yes" else "no"}</p>

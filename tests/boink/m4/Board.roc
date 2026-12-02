@@ -39,87 +39,87 @@ boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.
 
 # ---- {#each jobs.keep_if(|j| show_done or !j.done) as job (job.id)}, Board.boink:18:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Job
-boink_item_0 = |m, env, d| m.jobs.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Board.boink:18:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.jobs.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Board.boink:18:3)"
 
 boink_over_0 : Model, List(U64), U64, (Job -> Job) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, jobs: m.jobs.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Board.boink:18:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, jobs: boink_m.jobs.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Board.boink:18:3)" }
 
 boink_drop_0 : Model, List(U64), U64 -> Model
-boink_drop_0 = |m, env, d| { ..m, jobs: m.jobs.drop_at(env.get(d) ?? 0) }
+boink_drop_0 = |boink_m, boink_env, boink_d| { ..boink_m, jobs: boink_m.jobs.drop_at(boink_env.get(boink_d) ?? 0) }
 
 # ---- root field writes that read the old value ----
 boink_over_show_done : Model, (Bool -> Bool) -> Model
-boink_over_show_done = |m, boink_f| { ..m, show_done: boink_f(m.show_done) }
+boink_over_show_done = |boink_m, boink_f| { ..boink_m, show_done: boink_f(boink_m.show_done) }
 
 boink_over_flips : Model, (U64 -> U64) -> Model
-boink_over_flips = |m, boink_f| { ..m, flips: boink_f(m.flips) }
+boink_over_flips = |boink_m, boink_f| { ..boink_m, flips: boink_f(boink_m.flips) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Board.boink:15:61 text
 		0 => {
-			flips = m.flips
+			flips = boink_m.flips
 			boink_str(flips)
 		}
 		# Board.boink:19:20 class:done
 		1 => {
-			job = boink_item_0(m, env, d)
+			job = boink_item_0(boink_m, boink_env, boink_d)
 			boink_join([if (job.done) "done" else ""])
 		}
 		# Board.boink:19:31 text
 		2 => {
-			job = boink_item_0(m, env, d)
+			job = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(job.title)
 		}
 		# Board.boink:18:3 {#each} {:else}
 		3 => {
-			show_done = m.show_done
+			show_done = boink_m.show_done
 			boink_keep = |j| show_done or !j.done
-			boink_flag(!(m.jobs.any(boink_keep)))
+			boink_flag(!(boink_m.jobs.any(boink_keep)))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Board.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, _env, _d|
+boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Board.boink:18:3 {#each jobs.keep_if(|j| show_done or !j.done) as job (job.id)}
 		0 => {
-			show_done = m.show_done
+			show_done = boink_m.show_done
 			boink_keep = |j| show_done or !j.done
-			m.jobs.fold_with_index([], |boink_acc, job, boink_at| if (boink_keep(job)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(job.id))) else boink_acc)
+			boink_m.jobs.fold_with_index([], |boink_acc, job, boink_at| if (boink_keep(job)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(job.id))) else boink_acc)
 		}
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Board.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, _ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Board.boink:15:36 click, full
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_show_done($boink_m, |show_done| !show_done)
 			$boink_m
 		}
 		# Board.boink:16:37 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_flips($boink_m, |flips| flips + 1)
 			$boink_m
 		}
 		# Board.boink:19:77 click, item
 		2 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |job| { ..job, done: !job.done })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |job| { ..job, done: !job.done })
 			$boink_m
 		}
 		# Board.boink:19:155 click, item
 		3 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Board.boink"
@@ -127,13 +127,13 @@ boink_acts = |boink_i, m, env, d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

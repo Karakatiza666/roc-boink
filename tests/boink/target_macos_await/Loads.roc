@@ -42,33 +42,33 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_count : Model, (U64 -> U64) -> Model
-boink_over_count = |m, boink_f| { ..m, count: boink_f(m.count) }
+boink_over_count = |boink_m, boink_f| { ..boink_m, count: boink_f(boink_m.count) }
 
 boink_over_other : Model, (U64 -> U64) -> Model
-boink_over_other = |m, boink_f| { ..m, other: boink_f(m.other) }
+boink_over_other = |boink_m, boink_f| { ..boink_m, other: boink_f(boink_m.other) }
 
 boink_over_retry : Model, (U64 -> U64) -> Model
-boink_over_retry = |m, boink_f| { ..m, retry: boink_f(m.retry) }
+boink_over_retry = |boink_m, boink_f| { ..boink_m, retry: boink_f(boink_m.retry) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Loads.boink:19:18 spacing
 		0 => U32.to_str(4)
 		# Loads.boink:24:9 text
 		1 => {
-			other = m.other
+			other = boink_m.other
 			boink_str(other)
 		}
 		# Loads.boink:25:10 {#await} key (the model names the task reads)
 		2 => {
-			key = m.key
+			key = boink_m.key
 			Str.inspect(key)
 		}
 		# Loads.boink:26:18 text
 		3 => {
-			key = m.key
+			key = boink_m.key
 			boink_str(key)
 		}
 		# Loads.boink:40:10 {#await} key (the model names the task reads)
@@ -78,29 +78,29 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, _ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Loads.boink:20:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, key: "b" }
 			$boink_m
 		}
 		# Loads.boink:21:23 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, key: "bad" }
 			$boink_m
 		}
 		# Loads.boink:22:23 click, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_count($boink_m, |count| count + 1)
 			$boink_m
 		}
 		# Loads.boink:23:23 click, no list
 		3 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_other($boink_m, |other| other + 1)
 			$boink_m
 		}
@@ -132,24 +132,24 @@ boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _
 }
 
 # Loads.boink:25:2 {#await |io| load!(key, io): the task, with the names it reads from the model at its start
-boink_task_0 = |m, _env, _d| {
-	key = m.key
+boink_task_0 = |boink_m, _boink_env, _boink_d| {
+	key = boink_m.key
 	|io| load!(key, io)
 }
 
 boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_2)
 
 # Loads.boink:31:4 {#await |io| load!("nested", io): the task, with the names it reads from the model at its start
-boink_task_1 = |_boink_v0, _m, _env, _d| |io| load!("nested", io)
+boink_task_1 = |_boink_v0, _boink_m, _boink_env, _boink_d| |io| load!("nested", io)
 
 # Loads.boink:40:2 {#await |io| load!("short", io): the task, with the names it reads from the model at its start
-boink_task_2 = |_m, _env, _d| |io| load!("short", io)
+boink_task_2 = |_boink_m, _boink_env, _boink_d| |io| load!("short", io)
 
 boink_await_2 = boink_start(boink_task_2, boink_part_3, |_| View.text(""))
 
 # ---- {:then} Loads.boink:27:2: the part's tables and view; `boink_v0` is its value ----
 
-boink_texts_p0 = |boink_i, boink_v0, m, _env, _d|
+boink_texts_p0 = |boink_i, boink_v0, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Loads.boink:28:20 spacing
 		4 => U32.to_str(4)
@@ -160,27 +160,27 @@ boink_texts_p0 = |boink_i, boink_v0, m, _env, _d|
 		}
 		# Loads.boink:29:20 text
 		6 => {
-			count = m.count
+			count = boink_m.count
 			count.to_str()
 		}
 		# Loads.boink:31:42 {#await} key=
 		7 => {
-			retry = m.retry
+			retry = boink_m.retry
 			(retry.to_str()).to_str()
 		}
 		# Loads.boink:32:19 text
 		8 => {
-			retry = m.retry
+			retry = boink_m.retry
 			retry.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Loads.boink"
 	}
 
-boink_acts_p0 = |boink_i, _boink_v0, m, _env, _d, _ev|
+boink_acts_p0 = |boink_i, _boink_v0, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Loads.boink:30:25 click, no list
 		4 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_retry($boink_m, |retry| retry + 1)
 			$boink_m
 		}
@@ -192,16 +192,16 @@ boink_part_0 = |boink_v0|
 		"/@part",
 		View.node(
 			"vstack",
-			[Hole(11, "spacing", |m, env, d| boink_texts_p0(4, boink_v0, m, env, d))],
+			[Hole(11, "spacing", |boink_m, boink_env, boink_d| boink_texts_p0(4, boink_v0, boink_m, boink_env, boink_d))],
 			[
-				View.node("text", [], [TextOf(|m, env, d| boink_texts_p0(5, boink_v0, m, env, d)), View.text(" n="), boink_scope("/count", TextOf(|m, env, d| boink_texts_p0(6, boink_v0, m, env, d)))]),
-				View.node("button", [On("click /retry", 0, Pure(|m, env, d, ev| boink_acts_p0(4, boink_v0, m, env, d, ev)))], [View.text("retry")]),
+				View.node("text", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(5, boink_v0, boink_m, boink_env, boink_d)), View.text(" n="), boink_scope("/count", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(6, boink_v0, boink_m, boink_env, boink_d)))]),
+				View.node("button", [On("click /retry", 0, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(4, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [View.text("retry")]),
 				boink_scope(
 					"/retry",
 					Await(
-						|m, env, d| boink_texts_p0(7, boink_v0, m, env, d),
-						View.node("text", [], [View.text("nested "), TextOf(|m, env, d| boink_texts_p0(8, boink_v0, m, env, d))]),
-						boink_start(|m, env, d| boink_task_1(boink_v0, m, env, d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
+						|boink_m, boink_env, boink_d| boink_texts_p0(7, boink_v0, boink_m, boink_env, boink_d),
+						View.node("text", [], [View.text("nested "), TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(8, boink_v0, boink_m, boink_env, boink_d))]),
+						boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
 					),
 				),
 			],
@@ -210,7 +210,7 @@ boink_part_0 = |boink_v0|
 
 # ---- {:then} Loads.boink:33:4: the part's tables and view; `boink_v1` is its value ----
 
-boink_texts_p1 = |boink_i, boink_v0, boink_v1, _m, _env, _d|
+boink_texts_p1 = |boink_i, boink_v0, boink_v1, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Loads.boink:34:12 text
 		9 => {
@@ -228,12 +228,12 @@ boink_texts_p1 = |boink_i, boink_v0, boink_v1, _m, _env, _d|
 boink_part_1 = |boink_v0, boink_v1|
 	boink_scope(
 		"/@part",
-		View.node("text", [], [TextOf(|m, env, d| boink_texts_p1(9, boink_v0, boink_v1, m, env, d)), View.text(" of "), TextOf(|m, env, d| boink_texts_p1(10, boink_v0, boink_v1, m, env, d))]),
+		View.node("text", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p1(9, boink_v0, boink_v1, boink_m, boink_env, boink_d)), View.text(" of "), TextOf(|boink_m, boink_env, boink_d| boink_texts_p1(10, boink_v0, boink_v1, boink_m, boink_env, boink_d))]),
 	)
 
 # ---- {:catch} Loads.boink:37:2: the part's tables and view; `boink_v2` is its value ----
 
-boink_texts_p2 = |boink_i, boink_v2, _m, _env, _d|
+boink_texts_p2 = |boink_i, boink_v2, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Loads.boink:38:10 text
 		11 => {
@@ -246,12 +246,12 @@ boink_texts_p2 = |boink_i, boink_v2, _m, _env, _d|
 boink_part_2 = |boink_v2|
 	boink_scope(
 		"/@part",
-		View.node("text", [], [TextOf(|m, env, d| boink_texts_p2(11, boink_v2, m, env, d))]),
+		View.node("text", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p2(11, boink_v2, boink_m, boink_env, boink_d))]),
 	)
 
 # ---- {:then} Loads.boink:40:2: the part's tables and view; `boink_v3` is its value ----
 
-boink_texts_p3 = |boink_i, boink_v3, _m, _env, _d|
+boink_texts_p3 = |boink_i, boink_v3, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Loads.boink:41:10 text
 		13 => {
@@ -264,15 +264,15 @@ boink_texts_p3 = |boink_i, boink_v3, _m, _env, _d|
 boink_part_3 = |boink_v3|
 	boink_scope(
 		"/@part",
-		View.node("text", [], [TextOf(|m, env, d| boink_texts_p3(13, boink_v3, m, env, d))]),
+		View.node("text", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p3(13, boink_v3, boink_m, boink_env, boink_d))]),
 	)
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

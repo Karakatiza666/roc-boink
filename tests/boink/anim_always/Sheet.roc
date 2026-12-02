@@ -43,15 +43,15 @@ boink_static_spec = |boink_a|
 
 # ---- root field writes that read the old value ----
 boink_over_open : Model, (Bool -> Bool) -> Model
-boink_over_open = |m, boink_f| { ..m, open: boink_f(m.open) }
+boink_over_open = |boink_m, boink_f| { ..boink_m, open: boink_f(boink_m.open) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Sheet.boink:19:7 {#if}
 		0 => {
-			open = m.open
+			open = boink_m.open
 			boink_flag(open)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Sheet.boink"
@@ -59,11 +59,11 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, _ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Sheet.boink:18:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_open($boink_m, |open| !open)
 			$boink_m
 		}
@@ -72,10 +72,10 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

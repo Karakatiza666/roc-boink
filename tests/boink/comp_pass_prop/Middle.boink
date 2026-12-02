@@ -1,7 +1,7 @@
 <script lang="roc" component>
 # BG2: a component that passes a prop on to an inner component, and has no hole of its own.
-# The prop functions read `props` alone (`_scope`), the state alone (`_props`) or nothing
-# (`_scope, _props`); its op function reads neither (`_scope, _props`).
+# The prop functions read `boink_props` alone (`_boink_sc`), the state alone (`_boink_props`) or nothing
+# (`_boink_sc, _boink_props`); its op function reads neither (`_boink_sc, _boink_props`).
 import Inner
 
 Model : { a : Inner.Model, b : Inner.Model, c : Inner.Model, name : Str }

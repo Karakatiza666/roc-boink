@@ -34,71 +34,71 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- {#each rows as r (r) window={win}}, Rows.boink:16:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Str
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Rows.boink:16:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Rows.boink:16:3)"
 
 # ---- root field writes that read the old value ----
 boink_over_rows : Model, (List(Str) -> List(Str)) -> Model
-boink_over_rows = |m, boink_f| { ..m, rows: boink_f(m.rows) }
+boink_over_rows = |boink_m, boink_f| { ..boink_m, rows: boink_f(boink_m.rows) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:16:3 window top
-		0 => Lift.window_top(m.rows, m.win, |r| boink_str(r)).to_str()
+		0 => Lift.window_top(boink_m.rows, boink_m.win, |r| boink_str(r)).to_str()
 		# Rows.boink:16:3 window place
-		1 => if (Lift.window_is_gap(env, d)) "1" else "0"
+		1 => if (Lift.window_is_gap(boink_env, boink_d)) "1" else "0"
 		# Rows.boink:16:3 window gap
-		2 => Lift.window_gap(env, d, m.win).to_str()
+		2 => Lift.window_gap(boink_env, boink_d, boink_m.win).to_str()
 		# Rows.boink:17:16 text
 		3 => {
-			r = boink_item_0(m, env, d)
+			r = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(r)
 		}
 		# Rows.boink:16:3 window bottom
-		4 => Lift.window_bottom(m.rows, m.win, |r| boink_str(r)).to_str()
+		4 => Lift.window_bottom(boink_m.rows, boink_m.win, |r| boink_str(r)).to_str()
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, _env, _d|
+boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Rows.boink:16:3 window keys
-		0 => Lift.window_keys(m.rows, m.win, |r| boink_str(r))
+		0 => Lift.window_keys(boink_m.rows, boink_m.win, |r| boink_str(r))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Rows.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Rows.boink:14:23 click, shape
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_rows($boink_m, |rows| rows.drop_first(1))
 			$boink_m
 		}
 		# Rows.boink:16:32 scroll, window
-		1 => { ..m, win: Lift.window_scrolled(m.win, ev) }
+		1 => { ..boink_m, win: Lift.window_scrolled(boink_m.win, boink_ev) }
 		# Rows.boink:16:32 focusin, window pin
 		2 => {
-			r = boink_item_0(m, env, d)
-			{ ..m, win: Lift.window_pinned(m.win, boink_str(r), env.get(d) ?? 0) }
+			r = boink_item_0(boink_m, boink_env, boink_d)
+			{ ..boink_m, win: Lift.window_pinned(boink_m.win, boink_str(r), boink_env.get(boink_d) ?? 0) }
 		}
 		# Rows.boink:16:32 focusout, window unpin
-		3 => { ..m, win: Lift.window_unpinned(m.win, env.get(d) ?? 0) }
+		3 => { ..boink_m, win: Lift.window_unpinned(boink_m.win, boink_env.get(boink_d) ?? 0) }
 		_ => crash "boink: no handler ${boink_i.to_str()} in Rows.boink"
 	}
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

@@ -31,97 +31,97 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
-boink_over_n = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, n: boink_f(boink_s.n) })
+boink_over_n = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, n: boink_f(boink_s.n) })
 
-boink_over_k = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, k: boink_f(boink_s.k) })
+boink_over_k = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, k: boink_f(boink_s.k) })
 
 # ---- holes ----
-boink_texts = |boink_i, scope, props, m, env, d|
+boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Tally.boink:17:22 text, also Tally.boink:20:52, also Tally.boink:28:23
 		0 => {
-			label = (props.label)(m, env, d)
+			label = (boink_props.label)(boink_m, boink_env, boink_d)
 			boink_str(label)
 		}
 		# Tally.boink:18:20 text
 		1 => {
-			n = (scope.get)(m, env, d).n
+			n = (boink_sc.get)(boink_m, boink_env, boink_d).n
 			boink_str(n)
 		}
 		# Tally.boink:19:20 text
 		2 => {
-			k = (scope.get)(m, env, d).k
+			k = (boink_sc.get)(boink_m, boink_env, boink_d).k
 			boink_str(k)
 		}
 		# Tally.boink:20:29 opacity
 		3 => {
-			n = (scope.get)(m, env, d).n
+			n = (boink_sc.get)(boink_m, boink_env, boink_d).n
 			U8.to_str(if n > 0 100 else 80)
 		}
 		# Tally.boink:25:7 {#if}
 		4 => {
-			n = (scope.get)(m, env, d).n
+			n = (boink_sc.get)(boink_m, boink_env, boink_d).n
 			if (n > 0) "0" else "1"
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Tally.boink"
 	}
 
 # ---- handlers ----
-boink_acts = |boink_i, scope, _props, m, env, d, _ev|
+boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Tally.boink:21:35 click, no list
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_over_n(scope, $boink_m, env, d, |n| n + 1.U64)
+			var $boink_m = boink_m
+			$boink_m = boink_over_n(boink_sc, $boink_m, boink_env, boink_d, |n| n + 1.U64)
 			$boink_m
 		}
 		# Tally.boink:23:36 click, no list
 		1 => {
-			var $boink_m = m
-			$boink_m = boink_over_n(scope, $boink_m, env, d, |n| n + 10.U64)
-			$boink_m = boink_over_k(scope, $boink_m, env, d, |k| k + 1.U64)
+			var $boink_m = boink_m
+			$boink_m = boink_over_n(boink_sc, $boink_m, boink_env, boink_d, |n| n + 10.U64)
+			$boink_m = boink_over_k(boink_sc, $boink_m, boink_env, boink_d, |k| k + 1.U64)
 			$boink_m
 		}
 		# Tally.boink:27:36 click, no list
 		2 => {
-			var $boink_m = m
-			$boink_m = boink_over_k(scope, $boink_m, env, d, |k| k + 1.U64)
+			var $boink_m = boink_m
+			$boink_m = boink_over_k(boink_sc, $boink_m, boink_env, boink_d, |k| k + 1.U64)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Tally.boink"
 	}
 
 # ---- tree ----
-boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)
+boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
-boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))
+boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
 # A label scope (AW14b): relative labels, which the engine joins to the use's write
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
-boink_view = |scope, props|
+boink_view = |boink_sc, boink_props|
 	View.node(
 		"column",
 		[Static("class", "tally")],
 		[
-			View.node("label", [Static("class", "lab")], [TextOf(boink_t(scope, props, 0))]),
-			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(scope, props, 1))])),
-			boink_scope("k", View.node("label", [Static("class", "k")], [TextOf(boink_t(scope, props, 2))])),
-			View.node("label", [Static("class", "ab"), Hole(11, "opacity", boink_t(scope, props, 3))], [TextOf(boink_t(scope, props, 0))]),
-			View.node("button", [Static("class", "inc"), boink_on(scope, props, "click n", 0, 0)], [View.text("inc")]),
-			View.node("button", [Static("class", "both"), boink_on(scope, props, "click n k", 0, 1)], [View.text("both")]),
+			View.node("label", [Static("class", "lab")], [TextOf(boink_t(boink_sc, boink_props, 0))]),
+			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_sc, boink_props, 1))])),
+			boink_scope("k", View.node("label", [Static("class", "k")], [TextOf(boink_t(boink_sc, boink_props, 2))])),
+			View.node("label", [Static("class", "ab"), Hole(11, "opacity", boink_t(boink_sc, boink_props, 3))], [TextOf(boink_t(boink_sc, boink_props, 0))]),
+			View.node("button", [Static("class", "inc"), boink_on(boink_sc, boink_props, "click n", 0, 0)], [View.text("inc")]),
+			View.node("button", [Static("class", "both"), boink_on(boink_sc, boink_props, "click n k", 0, 1)], [View.text("both")]),
 			Switch(
 				0,
-				boink_t(scope, props, 4),
+				boink_t(boink_sc, boink_props, 4),
 				|boink_key|
 					if boink_key == "0" {
 						View.node(
 							"row",
 							[Static("class", "br")],
 							[
-								View.node("button", [Static("class", "kb"), boink_on(scope, props, "click k", 0, 2)], [View.text("k")]),
-								View.node("label", [Static("class", "lb")], [TextOf(boink_t(scope, props, 0))]),
+								View.node("button", [Static("class", "kb"), boink_on(boink_sc, boink_props, "click k", 0, 2)], [View.text("k")]),
+								View.node("label", [Static("class", "lb")], [TextOf(boink_t(boink_sc, boink_props, 0))]),
 							],
 						)
 					} else {

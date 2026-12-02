@@ -26,21 +26,21 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
-boink_texts = |boink_i, scope, _props, m, env, d|
+boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Panel.boink:8:27 value
 		0 => {
-			n = (scope.get)(m, env, d).n
+			n = (boink_sc.get)(boink_m, boink_env, boink_d).n
 			boink_str(n)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Panel.boink"
 	}
 
 # ---- tree ----
-boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)
+boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
-boink_view = |scope, props|
-	View.el("div", [Static("class", "panel")], [View.el("input", [Static("id", "inner"), Hole(12, "value", boink_t(scope, props, 0))], [])])
+boink_view = |boink_sc, boink_props|
+	View.el("div", [Static("class", "panel")], [View.el("input", [Static("id", "inner"), Hole(12, "value", boink_t(boink_sc, boink_props, 0))], [])])
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
@@ -63,16 +63,16 @@ boink_spec_0 = [
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 
-boink_tb = |scope, props, boink_i| Box.box(|boink_c| boink_texts(boink_i, scope, props, Box.unbox(boink_c.model), boink_c.env, 0))
+boink_tb = |boink_sc, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
 
-boink_op = |scope, props, boink_o, _boink_cx, boink_st| {
+boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st| {
 	boink_code = boink_o.c
 	match boink_code {
-		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(scope, props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_sc, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}
 }
 
-boink_list = |scope, props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(scope, props, boink_o, boink_cx, boink_st))
+boink_list = |boink_sc, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st))
 
-boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)
+boink_template = |boink_sc, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st)

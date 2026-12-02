@@ -45,26 +45,26 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each todos as todo (todo.id)}, Hidden.boink:52:2, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Todo
-boink_item_0 = |m, env, d| m.todos.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Hidden.boink:52:2)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.todos.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Hidden.boink:52:2)"
 
 boink_over_0 : Model, List(U64), U64, (Todo -> Todo) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, todos: m.todos.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Hidden.boink:52:2)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, todos: boink_m.todos.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Hidden.boink:52:2)" }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Hidden.boink:25:15 text
 		0 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str(todos.count_if(|t| t.done).to_str().concat({
 					var $s = ""
 					for { todos: ts, .. } in grps {
@@ -75,8 +75,8 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Hidden.boink:32:15 text
 		1 => {
-			todos = m.todos
-			draft = m.draft
+			todos = boink_m.todos
+			draft = boink_m.draft
 			boink_str(todos.count_if(|t| t.done).to_str().concat(match draft.is_empty() {
 					False =>
 						todos.len().to_str() True => names(todos)
@@ -84,15 +84,15 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Hidden.boink:36:16 text
 		2 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str(todos.count_if(|t| t.done).to_str().concat(
 					\\# ${names(todos)}
 				))
 		}
 		# Hidden.boink:39:24 title
 		3 => {
-			todos = m.todos
-			draft = m.draft
+			todos = boink_m.todos
+			draft = boink_m.draft
 			Str.join_with([boink_str(todos.count_if(|t| t.done)), " ", boink_str(match draft.is_empty() {
 					False =>
 						todos.len().to_str() True => names(todos)
@@ -100,8 +100,8 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Hidden.boink:47:24 title
 		4 => {
-			todos = m.todos
-			draft = m.draft
+			todos = boink_m.todos
+			draft = boink_m.draft
 			hid = match draft.is_empty() {
 					False =>
 						todos.len().to_str() True => names(todos)
@@ -110,7 +110,7 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Hidden.boink:48:17 text
 		5 => {
-			model = m
+			model = boink_m
 			boink_str(model.filter.concat(match model.filter.is_empty() {
 					True =>
 						model.draft False => names(model.todos)
@@ -118,28 +118,28 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Hidden.boink:52:73 text
 		6 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.title)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Hidden.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Hidden.boink:52:2 {#each todos as todo (todo.id)}
-		0 => boink_range(m.todos, env, d).map(|todo| boink_str(todo.id))
+		0 => boink_range(boink_m.todos, boink_env, boink_d).map(|todo| boink_str(todo.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Hidden.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, _ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Hidden.boink:52:54 click, item
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, title: "Z" })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, title: "Z" })
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Hidden.boink"
@@ -147,13 +147,13 @@ boink_acts = |boink_i, m, env, d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

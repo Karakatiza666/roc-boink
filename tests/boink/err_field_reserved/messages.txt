@@ -3,4 +3,4 @@
 1 | <script lang="roc">
                        ^
 
-The field `d` of `Model` is a name of the generated code: rename the field.
+The field `boink_d` of `Model` is a name of the generated code: rename the field.

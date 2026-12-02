@@ -34,11 +34,11 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Dyn.boink:15:13 id
 		0 => {
-			field = m.field
+			field = boink_m.field
 			boink_str(field)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Dyn.boink"
@@ -46,11 +46,11 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Dyn.boink:16:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.focus!("#later")
 			$boink_m
 		}
@@ -59,10 +59,10 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =

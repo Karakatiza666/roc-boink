@@ -1,8 +1,8 @@
 # boink line map: Plain.boink -> Plain.roc (generated line col, source line col, length)
 11 1 4 1 31
 13 1 6 1 53
-41 68 12 24 7
+41 80 12 24 7
 51 14 13 10 9
-54 71 12 24 7
-62 63 12 24 7
-64 58 12 24 7
+54 83 12 24 7
+62 75 12 24 7
+64 70 12 24 7

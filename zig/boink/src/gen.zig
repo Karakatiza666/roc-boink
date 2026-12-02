@@ -633,12 +633,16 @@ const VNode = union(enum) {
     await_: struct { id: u32, pending: *VNode },
 };
 
-/// The names of the generated code (4.4). A handler names its event data with its own
-/// parameter `|e|` (4.5, boink 0.15.0), so `event` is not one of them.
-const reserved = [_][]const u8{ "model", "ctx", "m", "env", "d", "ev" };
+/// The names the template binds itself (4.4): the model and the `Ctx` of a handler. The
+/// other names of the generated code start with `boink_`. A handler names its event data
+/// with its own parameter `|e|` (4.5, boink 0.15.0), so `event` is not one of them.
+const reserved = [_][]const u8{ "model", "ctx" };
 /// The name a `bind:` handler binds its event data to (the user writes no body there).
 const bind_event = "boink_bound";
-const reserved_component = [_][]const u8{ "scope", "props" };
+/// Names that the generated code had before GN1 (the model `m`, ...): read with no binding,
+/// one of them gets boink's own error, which names the right form, not Roc's "not in scope".
+const unbound = [_][]const u8{ "m", "env", "d", "ev" };
+const unbound_component = [_][]const u8{ "scope", "props" };
 
 const shape_ops = [_][]const u8{ "append", "prepend", "concat", "keep_if", "drop_if", "drop_at", "drop_first", "drop_last", "sort_with", "sort_by", "swap", "insert" };
 
@@ -799,6 +803,7 @@ pub const Gen = struct {
     helpers: std.ArrayList(Helper) = .empty,
     imports: std.ArrayList([]const u8) = .empty,
     names: std.ArrayList(NamePos) = .empty, // template names, checked against script names
+    script_names: []const []const u8 = &.{}, // the definitions of the `<script>` sections
     /// The names a static directive's arg can be (docs/ANIMATION_ENGINES.md 5.1).
     arg_names: ArgNames = .{},
     table: Table = .none,
@@ -913,20 +918,52 @@ pub const Gen = struct {
         const roles = [_][2][]const u8{
             .{ "model", "the model parameter of a handler" },
             .{ "ctx", "the `Ctx` parameter of a handler" },
-            .{ "m", "the model parameter of the hole functions" },
-            .{ "env", "the item index list of the hole functions" },
-            .{ "d", "the item depth parameter of the hole functions" },
-            .{ "ev", "the event data parameter of the handler functions" },
-            .{ "scope", "the scope parameter of a component's functions" },
-            .{ "props", "the props parameter of a component's functions" },
         };
         for (roles) |r| if (std.mem.eql(u8, r[0], n)) return r[1];
         return "a parameter";
     }
 
     fn isReserved(g: *Gen, n: []const u8) bool {
-        if (inList(&reserved, n)) return true;
-        return g.component and inList(&reserved_component, n);
+        _ = g;
+        return inList(&reserved, n);
+    }
+
+    /// A use of `name` that no binder boink can see binds: one of the `unbound` names, not
+    /// a `<script>` name, in code with no Roc binder (no lambda, `=>`, `for`, or a multi-line
+    /// string that hides reads from the lexer), so no binder can be missed. A statement
+    /// `... = e` binds what its left side names: in a hole any `=`; in a handler body, where
+    /// `=` also writes, a left side that names `name`.
+    fn checkUnbound(g: *Gen, name: []const u8, pos: u32, buf: []const u8, toks: []const lex.Tok, in_handler: bool) E!void {
+        if (!inList(&unbound, name) and !(g.component and inList(&unbound_component, name))) return;
+        if (g.resolve(name) != null or inList(g.script_names, name)) return;
+        for (toks, 0..) |t, i| switch (t.kind) {
+            .pipe, .fat_arrow => return,
+            .eq => {
+                if (!in_handler) return;
+                var k = i;
+                while (k > 0) {
+                    k -= 1;
+                    const l = toks[k];
+                    if (l.kind == .lower and std.mem.eql(u8, buf[l.start..l.end], name)) return;
+                    if (l.nl_before or l.semi) break;
+                }
+            },
+            .lower => if (std.mem.eql(u8, buf[t.start..t.end], "for")) return,
+            else => {},
+        };
+        if (toks.len > 0 and std.mem.indexOf(u8, buf[toks[0].start..toks[toks.len - 1].end], "\\\\") != null) return;
+        if (std.mem.eql(u8, name, "m")) {
+            // `m.count`: name the field.
+            const after = buf[@min(buf.len, pos + 1)..];
+            if (after.len > 1 and after[0] == '.') {
+                var e: usize = 1;
+                while (e < after.len and (std.ascii.isAlphanumeric(after[e]) or after[e] == '_')) e += 1;
+                const f = after[1..e];
+                if (g.isField(f)) return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`. Read the field as `{s}` (or `model.{s}`).", .{ f, f });
+            }
+            return g.fail(pos, "RESERVED NAME", "`m` is not bound here: the model is `model`, and a field is read by its name.", .{});
+        }
+        return g.fail(pos, "RESERVED NAME", "`{s}` is not bound here: name a field, a `<script>` definition, an item or a `{{@const}}`.", .{name});
     }
 
     fn addImport(g: *Gen, im: []const u8) !void {
@@ -943,8 +980,8 @@ pub const Gen = struct {
     }
     /// The env and depth parameters of table `k`: `env, d`, `_env, d` or `_env, _d`.
     fn envParams(g: *Gen, k: usize) []const u8 {
-        if (g.uses_env[k]) return "env, d";
-        return if (g.uses_d[k]) "_env, d" else "_env, _d";
+        if (g.uses_env[k]) return "boink_env, boink_d";
+        return if (g.uses_d[k]) "_boink_env, boink_d" else "_boink_env, _boink_d";
     }
     fn markScope(g: *Gen) void {
         g.uses_scope[@intFromEnum(g.table)] = true;
@@ -965,7 +1002,7 @@ pub const Gen = struct {
     fn sargs(g: *Gen) []const u8 {
         if (!g.component) return "";
         g.markScope();
-        return "scope, ";
+        return "boink_sc, ";
     }
 
     /// The part the template reads: the model, or `(scope.get)(m, env, d)` in a component.
@@ -973,31 +1010,31 @@ pub const Gen = struct {
         if (!g.component) return mv;
         g.markScope();
         g.markEnv();
-        return g.print("(scope.get)({s}, env, d)", .{mv});
+        return g.print("(boink_sc.get)({s}, boink_env, boink_d)", .{mv});
     }
 
     fn envIdx(g: *Gen, depth: u32) ![]const u8 {
         g.markEnv();
         if (g.component) {
             g.markScope();
-            return if (depth == 0) "env.get(d + scope.step) ?? 0" else g.print("env.get(d + scope.step + {d}) ?? 0", .{depth});
+            return if (depth == 0) "boink_env.get(boink_d + boink_sc.step) ?? 0" else g.print("boink_env.get(boink_d + boink_sc.step + {d}) ?? 0", .{depth});
         }
-        return if (depth == 0) "env.get(d) ?? 0" else g.print("env.get(d + {d}) ?? 0", .{depth});
+        return if (depth == 0) "boink_env.get(boink_d) ?? 0" else g.print("boink_env.get(boink_d + {d}) ?? 0", .{depth});
     }
 
     fn tRef(g: *Gen, i: u32) ![]const u8 {
-        if (g.texts.items[i].part) |p| return g.print("|m, env, d| boink_texts_p{d}({d}, {s}{s}, m, env, d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_t(scope, props, {d})", .{i}) else g.print("boink_t({d})", .{i});
+        if (g.texts.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_texts_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
+        return if (g.component) g.print("boink_t(boink_sc, boink_props, {d})", .{i}) else g.print("boink_t({d})", .{i});
     }
     fn kRef(g: *Gen, i: u32) ![]const u8 {
-        if (g.keys.items[i].part) |p| return g.print("|m, env, d| boink_keys_p{d}({d}, {s}{s}, m, env, d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
-        return if (g.component) g.print("boink_k(scope, props, {d})", .{i}) else g.print("boink_k({d})", .{i});
+        if (g.keys.items[i].part) |p| return g.print("|boink_m, boink_env, boink_d| boink_keys_p{d}({d}, {s}{s}, boink_m, boink_env, boink_d)", .{ p, i, g.partSp(), try g.partArgs(try g.partChain(p)) });
+        return if (g.component) g.print("boink_k(boink_sc, boink_props, {d})", .{i}) else g.print("boink_k({d})", .{i});
     }
 
     /// `scope, props, ` before the part values in a component (AW6.3): the part's tables, view,
     /// task and start take them, as the component's own functions do.
     fn partSp(g: *const Gen) []const u8 {
-        return if (g.component) "scope, props, " else "";
+        return if (g.component) "boink_sc, boink_props, " else "";
     }
 
     /// The number of arms of `table` in the module's own tables (not in an await part).
@@ -1547,17 +1584,25 @@ pub const Gen = struct {
 
     // ---- P5/P6: analyse ----
 
+    /// A name the user writes in a hole or a handler that starts with `boink_`: the generated
+    /// code's own names start with it (GN1).
+    fn checkBoinkNames(g: *Gen, buf: []const u8, toks: []const lex.Tok) E!void {
+        for (toks) |t| if (t.kind == .lower and std.mem.startsWith(u8, buf[t.start..t.end], "boink_") and (t.start == 0 or buf[t.start - 1] != '.'))
+            return g.fail(t.start, "NAME CLASH", "`{s}`: names starting with `boink_` are for the generated code: rename it.", .{buf[t.start..t.end]});
+    }
+
     fn note(g: *Gen, c: Code, pos: u32) E!void {
-        for (try g.uses(c)) |u| try g.noteName(u.name, usePos(c, u, pos), g.scope.items.len, 0);
+        if (c.mapped) try g.checkBoinkNames(c.buf, c.toks);
+        for (try g.uses(c)) |u| {
+            if (c.mapped) try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
+            try g.noteName(u.name, usePos(c, u, pos), g.scope.items.len, 0);
+        }
     }
 
     /// A use of `name`: a field read inside an `{#each}` (from `each_from` on)
-    /// is an outer field of that each; reserved names must be bound.
+    /// is an outer field of that each.
     fn noteName(g: *Gen, name: []const u8, pos: u32, scope_len: usize, each_from: usize) E!void {
-        const b = g.resolveIn(name, scope_len) orelse {
-            if (g.isReserved(name)) return g.fail(pos, "RESERVED NAME", "`{s}` is a name of the generated code: it is not bound here.", .{name});
-            return;
-        };
+        const b = g.resolveIn(name, scope_len) orelse return;
         switch (b) {
             .model => if (g.each_stack.items.len > each_from)
                 return g.fail(pos, "MODEL IN AN ITEM", "`model` in an `{{#each}}` item reads everything: name the fields it uses.", .{}),
@@ -1599,7 +1644,11 @@ pub const Gen = struct {
                 if (!ok) return g.fail(p, "SELECT", "`select` is for an item of an `{{#each ... select={{field}}}}`.", .{});
             },
         };
-        for (body.uses) |u| try g.noteName(u.name, if (body.mapped) u.start else pos, g.scope.items.len, 0);
+        if (body.mapped) try g.checkBoinkNames(body.buf, body.toks);
+        for (body.uses) |u| {
+            if (body.mapped) try g.checkUnbound(u.name, u.start, body.buf, body.toks, true);
+            try g.noteName(u.name, if (body.mapped) u.start else pos, g.scope.items.len, 0);
+        }
     }
 
     fn templateName(g: *Gen, name: []const u8, pos: u32, what: []const u8) E!void {
@@ -1893,7 +1942,10 @@ pub const Gen = struct {
                 .snippet => |sn| {
                     for (sn.args) |arg| try g.note(codeOf(g.src, arg, true), arg[0].start);
                     const len0 = try g.pushSnippet(sn.snip, sn.args, r.e.span.start);
-                    for (sn.snip.params) |p| try g.names.append(g.a, .{ .name = p.text(g.src), .pos = p.start });
+                    for (sn.snip.params) |p| {
+                        if (std.mem.startsWith(u8, p.text(g.src), "boink_")) return g.fail(p.start, "NAME CLASH", "Names starting with `boink_` are for the generated code: name the parameter differently.", .{});
+                        try g.names.append(g.a, .{ .name = p.text(g.src), .pos = p.start });
+                    }
                     try g.analyse(sn.snip.body);
                     g.popSnippet(len0);
                 },
@@ -1975,7 +2027,7 @@ pub const Gen = struct {
         // The task function: its prelude reads the model at the start.
         g.table = .helper;
         g.resetHelper();
-        const task_lines = try g.prelude(bs, "m");
+        const task_lines = try g.prelude(bs, "boink_m");
         // The key hole: `key=`, or the values of the model names the task reads.
         var key: u32 = undefined;
         var key_deps: u64 = 0;
@@ -2020,7 +2072,7 @@ pub const Gen = struct {
                 if (vals.items.len > 1) try r.s(g.a, ")");
                 try r.s(g.a, ")");
             }
-            const lines = try g.prelude(keep.items, "m");
+            const lines = try g.prelude(keep.items, "boink_m");
             g.next_deps = try g.readSet(keep.items);
             key = try g.addArm(&g.texts, true, aw.task.span.start, if (item) "{#await} key (the model names and item paths the task reads)" else "{#await} key (the model names the task reads)", lines, r);
         }
@@ -2073,7 +2125,7 @@ pub const Gen = struct {
                 const c = g.exprCode(e);
                 for (try g.uses(c)) |u| {
                     if (g.resolve(u.name) != null) return g.fail(u.start, "DIRECTIVE", "`{s}` takes a constant; it cannot read `{s}`, a name of the template. Use a literal or a name of the `<script>`.", .{ what, u.name });
-                    if (g.isReserved(u.name)) return g.fail(u.start, "RESERVED NAME", "`{s}` is a name of the generated code: it is not bound here.", .{u.name});
+                    try g.checkUnbound(u.name, u.start, c.buf, c.toks, false);
                 }
             },
             else => return g.fail(at.name.start, "DIRECTIVE", "`{s}` takes its options in braces: `{s}={{{{ ... }}}}`.", .{ dn, dn }),
@@ -2172,28 +2224,28 @@ pub const Gen = struct {
             .item, .part => modes = 1,
         };
         var t: Buf = .{};
-        const fn_head = if (g.component) "|scope| " else "";
+        const fn_head = if (g.component) "|boink_sc| " else "";
         try t.f(g.a, "boink_scope_{d} = {s}{{ get: ", .{ n, fn_head });
         g.table = .helper;
         if (p) |pl| {
             g.resetHelper();
-            const body = try g.readPlace(pl, "m");
+            const body = try g.readPlace(pl, "boink_m");
             const envs = g.envParams(@intFromEnum(Table.helper));
-            try t.f(g.a, "|m, {s}| {s}, over: ", .{ envs, body });
+            try t.f(g.a, "|boink_m, {s}| {s}, over: ", .{ envs, body });
             g.resetHelper();
-            const wbody = try g.overPlace("m", pl);
+            const wbody = try g.overPlace("boink_m", pl);
             const envs2 = g.envParams(@intFromEnum(Table.helper));
-            try t.f(g.a, "|m, {s}, boink_f| {s}", .{ envs2, wbody });
+            try t.f(g.a, "|boink_m, {s}, boink_f| {s}", .{ envs2, wbody });
         } else {
-            try t.s(g.a, "|_, _, _| {}, over: |m, _, _, _| m");
+            try t.s(g.a, "|_, _, _| {}, over: |boink_m, _, _, _| boink_m");
         }
-        const step = if (g.component) (if (depth == 0) "scope.step" else try g.print("scope.step + {d}", .{depth})) else try g.print("{d}", .{depth});
-        const modes_s = if (g.component) (if (modes == 7) "scope.modes" else try g.print("scope.modes.bitwise_and({d})", .{modes})) else try g.print("{d}", .{modes});
+        const step = if (g.component) (if (depth == 0) "boink_sc.step" else try g.print("boink_sc.step + {d}", .{depth})) else try g.print("{d}", .{depth});
+        const modes_s = if (g.component) (if (modes == 7) "boink_sc.modes" else try g.print("boink_sc.modes.bitwise_and({d})", .{modes})) else try g.print("{d}", .{modes});
         try t.f(g.a, ", step: {s}, modes: {s} }}", .{ step, modes_s });
         try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> state", .{ loc, tag }), .text = t });
         // Props: one function for each.
         var ccall: Buf = .{};
-        try ccall.f(g.a, "{s}.view(boink_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(scope)" else "" });
+        try ccall.f(g.a, "{s}.view(boink_scope_{d}{s}, {{", .{ tag, n, if (g.component) "(boink_sc)" else "" });
         // Its labels (W3): its place (its handlers write only through `state`), the lists
         // around it, and what its props read (its holes may show them).
         var reads: u64 = (if (p) |pl| try g.placeBits(pl) else 0) | (try g.enclosingBits(&.{}));
@@ -2211,10 +2263,10 @@ pub const Gen = struct {
                     const c = g.exprCode(e);
                     const pbs = try g.bindings(&.{c}, null);
                     reads |= try g.boundBits(pbs);
-                    const lines = try g.prelude(pbs, "m");
+                    const lines = try g.prelude(pbs, "boink_m");
                     const k = @intFromEnum(Table.helper);
                     const used_m = lines.len > 0;
-                    try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "m" else "_m", g.envParams(k) });
+                    try pv.f(g.a, "|{s}, {s}| ", .{ if (used_m) "boink_m" else "_boink_m", g.envParams(k) });
                     var blk: Block = .{};
                     try blk.lines.appendSlice(g.a, lines);
                     blk.result = try g.codeBuf(c);
@@ -2227,10 +2279,10 @@ pub const Gen = struct {
             var pt: Buf = .{};
             try pt.f(g.a, "boink_prop_{d}_{s} = ", .{ n, name });
             const is_expr = at.value == .expr;
-            if (g.component) try pt.f(g.a, "|{s}scope, {s}props| ", .{ if (is_expr and usesWord(pv.text.items, "scope")) "" else "_", if (is_expr and usesWord(pv.text.items, "props")) "" else "_" });
+            if (g.component) try pt.f(g.a, "|{s}boink_sc, {s}boink_props| ", .{ if (is_expr and usesWord(pv.text.items, "boink_sc")) "" else "_", if (is_expr and usesWord(pv.text.items, "boink_props")) "" else "_" });
             try pt.buf(g.a, pv);
             try g.helpers.append(g.a, .{ .comment = try g.print("# {s} <{s}> {s}", .{ try g.locStr(at.name.start), tag, name }), .text = pt });
-            try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(scope, props)" else "" });
+            try ccall.f(g.a, "{s} {s}: boink_prop_{d}_{s}{s}", .{ if (first) "" else ",", name, n, name, if (g.component) "(boink_sc, boink_props)" else "" });
             first = false;
         }
         try ccall.s(g.a, if (first) "})" else " })");
@@ -2526,8 +2578,8 @@ pub const Gen = struct {
         g.eaches.items[id].used_item = true;
         g.markEnv();
         // An item of a part value reads the value, a parameter of the part's tables (AW6.4).
-        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, env, d)", .{ id, g.sargs(), p });
-        return g.print("boink_item_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+        if (g.eachPart(id)) |p| return g.print("boink_item_{d}({s}boink_v{d}, boink_env, boink_d)", .{ id, g.sargs(), p });
+        return g.print("boink_item_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
     }
 
     fn prelude(g: *Gen, bs: []const Bound, mv: []const u8) E![]Buf {
@@ -2543,16 +2595,16 @@ pub const Gen = struct {
                 .selected => |id| {
                     g.eaches.items[id].used_sel = true;
                     g.markEnv();
-                    try line.f(g.a, "boink_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                    try line.f(g.a, "boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
                 },
                 .event => |v| {
                     g.uses_ev[@intFromEnum(g.table)] = true;
-                    try line.s(g.a, if (v.len == 0) "ev" else try std.mem.replaceOwned(u8, g.a, v, "{ev}", "ev"));
+                    try line.s(g.a, if (v.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, v, "{ev}", "boink_ev"));
                 },
                 .prop => |name| {
                     g.markProps();
                     g.markEnv();
-                    try line.f(g.a, "(props.{s})({s}, env, d)", .{ name, mv });
+                    try line.f(g.a, "(boink_props.{s})({s}, boink_env, boink_d)", .{ name, mv });
                 },
                 .const_ => |c| try line.copy(g.a, c.code.buf, c.code.start, c.code.end, c.code.mapped),
                 .alias => |al| {
@@ -2564,7 +2616,7 @@ pub const Gen = struct {
                     if (each) |id| {
                         g.eaches.items[id].used_zoom = true;
                         g.markD();
-                        try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, d)", .{id});
+                        try line.f(g.a, "Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
                     } else try line.s(g.a, "boink_ctx");
                 },
                 .part => |p| try line.f(g.a, "boink_v{d}", .{p}),
@@ -2977,7 +3029,7 @@ pub const Gen = struct {
     fn textHole(g: *Gen, loc: u32, what: []const u8, codes: []const Code, result: Buf) E!u32 {
         g.table = .texts;
         const bs = try g.bindings(codes, null);
-        const lines = try g.prelude(bs, "m");
+        const lines = try g.prelude(bs, "boink_m");
         g.next_deps = try g.readSet(bs);
         return g.addArm(&g.texts, true, loc, what, lines, result);
     }
@@ -3041,7 +3093,7 @@ pub const Gen = struct {
         if (g.component) {
             g.markScope();
             g.markEnv();
-            try o.f(g.a, "(scope.over)({s}, env, d, |boink_s| {{ ..boink_s, {s}: ", .{ mv, field });
+            try o.f(g.a, "(boink_sc.over)({s}, boink_env, boink_d, |boink_s| {{ ..boink_s, {s}: ", .{ mv, field });
             try o.buf(g.a, rhs);
             try o.s(g.a, " })");
         } else {
@@ -3059,7 +3111,7 @@ pub const Gen = struct {
         if (g.component) {
             g.markScope();
             g.markEnv();
-            try o.f(g.a, "boink_over_{s}(scope, {s}, env, d, ", .{ field, mv });
+            try o.f(g.a, "boink_over_{s}(boink_sc, {s}, boink_env, boink_d, ", .{ field, mv });
         } else try o.f(g.a, "boink_over_{s}({s}, ", .{ field, mv });
         try o.buf(g.a, fun);
         try o.s(g.a, ")");
@@ -3075,7 +3127,7 @@ pub const Gen = struct {
                 g.markScope();
                 g.markEnv();
                 var o: Buf = .{};
-                try o.f(g.a, "(scope.over)({s}, env, d, |_| ", .{mv});
+                try o.f(g.a, "(boink_sc.over)({s}, boink_env, boink_d, |_| ", .{mv});
                 try o.buf(g.a, rhs);
                 try o.s(g.a, ")");
                 return o;
@@ -3095,7 +3147,7 @@ pub const Gen = struct {
                 g.markEnv();
                 var o: Buf = .{};
                 const param = if (p.path.len > 0 or rhs_uses_root) x else "_";
-                try o.f(g.a, "boink_over_{d}({s}{s}, env, d, |{s}| ", .{ id, g.sargs(), mv, param });
+                try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| ", .{ id, g.sargs(), mv, param });
                 try o.buf(g.a, try g.pathUpdate(x, p.path, rhs));
                 try o.s(g.a, ")");
                 return o;
@@ -3110,7 +3162,7 @@ pub const Gen = struct {
             .item => |id| if (p.path.len == 0) {
                 g.eaches.items[id].used_over = true;
                 g.markEnv();
-                return g.print("boink_over_{d}({s}{s}, env, d, boink_f)", .{ id, g.sargs(), mv });
+                return g.print("boink_over_{d}({s}{s}, boink_env, boink_d, boink_f)", .{ id, g.sargs(), mv });
             },
             .model => return g.print("boink_f({s})", .{mv}),
             .part => unreachable,
@@ -3146,7 +3198,7 @@ pub const Gen = struct {
             .selected => |id| {
                 g.eaches.items[id].used_sel = true;
                 g.markEnv();
-                return g.print("boink_sel_{d}({s}{s}, env, d)", .{ id, g.sargs(), mv });
+                return g.print("boink_sel_{d}({s}{s}, boink_env, boink_d)", .{ id, g.sargs(), mv });
             },
             .event => {
                 // Bound once at the start of the act (`renderBody`).
@@ -3156,7 +3208,7 @@ pub const Gen = struct {
             .prop => |pname| {
                 g.markProps();
                 g.markEnv();
-                return g.print("(props.{s})({s}, env, d)", .{ pname, mv });
+                return g.print("(boink_props.{s})({s}, boink_env, boink_d)", .{ pname, mv });
             },
             .alias => |al| {
                 const p = try g.placeIn(al.root, al.path, al.scope_len) orelse unreachable;
@@ -3167,7 +3219,7 @@ pub const Gen = struct {
                 if (each) |id| {
                     g.eaches.items[id].used_zoom = true;
                     g.markD();
-                    return g.print("Ctx.zoom(boink_ctx, boink_zoom_{d}, d)", .{id});
+                    return g.print("Ctx.zoom(boink_ctx, boink_zoom_{d}, boink_d)", .{id});
                 }
                 return "boink_ctx";
             },
@@ -3275,13 +3327,13 @@ pub const Gen = struct {
                 const id = p.?.root.item;
                 g.eaches.items[id].used_drop = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, env, d)", .{ mv, id, g.sargs(), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_drop_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, g.sargs(), mv })));
             },
             .select => {
                 const id = g.each_stack.items[g.each_stack.items.len - 1];
                 g.eaches.items[id].used_select = true;
                 g.markEnv();
-                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, env, d)", .{ mv, id, g.sargs(), mv })));
+                try h.lines.append(g.a, try Buf.of(g.a, try g.print("{s} = boink_select_{d}({s}{s}, boink_env, boink_d)", .{ mv, id, g.sargs(), mv })));
             },
         }
         return h.lines.items;
@@ -3345,7 +3397,7 @@ pub const Gen = struct {
         g.eaches.items[id].used_over = true;
         g.markEnv();
         var o: Buf = .{};
-        try o.f(g.a, "boink_over_{d}({s}{s}, env, d, |{s}| {{ ..{s}", .{ id, g.sargs(), mvar, x, x });
+        try o.f(g.a, "boink_over_{d}({s}{s}, boink_env, boink_d, |{s}| {{ ..{s}", .{ id, g.sargs(), mvar, x, x });
         for (body.leaves[li .. li + n]) |lf| {
             const w = lf.kind.write;
             var luses: std.ArrayList(lex.Use) = .empty;
@@ -3530,7 +3582,7 @@ pub const Gen = struct {
     fn renderBody(g: *Gen, body: *const Body, reports: bool, with: bool) E!Block {
         var blk: Block = .{};
         g.cur_param = null;
-        try blk.lines.append(g.a, try Buf.of(g.a, try g.print("var {s} = m", .{mvar})));
+        try blk.lines.append(g.a, try Buf.of(g.a, try g.print("var {s} = boink_m", .{mvar})));
         // The reports (BOINK_RUN_WRITES 3.2, 15.1): an act with arms reports its mask once, at
         // its end; an act with none (it reports edits) reports the base, `"1"`, first.
         var arms = false;
@@ -3550,7 +3602,7 @@ pub const Gen = struct {
         if (g.cur_param) |name| {
             const k = g.resolve(name).?.event;
             g.uses_ev[@intFromEnum(g.table)] = true;
-            const v = if (k.len == 0) "ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "ev");
+            const v = if (k.len == 0) "boink_ev" else try std.mem.replaceOwned(u8, g.a, k, "{ev}", "boink_ev");
             try blk.lines.insert(g.a, if (reports) 2 else 1, try Buf.of(g.a, try g.print("{s} = {s}", .{ name, v })));
         }
         if (reports and arms and with) try blk.lines.append(g.a, try Buf.of(g.a, try g.print("Ctx.edit!(boink_ctx, \"arm\", {s}.to_str())", .{avar})));
@@ -4226,12 +4278,12 @@ pub const Gen = struct {
         if (part) |p| {
             const vs = try g.print("{s}{s}", .{ g.partSp(), try g.partArgs(try g.partChain(p)) });
             // In a component (AW6.3) the mode is masked by `scope.modes`, as in `boink_on`.
-            const ms = if (g.component) try g.print("U8.bitwise_and({d}, scope.modes)", .{mode}) else try g.print("{d}", .{mode});
-            if (h.with) return g.print("On(\"{s}\", {s}, With(|m, env, d, ev, ctx| boink_acts_with_p{d}!({d}, {s}, m, env, d, ev, ctx)))", .{ event, ms, p, h.idx, vs });
-            return g.print("On(\"{s}\", {s}, Pure(|m, env, d, ev| boink_acts_p{d}({d}, {s}, m, env, d, ev){s}))", .{ event, ms, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
+            const ms = if (g.component) try g.print("U8.bitwise_and({d}, boink_sc.modes)", .{mode}) else try g.print("{d}", .{mode});
+            if (h.with) return g.print("On(\"{s}\", {s}, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with_p{d}!({d}, {s}, boink_m, boink_env, boink_d, boink_ev, ctx)))", .{ event, ms, p, h.idx, vs });
+            return g.print("On(\"{s}\", {s}, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p{d}({d}, {s}, boink_m, boink_env, boink_d, boink_ev){s}))", .{ event, ms, p, h.idx, vs, if (g.acts_mask) ".0" else "" });
         }
         if (h.with) return g.print("boink_on_with(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
-        if (g.component) return g.print("boink_on(scope, props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
+        if (g.component) return g.print("boink_on(boink_sc, boink_props, \"{s}\", {d}, {d})", .{ event, mode, h.idx });
         return g.print("boink_on(\"{s}\", {d}, {d})", .{ event, mode, h.idx });
     }
 
@@ -4846,11 +4898,11 @@ pub const Gen = struct {
                         var path: std.ArrayList(u8) = .empty;
                         try path.appendSlice(g.a, p.root.field);
                         for (p.path) |seg| try path.print(g.a, ".{s}", .{seg});
-                        try b.f(g.a, "Lift.focus(Lens.new(|m| m.{s}, |m, boink_g| ", .{path.items});
+                        try b.f(g.a, "Lift.focus(Lens.new(|boink_m| boink_m.{s}, |boink_m, boink_g| ", .{path.items});
                         var full: std.ArrayList([]const u8) = .empty;
                         try full.append(g.a, p.root.field);
                         try full.appendSlice(g.a, p.path);
-                        try b.buf(g.a, try g.pathUpdate("m", full.items, try Buf.of(g.a, try g.print("boink_g(m.{s})", .{path.items}))));
+                        try b.buf(g.a, try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, try g.print("boink_g(boink_m.{s})", .{path.items}))));
                         try b.s(g.a, "), ");
                         try b.buf(g.a, try g.codeBuf(rw.code));
                         try b.s(g.a, ")");
@@ -4875,7 +4927,7 @@ pub const Gen = struct {
             if (info.outer.items.len > 0)
                 return g.fail(info.outer_pos.items[0], "SELECT", "An item of an `{{#each ... select=}}` reads `{s}`, a field outside the item: the host refreshes only the old and the new selected item. Without `select=`, the items refresh when `{s}` changes.", .{ info.outer.items[0], info.outer.items[0] });
             g.table = .texts;
-            const r = try Buf.of(g.a, try g.readPlace(sel, "m"));
+            const r = try Buf.of(g.a, try g.readPlace(sel, "boink_m"));
             const what = try g.print("{{#each}} select: {s}", .{ea.select.?.span.text(g.src)});
             g.next_deps = if (g.component) ALL_FIELDS else (try g.placeBits(sel)) | (try g.enclosingBits(&.{}));
             by = .{ .kind = 0, .hole = try g.addArm(&g.texts, true, ea.open, what, &.{}, r) };
@@ -4901,12 +4953,12 @@ pub const Gen = struct {
         }
         // Keys hole.
         g.table = .keys;
-        const list = try g.listExpr(id, "m");
+        const list = try g.listExpr(id, "boink_m");
         const kc = g.exprCode(ea.key.?);
         try g.scope.append(g.a, .{ .name = info.item_name, .kind = .{ .item = id } });
         const kb = if (info.keep) |pc| try g.bindings(&.{ kc, pc }, info.item_name) else try g.bindings(&.{kc}, info.item_name);
         g.scope.shrinkRetainingCapacity(g.scope.items.len - 1);
-        var klines = try g.prelude(kb, "m");
+        var klines = try g.prelude(kb, "boink_m");
         var kr: Buf = .{};
         if (info.keep) |pc| {
             // Indexed keys "\u(01)<index> <key>" of the kept items: the host puts the source index in the env (5.12).
@@ -4920,9 +4972,9 @@ pub const Gen = struct {
             g.markEnv();
             const at = if (g.component) blk: {
                 g.markScope();
-                break :blk try g.print("d + scope.step + {d}", .{info.depth});
-            } else if (info.depth == 0) "d" else try g.print("d + {d}", .{info.depth});
-            try kr.f(g.a, "boink_range({s}, env, {s}).map(|{s}| ", .{ list, at, info.item_name });
+                break :blk try g.print("boink_d + boink_sc.step + {d}", .{info.depth});
+            } else if (info.depth == 0) "boink_d" else try g.print("boink_d + {d}", .{info.depth});
+            try kr.f(g.a, "boink_range({s}, boink_env, {s}).map(|{s}| ", .{ list, at, info.item_name });
             try kr.buf(g.a, try g.wrapped("boink_str", kc));
             try kr.s(g.a, ")");
         }
@@ -4966,11 +5018,11 @@ pub const Gen = struct {
                 // No kept item.
                 const pb = try g.bindings(&.{pc}, null);
                 edeps |= try g.boundBits(pb);
-                elines = try g.withKeep(try g.prelude(pb, "m"), pc);
-                try r.f(g.a, "boink_flag(!({s}.any(boink_keep)))", .{try g.listExpr(id, "m")});
+                elines = try g.withKeep(try g.prelude(pb, "boink_m"), pc);
+                try r.f(g.a, "boink_flag(!({s}.any(boink_keep)))", .{try g.listExpr(id, "boink_m")});
             } else {
                 // A part value's type is known only where the part is used: `List.is_empty` (AW6.4).
-                if (g.eachPart(id) != null) try r.f(g.a, "boink_flag(List.is_empty({s}))", .{try g.listExpr(id, "m")}) else try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "m")});
+                if (g.eachPart(id) != null) try r.f(g.a, "boink_flag(List.is_empty({s}))", .{try g.listExpr(id, "boink_m")}) else try r.f(g.a, "boink_flag({s}.is_empty())", .{try g.listExpr(id, "boink_m")});
             }
             g.next_deps = if (g.component) ALL_FIELDS else edeps;
             const h = try g.addArm(&g.texts, true, ea.open, "{#each} {:else}", elines, r);
@@ -5081,7 +5133,7 @@ pub const Gen = struct {
         var full: std.ArrayList([]const u8) = .empty;
         try full.append(g.a, p.root.field);
         try full.appendSlice(g.a, p.path);
-        const result = try g.pathUpdate("m", full.items, try Buf.of(g.a, rhs));
+        const result = try g.pathUpdate("boink_m", full.items, try Buf.of(g.a, rhs));
         g.next_deps = wbits;
         const idx = try g.addArm(&g.acts, false, pos, what, lines, result);
         try g.ex_handlers.append(g.a, .{ .pos = pos, .what = what, .deps = wbits });
@@ -5104,8 +5156,8 @@ pub const Gen = struct {
         const info = g.eaches.items[id];
         const win = info.win.?;
         const we = ea.window.?;
-        const list = try g.listExpr(id, "m");
-        const wexpr = try g.readPlace(win, "m");
+        const list = try g.listExpr(id, "boink_m");
+        const wexpr = try g.readPlace(win, "boink_m");
         const wbits = try g.placeBits(win);
         // The key as a function of the item, and the names it reads besides the item.
         const kc = g.exprCode(ea.key.?);
@@ -5123,7 +5175,7 @@ pub const Gen = struct {
         const Plan = struct {
             fn hole(gg: *Gen, table: *std.ArrayList(Arm), tbl: Table, helper: []const u8, what: []const u8, e: *const parse.Each, kbs: []const Bound, keep: ?Code, l: []const u8, wx: []const u8, kf: Buf, deps: u64, size: bool) E!u32 {
                 gg.table = tbl;
-                var lines = try gg.prelude(kbs, "m");
+                var lines = try gg.prelude(kbs, "boink_m");
                 var c: Buf = .{};
                 if (keep) |pc| {
                     lines = try gg.withKeep(lines, pc);
@@ -5161,11 +5213,11 @@ pub const Gen = struct {
         g.table = .texts;
         g.markEnv();
         g.next_deps = 0;
-        const at_place = try g.addArm(&g.texts, false, ea.open, "window place", &.{}, try Buf.of(g.a, "if (Lift.window_is_gap(env, d)) \"1\" else \"0\""));
+        const at_place = try g.addArm(&g.texts, false, ea.open, "window place", &.{}, try Buf.of(g.a, "if (Lift.window_is_gap(boink_env, boink_d)) \"1\" else \"0\""));
         g.table = .texts;
         g.markEnv();
         g.next_deps = wbits;
-        const gap = try g.addArm(&g.texts, false, ea.open, "window gap", &.{}, try Buf.of(g.a, try g.sizeText(try g.print("Lift.window_gap(env, d, {s})", .{wexpr}))));
+        const gap = try g.addArm(&g.texts, false, ea.open, "window gap", &.{}, try Buf.of(g.a, try g.sizeText(try g.print("Lift.window_gap(boink_env, boink_d, {s})", .{wexpr}))));
         // The item, with the pin handlers on its root element. The window handlers sit at
         // `window={...}`, where the item and its index are in scope.
         if (w.pin != null and itemRoot(g.src, ea.body) == null)
@@ -5175,13 +5227,13 @@ pub const Gen = struct {
         var item = try g.single(body, ea.open, "an `{#each}` item");
         g.table = .acts;
         g.uses_ev[@intFromEnum(Table.acts)] = true;
-        const scroll = try g.windowHandler(w.scroll, we.span.start, try g.print("{s}, window", .{w.scroll}), &.{}, try g.print("Lift.window_scrolled({s}, ev)", .{wexpr}), wbits);
+        const scroll = try g.windowHandler(w.scroll, we.span.start, try g.print("{s}, window", .{w.scroll}), &.{}, try g.print("Lift.window_scrolled({s}, boink_ev)", .{wexpr}), wbits);
         try g.pending_scroll.append(g.a, .{ .box = box, .on = scroll });
         if (w.pin) |pin| {
             if (item != .el) return g.fail(ea.open, "WINDOW ITEM ROOT", "The item of a windowed each is one element: it gets the focus handlers (`{s}`, `{s}`) that keep a focused row mounted. A component is not one.", .{ pin.in, pin.out });
             g.table = .acts;
             const pb = try g.bindings(&.{kc}, null);
-            const plines = try g.prelude(pb, "m");
+            const plines = try g.prelude(pb, "boink_m");
             var key: Buf = .{};
             try key.buf(g.a, try g.wrapped("boink_str", kc));
             const at = try g.envIdx(0);
@@ -5325,7 +5377,7 @@ pub const Gen = struct {
     /// call over the values of the parts around it.
     fn awaitStart(g: *Gen, id: u32) E![]const u8 {
         const aw = g.awaits.items[id];
-        if (aw.outer == null) return if (g.component) g.print("boink_await_{d}(scope, props)", .{id}) else g.print("boink_await_{d}", .{id});
+        if (aw.outer == null) return if (g.component) g.print("boink_await_{d}(boink_sc, boink_props)", .{id}) else g.print("boink_await_{d}", .{id});
         return g.startCall(id);
     }
 
@@ -5335,8 +5387,8 @@ pub const Gen = struct {
         const aw = g.awaits.items[id];
         // In a component (AW6.3) the task and the parts take `scope, props` first.
         const vs = try g.partArgs(try g.partChain(aw.outer));
-        const outer = if (g.component) try g.print("scope, props{s}{s}", .{ if (vs.len > 0) ", " else "", vs }) else vs;
-        const task = if (outer.len == 0) try g.print("boink_task_{d}", .{id}) else try g.print("|m, env, d| boink_task_{d}({s}, m, env, d)", .{ id, outer });
+        const outer = if (g.component) try g.print("boink_sc, boink_props{s}{s}", .{ if (vs.len > 0) ", " else "", vs }) else vs;
+        const task = if (outer.len == 0) try g.print("boink_task_{d}", .{id}) else try g.print("|boink_m, boink_env, boink_d| boink_task_{d}({s}, boink_m, boink_env, boink_d)", .{ id, outer });
         var parts: [2][]const u8 = undefined;
         for ([_]?u32{ aw.then_, aw.catch_ }, 0..) |op, k| parts[k] = if (op) |p|
             (if (outer.len == 0) try g.print("boink_part_{d}", .{p}) else try g.print("|boink_r| boink_part_{d}({s}, boink_r)", .{ p, outer }))
@@ -5525,8 +5577,8 @@ pub const Gen = struct {
             }.f;
             // In a component (AW6.3) the task reads the component's state and props through
             // `scope` and `props`.
-            const sp = if (g.component) try g.print("{s}scope, {s}props, ", .{ un(bt, "scope"), un(bt, "props") }) else "";
-            const head = try g.print("boink_task_{d} = |{s}{s}{s}{s}m, {s}env, {s}d|", .{ id, sp, vs, if (vs.len > 0) ", " else "", un(bt, "m"), un(bt, "env"), un(bt, "d") });
+            const sp = if (g.component) try g.print("{s}boink_sc, {s}boink_props, ", .{ un(bt, "boink_sc"), un(bt, "boink_props") }) else "";
+            const head = try g.print("boink_task_{d} = |{s}{s}{s}{s}boink_m, {s}boink_env, {s}boink_d|", .{ id, sp, vs, if (vs.len > 0) ", " else "", un(bt, "boink_m"), un(bt, "boink_env"), un(bt, "boink_d") });
             if (aw.task_lines.len == 0) {
                 var b: Buf = .{};
                 try b.f(a, "{s} ", .{head});
@@ -5543,7 +5595,7 @@ pub const Gen = struct {
             if (aw.outer == null) {
                 try o.ln(a, 0, "");
                 // In a component, a function of `scope, props`: each use has its own start.
-                try o.ln(a, 0, try g.print("boink_await_{d} = {s}{s}", .{ id, if (g.component) "|scope, props| " else "", try g.startCall(@intCast(id)) }));
+                try o.ln(a, 0, try g.print("boink_await_{d} = {s}{s}", .{ id, if (g.component) "|boink_sc, boink_props| " else "", try g.startCall(@intCast(id)) }));
             }
         }
         const Tbl = struct { list: []const Arm, name: []const u8, extra: []const u8, what: []const u8 };
@@ -5555,8 +5607,8 @@ pub const Gen = struct {
             const tbls = [_]Tbl{
                 .{ .list = g.texts.items, .name = try g.print("boink_texts_p{d}", .{p}), .extra = "", .what = "text hole" },
                 .{ .list = g.keys.items, .name = try g.print("boink_keys_p{d}", .{p}), .extra = "", .what = "keys hole" },
-                .{ .list = g.acts.items, .name = try g.print("boink_acts_p{d}", .{p}), .extra = "ev", .what = "handler" },
-                .{ .list = g.acts_with.items, .name = try g.print("boink_acts_with_p{d}!", .{p}), .extra = "ev boink_ctx", .what = "handler" },
+                .{ .list = g.acts.items, .name = try g.print("boink_acts_p{d}", .{p}), .extra = "boink_ev", .what = "handler" },
+                .{ .list = g.acts_with.items, .name = try g.print("boink_acts_with_p{d}!", .{p}), .extra = "boink_ev boink_ctx", .what = "handler" },
             };
             for (tbls) |t| {
                 var text: std.ArrayList(u8) = .empty;
@@ -5573,9 +5625,9 @@ pub const Gen = struct {
                 if (n == 0) continue;
                 var ps: std.ArrayList(u8) = .empty;
                 try ps.appendSlice(a, "boink_i, ");
-                if (g.component) for ([_][]const u8{ "scope", "props" }) |w| try ps.print(a, "{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
+                if (g.component) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| try ps.print(a, "{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
                 try ps.appendSlice(a, try g.partParams(chain, text.items));
-                var names = std.mem.splitScalar(u8, "m env d", ' ');
+                var names = std.mem.splitScalar(u8, "boink_m boink_env boink_d", ' ');
                 while (names.next()) |w| try ps.print(a, ", {s}{s}", .{ if (usesWord(text.items, w)) "" else "_", w });
                 var ex = std.mem.tokenizeScalar(u8, t.extra, ' ');
                 while (ex.next()) |w| try ps.print(a, ", {s}{s}", .{ if (usesWord(text.items, w)) "" else "_", w });
@@ -5613,7 +5665,7 @@ pub const Gen = struct {
                 try tb.s(a, ")");
             }
             var pp: std.ArrayList(u8) = .empty;
-            if (C) for ([_][]const u8{ "scope", "props" }) |w| try pp.print(a, "{s}{s}, ", .{ if (usesWord(tb.text.items, w)) "" else "_", w });
+            if (C) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| try pp.print(a, "{s}{s}, ", .{ if (usesWord(tb.text.items, w)) "" else "_", w });
             try pp.appendSlice(a, try g.partParams(chain, tb.text.items));
             try o.ln(a, 0, "");
             try o.ln(a, 0, try g.print("boink_part_{d} = |{s}|", .{ p, pp.items }));
@@ -5631,8 +5683,8 @@ pub const Gen = struct {
     fn params(g: *Gen, t: Table) ![]const u8 {
         const k = @intFromEnum(t);
         const env = g.envParams(k);
-        if (!g.component) return g.print("boink_i, m, {s}", .{env});
-        return g.print("boink_i, {s}, {s}, m, {s}", .{ if (g.uses_scope[k]) "scope" else "_scope", if (g.uses_props[k]) "props" else "_props", env });
+        if (!g.component) return g.print("boink_i, boink_m, {s}", .{env});
+        return g.print("boink_i, {s}, {s}, boink_m, {s}", .{ if (g.uses_scope[k]) "boink_sc" else "_boink_sc", if (g.uses_props[k]) "boink_props" else "_boink_props", env });
     }
 
     fn table_(g: *Gen, o: *Out, name: []const u8, sig: ?[]const u8, ps: []const u8, arms: []const Arm, what: []const u8) !void {
@@ -5651,15 +5703,15 @@ pub const Gen = struct {
             try text.append(g.a, '\n');
         };
         // BG1: the model, `_m` when no arm reads it (an `{#each}`'s outer-fields hole alone, `0 => ""`).
-        if (part == null and !usesWord(text.items, "m")) if (std.mem.indexOf(u8, ps, ", m, ")) |at| {
-            ps = try g.print("{s}, _m, {s}", .{ ps[0..at], ps[at + 5 ..] });
+        if (part == null and !usesWord(text.items, "boink_m")) if (std.mem.indexOf(u8, ps, ", boink_m, ")) |at| {
+            ps = try g.print("{s}, _boink_m, {s}", .{ ps[0..at], ps[at + ", boink_m, ".len ..] });
         };
         // With awaits, the arms of the parts are in tables of their own (AW3), and the
         // per-table use marks count them: scan the arms of the root table instead.
         if (part == null and g.parts.items.len > 0) {
-            const env: []const u8 = if (usesWord(text.items, "env")) "env, d" else if (usesWord(text.items, "d")) "_env, d" else "_env, _d";
+            const env: []const u8 = if (usesWord(text.items, "boink_env")) "boink_env, boink_d" else if (usesWord(text.items, "boink_d")) "_boink_env, boink_d" else "_boink_env, _boink_d";
             // In a component (AW6.3) `scope` and `props` too: the part arms mark them.
-            if (g.component) for ([_][]const u8{ "scope", "props" }) |w| {
+            if (g.component) for ([_][]const u8{ "boink_sc", "boink_props" }) |w| {
                 const want = try g.print("{s}{s}, ", .{ if (usesWord(text.items, w)) "" else "_", w });
                 for ([_][]const u8{ try g.print("_{s}, ", .{w}), try g.print("{s}, ", .{w}) }) |have| if (std.mem.indexOf(u8, ps, try g.print(", {s}", .{have}))) |at| {
                     ps = try g.print("{s}, {s}{s}", .{ ps[0..at], want, ps[at + 2 + have.len ..] });
@@ -5667,7 +5719,7 @@ pub const Gen = struct {
                 };
             };
             // The env and depth parameters, before `ev` in a handler table.
-            for ([_][]const u8{ ", _env, _d", ", _env, d", ", env, d" }) |sfx| if (std.mem.indexOf(u8, ps, sfx)) |at| {
+            for ([_][]const u8{ ", _boink_env, _boink_d", ", _boink_env, boink_d", ", boink_env, boink_d" }) |sfx| if (std.mem.indexOf(u8, ps, sfx)) |at| {
                 ps = try g.print("{s}, {s}{s}", .{ ps[0..at], env, ps[at + sfx.len ..] });
                 break;
             };
@@ -5766,8 +5818,8 @@ pub const Gen = struct {
                 try o.ln(a, 0, "# The items of a keys call: all, or the range the host asks for after the env");
                 try o.ln(a, 0, "# entries of the each, a start and a count (a drop self reads the writer's key).");
                 try o.ln(a, 0, "boink_range : List(a), List(U64), U64 -> List(a)");
-                try o.ln(a, 0, "boink_range = |boink_xs, env, boink_at|");
-                try o.ln(a, 1, "match (env.get(boink_at), env.get(boink_at + 1)) {");
+                try o.ln(a, 0, "boink_range = |boink_xs, boink_env, boink_at|");
+                try o.ln(a, 1, "match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {");
                 try o.ln(a, 2, "(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })");
                 try o.ln(a, 2, "_ => boink_xs");
                 try o.ln(a, 1, "}");
@@ -5816,7 +5868,7 @@ pub const Gen = struct {
                 g.eaches.items[sel.root.item].used_over = true;
             };
         }
-        const sa = if (g.component) "scope, " else "";
+        const sa = if (g.component) "boink_sc, " else "";
         for (g.eaches.items, 0..) |info, id| {
             if (!(info.used_item or info.used_over or info.used_drop)) continue;
             const loc = try g.locStr(info.node.open);
@@ -5828,25 +5880,25 @@ pub const Gen = struct {
             if (info.used_item) if (g.eachPart(@intCast(id))) |p| {
                 // An each over a part value (AW6.4): the item is read from the value by its env index.
                 // `List.get`, not the method: the value's type is known only where the part is used.
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, env, d| List.get({s}, {s}) ?? {s}", .{ id, sa, p, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_v{d}, boink_env, boink_d| List.get({s}, {s}) ?? {s}", .{ id, sa, p, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             } else {
                 if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_item_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, info.item_type.? }));
-                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}m, env, d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "m"), idx, crash_ }));
+                try o.ln(a, 0, try g.print("boink_item_{d} = |{s}boink_m, boink_env, boink_d| {s}.get({s}) ?? {s}", .{ id, sa, try g.listExpr(@intCast(id), "boink_m"), idx, crash_ }));
                 sep = true;
             };
             if (info.used_over) {
                 if (sep) try o.ln(a, 0, "");
                 if (info.item_type != null and !g.component) try o.ln(a, 0, try g.print("boink_over_{d} : {s}, List(U64), U64, ({s} -> {s}) -> {s}", .{ id, g.model, info.item_type.?, info.item_type.?, g.model }));
                 const upd = try g.print(".update({s}, boink_f) ?? {s}", .{ idx, crash_ });
-                try o.ln(a, 0, try g.print("boink_over_{d} = |{s}m, env, d, boink_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                try o.ln(a, 0, try g.print("boink_over_{d} = |{s}boink_m, boink_env, boink_d, boink_f| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_drop) {
                 if (sep) try o.ln(a, 0, "");
                 if (!g.component) try o.ln(a, 0, try g.print("boink_drop_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
                 const upd = try g.print(".drop_at({s})", .{idx});
-                try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}m, env, d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
+                try o.ln(a, 0, try g.print("boink_drop_{d} = |{s}boink_m, boink_env, boink_d| {s}", .{ id, sa, try g.listWrite(info, upd) }));
                 sep = true;
             }
             if (info.used_sel or info.used_select) {
@@ -5855,10 +5907,10 @@ pub const Gen = struct {
                 if (info.used_sel) {
                     if (sep) try o.ln(a, 0, "");
                     if (!g.component) try o.ln(a, 0, try g.print("boink_sel_{d} : {s}, List(U64), U64 -> Bool", .{ id, g.model }));
-                    try o.ln(a, 0, try g.print("boink_sel_{d} = |{s}m, env, d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
+                    try o.ln(a, 0, try g.print("boink_sel_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
                     var b = try g.wrapped("boink_str", kc);
-                    try b.f(a, " == {s}", .{try g.readPlace(sel, "m")});
+                    try b.f(a, " == {s}", .{try g.readPlace(sel, "boink_m")});
                     try o.lines(a, 1, b);
                     try o.ln(a, 0, "}");
                     sep = true;
@@ -5867,9 +5919,9 @@ pub const Gen = struct {
                     sep = true;
                     try o.ln(a, 0, "");
                     if (!g.component) try o.ln(a, 0, try g.print("boink_select_{d} : {s}, List(U64), U64 -> {s}", .{ id, g.model, g.model }));
-                    try o.ln(a, 0, try g.print("boink_select_{d} = |{s}m, env, d| {{", .{ id, sa }));
-                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}m, env, d)", .{ info.item_name, id, sa }));
-                    try o.lines(a, 1, try g.writePlace("m", sel, try g.wrapped("boink_str", kc), false));
+                    try o.ln(a, 0, try g.print("boink_select_{d} = |{s}boink_m, boink_env, boink_d| {{", .{ id, sa }));
+                    try o.ln(a, 1, try g.print("{s} = boink_item_{d}({s}boink_m, boink_env, boink_d)", .{ info.item_name, id, sa }));
+                    try o.lines(a, 1, try g.writePlace("boink_m", sel, try g.wrapped("boink_str", kc), false));
                     try o.ln(a, 0, "}");
                 }
             }
@@ -5881,8 +5933,8 @@ pub const Gen = struct {
                 try o.ln(a, 0, try g.print("boink_zoom_{d} = {{", .{id}));
                 try o.ln(a, 1, try g.print("get: boink_item_{d},", .{id}));
                 try o.ln(a, 1, try g.print("over: boink_over_{d},", .{id}));
-                try o.ln(a, 1, try g.print("take!: |boink_s, env, d, boink_k!| boink_k!(boink_s, boink_item_{d}(boink_s, env, d)),", .{id}));
-                try o.ln(a, 1, try g.print("put: |boink_s, env, d, boink_a| boink_over_{d}(boink_s, env, d, |_| boink_a),", .{id}));
+                try o.ln(a, 1, try g.print("take!: |boink_s, boink_env, boink_d, boink_k!| boink_k!(boink_s, boink_item_{d}(boink_s, boink_env, boink_d)),", .{id}));
+                try o.ln(a, 1, try g.print("put: |boink_s, boink_env, boink_d, boink_a| boink_over_{d}(boink_s, boink_env, boink_d, |_| boink_a),", .{id}));
                 try o.ln(a, 1, "step: 0,");
                 try o.ln(a, 1, "list: Err(Pass),");
                 try o.ln(a, 1, "drop: Err(Pass),");
@@ -5898,10 +5950,10 @@ pub const Gen = struct {
             for (g.over_fields.items, 0..) |fname, i| {
                 if (i > 0) try o.ln(a, 0, "");
                 if (g.component) {
-                    try o.ln(a, 0, try g.print("boink_over_{s} = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| {{ ..boink_s, {s}: boink_f(boink_s.{s}) }})", .{ fname, fname, fname }));
+                    try o.ln(a, 0, try g.print("boink_over_{s} = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| {{ ..boink_s, {s}: boink_f(boink_s.{s}) }})", .{ fname, fname, fname }));
                 } else {
                     if (g.fieldType(fname)) |t| try o.ln(a, 0, try g.print("boink_over_{s} : {s}, ({s} -> {s}) -> {s}", .{ fname, g.model, t, t, g.model }));
-                    try o.ln(a, 0, try g.print("boink_over_{s} = |m, boink_f| {{ ..m, {s}: boink_f(m.{s}) }}", .{ fname, fname, fname }));
+                    try o.ln(a, 0, try g.print("boink_over_{s} = |boink_m, boink_f| {{ ..boink_m, {s}: boink_f(boink_m.{s}) }}", .{ fname, fname, fname }));
                 }
             }
         }
@@ -5950,14 +6002,14 @@ pub const Gen = struct {
             try o.ln(a, 0, "# ---- handlers ----");
             const ret = if (g.acts_mask) try g.print("({s}, U64)", .{g.model}) else g.model;
             const sig: ?[]const u8 = if (g.component) null else try g.print("U64, {s}, List(U64), U64, Str -> {s}", .{ g.model, ret });
-            const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "ev" else "_ev" });
+            const ps = try g.print("{s}, {s}", .{ try g.params(.acts), if (g.uses_ev[@intFromEnum(Table.acts)]) "boink_ev" else "_boink_ev" });
             try g.table_(&o, "boink_acts", sig, ps, g.acts.items, "handler");
         }
         if (mainArms(g.acts_with.items) > 0) {
             try o.ln(a, 0, "");
             try o.ln(a, 0, "# ---- handlers with a Ctx ----");
             const sig = try g.print("U64, {s}, List(U64), U64, Str, Ctx({s}) => {s}", .{ g.model, g.model, g.model });
-            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "ev" else "_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
+            const ps = try g.print("{s}, {s}, {s}", .{ try g.params(.acts_with), if (g.uses_ev[@intFromEnum(Table.acts_with)]) "boink_ev" else "_boink_ev", if (g.uses_ctx) "boink_ctx" else "_boink_ctx" });
             try g.table_(&o, "boink_acts_with!", sig, ps, g.acts_with.items, "handler");
         }
 
@@ -5971,15 +6023,15 @@ pub const Gen = struct {
         try o.ln(a, 0, "# ---- tree ----");
         if (g.component) {
             if (mainArms(g.texts.items) > 0) {
-                try o.ln(a, 0, "boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)");
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.keys.items) > 0) {
-                try o.ln(a, 0, "boink_k = |scope, props, boink_i| |m, env, d| boink_keys(boink_i, scope, props, m, env, d)");
+                try o.ln(a, 0, "boink_k = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)");
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts.items) > 0) {
-                try o.ln(a, 0, "boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))");
+                try o.ln(a, 0, "boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))");
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -5988,27 +6040,27 @@ pub const Gen = struct {
                 try o.ln(a, 0, "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)");
                 try o.ln(a, 0, "");
             }
-            try o.ln(a, 0, "boink_view = |scope, props|");
+            try o.ln(a, 0, "boink_view = |boink_sc, boink_props|");
         } else {
             if (mainArms(g.texts.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_t : U64 -> ({s}, List(U64), U64 -> Str)", .{g.model}));
-                try o.ln(a, 0, "boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)");
+                try o.ln(a, 0, "boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)");
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.keys.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_k : U64 -> ({s}, List(U64), U64 -> List(Str))", .{g.model}));
-                try o.ln(a, 0, "boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)");
+                try o.ln(a, 0, "boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)");
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts.items) > 0) {
                 // The view's handler drops the arm mask: only the op list carries arm sets.
                 try o.ln(a, 0, try g.print("boink_on : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, try g.print("boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev){s}))", .{if (g.acts_mask) ".0" else ""}));
+                try o.ln(a, 0, try g.print("boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev){s}))", .{if (g.acts_mask) ".0" else ""}));
                 try o.ln(a, 0, "");
             }
             if (mainArms(g.acts_with.items) > 0) {
                 try o.ln(a, 0, try g.print("boink_on_with : Str, U8, U64 -> Attr({s})", .{g.model}));
-                try o.ln(a, 0, "boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))");
+                try o.ln(a, 0, "boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))");
                 try o.ln(a, 0, "");
             }
             if (g.used_scope) {
@@ -6245,7 +6297,7 @@ pub const Gen = struct {
         _ = try g.specList(&.{root});
         const C = g.component;
         const M = g.model;
-        const sp = if (C) "scope, props, " else "";
+        const sp = if (C) "boink_sc, boink_props, " else "";
         const any_with = mainArms(g.acts_with.items) > 0;
         // An await in the op list (op 17), a plain view (its awaits, AW11) or a component (its
         // `ops` takes the settle, AW6.3a): `ops` takes the platform's settle, and each op gets it.
@@ -6328,10 +6380,10 @@ pub const Gen = struct {
                 var reads_scope = false;
                 var reads_props = false;
                 for (g.comp_ops.items) |c| {
-                    reads_scope = reads_scope or usesWord(c, "scope");
-                    reads_props = reads_props or usesWord(c, "props");
+                    reads_scope = reads_scope or usesWord(c, "boink_sc");
+                    reads_props = reads_props or usesWord(c, "boink_props");
                 }
-                comp_sp = try g.print("{s}scope, {s}props, ", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_" });
+                comp_sp = try g.print("{s}boink_sc, {s}boink_props, ", .{ if (reads_scope) "" else "_", if (reads_props) "" else "_" });
             }
             try o.ln(a, 0, try g.print("boink_comp = |{s}boink_n, boink_cx, boink_st, boink_settle!|", .{comp_sp}));
             try o.ln(a, 1, "match boink_n {");
@@ -6392,7 +6444,7 @@ pub const Gen = struct {
             try o.ln(a, 0, "# The start gets the model and the env of the call: a task binds the items it reads there.");
             try o.ln(a, 0, try g.print("boink_aw = |{s}boink_j, boink_cx, boink_settle!| {{", .{sp}));
             try o.ln(a, 1, "boink_s = match boink_j {");
-            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(scope, props)" else "" }));
+            for (g.awaits.items, 0..) |aw, id| if (aw.outer == null) try o.ln(a, 2, try g.print("{d} => boink_await_{d}{s}", .{ id, id, if (C) "(boink_sc, boink_props)" else "" }));
             try o.ln(a, 2, try g.print("_ => crash \"boink: no await ${{boink_j.to_str()}} in {s}\"", .{g.opts.file}));
             try o.ln(a, 1, "}");
             try o.ln(a, 1, "Box.box(");
@@ -6412,7 +6464,7 @@ pub const Gen = struct {
         const ox = if (settles and !g.op_settle and g.branch_tables.items.len == 0) ", _boink_settle!" else sx;
         // BG2: in a component every arm below but the last reads `scope, props`; with none of them, `_scope, _props`.
         const op_arms = mainArms(g.texts.items) > 0 or mainArms(g.keys.items) > 0 or g.branch_tables.items.len > 0 or g.op_settle or mainArms(g.acts.items) > 0 or any_with;
-        const op_sp = if (C and !op_arms) "_scope, _props, " else sp;
+        const op_sp = if (C and !op_arms) "_boink_sc, _boink_props, " else sp;
         try o.ln(a, 0, try g.print("boink_op = |{s}boink_o, {s}, boink_st{s}| {{", .{ op_sp, cx, ox }));
         try o.ln(a, 1, "boink_code = boink_o.c");
         try o.ln(a, 1, "match boink_code {");
@@ -6432,7 +6484,7 @@ pub const Gen = struct {
         }
         if (g.branch_tables.items.len > 0) {
             const br = if (C)
-                try g.print("Template.{{ ops: boink_list(scope, props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{sx})
+                try g.print("Template.{{ ops: boink_list(boink_sc, boink_props, boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s}), gates: [] }}", .{sx})
             else if (g.raw_ops.items.len > 0)
                 try g.print("boink_tmpl(boink_branch(boink_o.j, boink_c.ev), boink_cx, boink_st{s})", .{sx})
             else
@@ -6446,7 +6498,7 @@ pub const Gen = struct {
             const ab = try g.print("boink_ab({s}boink_o.i{s})", .{ sp, if (g.acts_mask) ", boink_cx" else "" });
             const wb = "Box.box(|boink_c| Box.box(boink_acts_with!(boink_o.i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev, boink_cx(boink_c.block))))";
             const act = if (!any_with) ab else if (mainArms(g.acts.items) == 0) wb else try g.print("if (boink_o.j == 1) {s} else {s}", .{ wb, ab });
-            const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, scope.modes) else boink_code" else "boink_code";
+            const code = if (C) "if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code" else "boink_code";
             try o.ln(a, 2, try g.print("8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => {{ code: {s}, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: {s}, branch: boink_st.branch }}", .{ code, act }));
         }
         try o.ln(a, 2, "_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }");
@@ -6494,7 +6546,7 @@ pub const Gen = struct {
         if (C) {
             // A component's `ops` takes the settle of its parent's `ops` (AW6.3a, D1), `_` when
             // nothing in it settles.
-            try o.ln(a, 0, try g.print("boink_template = |scope, props, boink_cx, boink_st, {s}| boink_list(scope, props, boink_spec_0, boink_cx, boink_st{s})", .{ st, sx }));
+            try o.ln(a, 0, try g.print("boink_template = |boink_sc, boink_props, boink_cx, boink_st, {s}| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st{s})", .{ st, sx }));
         } else {
             try o.ln(a, 0, try g.print("boink_template : (U32 -> Ctx({s})), (U32, View({s}) => {{}}) -> Template({s})", .{ M, M, M }));
             if (has_raw) {
@@ -6507,11 +6559,11 @@ pub const Gen = struct {
 
     /// The model with the list of `info` changed by `op` (`.update(...)`).
     fn listWrite(g: *Gen, info: EachInfo, op: []const u8) ![]const u8 {
-        const sa = if (g.component) "scope, " else "";
+        const sa = if (g.component) "boink_sc, " else "";
         switch (info.src.root) {
             .field => |fname| {
                 // { ..m, f: { ..m.f, a: m.f.a<op> } }, through the scope in a component.
-                const base = if (g.component) "boink_s" else "m";
+                const base = if (g.component) "boink_s" else "boink_m";
                 var cur = try g.print("{s}.{s}", .{ base, fname });
                 var pre: std.ArrayList(u8) = .empty;
                 var post: std.ArrayList(u8) = .empty;
@@ -6523,7 +6575,7 @@ pub const Gen = struct {
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
                 const body = try g.print("{s}{s}{s}{s}", .{ pre.items, cur, op, post.items });
-                if (g.component) return g.print("(scope.over)(m, env, d, |boink_s| {s})", .{body});
+                if (g.component) return g.print("(boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| {s})", .{body});
                 return body;
             },
             .item => |j| {
@@ -6535,7 +6587,7 @@ pub const Gen = struct {
                     try post.appendSlice(g.a, " }");
                     cur = try g.print("{s}.{s}", .{ cur, p });
                 }
-                return g.print("boink_over_{d}({s}m, env, d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
+                return g.print("boink_over_{d}({s}boink_m, boink_env, boink_d, |boink_x| {s}{s}{s}{s})", .{ j, sa, pre.items, cur, op, post.items });
             },
             // An each over a part value has no write (AW6.4): the analysis reports it.
             .model, .part => unreachable,
@@ -6691,13 +6743,16 @@ pub fn compile(a: Allocator, src: []const u8, opts: Options, diag: *Diag) E!Outp
             break;
         }
     } else return diag.report(file.scripts[pk].body.start, "NO MODEL", "`<script>` has no type alias `{s} : {{ ... }}`.", .{g.model});
-    // A field is a local of the generated code (`d = m.d`): it must not be one of its names.
-    for (g.fields) |fl| if (g.isReserved(fl.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
+    // A field is a local of the generated code (`count = boink_m.count`): it must not be one of its names.
+    for (g.fields) |fl| if (g.isReserved(fl.name) or std.mem.startsWith(u8, fl.name, "boink_")) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "The field `{s}` of `{s}` is a name of the generated code: rename the field.", .{ fl.name, g.model });
     if (g.component) for (pinfo.aliases) |al| if (std.mem.eql(u8, al.name, "Props")) {
         g.props = (try parse.recordFields(a, al.body)) orelse return diag.report(file.scripts[pk].body.start, "PROPS", "`Props` is not a record type.", .{});
         for (g.props) |p| if (g.isField(p.name)) return diag.report(file.scripts[pk].body.start, "NAME CLASH", "`{s}` is a field of `{s}` and of `Props`: rename one.", .{ p.name, g.model });
     };
     // Name clashes (4.4).
+    var script_names: std.ArrayList([]const u8) = .empty;
+    for (infos.items) |inf| for (inf.names) |n| try script_names.append(a, n.text(src));
+    g.script_names = script_names.items;
     for (infos.items) |inf| for (inf.names) |n| {
         const name = n.text(src);
         if (g.isField(name)) return diag.report(n.start, "NAME CLASH", "`{s}` is a field of `{s}` and a definition in `<script>`: rename one.", .{ name, g.model });
@@ -7125,13 +7180,13 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
     const src = head ++ "<main><input oninput={|v| s = v} /><input onchange={|_| n = n + 1} /><input onblur={|t| event = t} /><input bind:value={event} /></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-    for ([_][]const u8{ "v = ev\n", "{ ..$boink_m, s: v }", "t = ev\n", "{ ..$boink_m, event: t }", "{ ..$boink_m, event: boink_bound }" }) |n|
+    for ([_][]const u8{ "v = boink_ev\n", "{ ..$boink_m, s: v }", "t = boink_ev\n", "{ ..$boink_m, event: t }", "{ ..$boink_m, event: boink_bound }" }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
         };
-    try std.testing.expect(std.mem.indexOf(u8, out.roc, "event = ev") == null);
-    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, out.roc, " = ev\n"));
+    try std.testing.expect(std.mem.indexOf(u8, out.roc, "event = boink_ev") == null);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, out.roc, " = boink_ev\n"));
     // Errors: the title, the start of the text, and the place.
     const Case = struct { body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
     const cases = [_]Case{
@@ -7143,7 +7198,7 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
         // Shadowing (4.4): a field, a reserved name, a template name, a `<script>` name.
         .{ .body = "<main><b onclick={|n| s = \"\"}>x</b></main>", .title = "NAME CLASH", .text = "`n` is the parameter of this handler and a field of `Model` (M.boink:2:11)", .at = "n| s" },
         .{ .body = "<main><b onclick={|ctx| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ctx` is the parameter of this handler and a name of the generated code (the `Ctx` parameter of a handler): rename the parameter, for example `ctx_arg`.", .at = "ctx|" },
-        .{ .body = "<main><b onclick={|ev| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`ev` is the parameter of this handler and a name of the generated code (the event data parameter of the handler functions): rename the parameter, for example `ev_arg`.", .at = "ev|" },
+        .{ .body = "<main><b onclick={|model| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "`model` is the parameter of this handler and a name of the generated code (the model parameter of a handler): rename the parameter, for example `model_arg`.", .at = "model|" },
         .{ .body = "<main>{#key s as k}<b onclick={|k| n = 1}>x</b>{/key}</main>", .title = "NAME CLASH", .text = "`k` is the parameter of this handler and a name of the template (M.boink:7:18)", .at = "k| n" },
         .{ .body = "<main><b onclick={|boink_x| n = 1}>x</b></main>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code", .at = "boink_x" },
         .{ .body = "<main><b onclick={|if| n = 1}>x</b></main>", .title = "HANDLER PARAMETER", .text = "`if` is a Roc keyword", .at = "if|" },
@@ -7162,6 +7217,70 @@ test "handler parameter (4.5, boink 0.15.0): `|e|` binds the event data, `|_|` b
     }
 }
 
+test "GN1: `m`, `env`, `d`, `ev` (`scope`, `props` in a component) read with no binding are RESERVED NAME; any binder makes them the user's names; `boink_` names are errors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const head = "<script lang=\"roc\">\nModel : { count : I64, rows : List(I64), s : Str }\n</script>\n";
+    const comp = "<script lang=\"roc\" component>\nModel : { count : I64 }\n</script>\n";
+    const Bad = struct { head: []const u8, body: []const u8, title: []const u8, text: []const u8, at: []const u8 };
+    const bad = [_]Bad{
+        .{ .head = head, .body = "<p>{m.count}</p>", .title = "RESERVED NAME", .text = "`m` is not bound here: the model is `model`. Read the field as `count` (or `model.count`).", .at = "m.count" },
+        .{ .head = head, .body = "<p>{m}</p>", .title = "RESERVED NAME", .text = "`m` is not bound here: the model is `model`, and a field is read by its name.", .at = "m}" },
+        .{ .head = head, .body = "<p>{env.len()}</p>", .title = "RESERVED NAME", .text = "`env` is not bound here", .at = "env" },
+        .{ .head = head, .body = "<p title={d}>x</p>", .title = "RESERVED NAME", .text = "`d` is not bound here", .at = "d}" },
+        .{ .head = head, .body = "<b onclick={|_| s = ev}>x</b>", .title = "RESERVED NAME", .text = "`ev` is not bound here", .at = "ev}" },
+        .{ .head = comp, .body = "<p>{scope}</p>", .title = "RESERVED NAME", .text = "`scope` is not bound here", .at = "scope" },
+        .{ .head = comp, .body = "<p>{props}</p>", .title = "RESERVED NAME", .text = "`props` is not bound here", .at = "props" },
+        .{ .head = head, .body = "<p>{boink_m.count}</p>", .title = "NAME CLASH", .text = "`boink_m`: names starting with `boink_` are for the generated code", .at = "boink_m" },
+        .{ .head = head, .body = "<p>{rows.map(|boink_x| boink_x)}</p>", .title = "NAME CLASH", .text = "`boink_x`: names starting with `boink_`", .at = "boink_x|" },
+        .{ .head = head, .body = "<b onclick={|_| s = boink_env}>x</b>", .title = "NAME CLASH", .text = "`boink_env`: names starting with `boink_`", .at = "boink_env" },
+        .{ .head = head, .body = "{#snippet sn(boink_p)}<i>{boink_p}</i>{/snippet}<p>{@render sn(s)}</p>", .title = "NAME CLASH", .text = "Names starting with `boink_` are for the generated code: name the parameter differently.", .at = "boink_p)" },
+        .{ .head = "<script lang=\"roc\">\nModel : { boink_n : I64 }\n</script>\n", .body = "<p>x</p>", .title = "NAME CLASH", .text = "The field `boink_n` of `Model` is a name of the generated code", .at = "\nModel" },
+    };
+    for (bad) |c| {
+        const src = try std.mem.concat(a, u8, &.{ c.head, c.body });
+        var db: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        if (compile(a, src, .{ .file = "M.boink", .module = "M" }, &db)) |_| {
+            std.debug.print("no error: {s}\n", .{c.body});
+            return error.TestUnexpectedResult;
+        } else |_| {}
+        const m = db.items.items[0];
+        if (!std.mem.eql(u8, c.title, m.title) or !std.mem.startsWith(u8, m.body, c.text)) {
+            std.debug.print("{s}\ngot: {s}: {s}\n", .{ c.body, m.title, m.body });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(std.mem.lastIndexOf(u8, src, c.at).?, m.pos);
+    }
+    // Bound by a field, a `<script>` name, an item, a `{@const}`, a snippet parameter, a
+    // lambda, a `match` arm, a `for` pattern, a block local, a handler parameter or a
+    // multi-line string the lexer does not read: no boink error.
+    const good = [_][2][]const u8{
+        .{ "<script lang=\"roc\">\nModel : { d : I64 }\n</script>\n", "<p>{d}</p>" },
+        .{ "<script lang=\"roc\">\nModel : { n : I64 }\n\nenv : Str\nenv = \"e\"\n</script>\n", "<p>{env}</p>" },
+        .{ head, "<ul>{#each rows as m (m)}<li>{m}</li>{/each}</ul>" },
+        .{ head, "<div>{@const ev = s}<p>{ev}</p></div>" },
+        .{ head, "{#snippet sn(env)}<i>{env}</i>{/snippet}<p>{@render sn(s)}</p>" },
+        .{ head, "<p>{rows.map(|m| m + 1).len()}</p>" },
+        .{ head, "<p>{match rows.first() { Ok(d) => d.to_str() Err(_) => \"\" }}</p>" },
+        .{ head, "<p>{{\n\tvar $n = 0\n\tfor d in rows {\n\t\t$n = $n + d\n\t}\n\t$n\n}}</p>" },
+        .{ head, "<p>{{\n\tm = count\n\tm\n}}</p>" },
+        .{ head, "<b onclick={|ev| s = ev}>x</b>" },
+        .{ head, "<b onclick={|_| { d = s\n s = d }}>x</b>" },
+        .{ head, "<b onclick={|_| for m in rows { count = count + m }}>x</b>" },
+        .{ comp, "<p>{[1].map(|scope| scope + count).len()}</p>" },
+    };
+    for (good) |c| {
+        const src = try std.mem.concat(a, u8, &.{ c[0], c[1] });
+        var db: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
+        _ = compile(a, src, .{ .file = "M.boink", .module = "M" }, &db) catch {
+            const m = db.items.items[0];
+            std.debug.print("{s}\ngot: {s}: {s}\n", .{ c[1], m.title, m.body });
+            return error.TestUnexpectedResult;
+        };
+    }
+}
+
 test "subscriptions (A9): the schema's `value` gives the handler's parameter; another schema, another value" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -7169,7 +7288,7 @@ test "subscriptions (A9): the schema's `value` gives the handler's parameter; an
     const src = "<script lang=\"roc\">\nimport core.Motion\nModel : { bar : Motion, s : Str }\n</script>\n<main>{#if bar.moving()}<boink:frame on={|e| bar = bar.step(e)} />{/if}<boink:url on={|e| s = e} /><p>{bar.value()}</p></main>";
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "e = F64.from_str(ev) ?? 0\n", "e = ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
+    for ([_][]const u8{ "Sub(\"frame\", \"\", boink_on(\"frame\", ", "e = F64.from_str(boink_ev) ?? 0\n", "e = boink_ev\n", "Sub(\"url\", \"\", boink_on(\"url\", " }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
@@ -7183,7 +7302,7 @@ test "subscriptions (A9): the schema's `value` gives the handler's parameter; an
     const s2 = "<script lang=\"roc\">\nModel : { n : U8 }\n</script>\n<main><boink:tick on={|e| n = e} /></main>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
     const out2 = try compile(a, s2, .{ .file = "M.boink", .module = "M", .schema = &other }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "e = Num.parse(ev, 7)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out2.roc, "e = Num.parse(boink_ev, 7)\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, out2.roc, "Sub(\"tick\", \"\", ") != null);
     // The html schema has no `tick`.
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = s2 };
@@ -7410,8 +7529,8 @@ test "view lowering (DL): label scopes and handler labels in the DVUI view; no o
     var dc: Diag = .{ .gpa = a, .file = "C.boink", .src = comp };
     const oc = try compile(a, comp, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui }, &dc);
     for ([_][]const u8{ "boink_scope(\"/", "boink_template", "click /" }) |n| try std.testing.expect(std.mem.indexOf(u8, oc.roc, n) == null);
-    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(scope, props, 0))]))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(scope, props, \"click n\", 0, 0)") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 0))]))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oc.roc, "boink_on(boink_sc, boink_props, \"click n\", 0, 0)") != null);
     // HTML (`ops`): no scope in the view, no labels on its events, the op list.
     const hs = head ++ "<main title={draft}><button onclick={|_| dark = !dark}>t</button></main>";
     var dh: Diag = .{ .gpa = a, .file = "M.boink", .src = hs };
@@ -7541,7 +7660,7 @@ test "handler bodies (R1): leaves, runs and V's arm reports, from the tokens" {
         // The mask with the base bit first, then each run of a nested group sets its bit
         // before its first leaf; the pure act returns it with the model (V2, 15.1), and the
         // op's act (`boink_ab`) reports it.
-        "var $boink_m = m\n\t\t\tvar $boink_a = 1.U64\n",
+        "var $boink_m = boink_m\n\t\t\tvar $boink_a = 1.U64\n",
         "\"a\" => {\n\t\t\t\t\t$boink_a = $boink_a.bitwise_or(2)\n\t\t\t\t\t$boink_m = boink_over_n(",
         "k if k == \"b\" => {\n\t\t\t\t\t$boink_a = $boink_a.bitwise_or(4)\n\t\t\t\t\t$boink_m = { ..$boink_m, s: k }",
         "\t\t\t($boink_m, $boink_a)\n",
@@ -7582,7 +7701,7 @@ test "V2: reports by default; pure acts return their mask, the base report of an
             "boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)",
             "\t\t\t($boink_m, $boink_a)\n",
             "\t\t\t($boink_m, 0)\n",
-            "Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0)",
+            "Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0)",
             "(boink_m, boink_a) = boink_acts(boink_i, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)\n\tif boink_a != 0 {\n\t\tCtx.edit!(boink_cx(boink_c.block), \"arm\", boink_a.to_str())",
             "act: boink_ab(boink_o.i, boink_cx)",
             "b: \"3 #b0 #1 #2\", i: 0, j: 0 }",
@@ -7604,7 +7723,7 @@ test "V2: reports by default; pure acts return their mask, the base report of an
         const src = head ++ "<main><i onclick={|_| n = n + 1}>b</i>{n}</main>";
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-        try expectIn(out.roc, &.{ "boink_acts : U64, Model, List(U64), U64, Str -> Model", "Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev))", "act: boink_ab(boink_o.i)" }, &.{ "(Model, U64)", "$boink_a" });
+        try expectIn(out.roc, &.{ "boink_acts : U64, Model, List(U64), U64, Str -> Model", "Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev))", "act: boink_ab(boink_o.i)" }, &.{ "(Model, U64)", "$boink_a" });
     }
     // An act with a `Ctx` reports its mask itself, at its end.
     {
@@ -7619,7 +7738,7 @@ test "V2: reports by default; pure acts return their mask, the base report of an
         const src = head ++ "<main><i onclick={|_| xs = xs.append(s)}>b</i>{#each xs as x (x)}<p>{x}</p>{/each}</main>";
         var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
         const out = try compile(a, src, .{ .file = "M.boink", .module = "M" }, &d);
-        try expectIn(out.roc, &.{ "var $boink_m = m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n", " #b" }, &.{"$boink_a"});
+        try expectIn(out.roc, &.{ "var $boink_m = boink_m\n\t\t\tCtx.edit!(boink_ctx, \"arm\", \"1\")\n", " #b" }, &.{"$boink_a"});
     }
 }
 
@@ -7670,7 +7789,7 @@ test "V2: two field writes to one item are one item update (2f), with the field 
     const Case = struct { body: []const u8, want: []const []const u8, not: []const []const u8 };
     const cases = [_]Case{
         // Fused: the second reads `t.title`, which the first does not write.
-        .{ .body = "if e == \"Escape\" { t.editing = Bool.False; t.draft = t.title }", .want = &.{"$boink_m = boink_over_0($boink_m, env, d, |t| { ..t, editing: Bool.False, draft: t.title })\n"}, .not = &.{"|t| { ..t, editing: Bool.False }"} },
+        .{ .body = "if e == \"Escape\" { t.editing = Bool.False; t.draft = t.title }", .want = &.{"$boink_m = boink_over_0($boink_m, boink_env, boink_d, |t| { ..t, editing: Bool.False, draft: t.title })\n"}, .not = &.{"|t| { ..t, editing: Bool.False }"} },
         // Three on lines of their own.
         .{ .body = "t.editing = Bool.False\n\tt.draft = \"\"\n\tt.title = e", .want = &.{"|t| { ..t, editing: Bool.False, draft: \"\", title: e })"}, .not = &.{} },
         // Not fused: the second reads the field the first wrote.
@@ -7758,10 +7877,10 @@ test "windowed list (LW3): the lowering from the schema's `window` entry; the ta
     for ([_][]const u8{
         "\"list\",\n\t\t[boink_on(\"moved\", 20, 0)],",
         "View.node(\"gap\", [Hole(11, \"rows\", boink_t(0))], [])",
-        "Lift.window_top(m.rows, m.win, |r| boink_str(r.id)).to_str()",
-        "Lift.window_keys(m.rows, m.win, |r| boink_str(r.id))",
-        "Lift.window_gap(env, d, m.win).to_str()",
-        "{ ..m, win: Lift.window_scrolled(m.win, ev) }",
+        "Lift.window_top(boink_m.rows, boink_m.win, |r| boink_str(r.id)).to_str()",
+        "Lift.window_keys(boink_m.rows, boink_m.win, |r| boink_str(r.id))",
+        "Lift.window_gap(boink_env, boink_d, boink_m.win).to_str()",
+        "{ ..boink_m, win: Lift.window_scrolled(boink_m.win, boink_ev) }",
     }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
@@ -7801,7 +7920,7 @@ test "windowed list (LW5): mode `host` (dvui) lowers a plain keyed each after th
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d);
     // A stored keyed each (the range keys of a plain each); the type's module is imported.
-    for ([_][]const u8{ "import core.Lift\n", "boink_range(m.rows, env, d).map(|r| boink_str(r.id))", "Each(boink_k(0)" }) |n|
+    for ([_][]const u8{ "import core.Lift\n", "boink_range(boink_m.rows, boink_env, boink_d).map(|r| boink_str(r.id))", "Each(boink_k(0)" }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
             return error.TestUnexpectedResult;
@@ -7834,11 +7953,11 @@ test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mo
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
         "boink_keep = |x| x.n >= lo",
-        "Lift.window_kept_top(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_fill_keys(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_keys(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
-        "Lift.window_kept_bottom(m.rows, boink_keep, m.win, |r| boink_str(r.id))",
-        "Lift.window_pinned(m.win, boink_str(r.id), env.get(d) ?? 0)",
+        "Lift.window_kept_top(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_fill_keys(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_keys(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
+        "Lift.window_kept_bottom(boink_m.rows, boink_keep, boink_m.win, |r| boink_str(r.id))",
+        "Lift.window_pinned(boink_m.win, boink_str(r.id), boink_env.get(boink_d) ?? 0)",
     }) |n|
         if (std.mem.indexOf(u8, out.roc, n) == null) {
             std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
@@ -7850,7 +7969,7 @@ test "windowed list (LW6): `keep_if` with `window=`: the kept plan helpers in mo
     const dsrc = head ++ "<window><scroll>{#each rows.keep_if(|x| x.n >= lo) as r (r.id) window={win}}<label>{r.name}</label>{/each}</scroll></window>";
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = dsrc };
     const o2 = try compile(a, dsrc, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "m.rows.fold_with_index([], |boink_acc, r, boink_at| if (boink_keep(r))") != null);
+    try std.testing.expect(std.mem.indexOf(u8, o2.roc, "boink_m.rows.fold_with_index([], |boink_acc, r, boink_at| if (boink_keep(r))") != null);
     try std.testing.expect(std.mem.indexOf(u8, o2.roc, "Lift.window_") == null);
     // An index with `keep_if` stays an error with `window=` (5.12).
     const isrc = head ++ "<div>{#each rows.keep_if(|x| x.n >= lo) as r, i (r.id) window={win}}<p>{i}</p>{/each}</div>";
@@ -7867,9 +7986,9 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     const child = "<script lang=\"roc\" component>\nModel : { count : I64 }\n\nProps : { label : Str }\n</script>\n<b>{label}: {count}</b>";
     var d: Diag = .{ .gpa = a, .file = "Counter.boink", .src = child };
     const c = try compile(a, child, .{ .file = "Counter.boink", .module = "Counter", .schema = &schemam.html }, &d);
-    try std.testing.expect(std.mem.indexOf(u8, c.roc, "boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "boink_template = |boink_sc, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st)\n") != null);
     // markup.zig finds a component module by this line start.
-    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\nboink_template = |scope, props") != null);
+    try std.testing.expect(std.mem.indexOf(u8, c.roc, "\nboink_template = |boink_sc, boink_props") != null);
     // A template that uses it: its `ops` names the settle and gives it to the component's `ops`.
     const parent = "<script lang=\"roc\">\nimport Counter\nModel : { total : Counter.Model, n : U64 }\n</script>\n<main><p>{n}</p><Counter state={total} label=\"T\" /></main>";
     var d2: Diag = .{ .gpa = a, .file = "P.boink", .src = parent };
@@ -7888,9 +8007,9 @@ test "component settle (AW6.3a, D1): every component's `ops` takes the settle; t
     var d3: Diag = .{ .gpa = a, .file = "Mid.boink", .src = mid };
     const m = try compile(a, mid, .{ .file = "Mid.boink", .module = "Mid", .schema = &schemam.html }, &d3);
     for ([_][]const u8{
-        "boink_template = |scope, props, boink_cx, boink_st, boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
-        "boink_comp = |scope, props, boink_n, boink_cx, boink_st, boink_settle!|",
-        "boink_comp(scope, props, boink_o.i, boink_cx, boink_st, boink_settle!)",
+        "boink_template = |boink_sc, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+        "boink_comp = |boink_sc, boink_props, boink_n, boink_cx, boink_st, boink_settle!|",
+        "boink_comp(boink_sc, boink_props, boink_o.i, boink_cx, boink_st, boink_settle!)",
         "boink_cx, boink_st, boink_settle!)\n",
     }) |n| if (std.mem.indexOf(u8, m.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, m.roc });
@@ -7911,13 +8030,13 @@ test "component write labels (AW14 D2): a write of the whole state gives every f
     const full = "<script lang=\"roc\" component>\nModel : { n : I64 }\n</script>\n<button onclick={|_| model = { n: 0 }}>x</button>";
     var d: Diag = .{ .gpa = a, .file = "Full.boink", .src = full };
     const f = try compile(a, full, .{ .file = "Full.boink", .module = "Full", .schema = &schemam.html }, &d);
-    try std.testing.expect(std.mem.indexOf(u8, f.roc, "boink_on(scope, props, \"click n\", ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, f.roc, "boink_on(boink_sc, boink_props, \"click n\", ") != null);
     // A stateless component has no field (`stateBits` gives ALL_FIELDS): no labels, so the
     // handler writes the use's place, as before AW14.
     const bare = "<script lang=\"roc\" component>\nModel : {}\n</script>\n<button onclick={|_| model = {}}>x</button>";
     var d2: Diag = .{ .gpa = a, .file = "Bare.boink", .src = bare };
     const b = try compile(a, bare, .{ .file = "Bare.boink", .module = "Bare", .schema = &schemam.html }, &d2);
-    try std.testing.expect(std.mem.indexOf(u8, b.roc, "boink_on(scope, props, \"click\", ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, b.roc, "boink_on(boink_sc, boink_props, \"click\", ") != null);
     try std.testing.expect(std.mem.indexOf(u8, b.roc, "\"click ") == null);
 }
 
@@ -7933,31 +8052,31 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     const out = try compile(a, src, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html, .explain = .text }, &d);
     for ([_][]const u8{
         // The task binds the state field and the prop at its start; the key has both (U2).
-        "boink_task_0 = |scope, props, m, env, d| {\n\tq = (scope.get)(m, env, d).q\n\tlabel = (props.label)(m, env, d)\n",
+        "boink_task_0 = |boink_sc, boink_props, boink_m, boink_env, boink_d| {\n\tq = (boink_sc.get)(boink_m, boink_env, boink_d).q\n\tlabel = (boink_props.label)(boink_m, boink_env, boink_d)\n",
         "Str.inspect((q, label))",
         // Each use has its own start: a function of `scope, props`.
-        "boink_await_0 = |scope, props| boink_start(|m, env, d| boink_task_0(scope, props, m, env, d), |boink_r| boink_part_0(scope, props, boink_r), |_| View.text(\"\"))",
-        "boink_await_0(scope, props),\n",
+        "boink_await_0 = |boink_sc, boink_props| boink_start(|boink_m, boink_env, boink_d| boink_task_0(boink_sc, boink_props, boink_m, boink_env, boink_d), |boink_r| boink_part_0(boink_sc, boink_props, boink_r), |_| View.text(\"\"))",
+        "boink_await_0(boink_sc, boink_props),\n",
         // A nested start in the part: `scope, props` and the outer value.
-        "boink_task_1 = |_scope, props, boink_v0, m, env, d| {",
-        "boink_start(|m, env, d| boink_task_1(scope, props, boink_v0, m, env, d), |boink_r| boink_part_1(scope, props, boink_v0, boink_r), |_| View.text(\"\"))",
+        "boink_task_1 = |_boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d| {",
+        "boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_sc, boink_props, boink_v0, boink_r), |_| View.text(\"\"))",
         // The part's tables and view take them; no `/@part` root (AW14b: the part is bounded
         // under the use's write base, its root is in its await's scope).
-        "boink_texts_p0 = |boink_i, scope, props, boink_v0, m, env, d|",
-        "boink_part_0 = |scope, props, boink_v0|\n\tView.el(",
-        "TextOf(|m, env, d| boink_texts_p0(",
+        "boink_texts_p0 = |boink_i, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d|",
+        "boink_part_0 = |boink_sc, boink_props, boink_v0|\n\tView.el(",
+        "TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         // Part handlers are masked by the use's modes; a drop (8) too. Their write labels are
         // relative (AW14 D2): the engine joins them to the use's write base in the part.
-        "On(\"click q\", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(0, scope, props, boink_v0, m, env, d, ev)))",
-        "On(\"click tags\", U8.bitwise_and(8, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))",
+        "On(\"click q\", U8.bitwise_and(0, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(0, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
+        "On(\"click tags\", U8.bitwise_and(8, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(1, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))",
         // An item in the part is at `d + scope.step` in the env.
-        "boink_range((scope.get)(m, env, d).tags, env, d + scope.step + 0)",
-        "env.get(d + scope.step) ?? 0",
+        "boink_range((boink_sc.get)(boink_m, boink_env, boink_d).tags, boink_env, boink_d + boink_sc.step + 0)",
+        "boink_env.get(boink_d + boink_sc.step) ?? 0",
         // The op list: op 17 with `scope, props`, the settle of the component's `ops`.
-        "boink_aw = |scope, props, boink_j, boink_cx, boink_settle!| {",
-        "0 => boink_await_0(scope, props)",
-        "act: boink_aw(scope, props, boink_o.j, boink_cx, boink_settle!)",
-        "boink_template = |scope, props, boink_cx, boink_st, boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
+        "boink_aw = |boink_sc, boink_props, boink_j, boink_cx, boink_settle!| {",
+        "0 => boink_await_0(boink_sc, boink_props)",
+        "act: boink_aw(boink_sc, boink_props, boink_o.j, boink_cx, boink_settle!)",
+        "boink_template = |boink_sc, boink_props, boink_cx, boink_st, boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st, boink_settle!)",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
         return error.TestUnexpectedResult;
@@ -7976,7 +8095,7 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     const ksrc = head ++ "<div><b>{n}</b>{#await |io| look!(q, label, io) key={q}}<i>wait</i>{:then got}<p>{got} {label}</p>{/await}</div>";
     var dk: Diag = .{ .gpa = a, .file = "Look.boink", .src = ksrc };
     const kout = try compile(a, ksrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.html }, &dk);
-    for ([_][]const u8{ "boink_texts = |boink_i, scope, _props, m, env, d|", "boink_texts_p0 = |boink_i, _scope, props, boink_v0, m, env, d|" }) |n| if (std.mem.indexOf(u8, kout.roc, n) == null) {
+    for ([_][]const u8{ "boink_texts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|", "boink_texts_p0 = |boink_i, _boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d|" }) |n| if (std.mem.indexOf(u8, kout.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, kout.roc });
         return error.TestUnexpectedResult;
     };
@@ -7985,7 +8104,7 @@ test "await component (AW6.3): a task reads state and a prop; the parts, the sta
     const dsrc = head ++ "<column>{#await |io| look!(q, label, io) then s}<label>{s}</label>{/await}</column>";
     var d2: Diag = .{ .gpa = a, .file = "Look.boink", .src = dsrc };
     const dout = try compile(a, dsrc, .{ .file = "Look.boink", .module = "Look", .schema = &schemam.dvui }, &d2);
-    for ([_][]const u8{ "boink_await_0 = |scope, props| boink_start(", "boink_await_0(scope, props),\n", "boink_part_0 = |scope, props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
+    for ([_][]const u8{ "boink_await_0 = |boink_sc, boink_props| boink_start(", "boink_await_0(boink_sc, boink_props),\n", "boink_part_0 = |boink_sc, boink_props, boink_v0|\n" }) |n| if (std.mem.indexOf(u8, dout.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, dout.roc });
         return error.TestUnexpectedResult;
     };
@@ -8007,17 +8126,17 @@ test "component read labels (AW14b)" {
     const out = try compile(a, src, .{ .file = "C.boink", .module = "C", .schema = &schemam.dvui, .explain = .text }, &d);
     for ([_][]const u8{
         // A state hole: a relative scope, which the engine joins to the use's write base.
-        "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(scope, props, 0))])),",
+        "boink_scope(\"n\", View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 0))])),",
         // A prop hole: no scope (it reads the use's scope).
-        "\t\t\tView.node(\"label\", [], [TextOf(boink_t(scope, props, 1))]),",
+        "\t\t\tView.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1))]),",
         // The prop and the state in one element: the state text has its own scope (SC1a),
         // the element none (the nesting rule).
-        "View.node(\"label\", [], [TextOf(boink_t(scope, props, 1)), View.text(\" \"), boink_scope(\"n\", TextOf(boink_t(scope, props, 0)))]),",
+        "View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1)), View.text(\" \"), boink_scope(\"n\", TextOf(boink_t(boink_sc, boink_props, 0)))]),",
         // The `{#if}` (a show) reads `n`, its child a prop: no scope around it (the rule).
-        "\t\t\tShow(boink_t(scope, props, 2), View.node(\"label\", [], [TextOf(boink_t(scope, props, 1))])),",
+        "\t\t\tShow(boink_t(boink_sc, boink_props, 2), View.node(\"label\", [], [TextOf(boink_t(boink_sc, boink_props, 1))])),",
         // The await key reads `q`; its part's `{got}` reads only a part value: `/@part`.
         "\"q\",\n\t\t\t\tAwait(",
-        "boink_scope(\"/@part\", TextOf(|m, env, d| boink_texts_p0(",
+        "boink_scope(\"/@part\", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         // The label scope's definition in a component.
         "boink_scope = |boink_l, boink_v| Keyed(\"\\u(1)${boink_l}\", boink_v)",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
@@ -8064,13 +8183,13 @@ test "await (AW3): parse forms, op 17 and the settle of `ops`, the part tables, 
         "boink_str(n)", // `key={n}`
         "\t\t\ts.to_str()\n", // AW10: a part's text is the method call; a name as it is
         "(Str.inspect(e)).to_str()", // another expression in parentheses
-        "boink_task_0 = |m, _env, _d| {",
-        "boink_task_1 = |_m, _env, _d| |io| load!(\"x\", io)",
+        "boink_task_0 = |boink_m, _boink_env, _boink_d| {",
+        "boink_task_1 = |_boink_m, _boink_env, _boink_d| |io| load!(\"x\", io)",
         // The start binds the task at the start, from the call (AW9.2).
         "boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _boink_k, boink_ctx, boink_settle!| {\n\tboink_task! = boink_t(boink_m, boink_env, boink_d)\n\tboink_ctx.run!(\n\t\t|boink_io|\n\t\t\tmatch boink_task!(Io.effects(boink_io)) {",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_1)",
         "boink_await_1 = boink_start(boink_task_1, boink_part_2, |_| View.text(\"\"))",
-        "boink_texts_p0 = |boink_i, boink_v0, m, _env, _d|",
+        "boink_texts_p0 = |boink_i, boink_v0, boink_m, _boink_env, _boink_d|",
         "s = boink_v0",
         "{ c: 17, n: 0, a: \"\", b: \"1\", i: 0, j: 0 }",
         "act: boink_aw(boink_o.j, boink_cx, boink_settle!)",
@@ -8115,7 +8234,7 @@ test "await on dvui (AW6.1a, AW9.3): `Await` in the view in its key scope, part 
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, boink_part_1)",
         // The part views with the labels of a settled part (AW5), as `View.node`.
         "boink_part_0 = |boink_v0|\n\tboink_scope(\n\t\t\"/@part\",\n\t\tView.node(",
-        "View.text(\" n=\"), boink_scope(\"/count\", TextOf(|m, env, d| boink_texts_p0(",
+        "View.text(\" n=\"), boink_scope(\"/count\", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         "On(\"click /retry\", 0, Pure(",
         "boink_part_1 = |boink_v1|\n\tboink_scope(\n\t\t\"/@part\",",
         "import core.Io",
@@ -8185,7 +8304,7 @@ test "await (AW5): labels in a part view: the `/@part` root, absolute scopes, a 
         // The element has the set of its attribute hole; each direct text hole its own:
         // `{hits}` reads nothing (the `/@part` scope), `{count}` reads count.
         "boink_scope(\"/cls\", View.el(\"p\", [Hole(",
-        "[boink_scope(\"/@part\", TextOf(|m, env, d| boink_texts_p0(",
+        "[boink_scope(\"/@part\", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         "View.text(\" n=\"), boink_scope(\"/count\", TextOf(",
         // Handler labels: absolute; one that writes all says `/`.
         "On(\"click /retry\", 0, Pure(",
@@ -8231,15 +8350,15 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
     const out = try compile(a, html, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
         // The item accessor reads the part value (a parameter of the part's tables).
-        "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, env.get(d) ?? 0) ?? crash",
+        "boink_item_0 = |boink_v0, boink_env, boink_d| List.get(boink_v0, boink_env.get(boink_d) ?? 0) ?? crash",
         // AW10: a part's texts are method calls, not `boink_str` (`partStr`).
-        "0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())",
-        "h = boink_item_0(boink_v0, env, d)\n\t\t\th.name.to_str()",
-        "$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, env, d).id }",
+        "0 => boink_range(boink_v0, boink_env, boink_d).map(|h| h.id.to_str())",
+        "h = boink_item_0(boink_v0, boink_env, boink_d)\n\t\t\th.name.to_str()",
+        "$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, boink_env, boink_d).id }",
         // The keys read nothing; the item's hole reads nothing: the part scope `/@part` (the
         // each is in `/picked`, the outer field its handler writes).
-        "EachBy(1, |m, env, d| boink_keys_p0(0, boink_v0, m, env, d), ",
-        "View.el(\"li\", [], [boink_scope(\"/@part\", TextOf(|m, env, d| boink_texts_p0(",
+        "EachBy(1, |boink_m, boink_env, boink_d| boink_keys_p0(0, boink_v0, boink_m, boink_env, boink_d), ",
+        "View.el(\"li\", [], [boink_scope(\"/@part\", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         "On(\"click /picked\", 0, Pure(",
     }) |n| if (std.mem.indexOf(u8, out.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out.roc });
@@ -8253,7 +8372,7 @@ test "await each (AW6.4): an `{#each}` over a part value reads it by env index, 
     const dv = head ++ "<window>{#await |io| load!(q, io) then hits}<column>{#each hits as h (h.id)}<label>{h.name}</label>{/each}</column>{/await}</window>";
     var d1: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out1 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d1);
-    for ([_][]const u8{ "boink_item_0 = |boink_v0, env, d| List.get(boink_v0, ", "boink_range(boink_v0, env, d).map(|h| h.id.to_str())" }) |n| if (std.mem.indexOf(u8, out1.roc, n) == null) {
+    for ([_][]const u8{ "boink_item_0 = |boink_v0, boink_env, boink_d| List.get(boink_v0, ", "boink_range(boink_v0, boink_env, boink_d).map(|h| h.id.to_str())" }) |n| if (std.mem.indexOf(u8, out1.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out1.roc });
         return error.TestUnexpectedResult;
     };
@@ -8286,7 +8405,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
         // The task takes the model and the item's env; its prelude reads the item.
-        "boink_task_0 = |m, env, d| {\n\trow = boink_item_0(m, env, d)\n\tlang = m.lang\n",
+        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\tlang = boink_m.lang\n",
         // The key: the model name and the item path the task reads.
         "Str.inspect((row.q, lang))",
         // The view's start binds at the start, from the call (AW9.2); the op list calls it.
@@ -8313,9 +8432,9 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     var d2: Diag = .{ .gpa = a, .file = "M.boink", .src = part };
     const out2 = try compile(a, part, .{ .file = "M.boink", .module = "M", .explain = .text }, &d2);
     for ([_][]const u8{
-        "boink_task_1 = |boink_v0, m, env, d| {\n\trow = boink_item_0(m, env, d)\n\ts = boink_v0\n",
-        "boink_start(|m, env, d| boink_task_1(boink_v0, m, env, d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text(\"\"))",
-        "row = boink_item_0(m, env, d)\n\t\t\tStr.inspect(row.q)",
+        "boink_task_1 = |boink_v0, boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\ts = boink_v0\n",
+        "boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text(\"\"))",
+        "row = boink_item_0(boink_m, boink_env, boink_d)\n\t\t\tStr.inspect(row.q)",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {
         std.debug.print("missing {s} in:\n{s}\n", .{ n, out2.roc });
         return error.TestUnexpectedResult;
@@ -8332,7 +8451,7 @@ test "await item (AW6.2, AW9.2, AW9.3): a task that reads an `{#each}` item bind
     var d3: Diag = .{ .gpa = a, .file = "M.boink", .src = dv };
     const out3 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui, .explain = .text }, &d3);
     for ([_][]const u8{
-        "boink_task_0 = |m, env, d| {\n\trow = boink_item_0(m, env, d)\n\tlang = m.lang\n",
+        "boink_task_0 = |boink_m, boink_env, boink_d| {\n\trow = boink_item_0(boink_m, boink_env, boink_d)\n\tlang = boink_m.lang\n",
         "boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(\"\"))",
         "boink_scope(\"/rows.n\", View.node(\"label\"",
         "boink_scope(\n\t\t\t\t\t\t\t\t\t\t\t\"/lang /rows.q\",\n\t\t\t\t\t\t\t\t\t\t\tAwait(\n\t\t\t\t\t\t\t\t\t\t\t\tboink_t(2),",
@@ -8361,7 +8480,7 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
     var d: Diag = .{ .gpa = a, .file = "M.boink", .src = src };
     const out = try compile(a, src, .{ .file = "M.boink", .module = "M", .explain = .text }, &d);
     for ([_][]const u8{
-        "View.el(\"b\", [], [TextOf(|m, env, d| boink_texts_p0(",
+        "View.el(\"b\", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         "View.el(\"i\", [], [boink_scope(\"/rows.n\", TextOf(",
         "View.el(\"u\", [], [boink_scope(\"/rows#\", TextOf(",
         "View.el(\"em\", [], [boink_scope(\"/rows.tags\", Each(",
@@ -8386,7 +8505,7 @@ test "await part in an each (AW12): a part hole is in the scope of what it reads
     const out2 = try compile(a, dv, .{ .file = "M.boink", .module = "M", .schema = &schemam.dvui }, &d2);
     for ([_][]const u8{
         "boink_scope(\"/rows.n\", View.node(\"label\"",
-        "View.node(\"label\", [], [TextOf(|m, env, d| boink_texts_p0(",
+        "View.node(\"label\", [], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(",
         "View.node(\"label\", [], [boink_scope(\"/rows.n\", TextOf(",
         "View.node(\"label\", [], [boink_scope(\"/rows#\", TextOf(",
     }) |n| if (std.mem.indexOf(u8, out2.roc, n) == null) {

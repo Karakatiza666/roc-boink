@@ -1,0 +1,55 @@
+<script lang="roc">
+import Kid
+
+# The template of tests/spec/specs/gen_names.scm (GN1): boink's own names in the generated code
+# start with `boink_`, so `m`, `env`, `d` and `ev` are names like any other: a field, a
+# `<script>` definition, an item, a `{@const}`, a snippet parameter, a lambda parameter, a
+# `match` pattern, a `for` pattern and a handler parameter.
+Row : { id : Str, n : I64 }
+
+Model : { rows : List(Row), d : Str, log : Str, kid : Kid.Model }
+
+env : Str
+env = "E"
+</script>
+
+<script module lang="roc">
+init! : Str, Ctx(Model) => Model
+init! = |_flags, _ctx| {
+	rows: [{ id: "a", n: 1 }, { id: "b", n: 2 }],
+	d: "D",
+	log: "",
+	kid: { log: "", tags: ["x", "y"] },
+}
+</script>
+
+{#snippet pair(m, ev)}
+	<p class="snippet">{m}{ev}</p>
+{/snippet}
+
+<main>
+	<p class="lambda">{Str.join_with(rows.map(|m| m.id), ",")}</p>
+	<p class="match">{match rows.first() {
+		Ok(m) => m.id
+		Err(_) => "none"
+	}}</p>
+	<p class="for">{{
+		var $s = ""
+		for ev in rows {
+			$s = $s.concat(ev.id)
+		}
+		$s
+	}}</p>
+	<p class="field">{d}</p>
+	<p class="script">{env}</p>
+	<ul>
+		{#each rows as m (m.id)}<li class="item" title={m.id}>{m.n.to_str()}</li>{/each}
+	</ul>
+	<button class="handler" onclick={|ev| log = log.concat(match ev { _ => "h" })}>h</button>
+	{@const ev = d.concat("!")}
+	<p class="const">{ev}</p>
+	{@render pair("p", d)}
+	<button class="loop" onclick={|_| for m in rows { log = log.concat(m.id) }}>l</button>
+	<p class="log">{log}</p>
+	<Kid state={kid} />
+</main>

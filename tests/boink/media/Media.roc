@@ -30,16 +30,16 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Media.boink:15:6 text
 		0 => {
-			scheme = m.scheme
+			scheme = boink_m.scheme
 			boink_str(scheme)
 		}
 		# Media.boink:15:15 text
 		1 => {
-			motion = m.motion
+			motion = boink_m.motion
 			boink_str(motion)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Media.boink"
@@ -47,19 +47,19 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Media.boink:13:54 media, no list
 		0 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, scheme: e }
 			$boink_m
 		}
 		# Media.boink:14:56 media, no list
 		1 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, motion: e }
 			$boink_m
 		}
@@ -68,10 +68,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

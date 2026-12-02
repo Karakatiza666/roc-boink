@@ -31,19 +31,19 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_a : Model, (Tags.Model -> Tags.Model) -> Model
-boink_over_a = |m, boink_f| { ..m, a: boink_f(m.a) }
+boink_over_a = |boink_m, boink_f| { ..boink_m, a: boink_f(boink_m.a) }
 
 # ---- components ----
 # Parent.boink:15:2 <Tags> state
-boink_scope_0 = { get: |m, _env, _d| m.a, over: |m, _env, _d, boink_f| boink_over_a(m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.a, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_a(boink_m, boink_f), step: 0, modes: 7 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Parent.boink:14:7 text
 		0 => {
-			title = m.title
+			title = boink_m.title
 			boink_str(title)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Parent.boink"
@@ -51,7 +51,7 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_view : View(Model)
 boink_view =

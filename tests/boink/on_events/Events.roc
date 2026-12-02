@@ -26,20 +26,20 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_n : Model, (I64 -> I64) -> Model
-boink_over_n = |m, boink_f| { ..m, n: boink_f(m.n) }
+boink_over_n = |boink_m, boink_f| { ..boink_m, n: boink_f(boink_m.n) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Events.boink:6:35 text
 		0 => {
-			n = m.n
+			n = boink_m.n
 			boink_str(n)
 		}
 		# Events.boink:7:104 text
 		1 => {
-			over = m.over
+			over = boink_m.over
 			boink_str(if over "in" else "out")
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Events.boink"
@@ -47,23 +47,23 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, _ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Events.boink:6:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_n($boink_m, |n| n + 1)
 			$boink_m
 		}
 		# Events.boink:7:25 pointerenter, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, over: Bool.True }
 			$boink_m
 		}
 		# Events.boink:7:63 pointerleave, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, over: Bool.False }
 			$boink_m
 		}
@@ -72,10 +72,10 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

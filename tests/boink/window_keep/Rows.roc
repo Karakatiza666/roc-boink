@@ -38,111 +38,111 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 
 # ---- {#each rows.keep_if(|r| r.n >= lo) as row (row.id) window={win}}, Rows.boink:21:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Row
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Rows.boink:21:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Rows.boink:21:3)"
 
 boink_over_0 : Model, List(U64), U64, (Row -> Row) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, rows: m.rows.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Rows.boink:21:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, rows: boink_m.rows.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Rows.boink:21:3)" }
 
 boink_drop_0 : Model, List(U64), U64 -> Model
-boink_drop_0 = |m, env, d| { ..m, rows: m.rows.drop_at(env.get(d) ?? 0) }
+boink_drop_0 = |boink_m, boink_env, boink_d| { ..boink_m, rows: boink_m.rows.drop_at(boink_env.get(boink_d) ?? 0) }
 
 # ---- root field writes that read the old value ----
 boink_over_lo : Model, (I64 -> I64) -> Model
-boink_over_lo = |m, boink_f| { ..m, lo: boink_f(m.lo) }
+boink_over_lo = |boink_m, boink_f| { ..boink_m, lo: boink_f(boink_m.lo) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Rows.boink:21:3 window top
 		0 => {
-			lo = m.lo
+			lo = boink_m.lo
 			boink_keep = |r| r.n >= lo
-			Str.concat(Lift.window_kept_top(m.rows, boink_keep, m.win, |row| boink_str(row.id)).to_str(), "px")
+			Str.concat(Lift.window_kept_top(boink_m.rows, boink_keep, boink_m.win, |row| boink_str(row.id)).to_str(), "px")
 		}
 		# Rows.boink:21:3 window filler
 		1 => "0px"
 		# Rows.boink:21:3 window place
-		2 => if (Lift.window_is_gap(env, d)) "1" else "0"
+		2 => if (Lift.window_is_gap(boink_env, boink_d)) "1" else "0"
 		# Rows.boink:21:3 window gap
-		3 => Str.concat(Lift.window_gap(env, d, m.win).to_str(), "px")
+		3 => Str.concat(Lift.window_gap(boink_env, boink_d, boink_m.win).to_str(), "px")
 		# Rows.boink:22:11 id, also Rows.boink:22:66
 		4 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.name)
 		}
 		# Rows.boink:22:77 text
 		5 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.n)
 		}
 		# Rows.boink:21:3 window bottom
 		6 => {
-			lo = m.lo
+			lo = boink_m.lo
 			boink_keep = |r| r.n >= lo
-			Str.concat(Lift.window_kept_bottom(m.rows, boink_keep, m.win, |row| boink_str(row.id)).to_str(), "px")
+			Str.concat(Lift.window_kept_bottom(boink_m.rows, boink_keep, boink_m.win, |row| boink_str(row.id)).to_str(), "px")
 		}
 		# Rows.boink:21:3 {#each} {:else}
 		7 => {
-			lo = m.lo
+			lo = boink_m.lo
 			boink_keep = |r| r.n >= lo
-			boink_flag(!(m.rows.any(boink_keep)))
+			boink_flag(!(boink_m.rows.any(boink_keep)))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Rows.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, _env, _d|
+boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Rows.boink:21:3 window fill
 		0 => {
-			lo = m.lo
+			lo = boink_m.lo
 			boink_keep = |r| r.n >= lo
-			Lift.window_kept_fill_keys(m.rows, boink_keep, m.win, |row| boink_str(row.id))
+			Lift.window_kept_fill_keys(boink_m.rows, boink_keep, boink_m.win, |row| boink_str(row.id))
 		}
 		# Rows.boink:21:3 window keys
 		1 => {
-			lo = m.lo
+			lo = boink_m.lo
 			boink_keep = |r| r.n >= lo
-			Lift.window_kept_keys(m.rows, boink_keep, m.win, |row| boink_str(row.id))
+			Lift.window_kept_keys(boink_m.rows, boink_keep, boink_m.win, |row| boink_str(row.id))
 		}
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Rows.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Rows.boink:22:46 click, item
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |row| { ..row, n: row.n + 1 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |row| { ..row, n: row.n + 1 })
 			$boink_m
 		}
 		# Rows.boink:22:117 click, item
 		1 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		# Rows.boink:21:62 scroll, window
-		2 => { ..m, win: Lift.window_scrolled(m.win, ev) }
+		2 => { ..boink_m, win: Lift.window_scrolled(boink_m.win, boink_ev) }
 		# Rows.boink:21:62 focusin, window pin
 		3 => {
-			row = boink_item_0(m, env, d)
-			{ ..m, win: Lift.window_pinned(m.win, boink_str(row.id), env.get(d) ?? 0) }
+			row = boink_item_0(boink_m, boink_env, boink_d)
+			{ ..boink_m, win: Lift.window_pinned(boink_m.win, boink_str(row.id), boink_env.get(boink_d) ?? 0) }
 		}
 		# Rows.boink:21:62 focusout, window unpin
-		4 => { ..m, win: Lift.window_unpinned(m.win, env.get(d) ?? 0) }
+		4 => { ..boink_m, win: Lift.window_unpinned(boink_m.win, boink_env.get(boink_d) ?? 0) }
 		# Rows.boink:27:34 click, full
 		5 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_lo($boink_m, |lo| lo + 1)
 			$boink_m
 		}
 		# Rows.boink:28:35 click, full
 		6 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, lo: 0 }
 			$boink_m
 		}
@@ -151,13 +151,13 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

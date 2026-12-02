@@ -38,190 +38,190 @@ boink_flag = |boink_b| if (boink_b) "1" else ""
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each todos as todo (todo.id)}, Labels.boink:27:4, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Todo
-boink_item_0 = |m, env, d| m.todos.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Labels.boink:27:4)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.todos.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Labels.boink:27:4)"
 
 boink_over_0 : Model, List(U64), U64, (Todo -> Todo) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, todos: m.todos.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Labels.boink:27:4)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, todos: boink_m.todos.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Labels.boink:27:4)" }
 
 boink_drop_0 : Model, List(U64), U64 -> Model
-boink_drop_0 = |m, env, d| { ..m, todos: m.todos.drop_at(env.get(d) ?? 0) }
+boink_drop_0 = |boink_m, boink_env, boink_d| { ..boink_m, todos: boink_m.todos.drop_at(boink_env.get(boink_d) ?? 0) }
 
 # ---- {#each rows as row (row.id) select={sel}}, Labels.boink:47:4, depth 0 ----
 boink_item_1 : Model, List(U64), U64 -> Row
-boink_item_1 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Labels.boink:47:4)"
+boink_item_1 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Labels.boink:47:4)"
 
 boink_select_1 : Model, List(U64), U64 -> Model
-boink_select_1 = |m, env, d| {
-	row = boink_item_1(m, env, d)
-	{ ..m, sel: boink_str(row.id) }
+boink_select_1 = |boink_m, boink_env, boink_d| {
+	row = boink_item_1(boink_m, boink_env, boink_d)
+	{ ..boink_m, sel: boink_str(row.id) }
 }
 
 # ---- root field writes that read the old value ----
 boink_over_dark : Model, (Bool -> Bool) -> Model
-boink_over_dark = |m, boink_f| { ..m, dark: boink_f(m.dark) }
+boink_over_dark = |boink_m, boink_f| { ..boink_m, dark: boink_f(boink_m.dark) }
 
 boink_over_open : Model, (Bool -> Bool) -> Model
-boink_over_open = |m, boink_f| { ..m, open: boink_f(m.open) }
+boink_over_open = |boink_m, boink_f| { ..boink_m, open: boink_f(boink_m.open) }
 
 boink_over_tab : Model, (I64 -> I64) -> Model
-boink_over_tab = |m, boink_f| { ..m, tab: boink_f(m.tab) }
+boink_over_tab = |boink_m, boink_f| { ..boink_m, tab: boink_f(boink_m.tab) }
 
 boink_over_k : Model, (Str -> Str) -> Model
-boink_over_k = |m, boink_f| { ..m, k: boink_f(m.k) }
+boink_over_k = |boink_m, boink_f| { ..boink_m, k: boink_f(boink_m.k) }
 
 boink_over_ticks : Model, (I64 -> I64) -> Model
-boink_over_ticks = |m, boink_f| { ..m, ticks: boink_f(m.ticks) }
+boink_over_ticks = |boink_m, boink_f| { ..boink_m, ticks: boink_f(boink_m.ticks) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Labels.boink:17:25 title
 		0 => {
-			draft = m.draft
+			draft = boink_m.draft
 			Str.join_with(["Labels (", boink_str(draft), ")"], "")
 		}
 		# Labels.boink:19:38 bind:value
 		1 => {
-			draft = m.draft
+			draft = boink_m.draft
 			boink_str(draft)
 		}
 		# Labels.boink:20:31 checked, also Labels.boink:35:8
 		2 => {
-			open = m.open
+			open = boink_m.open
 			boink_flag(open)
 		}
 		# Labels.boink:20:47 disabled
 		3 => {
-			dark = m.dark
+			dark = boink_m.dark
 			boink_flag(dark)
 		}
 		# Labels.boink:29:30 bind:checked
 		4 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_flag(todo.done)
 		}
 		# Labels.boink:30:14 text
 		5 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.title)
 		}
 		# Labels.boink:36:23 text, also Labels.boink:44:20
 		6 => {
-			tab = m.tab
+			tab = boink_m.tab
 			boink_str(tab)
 		}
 		# Labels.boink:38:9 {#key}, also Labels.boink:39:23
 		7 => {
-			k = m.k
+			k = boink_m.k
 			boink_str(k)
 		}
 		# Labels.boink:41:8 {#if}
 		8 => {
-			tab = m.tab
+			tab = boink_m.tab
 			if (tab == 0) "0" else "1"
 		}
 		# Labels.boink:47:4 {#each} select: sel
-		9 => m.sel
+		9 => boink_m.sel
 		# Labels.boink:48:47 text
 		10 => {
-			row = boink_item_1(m, env, d)
+			row = boink_item_1(boink_m, boink_env, boink_d)
 			boink_str(row.name)
 		}
 		# Labels.boink:51:20 text
 		11 => {
-			sel = m.sel
+			sel = boink_m.sel
 			boink_str(sel)
 		}
 		# Labels.boink:52:22 text
 		12 => {
-			ticks = m.ticks
+			ticks = boink_m.ticks
 			boink_str(ticks)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Labels.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Labels.boink:27:4 {#each todos as todo (todo.id)}
-		0 => boink_range(m.todos, env, d).map(|todo| boink_str(todo.id))
+		0 => boink_range(boink_m.todos, boink_env, boink_d).map(|todo| boink_str(todo.id))
 		# Labels.boink:47:4 {#each rows as row (row.id) select={sel}}
-		1 => boink_range(m.rows, env, d).map(|row| boink_str(row.id))
+		1 => boink_range(boink_m.rows, boink_env, boink_d).map(|row| boink_str(row.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Labels.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Labels.boink:19:38 bind:value (input), no list
 		0 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, draft: boink_bound }
 			$boink_m
 		}
 		# Labels.boink:21:34 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_dark($boink_m, |dark| !dark)
 			$boink_m
 		}
 		# Labels.boink:22:34 click, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_open($boink_m, |open| !open)
 			$boink_m
 		}
 		# Labels.boink:23:33 click, no list
 		3 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_tab($boink_m, |tab| tab + 1)
 			$boink_m
 		}
 		# Labels.boink:24:33 click, no list
 		4 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_k($boink_m, |k| "${k}!")
 			$boink_m
 		}
 		# Labels.boink:25:35 click, full
 		5 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = reset($boink_m)
 			$boink_m
 		}
 		# Labels.boink:29:30 bind:checked (change), item
 		6 => {
-			var $boink_m = m
-			boink_bound = ev
-			$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, done: boink_bound == "true" })
+			var $boink_m = boink_m
+			boink_bound = boink_ev
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, done: boink_bound == "true" })
 			$boink_m
 		}
 		# Labels.boink:31:42 click, item, drop self
 		7 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		# Labels.boink:48:38 click, select
 		8 => {
-			var $boink_m = m
-			$boink_m = boink_select_1($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_select_1($boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		# Labels.boink:53:34 every, no list
 		9 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_ticks($boink_m, |ticks| ticks + 1)
 			$boink_m
 		}
@@ -230,13 +230,13 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

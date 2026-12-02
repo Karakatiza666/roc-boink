@@ -83,25 +83,25 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each items as it (it.id)}, Writers.boink:74:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Item
-boink_item_0 = |m, env, d| m.items.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Writers.boink:74:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.items.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Writers.boink:74:3)"
 
 boink_over_0 : Model, List(U64), U64, (Item -> Item) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, items: m.items.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Writers.boink:74:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, items: boink_m.items.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Writers.boink:74:3)" }
 
 boink_zoom_0 : Ctx.Zoom(Model, Item)
 boink_zoom_0 = {
 	get: boink_item_0,
 	over: boink_over_0,
-	take!: |boink_s, env, d, boink_k!| boink_k!(boink_s, boink_item_0(boink_s, env, d)),
-	put: |boink_s, env, d, boink_a| boink_over_0(boink_s, env, d, |_| boink_a),
+	take!: |boink_s, boink_env, boink_d, boink_k!| boink_k!(boink_s, boink_item_0(boink_s, boink_env, boink_d)),
+	put: |boink_s, boink_env, boink_d, boink_a| boink_over_0(boink_s, boink_env, boink_d, |_| boink_a),
 	step: 0,
 	list: Err(Pass),
 	drop: Err(Pass),
@@ -111,22 +111,22 @@ boink_zoom_0 = {
 
 # ---- root field writes that read the old value ----
 boink_over_retry : Model, (U64 -> U64) -> Model
-boink_over_retry = |m, boink_f| { ..m, retry: boink_f(m.retry) }
+boink_over_retry = |boink_m, boink_f| { ..boink_m, retry: boink_f(boink_m.retry) }
 
 boink_over_hits : Model, (List(Str) -> List(Str)) -> Model
-boink_over_hits = |m, boink_f| { ..m, hits: boink_f(m.hits) }
+boink_over_hits = |boink_m, boink_f| { ..boink_m, hits: boink_f(boink_m.hits) }
 
 boink_over_busy : Model, (Bool -> Bool) -> Model
-boink_over_busy = |m, boink_f| { ..m, busy: boink_f(m.busy) }
+boink_over_busy = |boink_m, boink_f| { ..boink_m, busy: boink_f(boink_m.busy) }
 
 boink_over_error : Model, (Str -> Str) -> Model
-boink_over_error = |m, boink_f| { ..m, error: boink_f(m.error) }
+boink_over_error = |boink_m, boink_f| { ..boink_m, error: boink_f(boink_m.error) }
 
 boink_over_now : Model, (I64 -> I64) -> Model
-boink_over_now = |m, boink_f| { ..m, now: boink_f(m.now) }
+boink_over_now = |boink_m, boink_f| { ..boink_m, now: boink_f(boink_m.now) }
 
 boink_over_runs : Model, (U64 -> U64) -> Model
-boink_over_runs = |m, boink_f| { ..m, runs: boink_f(m.runs) }
+boink_over_runs = |boink_m, boink_f| { ..boink_m, runs: boink_f(boink_m.runs) }
 
 # ---- the writers of `ctx.at` (docs/BOINK_TASK_WRITES.md 3.2): the task gets `Io.effects` and its writers ----
 # Writers.boink:64:11 ctx.at(hits, busy, error, start: (busy, erro ...
@@ -211,84 +211,84 @@ boink_at_4 = |boink_t!| |boink_io|
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Writers.boink:61:21 bind:value
 		0 => {
-			query = m.query
+			query = boink_m.query
 			boink_str(query)
 		}
 		# Writers.boink:63:21 <boink:effect> key
 		1 => {
-			query = m.query
-			retry = m.retry
+			query = boink_m.query
+			retry = boink_m.retry
 			boink_str("${query}/${retry.to_str()}")
 		}
 		# Writers.boink:72:6 text
 		2 => {
-			hits = m.hits
+			hits = boink_m.hits
 			boink_str(hits.len())
 		}
 		# Writers.boink:72:19 text
 		3 => {
-			busy = m.busy
+			busy = boink_m.busy
 			boink_str(if busy "busy" else "idle")
 		}
 		# Writers.boink:72:48 text
 		4 => {
-			error = m.error
+			error = boink_m.error
 			boink_str(error)
 		}
 		# Writers.boink:72:56 text
 		5 => {
-			feed = m.feed
+			feed = boink_m.feed
 			boink_str(feed.progress)
 		}
 		# Writers.boink:72:72 text
 		6 => {
-			now = m.now
+			now = boink_m.now
 			boink_str(now)
 		}
 		# Writers.boink:72:78 text
 		7 => {
-			runs = m.runs
+			runs = boink_m.runs
 			boink_str(runs)
 		}
 		# Writers.boink:76:6 text
 		8 => {
-			it = boink_item_0(m, env, d)
+			it = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(it.n)
 		}
 		# Writers.boink:76:13 text
 		9 => {
-			it = boink_item_0(m, env, d)
+			it = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(it.note)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Writers.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Writers.boink:74:3 {#each items as it (it.id)}
-		0 => boink_range(m.items, env, d).map(|it| boink_str(it.id))
+		0 => boink_range(boink_m.items, boink_env, boink_d).map(|it| boink_str(it.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Writers.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Writers.boink:61:21 bind:value (input), no list
 		0 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, query: boink_bound }
 			$boink_m
 		}
 		# Writers.boink:62:23 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_retry($boink_m, |retry| retry + 1)
 			$boink_m
 		}
@@ -297,29 +297,29 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Writers.boink:64:11 task, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.run!(boink_at_0(|io, w| search!($boink_m.query, io, w)))
 			$boink_m
 		}
 		# Writers.boink:65:36 task, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.run!(boink_at_1(|io, w| load_feed!($boink_m.query, io, w)))
 			$boink_m
 		}
 		# Writers.boink:66:24 task, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.run!(boink_at_2(clock!))
 			$boink_m
 		}
 		# Writers.boink:68:3 click, no list
 		3 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, busy: Bool.True }
 			boink_ctx.latest!("reset", boink_at_3(reset!))
 			boink_ctx.log!("reset")
@@ -327,8 +327,8 @@ boink_acts_with! = |boink_i, m, _env, d, _ev, boink_ctx|
 		}
 		# Writers.boink:77:26 click, item
 		4 => {
-			var $boink_m = m
-			Ctx.zoom(boink_ctx, boink_zoom_0, d).run!(boink_at_4(bump!))
+			var $boink_m = boink_m
+			Ctx.zoom(boink_ctx, boink_zoom_0, boink_d).run!(boink_at_4(bump!))
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Writers.boink"
@@ -336,16 +336,16 @@ boink_acts_with! = |boink_i, m, _env, d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =

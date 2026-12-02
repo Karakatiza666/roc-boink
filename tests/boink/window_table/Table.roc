@@ -31,65 +31,65 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- {#each rows as row (row.id) window={ui.win}}, Table.boink:16:4, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Row
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Table.boink:16:4)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Table.boink:16:4)"
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Table.boink:16:4 window top
-		0 => Str.concat(Lift.window_top(m.rows, m.ui.win, |row| boink_str(row.id)).to_str(), "px")
+		0 => Str.concat(Lift.window_top(boink_m.rows, boink_m.ui.win, |row| boink_str(row.id)).to_str(), "px")
 		# Table.boink:16:4 window filler
 		1 => "0px"
 		# Table.boink:16:4 window place
-		2 => if (Lift.window_is_gap(env, d)) "1" else "0"
+		2 => if (Lift.window_is_gap(boink_env, boink_d)) "1" else "0"
 		# Table.boink:16:4 window gap
-		3 => Str.concat(Lift.window_gap(env, d, m.ui.win).to_str(), "px")
+		3 => Str.concat(Lift.window_gap(boink_env, boink_d, boink_m.ui.win).to_str(), "px")
 		# Table.boink:17:13 id, also Table.boink:17:28
 		4 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.name)
 		}
 		# Table.boink:16:4 window bottom
-		5 => Str.concat(Lift.window_bottom(m.rows, m.ui.win, |row| boink_str(row.id)).to_str(), "px")
+		5 => Str.concat(Lift.window_bottom(boink_m.rows, boink_m.ui.win, |row| boink_str(row.id)).to_str(), "px")
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Table.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, _env, _d|
+boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Table.boink:16:4 window fill
-		0 => Lift.window_fill_keys(m.rows, m.ui.win, |row| boink_str(row.id))
+		0 => Lift.window_fill_keys(boink_m.rows, boink_m.ui.win, |row| boink_str(row.id))
 		# Table.boink:16:4 window keys
-		1 => Lift.window_keys(m.rows, m.ui.win, |row| boink_str(row.id))
+		1 => Lift.window_keys(boink_m.rows, boink_m.ui.win, |row| boink_str(row.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Table.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Table.boink:16:40 scroll, window
-		0 => { ..m, ui: { ..m.ui, win: Lift.window_scrolled(m.ui.win, ev) } }
+		0 => { ..boink_m, ui: { ..boink_m.ui, win: Lift.window_scrolled(boink_m.ui.win, boink_ev) } }
 		# Table.boink:16:40 focusin, window pin
 		1 => {
-			row = boink_item_0(m, env, d)
-			{ ..m, ui: { ..m.ui, win: Lift.window_pinned(m.ui.win, boink_str(row.id), env.get(d) ?? 0) } }
+			row = boink_item_0(boink_m, boink_env, boink_d)
+			{ ..boink_m, ui: { ..boink_m.ui, win: Lift.window_pinned(boink_m.ui.win, boink_str(row.id), boink_env.get(boink_d) ?? 0) } }
 		}
 		# Table.boink:16:40 focusout, window unpin
-		2 => { ..m, ui: { ..m.ui, win: Lift.window_unpinned(m.ui.win, env.get(d) ?? 0) } }
+		2 => { ..boink_m, ui: { ..boink_m.ui, win: Lift.window_unpinned(boink_m.ui.win, boink_env.get(boink_d) ?? 0) } }
 		_ => crash "boink: no handler ${boink_i.to_str()} in Table.boink"
 	}
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

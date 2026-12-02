@@ -32,11 +32,11 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_changes : Model, (I64 -> I64) -> Model
-boink_over_changes = |m, boink_f| { ..m, changes: boink_f(m.changes) }
+boink_over_changes = |boink_m, boink_f| { ..boink_m, changes: boink_f(boink_m.changes) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Appearance.boink:13:18 spacing
 		0 => U32.to_str(12)
@@ -48,14 +48,14 @@ boink_texts = |boink_i, m, _env, _d|
 		3 => Mac.text_style_word(LargeTitle)
 		# Appearance.boink:15:45 text
 		4 => {
-			scheme = m.scheme
+			scheme = boink_m.scheme
 			boink_str(scheme)
 		}
 		# Appearance.boink:16:20 text-style
 		5 => Mac.text_style_word(Caption1)
 		# Appearance.boink:16:31 text
 		6 => {
-			changes = m.changes
+			changes = boink_m.changes
 			boink_str(changes)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Appearance.boink"
@@ -63,12 +63,12 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Appearance.boink:14:54 media, no list
 		0 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, scheme: e }
 			$boink_m = boink_over_changes($boink_m, |changes| changes + 1)
 			$boink_m
@@ -78,10 +78,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

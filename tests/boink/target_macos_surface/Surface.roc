@@ -46,11 +46,11 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_resets : Model, (U64 -> U64) -> Model
-boink_over_resets = |m, boink_f| { ..m, resets: boink_f(m.resets) }
+boink_over_resets = |boink_m, boink_f| { ..boink_m, resets: boink_f(boink_m.resets) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Surface.boink:27:23 horizontal
 		0 => Mac.horizontal_align_word(Center)
@@ -60,12 +60,12 @@ boink_texts = |boink_i, m, _env, _d|
 		2 => Mac.insets_word(All(8))
 		# Surface.boink:30:11 scene
 		3 => {
-			level = m.level
+			level = boink_m.level
 			Mac.scene_word(marks(level))
 		}
 		# Surface.boink:31:11 space
 		4 => {
-			fit = m.fit
+			fit = boink_m.fit
 			Mac.space_word(if fit Fit({ width: 100, height: 40 }) else Points)
 		}
 		# Surface.boink:32:16 background
@@ -76,7 +76,7 @@ boink_texts = |boink_i, m, _env, _d|
 		7 => Mac.trail_word(Trail({ half_life_ms: 200, zoom: 1, turn: 0, shift: { x: 0, y: 0 } }))
 		# Surface.boink:35:11 reset
 		8 => {
-			resets = m.resets
+			resets = boink_m.resets
 			U64.to_str(resets)
 		}
 		# Surface.boink:36:17 shader-warp
@@ -87,7 +87,7 @@ boink_texts = |boink_i, m, _env, _d|
 		11 => Mac.length_word(Fixed(120))
 		# Surface.boink:42:10 text
 		12 => {
-			heard = m.heard
+			heard = boink_m.heard
 			boink_str(heard)
 		}
 		# Surface.boink:44:33 scene
@@ -97,18 +97,18 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Surface.boink:39:21 shader, no list
 		0 => {
-			var $boink_m = m
-			word = ev
+			var $boink_m = boink_m
+			word = boink_ev
 			$boink_m = { ..$boink_m, heard: Str.inspect(Mac.shader_status(word)) }
 			$boink_m
 		}
 		# Surface.boink:45:23 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_resets($boink_m, |resets| resets + 1)
 			$boink_m
 		}
@@ -117,10 +117,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

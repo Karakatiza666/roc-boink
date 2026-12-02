@@ -50,42 +50,42 @@ boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each items as item, i (item.id)}, Shop.boink:42:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Item
-boink_item_0 = |m, env, d| m.items.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Shop.boink:42:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.items.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Shop.boink:42:3)"
 
 boink_over_0 : Model, List(U64), U64, (Item -> Item) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, items: m.items.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Shop.boink:42:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, items: boink_m.items.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Shop.boink:42:3)" }
 
 # ---- root field writes that read the old value ----
 boink_over_total : Model, (Counter.Model -> Counter.Model) -> Model
-boink_over_total = |m, boink_f| { ..m, total: boink_f(m.total) }
+boink_over_total = |boink_m, boink_f| { ..boink_m, total: boink_f(boink_m.total) }
 
 # ---- components ----
 # Shop.boink:37:2 <Counter> state
-boink_scope_0 = { get: |m, _env, _d| m.total, over: |m, _env, _d, boink_f| boink_over_total(m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.total, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_total(boink_m, boink_f), step: 0, modes: 7 }
 
 # Shop.boink:37:25 <Counter> label
 boink_prop_0_label = |_, _, _| "Total"
 
 # Shop.boink:46:5 <Counter> state
-boink_scope_1 = { get: |m, env, d| boink_item_0(m, env, d).tally, over: |m, env, d, boink_f| boink_over_0(m, env, d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
+boink_scope_1 = { get: |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tally, over: |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |item| { ..item, tally: boink_f(item.tally) }), step: 1, modes: 1 }
 
 # Shop.boink:46:33 <Counter> label
-boink_prop_1_label = |m, env, d| {
-	item = boink_item_0(m, env, d)
+boink_prop_1_label = |boink_m, boink_env, boink_d| {
+	item = boink_item_0(boink_m, boink_env, boink_d)
 	item.name
 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Shop.boink:26:10 text
 		0 => {
@@ -94,7 +94,7 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Shop.boink:26:31 value
 		1 => {
-			value = m.filter
+			value = boink_m.filter
 			boink_str(value)
 		}
 		# Shop.boink:26:10 text
@@ -104,38 +104,38 @@ boink_texts = |boink_i, m, env, d|
 		}
 		# Shop.boink:26:31 value
 		3 => {
-			value = m.flash
+			value = boink_m.flash
 			boink_str(value)
 		}
 		# Shop.boink:38:8 {#key}
 		4 => {
-			filter = m.filter
+			filter = boink_m.filter
 			boink_str(filter)
 		}
 		# Shop.boink:39:15 text
 		5 => {
-			filter = m.filter
+			filter = boink_m.filter
 			f = filter
 			boink_str(f)
 		}
 		# Shop.boink:43:20 class:even
 		6 => {
-			i = env.get(d) ?? 0
+			i = boink_env.get(boink_d) ?? 0
 			boink_join([if (i % 2 == 0) "even" else ""])
 		}
 		# Shop.boink:44:6 text
 		7 => {
-			i = env.get(d) ?? 0
+			i = boink_env.get(boink_d) ?? 0
 			boink_str(i + 1)
 		}
 		# Shop.boink:44:15 text
 		8 => {
-			item = boink_item_0(m, env, d)
+			item = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(item.name)
 		}
 		# Shop.boink:30:21 text
 		9 => {
-			item = boink_item_0(m, env, d)
+			item = boink_item_0(boink_m, boink_env, boink_d)
 			text = item.name.to_utf8().len()
 			boink_str(text)
 		}
@@ -143,28 +143,28 @@ boink_texts = |boink_i, m, env, d|
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Shop.boink:42:3 {#each items as item, i (item.id)}
-		0 => boink_range(m.items, env, d).map(|item| boink_str(item.id))
+		0 => boink_range(boink_m.items, boink_env, boink_d).map(|item| boink_str(item.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Shop.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Shop.boink:26:51 input, no list
 		0 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, filter: e }
 			$boink_m
 		}
 		# Shop.boink:26:51 input, no list
 		1 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, flash: e }
 			$boink_m
 		}
@@ -173,11 +173,11 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Shop.boink:36:23 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_ctx.after!(1000, |s| { ..s, flash: "" })
 			$boink_m = { ..$boink_m, flash: "saved" }
 			$boink_m
@@ -187,16 +187,16 @@ boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 boink_view : View(Model)
 boink_view =
@@ -229,7 +229,7 @@ boink_view =
 					),
 				],
 			),
-			Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view),
+			Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view),
 		],
 	)
 
@@ -312,7 +312,7 @@ boink_comp = |boink_n, boink_cx, boink_st, boink_settle!|
 boink_raw : U64, (U32 -> Ctx(Model)), (U32, View(Model) => {}) -> Template(Model)
 boink_raw = |boink_n, boink_cx, boink_settle!|
 	match boink_n {
-		0 => Template.lower_settle(Lift.focus(Lens.new(|m| m.plain, |m, boink_g| { ..m, plain: boink_g(m.plain) }), Plain.view), boink_cx, boink_settle!)
+		0 => Template.lower_settle(Lift.focus(Lens.new(|boink_m| boink_m.plain, |boink_m, boink_g| { ..boink_m, plain: boink_g(boink_m.plain) }), Plain.view), boink_cx, boink_settle!)
 		_ => Template.{ ops: [], gates: [] }
 	}
 

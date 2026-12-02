@@ -31,28 +31,28 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_title : Model, (Str -> Str) -> Model
-boink_over_title = |m, boink_f| { ..m, title: boink_f(m.title) }
+boink_over_title = |boink_m, boink_f| { ..boink_m, title: boink_f(boink_m.title) }
 
 boink_over_mid : Model, (Middle.Model -> Middle.Model) -> Model
-boink_over_mid = |m, boink_f| { ..m, mid: boink_f(m.mid) }
+boink_over_mid = |boink_m, boink_f| { ..boink_m, mid: boink_f(boink_m.mid) }
 
 # ---- components ----
 # Parent.boink:15:2 <Middle> state
-boink_scope_0 = { get: |m, _env, _d| m.mid, over: |m, _env, _d, boink_f| boink_over_mid(m, boink_f), step: 0, modes: 7 }
+boink_scope_0 = { get: |boink_m, _boink_env, _boink_d| boink_m.mid, over: |boink_m, _boink_env, _boink_d, boink_f| boink_over_mid(boink_m, boink_f), step: 0, modes: 7 }
 
 # Parent.boink:15:22 <Middle> label
-boink_prop_0_label = |m, _env, _d| {
-	title = m.title
+boink_prop_0_label = |boink_m, _boink_env, _boink_d| {
+	title = boink_m.title
 	title
 }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Parent.boink:14:59 text
 		0 => {
-			title = m.title
+			title = boink_m.title
 			boink_str(title)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Parent.boink"
@@ -60,11 +60,11 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, _ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Parent.boink:14:37 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_title($boink_m, |title| "${title}!")
 			$boink_m
 		}
@@ -73,10 +73,10 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

@@ -33,14 +33,14 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_names : Model, (List(Str) -> List(Str)) -> Model
-boink_over_names = |m, boink_f| { ..m, names: boink_f(m.names) }
+boink_over_names = |boink_m, boink_f| { ..boink_m, names: boink_f(boink_m.names) }
 
 boink_over_refused : Model, (U64 -> U64) -> Model
-boink_over_refused = |m, boink_f| { ..m, refused: boink_f(m.refused) }
+boink_over_refused = |boink_m, boink_f| { ..boink_m, refused: boink_f(boink_m.refused) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Picks.boink:14:18 spacing
 		0 => U32.to_str(12)
@@ -54,12 +54,12 @@ boink_texts = |boink_i, m, _env, _d|
 		4 => Mac.text_style_word(Caption1)
 		# Picks.boink:23:31 text
 		5 => {
-			names = m.names
+			names = boink_m.names
 			boink_str(Str.join_with(names, ", "))
 		}
 		# Picks.boink:23:61 text
 		6 => {
-			refused = m.refused
+			refused = boink_m.refused
 			boink_str(refused)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Picks.boink"
@@ -67,13 +67,13 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)
-boink_acts = |boink_i, m, _env, _d, ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, boink_ev|
 	match boink_i {
 		# Picks.boink:15:80 files, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
+			e = boink_ev
 			{
 				got = Ctx.picked(e)
 				$boink_a = $boink_a.bitwise_or(2)
@@ -84,8 +84,8 @@ boink_acts = |boink_i, m, _env, _d, ev|
 		}
 		# Picks.boink:20:56 files, no list
 		1 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = boink_over_names($boink_m, |names| names.concat(Ctx.picked(e).files.map(|f| f.name)))
 			($boink_m, 0)
 		}
@@ -94,10 +94,10 @@ boink_acts = |boink_i, m, _env, _d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_view : View(Model)
 boink_view =

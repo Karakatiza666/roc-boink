@@ -13,8 +13,8 @@ init! = |_flags, _ctx| { rows: [{ id: 1, name: "a" }, { id: 2, name: "b" }], mar
 
 <!-- BG1 (docs/BOINK_TASK_WRITES.md "SW1b and BG1 result"): the only text hole is the
      `{#each}`'s outer-fields hole (`0 => ""`): an item's handler reads the outer field
-     `mark`, and no text hole reads the model. So `boink_texts` names its model `_m`
-     (before BG1, `m`: roc warns that it is unused, and `boink build` fails). -->
+     `mark`, and no text hole reads the model. So `boink_texts` names its model `_boink_m`
+     (before BG1, `m`, now `boink_m`: roc warns that it is unused, and `boink build` fails). -->
 <main>
 	<ul>
 		{#each rows as row (row.id)}

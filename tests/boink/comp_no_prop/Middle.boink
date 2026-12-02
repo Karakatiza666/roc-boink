@@ -1,6 +1,6 @@
 <script lang="roc" component>
 # BG4: a component whose nested use passes none of its props (state alone). Its own hole
-# reads its prop, but `boink_comp` reads only `scope` (`_props`).
+# reads its prop, but `boink_comp` reads only `boink_sc` (`_boink_props`).
 import Inner
 
 Model : { a : Inner.Model }

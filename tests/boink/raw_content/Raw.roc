@@ -30,11 +30,11 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Raw.boink:20:19 text
 		0 => {
-			name = m.name
+			name = boink_m.name
 			boink_str(name)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Raw.boink"
@@ -42,7 +42,7 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_view : View(Model)
 boink_view =

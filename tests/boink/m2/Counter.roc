@@ -29,72 +29,72 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
-boink_over_count = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
+boink_over_count = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, count: boink_f(boink_s.count) })
 
-boink_over_step = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, step: boink_f(boink_s.step) })
+boink_over_step = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, step: boink_f(boink_s.step) })
 
 # ---- holes ----
-boink_texts = |boink_i, scope, props, m, env, d|
+boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Counter.boink:11:6 text
 		0 => {
-			label = (props.label)(m, env, d)
+			label = (boink_props.label)(boink_m, boink_env, boink_d)
 			boink_str(label)
 		}
 		# Counter.boink:11:15 text
 		1 => {
-			count = (scope.get)(m, env, d).count
+			count = (boink_sc.get)(boink_m, boink_env, boink_d).count
 			boink_str(count)
 		}
 		# Counter.boink:13:16 value
 		2 => {
-			step = (scope.get)(m, env, d).step
+			step = (boink_sc.get)(boink_m, boink_env, boink_d).step
 			boink_str(step)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Counter.boink"
 	}
 
 # ---- handlers ----
-boink_acts = |boink_i, scope, _props, m, env, d, ev|
+boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Counter.boink:10:35 click, no list
 		0 => {
-			var $boink_m = m
-			boink_r1 = (scope.get)($boink_m, env, d).step
-			$boink_m = boink_over_count(scope, $boink_m, env, d, |count| count - boink_r1)
+			var $boink_m = boink_m
+			boink_r1 = (boink_sc.get)($boink_m, boink_env, boink_d).step
+			$boink_m = boink_over_count(boink_sc, $boink_m, boink_env, boink_d, |count| count - boink_r1)
 			$boink_m
 		}
 		# Counter.boink:12:35 click, no list
 		1 => {
-			var $boink_m = m
-			boink_r1 = (scope.get)($boink_m, env, d).step
-			$boink_m = boink_over_count(scope, $boink_m, env, d, |count| count + boink_r1)
+			var $boink_m = boink_m
+			boink_r1 = (boink_sc.get)($boink_m, boink_env, boink_d).step
+			$boink_m = boink_over_count(boink_sc, $boink_m, boink_env, boink_d, |count| count + boink_r1)
 			$boink_m
 		}
 		# Counter.boink:13:35 input, no list
 		2 => {
-			var $boink_m = m
-			e = ev
-			$boink_m = boink_over_step(scope, $boink_m, env, d, |step| I64.from_str(e) ?? step)
+			var $boink_m = boink_m
+			e = boink_ev
+			$boink_m = boink_over_step(boink_sc, $boink_m, boink_env, boink_d, |step| I64.from_str(e) ?? step)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Counter.boink"
 	}
 
 # ---- tree ----
-boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)
+boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
-boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))
+boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_view = |scope, props|
+boink_view = |boink_sc, boink_props|
 	View.el(
 		"span",
 		[Static("class", "counter")],
 		[
-			View.el("button", [Static("class", "dec"), boink_on(scope, props, "click count", 0, 0)], [View.text("-")]),
-			View.el("b", [], [TextOf(boink_t(scope, props, 0)), View.text(": "), TextOf(boink_t(scope, props, 1))]),
-			View.el("button", [Static("class", "inc"), boink_on(scope, props, "click count", 0, 1)], [View.text("+")]),
-			View.el("input", [Hole(12, "value", boink_t(scope, props, 2)), boink_on(scope, props, "input step", 0, 2)], []),
+			View.el("button", [Static("class", "dec"), boink_on(boink_sc, boink_props, "click count", 0, 0)], [View.text("-")]),
+			View.el("b", [], [TextOf(boink_t(boink_sc, boink_props, 0)), View.text(": "), TextOf(boink_t(boink_sc, boink_props, 1))]),
+			View.el("button", [Static("class", "inc"), boink_on(boink_sc, boink_props, "click count", 0, 1)], [View.text("+")]),
+			View.el("input", [Hole(12, "value", boink_t(boink_sc, boink_props, 2)), boink_on(boink_sc, boink_props, "input step", 0, 2)], []),
 		],
 	)
 
@@ -131,19 +131,19 @@ boink_spec_0 = [
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 
-boink_tb = |scope, props, boink_i| Box.box(|boink_c| boink_texts(boink_i, scope, props, Box.unbox(boink_c.model), boink_c.env, 0))
+boink_tb = |boink_sc, boink_props, boink_i| Box.box(|boink_c| boink_texts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
 
-boink_ab = |scope, props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, scope, props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+boink_ab = |boink_sc, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
 
-boink_op = |scope, props, boink_o, _boink_cx, boink_st| {
+boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st| {
 	boink_code = boink_o.c
 	match boink_code {
-		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(scope, props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
-		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, scope.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(scope, props, boink_o.i), branch: boink_st.branch }
+		3 | 5 | 11 | 12 | 13 | 14 => { code: boink_code, n: 0, a: boink_o.a, b: boink_o.b, text: boink_tb(boink_sc, boink_props, boink_o.i), keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_sc, boink_props, boink_o.i), branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}
 }
 
-boink_list = |scope, props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(scope, props, boink_o, boink_cx, boink_st))
+boink_list = |boink_sc, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st))
 
-boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)
+boink_template = |boink_sc, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st)

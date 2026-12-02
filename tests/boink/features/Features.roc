@@ -46,131 +46,131 @@ boink_join = |boink_parts| Str.join_with(boink_parts.keep_if(|boink_p| !boink_p.
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each rows as row (row.id)}, Features.boink:36:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Row
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Features.boink:36:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Features.boink:36:3)"
 
 boink_over_0 : Model, List(U64), U64, (Row -> Row) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, rows: m.rows.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Features.boink:36:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, rows: boink_m.rows.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Features.boink:36:3)" }
 
 # ---- {#each row.tags as tag (tag.name)}, Features.boink:42:6, depth 1 ----
 boink_item_1 : Model, List(U64), U64 -> Tag
-boink_item_1 = |m, env, d| boink_item_0(m, env, d).tags.get(env.get(d + 1) ?? 0) ?? crash "boink: stale each index (Features.boink:42:6)"
+boink_item_1 = |boink_m, boink_env, boink_d| boink_item_0(boink_m, boink_env, boink_d).tags.get(boink_env.get(boink_d + 1) ?? 0) ?? crash "boink: stale each index (Features.boink:42:6)"
 
 boink_over_1 : Model, List(U64), U64, (Tag -> Tag) -> Model
-boink_over_1 = |m, env, d, boink_f| boink_over_0(m, env, d, |boink_x| { ..boink_x, tags: boink_x.tags.update(env.get(d + 1) ?? 0, boink_f) ?? crash "boink: stale each index (Features.boink:42:6)" })
+boink_over_1 = |boink_m, boink_env, boink_d, boink_f| boink_over_0(boink_m, boink_env, boink_d, |boink_x| { ..boink_x, tags: boink_x.tags.update(boink_env.get(boink_d + 1) ?? 0, boink_f) ?? crash "boink: stale each index (Features.boink:42:6)" })
 
 # ---- root field writes that read the old value ----
 boink_over_size : Model, (U64 -> U64) -> Model
-boink_over_size = |m, boink_f| { ..m, size: boink_f(m.size) }
+boink_over_size = |boink_m, boink_f| { ..boink_m, size: boink_f(boink_m.size) }
 
 boink_over_rows : Model, (List(Row) -> List(Row)) -> Model
-boink_over_rows = |m, boink_f| { ..m, rows: boink_f(m.rows) }
+boink_over_rows = |boink_m, boink_f| { ..boink_m, rows: boink_f(boink_m.rows) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Features.boink:19:32 data-size
 		0 => {
-			size = m.size
+			size = boink_m.size
 			Str.join_with(["n", boink_str(size), " px"], "")
 		}
 		# Features.boink:19:55 style:color
 		1 => {
-			color = m.color
+			color = boink_m.color
 			boink_str(color)
 		}
 		# Features.boink:21:24 text
 		2 => {
-			rows = m.rows
+			rows = boink_m.rows
 			total = rows.len()
 			boink_str(total)
 		}
 		# Features.boink:22:16 text, also Features.boink:30:8
 		3 => {
-			page = m.page
+			page = boink_m.page
 			boink_str(page)
 		}
 		# Features.boink:23:7 {#if}
 		4 => {
-			page = m.page
+			page = boink_m.page
 			if (page == "home") "0" else if (page == "about") "1" else "2"
 		}
 		# Features.boink:31:22 bind:value
 		5 => {
-			note = m.note
+			note = boink_m.note
 			boink_str(note)
 		}
 		# Features.boink:36:3 {#each} outer fields: size
 		6 => ""
 		# Features.boink:37:15 class, Features.boink:37:31 class:big
 		7 => {
-			size = m.size
+			size = boink_m.size
 			boink_join(["row", if (size > 5) "big" else ""])
 		}
 		# Features.boink:38:12 text
 		8 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.label)
 		}
 		# Features.boink:38:25 text
 		9 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.count)
 		}
 		# Features.boink:43:55 bind:checked
 		10 => {
-			tag = boink_item_1(m, env, d)
+			tag = boink_item_1(boink_m, boink_env, boink_d)
 			boink_flag(tag.on)
 		}
 		# Features.boink:43:66 text
 		11 => {
-			tag = boink_item_1(m, env, d)
+			tag = boink_item_1(boink_m, boink_env, boink_d)
 			boink_str(tag.name)
 		}
 		# Features.boink:36:3 {#each} {:else}
-		12 => boink_flag(m.rows.is_empty())
+		12 => boink_flag(boink_m.rows.is_empty())
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Features.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Features.boink:36:3 {#each rows as row (row.id)}
-		0 => boink_range(m.rows, env, d).map(|row| boink_str(row.id))
+		0 => boink_range(boink_m.rows, boink_env, boink_d).map(|row| boink_str(row.id))
 		# Features.boink:42:6 {#each row.tags as tag (tag.name)}
-		1 => boink_range(boink_item_0(m, env, d).tags, env, d + 1).map(|tag| boink_str(tag.name))
+		1 => boink_range(boink_item_0(boink_m, boink_env, boink_d).tags, boink_env, boink_d + 1).map(|tag| boink_str(tag.name))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Features.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Features.boink:31:22 bind:value (input), no list
 		0 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, note: boink_bound }
 			($boink_m, 0)
 		}
 		# Features.boink:33:23 click, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_size($boink_m, |size| bump(size))
 			$boink_m = { ..$boink_m, page: "home" }
 			($boink_m, 0)
 		}
 		# Features.boink:34:23 click, no list
 		2 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
 			if $boink_m.size > 9 {
 				$boink_a = $boink_a.bitwise_or(2)
@@ -184,22 +184,22 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# Features.boink:39:26 click, item
 		3 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |row| { ..row, count: row.count + 1 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |row| { ..row, count: row.count + 1 })
 			($boink_m, 0)
 		}
 		# Features.boink:40:26 click, list
 		4 => {
-			var $boink_m = m
-			boink_r1 = boink_item_0($boink_m, env, d)
+			var $boink_m = boink_m
+			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
 			$boink_m = boink_over_rows($boink_m, |rows| rows.drop_if(|r| r.id == boink_r1.id))
 			($boink_m, 0)
 		}
 		# Features.boink:43:55 bind:checked (change), item
 		5 => {
-			var $boink_m = m
-			boink_bound = ev
-			$boink_m = boink_over_1($boink_m, env, d, |tag| { ..tag, on: boink_bound == "true" })
+			var $boink_m = boink_m
+			boink_bound = boink_ev
+			$boink_m = boink_over_1($boink_m, boink_env, boink_d, |tag| { ..tag, on: boink_bound == "true" })
 			($boink_m, 0)
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Features.boink"
@@ -207,13 +207,13 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_view : View(Model)
 boink_view =

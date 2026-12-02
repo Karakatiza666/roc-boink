@@ -33,163 +33,163 @@ boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
 boink_over_f29 : Model, (I64 -> I64) -> Model
-boink_over_f29 = |m, boink_f| { ..m, f29: boink_f(m.f29) }
+boink_over_f29 = |boink_m, boink_f| { ..boink_m, f29: boink_f(boink_m.f29) }
 
 boink_over_f0 : Model, (I64 -> I64) -> Model
-boink_over_f0 = |m, boink_f| { ..m, f0: boink_f(m.f0) }
+boink_over_f0 = |boink_m, boink_f| { ..boink_m, f0: boink_f(boink_m.f0) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Wide.boink:16:6 text
 		0 => {
-			f0 = m.f0
+			f0 = boink_m.f0
 			boink_str(f0)
 		}
 		# Wide.boink:17:6 text
 		1 => {
-			f1 = m.f1
+			f1 = boink_m.f1
 			boink_str(f1)
 		}
 		# Wide.boink:18:6 text
 		2 => {
-			f2 = m.f2
+			f2 = boink_m.f2
 			boink_str(f2)
 		}
 		# Wide.boink:19:6 text
 		3 => {
-			f3 = m.f3
+			f3 = boink_m.f3
 			boink_str(f3)
 		}
 		# Wide.boink:20:6 text
 		4 => {
-			f4 = m.f4
+			f4 = boink_m.f4
 			boink_str(f4)
 		}
 		# Wide.boink:21:6 text
 		5 => {
-			f5 = m.f5
+			f5 = boink_m.f5
 			boink_str(f5)
 		}
 		# Wide.boink:22:6 text
 		6 => {
-			f6 = m.f6
+			f6 = boink_m.f6
 			boink_str(f6)
 		}
 		# Wide.boink:23:6 text
 		7 => {
-			f7 = m.f7
+			f7 = boink_m.f7
 			boink_str(f7)
 		}
 		# Wide.boink:24:6 text
 		8 => {
-			f8 = m.f8
+			f8 = boink_m.f8
 			boink_str(f8)
 		}
 		# Wide.boink:25:6 text
 		9 => {
-			f9 = m.f9
+			f9 = boink_m.f9
 			boink_str(f9)
 		}
 		# Wide.boink:26:6 text
 		10 => {
-			f10 = m.f10
+			f10 = boink_m.f10
 			boink_str(f10)
 		}
 		# Wide.boink:27:6 text
 		11 => {
-			f11 = m.f11
+			f11 = boink_m.f11
 			boink_str(f11)
 		}
 		# Wide.boink:28:6 text
 		12 => {
-			f12 = m.f12
+			f12 = boink_m.f12
 			boink_str(f12)
 		}
 		# Wide.boink:29:6 text
 		13 => {
-			f13 = m.f13
+			f13 = boink_m.f13
 			boink_str(f13)
 		}
 		# Wide.boink:30:6 text
 		14 => {
-			f14 = m.f14
+			f14 = boink_m.f14
 			boink_str(f14)
 		}
 		# Wide.boink:31:6 text
 		15 => {
-			f15 = m.f15
+			f15 = boink_m.f15
 			boink_str(f15)
 		}
 		# Wide.boink:32:6 text
 		16 => {
-			f16 = m.f16
+			f16 = boink_m.f16
 			boink_str(f16)
 		}
 		# Wide.boink:33:6 text
 		17 => {
-			f17 = m.f17
+			f17 = boink_m.f17
 			boink_str(f17)
 		}
 		# Wide.boink:34:6 text
 		18 => {
-			f18 = m.f18
+			f18 = boink_m.f18
 			boink_str(f18)
 		}
 		# Wide.boink:35:6 text
 		19 => {
-			f19 = m.f19
+			f19 = boink_m.f19
 			boink_str(f19)
 		}
 		# Wide.boink:36:6 text
 		20 => {
-			f20 = m.f20
+			f20 = boink_m.f20
 			boink_str(f20)
 		}
 		# Wide.boink:37:6 text
 		21 => {
-			f21 = m.f21
+			f21 = boink_m.f21
 			boink_str(f21)
 		}
 		# Wide.boink:38:6 text
 		22 => {
-			f22 = m.f22
+			f22 = boink_m.f22
 			boink_str(f22)
 		}
 		# Wide.boink:39:6 text
 		23 => {
-			f23 = m.f23
+			f23 = boink_m.f23
 			boink_str(f23)
 		}
 		# Wide.boink:40:6 text
 		24 => {
-			f24 = m.f24
+			f24 = boink_m.f24
 			boink_str(f24)
 		}
 		# Wide.boink:41:6 text
 		25 => {
-			f25 = m.f25
+			f25 = boink_m.f25
 			boink_str(f25)
 		}
 		# Wide.boink:42:6 text
 		26 => {
-			f26 = m.f26
+			f26 = boink_m.f26
 			boink_str(f26)
 		}
 		# Wide.boink:43:6 text
 		27 => {
-			f27 = m.f27
+			f27 = boink_m.f27
 			boink_str(f27)
 		}
 		# Wide.boink:44:6 text
 		28 => {
-			f28 = m.f28
+			f28 = boink_m.f28
 			boink_str(f28)
 		}
 		# Wide.boink:45:6 text
 		29 => {
-			f29 = m.f29
+			f29 = boink_m.f29
 			boink_str(f29)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Wide.boink"
@@ -197,17 +197,17 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, _env, _d, _ev|
+boink_acts = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev|
 	match boink_i {
 		# Wide.boink:46:34 ping, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_f29($boink_m, |f29| f29 + 1)
 			$boink_m
 		}
 		# Wide.boink:47:34 pong, no list
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_f0($boink_m, |f0| f0 + 1)
 			$boink_m
 		}
@@ -216,10 +216,10 @@ boink_acts = |boink_i, m, _env, _d, _ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

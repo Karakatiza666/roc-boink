@@ -45,8 +45,8 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
@@ -62,77 +62,77 @@ boink_edited = |boink_r|
 
 # ---- {#each rows as row, i (row.id)}, Items.boink:30:3, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Row
-boink_item_0 = |m, env, d| m.rows.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Items.boink:30:3)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.rows.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Items.boink:30:3)"
 
 boink_over_0 : Model, List(U64), U64, (Row -> Row) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, rows: m.rows.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:30:3)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, rows: boink_m.rows.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Items.boink:30:3)" }
 
 boink_drop_0 : Model, List(U64), U64 -> Model
-boink_drop_0 = |m, env, d| { ..m, rows: m.rows.drop_at(env.get(d) ?? 0) }
+boink_drop_0 = |boink_m, boink_env, boink_d| { ..boink_m, rows: boink_m.rows.drop_at(boink_env.get(boink_d) ?? 0) }
 
 # ---- root field writes that read the old value ----
 boink_over_other : Model, (U64 -> U64) -> Model
-boink_over_other = |m, boink_f| { ..m, other: boink_f(m.other) }
+boink_over_other = |boink_m, boink_f| { ..boink_m, other: boink_f(boink_m.other) }
 
 boink_over_rows : Model, (List(Row) -> List(Row)) -> Model
-boink_over_rows = |m, boink_f| { ..m, rows: boink_f(m.rows) }
+boink_over_rows = |boink_m, boink_f| { ..boink_m, rows: boink_f(boink_m.rows) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:29:18 text
 		0 => {
-			other = m.other
+			other = boink_m.other
 			boink_str(other)
 		}
 		# Items.boink:35:23 text
 		1 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(row.n)
 		}
 		# Items.boink:36:13 {#await} key (the model names and item paths the task reads)
 		2 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			Str.inspect(row.q)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Items.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:30:3 {#each rows as row, i (row.id)}
-		0 => boink_range(m.rows, env, d).map(|row| boink_str(row.id))
+		0 => boink_range(boink_m.rows, boink_env, boink_d).map(|row| boink_str(row.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Items.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, _ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Items.boink:27:35 click, no list
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_other($boink_m, |other| other + 1)
 			$boink_m
 		}
 		# Items.boink:32:39 click, item
 		1 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |row| { ..row, q: "${row.q}x" })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |row| { ..row, q: "${row.q}x" })
 			$boink_m
 		}
 		# Items.boink:33:39 click, item
 		2 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |row| { ..row, n: row.n + 1 })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |row| { ..row, n: row.n + 1 })
 			$boink_m
 		}
 		# Items.boink:34:39 click, item, drop self
 		3 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Items.boink"
@@ -140,11 +140,11 @@ boink_acts = |boink_i, m, env, d, _ev|
 
 # ---- handlers with a Ctx ----
 boink_acts_with! : U64, Model, List(U64), U64, Str, Ctx(Model) => Model
-boink_acts_with! = |boink_i, m, _env, _d, _ev, boink_ctx|
+boink_acts_with! = |boink_i, boink_m, _boink_env, _boink_d, _boink_ev, boink_ctx|
 	match boink_i {
 		# Items.boink:28:34 click, shape, edits rows
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_i1 = 0
 			boink_j1 = 1
 			boink_n1 = $boink_m.rows.len()
@@ -182,22 +182,22 @@ boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _
 }
 
 # Items.boink:36:5 {#await |io| look!(row.q, io): the task, with the names it reads from the model at its start
-boink_task_0 = |m, env, d| {
-	row = boink_item_0(m, env, d)
+boink_task_0 = |boink_m, boink_env, boink_d| {
+	row = boink_item_0(boink_m, boink_env, boink_d)
 	|io| look!(row.q, io)
 }
 
 boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(""))
 
 # Items.boink:46:7 {#await |io| look!("${row.q}/2", io): the task, with the names it reads from the model at its start
-boink_task_1 = |_boink_v0, m, env, d| {
-	row = boink_item_0(m, env, d)
+boink_task_1 = |_boink_v0, boink_m, boink_env, boink_d| {
+	row = boink_item_0(boink_m, boink_env, boink_d)
 	|io| look!("${row.q}/2", io)
 }
 
 # ---- {:then} Items.boink:38:5: the part's tables and view; `boink_v0` is its value ----
 
-boink_texts_p0 = |boink_i, boink_v0, m, env, d|
+boink_texts_p0 = |boink_i, boink_v0, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Items.boink:40:27 text
 		3 => {
@@ -206,17 +206,17 @@ boink_texts_p0 = |boink_i, boink_v0, m, env, d|
 		}
 		# Items.boink:44:26 text
 		4 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			row.n.to_str()
 		}
 		# Items.boink:45:26 text
 		5 => {
-			i = env.get(d) ?? 0
+			i = boink_env.get(boink_d) ?? 0
 			i.to_str()
 		}
 		# Items.boink:46:15 {#await} key (the model names and item paths the task reads)
 		6 => {
-			row = boink_item_0(m, env, d)
+			row = boink_item_0(boink_m, boink_env, boink_d)
 			Str.inspect(row.q)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Items.boink"
@@ -229,15 +229,15 @@ boink_part_0 = |boink_v0|
 			"column",
 			[Static("class", "part")],
 			[
-				View.node("label", [Static("class", "got")], [TextOf(|m, env, d| boink_texts_p0(3, boink_v0, m, env, d))]),
-				View.node("label", [Static("class", "pn")], [boink_scope("/rows.n", TextOf(|m, env, d| boink_texts_p0(4, boink_v0, m, env, d)))]),
-				View.node("label", [Static("class", "pi")], [boink_scope("/rows#", TextOf(|m, env, d| boink_texts_p0(5, boink_v0, m, env, d)))]),
+				View.node("label", [Static("class", "got")], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(3, boink_v0, boink_m, boink_env, boink_d))]),
+				View.node("label", [Static("class", "pn")], [boink_scope("/rows.n", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(4, boink_v0, boink_m, boink_env, boink_d)))]),
+				View.node("label", [Static("class", "pi")], [boink_scope("/rows#", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(5, boink_v0, boink_m, boink_env, boink_d)))]),
 				boink_scope(
 					"/rows.q",
 					Await(
-						|m, env, d| boink_texts_p0(6, boink_v0, m, env, d),
+						|boink_m, boink_env, boink_d| boink_texts_p0(6, boink_v0, boink_m, boink_env, boink_d),
 						View.node("label", [Static("class", "wait2")], [View.text("wait 2")]),
-						boink_start(|m, env, d| boink_task_1(boink_v0, m, env, d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
+						boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_v0, boink_r), |_| View.text("")),
 					),
 				),
 			],
@@ -246,7 +246,7 @@ boink_part_0 = |boink_v0|
 
 # ---- {:then} Items.boink:48:7: the part's tables and view; `boink_v1` is its value ----
 
-boink_texts_p1 = |boink_i, _boink_v0, boink_v1, _m, _env, _d|
+boink_texts_p1 = |boink_i, _boink_v0, boink_v1, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Items.boink:49:29 text
 		7 => {
@@ -259,21 +259,21 @@ boink_texts_p1 = |boink_i, _boink_v0, boink_v1, _m, _env, _d|
 boink_part_1 = |boink_v0, boink_v1|
 	boink_scope(
 		"/@part",
-		View.node("label", [Static("class", "got2")], [TextOf(|m, env, d| boink_texts_p1(7, boink_v0, boink_v1, m, env, d))]),
+		View.node("label", [Static("class", "got2")], [TextOf(|boink_m, boink_env, boink_d| boink_texts_p1(7, boink_v0, boink_v1, boink_m, boink_env, boink_d))]),
 	)
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_on_with : Str, U8, U64 -> Attr(Model)
-boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|m, env, d, ev, ctx| boink_acts_with!(boink_i, m, env, d, ev, ctx)))
+boink_on_with = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, With(|boink_m, boink_env, boink_d, boink_ev, ctx| boink_acts_with!(boink_i, boink_m, boink_env, boink_d, boink_ev, ctx)))
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

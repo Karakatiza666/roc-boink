@@ -22,13 +22,13 @@ Typed :: [].{
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Typed.boink:11:31 layout
 		0 => Style.layout_engine_wire(Css)
 		# Typed.boink:12:17 width
 		1 => {
-			wide = m.wide
+			wide = boink_m.wide
 			Style.size_wire(if wide Fill else Px(320))
 		}
 		# Typed.boink:12:52 height
@@ -65,7 +65,7 @@ boink_texts = |boink_i, m, _env, _d|
 		17 => U32.to_str(6)
 		# Typed.boink:14:40 width
 		18 => {
-			w = m.w
+			w = boink_m.w
 			Style.size_wire(w)
 		}
 		# Typed.boink:14:86 tab_index
@@ -76,14 +76,14 @@ boink_texts = |boink_i, m, _env, _d|
 		21 => U32.to_str(150)
 		# Typed.boink:18:19 open
 		22 => {
-			open = m.open
+			open = boink_m.open
 			if (open) "true" else "false"
 		}
 		# Typed.boink:18:33 indent
 		23 => U32.to_str(12)
 		# Typed.boink:20:21 branch
 		24 => {
-			wide = m.wide
+			wide = boink_m.wide
 			if (wide) "true" else "false"
 		}
 		# Typed.boink:21:25 wrap
@@ -92,7 +92,7 @@ boink_texts = |boink_i, m, _env, _d|
 		26 => Style.text_align_wire(Center)
 		# Typed.boink:21:63 cursor
 		27 => {
-			wide = m.wide
+			wide = boink_m.wide
 			Style.cursor_wire(if wide Pointer else NotAllowed)
 		}
 		# Typed.boink:22:24 fit
@@ -108,7 +108,7 @@ boink_texts = |boink_i, m, _env, _d|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

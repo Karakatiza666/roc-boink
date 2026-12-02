@@ -37,34 +37,34 @@ boink_str : a -> Str where [a.to_str : a -> Str]
 boink_str = |boink_v| boink_v.to_str()
 
 # ---- root field writes that read the old value ----
-boink_over_n = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, n: boink_f(boink_s.n) })
+boink_over_n = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, n: boink_f(boink_s.n) })
 
-boink_over_q = |scope, m, env, d, boink_f| (scope.over)(m, env, d, |boink_s| { ..boink_s, q: boink_f(boink_s.q) })
+boink_over_q = |boink_sc, boink_m, boink_env, boink_d, boink_f| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, q: boink_f(boink_s.q) })
 
 # ---- holes ----
-boink_texts = |boink_i, scope, props, m, env, d|
+boink_texts = |boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:21:20 text
 		0 => {
-			n = (scope.get)(m, env, d).n
+			n = (boink_sc.get)(boink_m, boink_env, boink_d).n
 			boink_str(n)
 		}
 		# Child.boink:22:10 {#await} key (the model names the task reads)
 		1 => {
-			label = (props.label)(m, env, d)
-			q = (scope.get)(m, env, d).q
+			label = (boink_props.label)(boink_m, boink_env, boink_d)
+			q = (boink_sc.get)(boink_m, boink_env, boink_d).q
 			Str.inspect((label, q))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
 # ---- handlers ----
-boink_acts = |boink_i, scope, _props, m, env, d, _ev|
+boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:20:36 click, no list
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_over_n(scope, $boink_m, env, d, |n| n + 1.U64)
+			var $boink_m = boink_m
+			$boink_m = boink_over_n(boink_sc, $boink_m, boink_env, boink_d, |n| n + 1.U64)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Child.boink"
@@ -94,24 +94,24 @@ boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _
 }
 
 # Child.boink:22:2 {#await |io| look!(label, q, io): the task, with the names it reads from the model at its start
-boink_task_0 = |scope, props, m, env, d| {
-	label = (props.label)(m, env, d)
-	q = (scope.get)(m, env, d).q
+boink_task_0 = |boink_sc, boink_props, boink_m, boink_env, boink_d| {
+	label = (boink_props.label)(boink_m, boink_env, boink_d)
+	q = (boink_sc.get)(boink_m, boink_env, boink_d).q
 	|io| look!(label, q, io)
 }
 
-boink_await_0 = |scope, props| boink_start(|m, env, d| boink_task_0(scope, props, m, env, d), |boink_r| boink_part_0(scope, props, boink_r), |boink_r| boink_part_2(scope, props, boink_r))
+boink_await_0 = |boink_sc, boink_props| boink_start(|boink_m, boink_env, boink_d| boink_task_0(boink_sc, boink_props, boink_m, boink_env, boink_d), |boink_r| boink_part_0(boink_sc, boink_props, boink_r), |boink_r| boink_part_2(boink_sc, boink_props, boink_r))
 
 # Child.boink:30:4 {#await |io| look!(label, "${got}/2", io): the task, with the names it reads from the model at its start
-boink_task_1 = |_scope, props, boink_v0, m, env, d| {
-	label = (props.label)(m, env, d)
+boink_task_1 = |_boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d| {
+	label = (boink_props.label)(boink_m, boink_env, boink_d)
 	got = boink_v0
 	|io| look!(label, "${got}/2", io)
 }
 
 # ---- {:then} Child.boink:24:2: the part's tables and view; `boink_v0` is its value ----
 
-boink_texts_p0 = |boink_i, _scope, props, boink_v0, m, env, d|
+boink_texts_p0 = |boink_i, _boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Child.boink:26:24 text
 		2 => {
@@ -120,41 +120,41 @@ boink_texts_p0 = |boink_i, _scope, props, boink_v0, m, env, d|
 		}
 		# Child.boink:30:12 {#await} key (the model names the task reads)
 		3 => {
-			label = (props.label)(m, env, d)
+			label = (boink_props.label)(boink_m, boink_env, boink_d)
 			Str.inspect(label)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_acts_p0 = |boink_i, scope, _props, _boink_v0, m, env, d, _ev|
+boink_acts_p0 = |boink_i, boink_sc, _boink_props, _boink_v0, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Child.boink:28:39 click, no list
 		1 => {
-			var $boink_m = m
-			$boink_m = boink_over_q(scope, $boink_m, env, d, |q| "${q}+")
+			var $boink_m = boink_m
+			$boink_m = boink_over_q(boink_sc, $boink_m, boink_env, boink_d, |q| "${q}+")
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_part_0 = |scope, props, boink_v0|
+boink_part_0 = |boink_sc, boink_props, boink_v0|
 	View.node(
 		"column",
 		[Static("class", "part")],
 		[
-			View.node("label", [Static("class", "got")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p0(2, scope, props, boink_v0, m, env, d)))]),
-			View.node("button", [Static("class", "again"), On("click q", U8.bitwise_and(0, scope.modes), Pure(|m, env, d, ev| boink_acts_p0(1, scope, props, boink_v0, m, env, d, ev)))], [View.text("again")]),
+			View.node("label", [Static("class", "got")], [boink_scope("/@part", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(2, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d)))]),
+			View.node("button", [Static("class", "again"), On("click q", U8.bitwise_and(0, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(1, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [View.text("again")]),
 			Await(
-				|m, env, d| boink_texts_p0(3, scope, props, boink_v0, m, env, d),
+				|boink_m, boink_env, boink_d| boink_texts_p0(3, boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d),
 				View.text(""),
-				boink_start(|m, env, d| boink_task_1(scope, props, boink_v0, m, env, d), |boink_r| boink_part_1(scope, props, boink_v0, boink_r), |_| View.text("")),
+				boink_start(|boink_m, boink_env, boink_d| boink_task_1(boink_sc, boink_props, boink_v0, boink_m, boink_env, boink_d), |boink_r| boink_part_1(boink_sc, boink_props, boink_v0, boink_r), |_| View.text("")),
 			),
 		],
 	)
 
 # ---- {:then} Child.boink:30:4: the part's tables and view; `boink_v1` is its value ----
 
-boink_texts_p1 = |boink_i, _scope, _props, _boink_v0, boink_v1, _m, _env, _d|
+boink_texts_p1 = |boink_i, _boink_sc, _boink_props, _boink_v0, boink_v1, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Child.boink:30:77 text
 		4 => {
@@ -164,12 +164,12 @@ boink_texts_p1 = |boink_i, _scope, _props, _boink_v0, boink_v1, _m, _env, _d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_part_1 = |scope, props, boink_v0, boink_v1|
-	View.node("label", [Static("class", "got2")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p1(4, scope, props, boink_v0, boink_v1, m, env, d)))])
+boink_part_1 = |boink_sc, boink_props, boink_v0, boink_v1|
+	View.node("label", [Static("class", "got2")], [boink_scope("/@part", TextOf(|boink_m, boink_env, boink_d| boink_texts_p1(4, boink_sc, boink_props, boink_v0, boink_v1, boink_m, boink_env, boink_d)))])
 
 # ---- {:catch} Child.boink:32:2: the part's tables and view; `boink_v2` is its value ----
 
-boink_texts_p2 = |boink_i, _scope, _props, boink_v2, _m, _env, _d|
+boink_texts_p2 = |boink_i, _boink_sc, _boink_props, boink_v2, _boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Child.boink:33:23 text
 		5 => {
@@ -179,29 +179,29 @@ boink_texts_p2 = |boink_i, _scope, _props, boink_v2, _m, _env, _d|
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Child.boink"
 	}
 
-boink_part_2 = |scope, props, boink_v2|
-	View.node("label", [Static("class", "err")], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p2(5, scope, props, boink_v2, m, env, d)))])
+boink_part_2 = |boink_sc, boink_props, boink_v2|
+	View.node("label", [Static("class", "err")], [boink_scope("/@part", TextOf(|boink_m, boink_env, boink_d| boink_texts_p2(5, boink_sc, boink_props, boink_v2, boink_m, boink_env, boink_d)))])
 
 # ---- tree ----
-boink_t = |scope, props, boink_i| |m, env, d| boink_texts(boink_i, scope, props, m, env, d)
+boink_t = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
-boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))
+boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
 # A label scope (AW14b): relative labels, which the engine joins to the use's write
 # base; `/@part` for a node that reads only part values.
 boink_scope = |boink_l, boink_v| Keyed("\u(1)${boink_l}", boink_v)
 
-boink_view = |scope, props|
+boink_view = |boink_sc, boink_props|
 	View.node(
 		"column",
 		[Static("class", "child")],
 		[
-			View.node("button", [Static("class", "bump"), boink_on(scope, props, "click n", 0, 0)], [View.text("bump")]),
-			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(scope, props, 0))])),
+			View.node("button", [Static("class", "bump"), boink_on(boink_sc, boink_props, "click n", 0, 0)], [View.text("bump")]),
+			boink_scope("n", View.node("label", [Static("class", "n")], [TextOf(boink_t(boink_sc, boink_props, 0))])),
 			Await(
-				boink_t(scope, props, 1),
+				boink_t(boink_sc, boink_props, 1),
 				View.node("label", [Static("class", "wait")], [View.text("wait")]),
-				boink_await_0(scope, props),
+				boink_await_0(boink_sc, boink_props),
 			),
 		],
 	)

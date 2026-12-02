@@ -10,7 +10,7 @@ load! = |q, _io| Ok([q])
 <div>
 	{#await |io| load!(q, io)}
 		<p>...</p>
-	{:then d}
-		<p>{d.len().to_str()}</p>
+	{:then model}
+		<p>{model.len().to_str()}</p>
 	{/await}
 </div>

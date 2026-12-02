@@ -1,0 +1,22 @@
+test "generated names: the user's m, env, d, ev, scope and props"
+ok 1 expect-text css ".lambda" "a,b"
+ok 2 expect-text css ".match" "a"
+ok 3 expect-text css ".for" "ab"
+ok 4 expect-text css ".field" "D"
+ok 5 expect-text css ".script" "E"
+ok 6 expect-text css ".item[title='a']" "1"
+ok 7 expect-text css ".item[title='b']" "2"
+ok 8 expect-text css ".const" "D!"
+ok 9 expect-text css ".snippet" "pD"
+ok 10 expect-text css ".scope[title='x']" "xx,yx"
+ok 11 expect-text css ".scope[title='y']" "xy,yy"
+ok 12 expect-text css ".props" "2"
+ok 13 click css ".handler"
+ok 14 expect-law
+ok 15 expect-text css ".log" "h"
+ok 16 click css ".loop"
+ok 17 expect-text css ".log" "hab"
+ok 18 click css ".kidev"
+ok 19 expect-law
+ok 20 expect-text css ".kidlog" "k"
+passed 20 of 20

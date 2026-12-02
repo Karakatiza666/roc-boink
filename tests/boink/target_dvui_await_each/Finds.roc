@@ -37,27 +37,27 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each hits as h (h.id)}, Finds.boink:22:5, depth 0 ----
-boink_item_0 = |boink_v0, env, d| List.get(boink_v0, env.get(d) ?? 0) ?? crash "boink: stale each index (Finds.boink:22:5)"
+boink_item_0 = |boink_v0, boink_env, boink_d| List.get(boink_v0, boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Finds.boink:22:5)"
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, _env, _d|
+boink_texts = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# Finds.boink:20:11 {#await} key (the model names the task reads)
 		0 => {
-			q = m.q
+			q = boink_m.q
 			Str.inspect(q)
 		}
 		# Finds.boink:27:23 text
 		3 => {
-			picked = m.picked
+			picked = boink_m.picked
 			boink_str(picked)
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Finds.boink"
@@ -88,8 +88,8 @@ boink_start = |boink_t, boink_then, boink_catch| |boink_m, boink_env, boink_d, _
 }
 
 # Finds.boink:20:3 {#await |io| find!(q, io): the task, with the names it reads from the model at its start
-boink_task_0 = |m, _env, _d| {
-	q = m.q
+boink_task_0 = |boink_m, _boink_env, _boink_d| {
+	q = boink_m.q
 	|io| find!(q, io)
 }
 
@@ -97,31 +97,31 @@ boink_await_0 = boink_start(boink_task_0, boink_part_0, |_| View.text(""))
 
 # ---- {:then} Finds.boink:20:3: the part's tables and view; `boink_v0` is its value ----
 
-boink_texts_p0 = |boink_i, boink_v0, _m, env, d|
+boink_texts_p0 = |boink_i, boink_v0, _boink_m, boink_env, boink_d|
 	match boink_i {
 		# Finds.boink:22:5 {#each} outer fields: picked
 		1 => ""
 		# Finds.boink:23:43 text
 		2 => {
-			h = boink_item_0(boink_v0, env, d)
+			h = boink_item_0(boink_v0, boink_env, boink_d)
 			h.name.to_str()
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in Finds.boink"
 	}
 
-boink_keys_p0 = |boink_i, boink_v0, _m, env, d|
+boink_keys_p0 = |boink_i, boink_v0, _boink_m, boink_env, boink_d|
 	match boink_i {
 		# Finds.boink:22:5 {#each hits as h (h.id)}
-		0 => boink_range(boink_v0, env, d).map(|h| h.id.to_str())
+		0 => boink_range(boink_v0, boink_env, boink_d).map(|h| h.id.to_str())
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Finds.boink"
 	}
 
-boink_acts_p0 = |boink_i, boink_v0, m, env, d, _ev|
+boink_acts_p0 = |boink_i, boink_v0, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Finds.boink:23:27 click, item
 		0 => {
-			var $boink_m = m
-			$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, env, d).id }
+			var $boink_m = boink_m
+			$boink_m = { ..$boink_m, picked: boink_item_0(boink_v0, boink_env, boink_d).id }
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Finds.boink"
@@ -130,12 +130,12 @@ boink_acts_p0 = |boink_i, boink_v0, m, env, d, _ev|
 boink_part_0 = |boink_v0|
 	boink_scope(
 		"/@part",
-		View.node("column", [Static("id", "hits")], [boink_scope("/picked", EachBy(1, |m, env, d| boink_keys_p0(0, boink_v0, m, env, d), |m, env, d| boink_texts_p0(1, boink_v0, m, env, d), View.node("button", [On("click /picked", 0, Pure(|m, env, d, ev| boink_acts_p0(0, boink_v0, m, env, d, ev)))], [boink_scope("/@part", TextOf(|m, env, d| boink_texts_p0(2, boink_v0, m, env, d)))])))]),
+		View.node("column", [Static("id", "hits")], [boink_scope("/picked", EachBy(1, |boink_m, boink_env, boink_d| boink_keys_p0(0, boink_v0, boink_m, boink_env, boink_d), |boink_m, boink_env, boink_d| boink_texts_p0(1, boink_v0, boink_m, boink_env, boink_d), View.node("button", [On("click /picked", 0, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts_p0(0, boink_v0, boink_m, boink_env, boink_d, boink_ev)))], [boink_scope("/@part", TextOf(|boink_m, boink_env, boink_d| boink_texts_p0(2, boink_v0, boink_m, boink_env, boink_d)))])))]),
 	)
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 # A label scope (docs/BOINK_WRITES.md 3.1, as `Lift.scope`): absolute labels, so a scope
 # in another does not join; `=` alone is the stored mark of the each after it (W5).

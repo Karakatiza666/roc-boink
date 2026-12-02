@@ -35,26 +35,26 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each items as item (item.id)}, Gallery.boink:39:4, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Item
-boink_item_0 = |m, env, d| m.items.get(env.get(d) ?? 0) ?? crash "boink: stale each index (Gallery.boink:39:4)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.items.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (Gallery.boink:39:4)"
 
 boink_over_0 : Model, List(U64), U64, (Item -> Item) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, items: m.items.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (Gallery.boink:39:4)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, items: boink_m.items.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (Gallery.boink:39:4)" }
 
 # ---- root field writes that read the old value ----
 boink_over_items : Model, (List(Item) -> List(Item)) -> Model
-boink_over_items = |m, boink_f| { ..m, items: boink_f(m.items) }
+boink_over_items = |boink_m, boink_f| { ..boink_m, items: boink_f(boink_m.items) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Gallery.boink:13:18 spacing
 		0 => U32.to_str(12)
@@ -66,7 +66,7 @@ boink_texts = |boink_i, m, env, d|
 		3 => Mac.distribution_word(Gravity)
 		# Gallery.boink:13:83 width
 		4 => {
-			wide = m.wide
+			wide = boink_m.wide
 			Mac.length_word(if wide Fill else AtLeast(320))
 		}
 		# Gallery.boink:13:123 height
@@ -93,7 +93,7 @@ boink_texts = |boink_i, m, env, d|
 		15 => Mac.text_align_word(Center)
 		# Gallery.boink:15:155 text, also Gallery.boink:24:27
 		16 => {
-			name = m.name
+			name = boink_m.name
 			boink_str(name)
 		}
 		# Gallery.boink:17:36 color
@@ -114,7 +114,7 @@ boink_texts = |boink_i, m, env, d|
 		24 => Mac.horizontal_align_word(Leading)
 		# Gallery.boink:24:74 enabled, also Gallery.boink:30:42, also Gallery.boink:32:56
 		25 => {
-			on = m.on
+			on = boink_m.on
 			if (on) "true" else "false"
 		}
 		# Gallery.boink:24:85 bezel
@@ -133,7 +133,7 @@ boink_texts = |boink_i, m, env, d|
 		32 => Mac.insets_word(Each({ top: 4 }))
 		# Gallery.boink:28:26 bind:value
 		33 => {
-			note = m.note
+			note = boink_m.note
 			boink_str(note)
 		}
 		# Gallery.boink:28:40 design
@@ -150,7 +150,7 @@ boink_texts = |boink_i, m, env, d|
 		39 => I64.to_str(100)
 		# Gallery.boink:32:40 bind:value, also Gallery.boink:33:29
 		40 => {
-			level = m.level
+			level = boink_m.level
 			boink_str(level)
 		}
 		# Gallery.boink:33:42 size
@@ -159,7 +159,7 @@ boink_texts = |boink_i, m, env, d|
 		42 => Mac.choices_word(["Low", "High"])
 		# Gallery.boink:35:50 bind:value, also Gallery.boink:36:55
 		43 => {
-			pick = m.pick
+			pick = boink_m.pick
 			boink_str(pick)
 		}
 		# Gallery.boink:36:22 choices
@@ -186,12 +186,12 @@ boink_texts = |boink_i, m, env, d|
 		54 => Mac.vertical_align_word(Center)
 		# Gallery.boink:41:23 title
 		55 => {
-			item = boink_item_0(m, env, d)
+			item = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(item.title)
 		}
 		# Gallery.boink:41:44 checked
 		56 => {
-			item = boink_item_0(m, env, d)
+			item = boink_item_0(boink_m, boink_env, boink_d)
 			if (item.done) "true" else "false"
 		}
 		# Gallery.boink:42:20 role
@@ -208,7 +208,7 @@ boink_texts = |boink_i, m, env, d|
 		62 => Mac.length_word(Fixed(64))
 		# Gallery.boink:54:22 value
 		63 => {
-			heard = m.heard
+			heard = boink_m.heard
 			boink_str(heard)
 		}
 		# Gallery.boink:56:18 keys
@@ -217,96 +217,96 @@ boink_texts = |boink_i, m, env, d|
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Gallery.boink:39:4 {#each items as item (item.id)}
-		0 => boink_range(m.items, env, d).map(|item| boink_str(item.id))
+		0 => boink_range(boink_m.items, boink_env, boink_d).map(|item| boink_str(item.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Gallery.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> Model
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# Gallery.boink:23:98 submit, full
 		0 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			boink_r1 = $boink_m.name
 			$boink_m = boink_over_items($boink_m, |items| items.append({ id: items.len() + 1, title: boink_r1, done: Bool.False }))
 			$boink_m
 		}
 		# Gallery.boink:24:27 bind:value (input), no list
 		1 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, name: boink_bound }
 			$boink_m
 		}
 		# Gallery.boink:28:26 bind:value (input), no list
 		2 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, note: boink_bound }
 			$boink_m
 		}
 		# Gallery.boink:30:42 bind:checked (change), no list
 		3 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, on: boink_bound == "true" }
 			$boink_m
 		}
 		# Gallery.boink:32:40 bind:value (input), no list
 		4 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, level: I64.from_str(boink_bound) ?? 0 }
 			$boink_m
 		}
 		# Gallery.boink:35:50 bind:value (change), no list
 		5 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, pick: boink_bound }
 			$boink_m
 		}
 		# Gallery.boink:36:75 change, no list
 		6 => {
-			var $boink_m = m
-			p = ev
+			var $boink_m = boink_m
+			p = boink_ev
 			$boink_m = { ..$boink_m, pick: p }
 			$boink_m
 		}
 		# Gallery.boink:40:68 select, item
 		7 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |item| { ..item, done: !item.done })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |item| { ..item, done: !item.done })
 			$boink_m
 		}
 		# Gallery.boink:42:102 click, list
 		8 => {
-			var $boink_m = m
-			boink_r1 = boink_item_0($boink_m, env, d)
+			var $boink_m = boink_m
+			boink_r1 = boink_item_0($boink_m, boink_env, boink_d)
 			$boink_m = boink_over_items($boink_m, |items| items.drop_if(|x| x.id == boink_r1.id))
 			$boink_m
 		}
 		# Gallery.boink:48:22 hover, no list
 		9 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = { ..$boink_m, over: e == "enter" }
 			$boink_m
 		}
 		# Gallery.boink:53:60 click, no list
 		10 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, heard: "" }
 			$boink_m
 		}
 		# Gallery.boink:56:95 key, no list
 		11 => {
-			var $boink_m = m
-			k = ev
+			var $boink_m = boink_m
+			k = boink_ev
 			$boink_m = { ..$boink_m, heard: k }
 			$boink_m
 		}
@@ -315,13 +315,13 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev)))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev)))
 
 boink_view : View(Model)
 boink_view =

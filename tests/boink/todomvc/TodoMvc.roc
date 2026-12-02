@@ -64,126 +64,126 @@ boink_static_spec = |boink_a|
 
 # ---- {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}, TodoMvc.boink:40:5, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Todo
-boink_item_0 = |m, env, d| m.todos.get(env.get(d) ?? 0) ?? crash "boink: stale each index (TodoMvc.boink:40:5)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.todos.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (TodoMvc.boink:40:5)"
 
 boink_over_0 : Model, List(U64), U64, (Todo -> Todo) -> Model
-boink_over_0 = |m, env, d, boink_f| { ..m, todos: m.todos.update(env.get(d) ?? 0, boink_f) ?? crash "boink: stale each index (TodoMvc.boink:40:5)" }
+boink_over_0 = |boink_m, boink_env, boink_d, boink_f| { ..boink_m, todos: boink_m.todos.update(boink_env.get(boink_d) ?? 0, boink_f) ?? crash "boink: stale each index (TodoMvc.boink:40:5)" }
 
 boink_drop_0 : Model, List(U64), U64 -> Model
-boink_drop_0 = |m, env, d| { ..m, todos: m.todos.drop_at(env.get(d) ?? 0) }
+boink_drop_0 = |boink_m, boink_env, boink_d| { ..boink_m, todos: boink_m.todos.drop_at(boink_env.get(boink_d) ?? 0) }
 
 # ---- root field writes that read the old value ----
 boink_over_todos : Model, (List(Todo) -> List(Todo)) -> Model
-boink_over_todos = |m, boink_f| { ..m, todos: boink_f(m.todos) }
+boink_over_todos = |boink_m, boink_f| { ..boink_m, todos: boink_f(boink_m.todos) }
 
 boink_over_next_id : Model, (U64 -> U64) -> Model
-boink_over_next_id = |m, boink_f| { ..m, next_id: boink_f(m.next_id) }
+boink_over_next_id = |boink_m, boink_f| { ..boink_m, next_id: boink_f(boink_m.next_id) }
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# TodoMvc.boink:33:76 bind:value
 		0 => {
-			draft = m.draft
+			draft = boink_m.draft
 			boink_str(draft)
 		}
 		# TodoMvc.boink:35:7 {#if}, also TodoMvc.boink:55:7
 		1 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_flag(!todos.is_empty())
 		}
 		# TodoMvc.boink:37:71 checked
 		2 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_flag(todos.all(|t| t.done))
 		}
 		# TodoMvc.boink:41:40 class:completed, TodoMvc.boink:41:66 class:editing
 		3 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_join([if (todo.done) "completed" else "", if (todo.editing) "editing" else ""])
 		}
 		# TodoMvc.boink:43:60 bind:checked
 		4 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_flag(todo.done)
 		}
 		# TodoMvc.boink:44:90 text
 		5 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.title)
 		}
 		# TodoMvc.boink:47:12 {#if}
 		6 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_flag(todo.editing)
 		}
 		# TodoMvc.boink:48:40 bind:value
 		7 => {
-			todo = boink_item_0(m, env, d)
+			todo = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(todo.draft)
 		}
 		# TodoMvc.boink:57:38 text
 		8 => {
-			model = m
+			model = boink_m
 			boink_str(left(model))
 		}
 		# TodoMvc.boink:57:60 text
 		9 => {
-			model = m
+			model = boink_m
 			boink_str(if left(model) == 1 " item left" else " items left")
 		}
 		# TodoMvc.boink:59:38 class:selected
 		10 => {
-			filter = m.filter
+			filter = boink_m.filter
 			boink_join([if (filter == "all") "selected" else ""])
 		}
 		# TodoMvc.boink:60:44 class:selected
 		11 => {
-			filter = m.filter
+			filter = boink_m.filter
 			boink_join([if (filter == "active") "selected" else ""])
 		}
 		# TodoMvc.boink:61:47 class:selected
 		12 => {
-			filter = m.filter
+			filter = boink_m.filter
 			boink_join([if (filter == "completed") "selected" else ""])
 		}
 		# TodoMvc.boink:63:9 {#if}
 		13 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_flag(todos.any(|t| t.done))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in TodoMvc.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, _env, _d|
+boink_keys = |boink_i, boink_m, _boink_env, _boink_d|
 	match boink_i {
 		# TodoMvc.boink:40:5 {#each todos.keep_if(|t| visible(filter, t)) as todo (todo.id)}
 		0 => {
-			filter = m.filter
+			filter = boink_m.filter
 			boink_keep = |t| visible(filter, t)
-			m.todos.fold_with_index([], |boink_acc, todo, boink_at| if (boink_keep(todo)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(todo.id))) else boink_acc)
+			boink_m.todos.fold_with_index([], |boink_acc, todo, boink_at| if (boink_keep(todo)) boink_acc.append(Str.concat("\u(01)${boink_at.to_str()} ", boink_str(todo.id))) else boink_acc)
 		}
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in TodoMvc.boink"
 	}
 
 # ---- handlers ----
 boink_acts : U64, Model, List(U64), U64, Str -> (Model, U64)
-boink_acts = |boink_i, m, env, d, ev|
+boink_acts = |boink_i, boink_m, boink_env, boink_d, boink_ev|
 	match boink_i {
 		# TodoMvc.boink:33:76 bind:value (input), no list
 		0 => {
-			var $boink_m = m
-			boink_bound = ev
+			var $boink_m = boink_m
+			boink_bound = boink_ev
 			$boink_m = { ..$boink_m, draft: boink_bound }
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:33:104 keydown|shape
 		1 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
+			e = boink_ev
 			if e == "Enter" and !$boink_m.draft.trim().is_empty() {
 				$boink_a = $boink_a.bitwise_or(2)
 				boink_r1 = $boink_m.next_id
@@ -196,89 +196,89 @@ boink_acts = |boink_i, m, env, d, ev|
 		}
 		# TodoMvc.boink:37:108 change, full
 		2 => {
-			var $boink_m = m
-			e = ev
+			var $boink_m = boink_m
+			e = boink_ev
 			$boink_m = boink_over_todos($boink_m, |todos| todos.map(|t| { ..t, done: e == "true" }))
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:43:60 bind:checked (change), item
 		3 => {
-			var $boink_m = m
-			boink_bound = ev
-			$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, done: boink_bound == "true" })
+			var $boink_m = boink_m
+			boink_bound = boink_ev
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, done: boink_bound == "true" })
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:44:31 dblclick, item
 		4 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, editing: Bool.True, draft: todo.title })
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, editing: Bool.True, draft: todo.title })
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:45:45 click, item
 		5 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0($boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:48:40 bind:value (input), item
 		6 => {
-			var $boink_m = m
-			boink_bound = ev
-			$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, draft: boink_bound })
+			var $boink_m = boink_m
+			boink_bound = boink_ev
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, draft: boink_bound })
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:48:67 keydown, item
 		7 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
+			e = boink_ev
 			if e == "Enter" {
 				$boink_a = $boink_a.bitwise_or(2)
-				$boink_m = boink_over_0($boink_m, env, d, |todo| commit(todo))
+				$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| commit(todo))
 			} else if e == "Escape" {
 				$boink_a = $boink_a.bitwise_or(4)
-				$boink_m = boink_over_0($boink_m, env, d, |todo| { ..todo, editing: Bool.False, draft: todo.title })
+				$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| { ..todo, editing: Bool.False, draft: todo.title })
 			}
 			($boink_m, $boink_a)
 		}
 		# TodoMvc.boink:48:200 keydown, item
 		8 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			var $boink_a = 1.U64
-			e = ev
-			if e == "Enter" and boink_item_0($boink_m, env, d).draft.trim().is_empty() {
+			e = boink_ev
+			if e == "Enter" and boink_item_0($boink_m, boink_env, boink_d).draft.trim().is_empty() {
 				$boink_a = $boink_a.bitwise_or(2)
-				$boink_m = boink_drop_0($boink_m, env, d)
+				$boink_m = boink_drop_0($boink_m, boink_env, boink_d)
 			}
 			($boink_m, $boink_a)
 		}
 		# TodoMvc.boink:48:277 blur, item
 		9 => {
-			var $boink_m = m
-			$boink_m = boink_over_0($boink_m, env, d, |todo| commit(todo))
+			var $boink_m = boink_m
+			$boink_m = boink_over_0($boink_m, boink_env, boink_d, |todo| commit(todo))
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:59:68 click, full
 		10 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, filter: "all" }
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:60:77 click, full
 		11 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, filter: "active" }
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:61:83 click, full
 		12 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = { ..$boink_m, filter: "completed" }
 			($boink_m, 0)
 		}
 		# TodoMvc.boink:64:50 click, shape
 		13 => {
-			var $boink_m = m
+			var $boink_m = boink_m
 			$boink_m = boink_over_todos($boink_m, |todos| todos.keep_if(|t| !t.done))
 			($boink_m, 0)
 		}
@@ -287,13 +287,13 @@ boink_acts = |boink_i, m, env, d, ev|
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_on : Str, U8, U64 -> Attr(Model)
-boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|m, env, d, ev| boink_acts(boink_i, m, env, d, ev).0))
+boink_on = |boink_event, boink_mode, boink_i| On(boink_event, boink_mode, Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_m, boink_env, boink_d, boink_ev).0))
 
 boink_view : View(Model)
 boink_view =

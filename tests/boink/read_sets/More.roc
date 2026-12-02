@@ -50,77 +50,77 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each groups as g (g.id)}, More.boink:34:2, depth 0 ----
 boink_item_0 : Model, List(U64), U64 -> Group
-boink_item_0 = |m, env, d| m.groups.get(env.get(d) ?? 0) ?? crash "boink: stale each index (More.boink:34:2)"
+boink_item_0 = |boink_m, boink_env, boink_d| boink_m.groups.get(boink_env.get(boink_d) ?? 0) ?? crash "boink: stale each index (More.boink:34:2)"
 
 # ---- holes ----
 boink_texts : U64, Model, List(U64), U64 -> Str
-boink_texts = |boink_i, m, env, d|
+boink_texts = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# More.boink:28:6 text
 		0 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str(todos.drop_if(|t| t.done).is_empty())
 		}
 		# More.boink:29:6 text
 		1 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str(todos.drop_if(|t| t.done).len())
 		}
 		# More.boink:30:6 text
 		2 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str((todos.find_last(|t| t.done) ?? none).title)
 		}
 		# More.boink:31:6 text
 		3 => {
-			todos = m.todos
+			todos = boink_m.todos
 			boink_str(todos.count_if(|t| t.done))
 		}
 		# More.boink:32:6 text
 		4 => {
-			box = m.box
+			box = boink_m.box
 			boink_str(box.todos.all(|t| t.done))
 		}
 		# More.boink:33:6 text
 		5 => {
-			model = m
+			model = boink_m
 			boink_str(model.box.todos.keep_if(|t| t.done).len())
 		}
 		# More.boink:36:8 text
 		6 => {
-			g = boink_item_0(m, env, d)
+			g = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(g.items.any(|x| x.on))
 		}
 		# More.boink:37:8 text
 		7 => {
-			g = boink_item_0(m, env, d)
+			g = boink_item_0(boink_m, boink_env, boink_d)
 			boink_str(Str.join_with(g.items.keep_if(|x| x.on).map(|x| x.name), ","))
 		}
 		_ => crash "boink: no text hole ${boink_i.to_str()} in More.boink"
 	}
 
 boink_keys : U64, Model, List(U64), U64 -> List(Str)
-boink_keys = |boink_i, m, env, d|
+boink_keys = |boink_i, boink_m, boink_env, boink_d|
 	match boink_i {
 		# More.boink:34:2 {#each groups as g (g.id)}
-		0 => boink_range(m.groups, env, d).map(|g| boink_str(g.id))
+		0 => boink_range(boink_m.groups, boink_env, boink_d).map(|g| boink_str(g.id))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in More.boink"
 	}
 
 # ---- tree ----
 boink_t : U64 -> (Model, List(U64), U64 -> Str)
-boink_t = |boink_i| |m, env, d| boink_texts(boink_i, m, env, d)
+boink_t = |boink_i| |boink_m, boink_env, boink_d| boink_texts(boink_i, boink_m, boink_env, boink_d)
 
 boink_k : U64 -> (Model, List(U64), U64 -> List(Str))
-boink_k = |boink_i| |m, env, d| boink_keys(boink_i, m, env, d)
+boink_k = |boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_m, boink_env, boink_d)
 
 boink_view : View(Model)
 boink_view =

@@ -26,42 +26,42 @@ boink_str = |boink_v| boink_v.to_str()
 # The items of a keys call: all, or the range the host asks for after the env
 # entries of the each, a start and a count (a drop self reads the writer's key).
 boink_range : List(a), List(U64), U64 -> List(a)
-boink_range = |boink_xs, env, boink_at|
-	match (env.get(boink_at), env.get(boink_at + 1)) {
+boink_range = |boink_xs, boink_env, boink_at|
+	match (boink_env.get(boink_at), boink_env.get(boink_at + 1)) {
 		(Ok(boink_start), Ok(boink_len)) => boink_xs.sublist({ start: boink_start, len: boink_len })
 		_ => boink_xs
 	}
 
 # ---- {#each tags as t (t)}, Tags.boink:9:2, depth 0 ----
-boink_drop_0 = |scope, m, env, d| (scope.over)(m, env, d, |boink_s| { ..boink_s, tags: boink_s.tags.drop_at(env.get(d + scope.step) ?? 0) })
+boink_drop_0 = |boink_sc, boink_m, boink_env, boink_d| (boink_sc.over)(boink_m, boink_env, boink_d, |boink_s| { ..boink_s, tags: boink_s.tags.drop_at(boink_env.get(boink_d + boink_sc.step) ?? 0) })
 
 # ---- holes ----
-boink_keys = |boink_i, scope, _props, m, env, d|
+boink_keys = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d|
 	match boink_i {
 		# Tags.boink:9:2 {#each tags as t (t)}
-		0 => boink_range((scope.get)(m, env, d).tags, env, d + scope.step + 0).map(|t| boink_str(t))
+		0 => boink_range((boink_sc.get)(boink_m, boink_env, boink_d).tags, boink_env, boink_d + boink_sc.step + 0).map(|t| boink_str(t))
 		_ => crash "boink: no keys hole ${boink_i.to_str()} in Tags.boink"
 	}
 
 # ---- handlers ----
-boink_acts = |boink_i, scope, _props, m, env, d, _ev|
+boink_acts = |boink_i, boink_sc, _boink_props, boink_m, boink_env, boink_d, _boink_ev|
 	match boink_i {
 		# Tags.boink:9:52 click, item, drop self
 		0 => {
-			var $boink_m = m
-			$boink_m = boink_drop_0(scope, $boink_m, env, d)
+			var $boink_m = boink_m
+			$boink_m = boink_drop_0(boink_sc, $boink_m, boink_env, boink_d)
 			$boink_m
 		}
 		_ => crash "boink: no handler ${boink_i.to_str()} in Tags.boink"
 	}
 
 # ---- tree ----
-boink_k = |scope, props, boink_i| |m, env, d| boink_keys(boink_i, scope, props, m, env, d)
+boink_k = |boink_sc, boink_props, boink_i| |boink_m, boink_env, boink_d| boink_keys(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d)
 
-boink_on = |scope, props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, scope.modes), Pure(|m, env, d, ev| boink_acts(boink_i, scope, props, m, env, d, ev)))
+boink_on = |boink_sc, boink_props, boink_event, boink_mode, boink_i| On(boink_event, U8.bitwise_and(boink_mode, boink_sc.modes), Pure(|boink_m, boink_env, boink_d, boink_ev| boink_acts(boink_i, boink_sc, boink_props, boink_m, boink_env, boink_d, boink_ev)))
 
-boink_view = |scope, props|
-	View.el("ul", [Static("class", "tags")], [Each(boink_k(scope, props, 0), View.el("li", [Static("class", "tag"), boink_on(scope, props, "click tags", 8, 0)], []))])
+boink_view = |boink_sc, boink_props|
+	View.el("ul", [Static("class", "tags")], [Each(boink_k(boink_sc, boink_props, 0), View.el("li", [Static("class", "tag"), boink_on(boink_sc, boink_props, "click tags", 8, 0)], []))])
 
 # ---- template ops (docs/TEMPLATES_DESIGN.md 5.10) ----
 # The ops as data: `c` the op code (100: the ops of a component, 101: a plain view), `n`, `a`, `b` as
@@ -80,19 +80,19 @@ boink_spec_0 = [
 
 boink_stubs = |{}| { text: Box.box(|_| ""), keys: Box.box(|_| []), act: Box.box(|boink_c| boink_c.model), branch: Box.box(|_| Template.{ ops: [], gates: [] }) }
 
-boink_kb = |scope, props, boink_i| Box.box(|boink_c| boink_keys(boink_i, scope, props, Box.unbox(boink_c.model), boink_c.env, 0))
+boink_kb = |boink_sc, boink_props, boink_i| Box.box(|boink_c| boink_keys(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0))
 
-boink_ab = |scope, props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, scope, props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
+boink_ab = |boink_sc, boink_props, boink_i| Box.box(|boink_c| Box.box(boink_acts(boink_i, boink_sc, boink_props, Box.unbox(boink_c.model), boink_c.env, 0, boink_c.ev)))
 
-boink_op = |scope, props, boink_o, _boink_cx, boink_st| {
+boink_op = |boink_sc, boink_props, boink_o, _boink_cx, boink_st| {
 	boink_code = boink_o.c
 	match boink_code {
-		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(scope, props, boink_o.i), act: boink_st.act, branch: boink_st.branch }
-		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, scope.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(scope, props, boink_o.i), branch: boink_st.branch }
+		4 => { code: 4, n: 0, a: "", b: boink_o.b, text: boink_st.text, keys: boink_kb(boink_sc, boink_props, boink_o.i), act: boink_st.act, branch: boink_st.branch }
+		8 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 => { code: if (boink_code >= 20) 20 + U8.bitwise_and(boink_code - 20, boink_sc.modes) else boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_ab(boink_sc, boink_props, boink_o.i), branch: boink_st.branch }
 		_ => { code: boink_code, n: boink_o.n, a: boink_o.a, b: boink_o.b, text: boink_st.text, keys: boink_st.keys, act: boink_st.act, branch: boink_st.branch }
 	}
 }
 
-boink_list = |scope, props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(scope, props, boink_o, boink_cx, boink_st))
+boink_list = |boink_sc, boink_props, boink_spec, boink_cx, boink_st| boink_spec.map(|boink_o| boink_op(boink_sc, boink_props, boink_o, boink_cx, boink_st))
 
-boink_template = |scope, props, boink_cx, boink_st, _boink_settle!| boink_list(scope, props, boink_spec_0, boink_cx, boink_st)
+boink_template = |boink_sc, boink_props, boink_cx, boink_st, _boink_settle!| boink_list(boink_sc, boink_props, boink_spec_0, boink_cx, boink_st)
