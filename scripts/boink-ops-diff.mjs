@@ -5,6 +5,8 @@
 // may only fall: release-ops has the read and write sets of the template (5.11), so it
 // skips holes that read no written field. Prints the hole calls of both, summed.
 // Usage: node boink-ops-diff.mjs <release url> <release-ops url>. Prints one line per app.
+import { browserEnv } from './browser-env.mjs';
+
 // ES modules ignore NODE_PATH: the script gets the Playwright module path from the environment.
 const { chromium } = await import(process.env.BOINK_PLAYWRIGHT);
 
@@ -71,7 +73,7 @@ const apps = {
   ]],
 };
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ env: browserEnv() });
 let bad = 0;
 // BOINK_DIFF_APPS: the apps to step (default all); BOINK_DIFF_MAX: `name=calls ...`, the most hole
 // calls the release-ops page may make in all (scripts/l3-sets.sh, the W2 gate).

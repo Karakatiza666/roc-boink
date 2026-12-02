@@ -15,6 +15,12 @@ import "../../../tests/e2e/alloc_limits.txt" as alloc_limits : Str
 
 TodoPage :: [].{
 
+	## The environment of the Playwright driver, and so of the browser it starts: this
+	## program's, without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and
+	## SSH_AUTH_SOCK (HD3). The browser is headless; with them it could reach the caller's
+	## desktop, session bus, X cookie and SSH agent.
+	env! = |{}| Env.dict!().keep_if(|(name, _)| !(["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "SSH_AUTH_SOCK"].contains(name.display())))
+
 	## Launch a browser on the app and wait for it to boot. The new-todo
 	## input only exists once the wasm has rendered, so waiting for it
 	## means every test starts against a running app.
@@ -24,8 +30,9 @@ TodoPage :: [].{
 	## run on its own targets localhost, port JOY_WATCH_PORT (8000).
 	## Every server answers under /todomvc/, so one URL fits them all.
 	open! = |{}| {
+		env = TodoPage.env!({})
 		{ browser, page } = Playwright.launch_page_with!(
-			{ new: Cmd.new, os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
+			{ new: |program| Cmd.new(program).clear_envs().envs(env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
 			{ timeout: TimeoutMilliseconds(10000) },
 		)?
 		watch_port = Env.var_str!("JOY_WATCH_PORT") ?? "8000"

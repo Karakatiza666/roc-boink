@@ -64,6 +64,11 @@
 #   l3-sets            scripts/l3-sets.sh        (the labelled L3 apps on the hosts with read
 #                      and write sets: hole calls against release, and their browser tests on
 #                      the check host; skipped without Playwright)
+#   browser-env        tests/browser-env/run.sh (HD3: every browser launch site of the repo, the
+#                      node scripts and the roc-playwright programs, against a fake headless
+#                      shell, with DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY
+#                      and SSH_AUTH_SOCK set to fake values: none of them reaches the browser;
+#                      skipped without Playwright)
 #   dev-web            scripts/dev-web.sh       (`boink dev` on the web host, docs/TEMPLATES_DESIGN.md
 #                      12.1 D1 and D2: edits of TodoMVC copies reach the page, a build error
 #                      shows over it, markup edits of the template need no build and keep the
@@ -260,7 +265,7 @@ RESULTS=${RESULTS:-$OUT/results.tsv}
 : > "$RESULTS"
 ZIG=$ROOT/tools/zig/zig
 FAILS=0
-STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
+STEPS="pins fmt glue apps test-roc test-native test-node e2e-native boink-lsp macos-upstream macos-engine grammar e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7 spec-web spec-web-mutants-1 spec-web-mutants-2 spec-web-mutants-3 spec-web-mutants-4 spec-web-mutants-5 spec-web-mutants-6 spec-web-mutants-7 spec-web-apps e2e-deploy e2e-templates-1 e2e-templates-2 l3-sets browser-env dev-web release release-apps sizes dvui-check dvui-smoke dvui-test-fiber dvui-test-net dvui-test-engine spec-dvui dvui-test-sched dvui-test-real dvui-hello dvui-test-walk spec-dvui-walk dvui-test dvui-tpl dvui-test-window dvui-release-smoke blitz-host blitz-test-1 blitz-test-2 blitz-test-3 spec-blitz-1 spec-blitz-2 spec-blitz-mutants-1 spec-blitz-mutants-2 blitz-window blitz-windows blitz-dev-window blitz-a11y blitz-wayland blitz-cross-windows blitz-cross-macos-arm64 blitz-cross-macos-x64 blitz-cross-linux-arm64 blitz-release-smoke"
 # blitz-cross in --only or --skip: the group of the four cross steps.
 CROSS_STEPS=blitz-cross-windows,blitz-cross-macos-arm64,blitz-cross-macos-x64,blitz-cross-linux-arm64
 ONLY=${ONLY/,blitz-cross,/,$CROSS_STEPS,}
@@ -530,6 +535,7 @@ if [ -x tools/playwright/node_modules/.bin/playwright ]; then
 		wanted "$s" && capped "$s" "${ported[@]}" 1 auto "$FP" "$ZIG" build -Droc="$SHIM" -De2e-web-port=@PORT@ "$s"
 	done
 	wanted l3-sets && capped l3-sets "${ported[@]}" 3 auto "$FP" scripts/l3-sets.sh "$SHIM" speed @PORT@
+	capped browser-env tests/browser-env/run.sh "$REAL_ROC"
 	wanted dev-web && capped dev-web "${ported[@]}" 2 auto "$FP" sh -c '"$1" build host boink && scripts/dev-web.sh "$2" "$3"' dev-web "$ZIG" "$REAL_ROC" @PORT@
 else
 	for s in e2e-web-1 e2e-web-2 e2e-web-3 e2e-web-4 e2e-web-5 e2e-web-6 e2e-web-7; do skip "$s" "no Playwright (scripts/fetch-tools.sh installs it)"; done
@@ -546,6 +552,7 @@ else
 	skip e2e-templates-1 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip e2e-templates-2 "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip l3-sets "no Playwright (scripts/fetch-tools.sh installs it)"
+	skip browser-env "no Playwright (scripts/fetch-tools.sh installs it)"
 	skip dev-web "no Playwright (scripts/fetch-tools.sh installs it)"
 fi
 capped release "${Z[@]}" release -Drelease-out=.tmp/ci/release

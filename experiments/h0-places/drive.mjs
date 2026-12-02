@@ -3,11 +3,12 @@
 // after each one. With the probe host of run.sh it also reads `h0_probe` (read paths).
 // Usage: node drive.mjs <base url> <app> <script.json>. Prints one JSON line.
 import { readFileSync } from 'node:fs';
+import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.BOINK_PLAYWRIGHT);
 const [base, name, scriptPath] = process.argv.slice(2);
 const meta = JSON.parse(readFileSync(scriptPath, 'utf8'));
-const browser = await chromium.launch();
+const browser = await chromium.launch({ env: browserEnv() });
 const page = await browser.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));

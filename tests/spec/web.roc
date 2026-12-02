@@ -56,6 +56,12 @@ import spec.Scm
 import spec.Step
 import Missing
 
+## The environment of the Playwright driver, and so of the browser it starts: this program's,
+## without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and SSH_AUTH_SOCK
+## (HD3). The browser is headless; with them it could reach the caller's desktop, session bus,
+## X cookie and SSH agent.
+browser_env! = |{}| Env.dict!().keep_if(|(name, _)| !(["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "SSH_AUTH_SOCK"].contains(name.display())))
+
 main! = |raw_args| {
 	args = raw_args.map(|a| OsStr.to_str_try(a) ?? "")
 	(base_arg, files) = match args {
@@ -67,8 +73,9 @@ main! = |raw_args| {
 		return Err(Exit(2))
 	}
 	base = (base_arg ?? (Env.var_str!("JOY_E2E_URL") ?? "http://127.0.0.1:8788")).drop_suffix("/")
+	driver_env = browser_env!({})
 	{ browser, page } = Playwright.launch_page_with!(
-		{ new: Cmd.new, os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
+		{ new: |program| Cmd.new(program).clear_envs().envs(driver_env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
 		{ timeout: TimeoutMilliseconds(5000) },
 	)?
 	var $failed = Bool.False

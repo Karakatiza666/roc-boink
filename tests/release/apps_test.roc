@@ -12,11 +12,18 @@ import pf.OsStr
 import pf.Stdout
 import playwright.Playwright exposing [assert!]
 
+## The environment of the Playwright driver, and so of the browser it starts: this program's,
+## without DISPLAY, WAYLAND_DISPLAY, DBUS_SESSION_BUS_ADDRESS, XAUTHORITY and SSH_AUTH_SOCK
+## (HD3). The browser is headless; with them it could reach the caller's desktop, session bus,
+## X cookie and SSH agent.
+browser_env! = |{}| Env.dict!().keep_if(|(name, _)| !(["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY", "SSH_AUTH_SOCK"].contains(name.display())))
+
 main! = |_args| {
 	kind = Env.var_str!("RELEASE_PAGE") ?? ""
 	url = Env.var_str!("RELEASE_URL") ?? ""
+	env = browser_env!({})
 	{ browser, page } = Playwright.launch_page_with!(
-		{ new: Cmd.new, os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
+		{ new: |program| Cmd.new(program).clear_envs().envs(env), os_str: OsStr.from_str, spawn!: Cmd.Command.spawn_leashed!, millis: Duration.millis },
 		{ timeout: TimeoutMilliseconds(10000) },
 	)?
 	page.navigate!(url)?

@@ -5,6 +5,7 @@
 // Correctness: tests/e2e/jsbench_test.roc. Here each run only checks the row count.
 // Usage (scripts/bench.sh starts the server): node scripts/bench.mjs <url>
 import { chromium } from '../tools/playwright/node_modules/playwright/index.mjs';
+import { browserEnv } from './browser-env.mjs';
 
 const url = process.argv[2];
 const runs = Number(process.env.BENCH_RUNS ?? 10);
@@ -63,7 +64,7 @@ async function measure(browser) {
   return out;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ env: browserEnv() });
 const times = await measure(browser);
 await browser.close();
 

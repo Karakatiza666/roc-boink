@@ -5,11 +5,12 @@
 import { chromium } from '../../../tools/playwright/node_modules/playwright/index.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { browserEnv } from '../../../scripts/browser-env.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const page_url = pathToFileURL(path.join(here, '../../../examples/dvui/tailwind/todos.html')).href;
 const out = process.argv[2];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ env: browserEnv() });
 try {
 	const page = await browser.newPage({ viewport: { width: 480, height: 640 } });
 	await page.goto(page_url);

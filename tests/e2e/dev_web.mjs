@@ -20,6 +20,7 @@
 //      the new handler runs, and the terminal says `kept (N bytes)`.
 // It prints the time from each save to the new page. Exit 1 on a failed check.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { browserEnv } from '../../scripts/browser-env.mjs';
 
 const { chromium } = await import(process.env.PW);
 const [l3Url, l3Dir, boinkUrl, boinkDir] = process.argv.slice(2);
@@ -49,7 +50,7 @@ function edit(file, from, to) {
   writeFileSync(file, text.replace(from, to));
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ env: browserEnv() });
 const page = await browser.newPage();
 page.on('pageerror', (e) => console.log('pageerror:', e.message));
 const text = (sel) => page.evaluate((s) => document.querySelector(s)?.textContent ?? null, sel);
