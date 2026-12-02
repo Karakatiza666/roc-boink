@@ -1,0 +1,3 @@
+taborder (full keyboard access true): text-field "What needs to be done?" > button "Add" > segmented > list > text-field "What needs to be done?" > button "Add" > segmented
+taborder (full keyboard access true): text-field "What needs to be done?" > button "Add" > segmented > list "Delete" > text-field "What needs to be done?" > button "Add" > segmented
+taborder (full keyboard access true): text-field "What needs to be done?" > button "Add" > segmented > list > text-field "What needs to be done?" > button "Add" > segmented
